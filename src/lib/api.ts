@@ -22,6 +22,7 @@ import type {
   Connection,
   CustomMcpServer,
   CustomMcpServerInput,
+  DataImportResponse,
   DecisionBody,
   DirectConnectInput,
   FolderGrant,
@@ -611,5 +612,32 @@ export const api = {
   autostart: () => apiRequest<AutostartStatus>("GET", "/system/autostart"),
   checkUpdate: () => apiRequest<UpdateCheckResult>("POST", "/system/check-update", {}),
 
+  importData: async (file: File | Blob | ArrayBuffer): Promise<DataImportResponse> => {
+    let res: Response;
+    try {
+      res = await apiFetch("/api/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/zip" },
+        body: file,
+      });
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      throw new ApiError(apiErrorText("runtimeOffline"), 0);
+    }
+    if (!res.ok) {
+      const data = (await res.json().catch(() => null)) as (Record<string, unknown> & { error?: string; code?: string }) | null;
+      throw new ApiError(
+        typeof data?.error === "string"
+          ? data.error
+          : res.status >= 500
+            ? apiErrorText("runtimeOffline")
+            : apiErrorText("requestFailed"),
+        res.status,
+        typeof data?.code === "string" ? data.code : undefined,
+        data ?? undefined,
+      );
+    }
+    return (await res.json()) as DataImportResponse;
+  },
   reset: (forgetKeys = false) => apiRequest<Bootstrap>("POST", "/reset", { forgetKeys }),
 };

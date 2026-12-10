@@ -100,7 +100,12 @@ export function createRuntimeApp(): Hono {
     const pathname = new URL(c.req.url).pathname;
     // Streaming binary upload routes enforce their own bounded stream & concurrency caps directly
     // without buffering the entire body twice via Hono's bodyLimit middleware.
-    if (c.req.method === "POST" && (/^\/api\/chats\/[^/]+\/files$/.test(pathname) || pathname === "/api/voice/transcribe")) return next();
+    if (
+      c.req.method === "POST" &&
+      (/^\/api\/chats\/[^/]+\/files$/.test(pathname) || pathname === "/api/voice/transcribe" || pathname === "/api/import")
+    ) {
+      return next();
+    }
     const maxSize = pathname === "/api/session" || pathname === "/api/session/prove" ? 16 * 1024 : MAX_STANDARD_BODY_BYTES;
     return bodyLimit({ maxSize, onError: (ctx) => ctx.json({ error: "That is too large to send." }, 413) })(c, next);
   });

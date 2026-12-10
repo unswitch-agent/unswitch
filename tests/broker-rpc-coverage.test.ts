@@ -920,16 +920,35 @@ describe("Direct Vault Broker RPC coverage", () => {
     }
   });
 
-  it("POST /api/export returns only allowlisted user fields and excludes internal metadata", async () => {
+  it("POST /api/export returns a ZIP archive with only allowlisted user fields and excludes internal metadata", async () => {
     const { settingsRoutes } = await import("../server/routes/settings.ts");
+    const { readZipArchive } = await import("../server/store/zip-archive.ts");
     const st = user(LOCAL_USER) as unknown as Record<string, unknown>;
     st.__internalSecretTestField = "should-never-export";
     try {
       const res = await settingsRoutes.request("/export", { method: "POST" });
       assert.equal(res.status, 200);
-      const data = (await res.json()) as Record<string, unknown>;
-      assert.ok(typeof data.exportedAt === "string");
-      assert.equal("__internalSecretTestField" in data, false, "export must use an explicit field allowlist");
+      assert.equal(res.headers.get("content-type"), "application/zip");
+      assert.match(res.headers.get("content-disposition") ?? "", /attachment; filename="[^"]+-export\.zip"/);
+      const buf = Buffer.from(await res.arrayBuffer());
+      const entries = readZipArchive(buf, {
+        maxZipBytes: 10 * 1024 * 1024,
+        maxEntries: 500,
+        maxEntryBytes: 2 * 1024 * 1024,
+        maxTotalUncompressedBytes: 10 * 1024 * 1024,
+      });
+      const manifestEntry = entries.find((e) => e.path === "manifest.json");
+      assert.ok(manifestEntry, "expected manifest.json in export archive");
+      const manifest = JSON.parse(manifestEntry.data.toString("utf8")) as Record<string, unknown>;
+      assert.ok(typeof manifest.exportedAt === "string");
+      assert.equal(manifest.format, "unswitch-export");
+      for (const entry of entries) {
+        assert.equal(
+          entry.data.toString("utf8").includes("__internalSecretTestField"),
+          false,
+          `export entry ${entry.path} must use an explicit field allowlist`,
+        );
+      }
     } finally {
       delete st.__internalSecretTestField;
     }
