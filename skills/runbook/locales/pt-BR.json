@@ -1,0 +1,26 @@
+{
+  "name": "Runbooks operacionais",
+  "description": "Cria ou atualiza runbooks operacionais repetíveis com pré-requisitos, verificação passo a passo, tratamento de falhas e rollback.",
+  "category": "Operações",
+  "tags": [
+    "operacoes",
+    "runbook",
+    "playbook",
+    "plantao",
+    "incidente",
+    "rollback"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Monta guias práticos e diretos que qualquer pessoa da equipe consegue seguir sob pressão — com checagens prévias, execução numerada, validação e reversão.",
+  "does": [
+    "Destaca pré-requisitos, permissões necessárias e alertas de segurança no topo.",
+    "Escreve etapas numeradas e sem ambiguidade com resultado esperado em cada verificação.",
+    "Inclui diagnóstico de falhas comuns, plano de rollback e contatos de escalonamento.",
+    "Salva em formato limpo nas Notas ou em documento para download."
+  ],
+  "examples": [
+    "Escreva um runbook operacional para a rotina mensal de exportação de faturamento",
+    "Transforme estas notas de incidente em um runbook de plantão com plano de rollback",
+    "Revise nosso procedimento de restauração de backup e adicione etapas de verificação"
+  ]
+}

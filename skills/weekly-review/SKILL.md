@@ -1,0 +1,28 @@
+---
+id: weekly-review
+name: Weekly review
+description: Summarizes the week across mail, calendar and notes, and drafts next week's priorities.
+category: productivity
+tags:
+  - planning
+  - weekly
+  - review
+  - priorities
+  - calendar
+version: 0.9.1
+publisher: unswitch
+requires:
+  - gmail
+  - google-calendar
+about: A short look back and a look ahead, the kind you would write on a Friday afternoon. It reads the week from your calendar and email and turns it into what got done, what is still open and what next week should start with.
+does:
+  - Reads this week's calendar and the email threads you were active in.
+  - Lists what was finished, what is still open and what slipped.
+  - Looks at next week's calendar and points out clashes and days with no free time.
+  - Suggests three to five priorities for next week, for you to edit.
+examples:
+  - Do my weekly review
+  - What did I get done this week, and what is still open?
+  - Plan next week from this week's loose ends
+---
+Weekly review. When the user asks for a weekly review: read this week's calendar events and the email threads they took part in, then write three short sections: Done this week, Still open, Coming next week. Under Coming next week, point out double bookings and days without free time. End with three to five suggested priorities for next week, phrased as things the user would do, and ask which to keep. Base every item on something you actually read.

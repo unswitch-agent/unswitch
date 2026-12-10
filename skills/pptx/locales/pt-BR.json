@@ -1,0 +1,19 @@
+{
+  "name": "Apresentações do PowerPoint (.pptx)",
+  "description": "Estrutura, redige, projeta e extrai apresentações do PowerPoint (.pptx) com temas curados, layouts variados, gráficos e hierarquia visual.",
+  "category": "Documentos e Design",
+  "tags": ["powerpoint", "pptx", "slides", "apresentacao", "pitch", "deck", "office", "tema"],
+  "attribution": "Adaptado de Anthropic Skills (Apache 2.0)",
+  "about": "Transforma briefings, relatórios ou dados em apresentações do PowerPoint (.pptx) estilizadas com temas visuais, layouts variados, gráficos, tabelas, cartões de métricas e notas do apresentador, além de extrair conteúdo de decks existentes.",
+  "does": [
+    "Cria apresentações do PowerPoint (.pptx) editáveis e estilizadas via create_presentation com temas, layouts variados, gráficos, tabelas e notas.",
+    "Aplica estrutura narrativa executiva (princípio da pirâmide, uma mensagem por slide, ritmo claro/escuro e próximos passos).",
+    "Combina decks com paletas do Theme Factory, tipografia segura e gráficos complementares.",
+    "Lê e extrai textos, tabelas e notas do apresentador de arquivos .pptx existentes no sandbox de código."
+  ],
+  "examples": [
+    "Transforme estes resultados trimestrais em uma apresentação executiva estilizada de 8 slides",
+    "Crie um pitch deck em PowerPoint no tema Midnight Executive para o nosso novo produto",
+    "Extraia os pontos principais e notas do arquivo .pptx na minha pasta compartilhada"
+  ]
+}

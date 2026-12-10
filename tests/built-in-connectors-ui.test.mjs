@@ -1,0 +1,280 @@
+import { withWebPolicyOwner } from "./helpers/web-policy-owner.ts";
+import assert from "node:assert/strict";
+import test from "node:test";
+import { JSDOM } from "jsdom";
+import { act, createElement } from "react";
+import { brandCopy } from "../shared/brand.ts";
+import { BUILT_IN_CONNECTORS, BUILT_IN_CONNECTOR_IDS } from "../shared/types.ts";
+import { en } from "../src/locales/en.ts";
+import { connectionRoutes as connectionHandlers } from "../server/routes/connections.ts";
+const connectionRoutes = withWebPolicyOwner(connectionHandlers);
+import { LOCAL_USER, user } from "../server/store/db.ts";
+import { exactWebPermission } from "../server/store/web-permissions.ts";
+
+test("the built-in connector editors expose and revoke every saved scope, including older unlabeled exact grants", async t => {
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/connections", pretendToBeVisual: true });
+  const { window } = dom;
+  for (const key of ["window", "document", "HTMLElement", "HTMLFormElement", "HTMLInputElement", "Node", "NodeFilter", "MutationObserver",
+    "CustomEvent", "Event", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "localStorage"]) {
+    Object.defineProperty(globalThis, key, { configurable: true, value: window[key] });
+  }
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const { createRoot } = await import("react-dom/client");
+  const { MemoryRouter } = await import("react-router");
+  const { BuiltInConnectors } = await import("../src/features/connections/BuiltInConnectors.tsx");
+  const { useApp } = await import("../src/lib/store.ts");
+  const { api } = await import("../src/lib/api.ts");
+
+  t.mock.method(api, "configureWebPermission", async (id, kind, allow, value) => {
+    const res = await connectionRoutes.request(`/connections/built-in/${id}/permissions`, {
+      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind, allow, value }),
+    });
+    assert.equal(res.status, 200);
+    return res.json();
+  });
+  t.mock.method(api, "webPermissionLabels", async id =>
+    (await connectionRoutes.request(`/connections/built-in/${id}/permissions`)).json());
+
+  const query = exactWebPermission("query", "a query from a removed chat");
+  const page = exactWebPermission("page", "https://example.org/exact");
+  const grants = [
+    { kind: "searches" }, query,
+    { kind: "domain", value: "https://all.example" },
+    page,
+  ];
+  const settings = user(LOCAL_USER).settings;
+  user(LOCAL_USER).webPermissionLabels = { ["page:" + page.value]: "https://example.org/exact" };
+  settings.webPermissions = grants;
+  useApp.getState().set({ settings: structuredClone(settings) });
+  const root = createRoot(document.getElementById("root"));
+  t.after(async () => { await act(async () => root.unmount()); window.close(); });
+  await act(async () => root.render(createElement(MemoryRouter, { initialEntries: ["/connections"] }, createElement(BuiltInConnectors))));
+  assert.equal(document.querySelectorAll("a").length, BUILT_IN_CONNECTOR_IDS.length);
+  assert.equal(document.querySelectorAll("button, [role=switch]").length, 0);
+  const click = el => act(async () => { assert.ok(el); el.click(); });
+  const examples = { domain: "https://domain.example", page: "https://page.example/read?q=1", query: "exact search" };
+
+  for (const id of BUILT_IN_CONNECTOR_IDS) {
+    await click(document.querySelector(`a[href="/connections?builtin=${id}"]`));
+    const dialog = document.querySelector("[role=dialog]");
+    assert.ok(dialog);
+    assert.ok(!dialog.textContent.includes(en["schedules.useConnector"]));
+    for (const kind of BUILT_IN_CONNECTORS[id]) {
+      const grant = grants.find(g => g.kind === kind);
+      assert.ok(grant, `Include the new ${kind} scope in this editor test`);
+      const toggle = "value" in grant ? null : [...dialog.querySelectorAll('[role=switch][aria-checked=true]')].find(button => button.getAttribute("aria-label") === en["web.permissions." + kind]);
+      if (toggle) {
+        await click(toggle);
+      } else {
+        const label = kind === "page" ? "https://example.org/exact" : kind === "query" ? grant.value.slice(0, 12) : grant.value;
+        const remove = [...dialog.querySelectorAll("button")].find(b => b.getAttribute("aria-label")?.includes(label));
+        assert.ok(dialog.textContent.includes(label));
+        await click(remove);
+      }
+      assert.ok(!settings.webPermissions.some(p => p.kind === kind), kind);
+      if (toggle) {
+        await click(toggle);
+        assert.ok(settings.webPermissions.some(p => p.kind === kind), kind);
+        await click(toggle);
+      } else {
+        const select = dialog.querySelector("select");
+        if (select) await act(async () => {
+          select.value = kind;
+          select.dispatchEvent(new window.Event("change", { bubbles: true }));
+        });
+        const input = dialog.querySelector("input[required]");
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set.call(input, examples[kind]);
+          input.dispatchEvent(new window.Event("input", { bubbles: true }));
+        });
+        await click(dialog.querySelector("button[type=submit]"));
+        assert.ok(settings.webPermissions.some(p => p.kind === kind), kind);
+        const saved = [...dialog.querySelectorAll("button")].find(b => b.getAttribute("aria-label")?.includes(examples[kind]));
+        await click(saved);
+      }
+      assert.ok(!settings.webPermissions.some(p => p.kind === kind), kind);
+    }
+    await click(dialog.querySelector('button[aria-label="Close"]'));
+  }
+  assert.deepEqual(settings.webPermissions, []);
+});
+
+test("Chat model permissions in Connections displays 4 clear provider-agnostic rules, toggles each independently, and resets cleanly", async t => {
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/connections", pretendToBeVisual: true });
+  const { window } = dom;
+  for (const key of ["window", "document", "HTMLElement", "HTMLFormElement", "HTMLInputElement", "Node", "NodeFilter", "MutationObserver",
+    "CustomEvent", "Event", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "localStorage"]) {
+    Object.defineProperty(globalThis, key, { configurable: true, value: window[key] });
+  }
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const { createRoot } = await import("react-dom/client");
+  const { ModelContextPermissions } = await import("../src/features/connections/ModelContextPermissions.tsx");
+  const { clearModelDisclosureRules, setModelDisclosureRule } = await import("../server/store/model-context.ts");
+
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const pathname = String(url).replace(/^\/api/, "");
+    return connectionRoutes.request(pathname, {
+      method: init?.method ?? "GET",
+      headers: init?.headers,
+      body: init?.body,
+    });
+  });
+
+  setModelDisclosureRule(LOCAL_USER, "tools", "allow");
+  const root = createRoot(document.getElementById("root"));
+  t.after(async () => {
+    clearModelDisclosureRules(LOCAL_USER);
+    await act(async () => root.unmount());
+    window.close();
+  });
+
+  await act(async () => root.render(createElement(ModelContextPermissions)));
+  await act(async () => new Promise(r => setTimeout(r, 20)));
+  assert.ok(document.body.textContent.includes(en["disclosure.modelPermissions"]));
+  assert.ok(!document.body.textContent.includes("OpenAI"), "chat model permissions must not be scoped to a single provider");
+  assert.ok(document.body.textContent.includes(en["disclosure.category.memory"]));
+  assert.ok(document.body.textContent.includes(en["disclosure.category.tools"]));
+  assert.ok(document.body.textContent.includes(en["disclosure.category.files"]));
+  assert.ok(document.body.textContent.includes(en["disclosure.sensitiveCheck"]));
+
+  // "tools" is allow while "memory", "files", and "sensitive" stay ask.
+  const groups = [...document.querySelectorAll('[role=radiogroup]')];
+  assert.equal(groups.length, 4);
+  assert.equal(groups[0].querySelector('[role=radio][value="ask"]').getAttribute("aria-checked"), "true");
+  assert.equal(groups[1].querySelector('[role=radio][value="allow"]').getAttribute("aria-checked"), "true");
+  assert.equal(groups[2].querySelector('[role=radio][value="ask"]').getAttribute("aria-checked"), "true");
+  assert.equal(groups[3].querySelector('[role=radio][value="ask"]').getAttribute("aria-checked"), "true");
+
+  // Toggle "memory" to allow and "sensitive" to trust independently.
+  await act(async () => groups[0].querySelector('[role=radio][value="allow"]').click());
+  await act(async () => new Promise(r => setTimeout(r, 20)));
+  assert.deepEqual(user(LOCAL_USER).settings.modelDisclosure, { tools: "allow", memory: "allow" });
+  await act(async () => groups[3].querySelector('[role=radio][value="trust"]').click());
+  await act(async () => new Promise(r => setTimeout(r, 20)));
+  assert.deepEqual(user(LOCAL_USER).settings.modelDisclosure, { tools: "allow", memory: "allow", sensitive: "trust" });
+
+  // Clicking Reset clears all saved rules back to Ask first.
+  const resetBtn = [...document.querySelectorAll("button")].find(b => b.textContent === en["disclosure.resetAll"]);
+  assert.ok(resetBtn, "expected a Reset to Ask first button when any rule is Always allow");
+  await act(async () => resetBtn.click());
+  await act(async () => new Promise(r => setTimeout(r, 20)));
+  assert.equal(user(LOCAL_USER).settings.modelDisclosure, undefined);
+});
+
+test("StartupSection is read-only (no dead switch) and AdvancedSection reset modal forwards forgetKeys", async t => {
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/settings", pretendToBeVisual: true });
+  const { window } = dom;
+  for (const key of ["window", "document", "HTMLElement", "HTMLFormElement", "HTMLInputElement", "Node", "NodeFilter", "MutationObserver",
+    "CustomEvent", "Event", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "localStorage"]) {
+    Object.defineProperty(globalThis, key, { configurable: true, value: window[key] });
+  }
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const { createRoot } = await import("react-dom/client");
+  const { MemoryRouter } = await import("react-router");
+  const { Tooltip } = await import("radix-ui");
+  const { StartupSection } = await import("../src/features/settings/sections/StartupSection.tsx");
+  const { AdvancedSection } = await import("../src/features/settings/sections/AdvancedSection.tsx");
+  const { api } = await import("../src/lib/api.ts");
+
+  t.mock.method(api, "autostart", async () => ({
+    available: false,
+    enabled: false,
+    code: "managed-in-macos",
+    reason: "Managed in macOS Login Items",
+  }));
+  const resetCalls = [];
+  t.mock.method(api, "reset", async (forgetKeys) => {
+    resetCalls.push(forgetKeys);
+    return undefined;
+  });
+
+  const root = createRoot(document.getElementById("root"));
+  t.after(async () => { await act(async () => root.unmount()); window.close(); });
+
+  await act(async () => root.render(createElement(Tooltip.Provider, null, createElement(MemoryRouter, null, createElement(StartupSection)))));
+  await act(async () => new Promise(r => setTimeout(r, 20)));
+  assert.equal(document.querySelectorAll("[role=switch]").length, 0, "StartupSection must not render a dead disabled switch");
+  assert.ok(document.body.textContent.includes(en["settings.startup.reason.managed-in-macos"]));
+
+  const copied = [];
+  Object.defineProperty(window.navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: async (txt) => { copied.push(txt); } },
+  });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: window.navigator });
+
+  for (const width of [1280, 375]) {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+    await act(async () => root.render(createElement(Tooltip.Provider, null, createElement(MemoryRouter, null, createElement(AdvancedSection)))));
+    await act(async () => new Promise(r => setTimeout(r, 20)));
+    assert.ok(document.body.textContent.includes(en["settings.advanced.uninstallTitle"].replace("{brand}", brandCopy("en").name)));
+    assert.ok(document.body.textContent.includes("--purge-data"));
+    assert.ok(document.body.textContent.includes("unswitch uninstall"));
+  }
+  const copyUninstallBtn = document.querySelector(`button[aria-label="${en["settings.advanced.copyUninstall"]}"]`);
+  assert.ok(copyUninstallBtn, "expected copy uninstall command button");
+  await act(async () => copyUninstallBtn.click());
+  assert.deepEqual(copied, ["unswitch uninstall"]);
+
+  const startOver = [...document.querySelectorAll("button")].find(b => b.textContent === en["settings.advanced.startOver"]);
+  assert.ok(startOver);
+  await act(async () => startOver.click());
+  const dialog = document.querySelector("[role=dialog]");
+  assert.ok(dialog);
+  const checkbox = dialog.querySelector('input[type="checkbox"]');
+  assert.ok(checkbox);
+  await act(async () => checkbox.click());
+  const confirmBtn = [...dialog.querySelectorAll("button")].find(b => b.textContent === en["settings.advanced.startOver"]);
+  assert.ok(confirmBtn);
+  await act(async () => confirmBtn.click());
+  assert.deepEqual(resetCalls, [true]);
+});
+
+test("SpeechPlayer.stopDeviceVoice detaches handlers before cancel() so canceled/interrupted never emits onProblem", async t => {
+  const { SpeechPlayer } = await import("../src/features/voice/player.ts");
+  const problems = [];
+  const origWindow = globalThis.window;
+  const origUtterance = globalThis.SpeechSynthesisUtterance;
+  let activeUtterance = null;
+  class FakeUtterance {
+    constructor(text) {
+      this.text = text;
+      this.voice = null;
+      this.lang = "";
+      this.onend = null;
+      this.onerror = null;
+    }
+  }
+  const fakeVoice = { lang: "en-US", localService: true, name: "Samantha", default: true };
+  Object.defineProperty(globalThis, "SpeechSynthesisUtterance", { configurable: true, writable: true, value: FakeUtterance });
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    writable: true,
+    value: {
+      speechSynthesis: {
+        getVoices: () => [fakeVoice],
+        speak: (u) => { activeUtterance = u; },
+        cancel: () => { activeUtterance?.onerror?.({ error: "canceled" }); },
+      },
+    },
+  });
+  t.after(() => {
+    if (origWindow === undefined) delete globalThis.window;
+    else Object.defineProperty(globalThis, "window", { configurable: true, writable: true, value: origWindow });
+    if (origUtterance === undefined) delete globalThis.SpeechSynthesisUtterance;
+    else Object.defineProperty(globalThis, "SpeechSynthesisUtterance", { configurable: true, writable: true, value: origUtterance });
+  });
+
+  const player = new SpeechPlayer(
+    {},
+    () => "",
+    { onSentence: () => undefined, onIdle: () => undefined, onProblem: (msg) => problems.push(msg) },
+    "none",
+    () => "en",
+  );
+  player.enqueue("Allow this action?", "en");
+  await new Promise((r) => setTimeout(r, 20));
+  player.stop();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(problems, []);
+});

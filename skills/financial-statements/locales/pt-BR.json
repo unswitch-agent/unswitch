@@ -1,0 +1,26 @@
+{
+  "name": "Demonstrativos financeiros",
+  "description": "Prepara DRE, balanço patrimonial e fluxo de caixa com comparações entre períodos e comentários de variação.",
+  "category": "Finanças e Contabilidade",
+  "tags": [
+    "financas",
+    "dre",
+    "balanco",
+    "fluxo de caixa",
+    "contabilidade",
+    "relatorio"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Estrutura demonstrativos financeiros a partir de balancetes, planilhas ou sistemas contábeis, com subtotais claros, comparações periódicas e análise executiva.",
+  "does": [
+    "Monta DRE, balanço patrimonial e fluxo de caixa a partir de arquivos ou dados contábeis.",
+    "Calcula margens, variações entre períodos e comparativos orçado vs. realizado.",
+    "Confere conciliações contábeis básicas (ativo = passivo + patrimônio líquido).",
+    "Gera relatórios em Word/PDF ou planilhas Excel prontos para revisão."
+  ],
+  "examples": [
+    "Monte uma DRE do Q3 e resumo de variações a partir deste balancete CSV",
+    "Compare o balanço patrimonial do Q2 com o Q3 destacando os principais índices",
+    "Redija um resumo executivo financeiro com base nos nossos números mensais"
+  ]
+}

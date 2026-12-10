@@ -1,0 +1,33 @@
+import { cn } from "@/design/ui";
+import { useT } from "@/lib/i18n";
+import { useApp } from "@/lib/store";
+import { CircleAlert, CircleCheck, X } from "lucide-react";
+
+export function Toasts() {
+  const t = useT();
+  const toasts = useApp((s) => s.toasts);
+  const dismiss = useApp((s) => s.dismissToast);
+  return (
+    <div aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-0 z-[90] flex flex-col items-center gap-2 px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+      {toasts.map((item) => (
+        <div
+          key={item.id}
+          role="status"
+          className="pointer-events-auto flex max-w-md animate-rise items-center gap-2.5 rounded-2xl border border-line bg-raised py-2.5 pr-2 pl-3.5 text-sm text-ink shadow-float"
+        >
+          {item.tone === "bad" && <CircleAlert className="size-4 shrink-0 text-bad" aria-hidden />}
+          {item.tone === "ok" && <CircleCheck className="size-4 shrink-0 text-ok" aria-hidden />}
+          <span className={cn("min-w-0 flex-1")}>{item.text}</span>
+          <button
+            type="button"
+            aria-label={t("common.dismiss")}
+            onClick={() => dismiss(item.id)}
+            className="grid size-7 shrink-0 place-items-center rounded-lg text-ink-3 hover:bg-hover hover:text-ink"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}

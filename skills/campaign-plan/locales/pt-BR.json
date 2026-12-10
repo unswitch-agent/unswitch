@@ -1,0 +1,27 @@
+{
+  "name": "Planejamento de campanhas",
+  "description": "Cria um plano completo de campanha de marketing com objetivos, público-alvo, pilares de mensagem, canais, cronograma e KPIs.",
+  "category": "Marketing",
+  "tags": [
+    "marketing",
+    "campanha",
+    "lancamento",
+    "gtm",
+    "canais",
+    "calendario",
+    "kpis"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Transforma um lançamento, ação sazonal ou meta de geração de demanda em um briefing executável com mensagens, canais, entregáveis e plano de mensuração.",
+  "does": [
+    "Define objetivos, segmentos de público-alvo (ICP) e proposta de valor central.",
+    "Mapeia mix de canais, lista de peças necessárias e calendário semanal.",
+    "Estabelece KPIs principais, alocação de orçamento e pontos de atenção.",
+    "Entrega o plano pronto no chat ou em Word/PDF e cronograma Excel."
+  ],
+  "examples": [
+    "Crie um plano de campanha de lançamento de 6 semanas para nosso novo aplicativo",
+    "Monte um briefing de geração de leads no Q4 focado em líderes financeiros",
+    "Transforme estas anotações de lançamento em um plano de canais e calendário"
+  ]
+}

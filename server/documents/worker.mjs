@@ -1,0 +1,66 @@
+// Offline OS-confined document rendering & PDF text-extraction worker (DOCX, XLSX, PPTX, PDF).
+// Runs as a plain-ESM child process under `(deny default)` + `(deny network*)` + `(deny process-fork)`
+// with zero writable filesystem locations.
+
+import { attachJsonLineReader, encodeJsonLine } from "../workers/framing.mjs";
+import { extractPdfTextFromBytes, MAX_PDF_EXTRACT_BYTES } from "./pdf-extract.mjs";
+import { renderOffice } from "./renderer.mjs";
+
+// Keep stdout exclusively for framed JSON replies; route any library console output to stderr.
+const rawStdoutWrite = process.stdout.write.bind(process.stdout);
+console.log = (...args) => console.error(...args);
+console.info = (...args) => console.error(...args);
+console.debug = (...args) => console.error(...args);
+
+process.on("SIGUSR1", () => {});
+
+const MAX_RENDER_FRAME_BYTES = 4 * 1024 * 1024;
+const MAX_WORKER_FRAME_BYTES = 32 * 1024 * 1024;
+const MAX_PDF_BASE64_CHARS = Math.ceil(MAX_PDF_EXTRACT_BYTES / 3) * 4 + 4;
+
+let handled = false;
+function reply(frame) {
+  rawStdoutWrite(encodeJsonLine(frame), () => process.exit(0));
+}
+
+attachJsonLineReader(
+  process.stdin,
+  (line) => {
+    if (handled) return;
+    handled = true;
+    void (async () => {
+      try {
+        const msg = JSON.parse(line);
+        if (!msg || typeof msg !== "object") throw new Error("Invalid document worker request.");
+        if (msg.op === "extract-pdf") {
+          if (typeof msg.base64 !== "string" || msg.base64.length > MAX_PDF_BASE64_CHARS) {
+            reply({ ok: false, code: "too-large", error: "This PDF exceeds the 20 MB text-extraction limit." });
+            return;
+          }
+          const bytes = Buffer.from(msg.base64, "base64");
+          const result = await extractPdfTextFromBytes(bytes, {
+            startPage: msg.startPage,
+            endPage: msg.endPage,
+            maxChars: msg.maxChars,
+          });
+          reply({ ok: true, result });
+          return;
+        }
+        if (Buffer.byteLength(line, "utf8") > MAX_RENDER_FRAME_BYTES) {
+          throw new Error("Document content exceeds the 2 MiB limit.");
+        }
+        const bytes = await renderOffice(msg.source, msg.format, typeof msg.author === "string" ? msg.author : undefined);
+        reply({ ok: true, base64: bytes.toString("base64") });
+      } catch (err) {
+        reply({ ok: false, error: err instanceof Error ? err.message : String(err) });
+      }
+    })();
+  },
+  {
+    maxFrameBytes: MAX_WORKER_FRAME_BYTES,
+    onOverflow: () => reply({ ok: false, error: "Document input exceeds the maximum allowed size." }),
+    onEnd: () => {
+      if (!handled) process.exit(1);
+    },
+  },
+);

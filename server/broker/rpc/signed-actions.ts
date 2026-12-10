@@ -1,0 +1,385 @@
+// Broker-side signed browser request verification, deferred signed-action commits,
+// one-time MCP/iCloud-Drive enrollment tokens, and launcher HMAC pairing RPCs.
+
+import { createHash, randomUUID } from "node:crypto";
+import type { Duplex } from "node:stream";
+import type { AppId } from "../../../shared/types.ts";
+import { connectorWebTargets } from "../../../shared/web-policy.ts";
+import type { DisclosureReviewer } from "../../disclosure/service.ts";
+import { isCanonicalApiPath } from "../../security/gate-helpers.ts";
+import { checkedMcpUrl } from "../../security/mcp-url.ts";
+import type { WebPolicyCommit } from "../../security/web-policy-ops.ts";
+import type { EncryptedVaultStore } from "../../store/credentials.ts";
+import type { BrowserSessions } from "../browser-sessions.ts";
+import type { DirectAccounts } from "../direct-accounts.ts";
+import { sameSecret } from "../protocol.ts";
+import type { TailscaleHttpsManager } from "../tailscale.ts";
+import type { BrokerWebPolicyOwner } from "../web-policy-owner.ts";
+
+const EMPTY_BODY_HASH = createHash("sha256").update("").digest("hex");
+
+type DeferredActionResult = {
+  webCommit?: WebPolicyCommit;
+  webError?: string;
+  driveUninstallToken?: string;
+  mcpEnrollToken?: string;
+  invitation?: string;
+  invitationOrigin?: string;
+};
+
+export interface SignedActionDeps {
+  vault: EncryptedVaultStore;
+  sessions: BrowserSessions;
+  direct: DirectAccounts;
+  reviewer: DisclosureReviewer;
+  webPolicy: BrokerWebPolicyOwner;
+  tailscale?: TailscaleHttpsManager;
+  activeHttpsOrigin: () => string | null;
+}
+
+export class BrokerSignedActionGate {
+  private signedCommitResetGen = 0;
+  private signedCommits = new Map<
+    string,
+    {
+      expires: number;
+      sessionId?: string;
+      resetGen: number;
+      channel: Duplex;
+      run: () => DeferredActionResult;
+    }
+  >();
+  private pendingDriveUninstalls = new Map<string, number>();
+  private pendingMcpEnrollments = new Map<string, { url: string; expires: number; channel: Duplex }>();
+
+  constructor(private readonly deps: SignedActionDeps) {}
+
+  resetAll(): void {
+    this.signedCommitResetGen++;
+    this.signedCommits.clear();
+    this.pendingDriveUninstalls.clear();
+    this.pendingMcpEnrollments.clear();
+  }
+
+  clearPairing(): void {
+    this.signedCommitResetGen++;
+    this.signedCommits.clear();
+    this.deps.sessions.clearPairingTokens();
+  }
+
+  cleanupChannel(channel: Duplex): void {
+    for (const [token, entry] of this.signedCommits) {
+      if (entry.channel === channel) this.signedCommits.delete(token);
+    }
+    for (const [token, entry] of this.pendingMcpEnrollments) {
+      if (entry.channel === channel) this.pendingMcpEnrollments.delete(token);
+    }
+  }
+
+  pruneRevokedSignedCommits(): void {
+    const now = Date.now();
+    for (const [token, entry] of this.signedCommits) {
+      if (
+        entry.expires <= now ||
+        entry.resetGen !== this.signedCommitResetGen ||
+        (entry.sessionId && !this.deps.sessions.hasLiveSession(entry.sessionId))
+      ) {
+        this.signedCommits.delete(token);
+      }
+    }
+  }
+
+  consumeMcpEnrollment(enrollToken: string, channel: Duplex, canonicalUrl: string): boolean {
+    const now = Date.now();
+    for (const [tok, entry] of this.pendingMcpEnrollments) {
+      if (entry.expires <= now) this.pendingMcpEnrollments.delete(tok);
+    }
+    if (!enrollToken) return false;
+    for (const [tok, entry] of this.pendingMcpEnrollments) {
+      if (entry.channel === channel && entry.expires > now && sameSecret(tok, enrollToken) && entry.url === canonicalUrl) {
+        this.pendingMcpEnrollments.delete(tok);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  consumeDriveUninstall(uninstallToken: string): boolean {
+    const now = Date.now();
+    for (const [tok, exp] of this.pendingDriveUninstalls) {
+      if (exp <= now) this.pendingDriveUninstalls.delete(tok);
+    }
+    if (!uninstallToken) return false;
+    for (const [tok, exp] of this.pendingDriveUninstalls) {
+      if (exp > now && sameSecret(tok, uninstallToken)) {
+        this.pendingDriveUninstalls.delete(tok);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  verifyRequest(params: Record<string, unknown>, channel: Duplex) {
+    const target = String(params.target);
+    if (!target.startsWith("/") || target.startsWith("//") || target.includes("\\") || !isCanonicalApiPath(target)) {
+      return { valid: false, extended: false };
+    }
+    const verified = this.deps.sessions.verifyRequest(
+      String(params.cookieToken),
+      String(params.challenge),
+      String(params.origin),
+      String(params.method),
+      target,
+      String(params.digest),
+      String(params.mac),
+      params.transport === "https" || params.transport === "http" ? params.transport : undefined,
+    );
+    if (!verified.valid) {
+      return { valid: false, extended: false, ...(verified.reason ? { reason: verified.reason } : {}) };
+    }
+    const verifiedPublic = { valid: verified.valid, extended: verified.extended };
+    let pathname = "";
+    try {
+      pathname = new URL(target, "http://localhost").pathname;
+    } catch {
+      return { valid: false, extended: false };
+    }
+    const isMcpEnroll =
+      (params.method === "POST" && pathname === "/api/mcp/servers") ||
+      (params.method === "PATCH" && /^\/api\/mcp\/servers\/[A-Za-z0-9_-]{1,80}$/.test(pathname));
+    const maxSignedBytes = isMcpEnroll ? 65_536 : 16_384;
+    const hasVerifiedBody =
+      typeof params.signedBody === "string" &&
+      Buffer.byteLength(params.signedBody) <= maxSignedBytes &&
+      createHash("sha256").update(params.signedBody).digest("hex") === params.digest;
+
+    let deferredAction: (() => DeferredActionResult) | undefined;
+
+    if (hasVerifiedBody && isMcpEnroll) {
+      try {
+        const parsed = JSON.parse(params.signedBody as string) as Record<string, unknown>;
+        if (
+          parsed &&
+          typeof parsed === "object" &&
+          !Array.isArray(parsed) &&
+          typeof parsed.url === "string" &&
+          parsed.url.trim() &&
+          (parsed.transport === undefined || parsed.transport === "http")
+        ) {
+          const canonicalUrl = checkedMcpUrl(parsed.url.trim()).href;
+          deferredAction = () => {
+            const now = Date.now();
+            for (const [tok, entry] of this.pendingMcpEnrollments) {
+              if (entry.expires <= now) this.pendingMcpEnrollments.delete(tok);
+            }
+            if (this.pendingMcpEnrollments.size >= 32) {
+              const oldest = this.pendingMcpEnrollments.keys().next().value;
+              if (oldest !== undefined) this.pendingMcpEnrollments.delete(oldest);
+            }
+            const mcpEnrollToken = randomUUID();
+            this.pendingMcpEnrollments.set(mcpEnrollToken, {
+              url: canonicalUrl,
+              expires: now + 30_000,
+              channel,
+            });
+            return { mcpEnrollToken };
+          };
+        }
+      } catch {
+        // Invalid JSON or URL will be rejected cleanly by the route handler.
+      }
+    } else if (
+      pathname.startsWith("/api/connections/built-in/") &&
+      (params.method === "PATCH" || params.method === "DELETE")
+    ) {
+      if (!hasVerifiedBody && params.digest !== EMPTY_BODY_HASH) {
+        return { ...verifiedPublic, webError: "Invalid signed policy update." };
+      }
+      const methodStr = String(params.method);
+      const rawBody = hasVerifiedBody ? String(params.signedBody) : "";
+      deferredAction = () => this.deps.webPolicy.editWebPolicy(methodStr, pathname, rawBody) ?? {};
+    } else if (hasVerifiedBody && params.method === "POST") {
+      if (pathname === "/api/reset") {
+        const raw = params.signedBody as string;
+        let okResetBody = raw.trim() === "";
+        if (!okResetBody) {
+          try {
+            const parsed = JSON.parse(raw);
+            okResetBody = Boolean(parsed && typeof parsed === "object" && !Array.isArray(parsed));
+          } catch {
+            okResetBody = false;
+          }
+        }
+        if (okResetBody) {
+          deferredAction = () => {
+            this.deps.webPolicy.resetWebPolicies();
+            return {};
+          };
+        }
+      } else if (pathname === "/api/session/pair") {
+        const raw = (params.signedBody as string).trim();
+        let pairTarget: "tailscale" | "local" | null = "tailscale";
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw) as unknown;
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+              pairTarget = null;
+            } else {
+              const rec = parsed as Record<string, unknown>;
+              if (
+                Object.keys(rec).some((k) => k !== "target") ||
+                (rec.target !== undefined && rec.target !== "tailscale" && rec.target !== "local")
+              ) {
+                pairTarget = null;
+              } else if (rec.target === "local") {
+                pairTarget = "local";
+              }
+            }
+          } catch {
+            pairTarget = null;
+          }
+        }
+        if (pairTarget) {
+          deferredAction = () => {
+            if (pairTarget === "local") {
+              return { invitation: this.deps.sessions.mintPairingToken(60_000, verified.sessionId) };
+            }
+            const origin = this.deps.activeHttpsOrigin();
+            if (!origin) return { webError: "Tailscale is not ready yet." };
+            return {
+              invitation: this.deps.sessions.mintPairingToken(60_000, verified.sessionId),
+              invitationOrigin: origin,
+            };
+          };
+        }
+      } else if (/^\/api\/chats\/[a-zA-Z0-9_-]+\/decisions$/.test(pathname)) {
+        const digestStr = String(params.digest);
+        const rawBody = params.signedBody as string;
+        deferredAction = () => {
+          const observed = this.deps.webPolicy.webApprovals.observeDecisionOutcome(pathname, digestStr, rawBody);
+          if (!observed) return {};
+          if (observed.scope) {
+            if (!this.deps.webPolicy.saveScope(observed.scope, true)) {
+              return { webError: "Too many saved web permissions. Remove one before adding another." };
+            }
+            observed.commit();
+            return { webCommit: this.deps.webPolicy.committedWebState(observed.display) };
+          }
+          if (observed.trustDisclosure) {
+            if (!this.deps.webPolicy.saveWebDisclosure(observed.trustDisclosure, "trust")) {
+              return { webError: "Could not save web disclosure permission." };
+            }
+            observed.commit();
+            return { webCommit: this.deps.webPolicy.committedWebState() };
+          }
+          observed.commit();
+          return {};
+        };
+      }
+    } else if (!hasVerifiedBody && params.method === "POST" && pathname === "/api/reset" && params.digest === EMPTY_BODY_HASH) {
+      deferredAction = () => {
+        this.deps.webPolicy.resetWebPolicies();
+        return {};
+      };
+    } else if (params.method === "DELETE" && params.digest === EMPTY_BODY_HASH) {
+      const app = /^\/api\/connections\/([a-z-]+)\/installation$/.exec(pathname)?.[1] as AppId;
+      if (app && Object.hasOwn(connectorWebTargets, app)) {
+        deferredAction = () => {
+          if (this.deps.vault.locked) return { webError: "Unlock the vault before changing connector protection." };
+          if (app === "icloud-drive" && this.deps.direct.directListPublicAccounts("icloud-drive").length > 0) {
+            // Defer dropping iCloud Drive web protection until host confirmation removes its folder grants.
+            const now = Date.now();
+            for (const [tok, exp] of this.pendingDriveUninstalls) {
+              if (exp <= now) this.pendingDriveUninstalls.delete(tok);
+            }
+            if (this.pendingDriveUninstalls.size >= 16) {
+              const oldest = this.pendingDriveUninstalls.keys().next().value;
+              if (oldest !== undefined) this.pendingDriveUninstalls.delete(oldest);
+            }
+            const driveUninstallToken = randomUUID();
+            this.pendingDriveUninstalls.set(driveUninstallToken, now + 120_000);
+            return { driveUninstallToken };
+          }
+          this.deps.webPolicy.unprotectInstalled(app);
+          return { webCommit: this.deps.webPolicy.committedWebState() };
+        };
+      }
+    } else if (params.method === "POST" && pathname === "/api/settings/disclosure-model" && params.digest === EMPTY_BODY_HASH) {
+      deferredAction = () => {
+        this.deps.reviewer.prepare(true);
+        return {};
+      };
+    }
+
+    if (!deferredAction) return verifiedPublic;
+    if (params.deferCommit === true) {
+      const now = Date.now();
+      this.pruneRevokedSignedCommits();
+      if (this.signedCommits.size >= 128) {
+        const oldest = this.signedCommits.keys().next().value;
+        if (oldest !== undefined) this.signedCommits.delete(oldest);
+      }
+      const signedCommitToken = randomUUID();
+      this.signedCommits.set(signedCommitToken, {
+        expires: now + (pathname === "/api/reset" ? 5 * 60_000 : pathname === "/api/session/pair" ? 90_000 : 30_000),
+        sessionId: verified.sessionId,
+        resetGen: this.signedCommitResetGen,
+        channel,
+        run: deferredAction,
+      });
+      return { ...verifiedPublic, signedCommitToken };
+    }
+    return { ...verifiedPublic, ...deferredAction() };
+  }
+
+  commitSignedAction(token: string, channel: Duplex) {
+    const entry = token ? this.signedCommits.get(token) : undefined;
+    if (!entry || entry.channel !== channel) return { committed: false };
+    this.signedCommits.delete(token);
+    if (entry.expires <= Date.now() || entry.resetGen !== this.signedCommitResetGen) {
+      return { committed: false };
+    }
+    if (entry.sessionId && !this.deps.sessions.hasLiveSession(entry.sessionId)) return { committed: false };
+    return { ...entry.run(), committed: true };
+  }
+
+  discardSignedAction(token: string, channel: Duplex): boolean {
+    if (token && this.signedCommits.get(token)?.channel === channel) this.signedCommits.delete(token);
+    return true;
+  }
+
+  async verifyLauncher(params: Record<string, unknown>) {
+    const nonce = String(params.nonce ?? "");
+    const proof = String(params.proof ?? "");
+    const shouldMint = params.mint !== false;
+    const origin = typeof params.origin === "string" ? params.origin : undefined;
+    if (params.target === "network" && shouldMint) {
+      const auth = this.deps.sessions.verifyLauncherChallenge(nonce, proof, true);
+      if (!auth.ok) return auth;
+      const ts = this.deps.tailscale
+        ? await this.deps.tailscale.prepare()
+        : {
+            ready: false as const,
+            code: "not_installed" as const,
+            actionUrl: "https://tailscale.com/download",
+            error: "Install Tailscale on this computer and sign in to generate remote pairing links.",
+          };
+      if (!ts.ready) {
+        return {
+          ok: false,
+          status: 409,
+          error: ts.error,
+          code: ts.code,
+          ...(ts.actionUrl ? { actionUrl: ts.actionUrl } : {}),
+          ...(ts.command ? { command: ts.command } : {}),
+          ...(ts.dnsName ? { dnsName: ts.dnsName } : {}),
+        };
+      }
+      return {
+        ...this.deps.sessions.mintLauncherReply(auth.nonce, true, origin, ts.origin),
+        proxyConfig: ts.proxyConfig,
+      };
+    }
+    return this.deps.sessions.verifyLauncherPair(nonce, proof, shouldMint, origin);
+  }
+}

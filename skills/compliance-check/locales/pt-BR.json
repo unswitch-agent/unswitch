@@ -1,0 +1,26 @@
+{
+  "name": "Verificação de conformidade",
+  "description": "Avalia recursos de produto, campanhas ou fluxos com fornecedores quanto a privacidade, requisitos regulatórios e lacunas de política.",
+  "category": "Jurídico e Conformidade",
+  "tags": [
+    "juridico",
+    "conformidade",
+    "compliance",
+    "lgpd",
+    "gdpr",
+    "privacidade"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Realiza uma triagem estruturada pré-lançamento cobrindo proteção de dados (LGPD, GDPR, CCPA), consentimento, retenção e compartilhamento com terceiros (não constitui parecer jurídico).",
+  "does": [
+    "Mapeia fluxos de dados pessoais/sensíveis, armazenamento e operadores terceiros.",
+    "Identifica requisitos aplicáveis de privacidade, consentimento, marketing e setor.",
+    "Gera um checklist priorizado de adequação e aprovações necessárias.",
+    "Sinaliza pontos que exigem validação formal de advogados especializados."
+  ],
+  "examples": [
+    "Faça uma verificação de privacidade no plano de adicionar gravação de sessão no app",
+    "Quais pontos de LGPD e GDPR se aplicam a este novo recurso de exportação de dados?",
+    "Monte um checklist de conformidade pré-lançamento para nossa campanha de e-mail"
+  ]
+}

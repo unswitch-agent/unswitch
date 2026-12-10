@@ -1,0 +1,18 @@
+{
+  "name": "Oura Ring",
+  "description": "Lê Prontidão, fases do sono, atividade, FC, estresse, resiliência, SpO2 e VO2 máximo do Oura Ring.",
+  "category": "Saúde e Fitness",
+  "about": "Sua conexão vai direto deste computador à Oura, sem serviços intermediários. Os dados aprovados são enviados ao provedor de modelo de IA escolhido e salvos no histórico local.",
+  "does": [
+    "Busca pontuações diárias de Prontidão, Sono e Atividade.",
+    "Lê fases do sono, eficiência, menor FC e VFC média.",
+    "Lista treinos, sessões e resumos diários de frequência cardíaca.",
+    "Acompanha estresse, resiliência, SpO2, VO2 máximo e tags."
+  ],
+  "examples": [
+    "Como estiveram minha Prontidão e meu Sono no Oura nos últimos 7 dias?",
+    "Compare meu sono profundo, REM e VFC desta semana com a semana passada",
+    "Mostre um gráfico da minha prontidão, estresse diurno e resiliência no último mês"
+  ],
+  "adds": "Adiciona seis ferramentas somente leitura do Oura Ring."
+}

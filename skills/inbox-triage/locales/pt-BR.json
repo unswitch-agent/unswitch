@@ -1,0 +1,18 @@
+{
+  "name": "Triagem da caixa de entrada",
+  "description": "Organiza e-mails novos entre o que precisa de resposta, o que pode esperar e o que é só leitura.",
+  "category": "Produtividade e Comunicação",
+  "tags": ["email", "caixa de entrada", "triagem", "respostas"],
+  "about": "Uma rotina para dar conta da caixa de entrada rapidamente. Em vez de uma lista longa de assuntos, você recebe três grupos curtos, com o motivo de cada mensagem estar ali e um próximo passo sugerido para as que precisam de você.",
+  "does": [
+    "Lê seus e-mails não lidos e recentes. Não abre anexos, a menos que você peça.",
+    "Agrupa as mensagens em: precisa de resposta sua, pode esperar e só para leitura.",
+    "Para cada mensagem que precisa de resposta, mostra quem está esperando, o que pediu e até quando.",
+    "Oferece redigir rascunhos de resposta. Nada é enviado, arquivado ou excluído sem o seu OK."
+  ],
+  "examples": [
+    "Faça a triagem da minha caixa de entrada",
+    "O que precisa da minha resposta hoje?",
+    "Organize os e-mails desta manhã e rascunhe as duas respostas mais urgentes"
+  ]
+}

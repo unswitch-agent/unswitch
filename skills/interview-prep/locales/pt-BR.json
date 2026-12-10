@@ -1,0 +1,26 @@
+{
+  "name": "Planejamento de entrevistas e scorecards",
+  "description": "Cria roteiros estruturados de entrevista com perguntas comportamentais por competência, aprofundamentos e critérios de avaliação.",
+  "category": "Recursos Humanos",
+  "tags": [
+    "rh",
+    "contratacao",
+    "entrevista",
+    "scorecard",
+    "rubrica",
+    "recrutamento"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Padroniza entrevistas ligadas às competências reais da vaga para que cada avaliador julgue com critérios objetivos e consistentes.",
+  "does": [
+    "Distribui competências pelas etapas sem repetir perguntas entre entrevistadores.",
+    "Escreve perguntas comportamentais com sondagens e sinais claros de forte vs. fraco desempenho.",
+    "Monta scorecards objetivos para calibração do comitê de contratação.",
+    "Entrega o guia completo em documento Word/PDF ou nas suas Notas."
+  ],
+  "examples": [
+    "Crie um plano de entrevista em 4 etapas e scorecard para Designer de Produto Sênior",
+    "Escreva perguntas comportamentais e rubrica para uma vaga de gerente de engenharia",
+    "Monte um roteiro de 45 minutos para a entrevista inicial com base nesta descrição de vaga"
+  ]
+}

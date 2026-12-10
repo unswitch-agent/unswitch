@@ -1,0 +1,26 @@
+{
+  "name": "Briefing jurídico e status de contratos",
+  "description": "Compila briefings jurídicos estruturados — resumo diário, síntese de tema, status de contratos de fornecedores ou briefing de incidente.",
+  "category": "Jurídico e Conformidade",
+  "tags": [
+    "juridico",
+    "briefing",
+    "fornecedores",
+    "renovacoes",
+    "contratos",
+    "resumo"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Consolida e-mails, notas, contratos e prazos (ou informações coladas no chat) em um briefing jurídico claro com pendências, renovações e próximos passos.",
+  "does": [
+    "Monta resumos jurídicos diários, briefings temáticos ou status de contratos de fornecedores.",
+    "Destaca datas de renovação, prazos de aviso prévio e documentos pendentes (DPA/NDA).",
+    "Separa fatos verificados de dúvidas que exigem validação jurídica.",
+    "Entrega o briefing pronto em chat ou como documento para download."
+  ],
+  "examples": [
+    "Resuma o status dos nossos contratos ativos e prazos de renovação com a Acme Corp",
+    "Prepare um briefing jurídico curto sobre estas três escalações contratuais",
+    "Redija um briefing interno de incidente a partir desta linha do tempo"
+  ]
+}

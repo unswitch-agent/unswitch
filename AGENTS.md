@@ -1,0 +1,39 @@
+# Unswitch contributor guide
+
+Use deterministic checks and canonical registries as the primary guardrail. Read code, run the harness, and keep new rules executable wherever possible.
+
+## Harness First
+
+Run before finishing any change:
+
+- `npm run check` (`oxlint`, AST/architecture/security/permission-ownership checks via `scripts/check-invariants.ts`, `check-locales` 140-char UI copy & overlay audit, `tsc`, `tsconfig.strict-core.json`, `knip`) — run inside the sandbox.
+- `npm run build:reviewer` and `npm run build` — run inside the sandbox.
+- `npm test` — **always run outside the sandbox (`BypassSandbox: true`)**. The full suite spawns real OS-confined child processes (macOS Seatbelt `sandbox-exec` / Linux `bwrap`), Gondolin guest VMs, and local loopback HTTP/SMTP/IMAP test servers; running `npm test` inside an outer sandbox stalls or fails on nested confinement and blocked loopback binds. Pure unit/UI tests that do not spawn OS sandboxes or sockets (e.g. `static-invariants.test.ts`, `consent-consistency.test.ts`, `consent-card-matrix-ui.test.mjs`) may be run targeted inside the sandbox while iterating, then run full `npm test` directly outside the sandbox.
+
+Never bypass static checks with `as any`, `as never`, `@ts-ignore`/`@ts-expect-error`/`@ts-nocheck`, `eslint-disable`/`oxlint-disable`, or undocumented empty `catch {}`.
+
+## Zero PII & Synthetic Fixtures Only
+
+Never commit real personal email addresses, personal domains, real OAuth/Composio connected-account IDs or handles (`ca_*`, `*_xxxx-yyyy`), real Gmail/Outlook message IDs, real bank/card identifiers, or raw screenshots/logs from personal accounts into code, tests, fixtures, comments, or docs. Always use RFC 2606 reserved domains (`@example.test`, `@example.com`, `@example.org`, `*.example`) and clearly synthetic IDs (`ca_gmail_primary`, `msg_fixture_0001`). This invariant is enforced deterministically by `scripts/check-invariants.ts` (`no-pii-in-repo`).
+
+## Where to Register
+
+| Concern | Canonical Owner / Registry |
+|---|---|
+| Security & permission settings | `server/store/permission-commit.ts`, `scripts/permission-ownership-check.ts` |
+| Reusable consents & approval UI | `shared/consent-registry.ts`, `src/features/connections/consentControls.ts`, `src/features/chat/approvalPresentation.ts` |
+| Built-in apps & connectors | `shared/types/policy-primitives.ts`, `server/store/seed.ts`, `server/connectors/composio/toolkits.ts`, `server/connectors/direct/index.ts` |
+| Built-in plugins & scheduled defaults | `shared/capabilities.ts`, `shared/scheduled-connectors.ts`, `plugins/index.ts`, `src/app/plugins.ts` |
+| Host-writable file & Note types | `server/files/rules.mjs` (refuse scripts, dotfiles, build/agent configs on host; keep inside guest) |
+| macOS sandbox profiles | `server/security/process-sandbox.ts` (`ALL_MAC_PROFILES`) |
+| User-facing help & settings docs | `skills/unswitch-guide/` (`SKILL.md`, `references/`, `locales/pt-BR.json`) |
+
+## Human-Judgment Rules
+
+- **Desktop and mobile UI**: Verify every screen, dialog, and card at desktop and narrow phone widths (including reduced height from an on-screen keyboard, wrapping/scrolling, longest content, and loading/error/review states).
+- **Voice/text parity**: Exercise changed conversational workflows from spoken prompt through final reply. Keep full payloads on screen out of speech, suspend mic capture during playback, accept single-word **Yes / No** (**Sim / Não**) confirmations (or localized action verb), and resume voice after external sign-ins.
+- **Provider contracts and fixtures**: Classify every connector operation against published provider contracts and test with independent provider-valid fixtures (unrelated controls, partial failures, redirects, provider defaults, version checks, mixed batches, and disposable-account live verification).
+- **Host desktop & folder enrollment**: Enroll shared folders and Computer Use only via explicit host confirmation in Settings; keep desktop automation off by default and locked off in scheduled tasks.
+- **Complete connector UX**: Ship connectors with discovery, account selection, permission review, execution, and result delivery intact; surface hard provider limits at the relevant step and keep unfinished work off user-facing cards.
+- **UI copy & guide sync**: Keep Settings, Connections, and plugin copy concise (`<= 140` chars, enforced) and update `skills/unswitch-guide/` in the same change whenever user-facing settings, permissions, connectors, plugins, or schedules change.
+- **Recovery and fail-closed defaults**: Reconcile missing or damaged runtime policy against surviving vault credentials before serving requests, and fail closed when process isolation or vault verification cannot be confirmed.

@@ -1,0 +1,26 @@
+{
+  "name": "Especificações e PRDs",
+  "description": "Escreve especificações de produto (PRDs) claras com problema, metas, fora de escopo, histórias de usuário, prioridades P0/P1/P2 e métricas.",
+  "category": "Gestão de Produto",
+  "tags": [
+    "produto",
+    "prd",
+    "especificacao",
+    "requisitos",
+    "historias",
+    "pm"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Transforma uma ideia ou dor do usuário em um PRD pronto para engenharia e design, com limites de escopo, critérios de aceite e métricas claras.",
+  "does": [
+    "Define o problema do usuário, personas e o que fica explicitamente fora de escopo.",
+    "Classifica requisitos em P0 (essencial), P1 (desejável) e P2 (futuro) com critérios de aceite.",
+    "Estabelece métricas de sucesso, casos de borda e perguntas em aberto por área.",
+    "Salva como Nota ou documento Word/PDF pronto para revisão."
+  ],
+  "examples": [
+    "Escreva um PRD para pastas compartilhadas com permissões por perfil",
+    "Transforme estes pedidos de clientes em uma especificação com requisitos P0 e P1",
+    "Ajude a definir metas, não-metas e critérios de aceite para importação de CSV"
+  ]
+}

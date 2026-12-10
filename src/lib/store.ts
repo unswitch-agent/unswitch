@@ -1,0 +1,746 @@
+// Central Zustand application store.
+
+import { mergeProviderModels, providerHasFullCatalog } from "@/features/models/modelCatalog";
+import { acceptedDraftModel } from "./pluginEvents";
+import { BRAND, normalizeLocale } from "@shared/brand";
+import {
+  DEFAULT_THINKING_EFFORT,
+  type AppId,
+  type ApprovalPart,
+  type Artifact,
+  type Attachment,
+  type Bootstrap,
+  type Chat,
+  type ChatMessage,
+  type Connection,
+  type CustomMcpServer,
+  type FolderGrant,
+  type Memory,
+  type MemoryGraph,
+  type MemorySearchStatus,
+  type MemorySuggestion,
+  type ModelInfo,
+  type ModelRef,
+  type OtherApp,
+  type OtherAppStatusResult,
+  type Personality,
+  type Plugin,
+  type Project,
+  type ProviderInfo,
+  type RuntimeStatus,
+  type ScheduledTask,
+  type Settings,
+  type SetupState,
+  type SignInState,
+  type ThinkingEffort,
+} from "@shared/types";
+import { create } from "zustand";
+import { api, ApiError, clearRequestKey, isUnauthorizedError, setOnUnauthorized } from "./api";
+import { uploadAttachments } from "./attachments";
+import { connectEvents, disconnectEvents, getChatEventSeq } from "./events";
+import { bindLocaleSource, t } from "./i18n";
+import { forgetLocal, readDrafts, readFlag, startedOver, STORAGE_KEYS, writeDrafts } from "./storage";
+
+export interface Toast {
+  id: number;
+  text: string;
+  tone: "neutral" | "bad" | "ok";
+}
+
+interface State {
+  status: "loading" | "ready" | "offline" | "locked";
+  /** The runtime's own explanation when it refused to pair this browser because its vault is locked. */
+  pairingError: string | null;
+  setup: SetupState;
+  settings: Settings;
+  personality: Personality;
+  providers: ProviderInfo[];
+  providerCatalogs: Record<string, ModelInfo[]>;
+  providerCatalogLoading: Record<string, boolean>;
+  chats: Chat[];
+  projects: Project[];
+  connections: Connection[];
+  otherApps: OtherApp[];
+  otherAppStatuses: Record<string, OtherAppStatusResult>;
+  mcpServers: CustomMcpServer[];
+  plugins: Plugin[];
+  memories: Memory[];
+  memorySuggestions: MemorySuggestion[];
+  graph: MemoryGraph;
+  memorySearch: MemorySearchStatus | null;
+  artifacts: Artifact[];
+  folders: FolderGrant[];
+  schedules: ScheduledTask[];
+  notesVersion: number;
+  runtime: RuntimeStatus | null;
+  signIns: Record<string, SignInState>;
+
+  messages: Record<string, ChatMessage[]>;
+  loaded: Record<string, boolean>;
+  drafts: Record<string, string>;
+
+  // Interface state
+  navOpen: boolean;
+  navCollapsed: boolean;
+  paletteOpen: boolean;
+  artifactId: string | null;
+  connectApp: AppId | null;
+  connectAddAnother: boolean;
+  setupOtherApp: { id: string; name?: string; connected?: boolean } | null;
+  modelDialog: boolean;
+  modelDialogProvider: string | null;
+  featureReview?: { card: ApprovalPart; decide: (decision: "approve" | "deny", excludedPreviewIds?: string[], via?: "voice" | "click") => Promise<string | undefined> };
+  voiceFor: string | null;
+  voiceNewChatOptions?: Pick<Chat, "model" | "thinkingEffort">;
+  pendingModels: Record<string, ModelRef | null>;
+  pendingEfforts: Record<string, ThinkingEffort | null>;
+  toasts: Toast[];
+
+  init: () => Promise<void>;
+  clearSensitiveState: (opts?: { keepPairingError?: boolean }) => void;
+  applyBootstrap: (b: Bootstrap) => void;
+  set: (patch: Partial<State>) => void;
+  toast: (text: string, tone?: Toast["tone"]) => void;
+  dismissToast: (id: number) => void;
+  setDraft: (key: string, text: string, memoryOnly?: boolean) => void;
+  takeDraft: (key: string) => () => void;
+  setPendingModel: (draftKey: string, model: ModelRef | null) => void;
+  setPendingEffort: (draftKey: string, effort: ThinkingEffort | null) => void;
+  applyDraftModelSelection: (draftKey: string, selection: { model: ModelRef | null; thinkingEffort: ThinkingEffort | null }) => Promise<boolean>;
+
+  loadChat: (chatId: string) => Promise<boolean>;
+  send: (
+    chatId: string | null,
+    text: string,
+    opts?: {
+      attachments?: Attachment[];
+      projectId?: string | null;
+      viaVoice?: boolean;
+      signal?: AbortSignal;
+      model?: ModelRef | null;
+      thinkingEffort?: ThinkingEffort | null;
+    },
+  ) => Promise<string | null>;
+  patchSettings: (patch: Partial<Settings>) => Promise<void>;
+  setMemorySearch: (on: boolean) => Promise<void>;
+  downloadSemanticModel: () => Promise<void>;
+  patchSetup: (patch: Partial<SetupState>) => Promise<void>;
+  savePersonality: (p: Personality) => Promise<boolean>;
+  setProviders: (providers: ProviderInfo[]) => void;
+  loadProviderCatalog: (providerId: string, opts?: { force?: boolean }) => Promise<ModelInfo[]>;
+  loadReadyProviderCatalogs: () => Promise<void>;
+  upsertProject: (p: Project) => void;
+  removeProject: (id: string) => void;
+  upsertChat: (chat: Chat) => void;
+  moveChatToProject: (chatId: string, projectId: string | null, opts?: { silent?: boolean }) => Promise<Chat | undefined>;
+}
+
+export function createFreshSensitiveState(): Pick<
+  State,
+  | "setup"
+  | "settings"
+  | "personality"
+  | "providers"
+  | "providerCatalogs"
+  | "providerCatalogLoading"
+  | "chats"
+  | "projects"
+  | "connections"
+  | "otherApps"
+  | "otherAppStatuses"
+  | "mcpServers"
+  | "plugins"
+  | "memories"
+  | "memorySuggestions"
+  | "graph"
+  | "memorySearch"
+  | "artifacts"
+  | "folders"
+  | "schedules"
+  | "notesVersion"
+  | "runtime"
+  | "signIns"
+  | "messages"
+  | "loaded"
+  | "artifactId"
+  | "connectApp"
+  | "connectAddAnother"
+  | "setupOtherApp"
+  | "modelDialog"
+  | "modelDialogProvider"
+  | "featureReview"
+  | "voiceFor"
+  | "voiceNewChatOptions"
+  | "pendingModels"
+  | "pendingEfforts"
+  | "toasts"
+> {
+  return {
+    setup: { completed: false, step: "model" },
+    settings: {
+      scheduledConnectors: {},
+      profileName: "",
+      defaultModel: null,
+      defaultThinkingEffort: DEFAULT_THINKING_EFFORT,
+      theme: "system",
+      textSize: "default",
+      locale: BRAND.defaultLocale,
+      memoryEnabled: true,
+      memorySearch: false,
+      showTechnicalDetails: false,
+    },
+    personality: {
+      preset: "balanced",
+      tone: "warm",
+      verbosity: "balanced",
+      formatting: "balanced",
+      initiative: "balanced",
+      instructions: "",
+    },
+    providers: [],
+    providerCatalogs: {},
+    providerCatalogLoading: {},
+    chats: [],
+    projects: [],
+    connections: [],
+    otherApps: [],
+    otherAppStatuses: {},
+    mcpServers: [],
+    plugins: [],
+    memories: [],
+    memorySuggestions: [],
+    graph: { entities: [], relations: [] },
+    memorySearch: null,
+    artifacts: [],
+    folders: [],
+    schedules: [],
+    notesVersion: 0,
+    runtime: null,
+    signIns: {},
+    messages: {},
+    loaded: {},
+    artifactId: null,
+    connectApp: null,
+    connectAddAnother: false,
+    setupOtherApp: null,
+    modelDialog: false,
+    modelDialogProvider: null,
+    featureReview: undefined,
+    voiceFor: null,
+    voiceNewChatOptions: undefined,
+    pendingModels: {},
+    pendingEfforts: {},
+    toasts: [],
+  };
+}
+
+let toastSeq = 0;
+let initInFlight: Promise<void> | null = null;
+let settingsSeq = 0;
+let personalitySeq = 0;
+const catalogInFlight = new Map<string, Promise<ModelInfo[]>>();
+const logoutCleanups = new Set<() => void>();
+
+/** Registers a plugin or feature callback invoked whenever sensitive client state is cleared on lock/logout. */
+export function registerLogoutCleanup(fn: () => void): () => void {
+  logoutCleanups.add(fn);
+  return () => { logoutCleanups.delete(fn); };
+}
+
+function mergeMessagesWithLive(fetched: ChatMessage[], live: ChatMessage[] | undefined): ChatMessage[] {
+  if (!live || live.length === 0) return fetched;
+  const liveById = new Map(live.map((m) => [m.id, m]));
+  const merged = fetched.map((m) => liveById.get(m.id) ?? m);
+  const seen = new Set(fetched.map((m) => m.id));
+  for (const m of live) {
+    if (!seen.has(m.id)) merged.push(m);
+  }
+  return merged;
+}
+
+let sessionEpoch = 0;
+
+export const useApp = create<State>((set, get) => {
+  const privateDrafts = new Set<string>();
+  async function resync() {
+    const epoch = sessionEpoch;
+    try {
+      const boot = await api.bootstrap();
+      if (epoch !== sessionEpoch || get().status === "locked") return;
+      get().applyBootstrap(boot);
+      const loaded = Object.keys(get().loaded);
+      set({ loaded: {} });
+      // Bound chat reload concurrency so resync never saturates the broker's per-cookie challenge window (`F134`).
+      let cursor = 0;
+      const workers = Array.from({ length: Math.min(4, loaded.length) }, async () => {
+        while (cursor < loaded.length) {
+          const id = loaded[cursor++];
+          if (epoch !== sessionEpoch || get().status === "locked") return;
+          await get().loadChat(id);
+        }
+      });
+      await Promise.all(workers);
+    } catch (err) {
+      if (epoch !== sessionEpoch || get().status === "locked") return;
+      if (isUnauthorizedError(err)) get().clearSensitiveState();
+      else set({ status: "offline" });
+    }
+  }
+
+  let pendingLaunchKey: string | null = null;
+
+  function captureLaunchKeyFromHash(): string | null {
+    const key = /(?:^#|&)k=([A-Za-z0-9]+)/.exec(window.location.hash)?.[1] ?? null;
+    if (key) {
+      pendingLaunchKey = key;
+      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+    }
+    return pendingLaunchKey;
+  }
+
+  async function consumeLaunchKey(): Promise<void> {
+    const key = captureLaunchKeyFromHash();
+    if (!key) return;
+    pendingLaunchKey = null;
+    let pairingError: string | null = null;
+    try {
+      await api.openSession(key);
+    } catch (err) {
+      // Any other refusal leads to the not-paired screen, which already says what to do.
+      if (err instanceof ApiError && err.code === "vault-locked") pairingError = err.message;
+    }
+    set({ pairingError });
+  }
+
+  return {
+    status: "loading",
+    pairingError: null,
+    ...createFreshSensitiveState(),
+    drafts: readDrafts(),
+
+    navOpen: false,
+    navCollapsed: readFlag(STORAGE_KEYS.navCollapsed),
+    paletteOpen: false,
+
+    clearSensitiveState: (opts) => {
+      sessionEpoch++;
+      catalogInFlight.clear();
+      disconnectEvents();
+      clearRequestKey();
+      forgetLocal();
+      privateDrafts.clear();
+      for (const cleanup of logoutCleanups) {
+        try { cleanup(); } catch { /* Best-effort plugin cleanup */ }
+      }
+      set({
+        status: "locked",
+        ...(opts?.keepPairingError ? {} : { pairingError: null }),
+        ...createFreshSensitiveState(),
+        drafts: {},
+      });
+    },
+
+    init: async () => {
+      // Always eagerly scrub `#k=` from the URL hash even if an earlier `init()` is still in flight.
+      captureLaunchKeyFromHash();
+      if (initInFlight) return initInFlight;
+      const run = (async () => {
+        try {
+          await consumeLaunchKey();
+          get().applyBootstrap(await api.bootstrap());
+          connectEvents({ set, get, onResync: resync, onLocked: () => get().clearSensitiveState() });
+        } catch (err) {
+          if (isUnauthorizedError(err)) return get().clearSensitiveState({ keepPairingError: true });
+          set({ status: "offline" });
+          setTimeout(() => void get().init(), 2000);
+        } finally {
+          initInFlight = null;
+          if (pendingLaunchKey) void get().init();
+        }
+      })();
+      initInFlight = run;
+      return run;
+    },
+
+    applyBootstrap: (b) => {
+      const restarted = startedOver(b.installId);
+      set((s) => {
+        const nextCatalogs: Record<string, ModelInfo[]> = {};
+        if (!restarted) {
+          for (const p of b.providers) {
+            if (p.status === "ready" && providerHasFullCatalog(p) && s.providerCatalogs[p.id]) {
+              nextCatalogs[p.id] = mergeProviderModels(p.models, s.providerCatalogs[p.id]);
+            }
+          }
+        }
+        return {
+          ...(restarted ? { drafts: {}, messages: {}, loaded: {} } : {}),
+          status: "ready",
+          pairingError: null,
+          setup: b.setup,
+          settings: { ...createFreshSensitiveState().settings, ...b.settings, locale: normalizeLocale(b.settings?.locale) },
+          personality: b.personality,
+          providers: b.providers,
+          providerCatalogs: nextCatalogs,
+          chats: b.chats,
+          projects: b.projects,
+          connections: b.connections,
+          otherApps: b.otherApps ?? [],
+          ...(restarted || !b.runtime?.composioConnected
+            ? { otherAppStatuses: {} }
+            : { otherAppStatuses: { ...s.otherAppStatuses, ...b.otherAppStatuses } }),
+          mcpServers: b.mcpServers ?? [],
+          plugins: b.plugins,
+          memories: b.memories,
+          memorySuggestions: b.memorySuggestions ?? [],
+          graph: b.graph ?? { entities: [], relations: [] },
+          memorySearch: b.memorySearch ?? null,
+          artifacts: b.artifacts,
+          folders: b.folders ?? [],
+          schedules: b.schedules ?? [],
+          runtime: b.runtime,
+        };
+      });
+      const refs: Array<ModelRef | null | undefined> = [
+        b.settings?.defaultModel,
+        ...b.chats.map((c) => c.model),
+        ...(b.schedules ?? []).map((sc) => sc.model),
+      ];
+      const missingProviders = new Set<string>();
+      for (const ref of refs) {
+        if (!ref) continue;
+        const p = b.providers.find((x) => x.id === ref.provider);
+        if (p && p.status === "ready" && providerHasFullCatalog(p) && !p.models.some((m) => m.id === ref.id)) {
+          missingProviders.add(p.id);
+        }
+      }
+      for (const pid of missingProviders) {
+        void get().loadProviderCatalog(pid);
+      }
+    },
+
+    set: (patch) => set(patch),
+
+    toast: (text, tone = "neutral") => {
+      const id = ++toastSeq;
+      set((s) => ({ toasts: [...s.toasts, { id, text, tone }] }));
+      setTimeout(() => get().dismissToast(id), 5000);
+    },
+    dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+
+    setDraft: (key, text, memoryOnly) =>
+      set((s) => {
+        const drafts = { ...s.drafts };
+        if (text) drafts[key] = text;
+        else delete drafts[key];
+        if (!text) privateDrafts.delete(key);
+        else if (memoryOnly) privateDrafts.add(key);
+        writeDrafts(Object.fromEntries(Object.entries(drafts).filter(([id]) => !privateDrafts.has(id))));
+        return { drafts };
+      }),
+
+    takeDraft: key => {
+      const text = get().drafts[key];
+      const privateDraft = privateDrafts.has(key);
+      const epoch = sessionEpoch;
+      get().setDraft(key, "");
+      return () => {
+        if (text && epoch === sessionEpoch && !get().drafts[key]) get().setDraft(key, text, privateDraft);
+      };
+    },
+
+    setPendingModel: (draftKey, model) =>
+      set((s) => ({
+        pendingModels: { ...s.pendingModels, [draftKey]: model },
+        ...(s.voiceFor === draftKey
+          ? { voiceNewChatOptions: { model, thinkingEffort: s.pendingEfforts[draftKey] ?? null } }
+          : {}),
+      })),
+
+    setPendingEffort: (draftKey, effort) =>
+      set((s) => ({
+        pendingEfforts: { ...s.pendingEfforts, [draftKey]: effort },
+        ...(s.voiceFor === draftKey
+          ? { voiceNewChatOptions: { model: s.pendingModels[draftKey] ?? null, thinkingEffort: effort } }
+          : {}),
+      })),
+
+    applyDraftModelSelection: async (draftKey, selection) => {
+      const state = get();
+      const defaultModel = state.settings.defaultModel;
+      const defaultEffort = state.settings.defaultThinkingEffort ?? DEFAULT_THINKING_EFFORT;
+      const sameRef = Boolean(
+        selection.model &&
+        defaultModel &&
+        selection.model.provider === defaultModel.provider &&
+        selection.model.id === defaultModel.id,
+      );
+      const normalizedModel = sameRef ? null : selection.model;
+      const normalizedEffort = selection.thinkingEffort && selection.thinkingEffort !== defaultEffort
+        ? selection.thinkingEffort
+        : null;
+
+      if (draftKey === "new" || draftKey.startsWith("new:")) {
+        set((s) => ({
+          pendingModels: { ...s.pendingModels, [draftKey]: normalizedModel },
+          pendingEfforts: { ...s.pendingEfforts, [draftKey]: normalizedEffort },
+          ...(s.voiceFor === draftKey
+            ? { voiceNewChatOptions: { model: normalizedModel, thinkingEffort: normalizedEffort } }
+            : {}),
+        }));
+        return true;
+      }
+
+      const existing = state.chats.find((c) => c.id === draftKey);
+      if (!existing || existing.running) return false;
+      set((s) => ({
+        chats: s.chats.map((c) => (c.id === draftKey ? { ...c, model: normalizedModel, thinkingEffort: normalizedEffort } : c)),
+      }));
+      try {
+        const updated = await api.patchChat(draftKey, { model: normalizedModel, thinkingEffort: normalizedEffort });
+        set((s) => ({
+          chats: s.chats.map((c) => (c.id === draftKey ? updated : c)),
+        }));
+        return true;
+      } catch {
+        set((s) => ({
+          chats: s.chats.map((c) => (c.id === draftKey ? existing : c)),
+        }));
+        return false;
+      }
+    },
+
+    loadChat: async (chatId) => {
+      if (get().loaded[chatId]) return true;
+      const epoch = sessionEpoch;
+      const startSeq = getChatEventSeq(chatId);
+      try {
+        const { chat, messages } = await api.getChat(chatId);
+        if (epoch !== sessionEpoch || get().status === "locked") return false;
+        set((s) => ({
+          loaded: { ...s.loaded, [chatId]: true },
+          messages: {
+            ...s.messages,
+            // Preserve live SSE updates if events arrived while the snapshot was in flight.
+            [chatId]: getChatEventSeq(chatId) === startSeq ? messages : mergeMessagesWithLive(messages, s.messages[chatId]),
+          },
+          chats: s.chats.some((c) => c.id === chatId) ? s.chats.map((c) => (c.id === chatId ? chat : c)) : [chat, ...s.chats],
+        }));
+        return true;
+      } catch (err) {
+        if (epoch !== sessionEpoch || get().status === "locked") return false;
+        if (err instanceof ApiError && err.status === 404) return false;
+        get().toast(err instanceof Error ? err.message : t("errors.openChatFailed"), "bad");
+        return true;
+      }
+    },
+
+    send: async (chatId, text, opts = {}) => {
+      try {
+        opts.signal?.throwIfAborted();
+        const draftKey = chatId ?? (opts.projectId ? `new:${opts.projectId}` : "new");
+        const selection = acceptedDraftModel(draftKey, text);
+        if (selection) {
+          if (!chatId) opts = { ...opts, ...selection };
+          else if (!await get().applyDraftModelSelection(chatId, selection)) throw new Error(t("errors.sendFailed"));
+        }
+        opts.signal?.throwIfAborted();
+        let id = chatId;
+        if (!id) {
+          const chat = await api.createChat(opts.projectId ?? null);
+          id = chat.id;
+          set((s) => ({
+            chats: s.chats.some((c) => c.id === chat.id) ? s.chats : [chat, ...s.chats],
+            loaded: { ...s.loaded, [chat.id]: true },
+            messages: { ...s.messages, [chat.id]: s.messages[chat.id] ?? [] },
+          }));
+          if (opts.model || opts.thinkingEffort) {
+            await api.patchChat(id, {
+              ...(opts.model ? { model: opts.model } : {}),
+              ...(opts.thinkingEffort ? { thinkingEffort: opts.thinkingEffort } : {}),
+            });
+          }
+        }
+        const attachments = await uploadAttachments(id, opts.attachments);
+        opts.signal?.throwIfAborted();
+        await api.send(id, { text, attachments, viaVoice: opts.viaVoice });
+        return id;
+      } catch (err) {
+        if (!opts.signal?.aborted) get().toast(err instanceof Error ? err.message : t("errors.sendFailed"), "bad");
+        return null;
+      }
+    },
+
+    patchSettings: async (patch) => {
+      const seq = ++settingsSeq;
+      const before = get().settings;
+      set({ settings: { ...before, ...patch } });
+      try {
+        const saved = await api.patchSettings(patch);
+        if (seq === settingsSeq) set({ settings: saved });
+      } catch (err) {
+        if (seq === settingsSeq) set({ settings: before });
+        get().toast(err instanceof Error ? err.message : t("errors.saveSettingFailed"), "bad");
+      }
+    },
+
+    setMemorySearch: async (on) => {
+      try {
+        const status = await api.setMemorySearch(on);
+        set((s) => ({ memorySearch: status, settings: { ...s.settings, memorySearch: status.enabled } }));
+      } catch (err) {
+        get().toast(err instanceof Error ? err.message : t("errors.changeSettingFailed"), "bad");
+      }
+    },
+
+    downloadSemanticModel: async () => {
+      try {
+        const status = await api.downloadSemanticModel();
+        set({ memorySearch: status });
+      } catch (err) {
+        get().toast(err instanceof Error ? err.message : t("errors.changeSettingFailed"), "bad");
+      }
+    },
+
+    patchSetup: async (patch) => {
+      set((s) => ({ setup: { ...s.setup, ...patch } }));
+      try {
+        set({ setup: await api.patchSetup(patch) });
+      } catch {
+        // Setup progress is saved again on the next step.
+      }
+    },
+
+    savePersonality: async (p) => {
+      const seq = ++personalitySeq;
+      const before = get().personality;
+      set({ personality: p });
+      try {
+        const saved = await api.putPersonality(p);
+        if (seq === personalitySeq) set({ personality: saved });
+        return true;
+      } catch (err) {
+        if (seq === personalitySeq) set({ personality: before });
+        get().toast(err instanceof Error ? err.message : t("errors.saveFailed"), "bad");
+        return false;
+      }
+    },
+
+    setProviders: (providers) =>
+      set((s) => {
+        const nextCatalogs: Record<string, ModelInfo[]> = {};
+        for (const p of providers) {
+          if (p.status === "ready" && providerHasFullCatalog(p) && s.providerCatalogs[p.id]) {
+            nextCatalogs[p.id] = mergeProviderModels(p.models, s.providerCatalogs[p.id]);
+          }
+        }
+        return { providers, providerCatalogs: nextCatalogs };
+      }),
+
+    loadProviderCatalog: async (providerId, opts) => {
+      const provider = get().providers.find((p) => p.id === providerId);
+      if (!provider || !providerHasFullCatalog(provider)) return provider?.models ?? [];
+      if (!opts?.force && get().providerCatalogs[providerId]) return get().providerCatalogs[providerId];
+      const existing = !opts?.force ? catalogInFlight.get(providerId) : undefined;
+      if (existing) return existing;
+
+      const epoch = sessionEpoch;
+      set((s) => ({
+        providerCatalogLoading: { ...s.providerCatalogLoading, [providerId]: true },
+      }));
+      const promise = (async () => {
+        try {
+          const loaded = await api.providerModels(providerId);
+          if (epoch !== sessionEpoch || get().status === "locked") return provider.models;
+          const latest = get().providers.find((p) => p.id === providerId);
+          const merged = mergeProviderModels(latest?.models ?? provider.models, loaded);
+          set((s) => ({
+            providerCatalogs: { ...s.providerCatalogs, [providerId]: merged },
+          }));
+          return merged;
+        } catch {
+          return get().providers.find((p) => p.id === providerId)?.models ?? provider.models;
+        } finally {
+          catalogInFlight.delete(providerId);
+          set((s) => {
+            if (!s.providerCatalogLoading[providerId]) return s;
+            const next = { ...s.providerCatalogLoading };
+            delete next[providerId];
+            return { providerCatalogLoading: next };
+          });
+        }
+      })();
+      catalogInFlight.set(providerId, promise);
+      return promise;
+    },
+
+    loadReadyProviderCatalogs: async () => {
+      const targets = get().providers.filter((p) => p.status === "ready" && providerHasFullCatalog(p));
+      if (targets.length === 0) return;
+      await Promise.all(targets.map((p) => get().loadProviderCatalog(p.id)));
+    },
+    upsertProject: (p) => set((s) => ({ projects: s.projects.some((x) => x.id === p.id) ? s.projects.map((x) => (x.id === p.id ? p : x)) : [p, ...s.projects] })),
+    removeProject: (id) => set((s) => ({ projects: s.projects.filter((p) => p.id !== id) })),
+    upsertChat: (chat) =>
+      set((s) => ({
+        chats: s.chats.some((c) => c.id === chat.id) ? s.chats.map((c) => (c.id === chat.id ? chat : c)) : [chat, ...s.chats],
+      })),
+    moveChatToProject: async (chatId, projectId, opts) => {
+      const current = get().chats.find((c) => c.id === chatId);
+      if (current && current.projectId === projectId) return current;
+      const updated = await attempt(() => api.patchChat(chatId, { projectId }));
+      if (!updated) return undefined;
+      const now = Date.now();
+      set((s) => ({
+        chats: s.chats.some((c) => c.id === chatId) ? s.chats.map((c) => (c.id === chatId ? updated : c)) : [updated, ...s.chats],
+        artifacts: s.artifacts.map((a) => (a.chatId === chatId ? { ...a, projectId: updated.projectId } : a)),
+        projects: updated.projectId
+          ? s.projects.map((p) => (p.id === updated.projectId ? { ...p, updatedAt: Math.max(p.updatedAt, now) } : p))
+          : s.projects,
+      }));
+      if (!opts?.silent) {
+        if (updated.projectId) {
+          const name = get().projects.find((p) => p.id === updated.projectId)?.name;
+          if (name) get().toast(t("chatMenu.movedToProjectToast", { project: name }), "ok");
+        } else {
+          get().toast(t("chatMenu.removedFromProjectToast"), "neutral");
+        }
+      }
+      return updated;
+    },
+  };
+});
+
+setOnUnauthorized(() => {
+  useApp.getState().clearSensitiveState();
+});
+
+bindLocaleSource(
+  () => useApp.getState().settings.locale,
+  (listener) => useApp.subscribe(listener),
+);
+
+// ---------- Selectors ----------
+
+export function findModel(
+  providers: ProviderInfo[],
+  ref: ModelRef | null | undefined,
+  catalogs?: Record<string, ModelInfo[]>,
+): ModelInfo | null {
+  if (!ref) return null;
+  const provider = providers.find((p) => p.id === ref.provider);
+  const known = provider?.models.find((m) => m.id === ref.id);
+  if (known) return known;
+  const fromCatalog = catalogs?.[ref.provider]?.find((m) => m.id === ref.id);
+  if (fromCatalog) return fromCatalog;
+  return { provider: ref.provider, id: ref.id, name: ref.id };
+}
+
+export async function attempt<T>(fn: () => Promise<T>, fallbackMessage?: string): Promise<T | undefined> {
+  try {
+    return await fn();
+  } catch (err) {
+    useApp.getState().toast(err instanceof Error ? err.message : (fallbackMessage ?? t("errors.requestFailed")), "bad");
+    return undefined;
+  }
+}

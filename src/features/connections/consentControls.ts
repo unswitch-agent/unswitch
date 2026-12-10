@@ -1,0 +1,121 @@
+import {
+  CONSENT_REGISTRY,
+  DISCLOSURE_TRUST_OWNERS,
+  type DisclosureTrustTarget,
+  type ReusableConsentKind,
+} from "@shared/consent-registry";
+
+export interface ConsentUiOwnerSpec {
+  readonly controlId: string;
+  readonly component: string;
+}
+
+/**
+ * Exhaustive client-side registry mapping every `DisclosureTrustTarget["kind"]`
+ * to its owning Settings/Connections UI control and component.
+ */
+export const DISCLOSURE_TRUST_UI_OWNERS = {
+  connection: {
+    controlId: DISCLOSURE_TRUST_OWNERS.connection.settingsUiControlId,
+    component: "ConnectionDetailsModal",
+  },
+  "other-app": {
+    controlId: DISCLOSURE_TRUST_OWNERS["other-app"].settingsUiControlId,
+    component: "OtherAppSetupDialog",
+  },
+  web: {
+    controlId: DISCLOSURE_TRUST_OWNERS.web.settingsUiControlId,
+    component: "WebPermissionSettings",
+  },
+  plugin: {
+    controlId: DISCLOSURE_TRUST_OWNERS.plugin.settingsUiControlId,
+    component: "PluginSettings",
+  },
+  mcp: {
+    controlId: DISCLOSURE_TRUST_OWNERS.mcp.settingsUiControlId,
+    component: "CustomMcpSection",
+  },
+  composio: {
+    controlId: DISCLOSURE_TRUST_OWNERS.composio.settingsUiControlId,
+    component: "ComposioAccount",
+  },
+} as const satisfies Record<DisclosureTrustTarget["kind"], ConsentUiOwnerSpec>;
+
+export function disclosureTrustControlId(kind: DisclosureTrustTarget["kind"]): string {
+  return DISCLOSURE_TRUST_UI_OWNERS[kind].controlId;
+}
+
+/**
+ * Exhaustive client-side registry mapping every `ReusableConsentKind` from `CONSENT_REGISTRY`
+ * to its owning UI control identifier and component.
+ */
+export const CONSENT_UI_OWNERS = {
+  standing: {
+    controlId: CONSENT_REGISTRY.standing.settingsUiControlId,
+    component: "ConnectionDetailsModal",
+  },
+  sensitive: {
+    controlId: CONSENT_REGISTRY.sensitive.settingsUiControlId,
+    component: "SensitiveChanges",
+  },
+  "disclosure-trust": {
+    controlId: CONSENT_REGISTRY["disclosure-trust"].settingsUiControlId,
+    component: "DisclosurePolicyControl",
+  },
+  "composio-disclosure-trust": {
+    controlId: CONSENT_REGISTRY["composio-disclosure-trust"].settingsUiControlId,
+    component: "ComposioAccount",
+  },
+  "composio-disclosure-scheduled": {
+    controlId: CONSENT_REGISTRY["composio-disclosure-scheduled"].settingsUiControlId,
+    component: "ScheduledAccessCard",
+  },
+  "web-scope": {
+    controlId: CONSENT_REGISTRY["web-scope"].settingsUiControlId,
+    component: "WebPermissionSettings",
+  },
+  "folder-write": {
+    controlId: CONSENT_REGISTRY["folder-write"].settingsUiControlId,
+    component: "FolderShare",
+  },
+  "other-app-chat": {
+    controlId: CONSENT_REGISTRY["other-app-chat"].settingsUiControlId,
+    component: "ConnectionsPage",
+  },
+  "model-disclosure": {
+    controlId: CONSENT_REGISTRY["model-disclosure"].settingsUiControlId,
+    component: "ModelContextPermissions",
+  },
+  "account-read-chat": {
+    controlId: CONSENT_REGISTRY["account-read-chat"].settingsUiControlId,
+    component: "ConnectionsPage",
+  },
+  "health-chat": {
+    controlId: CONSENT_REGISTRY["health-chat"].settingsUiControlId,
+    component: "ConnectionsPage",
+  },
+  "health-read-auto": {
+    controlId: CONSENT_REGISTRY["health-read-auto"].settingsUiControlId,
+    component: "HealthPermissionsControl",
+  },
+  "health-read-scheduled": {
+    controlId: CONSENT_REGISTRY["health-read-scheduled"].settingsUiControlId,
+    component: "ScheduledAccessCard",
+  },
+  "desktop-read-chat": {
+    controlId: CONSENT_REGISTRY["desktop-read-chat"].settingsUiControlId,
+    component: "ConnectionsPage",
+  },
+  "desktop-full-control-chat": {
+    controlId: CONSENT_REGISTRY["desktop-full-control-chat"].settingsUiControlId,
+    component: "ConnectionsPage",
+  },
+  "voice-elevenlabs-trust": {
+    controlId: CONSENT_REGISTRY["voice-elevenlabs-trust"].settingsUiControlId,
+    component: "VoiceSection",
+  },
+} as const satisfies Record<ReusableConsentKind, ConsentUiOwnerSpec>;
+
+export function consentControlId(kind: ReusableConsentKind): string {
+  return CONSENT_UI_OWNERS[kind].controlId;
+}

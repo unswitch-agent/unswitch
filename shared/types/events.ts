@@ -1,0 +1,101 @@
+// Runtime status, bootstrap payload, and server-sent event union.
+
+import type { Artifact, Chat, ChatMessage, Part } from "./chat.ts";
+import type { Connection, FolderGrant, OtherApp, OtherAppStatusResult } from "./connections.ts";
+import type { CustomMcpServer } from "./mcp.ts";
+import type { Memory, MemoryGraph, MemorySearchStatus, MemorySuggestion, Project } from "./memory.ts";
+import type { ProviderInfo, SignInState } from "./models.ts";
+import type { Plugin } from "./plugins.ts";
+import type { ScheduledTask } from "./schedules.ts";
+import type { Personality, Settings, SetupState } from "./settings.ts";
+
+export type SandboxLevel = "os" | "blocked";
+export type SandboxEngine = "macos-seatbelt" | "linux-bwrap" | "none";
+export type KeyringBackend = "env" | "macos-keychain" | "linux-secret-service" | "windows-dpapi" | "file-fallback";
+
+/**
+ * How the assistant's own process is confined.
+ *  - "enforced":   inside an OS sandbox that the broker started and saw working.
+ *  - "standalone": started without the broker (tests).
+ */
+export interface ProcessIsolation {
+  engine: SandboxEngine;
+  state: "enforced" | "standalone";
+  detail: string;
+}
+
+export interface RuntimeStatus {
+  version: string;
+  piVersion: string;
+  location: string;
+  runtime: "running";
+  /** "os": kernel sandbox active; "blocked": fail-closed (no OS sandbox). */
+  sandbox: SandboxLevel;
+  sandboxEngine: SandboxEngine;
+  sandboxDetail: string;
+  sandboxRemediation?: string;
+  /** How the assistant's own process is confined (the line above is about the file helper only). */
+  isolation: ProcessIsolation;
+  /** Which master-key backend protects the encrypted secret vault. */
+  keyring: KeyringBackend;
+  /** True when the encrypted vault could not be opened: nothing can be saved to it until a restart unlocks it. */
+  vaultLocked?: boolean;
+  launchSecretWarning?: boolean;
+  /** True when Composio Connect sign-in is active for real app connections. */
+  composioConnected: boolean;
+  /** Set when the Composio sign-in expired and requires signing in again. */
+  composioAttention?: string;
+  dataDir: string;
+}
+
+export interface Bootstrap {
+  setup: SetupState;
+  settings: Settings;
+  personality: Personality;
+  providers: ProviderInfo[];
+  chats: Chat[];
+  projects: Project[];
+  connections: Connection[];
+  otherApps: OtherApp[];
+  otherAppStatuses?: Record<string, OtherAppStatusResult>;
+  mcpServers: CustomMcpServer[];
+  plugins: Plugin[];
+  memories: Memory[];
+  memorySuggestions?: MemorySuggestion[];
+  graph: MemoryGraph;
+  /** Rotates on reset so browsers discard stale drafts/UI flags from prior installs. */
+  installId: string;
+  memorySearch: MemorySearchStatus;
+  artifacts: Artifact[];
+  folders: FolderGrant[];
+  schedules: ScheduledTask[];
+  runtime: RuntimeStatus;
+}
+
+export type ServerEvent =
+  | { type: "hello" }
+  | { type: "chat.upsert"; chat: Chat }
+  | { type: "chat.removed"; chatId: string }
+  | { type: "projects"; projects: Project[] }
+  | { type: "message.upsert"; chatId: string; message: ChatMessage }
+  | { type: "message.removed"; chatId: string; messageId: string }
+  | { type: "part.upsert"; chatId: string; messageId: string; part: Part }
+  | { type: "part.delta"; chatId: string; messageId: string; partId: string; delta: string }
+  | { type: "connections"; connections: Connection[] }
+  | { type: "otherApps"; apps: OtherApp[] }
+  | { type: "otherAppStatuses"; statuses: Record<string, OtherAppStatusResult> }
+  | { type: "mcpServers"; servers: CustomMcpServer[] }
+  | { type: "reset"; installId?: string }
+  | { type: "providers"; providers: ProviderInfo[] }
+  | { type: "runtime"; runtime: RuntimeStatus }
+  | { type: "settings"; settings: Settings }
+  | { type: "signin"; state: SignInState }
+  | { type: "folders"; folders: FolderGrant[] }
+  | { type: "plugins"; plugins: Plugin[] }
+  | { type: "memories"; memories: Memory[]; graph: MemoryGraph; suggestions?: MemorySuggestion[] }
+  | { type: "memorySearch"; status: MemorySearchStatus }
+  | { type: "artifact"; artifact: Artifact }
+  | { type: "artifact.removed"; id: string }
+  | { type: "notes.changed"; path?: string }
+  | { type: "schedules"; schedules: ScheduledTask[] }
+  | { type: "plugin.event"; pluginId: string; event: string; payload: unknown };

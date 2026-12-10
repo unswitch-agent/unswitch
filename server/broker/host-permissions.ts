@@ -1,0 +1,946 @@
+import { brandCopy } from "../../shared/brand.ts";
+import { commitPermissionChange } from "../security/permission-change.ts";
+import { execFile, execFileSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, lstatSync, readFileSync, realpath, realpathSync, rmSync } from "node:fs";
+import { lstat as lstatAsync, realpath as realpathPromises } from "node:fs/promises";
+import os from "node:os";
+import { basename, join } from "node:path";
+import { createInterface } from "node:readline/promises";
+import { promisify } from "node:util";
+import { showInvisible } from "../connectors/review-card.ts";
+import { inside } from "../files/paths.ts";
+import { verifyFolder } from "../files/picker.ts";
+import { writePrivate } from "../store/private.ts";
+import { pickEnv } from "./child-env.ts";
+import { sameSecret } from "./protocol.ts";
+
+type Grant = { path: string; mode: "read" | "write" };
+type StoredGrant = Grant & { inactive?: boolean; source: "shared" | "icloud"; dev: string; ino: string };
+export type ObserverPermissions = { prompt: boolean; typed: boolean; ghost: boolean; endpoint: string };
+const noObserver = (): ObserverPermissions => ({ prompt: false, typed: false, ghost: false, endpoint: "" });
+export type DesktopSettings = { enabled: boolean; readOnly?: boolean; fullControl?: boolean; physical?: boolean; blocked?: string[] };
+export type HostCapabilities = {
+  desktop: { enabled: boolean; readOnly: boolean; fullControl?: boolean; physical: boolean; blocked: string[] };
+  observer: ObserverPermissions;
+  paused: boolean;
+};
+type Permissions = { paused?: boolean; observer?: ObserverPermissions; folders: StoredGrant[]; desktop: boolean; readOnly?: boolean; fullControl?: boolean; physical?: boolean; blocked?: string[] };
+type SignedEnvelope = { version: 1; machine: string; generation?: number; payload: Permissions; mac: string };
+export type HostPolicyMeta = { generation: number; blocked: string[]; readOnly: boolean };
+export type HostPolicyMetaStore = {
+  read: () => HostPolicyMeta | undefined;
+  write: (meta: HostPolicyMeta) => void;
+};
+export const HOST_POLICY_META_KEY = "policy:host-meta:v1";
+/** Retain only overlapping host authority when a confirmed change cannot be saved. */
+function restrictedHostPolicy(previous: Permissions, next: Permissions): Permissions {
+  const folders: StoredGrant[] = [];
+  for (const old of previous.folders) {
+    const match = next.folders.find(g => g.source === old.source && g.path === old.path && g.dev === old.dev && g.ino === old.ino);
+    if (match) folders.push({ ...old, inactive: old.inactive || match.inactive, mode: old.mode === "read" ? "read" : match.mode });
+  }
+  // A nested read-only scope also restricts its writable parent. Keep both sets of fences.
+  for (const g of [...previous.folders, ...next.folders]) {
+    if (!g.inactive && g.mode === "read" && folders.some(p => !p.inactive && p.mode === "write" && inside(p.path, g.path)) &&
+        !folders.some(p => !p.inactive && p.mode === "read" && p.path === g.path && p.dev === g.dev && p.ino === g.ino)) folders.push(g);
+  }
+  const old = previous.observer ?? noObserver(), after = next.observer ?? noObserver();
+  const readOnly = previous.readOnly || next.readOnly;
+  return { folders, paused: previous.paused || next.paused, desktop: previous.desktop && next.desktop,
+    readOnly,
+    fullControl: !readOnly && previous.fullControl !== false && next.fullControl !== false,
+    physical: !readOnly && previous.physical && next.physical,
+    blocked: [...new Set([...(previous.blocked ?? []), ...(next.blocked ?? [])])],
+    observer: { prompt: old.prompt && after.prompt, typed: old.typed && after.typed, ghost: old.ghost && after.ghost,
+      endpoint: old.endpoint === after.endpoint ? old.endpoint : "" } };
+}
+
+const empty = (): Permissions => ({ folders: [], desktop: false });
+const run = promisify(execFile);
+const displayPath = (value: string) => JSON.stringify(showInvisible(value));
+const CANCEL_COOLDOWN_MS = 15_000;
+
+const ZENITY_WAYLAND_ENV: ReadonlySet<string> = new Set([
+  "PATH", "HOME", "LANG", "LANGUAGE", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
+]);
+const ZENITY_X11_ENV: ReadonlySet<string> = new Set([
+  ...ZENITY_WAYLAND_ENV, "DISPLAY", "XAUTHORITY",
+]);
+
+let cachedStableHostId: string | undefined;
+
+function stableHostId(): string {
+  if (cachedStableHostId !== undefined) return cachedStableHostId;
+  if (process.platform === "darwin") {
+    try {
+      const out = execFileSync("/usr/sbin/ioreg", ["-rd1", "-c", "IOPlatformExpertDevice"], {
+        encoding: "utf8",
+        timeout: 2_000,
+        stdio: ["ignore", "pipe", "ignore"],
+        env: { PATH: "/usr/bin:/bin" },
+      });
+      const match = /"IOPlatformUUID"\s*=\s*"([^"]+)"/.exec(out);
+      if (match?.[1]) {
+        cachedStableHostId = match[1].trim();
+        return cachedStableHostId;
+      }
+    } catch {
+      // Fall through when ioreg is unavailable in a confined environment.
+    }
+  } else if (process.platform === "linux") {
+    for (const candidate of ["/etc/machine-id", "/var/lib/dbus/machine-id"]) {
+      try {
+        const id = readFileSync(candidate, "utf8").trim();
+        if (id) {
+          cachedStableHostId = id;
+          return cachedStableHostId;
+        }
+      } catch {
+        // Try next candidate.
+      }
+    }
+  }
+  // Do not permanently cache the hostname fallback so transient lookup failures can recover.
+  return os.hostname();
+}
+
+function localMachineBinding(): string {
+  const user = (() => {
+    try { return os.userInfo().username; } catch { return ""; }
+  })();
+  return createHash("sha256").update(`${process.platform}|${stableHostId()}|${user}`).digest("hex").slice(0, 32);
+}
+
+type HostPromptHooks = { onStart?: () => void; onEnd?: () => void };
+let hostPromptHooks: HostPromptHooks | null = null;
+export function setHostPromptHooks(hooks: HostPromptHooks | null): void {
+  hostPromptHooks = hooks;
+}
+type HostConfirmBridge = (message: string, dialogTitle: string) => Promise<boolean>;
+let hostConfirmBridge: HostConfirmBridge | null = null;
+export function setHostConfirmBridge(bridge: HostConfirmBridge | null): void {
+  hostConfirmBridge = bridge;
+}
+
+export const WSL_POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+const WSL_DIALOG_SCRIPT = [
+  "Add-Type -AssemblyName System.Windows.Forms",
+  "$tB64 = [Console]::In.ReadLine()",
+  "$mB64 = [Console]::In.ReadLine()",
+  "if ([string]::IsNullOrEmpty($tB64) -or [string]::IsNullOrEmpty($mB64)) { exit 1 }",
+  "$title = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($tB64))",
+  "$msg = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($mB64))",
+  "$r = [System.Windows.Forms.MessageBox]::Show($msg, $title, [System.Windows.Forms.MessageBoxButtons]::OKCancel, [System.Windows.Forms.MessageBoxIcon]::Question, [System.Windows.Forms.MessageBoxDefaultButton]::Button2, [System.Windows.Forms.MessageBoxOptions]::DefaultDesktopOnly)",
+  "if ($r -eq [System.Windows.Forms.DialogResult]::OK) { exit 0 } else { exit 1 }",
+].join("\n");
+const WSL_DIALOG_ENCODED = Buffer.from(WSL_DIALOG_SCRIPT, "utf16le").toString("base64");
+
+function runPromptCommand(
+  command: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  stdinText?: string,
+): Promise<void> {
+  if (stdinText === undefined) {
+    return run(command, args, { timeout: 95_000, env }).then(() => undefined);
+  }
+  return new Promise<void>((resolve, reject) => {
+    const child = execFile(command, args, { timeout: 95_000, env }, (err) => {
+      if (err) reject(err);
+      else resolve();
+    });
+    child.stdin?.on("error", () => undefined);
+    child.stdin?.write(stdinText);
+    child.stdin?.end();
+  });
+}
+
+type HostPromptPlan =
+  | { kind: "exec"; command: string; args: string[]; env: NodeJS.ProcessEnv; stdin?: string }
+  | { kind: "tty" }
+  | { kind: "unavailable"; reason: string };
+
+/** Pure command/mode selector for independent host confirmations (exported for cross-platform tests). */
+export function hostPromptCommand(
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv,
+  tty: boolean,
+  message: string,
+  dialogTitle: string,
+  hasZenity: boolean = existsSync("/usr/bin/zenity"),
+  hasWslPowershell: boolean = existsSync(WSL_POWERSHELL),
+): HostPromptPlan {
+  if (env.UNSWITCH_DISABLE_HOST_PROMPTS === "1") {
+    return { kind: "unavailable", reason: "Host permission requests are disabled." };
+  }
+  if (platform === "darwin") {
+    return {
+      kind: "exec",
+      command: "/usr/bin/osascript",
+      args: [
+        "-e", "on run argv",
+        "-e", 'display dialog (item 1 of argv) with title (item 2 of argv) buttons {"Cancel", "Allow"} default button "Cancel" cancel button "Cancel" giving up after 90',
+        "-e", 'if button returned of result is not "Allow" then error "Cancelled"',
+        "-e", "end run",
+        "--", message, dialogTitle,
+      ],
+      env: { PATH: "/usr/bin:/bin" },
+    };
+  }
+  if (platform === "win32") {
+    const titleB64 = Buffer.from(dialogTitle, "utf8").toString("base64");
+    const msgB64 = Buffer.from(message, "utf8").toString("base64");
+    const sysRoot = env.SystemRoot || env.WINDIR || "C:\\Windows";
+    const sys32 = join(sysRoot, "System32");
+    return {
+      kind: "exec",
+      command: join(sys32, "WindowsPowerShell", "v1.0", "powershell.exe"),
+      args: ["-NoProfile", "-NonInteractive", "-EncodedCommand", WSL_DIALOG_ENCODED],
+      env: { PATH: sys32, SystemRoot: sysRoot, WINDIR: sysRoot },
+      stdin: `${titleB64}\n${msgB64}\n`,
+    };
+  }
+  if (platform === "linux" && hasZenity && env.WAYLAND_DISPLAY) {
+    // Pin GTK to Wayland with a minimal allowlist env so X11 sockets and broker secrets cannot reach the dialog.
+    return {
+      kind: "exec",
+      command: "/usr/bin/zenity",
+      args: ["--question", "--no-markup", "--default-cancel", "--timeout=90", `--title=${dialogTitle}`, "--text=" + message],
+      env: { ...pickEnv(ZENITY_WAYLAND_ENV, env, { locale: true }), GDK_BACKEND: "wayland" },
+    };
+  }
+  if (tty) return { kind: "tty" };
+  if (platform === "linux" && env.WSL_DISTRO_NAME === "Unswitch") {
+    if (hasWslPowershell) {
+      const titleB64 = Buffer.from(dialogTitle, "utf8").toString("base64");
+      const msgB64 = Buffer.from(message, "utf8").toString("base64");
+      return {
+        kind: "exec",
+        command: WSL_POWERSHELL,
+        args: ["-NoProfile", "-NonInteractive", "-EncodedCommand", WSL_DIALOG_ENCODED],
+        env: { PATH: "/usr/bin:/bin" },
+        stdin: `${titleB64}\n${msgB64}\n`,
+      };
+    }
+    return {
+      kind: "unavailable",
+      reason: "Start Unswitch from the Start Menu or Desktop shortcut so Windows can show the confirmation dialog.",
+    };
+  }
+  if (platform === "linux" && hasZenity && env.DISPLAY && env.UNSWITCH_ALLOW_LINUX_X11_PROMPTS === "1") {
+    return {
+      kind: "exec",
+      command: "/usr/bin/zenity",
+      args: ["--question", "--no-markup", "--default-cancel", "--timeout=90", `--title=${dialogTitle}`, "--text=" + message],
+      env: pickEnv(ZENITY_X11_ENV, env, { locale: true }),
+    };
+  }
+  return { kind: "unavailable", reason: "No trusted display or foreground terminal available." };
+}
+
+/** Discards any buffered type-ahead bytes on stdin before prompting on a TTY. */
+function drainPendingStdin(): void {
+  try {
+    // Non-blocking drain of any readable chunks already buffered by Node's stream layer.
+    while (process.stdin.read() !== null) { /* discard */ }
+  } catch { /* Ignore non-readable stream states. */ }
+  if (process.platform === "linux" || process.platform === "darwin") {
+    try {
+      // Flush kernel TTY input queue via POSIX termios (`tcflush` via python/stty if available is avoided;
+      // switching raw mode briefly + draining readable events consumes queued canonical lines cleanly).
+      if (process.stdin.isTTY && typeof process.stdin.setRawMode === "function") {
+        process.stdin.setRawMode(true);
+        process.stdin.resume();
+        while (process.stdin.read() !== null) { /* discard */ }
+        process.stdin.pause();
+        process.stdin.setRawMode(false);
+      }
+    } catch { /* Best-effort flush. */ }
+  }
+}
+
+export class HostPromptError extends Error {
+  constructor(
+    public readonly kind: "cancelled" | "unavailable",
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export async function confirmOnHostPrompt(
+  message: string,
+  dialogTitle = `${brandCopy().name} permissions`,
+): Promise<void> {
+  if (hostConfirmBridge && process.env.UNSWITCH_DISABLE_HOST_PROMPTS !== "1") {
+    let confirmed: boolean;
+    try {
+      confirmed = await hostConfirmBridge(message, dialogTitle);
+    } catch (err) {
+      throw new HostPromptError("unavailable", err instanceof Error ? err.message : "Windows host confirmation failed.");
+    }
+    if (!confirmed) {
+      throw new HostPromptError("cancelled", "Access was not confirmed on this computer.");
+    }
+    return;
+  }
+  const plan = hostPromptCommand(
+    process.platform,
+    process.env,
+    Boolean(process.stdin.isTTY && process.stderr.isTTY),
+    message,
+    dialogTitle,
+  );
+  if (plan.kind === "unavailable") {
+    throw new HostPromptError("unavailable", plan.reason);
+  }
+  try {
+    if (plan.kind === "exec") {
+      await runPromptCommand(plan.command, plan.args, plan.env, plan.stdin);
+    } else {
+      hostPromptHooks?.onStart?.();
+      drainPendingStdin();
+      const code = randomBytes(2).toString("hex");
+      const expected = `ALLOW ${code}`;
+      const prompt = createInterface({ input: process.stdin, output: process.stderr });
+      try {
+        const answer = await prompt.question(`\n${message}\nType "${expected}" to confirm: `, { signal: AbortSignal.timeout(90_000) });
+        if (answer.trim() !== expected) throw new Error("Cancelled");
+      } finally {
+        prompt.close();
+        hostPromptHooks?.onEnd?.();
+      }
+    }
+  } catch {
+    throw new HostPromptError("cancelled", "Access was not confirmed on this computer.");
+  }
+}
+
+async function confirmOnHost(message: string) {
+  try {
+    await confirmOnHostPrompt(message);
+  } catch (err) {
+    if (err instanceof HostPromptError && err.kind === "unavailable") {
+      throw new Error(`Access was not confirmed on this computer. ${err.message}`);
+    }
+    throw new Error("Access was not confirmed on this computer. Open Settings and confirm the request on the host.");
+  }
+}
+
+export const DEFAULT_FOLDER_PIN_TIMEOUT_MS = 10_000;
+
+export class FolderPinTimeoutError extends Error {
+  constructor(public readonly folder: string, message?: string) {
+    const label = basename(folder) || folder;
+    super(
+      message ??
+        (process.platform === "darwin"
+          ? `macOS is waiting for permission to access "${label}" (${displayPath(folder)}). Check this computer for a system permission dialog or open Settings → Privacy and security → Folders, then try again.`
+          : `Could not verify folder "${label}" (${displayPath(folder)}) in time. Check that the drive is connected and try again.`),
+    );
+    this.name = "FolderPinTimeoutError";
+  }
+}
+
+const realpathNativeAsync: (path: string) => Promise<string> =
+  typeof realpath.native === "function"
+    ? promisify(realpath.native)
+    : realpathPromises;
+
+function pin(folder: string) {
+  if (realpathSync.native(folder) !== folder) throw new Error("The shared folder moved. Remove it and add it again in Settings.");
+  const st = lstatSync(folder, { bigint: true });
+  if (!st.isDirectory()) throw new Error("Select an existing folder.");
+  return { dev: String(st.dev), ino: String(st.ino) };
+}
+
+async function defaultPinAsync(folder: string): Promise<{ dev: string; ino: string }> {
+  let resolved: string;
+  try {
+    resolved = await realpathNativeAsync(folder);
+  } catch (err) {
+    if (err instanceof Error && "code" in err && (err as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new Error("Select an existing folder.");
+    }
+    throw err;
+  }
+  if (resolved !== folder) throw new Error("The shared folder moved. Remove it and add it again in Settings.");
+  const st = await lstatAsync(folder, { bigint: true });
+  if (!st.isDirectory()) throw new Error("Select an existing folder.");
+  return { dev: String(st.dev), ino: String(st.ino) };
+}
+
+type FolderPinFn = (folder: string) => Promise<{ dev: string; ino: string }>;
+const inFlightFolderPins = new WeakMap<FolderPinFn, Map<string, Promise<{ dev: string; ino: string }>>>();
+
+/**
+ * Verifies a shared folder asynchronously off the broker event loop, deduplicated per folder path
+ * and bounded by `timeoutMs` so a stalled macOS FileProvider TCC dialog never wedges the broker.
+ */
+export async function pinFolderBounded(
+  folder: string,
+  opts?: { timeoutMs?: number; pinImpl?: FolderPinFn },
+): Promise<{ dev: string; ino: string }> {
+  const timeoutMs = opts?.timeoutMs ?? DEFAULT_FOLDER_PIN_TIMEOUT_MS;
+  const impl = opts?.pinImpl ?? defaultPinAsync;
+  let byFolder = inFlightFolderPins.get(impl);
+  if (!byFolder) {
+    byFolder = new Map();
+    inFlightFolderPins.set(impl, byFolder);
+  }
+  let pending = byFolder.get(folder);
+  if (!pending) {
+    const scopeMap = byFolder;
+    pending = Promise.resolve().then(() => impl(folder)).finally(() => {
+      if (scopeMap.get(folder) === pending) {
+        scopeMap.delete(folder);
+      }
+    });
+    // Prevent unhandled rejection if every caller timed out before the OS syscall later rejects.
+    pending.catch(() => {});
+    byFolder.set(folder, pending);
+  }
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      pending,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new FolderPinTimeoutError(folder)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export interface HostPermissionsOptions {
+  pinFolder?: (folder: string) => Promise<{ dev: string; ino: string }>;
+  pinTimeoutMs?: number;
+}
+
+/** The supervisor alone can access this file. No grants are imported from runtime state. */
+export class HostPermissions {
+  private state: Permissions;
+  private readonly file: string;
+  private readonly tombstoneFile: string;
+  private readonly machine: string;
+  private changing = false;
+  private desktopConfirming = false;
+  private policySavePending = false;
+  private pendingChange: Promise<void> | null = null;
+  private pendingDesktopConfirm: Promise<void> | null = null;
+  private lastCancelAt = 0;
+  private consecutiveCancels = 0;
+  private recentPromptTimes: number[] = [];
+  private generation = 0;
+  revision = 0;
+  observerRevision = 0;
+  recoveryWarning?: string;
+  private browsePermission?: { root: string; expires: number };
+  constructor(
+    directory: string,
+    private readonly invalidate: () => void | Promise<void>,
+    private readonly confirm = confirmOnHost,
+    private readonly stopObservers: () => Promise<void> = async () => {},
+    private readonly signMac: (data: string) => string | null,
+    private readonly invalidateDesktop: () => void | Promise<void> = invalidate,
+    private readonly cancelCooldownMs = process.env.NODE_ENV === "test" ? 0 : CANCEL_COOLDOWN_MS,
+    private readonly metaStore?: HostPolicyMetaStore,
+    private readonly options?: HostPermissionsOptions,
+  ) {
+    if (typeof signMac !== "function") {
+      throw new Error("HostPermissions requires a MAC signer.");
+    }
+    this.file = join(directory, "permissions.json");
+    this.tombstoneFile = join(directory, "permissions.revoked");
+    this.machine = localMachineBinding();
+    this.state = this.loadState();
+  }
+  private readMeta(): HostPolicyMeta | undefined {
+    try {
+      const meta = this.metaStore?.read();
+      if (!meta || typeof meta !== "object") return undefined;
+      return {
+        generation: typeof meta.generation === "number" && Number.isFinite(meta.generation) && meta.generation >= 0 ? meta.generation : 0,
+        blocked: Array.isArray(meta.blocked) ? meta.blocked.filter((x): x is string => typeof x === "string") : [],
+        readOnly: meta.readOnly === true,
+      };
+    } catch {
+      return undefined;
+    }
+  }
+  private failClosedState(meta: HostPolicyMeta | undefined, warning?: string): Permissions {
+    if (warning) this.recoveryWarning = warning;
+    if (!meta) return empty();
+    this.generation = Math.max(this.generation, meta.generation);
+    return {
+      ...empty(),
+      ...(meta.blocked.length ? { blocked: [...meta.blocked] } : {}),
+      ...(meta.readOnly ? { readOnly: true } : {}),
+    };
+  }
+  private mergeVaultRestrictions(loaded: Permissions, meta: HostPolicyMeta | undefined): Permissions {
+    if (!meta) return loaded;
+    const blocked = [...new Set([...(loaded.blocked ?? []), ...meta.blocked])];
+    return {
+      ...loaded,
+      ...(blocked.length ? { blocked } : {}),
+      ...(loaded.readOnly || meta.readOnly ? { readOnly: true } : {}),
+    };
+  }
+  private async requestConfirmation(message: string): Promise<void> {
+    const now = Date.now();
+    if (this.cancelCooldownMs > 0) {
+      const backoffMs = Math.min(this.cancelCooldownMs * Math.pow(2, Math.max(0, this.consecutiveCancels - 1)), 300_000);
+      if (this.lastCancelAt && now - this.lastCancelAt < backoffMs) {
+        throw new Error("A permission request was just cancelled. Wait a few seconds before trying again.");
+      }
+      this.recentPromptTimes = this.recentPromptTimes.filter(ts => now - ts < 60_000);
+      if (this.recentPromptTimes.length >= 10) {
+        throw new Error("Too many host permission prompts in a short period. Wait a moment before trying again.");
+      }
+      this.recentPromptTimes.push(now);
+    }
+    // Dismiss runtime-controlled floating overlays before displaying any independent host dialog.
+    await this.stopObservers().catch(() => undefined);
+    try {
+      await this.confirm(message);
+      this.lastCancelAt = 0;
+      this.consecutiveCancels = 0;
+    } catch (err) {
+      this.lastCancelAt = Date.now();
+      this.consecutiveCancels = Math.min(this.consecutiveCancels + 1, 8);
+      throw err;
+    }
+  }
+  private readTombstone(): { exists: false } | { exists: true; corrupt: true } | { exists: true; corrupt: false; scope: "all" | "desktop" | "restricted"; permissions?: Permissions } {
+    let rawText: string;
+    try {
+      rawText = readFileSync(this.tombstoneFile, "utf8");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return { exists: false };
+      return { exists: true, corrupt: true };
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(rawText);
+    } catch {
+      return { exists: true, corrupt: true };
+    }
+    const obj = raw && typeof raw === "object" ? (raw as { scope?: unknown; permissions?: unknown }) : undefined;
+    if (obj?.scope === "all" || obj?.scope === "desktop") {
+      return { exists: true, corrupt: false, scope: obj.scope };
+    }
+    if (obj?.scope === "restricted") {
+      const p = obj.permissions as Permissions | undefined;
+      if (p && typeof p === "object" && Array.isArray(p.folders) && typeof p.desktop === "boolean") {
+        return { exists: true, corrupt: false, scope: "restricted", permissions: p };
+      }
+    }
+    return { exists: true, corrupt: true };
+  }
+  private applyRevocationTombstone(loaded: Permissions): Permissions {
+    const tombstone = this.readTombstone();
+    if (!tombstone.exists) return loaded;
+    if (tombstone.corrupt || tombstone.scope === "all") {
+      return {
+        ...empty(),
+        ...(loaded.blocked?.length ? { blocked: [...loaded.blocked] } : {}),
+        ...(loaded.readOnly ? { readOnly: true } : {}),
+      };
+    }
+    if (tombstone.scope === "desktop") {
+      return { ...loaded, paused: false, desktop: false, physical: false, observer: noObserver() };
+    }
+    return restrictedHostPolicy(loaded, tombstone.permissions!);
+  }
+  private writeMonotonicTombstone(scope: "desktop" | "all" | "restricted", restricted?: Permissions): void {
+    const existing = this.readTombstone();
+    if (existing.exists && (existing.corrupt || existing.scope === "all")) {
+      // Never downgrade an "all" or corrupt fail-closed tombstone.
+      writePrivate(this.tombstoneFile, JSON.stringify({ scope: "all", at: Date.now() }));
+      return;
+    }
+    if (scope === "all") {
+      writePrivate(this.tombstoneFile, JSON.stringify({ scope: "all", at: Date.now() }));
+      return;
+    }
+    if (scope === "desktop") {
+      if (existing.exists && existing.scope === "restricted" && existing.permissions) {
+        const merged: Permissions = {
+          ...existing.permissions,
+          paused: false,
+          desktop: false,
+          physical: false,
+          observer: noObserver(),
+        };
+        writePrivate(this.tombstoneFile, JSON.stringify({ scope: "restricted", permissions: merged, at: Date.now() }));
+        return;
+      }
+      writePrivate(this.tombstoneFile, JSON.stringify({ scope: "desktop", at: Date.now() }));
+      return;
+    }
+    // scope === "restricted"
+    let merged = restricted ?? empty();
+    if (existing.exists && existing.scope === "desktop") {
+      merged = { ...merged, paused: false, desktop: false, physical: false, observer: noObserver() };
+    } else if (existing.exists && existing.scope === "restricted" && existing.permissions) {
+      merged = restrictedHostPolicy(existing.permissions, merged);
+    }
+    writePrivate(this.tombstoneFile, JSON.stringify({ scope: "restricted", permissions: merged, at: Date.now() }));
+  }
+  private loadState(): Permissions {
+    const meta = this.readMeta();
+    let raw: unknown;
+    try {
+      raw = JSON.parse(readFileSync(this.file, "utf8"));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        // If permissions.json was deleted after prior saves, fail closed while preserving vault-anchored blocked/readOnly.
+        return this.failClosedState(meta, meta && meta.generation > 0 ? "Host permissions file was missing and permissions were reset." : undefined);
+      }
+      if (error instanceof SyntaxError) {
+        return this.failClosedState(meta, "Host permissions file was unreadable and permissions were reset.");
+      }
+      throw error;
+    }
+    // Authenticate desktop/observer/folder grants with vault HMAC + machine binding + vault freshness; fail closed on tamper or rollback.
+    const env = raw as Partial<SignedEnvelope> | null;
+    if (!env || typeof env !== "object" || env.version !== 1 || env.machine !== this.machine || typeof env.mac !== "string" || !env.payload) {
+      return this.failClosedState(meta, "Host permissions could not be verified and were reset.");
+    }
+    const hasGen = typeof env.generation === "number" && Number.isInteger(env.generation) && env.generation >= 0;
+    const signingBody = hasGen
+      ? JSON.stringify({ version: 1, machine: env.machine, generation: env.generation, payload: env.payload })
+      : JSON.stringify({ version: 1, machine: env.machine, payload: env.payload });
+    const expected = this.signMac(signingBody);
+    if (!expected || !sameSecret(env.mac, expected)) {
+      return this.failClosedState(meta, "Host permissions signature failed verification and permissions were reset.");
+    }
+    const envGen = hasGen ? env.generation! : 0;
+    if (meta && envGen < meta.generation) {
+      return this.failClosedState(meta, "Host permissions were older than the vault record and were reset.");
+    }
+    const loaded = env.payload;
+    if (!Array.isArray(loaded.folders) || typeof loaded.desktop !== "boolean") {
+      return this.failClosedState(meta, "Host permissions were malformed and were reset.");
+    }
+    this.generation = Math.max(envGen, meta?.generation ?? 0);
+    return this.applyRevocationTombstone(this.mergeVaultRestrictions(loaded, meta));
+  }
+  private persist(next: Permissions): void {
+    const meta = this.readMeta();
+    const nextGen = Math.max(this.generation, meta?.generation ?? 0) + 1;
+    const mac = this.signMac(JSON.stringify({ version: 1, machine: this.machine, generation: nextGen, payload: next }));
+    if (!mac) throw new Error("Cannot authenticate host permissions while the vault is locked.");
+    writePrivate(this.file, JSON.stringify({ version: 1, machine: this.machine, generation: nextGen, payload: next, mac } satisfies SignedEnvelope));
+    this.metaStore?.write({ generation: nextGen, blocked: [...(next.blocked ?? [])], readOnly: next.readOnly === true });
+    this.generation = nextGen;
+    this.recoveryWarning = undefined;
+    try { rmSync(this.tombstoneFile, { force: true }); } catch { /* Best-effort cleanup. */ }
+  }
+  private persistRevocation(next: Permissions, scope: "desktop" | "all"): void {
+    this.state = next;
+    try {
+      this.persist(next);
+    } catch (err) {
+      // Record a monotonic fail-closed revocation tombstone so capabilities stay revoked across restart
+      // without deleting permissions.json and wiping user-blocked apps (which require host confirmation to remove).
+      try {
+        this.writeMonotonicTombstone(scope);
+      } catch {
+        if (!next.blocked?.length) {
+          try { rmSync(this.file, { force: true }); } catch { /* Best-effort removal. */ }
+        }
+      }
+      throw err;
+    }
+  }
+  folderModes() { return this.state.folders.filter(g => g.source === "shared").map(({ path, mode }) => ({ path, mode })); }
+  folderMode(folderPath: string, source: StoredGrant["source"] = "shared"): Grant["mode"] | null {
+    const match = this.state.folders.find(g => g.source === source && g.path === folderPath && !g.inactive);
+    return match ? match.mode : null;
+  }
+  get desktopEnabled() { return !this.changing && !this.desktopConfirming && !this.state.paused && this.state.desktop; }
+  private async change(update: () => Promise<Permissions>) {
+    if (this.changing || this.desktopConfirming) throw new Error("Another host permission request is open.");
+    this.changing = true;
+    let done!: () => void;
+    this.pendingChange = new Promise<void>(resolve => { done = resolve; });
+    try {
+      this.revision++;
+      await this.invalidate();
+      const next = await update();
+      const restrictions = restrictedHostPolicy(this.state, next);
+      this.policySavePending = true;
+      try {
+        commitPermissionChange(this.state, next, restrictions, () => this.persist(next));
+      } catch (err) {
+        try {
+          this.writeMonotonicTombstone("restricted", restrictions);
+        } catch { /* Best-effort restriction tombstone. */ }
+        throw err;
+      }
+      this.policySavePending = false;
+    } finally {
+      this.changing = false;
+      this.pendingChange = null;
+      done();
+    }
+  }
+  /** Non-prompting fail-closed revocation used when the Fast-Forward plugin is removed. */
+  async revokeDesktopCapabilities(): Promise<void> {
+    while (this.pendingChange || this.pendingDesktopConfirm) {
+      await (this.pendingChange ?? this.pendingDesktopConfirm)?.catch(() => undefined);
+    }
+    this.changing = true;
+    let done!: () => void;
+    this.pendingChange = new Promise<void>(resolve => { done = resolve; });
+    try {
+      this.revision++;
+      this.observerRevision++;
+      await this.invalidate();
+      await this.stopObservers();
+      const next: Permissions = {
+        ...this.state,
+        paused: false,
+        desktop: false,
+        fullControl: false,
+        physical: false,
+        observer: noObserver(),
+      };
+      // Fail closed in memory BEFORE disk persistence so a locked vault or I/O error never leaves capabilities enabled.
+      this.persistRevocation(next, "desktop");
+    } finally {
+      this.changing = false;
+      this.pendingChange = null;
+      done();
+    }
+  }
+  private pinAsync(folder: string): Promise<{ dev: string; ino: string }> {
+    return pinFolderBounded(folder, {
+      timeoutMs: this.options?.pinTimeoutMs,
+      pinImpl: this.options?.pinFolder,
+    });
+  }
+  async setFolder(input: string, mode: Grant["mode"] | null, source: StoredGrant["source"] = "shared") {
+    const folder = mode ? verifyFolder(input) : input;
+    await this.change(async () => {
+      const existing = this.state.folders.find(g => g.path === folder && g.source === source);
+      const folders = this.state.folders.filter(g => g !== existing);
+      if (mode) {
+        const before = await this.pinAsync(folder);
+        if (folders.length >= 128) throw new Error("Remove a shared folder before adding another.");
+        if (mode === "write" && folders.some(g => !g.inactive && g.mode === "read" && inside(g.path, folder))) throw new Error("This folder is inside a read-only shared folder.");
+        if (mode === "read" && folders.some(g => !g.inactive && g.mode === "write" && inside(folder, g.path))) throw new Error("A writable shared folder is already inside this folder. Remove or change it to read-only first.");
+        if (!existing || existing.inactive || existing.dev !== before.dev || existing.ino !== before.ino || existing.mode !== mode) {
+          await this.requestConfirmation(`Allow ${brandCopy().name} to ` + (mode === "write" ? "read and change" : "read") + " files in this folder?\n\n" + displayPath(folder));
+        }
+        const after = await this.pinAsync(folder);
+        if (before.dev !== after.dev || before.ino !== after.ino) throw new Error("The selected folder changed.");
+        folders.push({ path: folder, mode, source, ...before });
+      } else if (existing?.mode === "read" && folders.some(g => g.mode === "write" && inside(g.path, folder))) {
+        await this.requestConfirmation("Remove read-only protection from this folder? Its enclosing folder allows changes.\n\n" + displayPath(folder));
+      }
+      return { ...this.state, folders };
+    });
+    return folder;
+  }
+  get desktopPolicy() {
+    return {
+      readOnly: this.state.readOnly === true,
+      fullControl: this.state.desktop === true && this.state.readOnly !== true && this.state.fullControl !== false,
+      physical: this.state.physical === true,
+      blocked: this.state.blocked ?? [],
+    };
+  }
+  get observerPolicy() { return this.changing || this.desktopConfirming || this.state.paused ? noObserver() : this.state.observer ?? noObserver(); }
+  get capabilities(): HostCapabilities {
+    return { desktop: { enabled: this.state.desktop, ...this.desktopPolicy }, observer: this.state.observer ?? noObserver(), paused: this.state.paused === true };
+  }
+  async confirmDesktop(message: string, observation = false) {
+    if (this.changing || this.desktopConfirming) throw new Error("Another host permission request is open.");
+    if (observation ? !this.observerPolicy.prompt : !this.desktopEnabled) throw new Error("Computer Use is paused or disabled.");
+    this.desktopConfirming = true;
+    let done!: () => void;
+    this.pendingDesktopConfirm = new Promise<void>(resolve => { done = resolve; });
+    try {
+      await this.invalidateDesktop();
+      await this.requestConfirmation(message);
+    } finally {
+      this.desktopConfirming = false;
+      this.pendingDesktopConfirm = null;
+      done();
+    }
+  }
+  async setCapabilities(desktop?: Partial<DesktopSettings>, observer?: Partial<ObserverPermissions>, paused = this.state.paused === true) {
+    if (this.changing || this.desktopConfirming) throw new Error("Another host permission request is open.");
+    const previous = this.state.observer ?? noObserver();
+    const next = { ...previous, ...observer };
+    if (!next.prompt && observer?.typed) throw new Error("Enable prompt preparation before sharing typing and clipboard cues.");
+    if (!next.ghost && observer?.endpoint) throw new Error("Enable Ghost Text before choosing a completion service.");
+    if (!next.prompt) next.typed = false;
+    if (!next.ghost) next.endpoint = "";
+    const resuming = this.state.paused === true && !paused;
+    const enabled = desktop?.enabled ?? this.state.desktop;
+    if (!enabled && desktop?.physical) throw new Error("Enable Computer Use before allowing physical input.");
+    const { readOnly = false, blocked = [] } = { ...this.desktopPolicy, ...desktop };
+    const defaultPhysical = !this.state.desktop && enabled && !readOnly ? true : this.desktopPolicy.physical;
+    const physical = enabled && !readOnly && (desktop?.physical ?? defaultPhysical);
+    const rawFullControl = desktop?.fullControl ?? (readOnly ? false : (!this.state.desktop && enabled ? true : this.desktopPolicy.fullControl));
+    const fullControl = enabled && !readOnly && rawFullControl !== false;
+    if (!Array.isArray(blocked) || blocked.length > 50 || blocked.some(item => typeof item !== "string" || !item.trim() || item.length > 120 || /[\u0000-\u001f]/.test(item))) throw new Error("Invalid blocked app list.");
+    const old = this.desktopPolicy;
+    if (!this.policySavePending && paused === (this.state.paused === true) && enabled === this.state.desktop && physical === old.physical && readOnly === old.readOnly && fullControl === old.fullControl &&
+        blocked.length === old.blocked.length && blocked.every((id, i) => id === old.blocked[i]) &&
+        next.prompt === previous.prompt && next.typed === previous.typed && next.ghost === previous.ghost && next.endpoint === previous.endpoint) return;
+    await this.change(async () => {
+      this.observerRevision++;
+      await this.stopObservers();
+      const powers: string[] = [];
+      const nextBlockedLower = new Set(blocked.map(item => item.toLowerCase()));
+      const removed = old.blocked.filter(item => !nextBlockedLower.has(item.toLowerCase()));
+      if (enabled && (resuming || !this.state.desktop || (old.readOnly && !readOnly) || (!old.fullControl && fullControl) || (physical && !old.physical))) {
+        powers.push(
+          readOnly
+            ? "Computer Use can read approved windows."
+            : fullControl
+              ? "Computer Use can operate approved windows in full control without per-step prompts (watch your screen and press Esc to stop)."
+              : "Computer Use can operate approved windows.",
+        );
+        if (physical) powers.push("Allow physical keyboard and pointer input.");
+      }
+      // Removing a previously blocked app always requires host confirmation even when features are currently off.
+      if (removed.length) powers.push("Remove apps from the blocked list: " + removed.map(displayPath).join(", "));
+      if (next.prompt && (resuming || !previous.prompt)) powers.push("Keep recent window text and redacted images in memory for prompt preparation.");
+      if (next.typed && (resuming || !previous.typed)) powers.push("Include recent clipboard cues (and typed cues when Inline Ghost-Text Writer is also enabled) in prompt preparation.");
+      if (next.ghost && (resuming || !previous.ghost)) powers.push("Read the active text field and insert completions you accept.");
+      if (next.endpoint && (resuming || next.endpoint !== previous.endpoint)) powers.push("Send completion context to the local service at " + displayPath(next.endpoint));
+      if (powers.length) await this.requestConfirmation(`Allow ${brandCopy().name} to use these features on this computer?\n\n` + powers.join("\n"));
+      return { ...this.state, paused, desktop: enabled, readOnly, fullControl, physical, blocked: [...blocked], observer: next };
+    });
+  }
+  async allowBrowse(root: string) {
+    if (this.changing || this.desktopConfirming) throw new Error("Another host permission request is open.");
+    for (const g of this.state.folders) {
+      if (g.inactive || !inside(g.path, root)) continue;
+      try {
+        const identity = await this.pinAsync(g.path);
+        if (identity.dev === g.dev && identity.ino === g.ino) return;
+      } catch {
+        // Ignore inaccessible or timed-out folders when checking existing browse grants.
+      }
+    }
+    if (this.changing || this.desktopConfirming) throw new Error("Another host permission request is open.");
+    if (this.browsePermission && Date.now() < this.browsePermission.expires && inside(this.browsePermission.root, root)) return;
+    this.changing = true;
+    let done!: () => void;
+    this.pendingChange = new Promise<void>(resolve => { done = resolve; });
+    try {
+      await this.invalidate();
+      await this.requestConfirmation(`Show folder names under this location in the ${brandCopy().name} folder picker for two minutes?\n\n` + displayPath(root));
+      this.browsePermission = { root, expires: Date.now() + 120_000 };
+    } finally {
+      this.changing = false;
+      this.pendingChange = null;
+      done();
+    }
+  }
+  async driveAccess(mode: Grant["mode"] | null) {
+    await this.change(async () => {
+      const drives = this.state.folders.filter(g => g.source === "icloud");
+      const verifyDrive = async (g: StoredGrant) => {
+        const current = await this.pinAsync(g.path);
+        if (g.dev !== current.dev || g.ino !== current.ino) throw new Error("The iCloud folder was replaced. Remove it and add it again.");
+        if (mode === "write" && this.state.folders.some(other => other.source === "shared" && other.mode === "read" && inside(other.path, g.path))) {
+          throw new Error("This iCloud folder is inside a read-only shared folder.");
+        }
+      };
+      const exposed = !mode && drives.filter(g => !g.inactive && g.mode === "read" && this.state.folders.some(other =>
+        other.source === "shared" && other.mode === "write" && inside(other.path, g.path)));
+      if (exposed && exposed.length) await this.requestConfirmation("Removing these read-only iCloud folders will allow changes through an enclosing shared folder. Continue?\n\n" + exposed.map(g => displayPath(g.path)).join("\n"));
+      if (mode) for (const g of drives) await verifyDrive(g);
+      if (mode && drives.length && drives.some(g => g.inactive || (mode === "write" && g.mode !== "write"))) {
+        await this.requestConfirmation(`Allow ${brandCopy().name} to ` + (mode === "write" ? "read and change" : "read") + " files in these iCloud folders?\n\n" + drives.map(g => displayPath(g.path)).join("\n"));
+      }
+      if (mode) for (const g of drives) await verifyDrive(g);
+      const folders = this.state.folders.map(g => g.source === "icloud" ? { ...g, inactive: !mode, mode: mode ?? g.mode } : g);
+      return { ...this.state, folders };
+    });
+  }
+  async clear() {
+    while (this.pendingChange || this.pendingDesktopConfirm) {
+      await (this.pendingChange ?? this.pendingDesktopConfirm)?.catch(() => undefined);
+    }
+    this.changing = true;
+    let done!: () => void;
+    this.pendingChange = new Promise<void>(resolve => { done = resolve; });
+    try {
+      this.browsePermission = undefined;
+      this.revision++;
+      this.observerRevision++;
+      await this.invalidate();
+      await this.stopObservers();
+      // Preserve blocked apps and readOnly across clear() so loosening restrictions still requires host confirmation.
+      const next: Permissions = {
+        ...empty(),
+        ...(this.state.blocked?.length ? { blocked: [...this.state.blocked] } : {}),
+        ...(this.state.readOnly ? { readOnly: true } : {}),
+      };
+      // Fail closed in memory BEFORE disk persistence so a locked vault or I/O error never leaves grants active.
+      this.persistRevocation(next, "all");
+    } finally {
+      this.changing = false;
+      this.pendingChange = null;
+      done();
+    }
+  }
+  inactiveDrivePaths(): string[] {
+    return this.state.folders.filter(f => f.source === "icloud" && f.inactive).map(f => f.path);
+  }
+  readOnlyDrivePaths(): string[] {
+    return this.state.folders.filter(f => f.source === "icloud" && !f.inactive && f.mode === "read").map(f => f.path);
+  }
+  async checkFoldersAsync(request: Grant[]): Promise<Grant[]> {
+    if (this.changing) throw new Error("A host permission change is in progress.");
+    const rev = this.revision;
+    const accepted = new Map<string, Grant>();
+    for (const g of request) {
+      const owners = this.state.folders.filter(f => !f.inactive && f.path === g.path);
+      if (!owners.length || (g.mode === "write" && this.state.folders.some(f => !f.inactive && f.mode === "read" && inside(f.path, g.path)))) throw new Error("Remove this folder and add it again in Settings to authorize access: " + g.path);
+      const current = await this.pinAsync(g.path);
+      if (this.changing || this.revision !== rev) throw new Error("A host permission change is in progress.");
+      if (owners.some(owner => owner.ino !== current.ino || owner.dev !== current.dev)) throw new Error("The shared folder was replaced. Remove and add it again in Settings.");
+      if (accepted.get(g.path)?.mode !== "read") accepted.set(g.path, g);
+    }
+    for (const fence of this.state.folders) {
+      if (!fence.inactive && fence.mode === "read" && request.some(g => g.mode === "write" && inside(g.path, fence.path))) {
+        const current = await this.pinAsync(fence.path);
+        if (this.changing || this.revision !== rev) throw new Error("A host permission change is in progress.");
+        if (fence.ino !== current.ino || fence.dev !== current.dev) throw new Error("A read-only shared folder was replaced. Review your shared folders in Settings.");
+        accepted.set(fence.path, { path: fence.path, mode: "read" });
+      }
+    }
+    return [...accepted.values()];
+  }
+  checkFolders(request: Grant[]): Grant[] {
+    if (this.changing) throw new Error("A host permission change is in progress.");
+    const accepted = new Map<string, Grant>();
+    for (const g of request) {
+      const owners = this.state.folders.filter(f => !f.inactive && f.path === g.path);
+      if (!owners.length || (g.mode === "write" && this.state.folders.some(f => !f.inactive && f.mode === "read" && inside(f.path, g.path)))) throw new Error("Remove this folder and add it again in Settings to authorize access: " + g.path);
+      const current = pin(g.path);
+      if (owners.some(owner => owner.ino !== current.ino || owner.dev !== current.dev)) throw new Error("The shared folder was replaced. Remove and add it again in Settings.");
+      if (accepted.get(g.path)?.mode !== "read") accepted.set(g.path, g);
+    }
+    for (const fence of this.state.folders) {
+      if (!fence.inactive && fence.mode === "read" && request.some(g => g.mode === "write" && inside(g.path, fence.path))) {
+        const current = pin(fence.path);
+        if (fence.ino !== current.ino || fence.dev !== current.dev) throw new Error("A read-only shared folder was replaced. Review your shared folders in Settings.");
+        accepted.set(fence.path, { path: fence.path, mode: "read" });
+      }
+    }
+    return [...accepted.values()];
+  }
+}

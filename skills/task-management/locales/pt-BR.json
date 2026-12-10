@@ -1,0 +1,19 @@
+{
+  "name": "Gestão de tarefas",
+  "description": "Organiza, prioriza, adiciona, conclui e extrai compromissos no seu To-Do.md das Notas integradas, Obsidian ou Notion.",
+  "category": "Produtividade e Comunicação",
+  "tags": ["tarefas", "todo", "lista", "pendencias", "compromissos", "produtividade", "notas"],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Oferece um sistema simples e organizado de tarefas direto no seu espaço de Notas (To-Do.md) ou Notion — separando tarefas ativas, aguardando terceiros, ideias futuras e concluídas.",
+  "does": [
+    "Mantém tarefas organizadas em Ativas, Aguardando, Algum dia e Concluídas no To-Do.md via notes_read e notes_write.",
+    "Destaca prazos vencidos, urgências e itens parados aguardando resposta quando você pergunta o que tem para fazer.",
+    "Marca tarefas concluídas com data e move para a seção de Concluídas.",
+    "Extrai compromissos e encaminhamentos de reuniões ou mensagens e propõe adicioná-los com sua aprovação."
+  ],
+  "examples": [
+    "O que está na minha lista hoje e o que estou aguardando?",
+    "Adicione uma tarefa para enviar a revisão do orçamento de Q3 para a Sara até sexta",
+    "Extraia as ações destas notas de reunião para a minha lista de tarefas"
+  ]
+}

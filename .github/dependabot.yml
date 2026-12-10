@@ -1,0 +1,30 @@
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      npm-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    # better-sqlite3 v13 triggers node-gyp rebuild during `npm ci` on npm 10.x/Windows despite gypfile:false (WiseLibs/better-sqlite3#1516).
+    ignore:
+      - dependency-name: "better-sqlite3"
+        update-types:
+          - "version-update:semver-major"
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+  - package-ecosystem: "docker"
+    directory: "/packaging/windows"
+    schedule:
+      interval: "weekly"

@@ -1,0 +1,18 @@
+{
+  "name": "Uso do Computador e Fast-Forward",
+  "description": "Opere apps abertos automaticamente (experimental) ou mostre uma tarefa na tela para o assistente montar o prompt.",
+  "category": "Computador",
+  "about": "Ative o controle do computador (Esc para parar), a captura Fast-Forward pela tela ou sugestões inline no macOS.",
+  "does": [
+    "Inspeciona e opera apps abertos no macOS, Windows e Linux (Controle total pergunta uma vez por conversa; Somente leitura e Perguntar antes de cada ação também disponíveis).",
+    "Captura o contexto de janelas abertas com o Fast-Forward (Option direita no macOS, Alt+Shift+F global no Windows, Alt+Shift+F no Unswitch no Linux) ou Esc para parar.",
+    "Sugere continuações inline opcionais no macOS (aceitas com Option+Seta direita).",
+    "Bloqueia terminais, executores de script, gerenciadores de senhas, diálogos de segurança e a própria interface do Unswitch."
+  ],
+  "examples": [
+    "Use o Fast-Forward em um PDF e um formulário abertos (Option direita no macOS, Alt+Shift+F no Windows/Linux) para gerar o prompt",
+    "Inspecione a janela aberta do navegador e preencha os campos de envio na página atual",
+    "Tire uma captura do aplicativo em foco com os campos de senha identificados ocultos e explique o erro exibido na caixa de diálogo"
+  ],
+  "adds": "Adiciona ferramentas de controle de tela, captura Fast-Forward e sugestões opcionais de texto no macOS."
+}

@@ -1,0 +1,39 @@
+{
+  "name": "Guia e solução de problemas do Unswitch",
+  "description": "Explica como funcionam permissões, plugins, configurações e tarefas agendadas do Unswitch para orientar você com clareza.",
+  "category": "Geral",
+  "tags": [
+    "unswitch",
+    "ajuda",
+    "guia",
+    "configuracoes",
+    "permissoes",
+    "tarefas-agendadas",
+    "conexoes",
+    "plugins",
+    "podcast",
+    "garmin",
+    "oura",
+    "privacidade",
+    "pastas",
+    "aprovacoes",
+    "erros",
+    "bloqueado",
+    "composio",
+    "pdf"
+  ],
+  "about": "Dá ao assistente um guia atualizado das configurações, permissões, memória (incluindo sugestões por conversa, globais e por projeto), plugins e regras de tarefas agendadas do Unswitch para explicar por que algo foi bloqueado e onde ajustar em linguagem simples.",
+  "does": [
+    "Explica com clareza por que um aplicativo, plugin, pasta ou tarefa agendada não pôde ser executado",
+    "Indica o caminho exato em Conexões, Habilidades e Plugins, Tarefas agendadas ou Configurações",
+    "Esclarece os padrões de acesso e pausas para aprovação em tarefas agendadas",
+    "Respeita todas as barreiras de segurança sem sugerir atalhos ou burlar permissões"
+  ],
+  "examples": [
+    "Por que minha tarefa agendada não conseguiu criar ou enviar um podcast por e-mail?",
+    "Onde ativo um plugin ou mudo as permissões de um aplicativo?",
+    "Como configuro o Uso do Computador, o agent-desktop e o Fast-Forward?",
+    "Como adiciono um aplicativo do Composio em Outros aplicativos?",
+    "Como funcionam as permissões e aprovações em tarefas agendadas?"
+  ]
+}

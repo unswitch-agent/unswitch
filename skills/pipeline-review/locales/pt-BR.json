@@ -1,0 +1,26 @@
+{
+  "name": "Revisão de pipeline e forecast",
+  "description": "Avalia a saúde do pipeline — cobertura por etapa, envelhecimento, riscos de atraso, narrativa de forecast e cenários de impacto.",
+  "category": "Vendas",
+  "tags": [
+    "vendas",
+    "pipeline",
+    "forecast",
+    "previsao",
+    "meta",
+    "crm"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Transforma uma planilha de pipeline, CSV ou dados do CRM em um diagnóstico claro de cobertura, negócios parados, risco de forecast e prioridades da semana.",
+  "does": [
+    "Analisa distribuição por etapa, cobertura de meta, tempo parado e datas adiadas.",
+    "Monta narrativa de Commit / Best-Case / Pipeline baseada em evidências reais.",
+    "Simula o impacto na meta se os maiores negócios atrasarem ou reduzirem de valor.",
+    "Destaca os 3 a 5 negócios que exigem ação imediata nesta semana."
+  ],
+  "examples": [
+    "Audite nosso CSV de pipeline do Q3 apontando cobertura, negócios parados e riscos",
+    "Redija minha narrativa semanal de forecast (Commit e Best-Case) para a reunião de amanhã",
+    "Simule o impacto na meta se nossos dois maiores negócios ficarem para o próximo trimestre"
+  ]
+}

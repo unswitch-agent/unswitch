@@ -1,0 +1,39 @@
+[extend]
+useDefault = true
+
+# Exact synthetic credentials used by the vault migration, broker hardening, and simulated voice tests.
+[[allowlists]]
+description = "Named test credentials only"
+condition = "AND"
+paths = ['''(^|/)tests/(voice-and-schedules|vault-keyring|broker-hardening|broker-rpc-coverage)\.test\.ts$''']
+regexTarget = "secret"
+regexes = ['''^(sk-legacy-1234567890|sk-planted-1234567890|sk_wrong_key_1234567890|sk_test_elevenlabs_(12345|1234567890abcdef|tts_only_scoped_1234|no_tts_scoped_5678|flagged_unusual_9012)|gk_secret_(1234567890|9876543210)|xi-other-test-key-0987654321)$''']
+
+[[allowlists]]
+description = "Exact synthetic model disclosure fixture"
+condition = "AND"
+paths = ['''(^|/)tests/disclosure\.test\.ts$''']
+regexTarget = "secret"
+regexes = ['''^sk-proj-1234567890abcdefghij$''']
+
+[[allowlists]]
+description = "Exact synthetic encoding regression fixtures"
+condition = "AND"
+paths = ['''(^|/)tests/round2-security-regressions\.test\.ts$''']
+regexTarget = "secret"
+regexes = ['''^(glpat-AbCdEfGhIjKlMnOpQrSt|ghp_1234567890abcdef1234567890abcdef1234|sk_live_1234567890(abcdefghijklmnop|abcdefghij1234))$''']
+
+[[allowlists]]
+description = "Exact synthetic connector policy and stream diagnostic test fixtures"
+condition = "AND"
+paths = ['''(^|/)tests/(stream-errors-and-retry|connector-operation-policy|composio-lookup-permissions)\.test\.ts$''']
+regexTarget = "secret"
+regexes = ['''^(tok_secret_fixture_abcdef123456|sk-proj-1234567890abcdefghijklmnop)$''']
+
+[[allowlists]]
+description = "Exact synthetic health plugin and attachment staging test fixtures"
+condition = "AND"
+paths = ['''(^|/)tests/(health-permissions\.test\.ts|health-permissions-ui\.test\.mjs|connector-completeness\.test\.ts)$''']
+regexTarget = "secret"
+regexes = ['''^(garmin-ui-key-123456|garmin-sched-key-9999|podcast-s3-key)$''']
+

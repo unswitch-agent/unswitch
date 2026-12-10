@@ -1,0 +1,10 @@
+export const LOCAL_SYNTHESIS: boolean;
+export function voiceConfigKey(synthesis: boolean): string;
+export const WHISPER_MODEL: string;
+export const WHISPER_DTYPE: { readonly encoder_model: "fp32"; readonly decoder_model_merged: "q8" };
+export const KOKORO_MODEL: string;
+export const KOKORO_DTYPE: "q8";
+export const VOICE_DOWNLOAD_MB: number;
+export const VOICE_MARKER_FILE: string;
+export const VOICE_CONFIG_KEY: string;
+export const VOICE_MODEL_IDS: readonly string[];

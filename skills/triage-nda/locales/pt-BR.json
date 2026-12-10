@@ -1,0 +1,25 @@
+{
+  "name": "Triagem de NDAs",
+  "description": "Avalia rapidamente acordos de confidencialidade (NDAs) classificando-os como VERDE (padrão), AMARELO (ajustes) ou VERMELHO (alertas críticos).",
+  "category": "Jurídico e Conformidade",
+  "tags": [
+    "juridico",
+    "nda",
+    "confidencialidade",
+    "triagem",
+    "acordo"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Verifica NDAs mútuos e unilaterais em um checklist objetivo — reciprocidade, exceções padrão, prazo e cláusulas ocultas — acelerando a triagem antes da aprovação jurídica.",
+  "does": [
+    "Verifica escopo de confidencialidade, exceções padrão, prazo e foro.",
+    "Detecta armadilhas como não-concorrência, não-aliciamento ou cessão indevida de PI.",
+    "Atribui classificação clara (VERDE, AMARELO ou VERMELHO) citando as cláusulas.",
+    "Sugere ajustes pontuais ou resumo de escalonamento para o jurídico."
+  ],
+  "examples": [
+    "Faça a triagem deste NDA de fornecedor e diga se é VERDE, AMARELO ou VERMELHO",
+    "Verifique se este NDA mútuo esconde cláusulas de não-aliciamento ou propriedade intelectual",
+    "Resuma os termos fora do padrão neste NDA e sugira contrapropostas curtas"
+  ]
+}

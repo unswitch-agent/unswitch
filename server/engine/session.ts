@@ -1,0 +1,2465 @@
+import { brandCopy } from "../../shared/brand.ts";
+import { isLocalOnlyProvider } from "../core/providers.ts";
+import { desktopModelConsent, setHealthReadPolicies } from "../connectors/health-consent.ts";
+import { composioDisclosureBinding, isComposioDisclosureTrusted, setComposioDisclosurePolicies } from "../connectors/composio/policy.ts";
+import { commitConnectionPolicy, connectionIsOff } from "../connectors/connection-permissions.ts";
+import { commitPermission, PermissionSaveError } from "../store/permission-commit.ts";
+import { commitPluginSettings } from "../core/plugins.ts";
+import { rememberFolderWrite, reviewedFolder } from "../files/grants.ts";
+import { permissionRevision } from "../security/permission-revision.ts";
+import { bindChatProject, effectiveChatModel, modelSelectionKey, chatModelSources, incompleteChatEvidence, modelTransferDecision } from "../disclosure/model-transfer.ts";
+import { withProviderDispatch, getBrokerClient } from "../broker/client.ts";
+import type { Exposure } from "../../shared/disclosure.ts";
+import { createHash } from "node:crypto";
+import { assessDisclosure, applyDisclosureReview } from "../disclosure/policy.ts";
+import { deterministicDisclosureCheck, extractHighSignalTokens } from "../disclosure/precheck.ts";
+import {
+  modelDisclosureBinding,
+  modelDisclosureRules,
+  modelCategoriesForSource,
+  setModelDisclosureCategories,
+  setModelDisclosureSensitive,
+} from "../store/model-context.ts";
+import { isMcpDisclosureTrusted, parseMcpTargetCredential, setMcpDisclosureTrust } from "../connectors/mcp.ts";
+import { hasStandingGrant, sameStandingGrant, standingGrant } from "../../shared/standing-grants.ts";
+import { extractUrlsFromText } from "../security/prompt-urls.ts";
+import { unwrapUntrustedForDisplay } from "../security/untrusted-text.ts";
+import { isScheduledRun, scheduledAccessSignal, scheduledAccessBinding, canScheduleTool, canScheduleConnector } from "../schedules/connectors.ts";
+import type { ScheduleApproval } from "../../shared/types/schedules.ts";
+import type { RememberOffer } from "../../shared/consent-registry.ts";
+import { isBuiltInConnector, ownsWebPermission } from "../../shared/types.ts";
+import { otherAppIdFromSource, setOtherApp } from "../connectors/access.ts";
+import { planAccountReads, type ReadReview } from "../connectors/read-policy.ts";
+import { jsonDetails, reviewJson } from "../../shared/review-json.ts";
+import { buildReadDisclosure, reviewLabel, showInvisible } from "../connectors/review-card.ts";
+import { displayOtherAppName, formatDuration } from "../../shared/format.ts";
+import type {
+  ActivityPart,
+  ApprovalPart,
+  Chat,
+  ChatMessage,
+  ConnectPart,
+  Connection,
+  DecisionBody,
+  DisclosureTrustTarget,
+  MemoryPart,
+  ModelInfo,
+  ModelDisclosureCategory,
+  Part,
+  SourceId,
+  TextPart,
+} from "../../shared/types.ts";
+import { extensionEnrollment, getPlugin, hasActiveExtension, notifyPluginsToolStart, notifyPluginsUserPromptWaiting } from "../core/plugins.ts";
+import type { ApprovalRequest, ConnectorTransfer, ReadDisclosureRequest, InspectedResponse, Review, ToolContext, ToolImageBlock, ToolOutcome, ToolSpec } from "../core/tools.ts";
+import { clearModelReviewPayload, emit, findChat, generation, isResetting, newId, save, touchChat, user, type UserState } from "../store/db.ts";
+import { scrubLogMessage } from "../store/private.ts";
+
+/** Preserve live permission getters and their enumerability for connector option spreads. */
+function withReviewedTarget(ctx: ToolContext, target: string): ToolContext {
+  return Object.defineProperties({ reviewedTarget: target }, Object.getOwnPropertyDescriptors(ctx)) as ToolContext;
+}
+
+function formatDisclosureCategories(categories: readonly ModelDisclosureCategory[], pt: boolean): string {
+  const labels: Record<ModelDisclosureCategory, [string, string]> = {
+    memory: ["saved memory & instructions", "memória salva e instruções"],
+    tools: ["connected apps & MCP tools", "aplicativos conectados e ferramentas MCP"],
+    files: ["local files & notes", "arquivos locais e notas"],
+  };
+  return categories.map((c) => labels[c][pt ? 1 : 0]).join(pt ? " e " : " and ");
+}
+
+function formatPrivateSources(sources: ReadonlySet<string>, pt: boolean): string {
+  const names: Record<string, [string, string]> = {
+    memory: ["Saved memory", "Memória salva"],
+    personalization: ["Personal instructions", "Instruções pessoais"],
+    "local-files": ["Local files", "Arquivos locais"],
+    notes: ["Notes", "Notas"],
+    attachment: ["Attachments", "Anexos"],
+    read_chat_file: ["Attachments", "Anexos"],
+    search_tool_output: ["Earlier tool outputs", "Saídas anteriores de ferramentas"],
+    search_chats: ["Earlier chats", "Conversas anteriores"],
+    composio: ["Connected apps", "Aplicativos conectados"],
+    connector_catalog: ["Connected apps", "Aplicativos conectados"],
+    "older-chat": ["Earlier messages in this chat", "Mensagens anteriores desta conversa"],
+    "scheduled-task": ["Scheduled task context", "Contexto da tarefa agendada"],
+    project: ["Project instructions", "Instruções do projeto"],
+    "connected-tools": ["Connected apps and tools", "Aplicativos e ferramentas"],
+    desktop: ["Desktop windows", "Janelas do computador"],
+  };
+  const labels: string[] = [];
+  for (const raw of sources) {
+    const key = raw.trim();
+    if (!key) continue;
+    const mapped = names[key];
+    const label = mapped ? mapped[pt ? 1 : 0] : key.startsWith("mcp:") ? key.slice(4) : key;
+    if (!labels.includes(label)) labels.push(label);
+  }
+  return labels.join(", ");
+}
+
+interface Waiter {
+  kind: "approval" | "connect";
+  app: SourceId;
+  reserved?: boolean;
+  resolve: (decision: DecisionBody | null) => void;
+}
+
+export interface SystemPromptSection { text: string; source?: "profile" | "connected-tools" | "memory" | "personalization" | "project" }
+export interface ModelPromptPart { text: string; tool?: string; historyRole?: "assistant" | "user"; sectionSource?: SystemPromptSection["source"] }
+
+export interface ToolResultInfo {
+  modelCallId?: string;
+  httpResponse?: InspectedResponse;
+  isError: boolean;
+  localRefusal?: boolean;
+  text: string;
+  images?: ToolImageBlock[];
+  didReadPrivate?: boolean;
+  details?: { summary?: string; artifactId?: string; memoryId?: string; suggestionId?: string; links?: ToolOutcome["links"] };
+  durationMs?: number;
+}
+
+export function modelResultContent(result: ToolResultInfo) {
+  return [{ type: "text" as const, text: result.text },
+    ...(result.images ?? []).map(({ data, mimeType }) => ({ type: "image" as const, data, mimeType }))];
+}
+
+const MAX_PRIVATE_IDENTIFIERS = 4096;
+
+/** A turn that has already put this many review or connect cards in front of the person shows no more. */
+const MAX_CARDS_PER_TURN = 25;
+/** Cap persisted activity parts per message so nested guest/tool loops cannot bloat state.json. */
+const MAX_ACTIVITY_PARTS_PER_MESSAGE = 128;
+
+/** Neutralizes whitespace-delimited `@` mentions the same way Claude Code prompt replay does. */
+export function claudeCliText(text: string): string {
+  return text.replace(/(^|\s)@/gu, "$1\u200b@\u200b");
+}
+
+function summarizeTraceArgs(value: unknown, depth = 0, keyName?: string): unknown {
+  if (depth > 6) return "[truncated]";
+  if (typeof value === "string") {
+    const bodyField = keyName === "body" || keyName === "bodyBase64" || keyName === "content" || keyName === "data";
+    const limit = bodyField ? 512 : 1024;
+    if (value.length > limit) {
+      return {
+        _truncated: true,
+        bytes: Buffer.byteLength(value, "utf8"),
+        sha256: createHash("sha256").update(value).digest("hex").slice(0, 16),
+        preview: value.slice(0, 128),
+      };
+    }
+    return value;
+  }
+  if (!value || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    const items = value.slice(0, 32).map((item) => summarizeTraceArgs(item, depth + 1));
+    if (value.length > 32) items.push(`[+${value.length - 32} more]`);
+    return items;
+  }
+  const entries = Object.entries(value as Record<string, unknown>);
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of entries.slice(0, 64)) {
+    out[k] = summarizeTraceArgs(v, depth + 1, k);
+  }
+  if (entries.length > 64) out._omittedKeys = entries.length - 64;
+  return out;
+}
+
+export function toolReadsPrivateData(spec: ToolSpec | undefined, _toolName?: string): boolean {
+  return spec?.readsPrivateData ?? true;
+}
+
+function toolReadsUntrustedExternal(spec: ToolSpec | undefined, _toolName: string, args: unknown): boolean {
+  if (spec?.readsUntrustedExternal !== undefined) {
+    return typeof spec.readsUntrustedExternal === "function"
+      ? spec.readsUntrustedExternal(args)
+      : spec.readsUntrustedExternal;
+  }
+  return Boolean(spec?.live && spec?.readsPrivateData !== false);
+}
+
+export type RunPhaseKind = "starting" | "loading-tools" | "waiting-for-model" | "running-tool";
+
+export interface RunPhaseSnapshot {
+  kind: RunPhaseKind;
+  label?: string;
+  startedAt: number;
+  stepsCompleted: number;
+  activeToolLabel?: string;
+}
+
+export interface RunSessionOptions {
+  approvedUrls?: string[];
+  requestText?: string;
+  unattended?: boolean;
+  attachmentEvidence?: { text?: string; opaque: boolean };
+  /** True when the caller is about to extract current-turn PDF attachments asynchronously before the turn runs. */
+  deferredAttachments?: boolean;
+}
+
+/**
+ * One piece of work in one chat. It owns what the person sees (the assistant message and its
+ * parts) and the trusted checks every tool call goes through: is the app connected, and does
+ * this action need the person's review. Both engines (Pi's agent loop and the Claude Code
+ * bridge) drive tools through this class, so neither can skip those checks.
+ */
+export class RunSession {
+  readonly state: UserState;
+  readonly list: ChatMessage[];
+  readonly ctx: ToolContext;
+  readonly specs: Map<string, ToolSpec>;
+  private readonly adapterCalls = new Map<string, ToolSpec>();
+  readonly unattended: boolean;
+  readonly scheduled: boolean;
+  stoppedFor?: ScheduleApproval;
+  current: ChatMessage;
+  stopped = false;
+  stopError?: ChatMessage["error"];
+  private readonly stopController = new AbortController();
+  private phase: { kind: RunPhaseKind; label?: string; startedAt: number } = { kind: "starting", startedAt: Date.now() };
+  queuedSteers = 0;
+  /** Where the private data this chat has read came from. Kept on the chat, so it outlives the turn. */
+  readonly privateSources: Set<string>;
+  private readonly modelMetadataSources: Set<string>;
+  /** True once this chat has taken in outside content. Kept on the chat too, so a later turn cannot distil it into memory unreviewed. */
+  externalUntrustedRead: boolean;
+
+  private userText = "";
+  private userUrls: string[] = [];
+  private cardsShown = 0;
+  private exposureRevision = 0;
+  private promptSourceEvents = 0;
+  private pendingPrivateReads = 0;
+  private recentPrivateResult?: string;
+  // A result identifier may return to its originating account in an ordinary read.
+  // Configured account metadata may belong to one or more of the user's own accounts (e.g., the same email
+  // connected in Gmail and Google Calendar); global metadata (`null`) and cross-source private tokens have no exemption.
+  private metadataTokens = new Map<string, Set<string> | null>();
+  private privateTokens = new Map<string, Set<string> | null>();
+  private connectedAccountIds = new Set<string>();
+  private systemSections: readonly SystemPromptSection[] = [];
+  private turnContextBlocks = new Map<string, readonly SystemPromptSection[]>();
+  private turnContextSectionSources = new Map<string, SystemPromptSection["source"]>();
+  private resultOwners = new Map<string, string[] | null>();
+  private resultSelfTokens = new Map<string, Set<string>>();
+  private assistantMessageModels = new Map<string, string>();
+  private sentTurnMessages = new Map<string, string>();
+  private desktopResults = new Map<string, { digest: string; grant: string }>();
+  private usedDesktopGrant?: string;
+  private reviewedModelEnvelope?: string;
+  private incompleteDesktopGrant?: string;
+  private evidenceOverflow = false;
+  private incompletePrivateEvidence = false;
+  private dispatchedIds = new Set<string>();
+  private reviewInProgress = new Set<string>();
+  private callBindings = new Map<string, { digest: string; expires: number; folder?: ApprovalRequest["folderPermission"]; egressPermit?: string; provenance?: string; accounts?: string; action?: string; target?: string; policy: string; localOnly?: boolean; checkDisclosure?: () => void }>();
+  private reviewQueue: Promise<unknown> = Promise.resolve();
+  private waiters = new Map<string, Waiter>();
+  private activities = new Map<string, { message: ChatMessage; part: ActivityPart; persisted: boolean }>();
+  private textPart: TextPart | null = null;
+  private stopHandlers: (() => void)[] = [];
+  private readonly projectCurrent: () => boolean;
+  private readonly initialModelSelection: string;
+  private readonly startGeneration: number;
+  private readonly existedInStore: boolean;
+
+  constructor(
+    readonly userId: string,
+    readonly chat: Chat,
+    readonly info: ModelInfo,
+    specs: ToolSpec[],
+    options: RunSessionOptions = {},
+  ) {
+    this.projectCurrent = bindChatProject(chat);
+    this.startGeneration = generation(userId);
+    this.state = user(userId);
+    this.initialModelSelection = this.selectedModelKey();
+    this.existedInStore = Boolean(findChat(this.state, chat.id));
+    this.list = this.state.messages[chat.id] ??= [];
+    this.specs = new Map(specs.map((s) => [s.name, s]));
+    this.unattended = options.unattended === true;
+    this.scheduled = isScheduledRun(chat, this.unattended);
+    this.privateSources = new Set(chat.privateSources ?? []);
+    this.modelMetadataSources = new Set(chat.modelMetadataSources ?? []);
+    const retained = this.state.disclosureEvidence?.[chat.id];
+    this.incompletePrivateEvidence = incompleteChatEvidence(this.state, chat);
+    if (retained) {
+      this.privateTokens = new Map(retained.tokens.map(([token, owner]) => [
+        token,
+        owner === null ? null : Array.isArray(owner) ? (owner.length ? new Set(owner) : null) : new Set([owner]),
+      ]));
+      this.resultOwners = new Map(retained.results.map(([receipt, owner]) => [
+        receipt,
+        owner === null ? null : Array.isArray(owner) ? (owner.length ? [...owner] : null) : [owner],
+      ]));
+      this.resultSelfTokens = new Map((retained.resultSelfTokens ?? []).map(([receipt, tokens]) => [receipt, new Set(tokens)]));
+      this.assistantMessageModels = new Map(retained.assistantMessages ?? []);
+      this.evidenceOverflow = retained.overflow;
+    } else if (this.privateSources.size || chat.privateSources === undefined) {
+      // Older transcripts have no verified account receipts. Recover retained identifiers conservatively.
+      for (const message of this.state.transcripts[chat.id] ?? []) {
+        const item = message as { role?: string; content?: { type?: string; text?: string }[] };
+        if (item?.role === "toolResult" && Array.isArray(item.content))
+          for (const block of item.content) if (block?.type === "text" && typeof block.text === "string") this.recordTokens(block.text);
+      }
+      for (const message of this.list) {
+        if (message.role !== "assistant") continue;
+        if (message.text) this.recordTokens(message.text);
+        for (const part of message.parts ?? []) {
+          if (part.type === "text") this.recordTokens(part.text);
+          if (part.type === "activity" && part.trace?.result) this.recordTokens(part.trace.result);
+        }
+      }
+    }
+    this.externalUntrustedRead = chat.untrustedContentRead === true;
+    if (chat.privateSources === undefined) {
+      const hasHistory = Boolean(this.state.transcripts[chat.id]?.length || this.list.some((m) => m.role === "assistant"));
+      chat.privateSources = [];
+      if (hasHistory) this.recordPromptSource("older-chat", true);
+    }
+    // A fresh conversation can later acquire private source labels without adding an identifier.
+    if (!retained && !chatModelSources(chat).length) this.persistEvidence();
+    if (options.attachmentEvidence) {
+      this.recordPromptSource("attachment", true, options.attachmentEvidence.text, options.attachmentEvidence.opaque);
+    } else if (options.deferredAttachments) {
+      const priorHadAttachments = this.list.slice(0, -1).some((m) => m.attachments?.length);
+      this.recordPromptSource("attachment", true, undefined, priorHadAttachments && !retained);
+    } else if (this.list.some((m) => m.attachments?.length)) {
+      this.recordPromptSource("attachment", true, undefined, !retained);
+    }
+    if (options.approvedUrls !== undefined) this.userUrls = [...options.approvedUrls];
+    else if (options.requestText) this.recordUserRequest(options.requestText);
+    const state = this.state;
+    const ctxBase = {
+      runIdentity: {},
+      userId,
+      chatId: chat.id,
+      chatTitle: chat.title,
+      projectId: chat.projectId,
+      recordPrivate: (source: string, evidence?: string) => {
+        this.recordPromptSource(source, false, evidence);
+      },
+    };
+    Object.defineProperties(ctxBase, {
+      model: { enumerable: true, get: () => ({ provider: info.provider, id: info.id }) },
+      // Looked up each time it is read, so pausing memory mid-answer takes effect on the next step.
+      memoryAllowed: { enumerable: true, get: () => state.settings.memoryEnabled && !chat.memoryPaused && this.allowsScheduledConnector("memory") },
+      privateDataRead: { enumerable: true, get: () => this.privateDataRead },
+      externalUntrustedRead: { enumerable: true, get: () => this.externalUntrustedRead },
+      privateSources: { enumerable: true, get: () => this.privateSources },
+      userRequestText: { enumerable: true, get: () => this.userText },
+      userPromptUrls: { enumerable: true, get: () => this.userUrls },
+      scheduled: { enumerable: true, get: () => this.scheduled },
+    });
+    this.ctx = ctxBase as ToolContext;
+    this.current = this.newMessage();
+  }
+
+  /** True once this chat has read private data: outbound requests are reviewed from then on. */
+  get privateDataRead(): boolean {
+    return this.privateSources.size > 0;
+  }
+
+  /** High-signal private tokens observed during this turn (account emails, IDs, etc.). */
+  get trackedPrivateTokens(): string[] {
+    return this.tokensOutsideAccounts();
+  }
+
+  private tokensOutsideAccount(readOwner?: string): string[] {
+    return this.tokensOutsideAccounts(readOwner ? [readOwner] : undefined);
+  }
+
+  private tokensOutsideAccounts(readOwners?: readonly string[]): string[] {
+    const tokens: string[] = [];
+    const covered = (owners: Set<string> | null | undefined) =>
+      Boolean(readOwners?.length && owners && readOwners.some(ro => owners.has(ro)));
+    for (const [token, owners] of this.metadataTokens) {
+      if (!covered(owners)) tokens.push(token);
+    }
+    for (const [token, owners] of this.privateTokens) {
+      if (!covered(owners)) tokens.push(token);
+    }
+    return tokens;
+  }
+
+  /** Records where a call's private data comes from, on the chat itself so later turns still know. */
+  private sourcesFor(spec: ToolSpec, toolName: string, args: unknown): string[] {
+    try { return [...new Set(spec.sources?.(args ?? {}, this.ctx) ?? [spec.app ?? toolName])]; }
+    catch { return [spec.app ?? toolName]; }
+  }
+
+  private notePrivateSources(spec: ToolSpec, toolName: string, args: unknown): void {
+    const sources = this.sourcesFor(spec, toolName, args);
+    let added = false;
+    for (const source of sources) {
+      if (!source || this.privateSources.has(source)) continue;
+      this.privateSources.add(source);
+      added = true;
+    }
+    if (!added) return;
+    this.chat.privateSources = [...this.privateSources];
+    if (this.isLive()) save();
+  }
+
+  private markIncompleteEvidence(desktopGrant?: string): void {
+    const soleGrant = this.incompletePrivateEvidence && this.incompleteDesktopGrant !== desktopGrant ? undefined : desktopGrant;
+    if (this.incompletePrivateEvidence && this.incompleteDesktopGrant === soleGrant) return;
+    this.incompleteDesktopGrant = soleGrant;
+    this.incompletePrivateEvidence = true;
+    this.exposureRevision++;
+    this.persistEvidence();
+  }
+
+  private appendPrivateEvidence(text?: string, opaqueBinary = false, owner?: string | readonly string[], desktopGrant?: string): void {
+    if (opaqueBinary) this.markIncompleteEvidence(desktopGrant);
+    if (!text) return;
+    this.recordTokens(text, owner);
+    this.persistEvidence();
+    const combined = this.recentPrivateResult ? this.recentPrivateResult + "\n" + text : text;
+    if (Buffer.byteLength(combined) <= 2048) {
+      this.recentPrivateResult = combined;
+      return;
+    }
+    // Keep a bounded sliding tail (<= 2048 UTF-8 bytes) so the local reviewer remains usable across large reads.
+    let slice = combined.slice(-2048);
+    while (Buffer.byteLength(slice) > 2048) slice = slice.slice(Math.ceil((Buffer.byteLength(slice) - 2048) / 2));
+    this.recentPrivateResult = slice;
+  }
+
+  recordSystemSections(sections: readonly SystemPromptSection[]) {
+    this.systemSections = sections;
+  }
+
+  recordTurnContext(text: string, sections: readonly SystemPromptSection[]) {
+    if (!text) return;
+    this.turnContextBlocks.set(text, sections);
+    for (const s of sections) {
+      this.turnContextSectionSources.set(s.text, s.source);
+      this.turnContextSectionSources.set(claudeCliText(s.text), s.source);
+    }
+  }
+
+  recordConnectedAccountId(accountId: string): void {
+    for (const token of extractHighSignalTokens(accountId, 16)) this.connectedAccountIds.add(token);
+  }
+
+  /** Records an exact assistant message emitted by the selected model in this chat for replay on subsequent steps/turns. */
+  recordModelAssistantMessage(message: unknown): void {
+    if (this.unattended || this.assistantMessageModels.size >= MAX_PRIVATE_IDENTIFIERS) return;
+    const digest = this.callDigest("assistant", message);
+    if (this.assistantMessageModels.get(digest) === this.modelDestination) return;
+    this.assistantMessageModels.set(digest, this.modelDestination);
+    this.persistEvidence();
+  }
+
+  /** Records exact assistant or user history prose exchanged with the selected model in this chat. */
+  recordModelHistoryText(role: "assistant" | "user", text: string): void {
+    const trimmed = text.trim();
+    if (!trimmed || this.unattended || this.assistantMessageModels.size >= MAX_PRIVATE_IDENTIFIERS) return;
+    let changed = false;
+    for (const variant of new Set([trimmed, claudeCliText(trimmed)])) {
+      const digest = this.callDigest(`history:${role}`, variant);
+      if (this.assistantMessageModels.get(digest) === this.modelDestination) continue;
+      this.assistantMessageModels.set(digest, this.modelDestination);
+      changed = true;
+    }
+    if (changed) this.persistEvidence();
+  }
+
+  private sentTurnBinding(msg?: unknown): string {
+    const base = `${this.modelDestination}|${modelDisclosureBinding(this.state)}`;
+    const rec = msg && typeof msg === "object" ? msg as Record<string, unknown> : undefined;
+    if (rec?.role === "toolResult" && typeof rec.toolName === "string" && rec.toolName.startsWith("desktop_")) {
+      return `${base}|${this.desktopGrant() ?? ""}`;
+    }
+    return base;
+  }
+
+  /** Records messages already reviewed and dispatched to this selected model earlier in this live turn (in-memory only). */
+  recordSentTurnMessages(messages: readonly unknown[]): void {
+    for (const msg of messages) {
+      if (!msg || typeof msg !== "object") continue;
+      this.sentTurnMessages.set(this.callDigest("turn-sent", msg), this.sentTurnBinding(msg));
+    }
+  }
+
+  recordModelMetadata(source: string) {
+    if (this.modelMetadataSources.has(source)) return;
+    this.modelMetadataSources.add(source);
+    this.chat.modelMetadataSources = [...this.modelMetadataSources];
+    if (!this.state.disclosureEvidence?.[this.chatId]) this.persistEvidence();
+    else if (this.isLive()) save();
+  }
+
+  /** Records high-signal identifiers from static prompt metadata (e.g. account emails) without tainting clean turns. */
+  recordPromptMetadata(text: string, owner?: string): void {
+    // Account labels come from trusted settings. Large tool results cannot consume their space.
+    const before = this.exposureRevision;
+    for (const token of extractHighSignalTokens(text, Infinity)) {
+      const priorPrivate = this.privateTokens.has(token) ? this.privateTokens.get(token) : undefined;
+      if (this.privateTokens.has(token)) this.privateTokens.delete(token);
+      if (this.metadataTokens.has(token)) {
+        const previous = this.metadataTokens.get(token);
+        if (previous === null) continue;
+        if (!owner || priorPrivate === null) {
+          this.metadataTokens.set(token, null);
+          this.exposureRevision++;
+        } else if (previous) {
+          if (!previous.has(owner)) {
+            previous.add(owner);
+            this.exposureRevision++;
+          }
+          if (priorPrivate) {
+            for (const p of priorPrivate) {
+              if (!previous.has(p)) {
+                previous.add(p);
+                this.exposureRevision++;
+              }
+            }
+          }
+        }
+        continue;
+      }
+      if (!owner || priorPrivate === null) {
+        this.metadataTokens.set(token, null);
+      } else {
+        const owners = new Set<string>([owner]);
+        if (priorPrivate) for (const p of priorPrivate) owners.add(p);
+        this.metadataTokens.set(token, owners);
+      }
+      this.exposureRevision++;
+    }
+    if (before !== this.exposureRevision) this.persistEvidence();
+  }
+
+  private serializeOwners(owners: Set<string> | null): string | string[] | null {
+    if (owners === null) return null;
+    const list = [...owners];
+    return list.length === 0 ? null : list.length === 1 ? (list[0] ?? null) : list;
+  }
+
+  private persistEvidence() {
+    if (!this.isLive()) return;
+    const store = this.state.disclosureEvidence ??= {};
+    const tokens: [string, string | string[] | null][] = Array.from(this.privateTokens, ([token, owners]) => [token, this.serializeOwners(owners)]);
+    for (const [token, owners] of this.metadataTokens) {
+      tokens.push([token, this.serializeOwners(owners)]);
+    }
+    const results: [string, string | string[] | null][] = Array.from(this.resultOwners, ([receipt, owners]): [string, string | string[] | null] =>
+      [receipt, owners === null ? null : owners.length === 1 ? (owners[0] ?? null) : owners]);
+    const resultSelfTokens = this.resultSelfTokens.size
+      ? Array.from(this.resultSelfTokens, ([receipt, tokens]): [string, string[]] => [receipt, [...tokens]])
+      : undefined;
+    const assistantMessages = this.assistantMessageModels.size ? [...this.assistantMessageModels] : undefined;
+    store[this.chatId] = {
+      ...(store[this.chatId]?.scheduleBound ? { scheduleBound: true } : {}),
+      tokens,
+      results,
+      ...(resultSelfTokens ? { resultSelfTokens } : {}),
+      ...(assistantMessages ? { assistantMessages } : {}),
+      overflow: this.evidenceOverflow,
+      incomplete: this.incompletePrivateEvidence,
+    };
+    save();
+  }
+
+  private recordTokens(text: string, owner?: string | readonly string[]): void {
+    this.retainTokens(extractHighSignalTokens(text, MAX_PRIVATE_IDENTIFIERS + 1), owner);
+  }
+
+  private retainTokens(tokens: string[], owner?: string | readonly string[]): void {
+    if (tokens.length > MAX_PRIVATE_IDENTIFIERS && !this.evidenceOverflow) {
+      this.evidenceOverflow = true;
+      this.exposureRevision++;
+    }
+    const ownerList = typeof owner === "string" ? [owner] : owner?.length ? [...owner] : undefined;
+    for (const token of tokens) {
+      if (this.metadataTokens.has(token)) {
+        const existing = this.metadataTokens.get(token);
+        if (existing === null) continue;
+        if (!ownerList) {
+          this.metadataTokens.set(token, null);
+          this.exposureRevision++;
+        } else if (existing) {
+          for (const o of ownerList) {
+            if (!existing.has(o)) {
+              existing.add(o);
+              this.exposureRevision++;
+            }
+          }
+        }
+        continue;
+      }
+      if (this.privateTokens.has(token)) {
+        const previous = this.privateTokens.get(token);
+        if (previous === null) continue;
+        if (!ownerList) {
+          this.privateTokens.set(token, null);
+          this.exposureRevision++;
+        } else if (previous) {
+          for (const o of ownerList) {
+            if (!previous.has(o)) {
+              previous.add(o);
+              this.exposureRevision++;
+            }
+          }
+        }
+      } else {
+        if (this.privateTokens.size >= MAX_PRIVATE_IDENTIFIERS) {
+          if (!this.evidenceOverflow) this.exposureRevision++;
+          this.evidenceOverflow = true;
+          continue;
+        }
+        this.privateTokens.set(token, ownerList ? new Set(ownerList) : null);
+        this.exposureRevision++;
+      }
+    }
+  }
+
+  recordPromptSource(source: string, external = false, evidence?: string, opaque = false): void {
+    if (opaque) this.markIncompleteEvidence();
+    if (evidence) this.appendPrivateEvidence(evidence, false, source);
+    this.exposureRevision++;
+    this.promptSourceEvents++;
+    if (this.privateSources.has(source) && (!external || this.externalUntrustedRead)) return;
+    this.privateSources.add(source);
+    this.chat.privateSources = [...this.privateSources];
+    if (external) {
+      this.externalUntrustedRead = true;
+      this.chat.untrustedContentRead = true;
+    }
+    if (this.isLive()) save();
+  }
+
+  recordUserRequest(text: string): void {
+    this.exposureRevision++;
+    this.userText = text;
+    this.userUrls = extractUrlsFromText(text);
+  }
+
+  allowsScheduledConnector(id: string): boolean {
+    return !this.scheduled || canScheduleConnector(this.state, id);
+  }
+
+  get chatId(): string {
+    return this.chat.id;
+  }
+
+  // ---------- Messages and parts ----------
+
+  private isLive(): boolean {
+    return this.projectCurrent() && this.isStored();
+  }
+
+  private isStored(): boolean {
+    return !isResetting()
+      && generation(this.userId) === this.startGeneration
+      && (!this.existedInStore || Boolean(findChat(this.state, this.chatId)));
+  }
+
+  get stopSignal(): AbortSignal {
+    return this.stopController.signal;
+  }
+
+  setPhase(kind: RunPhaseKind, label?: string): void {
+    if (this.phase.kind === kind && this.phase.label === label) return;
+    this.phase = { kind, label, startedAt: Date.now() };
+  }
+
+  phaseSnapshot(): RunPhaseSnapshot {
+    let stepsCompleted = 0;
+    let activeToolLabel: string | undefined;
+    for (const part of this.current.parts ?? []) {
+      if (part.type !== "activity") continue;
+      if (part.status === "done" || part.status === "error") stepsCompleted++;
+      else if (part.status === "running" || part.status === "waiting") activeToolLabel = part.label;
+    }
+    return {
+      kind: this.phase.kind,
+      label: this.phase.label,
+      startedAt: this.phase.startedAt,
+      stepsCompleted,
+      ...(activeToolLabel ? { activeToolLabel } : {}),
+    };
+  }
+
+  private newMessage(): ChatMessage {
+    return { id: newId("msg"), chatId: this.chat.id, role: "assistant", createdAt: Date.now(), status: "streaming", model: this.info, parts: [] };
+  }
+
+  begin(): void {
+    this.setPhase("starting");
+    if (!this.isLive()) return;
+    this.list.push(this.current);
+    emit(this.userId, { type: "message.upsert", chatId: this.chatId, message: this.current });
+    touchChat(this.userId, this.chat, { running: true, waiting: null, updatedAt: Date.now() });
+  }
+
+  /** A steering message was picked up: close this answer and start a new one below it. */
+  nextMessage(): void {
+    if (!this.isLive()) return;
+    this.current.status = "done";
+    emit(this.userId, { type: "message.upsert", chatId: this.chatId, message: this.current });
+    this.current = this.newMessage();
+    this.list.push(this.current);
+    emit(this.userId, { type: "message.upsert", chatId: this.chatId, message: this.current });
+    this.textPart = null;
+  }
+
+  private addPart(message: ChatMessage, part: Part): void {
+    if (!this.isLive()) return;
+    (message.parts ??= []).push(part);
+    emit(this.userId, { type: "part.upsert", chatId: this.chatId, messageId: message.id, part });
+    save();
+  }
+
+  private updatePart(message: ChatMessage, part: Part): void {
+    if (!this.isLive()) return;
+    emit(this.userId, { type: "part.upsert", chatId: this.chatId, messageId: message.id, part });
+    save();
+  }
+
+  textDelta(delta: string): void {
+    if (!delta || this.stopped || !this.isLive()) return;
+    if (!this.textPart) {
+      this.textPart = { type: "text", id: newId("part"), text: "" };
+      (this.current.parts ??= []).push(this.textPart);
+      emit(this.userId, { type: "part.upsert", chatId: this.chatId, messageId: this.current.id, part: { ...this.textPart } });
+    }
+    this.textPart.text += delta;
+    emit(this.userId, { type: "part.delta", chatId: this.chatId, messageId: this.current.id, partId: this.textPart.id, delta });
+    save();
+  }
+
+  /** The next text starts a new block (after a tool step, or a new model message). */
+  endText(): void {
+    this.textPart = null;
+  }
+
+  /** Accumulates token and prompt-cache usage metrics reported by the model provider on this reply. */
+  recordTurnUsage(usage: {
+    input?: number;
+    output?: number;
+    cacheRead?: number;
+    cacheWrite?: number;
+    totalTokens?: number;
+    cost?: { total?: number };
+  }): void {
+    if (!this.isLive()) return;
+    const input = typeof usage.input === "number" && Number.isFinite(usage.input) ? Math.max(0, usage.input) : 0;
+    const output = typeof usage.output === "number" && Number.isFinite(usage.output) ? Math.max(0, usage.output) : 0;
+    const cacheRead = typeof usage.cacheRead === "number" && Number.isFinite(usage.cacheRead) ? Math.max(0, usage.cacheRead) : 0;
+    const cacheWrite = typeof usage.cacheWrite === "number" && Number.isFinite(usage.cacheWrite) ? Math.max(0, usage.cacheWrite) : 0;
+    const totalTokens =
+      typeof usage.totalTokens === "number" && Number.isFinite(usage.totalTokens)
+        ? Math.max(0, usage.totalTokens)
+        : input + output + cacheRead + cacheWrite;
+    const stepCost = typeof usage.cost?.total === "number" && Number.isFinite(usage.cost.total) ? Math.max(0, usage.cost.total) : 0;
+    const prev = this.current.usage;
+    const cost = (prev?.cost ?? 0) + stepCost;
+    this.current.usage = {
+      input: (prev?.input ?? 0) + input,
+      output: (prev?.output ?? 0) + output,
+      cacheRead: (prev?.cacheRead ?? 0) + cacheRead,
+      cacheWrite: (prev?.cacheWrite ?? 0) + cacheWrite,
+      totalTokens: (prev?.totalTokens ?? 0) + totalTokens,
+      ...(cost > 0 ? { cost } : {}),
+    };
+    emit(this.userId, { type: "message.upsert", chatId: this.chatId, message: this.current });
+    save();
+  }
+
+  // ---------- Tool steps ----------
+
+  toolStarted(callId: string, toolName: string, args: unknown, labelOverride?: string): void {
+    this.endText();
+    const spec = this.adapterCalls.get(callId) ?? this.specs.get(toolName);
+    let label = labelOverride ?? spec?.label ?? toolName;
+    if (!labelOverride) {
+      try {
+        label = spec?.running(args ?? {}) ?? label;
+      } catch {
+        // Keep the generic label if the arguments are not what the tool expects.
+      }
+    }
+    const part: ActivityPart = { type: "activity", id: newId("part"), tool: toolName, app: spec?.app, label, status: "running", trace: { args: summarizeTraceArgs(args) } };
+    const existingActivities = (this.current.parts ?? []).filter((p) => p.type === "activity").length;
+    const persisted = existingActivities < MAX_ACTIVITY_PARTS_PER_MESSAGE;
+    this.activities.set(callId, { message: this.current, part, persisted });
+    if (persisted) this.addPart(this.current, part);
+    this.setPhase("running-tool", part.label);
+  }
+
+  private setStep(callId: string, patch: Partial<ActivityPart>): void {
+    const entry = this.activities.get(callId);
+    if (!entry) return;
+    Object.assign(entry.part, patch);
+    if (entry.persisted) this.updatePart(entry.message, entry.part);
+  }
+
+  private waitFor(partId: string, kind: Waiter["kind"], app: SourceId, signal?: AbortSignal, expiresAt?: number): Promise<DecisionBody | null> {
+    return new Promise((resolve) => {
+      let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+      let added = false;
+      const onAbort = () => done(null);
+      const done = (decision: DecisionBody | null) => {
+        if (expiryTimer) {
+          clearTimeout(expiryTimer);
+          expiryTimer = undefined;
+        }
+        signal?.removeEventListener("abort", onAbort);
+        const existed = this.waiters.delete(partId);
+        if (added && existed && this.waiters.size === 0) {
+          notifyPluginsUserPromptWaiting(this.chatId, false, decision?.decision === "approve");
+        }
+        resolve(decision);
+      };
+      if (signal?.aborted || this.stopped) return done(null);
+      if (expiresAt !== undefined) {
+        const remaining = expiresAt - Date.now();
+        if (remaining <= 0) return done(null);
+        expiryTimer = setTimeout(() => done(null), remaining);
+        expiryTimer.unref();
+      }
+      const wasEmpty = this.waiters.size === 0;
+      this.waiters.set(partId, { kind, app, resolve: done });
+      added = true;
+      if (wasEmpty) {
+        notifyPluginsUserPromptWaiting(this.chatId, true);
+      }
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
+  private connection(app: SourceId | undefined): Connection | undefined {
+    return app ? this.state.connections.find((c) => c.app === app) : undefined;
+  }
+
+  /**
+   * True when the owning service (or every verified service in a Composio batch) is explicitly set
+   * to `disclosurePolicy: "trust"`. Non-disclosure rules (disabled, read-only, action approval,
+   * lasting rules, deletes, drafts, Web Policy denies, unverified tools, schedules) still apply.
+   */
+  private isDisclosureTrusted(spec: ToolSpec, review: Review, reviewedTarget?: string): boolean {
+    if (spec.app === "web") {
+      return (spec.name === "web_search" || spec.name === "web_fetch") &&
+        this.state.settings.webDisclosure?.[spec.name] === "trust";
+    }
+    if (review.transfers) return review.transfers.every(transfer => transfer.trusted);
+    if (spec.app === "composio") {
+      return isComposioDisclosureTrusted(this.state, { scheduled: this.scheduled });
+    }
+    if (spec.app === "mcp" && spec.scheduledConnector?.startsWith("mcp:")) {
+      const serverId = spec.scheduledConnector.slice(4);
+      const server = this.state.mcpServers.find((s) => s.id === serverId);
+      return Boolean(server && isMcpDisclosureTrusted(server, parseMcpTargetCredential(reviewedTarget)));
+    }
+    if (spec.pluginId) {
+      const plugin = getPlugin(spec.pluginId);
+      if (plugin?.disclosure) return plugin.disclosure.isTrusted(this.state, reviewedTarget);
+      const bucket = this.state.pluginSettings[spec.pluginId];
+      return bucket?.disclosurePolicy === "trust";
+    }
+    const targetApp = review.outcome === "ask" ? (review.request.app ?? spec.app) : spec.app;
+    const conn = this.connection(targetApp);
+    return Boolean(conn && conn.disclosurePolicy === "trust");
+  }
+
+  /** Resolves a single untrusted connection or Other-app trust target when every destination belongs to the same service. */
+  private resolveSingleUntrustedTarget(destinations: readonly string[]): DisclosureTrustTarget | undefined {
+    if (!destinations.length) return undefined;
+    let resolvedKey: string | undefined;
+    let resolvedTarget: DisclosureTrustTarget | undefined;
+    for (const dest of destinations) {
+      const otherId = otherAppIdFromSource(dest);
+      if (otherId) {
+        const entry = this.state.otherApps.find((a) => a.id === otherId);
+        if (!entry || entry.disclosurePolicy === "trust") return undefined;
+        const key = `other:${entry.id}`;
+        if (resolvedKey && resolvedKey !== key) return undefined;
+        resolvedKey = key;
+        resolvedTarget = { kind: "other-app", id: entry.id, label: displayOtherAppName(entry) };
+        continue;
+      }
+      const prefix = dest.split(/[:/]/)[0] as SourceId | undefined;
+      const conn = prefix ? this.connection(prefix) : undefined;
+      if (!conn || conn.disclosurePolicy === "trust") return undefined;
+      const key = `conn:${conn.app}`;
+      if (resolvedKey && resolvedKey !== key) return undefined;
+      resolvedKey = key;
+      resolvedTarget = { kind: "connection", app: conn.app, label: conn.name };
+    }
+    return resolvedTarget;
+  }
+
+  /** True when a single-service disclosure trust target covers the given transfer destination string. */
+  private trustTargetCoversDestination(target: DisclosureTrustTarget, destination: string): boolean {
+    switch (target.kind) {
+      case "other-app":
+        return otherAppIdFromSource(destination) === target.id;
+      case "connection":
+        return destination.split(/[:/]/)[0] === target.app;
+      case "mcp":
+        return destination === `mcp:${target.serverId}`;
+      case "composio":
+        return destination === "composio";
+      case "web":
+        return destination === "web" || destination.startsWith("web:");
+      case "plugin":
+        return destination === target.pluginId || destination.startsWith(`${target.pluginId}:`);
+      default: {
+        const _exhaustive: never = target;
+        return _exhaustive;
+      }
+    }
+  }
+
+  private async applyDisclosureTrust(target: DisclosureTrustTarget): Promise<void> {
+    if (target.kind === "connection") {
+      const conn = this.connection(target.app);
+      if (!conn || conn.disclosurePolicy === "trust") return;
+      commitConnectionPolicy(conn, { disclosurePolicy: "trust" });
+      emit(this.userId, { type: "connections", connections: this.state.connections });
+      return;
+    }
+    if (target.kind === "other-app") {
+      if (this.state.otherApps.some(a => a.id === target.id)) setOtherApp(this.userId, target.id, undefined, "trust");
+      return;
+    }
+    if (target.kind === "web") return; // The broker already processed the signed decision.
+    if (target.kind === "mcp") {
+      await setMcpDisclosureTrust(this.userId, target.serverId);
+      return;
+    }
+    if (target.kind === "composio") {
+      if (target.scheduled) {
+        if (!canScheduleConnector(this.state, "composio")) return;
+        setComposioDisclosurePolicies(this.userId, { scheduledPolicy: "trust" });
+      } else {
+        setComposioDisclosurePolicies(this.userId, { policy: "trust" });
+      }
+      return;
+    }
+    if (target.kind === "plugin") {
+      const plugin = getPlugin(target.pluginId);
+      if (plugin?.disclosure) {
+        await plugin.disclosure.applyTrust(this.userId);
+        return;
+      }
+      const bucket = this.state.pluginSettings[target.pluginId];
+      if (bucket?.disclosurePolicy === "trust") return;
+      commitPluginSettings(this.userId, target.pluginId, { disclosurePolicy: "trust" });
+      emit(this.userId, { type: "settings", settings: this.state.settings });
+    }
+  }
+
+  /**
+   * The trusted checks before a tool runs. Returns a reason when the call must not go ahead,
+   * or null when it may. The model cannot influence the outcome except through its arguments.
+   */
+  async gate(callId: string, toolName: string, args: unknown, signal?: AbortSignal): Promise<string | null> {
+    // Parallel calls from a model must see the consent granted by the preceding card.
+    if (this.dispatchedIds.has(callId) || this.dispatchedIds.size >= 4096) return "This call cannot be dispatched again.";
+    if (this.reviewInProgress.has(callId) || this.callBindings.has(callId)) return "This call is already pending.";
+    args = structuredClone(args ?? {});
+    const spec = this.adapterCalls.get(callId) ?? this.specs.get(toolName);
+    let scheduledPolicy: string | undefined;
+    try {
+      if (this.scheduled && spec) {
+        if (!canScheduleTool(this.state, spec, args)) return "This connector is turned off for scheduled tasks.";
+        scheduledPolicy = scheduledAccessBinding(this.state, spec, args);
+        signal = scheduledAccessSignal(this.state, spec, args, signal);
+      }
+    }
+    catch { return "The scheduled connector scope could not be verified."; }
+    this.reviewInProgress.add(callId);
+    const result = this.reviewQueue.then(() => this.checkCall(callId, toolName, args, signal, scheduledPolicy))
+      .catch((err: unknown) => {
+        console.warn(`[gate] ${toolName} review failed:`, scrubLogMessage(err));
+        this.setStep(callId, { status: "blocked", summary: "Could not verify this request" });
+        return "This request could not be verified. Review the action again.";
+      })
+      .finally(() => this.reviewInProgress.delete(callId));
+    this.reviewQueue = result.then(() => undefined);
+    return result;
+  }
+
+  private async checkCall(callId: string, toolName: string, args: unknown, signal?: AbortSignal, scheduledPolicy?: string): Promise<string | null> {
+    if (signal?.aborted || this.stopped || !this.isLive()) return "Stopped.";
+    const spec = this.adapterCalls.get(callId) ?? this.specs.get(toolName);
+    notifyPluginsToolStart(this.chatId, toolName, spec);
+    if (!spec) return `There is no tool called ${toolName}.`;
+    const scheduledAccessChanged = () => this.scheduled && scheduledPolicy !== scheduledAccessBinding(this.state, spec, args);
+    if (scheduledAccessChanged()) return "Scheduled connector access changed. Review the request again.";
+    const { userId, chat } = this;
+    const digest = this.callDigest(toolName, args);
+
+    if (spec.pluginId && !hasActiveExtension(userId, spec.pluginId)) {
+      this.setStep(callId, { status: "blocked", summary: "Plugin is turned off" });
+      return "This plugin was turned off, so this tool cannot be run right now.";
+    }
+    if (this.scheduled && !canScheduleTool(this.state, spec, args ?? {})) {
+      this.setStep(callId, { status: "blocked", summary: "Not available in scheduled runs" });
+      return "This connector is turned off for scheduled tasks.";
+    }
+
+    // 1. The app must be connected. Refuse disabled/disconnected/uninstalled connectors cleanly;
+    //    only offer a Connect card for apps that have not been set up yet or need reconnection.
+    let conn = this.connection(spec.app);
+    if (conn && connectionIsOff(conn)) {
+      const disabled = conn.userDisabled || conn.state === "disabled";
+      const reason = disabled
+        ? `${conn.name} is turned off in Connections. The user can turn it back on there.`
+        : `${conn.name} is not connected in Connections.`;
+      this.setStep(callId, { status: "blocked", summary: disabled ? `${conn.name} is turned off` : `${conn.name} is not connected` });
+      return `${reason} Do not retry. Tell the user what you could not do.`;
+    }
+    if (conn && conn.state !== "ready") {
+      const pt = this.state.settings.locale === "pt-BR";
+      if (this.unattended) {
+        const title = pt ? `Conectar ${conn.name}` : `Connect ${conn.name}`;
+        return this.stopForApproval(callId, { title, app: conn.app, account: conn.account, fields: [] });
+      }
+      if (++this.cardsShown > MAX_CARDS_PER_TURN) {
+        this.setStep(callId, { status: "blocked", summary: pt ? "Muitos pedidos de revisão" : "Too many review requests" });
+        return "This turn has shown too many approval or connection requests. Stop and let the user decide how to continue.";
+      }
+      const connName = conn.name;
+      const reason =
+        conn.state === "needs-setup"
+          ? (pt ? `Para fazer isso, preciso de acesso a ${connName}. Ele ainda não está conectado.` : `To do this I need access to ${connName}. It is not connected yet.`)
+          : (pt ? `${connName} precisa ser reconectado antes de continuar.` : `${connName} needs to be reconnected before I can continue.`);
+      const card: ConnectPart = { type: "connect", id: newId("part"), app: conn.app, reason, status: "pending" };
+      this.addPart(this.current, card);
+      this.setStep(callId, { status: "waiting" });
+      if (this.isLive()) touchChat(userId, chat, { waiting: "connection" });
+      const decision = await this.waitFor(card.id, "connect", conn.app, signal);
+      const latestConn = this.connection(spec.app);
+      const label = latestConn?.name ?? connName;
+      if (this.isLive()) touchChat(userId, chat, { waiting: null });
+      if (decision?.decision === "connected" && latestConn?.state === "ready" && !connectionIsOff(latestConn)) {
+        card.status = "connected";
+        this.updatePart(this.current, card);
+      } else {
+        card.status = decision ? "dismissed" : "expired";
+        this.updatePart(this.current, card);
+        this.setStep(callId, { status: "blocked", summary: `${label} is not connected` });
+        return `${label} is not connected, and the user chose not to connect it right now. Do not retry. Briefly say what you could not do.`;
+      }
+    }
+
+    // 2. Anything that changes something is reviewed, unless the person has allowed it for this
+    //    app or folder. The check itself is trusted code; if it cannot make sense of the request,
+    //    the request does not run.
+    let readBinding: string | undefined;
+    const preflightReads = spec.targetReadsAccount === true;
+    const checkAccountReads = async (): Promise<string | null> => {
+      if (!spec.accountReads && !spec.recheckBeforeRun) return null;
+      try {
+        const plan = this.accountReadPlan(spec, args);
+        for (const read of plan.reviews) {
+          const blocked = await this.ask(callId, spec, args, read, signal);
+          if (blocked) return blocked;
+        }
+        if (plan.reviews.length && this.accountReadPlan(spec, args).binding !== plan.binding)
+          throw new Error("Read permissions or accounts changed. Review the request again.");
+        readBinding = plan.binding;
+        return null;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Could not verify the account for this read.";
+        this.setStep(callId, { status: "blocked", summary: "Could not verify account" });
+        return msg;
+      }
+    };
+    if (preflightReads) {
+      const blocked = await checkAccountReads();
+      if (blocked) return blocked;
+    }
+    const blockedSummary = (retryable?: boolean) =>
+      retryable ? (spec.app === "local-files" || spec.app === "notes" ? "Could not apply edit" : "Needs different parameters") : "Not allowed here";
+    let review: Review;
+    let target: string | undefined;
+    let context = this.ctx;
+    try {
+      if (spec.targetIdentity) {
+        target = await this.resolveToolTarget(spec, args, signal, readBinding);
+        context = withReviewedTarget(this.ctx, target);
+      }
+      review = spec.review ? spec.review(args ?? {}, context) : { outcome: "allow" };
+    } catch (err) {
+      // A local policy can explain a missing or ambiguous target without contacting the provider.
+      if (!preflightReads && spec.review) {
+        try {
+          const refusal = spec.review(args ?? {}, this.ctx);
+          if (refusal.outcome === "refuse") {
+            this.setStep(callId, { status: "blocked", summary: blockedSummary(refusal.retryable) });
+            return refusal.reason;
+          }
+        } catch { /* Fall through to the generic failure for malformed requests. */ }
+      }
+      console.warn(`[gate] ${toolName} could not be checked:`, scrubLogMessage(err));
+      this.setStep(callId, { status: "blocked", summary: "Could not be checked, so it was not run" });
+      return "This action could not be checked, so it was not run. Tell the user, and do not retry it in the same form.";
+    }
+    if (review.outcome === "refuse") {
+      this.setStep(callId, { status: "blocked", summary: blockedSummary(review.retryable) });
+      return review.retryable
+        ? review.reason
+        : `${review.reason} Do not retry. Tell the user what you could not do.`;
+    }
+    if (!preflightReads) {
+      const blocked = await checkAccountReads();
+      if (blocked) return blocked;
+    }
+    const baseRequest = review.outcome === "ask" ? { ...review.request } : undefined;
+    let reviewedAction = baseRequest ? JSON.stringify(baseRequest) : undefined;
+    const policyAtReview = this.providerPolicyBinding(spec, args, context);
+    const trustedDisclosure = this.isDisclosureTrusted(spec, review, target);
+    const targetApp = review.outcome === "ask" ? (review.request.app ?? spec.app) : spec.app;
+    const external = !(review.outcome === "allow" && review.localOnly) && spec.live;
+    const isExternalConnector =
+      spec.app === "composio" ||
+      spec.app === "mcp" ||
+      targetApp === "composio" ||
+      targetApp === "mcp" ||
+      Boolean(this.connection(targetApp)) ||
+      Boolean(spec.pluginId && getPlugin(spec.pluginId)?.manifest.externalDestination && !spec.outboundDisclosure);
+    const actualConnection = this.connection(spec.app);
+    let content: unknown;
+    if (spec.disclosurePayload) {
+      try {
+        content = spec.disclosurePayload(args ?? {}, context);
+      } catch {
+        content = args;
+      }
+    } else {
+      content = actualConnection?.connector === "direct"
+        ? Object.fromEntries(Object.entries(args ?? {}).filter(([field]) => field !== "account"))
+        : args;
+    }
+    const destinations = this.sourcesFor(spec, spec.name, args);
+    const readOwner = review.outcome === "allow" && review.readOnly && destinations.length === 1 ? destinations[0] : undefined;
+    const actionNeedsInspection = review.sendsContent || review.outcome === "ask" && (
+      review.request.reason === "read-disclosure" || review.request.reason === "unverified-tool" ||
+      this.privateDataRead && ["send", "share", "write", "invite"].includes(review.request.kind)
+    );
+    const transfers = external && isExternalConnector ? review.transfers ?? [{
+      destination: destinations.join(", ") || String(targetApp), outgoing: content, readOwner,
+      inspect: !!actionNeedsInspection, trusted: trustedDisclosure,
+    }] : [];
+    const requiresReview = (transfer: ConnectorTransfer) =>
+      !transfer.trusted && this.requiresOneTimeConsent(transfer.outgoing, this.tokensOutsideAccount(transfer.readOwner));
+    const declaredEffect = spec.outboundDisclosure?.(args ?? {}, context);
+    const requiresEffectReview = () =>
+      Boolean(declaredEffect && !trustedDisclosure && this.requiresOneTimeConsent(declaredEffect.outgoing, this.trackedPrivateTokens));
+    const mandatory = transfers.filter(requiresReview);
+    const mandatoryDisclosure = mandatory.length > 0 || requiresEffectReview();
+    let checkedRevision = this.exposureRevision;
+    const ownSources = new Set(destinations);
+    const hasForeignPrivateSource = () => [...this.privateSources].some((s) => !ownSources.has(s));
+    const initialForeignPrivate = hasForeignPrivateSource();
+    const checkDisclosure = (external && isExternalConnector || declaredEffect) && !mandatoryDisclosure ? () => {
+      if (checkedRevision === this.exposureRevision && initialForeignPrivate === hasForeignPrivateSource()) return;
+      if (requiresEffectReview() || transfers.some(requiresReview)) throw new Error("The outgoing data now needs a sensitive-data review.");
+      if (!initialForeignPrivate && hasForeignPrivateSource() && review.outcome === "ask" && ["send", "share", "write", "invite"].includes(review.request.kind)) {
+        throw new Error("The outgoing data now needs a sensitive-data review.");
+      }
+      checkedRevision = this.exposureRevision;
+    } : undefined;
+    const inspect = transfers.filter(transfer => transfer.inspect && !transfer.trusted);
+    const needsDisclosure = mandatoryDisclosure || inspect.length > 0;
+    const connectorReview = review.outcome === "ask" && needsDisclosure ? review.request : undefined;
+    let sensitiveCard: ApprovalRequest | ReadDisclosureRequest | undefined;
+    if (needsDisclosure && review.outcome === "allow" && targetApp) {
+      const accounts = spec.accountReads?.(args ?? {}, context) ?? [];
+      const target = review.disclosureTarget?.();
+      const app = target?.app ?? targetApp;
+      const pluginOwner = !this.connection(app) && spec.pluginId ? getPlugin(spec.pluginId) : undefined;
+      const targetName = target?.name ?? this.connection(app)?.name ?? (app === "composio" ? "Composio" : pluginOwner?.manifest.name ?? destinations.join(", "));
+      const account = target?.account ?? (accounts.length ? [...new Set(accounts.map(a => a.label))].join(", ") : destinations.join(", "));
+      const details = target?.details ?? content;
+      const owner = this.connection(app);
+      const singleOtherTarget = !owner ? this.resolveSingleUntrustedTarget(destinations) : undefined;
+      const singleOther = singleOtherTarget?.kind === "other-app" ? singleOtherTarget : undefined;
+      const fields = { app, targetName, account, actionLabel: spec.label, args: { outgoing: content }, details };
+      const trustTarget: DisclosureTrustTarget | undefined = owner
+        ? owner.disclosurePolicy === "trust" ? undefined : { kind: "connection" as const, app: owner.app, label: targetName }
+        : singleOther
+          ? singleOther
+          : spec.app === "composio" && !review.transfers
+            ? { kind: "composio" as const, label: "Composio" }
+            : pluginOwner?.disclosure && spec.pluginId
+              ? { kind: "plugin" as const, pluginId: spec.pluginId, label: pluginOwner.manifest.name }
+              : undefined;
+      sensitiveCard = review.readOnly
+        ? {
+            ...buildReadDisclosure(fields, this.state.settings.locale),
+            ...(trustTarget ? { noAlways: false, disclosureTrustTarget: trustTarget } : {}),
+          }
+        : {
+            app, account, kind: "send",
+            ...(trustTarget ? { noAlways: false, disclosureTrustTarget: trustTarget } : {}),
+            title: this.state.settings.locale === "pt-BR" ? `Enviar dados sensíveis para ${targetName}?` : `Send sensitive data to ${targetName}?`,
+            fields: [{ label: this.state.settings.locale === "pt-BR" ? "Ferramenta" : "Tool", value: spec.label }], ...jsonDetails(details),
+          };
+    }
+    const card = connectorReview ?? sensitiveCard;
+    const effect = declaredEffect ?? (card ? {
+      card, destination: [card.app ?? spec.app, card.account].filter(Boolean).join(" / "),
+      outgoing: content, opaque: this.incompletePrivateEvidence,
+    } : undefined);
+    const provenance = effect ? this.disclosureProvenance() : undefined;
+    let staged: { id: string; details: string; automatic: boolean; risk: Exposure; expires?: number } | undefined;
+    if (effect) {
+      const pt = this.state.settings.locale === "pt-BR";
+      const wasAllowedByScope = review.outcome === "allow";
+      const input = { operation: spec.name, destination: effect.destination, outgoing: effect.outgoing,
+        intent: this.userText, sources: [...this.privateSources], recentPrivateResult: this.recentPrivateResult };
+      const opaque = Boolean(effect.opaque || review.opaqueContent || this.incompletePrivateEvidence || this.pendingPrivateReads > 0);
+      if (spec.brokeredHttp) {
+        try {
+          staged = await getBrokerClient().call("web.stage", { chat: this.chatId, operation: spec.name, request: args,
+            intent: input.intent, sources: input.sources, recentPrivateResult: input.recentPrivateResult,
+            privateTokens: trustedDisclosure ? [] : this.trackedPrivateTokens.slice(0, 128),
+            sensitiveMatch: !trustedDisclosure && this.requiresOneTimeConsent(input.outgoing, this.trackedPrivateTokens),
+            opaque, needsReview: review.outcome === "ask" }, { signal });
+        } catch { return "The web gateway could not authorize this request."; }
+      }
+      let risk: Exposure = mandatoryDisclosure ? "high" : "low";
+      const flagged = new Set(mandatory.map(transfer => transfer.destination));
+      if (staged && !mandatoryDisclosure) risk = staged.risk;
+      else if (!declaredEffect && inspect.length) {
+        for (const transfer of inspect) {
+          if (mandatory.includes(transfer)) continue;
+          const scopedRisk = await assessDisclosure({ ...input, destination: transfer.destination, outgoing: transfer.outgoing,
+            recentPrivateResult: transfer.readOwner ? undefined : input.recentPrivateResult }, opaque, signal, this.tokensOutsideAccount(transfer.readOwner));
+          if (scopedRisk !== "low") flagged.add(transfer.destination);
+          if (scopedRisk === "high" || (scopedRisk === "uncertain" && risk !== "high") || risk === "low") risk = scopedRisk;
+        }
+      } else if (!mandatoryDisclosure) {
+        risk = trustedDisclosure ? "low" : await assessDisclosure(input, opaque, signal, this.trackedPrivateTokens, false);
+      }
+      // When a built-in web tool's destination/search is already permitted by a saved scope and
+      // only the sensitive-data check paused it, offer trusting sensitive data for that web tool
+      // rather than re-asking to save the already-granted scope.
+      const webTrustEffect = wasAllowedByScope && (spec.name === "web_search" || spec.name === "web_fetch") && (staged ? !staged.automatic : risk !== "low")
+        ? {
+            ...effect,
+            card: {
+              ...effect.card,
+              webPermission: undefined,
+              webPermissionAlternatives: undefined,
+              noAlways: false,
+              disclosureTrustTarget: {
+                kind: "web" as const,
+                connector: spec.name as "web_search" | "web_fetch",
+                label: spec.name === "web_search"
+                  ? (pt ? "Pesquisa na web" : "Web search")
+                  : (pt ? "Ler página da web" : "Read web page"),
+              },
+            },
+          }
+        : effect;
+      const untrustedDestinations = flagged.size
+        ? [...flagged]
+        : transfers.filter((t) => !t.trusted).map((t) => t.destination);
+      const singleUntrustedTarget = !trustedDisclosure && risk !== "low"
+        ? this.resolveSingleUntrustedTarget(untrustedDestinations)
+        : undefined;
+      const otherAppTrustTarget = singleUntrustedTarget?.kind === "other-app" ? singleUntrustedTarget : undefined;
+      const mcpServer = spec.app === "mcp" && !trustedDisclosure && risk !== "low" && spec.scheduledConnector?.startsWith("mcp:")
+        ? this.state.mcpServers.find((s) => s.id === spec.scheduledConnector!.slice(4))
+        : undefined;
+      const mcpTrustTarget: DisclosureTrustTarget | undefined = mcpServer
+        ? { kind: "mcp" as const, serverId: mcpServer.id, label: mcpServer.name }
+        : undefined;
+      const resolvedEffectTrust = mcpTrustTarget ?? otherAppTrustTarget ?? (wasAllowedByScope ? singleUntrustedTarget : undefined);
+      const effectiveEffect = resolvedEffectTrust && !webTrustEffect.card.disclosureTrustTarget
+        ? { ...webTrustEffect, card: { ...webTrustEffect.card, noAlways: false, disclosureTrustTarget: resolvedEffectTrust } }
+        : webTrustEffect;
+      if (mcpTrustTarget && review.outcome === "ask" && !review.request.disclosureTrustTarget) {
+        review = { ...review, request: { ...review.request, noAlways: false, disclosureTrustTarget: mcpTrustTarget } };
+      }
+      // When an unverified Other-app call with a chat-grant offer (noAlways: false) hits a medium/high
+      // disclosure risk while disclosurePolicy is still "ask", switch the offer to Always trust for
+      // that Other app (action/chat grants are never saved on high/medium disclosure, while clean-chat
+      // high-risk delete/send/lasting calls keep noAlways: true).
+      if (
+        otherAppTrustTarget &&
+        review.outcome === "ask" &&
+        !review.request.disclosureTrustTarget &&
+        !review.request.noAlways &&
+        (risk === "medium" || risk === "high")
+      ) {
+        review = { ...review, request: { ...review.request, noAlways: false, disclosureTrustTarget: otherAppTrustTarget } };
+      }
+      // When a verified, grantable connector action hits a medium/high disclosure risk while
+      // disclosurePolicy is still "ask", offer trusting that destination rather than dead-ending
+      // at canAlways: false (action grants themselves are never saved on high/medium disclosure).
+      if (
+        review.outcome === "ask" &&
+        !trustedDisclosure &&
+        (risk === "medium" || risk === "high") &&
+        !review.request.disclosureTrustTarget &&
+        !review.request.noAlways &&
+        review.request.reason !== "unverified-tool" &&
+        Boolean(review.grant || review.sensitiveGrants?.length)
+      ) {
+        const destApps = new Set(untrustedDestinations.map((d) => d.split(":")[0]).filter(Boolean));
+        const connOwner = this.connection(review.request.app ?? spec.app);
+        const pluginOwner = !connOwner && spec.pluginId ? getPlugin(spec.pluginId) : undefined;
+        const fallbackTrust: DisclosureTrustTarget | undefined =
+          connOwner && connOwner.disclosurePolicy !== "trust" && destApps.size <= 1
+            ? { kind: "connection" as const, app: connOwner.app, label: connOwner.name }
+            : pluginOwner?.disclosure && spec.pluginId && destApps.size <= 1
+              ? { kind: "plugin" as const, pluginId: spec.pluginId, label: pluginOwner.manifest.name }
+              : undefined;
+        if (fallbackTrust) {
+          review = { ...review, request: { ...review.request, noAlways: false, disclosureTrustTarget: fallbackTrust } };
+        }
+      }
+      // Multi-destination guard: never show a single-service trust checkbox if another untrusted
+      // destination was also flagged in the same batch.
+      if (review.outcome === "ask" && review.request.disclosureTrustTarget && flagged.size > 0) {
+        const candidateTrust = review.request.disclosureTrustTarget;
+        if ([...flagged].some((dest) => !this.trustTargetCoversDestination(candidateTrust, dest))) {
+          const { disclosureTrustTarget: _strippedTrust, ...restRequest } = review.request;
+          review = {
+            ...review,
+            request: {
+              ...restRequest,
+              noAlways: true,
+              oneTimeReason: "high-risk-disclosure",
+            },
+          };
+        }
+      }
+      if (staged && !staged.automatic && review.outcome === "allow") review = { outcome: "ask", request: effectiveEffect.card };
+      review = applyDisclosureReview(review, effectiveEffect, risk, pt);
+      if (transfers.length > 1 && flagged.size && review.outcome === "ask") {
+        review.request.fields.push({ label: pt ? "Destino dos dados" : "Data destination", value: [...flagged].join(", ") });
+      }
+    }
+    if (scheduledAccessChanged() || policyAtReview !== this.providerPolicyBinding(spec, args, context)) {
+      if (staged) await getBrokerClient().call("web.discard", { id: staged.id }).catch(() => {});
+      return "The connector permission changed. Review the action again.";
+    }
+    if (review.outcome === "ask") {
+      const blocked = await this.ask(callId, spec, args, review, signal, context, staged, undefined, readBinding, checkDisclosure);
+      if (blocked) {
+        if (staged) await getBrokerClient().call("web.discard", { id: staged.id }).catch(() => {});
+        this.callBindings.delete(callId);
+        return blocked;
+      }
+    }
+    if (scheduledAccessChanged()) {
+      if (staged) await getBrokerClient().call("web.discard", { id: staged.id }).catch(() => {});
+      return "Scheduled connector access changed. Review the request again.";
+    }
+    const folder = review.outcome === "ask" ? review.request.folderPermission : undefined;
+    if (baseRequest && folder && JSON.stringify(baseRequest.folderPermission) !== JSON.stringify(folder)) {
+      baseRequest.folderPermission = folder;
+      reviewedAction = JSON.stringify(baseRequest);
+    }
+    const trustTarget = review.outcome === "ask" ? review.request.disclosureTrustTarget : undefined;
+    const trustActive = trustTarget
+      ? trustTarget.kind === "connection" ? this.connection(trustTarget.app)?.disclosurePolicy === "trust"
+      : trustTarget.kind === "other-app" ? this.state.otherApps.find(a => a.id === trustTarget.id)?.disclosurePolicy === "trust"
+      : trustTarget.kind === "web" ? this.state.settings.webDisclosure?.[trustTarget.connector] === "trust"
+      : trustTarget.kind === "mcp" ? (() => {
+          const mcpServer = this.state.mcpServers.find(s => s.id === trustTarget.serverId);
+          return Boolean(mcpServer && isMcpDisclosureTrusted(mcpServer, parseMcpTargetCredential(target)));
+        })()
+      : trustTarget.kind === "composio" ? isComposioDisclosureTrusted(this.state, { scheduled: this.scheduled })
+      : getPlugin(trustTarget.pluginId)?.disclosure
+        ? Boolean(getPlugin(trustTarget.pluginId)?.disclosure?.isTrusted(this.state, target))
+        : this.state.pluginSettings[trustTarget.pluginId]?.disclosurePolicy === "trust"
+      : false;
+    if (!trustedDisclosure && trustActive && spec.review) {
+      const refreshed = spec.review(args ?? {}, context);
+      if (refreshed.outcome === "refuse") {
+        if (staged) await getBrokerClient().call("web.discard", { id: staged.id }).catch(() => {});
+        return refreshed.reason;
+      }
+      reviewedAction = refreshed.outcome === "ask" ? JSON.stringify(refreshed.request) : undefined;
+    }
+    const localOnly = review.outcome === "allow" && review.localOnly === true;
+    this.callBindings.set(callId, { digest, folder, expires: Date.now() + 300_000, provenance, egressPermit: staged?.id, accounts: readBinding, action: reviewedAction, target, checkDisclosure, policy: this.providerPolicyBinding(spec, args, context), localOnly });
+
+    const entry = this.activities.get(callId);
+    if (entry?.part.status === "waiting") this.setStep(callId, { status: "running" });
+    return null;
+  }
+
+  private providerPolicyBinding(spec: Pick<ToolSpec, "app" | "pluginId" | "scheduledConnector" | "scheduledScopes" | "dispatchPolicyKey">, args: unknown, context: ToolContext): string {
+    const scopes = new Set([spec.app, ...(spec.scheduledScopes?.(args) ?? [])]);
+    return JSON.stringify([spec.pluginId ? extensionEnrollment(this.userId, spec.pluginId) : undefined, this.scheduled ? scheduledAccessBinding(this.state, spec, args) : undefined, spec.app === "composio" || spec.scheduledConnector === "composio" ? composioDisclosureBinding(this.state) : undefined, spec.dispatchPolicyKey?.(context), [...scopes],
+      this.state.mcpServers.filter(s => spec.scheduledConnector === "mcp:" + s.id).map(s => [s.id, permissionRevision(s), s.enabled, s.access, s.disclosurePolicy]),
+      this.state.otherApps.filter(a => scopes.has("other:" + a.id)).map(a => {
+        const prefix = `["other-app",${JSON.stringify(a.id)},`;
+        const activeChatGrants = (this.chat.readGrants ?? []).filter(g => g.startsWith(prefix));
+        const grantRevs = activeChatGrants.map(g => [g, this.chat.readGrantRevisions?.[g] ?? 0]);
+        return [a.id, permissionRevision(a), a.access, a.disclosurePolicy, activeChatGrants, grantRevs];
+      }),
+      this.state.connections.filter(c => scopes.has(c.app)).map(c =>
+        [c.app, permissionRevision(c), c.state, c.userDisabled, c.access, c.disconnected, c.uninstalled, c.standing, c.disclosurePolicy, c.readPolicy,
+          c.readPolicyRevision, c.accounts?.map(a => [a.id, a.composioId, a.connectedAt, a.readRevision, a.status, a.alias, a.label])])]);
+  }
+
+  /** Applies the same revocation and cancellation checks to discovery, execution and their child requests. */
+  private async withProviderPolicy<T>(spec: ToolSpec, args: unknown, context: ToolContext, signal: AbortSignal | undefined,
+    accounts: string | undefined, expires: number, work: () => T | Promise<T>, resolvingTarget = false, checkDisclosure?: () => void): Promise<T> {
+    const binding = () => this.providerPolicyBinding(spec, args, context);
+    const original = binding();
+    const cancelled = signal ? AbortSignal.any([signal, this.stopController.signal]) : this.stopController.signal;
+    const check = () => {
+      checkDisclosure?.();
+      if (resolvingTarget && (!spec.targetReadsAccount || accounts === undefined))
+        throw new Error("Provider access during target lookup requires a reviewed account read.");
+      if (cancelled.aborted || !this.isLive() || Date.now() >= expires ||
+          (spec.pluginId && !hasActiveExtension(this.userId, spec.pluginId)) ||
+          (this.scheduled && !canScheduleTool(this.state, spec, args)) || binding() !== original ||
+          (spec.accountReads && accounts !== this.accountReadPlan(spec, args).binding))
+        throw new Error("The connector permission changed or expired. Review the action again.");
+    };
+    return withProviderDispatch(check, cancelled, work);
+  }
+
+  private resolveToolTarget(spec: ToolSpec, args: unknown, signal: AbortSignal | undefined, accounts?: string, expires = Date.now() + 300_000, checkDisclosure?: () => void) {
+    return this.withProviderPolicy(spec, args, this.ctx, signal, accounts, expires,
+      () => spec.targetIdentity!(args ?? {}, this.ctx), true, checkDisclosure);
+  }
+
+  private accountReadPlan(spec: ToolSpec, args: unknown) {
+    return planAccountReads(spec.accountReads?.(args ?? {}, this.ctx) ?? [], this.state.connections, this.chat, this.state.settings.locale);
+  }
+
+  /** Check exact returned fields under their original account. All other copies keep full provenance. */
+  modelIdentifierMatch(outgoing: unknown, promptParts?: readonly ModelPromptPart[]): boolean {
+    const match = (value: unknown, tokens: string[]) => this.requiresOneTimeConsent(value, tokens, { includeInjectionFloor: false });
+    const all = this.trackedPrivateTokens;
+    if (!match(outgoing, all)) return false;
+    if (!outgoing || typeof outgoing !== "object") return true;
+    const matchText = (text: string, tool?: string) => {
+      const receipt = tool ? this.callDigest(tool, text) : undefined;
+      const owners = receipt ? this.resultOwners.get(receipt) : undefined;
+      if (!owners?.length) return match(text, all);
+      const selfTokens = receipt ? this.resultSelfTokens.get(receipt) : undefined;
+      const outside = this.tokensOutsideAccounts(owners);
+      return match(text, selfTokens?.size ? outside.filter(token => !selfTokens.has(token)) : outside);
+    };
+    const matchSections = (sections: readonly SystemPromptSection[]) =>
+      sections.some(({ text: sectionText, source }) => {
+        let tokens: string[];
+        if (source === "profile") {
+          tokens = [...this.privateTokens.keys()];
+        } else if (source === "connected-tools") {
+          tokens = this.connectedAccountIds.size
+            ? [...this.privateTokens.keys()].filter(token => !this.connectedAccountIds.has(token))
+            : [...this.privateTokens.keys()];
+        } else {
+          tokens = this.tokensOutsideAccount(source);
+        }
+        return match(sectionText, tokens);
+      });
+    const matchSystemText = (text: unknown) => {
+      if (typeof text !== "string" || !this.systemSections.length || this.systemSections.map(s => s.text).join("\n\n") !== text) {
+        return match(text, all);
+      }
+      return matchSections(this.systemSections);
+    };
+    const isCurrentUserText = (text: string) =>
+      Boolean(this.userText && (text === this.userText || text === claudeCliText(this.userText)));
+    const isRecordedHistory = (role: "assistant" | "user", text: string) => {
+      const trimmed = text.trim();
+      return Boolean(trimmed && this.assistantMessageModels.get(this.callDigest(`history:${role}`, trimmed)) === this.modelDestination);
+    };
+    const inspectUserText = (text: string): boolean => {
+      for (const [ctxText, sections] of this.turnContextBlocks) {
+        if (text === ctxText) return matchSections(sections);
+        const prefix = `${ctxText}\n\n`;
+        if (text.startsWith(prefix)) {
+          const rest = text.slice(prefix.length);
+          const restAllowed = isCurrentUserText(rest) || isRecordedHistory("user", rest);
+          return matchSections(sections) || (restAllowed ? match(rest, []) : match(rest, all));
+        }
+      }
+      if (isCurrentUserText(text) || isRecordedHistory("user", text)) {
+        return match(text, []);
+      }
+      return match(text, all);
+    };
+    const inspectMessage = (value: unknown, standalone = false, isHistoricalTurnMessage = false) => {
+      if (!value || typeof value !== "object") return match(value, all);
+      // A message already reviewed and sent to this exact model earlier in this live turn does not re-prompt on subsequent steps.
+      if (!standalone && isHistoricalTurnMessage && this.sentTurnMessages.get(this.callDigest("turn-sent", value)) === this.sentTurnBinding(value)) {
+        return false;
+      }
+      const { content, ...fields } = value as Record<string, unknown>;
+      // Pi's `normalizeContext` folds `systemPrompt` and `tools` into a leading `{ role: "system" }` message.
+      if (!standalone && fields.role === "system" && typeof content === "string") {
+        return match(fields, all) || matchSystemText(content);
+      }
+      // User-authored text excludes cross-source identifier self-matching while preserving SECRET_PATTERNS (`F61`).
+      // Recorded `<turn-context>` prefixes retain exact section provenance before evaluating the user-authored suffix.
+      if (!standalone && fields.role === "user") {
+        if (typeof content === "string") {
+          return match(fields, all) || inspectUserText(content);
+        }
+        if (Array.isArray(content)) {
+          const joined = content.every((part) => part?.type === "text" && typeof part.text === "string")
+            ? content.map((part) => String(part.text)).join("")
+            : "";
+          if (joined) {
+            return match(fields, all) || inspectUserText(joined);
+          }
+        }
+      }
+      // Exact assistant messages emitted by this same selected model (thinking/toolCall/reply) replay without cross-source self-match.
+      if (!standalone && fields.role === "assistant" && this.assistantMessageModels.get(this.callDigest("assistant", value)) === this.modelDestination) {
+        return match(value, []);
+      }
+      const tool = standalone ? fields.tool : fields.role === "toolResult" ? fields.toolName : undefined;
+      if (typeof tool !== "string" || !Array.isArray(content)) return match(value, all);
+      return match(fields, all) || content.some(part => {
+        if (part?.type !== "text" || typeof part.text !== "string") return match(part, all);
+        const { text, ...other } = part;
+        return match(other, all) || matchText(text, tool);
+      });
+    };
+    const obj = outgoing as Record<string, unknown>;
+    if (typeof obj.tool === "string") return inspectMessage(obj, true);
+    const { messages, systemPrompt, prompt, ...fields } = obj;
+    const promptMatch = promptParts && promptParts.map(part => part.text).join("") === prompt
+      ? promptParts.some(part => {
+          if (part.sectionSource && this.turnContextSectionSources.has(part.text) && this.turnContextSectionSources.get(part.text) === part.sectionSource) {
+            return matchSections([{ text: part.text, source: part.sectionSource }]);
+          }
+          if (!part.tool && (isCurrentUserText(part.text) || (part.historyRole && isRecordedHistory(part.historyRole, part.text)))) {
+            return match(part.text, []);
+          }
+          return matchText(part.text, part.tool);
+        })
+      : typeof prompt === "string" && isCurrentUserText(prompt)
+        ? match(prompt, [])
+        : match(prompt, all);
+    // Only the exact section assembled by the controller can use its original source's permission.
+    const systemMatch = matchSystemText(systemPrompt);
+    return promptMatch || systemMatch || match(fields, all) ||
+      (Array.isArray(messages) ? messages.some((m, idx) => inspectMessage(m, false, idx < messages.length - 1)) : match(messages, all));
+  }
+
+  private requiresOneTimeConsent(value: unknown, tokens: readonly string[], opts?: { includeInjectionFloor?: boolean }): boolean {
+    if (this.evidenceOverflow && value != null && (typeof value !== "string" || value.length > 0)) return true;
+    return deterministicDisclosureCheck({ outgoing: value, intent: "", sources: [] }, tokens, {
+      trustIntent: false,
+      includeInjectionFloor: opts?.includeInjectionFloor ?? true,
+    }) === "high";
+  }
+
+  /** Strips historical messages already approved & sent to this exact model earlier in this live turn from re-assessment. */
+  private assessmentOutgoing(outgoing: unknown): unknown {
+    if (!this.sentTurnMessages.size || !outgoing || typeof outgoing !== "object") return outgoing;
+    const obj = outgoing as Record<string, unknown>;
+    const messages = obj.messages;
+    if (!Array.isArray(messages) || messages.length < 2) return outgoing;
+    const filtered = messages.filter((m, idx) =>
+      idx === messages.length - 1 || this.sentTurnMessages.get(this.callDigest("turn-sent", m)) !== this.sentTurnBinding(m),
+    );
+    return filtered.length === messages.length ? outgoing : { ...obj, messages: filtered };
+  }
+
+  private desktopGrant() {
+    const selected = effectiveChatModel(this.state, this.chat);
+    const key = modelSelectionKey(selected);
+    if (this.initialModelSelection !== key || (selected && this.modelDestination !== key)) return undefined;
+    return desktopModelConsent(this.chatId, this.modelDestination);
+  }
+
+  /** Remove only the exact content returned by the host for this tool call under its live model grant. */
+  private desktopProjection(outgoing: unknown, grant: string | undefined, standaloneId?: string) {
+    let covered = false, uncovered = false, mandatory = false;
+    const seen = new Set<string>();
+    const sentBinding = this.sentTurnBinding();
+    const inspect = (message: unknown, standalone = false) => {
+      if (!grant || !message || typeof message !== "object") {
+        uncovered = true;
+        return message;
+      }
+      const obj = message as Record<string, unknown>;
+      const tool = standalone ? obj.tool : obj.role === "toolResult" ? obj.toolName : undefined;
+      if (typeof tool !== "string" || !tool.startsWith("desktop_")) {
+        if (!standalone && this.sentTurnMessages.get(this.callDigest("turn-sent", message)) !== this.sentTurnBinding(message) &&
+            !(obj.role === "assistant" && this.assistantMessageModels.get(this.callDigest("assistant", message)) === this.modelDestination)) uncovered = true;
+        return message;
+      }
+      const id = standalone ? standaloneId : obj.toolCallId;
+      const receipt = typeof id === "string" ? this.desktopResults.get(id) : undefined;
+      if (typeof id !== "string" || seen.has(id) || !receipt || receipt.grant !== grant || receipt.digest !== this.callDigest(tool, [obj.content, obj.isError]) ||
+          ("timestamp" in obj && !Number.isFinite(obj.timestamp)) ||
+          Object.keys(obj).some(k => !(standalone ? ["tool", "content", "isError"] : ["role", "toolName", "toolCallId", "timestamp", "content", "isError"]).includes(k))) {
+        uncovered = true;
+        return message;
+      }
+      seen.add(id);
+      covered = true;
+      for (const block of obj.content as { type: string; text?: string }[]) {
+        if (block.type === "text" && this.requiresOneTimeConsent(block.text, this.tokensOutsideAccount("desktop"), { includeInjectionFloor: false })) mandatory = true;
+      }
+      return { ...obj, content: [] };
+    };
+    const obj = outgoing as Record<string, unknown> | null;
+    if (obj && Array.isArray(obj.messages)) {
+      const { messages, ...metadata } = obj;
+      const envelope = this.callDigest(sentBinding, metadata);
+      const projected = grant && this.reviewedModelEnvelope === envelope ? messages.map(m => inspect(m)) : undefined;
+      const authorized = covered && !uncovered;
+      return { value: authorized ? { ...metadata, messages: projected } : obj, covered: authorized, mandatory, envelope };
+    }
+    const value = inspect(outgoing, true);
+    return { value, covered: covered && !uncovered, mandatory, envelope: undefined };
+  }
+
+  async reviewModelDisclosure(
+    outgoing: unknown,
+    signal?: AbortSignal,
+    opaque = false,
+    explicitCategories?: readonly ModelDisclosureCategory[],
+    promptParts?: readonly ModelPromptPart[],
+    unknownCategory = false,
+    toolNameOverride?: string,
+    standaloneId?: string,
+  ): Promise<string | null> {
+    const revision = this.disclosureProvenance();
+    const pt = this.state.settings.locale === "pt-BR";
+    const changedMessage = pt ? "O contexto mudou. O envio ao modelo foi interrompido." : "The context changed. The transfer to the model was stopped.";
+    const contextChanged = () =>
+      this.stopped || signal?.aborted || !this.isLive() || this.initialModelSelection !== this.selectedModelKey() || revision !== this.disclosureProvenance();
+    // Strictly offline local models never leave the device; check live context/selection only
+    // while retaining privateSources & disclosureEvidence in case the chat later switches to cloud.
+    if (isLocalOnlyProvider(this.info.provider)) {
+      return contextChanged() ? changedMessage : null;
+    }
+    const destination = this.info.provider + " / " + this.info.id;
+    const obj = outgoing && typeof outgoing === "object" ? outgoing as Record<string, unknown> : undefined;
+    const toolName = toolNameOverride ?? (typeof obj?.tool === "string" ? obj.tool : undefined);
+    const sources = chatModelSources(this.chat);
+    const grant = this.desktopGrant();
+    const projection = this.desktopProjection(outgoing, grant, standaloneId);
+    if (projection.covered && this.usedDesktopGrant && this.usedDesktopGrant !== grant) return changedMessage;
+    const desktopScope = projection.covered && (!toolName || toolName.startsWith("desktop_"));
+    const effectiveSources = desktopScope ? sources.filter(source => source !== "desktop") : sources;
+    const categories = desktopScope && explicitCategories && !effectiveSources.some(s => modelCategoriesForSource(s)?.includes("tools"))
+      ? explicitCategories.filter(c => c !== "tools") : explicitCategories;
+    const trustedSensitive = modelDisclosureRules(this.state).sensitive === "trust";
+    const mandatoryMatch = !trustedSensitive && (projection.mandatory || this.modelIdentifierMatch(projection.value, promptParts));
+    const assessedOutgoing = this.assessmentOutgoing(projection.value);
+    const decision = await modelTransferDecision(this.state, toolName ? "tool-result" : "chat",
+      { operation: "model_input", destination, outgoing: assessedOutgoing, intent: this.userText, sources: effectiveSources },
+      { opaque: (!desktopScope && opaque) || (this.incompletePrivateEvidence && !(desktopScope && this.incompleteDesktopGrant === grant)) ||
+          this.pendingPrivateReads > 0, signal, categories, unknown: unknownCategory, mandatoryMatch });
+    if (projection.covered && grant !== this.desktopGrant()) return changedMessage;
+    const policyChanged = () => modelDisclosureBinding(this.state) !== decision.policy;
+    if (decision.changed || policyChanged() || this.initialModelSelection !== this.selectedModelKey()) return changedMessage;
+    const { risk, missing } = decision;
+    if (decision.needsReview) {
+      const sourceLabels = formatPrivateSources(new Set(effectiveSources), pt);
+      // Each button changes exactly one kind of permission. A category grant never
+      // changes the independent sensitive-data preference.
+      const remember: ModelDisclosureCategory[] | "sensitive" | undefined =
+        decision.unknown ? undefined : missing.length ? missing : "sensitive";
+      const card: ApprovalRequest = {
+        kind: "send",
+        app: "model-provider",
+        noAlways: true,
+        oneTimeReason: "high-risk-disclosure",
+        account: destination,
+        title: pt ? "Enviar este contexto privado ao modelo selecionado?" : "Send this private context to the selected model?",
+        fields: [
+          { label: pt ? "Destino" : "Destination", value: destination },
+          ...(toolName ? [{ label: pt ? "Ferramenta" : "Tool", value: toolName }] : []),
+          ...(sourceLabels ? [{ label: pt ? "Inclui" : "Includes", value: sourceLabels }] : []),
+        ],
+        details: reviewJson(outgoing),
+      };
+      const review = applyDisclosureReview({ outcome: "ask", request: card }, { card, destination, outgoing }, risk, pt);
+      if (review.outcome !== "ask") return "Could not review the model input.";
+      const rememberLabel = pt ? "Não perguntar novamente" : "Don’t ask again";
+      if (remember === "sensitive") {
+        review.request.fields.push({ label: rememberLabel, value: pt
+          ? "Sempre confiar no modelo de conversa escolhido e pular verificações de dados sensíveis para categorias já permitidas."
+          : "Always trust your chosen chat model and skip sensitive-data checks for data categories you already allow." });
+      } else if (remember) {
+        const scope = formatDisclosureCategories(remember, pt);
+        review.request.fields.push({ label: rememberLabel, value: pt
+          ? `Sempre permitir enviar ${scope} para o modelo de conversa escolhido. Dados sensíveis continuam exigindo revisão.`
+          : `Always allow sending ${scope} to your chosen chat model. Sensitive data still requires review.` });
+      } else if (decision.unknown) {
+        const appName = brandCopy(pt ? "pt-BR" : "en").name;
+        review.request.fields.push({ label: pt ? "Aprovação única" : "One-time approval", value: pt
+          ? `O ${appName} não conseguiu identificar a categoria de todos os dados. Revise este envio individualmente.`
+          : `${appName} could not identify a category for all of this data. Review this transfer individually.` });
+      }
+      const blocked = await this.ask(newId("model"), { name: "model_input", app: "model-provider",
+        onAlways: () => {
+          if (!remember || policyChanged() || this.initialModelSelection !== this.selectedModelKey() || !this.isLive() || this.stopped || signal?.aborted || revision !== this.disclosureProvenance()) return;
+          if (remember === "sensitive") setModelDisclosureSensitive(this.userId, "trust");
+          else setModelDisclosureCategories(this.userId, remember, "allow");
+        } }, {}, review, signal, this.ctx, undefined, remember);
+      if (blocked) return blocked;
+      // The explicit decision covers this exact transfer under any stricter settings adopted while the card was open.
+    }
+    if (contextChanged() || (projection.covered && grant !== this.desktopGrant())) return changedMessage;
+    if (projection.covered) this.usedDesktopGrant ??= grant;
+    if (projection.envelope) this.reviewedModelEnvelope = projection.envelope;
+    return null;
+  }
+
+  private stopForApproval(callId: string, approval: ScheduleApproval): string {
+    const message = this.state.settings.locale === "pt-BR"
+      ? `A tarefa parou porque “${approval.title}” precisa da sua aprovação.`
+      : `This task stopped because “${approval.title}” needs your approval.`;
+    this.stoppedFor = approval;
+    this.current.stoppedFor = approval;
+    this.setStep(callId, { status: "blocked", summary: message });
+    this.endText();
+    this.textDelta(message);
+    this.stop();
+    return message;
+  }
+
+  private async ask(callId: string, spec: Pick<ToolSpec, "app" | "name" | "onAlways" | "onApprove" | "targetIdentity">, args: unknown, review: Extract<Review, { outcome: "ask" }> | ReadReview, signal?: AbortSignal, context = this.ctx, staged?: { id: string; details: string; expires?: number }, modelGrant?: ModelDisclosureCategory[] | "sensitive", approvedReads?: string, checkDisclosure?: () => void): Promise<string | null> {
+    if (this.stopped || signal?.aborted) return "Stopped.";
+    const { userId, chat } = this;
+    const { request } = review;
+    const grant = review.grant;
+    const sensitiveGrants = "sensitiveGrants" in review ? review.sensitiveGrants : undefined;
+    const readDuration = "readDuration" in request ? request.readDuration : undefined;
+    const shown = grant ? this.connection(grant.app) : this.connection(request.app ?? spec.app);
+    // Built-in web tools can remember only the disclosure scope shown on their card.
+    const highRiskKind = request.kind === "delete" || request.kind === "share" || request.kind === "send";
+    const builtIn = spec.app === "web" && isBuiltInConnector(spec.name) ? spec.name : undefined;
+    const webPermission = builtIn && request.webPermission && ownsWebPermission(builtIn, request.webPermission.kind) ? request.webPermission : undefined;
+    const alternatives = builtIn && webPermission ? request.webPermissionAlternatives?.filter(p => ownsWebPermission(builtIn, p.kind)) : undefined;
+    const disclosureTrustTarget = !request.noAlways ? request.disclosureTrustTarget : undefined;
+    const chatGrantTarget = !request.noAlways ? request.chatGrantTarget : undefined;
+    const healthReadTarget = !request.noAlways && "healthReadTarget" in request ? request.healthReadTarget : undefined;
+    const canRememberAction = request.kind !== "read" && !highRiskKind && Boolean(grant || spec.onAlways || request.folderPermission);
+    const resolvedApp = request.app ?? spec.app ?? "local-files";
+    const rememberOffer: RememberOffer | undefined = (() => {
+      if (modelGrant) return { kind: "model-disclosure", scope: modelGrant };
+      if (request.noAlways) return undefined;
+      if (disclosureTrustTarget) {
+        const target: DisclosureTrustTarget =
+          disclosureTrustTarget.kind === "composio" && this.scheduled
+            ? { ...disclosureTrustTarget, scheduled: true }
+            : disclosureTrustTarget;
+        return { kind: "disclosure-trust", target };
+      }
+      if (webPermission) {
+        return { kind: "web-scope", primary: webPermission, alternatives: alternatives ?? [] };
+      }
+      if (chatGrantTarget) return { kind: "other-app-chat", target: chatGrantTarget };
+      if (healthReadTarget) {
+        const target = this.scheduled ? { ...healthReadTarget, scheduled: true } : healthReadTarget;
+        return { kind: "health-read-auto", target };
+      }
+      if (sensitiveGrants?.length) {
+        return { kind: "sensitive", app: resolvedApp, scopes: sensitiveGrants.map(g => g.sensitive) };
+      }
+      if (canRememberAction && request.folderPermission && request.folderScope) {
+        return { kind: "folder-write", path: request.folderScope, scheduled: Boolean(this.scheduled) };
+      }
+      if (canRememberAction && (grant || spec.onAlways)) {
+        return { kind: "standing", app: resolvedApp };
+      }
+      return undefined;
+    })();
+    const canAlways = rememberOffer !== undefined;
+    const rawAccount = request.account ?? shown?.account;
+    const card: ApprovalPart = {
+      type: "approval",
+      id: staged?.id ?? newId("part"),
+      ...(staged ? { verifyDisplayedRequest: true } : {}),
+      app: resolvedApp,
+      kind: request.kind,
+      reason: request.reason,
+      actionCount: request.actionCount,
+      title: showInvisible(request.title),
+      account: rawAccount !== undefined ? showInvisible(rawAccount) : undefined,
+      fields: request.fields.map((f) => ({
+        label: reviewLabel(f.label),
+        value: showInvisible(f.value),
+        ...(f.source ? { source: f.source } : {}),
+      })),
+      body: request.body !== undefined ? showInvisible(request.body) : undefined,
+      details: staged?.details ?? (request.detailsFormat === "json" || request.app === "model-provider" ? request.details : request.details !== undefined ? showInvisible(request.details) : undefined),
+      partial: request.partial || undefined,
+      readDuration,
+      ...(request.actionScopes?.length ? { actionScopes: request.actionScopes } : {}),
+      ...(rememberOffer?.kind === "web-scope"
+        ? { webPermission: rememberOffer.primary, webPermissionAlternatives: rememberOffer.alternatives }
+        : {}),
+      ...(rememberOffer?.kind === "folder-write"
+        ? { folderScope: rememberOffer.path, ...(rememberOffer.scheduled ? { folderScopeScheduled: true } : {}) }
+        : {}),
+      ...(rememberOffer ? { remember: rememberOffer } : {}),
+      canAlways,
+      ...(!canAlways && request.oneTimeReason ? { oneTimeReason: request.oneTimeReason } : {}),
+      ...(rememberOffer?.kind === "sensitive" ? { sensitiveScopes: rememberOffer.scopes } : {}),
+      ...(rememberOffer?.kind === "model-disclosure"
+        ? (rememberOffer.scope === "sensitive" ? { modelDisclosureSensitive: true as const } : { modelDisclosureCategories: rememberOffer.scope })
+        : {}),
+      ...(rememberOffer?.kind === "disclosure-trust" ? { disclosureTrustTarget: rememberOffer.target } : {}),
+      ...(rememberOffer?.kind === "other-app-chat" ? { chatGrantTarget: rememberOffer.target } : {}),
+      ...(rememberOffer?.kind === "health-read-auto" ? { healthReadTarget: rememberOffer.target } : {}),
+      status: "pending",
+    };
+    if (this.unattended) {
+      const pt = this.state.settings.locale === "pt-BR";
+      const stopReason =
+        card.reason === "read-disclosure"
+          ? (pt ? "Esta leitura envia dados a outro destino e exige sua revisão." : "This lookup sends data to another destination and requires your review.")
+          : card.reason === "unverified-tool"
+            ? (pt ? "Esta ferramenta não verificada exige aprovação individual." : "This unverified tool requires individual approval.")
+            : card.app === "model-provider"
+              ? (pt ? "Enviar este contexto privado ao modelo selecionado exige sua aprovação." : "Sending this private context to the selected model requires your approval.")
+              : card.kind === "read"
+                ? (pt ? "A política de leitura desta conta exige aprovação antes de continuar." : "This account's read policy requires approval before continuing.")
+                : card.kind === "send" || card.kind === "invite"
+                  ? (pt ? "Enviar informações para fora da conversa exige aprovação humana." : "Sending information outside the chat requires human approval.")
+                  : card.kind === "share"
+                    ? (pt ? "Compartilhar ou alterar visibilidade exige aprovação humana." : "Sharing or changing visibility requires human approval.")
+                    : card.kind === "delete"
+                      ? (pt ? "Excluir dados exige aprovação humana." : "Deleting data requires human approval.")
+                      : (pt ? "Esta alteração exige sua aprovação antes de ser executada." : "This change requires your approval before it can run.");
+      return this.stopForApproval(callId, {
+        title: card.title,
+        app: card.app,
+        account: card.account,
+        kind: card.kind,
+        reason: stopReason,
+        fields: card.fields.map(({ label, value }) => ({ label, value })),
+      });
+    }
+    if (++this.cardsShown > MAX_CARDS_PER_TURN) {
+      this.setStep(callId, { status: "blocked", summary: "Too many approval requests" });
+      return "This turn has shown too many approval requests. Stop and let the user decide how to continue.";
+    }
+    const cardPolicy = this.providerPolicyBinding(spec, args, context);
+    this.addPart(this.current, card);
+    this.setStep(callId, { status: "waiting" });
+    if (this.isLive()) touchChat(userId, chat, { waiting: "approval" });
+    const decision = await this.waitFor(card.id, "approval", card.app, signal, staged?.expires);
+    clearModelReviewPayload(card);
+    if (this.isLive()) touchChat(userId, chat, { waiting: null });
+    if (decision?.decision === "approve") {
+      const remember = decision.always && canAlways && decision.via === "click";
+      try {
+        checkDisclosure?.();
+        if (request.folderPermission) {
+          const tool = this.adapterCalls.get(callId) ?? this.specs.get(spec.name);
+          if (!tool || (tool.targetIdentity && (await this.resolveToolTarget(tool, args, signal, approvedReads)) !== context.reviewedTarget)) {
+            throw new Error("The reviewed file changed.");
+          }
+          const current = tool.review?.(args ?? {}, context);
+          if (current?.outcome !== "ask" || JSON.stringify(current.request.folderPermission) !== JSON.stringify(request.folderPermission)) {
+            throw new Error("The shared folder changed.");
+          }
+        }
+        if (!this.isLive() || this.stopped || signal?.aborted || cardPolicy !== this.providerPolicyBinding(spec, args, context)) throw new Error("Connector permission changed.");
+        if ("chatGrant" in review && review.chatGrant && (!("chatGrantRevision" in review) || (chat.readGrantRevisions?.[review.chatGrant] ?? 0) === review.chatGrantRevision)) {
+          const grants = chat.readGrants ?? [];
+          if (!grants.includes(review.chatGrant)) commitPermission(chat, { readGrants: [...grants, review.chatGrant] });
+        }
+        spec.onApprove?.(args ?? {}, context);
+        // The box is honoured only where it was offered, whatever the browser sent.
+        // Permanent grants require an explicit on-screen click (`via: "click"`), never voice or omitted `via`.
+        if (remember && rememberOffer) {
+          const displayedOk =
+            !staged ||
+            (typeof decision.displayedHash === "string" &&
+              decision.displayedHash.toLowerCase() === createHash("sha256").update(staged.details).digest("hex"));
+          switch (rememberOffer.kind) {
+            case "folder-write":
+              if (request.folderPermission) {
+                request.folderPermission = rememberFolderWrite(userId, request.folderPermission, this.scheduled);
+              }
+              break;
+            case "other-app-chat":
+              if (
+                "optionalChatGrant" in review &&
+                review.optionalChatGrant &&
+                (chat.readGrantRevisions?.[review.optionalChatGrant.key] ?? 0) === review.optionalChatGrant.revision &&
+                this.state.otherApps.some(a => a.id === rememberOffer.target.id && a.access === "ask" && a.seenAt > 0)
+              ) {
+                const grants = chat.readGrants ?? [];
+                if (!grants.includes(review.optionalChatGrant.key)) {
+                  commitPermission(chat, { readGrants: [...grants, review.optionalChatGrant.key] });
+                }
+              }
+              break;
+            case "disclosure-trust":
+              if (displayedOk) await this.applyDisclosureTrust(rememberOffer.target);
+              break;
+            case "health-read-auto":
+              if (hasActiveExtension(userId, rememberOffer.target.provider)) {
+                if (rememberOffer.target.scheduled) {
+                  if (canScheduleConnector(this.state, rememberOffer.target.provider)) {
+                    setHealthReadPolicies(userId, rememberOffer.target.provider, { scheduledReadPolicy: "allow" });
+                  }
+                } else {
+                  setHealthReadPolicies(userId, rememberOffer.target.provider, { readPolicy: "allow" });
+                }
+              }
+              break;
+            case "web-scope":
+              break; // Broker commits web permissions synchronously inside POST /decisions.
+            case "model-disclosure":
+              spec.onAlways?.(args ?? {}, context);
+              break;
+            case "sensitive":
+            case "standing": {
+              const offered = sensitiveGrants ?? (grant ? [grant] : []);
+              const firstOffer = offered[0];
+              const target = firstOffer ? this.connection(firstOffer.app) : undefined;
+              if (target && offered.every(g => {
+                const current = standingGrant(target, g.kind, g.accountId, g.sensitive);
+                return g.app === target.app && current && sameStandingGrant(current, g);
+              })) {
+                const standing = [...target.standing];
+                for (const { app: _app, ...g } of offered) if (!hasStandingGrant({ ...target, standing }, g)) standing.push(g);
+                commitConnectionPolicy(target, { standing });
+                emit(userId, { type: "connections", connections: this.state.connections });
+              }
+              if (spec.onAlways) {
+                const tool = this.adapterCalls.get(callId) ?? this.specs.get(spec.name);
+                if (!spec.targetIdentity || (tool && (await this.resolveToolTarget(tool, args, signal, approvedReads)) === context.reviewedTarget)) {
+                  spec.onAlways(args ?? {}, context);
+                }
+              }
+              break;
+            }
+            default: {
+              const _exhaustive: never = rememberOffer;
+              return _exhaustive;
+            }
+          }
+        }
+      } catch (error) {
+        card.status = "expired";
+        this.updatePart(this.current, card);
+        if (error instanceof PermissionSaveError) {
+          const message = this.state.settings.locale === "pt-BR"
+            ? "Não foi possível salvar a permissão. A ação foi interrompida. Tente novamente."
+            : "The permission could not be saved. The action stopped. Try again.";
+          this.setStep(callId, { status: "blocked", summary: message });
+          return message;
+        }
+        this.setStep(callId, { status: "blocked", summary: "Connector permission changed" });
+        if (request.folderPermission) return error instanceof Error && error.message === "The reviewed file changed."
+          ? "The target changed. Review the file again." : "The shared folder permission changed. Review the action again.";
+        return "The connector permission or request changed while the review was open. Review the action again.";
+      }
+      card.status = "approved";
+      this.updatePart(this.current, card);
+    } else {
+      card.status = decision ? "denied" : "expired";
+      this.updatePart(this.current, card);
+      if (!decision) {
+        const pt = this.state.settings.locale === "pt-BR";
+        const message = this.stopped
+          ? (pt ? "A conversa foi interrompida antes da decisão." : "The run stopped before an approval decision was received.")
+          : (pt ? "A solicitação de aprovação expirou sem uma decisão." : "The approval request expired before a decision was received.");
+        this.setStep(callId, { status: "blocked", summary: message });
+        return message;
+      }
+      this.setStep(callId, { status: "blocked", summary: "Not approved" });
+      return "The user reviewed this and declined it. Do not retry or ask again. Ask what they would like changed instead.";
+    }
+    return null;
+  }
+
+  toolFinished(callId: string, toolName: string, result: ToolResultInfo): void {
+    if (!this.isLive()) return;
+    const entry = this.activities.get(callId);
+    if (!entry) return;
+    const { message, part } = entry;
+    const spec = this.adapterCalls.get(callId) ?? this.specs.get(toolName);
+    part.trace = { args: part.trace?.args, result: result.text.slice(0, 4000), durationMs: result.durationMs };
+    if (result.isError) {
+      if (part.status !== "blocked") {
+        part.status = "error";
+        part.summary = (unwrapUntrustedForDisplay(result.text).split("\n")[0] ?? "").slice(0, 140) || "This step failed";
+      }
+    } else {
+      part.status = "done";
+      part.summary = result.details?.summary;
+      if (spec?.app) {
+        const conn = this.connection(spec.app);
+        if (conn) conn.lastUsedAt = Date.now();
+      }
+    }
+    this.updatePart(message, part);
+
+    const details = result.details;
+    if (details?.artifactId) {
+      const artifact = this.state.artifacts.find((a) => a.id === details.artifactId);
+      if (artifact) {
+        const subtitle =
+          artifact.kind === "spreadsheet"
+            ? `Spreadsheet · ${artifact.rows?.length ?? 0} rows`
+            : artifact.kind === "presentation"
+              ? `Presentation · ${artifact.slides?.length ?? 0} slides`
+              : artifact.kind === "audio"
+                ? `Audio · ${formatDuration(artifact.audio?.seconds ?? 0)}`
+                : artifact.kind === "visual"
+                  ? artifact.visual?.subtitle || "Visual"
+                  : "Document";
+        this.addPart(message, { type: "artifact", id: newId("part"), artifactId: artifact.id, kind: artifact.kind, title: artifact.title, subtitle });
+      }
+    }
+    for (const link of details?.links ?? []) {
+      this.addPart(message, {
+        type: "link",
+        id: newId("part"),
+        app: link.app,
+        title: link.title,
+        note: link.note,
+        url: link.url,
+        ...(link.otherApp ? { otherApp: link.otherApp } : {}),
+        ...(link.actionLabel ? { actionLabel: link.actionLabel } : {}),
+      });
+    }
+    if (details?.memoryId) {
+      const memory = this.state.memories.find((m) => m.id === details.memoryId);
+      if (memory) this.addPart(message, { type: "memory", id: newId("part"), memoryId: memory.id, text: memory.text, scope: memory.scope, projectId: memory.projectId, kind: memory.kind, always: memory.always, status: "saved" });
+    }
+    if (details?.suggestionId) {
+      const suggestion = this.state.memorySuggestions.find((s) => s.id === details.suggestionId);
+      if (suggestion) this.noteSuggested(suggestion, message);
+    }
+    const stillRunning = (message.parts ?? []).find(
+      (p): p is ActivityPart => p.type === "activity" && (p.status === "running" || p.status === "waiting"),
+    );
+    if (stillRunning) this.setPhase("running-tool", stillRunning.label);
+    else if (!this.stopped) this.setPhase("waiting-for-model", this.info.name);
+  }
+
+  recordSharedToolText(callId: string) {
+    const trace = this.activities.get(callId)?.part.trace;
+    if (trace) { trace.sharedWithModel = true; save(); }
+  }
+
+  /** Preserves original tool account ownership across archived previews and Tier-1 masked stubs. */
+  recordDerivedToolText(toolName: string, originalText: string, derivedText: string): void {
+    const origReceipt = this.callDigest(toolName, originalText);
+    const origins = this.resultOwners.get(origReceipt);
+    if (!origins?.length) return;
+    const selfTokens = this.resultSelfTokens.get(origReceipt);
+    let changed = false;
+    for (const variant of new Set([derivedText, claudeCliText(derivedText)])) {
+      const derivedReceipt = this.callDigest(toolName, variant);
+      if (!this.resultOwners.has(derivedReceipt) && this.resultOwners.size < MAX_PRIVATE_IDENTIFIERS) {
+        this.resultOwners.set(derivedReceipt, [...origins]);
+        changed = true;
+      }
+      if (selfTokens?.size && !this.resultSelfTokens.has(derivedReceipt) && this.resultSelfTokens.size < MAX_PRIVATE_IDENTIFIERS) {
+        this.resultSelfTokens.set(derivedReceipt, new Set(selfTokens));
+        changed = true;
+      }
+    }
+    if (changed) this.persistEvidence();
+  }
+
+  private callDigest(tool: string, args: unknown) {
+    return createHash("sha256").update(JSON.stringify([tool, args ?? {}])).digest("hex");
+  }
+
+  private get modelDestination() { return modelSelectionKey(this.info); }
+
+  private selectedModelKey() {
+    return modelSelectionKey(effectiveChatModel(this.state, this.chat));
+  }
+
+  /** A subscription turn can gain new, reviewed tool results while its provider connection stays open. */
+  modelDestinationCheck() {
+    const revision = permissionRevision(this.state.settings);
+    return () => {
+      if (!this.isLive() || this.stopped || (this.usedDesktopGrant && this.usedDesktopGrant !== this.desktopGrant()) || revision !== permissionRevision(this.state.settings) ||
+          this.initialModelSelection !== this.selectedModelKey()) throw new Error("The model or sharing permissions changed. Review the request again.");
+    };
+  }
+
+  modelTransferBinding(outgoing: unknown) {
+    return this.callDigest(this.disclosureProvenance(), [this.info.provider, this.info.id, this.selectedModelKey(), this.desktopGrant(), modelDisclosureBinding(this.state), [...this.modelMetadataSources], outgoing]);
+  }
+
+  private disclosureProvenance() {
+    return this.callDigest(this.userText, [this.exposureRevision, this.externalUntrustedRead, [...this.privateSources].sort()]);
+  }
+
+  /** Runs the tool itself (after the checks). */
+  async execute(callId: string, toolName: string, args: unknown, signal?: AbortSignal): Promise<ToolResultInfo> {
+    const spec = this.adapterCalls.get(callId) ?? this.specs.get(toolName);
+    if (!spec) return { isError: true, localRefusal: true, text: `There is no tool called ${toolName}.` };
+    const started = performance.now();
+    const reviewed = this.callBindings.get(callId);
+    this.callBindings.delete(callId);
+    let dispatched = false;
+    try {
+      // Detach from the caller before awaiting a target lookup or running an adapter.
+      args = structuredClone(args ?? {});
+      if (!reviewed || reviewed.expires <= Date.now() || reviewed.digest !== this.callDigest(toolName, args))
+        throw new Error("This exact tool request needs a fresh review.");
+      if (reviewed.provenance !== undefined && reviewed.provenance !== this.disclosureProvenance())
+        throw new Error("The chat context changed. Review the outgoing request again.");
+      if (spec.pluginId && !hasActiveExtension(this.userId, spec.pluginId)) {
+        throw new Error("This plugin was turned off, so the action was stopped.");
+      }
+      if (this.stopped || signal?.aborted || !this.isLive()) throw new Error("Stopped.");
+      if (this.scheduled) {
+        if (!canScheduleTool(this.state, spec, args)) throw new Error("This connector is turned off for scheduled tasks.");
+        signal = scheduledAccessSignal(this.state, spec, args, signal);
+      }
+      const conn = this.connection(spec.app);
+      if (conn && (connectionIsOff(conn) || conn.state !== "ready")) {
+        throw new Error(`${conn.name} is no longer connected or enabled. Check Connections and try again.`);
+      }
+      if (spec.accountReads || spec.recheckBeforeRun) {
+        const current = this.accountReadPlan(spec, args);
+        const firstReview = current.reviews[0];
+        if (this.unattended && firstReview) throw new Error(await this.ask(callId, spec, args, firstReview, signal) ?? "Stopped.");
+        if (reviewed.accounts !== current.binding) throw new Error("Read permissions or accounts changed. Review the request again.");
+      }
+      let context = reviewed.target === undefined ? this.ctx : withReviewedTarget(this.ctx, reviewed.target);
+      reviewed.checkDisclosure?.();
+      if (reviewed.policy !== this.providerPolicyBinding(spec, args, context)) throw new Error("Connector permission or account changed. Review the action again.");
+      if (spec.targetIdentity) {
+        const target = await this.resolveToolTarget(spec, args, signal, reviewed.accounts, reviewed.expires, reviewed.checkDisclosure);
+        if (spec.accountReads && reviewed.accounts !== this.accountReadPlan(spec, args).binding)
+          throw new Error("Read permissions or accounts changed. Review the request again.");
+        if (reviewed.target !== target) throw new Error("The target changed. Review the request again.");
+        context = withReviewedTarget(this.ctx, target);
+      }
+      if (reviewed.policy !== this.providerPolicyBinding(spec, args, context)) throw new Error("Connector permission or account changed. Review the action again.");
+      if (reviewed.egressPermit) context = { ...context, egressPermit: reviewed.egressPermit };
+      if (reviewed.folder) reviewedFolder(this.userId, reviewed.folder, this.scheduled);
+      if (spec.review) {
+        const action = spec.review(args ?? {}, context);
+        if (action.outcome === "refuse") throw new Error(action.reason);
+        if (action.outcome === "ask" && reviewed.action !== JSON.stringify(action.request)) {
+          if (this.unattended) throw new Error(await this.ask(callId, spec, args, action, signal, context) ?? "Stopped.");
+          throw new Error("The action now needs a different approval. Review the request again.");
+        }
+      }
+      if (reviewed.provenance !== undefined && reviewed.provenance !== this.disclosureProvenance())
+        throw new Error("The chat context changed. Review the outgoing request again.");
+      if (toolReadsPrivateData(spec, toolName)) this.notePrivateSources(spec, toolName, args);
+      if (!reviewed.localOnly && toolReadsUntrustedExternal(spec, toolName, args) && !this.externalUntrustedRead) {
+        this.externalUntrustedRead = true;
+        this.chat.untrustedContentRead = true;
+        if (this.isLive()) save();
+      }
+      if (this.stopped || signal?.aborted || !this.isLive()) throw new Error("Stopped.");
+      this.dispatchedIds.add(callId);
+      const privateRead = toolReadsPrivateData(spec, toolName);
+      const desktopGrant = spec.app === "desktop" && spec.pluginId && getPlugin(spec.pluginId)?.manifest.desktopModelGrant ? this.desktopGrant() : undefined;
+      const promptSourceEventsBefore = this.promptSourceEvents;
+      if (privateRead) { this.pendingPrivateReads++; this.exposureRevision++; }
+      let out;
+      let didReadPrivate = privateRead;
+      dispatched = true;
+      try {
+        out = await this.withProviderPolicy(spec, args, context, signal, reviewed.accounts, reviewed.expires,
+          () => spec.run(args ?? {}, context, signal), false, reviewed.checkDisclosure);
+        if (!this.isLive() || this.stopped) throw new Error("The conversation changed during this action.");
+        if (out.copiedEvidence) {
+          this.retainTokens(out.copiedEvidence.tokens);
+          if (out.copiedEvidence.incomplete) {
+            this.evidenceOverflow = true;
+            this.markIncompleteEvidence();
+          }
+          this.persistEvidence();
+        }
+        const dynamicPrivate =
+          this.promptSourceEvents > promptSourceEventsBefore ||
+          (toolName === "run_code" && this.privateSources.has("local-files"));
+        didReadPrivate = privateRead || dynamicPrivate;
+        if (didReadPrivate) {
+          const origins = this.sourcesFor(spec, toolName, args);
+          const receipts: string[] = [];
+          if (origins.length && !out.images?.length) {
+            // Register canonical replay projections (full, 4000-char trace slice, and Claude cliText-escaped forms)
+            // so exact replayed results match their originating account(s) under both engines (`F199`).
+            const clipped = out.text.slice(0, 4000);
+            const variants = new Set([out.text, clipped, claudeCliText(out.text), claudeCliText(clipped)]);
+            for (const variant of variants) {
+              const receipt = this.callDigest(toolName, variant);
+              receipts.push(receipt);
+              const prev = this.resultOwners.get(receipt);
+              if (this.resultOwners.has(receipt)) {
+                if (prev !== null && prev !== undefined) {
+                  this.resultOwners.set(receipt, [...new Set([...prev, ...origins])]);
+                }
+              } else if (this.resultOwners.size < MAX_PRIVATE_IDENTIFIERS) {
+                this.resultOwners.set(receipt, [...origins]);
+              }
+            }
+          }
+          let introduced: string[] = [];
+          if (out.accountEvidence?.length) {
+            const attributed = new Set<string>();
+            for (const slice of out.accountEvidence) {
+              this.appendPrivateEvidence(slice.text, Boolean(out.images?.length), slice.source);
+              for (const token of extractHighSignalTokens(slice.text, MAX_PRIVATE_IDENTIFIERS + 1)) attributed.add(token);
+            }
+            // Provider diagnostics and other envelope fields still reach the model.
+            const unattributed = extractHighSignalTokens(out.text, MAX_PRIVATE_IDENTIFIERS + 1).filter(token => !attributed.has(token));
+            introduced = unattributed.filter(token => !this.privateTokens.has(token) && !this.metadataTokens.has(token));
+            this.retainTokens(unattributed);
+            this.persistEvidence();
+          } else {
+            if (origins.length > 1) {
+              const unattributed = extractHighSignalTokens(out.privateEvidence ?? out.text, MAX_PRIVATE_IDENTIFIERS + 1);
+              introduced = unattributed.filter(token => !this.privateTokens.has(token) && !this.metadataTokens.has(token));
+            }
+            this.appendPrivateEvidence(
+              out.privateEvidence ?? out.text,
+              Boolean(out.images?.length),
+              origins.length === 1 ? origins[0] : undefined,
+              desktopGrant === this.desktopGrant() ? desktopGrant : undefined,
+            );
+          }
+          if (receipts.length && introduced.length && !this.evidenceOverflow) {
+            for (const receipt of receipts) {
+              let set = this.resultSelfTokens.get(receipt);
+              if (!set) {
+                if (this.resultSelfTokens.size >= MAX_PRIVATE_IDENTIFIERS) continue;
+                set = new Set<string>();
+                this.resultSelfTokens.set(receipt, set);
+              }
+              for (const token of introduced) set.add(token);
+            }
+            this.persistEvidence();
+          }
+        }
+      } catch (error) {
+        const dynamicPrivate =
+          this.promptSourceEvents > promptSourceEventsBefore ||
+          (toolName === "run_code" && this.privateSources.has("local-files"));
+        if (privateRead || dynamicPrivate) {
+          this.notePrivateSources(spec, toolName, args);
+          this.appendPrivateEvidence(error instanceof Error ? error.message : String(error));
+          this.exposureRevision++;
+        }
+        throw error;
+      } finally {
+        if (privateRead) { this.pendingPrivateReads--; this.exposureRevision++; }
+        else if (didReadPrivate) { this.exposureRevision++; }
+      }
+      return {
+        isError: out.isError === true,
+        text: out.text,
+        httpResponse: out.httpResponse,
+        images: out.images,
+        ...(didReadPrivate ? { didReadPrivate: true } : {}),
+        details: { summary: out.summary, artifactId: out.artifactId, memoryId: out.memoryId, suggestionId: out.suggestionId, links: out.links },
+        durationMs: performance.now() - started,
+      };
+    } catch (err) {
+      return { isError: true, ...(dispatched ? {} : { localRefusal: true }), text: err instanceof Error ? err.message : String(err), durationMs: performance.now() - started };
+    } finally {
+      if (reviewed?.egressPermit) await getBrokerClient().call("web.discard", { id: reviewed.egressPermit }).catch(() => {});
+    }
+  }
+
+  /** A native proxy adapter executes a fixed tool through this run's normal review queue. */
+  async callAdapter(spec: ToolSpec, args: unknown, signal: AbortSignal) {
+    const id = newId("adapter");
+    this.adapterCalls.set(id, spec);
+    try { return await this.callTool(id, spec.name, args, signal); }
+    finally { this.adapterCalls.delete(id); }
+  }
+
+  /** The whole cycle for one call: show the step, run the checks, run the tool, record the result. */
+  async callTool(
+    callId: string,
+    toolName: string,
+    args: unknown,
+    signal?: AbortSignal,
+    modelCallId = callId,
+  ): Promise<ToolResultInfo> {
+    if (this.stopped || signal?.aborted) return { isError: true, localRefusal: true, text: "Stopped." };
+    this.toolStarted(callId, toolName, args);
+    const blocked = await this.gate(callId, toolName, args, signal);
+    const spec = this.adapterCalls.get(callId) ?? this.specs.get(toolName);
+    const grant = spec?.app === "desktop" && spec.pluginId && getPlugin(spec.pluginId)?.manifest.desktopModelGrant ? this.desktopGrant() : undefined;
+    const result: ToolResultInfo = blocked ? { isError: true, localRefusal: true, text: blocked } : await this.execute(callId, toolName, args, signal);
+    if (grant && grant === this.desktopGrant() && this.desktopResults.size < MAX_PRIVATE_IDENTIFIERS) {
+      this.desktopResults.set(modelCallId, { digest: this.callDigest(toolName, [modelResultContent(result), result.isError]), grant });
+    }
+    this.toolFinished(callId, toolName, result);
+    return {
+      text: result.text,
+      ...(grant ? { modelCallId } : {}),
+      images: result.images,
+      isError: result.isError,
+      ...(result.localRefusal ? { localRefusal: true } : {}),
+      ...(result.didReadPrivate ? { didReadPrivate: true } : {}),
+      ...(result.httpResponse ? { httpResponse: result.httpResponse } : {}),
+    };
+  }
+
+  // ---------- Decisions, stopping, finishing ----------
+
+  canDecide(body: DecisionBody): boolean {
+    if (this.stopped) return false;
+    const waiter = this.waiters.get(body.partId);
+    if (!waiter || waiter.reserved) return false;
+    if ((body.always === true || body.webPermissionKind !== undefined) && body.via !== "click") return false;
+    const card = this.current.parts?.find(p => p.id === body.partId);
+    if (waiter.app === "model-provider" && body.always) {
+      if (body.decision !== "approve" || card?.type !== "approval" || !card.canAlways || !(card.modelDisclosureSensitive || card.modelDisclosureCategories?.length)) return false;
+    }
+    if (body.decision === "approve" && body.webPermissionKind !== undefined) {
+      if (body.always !== true || card?.type !== "approval" || !card.canAlways || !card.webPermission ||
+          ![card.webPermission, ...(card.webPermissionAlternatives ?? [])].some(p => p.kind === body.webPermissionKind)) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Synchronously claims an open approval waiter before committing a broker-signed web decision so
+   * concurrent deny/duplicate requests cannot race across the async broker IPC round-trip.
+   */
+  reserveDecision(body: DecisionBody): { commit: () => boolean; release: () => void } | null {
+    if (!this.canDecide(body)) return null;
+    const waiter = this.waiters.get(body.partId);
+    if (!waiter) return null;
+    waiter.reserved = true;
+    let settled = false;
+    return {
+      commit: () => {
+        if (settled) return false;
+        settled = true;
+        if (this.waiters.get(body.partId) !== waiter || this.stopped) {
+          waiter.reserved = false;
+          return false;
+        }
+        waiter.reserved = false;
+        waiter.resolve(body);
+        return true;
+      },
+      release: () => {
+        if (settled) return;
+        settled = true;
+        waiter.reserved = false;
+      },
+    };
+  }
+
+  decide(body: DecisionBody): boolean {
+    if (!this.canDecide(body)) return false;
+    const waiter = this.waiters.get(body.partId);
+    if (!waiter) return false;
+    waiter.resolve(body);
+    return true;
+  }
+
+  /** A connection became ready: continue any step in this run that was waiting for it. */
+  connectionChanged(app: SourceId): void {
+    for (const [partId, waiter] of this.waiters) {
+      if (waiter.kind === "connect" && waiter.app === app) waiter.resolve({ partId, decision: "connected" });
+    }
+  }
+
+  /** Tracks newly ready connections during an active run and notifies callers once per app. */
+  syncReadyApps(readyApps: Set<string>, onReady: (app: Connection["app"]) => void): boolean {
+    const added = this.state.connections.filter((c) => c.state === "ready" && !readyApps.has(c.app));
+    for (const connection of added) {
+      readyApps.add(connection.app);
+      onReady(connection.app);
+    }
+    return added.length > 0;
+  }
+
+  onStop(handler: () => void): void {
+    if (this.stopped) handler();
+    else this.stopHandlers.push(handler);
+  }
+
+  stop(error?: ChatMessage["error"]): void {
+    if (this.stopped) return;
+    this.stopped = true;
+    if (error) this.stopError = error;
+    this.stopController.abort();
+    for (const handler of this.stopHandlers) {
+      try {
+        handler();
+      } catch {
+        // Stopping must not throw.
+      }
+    }
+    for (const waiter of this.waiters.values()) waiter.resolve(null);
+  }
+
+  finish(status: ChatMessage["status"], error?: ChatMessage["error"]): void {
+    if (!this.isStored()) return;
+    const { current } = this;
+    current.status = status;
+    if (error) current.error = error;
+    for (const message of this.list) {
+      if (message.role !== "assistant") continue;
+      for (const part of message.parts ?? []) {
+        if (part.type === "activity" && (part.status === "running" || part.status === "waiting")) part.status = "blocked";
+        if ((part.type === "approval" || part.type === "connect") && part.status === "pending") {
+          part.status = "expired";
+          clearModelReviewPayload(part);
+        }
+      }
+    }
+    emit(this.userId, { type: "message.upsert", chatId: this.chatId, message: current });
+    const lastText = [...(current.parts ?? [])].reverse().find((p): p is TextPart => p.type === "text" && Boolean(p.text.trim()));
+    touchChat(this.userId, this.chat, {
+      running: false,
+      waiting: null,
+      updatedAt: Date.now(),
+      preview: (lastText?.text ?? this.chat.preview).replace(/[#*_`>|-]/g, "").replace(/\s+/g, " ").trim().slice(0, 120),
+    });
+  }
+
+  /** Shows a note that was saved from this exchange, under the answer it came from. */
+  noteSaved(memory: { id: string; text: string; scope: "personal" | "project"; projectId?: string; kind?: MemoryPart["kind"]; always?: boolean }, status: "saved" | "updated" = "saved"): void {
+    this.addPart(this.current, { type: "memory", id: newId("part"), memoryId: memory.id, text: memory.text, scope: memory.scope, projectId: memory.projectId, kind: memory.kind, always: memory.always, status });
+  }
+
+  /** Shows a non-blocking memory suggestion under the answer it came from. */
+  noteSuggested(
+    suggestion: { id: string; text: string; scope: "personal" | "project"; projectId?: string; kind: MemoryPart["kind"]; always?: boolean; fromExternalContext?: boolean },
+    targetMessage: ChatMessage = this.current,
+  ): void {
+    this.addPart(targetMessage, {
+      type: "memory",
+      id: newId("part"),
+      memoryId: "",
+      suggestionId: suggestion.id,
+      text: suggestion.text,
+      scope: suggestion.scope,
+      projectId: suggestion.projectId,
+      kind: suggestion.kind,
+      always: suggestion.always,
+      fromExternalContext: suggestion.fromExternalContext,
+      status: "suggested",
+    });
+  }
+
+  /** Plain text of everything said in this run so far, for engines that keep their own transcript. */
+  spokenText(): string {
+    return (this.current.parts ?? [])
+      .filter((p): p is TextPart => p.type === "text")
+      .map((p) => p.text)
+      .join("\n\n");
+  }
+}

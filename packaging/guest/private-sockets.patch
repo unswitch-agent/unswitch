@@ -1,0 +1,21 @@
+--- a/native/crates/gondolind/src/session.rs
++++ b/native/crates/gondolind/src/session.rs
+@@ -1903,15 +1903,10 @@
+     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+ }
+ 
+-/// Creates the private socket directory (mode 0700). macOS uses `/tmp`
+-/// because of the short `sun_path` limit.
++/// Our broker starts the daemon in the run's private working directory.
+ fn make_socket_dir() -> std::io::Result<SocketDir> {
+-    let base: PathBuf = if cfg!(target_os = "macos") {
+-        PathBuf::from("/tmp")
+-    } else {
+-        let tmp = std::env::temp_dir();
+-        if tmp.as_os_str().len() > 60 { PathBuf::from("/tmp") } else { tmp }
+-    };
++    // Relative socket names also fit Darwin's sockaddr_un in long user data paths.
++    let base = PathBuf::from(".");
+     let template = base.join("gondolind-XXXXXX");
+     let mut bytes = template.into_os_string().into_encoded_bytes();
+     bytes.push(0);

@@ -1,0 +1,106 @@
+// Scheduled tasks types: recurring or one-shot assistant jobs with model selection.
+
+import type { ActionKind } from "./connections.ts";
+import type { ModelRef } from "./models.ts";
+
+export const DEFAULT_SCHEDULE_TIMEOUT_MINUTES = 30;
+export const MIN_SCHEDULE_TIMEOUT_MINUTES = 1;
+export const MAX_SCHEDULE_TIMEOUT_MINUTES = 180;
+
+export type ScheduleKind = "daily" | "weekdays" | "weekly" | "monthly" | "interval" | "once" | "cron";
+
+export interface ScheduleSpec {
+  kind: ScheduleKind;
+  /** Local wall-clock time "HH:MM" (24-hour), used by daily, weekdays, weekly, and monthly. */
+  time?: string;
+  /** Days of week 0 (Sunday) through 6 (Saturday), used by weekly. */
+  daysOfWeek?: number[];
+  /** Day of month 1..31, used by monthly (clamped to the last day of shorter months). */
+  dayOfMonth?: number;
+  /** Interval in minutes (5..10080), used by interval. */
+  intervalMinutes?: number;
+  /** Epoch milliseconds for a one-time scheduled task. */
+  runAt?: number;
+  /** Standard 5-field local cron expression (minute hour dom month dow), used by cron. */
+  cron?: string;
+}
+
+export type ScheduleRunStatus = "idle" | "running" | "ok" | "error" | "needs-approval";
+
+export interface ScheduleApproval {
+  title: string;
+  app?: string;
+  account?: string;
+  kind?: ActionKind | "read";
+  reason?: string;
+  fields: { label: string; value: string }[];
+}
+
+export interface ScheduledTask {
+  createdBy?: "user" | "assistant";
+  approvedUrls?: string[];
+  privateContext?: boolean;
+  externalUntrustedRead?: boolean;
+  needsProjectSelection?: boolean;
+  stoppedFor?: ScheduleApproval;
+  id: string;
+  name: string;
+  prompt: string;
+  /** Specific model to run this task with, or null to use the user's default model. */
+  model: ModelRef | null;
+  /** Optional project context for chats created by this task. */
+  projectId: string | null;
+  /** Maximum runtime in minutes for automatic runs (1–180). Defaults to 30 when omitted. */
+  timeoutMinutes?: number;
+  schedule: ScheduleSpec;
+  enabled: boolean;
+  createdAt: number;
+  updatedAt: number;
+  nextRunAt: number | null;
+  lastRunAt: number | null;
+  lastRunStatus: ScheduleRunStatus;
+  lastRunChatId: string | null;
+  lastError?: string;
+  runCount: number;
+}
+
+export interface ScheduledTaskInput {
+  name: string;
+  prompt: string;
+  model?: ModelRef | null;
+  projectId?: string | null;
+  timeoutMinutes?: number | null;
+  sourceChatId?: string | null;
+  schedule: ScheduleSpec;
+  enabled?: boolean;
+}
+
+export type ScheduleDraftFallbackReason = "privacy" | "no-model" | "error";
+
+export interface ScheduleDraftResult {
+  name: string;
+  prompt: string;
+  schedule: ScheduleSpec;
+  model: ModelRef | null;
+  projectId: string | null;
+  timeoutMinutes: number;
+  sourceChatId: string;
+  generated: boolean;
+  fallbackReason?: ScheduleDraftFallbackReason;
+  privateContext: boolean;
+  externalUntrustedRead: boolean;
+}
+
+/** Resolves a task's automatic-run timeout in minutes, falling back to the 30-minute default. */
+export function resolveScheduleTimeoutMinutes(task?: Pick<ScheduledTask, "timeoutMinutes"> | null): number {
+  const raw = task?.timeoutMinutes;
+  if (
+    typeof raw === "number" &&
+    Number.isInteger(raw) &&
+    raw >= MIN_SCHEDULE_TIMEOUT_MINUTES &&
+    raw <= MAX_SCHEDULE_TIMEOUT_MINUTES
+  ) {
+    return raw;
+  }
+  return DEFAULT_SCHEDULE_TIMEOUT_MINUTES;
+}

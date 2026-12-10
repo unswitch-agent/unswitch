@@ -1,0 +1,37 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "react", "react-hooks", "unicorn", "import"],
+  "categories": {
+    "correctness": "error"
+  },
+  "rules": {
+    "react/react-in-jsx-scope": "off",
+    "react/set-state-in-effect": "off",
+    "react/refs": "off",
+    "react/static-components": "off",
+    "react/no-did-update-set-state": "off",
+    "eslint/no-control-regex": "off",
+    "eslint/no-unmodified-loop-condition": "off",
+    "eslint/no-unsafe-finally": "off",
+    "unicorn/require-post-message-target-origin": "off",
+    "eslint/no-eval": "error",
+    "eslint/no-implied-eval": "error",
+    "react-hooks/rules-of-hooks": "error",
+    "react-hooks/exhaustive-deps": "error"
+  },
+  "env": {
+    "es2022": true,
+    "node": true,
+    "browser": true
+  },
+  "ignorePatterns": [
+    "dist/**",
+    "node_modules/**",
+    "build/**",
+    "packaging/**",
+    "public/**",
+    "server/disclosure/build/**",
+    "server/local-llm/build/**",
+    "plugins/*/dist/**"
+  ]
+}

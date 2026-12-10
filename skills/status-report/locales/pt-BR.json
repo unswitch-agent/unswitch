@@ -1,0 +1,27 @@
+{
+  "name": "Relatórios de status",
+  "description": "Gera relatórios executivos de projetos e operações com farol RAG (verde/amarelo/vermelho), KPIs, marcos, riscos e decisões necessárias.",
+  "category": "Operações",
+  "tags": [
+    "operacoes",
+    "status",
+    "relatorio",
+    "rag",
+    "kpis",
+    "executivo",
+    "marcos"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Condensa atualizações de projetos, marcos e notas da equipe em um relatório executivo objetivo destacando saúde, riscos e decisões pendentes.",
+  "does": [
+    "Abre com o status geral (Verde/Amarelo/Vermelho) e um resumo executivo curto.",
+    "Acompanha marcos planejados vs. realizados, tendência de KPIs e frentes de trabalho.",
+    "Evidencia bloqueios, riscos com responsáveis e decisões exigidas da liderança.",
+    "Formata para e-mail, chat, apresentação ou relatório para download."
+  ],
+  "examples": [
+    "Escreva o relatório semanal de status do projeto de migração de ERP com base nestas notas",
+    "Consolide estas três frentes em um painel executivo de status RAG",
+    "Transforme nossas métricas operacionais do Q2 em um relatório mensal para a diretoria"
+  ]
+}

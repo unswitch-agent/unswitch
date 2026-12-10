@@ -1,0 +1,39 @@
+# Scripts
+
+Cross-platform maintenance, testing, and contributor helper scripts (run via `tsx` so they work on macOS, Linux, and Windows).
+
+## Available Scripts
+
+| Command | Script | What it does |
+|---|---|---|
+| `npm run reset-data` | [`reset-data.ts`](reset-data.ts) | Wipes all local user data (chats, memory, projects, settings, encrypted vault, OS keyring entry, Claude Code chat history, and custom user skills) back to **state zero** for clean first-run testing. Prompts for confirmation before deleting. |
+| `npm run doctor` | [`doctor.ts`](doctor.ts) | Checks Node.js version, live OS file sandbox confinement (macOS Seatbelt / Linux Bubblewrap), OS keyring backend, data directory permissions, Claude Code CLI, and discovered skills/plugins. |
+| `npm run check-locales` | [`check-locales.ts`](check-locales.ts) | Audits 100% key and `{placeholder}` parity across `shared/brand.ts`, `src/locales/*.ts`, `skills/*/locales/*.json`, and `plugins/*/locales/*.json`. |
+| `npm run check:arch` | [`check-invariants.ts`](check-invariants.ts) | Enforces AST/architecture/security/PII/consent-registry/installer invariants and [`quality-ratchet.json`](quality-ratchet.json), invoking [`security-ast-rules.ts`](security-ast-rules.ts), [`permission-ownership-check.ts`](permission-ownership-check.ts), and [`win-bridge-contract-check.ts`](win-bridge-contract-check.ts). |
+| `npm run new-skill -- <id>` | [`new-skill.ts`](new-skill.ts) | Scaffolds a new zero-code Markdown skill (`SKILL.md` + `locales/pt-BR.json`) in `skills/` or your personal `<DATA_DIR>/skills/` folder (`--user`). |
+| `TSX_DISABLE_CACHE=1 node --import tsx scripts/smoke-guest.mjs` | [`smoke-guest.mjs`](smoke-guest.mjs) | Boots the packaged Gondolin guest VM and exercises the host/guest policy channel end to end. |
+| `node scripts/smoke-production.mjs` | [`smoke-production.mjs`](smoke-production.mjs) | Starts the production broker + sandboxed runtime on a scratch data directory and verifies session pairing, isolation, and clean shutdown. |
+| `node scripts/prefetch-voice-models.mjs` | [`prefetch-voice-models.mjs`](prefetch-voice-models.mjs) | Pre-downloads checksum-pinned Whisper and Kokoro-82M weights into a bundle directory for macOS packaging. |
+| `node scripts/verify-installer-voice.mjs` | [`verify-installer-voice.mjs`](verify-installer-voice.mjs) | Verifies GPL-free offline voice assets (Whisper, Kokoro, CMUdict EN, TugaPhone `pt-BR`) for packaged installers. |
+| `tsx --no-cache scripts/evaluate-disclosure.ts` | [`evaluate-disclosure.ts`](evaluate-disclosure.ts) | Evaluates the offline disclosure reviewer against the bilingual qualification cases in [`disclosure-qualification.ts`](disclosure-qualification.ts). |
+
+## Resetting User Data for Testing
+
+Preview what would be removed without deleting anything:
+
+```bash
+npm run reset-data -- --dry-run
+```
+
+Reset user data back to state zero (defaults to the OS app data folder — `~/Library/Application Support/Unswitch` on macOS, `%LOCALAPPDATA%\Unswitch` on Windows, `~/.local/share/unswitch` on Linux — and preserves downloaded chat, voice, search, and disclosure models by default):
+
+```bash
+npm run reset-data
+```
+
+Useful flags:
+- `--keep-keys` — Wipe chats, setup, memory, projects, settings, connector sign-ins (Composio, direct mail/calendar), custom MCP tokens, browser sessions, Claude link state, and broker policies while keeping your saved model API keys, model sign-ins, Claude CLI sign-in, and plugin keys (ElevenLabs, Oura, Garmin).
+- `--include-models` — Also delete downloaded local chat, voice, search, and disclosure models (`models/`, `broker-private/local-models/`, and `broker-private/reviewer-models/`).
+- `--mac-app` — Reset the installed macOS app's data folder (`~/Library/Application Support/Unswitch`).
+- `--data-dir <path>` — Target a custom data folder.
+- `--yes` — Skip the interactive `"reset"` confirmation prompt (for CI/automation).

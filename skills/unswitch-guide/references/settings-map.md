@@ -1,0 +1,62 @@
+# Unswitch UI & Settings Map (EN / pt-BR)
+
+Use these exact screen, section, and button names when guiding the user. Always reply in the user's interface language unless they ask in another language.
+
+## Sidebar Navigation
+
+### Top Menu
+- **New chat** (`Nova conversa`) — Start a new conversation (`Cmd/Ctrl + Shift + O`).
+- **Search** (`Buscar`) — Open the command palette to jump to chats and pages (`Cmd/Ctrl + K`).
+- **Projects** (`Projetos`) — Group related chats, uploaded/created files, project-level instructions, communication style, and project-only memory.
+  - *Moving an existing chat into a project:* Use the folder-arrow button (**Move to project** / **Change project** — `Mover para projeto` / `Trocar projeto`) in the chat header, open the chat's `...` menu (**Move to project** / **Remove from project** — `Mover para projeto` / `Remover do projeto`), drag a chat onto a project in the sidebar, or click **Add existing chat** (`Adicionar conversa`) inside a project.
+- **Scheduled tasks** (`Tarefas agendadas`) — Create, edit (including schedule, model, project, and per-task automatic timeout defaulting to 30 min), turn any existing chat into a scheduled task via the calendar-clock button in the chat header or `...` → **Turn into scheduled task** (`Transformar em tarefa agendada`), pause/resume, inspect **Needs approval** (`Precisa de aprovação`) cards (also shown in the run's chat), view stage-specific errors/timeouts, click **Run now** (`Executar agora`) to test interactively, or **Open last chat** (`Abrir última conversa`).
+
+### Your data (`Seus dados`)
+- **Memory** (`Memória`)
+  - Global **Remember things between chats** toggle, **Suggested to remember** (`Sugestões para lembrar`) review queue (with 1-click **Save**, **Edit**, scope selection between **Personal** and a **Project**, and **Dismiss**; project-specific suggestions also appear under **Projects → `<Project>` → Memory** and inline in chat), search, **What I remember** / **Map** tabs (entities map automatically and can be adjusted in chat), **Add a memory**, **Find notes by meaning** local search, and per-memory expiration or forget actions.
+  - Individual chats can pause memory via `...` → **Don't remember this chat** (`Não lembrar desta conversa`).
+- **Files** (`Arquivos`) — All uploaded, received, and assistant-created files saved locally on this computer (filterable by **General** / `Geral` or by project).
+- **Notes** (`Notas`) — Built-in Markdown Notes or connected Obsidian vault workspace.
+
+### Capabilities (`Recursos`)
+- **Connections** (`Conexões`)
+  - **Built-in connectors** (`Conectores integrados`): **Web search** (`Busca na web`), **Website reading** (`Leitura de sites`).
+  - **Chat model permissions** (`Permissões do modelo de conversa`): **Saved memory & instructions**, **Connected apps & MCP tools**, **Local files & notes**, and **Sensitive data check** (`Verificação de dados sensíveis`).
+  - **Chats with access to health data** (`Conversas com acesso a dados de saúde`) & **Per-chat read access** (`Acesso de leitura por conversa`): Inspect and revoke active per-chat connector read, desktop read, **Full desktop control** (`Controle total da área de trabalho`), and Other-app conversation grants.
+  - **Scheduled task access** (`Acesso das tarefas agendadas`): Modal listing **Tools** (`Ferramentas`, including scheduled lookup trust for **Connected app discovery** / `Busca de aplicativos conectados` [**Same as chat** / **Ask first** / **Always trust**] and per-provider scheduled read permissions for **Garmin** and **Oura** [**Same as chat** / **Ask before reading** / **Allow reads without asking**] when enabled), **Shared folders** (`Pastas compartilhadas`, per-folder scheduled permissions independent of chat), and **Apps** (`Aplicativos`) controls for background runs.
+  - **Composio connections** (`Conexões do Composio`), **Other apps** (`Outros aplicativos`), and **Direct connections** (`Conexões diretas`): Manage Composio sign-in and **Tool discovery & sensitive data** (`Busca de ferramentas e dados sensíveis`: **Ask first** / **Always trust**), connect/reconnect built-in accounts and open **Details** (`Detalhes`) for access level, read policy, **Sensitive data check**, and **Sensitive changes** (including per-recipient **Send emails and chat attachments** / *Enviar e-mails e anexos da conversa* under **Limit to a destination** / *Limitar a um destino*). Under **Other apps**, search Composio, click **Connect & permissions** (`Conectar e permissões`) to inspect status, **Sensitive data check** (`Verificação de dados sensíveis`: **Ask first** / **Always trust**), duplicate-connection cleanup links (`connect.composio.dev`), or active conversation grants, use the row's inline permission dropdown (**Ask first** / **Off**; legacy **Read only** entries show **Switch to Ask first**), click **Remove** (`Remover`) on the row or **Remove connection** (`Remover conexão`) inside **Connect & permissions**, and **Refresh status** (`Atualizar status`).
+- **Skills & Plugins** (`Habilidades e Plugins`)
+  - Toggle built-in skills, custom user skills, and built-in plugins (**Podcast** / `Podcast`, **Visuals** / `Visualizações`, **Garmin Connect**, **Oura Ring**, **Computer Use & Fast-Forward** / `Uso do Computador e Fast-Forward`).
+  - Open **Details** (`Detalhes`) on any plugin to configure plugin-specific settings (voice quality, ElevenLabs key, Garmin/Oura auth, **Health data reads** / `Leitura de dados de saúde` [**Ask once per chat** or **Allow without asking**] and **Allow in scheduled tasks** / `Permitir em tarefas agendadas` [**Same as chat**, **Ask before reading**, or **Allow reads without asking**], blocked bundle IDs, and **Computer Use & Fast-Forward**'s guided **Setup guide** / *Guia de configuração*, which asks once on plugin add to turn on both **Computer Use** and **Fast-Forward**, checks `agent-desktop` status across macOS, Windows, and Linux, prompts for missing macOS permissions with **Show Unswitch.app** / *Mostrar Unswitch.app*, and runs a live **Test hotkey** / *Testar atalho*).
+  - Manage offline semantic skill search model download (**129 MB**).
+
+---
+
+## Settings (`Configurações`)
+
+1. **Model** (`Modelo`)
+   - **Default model for new chats** (searchable across all available models for connected providers) and **Default thinking effort**.
+   - **Prompt cache retention** (`Retenção do cache de prompt`): Choose **Standard (5 min)** (`Padrão (5 min)`) or **Extended (1 hr)** (`Estendido (1 h)`) for how long supported providers keep repeated conversation context warm.
+   - **Background tasks** (`Tarefas em segundo plano`): Choose **Same as chat** (`Igual ao da conversa`) or **Faster model** (`Modelo mais rápido`) for automatic memory notes, schedule drafts, and long-chat compaction—always staying on the same approved provider.
+   - **Model providers**: Manage API keys, sign-ins, and local on-device models (OpenRouter, OpenAI, Anthropic, Google Gemini, local models).
+2. **Personality** (`Personalidade`)
+   - **Presets** (`Predefinições`), tone/length/formatting/initiative fine-tuning, live preview, and custom user instructions.
+3. **Notes & To-Dos** (`Notas e Tarefas`)
+   - Switch notes workspace between Unswitch built-in Notes, an Obsidian vault folder, or Notion.
+4. **Voice** (`Voz`)
+   - Choose local **Kokoro** voices or **ElevenLabs** streaming voices, set voice ID/API key, preview voice, and configure ElevenLabs **Sensitive data check**.
+5. **Appearance** (`Aparência`)
+   - **Theme** (System / Light / Dark), **Text size** (Small / Default / Large), **Language** (English / Português (Brasil)), and display name.
+6. **Startup** (`Inicialização`)
+   - **Start Unswitch when you log in** (macOS app).
+7. **Privacy and security** (`Privacidade e segurança`)
+   - **Folders on this computer** (`Pastas neste computador`): Enroll shared folders and set **Read only**, **Ask me before each change**, or **Allow changes without asking**.
+   - **Local privacy check** (`Verificação local de privacidade`): Download or check status of the offline 2.7 GB privacy check model.
+   - **Keychain-protected secret vault** status, link to **Manage in Connections**, and **Show technical details in chats** toggle (also reveals per-reply token counts and prompt-cache hit rates, while long chats automatically compact older turns and archive large tool outputs for searchable recall within that chat).
+   - **Web permissions**: Quick links to **Web search** / **Website reading** and forget saved permissions.
+   - **Browser sessions**: Generate one-time Tailscale HTTPS pairing links and QR codes (for phones and other computers on your tailnet; paired devices stay signed in across restarts and updates without expiring until you sign out or revoke them), sign out other browsers, or sign out this browser.
+8. **Help** (`Ajuda`)
+   - Keyboard shortcuts (including Search `Cmd/Ctrl + K`, New chat `Cmd/Ctrl + Shift + O`), setup walkthrough, and runtime info.
+9. **Advanced** (`Avançado`)
+   - **Custom MCP servers** (`Servidores MCP personalizados`): Add, test, enable/disable, and set access/disclosure policy for stdio or HTTP MCP servers.
+   - **Your data**: Data folder path (custom user skills live in `<DATA_DIR>/skills/`), export data JSON, **Start over** / reset, and **Uninstall Unswitch** (`unswitch uninstall` / `unswitch uninstall --purge-data`, which also removes macOS privacy permissions on Mac).

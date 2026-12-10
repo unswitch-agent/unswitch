@@ -1,0 +1,51 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "server/start.ts",
+    "server/index.ts",
+    "server/broker/main.ts",
+    "server/broker/claude-relay.mjs",
+    "server/disclosure/worker.ts",
+    "server/documents/worker.mjs",
+    "server/egress/http-worker.mjs",
+    "server/egress/mail-relay.mjs",
+    "server/engine/pi-worker.mjs",
+    "server/files/worker.mjs",
+    "server/guest/controller.mjs",
+    "server/memory/index-worker.mjs",
+    "server/voice/worker.mjs",
+    "src/main.tsx",
+    "cli/**/*.mjs",
+    "scripts/*.ts",
+    "scripts/verify-installer-voice.mjs",
+    "tests/helpers/resume-schedules.ts"
+  ],
+  "project": [
+    "server/**/*.{ts,mts,mjs,js}",
+    "shared/**/*.{ts,mts,mjs,js}",
+    "plugins/**/*.{ts,tsx,mts,mjs,js}",
+    "src/**/*.{ts,tsx,js}",
+    "scripts/**/*.{ts,mjs}",
+    "tests/**/*.{ts,mjs}"
+  ],
+  "ignore": ["**/*.d.mts"],
+  "ignoreDependencies": [
+    "@fontsource-variable/inter",
+    "tailwindcss",
+    "@earendil-works/gondolin"
+  ],
+  "ignoreBinaries": ["cmake", "bwrap", "swiftc", "icacls", "pwsh"],
+  "ignoreUnresolved": ["./framing.mjs", "./sdk.mjs"],
+  "rules": {
+    "exports": "off",
+    "types": "off",
+    "nsExports": "off",
+    "nsTypes": "off",
+    "enumMembers": "off"
+  },
+  "paths": {
+    "@/*": ["src/*"],
+    "@shared/*": ["shared/*"],
+    "@plugins/*": ["plugins/*"]
+  }
+}

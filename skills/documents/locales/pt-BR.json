@@ -1,0 +1,19 @@
+{
+  "name": "Documentos e apresentações",
+  "description": "Cria documentos do Word, PDFs, planilhas do Excel e apresentações do PowerPoint para download.",
+  "category": "Documentos e Design",
+  "tags": ["office", "word", "excel", "powerpoint", "pdf", "planilha", "slides", "documento"],
+  "about": "Permite que o assistente entregue um arquivo pronto em vez de uma mensagem enorme. Documentos, planilhas e apresentações aparecem no chat como arquivos para abrir, ler e salvar.",
+  "does": [
+    "Escreve documentos como resumos, planos, memorandos e anotações.",
+    "Monta planilhas a partir de listas e comparações, com colunas e linhas reais.",
+    "Cria apresentações de slides estilizadas com temas visuais, gráficos, tabelas, métricas e notas.",
+    "Mostra cada arquivo no chat com pré-visualização. Os arquivos ficam neste computador."
+  ],
+  "examples": [
+    "Escreva um plano de uma página para o lançamento",
+    "Faça uma planilha comparando estes três fornecedores",
+    "Transforme isso em cinco slides com tema visual"
+  ]
+}
+

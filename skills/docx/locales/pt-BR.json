@@ -1,0 +1,19 @@
+{
+  "name": "Documentos do Word (.docx)",
+  "description": "Cria, lê, estrutura e revisa documentos do Word (.docx) com títulos limpos, tabelas, estilos e boas práticas de revisão.",
+  "category": "Documentos e Design",
+  "tags": ["word", "docx", "documento", "relatorio", "memorando", "office", "revisao"],
+  "attribution": "Adaptado de Anthropic Skills (Apache 2.0)",
+  "about": "Orienta a criação e análise de arquivos do Microsoft Word (.docx), combinando o exportador integrado create_document com inspeção isolada de OOXML quando precisar analisar documentos existentes.",
+  "does": [
+    "Gera documentos do Word (.docx) prontos para download via create_document com hierarquia clara e tabelas.",
+    "Lê e extrai texto, comentários e alterações controladas de arquivos .docx existentes no sandbox de código.",
+    "Aplica boas práticas de layout, tabelas e revisão sem macros nem XML inseguro.",
+    "Salva o documento final em uma pasta compartilhada solicitada usando files_save_artifact."
+  ],
+  "examples": [
+    "Crie um relatório em Word resumindo nosso plano de lançamento do Q3",
+    "Extraia os comentários e alterações do contrato .docx na minha pasta compartilhada",
+    "Escreva um memorando executivo como documento do Word para download"
+  ]
+}

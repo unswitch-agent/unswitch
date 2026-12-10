@@ -1,0 +1,26 @@
+{
+  "name": "Análise de variações",
+  "description": "Decompõe variações de orçado vs. realizado e entre períodos em preço, volume, mix, headcount e despesas operacionais.",
+  "category": "Finanças e Contabilidade",
+  "tags": [
+    "financas",
+    "variacao",
+    "orcamento",
+    "realizado",
+    "fpa",
+    "margens"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Divide desvios de receita, margem, folha e despesas em direcionadores quantitativos claros, com critérios de materialidade e narrativa executiva.",
+  "does": [
+    "Separa variações de receita e custo em efeitos de preço, volume, taxa e mix.",
+    "Decompõe impactos de headcount, salários, timing de contratações e turnover.",
+    "Aplica limiares de materialidade para destacar os principais fatores do desvio.",
+    "Redige comentários prontos para liderança e tabelas comparativas."
+  ],
+  "examples": [
+    "Analise a variação de OpEx orçado vs. realizado do Q3 nesta planilha",
+    "Decomponha a queda de margem bruta deste mês em preço, volume e mix",
+    "Escreva o comentário executivo explicando por que a receita ficou 8% acima do previsto"
+  ]
+}

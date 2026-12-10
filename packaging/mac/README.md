@@ -1,0 +1,125 @@
+# Unswitch for Mac
+
+For most users, the single-command installer in the root [README](../../README.md#quickstart) installs the verified runtime under `~/.local/lib/unswitch` and compiles `/Applications/Unswitch.app` (or `~/Applications/Unswitch.app` if `/Applications` is not writable) locally, avoiding Gatekeeper quarantine and `.pkg` installers.
+
+The instructions below are for building a signed redistributable bundle and installer directly from source.
+
+The Apple Silicon release includes the pinned Gondolin daemon, Linux guest, signed QEMU/HVF monitor (`libkrunfw v5.2.1` + bundled runtime libraries), `llama-server`, and `disclosure-reviewer`. The installed app runs this bundle without a Homebrew runtime dependency. Source developers build the guest and monitor before packaging. [Guest build prerequisites](../../CONTRIBUTING.md#building-and-testing-the-agent-guest)
+
+
+A Mac app and an installer for Unswitch, so it runs without a command line. The app appears in the Dock and
+menu bar, runs the Unswitch runtime on this computer, and opens Unswitch in a standalone browser app window.
+
+Apple Silicon Macs only. Requires Node.js 22.22 or newer and macOS 14.0 or newer (matching the bundled Node runtime and ScreenCaptureKit observer helper).
+
+## Build
+
+From the repo root, with the guest and QEMU build prerequisites installed
+
+```sh
+npm run build:guest
+packaging/qemu/build.sh
+packaging/mac/build.sh
+```
+
+Set `QEMU_SOURCE_CACHE` to a directory of upstream archives to reuse previously downloaded sources. The QEMU build checks their pinned hashes. Set `QEMU_KEEP_FAILED_WORK=1` to retain the private compiler directory for diagnosing a failed build.
+
+You need the Xcode command line tools, `cmake` (to build the offline **Local privacy check** binary and the local chat server), and `npm install` already run in the repo. By default `packaging/mac/build.sh` downloads and SHA-256-verifies the pinned official `darwin-arm64` Node tarball (`packaging/mac/node-pin.json`), or for unsigned local dev builds you can point `NODE_BIN` to an explicit portable build from nodejs.org (Homebrew's Node will not do, because it needs Homebrew's own libraries; signed releases always bundle the SHA-256-pinned official tarball). The script checks `minos <= 14.0` across every bundled Mach-O binary and dynamic library (including QEMU and its relocated libraries), seals `guest-release.sha256`, `qemu.sha256`, `observer.sha256`, `disclosure-reviewer.sha256`, and `local-llm.sha256`, and stops with a clear message if any binary exceeds macOS 14.0 or links non-system libraries. To choose an explicit dev Node:
+
+```sh
+NODE_BIN=/path/to/node-v22.x.y-darwin-arm64/bin/node packaging/mac/build.sh
+```
+
+The installer bundles Whisper (MIT) and Kokoro-82M (Apache-2.0) with CMUdict English G2P (ISC) and TugaPhone Brazilian Portuguese G2P (Apache-2.0) for immediate offline transcription and speech playback, or users can enable ElevenLabs streaming. No GPL phonemizer or `kokoro-js` dependency is included anywhere.
+
+The Node you build with is the Node that is shipped, and the native modules are installed for it.
+
+## What you get
+
+- `packaging/mac/build/Unswitch.app`: the app. It can be run from there or copied anywhere.
+- `packaging/mac/build/Unswitch-<version>.pkg`: an installer that puts the app in `/Applications`.
+
+The app contains its own Node binary, the runtime (`server/`, `shared/`, built-in `skills/`, and `plugins/`), its production dependencies, and the built web app. It does
+not contain your `.data` folder, `.env`, or anything else personal. The build starts the bundled
+runtime once, on a spare port with an empty scratch folder, to check that what it made works.
+
+## Using it
+
+Open Unswitch. It appears in both the Dock and the menu bar. Clicking the Dock icon brings an existing Unswitch window to the front (right-clicking offers New Window, Pair Browser…, and Generate Pairing Link…), or opens Unswitch in a standalone browser app window (or mints a one-time pairing link if no browser is paired yet). **Generate Pairing Link…** automatically sets up Tailscale HTTPS (`https://<machine>.<tailnet>.ts.net:<httpsPort>`) and displays a scannable QR code plus a 60-second one-time link for your phone or another computer on your tailnet with zero browser certificate warnings. Local app windows and **Pair Browser…** stay on `http://localhost:<port>`. The menu has
+Open Unswitch, New Window, Pair Browser…, Generate Pairing Link…, Check for Updates…, Show Log and Quit Unswitch. Quitting stops the runtime too.
+
+It uses port 8787, or the next free one up to 8796, and serves Tailscale HTTPS for remote pairing links on port 8788 (or `UNSWITCH_HTTPS_PORT`).
+
+## Where it keeps things
+
+| What | Where |
+| --- | --- |
+| Your data (chats, memory, settings, sign-ins, downloaded models) | `~/Library/Application Support/Unswitch` |
+| Log | `~/Library/Logs/Unswitch/runtime.log` (the previous one is kept as `runtime.log.1`) |
+| Start at login | Managed in macOS System Settings → General → Login Items |
+
+The installed app uses `~/Library/Application Support/Unswitch`. When running from source with `npm run dev`, set `UNSWITCH_DATA_DIR` (for example `export UNSWITCH_DATA_DIR="$PWD/.data-dev"`) so development stays separate from your installed profile.
+
+Release verification includes the complete app signature and a production guest boot with system-only PATH. This exercises the signed monitor bundled inside the app. Also check the installer signature and notarization when releasing a distribution package.
+
+## Signing and notarizing
+
+The package includes the project, Node, and third-party licenses/notices (`THIRD_PARTY_NOTICES.txt`, Gondolin `Gondolin-LICENSE`, Alpine Linux 3.23.7 corresponding source URLs, `llama.cpp` MIT license `llama.cpp-LICENSE`, ONNX Runtime `ONNXRuntime-MIT.txt`, MPL-2.0 for `ical.js`, Apache-2.0 + `NOTICE` for Apache ECharts, SIL OFL-1.1 for Inter and Roboto, MIT for Whisper and `multilingual-e5-small`, ISC for `cmu-pronouncing-dictionary`, Apache-2.0 notices for Kokoro-82M, TugaPhone / `orthography2ipa`, and `Qwen3.5-4B-GGUF`, and LGPL-3.0/GPL-3.0 for `sharp-libvips` and LGPL-3.0 for `@breezystack/lamejs` (LAME)) in `Contents/Resources/licenses`, an SPDX inventory of the installed production dependencies, and the source revision. The libvips component versions and notices accompany the SPDX file. The compiler inputs and build recipes for the packaged libvips 1.3.4 distribution are recorded at [the upstream revision](https://github.com/lovell/sharp-libvips/tree/ebb95f8add54eee8bed840e3fb587e4cbec857d7). For a public download, review the included native libraries and bundled transcription model for required notices and corresponding source. An inventory alone does not supply those materials.
+
+Without any settings the app is signed "ad hoc". That works on the Mac that built it, and `install-icon.sh` also accepts an optional `SIGN_IDENTITY="Developer ID Application: ..."` when creating local `.app` launchers. Note that reinstalling an ad-hoc build generates a new ad-hoc code signature, so if you use Computer Use / Fast-Forward you may need to remove (`−`) and re-add `Unswitch.app` in macOS System Settings → Privacy & Security. On another
+Mac, Gatekeeper blocks an ad-hoc app the first time: right-click the installer or the app and choose Open, or
+on newer macOS go to System Settings, Privacy & Security, and choose Open Anyway.
+
+To make something other people can open normally you need an Apple Developer account with two
+certificates in your keychain, "Developer ID Application" and "Developer ID Installer":
+
+```sh
+SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
+INSTALLER_IDENTITY="Developer ID Installer: Your Name (TEAMID)" \
+packaging/mac/build.sh
+```
+
+Then have Apple check the installer, and attach the result to it:
+
+```sh
+# Once: save your Apple ID, team and an app-specific password under a name.
+xcrun notarytool store-credentials unswitch-notary --apple-id you@example.com --team-id TEAMID
+
+xcrun notarytool submit packaging/mac/build/Unswitch-0.1.0.pkg --keychain-profile unswitch-notary --wait
+xcrun stapler staple packaging/mac/build/Unswitch-0.1.0.pkg
+```
+
+With `SIGN_IDENTITY` set, every program and native library inside the app is signed with the
+hardened runtime and a timestamp. The bundled Node also gets the permissions in
+`runtime.entitlements`, which it needs to run JavaScript and load the native modules.
+
+## Updating
+
+Quit Unswitch from the menu bar, then run the new installer. Your data stays where it is.
+
+## Uninstalling
+
+- **Single-command / `--local-repo` installs:** Run `unswitch uninstall` in Terminal to stop Unswitch, clear Unswitch from macOS Privacy & Security permissions (`tccutil reset All com.unswitch.app`), and remove the `.app`, CLI shim, and `~/.local/lib/unswitch` while keeping your data — or `unswitch uninstall --purge-data` to also delete your data and logs. Remove Unswitch from macOS System Settings → General → Login Items if you added it there.
+- **`.pkg` installs (manual removal):**
+  1. Quit Unswitch from the menu bar.
+  2. Run `tccutil reset All com.unswitch.app` in Terminal to clear Privacy & Security permissions.
+  3. Delete `/Applications/Unswitch.app`.
+  4. Delete `~/Library/Application Support/Unswitch`. This removes all your Unswitch data.
+  5. Delete `~/Library/Logs/Unswitch`.
+  6. Remove Unswitch from macOS System Settings → General → Login Items, if you added it there.
+
+## For testing
+
+Release builds produced by `packaging/mac/build.sh` intentionally ignore environment overrides (`UNSWITCH_DATA_DIR`, `UNSWITCH_LOG_DIR`, `UNSWITCH_PORT`, `UNSWITCH_TEST_QUIET`) so local processes cannot redirect the installed app's data or port. The `--background` flag works in both release and debug builds and starts the runtime without opening a browser window.
+
+To run automated launcher tests against isolated scratch folders, compile `Launcher.swift` with `-DDEBUG`:
+
+```sh
+swiftc -DDEBUG -target arm64-apple-macos14.0 \
+  -o packaging/mac/build/Unswitch.app/Contents/MacOS/Unswitch \
+  packaging/mac/Launcher.swift packaging/mac/LauncherProof.swift -framework AppKit -framework ApplicationServices
+
+UNSWITCH_DATA_DIR=/private/tmp/unswitch-test/data UNSWITCH_LOG_DIR=/private/tmp/unswitch-test/logs \
+UNSWITCH_PORT=8931 UNSWITCH_TEST_QUIET=1 \
+packaging/mac/build/Unswitch.app/Contents/MacOS/Unswitch --background
+```

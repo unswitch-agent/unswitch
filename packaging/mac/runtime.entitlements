@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- For the bundled Node binary only, when signing with a Developer ID and the hardened runtime.
+	     Node's V8 engine compiles JavaScript with JIT; all bundled native modules (.node/.dylib)
+	     are signed by packaging/mac/build.sh with the same identity so library validation stays on. -->
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+</dict>
+</plist>

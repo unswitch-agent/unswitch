@@ -1,0 +1,84 @@
+# Plugins
+
+**Plugins** are code-backed extensions that add new tools, HTTP API endpoints, lifecycle hooks, and optional settings panels to the harness.
+
+> **Skill or Plugin?**
+> If your extension only needs written instructions using existing connections and artifacts, make it a zero-code **Skill** in [`skills/`](../skills/README.md).
+> Build a **Plugin** when you need custom executable tools, local media processing, third-party API integrations with private keys, or a custom settings UI.
+
+## Built-in Plugins
+
+- **[`plugins/podcast/`](podcast/README.md)** — Records two-host audio episodes from any source material using local Kokoro-82M (Apache-2.0) voices or your own ElevenLabs API key (with an outbound disclosure review before sending scripts to ElevenLabs).
+- **[`plugins/visuals/`](visuals/README.md)** — Renders validated interactive charts, diagrams, KPI cards, timelines, and progress meters in both chat and live Voice Mode, with vector PDF and Markdown + SVG `.zip` export.
+- **[`plugins/fastforward/`](fastforward/README.md)** — Experimental cross-platform (macOS, Windows, and Linux) Fast-Forward prompt preparation, on-device Ghost Text completions (macOS), and opt-in Computer Use desktop controls (off by default).
+- **[`plugins/garmin/`](garmin/README.md)** — Optional read-only Garmin Connect health metrics via your Personal API Key with per-chat consent (off by default).
+- **[`plugins/oura/`](oura/README.md)** — Optional read-only Oura Ring Cloud API v2 health metrics via OAuth 2.0 (PKCE) with per-chat consent (off by default).
+
+## Plugin Structure
+
+A plugin lives in its own folder under `plugins/<id>/`:
+
+```text
+plugins/my-plugin/
+├── manifest.ts         # Metadata, description, examples, and locale overlay loader
+├── server.ts           # HarnessPlugin export (instructions, tools, routes, hooks)
+├── client.tsx          # Optional React settings panel registered via registerPluginSettings()
+├── locales/
+│   └── pt-BR.json      # Optional translated metadata
+└── README.md           # User-readable documentation for this plugin
+```
+
+Keep browser/React code in `.tsx` files and Node/server code in `.ts` files so frontend (`tsconfig.json`) and backend (`tsconfig.server.json`) builds stay cleanly separated.
+
+## Server Contract (`HarnessPlugin`)
+
+Defined in [`server/core/plugins.ts`](../server/core/plugins.ts):
+
+```ts
+export interface HarnessPlugin {
+  manifest: PluginManifest;
+  instructions: (ctx: PluginContext) => string;
+  tools?: (ctx: PluginContext) => ToolSpec[];
+  routes?: (runtime: PluginRuntime) => Hono;
+  allowDisabledPostPaths?: readonly string[];
+  publicRoutes?: (runtime: PluginRuntime) => Hono;
+  onBrokerReady?: () => void | Promise<void>;
+  onStart?: (ctx: PluginContext) => void | Promise<void>;
+  onToggle?: (ctx: PluginContext, enabled: boolean) => void | Promise<void>;
+  onToolStart?: (chatId: string, toolName: string, spec?: ToolSpec) => void | Promise<void>;
+  onConnectionReady?: (chatId: string, app: string) => void | Promise<void>;
+  onRunEnd?: (chatId: string) => void | Promise<void>;
+  onLocaleChanged?: (ctx: PluginContext) => void | Promise<void>;
+  onChatDeleted?: (chatId: string) => void | Promise<void>;
+  onReset?: (options: { forgetKeys: boolean }) => void | Promise<void>;
+  needsSetup?: (ctx: PluginContext) => boolean;
+  disclosure?: PluginDisclosureConfig;
+  formattingGuidance?: string;
+}
+```
+
+Use the shared `loadPluginLocale(import.meta.url, locale)` helper from `server/core/plugins.ts` in `manifest.ts` to load optional locale overlays under `locales/<locale>.json`. Every tool returned by `tools(ctx)` is automatically tagged with `pluginId` so disabling the plugin takes effect immediately even mid-run.
+
+### How Hooks Work
+- **`manifest`** — Static metadata (plus optional `locales` map keyed by locale code, e.g. `"pt-BR"`) and `hasSettings: true` if the plugin registers a frontend settings panel.
+- **`instructions(ctx)`** — Returns the dynamic system prompt snippet appended when the plugin is enabled.
+- **`tools(ctx)`** — Returns `ToolSpec` definitions added to the assistant only while the plugin is enabled. Every tool automatically flows through `RunSession.gate()` for activity tracking and approval cards.
+- **`routes(runtime)`** — Returns a Hono sub-router mounted automatically under `/api/plugins/<id>/*` (protected by the runtime's session cookie and origin gates).
+- **`allowDisabledPostPaths`** — Optional list of `POST` sub-paths under `/api/plugins/<id>` allowed even while the plugin is disabled (for local settings cleanup or emergency stop actions).
+- **`publicRoutes(runtime)`** — Optional browser-facing OAuth callback sub-router mounted at `/oauth/<id>/*` (must enforce single-use cryptographic `state` and PKCE).
+- **`onChatDeleted` / `onReset`** — Clean up temporary chat resources or reset plugin settings. Saved library files survive chat deletion. The runtime removes their stored copies when the user deletes the file or its project.
+
+## Frontend UI Slot (Optional)
+
+If your plugin needs custom configuration controls inside its Details modal:
+
+1. Set `hasSettings: true` in `manifest.ts`.
+2. In `plugins/<id>/client.tsx`, call `registerPluginSettings("<id>", MySettingsComponent)` from `@/lib/pluginUi`.
+3. Import `@plugins/<id>/client` once inside [`src/app/plugins.ts`](../src/app/plugins.ts).
+
+## Registering a Plugin
+
+1. Export your `HarnessPlugin` from `plugins/<id>/server.ts`.
+2. Call `registerPlugin(myPlugin)` inside `registerBuiltInPlugins()` in [`plugins/index.ts`](index.ts).
+3. If it has a frontend settings panel, import its `client.tsx` in [`src/app/plugins.ts`](../src/app/plugins.ts).
+4. Run `npm run typecheck`, `npm test`, and `npm run build`.

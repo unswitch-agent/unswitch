@@ -1,0 +1,11 @@
+# Keep LF line endings across macOS, Linux, and Windows so cross-platform SHA-256
+# source-parity checks (such as Windows WSL2 guest bundle parity) and POSIX scripts match.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.woff2 binary
+*.pdf binary
+*.gguf binary
+*.onnx binary

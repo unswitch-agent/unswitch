@@ -1,0 +1,26 @@
+{
+  "name": "Cobrança de faturas em atraso",
+  "description": "Analisa faturas vencidas por faixa de atraso e redige lembretes de pagamento educados e ajustados ao relacionamento com cada cliente.",
+  "category": "Pequenas Empresas",
+  "tags": [
+    "pequenas empresas",
+    "faturas",
+    "cobranca",
+    "inadimplencia",
+    "recebiveis",
+    "pme"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Organiza suas contas a receber em aberto (de planilhas, CSV ou e-mails), prioriza quem contatar primeiro e redige lembretes sob medida para sua aprovação.",
+  "does": [
+    "Agrupa faturas vencidas por faixa de atraso (1–15, 16–30, 31–60, 60+ dias) e valor.",
+    "Ajusta o tom ao histórico do cliente — lembrete amigável até cobrança firme.",
+    "Identifica faturas contestadas ou pagamentos parciais antes de cobrar.",
+    "Mostra cada rascunho para sua aprovação antes de qualquer envio."
+  ],
+  "examples": [
+    "Revise este CSV de faturas em aberto e rascunhe lembretes para atrasos acima de 15 dias",
+    "Escreva um primeiro lembrete educado para a Fatura #1042 em atraso há 10 dias",
+    "Priorize meus recebíveis vencidos por impacto no caixa e monte o plano de cobrança"
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "name": "Planejamento de sprint",
+  "description": "Define o escopo da sprint frente à capacidade real do time, formula metas claras, dimensiona itens e alerta sobre riscos.",
+  "category": "Gestão de Produto",
+  "tags": [
+    "produto",
+    "sprint",
+    "agil",
+    "scrum",
+    "backlog",
+    "capacidade"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Transforma o backlog candidato e a disponibilidade da equipe (incluindo férias e suporte) em um compromisso realista de sprint com metas claras.",
+  "does": [
+    "Calcula a capacidade líquida descontando ausências, feriados e margem para bugs/suporte.",
+    "Formula de 1 a 3 metas claras de resultado para a sprint.",
+    "Identifica histórias grandes demais, bloqueios não refinados e dependências.",
+    "Entrega o plano da sprint pronto para a reunião de kickoff."
+  ],
+  "examples": [
+    "Planeje uma sprint de 2 semanas para 5 pessoas (uma ausente por 3 dias) com este backlog",
+    "Revise estas 18 tarefas candidatas e sugira o que cortar ou fatiar na Sprint 14",
+    "Redija metas de sprint claras e uma lista de riscos com base nas nossas notas"
+  ]
+}

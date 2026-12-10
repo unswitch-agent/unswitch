@@ -1,0 +1,19 @@
+{
+  "name": "Comunicação interna",
+  "description": "Redige comunicados internos estruturados: relatórios 3P, newsletters, FAQs, atualizações de status, liderança e incidentes.",
+  "category": "Produtividade e Comunicação",
+  "tags": ["comunicacao", "3p", "newsletter", "faq", "comunicado", "lideranca", "status"],
+  "attribution": "Adaptado de Anthropic Skills (Apache 2.0)",
+  "about": "Padroniza comunicados internos com modelos objetivos para atualizações 3P (Progresso, Planos, Problemas), newsletters corporativas, FAQs e comunicados para equipes.",
+  "does": [
+    "Identifica o tipo de comunicado e o público-alvo antes de redigir.",
+    "Carrega o guia de formato adequado (3P, newsletter, FAQ ou comunicado geral).",
+    "Reúne fatos das ferramentas conectadas (e-mail, agenda, Slack, arquivos ou notas) ou organiza o texto enviado por você.",
+    "Mantém o texto conciso, factual e pronto para revisão antes de qualquer envio."
+  ],
+  "examples": [
+    "Escreva uma atualização 3P do time de Plataforma sobre esta semana",
+    "Redija nossa newsletter mensal com base nestes destaques",
+    "Transforme estas mudanças de política em respostas de FAQ para o time"
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "name": "Gestão de fechamento mensal",
+  "description": "Planeja e acompanha o calendário de fechamento mensal com sequência de tarefas, dependências, responsáveis e alertas de gargalo.",
+  "category": "Finanças e Contabilidade",
+  "tags": [
+    "financas",
+    "fechamento",
+    "mensal",
+    "contabilidade",
+    "calendario",
+    "checklist"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Organiza o fechamento financeiro do pré-fechamento até conciliações, revisões de variação e aprovação final.",
+  "does": [
+    "Monta um cronograma dia a dia (D-2 até D+5) com responsáveis e dependências.",
+    "Identifica gargalos no caminho crítico entre contas a pagar, receber, folha e provisões.",
+    "Resume o andamento do fechamento e destaca atrasos antes que travem o relatório final.",
+    "Integra-se facilmente com suas Notas, planilhas ou ferramentas conectadas."
+  ],
+  "examples": [
+    "Crie um checklist de fechamento mensal em 5 dias úteis para uma empresa SaaS",
+    "Revise estas anotações do fechamento e aponte o que está travando a entrega",
+    "Transforme estas etapas de fechamento em uma planilha Excel com dependências"
+  ]
+}

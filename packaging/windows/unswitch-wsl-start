@@ -1,0 +1,18 @@
+#!/usr/bin/env sh
+# Entrypoint executed inside the `Unswitch` WSL 2 distro (`wsl.exe -d Unswitch -u unswitch --exec ...`).
+# Preserves fd 0 untouched so the Windows launcher can pipe `launcherSecret\n<masterKey>\n` to the broker.
+set -eu
+
+APP_ROOT="${UNSWITCH_APP_ROOT:-/opt/unswitch/app/current}"
+if [ ! -f "$APP_ROOT/server/boot.mjs" ]; then
+  echo "Unswitch runtime files not found under $APP_ROOT" >&2
+  exit 1
+fi
+
+export NODE_ENV=production
+export UNSWITCH_HOME="${UNSWITCH_HOME:-/opt/unswitch/app}"
+export UNSWITCH_DATA_DIR="${UNSWITCH_DATA_DIR:-$HOME/.local/share/unswitch}"
+export PATH="/usr/local/bin:/usr/bin:/bin"
+
+cd "$APP_ROOT"
+exec /usr/bin/node --disable-sigusr1 server/boot.mjs

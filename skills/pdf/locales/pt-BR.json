@@ -1,0 +1,20 @@
+{
+  "name": "Documentos PDF (.pdf)",
+  "description": "Cria PDFs e lê texto de PDFs no chat, pastas ou iCloud, ou combina, divide e inspeciona formulários no sandbox.",
+  "category": "Documentos e Design",
+  "tags": ["pdf", "documento", "extrair", "tabelas", "formularios", "relatorio"],
+  "attribution": "Adaptado de Anthropic Skills (Apache 2.0)",
+  "about": "Combina o leitor e o exportador integrados de PDFs no sandbox com Python (pypdf, pdfplumber, reportlab) para tabelas, formulários e edição avançada.",
+  "does": [
+    "Lê automaticamente PDFs anexados no chat e pagina PDFs longos ou baixados com read_chat_file.",
+    "Lê PDFs em pastas compartilhadas e no iCloud Drive diretamente no worker isolado de documentos.",
+    "Gera PDFs limpos e prontos para download via create_document com formato pdf.",
+    "Orienta junção, divisão, rotação, marcas d'água e leitura de campos de formulários PDF no sandbox.",
+    "Mantém os PDFs estritamente passivos (sem JavaScript, OpenAction, Launch ou XFA)."
+  ],
+  "examples": [
+    "Crie um resumo em PDF desta proposta de projeto",
+    "Extraia todas as tabelas do PDF da fatura na minha pasta compartilhada para uma planilha Excel",
+    "Inspecione os campos preenchíveis do formulário PDF anexado"
+  ]
+}

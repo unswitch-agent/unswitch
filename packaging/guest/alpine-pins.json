@@ -1,0 +1,40 @@
+{
+  "alpine": {
+    "version": "3.23.7",
+    "branch": "v3.23",
+    "mirror": "https://dl-cdn.alpinelinux.org/alpine",
+    "minirootfs": {
+      "aarch64": {
+        "filename": "alpine-minirootfs-3.23.7-aarch64.tar.gz",
+        "sha256": "7dcc7420bcc426a615c0512cc85b4a52e9f89df9c600b93ce78d22e0e9234891",
+        "signingKeys": {
+          "alpine-devel@lists.alpinelinux.org-616ae350.rsa.pub": "d11f6b21c61b4274e182eb888883a8ba8acdbf820dcc7a6d82a7d9fc2fd2836d",
+          "alpine-devel@lists.alpinelinux.org-58199dcc.rsa.pub": "73867d92083f2f8ab899a26ccda7ef63dfaa0032a938620eda605558958a8041"
+        }
+      },
+      "x86_64": {
+        "filename": "alpine-minirootfs-3.23.7-x86_64.tar.gz",
+        "sha256": "7f483b63722c9da91206a648175fdbbbf1cf0f5dc1868364a66007204618c961",
+        "signingKeys": {
+          "alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub": "207e4696d3c05f7cb05966aee557307151f1f00217af4143c1bcaf33b8df733f",
+          "alpine-devel@lists.alpinelinux.org-5261cecb.rsa.pub": "12f899e55a7691225603d6fb3324940fc51cd7f133e7ead788663c2b7eecb00c",
+          "alpine-devel@lists.alpinelinux.org-4a6a0840.rsa.pub": "9c102bcc376af1498d549b77bdbfa815ae86faa1d2d82f040e616b18ef2df2d4"
+        }
+      }
+    }
+  },
+  "libkrunfw": {
+    "version": "v5.2.1",
+    "baseUrl": "https://github.com/containers/libkrunfw/releases/download",
+    "archives": {
+      "aarch64": {
+        "filename": "libkrunfw-prebuilt-aarch64.tgz",
+        "sha256": "d9cb5b96dd87281003f3f796431cb78c1ba079f5517794901c3277e44bf55227"
+      },
+      "x86_64": {
+        "filename": "libkrunfw-x86_64.tgz",
+        "sha256": "8447443220fd34a62a22f929fc6b1153e5050da9a59ca1d0517cda15b5ba0438"
+      }
+    }
+  }
+}

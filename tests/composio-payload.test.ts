@@ -1,0 +1,227 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import { isSafeSandboxPath, parseRemoteEnvelope, REMOTE_READ_PYTHON_CORE } from "../server/broker/composio-offload.ts";
+import { cleanRequest } from "../server/connectors/composio/index.ts";
+import {
+  compactPayloadValue,
+  MAX_COMPOSIO_RESULT_CHARS,
+  resolveComposioPayload,
+  stripHtmlToText,
+} from "../server/connectors/composio/payload.ts";
+
+function buildLargeFinancialNewsletterHtml(rows = 45): string {
+  const css = Array.from({ length: 120 }, (_, i) => `.m_${i} { font-family: Arial, sans-serif; padding: ${i % 12}px; margin: 0; border-collapse: collapse; }`).join("\n");
+  const spacers = "&#847;&zwnj;&nbsp;".repeat(80);
+  const trs = [
+    `<tr><td>EL</td><td>&rarr;</td><td>18.41%</td></tr>`,
+    `<tr><td>DDOG</td><td>&rarr;</td><td>18.05%</td></tr>`,
+    `<tr><td>MBGL</td><td>&rarr;</td><td>18.05%</td></tr>`,
+    ...Array.from(
+      { length: rows },
+      (_, i) =>
+        `<tr class="m_${i}"><td style="padding:8px 12px;color:#111;font-size:14px;"><a href="https://track.example.com/click?id=${"x".repeat(160)}&row=${i}">TICK${i}</a></td><td>&rarr;</td><td style="padding:8px 12px;">${(15 - i * 0.2).toFixed(2)}%</td></tr>`,
+    ),
+  ].join("\n");
+
+  return `<!DOCTYPE html>
+<html>
+<head>
+  <title>Congress Buys Newsletter</title>
+  <style>${css}</style>
+</head>
+<body>
+  <div style="display:none">${spacers}</div>
+  <!--[if mso]><table><tr><td>MSO layout noise ${"padding ".repeat(200)}</td></tr></table><![endif]-->
+  <table width="100%"><tr><td>
+    <h1>Congress Buys</h1>
+    <table>
+      ${trs}
+    </table>
+    <p>Final summary row: TICK${rows - 1} included cleanly.</p>
+  </td></tr></table>
+  <script>console.log("tracking pixel script");</script>
+</body>
+</html>`;
+}
+
+describe("Composio local HTML & Gmail MIME cleanup", () => {
+  it("strips 50 KB+ HTML newsletters and redundant Gmail MIME payloads into concise readable text", () => {
+    const html = buildLargeFinancialNewsletterHtml(45);
+    assert.ok(html.length > 25_000, `Expected large HTML fixture, got ${html.length} bytes`);
+
+    const gmailPayload = {
+      messageId: "msg_fixture_0001",
+      sender: "digest@example.com",
+      subject: "Congress Buys Weekly",
+      messageText: html,
+      messageHtml: html,
+      payload: {
+        mimeType: "multipart/alternative",
+        headers: [
+          { name: "From", value: "digest@example.com" },
+          { name: "Subject", value: "Congress Buys Weekly" },
+          { name: "DKIM-Signature", value: "v=1; a=rsa-sha256; " + "A".repeat(4000) },
+          { name: "ARC-Seal", value: "i=1; " + "B".repeat(4000) },
+        ],
+        parts: [
+          {
+            mimeType: "text/plain",
+            body: { data: Buffer.from("View this email in your browser.").toString("base64url") },
+          },
+          {
+            mimeType: "text/html",
+            body: { data: Buffer.from(html).toString("base64url") },
+          },
+          {
+            mimeType: "application/pdf",
+            filename: "report.pdf",
+            body: { attachmentId: "att_1", size: 12345 },
+          },
+        ],
+      },
+    };
+
+    const rawSize = JSON.stringify(gmailPayload).length;
+    assert.ok(rawSize > 60_000, `Expected >60KB raw Gmail JSON, got ${rawSize}`);
+
+    const compacted = compactPayloadValue(gmailPayload) as Record<string, unknown>;
+    const compactedJson = JSON.stringify(compacted);
+    assert.ok(compactedJson.length < 4_000, `Expected <4KB after cleanup, got ${compactedJson.length}`);
+
+    const body = String(compacted.messageText);
+    assert.ok(body.includes("Congress Buys"));
+    assert.ok(body.includes("EL | → | 18.41%"));
+    assert.ok(body.includes("DDOG | → | 18.05%"));
+    assert.ok(body.includes("MBGL | → | 18.05%"));
+    assert.ok(body.includes("TICK44"));
+    assert.ok(body.includes("Final summary row: TICK44 included cleanly."));
+    assert.equal(body.includes("tracking pixel script"), false);
+    assert.equal(body.includes("MSO layout noise"), false);
+    assert.equal("messageHtml" in compacted, false, "Duplicate HTML field should be removed");
+    assert.equal("payload" in compacted, false, "Raw MIME payload tree should be compacted");
+
+    const headers = compacted.headers as Record<string, string>;
+    assert.equal(headers.From, "digest@example.com");
+    assert.equal("DKIM-Signature" in headers, false);
+    assert.deepEqual(compacted.attachments, [{ filename: "report.pdf", mimeType: "application/pdf", size: 12345, attachmentId: "att_1" }]);
+  });
+
+  it("forces sync_response_to_workbench to false in cleanRequest and caps resolved output at 60k chars", () => {
+    assert.equal(MAX_COMPOSIO_RESULT_CHARS, 60_000);
+    const cleaned = cleanRequest(
+      "local",
+      [{ slug: "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", args: { message_id: "123" } }],
+    );
+    assert.equal(cleaned.sync_response_to_workbench, false);
+    assert.equal(cleaned.session_id, undefined);
+    assert.equal(cleaned.thought, undefined);
+    assert.ok(stripHtmlToText("<p>Hello&nbsp;&rarr;&nbsp;World</p>").includes("Hello → World"));
+
+    const huge = "A".repeat(MAX_COMPOSIO_RESULT_CHARS + 5000);
+    const resolved = resolveComposioPayload({ text: huge, structured: undefined });
+    assert.ok(resolved.text.length < MAX_COMPOSIO_RESULT_CHARS + 100);
+    assert.ok(resolved.text.includes("cut here"));
+  });
+
+  it("replaces a 500-char preview snippet in messageText with the fuller MIME HTML table and cleans Outlook HTML bodies", () => {
+    const snippet500 = "Quiver Rebalance summary: " + "preview item ".repeat(36);
+    const tableHtml = [
+      "<html><body>",
+      "<p>Full December 7 Rebalance Allocation Tables</p>",
+      "<table><tr><th>Ticker</th><th>Action</th><th>Weight</th></tr>",
+      ...Array.from({ length: 32 }, (_, i) => `<tr><td>TICK${i}</td><td>Buy</td><td>${(10 - i * 0.25).toFixed(2)}%</td></tr>`),
+      "</table></body></html>",
+    ].join("");
+    const gmailCompacted = compactPayloadValue({
+      messageId: "msg_full_1",
+      messageText: snippet500,
+      payload: {
+        mimeType: "multipart/alternative",
+        headers: [{ name: "Subject", value: "December 7 Rebalance" }],
+        parts: [
+          { mimeType: "text/plain", body: { data: Buffer.from("View this email in your browser.").toString("base64url") } },
+          { mimeType: "text/html", body: { data: Buffer.from(tableHtml).toString("base64url") } },
+        ],
+      },
+    }) as Record<string, unknown>;
+    const bodyText = String(gmailCompacted.messageText);
+    assert.ok(bodyText.includes("TICK31 | Buy | 2.25%"), "Full MIME table must override 500-char messageText stub");
+    assert.equal(bodyText.includes("preview item"), false);
+
+    // Outlook short HTML body (<300 chars) should also be stripped to clean table text.
+    const outlookCompacted = compactPayloadValue({
+      id: "out_1",
+      body: { contentType: "html", content: "<table><tr><td>NVDA</td><td>12.5%</td></tr><tr><td>MSFT</td><td>10.0%</td></tr></table>" },
+    }) as Record<string, unknown>;
+    const outlookBody = outlookCompacted.body as Record<string, unknown>;
+    assert.equal(outlookBody.contentType, "text");
+    assert.match(String(outlookBody.content), /NVDA \| 12\.5%/);
+    assert.match(String(outlookBody.content), /MSFT \| 10\.0%/);
+  });
+
+  it("keeps REMOTE_READ_PYTHON_CORE read-only with zero single quotes and resolves large HTML tables safely in python3", () => {
+    assert.equal(REMOTE_READ_PYTHON_CORE.includes("'"), false, "Python script must contain zero single quotes");
+    for (const forbidden of ["run_composio_tool", "invoke_llm", "subprocess", "os.system", "urllib", "requests", "socket", "http"]) {
+      assert.equal(REMOTE_READ_PYTHON_CORE.includes(forbidden), false, `Must not contain ${forbidden}`);
+    }
+
+    assert.equal(isSafeSandboxPath("/mnt/files/composio_output_123.json"), true);
+    assert.equal(isSafeSandboxPath("/home/user/.composio/outputs/gmail_msg.json"), false);
+    assert.equal(isSafeSandboxPath("/tmp/response-abc_1.json"), false);
+    assert.equal(isSafeSandboxPath("/etc/passwd"), false);
+    assert.equal(isSafeSandboxPath("/mnt/files/../../etc/passwd"), false);
+    assert.equal(isSafeSandboxPath("/mnt/files/.env"), false);
+    assert.equal(isSafeSandboxPath("/mnt/files/.ssh/id_rsa"), false);
+    assert.equal(isSafeSandboxPath("/mnt/files/foo;id.json"), false);
+
+    const dir = mkdtempSync(join(tmpdir(), "unswitch-py-reader-"));
+    try {
+      const allowed = join(dir, "allowed");
+      const outside = join(dir, "outside");
+      mkdirSync(allowed);
+      mkdirSync(outside);
+      const html = buildLargeFinancialNewsletterHtml(40);
+      const emailFile = join(allowed, "gmail_offload.json");
+      writeFileSync(
+        emailFile,
+        JSON.stringify({
+          messageId: "m1",
+          subject: "Quiver Rebalance",
+          messageText: "View this email in your browser.",
+          payload: {
+            mimeType: "text/html",
+            headers: [
+              { name: "Subject", value: "Quiver Rebalance" },
+              { name: "DKIM-Signature", value: "X".repeat(3000) },
+            ],
+            body: { data: Buffer.from(html).toString("base64url") },
+          },
+        }),
+      );
+      const script = [
+        REMOTE_READ_PYTHON_CORE,
+        'assert ALLOWED_PREFIXES == ("/mnt/files/",)',
+        "ALLOWED_PREFIXES = (os.path.realpath(sys.argv[1]) + os.sep,)",
+        "run_reader(sys.argv[2], 0, 28000)",
+      ].join("\n");
+      const runPy = (file: string) => execFileSync("python3", ["-X", "utf8", "-c", script, allowed, file], { encoding: "utf8", stdio: "pipe" });
+      const stdout = runPy(emailFile);
+      const env = parseRemoteEnvelope(stdout, undefined);
+      assert.ok(env && env.ok && env.kind === "json" && env.done);
+      assert.ok((env.chunk?.length ?? 0) < 4000);
+      assert.ok(env.chunk?.includes("EL | → | 18.41%"));
+      assert.ok(env.chunk?.includes("TICK39"));
+
+      writeFileSync(join(outside, "secret.json"), "{}");
+      const link = join(allowed, "escape");
+      symlinkSync(outside, link, "dir");
+      assert.throws(() => runPy(join(link, "secret.json")), /Path outside allowed sandbox directory/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

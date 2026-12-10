@@ -1,0 +1,19 @@
+{
+  "name": "Quadros visuais e mapas mentais (Canvas)",
+  "description": "Cria e edita arquivos JSON Canvas (.canvas) para cofres Obsidian e pastas compartilhadas, ou mapas mentais estruturados nas Notas integradas.",
+  "category": "Notas e Conhecimento",
+  "tags": ["canvas", "json-canvas", "mapa mental", "fluxograma", "diagrama", "obsidian", "notas"],
+  "attribution": "Adaptado de Obsidian Skills por Steph Ango (MIT)",
+  "about": "Produz arquivos JSON Canvas 1.0 (.canvas) válidos e seguros para cofres Obsidian ou pastas compartilhadas, e adapta-se automaticamente para mapas mentais em Markdown ou diagramas visuais nas Notas integradas.",
+  "does": [
+    "Cria arquivos JSON Canvas (.canvas) válidos com IDs hexadecimais únicos, grupos organizados e conexões verificadas.",
+    "Respeita estritamente as regras de segurança do Unswitch (apenas nós text, file e group — sem nós link/url ou scripts ativos).",
+    "Generaliza para quem usa Notas integradas salvando quadros/mapas mentais estruturados em Markdown via notes_write.",
+    "Valida sintaxe JSON, espaçamento de coordenadas e integridade das arestas antes de salvar."
+  ],
+  "examples": [
+    "Crie um arquivo .canvas com o mapa mental do lançamento do Q3 no meu cofre Obsidian",
+    "Mapeie visualmente nosso fluxo de onboarding e salve o resumo nas minhas Notas",
+    "Adicione um novo grupo de marcos e nós conectados ao meu Roadmap.canvas"
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "name": "Preparação para reuniões",
+  "description": "Monta um resumo de uma página antes da reunião a partir do convite, conversas recentes e arquivos relacionados.",
+  "category": "Produtividade e Comunicação",
+  "tags": ["agenda", "reuniao", "resumo", "preparacao"],
+  "about": "Um resumo de uma página para você entrar na reunião sabendo exatamente do que se trata. Junta o convite, os e-mails recentes com os participantes e os arquivos compartilhados, terminando com as perguntas em aberto.",
+  "does": [
+    "Encontra a reunião na sua agenda e lê o convite e os participantes.",
+    "Busca conversas recentes por e-mail com essas pessoas sobre o mesmo assunto.",
+    "Escreve um resumo: objetivo, quem participa, ponto atual, decisões necessárias e perguntas em aberto.",
+    "Salva o resumo como um documento que você pode abrir quando passar de algumas linhas."
+  ],
+  "examples": [
+    "Me prepare para a reunião das 14h",
+    "Faça um resumo para a ligação de amanhã com o cliente",
+    "O que preciso saber antes da revisão de orçamento?"
+  ]
+}

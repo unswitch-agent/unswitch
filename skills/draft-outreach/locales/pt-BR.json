@@ -1,0 +1,26 @@
+{
+  "name": "Redação de abordagem comercial",
+  "description": "Escreve e-mails de prospecção personalizados e sequências de follow-up curtas, baseadas em contexto real da conta.",
+  "category": "Vendas",
+  "tags": [
+    "vendas",
+    "prospeccao",
+    "cold email",
+    "abordagem",
+    "follow-up",
+    "sequencia"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Cria mensagens comerciais naturais e relevantes ligadas a gatilhos reais do negócio, evitando textos genéricos e sempre aguardando sua aprovação antes de enviar.",
+  "does": [
+    "Conecta cada mensagem a um gatilho concreto, prioridade do cargo ou fato verificável.",
+    "Mantém e-mails curtos, fáceis de ler e com apenas um convite de baixo atrito.",
+    "Cria sequências de follow-up em que cada contato traz um novo valor.",
+    "Entrega rascunhos prontos para sua revisão antes de qualquer envio."
+  ],
+  "examples": [
+    "Redija um e-mail de prospecção curto para o diretor financeiro da Acme após a rodada Série B",
+    "Escreva uma sequência de 3 contatos para um lead que baixou nosso estudo de mercado",
+    "Reescreva este rascunho comercial para ficar mais natural e com menos de 90 palavras"
+  ]
+}

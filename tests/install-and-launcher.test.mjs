@@ -1,0 +1,1734 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { describe, it } from "node:test";
+import {
+  buildBrowserLaunchSpec,
+  openBrowserWindow,
+  readBrowserPreference,
+  validateLaunchUrl,
+  writeBrowserPreference,
+} from "../cli/browser.mjs";
+import { buildIcoFromPngs, generateIcoFile } from "../cli/ico.mjs";
+import {
+  binDir,
+  dataDir,
+  installHome,
+  launcherPrefsPath,
+  logFilePath,
+} from "../cli/paths.mjs";
+import {
+  callLauncherCheck,
+  hmacSha256Hex,
+  runSupervisor,
+  sendControlCommand,
+  verifyLauncherReplyProof,
+} from "../cli/supervisor.mjs";
+import {
+  MAC_PRIVACY_BUNDLE_IDS,
+  MAC_PRIVACY_TCC_SERVICES,
+  isSafeRemovalPath,
+  macAppPath,
+  parseCliArgs,
+  removeMacAppIcons,
+  resetMacPrivacyPermissions,
+  verifyRuntimePidOwner,
+} from "../cli/unswitch.mjs";
+import {
+  assertSafeTarArchive,
+  compareSemver,
+  parseSha256Sums,
+  performUpdate,
+  platformReleaseAssets,
+  verifyFileSha256,
+} from "../cli/updater.mjs";
+import { assertSafeTarBuffer } from "../shared/tar-safety.mjs";
+
+const REPO_ROOT = process.cwd();
+
+describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
+  it("validates local launch URLs strictly and prefers Chromium --app mode with default-browser fallback", () => {
+    const token = "a".repeat(64);
+    assert.deepEqual(validateLaunchUrl(`http://localhost:8787/#k=${token}`), {
+      url: `http://localhost:8787/#k=${token}`,
+      origin: "http://localhost:8787",
+      port: 8787,
+      hasPairingToken: true,
+    });
+    assert.equal(validateLaunchUrl("http://localhost:8789/").hasPairingToken, false);
+
+    for (const bad of [
+      "https://localhost:8787/",
+      "http://127.0.0.1:8787/",
+      "http://evil.example:8787/",
+      "http://localhost:80/",
+      "http://localhost:8787/#k=short",
+      "http://localhost:8787/;whoami",
+    ]) {
+      assert.throws(() => validateLaunchUrl(bad), /Invalid Unswitch launch/);
+    }
+
+    const macChrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+    assert.throws(
+      () =>
+        buildBrowserLaunchSpec(`http://localhost:8787/#k=${token}`, {
+          platform: "darwin",
+          existsSync: (p) => p === macChrome,
+          mode: "app",
+        }),
+      /handoffFileUrl/,
+    );
+    assert.deepEqual(
+      buildBrowserLaunchSpec("http://localhost:8787/", {
+        platform: "darwin",
+        existsSync: (p) => p === macChrome,
+        mode: "app",
+      }),
+      { command: macChrome, args: ["--app=http://localhost:8787/"], kind: "chromium-app" },
+    );
+    assert.deepEqual(
+      buildBrowserLaunchSpec("http://localhost:8787/", {
+        platform: "darwin",
+        existsSync: () => false,
+        mode: "app",
+      }),
+      { command: "/usr/bin/open", args: ["http://localhost:8787/"], kind: "default" },
+    );
+
+    assert.deepEqual(
+      buildBrowserLaunchSpec("http://localhost:8787/", {
+        platform: "linux",
+        whichSync: () => "/usr/bin/google-chrome",
+        mode: "app",
+      }),
+      { command: "/usr/bin/google-chrome", args: ["--app=http://localhost:8787/", "--class=unswitch"], kind: "chromium-app" },
+    );
+    assert.deepEqual(
+      buildBrowserLaunchSpec("http://localhost:8787/", {
+        platform: "linux",
+        whichSync: () => "/usr/bin/google-chrome",
+        mode: "default",
+      }),
+      { command: "xdg-open", args: ["http://localhost:8787/"], kind: "default" },
+    );
+
+    const winEdge = "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
+    assert.deepEqual(
+      buildBrowserLaunchSpec("http://localhost:8787/", {
+        platform: "win32",
+        env: { ProgramFiles: "C:\\Program Files", "ProgramFiles(x86)": "C:\\Program Files (x86)" },
+        existsSync: (p) => p === winEdge,
+        mode: "app",
+      }),
+      { command: winEdge, args: ["--app=http://localhost:8787/"], kind: "chromium-app" },
+    );
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-prefs-"));
+    try {
+      const prefs = launcherPrefsPath("linux", { UNSWITCH_HOME: tmp }, tmp);
+      assert.equal(readBrowserPreference(prefs, {}), "app");
+      writeBrowserPreference(prefs, "default");
+      assert.equal(readBrowserPreference(prefs, {}), "default");
+      assert.equal(readBrowserPreference(prefs, { UNSWITCH_BROWSER: "app" }), "app");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("separates installHome, binDir, logFilePath, and launcherPrefsPath cleanly across OSes", () => {
+    const macInstall = installHome("darwin", {}, "/Users/alex");
+    const macData = dataDir("darwin", {}, "/Users/alex");
+    assert.equal(macInstall, "/Users/alex/.local/lib/unswitch");
+    assert.equal(binDir("darwin", {}, "/Users/alex"), "/Users/alex/.local/bin");
+    assert.equal(macData, "/Users/alex/Library/Application Support/Unswitch");
+    assert.ok(!launcherPrefsPath("darwin", {}, "/Users/alex").startsWith(macData));
+
+    assert.equal(installHome("linux", {}, "/home/alex"), "/home/alex/.local/lib/unswitch");
+    assert.equal(logFilePath("linux", {}, "/home/alex"), "/home/alex/.local/state/unswitch/runtime.log");
+    assert.equal(binDir("win32", { LOCALAPPDATA: "C:\\Users\\alex\\AppData\\Local" }, "C:\\Users\\alex"), path.win32.join("C:\\Users\\alex\\AppData\\Local", "Unswitch", "bin"));
+  });
+
+  it("generates a valid multi-frame Windows .ico file from public/logo-symbol.png", async (t) => {
+    assert.throws(() => buildIcoFromPngs([]), /At least one PNG/);
+    assert.throws(() => buildIcoFromPngs([Buffer.from("not-a-png")]), /valid PNG/);
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-ico-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const out = path.join(dir, "unswitch.ico");
+    const res = await generateIcoFile(path.join(REPO_ROOT, "public/logo-symbol.png"), out);
+    const raw = fs.readFileSync(out);
+    assert.equal(raw.readUInt16LE(0), 0);
+    assert.equal(raw.readUInt16LE(2), 1);
+    const count = raw.readUInt16LE(4);
+    assert.ok(count >= 1 && count === res.frames);
+    const firstOffset = raw.readUInt32LE(6 + 12);
+    assert.deepEqual(raw.subarray(firstOffset, firstOffset + 4), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  });
+
+  it("parses CLI arguments consistently across subcommands", () => {
+    assert.deepEqual(parseCliArgs(["open", "--browser=default"]), { command: "open", subcommand: undefined, args: [], flags: { browser: "default" } });
+    assert.deepEqual(parseCliArgs(["start", "--background"]), { command: "start", subcommand: undefined, args: [], flags: { background: true } });
+    assert.deepEqual(parseCliArgs(["update", "--check", "--version", "v0.2.0", "--from-source"]), {
+      command: "update",
+      subcommand: undefined,
+      args: [],
+      flags: { check: true, version: "v0.2.0", "from-source": true },
+    });
+    assert.deepEqual(parseCliArgs(["uninstall", "--purge-data"]), {
+      command: "uninstall",
+      subcommand: undefined,
+      args: [],
+      flags: { "purge-data": true },
+    });
+  });
+
+  it("supervises runtime startup via stdin HMAC secret, /internal/launcher-pair, plain reopen, pair, and graceful stop", async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-sup-"));
+    let sup;
+    t.after(async () => {
+      await sup?.stop().catch(() => {});
+      await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+    });
+
+    // Verify helper signatures match LauncherProof.swift protocol directly.
+    const proof = hmacSha256Hex("sec", "ok:nonce1");
+    assert.equal(verifyLauncherReplyProof({ secret: "sec", nonce: "nonce1", mint: false, replyProof: proof }), "");
+    assert.equal(verifyLauncherReplyProof({ secret: "sec", nonce: "nonce1", mint: false, replyProof: "0".repeat(64) }), null);
+
+    const fixtureScript = path.join(dir, "fixture-boot.mjs");
+    fs.writeFileSync(
+      fixtureScript,
+      `import { createHmac, randomBytes } from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+const secret = fs.readFileSync(0, "utf8").trim().split(/\\r?\\n/)[0];
+const port = Number(process.env.UNSWITCH_PORT);
+const srv = http.createServer((req, res) => {
+  if (req.method !== "POST" || req.url !== "/internal/launcher-pair") { res.writeHead(404); res.end(); return; }
+  let body = "";
+  req.on("data", c => body += c);
+  req.on("end", () => {
+    const { nonce, proof, mint } = JSON.parse(body);
+    const prefix = mint === false ? "check" : "pair";
+    const expected = createHmac("sha256", secret).update(prefix + ":" + nonce).digest("hex");
+    if (proof !== expected) { res.writeHead(401); res.end(JSON.stringify({ ok: false })); return; }
+    if (mint === false) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, proof: createHmac("sha256", secret).update("ok:" + nonce).digest("hex") }));
+      return;
+    }
+    const token = randomBytes(32).toString("hex");
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ ok: true, token, proof: createHmac("sha256", secret).update("reply:" + nonce + ":" + token).digest("hex") }));
+  });
+});
+srv.listen(port, "127.0.0.1");
+process.on("SIGTERM", () => srv.close(() => process.exit(0)));
+`,
+    );
+
+    const openedUrls = [];
+    sup = await runSupervisor({
+      dataDir: path.join(dir, "data"),
+      logFile: path.join(dir, "runtime.log"),
+      appRoot: dir,
+      bootScript: fixtureScript,
+      nodePath: process.execPath,
+      port: 19400 + (process.pid % 500),
+      installSignalHandlers: false,
+      openBrowser: (url) => {
+        openedUrls.push(url);
+        return { ok: true, kind: "test" };
+      },
+    });
+
+    assert.equal(openedUrls.length, 1);
+    assert.match(openedUrls[0], new RegExp(`^http://localhost:${sup.port}/#k=[a-f0-9]{64}$`));
+
+    const st = await sendControlCommand(sup.socketPath, { cmd: "status" });
+    assert.equal(st.ok, true);
+    assert.equal(st.port, sup.port);
+
+    // Reopen must open plain URL (never minting another pairing token automatically).
+    const openRes = await sendControlCommand(sup.socketPath, { cmd: "open" });
+    assert.equal(openRes.ok, true);
+    assert.equal(openedUrls[1], `http://localhost:${sup.port}/`);
+
+    // Explicit pair mints a fresh one-time link on POSIX (0600 Unix socket); refused over un-ACL'd Windows named pipes.
+    const pairRes = await sendControlCommand(sup.socketPath, { cmd: "pair", openBrowser: false });
+    if (process.platform === "win32") {
+      assert.equal(pairRes.ok, false);
+      assert.match(pairRes.error ?? "", /named pipe/i);
+    } else {
+      assert.equal(pairRes.ok, true);
+      assert.match(pairRes.url, new RegExp(`^http://localhost:${sup.port}/#k=[a-f0-9]{64}$`));
+      assert.notEqual(pairRes.url, openedUrls[0]);
+    }
+
+    const stopRes = await sendControlCommand(sup.socketPath, { cmd: "stop" });
+    assert.equal(stopRes.ok, true);
+    await sup.waitForExit();
+    assert.equal(fs.existsSync(sup.socketPath), false);
+  });
+
+  it("verifies release checksums, blocks tar traversal, and atomically swaps `current` during update", async (t) => {
+    assert.equal(compareSemver("0.1.0", "0.2.0"), -1);
+    assert.equal(compareSemver("v1.0.0", "1.0.0"), 0);
+    assert.equal(compareSemver("1.2.0", "1.2.0-rc.1"), 1);
+
+    assert.throws(() => parseSha256Sums("badline"), /Malformed SHA256SUMS/);
+    assert.deepEqual(platformReleaseAssets("darwin", "arm64"), ["app", "guest-darwin-arm64", "qemu-darwin-arm64", "helpers-darwin-arm64"]);
+    assert.deepEqual(platformReleaseAssets("linux", "x64"), ["app", "guest-linux-x64", "helpers-linux-x64"]);
+    assert.deepEqual(platformReleaseAssets("win32", "x64"), ["app", "wsl-x64"]);
+
+    // Uninstall path guard rejects root, home, and shared OS directories.
+    assert.equal(isSafeRemovalPath("/", { platform: "darwin", home: "/Users/alice" }), false);
+    assert.equal(isSafeRemovalPath("/Users/alice", { platform: "darwin", home: "/Users/alice" }), false);
+    assert.equal(isSafeRemovalPath("/Applications", { platform: "darwin", home: "/Users/alice" }), false);
+    assert.equal(isSafeRemovalPath("/Users/alice/Library/Application Support", { platform: "darwin", home: "/Users/alice" }), false);
+    assert.equal(isSafeRemovalPath("/Users/alice/.local/lib", { platform: "darwin", home: "/Users/alice" }), false);
+    assert.equal(isSafeRemovalPath("C:\\", { platform: "win32", home: "C:\\Users\\alice", env: { LOCALAPPDATA: "C:\\Users\\alice\\AppData\\Local" } }), false);
+    assert.equal(isSafeRemovalPath("C:\\Users\\alice\\AppData\\Local", { platform: "win32", home: "C:\\Users\\alice", env: { LOCALAPPDATA: "C:\\Users\\alice\\AppData\\Local" } }), false);
+    assert.equal(isSafeRemovalPath("/Users/alice/.local/lib/unswitch", { platform: "darwin", home: "/Users/alice" }), true);
+    assert.equal(isSafeRemovalPath("/Users/alice/Library/Application Support/Unswitch", { platform: "darwin", home: "/Users/alice" }), true);
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-upd-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    // Build real fixture release tarballs.
+    const pkgSrc = path.join(dir, "pkg-src");
+    fs.mkdirSync(pkgSrc, { recursive: true });
+    fs.writeFileSync(path.join(pkgSrc, "package.json"), JSON.stringify({ name: "unswitch", version: "0.2.0" }));
+    fs.mkdirSync(path.join(pkgSrc, "cli"), { recursive: true });
+    fs.writeFileSync(path.join(pkgSrc, "cli/unswitch.mjs"), "// fixture v0.2.0\n");
+
+    const guestSrc = path.join(dir, "guest-src", "linux-x64");
+    fs.mkdirSync(guestSrc, { recursive: true });
+    fs.writeFileSync(path.join(guestSrc, "release.json"), JSON.stringify({ version: "0.2.0" }));
+
+    const appTgz = path.join(dir, "unswitch-app-v0.2.0.tar.gz");
+    const guestTgz = path.join(dir, "unswitch-guest-linux-x64.tar.gz");
+    execFileSync("tar", ["-czf", appTgz, "-C", pkgSrc, "."]);
+    execFileSync("tar", ["-czf", guestTgz, "-C", path.join(dir, "guest-src"), "."]);
+
+    const sha = (f) => createHash("sha256").update(fs.readFileSync(f)).digest("hex");
+    const appSha = sha(appTgz);
+    const guestSha = sha(guestTgz);
+    assert.equal(verifyFileSha256(appTgz, appSha), appSha);
+
+    let corruptMode = false;
+    const srv = http.createServer((req, res) => {
+      if (req.url === "/release-manifest.json") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({
+          version: "0.2.0",
+          releaseUrl: "https://github.com/unswitch-agent/unswitch/releases/tag/v0.2.0",
+          assets: {
+            app: { file: "unswitch-app-v0.2.0.tar.gz", sha256: appSha },
+            "guest-linux-x64": { file: "unswitch-guest-linux-x64.tar.gz", sha256: guestSha },
+          },
+        }));
+        return;
+      }
+      if (req.url === "/SHA256SUMS.txt") {
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.end(`${appSha}  unswitch-app-v0.2.0.tar.gz\n${guestSha}  unswitch-guest-linux-x64.tar.gz\n`);
+        return;
+      }
+      if (req.url === "/unswitch-app-v0.2.0.tar.gz") {
+        const bytes = fs.readFileSync(appTgz);
+        if (corruptMode) bytes[0] ^= 0xff;
+        res.writeHead(200);
+        res.end(bytes);
+        return;
+      }
+      if (req.url === "/unswitch-guest-linux-x64.tar.gz") {
+        res.writeHead(200);
+        res.end(fs.readFileSync(guestTgz));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
+    t.after(() => {
+      srv.closeAllConnections?.();
+      srv.close();
+    });
+    const port = srv.address().port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    const installRoot = path.join(dir, "install");
+    const prevDir = path.join(installRoot, "releases", "0.1.0");
+    fs.mkdirSync(prevDir, { recursive: true });
+    fs.symlinkSync(prevDir, path.join(installRoot, "current"));
+
+    // 1. Corrupt download fails closed before modifying `current`.
+    corruptMode = true;
+    await assert.rejects(
+      () => performUpdate({
+        installRoot,
+        currentVersion: "0.1.0",
+        manifestBaseUrl: baseUrl,
+        allowLoopbackForTest: true,
+        platform: "linux",
+        arch: "x64",
+        skipNpmInstall: true,
+        skipIconRefresh: true,
+      }),
+      /SHA-256 verification failed/,
+    );
+    assert.equal(fs.realpathSync(path.join(installRoot, "current")), fs.realpathSync(prevDir));
+
+    // 2. Valid download atomically swaps `current` to 0.2.0 and preserves 0.1.0 for rollback.
+    corruptMode = false;
+    const out = await performUpdate({
+      installRoot,
+      currentVersion: "0.1.0",
+      manifestBaseUrl: baseUrl,
+      allowLoopbackForTest: true,
+      platform: "linux",
+      arch: "x64",
+      skipNpmInstall: true,
+      skipIconRefresh: true,
+    });
+    assert.equal(out.updated, true);
+    assert.equal(out.latestVersion, "0.2.0");
+    assert.equal(fs.realpathSync(path.join(installRoot, "current")), fs.realpathSync(path.join(installRoot, "releases", "0.2.0")));
+    assert.equal(fs.existsSync(prevDir), true);
+    assert.equal(fs.existsSync(path.join(installRoot, "current/server/guest/build/linux-x64/release.json")), true);
+    // 3. Managed WSL mode skips extracting `guest-linux-*` into user-writable `releases/`.
+    const wslInstallRoot = path.join(dir, "wsl-install");
+    const wslOut = await performUpdate({
+      installRoot: wslInstallRoot,
+      currentVersion: "0.1.0",
+      manifestBaseUrl: baseUrl,
+      allowLoopbackForTest: true,
+      platform: "linux",
+      arch: "x64",
+      managedWsl: true,
+      skipNpmInstall: true,
+      skipIconRefresh: true,
+    });
+    assert.equal(wslOut.updated, true);
+    assert.equal(fs.existsSync(path.join(wslInstallRoot, "current/server/guest/build/linux-x64/release.json")), false);
+  });
+
+  it("validates installer script syntax and creates isolated Linux/macOS app icons cleanly", { timeout: 45_000 }, (t) => {
+    execFileSync("sh", ["-n", path.join(REPO_ROOT, "install.sh")]);
+    execFileSync("sh", ["-n", path.join(REPO_ROOT, "packaging/windows/unswitch-wsl-start")]);
+    execFileSync("bash", ["-n", path.join(REPO_ROOT, "packaging/mac/bundle-lib.sh")]);
+    execFileSync("bash", ["-n", path.join(REPO_ROOT, "packaging/mac/install-icon.sh")]);
+    execFileSync("bash", ["-n", path.join(REPO_ROOT, "packaging/linux/install-icon.sh")]);
+    execFileSync("bash", ["-n", path.join(REPO_ROOT, "packaging/windows/build-wsl-runtime.sh")]);
+
+    // Linux desktop entry & icon creation in temp HOME (including spaces and % escaping)
+    const linuxHome = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-lin-icon-"));
+    t.after(() => fs.rmSync(linuxHome, { recursive: true, force: true }));
+    execFileSync("bash", [path.join(REPO_ROOT, "packaging/linux/install-icon.sh"), path.join(linuxHome, ".local/lib/unswitch"), "/usr/local/bin/unswitch"], {
+      env: { ...process.env, HOME: linuxHome, XDG_DATA_HOME: path.join(linuxHome, ".local/share"), UNSWITCH_SKIP_BWRAP_CHECK: "1" },
+    });
+    const desktop = fs.readFileSync(path.join(linuxHome, ".local/share/applications/unswitch.desktop"), "utf8");
+    assert.match(desktop, /Exec="\/usr\/local\/bin\/unswitch" open/);
+    assert.match(desktop, /StartupWMClass=unswitch/);
+    assert.match(desktop, /Icon=unswitch/);
+
+    if (process.platform === "darwin") {
+      // macOS non-swiftc shell fallback check + plutil + Info.plist + install-root.txt
+      const macHome = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-mac-icon-"));
+      t.after(() => fs.rmSync(macHome, { recursive: true, force: true }));
+      const instRoot = path.join(macHome, "install");
+      const appDest = path.join(macHome, "Applications/Unswitch.app");
+      fs.mkdirSync(instRoot, { recursive: true });
+      execFileSync("bash", [path.join(REPO_ROOT, "packaging/mac/install-icon.sh"), instRoot, appDest], {
+        env: { ...process.env, HOME: macHome, UNSWITCH_SKIP_SWIFTC: "1", UNSWITCH_BIN_PATH: "/tmp/unswitch-cli" },
+      });
+      assert.equal(fs.existsSync(path.join(appDest, "Contents/MacOS/Unswitch")), true);
+      assert.equal(fs.existsSync(path.join(appDest, "Contents/Resources/install-root.txt")), true);
+      assert.equal(fs.readFileSync(path.join(appDest, "Contents/Resources/install-root.txt"), "utf8").split("\n")[0], instRoot);
+      assert.match(fs.readFileSync(path.join(appDest, "Contents/MacOS/Unswitch"), "utf8"), /exec '\/tmp\/unswitch-cli' open/);
+
+      // Auto-destination prefers writable UNSWITCH_SYSTEM_APPS_DIR (/Applications) and cleans stale ~/Applications CLI bundle
+      const sysAppsWritable = path.join(macHome, "SysAppsWritable");
+      fs.mkdirSync(sysAppsWritable, { recursive: true });
+      execFileSync("bash", [path.join(REPO_ROOT, "packaging/mac/install-icon.sh"), instRoot], {
+        env: { ...process.env, HOME: macHome, UNSWITCH_SYSTEM_APPS_DIR: sysAppsWritable, UNSWITCH_SKIP_SWIFTC: "1", UNSWITCH_BIN_PATH: "/tmp/unswitch-cli" },
+      });
+      assert.equal(fs.existsSync(path.join(sysAppsWritable, "Unswitch.app/Contents/MacOS/Unswitch")), true);
+      assert.equal(fs.existsSync(appDest), false, "stale CLI-managed ~/Applications/Unswitch.app should be cleaned up when /Applications succeeds");
+      assert.equal(macAppPath(macHome, sysAppsWritable), path.join(sysAppsWritable, "Unswitch.app"));
+
+      // Read-only system Applications directory falls back cleanly to ~/Applications/Unswitch.app
+      const sysAppsReadOnly = path.join(macHome, "SysAppsReadOnly");
+      fs.mkdirSync(sysAppsReadOnly, { recursive: true });
+      fs.chmodSync(sysAppsReadOnly, 0o555);
+      t.after(() => {
+        try { fs.chmodSync(sysAppsReadOnly, 0o755); } catch {}
+      });
+      execFileSync("bash", [path.join(REPO_ROOT, "packaging/mac/install-icon.sh"), instRoot], {
+        env: { ...process.env, HOME: macHome, UNSWITCH_SYSTEM_APPS_DIR: sysAppsReadOnly, UNSWITCH_SKIP_SWIFTC: "1", UNSWITCH_BIN_PATH: "/tmp/unswitch-cli" },
+      });
+      assert.equal(fs.existsSync(path.join(appDest, "Contents/MacOS/Unswitch")), true);
+      assert.equal(macAppPath(macHome, sysAppsReadOnly), appDest);
+      const plist = fs.readFileSync(path.join(appDest, "Contents/Info.plist"), "utf8");
+      assert.equal(plist.includes("LSUIElement"), false, "Info.plist must not hide Unswitch from the macOS Dock");
+      assert.match(plist, /NSInputMonitoringUsageDescription/);
+      assert.match(plist, /NSAccessibilityUsageDescription/);
+      assert.match(plist, /NSScreenCaptureUsageDescription/);
+      assert.match(plist, /NSAppleEventsUsageDescription/);
+
+      // removeMacAppIcons removes both system and home copies cleanly
+      const removedRes = removeMacAppIcons({ home: macHome, systemAppsDir: sysAppsWritable });
+      assert.equal(removedRes.notRemoved.length, 0);
+      assert.equal(fs.existsSync(path.join(sysAppsWritable, "Unswitch.app")), false);
+      assert.equal(fs.existsSync(appDest), false);
+
+      // Compile real Launcher.swift + LauncherProof.swift with current macOS SDK to guarantee zero build regressions.
+      const compiledBin = path.join(macHome, "UnswitchCompiled");
+      const moduleCache = path.join(macHome, "module-cache");
+      fs.mkdirSync(moduleCache, { recursive: true });
+      const target = process.arch === "arm64" ? "arm64-apple-macos14.0" : "x86_64-apple-macos14.0";
+      execFileSync(
+        "swiftc",
+        ["-O", "-target", target, "-module-cache-path", moduleCache, "-o", compiledBin, path.join(REPO_ROOT, "packaging/mac/Launcher.swift"), path.join(REPO_ROOT, "packaging/mac/LauncherProof.swift"), "-framework", "AppKit", "-framework", "ApplicationServices"],
+        { stdio: "pipe" },
+      );
+      assert.equal(fs.existsSync(compiledBin), true);
+
+      // Compile and run LauncherProofChecks.swift against LauncherProof.swift.
+      const proofBin = path.join(macHome, "LauncherProofChecks");
+      execFileSync(
+        "swiftc",
+        ["-O", "-target", target, "-module-cache-path", moduleCache, "-o", proofBin, path.join(REPO_ROOT, "tests/LauncherProofChecks.swift"), path.join(REPO_ROOT, "packaging/mac/LauncherProof.swift")],
+        { stdio: "pipe" },
+      );
+      execFileSync(proofBin, [], { stdio: "pipe" });
+    }
+
+    const buildSh = fs.readFileSync(path.join(REPO_ROOT, "packaging/mac/build.sh"), "utf8");
+    const bundleLib = fs.readFileSync(path.join(REPO_ROOT, "packaging/mac/bundle-lib.sh"), "utf8");
+    assert.match(buildSh, /bundle-lib\.sh/);
+    assert.match(buildSh, /--identifier com\.unswitch\.qemu/);
+    assert.equal(bundleLib.includes("LSUIElement"), false, "bundle-lib.sh Info.plist must not set LSUIElement");
+    assert.match(bundleLib, /NSInputMonitoringUsageDescription/);
+    assert.match(bundleLib, /NSAppleEventsUsageDescription/);
+    const launcherSwift = fs.readFileSync(path.join(REPO_ROOT, "packaging/mac/Launcher.swift"), "utf8");
+    assert.match(launcherSwift, /SO_REUSEADDR/);
+    assert.match(launcherSwift, /applicationDockMenu/);
+    assert.match(launcherSwift, /Generate Pairing Link…/);
+    assert.match(launcherSwift, /org\.nspasteboard\.ConcealedType/);
+    assert.match(launcherSwift, /org\.nspasteboard\.TransientType/);
+    assert.match(launcherSwift, /trustedMacNodeBinaryPath/);
+    assert.equal(launcherSwift.includes("legacyPortFile"), false);
+  });
+
+  it("S5: keeps pairing credentials out of browser argv across OSes and reads hasSessions on check", async (t) => {
+    const token = "b".repeat(64);
+    const pairUrl = `http://localhost:8787/#k=${token}`;
+    const tmpHandoff = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-pair-handoff-"));
+    t.after(() => fs.rmSync(tmpHandoff, { recursive: true, force: true }));
+    const handoffDir = path.join(tmpHandoff, "pair");
+
+    const macChrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+    const linChrome = "/usr/bin/google-chrome";
+    const winEdge = "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
+
+    const matrix = [
+      { platform: "darwin", mode: "app", existsSync: (p) => p === macChrome, expectedCmd: macChrome, expectedKind: "chromium-pair" },
+      { platform: "darwin", mode: "default", existsSync: (p) => p === macChrome, expectedCmd: "/usr/bin/open", expectedKind: "default-pair" },
+      { platform: "linux", mode: "app", whichSync: () => linChrome, expectedCmd: linChrome, expectedKind: "chromium-pair" },
+      { platform: "linux", mode: "default", whichSync: () => linChrome, expectedCmd: "xdg-open", expectedKind: "default-pair" },
+      {
+        platform: "win32",
+        mode: "app",
+        env: { ProgramFiles: "C:\\Program Files", "ProgramFiles(x86)": "C:\\Program Files (x86)" },
+        existsSync: (p) => p === winEdge,
+        expectedCmd: winEdge,
+        expectedKind: "chromium-pair",
+      },
+      {
+        platform: "win32",
+        mode: "default",
+        env: { ProgramFiles: "C:\\Program Files", "ProgramFiles(x86)": "C:\\Program Files (x86)" },
+        existsSync: (p) => p === winEdge,
+        expectedCmd: "cmd.exe",
+        expectedKind: "default-pair",
+      },
+    ];
+
+    for (const entry of matrix) {
+      const recorded = [];
+      const res = openBrowserWindow(pairUrl, {
+        ...entry,
+        handoffDir,
+        applyWinAcl: false,
+        handoffTtlMs: 0,
+        spawnFn: (command, args) => {
+          recorded.push({ command, args });
+          return { on() {}, unref() {} };
+        },
+      });
+      assert.equal(res.kind, entry.expectedKind);
+      assert.equal(recorded.length, 1);
+      assert.equal(recorded[0].command, entry.expectedCmd);
+      assert.equal(recorded[0].args.some((a) => a.includes(token)), false, "token must never appear in browser argv");
+      assert.equal(recorded[0].args.some((a) => a.startsWith("--app=")), false, "never open handoff HTML with --app=file://");
+      const fileArg = recorded[0].args.find((a) => a.startsWith("file://"));
+      assert.ok(fileArg, "pairing launch must pass file:// handoff path");
+      assert.ok(res.handoffFilePath && fs.existsSync(res.handoffFilePath));
+      if (process.platform !== "win32") {
+        assert.equal(fs.statSync(handoffDir).mode & 0o777, 0o700);
+        assert.equal(fs.statSync(res.handoffFilePath).mode & 0o777, 0o600);
+      }
+      const html = fs.readFileSync(res.handoffFilePath, "utf8");
+      assert.match(html, /<meta name="referrer" content="no-referrer">/);
+      assert.ok(html.includes(pairUrl));
+      res.cleanup();
+      assert.equal(fs.existsSync(res.handoffFilePath), false);
+    }
+
+    // callLauncherCheck returns hasSessions accurately with verified HMAC
+    const secret = "s".repeat(64);
+    let nextHasSessions = true;
+    const srv = http.createServer((req, res) => {
+      const chunks = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        const proof = hmacSha256Hex(secret, `ok:${body.nonce}`);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: true, hasSessions: nextHasSessions, proof }));
+      });
+    });
+    await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+    t.after(() => {
+      srv.closeAllConnections?.();
+      srv.close();
+    });
+    const port = srv.address().port;
+    assert.deepEqual(await callLauncherCheck(port, secret), { ok: true, hasSessions: true });
+    nextHasSessions = false;
+    assert.deepEqual(await callLauncherCheck(port, secret), { ok: true, hasSessions: false });
+  });
+
+  it("C4/I3/I4/I5/I1/I2/S11/DD4: covers SemVer prereleases, install.sh atomic upgrade & rerun, PID-verified stop, stage-before-stop rollback, macOS sealed icon layout, Windows/WSL scripts, and release workflow", async (t) => {
+    // 1. C4 + DD4: SemVer 2.0.0 numeric prerelease ordering (single shared implementation)
+    const { compareSemver: compareShared, parseSemver, isValidReleaseVersion } = await import("../shared/release-policy.mjs");
+    for (const fn of [compareSemver, compareShared]) {
+      assert.equal(fn("1.0.0-rc.2", "1.0.0-rc.10"), -1);
+      assert.equal(fn("1.0.0-rc.10", "1.0.0-rc.2"), 1);
+      assert.equal(fn("1.0.0-2", "1.0.0-10"), -1);
+      assert.equal(fn("1.0.0-alpha", "1.0.0-alpha.1"), -1);
+      assert.equal(fn("1.0.0-alpha.1", "1.0.0-alpha.beta"), -1);
+      assert.equal(fn("1.0.0-alpha.beta", "1.0.0-beta"), -1);
+      assert.equal(fn("1.0.0-beta", "1.0.0-rc.1"), -1);
+      assert.equal(fn("1.0.0-rc.1", "1.0.0"), -1);
+      assert.equal(fn("1.0.0+build.1", "1.0.0+build.2"), 0);
+    }
+    assert.ok(parseSemver("v1.2.3-rc.10+meta")?.pre.includes("10"));
+    assert.equal(isValidReleaseVersion("1.2.3-rc.10"), true);
+    assert.equal(isValidReleaseVersion("1.2.3;id"), false);
+
+    // 2. I5: PID ownership verification before fallback stop
+    assert.deepEqual(verifyRuntimePidOwner(1), { owned: false });
+    assert.deepEqual(verifyRuntimePidOwner(99999, { platform: "linux", expectedUid: 1000, execFileSync: () => "1000 99999 /usr/bin/python3 -m http.server\n" }), { owned: false });
+    assert.deepEqual(verifyRuntimePidOwner(99999, { platform: "linux", expectedUid: 1000, execFileSync: () => "0 99999 /usr/bin/node /opt/unswitch/app/current/server/boot.mjs\n" }), { owned: false });
+    assert.deepEqual(verifyRuntimePidOwner(4242, { platform: "darwin", expectedUid: 501, execFileSync: () => "501 4242 /usr/local/bin/node --disable-sigusr1 server/boot.mjs\n" }), { owned: true, pgid: 4242, isGroupLeader: true });
+    assert.deepEqual(verifyRuntimePidOwner(4242, { platform: "darwin", expectedUid: 501, execFileSync: () => "501 1000 /usr/local/bin/node --disable-sigusr1 server/boot.mjs\n" }), { owned: true, pgid: 1000, isGroupLeader: false });
+
+    // 3. I5: stage-before-stop update skips stop on network failure and keeps current intact on --force same-version
+    const updTmp = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-i5-"));
+    t.after(() => fs.rmSync(updTmp, { recursive: true, force: true }));
+    let beforePublishCalls = 0;
+    const updRoot = path.join(updTmp, "root");
+    const rel010 = path.join(updRoot, "releases", "0.1.0");
+    fs.mkdirSync(rel010, { recursive: true });
+    fs.symlinkSync(rel010, path.join(updRoot, "current"));
+    await assert.rejects(
+      () =>
+        performUpdate({
+          installRoot: updRoot,
+          currentVersion: "0.1.0",
+          manifestBaseUrl: "http://127.0.0.1:1/missing",
+          allowLoopbackForTest: true,
+          platform: "linux",
+          arch: "x64",
+          skipNpmInstall: true,
+          skipIconRefresh: true,
+          onBeforePublish: () => {
+            beforePublishCalls++;
+          },
+        }),
+    );
+    assert.equal(beforePublishCalls, 0, "failed update must never stop a running instance before staging completes");
+
+    // 4. I3: Real install.sh two-release upgrade + same-version rerun atomically swaps current
+    if (process.platform === "darwin" || process.platform === "linux") {
+      const shTmp = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-i3-"));
+      t.after(() => fs.rmSync(shTmp, { recursive: true, force: true }));
+      const plat = process.platform;
+      const arch = process.arch;
+      const mkRel = (ver) => {
+        const relBase = path.join(shTmp, `rel-${ver}`);
+        const appSrc = path.join(shTmp, `src-app-${ver}`);
+        const guestSrc = path.join(shTmp, `src-guest-${ver}`, `${plat}-${arch}`);
+        fs.mkdirSync(path.join(appSrc, "cli"), { recursive: true });
+        fs.mkdirSync(path.join(appSrc, "shared"), { recursive: true });
+        fs.mkdirSync(guestSrc, { recursive: true });
+        fs.mkdirSync(relBase, { recursive: true });
+        fs.writeFileSync(path.join(appSrc, "package.json"), JSON.stringify({ name: "unswitch", version: ver }));
+        fs.writeFileSync(path.join(appSrc, "cli/unswitch.mjs"), `// ${ver}\n`);
+        fs.copyFileSync(path.join(REPO_ROOT, "shared/release-policy.mjs"), path.join(appSrc, "shared/release-policy.mjs"));
+        fs.writeFileSync(path.join(guestSrc, "release.json"), JSON.stringify({ version: ver }));
+        const appTgz = path.join(relBase, `unswitch-app-v${ver}.tar.gz`);
+        const guestTgz = path.join(relBase, `unswitch-guest-${plat}-${arch}.tar.gz`);
+        execFileSync("tar", ["-czf", appTgz, "-C", appSrc, "."]);
+        execFileSync("tar", ["-czf", guestTgz, "-C", path.join(shTmp, `src-guest-${ver}`), "."]);
+        const sha = (p) => createHash("sha256").update(fs.readFileSync(p)).digest("hex");
+        const sums = `${sha(appTgz)}  ${path.basename(appTgz)}\n${sha(guestTgz)}  ${path.basename(guestTgz)}\n`;
+        fs.writeFileSync(path.join(relBase, "SHA256SUMS.txt"), sums);
+        fs.writeFileSync(
+          path.join(relBase, "release-manifest.json"),
+          JSON.stringify({
+            version: ver,
+            assets: {
+              app: { file: path.basename(appTgz), sha256: sha(appTgz) },
+              [`guest-${plat}-${arch}`]: { file: path.basename(guestTgz), sha256: sha(guestTgz) },
+            },
+          }),
+        );
+        return relBase;
+      };
+      const base1 = mkRel("0.1.0");
+      const base2 = mkRel("0.2.0");
+      const instRoot = path.join(shTmp, "home/.local/lib/unswitch");
+      const shEnv = {
+        ...process.env,
+        HOME: path.join(shTmp, "home"),
+        PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+      };
+      execFileSync("sh", [path.join(REPO_ROOT, "install.sh"), "--no-icon", "--dir", instRoot, "--release-base", base1], { env: shEnv });
+      assert.equal(fs.realpathSync(path.join(instRoot, "current")), fs.realpathSync(path.join(instRoot, "releases/0.1.0")));
+      execFileSync("sh", [path.join(REPO_ROOT, "install.sh"), "--no-icon", "--dir", instRoot, "--release-base", base2], { env: shEnv });
+      assert.equal(fs.realpathSync(path.join(instRoot, "current")), fs.realpathSync(path.join(instRoot, "releases/0.2.0")));
+      assert.equal(JSON.parse(fs.readFileSync(path.join(instRoot, "release.json"), "utf8")).version, "0.2.0");
+      // Same-version rerun keeps valid target and updates link atomically
+      execFileSync("sh", [path.join(REPO_ROOT, "install.sh"), "--no-icon", "--dir", instRoot, "--release-base", base2], { env: shEnv });
+      assert.equal(JSON.parse(fs.readFileSync(path.join(instRoot, "current/package.json"), "utf8")).version, "0.2.0");
+
+      // Piped execution via stdin (matching curl ... | sh from GitHub) installs cleanly
+      const pipedInstRoot = path.join(shTmp, "home-piped/.local/lib/unswitch");
+      execFileSync("sh", ["-s", "--", "--no-icon", "--dir", pipedInstRoot, "--release-base", base1], {
+        input: fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8"),
+        env: { ...shEnv, HOME: path.join(shTmp, "home-piped") },
+      });
+      assert.equal(fs.realpathSync(path.join(pipedInstRoot, "current")), fs.realpathSync(path.join(pipedInstRoot, "releases/0.1.0")));
+    }
+
+    // 5. I4: Per-user macOS install-icon.sh seals helpers inside .app and passes codesign --verify --strict
+    if (process.platform === "darwin") {
+      const iconTmp = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-i4-"));
+      t.after(() => fs.rmSync(iconTmp, { recursive: true, force: true }));
+      const instRoot = path.join(iconTmp, "install");
+      const curDir = path.join(instRoot, "current");
+      const appDest = path.join(iconTmp, "Unswitch.app");
+      fs.mkdirSync(path.join(curDir, "packaging/mac"), { recursive: true });
+      fs.mkdirSync(path.join(curDir, "public"), { recursive: true });
+      fs.mkdirSync(path.join(curDir, "plugins/fastforward/native"), { recursive: true });
+      fs.mkdirSync(path.join(curDir, "server/disclosure/build"), { recursive: true });
+      fs.mkdirSync(path.join(curDir, "server/local-llm/build"), { recursive: true });
+      fs.writeFileSync(path.join(curDir, "package.json"), JSON.stringify({ name: "unswitch", version: "0.2.0" }));
+      fs.copyFileSync(path.join(REPO_ROOT, "packaging/mac/Launcher.swift"), path.join(curDir, "packaging/mac/Launcher.swift"));
+      fs.copyFileSync(path.join(REPO_ROOT, "packaging/mac/LauncherProof.swift"), path.join(curDir, "packaging/mac/LauncherProof.swift"));
+      fs.copyFileSync(path.join(REPO_ROOT, "public/logo-symbol.png"), path.join(curDir, "public/logo-symbol.png"));
+      // Minimal valid Swift observer + compiled stub helper executables for sealing test
+      fs.writeFileSync(path.join(curDir, "plugins/fastforward/native/Main.swift"), "_ = 0\n");
+      const revBin = path.join(curDir, "server/disclosure/build/disclosure-reviewer");
+      const llmBin = path.join(curDir, "server/local-llm/build/llama-server");
+      const stubSrc = path.join(iconTmp, "stub.swift");
+      fs.writeFileSync(stubSrc, "_ = 0\n");
+      execFileSync("swiftc", [stubSrc, "-o", revBin]);
+      fs.copyFileSync(revBin, llmBin);
+      fs.chmodSync(revBin, 0o755);
+      fs.chmodSync(llmBin, 0o755);
+
+      const iconEnv = { ...process.env, HOME: iconTmp };
+      delete iconEnv.UNSWITCH_DATA_DIR;
+      delete iconEnv.UNSWITCH_LOCAL_SIGNING_DIR;
+
+      execFileSync("bash", [path.join(REPO_ROOT, "packaging/mac/install-icon.sh"), instRoot, appDest], {
+        env: iconEnv,
+      });
+      execFileSync("codesign", ["--verify", "--strict", appDest]);
+      assert.equal(fs.existsSync(path.join(appDest, "Contents/Resources/runtime/unswitch-observer")), true);
+      assert.equal(fs.existsSync(path.join(appDest, "Contents/Resources/observer.sha256")), true);
+      assert.equal(fs.existsSync(path.join(appDest, "Contents/Resources/disclosure-reviewer.sha256")), true);
+      assert.equal(fs.existsSync(path.join(appDest, "Contents/Resources/local-llm.sha256")), true);
+      assert.equal(fs.existsSync(path.join(appDest, "Contents/Resources/bundle-inputs.sha256")), true);
+      assert.equal(fs.existsSync(path.join(appDest, "Contents/Resources/app/server/disclosure/build/disclosure-reviewer")), true);
+      assert.equal(fs.existsSync(path.join(appDest, "Contents/Resources/app/server/local-llm/build/llama-server")), true);
+
+      // Re-running with identical inputs preserves the existing bundle CDHash (keeps macOS TCC grants intact).
+      const readCodesignMeta = async (bundle) => {
+        const { execFile } = await import("node:child_process");
+        const { promisify } = await import("node:util");
+        const execAsync = promisify(execFile);
+        const { stderr } = await execAsync("codesign", ["-dvvv", bundle], { encoding: "utf8" });
+        const { stdout: reqOut } = await execAsync("codesign", ["-d", "-r", "-", bundle], { encoding: "utf8" });
+        const cdMatch = /^CDHash=(.+)$/m.exec(stderr);
+        const drMatch = /^designated => (.+)$/m.exec(reqOut);
+        assert.ok(cdMatch, "Expected CDHash from codesign");
+        return {
+          cdhash: cdMatch[1].trim(),
+          designatedReq: drMatch ? drMatch[1].trim() : "",
+          isAdHoc: /^Signature=adhoc$/m.test(stderr),
+          authority: (/^Authority=(.+)$/m.exec(stderr)?.[1] ?? "").trim(),
+        };
+      };
+      const metaBefore = await readCodesignMeta(appDest);
+      const obsMetaBefore = await readCodesignMeta(path.join(appDest, "Contents/Resources/runtime/unswitch-observer"));
+      // Persistent local signing produces a certificate-pinned Designated Requirement (never cdhash-only ad-hoc)
+      // so macOS TCC preserves Accessibility / Input Monitoring / Screen Recording across updates and reinstalls.
+      assert.equal(metaBefore.isAdHoc, false, "macOS install-icon.sh should sign with persistent local identity, not ad-hoc");
+      assert.equal(metaBefore.authority, "Unswitch Local Signing");
+      assert.match(
+        metaBefore.designatedReq,
+        /^identifier "com\.unswitch\.app" and certificate leaf = H"[a-f0-9]{40}"$/,
+      );
+      assert.match(
+        obsMetaBefore.designatedReq,
+        /^identifier "com\.unswitch\.observer" and certificate leaf = H"[a-f0-9]{40}"$/,
+      );
+      const signingDir = path.join(iconTmp, "Library", "Application Support", "Unswitch", "broker-private", "signing");
+      assert.equal(fs.statSync(signingDir).mode & 0o777, 0o700);
+      assert.equal(fs.statSync(path.join(signingDir, "unswitch-local-signing.keychain-db")).mode & 0o777, 0o600);
+      assert.equal(fs.statSync(path.join(signingDir, "keychain.pass")).mode & 0o777, 0o600);
+      assert.equal(fs.statSync(path.join(signingDir, "cert.sha1")).mode & 0o777, 0o600);
+
+      const rerunOut = execFileSync("bash", [path.join(REPO_ROOT, "packaging/mac/install-icon.sh"), instRoot, appDest], {
+        env: iconEnv,
+        encoding: "utf8",
+      });
+      assert.match(rerunOut, /preserving macOS permissions/);
+      assert.equal((await readCodesignMeta(appDest)).cdhash, metaBefore.cdhash);
+
+      // Upgrading version + modifying Main.swift rebuilds with a new CDHash, while keeping the
+      // EXACT SAME Designated Requirement so macOS TCC grants remain valid without re-adding.
+      fs.writeFileSync(path.join(curDir, "package.json"), JSON.stringify({ name: "unswitch", version: "0.3.0" }));
+      fs.writeFileSync(path.join(curDir, "plugins/fastforward/native/Main.swift"), "_ = 1\n");
+      const upgradeOut = execFileSync("bash", [path.join(REPO_ROOT, "packaging/mac/install-icon.sh"), instRoot, appDest], {
+        env: iconEnv,
+        encoding: "utf8",
+      });
+      assert.match(upgradeOut, /macOS permissions preserved/);
+      execFileSync("codesign", ["--verify", "--strict", appDest]);
+      execFileSync("codesign", ["--verify", "--strict", "-R", `=${metaBefore.designatedReq}`, appDest]);
+      execFileSync("codesign", [
+        "--verify",
+        "--strict",
+        "-R",
+        `=${obsMetaBefore.designatedReq}`,
+        path.join(appDest, "Contents/Resources/runtime/unswitch-observer"),
+      ]);
+      const metaAfter = await readCodesignMeta(appDest);
+      const obsMetaAfter = await readCodesignMeta(path.join(appDest, "Contents/Resources/runtime/unswitch-observer"));
+      assert.notEqual(metaAfter.cdhash, metaBefore.cdhash);
+      assert.equal(metaAfter.designatedReq, metaBefore.designatedReq);
+      assert.equal(obsMetaAfter.designatedReq, obsMetaBefore.designatedReq);
+
+      // Upgrading an older ad-hoc bundle to persistent local signing prints the one-time migration notice.
+      const legacyApp = path.join(iconTmp, "UnswitchLegacy.app");
+      execFileSync("bash", [path.join(REPO_ROOT, "packaging/mac/install-icon.sh"), instRoot, legacyApp], {
+        env: { ...iconEnv, UNSWITCH_DISABLE_LOCAL_SIGNING: "1" },
+      });
+      assert.equal((await readCodesignMeta(legacyApp)).isAdHoc, true);
+      const migratedOut = execFileSync("bash", [path.join(REPO_ROOT, "packaging/mac/install-icon.sh"), instRoot, legacyApp], {
+        env: iconEnv,
+        encoding: "utf8",
+      });
+      assert.match(migratedOut, /upgraded to a persistent local signing identity/i);
+      assert.equal((await readCodesignMeta(legacyApp)).designatedReq, metaBefore.designatedReq);
+
+      // Shell fallback sets UNSWITCH_FROM_APP_WRAPPER=1
+      const fallbackApp = path.join(iconTmp, "UnswitchFallback.app");
+      execFileSync("bash", [path.join(REPO_ROOT, "packaging/mac/install-icon.sh"), instRoot, fallbackApp], {
+        env: { ...iconEnv, UNSWITCH_SKIP_SWIFTC: "1", UNSWITCH_BIN_PATH: "/tmp/unswitch" },
+      });
+      assert.match(fs.readFileSync(path.join(fallbackApp, "Contents/MacOS/Unswitch"), "utf8"), /UNSWITCH_FROM_APP_WRAPPER=1/);
+    }
+
+    // 6. I1/I2/I6 + S11/DD4 static layout & CI release workflow verification
+    const dockerfile = fs.readFileSync(path.join(REPO_ROOT, "packaging/windows/wsl-runtime.Dockerfile"), "utf8");
+    assert.match(dockerfile, /\[automount\]' 'enabled=false'/);
+    assert.match(dockerfile, /\[interop\]' 'enabled=false'/);
+
+    const buildWsl = fs.readFileSync(path.join(REPO_ROOT, "packaging/windows/build-wsl-runtime.sh"), "utf8");
+    assert.match(buildWsl, /\[automount\].*enabled=false/s);
+
+    const installPs1 = fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8");
+    assert.match(installPs1, /StandardInput\.BaseStream/);
+    assert.equal(/wslpath\s+-u/.test(installPs1), false, "install.ps1 must not depend on wslpath/drvfs mounts");
+    assert.equal(/mkdir -p \/opt\/unswitch\/app\/releases\/"\$relVer"/.test(installPs1), false, "version must be passed as positional arg, not string-interpolated");
+    assert.match(installPs1, /launcher-assets/);
+    assert.match(installPs1, /\$LocalRepo\s*=/);
+    assert.match(installPs1, /\$WslRootfs\s*=/);
+    assert.match(installPs1, /-Version cannot be used with -LocalRepo/);
+    assert.match(installPs1, /--exclude=\.git[\s\S]*--exclude=node_modules[\s\S]*--exclude=\.data-\*[\s\S]*--exclude=\.env/);
+    assert.match(installPs1, /unswitch-wsl-\$arch\.tar\.gz/);
+    assert.match(installPs1, /installMode="\$\{2:-archive\}"/);
+
+    const unswitchPs1 = fs.readFileSync(path.join(REPO_ROOT, "packaging/windows/unswitch.ps1"), "utf8");
+    assert.match(unswitchPs1, /UNSWITCH_HOME=\/opt\/unswitch\/app/);
+    assert.match(unswitchPs1, /finally\s*\{[\s\S]*Start-Process/i);
+    assert.match(unswitchPs1, /launcher-assets/);
+
+    const wslStart = fs.readFileSync(path.join(REPO_ROOT, "packaging/windows/unswitch-wsl-start"), "utf8");
+    assert.equal(/\.local\/lib\/unswitch\/current/.test(wslStart), false);
+    assert.equal(installHome("linux", {}, "/home/alex", (p) => p === "/opt/unswitch/app/current/package.json"), "/opt/unswitch/app");
+
+    const releaseYml = fs.readFileSync(path.join(REPO_ROOT, ".github/workflows/release.yml"), "utf8");
+    assert.match(releaseYml, /^permissions:\r?\n\s+contents:\s+read/m);
+    assert.match(releaseYml, /\n  publish:[\s\S]*?\n    permissions:\r?\n      contents:\s+write/);
+    assert.match(releaseYml, /actions\/download-artifact@[a-f0-9]{40}/);
+    assert.match(releaseYml, /cmake --install server\/disclosure\/build\/cmake --prefix .*--component reviewer/);
+    assert.match(releaseYml, /cmake --install server\/local-llm\/build\/cmake --prefix .*--component local-llm/);
+  });
+
+  it("install.ps1 pins local WSL2 bootstrap assets, cleans staging, and parses cleanly", () => {
+    const installPs1 = fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8");
+    const runtimeDockerfile = fs.readFileSync(path.join(REPO_ROOT, "packaging/windows/wsl-runtime.Dockerfile"), "utf8");
+    assert.match(installPs1, /ubuntu-base-24\.04\.5-base-amd64\.tar\.gz/);
+    assert.match(installPs1, /e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86/);
+    assert.match(installPs1, /node-v22\.22\.0-linux-x64\.tar\.xz/);
+    assert.match(installPs1, /9aa8e9d2298ab68c600bd6fb86a6c13bce11a4eca1ba9b39d79fa021755d7c37/);
+    assert.match(installPs1, /install\s+-m\s+0755\s+-o\s+root\s+-g\s+root\s+"\$node_root\/bin\/node"\s+\/usr\/bin\/node/);
+    assert.match(installPs1, /--terminate\s+Unswitch/);
+    assert.match(installPs1, /if\s*\(-not\s+\$needWslImport\)[\s\S]*pkill/);
+    assert.match(installPs1, /if\s*\(\$createdNewWslDistro\)[\s\S]*--unregister\s+Unswitch/);
+    assert.match(installPs1, /\$assetStage\s*=\s*Join-Path\s+\$appData/);
+    assert.match(installPs1, /appendWindowsPath=false/);
+    assert.match(installPs1, /mountFsTab=false/);
+    assert.match(installPs1, /Ensure-WslConfHardened/);
+    assert.match(installPs1, /Assert-WslGondolinReady/);
+    assert.match(runtimeDockerfile, /appendWindowsPath=false/);
+    assert.match(runtimeDockerfile, /mountFsTab=false/);
+    if (process.platform === "win32") {
+      const psExe = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+      execFileSync(
+        psExe,
+        [
+          "-NoProfile",
+          "-Command",
+          `$errors = $null; $tokens = $null; [void][System.Management.Automation.Language.Parser]::ParseFile('${path.join(REPO_ROOT, "install.ps1").replace(/'/g, "''")}', [ref]$tokens, [ref]$errors); if ($errors -and $errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_.ToString() }; exit 1 }`,
+        ],
+        { stdio: "pipe" },
+      );
+    }
+  });
+
+  it("installs directly from a local repository clone (--local-repo) on Unix without invoking git, excludes dev state, and reuses prebuilt helpers", () => {
+    if (process.platform !== "darwin" && process.platform !== "linux") return;
+    const plat = process.platform;
+    const arch = process.arch;
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-local-repo-"));
+    try {
+      const localRepo = path.join(tmp, "local repo checkout");
+      const homeDir = path.join(tmp, "home dir");
+      const instRoot = path.join(tmp, "install root");
+      const poisonBin = path.join(tmp, "poison-bin");
+      fs.mkdirSync(localRepo, { recursive: true });
+      fs.mkdirSync(homeDir, { recursive: true });
+      fs.mkdirSync(poisonBin, { recursive: true });
+
+      const gitPoison = path.join(poisonBin, "git");
+      fs.writeFileSync(gitPoison, "#!/bin/sh\necho 'git must not be called for --local-repo' >&2\nexit 99\n");
+      fs.chmodSync(gitPoison, 0o755);
+
+      // Populate minimal realistic checkout with spaces in path
+      for (const rel of [
+        "cli",
+        "shared",
+        "dist",
+        "public",
+        "server/guest/build/" + plat + "-" + arch,
+        "server/disclosure/build/cmake",
+        "server/local-llm/build/cmake",
+        "packaging/qemu/build/qemu",
+        ".git",
+        ".data-dev",
+        "node_modules",
+      ]) {
+        fs.mkdirSync(path.join(localRepo, rel), { recursive: true });
+      }
+      fs.writeFileSync(path.join(localRepo, "package.json"), JSON.stringify({ name: "unswitch", version: "0.3.0" }));
+      fs.writeFileSync(path.join(localRepo, "cli/unswitch.mjs"), "// local repo cli v1\n");
+      fs.copyFileSync(path.join(REPO_ROOT, "shared/release-policy.mjs"), path.join(localRepo, "shared/release-policy.mjs"));
+      fs.writeFileSync(path.join(localRepo, "dist/index.html"), "<html>v1</html>\n");
+      fs.writeFileSync(path.join(localRepo, ".env.example"), "# sample\n");
+      fs.copyFileSync(path.join(REPO_ROOT, "public/logo-symbol.png"), path.join(localRepo, "public/logo-symbol.png"));
+      fs.writeFileSync(path.join(localRepo, `server/guest/build/${plat}-${arch}/release.json`), JSON.stringify({ version: "0.3.0" }));
+
+      const revBin = path.join(localRepo, "server/disclosure/build/disclosure-reviewer");
+      const llmBin = path.join(localRepo, "server/local-llm/build/llama-server");
+      fs.writeFileSync(revBin, "#!/bin/sh\nexit 0\n");
+      fs.chmodSync(revBin, 0o755);
+      fs.writeFileSync(path.join(localRepo, "server/disclosure/build/llama.cpp-LICENSE"), "MIT\n");
+      fs.writeFileSync(path.join(localRepo, "server/disclosure/build/cmake/intermediate.o"), "obj");
+      fs.writeFileSync(llmBin, "#!/bin/sh\nexit 0\n");
+      fs.chmodSync(llmBin, 0o755);
+      fs.writeFileSync(path.join(localRepo, "server/local-llm/build/llama.cpp-LICENSE"), "MIT\n");
+      fs.writeFileSync(path.join(localRepo, "server/local-llm/build/cmake/intermediate.o"), "obj");
+
+      if (plat === "darwin") {
+        const qemuName = arch === "arm64" ? "qemu-system-aarch64" : "qemu-system-x86_64";
+        const qemuBin = path.join(localRepo, "packaging/qemu/build/qemu", qemuName);
+        fs.writeFileSync(qemuBin, "#!/bin/sh\nexit 0\n");
+        fs.chmodSync(qemuBin, 0o755);
+
+        fs.mkdirSync(path.join(localRepo, "server/guest"), { recursive: true });
+        fs.writeFileSync(
+          path.join(localRepo, "server/guest/verify-qemu.mjs"),
+          [
+            'import fs from "node:fs";',
+            'import path from "node:path";',
+            "export function verifyQemuBundle(bundleDir, { qemuDir } = {}) {",
+            `  if (!bundleDir || !fs.existsSync(path.join(bundleDir, ${JSON.stringify(qemuName)}))) {`,
+            '    throw new Error("Missing qemu binary in " + bundleDir);',
+            "  }",
+            '  if (!qemuDir || !fs.existsSync(path.join(qemuDir, "build.sh"))) {',
+            '    throw new Error("Missing build.sh in " + qemuDir);',
+            "  }",
+            "}",
+            "",
+          ].join("\n"),
+        );
+        const qemuBuildSh = path.join(localRepo, "packaging/qemu/build.sh");
+        fs.writeFileSync(qemuBuildSh, '#!/bin/sh\necho "must not rebuild prebuilt qemu" >&2\nexit 98\n');
+        fs.chmodSync(qemuBuildSh, 0o755);
+      }
+
+      // Sensitive/dev-only files that must never be copied into the installed release
+      fs.writeFileSync(path.join(localRepo, ".git/HEAD"), "ref: refs/heads/main\n");
+      fs.writeFileSync(path.join(localRepo, ".data-dev/state.json"), "{}\n");
+      fs.writeFileSync(path.join(localRepo, ".env"), "UNSWITCH_TEST=secret\n");
+      fs.writeFileSync(path.join(localRepo, "node_modules/ignored.txt"), "skip");
+
+      const shEnv = {
+        ...process.env,
+        HOME: homeDir,
+        PATH: `${poisonBin}:${path.dirname(process.execPath)}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+        UNSWITCH_SKIP_AGENT_DESKTOP: "1",
+      };
+
+      execFileSync(
+        "sh",
+        [path.join(REPO_ROOT, "install.sh"), "--no-icon", "--dir", instRoot, "--local-repo", localRepo],
+        { env: shEnv },
+      );
+
+      const curLink = path.join(instRoot, "current");
+      assert.equal(fs.realpathSync(curLink), fs.realpathSync(path.join(instRoot, "releases/0.3.0")));
+      assert.deepEqual(
+        JSON.parse(fs.readFileSync(path.join(instRoot, "release.json"), "utf8")).version,
+        "0.3.0",
+      );
+      assert.equal(
+        JSON.parse(fs.readFileSync(path.join(instRoot, "release.json"), "utf8")).source,
+        "local-repo",
+      );
+      assert.equal(fs.readFileSync(path.join(curLink, "dist/index.html"), "utf8"), "<html>v1</html>\n");
+      assert.equal(fs.existsSync(path.join(curLink, ".env.example")), true);
+      assert.equal(fs.existsSync(path.join(curLink, `server/guest/build/${plat}-${arch}/release.json`)), true);
+      assert.equal(fs.existsSync(path.join(curLink, "server/disclosure/build/disclosure-reviewer")), true);
+      assert.equal(fs.existsSync(path.join(curLink, "server/disclosure/build/llama.cpp-LICENSE")), true);
+      assert.equal(fs.existsSync(path.join(curLink, "server/local-llm/build/llama-server")), true);
+      if (plat === "darwin") {
+        const qemuName = arch === "arm64" ? "qemu-system-aarch64" : "qemu-system-x86_64";
+        assert.equal(fs.existsSync(path.join(instRoot, "runtime/qemu", qemuName)), true);
+      }
+
+      // Excluded dev/CMake artifacts must be absent
+      assert.equal(fs.existsSync(path.join(curLink, ".git")), false);
+      assert.equal(fs.existsSync(path.join(curLink, ".data-dev")), false);
+      assert.equal(fs.existsSync(path.join(curLink, ".env")), false);
+      assert.equal(fs.existsSync(path.join(curLink, "node_modules/ignored.txt")), false);
+      assert.equal(fs.existsSync(path.join(curLink, "server/disclosure/build/cmake")), false);
+      assert.equal(fs.existsSync(path.join(curLink, "server/local-llm/build/cmake")), false);
+
+      const cliShim = path.join(homeDir, ".local/bin/unswitch");
+      assert.equal(fs.existsSync(cliShim), true);
+      assert.ok((fs.statSync(cliShim).mode & 0o111) !== 0, "CLI shim must be executable");
+      const installShSource = fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8");
+      assert.match(installShSource, /Uninstall:\s+unswitch uninstall/);
+
+      // Modifying the local repo and re-running (even with --from-source) atomically publishes updated content
+      fs.writeFileSync(path.join(localRepo, "cli/unswitch.mjs"), "// local repo cli v2\n");
+      execFileSync(
+        "sh",
+        [path.join(REPO_ROOT, "install.sh"), "--no-icon", "--from-source", "--dir", instRoot, "--local-repo", localRepo],
+        { env: shEnv },
+      );
+      assert.equal(fs.readFileSync(path.join(instRoot, "current/cli/unswitch.mjs"), "utf8"), "// local repo cli v2\n");
+
+      // Error handling cases fail non-zero
+      assert.throws(() =>
+        execFileSync("sh", [path.join(REPO_ROOT, "install.sh"), "--no-icon", "--dir", instRoot, "--local-repo", path.join(tmp, "missing-dir")], { env: shEnv, stdio: "pipe" }),
+      );
+      const nonRepo = path.join(tmp, "empty-dir");
+      fs.mkdirSync(nonRepo);
+      assert.throws(() =>
+        execFileSync("sh", [path.join(REPO_ROOT, "install.sh"), "--no-icon", "--dir", instRoot, "--local-repo", nonRepo], { env: shEnv, stdio: "pipe" }),
+      );
+      assert.throws(() =>
+        execFileSync("sh", [path.join(REPO_ROOT, "install.sh"), "--no-icon", "--dir", instRoot, "--local-repo", localRepo, "--release-base", tmp], { env: shEnv, stdio: "pipe" }),
+      );
+      assert.throws(() =>
+        execFileSync("sh", [path.join(REPO_ROOT, "install.sh"), "--no-icon", "--dir", instRoot, "--local-repo", localRepo, "--version", "0.3.0"], { env: shEnv, stdio: "pipe" }),
+      );
+      assert.throws(() =>
+        execFileSync("sh", [path.join(REPO_ROOT, "install.sh"), "--no-icon", "--dir", path.join(localRepo, "nested-install"), "--local-repo", localRepo], { env: shEnv, stdio: "pipe" }),
+      );
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("resets macOS TCC privacy permissions cleanly on uninstall using validated bundle IDs", () => {
+    const calls = [];
+    const resAll = resetMacPrivacyPermissions({
+      platform: "darwin",
+      execFileSync: (bin, args) => {
+        calls.push([bin, args]);
+        return "";
+      },
+    });
+    assert.deepEqual(MAC_PRIVACY_BUNDLE_IDS, ["com.unswitch.app"]);
+    assert.equal(resAll.attempted, true);
+    assert.deepEqual(resAll.reset, ["com.unswitch.app:All"]);
+    assert.deepEqual(resAll.failed, []);
+    assert.deepEqual(calls, [["/usr/bin/tccutil", ["reset", "All", "com.unswitch.app"]]]);
+
+    // When `reset All` throws, falls back to individual privacy services cleanly.
+    const fbCalls = [];
+    const resFallback = resetMacPrivacyPermissions({
+      platform: "darwin",
+      execFileSync: (bin, args) => {
+        fbCalls.push([bin, args]);
+        if (args[1] === "All" || args[1] === "AppleEvents") throw new Error("tccutil failed");
+        return "";
+      },
+    });
+    assert.equal(resFallback.attempted, true);
+    assert.deepEqual(resFallback.reset, [
+      "com.unswitch.app:Accessibility",
+      "com.unswitch.app:ScreenCapture",
+      "com.unswitch.app:ListenEvent",
+    ]);
+    assert.deepEqual(resFallback.failed, ["com.unswitch.app:AppleEvents"]);
+    assert.equal(fbCalls.length, 1 + MAC_PRIVACY_TCC_SERVICES.length);
+
+    // Non-macOS skips tccutil completely.
+    const linuxCalls = [];
+    assert.deepEqual(
+      resetMacPrivacyPermissions({ platform: "linux", execFileSync: (...a) => linuxCalls.push(a) }),
+      { attempted: false, reset: [], failed: [] },
+    );
+    assert.deepEqual(linuxCalls, []);
+
+    // Rejects empty / malformed bundle IDs so global `tccutil reset All` is impossible.
+    const invalidCalls = [];
+    assert.deepEqual(
+      resetMacPrivacyPermissions({
+        platform: "darwin",
+        bundleIds: ["", "   ", "not-a-bundle", "com.foo..bar", "com.foo;rm -rf /"],
+        execFileSync: (...a) => invalidCalls.push(a),
+      }),
+      { attempted: false, reset: [], failed: [] },
+    );
+    assert.deepEqual(invalidCalls, []);
+
+    // Verify `cli/unswitch.mjs` uninstall calls resetMacPrivacyPermissions before `icon remove`.
+    const cliSrc = fs.readFileSync(path.join(REPO_ROOT, "cli/unswitch.mjs"), "utf8");
+    const uninstallBlock = cliSrc.slice(cliSrc.indexOf('case "uninstall":'));
+    assert.ok(
+      uninstallBlock.indexOf("resetMacPrivacyPermissions()") > 0 &&
+        uninstallBlock.indexOf("resetMacPrivacyPermissions()") < uninstallBlock.indexOf('runCli(["icon", "remove"])'),
+      "uninstall must reset macOS privacy permissions before removing Unswitch.app",
+    );
+  });
+
+  it("rejects hardlinks, device nodes, escaping/chained symlinks, and CWD release-policy execution", () => {
+    const buildTar = (entries) => {
+      const blocks = [];
+      for (const { name, type = "0", linkname = "", content = "" } of entries) {
+        const hdr = Buffer.alloc(512, 0);
+        Buffer.from(name, "utf8").copy(hdr, 0, 0, 100);
+        Buffer.from("0000755\0", "ascii").copy(hdr, 100);
+        Buffer.from("0000000\0", "ascii").copy(hdr, 108);
+        Buffer.from("0000000\0", "ascii").copy(hdr, 116);
+        const data = Buffer.from(content, "utf8");
+        Buffer.from(data.length.toString(8).padStart(11, "0") + "\0", "ascii").copy(hdr, 124);
+        Buffer.from("00000000000\0", "ascii").copy(hdr, 136);
+        hdr.fill(0x20, 148, 156);
+        hdr[156] = type.charCodeAt(0);
+        if (linkname) Buffer.from(linkname, "utf8").copy(hdr, 157, 0, 100);
+        Buffer.from("ustar\0", "ascii").copy(hdr, 257);
+        Buffer.from("00", "ascii").copy(hdr, 263);
+        let sum = 0;
+        for (let i = 0; i < 512; i += 1) sum += hdr[i];
+        Buffer.from(sum.toString(8).padStart(6, "0") + "\0 ", "ascii").copy(hdr, 148);
+        blocks.push(hdr);
+        if (data.length > 0) {
+          const pad = Math.ceil(data.length / 512) * 512;
+          const body = Buffer.alloc(pad, 0);
+          data.copy(body);
+          blocks.push(body);
+        }
+      }
+      blocks.push(Buffer.alloc(1024, 0));
+      return Buffer.concat(blocks);
+    };
+
+    // Valid relative symlink within bundle passes
+    assertSafeTarBuffer(buildTar([
+      { name: "lib/tool.js", type: "0", content: "ok" },
+      { name: "bin/tool", type: "2", linkname: "../lib/tool.js" },
+    ]));
+
+    // Escaping symlink, hardlink, FIFO, traversal through symlinked dir, and chained symlink fail
+    assert.throws(() => assertSafeTarBuffer(buildTar([{ name: "bin/evil", type: "2", linkname: "../../etc/passwd" }])), /escapes/);
+    assert.throws(() => assertSafeTarBuffer(buildTar([{ name: "a/link", type: "1", linkname: "a/target" }])), /Disallowed tar entry type '1'/);
+    assert.throws(() => assertSafeTarBuffer(buildTar([{ name: "a/fifo", type: "6" }])), /Disallowed tar entry type '6'/);
+    assert.throws(
+      () => assertSafeTarBuffer(buildTar([{ name: "sub", type: "2", linkname: "real" }, { name: "sub/pwn", type: "0", content: "x" }])),
+      /traverses symlinked dir/,
+    );
+    assert.throws(
+      () => assertSafeTarBuffer(buildTar([{ name: "a", type: "2", linkname: "b" }, { name: "b", type: "2", linkname: "c" }])),
+      /Chained tar symlink/,
+    );
+    assert.equal(typeof assertSafeTarArchive, "function");
+
+    const installShSource = fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8");
+    assert.doesNotMatch(installShSource, /\$\(pwd\)\/shared\/release-policy\.mjs/);
+  });
+
+  it("packaging/qemu/build.sh fails fast on missing tools and install.sh reuses installed QEMU or cleans staging on failure", () => {
+    if (process.platform === "win32") return;
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-qemu-preflight-"));
+    try {
+      // 1. packaging/qemu/build.sh fails immediately before any download when meson/ninja are absent from PATH.
+      const fakeBin = path.join(tmp, "bin");
+      fs.mkdirSync(fakeBin, { recursive: true });
+      const curlPoison = path.join(fakeBin, "curl");
+      fs.writeFileSync(curlPoison, '#!/bin/sh\necho "curl must not run before prereq check" >&2\nexit 99\n');
+      fs.chmodSync(curlPoison, 0o755);
+      for (const tool of ["cmake", "pkg-config", "python3", "patch", "make", "tar", "shasum", "node"]) {
+        const stub = path.join(fakeBin, tool);
+        fs.writeFileSync(stub, "#!/bin/sh\nexit 0\n");
+        fs.chmodSync(stub, 0o755);
+      }
+      let stderr = "";
+      let status = 0;
+      try {
+        execFileSync("/bin/bash", [path.join(REPO_ROOT, "packaging/qemu/build.sh")], {
+          env: { PATH: fakeBin, HOME: tmp, TMPDIR: tmp },
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+      } catch (err) {
+        status = err.status ?? 1;
+        stderr = String(err.stderr ?? "");
+      }
+      assert.notEqual(status, 0);
+      assert.match(stderr, /Missing required QEMU build tool\(s\):.*meson.*ninja/);
+      assert.match(stderr, /brew install cmake meson ninja pkgconf/);
+      assert.doesNotMatch(stderr, /curl must not run/);
+
+      if (process.platform !== "darwin") return;
+
+      // 2. install.sh --local-repo: stale checkout QEMU still falls back to verified installed runtime/qemu,
+      // and when neither is valid, failing QEMU build aborts before npm ci and removes the staging directory.
+      const plat = "darwin";
+      const arch = process.arch === "arm64" ? "arm64" : "x64";
+      const qemuName = arch === "arm64" ? "qemu-system-aarch64" : "qemu-system-x86_64";
+      const homeDir = path.join(tmp, "home");
+      const instRoot = path.join(tmp, "inst");
+      const localRepo = path.join(tmp, "repo");
+      for (const rel of [
+        "cli",
+        "shared",
+        "dist",
+        `server/guest/build/${plat}-${arch}`,
+        "server/guest",
+        "packaging/qemu/build/qemu",
+      ]) {
+        fs.mkdirSync(path.join(localRepo, rel), { recursive: true });
+      }
+      fs.writeFileSync(path.join(localRepo, "package.json"), JSON.stringify({ name: "unswitch", version: "0.3.1" }));
+      fs.writeFileSync(path.join(localRepo, "package-lock.json"), "{}\n");
+      fs.writeFileSync(path.join(localRepo, "cli/unswitch.mjs"), "// ok\n");
+      fs.copyFileSync(path.join(REPO_ROOT, "shared/release-policy.mjs"), path.join(localRepo, "shared/release-policy.mjs"));
+      fs.writeFileSync(path.join(localRepo, `server/guest/build/${plat}-${arch}/release.json`), JSON.stringify({ version: "0.3.1" }));
+      // Stale local checkout QEMU (missing marker file)
+      fs.writeFileSync(path.join(localRepo, "packaging/qemu/build/qemu", qemuName), "#!/bin/sh\nexit 0\n");
+      fs.chmodSync(path.join(localRepo, "packaging/qemu/build/qemu", qemuName), 0o755);
+      // Pre-installed valid runtime/qemu (has valid.marker)
+      fs.mkdirSync(path.join(instRoot, "runtime/qemu"), { recursive: true });
+      fs.writeFileSync(path.join(instRoot, "runtime/qemu", qemuName), "#!/bin/sh\nexit 0\n");
+      fs.chmodSync(path.join(instRoot, "runtime/qemu", qemuName), 0o755);
+      fs.writeFileSync(path.join(instRoot, "runtime/qemu/valid.marker"), "ok\n");
+      fs.writeFileSync(
+        path.join(localRepo, "server/guest/verify-qemu.mjs"),
+        [
+          'import fs from "node:fs";',
+          'import path from "node:path";',
+          "export function verifyQemuBundle(bundleDir) {",
+          '  if (!fs.existsSync(path.join(bundleDir, "valid.marker"))) throw new Error("stale qemu");',
+          "}",
+          "",
+        ].join("\n"),
+      );
+      const qemuBuildSh = path.join(localRepo, "packaging/qemu/build.sh");
+      fs.writeFileSync(qemuBuildSh, '#!/bin/sh\necho "qemu build triggered" >&2\nexit 77\n');
+      fs.chmodSync(qemuBuildSh, 0o755);
+
+      // Stub npm so we can verify npm is called ONLY when QEMU is ready, and never when QEMU build fails.
+      const testBin = path.join(tmp, "test-bin");
+      fs.mkdirSync(testBin, { recursive: true });
+      const npmMarker = path.join(tmp, "npm-called");
+      const npmStub = path.join(testBin, "npm");
+      fs.writeFileSync(npmStub, `#!/bin/sh\necho "$@" >> ${JSON.stringify(npmMarker)}\nexit 0\n`);
+      fs.chmodSync(npmStub, 0o755);
+      fs.symlinkSync(process.execPath, path.join(testBin, "node"));
+
+      const shEnv = {
+        ...process.env,
+        HOME: homeDir,
+        PATH: `${testBin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+        UNSWITCH_SKIP_AGENT_DESKTOP: "1",
+      };
+
+      // Case A: stale checkout QEMU falls back to valid installed runtime/qemu without rebuilding QEMU.
+      execFileSync(
+        "sh",
+        [path.join(REPO_ROOT, "install.sh"), "--no-icon", "--dir", instRoot, "--local-repo", localRepo],
+        { env: shEnv, stdio: "pipe" },
+      );
+      assert.equal(fs.existsSync(path.join(instRoot, "runtime/qemu/valid.marker")), true);
+
+      // Case B: remove valid.marker so both checkout & installed QEMU are stale -> QEMU build fails BEFORE npm ci and cleans staging dir.
+      fs.rmSync(path.join(instRoot, "runtime/qemu/valid.marker"));
+      fs.rmSync(npmMarker, { force: true });
+      let failStderr = "";
+      assert.throws(() => {
+        try {
+          execFileSync(
+            "sh",
+            [path.join(REPO_ROOT, "install.sh"), "--no-icon", "--dir", instRoot, "--local-repo", localRepo],
+            { env: shEnv, stdio: "pipe" },
+          );
+        } catch (err) {
+          failStderr = String(err.stderr ?? "");
+          throw err;
+        }
+      });
+      assert.match(failStderr, /qemu build triggered/);
+      assert.equal(fs.existsSync(npmMarker), false, "npm ci must not run before QEMU build preflight fails");
+      const remaining = fs.readdirSync(path.join(instRoot, "releases")).filter((name) => name.includes(".staging."));
+      assert.deepEqual(remaining, [], "failed install must clean up orphaned staging directories");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("install.sh detects missing Linux (Arch/Omarchy & Ubuntu) build/runtime deps, installs with --yes, and fails fast with --no-install-deps", () => {
+    if (process.platform === "win32") return;
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-linux-deps-"));
+    try {
+      const findSystemTool = (name) => {
+        for (const dir of ["/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"]) {
+          const full = path.join(dir, name);
+          if (fs.existsSync(full)) return full;
+        }
+        return null;
+      };
+      const writeStub = (dir, name, body) => {
+        const file = path.join(dir, name);
+        fs.writeFileSync(file, `#!/bin/sh\n${body}\n`);
+        fs.chmodSync(file, 0o755);
+        return file;
+      };
+      const buildHermeticBin = (binDir) => {
+        fs.mkdirSync(binDir, { recursive: true });
+        for (const tool of [
+          "sh",
+          "bash",
+          "awk",
+          "basename",
+          "cat",
+          "chmod",
+          "cp",
+          "date",
+          "dirname",
+          "grep",
+          "head",
+          "ln",
+          "mkdir",
+          "mktemp",
+          "mv",
+          "rm",
+          "sed",
+          "tar",
+          "patch",
+          "tr",
+        ]) {
+          const resolved = findSystemTool(tool);
+          if (resolved) fs.symlinkSync(resolved, path.join(binDir, tool));
+        }
+        fs.symlinkSync(process.execPath, path.join(binDir, "node"));
+        writeStub(
+          binDir,
+          "uname",
+          'case "${1:-}" in -m) echo x86_64 ;; *) echo Linux ;; esac',
+        );
+        writeStub(binDir, "id", "echo 1000");
+        writeStub(binDir, "sudo", 'exec "$@"');
+        writeStub(binDir, "git", 'case "$*" in *rev-parse*) echo testrev123 ;; *) exit 0 ;; esac');
+        writeStub(binDir, "curl", "exit 0");
+        writeStub(binDir, "xz", "exit 0");
+      };
+
+      const localRepo = path.join(tmp, "repo");
+      for (const rel of ["cli", "shared", "src", "packaging/guest", "server/disclosure", "server/local-llm"]) {
+        fs.mkdirSync(path.join(localRepo, rel), { recursive: true });
+      }
+      fs.writeFileSync(
+        path.join(localRepo, "package.json"),
+        JSON.stringify({
+          name: "unswitch",
+          version: "0.4.0",
+          scripts: {
+            build: "echo build",
+            "build:guest": "echo build-guest",
+            "build:reviewer": "echo build-reviewer",
+            "build:local-llm": "echo build-llm",
+          },
+        }),
+      );
+      fs.writeFileSync(path.join(localRepo, "package-lock.json"), "{}\n");
+      fs.writeFileSync(path.join(localRepo, "cli/unswitch.mjs"), "// ok\n");
+      fs.copyFileSync(path.join(REPO_ROOT, "shared/release-policy.mjs"), path.join(localRepo, "shared/release-policy.mjs"));
+      fs.writeFileSync(path.join(localRepo, "packaging/guest/revision.mjs"), 'export const revision = "testrev123";\n');
+      fs.writeFileSync(path.join(localRepo, "server/disclosure/CMakeLists.txt"), "# stub\n");
+      fs.writeFileSync(path.join(localRepo, "server/local-llm/CMakeLists.txt"), "# stub\n");
+
+      const fakeGondolinSrc = path.join(tmp, "gondolin-src");
+      fs.mkdirSync(path.join(fakeGondolinSrc, "scripts"), { recursive: true });
+      const zigLog = path.join(tmp, "zig-install.log");
+      writeStub(
+        path.join(fakeGondolinSrc, "scripts"),
+        "install-zig.sh",
+        [
+          `echo "install-zig $*" >> ${JSON.stringify(zigLog)}`,
+          'ver="${1:-0.17.0}"',
+          'out="${ZIG_INSTALL_ROOT}/${ver}/x86_64-linux"',
+          'mkdir -p "$out"',
+          'printf "#!/bin/sh\\necho %s\\n" "$ver" > "$out/zig"',
+          'chmod 0755 "$out/zig"',
+        ].join("\n"),
+      );
+
+      // Case 1: Arch / Omarchy (`pacman`): --no-install-deps fails fast BEFORE npm ci and prints pacman command.
+      const archBin = path.join(tmp, "arch-bin");
+      buildHermeticBin(archBin);
+      const pacmanLog = path.join(tmp, "pacman.log");
+      const npmLog = path.join(tmp, "npm.log");
+      writeStub(
+        archBin,
+        "pacman",
+        [
+          `echo "pacman $*" >> ${JSON.stringify(pacmanLog)}`,
+          `for b in bwrap qemu-system-x86_64 secret-tool zenity cpio lz4 mke2fs debugfs cc c++ cmake cargo; do`,
+          `  printf "#!/bin/sh\\nexit 0\\n" > "${archBin}/$b"`,
+          `  chmod 0755 "${archBin}/$b"`,
+          "done",
+          `printf "#!/bin/sh\\necho 'rustc 1.95.0 (test)'\\n" > "${archBin}/rustc"`,
+          `chmod 0755 "${archBin}/rustc"`,
+        ].join("\n"),
+      );
+      writeStub(archBin, "npm", `echo "npm $*" >> ${JSON.stringify(npmLog)}\nexit 0`);
+
+      const archHome = path.join(tmp, "arch-home");
+      const archInst = path.join(tmp, "arch-inst");
+      const archZigRoot = path.join(tmp, "arch-zig");
+      fs.mkdirSync(archHome, { recursive: true });
+      const archEnv = {
+        PATH: archBin,
+        HOME: archHome,
+        TMPDIR: tmp,
+        GONDOLIN_BUILD_SOURCE: fakeGondolinSrc,
+        ZIG_INSTALL_ROOT: archZigRoot,
+        UNSWITCH_SKIP_AGENT_DESKTOP: "1",
+      };
+
+      let noInstallStderr = "";
+      assert.throws(() => {
+        try {
+          execFileSync(
+            "/bin/sh",
+            [path.join(REPO_ROOT, "install.sh"), "--no-icon", "--no-install-deps", "--dir", archInst, "--local-repo", localRepo],
+            { env: archEnv, stdio: ["ignore", "pipe", "pipe"] },
+          );
+        } catch (err) {
+          noInstallStderr = String(err.stderr ?? "");
+          throw err;
+        }
+      });
+      assert.match(noInstallStderr, /cargo\/rustc \(>= 1\.85\)/);
+      assert.match(noInstallStderr, /zig \(>= 0\.17\.0\)/);
+      assert.match(noInstallStderr, /sudo pacman -S --needed --noconfirm .*rust/);
+      assert.equal(fs.existsSync(pacmanLog), false, "--no-install-deps must not run pacman");
+      assert.equal(fs.existsSync(npmLog), false, "must fail fast before npm ci when guest build deps are missing");
+
+      // Case 2: Arch / Omarchy (`pacman`) with outdated system zig (0.14.0) + `--yes` installs packages & verified Zig 0.17.0.
+      writeStub(archBin, "zig", "echo 0.14.0");
+      execFileSync(
+        "/bin/sh",
+        [path.join(REPO_ROOT, "install.sh"), "--no-icon", "--yes", "--dir", archInst, "--local-repo", localRepo],
+        { env: archEnv, stdio: ["ignore", "pipe", "pipe"] },
+      );
+      const pacmanInvocations = fs.readFileSync(pacmanLog, "utf8");
+      assert.match(pacmanInvocations, /pacman -S --needed --noconfirm/);
+      for (const pkg of ["bubblewrap", "cpio", "lz4", "base-devel", "rust", "cmake"]) {
+        assert.match(pacmanInvocations, new RegExp(`\\b${pkg}\\b`), `pacman call must include ${pkg}`);
+      }
+      if (!fs.existsSync("/usr/bin/qemu-system-x86_64") && !fs.existsSync("/usr/local/bin/qemu-system-x86_64")) {
+        assert.match(pacmanInvocations, /\bqemu-system-x86\b/);
+      }
+      assert.match(fs.readFileSync(zigLog, "utf8"), /install-zig 0\.17\.0/);
+      assert.equal(fs.existsSync(path.join(archZigRoot, "0.17.0/x86_64-linux/zig")), true);
+      assert.match(fs.readFileSync(npmLog, "utf8"), /npm run build:guest/);
+
+      // Case 3: Arch with `rustup` already present must NOT pass `rust` to pacman (avoids Arch package conflict).
+      const rustupBin = path.join(tmp, "rustup-bin");
+      buildHermeticBin(rustupBin);
+      const rustupPacmanLog = path.join(tmp, "rustup-pacman.log");
+      const rustupCmdLog = path.join(tmp, "rustup.log");
+      for (const b of ["bwrap", "qemu-system-x86_64", "secret-tool", "zenity", "cpio", "lz4", "mke2fs", "debugfs", "cc", "c++", "cmake"]) {
+        writeStub(rustupBin, b, "exit 0");
+      }
+      writeStub(rustupBin, "zig", "echo 0.17.0");
+      writeStub(rustupBin, "npm", "exit 0");
+      writeStub(rustupBin, "pacman", `echo "pacman $*" >> ${JSON.stringify(rustupPacmanLog)}\nexit 0`);
+      writeStub(
+        rustupBin,
+        "rustup",
+        [
+          `echo "rustup $*" >> ${JSON.stringify(rustupCmdLog)}`,
+          `printf "#!/bin/sh\\nexit 0\\n" > "${rustupBin}/cargo"`,
+          `chmod 0755 "${rustupBin}/cargo"`,
+          `printf "#!/bin/sh\\necho 'rustc 1.95.0 (rustup)'\\n" > "${rustupBin}/rustc"`,
+          `chmod 0755 "${rustupBin}/rustc"`,
+        ].join("\n"),
+      );
+      const rustupHome = path.join(tmp, "rustup-home");
+      const rustupInst = path.join(tmp, "rustup-inst");
+      fs.mkdirSync(rustupHome, { recursive: true });
+      execFileSync(
+        "/bin/sh",
+        [path.join(REPO_ROOT, "install.sh"), "--no-icon", "--yes", "--dir", rustupInst, "--local-repo", localRepo],
+        { env: { PATH: rustupBin, HOME: rustupHome, TMPDIR: tmp, UNSWITCH_SKIP_AGENT_DESKTOP: "1" }, stdio: ["ignore", "pipe", "pipe"] },
+      );
+      assert.equal(fs.existsSync(rustupPacmanLog), false, "pacman must not be invoked when only rustup toolchain is needed");
+      assert.match(fs.readFileSync(rustupCmdLog, "utf8"), /rustup toolchain install 1\.95\.0 --profile minimal/);
+
+      // Case 4: Debian/Ubuntu (`apt-get`) installs `rustup` + `build-essential` + `libsecret-tools` instead of old apt `rustc`.
+      const aptBin = path.join(tmp, "apt-bin");
+      buildHermeticBin(aptBin);
+      const aptLog = path.join(tmp, "apt.log");
+      const aptRustupLog = path.join(tmp, "apt-rustup.log");
+      writeStub(aptBin, "apt-cache", 'case "$*" in *rustup*) exit 0 ;; *) exit 1 ;; esac');
+      writeStub(
+        aptBin,
+        "apt-get",
+        [
+          `echo "apt-get $*" >> ${JSON.stringify(aptLog)}`,
+          'if [ "$1" = "install" ]; then',
+          `  for b in bwrap qemu-system-x86_64 secret-tool zenity cpio lz4 mke2fs debugfs cc c++ cmake; do`,
+          `    printf "#!/bin/sh\\nexit 0\\n" > "${aptBin}/$b"`,
+          `    chmod 0755 "${aptBin}/$b"`,
+          "  done",
+          `  printf '#!/bin/sh\\necho "rustup $*" >> %s\\nprintf "#!/bin/sh\\\\nexit 0\\\\n" > "%s/cargo"\\nchmod 0755 "%s/cargo"\\nprintf "#!/bin/sh\\\\necho rustc 1.95.0\\\\n" > "%s/rustc"\\nchmod 0755 "%s/rustc"\\n' ${JSON.stringify(aptRustupLog)} "${aptBin}" "${aptBin}" "${aptBin}" "${aptBin}" > "${aptBin}/rustup"`,
+          `  chmod 0755 "${aptBin}/rustup"`,
+          "fi",
+        ].join("\n"),
+      );
+      writeStub(aptBin, "zig", "echo 0.17.0");
+      writeStub(aptBin, "npm", "exit 0");
+      const aptHome = path.join(tmp, "apt-home");
+      const aptInst = path.join(tmp, "apt-inst");
+      fs.mkdirSync(aptHome, { recursive: true });
+      execFileSync(
+        "/bin/sh",
+        [path.join(REPO_ROOT, "install.sh"), "--no-icon", "--yes", "--dir", aptInst, "--local-repo", localRepo],
+        { env: { PATH: aptBin, HOME: aptHome, TMPDIR: tmp, UNSWITCH_SKIP_AGENT_DESKTOP: "1" }, stdio: ["ignore", "pipe", "pipe"] },
+      );
+      const aptInvocations = fs.readFileSync(aptLog, "utf8");
+      assert.match(aptInvocations, /apt-get update/);
+      assert.match(aptInvocations, /apt-get install -y .*build-essential/);
+      assert.match(aptInvocations, /apt-get install -y .*rustup/);
+      assert.match(fs.readFileSync(aptRustupLog, "utf8"), /rustup toolchain install 1\.95\.0 --profile minimal/);
+
+      // Case 5: Real interactive PTY prompt — declining ("n") aborts before pacman/npm; accepting ("y") installs.
+      const pythonBin = findSystemTool("python3");
+      if (pythonBin) {
+        const ptyBin = path.join(tmp, "pty-bin");
+        buildHermeticBin(ptyBin);
+        const ptyPacmanLog = path.join(tmp, "pty-pacman.log");
+        const ptyNpmLog = path.join(tmp, "pty-npm.log");
+        for (const b of ["bwrap", "qemu-system-x86_64", "secret-tool", "zenity", "cpio", "lz4", "mke2fs", "debugfs", "cc", "c++", "cmake"]) {
+          writeStub(ptyBin, b, "exit 0");
+        }
+        writeStub(ptyBin, "zig", "echo 0.17.0");
+        writeStub(ptyBin, "npm", `echo "npm $*" >> ${JSON.stringify(ptyNpmLog)}\nexit 0`);
+        writeStub(
+          ptyBin,
+          "pacman",
+          [
+            `echo "pacman $*" >> ${JSON.stringify(ptyPacmanLog)}`,
+            `printf "#!/bin/sh\\nexit 0\\n" > "${ptyBin}/cargo"`,
+            `chmod 0755 "${ptyBin}/cargo"`,
+            `printf "#!/bin/sh\\necho 'rustc 1.95.0 (pty)'\\n" > "${ptyBin}/rustc"`,
+            `chmod 0755 "${ptyBin}/rustc"`,
+          ].join("\n"),
+        );
+        const ptyHome = path.join(tmp, "pty-home");
+        const ptyInst = path.join(tmp, "pty-inst");
+        fs.mkdirSync(ptyHome, { recursive: true });
+        const runInPty = (reply) => {
+          const pyScript = `
+import os, pty, select, subprocess, sys
+master, slave = pty.openpty()
+proc = subprocess.Popen(
+    ["/bin/sh", sys.argv[1], "--no-icon", "--dir", sys.argv[2], "--local-repo", sys.argv[3]],
+    stdin=slave, stdout=slave, stderr=slave, close_fds=True, start_new_session=True,
+)
+os.close(slave)
+sent = False
+out = bytearray()
+while True:
+    r, _, _ = select.select([master], [], [], 10.0)
+    if not r:
+        break
+    try:
+        chunk = os.read(master, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    out.extend(chunk)
+    if not sent and b"[Y/n]" in out:
+        os.write(master, (sys.argv[4] + "\\n").encode())
+        sent = True
+os.close(master)
+rc = proc.wait(timeout=15)
+sys.stdout.buffer.write(out)
+sys.exit(rc)
+`;
+          try {
+            const stdout = execFileSync(
+              pythonBin,
+              ["-c", pyScript, path.join(REPO_ROOT, "install.sh"), ptyInst, localRepo, reply],
+              { env: { PATH: ptyBin, HOME: ptyHome, TMPDIR: tmp, UNSWITCH_SKIP_AGENT_DESKTOP: "1" }, stdio: ["ignore", "pipe", "pipe"] },
+            );
+            return { status: 0, output: stdout.toString("utf8") };
+          } catch (err) {
+            return { status: err.status ?? 1, output: String(err.stdout ?? "") + String(err.stderr ?? "") };
+          }
+        };
+
+        const declined = runInPty("n");
+        assert.notEqual(declined.status, 0);
+        assert.match(declined.output, /Install missing dependencies now\? \[Y\/n\]/);
+        assert.equal(fs.existsSync(ptyPacmanLog), false, "declining prompt must not run pacman");
+        assert.equal(fs.existsSync(ptyNpmLog), false, "declining prompt must abort before npm ci");
+
+        const accepted = runInPty("y");
+        assert.equal(accepted.status, 0, accepted.output);
+        assert.match(accepted.output, /Install missing dependencies now\? \[Y\/n\]/);
+        assert.match(fs.readFileSync(ptyPacmanLog, "utf8"), /pacman -S --needed --noconfirm rust/);
+        assert.match(fs.readFileSync(ptyNpmLog, "utf8"), /npm run build:guest/);
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("packaging/guest/build.mjs fails fast on missing/outdated tools and prefers verified cached Zig 0.17.0 over older PATH zig", () => {
+    if (process.platform === "win32") return;
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-guest-preflight-"));
+    try {
+      const writeStub = (dir, name, body) => {
+        const file = path.join(dir, name);
+        fs.writeFileSync(file, `#!/bin/sh\n${body}\n`);
+        fs.chmodSync(file, 0o755);
+      };
+      const fakeBin = path.join(tmp, "bin");
+      fs.mkdirSync(fakeBin, { recursive: true });
+      writeStub(fakeBin, "git", 'echo "git must not run before preflight" >&2\nexit 99');
+      for (const tool of ["tar", "patch", "mke2fs", "debugfs", "cc"]) {
+        writeStub(fakeBin, tool, "exit 0");
+      }
+      // Outdated rustc (1.75.0) and outdated zig (0.14.0) on PATH, plus missing cpio and lz4
+      writeStub(fakeBin, "cargo", "exit 0");
+      writeStub(fakeBin, "rustc", "echo 'rustc 1.75.0 (old)'");
+      writeStub(fakeBin, "zig", "echo '0.14.0'");
+
+      const zigRoot = path.join(tmp, "zig-cache");
+      const runPreflight = () => {
+        try {
+          execFileSync(process.execPath, [path.join(REPO_ROOT, "packaging/guest/build.mjs")], {
+            env: {
+              PATH: fakeBin,
+              HOME: tmp,
+              TMPDIR: tmp,
+              ZIG_INSTALL_ROOT: zigRoot,
+            },
+            stdio: ["ignore", "pipe", "pipe"],
+          });
+          return "";
+        } catch (err) {
+          return String(err.stderr ?? "");
+        }
+      };
+
+      const err1 = runPreflight();
+      assert.match(err1, /Missing required guest build tool\(s\):/);
+      assert.match(err1, /\bcpio\b/);
+      assert.match(err1, /\blz4\b/);
+      assert.match(err1, /rustc >= 1\.85 \(found rustc 1\.75\.0/);
+      assert.match(err1, /zig >= 0\.17\.0 \(found 0\.14\.0\)/);
+      assert.doesNotMatch(err1, /git must not run/);
+      if (process.platform === "linux") {
+        assert.doesNotMatch(err1, /brew install/);
+      }
+
+      // Installing verified cached Zig 0.17.0 overrides outdated 0.14.0 on PATH
+      const archTag = process.arch === "arm64" ? "aarch64" : "x86_64";
+      const osTag = process.platform === "darwin" ? "macos" : "linux";
+      const cachedZigDir = path.join(zigRoot, "0.17.0", `${archTag}-${osTag}`);
+      fs.mkdirSync(cachedZigDir, { recursive: true });
+      writeStub(cachedZigDir, "zig", "echo '0.17.0'");
+
+      const err2 = runPreflight();
+      assert.match(err2, /\bcpio\b/);
+      assert.doesNotMatch(err2, /zig >= 0\.17\.0/, "cached Zig 0.17.0 must take precedence over older PATH zig");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});

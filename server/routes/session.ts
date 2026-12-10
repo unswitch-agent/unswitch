@@ -1,0 +1,261 @@
+// Health, session cookie exchange, bootstrap payload, and SSE event stream routes.
+
+import { PI_AI_VERSION } from "@earendil-works/pi-ai";
+import { Hono } from "hono";
+import { streamSSE } from "hono/streaming";
+import { brandCopy, envName } from "../../shared/brand.ts";
+import type { Bootstrap, RuntimeStatus, ServerEvent } from "../../shared/types.ts";
+import { getBrokerClient } from "../broker/client.ts";
+import type { TailscalePrepareResult, TailscaleStatusSummary } from "../broker/tailscale.ts";
+import { connectSignedIn } from "../connectors/composio/oauth.ts";
+import { getObservedOtherAppStatuses } from "../connectors/composio/status.ts";
+import { listExtensions } from "../core/plugins.ts";
+import { listProviders } from "../core/providers.ts";
+import { signInAttention, warmSignIns } from "../engine/renewal.ts";
+import { sandboxStatus } from "../files/sandbox/index.ts";
+import { memorySearchStatus } from "../memory/search.ts";
+import { ensureMemoryGraphBackfilled, expireStaleMemories } from "../memory/store.ts";
+import {
+  appOrigin,
+  activeStreamCount,
+  authFailureReason,
+  closeSessionAsync,
+  commitSignedBrokerAction,
+  configureLanHttpsProxy,
+  cookieOf,
+  discardSignedBrokerAction,
+  streamSessionValid,
+  registerStream,
+  handleLauncherPair,
+  hasSessionAsync,
+  mintStreamTicket,
+  openSession,
+  proveSession,
+  resolveRequestOrigin,
+  revokeOtherSessionsAsync,
+  SignedActionExpired,
+  startSessionRecovery,
+  completeSessionRecovery,
+} from "../security/gate.ts";
+import { processIsolation } from "../security/isolation.ts";
+import { credentials, keyringStatus } from "../store/credentials.ts";
+import { DATA_DIR, LOCAL_USER, subscribe, user } from "../store/db.ts";
+import { APP_VERSION } from "../version.ts";
+import { optionalJsonObject } from "./validation.ts";
+
+const uid = LOCAL_USER;
+
+/** `vaultLocked`: the encrypted vault could not be opened, so nothing can be saved to it until a restart unlocks it. */
+export function runtimeStatus(): RuntimeStatus {
+  const sandbox = sandboxStatus();
+  const kr = keyringStatus();
+  return {
+    version: APP_VERSION,
+    piVersion: PI_AI_VERSION,
+    location: "This computer",
+    runtime: "running",
+    sandbox: sandbox.level,
+    sandboxEngine: sandbox.engine,
+    sandboxDetail: sandbox.detail,
+    sandboxRemediation: sandbox.remediation,
+    isolation: processIsolation(),
+    keyring: kr.backend,
+    vaultLocked: credentials.locked,
+    launchSecretWarning: process.platform === "darwin" && process.env[envName("LAUNCH_SECRET_WARNING")] === "1",
+    composioConnected: connectSignedIn(),
+    composioAttention: signInAttention("composio"),
+    dataDir: DATA_DIR,
+  };
+}
+
+export async function bootstrap(): Promise<Bootstrap> {
+  expireStaleMemories(uid);
+  ensureMemoryGraphBackfilled(uid);
+  const state = user(uid);
+  return {
+    setup: state.setup,
+    settings: state.settings,
+    personality: state.personality,
+    providers: await listProviders(),
+    chats: state.chats,
+    projects: state.projects,
+    connections: state.connections,
+    otherApps: state.otherApps,
+    otherAppStatuses: getObservedOtherAppStatuses(uid),
+    mcpServers: state.mcpServers,
+    installId: state.installId,
+    plugins: listExtensions(uid),
+    memories: state.memories,
+    memorySuggestions: state.memorySuggestions,
+    graph: state.graph,
+    memorySearch: memorySearchStatus(uid),
+    artifacts: state.artifacts,
+    folders: state.folders,
+    schedules: state.schedules,
+    runtime: runtimeStatus(),
+  };
+}
+
+export const sessionRoutes = new Hono<{ Variables: { pairingInvitation?: string; pairingOrigin?: string } }>();
+
+sessionRoutes.post("/session/prove", proveSession);
+sessionRoutes.post("/session", (c) => openSession(c));
+sessionRoutes.post("/session/recover/start", (c) => startSessionRecovery(c));
+sessionRoutes.post("/session/recover/complete", (c) => completeSessionRecovery(c));
+sessionRoutes.get("/session", async (c) => {
+  const ok = await hasSessionAsync(c);
+  if (!ok) {
+    const reason = authFailureReason(c);
+    if (reason === "challenge-expired") {
+      return c.json({ error: "The request challenge expired. Retry the request.", code: "challenge-expired" }, 401);
+    }
+    if (reason === "vault-locked") {
+      return c.json(
+        {
+          error: `${brandCopy().name} could not unlock its encrypted vault, so this session cannot be verified right now.`,
+          code: "vault-locked",
+        },
+        503,
+      );
+    }
+  }
+  return c.json({ ok });
+});
+sessionRoutes.post("/session/logout", async (c) => {
+  await closeSessionAsync(c);
+  return c.json({ ok: true });
+});
+sessionRoutes.post("/session/revoke-others", async (c) => {
+  const revoked = await revokeOtherSessionsAsync(c);
+  return c.json({ ok: true, revoked });
+});
+sessionRoutes.get("/session/tailscale", async (c) => {
+  return c.json(await getBrokerClient().call<TailscaleStatusSummary>("tailscale.status"));
+});
+
+sessionRoutes.post("/session/pair", async (c) => {
+  let pairTarget: "tailscale" | "local" = "tailscale";
+  const rec = await optionalJsonObject(c);
+  if (!rec) {
+    await discardSignedBrokerAction(c);
+    return c.json({ error: "Expected a JSON object body." }, 400);
+  }
+  if (
+    Object.keys(rec).some((k) => k !== "target") ||
+    (rec.target !== undefined && rec.target !== "tailscale" && rec.target !== "local")
+  ) {
+    await discardSignedBrokerAction(c);
+    return c.json({ error: "Choose tailscale or local for pairing target." }, 400);
+  }
+  if (rec.target === "local") pairTarget = "local";
+
+  if (pairTarget === "tailscale") {
+    const ts = await getBrokerClient().call<TailscalePrepareResult>("tailscale.prepare");
+    if (!ts.ready) {
+      await discardSignedBrokerAction(c);
+      return c.json(
+        {
+          error: ts.error,
+          code: ts.code,
+          ...(ts.actionUrl ? { actionUrl: ts.actionUrl } : {}),
+          ...(ts.command ? { command: ts.command } : {}),
+          ...(ts.dnsName ? { dnsName: ts.dnsName } : {}),
+        },
+        409,
+      );
+    }
+    configureLanHttpsProxy(ts.proxyConfig);
+  }
+
+  try {
+    await commitSignedBrokerAction(c, true);
+  } catch (err) {
+    await discardSignedBrokerAction(c);
+    if (err instanceof SignedActionExpired) {
+      return c.json({ error: err.message, code: "approval_expired" }, 409);
+    }
+    throw err;
+  }
+  const webErr = c.get("webPolicyError");
+  if (webErr) return c.json({ error: webErr }, 409);
+  const invitation: unknown = c.get("pairingInvitation");
+  if (typeof invitation !== "string") return c.json({ error: "A signed pairing request is required." }, 403);
+  const origin = pairTarget === "local" ? appOrigin() : c.get("pairingOrigin");
+  if (typeof origin !== "string" || !origin) return c.json({ error: "Tailscale is not ready yet." }, 409);
+  return c.json({
+    url: origin + "/#k=" + invitation,
+    expiresInSeconds: 60,
+    ...(pairTarget === "tailscale" ? { hostname: new URL(origin).hostname } : {}),
+  });
+});
+
+export const launcherRoutes = new Hono();
+launcherRoutes.post("/launcher-pair", (c) => handleLauncherPair(c));
+
+// The page calls this with a signed v2 proof header, then opens the event stream with the ticket.
+sessionRoutes.post("/events/ticket", (c) => c.json({ ticket: mintStreamTicket(cookieOf(c), resolveRequestOrigin(c).isHttps) }));
+
+sessionRoutes.get("/bootstrap", async (c) => {
+  warmSignIns();
+  return c.json(await bootstrap());
+});
+
+const MAX_SSE_STREAMS = 16;
+const MAX_SSE_PER_SESSION = 8;
+const MAX_SSE_QUEUE = 500;
+const SSE_VALID_CHECK_MS = 15_000;
+
+sessionRoutes.get("/events", (c) => {
+  const counts = activeStreamCount(c);
+  if (counts.total >= MAX_SSE_STREAMS || counts.forSession >= MAX_SSE_PER_SESSION) {
+    return c.json({ error: "Too many open event streams. Close an extra tab and try again." }, 429);
+  }
+  return streamSSE(c, async (stream) => {
+    warmSignIns();
+    let open = true;
+    const queue: ServerEvent[] = [{ type: "hello" }];
+    let wake: (() => void) | null = null;
+    const unsubscribe = subscribe(uid, (event) => {
+      if (queue.length >= MAX_SSE_QUEUE) queue.shift();
+      queue.push(event);
+      wake?.();
+    });
+    const close = () => {
+      open = false;
+      queue.length = 0;
+      unsubscribe();
+      wake?.();
+    };
+    const unregister = registerStream(c, close);
+    stream.onAbort(close);
+    try {
+      if (!(await streamSessionValid(c)) || !open) return;
+      let lastChecked = Date.now();
+      while (open) {
+        const now = Date.now();
+        if (now - lastChecked >= SSE_VALID_CHECK_MS) {
+          lastChecked = now;
+          if (!(await streamSessionValid(c)) || !open) break;
+        }
+        const event = queue.shift();
+        if (event) {
+          await stream.writeSSE({ data: JSON.stringify(event) });
+          continue;
+        }
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, SSE_VALID_CHECK_MS);
+          wake = () => { clearTimeout(timer); resolve(); };
+        });
+        wake = null;
+        if (open && !queue.length) {
+          lastChecked = Date.now();
+          if (!(await streamSessionValid(c)) || !open) break;
+          await stream.writeSSE({ event: "ping", data: "" });
+        }
+      }
+    } finally {
+      unregister();
+      close();
+    }
+  });
+});

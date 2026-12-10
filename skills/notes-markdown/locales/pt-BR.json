@@ -1,0 +1,19 @@
+{
+  "name": "Notas estruturadas em Markdown e Obsidian",
+  "description": "Cria e organiza notas em Markdown nas Notas integradas do Unswitch ou em cofres Obsidian, com frontmatter, listas, tabelas e callouts.",
+  "category": "Notas e Conhecimento",
+  "tags": ["notas", "markdown", "obsidian", "wikilinks", "frontmatter", "callouts", "tags", "conhecimento"],
+  "attribution": "Adaptado de Obsidian Skills por Steph Ango (MIT)",
+  "about": "Generaliza as boas práticas de Obsidian Flavored Markdown para funcionarem tanto nas Notas integradas do Unswitch quanto em um cofre Obsidian conectado, sempre usando as ferramentas isoladas notes_*.",
+  "does": [
+    "Usa notes_list, notes_search, notes_read, notes_write e notes_organize com segurança (sem CLI local).",
+    "Adapta a sintaxe ao seu espaço ativo: GFM limpo, frontmatter e checkboxes clicáveis nas Notas integradas, mais wikilinks, callouts e embeds no Obsidian.",
+    "Organiza notas com propriedades YAML consistentes, tags e hierarquia clara de pastas.",
+    "Respeita todas as regras de segurança de notas do Unswitch (sem blocos executáveis, imagens remotas ou alterações em .obsidian/)."
+  ],
+  "examples": [
+    "Crie uma nota central de projeto nas minhas Notas com frontmatter, tarefas e links relacionados",
+    "Reorganize minhas notas de reunião com propriedades YAML e tags padronizadas",
+    "Formate este resumo de pesquisa como nota do Obsidian com callouts e wikilinks"
+  ]
+}

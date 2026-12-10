@@ -1,0 +1,26 @@
+{
+  "name": "Contas a pagar e faturas de fornecedores",
+  "description": "Extrai dados de boletos e faturas de fornecedores, categoriza despesas, detecta duplicidades ou anomalias e monta agenda de pagamentos.",
+  "category": "Pequenas Empresas",
+  "tags": [
+    "pequenas empresas",
+    "contas a pagar",
+    "boletos",
+    "despesas",
+    "fornecedores",
+    "pme"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Transforma faturas em PDF/texto, e-mails ou planilhas em uma fila conferida de pagamentos — detectando cobranças duplicadas, aumentos atípicos e vencimentos prioritários.",
+  "does": [
+    "Extrai fornecedor, número da nota, emissão, vencimento, itens, impostos e valor total.",
+    "Sinaliza possíveis duplicidades, valores fora do padrão ou pendências de aprovação.",
+    "Classifica despesas de forma consistente e prioriza pagamentos por vencimento.",
+    "Entrega a agenda de pagamentos pronta em tabela ou planilha Excel."
+  ],
+  "examples": [
+    "Extraia e categorize as faturas de fornecedores na minha pasta compartilhada em Excel",
+    "Verifique esta lista de contas a pagar em busca de duplicidades ou reajustes atípicos",
+    "Priorize estas 14 contas a pagar por vencimento e descontos para pagamento antecipado"
+  ]
+}

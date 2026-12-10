@@ -1,0 +1,335 @@
+import type { SensitiveScope } from "./sensitive-changes.ts";
+import type { AppId, HealthProvider, SourceId } from "./types/connections.ts";
+import type { BuiltInConnectorId, ModelDisclosureCategory, WebPermission } from "./types/settings.ts";
+
+/** Server-supplied target for an on-card "Always trust sending data to <service>" opt-in. */
+export type DisclosureTrustTarget =
+  | { kind: "connection"; app: AppId; label: string }
+  | { kind: "other-app"; id: string; label: string }
+  | { kind: "web"; connector: BuiltInConnectorId; label: string }
+  | { kind: "plugin"; pluginId: string; label: string }
+  | { kind: "mcp"; serverId: string; label: string }
+  | { kind: "composio"; label: string; scheduled?: boolean };
+
+/** Server-supplied target for an on-card "Always allow reading <health provider>" opt-in. */
+export interface HealthReadTarget {
+  provider: HealthProvider;
+  label: string;
+  scheduled?: boolean;
+}
+
+/** Server-supplied target for an opt-in "Allow <app> for this conversation" checkbox on an approval card. */
+export interface ChatGrantTarget {
+  kind: "other-app";
+  id: string;
+  label: string;
+  account?: string;
+}
+
+/**
+ * Discriminated union of the at-most-one reusable permission offer presented on an `ApprovalPart`.
+ * Makes competing remember mechanisms unrepresentable simultaneously across server, text, and voice UI.
+ */
+export type RememberOffer =
+  | { kind: "standing"; app: SourceId }
+  | { kind: "sensitive"; app: SourceId; scopes: SensitiveScope[] }
+  | { kind: "disclosure-trust"; target: DisclosureTrustTarget }
+  | { kind: "web-scope"; primary: WebPermission; alternatives: WebPermission[] }
+  | { kind: "folder-write"; path: string; scheduled: boolean }
+  | { kind: "other-app-chat"; target: ChatGrantTarget }
+  | { kind: "health-read-auto"; target: HealthReadTarget }
+  | { kind: "model-disclosure"; scope: "sensitive" | ModelDisclosureCategory[] };
+
+export interface RememberOfferUiSpec {
+  control: "checkbox" | "radios" | "secondary-button";
+  voiceClickAllowed: true;
+  voiceSpeechAllowed: false;
+}
+
+export const REMEMBER_OFFER_UI = {
+  standing: { control: "checkbox", voiceClickAllowed: true, voiceSpeechAllowed: false },
+  sensitive: { control: "secondary-button", voiceClickAllowed: true, voiceSpeechAllowed: false },
+  "disclosure-trust": { control: "checkbox", voiceClickAllowed: true, voiceSpeechAllowed: false },
+  "web-scope": { control: "radios", voiceClickAllowed: true, voiceSpeechAllowed: false },
+  "folder-write": { control: "checkbox", voiceClickAllowed: true, voiceSpeechAllowed: false },
+  "other-app-chat": { control: "checkbox", voiceClickAllowed: true, voiceSpeechAllowed: false },
+  "health-read-auto": { control: "checkbox", voiceClickAllowed: true, voiceSpeechAllowed: false },
+  "model-disclosure": { control: "secondary-button", voiceClickAllowed: true, voiceSpeechAllowed: false },
+} as const satisfies Record<RememberOffer["kind"], RememberOfferUiSpec>;
+
+export type ReusableConsentKind =
+  | RememberOffer["kind"]
+  | "account-read-chat"
+  | "composio-disclosure-trust"
+  | "composio-disclosure-scheduled"
+  | "health-chat"
+  | "health-read-scheduled"
+  | "desktop-read-chat"
+  | "desktop-full-control-chat"
+  | "voice-elevenlabs-trust";
+
+/**
+ * Canonical allowlist of reasons an approval card may intentionally forbid "Don't ask again"
+ * (`noAlways: true`). Enforced statically by `scripts/security-ast-rules.ts` so one-time-only cards
+ * cannot be added accidentally or silently suppress reusable consents.
+ */
+export const ONE_TIME_ONLY_REASONS = {
+  "unverified-tool": "Operation or parameter shape is not verified in the connector catalog.",
+  "desktop-action": "Host Computer Use / Fast-Forward actions require explicit per-action or per-chat consent.",
+  "destructive-delete": "Permanent local file, note, or folder deletion always requires individual confirmation.",
+  "guest-host-write": "Sandbox-originated writes to host folders require per-change review.",
+  "sensitive-file-write": "Destructive or policy-forced host file edits require individual review.",
+  "memory-mutation": "Untrusted-chat memory and knowledge-map mutations require per-change confirmation.",
+  "schedule-mutation": "Creating, editing, or deleting recurring tasks always requires individual approval.",
+  "custom-http-request": "Arbitrary HTTP requests always require one-time review.",
+  "one-time-upload": "Folder-audience cloud uploads require per-upload review.",
+  "ungrantable-action": "Action has no reusable standing or sensitive-change grant (e.g. lasting rule, alternate account, or mixed scope).",
+  "read-disclosure": "Default one-time read-disclosure fallback when no destination trust target is known.",
+  "high-risk-disclosure": "High-risk outbound disclosure without an eligible trust target.",
+  "account-read-policy": "Account read approval follows the connector's per-chat or per-request read policy.",
+} as const;
+
+export type OneTimeOnlyReason = keyof typeof ONE_TIME_ONLY_REASONS;
+
+export type ScheduledConsentBehavior = "reuses-grant" | "dedicated-setting" | "always-stops";
+
+/** Type-level invariant: permanent consents can NEVER be granted by spoken command alone. */
+export type ConsentControlSpec =
+  | {
+      scope: "permanent";
+      voiceSpeechCanGrant: false;
+      scheduledBehavior: ScheduledConsentBehavior;
+      scheduledNote?: string;
+      settingsOwnerFile: string;
+      settingsUiControlId: string;
+      revokeEndpoint: string;
+    }
+  | {
+      scope: "chat";
+      voiceSpeechCanGrant: boolean;
+      scheduledBehavior: "always-stops";
+      scheduledNote: string;
+      settingsOwnerFile: string;
+      settingsUiControlId: string;
+      revokeEndpoint: string;
+    };
+
+export const CONSENT_REGISTRY = {
+  standing: {
+    scope: "permanent",
+    voiceSpeechCanGrant: false,
+    scheduledBehavior: "reuses-grant",
+    settingsOwnerFile: "server/connectors/connection-permissions.ts",
+    settingsUiControlId: "connections.details.standing",
+    revokeEndpoint: "PATCH /api/connections/:app",
+  },
+  sensitive: {
+    scope: "permanent",
+    voiceSpeechCanGrant: false,
+    scheduledBehavior: "reuses-grant",
+    settingsOwnerFile: "server/connectors/connection-permissions.ts",
+    settingsUiControlId: "connections.details.sensitiveChanges",
+    revokeEndpoint: "PATCH /api/connections/:app/sensitive-changes",
+  },
+  "disclosure-trust": {
+    scope: "permanent",
+    voiceSpeechCanGrant: false,
+    scheduledBehavior: "reuses-grant",
+    settingsOwnerFile: "server/connectors/connection-permissions.ts",
+    settingsUiControlId: "connections.details.disclosure",
+    revokeEndpoint: "PATCH /api/connections/:app",
+  },
+  "composio-disclosure-trust": {
+    scope: "permanent",
+    voiceSpeechCanGrant: false,
+    scheduledBehavior: "reuses-grant",
+    settingsOwnerFile: "server/connectors/composio/policy.ts",
+    settingsUiControlId: "connections.composio.disclosure",
+    revokeEndpoint: "DELETE /api/connections/composio/policy",
+  },
+  "composio-disclosure-scheduled": {
+    scope: "permanent",
+    voiceSpeechCanGrant: false,
+    scheduledBehavior: "dedicated-setting",
+    settingsOwnerFile: "server/connectors/composio/policy.ts",
+    settingsUiControlId: "connections.scheduled.composioDisclosure",
+    revokeEndpoint: "DELETE /api/connections/composio/policy",
+  },
+  "web-scope": {
+    scope: "permanent",
+    voiceSpeechCanGrant: false,
+    scheduledBehavior: "reuses-grant",
+    settingsOwnerFile: "server/store/web-permissions.ts",
+    settingsUiControlId: "connections.builtIn.webPermissions",
+    revokeEndpoint: "DELETE /api/connections/built-in/saved",
+  },
+  "folder-write": {
+    scope: "permanent",
+    voiceSpeechCanGrant: false,
+    scheduledBehavior: "dedicated-setting",
+    settingsOwnerFile: "server/files/grants.ts",
+    settingsUiControlId: "settings.privacy.folders",
+    revokeEndpoint: "PATCH /api/folders/:id",
+  },
+  "other-app-chat": {
+    scope: "chat",
+    voiceSpeechCanGrant: false,
+    scheduledBehavior: "always-stops",
+    scheduledNote: "Per-conversation grants for unverified Other apps never carry into unattended scheduled runs.",
+    settingsOwnerFile: "server/connectors/read-policy.ts",
+    settingsUiControlId: "connections.chatGrants.otherApp",
+    revokeEndpoint: "DELETE /api/connections/chat-reads",
+  },
+  "model-disclosure": {
+    scope: "permanent",
+    voiceSpeechCanGrant: false,
+    scheduledBehavior: "reuses-grant",
+    settingsOwnerFile: "server/store/model-context.ts",
+    settingsUiControlId: "connections.modelContext",
+    revokeEndpoint: "PUT /api/connections/model-context",
+  },
+  "account-read-chat": {
+    scope: "chat",
+    voiceSpeechCanGrant: true,
+    scheduledBehavior: "always-stops",
+    scheduledNote: "Per-chat account read grants apply only to the interactive chat; scheduled runs respect connection readPolicy.",
+    settingsOwnerFile: "server/connectors/read-policy.ts",
+    settingsUiControlId: "connections.chatGrants.accountRead",
+    revokeEndpoint: "DELETE /api/connections/chat-reads",
+  },
+  "health-chat": {
+    scope: "chat",
+    voiceSpeechCanGrant: true,
+    scheduledBehavior: "always-stops",
+    scheduledNote: "Per-chat health read grants apply only to the interactive chat; scheduled runs use health-read-auto or health-read-scheduled.",
+    settingsOwnerFile: "server/connectors/health-consent.ts",
+    settingsUiControlId: "connections.health.chatPermissions",
+    revokeEndpoint: "DELETE /api/connections/health/:provider/permissions/:chatId",
+  },
+  "health-read-auto": {
+    scope: "permanent",
+    voiceSpeechCanGrant: false,
+    scheduledBehavior: "reuses-grant",
+    settingsOwnerFile: "server/connectors/health-consent.ts",
+    settingsUiControlId: "plugins.health.readPolicy",
+    revokeEndpoint: "DELETE /api/connections/health/:provider/policy",
+  },
+  "health-read-scheduled": {
+    scope: "permanent",
+    voiceSpeechCanGrant: false,
+    scheduledBehavior: "dedicated-setting",
+    settingsOwnerFile: "server/connectors/health-consent.ts",
+    settingsUiControlId: "connections.scheduled.healthReadPolicy",
+    revokeEndpoint: "DELETE /api/connections/health/:provider/policy",
+  },
+  "desktop-read-chat": {
+    scope: "chat",
+    voiceSpeechCanGrant: true,
+    scheduledBehavior: "always-stops",
+    scheduledNote: "Desktop Computer Use is locked off in scheduled tasks.",
+    settingsOwnerFile: "plugins/fastforward/core/agent-desktop.ts",
+    settingsUiControlId: "connections.chatGrants.desktopRead",
+    revokeEndpoint: "DELETE /api/connections/chat-reads",
+  },
+  "desktop-full-control-chat": {
+    scope: "chat",
+    voiceSpeechCanGrant: true,
+    scheduledBehavior: "always-stops",
+    scheduledNote: "Desktop Computer Use is locked off in scheduled tasks.",
+    settingsOwnerFile: "plugins/fastforward/core/agent-desktop.ts",
+    settingsUiControlId: "connections.chatGrants.desktopFullControl",
+    revokeEndpoint: "DELETE /api/connections/chat-reads",
+  },
+  "voice-elevenlabs-trust": {
+    scope: "permanent",
+    voiceSpeechCanGrant: false,
+    scheduledBehavior: "always-stops",
+    scheduledNote: "Live ElevenLabs voice playback only runs during interactive Voice Mode.",
+    settingsOwnerFile: "server/voice/index.ts",
+    settingsUiControlId: "settings.voice.elevenLabsDisclosure",
+    revokeEndpoint: "PUT /api/voice/settings",
+  },
+} as const satisfies Record<ReusableConsentKind, ConsentControlSpec>;
+
+export const DISCLOSURE_TRUST_OWNERS = {
+  connection: {
+    settingsOwnerFile: "server/connectors/connection-permissions.ts",
+    settingsUiControlId: "connections.details.disclosure",
+    revokeEndpoint: "PATCH /api/connections/:app",
+  },
+  "other-app": {
+    settingsOwnerFile: "server/connectors/access.ts",
+    settingsUiControlId: "connections.otherApps.disclosure",
+    revokeEndpoint: "PUT /api/other-apps/:id",
+  },
+  web: {
+    settingsOwnerFile: "server/store/web-permissions.ts",
+    settingsUiControlId: "connections.builtIn.webDisclosure",
+    revokeEndpoint: "PATCH /api/connections/built-in/:id/permissions",
+  },
+  plugin: {
+    settingsOwnerFile: "server/core/plugins.ts",
+    settingsUiControlId: "plugins.disclosure",
+    revokeEndpoint: "DELETE /api/plugins/podcast/voice/disclosure",
+  },
+  mcp: {
+    settingsOwnerFile: "server/connectors/mcp.ts",
+    settingsUiControlId: "settings.mcp.disclosure",
+    revokeEndpoint: "PATCH /api/mcp/servers/:id",
+  },
+  composio: {
+    settingsOwnerFile: "server/connectors/composio/policy.ts",
+    settingsUiControlId: "connections.composio.disclosure",
+    revokeEndpoint: "DELETE /api/connections/composio/policy",
+  },
+} as const satisfies Record<
+  DisclosureTrustTarget["kind"],
+  { settingsOwnerFile: string; settingsUiControlId: string; revokeEndpoint: string }
+>;
+
+export interface LegacyRememberFields {
+  app: SourceId;
+  kind: string;
+  canAlways?: boolean;
+  reason?: string;
+  remember?: RememberOffer;
+  modelDisclosureSensitive?: true;
+  modelDisclosureCategories?: ModelDisclosureCategory[];
+  disclosureTrustTarget?: DisclosureTrustTarget;
+  webPermission?: WebPermission;
+  webPermissionAlternatives?: WebPermission[];
+  chatGrantTarget?: ChatGrantTarget;
+  healthReadTarget?: HealthReadTarget;
+  sensitiveScopes?: SensitiveScope[];
+  folderScope?: string;
+  folderScopeScheduled?: boolean;
+}
+
+/** Resolves the single authoritative `RememberOffer` from either `part.remember` or legacy `ApprovalPart` fields. */
+export function deriveRememberOffer(part: LegacyRememberFields): RememberOffer | undefined {
+  if (!part.canAlways) return undefined;
+  if (part.remember) return part.remember;
+  if (part.app === "model-provider") {
+    if (part.modelDisclosureSensitive) return { kind: "model-disclosure", scope: "sensitive" };
+    if (part.modelDisclosureCategories?.length) {
+      return { kind: "model-disclosure", scope: [...part.modelDisclosureCategories] };
+    }
+    return undefined;
+  }
+  if (part.disclosureTrustTarget) return { kind: "disclosure-trust", target: part.disclosureTrustTarget };
+  if (part.webPermission) {
+    return {
+      kind: "web-scope",
+      primary: part.webPermission,
+      alternatives: [...(part.webPermissionAlternatives ?? [])],
+    };
+  }
+  if (part.chatGrantTarget) return { kind: "other-app-chat", target: part.chatGrantTarget };
+  if (part.healthReadTarget) return { kind: "health-read-auto", target: part.healthReadTarget };
+  if (part.sensitiveScopes?.length) return { kind: "sensitive", app: part.app, scopes: [...part.sensitiveScopes] };
+  if (part.folderScope) return { kind: "folder-write", path: part.folderScope, scheduled: Boolean(part.folderScopeScheduled) };
+  if (part.kind !== "read" && part.reason !== "read-disclosure" && part.reason !== "unverified-tool") {
+    return { kind: "standing", app: part.app };
+  }
+  return undefined;
+}

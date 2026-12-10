@@ -1,0 +1,88 @@
+// Scheduled Tasks HTTP API routes (/api/schedules).
+
+import { Hono } from "hono";
+import type { ModelRef, ScheduledTaskInput } from "../../shared/types.ts";
+import { findChat, LOCAL_USER, user } from "../store/db.ts";
+import { runScheduledTaskNow } from "../schedules/runner.ts";
+import { createSchedule, deleteSchedule, updateSchedule } from "../schedules/store.ts";
+import { parseJsonObject, plainError } from "./validation.ts";
+
+const uid = LOCAL_USER;
+
+export const scheduleRoutes = new Hono();
+
+scheduleRoutes.post("/schedules", async (c) => {
+  const input = await parseJsonObject(c);
+  if (!input) return c.json({ error: "Expected a JSON object body." }, 400);
+  const body = input;
+  if (body.projectId != null && typeof body.projectId !== "string") return c.json({ error: "Choose an existing project." }, 400);
+  let origin:
+    | { createdBy?: "user" | "assistant"; privateContext?: boolean; chatId?: string; externalUntrustedRead?: boolean }
+    | undefined;
+  if (body.sourceChatId !== undefined && body.sourceChatId !== null) {
+    if (typeof body.sourceChatId !== "string" || !body.sourceChatId.trim()) {
+      return c.json({ error: "Invalid source chat." }, 400);
+    }
+    const sourceChat = findChat(user(uid), body.sourceChatId);
+    if (!sourceChat) return c.json({ error: "The source chat no longer exists." }, 404);
+    origin = {
+      createdBy: "user",
+      chatId: sourceChat.id,
+      privateContext: Boolean(sourceChat.privateSources?.length),
+      externalUntrustedRead: sourceChat.untrustedContentRead === true,
+    };
+  }
+  try {
+    const task = createSchedule(uid, {
+      name: typeof body.name === "string" ? body.name : "",
+      prompt: typeof body.prompt === "string" ? body.prompt : "",
+      model: (body.model ?? null) as ModelRef | null,
+      projectId: typeof body.projectId === "string" ? body.projectId : null,
+      ...("timeoutMinutes" in body ? { timeoutMinutes: body.timeoutMinutes as number | null } : {}),
+      schedule: body.schedule as ScheduledTaskInput["schedule"],
+      enabled: typeof body.enabled === "boolean" ? body.enabled : true,
+    }, undefined, origin);
+    return c.json(task, 201);
+  } catch (err) {
+    return c.json({ error: plainError(err) }, 400);
+  }
+});
+
+scheduleRoutes.patch("/schedules/:id", async (c) => {
+  const input = await parseJsonObject(c);
+  if (!input) return c.json({ error: "Expected a JSON object body." }, 400);
+  const body = input;
+  if (body.projectId != null && typeof body.projectId !== "string") return c.json({ error: "Choose an existing project." }, 400);
+  const patch: Partial<ScheduledTaskInput> = {};
+  if (typeof body.name === "string") patch.name = body.name;
+  if (typeof body.prompt === "string") patch.prompt = body.prompt;
+  if ("model" in body) patch.model = (body.model ?? null) as ModelRef | null;
+  if ("projectId" in body) patch.projectId = typeof body.projectId === "string" ? body.projectId : null;
+  if ("timeoutMinutes" in body) patch.timeoutMinutes = body.timeoutMinutes as number | null;
+  if ("schedule" in body) patch.schedule = body.schedule as ScheduledTaskInput["schedule"];
+  if (typeof body.enabled === "boolean") patch.enabled = body.enabled;
+
+  try {
+    const task = updateSchedule(uid, c.req.param("id"), patch);
+    return c.json(task);
+  } catch (err) {
+    const msg = plainError(err);
+    return c.json({ error: msg }, /not found/i.test(msg) ? 404 : 400);
+  }
+});
+
+scheduleRoutes.delete("/schedules/:id", (c) => {
+  const ok = deleteSchedule(uid, c.req.param("id"));
+  if (!ok) return c.json({ error: "That scheduled task was not found." }, 404);
+  return c.json({ ok: true });
+});
+
+scheduleRoutes.post("/schedules/:id/run", (c) => {
+  try {
+    const result = runScheduledTaskNow(uid, c.req.param("id"), { manual: true });
+    return c.json(result);
+  } catch (err) {
+    const msg = plainError(err);
+    return c.json({ error: msg }, /not found/i.test(msg) ? 404 : 409);
+  }
+});

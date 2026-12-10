@@ -1,0 +1,27 @@
+{
+  "name": "Revisão de contratos",
+  "description": "Analisa contratos comerciais cláusula por cláusula frente ao seu playbook ou padrões de mercado, destacando riscos e sugestões de redline.",
+  "category": "Jurídico e Conformidade",
+  "tags": [
+    "juridico",
+    "contrato",
+    "redline",
+    "msa",
+    "saas",
+    "clausulas",
+    "risco"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Faz análise estruturada de contratos com fornecedores, clientes e parceiros — indicando gravidade, impacto no negócio e redações alternativas para revisão jurídica (não substitui aconselhamento jurídico).",
+  "does": [
+    "Revisa limitação de responsabilidade, indenização, PI, privacidade, rescisão e pagamento.",
+    "Compara cláusulas com seu playbook nas Notas/arquivos ou referências comerciais padrão.",
+    "Classifica desvios por criticidade (verde, amarelo, vermelho) com impacto prático.",
+    "Propõe redações de ajuste e posições alternativas prontas para revisão de advogados."
+  ],
+  "examples": [
+    "Revise este contrato SaaS sob a ótica do cliente e destaque cláusulas de alto risco",
+    "Compare as cláusulas de responsabilidade e PI deste contrato com nosso playbook nas Notas",
+    "Sugira redação alternativa para a renovação automática e indenização sem teto"
+  ]
+}

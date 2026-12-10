@@ -1,0 +1,62 @@
+# Local Runtime (`server/`)
+
+The Unswitch backend serves HTTP and SSE on loopback (`127.0.0.1` and `::1`, on listeners bound by the broker) using Hono. The sandboxed runtime owns chat state, model orchestration and tool approvals. The Vault Broker holds credentials, starts sandboxed workers and makes authenticated provider requests.
+
+## Layered Module Architecture
+
+Both model runners use the same tool and permission layers.
+
+```text
+server/index.ts        Bootstrap, security middleware, route mounting, static serving, graceful shutdown
+       │
+server/routes/         Thin HTTP route handlers grouped by domain (chats, settings, mcp, skills, ...)
+       │
+  ┌────┴──────────────────────────────┐
+  │                                   │
+server/engine/                 server/connectors/
+  Turn orchestration,            Composio Connect OAuth + MCP,
+  RunSession.gate(),             Custom MCP (HTTP + stdio),
+  Pi & Claude Code runners,      Per-app access & review cards
+  Provider sign-ins & renewal
+  │
+  ├── server/tools/            Core built-in tools (artifacts, memory, chat search)
+  ├── server/files/            Sandboxed local folder access + worker
+  ├── server/memory/           Note store, injection guard, notetaker, semantic recall
+  ├── server/voice/            Local Whisper STT & Kokoro-82M TTS (Apache-2.0, GPL-free) engine + worker
+  ├── server/local-llm/        Offline GGUF chat model runner (`llama-server`, hardware fit)
+  ├── server/disclosure/       Deterministic disclosure pre-checks & offline llama.cpp 4B reviewer
+  ├── server/egress/           Isolated HTTP & mail byte-relay workers, pinned sockets, signed approvals
+  └── server/workers/          Shared isolated child-process worker host
+       │
+server/core/           Skills loader, Plugin registry, Provider registry, Tool helpers
+       │
+server/store/          State persistence, vault implementation and audio storage
+       │
+shared/                Shared brand config, i18n, WAV encoder, and TypeScript types
+```
+
+## Directory Guide
+
+| Folder | Responsibility |
+|---|---|
+| `broker/` | Private IPC and request dispatch (`protocol.ts`, `service.ts`, `http-mcp.ts`, `spawner.ts`), desktop inventory (`desktop-authority.ts`, `desktop-inventory.ts`), host permission confirmation (`host-permissions.ts`), direct accounts, Composio, browser sessions and provider proxies |
+| `store/` | File-backed state (`db.ts`, `seed.ts`), encrypted credential vault and keyring (`credentials.ts`, `keyring/`), audio and chat-file storage (`audio.ts`, `chat-files.ts`), and runtime copy of broker-committed web policy and saved-grant labels (`web-permissions.ts`) |
+| `core/` | Declarative `SKILL.md` parser & discovery (`frontmatter.ts`, `skills.ts`), `HarnessPlugin` registry (`plugins.ts`), model provider metadata (`providers.ts`), tool response helpers (`tools.ts`), async serialization (`async-lock.ts`) |
+| `security/` | Browser session and origin checks (`gate.ts`), process isolation (`process-sandbox.ts`, `sandbox-platform.ts`, `isolation.ts`), shared secret patterns (`secret-patterns.ts`), Web Policies (`web-policy.ts`, `web-policy-ops.ts`), SSRF and HTTP gateways (`ssrf.ts`, `http-gateway.ts`, `mcp-http.ts`) |
+| `disclosure/` | Deterministic secret/token/injection/encoded-payload pre-checks (`precheck.ts`), policy gating (`policy.ts`), and offline native `llama.cpp` 4B disclosure reviewer (`reviewer.cpp`, `service.ts`, `worker.ts`) |
+| `local-llm/` | Offline GGUF chat model execution (`service.ts`, `openai-payload.ts`, `sse-stream.ts`, `hardware.ts`) using sandboxed `llama-server` |
+| `egress/` | Broker-owned signed web approvals (`approval.ts`, `request.ts`), address-pinned socket dispatch (`dispatch.ts`, `http-worker.mjs`), isolated mail relay (`mail.ts`, `mail-relay.mjs`), and local Ghost Text completion bridge (`local-completion.ts`) |
+| `engine/` | Active chat run session & approval gate (`session.ts`), system prompt builder (`prompt.ts`), Pi runner (`pi-runner.ts`), Claude Code subprocess runner (`claude-code/`), OAuth sign-in & token renewal (`signin.ts`, `renewal.ts`, `models.ts`, `errors.ts`) |
+| `guest/` | Gondolin Linux VM bundle verification (`verify-bundle.mjs`), monitor/controller launch (`launch.ts`, `controller.mjs`), and guest runtime client |
+| `connectors/` | Composio client and provider-issued read references (`composio/`, `composio/tool-response.ts`, `composio/other-apps-status.ts`), custom MCP (`mcp.ts`), action and account-read policies (`access.ts`, `read-policy.ts`, `review-card.ts`), direct IMAP/CalDAV/Drive operations (`direct/`) |
+| `files/` | Folder picker and enrollment checks (`picker.ts`), path and shared host-write rules (`paths.ts`, `rules.mjs`), platform sandbox drivers (`sandbox/`), isolated file operations (`worker.mjs`, `target.mjs`) |
+| `notes/` | Built-in and Obsidian vault note workspace store, search, and approval-gated note tools (`store.ts`, `tools.ts`) |
+| `documents/` | Offline OS-confined Office & PDF document renderer (`render.ts`, `worker.mjs`, `renderer.mjs`, `prose.mjs`) |
+| `schedules/` | Scheduled task persistence, cron evaluation, and unattended run engine (`store.ts`, `runner.ts`, `tools.ts`) |
+| `tools/` | Built-in assistant tools (artifacts, chat search, web search/fetch) |
+| `memory/` | Memory CRUD & history (`store.ts`), prompt-injection guard (`guard.ts`), post-turn extractor (`notetaker.ts`), blended keyword + semantic recall (`recall.ts`, `search.ts`, `index-worker.mjs`) |
+| `voice/` | Local Whisper + Kokoro-82M worker manager (`engine.ts`, `worker.mjs`, `kokoro.mjs`), GPL-free English CMUdict & Brazilian Portuguese TugaPhone G2P (`en-g2p.mjs`, `pt-br.mjs`, `pt-br-g2p.mjs`), ElevenLabs client (`elevenlabs.ts`), and PCM/WAV/MP3 utilities (`wav.ts`, `mp3.ts`) |
+| `workers/` | Shared sandboxed child-process host (`host.ts`, `runtime.mjs`, `worker-frame.mjs`, `framing.mjs`) used by voice and memory search |
+| `models/` | Checksum-pinned ML model manifest (`pinned.mjs`), shared provider/ZDR/Pi model registries & stream diagnostics (`pi-models.ts`, `google-models.ts`, `openrouter-models.ts`, `stream-errors.ts`, `failure-classification.ts`), download lock helpers (`weights-lock.ts`), and broker-proxied verified download client (`download-adapter.ts`, `download-client.ts`) |
+| `routes/` | Domain route modules (`session`, `settings`, `providers`, `chats`, `connections`, `mcp`, `folders`, `notes`, `schedules`, `skills`, `memory`, `projects`, `artifacts`, `system`) + shared validation helpers |
+| `system/` | macOS start-at-login status helper (`autostart.ts`) |

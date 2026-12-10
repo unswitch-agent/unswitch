@@ -1,0 +1,180 @@
+import { IconButton } from "@/design/ui";
+import { OfficeDownloads, OfficePreview, VoiceOffice } from "@/features/chat/OfficeArtifact";
+import { SavedFilePreview } from "@/features/files/SavedFilePreview";
+import { downloadName } from "@shared/connector-files";
+import { Download } from "lucide-react";
+import { downloadFromApi } from "./api";
+import { attempt } from "./store";
+import { useT } from "./i18n";
+// Frontend plugin UI slot registry.
+// Code-backed plugins (under `plugins/<id>/client.tsx`) register optional settings panels,
+// custom artifact renderers, composer actions/banners, and SSE event handlers without core
+// UI components importing any plugin directly.
+
+import type { Artifact, ArtifactKind, ArtifactPart, Attachment } from "@shared/types";
+import type { ComponentType } from "react";
+
+const panels = new Map<string, ComponentType>();
+const onInstallHandlers = new Map<string, () => void>();
+
+export function registerPluginSettings(pluginId: string, Component: ComponentType): void {
+  panels.set(pluginId, Component);
+}
+
+export function registerPluginOnInstall(pluginId: string, handler: () => void): void {
+  onInstallHandlers.set(pluginId, handler);
+}
+
+export function notifyPluginInstalled(pluginId: string): void {
+  onInstallHandlers.get(pluginId)?.();
+}
+
+export function PluginSettingsSlot({ pluginId }: { pluginId: string }) {
+  const Panel = panels.get(pluginId);
+  return Panel ? <Panel /> : null;
+}
+
+export interface ComposerSlotProps {
+  draftKey: string;
+  onSend?: (text: string, attachments: Attachment[]) => Promise<boolean> | boolean;
+}
+
+const composerActions = new Map<string, ComponentType<ComposerSlotProps>>();
+const composerBanners = new Map<string, ComponentType<ComposerSlotProps>>();
+const globalOverlays = new Map<string, ComponentType>();
+
+
+export function registerComposerAction(pluginId: string, Component: ComponentType<ComposerSlotProps>): void {
+  composerActions.set(pluginId, Component);
+}
+
+export function registerComposerBanner(pluginId: string, Component: ComponentType<ComposerSlotProps>): void {
+  composerBanners.set(pluginId, Component);
+}
+
+export function registerGlobalOverlay(pluginId: string, Component: ComponentType): void {
+  globalOverlays.set(pluginId, Component);
+}
+
+export { registerPluginEventHandler } from "./pluginEvents";
+
+export function PluginComposerActions({ enabledPluginIds, ...props }: ComposerSlotProps & { enabledPluginIds: Set<string> }) {
+  const items = [...composerActions.entries()].filter(([id]) => enabledPluginIds.has(id));
+  if (!items.length) return null;
+  return (
+    <>
+      {items.map(([id, Component]) => (
+        <Component key={id} {...props} />
+      ))}
+    </>
+  );
+}
+
+export function PluginComposerBanners({ enabledPluginIds, ...props }: ComposerSlotProps & { enabledPluginIds: Set<string> }) {
+  const items = [...composerBanners.entries()].filter(([id]) => enabledPluginIds.has(id));
+  if (!items.length) return null;
+  return (
+    <>
+      {items.map(([id, Component]) => (
+        <Component key={id} {...props} />
+      ))}
+    </>
+  );
+}
+
+export function PluginGlobalOverlays({ enabledPluginIds }: { enabledPluginIds: Set<string> }) {
+  const items = [...globalOverlays.entries()].filter(([id]) => enabledPluginIds.has(id));
+  if (!items.length) return null;
+  return (
+    <>
+      {items.map(([id, Component]) => (
+        <Component key={id} />
+      ))}
+    </>
+  );
+}
+
+export interface ArtifactInlineProps {
+  artifact: Artifact;
+  part: ArtifactPart;
+  open: boolean;
+  onExpand: () => void;
+}
+
+export interface ArtifactPanelProps {
+  artifact: Artifact;
+}
+
+export interface ArtifactVoiceProps {
+  artifact: Artifact;
+  expanded?: boolean;
+}
+
+export interface ArtifactRenderer {
+  Inline?: ComponentType<ArtifactInlineProps>;
+  Panel?: ComponentType<ArtifactPanelProps>;
+  Voice?: ComponentType<ArtifactVoiceProps>;
+  HeaderActions?: ComponentType<ArtifactPanelProps>;
+}
+
+const artifactRenderers = new Map<ArtifactKind, ArtifactRenderer>();
+
+export function registerArtifactRenderer(kind: ArtifactKind, renderer: ArtifactRenderer): void {
+  artifactRenderers.set(kind, renderer);
+}
+
+export function hasArtifactRenderer(kind: ArtifactKind, slot: keyof ArtifactRenderer): boolean {
+  return Boolean(artifactRenderers.get(kind)?.[slot]);
+}
+
+export function PluginArtifactInline(props: ArtifactInlineProps) {
+  const Component = artifactRenderers.get(props.artifact.kind)?.Inline;
+  return Component ? <Component {...props} /> : null;
+}
+
+export function PluginArtifactPanel(props: ArtifactPanelProps) {
+  const Component = artifactRenderers.get(props.artifact.kind)?.Panel;
+  return Component ? <Component {...props} /> : null;
+}
+
+export function PluginArtifactVoice(props: ArtifactVoiceProps) {
+  const Component = artifactRenderers.get(props.artifact.kind)?.Voice;
+  return Component ? <Component {...props} /> : null;
+}
+
+export function PluginArtifactHeaderActions(props: ArtifactPanelProps) {
+  const Component = artifactRenderers.get(props.artifact.kind)?.HeaderActions;
+  return Component ? <Component {...props} /> : null;
+}
+
+
+// Binary attachments are always downloaded. Their contents never render as active web content.
+function FileDownload({ artifact }: ArtifactPanelProps) {
+  const t = useT();
+  return (
+    <IconButton
+      label={t("artifact.saveCopy")}
+      onClick={() => void attempt(() => downloadFromApi(`/artifacts/${encodeURIComponent(artifact.id)}/download`, downloadName(artifact.title)))}
+    >
+      <Download className="size-4.5" />
+    </IconButton>
+  );
+}
+registerArtifactRenderer("file", {
+  Voice: ({ artifact, expanded }) => (
+    <div className={expanded ? "flex h-full flex-col" : "flex max-h-[50dvh] flex-col"}>
+      <div className="flex justify-end border-b border-line px-2 py-1">
+        <FileDownload artifact={artifact} />
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <SavedFilePreview artifact={artifact} />
+      </div>
+    </div>
+  ),
+  Panel: SavedFilePreview,
+  HeaderActions: FileDownload,
+});
+
+for (const kind of ["document", "spreadsheet", "presentation"] as const) {
+  registerArtifactRenderer(kind, { Voice: VoiceOffice, HeaderActions: OfficeDownloads, Panel: OfficePreview });
+}

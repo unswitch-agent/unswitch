@@ -1,0 +1,276 @@
+import { connectionIsOff } from "./connection-permissions.ts";
+import { scopedProviderAccount } from "./composio/operations.ts";
+import { invalidatePendingSends } from "../security/permission-revision.ts";
+import { jsonDetails } from "../../shared/review-json.ts";
+import { flushIfDirty, user } from "../store/db.ts";
+import { commitPermission } from "../store/permission-commit.ts";
+import type { AppId, Chat, Connection, OtherApp } from "../../shared/types.ts";
+import type { AccountRead, ApprovalRequest } from "../core/tools.ts";
+import { showInvisible } from "./review-card.ts";
+
+export interface ReadReview {
+  outcome: "ask";
+  request: Omit<ApprovalRequest, "kind"> & {
+    kind: "read";
+    readDuration: "chat" | "once";
+  };
+  grant?: never;
+  chatGrant?: string;
+  chatGrantRevision?: number;
+}
+
+/** Plan account reads for either opt-in policy. The planner checks for a live chat grant. */
+export function changeNeedsReadReview(conn: Pick<Connection, "readPolicy"> | undefined): boolean {
+  return conn?.readPolicy === "each" || conn?.readPolicy === "chat";
+}
+
+/** A single card covers all reads from one account in this call. Separate accounts get separate decisions. */
+export function planAccountReads(reads: AccountRead[], connections: Connection[], chat: Chat, locale = "en") {
+  const groups = new Map<string, AccountRead[]>();
+  const reviews: ReadReview[] = [];
+  const bindings = [];
+  for (const read of reads) {
+    const conn = connections.find(c => c.app === read.app);
+    if (!conn || connectionIsOff(conn) || conn.state !== "ready") throw new Error("The account connection changed. Check Connections before reading.");
+    const policy = conn.readPolicy ?? "allow";
+    const key = accountGrantKey(read, conn);
+    bindings.push([key, chat.readGrantRevisions?.[key] ?? 0, read.operation, read.args]);
+    if (policy === "allow") continue;
+    const group = groups.get(key);
+    if (group) group.push(read);
+    else groups.set(key, [read]);
+  }
+  for (const [key, group] of groups) {
+    const first = group[0];
+    if (!first) continue;
+    const conn = connections.find(c => c.app === first.app)!;
+    const chatGrant = conn.readPolicy === "chat" && grantAccount(conn, first.accountId, first.connectedAt, first.providerScope) ? key : undefined;
+    if (chatGrant && chat.readGrants?.includes(chatGrant)) continue;
+    const duration = chatGrant ? "chat" : "once";
+    const pt = locale === "pt-BR";
+    const scope = chatGrant
+      ? pt ? "Leituras desta conta durante esta conversa." : "Reads from this account for this chat."
+      : conn.readPolicy === "chat"
+        ? pt ? "Somente esta solicitação. O escopo da conta não pôde ser confirmado." : "This request only. The provider has not supplied a stable account ID or scope."
+        : pt ? "Somente as leituras listadas nesta solicitação." : "Only the reads listed in this request.";
+    const title = pt
+      ? `Permitir leituras de ${conn.name} ${chatGrant ? "nesta conversa" : "nesta solicitação"}?`
+      : `Allow ${conn.name} reads${chatGrant ? " in this chat" : " for this request"}?`;
+    reviews.push({ outcome: "ask", chatGrant, chatGrantRevision: chat.readGrantRevisions?.[key] ?? 0, request: {
+      app: first.app, kind: "read", account: showInvisible(accountScopeLabel(first.label, first.providerScope)!), readDuration: duration, title,
+      noAlways: true, oneTimeReason: "account-read-policy",
+      fields: [{ label: pt ? "Permissão" : "Permission", value: scope }],
+      ...jsonDetails(group.map(r => ({ operation: r.operation, arguments: r.args }))),
+    } });
+  }
+  // Compared again immediately before dispatch, including grants already held at review time.
+  return { reviews, binding: JSON.stringify(bindings) };
+}
+
+type AccountGrantIdentity = [AppId, string | null, number | null, number, Connection["readPolicy"], string?];
+
+export function accountReadRevision(conn: Connection, id?: string | null) {
+  const account = conn.accounts?.find(a => a.id === id || a.composioId === id);
+  return (conn.readPolicyRevision ?? 0) + (account?.readRevision ?? 0);
+}
+
+function accountGrantKey(read: AccountRead, conn: Connection): string {
+  const identity: AccountGrantIdentity = [read.app, read.accountId ?? null, read.connectedAt ?? null, accountReadRevision(conn, read.accountId), conn.readPolicy ?? "allow"];
+  if (read.providerScope !== undefined) identity.push(read.providerScope);
+  return JSON.stringify(identity);
+}
+
+/** Reusable consent and its Settings control must resolve exactly the same active identity. */
+function grantAccount(conn: Connection, id: string | undefined | null, generation: number | undefined | null, scope?: string) {
+  if (!id || conn.uninstalled || conn.disconnected || (scopedProviderAccount(conn.app) && !scope)) return;
+  return conn.accounts?.find(a => a.status === "active" && (a.id === id || a.composioId === id) && (a.connectedAt ?? null) === (generation ?? null));
+}
+
+function parseChatGrant(key: string): AccountGrantIdentity | undefined {
+  try {
+    const value = JSON.parse(key);
+    if (Array.isArray(value) && (value.length === 5 || (value.length === 6 && typeof value[5] === "string")) && value[4] === "chat" && typeof value[0] === "string" &&
+        typeof value[1] === "string" && (value[2] === null || typeof value[2] === "number") && typeof value[3] === "number")
+      return value as AccountGrantIdentity;
+  } catch { /* Health and desktop grants use their own formats. */ }
+}
+
+export function accountScopeLabel(account: string | undefined, mailbox?: string): string | undefined {
+  return mailbox && mailbox !== "me" ? [account, mailbox].filter(Boolean).join(" / ") : account;
+}
+
+export interface ChatConnectorReadGrant {
+  chatId: string;
+  chatTitle: string;
+  app: AppId;
+  appName: string;
+  accountLabel?: string;
+  grantKey: string;
+}
+
+/** Lists every live per-chat connector read grant (`readPolicy: "chat"`) across all chats. */
+export function listChatReadGrants(userId: string): ChatConnectorReadGrant[] {
+  const state = user(userId);
+  const byApp = new Map(state.connections.map((c) => [c.app, c]));
+  const out: ChatConnectorReadGrant[] = [];
+  for (const chat of state.chats) {
+    for (const grantKey of chat.readGrants ?? []) {
+      const identity = parseChatGrant(grantKey);
+      if (!identity) continue;
+      const [app, accountId, connectedAt, revision, , mailbox] = identity;
+      const conn = byApp.get(app as AppId);
+      if (!conn || conn.uninstalled || conn.disconnected || conn.state === "needs-setup") continue;
+      if (accountReadRevision(conn, accountId) !== revision) continue;
+      const acct = grantAccount(conn, accountId, connectedAt, mailbox);
+      if (!acct) continue;
+      out.push({
+        chatId: chat.id,
+        chatTitle: chat.title,
+        app: conn.app,
+        appName: conn.name,
+        accountLabel: accountScopeLabel(acct.alias || acct.label || conn.account, mailbox),
+        grantKey,
+      });
+    }
+  }
+  return out;
+}
+
+export function revokeChatReadGrant(userId: string, chatId: string, grantKey: string): boolean {
+  const parsed = parseChatGrant(grantKey);
+  const state = user(userId);
+  const chat = state.chats.find((c) => c.id === chatId);
+  if (!parsed || !chat) return false;
+  if (!chat.readGrants?.includes(grantKey)) {
+    flushIfDirty();
+    return Boolean(chat.readGrantRevisions?.[grantKey]);
+  }
+  const nextRevs = { ...chat.readGrantRevisions, [grantKey]: (chat.readGrantRevisions?.[grantKey] ?? 0) + 1 };
+  const nextGrants = chat.readGrants.filter((g) => g !== grantKey);
+  commitPermission(chat, { readGrants: nextGrants, readGrantRevisions: nextRevs }, { readGrants: nextGrants, readGrantRevisions: nextRevs });
+  return true;
+}
+
+export interface OtherAppChatGrant {
+  chatId: string;
+  chatTitle: string;
+  appId: string;
+  appName: string;
+  accountLabel?: string;
+  grantKey: string;
+}
+
+/** Builds a chat-scoped grant key bound to the Other app's current enrollment (`seenAt`) and optional account selector. */
+export function otherAppChatGrantKey(other: Pick<OtherApp, "id" | "access" | "seenAt">, account?: string): string | undefined {
+  if (other.access !== "ask" || !(other.seenAt > 0) || other.id === "composio_search") return undefined;
+  const acct = account?.trim().toLowerCase() || null;
+  return JSON.stringify(["other-app", other.id, acct, other.seenAt]);
+}
+
+export function parseOtherAppChatGrant(key: string): { id: string; account: string | null; seenAt: number } | undefined {
+  try {
+    const value = JSON.parse(key);
+    if (
+      Array.isArray(value) &&
+      value.length === 4 &&
+      value[0] === "other-app" &&
+      typeof value[1] === "string" &&
+      value[1].length > 0 &&
+      (value[2] === null || typeof value[2] === "string") &&
+      typeof value[3] === "number" &&
+      Number.isFinite(value[3]) &&
+      value[3] > 0
+    ) {
+      return { id: value[1], account: value[2], seenAt: value[3] };
+    }
+  } catch {
+    // Ignore unrelated grant formats in chat.readGrants.
+  }
+  return undefined;
+}
+
+export function hasOtherAppChatGrant(
+  state: { chats: readonly Pick<Chat, "id" | "readGrants">[] },
+  chatId: string | undefined,
+  other: Pick<OtherApp, "id" | "access" | "seenAt">,
+  account?: string,
+): boolean {
+  if (!chatId) return false;
+  const key = otherAppChatGrantKey(other, account);
+  if (!key) return false;
+  const chat = state.chats.find((c) => c.id === chatId);
+  return Boolean(chat?.readGrants?.includes(key));
+}
+
+/** Lists every live per-chat grant for Composio Other apps across all chats. */
+export function listOtherAppChatGrants(userId: string): OtherAppChatGrant[] {
+  const state = user(userId);
+  const byId = new Map(state.otherApps.map((a) => [a.id, a]));
+  const out: OtherAppChatGrant[] = [];
+  for (const chat of state.chats) {
+    for (const grantKey of chat.readGrants ?? []) {
+      const parsed = parseOtherAppChatGrant(grantKey);
+      if (!parsed) continue;
+      const app = byId.get(parsed.id);
+      if (!app || app.access !== "ask" || app.seenAt !== parsed.seenAt) continue;
+      out.push({
+        chatId: chat.id,
+        chatTitle: chat.title,
+        appId: app.id,
+        appName: app.name,
+        ...(parsed.account ? { accountLabel: parsed.account } : {}),
+        grantKey,
+      });
+    }
+  }
+  return out;
+}
+
+/** Revokes a single per-chat Other-app grant by key and bumps its per-chat revision. */
+export function revokeOtherAppChatGrant(userId: string, chatId: string, grantKey: string): boolean {
+  const parsed = parseOtherAppChatGrant(grantKey);
+  const state = user(userId);
+  const chat = state.chats.find((c) => c.id === chatId);
+  if (!parsed || !chat) return false;
+  const entry = state.otherApps.find((a) => a.id === parsed.id);
+  if (!chat.readGrants?.includes(grantKey)) {
+    flushIfDirty();
+    return Boolean(chat.readGrantRevisions?.[grantKey]);
+  }
+  const nextRevs = { ...chat.readGrantRevisions, [grantKey]: (chat.readGrantRevisions?.[grantKey] ?? 0) + 1 };
+  const nextGrants = chat.readGrants.filter((g) => g !== grantKey);
+  if (entry) invalidatePendingSends(entry);
+  commitPermission(chat, { readGrants: nextGrants, readGrantRevisions: nextRevs }, { readGrants: nextGrants, readGrantRevisions: nextRevs });
+  return true;
+}
+
+/** Revokes all per-chat Other-app grants for one app (or every Other app if omitted). */
+export function revokeOtherAppChatGrants(userId: string, otherId?: string): boolean {
+  const state = user(userId);
+  let changed = false;
+  for (const chat of state.chats) {
+    if (!chat.readGrants?.length) continue;
+    const kept: string[] = [];
+    const nextRevs = { ...chat.readGrantRevisions };
+    let chatChanged = false;
+    for (const key of chat.readGrants) {
+      const parsed = parseOtherAppChatGrant(key);
+      if (parsed && (otherId === undefined || parsed.id === otherId)) {
+        nextRevs[key] = (nextRevs[key] ?? 0) + 1;
+        chatChanged = true;
+        changed = true;
+      } else {
+        kept.push(key);
+      }
+    }
+    if (chatChanged) {
+      commitPermission(chat, { readGrants: kept, readGrantRevisions: nextRevs }, { readGrants: kept, readGrantRevisions: nextRevs });
+    }
+  }
+  if (changed) {
+    for (const entry of state.otherApps) {
+      if (otherId === undefined || entry.id === otherId) invalidatePendingSends(entry);
+    }
+  }
+  return changed;
+}

@@ -1,0 +1,19 @@
+{
+  "name": "Design de interfaces",
+  "description": "Orienta o design visual intencional de interfaces web com paleta de cores, tipografia, estrutura de layout e microcopy claros.",
+  "category": "Documentos e Design",
+  "tags": ["ui", "frontend", "design", "css", "web", "tipografia", "layout", "ux"],
+  "attribution": "Adaptado de Anthropic Skills (Apache 2.0)",
+  "about": "Ajuda a definir direção estética, tipografia, composição responsiva e texto de interface ao projetar ou melhorar páginas web, dashboards e protótipos.",
+  "does": [
+    "Ancora cada decisão visual no assunto real, no público e no objetivo do produto.",
+    "Planeja um sistema compacto de tokens (cores, tipografia e layout) e revisa antes de gerar código.",
+    "Evita clichês genéricos de templates (cartões idênticos, excesso de gradientes e rótulos decorativos).",
+    "Garante responsividade, acessibilidade por teclado e microcopy claro em voz ativa."
+  ],
+  "examples": [
+    "Crie o layout e o sistema visual de uma landing page para nossa padaria artesanal",
+    "Ajude a definir tipografia, cores e estrutura para um dashboard de métricas",
+    "Avalie este protótipo de tela e sugira melhorias de hierarquia visual e texto"
+  ]
+}

@@ -1,0 +1,112 @@
+---
+id: unswitch-guide
+name: Unswitch guide & troubleshooting
+description: Explains how Unswitch permissions, plugins, settings, and schedules work so the assistant can guide you clearly.
+category: general
+tags:
+  - unswitch
+  - help
+  - guide
+  - troubleshooting
+  - settings
+  - permissions
+  - scheduled-tasks
+  - connections
+  - plugins
+  - podcast
+  - garmin
+  - oura
+  - privacy
+  - folders
+  - approvals
+  - errors
+  - blocked
+  - composio
+  - pdf
+version: 1.0.0
+publisher: unswitch
+defaultEnabled: true
+requires: []
+about: >
+  Gives the assistant an up-to-date map of Unswitch's settings, permissions,
+  memory (including per-chat, global, and project suggestions), plugins, and
+  scheduled-task rules so it can explain why something was blocked and guide you
+  to the right screen in plain language.
+does:
+  - Explains why an app, plugin, folder, or scheduled task could not run
+  - Points directly to the right setting in Connections, Skills & Plugins, Scheduled tasks, or Settings
+  - Explains scheduled-task safety defaults and approval pauses clearly
+  - Respects every permission boundary without offering bypasses or workarounds
+examples:
+  - Why couldn't my scheduled task create or email a podcast?
+  - Where do I enable a plugin or change an app's permissions?
+  - How do I set up Computer Use, agent-desktop, and Fast-Forward?
+  - How do I add another Composio app under Other apps?
+  - How do scheduled task permissions and approvals work?
+---
+# Unswitch Guide & Troubleshooting
+
+Use this guide whenever a requested capability is unavailable, blocked, paused, or fails due to permissions or setup—or when the user asks how Unswitch features, permissions, or settings work.
+
+## How to explain issues to the user
+
+1. **Be honest about what happened:** State clearly what could not run. Never invent or guess outputs from an unavailable app, plugin, file, or website.
+2. **Explain why in plain language:** Give a concise, friendly one-sentence reason in the user's interface language without exposing internal tool names, internal IDs, JSON keys, or raw code paths unless the user asks for technical details.
+3. **Give exact UI navigation steps:** Point directly to the screen, section, and toggle name the user needs (see `references/settings-map.md`).
+4. **Deliver what succeeded and suggest the next step:** Share any partial result that worked, then suggest the clearest next action (for example, enabling a scheduled-task toggle and clicking **Run now** under **Scheduled tasks**, or completing the step in a regular chat).
+
+## Security boundaries you must never bypass
+
+- **Never suggest or attempt workarounds** to bypass disabled connections, read-only permissions, declined approvals, scheduled-task access switches, blocked desktop apps, or host file-type rules.
+- **Never use Computer Use to bypass an app policy:** If a connected app is turned off, read-only, or an action was declined, explain how the user can adjust it in **Connections** instead of working around it on screen.
+- **Recommend built-in integrations before Computer Use:** Whenever a built-in connector (**Connections**) or built-in plugin (**Skills & Plugins**) exists for the requested app or task, recommend connecting or enabling it first instead of falling back to **Computer Use**, unless the user asks to operate an open window directly or declines connecting.
+- **Desktop control stays off in scheduled tasks:** **Computer Use and Fast-Forward** is always disabled in scheduled tasks because desktop automation requires a person present in an interactive chat.
+- **Host file restrictions stay enforced:** Scripts, executables, dotfiles, build or CI configs, tool settings, and agent instruction files belong inside sandboxed code execution, not in shared host folders or **Notes**.
+- **Voice approvals are always single-action:** Spoken **Yes** / **No** (or **Sim** / **Não** in Portuguese) decides only the current request and never saves a standing grant. Reusable permissions require clicking on screen or configuring **Connections** / **Settings**.
+- **Keep secrets in the vault:** Never ask the user to save API keys, passwords, or tokens in **Memory** or plain notes; credentials belong only in **Settings** or **Connections**.
+
+## Quick symptom → cause → fix guide
+
+- **Creating a scheduled task from a conversation:** Users can turn any conversation into a reusable scheduled task by clicking the calendar-clock icon in the chat header, opening the chat's `...` menu → **Turn into scheduled task** (or asking in text/voice). Unswitch analyzes the chat under **Chat model permissions**, falls back to local messages if private data cannot leave the computer, and lets the user review/edit everything before saving.
+- **Scheduled task could not create a podcast (or use Visuals, Garmin, Oura, HTTP requests, or Manage schedules):**
+  - *Why:* Scheduled tasks run unattended under a separate safety switch list, and **Podcasts**, **Visuals**, **Garmin**, **Oura**, **HTTP requests**, and **Manage schedules** are **off by default** in scheduled tasks. For **Garmin** and **Oura**, read consent also defaults to **Ask once per chat**, which pauses automatic scheduled runs until reads are allowed without asking.
+  - *How to fix:* Tell the user to open **Connections → Scheduled task access → Tools** and turn on **Podcasts** (or the needed capability). For **Garmin** or **Oura**, also set its scheduled read permission to **Allow reads without asking** (in **Connections → Scheduled task access → Tools** or under **Skills & Plugins → Garmin Connect / Oura Ring → Details**, where **Health data reads** can also be switched between **Ask once per chat** and **Allow without asking**). For podcasts, also remind them to verify **Podcast** is turned on under **Skills & Plugins** (and if using ElevenLabs instead of local Kokoro audio for private summaries, check the ElevenLabs **Sensitive data check** under **Skills & Plugins → Podcast → Details**). After updating the switch, they can test right away with **Run now** on **Scheduled tasks**.
+- **Scheduled task stopped with "Needs approval" or timed out:**
+  - *Why:* Automatic background runs cannot display interactive cards, so any action, Composio lookup (`COMPOSIO_SEARCH_TOOLS` / schema or app lookup), web URL, model context transfer, or sensitive check requiring human approval pauses the run immediately and shows an in-chat **Needs approval** card (which clears automatically once you click **Run manually now**). If a run instead timed out, its error card now shows the exact stage where it held—for instance stalling at **Startup (0 steps ran)** when macOS was waiting on a folder/Google Drive permission dialog, or timing out mid-step.
+  - *How to fix:* Click **Run manually now** right on the card (or **Run now** on **Scheduled tasks**) to run once while watching so you can confirm any macOS folder or app approval prompts live (clicking the on-card always-trust/allow checkbox—including on homogeneous multi-step app batches like Gmail label updates—saves that permission for future interactive and scheduled runs; spoken voice approvals stay single-use). Always recommend running a new scheduled task manually once after creating it. For Unswitch app, discovery, or folder approvals, adjust standing permissions under **Connections** (**Composio connections → Tool discovery & sensitive data**, **Scheduled task access → Tools → Connected app discovery**, **Scheduled task access → Shared folders** for per-folder scheduled rules, **Details**, **Built-in connectors**, or **Chat model permissions**); for slow multi-step jobs, raise the per-task timeout in **Scheduled tasks**.
+- **Scheduled task is paused and asks to choose a project:**
+  - *Why:* The project originally assigned to that task was deleted, so Unswitch pauses the schedule until a destination is chosen.
+  - *How to fix:* Edit the task under **Scheduled tasks**, choose a **Project** (or **None (main chat list)**), save, and re-enable the task.
+- **Emailing a generated podcast or document (including from a scheduled task):**
+  - *Why:* Unswitch can attach files you uploaded and artifacts created in the same chat (generated podcasts and Word, PDF, Excel, or PowerPoint files, up to 20 MiB total) via Gmail and direct mail (**iCloud Mail**, **Proton Mail**, **Yahoo Mail**), and upload them to **OneDrive**. Downloaded attachments from other emails/apps still cannot be forwarded automatically. Outgoing emails ask for approval by default. Local podcasts are saved as compact MP3s (~0.72 MB/min, so even a 15-minute episode fits well under 20 MiB), and any oversized legacy WAV podcast is automatically converted to MP3 before emailing.
+  - *How to fix:* To let a scheduled task email briefings or podcast audio automatically to your address, open **Connections → \<Mail app\> → Details**, enter the exact recipient email under **Sensitive changes → Limit to a destination**, enable **Send emails and chat attachments** for that recipient (or click **Always allow these changes** on the approval card during a manual **Run now**), and set **Sensitive data check** to **Always trust** if the email summarizes private mail or calendar data. For Outlook attachments, download the file from the chat and attach it in Outlook.
+- **Plugin unavailable in chat (Podcast, Visuals, Garmin Connect, Oura Ring, Computer Use & Fast-Forward):**
+  - *Why:* **Podcast** and **Visuals** are on by default, while **Garmin Connect**, **Oura Ring**, and **Computer Use & Fast-Forward** start off and require explicit opt-in or setup (for example signing in, adding a key, installing `agent-desktop`, or granting macOS Accessibility, Input Monitoring, and Screen Recording permissions).
+  - *How to fix:* Open **Skills & Plugins**, turn on the plugin, and open **Details**. For **Computer Use & Fast-Forward**, adding the plugin opens **Details** and automatically asks once on this computer to enable both **Computer Use** and **Fast-Forward** together (staying off if declined), then walks through the platform **Setup guide** (`agent-desktop` CLI verification across macOS, Windows, and Linux; macOS Accessibility, Input Monitoring, and Screen Recording permissions + **Show Unswitch.app**; Windows/Linux desktop session checks; and live **Test hotkey** verification).
+- **Connected app is unavailable, read-only, or keeps asking before acting:**
+  - *Why:* The app may be disconnected, toggled off, set to **Read only** / **Ask first**, set to require read consent, or turned off for scheduled tasks.
+  - *How to fix:* Open **Connections**, connect or turn on the app, and click **Details** to review **What the assistant may do**, **Reads**, **Sensitive data check**, and **Sensitive changes**. For scheduled runs, also check **Connections → Scheduled task access → Apps**.
+- **Adding or fixing another app not in the main Connections list (such as Mercury, Linear, or GitHub):**
+  - *Why:* Additional Composio integrations live under **Connections → Other apps** and are adjusted directly on that row's **Remove** button, permission dropdown, or **Connect & permissions** dialog (there is no **Details** page for Other apps). Unverified Other apps use **Ask first** or **Off** plus **Sensitive data check** (**Ask first** / **Always trust**): when a chat already read private data (such as an attached PDF or another app), approval cards offer click-only **Always trust sending data to `<app>`** (saving **Sensitive data check = Always trust** without granting standing write access), and on non-destructive calls the user can optionally tick **Allow `<app>` for this conversation** (click-only, revocable under **Connections**; sends, shares, deletes, lasting rules, new chats, and schedules still ask). Already-connected apps skip duplicate OAuth links, and duplicate accounts show a **Clean up in Composio** warning. If a legacy entry is set to **Read only**, Unswitch blocks its unverified tools until switched to **Ask first**.
+  - *How to fix:* When signed in to Composio, use `composio_find_app` to verify whether Composio supports the app and surface the interactive setup card, or guide the user to **Connections → Other apps** to open **Connect & permissions** (to change **Sensitive data check** or inspect active conversation grants), switch the row's dropdown from **Read only** to **Ask first**, open **Clean up in Composio** (`connect.composio.dev`) if duplicate connections exist, or click **Remove** / **Remove connection**. If Composio is not signed in yet, have them sign in to Composio first under **Connections**.
+- **Web search, website reading, or HTTP request paused:**
+  - *Why:* Unapproved searches or page visits pause for permission; custom **HTTP requests** always require one-time approval and therefore stop unattended scheduled runs.
+  - *How to fix:* Select a one-time, exact, or whole-domain/all-search scope right above the decision buttons (in either text chat or Voice Mode) before clicking to approve, or manage saved search queries and allowed sites/domains under **Connections → Built-in connectors** (**Web search** and **Website reading**).
+- **Voice Mode used local voice (Kokoro or device voice) instead of ElevenLabs:**
+  - *Why:* Approval prompts always speak locally. Replies containing private or sensitive context switch to local voice (`Local voice · Privacy`) when ElevenLabs **Sensitive data check** is set to **Ask first**; once a reply switches locally for privacy, the rest of that reply stays on local voice, and the next non-private reply resumes ElevenLabs automatically. Voice Mode also shows an explicit fallback notice and switches to local speech if the stored ElevenLabs API key cannot be verified (`Local voice · Key unavailable`) or a spoken reply is rejected by unverified-reply checks (`Local voice · Unverified reply`), rather than reporting **ElevenLabs · Streaming**.
+  - *How to fix:* For privacy fallbacks, click **Always trust ElevenLabs** in Voice Mode (when shown) or open **Settings → Voice** and set **Sensitive data check** to **Always trust**. For **Key unavailable**, re-enter and test your ElevenLabs API key in **Settings → Voice**.
+- **Cannot read or save a local file on the computer (including PDFs):**
+  - *Why:* Unswitch reads text-based PDFs attached in chat, downloaded into a chat, or stored in shared folders and **iCloud Drive** inside an offline sandboxed document worker (up to 20 MiB per PDF); image-only/scanned or password-protected PDFs have no selectable text to extract. For host folders, Unswitch can only open folders you explicitly share, and **Read only** folders cannot be modified; scripts, executables, and dotfiles cannot be written on the host.
+  - *How to fix:* For host folders, open **Settings → Privacy and security → Folders on this computer** to share a folder or switch its mode between **Read only**, **Ask me before each change**, and **Allow changes without asking**. For scanned or password-protected PDFs, ask the user for a text-searchable or unlocked copy (or OCR'd version).
+- **Chat paused before sending private context to the AI model:**
+  - *Why:* **Chat model permissions** ask before sending saved memory, app/MCP data, local files/notes, or sensitive data to a model provider unless allowed.
+  - *How to fix:* Click **Manage chat model permissions** on the approval card or open **Connections → Chat model permissions** (or switch to a local on-device model under **Settings → Model**).
+- **Memory is paused or not saving notes:**
+  - *Why:* Global **Memory** may be off, the current chat may have **Don't remember this chat** enabled in its options menu, or **Memory** may be turned off under **Connections → Scheduled task access**. Pending preferences or tool-assisted notes appear under **Suggested to remember** in chat, **Memory**, or **Projects → `<Project>` → Memory** until you click **Save**. (Automatic post-turn extraction is also off in scheduled tasks.)
+  - *How to fix:* Check **Memory** (including **Suggested to remember**), the chat's `...` menu, or **Projects → `<Project>` → Memory**; for scheduled tasks check **Connections → Scheduled task access → Tools → Memory**.
+
+## Reference guides for complete details
+
+Load these reference files with `load_skill` whenever you need exact toggle defaults, permission matrices, or bilingual screen names:
+- `permissions-and-schedules.md` — Scheduled-task defaults (`Scheduled task access`), connected app permissions, built-in web connectors, chat model permissions, plugins, and file/note boundaries.
+- `settings-map.md` — Complete English and Portuguese (`pt-BR`) map of sidebar pages, **Connections**, **Skills & Plugins**, **Projects**, and all **Settings** sections.

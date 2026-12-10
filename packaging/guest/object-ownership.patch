@@ -1,0 +1,103 @@
+--- a/native/crates/gondolin-vfs/src/object.rs
++++ b/native/crates/gondolin-vfs/src/object.rs
+@@ -64,6 +64,8 @@
+     /// removed while open: never commit
+     unlinked: bool,
+     perm: u32,
++    uid: u32,
++    gid: u32,
+     mtime_ms: i64,
+     /// when the backing stat/content was fetched
+     fetched: Instant,
+@@ -302,6 +304,8 @@
+             is_new: false,
+             unlinked: false,
+             perm: attr.perm(),
++            uid: attr.uid,
++            gid: attr.gid,
+             mtime_ms: attr.mtime_ms,
+             fetched: Instant::now(),
+             stale: false,
+@@ -336,8 +340,8 @@
+                     mode: kind_mode(EntryKind::File) | c.perm,
+                     size: c.size,
+                     nlink: 1,
+-                    uid: self.uid,
+-                    gid: self.gid,
++                    uid: c.uid,
++                    gid: c.gid,
+                     atime_ms: now,
+                     mtime_ms: c.mtime_ms,
+                     ctime_ms: c.mtime_ms,
+@@ -788,6 +792,8 @@
+                                 is_new: false,
+                                 unlinked: false,
+                                 perm: attr.perm(),
++                                uid: attr.uid,
++                                gid: attr.gid,
+                                 mtime_ms: attr.mtime_ms,
+                                 fetched: Instant::now(),
+                                 stale: false,
+@@ -796,6 +802,7 @@
+                             }
+                         }
+                         Err(e) if e.is(errno::ENOENT) && flags.create => {
++                            let owner = inner.lstat(vpath::parent(&p)).await?;
+                             let perm = mode & 0o7777;
+                             let commit_now = inner.cfg.commit == CommitMode::Write;
+                             if commit_now {
+@@ -821,6 +828,8 @@
+                                 is_new: !commit_now,
+                                 unlinked: false,
+                                 perm,
++                                uid: owner.uid,
++                                gid: owner.gid,
+                                 mtime_ms: now_ms(),
+                                 fetched: Instant::now(),
+                                 stale: false,
+@@ -1203,8 +1212,8 @@
+                 mode: kind_mode(EntryKind::File) | c.perm,
+                 size: c.size,
+                 nlink: 1,
+-                uid: self.inner.uid,
+-                gid: self.inner.gid,
++                uid: c.uid,
++                gid: c.gid,
+                 atime_ms: now,
+                 mtime_ms: c.mtime_ms,
+                 ctime_ms: c.mtime_ms,
+@@ -1281,7 +1290,18 @@
+             } else {
+                 Ok(())
+             };
+-            self.node.open.fetch_sub(1, Ordering::Relaxed);
++            if self.node.open.fetch_sub(1, Ordering::AcqRel) == 1 && result.is_err() {
++                // Failed final publication must not leave the staged version visible
++                // to the next open or eligible for a later shutdown commit.
++                let p = self.path();
++                let mut state = self.inner.state.lock().unwrap();
++                if state.files.get(&p).is_some_and(|node| Arc::ptr_eq(node, &self.node))
++                    && self.node.open.load(Ordering::Acquire) == 0
++                {
++                    state.files.remove(&p);
++                    state.stats.remove(&p);
++                }
++            }
+             self.inner.evict();
+             result
+         })
+--- a/native/crates/gondolin-vfs/src/rpc.rs
++++ b/native/crates/gondolin-vfs/src/rpc.rs
+@@ -18,9 +18,9 @@
+ use crate::error::{VfsError, VfsResult, errno};
+ use crate::types::{Attr, StatFs};
+ 
+-pub const DEFAULT_ENTRY_TTL_MS: u64 = 1000;
+-pub const DEFAULT_ATTR_TTL_MS: u64 = 1000;
+-pub const DEFAULT_NEGATIVE_TTL_MS: u64 = 250;
++pub const DEFAULT_ENTRY_TTL_MS: u64 = 0;
++pub const DEFAULT_ATTR_TTL_MS: u64 = 0;
++pub const DEFAULT_NEGATIVE_TTL_MS: u64 = 0;
+ /// Largest `read`/`write` payload in `bytes`; advertised to sandboxfs as
+ /// `max_data` in the `mounts` reply (guests that don't read it stay at 60 KiB).
+ pub const MAX_RPC_DATA: usize = 1024 * 1024;

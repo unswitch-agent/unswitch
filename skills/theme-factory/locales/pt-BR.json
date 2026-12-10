@@ -1,0 +1,19 @@
+{
+  "name": "Fábrica de temas",
+  "description": "Aplica 10 paletas de cores e combinações tipográficas profissionais (ou cria um tema sob medida) para slides, documentos, visuais e páginas HTML.",
+  "category": "Documentos e Design",
+  "tags": ["tema", "cores", "paleta", "tipografia", "fontes", "estilo", "design", "slides"],
+  "attribution": "Adaptado de Anthropic Skills (Apache 2.0)",
+  "about": "Oferece 10 temas visuais prontos com códigos hexadecimais, combinações de fontes e recomendações de uso, além de criar temas personalizados sob demanda.",
+  "does": [
+    "Apresenta 10 temas visuais com descrições claras de estilo e público ideal.",
+    "Fornece códigos hexadecimais exatos e pares de fontes para títulos e corpo no guia de temas incluso.",
+    "Aplica o tema escolhido de forma consistente em apresentações, documentos, gráficos ou layouts HTML/CSS com bom contraste.",
+    "Gera um tema personalizado com nome e paleta própria quando nenhum dos 10 presets servir."
+  ],
+  "examples": [
+    "Sugira três temas visuais para nossa apresentação executiva de Q4 e aplique o que eu escolher",
+    "Estilize esta landing page HTML com o tema Ocean Depths",
+    "Crie uma paleta de cores e fontes sob medida para uma marca de café sustentável"
+  ]
+}

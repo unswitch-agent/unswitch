@@ -1,0 +1,174 @@
+import { authorizeProviderSend } from "../../broker/provider-authority.ts";
+import { hasCapability } from "imapflow/lib/tools.js";
+import type { ImapFlow, ListResponse } from "imapflow";
+
+export function formatAddressList(list?: { name?: string; address?: string }[]): string {
+  if (!list?.length) return "";
+  return list
+    .map((a) => (a.name && a.address ? `${a.name} <${a.address}>` : a.address || a.name || ""))
+    .filter(Boolean)
+    .join(", ");
+}
+
+async function findSpecialFolder(client: ImapFlow, specialUse: string, fallbacks: string[]): Promise<string | null> {
+  const boxes = await client.list();
+  const flagged = boxes.filter(box => box.specialUse === specialUse || box.flags?.has(specialUse));
+  if (flagged.length) return flagged.length === 1 ? (flagged[0]?.path ?? null) : null;
+  for (const name of fallbacks) {
+    const found = boxes.filter(box => [box.path, box.name].some(value => value?.toLowerCase() === name.toLowerCase()));
+    if (found.length) return found.length === 1 ? (found[0]?.path ?? null) : null;
+  }
+  return null;
+}
+
+function findTrash(boxes: ListResponse[]): string | null {
+  // Never infer a deletion target from an arbitrary nested folder with a name such as Trash.
+  const bySpecial = boxes.filter(box => box.flags?.has("\\Trash") ||
+    (box.specialUse === "\\Trash" && (box.specialUseSource === "extension" || box.specialUseSource === "user")));
+  if (bySpecial.length) return bySpecial.length === 1 ? (bySpecial[0]?.path ?? null) : null;
+  const conventional = boxes.filter(box => (!box.specialUse || box.specialUse === "\\Trash") &&
+    !box.flags?.has("\\Junk") && ["trash", "deleted messages", "deleted items"].some(name =>
+    box.path.toLowerCase() === name || (box.delimiter && box.path.toLowerCase() === "inbox" + box.delimiter + name),
+  ));
+  return conventional.length === 1 ? (conventional[0]?.path ?? null) : null;
+}
+
+export async function searchMessages(client: ImapFlow, args: Record<string, unknown>) {
+  const folder = typeof args.folder === "string" && args.folder.trim() ? args.folder.trim() : "INBOX";
+  const limit = Math.min(Math.max(Number(args.limit) || 20, 1), 50);
+  const unreadOnly = args.unread_only === true || String(args.unread_only).toLowerCase() === "true";
+  const criteria: Record<string, unknown> = {};
+  if (unreadOnly) criteria.seen = false;
+  if (typeof args.from === "string" && args.from.trim()) criteria.from = args.from.trim();
+  if (typeof args.subject === "string" && args.subject.trim()) criteria.subject = args.subject.trim();
+  if (typeof args.query === "string" && args.query.trim()) criteria.text = args.query.trim();
+  if (typeof args.since === "string" && /^\d{4}-\d{2}-\d{2}$/.test(args.since.trim())) {
+    criteria.since = new Date(`${args.since.trim()}T00:00:00Z`);
+  }
+  const hasFilters = Object.keys(criteria).length > 0;
+  const lock = await client.getMailboxLock(folder);
+  try {
+    await authorizeProviderSend();
+    const allUids = await client.search(hasFilters ? criteria : { all: true }, { uid: true });
+    const uids = (Array.isArray(allUids) ? allUids : []).slice(-limit).reverse();
+    if (!uids.length) return [];
+    const rows: { uid: number; uidValidity: string; date: string; from: string; subject: string; unread: boolean; flagged: boolean }[] = [];
+    await authorizeProviderSend();
+    for await (const msg of client.fetch(uids, { uid: true, envelope: true, flags: true }, { uid: true })) {
+      rows.push({
+        uid: msg.uid,
+        uidValidity: client.mailbox ? String(client.mailbox.uidValidity) : "",
+        date: msg.envelope?.date ? new Date(msg.envelope.date).toISOString().slice(0, 16).replace("T", " ") : "",
+        from: formatAddressList(msg.envelope?.from) || "(unknown sender)",
+        subject: msg.envelope?.subject || "(no subject)",
+        unread: !msg.flags?.has("\\Seen"),
+        flagged: Boolean(msg.flags?.has("\\Flagged")),
+      });
+    }
+    return rows.sort((a, b) => b.uid - a.uid);
+  } finally {
+    lock.release();
+  }
+}
+
+export interface MailPlacement { folder: string; kind: "share" | "delete"; disposition?: "junk" | "unverified" }
+export function assertMailboxGeneration(client: ImapFlow, expected: unknown) {
+  if (!client.mailbox || !client.mailbox.uidValidity || String(client.mailbox.uidValidity) !== expected)
+    throw new Error("Mailbox changed. Search again for the current message UID and mailbox generation.");
+}
+
+export async function mailPlacement(client: ImapFlow, action: unknown, rawFolder: unknown): Promise<MailPlacement> {
+  if (action === "trash") {
+    const folder = findTrash(await client.list());
+    if (!folder) throw new Error("This account has no recognized Trash folder. No message was deleted.");
+    return { folder, kind: "delete" };
+  }
+  if (action === "draft") {
+    const folder = await findSpecialFolder(client, "\\Drafts", ["Drafts", "Draft"]);
+    if (!folder) throw new Error("Could not identify one Drafts folder for this account.");
+    return { folder, kind: "share" };
+  }
+  if (action === "archive") {
+    const folder = await findSpecialFolder(client, "\\Archive", ["Archive", "All Mail"]);
+    if (!folder) throw new Error("This account has no recognized Archive folder. Choose a destination folder.");
+    return { folder, kind: "share" };
+  }
+  if (action !== "move") throw new Error("Choose a folder operation.");
+  const path = typeof rawFolder === "string" ? rawFolder.trim() : "";
+  const boxes = await client.list();
+  const box = boxes.find(box => box.path === path);
+  if (!box) throw new Error("Choose an existing destination folder.");
+  if (findTrash(boxes) === path) return { folder: path, kind: "delete" };
+  if (box.specialUse === "\\Junk" || box.flags?.has("\\Junk") || /(?:^|[./\\])(?:junk|spam)$/i.test(path))
+    return { folder: path, kind: "delete", disposition: "junk" };
+  if (box.specialUse === "\\Trash" || box.flags?.has("\\Trash") || /(?:^|[./\\])(?:trash|deleted(?:\s+(?:messages|items))?|bin|lixeira)$/i.test(path))
+    return { folder: path, kind: "delete", disposition: "unverified" };
+  return { folder: path, kind: "share" };
+}
+
+export function assertReviewedPlacement(placement: MailPlacement, reviewed?: MailPlacement) {
+  if (reviewed?.folder !== placement.folder || reviewed.kind !== placement.kind || reviewed.disposition !== placement.disposition) throw new Error("The destination folder changed. Review the action again.");
+}
+
+async function confirmMutation(result: Promise<unknown>, message: string) {
+  let confirmed: unknown;
+  try { confirmed = await result; }
+  catch (cause) { throw new Error(message, { cause }); }
+  if (!confirmed) throw new Error(message);
+}
+
+export async function changeMessage(client: ImapFlow, op: "delete" | "update", args: Record<string, unknown>, reviewed?: MailPlacement) {
+  const folder = typeof args.folder === "string" && args.folder.trim() ? args.folder.trim() : "INBOX";
+  const uid = Number(args.uid);
+  const action = String(args.action ?? "").trim().toLowerCase();
+  if (!Number.isSafeInteger(uid) || uid <= 0) throw new Error("Provide a valid message UID.");
+  const lock = await client.getMailboxLock(folder);
+  try {
+    await authorizeProviderSend();
+    assertMailboxGeneration(client, args.uid_validity);
+    if (op === "delete" || action === "archive" || action === "move") {
+      const placement = await mailPlacement(client, op === "delete" ? "trash" : action, args.destination_folder);
+      await authorizeProviderSend();
+      if (op === "delete" && args.permanently_delete === true) {
+        if ((client.mailbox && client.mailbox.path) !== placement.folder) throw new Error("Only a message already in Trash can be permanently deleted.");
+        if (!hasCapability(client, "UIDPLUS")) throw new Error("This server cannot safely delete an individual message.");
+        await confirmMutation(client.messageDelete(String(uid), { uid: true }), "Deletion was not confirmed. Check the mailbox before retrying.");
+        return { note: `Permanently deleted UID ${uid} from ${placement.folder}.` };
+      }
+      if (op === "delete" && (client.mailbox && client.mailbox.path) === placement.folder) throw new Error("The message is already in Trash. Permanent deletion requires its own approval.");
+      assertReviewedPlacement(placement, reviewed);
+      if (hasCapability(client, "MOVE")) {
+        await confirmMutation(client.messageMove(String(uid), placement.folder, { uid: true }), "Move was not confirmed. Check both folders before retrying.");
+      } else {
+        if (!hasCapability(client, "UIDPLUS")) throw new Error("This server cannot safely move an individual message.");
+        await confirmMutation(client.messageCopy(String(uid), placement.folder, { uid: true }), "Copy was not confirmed. Check both folders before retrying.");
+        try {
+          await authorizeProviderSend();
+          if (!await client.messageDelete(String(uid), { uid: true })) throw new Error();
+        } catch {
+          throw new Error("The message was copied. Removal of the original was not confirmed. Check both folders before retrying.");
+        }
+      }
+      return { note: `Moved UID ${uid} from ${folder} to ${placement.folder}.` };
+    }
+    if (action === "mark_read") {
+      if (!await client.messageFlagsAdd(String(uid), ["\\Seen"], { uid: true })) throw new Error("The flag change was not confirmed.");
+      return { note: `Marked UID ${uid} as read.` };
+    }
+    if (action === "mark_unread") {
+      if (!await client.messageFlagsRemove(String(uid), ["\\Seen"], { uid: true })) throw new Error("The flag change was not confirmed.");
+      return { note: `Marked UID ${uid} as unread.` };
+    }
+    if (action === "star") {
+      if (!await client.messageFlagsAdd(String(uid), ["\\Flagged"], { uid: true })) throw new Error("The flag change was not confirmed.");
+      return { note: `Starred UID ${uid}.` };
+    }
+    if (action === "unstar") {
+      if (!await client.messageFlagsRemove(String(uid), ["\\Flagged"], { uid: true })) throw new Error("The flag change was not confirmed.");
+      return { note: `Removed star from UID ${uid}.` };
+    }
+    throw new Error(`Unsupported action "${action}". Use mark_read, mark_unread, star, unstar, archive, or move.`);
+  } finally {
+    lock.release();
+  }
+}

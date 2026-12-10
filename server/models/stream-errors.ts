@@ -1,0 +1,613 @@
+// Helpers for capturing, enriching, classifying, and retrying mid-stream provider errors
+// using strictly bounded, allowlisted diagnostic fields (`S7`, `DD3`).
+
+import { isRecord } from "../../shared/record.ts";
+import { abortableDelay as sharedAbortableDelay } from "../core/delay.ts";
+import { containsAuthHeaderSecret, containsJwtSecret, KNOWN_SECRET_LOG_RE } from "../security/secret-patterns.ts";
+import { classifyFailure } from "./failure-classification.ts";
+
+export type StreamErrorReasonCategory =
+  | "not_configured"
+  | "zdr"
+  | "billing"
+  | "auth"
+  | "permission"
+  | "not_found"
+  | "context_length"
+  | "content_filter"
+  | "malformed_tool"
+  | "vision_unsupported"
+  | "local_unavailable"
+  | "context_changed"
+  | "turn_limit"
+  | "agent_sandbox"
+  | "invalid_request"
+  | "oauth_refresh_network"
+  | "network"
+  | "aborted"
+  | "upstream_error";
+
+export interface SafeStreamDiagnostics {
+  upstreamProvider?: string;
+  routedModel?: string;
+  responseId?: string;
+  finishReason?: string;
+  nativeFinishReason?: string;
+  errorCode?: string;
+  errorType?: string;
+  truncatedStream?: boolean;
+  providerStoppedError?: boolean;
+  reasonCategory?: StreamErrorReasonCategory;
+}
+
+export interface ParsedStreamError extends SafeStreamDiagnostics {
+  truncatedStream: boolean;
+  providerStoppedError: boolean;
+}
+
+const VALID_PROVIDER_RE = /^[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,63}$/;
+const VALID_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,127}$/;
+const VALID_TRACE_ID_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
+const VALID_CODE_RE = /^[A-Za-z0-9_.:-]{1,48}$/;
+const VALID_IDENTIFIER_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
+
+const VALID_REASON_CATEGORIES = new Set<StreamErrorReasonCategory>([
+  "not_configured",
+  "zdr",
+  "billing",
+  "auth",
+  "permission",
+  "not_found",
+  "context_length",
+  "content_filter",
+  "malformed_tool",
+  "vision_unsupported",
+  "local_unavailable",
+  "context_changed",
+  "turn_limit",
+  "agent_sandbox",
+  "invalid_request",
+  "oauth_refresh_network",
+  "network",
+  "aborted",
+  "upstream_error",
+]);
+
+function cleanText(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.replace(/\s+/g, " ").trim();
+  return trimmed || undefined;
+}
+
+function looksLikeSecretToken(text: string): boolean {
+  KNOWN_SECRET_LOG_RE.lastIndex = 0;
+  return (
+    KNOWN_SECRET_LOG_RE.test(text) ||
+    containsAuthHeaderSecret(text) ||
+    containsJwtSecret(text) ||
+    /\b(?:Bearer|Basic|sk-proj-|sk-ant-)\b/i.test(text)
+  );
+}
+
+function sanitizeIdentifier(value: unknown, pattern: RegExp, maxLen: number): string | undefined {
+  if (typeof value !== "string" && typeof value !== "number") return undefined;
+  const normalized = String(value).replace(/\s+/g, " ").trim();
+  if (!normalized || normalized.length > maxLen) return undefined;
+  if (!pattern.test(normalized)) return undefined;
+  if (looksLikeSecretToken(normalized)) return undefined;
+  return normalized;
+}
+
+export const CONTENT_FILTER_NATIVE_RE =
+  /^(?:SAFETY|PROHIBITED_CONTENT|BLOCKLIST|SPII|RECITATION|IMAGE_SAFETY|IMAGE_PROHIBITED_CONTENT|IMAGE_RECITATION|CONTENT_FILTER|MODERATION)$/i;
+export const MALFORMED_TOOL_NATIVE_RE =
+  /^(?:MALFORMED_FUNCTION_CALL|UNEXPECTED_TOOL_CALL|MALFORMED_RESPONSE)$/i;
+
+export function isContentFilterNativeReason(nativeReason: string | undefined): boolean {
+  return Boolean(nativeReason && CONTENT_FILTER_NATIVE_RE.test(nativeReason.trim()));
+}
+
+export function isMalformedToolNativeReason(nativeReason: string | undefined): boolean {
+  return Boolean(nativeReason && MALFORMED_TOOL_NATIVE_RE.test(nativeReason.trim()));
+}
+
+const KNOWN_HTTP_STATUS_RE = /\b(400|401|402|403|404|413|422|429|500|502|503|504|520|522|524|529)\b/;
+
+const LOCAL_UNAVAILABLE_TYPES = new Set([
+  "server_exited",
+  "binary_unavailable",
+  "binary_verification_failed",
+  "weights_unavailable",
+  "startup_timeout",
+  "server_unreachable",
+  "service_shutting_down",
+  "local_sandbox_unsupported",
+]);
+
+function classifyReasonFromSignals(signals: {
+  rawText?: string;
+  code?: string;
+  errorType?: string;
+  finishReason?: string;
+  nativeFinishReason?: string;
+  truncatedStream?: boolean;
+  providerStoppedError?: boolean;
+}): StreamErrorReasonCategory | undefined {
+  const finishLower = signals.finishReason?.toLowerCase();
+  const typeLower = signals.errorType?.toLowerCase();
+  const combined = [signals.rawText, signals.code, signals.errorType].filter(Boolean).join(" ");
+  const combinedLower = combined.toLowerCase();
+
+  if (/\bnot configured\b/i.test(combinedLower)) return "not_configured";
+  if (/no endpoints found matching your data policy|zero data retention|\bzdr\b/i.test(combinedLower)) {
+    return "zdr";
+  }
+  if (
+    finishLower === "content_filter" ||
+    isContentFilterNativeReason(signals.nativeFinishReason) ||
+    typeLower === "moderation" ||
+    typeLower === "content_filter" ||
+    /\bcontent_filter\b|\bmoderation\b|content blocked/i.test(combinedLower)
+  ) {
+    return "content_filter";
+  }
+  if (isMalformedToolNativeReason(signals.nativeFinishReason)) {
+    return "malformed_tool";
+  }
+  if (
+    typeLower === "exceed_context_size_error" ||
+    /exceed_context_size_error|exceeds the available context size|context_length_exceeded|maximum context length|too many tokens|prompt is too long|input is too long|\b413\b/i.test(
+      combinedLower,
+    )
+  ) {
+    return "context_length";
+  }
+  if (
+    /\b(?:image|images|vision|multimodal|media_type|image_url|input_image)\b/i.test(combinedLower) &&
+    /\b(?:not support|unsupported|cannot|invalid|reject|does not accept|no endpoints)\b/i.test(combinedLower)
+  ) {
+    return "vision_unsupported";
+  }
+  if (
+    (typeLower && LOCAL_UNAVAILABLE_TYPES.has(typeLower)) ||
+    /local (?:llm|inference) (?:binary|service|server|sandboxed)|local model weights|llama-server|timed out waiting for the local llm/i.test(
+      combinedLower,
+    )
+  ) {
+    return "local_unavailable";
+  }
+  if (
+    /the context changed\. the transfer to the model was stopped|o contexto mudou\. o envio ao modelo foi interrompido|the model or sharing permissions changed|the conversation changed during this action|this provider authorization has expired/i.test(
+      combinedLower,
+    )
+  ) {
+    return "context_changed";
+  }
+  if (
+    /this turn reached the maximum number of model steps|this turn stopped after too many consecutive tool errors|this turn stopped after too many invalid tool calls/i.test(
+      combinedLower,
+    )
+  ) {
+    return "turn_limit";
+  }
+  if (
+    /the agent sandbox closed|the agent sandbox stopped responding|the agent sent an invalid turn request|the agent turn worker failed|the linux guest failed to boot|the guest worker is unavailable|the trusted qemu binary is unavailable|gondolin runtime is unavailable|vault broker is not connected|lost connection to the vault broker/i.test(
+      combinedLower,
+    )
+  ) {
+    return "agent_sandbox";
+  }
+  if (
+    /\b401\b|invalid.{0,20}key|incorrect api key|authentication|unauthori[sz]ed|no auth|missing.{0,12}key|api key|credential|invalid_grant|invalid_client|unauthorized_client/i.test(
+      combinedLower,
+    )
+  ) {
+    return "auth";
+  }
+  if (/\b(?:402|429)\b|quota|credit|billing|insufficient|rate.?limit|overloaded|usage limit/i.test(combinedLower)) {
+    return "billing";
+  }
+  if (/\b403\b|permission|forbidden|not allowed/i.test(combinedLower)) {
+    return "permission";
+  }
+  if (/\b404\b|not.?found|does not exist|unknown model/i.test(combinedLower)) {
+    return "not_found";
+  }
+  if (/oauth refresh failed/i.test(combinedLower) && (classifyFailure(combined) === "unreachable" || /\b(enotfound|eai_again|econn|etimedout)\b|fetch failed|network|timeout|timed out|socket/i.test(combinedLower))) {
+    return "oauth_refresh_network";
+  }
+  if (
+    finishLower === "network_error" ||
+    /\b(?:enotfound|eai_again|econn|etimedout)\b|fetch failed|network|timeout|timed out|socket|connection error/i.test(
+      combinedLower,
+    )
+  ) {
+    return "network";
+  }
+  if (/aborted|cancelled|canceled/i.test(combinedLower) && !finishLower && !signals.truncatedStream && !signals.providerStoppedError) {
+    return "aborted";
+  }
+  if (
+    typeLower === "invalid_request" ||
+    typeLower === "invalid_request_error" ||
+    /\b(?:400|422)\b|invalid_request|jinja exception|bad request/i.test(combinedLower)
+  ) {
+    return "invalid_request";
+  }
+  if (
+    finishLower === "error" ||
+    signals.providerStoppedError ||
+    signals.truncatedStream ||
+    typeLower === "provider_unavailable" ||
+    /\b(?:500|502|503|504|520|522|524|529)\b/.test(signals.code ?? combinedLower)
+  ) {
+    return "upstream_error";
+  }
+  return undefined;
+}
+
+function inspectChunkError(err: unknown, diagnostics: SafeStreamDiagnostics): void {
+  if (typeof err === "string") {
+    const rawText = cleanText(err);
+    if (!rawText) return;
+    if (!diagnostics.errorCode) {
+      const statusMatch = rawText.match(KNOWN_HTTP_STATUS_RE);
+      if (statusMatch?.[1]) diagnostics.errorCode = statusMatch[1];
+    }
+    const category = classifyReasonFromSignals({
+      rawText,
+      code: diagnostics.errorCode,
+      errorType: diagnostics.errorType,
+      finishReason: diagnostics.finishReason,
+      nativeFinishReason: diagnostics.nativeFinishReason,
+    });
+    if (category) diagnostics.reasonCategory = category;
+    return;
+  }
+  if (!isRecord(err)) return;
+
+  const meta = isRecord(err.metadata) ? err.metadata : undefined;
+  const metaProvider = sanitizeIdentifier(meta?.provider_name, VALID_PROVIDER_RE, 64);
+  if (metaProvider && !diagnostics.upstreamProvider) {
+    diagnostics.upstreamProvider = metaProvider;
+  }
+
+  const code = sanitizeIdentifier(
+    typeof err.code === "number" || typeof err.code === "string" ? err.code : undefined,
+    VALID_CODE_RE,
+    48,
+  );
+  if (code) diagnostics.errorCode = code;
+
+  const errorType = sanitizeIdentifier(meta?.error_type ?? err.type, VALID_IDENTIFIER_RE, 64);
+  if (errorType) diagnostics.errorType = errorType;
+
+  // Inspect raw prose / metadata transiently to infer bounded code & category, then discard immediately.
+  const rawMessage = cleanText(err.message);
+  const rawMeta = cleanText(meta?.raw);
+  const transientRaw = [rawMessage, rawMeta].filter(Boolean).join(" ");
+  if (!diagnostics.errorCode && transientRaw) {
+    const statusMatch = transientRaw.match(KNOWN_HTTP_STATUS_RE);
+    if (statusMatch?.[1]) diagnostics.errorCode = statusMatch[1];
+  }
+  const category = classifyReasonFromSignals({
+    rawText: transientRaw,
+    code: diagnostics.errorCode,
+    errorType: diagnostics.errorType,
+    finishReason: diagnostics.finishReason,
+    nativeFinishReason: diagnostics.nativeFinishReason,
+  });
+  if (category) diagnostics.reasonCategory = category;
+}
+
+/** Collects strictly bounded, allowlisted upstream diagnostics across SSE chunks without retaining raw prose or secrets. */
+export function createStreamDiagnosticsCollector(): {
+  diagnostics: SafeStreamDiagnostics;
+  onProviderStreamEvent: (chunk: unknown) => void;
+} {
+  const diagnostics: SafeStreamDiagnostics = {};
+  const onProviderStreamEvent = (chunk: unknown) => {
+    if (!isRecord(chunk)) return;
+
+    const provider = sanitizeIdentifier(chunk.provider, VALID_PROVIDER_RE, 64);
+    if (provider) diagnostics.upstreamProvider = provider;
+
+    const model = sanitizeIdentifier(chunk.model, VALID_MODEL_RE, 128);
+    if (model) diagnostics.routedModel = model;
+
+    const id = sanitizeIdentifier(chunk.id, VALID_TRACE_ID_RE, 128);
+    if (id) diagnostics.responseId = id;
+
+    if (chunk.error !== undefined) {
+      inspectChunkError(chunk.error, diagnostics);
+    }
+
+    const choices = Array.isArray(chunk.choices) ? chunk.choices : undefined;
+    const choice = choices && isRecord(choices[0]) ? choices[0] : undefined;
+    if (!choice) return;
+
+    const finishReason = sanitizeIdentifier(choice.finish_reason, VALID_IDENTIFIER_RE, 64);
+    if (finishReason) diagnostics.finishReason = finishReason;
+
+    const nativeFinishReason = sanitizeIdentifier(choice.native_finish_reason, VALID_IDENTIFIER_RE, 64);
+    if (nativeFinishReason) diagnostics.nativeFinishReason = nativeFinishReason;
+
+    if (choice.error !== undefined) {
+      inspectChunkError(choice.error, diagnostics);
+    } else if (!diagnostics.reasonCategory && (finishReason || nativeFinishReason)) {
+      const category = classifyReasonFromSignals({
+        finishReason: diagnostics.finishReason,
+        nativeFinishReason: diagnostics.nativeFinishReason,
+        code: diagnostics.errorCode,
+        errorType: diagnostics.errorType,
+      });
+      if (category) diagnostics.reasonCategory = category;
+    }
+  };
+  return { diagnostics, onProviderStreamEvent };
+}
+
+/** Parses only allowlisted safe diagnostic fields and classification out of a raw or formatted error string. */
+export function parseStreamErrorDiagnostics(raw: string): ParsedStreamError {
+  const finishReason = sanitizeIdentifier(
+    raw.match(/\bProvider finish_reason:\s*([A-Za-z0-9_.:-]+)/i)?.[1],
+    VALID_IDENTIFIER_RE,
+    64,
+  );
+  const truncatedStream = /\bStream ended without finish_reason\b/i.test(raw);
+  const providerStoppedError =
+    /\bProvider stopped with:\s*error\b/i.test(raw) ||
+    /\bProvider returned an error stop reason\b/i.test(raw);
+  const nativeFinishReason = sanitizeIdentifier(
+    raw.match(/\bnative_finish_reason:\s*([A-Za-z0-9_.:-]+)/i)?.[1],
+    VALID_IDENTIFIER_RE,
+    64,
+  );
+  const upstreamProvider = sanitizeIdentifier(
+    raw.match(/\bupstream:\s*([^,)\n]+)/i)?.[1],
+    VALID_PROVIDER_RE,
+    64,
+  );
+  const routedModel = sanitizeIdentifier(
+    raw.match(/\brouted_model:\s*([^,)\n]+)/i)?.[1],
+    VALID_MODEL_RE,
+    128,
+  );
+  const responseId = sanitizeIdentifier(
+    raw.match(/\bref:\s*([A-Za-z0-9_.:-]+)/i)?.[1],
+    VALID_TRACE_ID_RE,
+    128,
+  );
+  const errorType = sanitizeIdentifier(
+    raw.match(/\berror_type:\s*([A-Za-z0-9_.:-]+)/i)?.[1] ??
+      raw.match(/"type"\s*:\s*"([A-Za-z0-9_.:-]{1,64})"/)?.[1],
+    VALID_IDENTIFIER_RE,
+    64,
+  );
+  const explicitCode = sanitizeIdentifier(
+    raw.match(/\bcode:\s*([A-Za-z0-9_.:-]+)/i)?.[1] ?? raw.match(KNOWN_HTTP_STATUS_RE)?.[1],
+    VALID_CODE_RE,
+    48,
+  );
+  const explicitCategoryRaw = cleanText(raw.match(/\bcategory:\s*([a-z_]+)/i)?.[1]);
+  const explicitCategory =
+    explicitCategoryRaw && VALID_REASON_CATEGORIES.has(explicitCategoryRaw as StreamErrorReasonCategory)
+      ? (explicitCategoryRaw as StreamErrorReasonCategory)
+      : undefined;
+
+  const reasonCategory =
+    explicitCategory ??
+    classifyReasonFromSignals({
+      rawText: raw,
+      code: explicitCode,
+      errorType,
+      finishReason,
+      nativeFinishReason,
+      truncatedStream,
+      providerStoppedError,
+    });
+
+  return {
+    ...(upstreamProvider ? { upstreamProvider } : {}),
+    ...(routedModel ? { routedModel } : {}),
+    ...(responseId ? { responseId } : {}),
+    ...(finishReason ? { finishReason } : {}),
+    ...(nativeFinishReason ? { nativeFinishReason } : {}),
+    ...(explicitCode ? { errorCode: explicitCode } : {}),
+    ...(errorType ? { errorType } : {}),
+    ...(reasonCategory ? { reasonCategory } : {}),
+    truncatedStream,
+    providerStoppedError,
+  };
+}
+
+/** Merges structured diagnostics with any safe allowlisted fields from a raw string, discarding raw prose/secrets. */
+export function toSafeStreamDiagnostics(
+  diag?: SafeStreamDiagnostics,
+  rawMessage?: string,
+  currentModel?: string,
+): SafeStreamDiagnostics {
+  const parsed = rawMessage ? parseStreamErrorDiagnostics(rawMessage) : undefined;
+  const upstreamProvider = sanitizeIdentifier(diag?.upstreamProvider, VALID_PROVIDER_RE, 64) ?? parsed?.upstreamProvider;
+  const rawRoutedModel = sanitizeIdentifier(diag?.routedModel, VALID_MODEL_RE, 128) ?? parsed?.routedModel;
+  const routedModel = rawRoutedModel && rawRoutedModel !== currentModel ? rawRoutedModel : undefined;
+  const responseId = sanitizeIdentifier(diag?.responseId, VALID_TRACE_ID_RE, 128) ?? parsed?.responseId;
+  const finishReason = sanitizeIdentifier(diag?.finishReason, VALID_IDENTIFIER_RE, 64) ?? parsed?.finishReason;
+  const nativeFinishReason =
+    sanitizeIdentifier(diag?.nativeFinishReason, VALID_IDENTIFIER_RE, 64) ?? parsed?.nativeFinishReason;
+  const errorCode = sanitizeIdentifier(diag?.errorCode, VALID_CODE_RE, 48) ?? parsed?.errorCode;
+  const errorType = sanitizeIdentifier(diag?.errorType, VALID_IDENTIFIER_RE, 64) ?? parsed?.errorType;
+  const truncatedStream = diag?.truncatedStream || parsed?.truncatedStream || undefined;
+  const providerStoppedError = diag?.providerStoppedError || parsed?.providerStoppedError || undefined;
+  const explicitCat =
+    diag?.reasonCategory && VALID_REASON_CATEGORIES.has(diag.reasonCategory) ? diag.reasonCategory : undefined;
+  const reasonCategory =
+    explicitCat ??
+    parsed?.reasonCategory ??
+    classifyReasonFromSignals({
+      code: errorCode,
+      errorType,
+      finishReason,
+      nativeFinishReason,
+      truncatedStream,
+      providerStoppedError,
+    });
+
+  return {
+    ...(upstreamProvider ? { upstreamProvider } : {}),
+    ...(routedModel ? { routedModel } : {}),
+    ...(responseId ? { responseId } : {}),
+    ...(finishReason ? { finishReason } : {}),
+    ...(nativeFinishReason ? { nativeFinishReason } : {}),
+    ...(errorCode ? { errorCode } : {}),
+    ...(errorType ? { errorType } : {}),
+    ...(truncatedStream ? { truncatedStream: true } : {}),
+    ...(providerStoppedError ? { providerStoppedError: true } : {}),
+    ...(reasonCategory ? { reasonCategory } : {}),
+  };
+}
+
+/** Formats a bounded allowlisted diagnostic summary (`undefined` if no safe diagnostic tags exist). */
+export function formatSafeDiagnosticSummary(
+  diag: SafeStreamDiagnostics,
+  opts?: { currentModel?: string },
+): string | undefined {
+  const parts: string[] = [];
+  if (diag.errorCode) parts.push(`code=${diag.errorCode}`);
+  if (diag.errorType) parts.push(`error_type=${diag.errorType}`);
+  if (
+    diag.nativeFinishReason &&
+    diag.nativeFinishReason.toLowerCase() !== (diag.finishReason ?? "").toLowerCase()
+  ) {
+    parts.push(`native_finish_reason=${diag.nativeFinishReason}`);
+  }
+  if (diag.upstreamProvider) parts.push(`upstream=${diag.upstreamProvider}`);
+  if (diag.routedModel && diag.routedModel !== opts?.currentModel) {
+    parts.push(`routed_model=${diag.routedModel}`);
+  }
+  if (diag.responseId) parts.push(`ref=${diag.responseId}`);
+  if (diag.reasonCategory) parts.push(`reason=${diag.reasonCategory}`);
+  return parts.length > 0 ? parts.join(", ") : undefined;
+}
+
+/** Returns only bounded allowlisted diagnostic fields extracted from raw text and/or structured diagnostics. */
+export function sanitizeDiagnosticDetail(raw: string | undefined, diag?: SafeStreamDiagnostics): string | undefined {
+  return formatSafeDiagnosticSummary(toSafeStreamDiagnostics(diag, raw));
+}
+
+const enrichedMessages = new WeakSet<object>();
+
+/**
+ * Attaches `streamDiagnostics` (allowlisted safe fields only) to an errored assistant message and
+ * rewrites `errorMessage` into a bounded, secret-free summary (`S7`, `DD3`). Idempotent.
+ */
+export function enrichStreamErrorMessage(
+  message: { stopReason?: string; errorMessage?: string; model?: string; streamDiagnostics?: SafeStreamDiagnostics },
+  diag: SafeStreamDiagnostics,
+): string | undefined {
+  if (message.stopReason !== "error") return message.errorMessage;
+  if (enrichedMessages.has(message)) return message.errorMessage;
+  enrichedMessages.add(message);
+
+  const safeDiag = toSafeStreamDiagnostics(diag, message.errorMessage, message.model);
+  message.streamDiagnostics = safeDiag;
+
+  let base = "Provider returned an error.";
+  if (safeDiag.truncatedStream) base = "Stream ended without finish_reason";
+  else if (safeDiag.providerStoppedError) base = "Provider stopped with: error";
+  else if (safeDiag.finishReason) base = `Provider finish_reason: ${safeDiag.finishReason}`;
+  else if (safeDiag.reasonCategory === "aborted") base = "Request was aborted.";
+
+  const tags: string[] = [];
+  if (safeDiag.errorCode) tags.push(`code: ${safeDiag.errorCode}`);
+  if (safeDiag.errorType) tags.push(`error_type: ${safeDiag.errorType}`);
+  if (
+    safeDiag.nativeFinishReason &&
+    safeDiag.nativeFinishReason.toLowerCase() !== (safeDiag.finishReason ?? "").toLowerCase()
+  ) {
+    tags.push(`native_finish_reason: ${safeDiag.nativeFinishReason}`);
+  }
+  if (safeDiag.upstreamProvider) tags.push(`upstream: ${safeDiag.upstreamProvider}`);
+  if (safeDiag.routedModel && safeDiag.routedModel !== message.model) {
+    tags.push(`routed_model: ${safeDiag.routedModel}`);
+  }
+  if (safeDiag.responseId) tags.push(`ref: ${safeDiag.responseId}`);
+  if (safeDiag.reasonCategory) tags.push(`category: ${safeDiag.reasonCategory}`);
+
+  const out = tags.length > 0 ? `${base} (${tags.join(", ")})` : base;
+  message.errorMessage = out;
+  return out;
+}
+
+const NON_RETRYABLE_STATUS_SET = new Set(["400", "401", "402", "403", "404", "413", "422", "429"]);
+const NON_RETRYABLE_CATEGORIES = new Set<StreamErrorReasonCategory>([
+  "not_configured",
+  "zdr",
+  "billing",
+  "auth",
+  "permission",
+  "not_found",
+  "context_length",
+  "content_filter",
+  "vision_unsupported",
+  "local_unavailable",
+  "context_changed",
+  "turn_limit",
+  "agent_sandbox",
+  "invalid_request",
+  "aborted",
+]);
+const NON_RETRYABLE_WORDING_RE = /aborted|cancelled|canceled|permission|withheld|not configured|unknown model/i;
+
+/** Returns true only for transient mid-stream termination errors that are safe to retry when no output was emitted. */
+export function isRetryableProviderStreamError(
+  raw: string | undefined,
+  diag?: SafeStreamDiagnostics,
+): boolean {
+  if ((!raw || !raw.trim()) && !diag) return false;
+  if (raw && classifyFailure(raw) === "refused") return false;
+  if (raw && NON_RETRYABLE_WORDING_RE.test(raw)) return false;
+
+  const safe = toSafeStreamDiagnostics(diag, raw);
+  if (safe.errorCode && NON_RETRYABLE_STATUS_SET.has(safe.errorCode)) return false;
+  if (safe.reasonCategory && NON_RETRYABLE_CATEGORIES.has(safe.reasonCategory)) return false;
+  if (safe.errorType && /^(?:moderation|content_filter|invalid_request|invalid_request_error)$/i.test(safe.errorType)) {
+    return false;
+  }
+
+  const finishLower = safe.finishReason?.toLowerCase();
+  if (finishLower === "content_filter" || isContentFilterNativeReason(safe.nativeFinishReason)) {
+    return false;
+  }
+
+  return Boolean(
+    finishLower === "error" ||
+      finishLower === "network_error" ||
+      safe.truncatedStream ||
+      safe.providerStoppedError,
+  );
+}
+
+/** Error wrapper indicating a single-shot completion failed with a retryable mid-stream error. */
+export class RetryableProviderStreamError extends Error {
+  readonly rawDetail: string;
+  readonly diagnostics?: SafeStreamDiagnostics;
+  constructor(message: string, rawDetail: string, diagnostics?: SafeStreamDiagnostics) {
+    super(message);
+    this.name = "RetryableProviderStreamError";
+    this.rawDetail = rawDetail;
+    this.diagnostics = diagnostics;
+  }
+}
+
+function makeAbortError(reason?: unknown): Error {
+  if (reason instanceof Error) return reason;
+  const err = new Error(typeof reason === "string" && reason ? reason : "Request was aborted.");
+  err.name = "AbortError";
+  return err;
+}
+
+/** Waits for `ms` milliseconds unless `signal` aborts first. */
+export function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
+  return sharedAbortableDelay(ms, signal, makeAbortError);
+}

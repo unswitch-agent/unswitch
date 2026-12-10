@@ -1,0 +1,110 @@
+#!/bin/sh
+# Runs in the controller distribution before every Windows-hosted guest launch.
+set -eu
+base=/opt/unswitch/guest
+verifier=/usr/local/libexec/unswitch-verify-bundle.mjs
+fail() { printf 'wsl-controller: %s\n' "$2" >&2; exit "$1"; }
+test "$(id -u)" -ne 0 || fail 1 "must not run as root"
+grep -qi microsoft-standard /proc/sys/kernel/osrelease || fail 1 "unexpected kernel: $(cat /proc/sys/kernel/osrelease 2>/dev/null || true)"
+test "$(stat -c %u "$base")" = 0 || fail 1 "guest bundle dir is not owned by root"
+test ! -w "$base" || fail 1 "guest bundle dir is writable"
+test "$(stat -c %u "$verifier")" = 0 || fail 1 "bundle verifier is not owned by root"
+test ! -w "$verifier" || fail 1 "bundle verifier is writable"
+test -x "$base/gondolind" || fail 1 "gondolind is missing or not executable"
+test -r "$base/release.json" || fail 1 "release.json is missing or not readable"
+if grep -Eq ' - drvfs |aname=drvfs' /proc/self/mountinfo; then
+    grep -E ' - drvfs |aname=drvfs' /proc/self/mountinfo >&2 || true
+    fail 78 "drvfs mount present"
+fi
+# Verify per-distro WSL isolation rather than VM-global kernel/init artifacts
+# (binfmt_misc/WSLInterop and PID 1's /run/WSL/1_interop exist even when per-distro interop is off).
+test -r /etc/wsl.conf || fail 78 "/etc/wsl.conf is missing"
+test "$(stat -c %u /etc/wsl.conf)" = 0 || fail 78 "/etc/wsl.conf is not owned by root"
+test ! -w /etc/wsl.conf || fail 78 "/etc/wsl.conf is writable"
+awk '
+    /^\[/{sec=$0; next}
+    sec=="[automount]" && $0=="enabled=false" {am=1}
+    sec=="[interop]" && $0=="enabled=false" {io=1}
+    END{exit (am && io) ? 0 : 1}
+' /etc/wsl.conf || fail 78 "/etc/wsl.conf does not disable automount and interop"
+test -z "${WSL_INTEROP:-}" || fail 78 "WSL_INTEROP environment variable is set"
+case "${1:-}" in
+    --status)
+        /usr/bin/bwrap --unshare-all --unshare-user --disable-userns --cap-drop ALL --die-with-parent --new-session \
+            --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 --clearenv -- /usr/bin/true
+        # Verify the sealed bundle using the shared verifier and emit revision/source metadata for host parity checks (F18, F71).
+        /usr/bin/env -i LANG=C PATH=/usr/bin:/bin /usr/bin/node --disable-sigusr1 "$verifier" --status-json "$base"
+        ;;
+    --run)
+        case "$(uname -m)" in aarch64) arch=aarch64 ;; x86_64) arch=x86_64 ;; *) exit 78 ;; esac
+        /usr/bin/env -i LANG=C PATH=/usr/bin:/bin /usr/bin/node --disable-sigusr1 "$verifier" --sealed "$base"
+        run=$(mktemp -d)
+        trap 'rm -rf -- "$run"' EXIT INT TERM
+        mkdir -m 0700 "$run/controller" "$run/monitor"
+        /usr/bin/env -i LANG=C PATH=/usr/bin:/bin HOME="$run" TMPDIR="$run" \
+            UNSWITCH_QEMU="/usr/bin/qemu-system-$arch" \
+            GONDOLIN_GUEST_DIR="$base/image" \
+            GONDOLIN_VIRTIOFS=0 \
+            UNSWITCH_WSL_BASE="$base" \
+            UNSWITCH_WSL_RUN="$run" \
+            /usr/bin/node --disable-sigusr1 -e '
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
+const base = fs.realpathSync(process.env.UNSWITCH_WSL_BASE);
+const run = process.env.UNSWITCH_WSL_RUN;
+function isolated(monitor) {
+  const work = path.join(run, monitor ? "monitor" : "controller");
+  const qemu = process.env.UNSWITCH_QEMU;
+  const daemon = path.join(base, "gondolind");
+  const args = ["--unshare-all", "--unshare-user", "--disable-userns", "--cap-drop", "ALL", "--new-session", "--die-with-parent",
+    "--tmpfs", "/", "--proc", "/proc", "--dev", "/dev", "--size", "67108864", "--tmpfs", "/tmp"];
+  const files = ["/usr/lib", "/usr/lib64", "/lib", "/lib64", "/etc/ld.so.cache", "/etc/localtime",
+    ...(monitor ? ["/usr/share/qemu", "/usr/share/seabios", "/usr/share/ipxe", qemu, daemon, path.join(base, "image")] :
+      ["/usr/bin/node", "/usr/bin/openssl", base])];
+  for (const file of files) if (fs.existsSync(file)) args.push("--ro-bind", file, file);
+  if (monitor && fs.existsSync("/dev/kvm")) args.push("--dev-bind", "/dev/kvm", "/dev/kvm");
+  args.push("--bind", work, "/work", "--chdir", "/work", "--clearenv");
+  for (const [key, value] of Object.entries({ HOME: "/work", TMPDIR: "/work", LANG: "C", PATH: "/usr/bin:/bin",
+    UNSWITCH_QEMU: qemu, GONDOLIN_GUEST_DIR: path.join(base, "image"), GONDOLIN_VIRTIOFS: "0" }))
+    args.push("--setenv", key, value);
+  args.push("--remount-ro", "/", "--", ...(monitor ? [daemon] : ["/usr/bin/node", "--disable-sigusr1", path.join(base, "controller.mjs")]));
+  return spawn("/usr/bin/bwrap", args, { cwd: work, env: {}, detached: monitor,
+    stdio: monitor ? ["pipe", "pipe", "pipe"] : ["inherit", "inherit", "inherit", "pipe"] });
+}
+const monitor = isolated(true);
+const killMonitor = (sig) => { try { if (monitor.pid) process.kill(-monitor.pid, sig); } catch { try { monitor.kill(sig); } catch {} } };
+const controller = isolated(false);
+const ch = controller.stdio[3];
+monitor.stderr.resume();
+ch.on("error", () => killMonitor("SIGTERM"));
+monitor.stdin.on("error", () => ch.end());
+ch.pipe(monitor.stdin);
+monitor.stdout.pipe(ch);
+monitor.on("error", () => { try { controller.kill(); } catch {} });
+monitor.once("close", () => ch.end());
+let exiting = false;
+const finish = (code) => {
+  if (exiting) return;
+  exiting = true;
+  monitor.stdin.end();
+  const done = () => { killMonitor("SIGKILL"); process.exit(code); };
+  const timer = setTimeout(done, 3000);
+  timer.unref();
+  if (monitor.exitCode !== null || monitor.signalCode !== null) { clearTimeout(timer); done(); return; }
+  monitor.once("close", () => { clearTimeout(timer); done(); });
+};
+const onSignal = (code) => {
+  try { controller.kill("SIGTERM"); } catch {}
+  killMonitor("SIGTERM");
+  finish(code);
+};
+process.on("SIGTERM", () => onSignal(143));
+process.on("SIGINT", () => onSignal(130));
+process.once("exit", () => killMonitor("SIGKILL"));
+controller.once("error", () => { killMonitor("SIGKILL"); process.exit(1); });
+controller.once("close", (code, sig) => finish(sig ? 128 : (code ?? 0)));
+'
+        ;;
+    *) exit 64 ;;
+esac

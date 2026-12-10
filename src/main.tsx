@@ -1,0 +1,20 @@
+import "./design/tokens.css";
+import "./app/plugins";
+import { Tooltip } from "radix-ui";
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { BrowserRouter } from "react-router";
+import { App } from "./app/App";
+import { installPreloadRecovery } from "./lib/recovery";
+
+installPreloadRecovery();
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <BrowserRouter>
+      <Tooltip.Provider delayDuration={400} skipDelayDuration={200}>
+        <App />
+      </Tooltip.Provider>
+    </BrowserRouter>
+  </StrictMode>,
+);

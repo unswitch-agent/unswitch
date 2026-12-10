@@ -1,0 +1,203 @@
+name: Release Archives
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-app:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22.22.0'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - run: npm run build
+      - name: Determine and validate release version
+        id: ver
+        env:
+          EVENT_REF: ${{ github.ref }}
+        run: |
+          pkg_ver="$(node -p 'require("./package.json").version')"
+          v="${GITHUB_REF_NAME:-}"
+          if [ -z "$v" ] || [ "$v" = "main" ]; then
+            v="v${pkg_ver}"
+          fi
+          case "$EVENT_REF" in
+            refs/tags/v*)
+              if [ "$v" != "v${pkg_ver}" ]; then
+                echo "Tag $v does not match package.json version v${pkg_ver}." >&2
+                exit 1
+              fi
+              ;;
+          esac
+          node -e '
+            const v = process.argv[1];
+            const re = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+            if (!re.test(v)) {
+              console.error("Invalid SemVer release tag:", v);
+              process.exit(1);
+            }
+          ' "$v"
+          echo "tag=$v" >> "$GITHUB_OUTPUT"
+          echo "ver=${v#v}" >> "$GITHUB_OUTPUT"
+      - name: Package and verify platform-neutral app archive
+        env:
+          RELEASE_TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          stage="$RUNNER_TEMP/unswitch-app"
+          out_tar="$RUNNER_TEMP/unswitch-app-${RELEASE_TAG}.tar.gz"
+          mkdir -p "$stage"
+          git archive HEAD -- cli server shared skills plugins packaging public scripts LICENSE THIRD_PARTY_NOTICES.md package.json package-lock.json README.md | tar -xf - -C "$stage"
+          cp -R dist "$stage/dist"
+          tar -czf "$out_tar" -C "$stage" .
+          node --input-type=module -e '
+            import { assertSafeTarArchive } from "./shared/tar-safety.mjs";
+            assertSafeTarArchive(process.argv[1]);
+          ' "$out_tar"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-app
+          path: ${{ runner.temp }}/unswitch-app-*.tar.gz
+          compression-level: 0
+
+  build-platform:
+    needs: build-app
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            plat: darwin
+            arch: arm64
+          - os: ubuntu-24.04
+            plat: linux
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22.22.0'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - if: matrix.plat == 'darwin'
+        run: brew install e2fsprogs lz4 ninja meson cmake pkgconf
+      - if: matrix.plat == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y lz4 cpio e2fsprogs cmake
+      - run: npm run build:reviewer && npm run build:local-llm
+      - name: Prepare pinned guest toolchains
+        shell: bash
+        run: |
+          revision=$(node --input-type=module -e "import {revision} from './packaging/guest/revision.mjs'; console.log(revision)")
+          source_dir="$RUNNER_TEMP/gondolin-src"
+          git init -q "$source_dir"
+          git -C "$source_dir" fetch --depth 1 https://github.com/earendil-works/gondolin.git "$revision"
+          git -C "$source_dir" checkout --detach FETCH_HEAD
+          echo "GONDOLIN_BUILD_SOURCE=$source_dir" >> "$GITHUB_ENV"
+          zig_ver=$(node -p 'require("./packaging/toolchain-pins.json").zig.version')
+          rust_ver=$(node -p 'require("./packaging/toolchain-pins.json").rust.toolchain')
+          bash "$source_dir/scripts/install-zig.sh" "$zig_ver"
+          rustup toolchain install "$rust_ver" --profile minimal
+          echo "RUSTUP_TOOLCHAIN=$rust_ver" >> "$GITHUB_ENV"
+      - run: npm run build:guest
+      - name: Archive and verify platform guest, helpers, QEMU (macOS), and WSL rootfs (Linux)
+        env:
+          MATRIX_PLAT: ${{ matrix.plat }}
+          MATRIX_ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out" "$RUNNER_TEMP/helpers/disclosure/build" "$RUNNER_TEMP/helpers/local-llm/build"
+          cmake --install server/disclosure/build/cmake --prefix "$RUNNER_TEMP/helpers/disclosure/build" --component reviewer --config Release
+          cmake --install server/local-llm/build/cmake --prefix "$RUNNER_TEMP/helpers/local-llm/build" --component local-llm --config Release
+          test -z "$(find "$RUNNER_TEMP/helpers" \( -type d -name 'cmake*' -o -name '*.o' -o -name '*.a' \) -print -quit)"
+          tar -czf "$RUNNER_TEMP/out/unswitch-guest-${MATRIX_PLAT}-${MATRIX_ARCH}.tar.gz" -C server/guest/build "${MATRIX_PLAT}-${MATRIX_ARCH}" -C "$GITHUB_WORKSPACE/packaging/guest" THIRD_PARTY_NOTICES.txt -C "$GITHUB_WORKSPACE/packaging/mac/licenses" GPL-2.0.txt GPL-3.0.txt LGPL-3.0.txt
+          tar -czf "$RUNNER_TEMP/out/unswitch-helpers-${MATRIX_PLAT}-${MATRIX_ARCH}.tar.gz" -C "$RUNNER_TEMP/helpers" disclosure/build local-llm/build
+          if [ "$MATRIX_PLAT" = "darwin" ]; then
+            packaging/qemu/build.sh
+            tar -czf "$RUNNER_TEMP/out/unswitch-qemu-darwin-${MATRIX_ARCH}.tar.gz" -C packaging/qemu/build qemu
+          fi
+          if [ "$MATRIX_PLAT" = "linux" ]; then
+            bash packaging/windows/build-wsl-runtime.sh
+            cp "packaging/windows/build/unswitch-wsl-${MATRIX_ARCH}.tar.gz" "$RUNNER_TEMP/out/"
+          fi
+          for archive in "$RUNNER_TEMP/out/"*.tar.gz; do
+            node --input-type=module -e '
+              import { assertSafeTarArchive } from "./shared/tar-safety.mjs";
+              assertSafeTarArchive(process.argv[1]);
+            ' "$archive"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-${{ matrix.plat }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/out/*.tar.gz
+          compression-level: 0
+
+  publish:
+    needs: [build-app, build-platform]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          path: ${{ runner.temp }}/artifacts
+          merge-multiple: true
+      - name: Generate release-manifest.json and SHA256SUMS.txt
+        working-directory: ${{ runner.temp }}/artifacts
+        env:
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          sha256sum *.tar.gz > SHA256SUMS.txt
+          node -e '
+            const fs = require("node:fs");
+            const repoSlug = process.env.REPO_SLUG;
+            const lines = fs.readFileSync("SHA256SUMS.txt", "utf8").trim().split(/\n+/);
+            const sums = {};
+            for (const line of lines) {
+              const [hash, file] = line.trim().split(/\s+/);
+              sums[file] = hash;
+            }
+            const appFile = Object.keys(sums).find((f) => f.startsWith("unswitch-app-"));
+            const version = appFile.replace(/^unswitch-app-v?/, "").replace(/\.tar\.gz$/, "");
+            const assets = {};
+            for (const [file, sha256] of Object.entries(sums)) {
+              const key = file.startsWith("unswitch-app-")
+                ? "app"
+                : file.replace(/^unswitch-/, "").replace(/\.tar\.gz$/, "");
+              assets[key] = { file, sha256 };
+            }
+            const manifest = {
+              version,
+              tag: "v" + version,
+              releaseUrl: "https://github.com/" + repoSlug + "/releases/tag/v" + version,
+              assets,
+            };
+            fs.writeFileSync("release-manifest.json", JSON.stringify(manifest, null, 2) + "\n");
+          '
+          cat SHA256SUMS.txt
+          cat release-manifest.json
+      - name: Attest build provenance for release archives
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-path: |
+            ${{ runner.temp }}/artifacts/*.tar.gz
+            ${{ runner.temp }}/artifacts/SHA256SUMS.txt
+            ${{ runner.temp }}/artifacts/release-manifest.json
+      - name: Create GitHub Release (fail closed if tag already published)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          gh release create "$tag" "$RUNNER_TEMP/artifacts/"* --title "Unswitch $tag" --generate-notes

@@ -1,0 +1,512 @@
+import { invalidatePendingSends } from "../security/permission-revision.ts";
+import { liveStandingGrants } from "../../shared/standing-grants.ts";
+import { refreshAccountLabels } from "../connectors/composio/account-labels.ts";
+import { TOOLKIT } from "../connectors/composio/toolkits.ts";
+import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { normalizeLocale } from "../../shared/brand.ts";
+import type {
+  AppId,
+  Artifact,
+  Chat,
+  ChatMessage,
+  Connection,
+  CustomMcpServer,
+  FolderGrant,
+  Memory,
+  MemoryGraph,
+  MemorySuggestion,
+  OtherApp,
+  Personality,
+  Project,
+  ScheduledTask,
+  ServerEvent,
+  Settings,
+  SetupState,
+} from "../../shared/types.ts";
+import { isStateBackup, privateDir, recoverPermissionFile, scrubLogMessage, stagePermissionFile, writePrivate } from "./private.ts";
+import { defaultPersonality, defaultSettings, defaultSetup, seedConnections } from "./seed.ts";
+
+import { defaultDataDir, DATA_DIR } from "./data-dir.ts";
+export { defaultDataDir, DATA_DIR };
+
+const STATE_FILE = join(DATA_DIR, "state.json");
+
+/** Single-user local runtime, keyed by user id so the shape scales cleanly to multi-user setups. */
+export const LOCAL_USER = "local";
+
+export interface UserState {
+  setup: SetupState;
+  settings: Settings;
+  /** Local labels for explicitly saved exact web permissions, served only by their connector editor. */
+  webPermissionLabels?: Record<string, string>;
+  personality: Personality;
+  chats: Chat[];
+  messages: Record<string, ChatMessage[]>;
+  /** Rotates on reset so browsers drop stale drafts and UI flags. */
+  installId: string;
+  /** Pi transcripts (without system messages), one per chat. */
+  transcripts: Record<string, unknown[]>;
+  /** Server-only provenance for retained chats. Never included in the browser state or export. */
+  disclosureEvidence?: Record<string, {
+    tokens: [string, string | string[] | null][];
+    results: [string, string | string[] | null][];
+    resultSelfTokens?: [string, string[]][];
+    assistantMessages?: [string, string][];
+    overflow: boolean;
+    incomplete?: boolean;
+    scheduleBound?: true;
+  }>;
+  /** Server-only evidence for the text copied into an assistant-authored task. */
+  scheduleEvidence?: Record<string, { tokens: string[]; sources: string[]; metadata: string[]; incomplete: boolean }>;
+  projects: Project[];
+  memories: Memory[];
+  memorySuggestions: MemorySuggestion[];
+  /** People, places and things the notes are about, and how they relate. */
+  graph: MemoryGraph;
+  /** One-time automatic entity backfill version for existing unmapped memories. */
+  graphBackfilled?: number;
+  connections: Connection[];
+  /** Fresh state must reconcile pre-existing broker accounts before serving requests. */
+  checkRetainedAccounts?: boolean;
+  /** Connectors whose policy row was missing or promoted during migration and must be reconciled against retained accounts. */
+  checkRetainedConnectors?: AppId[];
+  composioSignOutPending?: boolean;
+  /** Apps in the person's Composio account without a dedicated page here. */
+  otherApps: OtherApp[];
+  knownComposioToolkits?: string[];
+  /** Advanced: user-configured custom MCP servers. */
+  mcpServers: CustomMcpServer[];
+  /** Which skills and plugins the person has explicitly enabled or disabled, by id. */
+  enabledExtensions: Record<string, boolean>;
+  /** Plugin-owned settings persisted generically by plugin id (never secrets). */
+  pluginSettings: Record<string, Record<string, unknown>>;
+  artifacts: Artifact[];
+  /** Folders on this computer the assistant may read or change. */
+  folders: FolderGrant[];
+  /** Recurring or one-shot scheduled assistant tasks. */
+  schedules: ScheduledTask[];
+}
+
+interface DbFile {
+  version: number;
+  users: Record<string, UserState>;
+}
+
+export function newId(prefix: string): string {
+  return `${prefix}_${randomBytes(8).toString("hex")}`;
+}
+
+/** A new installation: default settings, the app catalog, and nothing else. */
+export function freshUserState(): UserState {
+  return {
+    setup: defaultSetup(),
+    settings: defaultSettings(),
+    personality: defaultPersonality(),
+    chats: [],
+    messages: {},
+    transcripts: {},
+    projects: [],
+    memories: [],
+    memorySuggestions: [],
+    graph: { entities: [], relations: [] },
+    graphBackfilled: 1,
+    connections: seedConnections(),
+    otherApps: [],
+    mcpServers: [],
+    enabledExtensions: {},
+    pluginSettings: {},
+    artifacts: [],
+    folders: [],
+    schedules: [],
+    installId: newId("inst"),
+  };
+}
+
+let db: DbFile = { version: 2, users: {} };
+let loaded = false;
+let dirty = false;
+let scrubbedOnLoad = false;
+
+const IMAGE_NOT_KEPT = "[A screenshot or image was returned here. Images from tools are held in memory only and were not saved.]";
+
+/**
+ * A transcript as it may be written to disk: the same, minus the images tools returned.
+ * A tool result can carry a screenshot of the person's screen. Those stay in memory for the model
+ * to look at while the app runs and are never written to the state file. Images the person
+ * attached themselves are theirs to keep and are left alone.
+ */
+export function transcriptForDisk(transcript: unknown[]): unknown[] {
+  return transcript.map((message) => {
+    const m = message as { role?: unknown; content?: unknown };
+    if (m?.role !== "toolResult" || !Array.isArray(m.content)) return message;
+    if (!m.content.some((part) => (part as { type?: unknown })?.type === "image")) return message;
+    return { ...m, content: m.content.map((part) => ((part as { type?: unknown })?.type === "image" ? { type: "text", text: IMAGE_NOT_KEPT } : part)) };
+  });
+}
+
+/** Only the live paired review needs the complete model-bound payload. */
+export function clearModelReviewPayload(part: NonNullable<ChatMessage["parts"]>[number]): boolean {
+  if (part.type !== "approval" || part.app !== "model-provider" || (part.details === undefined && part.body === undefined)) return false;
+  delete part.details;
+  delete part.body;
+  return true;
+}
+
+export function messagesForStorage(messages: UserState["messages"]): UserState["messages"] {
+  return Object.fromEntries(Object.entries(messages).map(([id, list]) => [id, list.map(message => ({
+    ...message, parts: message.parts?.map(part => {
+      if (part.type !== "approval" || part.app !== "model-provider") return part;
+      const receipt = { ...part };
+      clearModelReviewPayload(receipt);
+      return receipt;
+    }),
+  }))]));
+}
+
+let saveTimer: NodeJS.Timeout | null = null;
+
+function ensureLoaded(): void {
+  if (loaded) return;
+  recoverPermissionFile(STATE_FILE);
+  loaded = true;
+  if (existsSync(STATE_FILE)) {
+    try {
+      const parsed = JSON.parse(readFileSync(STATE_FILE, "utf8")) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || typeof (parsed as DbFile).users !== "object" || (parsed as DbFile).users === null || Array.isArray((parsed as DbFile).users)) {
+        throw new SyntaxError("Unexpected state file shape");
+      }
+      db = parsed as DbFile;
+    } catch (err) {
+      if (err instanceof SyntaxError) {
+        const backup = `${STATE_FILE}.corrupt-${Date.now()}`;
+        renameSync(STATE_FILE, backup);
+        console.warn("[store] state file was unreadable; moved corrupt copy aside:", err.name);
+        db = { version: 2, users: {} };
+      } else {
+        throw err;
+      }
+    }
+  }
+  // Work that was running when the runtime last stopped cannot be resumed; mark it clearly instead.
+  for (const state of Object.values(db.users)) {
+    migrate(state);
+    if ((db.version ?? 1) < 2) {
+      state.settings.scheduledConnectors = {};
+      for (const folder of state.folders) {
+        folder.writePolicy = "ask";
+        delete (folder as FolderGrant & { askBeforeWrite?: boolean }).askBeforeWrite;
+      }
+      for (const task of state.schedules) {
+        task.createdBy = "assistant";
+        task.approvedUrls = [];
+        task.privateContext = true;
+        const chat = state.chats.find(c => c.id === task.lastRunChatId);
+        if (chat) {
+          chat.scheduledTaskId = task.id;
+          const initial = state.messages[chat.id]?.find(m => m.role === "user");
+          if (initial) initial.scheduleApprovedUrls = [];
+        }
+      }
+    }
+    // Screenshots an earlier version wrote into the state file: dropped here, and gone from the
+    // file itself at the next save.
+    const liveChats = new Set(state.chats.map(chat => chat.id));
+    for (const [chatId, transcript] of Object.entries(state.transcripts ?? {})) {
+      if (!liveChats.has(chatId)) {
+        delete state.transcripts[chatId];
+        scrubbedOnLoad = true;
+        continue;
+      }
+      const scrubbed = transcriptForDisk(transcript as unknown[]);
+      if (scrubbed.some((m, i) => m !== (transcript as unknown[])[i])) {
+        (state.transcripts as Record<string, unknown>)[chatId] = scrubbed;
+        scrubbedOnLoad = true;
+      }
+    }
+    for (const chat of state.chats) {
+      if (chat.scheduledTaskId && !state.disclosureEvidence?.[chat.id]?.scheduleBound &&
+          !state.schedules.some(task => task.id === chat.scheduledTaskId && task.createdBy === "user")) {
+        const retained = (state.disclosureEvidence ??= {})[chat.id];
+        state.disclosureEvidence[chat.id] = { tokens: retained?.tokens ?? [], results: retained?.results ?? [],
+          overflow: true, incomplete: true, scheduleBound: true };
+        scrubbedOnLoad = true;
+      }
+      if ("reviewedDrafts" in chat) { delete chat.reviewedDrafts; scrubbedOnLoad = true; }
+      chat.running = false;
+      chat.waiting = null;
+    }
+    for (const list of Object.values(state.messages)) {
+      for (const msg of list) {
+        if (msg.status === "streaming") msg.status = "stopped";
+        for (const part of msg.parts ?? []) {
+          if (clearModelReviewPayload(part)) scrubbedOnLoad = true;
+          if (part.type === "activity" && (part.status === "running" || part.status === "waiting")) part.status = "blocked";
+          if ((part.type === "approval" || part.type === "connect") && part.status === "pending") part.status = "expired";
+        }
+      }
+    }
+  }
+  if ((db.version ?? 1) < 2) { db.version = 2; scrubbedOnLoad = true; }
+  if (scrubbedOnLoad) save();
+}
+
+function stateForDisk(): string {
+  const users: Record<string, unknown> = {};
+  for (const [id, state] of Object.entries(db.users)) {
+    const transcripts: Record<string, unknown[]> = {};
+    for (const chat of state.chats) {
+      const transcript = state.transcripts?.[chat.id];
+      if (transcript) transcripts[chat.id] = transcriptForDisk(transcript);
+    }
+    users[id] = { ...state, transcripts, messages: messagesForStorage(state.messages) };
+  }
+  return JSON.stringify({ ...db, users });
+}
+
+function writeState(preserveCheckpoint = false): void {
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  ensureLoaded();
+  privateDir(DATA_DIR);
+  if (!preserveCheckpoint) recoverPermissionFile(STATE_FILE);
+  writePrivate(STATE_FILE, stateForDisk());
+  dirty = false;
+}
+
+export function flush(): void { writeState(); }
+
+export function flushIfDirty(): void {
+  if (dirty) flush();
+}
+
+export function stagePermissionRecovery(): (commit: boolean) => void {
+  dirty = true;
+  privateDir(DATA_DIR);
+  recoverPermissionFile(STATE_FILE);
+  return stagePermissionFile(STATE_FILE, stateForDisk());
+}
+
+/** Publish a permission change only after its authoritative state file has been replaced. */
+export function savePermissions(preserveCheckpoint = false): void {
+  dirty = true;
+  writeState(preserveCheckpoint);
+}
+
+export function save(): void {
+  dirty = true;
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    try {
+      flush();
+    } catch (err) {
+      console.error("[store] could not save state:", scrubLogMessage(err));
+    }
+  }, 200);
+}
+
+export function user(userId: string = LOCAL_USER): UserState {
+  ensureLoaded();
+  let state = db.users[userId];
+  if (!state) {
+    state = freshUserState();
+    state.checkRetainedAccounts = true;
+    db.users[userId] = state;
+    save();
+  }
+  return state;
+}
+
+/** Ensures newly introduced required collections exist on a loaded user state. */
+function migrate(state: UserState): void {
+  state.folders ??= [];
+  state.artifacts ??= [];
+  state.memorySuggestions ??= [];
+  state.installId ??= newId("inst");
+  state.graph ??= { entities: [], relations: [] };
+  state.otherApps ??= [];
+  for (const other of state.otherApps) {
+    if (other.access !== "off" && other.access !== "read" && other.access !== "ask") other.access = "ask";
+  }
+  state.mcpServers ??= [];
+  for (const mcp of state.mcpServers) {
+    if (mcp.access !== "read" && mcp.access !== "ask") mcp.access = "ask";
+  }
+  state.enabledExtensions ??= {};
+  state.pluginSettings ??= {};
+
+  state.settings.scheduledConnectors ??= {};
+  state.settings.memorySearch ??= false;
+  state.settings.locale = normalizeLocale(state.settings.locale);
+
+  state.schedules ??= [];
+  for (const task of state.schedules) {
+    if (task.lastRunStatus === "running") {
+      task.lastRunStatus = "error";
+      task.lastError = "Interrupted when the runtime stopped.";
+    }
+  }
+
+  // Sync primary app catalog metadata while preserving real connection state.
+  const catalog = seedConnections();
+  const missingConnectors = new Set<AppId>(state.checkRetainedConnectors ?? []);
+  state.connections = catalog.map((app) => {
+    const saved = state.connections.find((c) => c.app === app.app);
+    if (!saved) {
+      const toolkitId = app.connector === "composio" ? TOOLKIT[app.app] : undefined;
+      const candidateIds = new Set(
+        [toolkitId, toolkitId?.replaceAll("_", ""), app.app.replaceAll("-", "")].filter((x): x is string => Boolean(x)),
+      );
+      const prior = app.connector === "composio"
+        ? state.otherApps.find(other => candidateIds.has(other.id))
+        : undefined;
+      if (!prior) {
+        missingConnectors.add(app.app);
+        return app;
+      }
+      // Promoting a toolkit to a built-in connector must preserve prior restrictions and reconcile retained accounts.
+      state.otherApps = state.otherApps.filter(other => other !== prior);
+      if (prior.access !== "off") missingConnectors.add(app.app);
+      return { ...app, live: true, state: prior.access === "off" ? "disabled" : "needs-setup", userDisabled: prior.access === "off",
+        access: prior.access === "read" ? "read" : "ask",
+        ...(prior.disclosurePolicy === "trust" ? { disclosurePolicy: "trust" as const } : {}) };
+    }
+    // Keep the local activation clock across a sign-out, uninstall or catalog refresh.
+    app.lastAccountActivation = (saved.accounts ?? []).reduce((last, account) =>
+      Math.max(last, account.connectedAt ?? 0), saved.lastAccountActivation ?? 0);
+    if (saved.userDisabled || saved.state === "disabled") app.userDisabled = true;
+    if (saved.recoveryHold === true && missingConnectors.has(app.app) && app.userDisabled) app.recoveryHold = true;
+    if (saved.accountReadClock) app.accountReadClock = saved.accountReadClock;
+    if (saved.uninstalled) return { ...app, uninstalled: true, state: "needs-setup", standing: [], webProtectionInstalled: false,
+      access: "ask", readPolicy: "allow", readPolicyRevision: saved.readPolicyRevision ?? 0 };
+    const webProtectionInstalled = saved.webProtectionInstalled || saved.state === "ready" || saved.state === "disabled";
+    if (saved.disconnected) return { ...app, disconnected: true, state: "needs-setup", standing: [], webProtectionInstalled,
+      access: "ask", readPolicy: "allow", readPolicyRevision: saved.readPolicyRevision ?? 0 };
+    const disclosurePolicy = saved.disclosurePolicy === "trust" ? "trust" as const : undefined;
+    if (!saved.live) return { ...app, webProtectionInstalled,
+      access: saved.access === "read" ? "read" : "ask",
+      readPolicy: saved.readPolicy ?? "allow",
+      readPolicyRevision: saved.readPolicyRevision ?? 0 };
+    return {
+      ...app,
+      webProtectionInstalled,
+      access: saved.access ?? "ask",
+      readPolicy: saved.readPolicy ?? "allow",
+      readPolicyRevision: saved.readPolicyRevision ?? 0,
+      ...(disclosurePolicy ? { disclosurePolicy } : {}),
+      state: saved.state,
+      account: saved.account,
+      accounts: saved.accounts,
+      accountType: saved.accountType,
+      attention: saved.attention,
+      connectedAt: saved.connectedAt,
+      lastUsedAt: saved.lastUsedAt,
+      // A disabled account keeps its saved choices visible for revocation. Execution still checks its live state.
+      standing: liveStandingGrants({ ...app, ...saved, state: saved.state === "disabled" ? "ready" : saved.state }, saved.standing),
+      notes: saved.notes ?? [],
+      live: true,
+    };
+  });
+  if (missingConnectors.size) state.checkRetainedConnectors = [...missingConnectors];
+  else delete state.checkRetainedConnectors;
+  for (const conn of state.connections) refreshAccountLabels(conn, state.settings.locale);
+  const chatProjects = new Map(state.chats.map(chat => [chat.id, chat.projectId]));
+  const projectIds = new Set(state.projects.map(project => project.id));
+  for (const artifact of state.artifacts) {
+    const project = chatProjects.has(artifact.chatId) ? chatProjects.get(artifact.chatId) : artifact.projectId;
+    artifact.projectId = project && projectIds.has(project) ? project : null;
+  }
+}
+
+const generations = new Map<string, number>();
+let resettingDepth = 0;
+
+/** True while a full app reset is executing, blocking concurrent scheduled runs, sends, and hotkeys. */
+export const isResetting = (): boolean => resettingDepth > 0;
+export const setResetting = (value: boolean): void => {
+  resettingDepth = value ? resettingDepth + 1 : Math.max(0, resettingDepth - 1);
+};
+
+/** Increments on reset so in-flight background work never writes into the fresh state. */
+export const generation = (userId: string): number => generations.get(userId) ?? 0;
+
+/** Reloads the in-memory database from disk (test helper for verifying disk migrations). */
+export function _reloadFromDiskForTest(): void {
+  loaded = false;
+  ensureLoaded();
+}
+
+export function resetUser(userId: string): UserState {
+  ensureLoaded();
+  generations.set(userId, generation(userId) + 1);
+  db.users[userId] = freshUserState();
+  save();
+  return db.users[userId];
+}
+
+/** Removes backup/temp state files during a full reset. */
+export function removeStateBackups(): void {
+  if (!existsSync(DATA_DIR)) return;
+  for (const name of readdirSync(DATA_DIR)) {
+    if (isStateBackup(name)) {
+      rmSync(join(DATA_DIR, name), { force: true });
+    }
+  }
+}
+
+// ---------- Event bus (one stream per connected browser tab) ----------
+
+type Listener = (event: ServerEvent) => void;
+const listeners = new Map<string, Set<Listener>>();
+
+export function subscribe(userId: string, fn: Listener): () => void {
+  let set = listeners.get(userId);
+  if (!set) {
+    set = new Set();
+    listeners.set(userId, set);
+  }
+  set.add(fn);
+  return () => set.delete(fn);
+}
+
+export function emit(userId: string, event: ServerEvent): void {
+  for (const fn of listeners.get(userId) ?? []) {
+    try {
+      fn(event);
+    } catch {
+      // A broken listener must not interrupt the run that produced the event.
+    }
+  }
+}
+
+// ---------- Small helpers used across routes and the engine ----------
+
+export function findChat(state: UserState, chatId: string): Chat | undefined {
+  return state.chats.find((c) => c.id === chatId);
+}
+
+export function touchChat(userId: string, chat: Chat, patch: Partial<Chat> = {}): void {
+  if (patch.projectId !== undefined && chat.projectId !== patch.projectId) {
+    invalidatePendingSends(chat);
+    for (const artifact of user(userId).artifacts) {
+      if (artifact.chatId !== chat.id) continue;
+      artifact.projectId = patch.projectId;
+      emit(userId, { type: "artifact", artifact });
+    }
+  }
+  Object.assign(chat, patch);
+  emit(userId, { type: "chat.upsert", chat: { ...chat } });
+  save();
+}
+
+process.on("beforeExit", () => {
+  try {
+    flushIfDirty();
+  } catch {
+    // Best-effort flush on normal exit.
+  }
+});

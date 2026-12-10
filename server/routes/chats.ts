@@ -1,0 +1,230 @@
+// Chat CRUD, streaming message triggers, retries, stops, and approval decisions.
+
+import { Hono } from "hono";
+import { THINKING_EFFORTS, WEB_PERMISSION_KINDS, type Chat, type DecisionBody, type SendMessageBody } from "../../shared/types.ts";
+import { notifyPluginsChatDeleted } from "../core/plugins.ts";
+import { knownModel } from "../core/providers.ts";
+import { reserveDecision, retry, sendMessage, stopRun } from "../engine/run.ts";
+import { deleteArchivedChat } from "../engine/context-archive.ts";
+import { draftScheduleFromChat, ScheduleDraftError } from "../schedules/draft.ts";
+import { commitSignedBrokerAction, discardSignedBrokerAction, SignedActionExpired } from "../security/gate.ts";
+import { emit, findChat, LOCAL_USER, newId, save, touchChat, user } from "../store/db.ts";
+import { oneOf, optionalJsonObject, parseJsonObject } from "./validation.ts";
+
+const uid = LOCAL_USER;
+
+export const chatRoutes = new Hono();
+
+chatRoutes.post("/chats", async (c) => {
+  const body = await optionalJsonObject(c);
+  if (!body) return c.json({ error: "Expected a JSON object body." }, 400);
+  const projectId = typeof body.projectId === "string" ? body.projectId : null;
+  const state = user(uid);
+  if (body.projectId != null && !state.projects.some(p => p.id === body.projectId)) {
+    return c.json({ error: "That project no longer exists." }, 400);
+  }
+  const now = Date.now();
+  const chat: Chat = {
+    id: newId("chat"),
+    privateSources: [],
+    title: "New chat",
+    projectId,
+    createdAt: now,
+    updatedAt: now,
+    model: null,
+    thinkingEffort: null,
+    pinned: false,
+    memoryPaused: false,
+    running: false,
+    waiting: null,
+    preview: "",
+  };
+  state.chats.unshift(chat);
+  state.messages[chat.id] = [];
+  state.transcripts[chat.id] = [];
+  emit(uid, { type: "chat.upsert", chat });
+  save();
+  return c.json(chat);
+});
+
+chatRoutes.get("/chats/:id", (c) => {
+  const state = user(uid);
+  const chat = findChat(state, c.req.param("id"));
+  if (!chat) return c.json({ error: "That chat no longer exists." }, 404);
+  return c.json({ chat, messages: state.messages[chat.id] ?? [] });
+});
+
+chatRoutes.patch("/chats/:id", async (c) => {
+  const state = user(uid);
+  const chat = findChat(state, c.req.param("id"));
+  if (!chat) return c.json({ error: "That chat no longer exists." }, 404);
+  const raw = await parseJsonObject(c);
+  if (!raw) return c.json({ error: "Expected a JSON object body." }, 400);
+  const body = raw as Partial<Pick<Chat, "title" | "projectId" | "model" | "thinkingEffort" | "pinned" | "memoryPaused">>;
+  const patch: Partial<Chat> = {};
+  if (typeof body.title === "string" && body.title.trim()) patch.title = body.title.trim().slice(0, 80);
+  if ("projectId" in body) {
+    if (body.projectId != null && !state.projects.some(p => p.id === body.projectId)) return c.json({ error: "That project no longer exists." }, 400);
+    const nextProjectId = body.projectId ?? null;
+    patch.projectId = nextProjectId;
+    // Pins are scoped to either a project or the main list — clear pin when moving across scopes unless explicitly set.
+    if (nextProjectId !== chat.projectId && typeof body.pinned !== "boolean") {
+      patch.pinned = false;
+    }
+  }
+  if ("model" in body) {
+    const model = body.model === null ? null : knownModel(body.model);
+    if (model === undefined) return c.json({ error: "That model is not one this app offers." }, 400);
+    patch.model = model;
+  }
+  if ("thinkingEffort" in body) {
+    if (body.thinkingEffort === null) {
+      patch.thinkingEffort = null;
+    } else {
+      const effort = oneOf(body.thinkingEffort, THINKING_EFFORTS);
+      if (!effort) return c.json({ error: "Choose off, low, medium, high, or max for thinking effort." }, 400);
+      patch.thinkingEffort = effort;
+    }
+  }
+  if (typeof body.pinned === "boolean") patch.pinned = body.pinned;
+  if (typeof body.memoryPaused === "boolean") patch.memoryPaused = body.memoryPaused;
+  const movedProject = patch.projectId !== undefined && patch.projectId !== chat.projectId;
+  let updatedTargetProject = false;
+  if (movedProject) {
+    stopRun(chat.id);
+    if (patch.projectId) {
+      const targetProject = state.projects.find((p) => p.id === patch.projectId);
+      if (targetProject) {
+        targetProject.updatedAt = Date.now();
+        updatedTargetProject = true;
+      }
+    }
+  }
+  touchChat(uid, chat, patch);
+  if (updatedTargetProject) emit(uid, { type: "projects", projects: state.projects });
+  return c.json(chat);
+});
+
+chatRoutes.delete("/chats/:id", async (c) => {
+  const state = user(uid);
+  const id = c.req.param("id");
+  // Remove chat state synchronously before any awaited cleanup so concurrent requests cannot race on a deleted chat.
+  stopRun(id);
+  state.chats = state.chats.filter((chat) => chat.id !== id);
+  delete state.messages[id];
+  delete state.transcripts[id];
+  if (state.disclosureEvidence) delete state.disclosureEvidence[id];
+  deleteArchivedChat(id);
+  emit(uid, { type: "chat.removed", chatId: id });
+  save();
+  await notifyPluginsChatDeleted(id);
+  return c.json({ ok: true });
+});
+
+chatRoutes.post("/chats/:id/messages", async (c) => {
+  const raw = await parseJsonObject(c);
+  if (!raw) return c.json({ error: "Expected a JSON object body." }, 400);
+  const text = typeof raw.text === "string" ? raw.text : "";
+  if (raw.text !== undefined && typeof raw.text !== "string") {
+    return c.json({ error: "Message text must be a string." }, 400);
+  }
+  if (raw.attachments !== undefined && !Array.isArray(raw.attachments)) {
+    return c.json({ error: "Attachments must be an array." }, 400);
+  }
+  if (raw.viaVoice !== undefined && typeof raw.viaVoice !== "boolean") {
+    return c.json({ error: "viaVoice must be a boolean." }, 400);
+  }
+  const body: SendMessageBody = {
+    text,
+    ...(Array.isArray(raw.attachments) ? { attachments: raw.attachments as SendMessageBody["attachments"] } : {}),
+    ...(typeof raw.viaVoice === "boolean" ? { viaVoice: raw.viaVoice } : {}),
+  };
+  const result = sendMessage(uid, c.req.param("id"), body);
+  if (!result.ok) return c.json({ error: result.error }, result.status as 400);
+  return c.json({ ok: true }, 202);
+});
+
+chatRoutes.post("/chats/:id/retry", (c) => {
+  const result = retry(uid, c.req.param("id"));
+  if (!result.ok) return c.json({ error: result.error }, result.status as 400);
+  return c.json({ ok: true }, 202);
+});
+
+chatRoutes.post("/chats/:id/stop", (c) => c.json({ ok: stopRun(c.req.param("id")) }));
+
+chatRoutes.post("/chats/:id/schedule-draft", async (c) => {
+  try {
+    const draft = await draftScheduleFromChat(uid, c.req.param("id"), c.req.raw.signal);
+    return c.json(draft);
+  } catch (err) {
+    if (err instanceof ScheduleDraftError) return c.json({ error: err.message }, err.status);
+    throw err;
+  }
+});
+
+const VALID_DECISIONS = ["approve", "deny", "connected", "dismiss"] as const;
+const VALID_DECISION_VIA = ["voice", "click"] as const;
+
+chatRoutes.post("/chats/:id/decisions", async (c) => {
+  const preWebError = c.get("webPolicyError");
+  if (preWebError) return c.json({ error: preWebError }, 400);
+  const raw = await parseJsonObject(c);
+  if (!raw) {
+    await discardSignedBrokerAction(c);
+    return c.json({ error: "Expected a JSON object body." }, 400);
+  }
+  const partId = typeof raw.partId === "string" ? raw.partId.trim() : "";
+  const decision = oneOf(raw.decision, VALID_DECISIONS);
+  if (!partId || !decision) {
+    await discardSignedBrokerAction(c);
+    return c.json({ error: "Invalid decision request." }, 400);
+  }
+  const webPermissionKind = oneOf(raw.webPermissionKind, WEB_PERMISSION_KINDS);
+  if (raw.webPermissionKind !== undefined && !webPermissionKind) {
+    await discardSignedBrokerAction(c);
+    return c.json({ error: "Invalid web permission." }, 400);
+  }
+  const via = oneOf(raw.via, VALID_DECISION_VIA);
+  if (raw.via !== undefined && !via) {
+    await discardSignedBrokerAction(c);
+    return c.json({ error: "Invalid decision source." }, 400);
+  }
+  if (via === "voice" && (raw.always === true || webPermissionKind !== undefined)) {
+    await discardSignedBrokerAction(c);
+    return c.json({ error: "Spoken consent cannot save a permanent permission." }, 400);
+  }
+  if ((raw.always === true || webPermissionKind !== undefined) && via !== "click") {
+    await discardSignedBrokerAction(c);
+    return c.json({ error: "Saving a permanent permission requires clicking on screen." }, 400);
+  }
+  const displayedHash = typeof raw.displayedHash === "string" && /^[a-f0-9]{64}$/i.test(raw.displayedHash) ? raw.displayedHash.toLowerCase() : undefined;
+  const body: DecisionBody = {
+    ...(webPermissionKind ? { webPermissionKind } : {}),
+    ...(displayedHash ? { displayedHash } : {}),
+    partId,
+    decision,
+    ...(typeof raw.always === "boolean" ? { always: raw.always } : {}),
+    ...(via ? { via } : {}),
+  };
+  const chatId = c.req.param("id");
+  const reservation = reserveDecision(chatId, body);
+  if (!reservation) {
+    await discardSignedBrokerAction(c);
+    return c.json({ error: "This request is no longer waiting for an answer." }, 409);
+  }
+  try {
+    await commitSignedBrokerAction(c, true);
+    const webError = c.get("webPolicyError");
+    if (webError) {
+      reservation.release();
+      return c.json({ error: webError }, 400);
+    }
+    const ok = reservation.commit();
+    if (!ok) return c.json({ error: "This request is no longer waiting for an answer." }, 409);
+    return c.json({ ok: true });
+  } catch (err) {
+    reservation.release();
+    if (err instanceof SignedActionExpired) return c.json({ error: err.message }, 409);
+    throw err;
+  }
+});

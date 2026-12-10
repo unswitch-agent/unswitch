@@ -1,0 +1,19 @@
+{
+  "name": "Rastreadores de notas e Obsidian Bases",
+  "description": "Cria rastreadores e tabelas estruturadas nas Notas integradas ou blocos YAML inline de Obsidian Bases em cofres do Obsidian.",
+  "category": "Notas e Conhecimento",
+  "tags": ["bases", "obsidian-bases", "rastreador", "tabela", "kanban", "painel", "notas", "obsidian"],
+  "attribution": "Adaptado de Obsidian Skills por Steph Ango (MIT)",
+  "about": "Generaliza o Obsidian Bases para organizar projetos, listas de leitura, tarefas e coleções como tabelas limpas nas Notas integradas ou como blocos YAML inline no Obsidian.",
+  "does": [
+    "Cria notas-índice com frontmatter e tabelas Markdown limpas via notes_write nas Notas integradas (com exportação opcional para Excel).",
+    "Escreve blocos ```base YAML válidos dentro de notas .md no Obsidian (filtros, fórmulas, visões table/cards/list/kanban, ordenação e resumos).",
+    "Aplica regras corretas de aspas YAML, aritmética de Duration e prefixo note.* para evitar erros de renderização.",
+    "Respeita as regras de segurança do Unswitch usando blocos base inline em notas .md sem escritas diretas de arquivos .base."
+  ],
+  "examples": [
+    "Crie um rastreador de leitura nas minhas Notas com colunas de status, autor e nota",
+    "Monte uma visão kanban e tabela do Obsidian Bases dentro de Projects/Dashboard.md agrupada por status",
+    "Configure um painel de tarefas com fórmula de atraso para o meu cofre Obsidian"
+  ]
+}

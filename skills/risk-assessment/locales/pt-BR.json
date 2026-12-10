@@ -1,0 +1,26 @@
+{
+  "name": "Matriz de riscos operacionais",
+  "description": "Identifica, pontua e acompanha riscos operacionais com probabilidade, impacto, responsáveis, sinais de alerta e planos de mitigação.",
+  "category": "Operações",
+  "tags": [
+    "operacoes",
+    "risco",
+    "matriz",
+    "mitigacao",
+    "continuidade",
+    "planejamento"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Cria e atualiza registros práticos de risco para lançamentos, migrações ou operações críticas, com foco em ações preventivas e planos de contingência.",
+  "does": [
+    "Mapeia riscos técnicos, operacionais, de fornecedores, equipe e cronograma.",
+    "Pontua probabilidade e impacto para destacar as maiores exposições.",
+    "Define ações preventivas, contingências, gatilhos de alerta e responsáveis.",
+    "Entrega uma tabela clara ou planilha Excel de acompanhamento."
+  ],
+  "examples": [
+    "Monte um registro de riscos operacionais para a mudança do nosso estoque",
+    "O que pode dar errado na virada do sistema de faturamento? Classifique e proponha mitigações",
+    "Transforme estas preocupações do projeto em uma matriz priorizada com responsáveis"
+  ]
+}

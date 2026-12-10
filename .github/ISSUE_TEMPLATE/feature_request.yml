@@ -1,0 +1,19 @@
+name: Feature Request
+description: Suggest an improvement or new capability for Unswitch
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: Describe the workflow or use case you want to improve.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: How should it work from an end user's point of view?
+    validations:
+      required: true

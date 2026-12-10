@@ -1,0 +1,19 @@
+{
+  "name": "Planilhas do Excel (.xlsx)",
+  "description": "Cria, limpa, analisa e modela planilhas do Excel (.xlsx) e arquivos CSV/TSV com estrutura clara, fórmulas consistentes e formatação adequada.",
+  "category": "Documentos e Design",
+  "tags": ["excel", "xlsx", "planilha", "csv", "tsv", "modelo financeiro", "formulas", "office"],
+  "attribution": "Adaptado de Anthropic Skills (Apache 2.0)",
+  "about": "Orienta a criação de planilhas, limpeza de dados tabulares, análises e modelagem financeira usando create_spreadsheet e análise isolada em Python no sandbox de código.",
+  "does": [
+    "Cria planilhas do Excel (.xlsx) para download via create_spreadsheet com colunas claras e valores numéricos bem tipados.",
+    "Lê, limpa, concilia e analisa arquivos .xlsx, .csv e .tsv existentes no sandbox isolado.",
+    "Aplica convenções profissionais de modelagem financeira (premissas separadas, unidades claras e conferência de totais).",
+    "Preserva as convenções originais ao revisar ou complementar planilhas existentes."
+  ],
+  "examples": [
+    "Monte uma planilha Excel comparando estes quatro fornecedores",
+    "Limpe e resuma o CSV de vendas na minha pasta compartilhada",
+    "Crie um orçamento anual em Excel com premissas bem documentadas"
+  ]
+}

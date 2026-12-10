@@ -1,0 +1,26 @@
+{
+  "name": "Análise de remuneração",
+  "description": "Analisa faixas salariais, compa-ratio, posicionamento de mercado e cenários de vesting de equity.",
+  "category": "Recursos Humanos",
+  "tags": [
+    "rh",
+    "remuneracao",
+    "salario",
+    "equity",
+    "faixas",
+    "benchmarking"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Estrutura análises de remuneração total — salário fixo, bônus, equity, compa-ratio e equidade interna — a partir das faixas ou planilhas fornecidas.",
+  "does": [
+    "Calcula compa-ratio, penetração na faixa e remuneração total anualizada.",
+    "Modela pacotes de equity (RSUs ou opções) em diferentes cronogramas e cenários.",
+    "Compara expectativas de candidatos ou salários atuais com faixas internas.",
+    "Exporta quadros comparativos em texto ou planilhas Excel."
+  ],
+  "examples": [
+    "Compare estes dois pacotes de proposta considerando fixo, bônus e vesting de 4 anos",
+    "Calcule o compa-ratio e identifique compressão salarial neste CSV do time",
+    "Modele três cenários de stock options para uma contratação-chave"
+  ]
+}

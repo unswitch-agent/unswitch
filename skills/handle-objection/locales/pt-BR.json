@@ -1,0 +1,25 @@
+{
+  "name": "Contorno de objeções",
+  "description": "Ajuda a lidar com objeções comerciais — identificando a preocupação real por trás da resistência e sugerindo respostas calmas e fundamentadas.",
+  "category": "Vendas",
+  "tags": [
+    "vendas",
+    "objecoes",
+    "negociacao",
+    "preco",
+    "concorrencia"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Analisa objeções de preço, prazo, concorrência, segurança ou status quo, oferecendo perguntas de aprofundamento, respostas faladas e textos de follow-up.",
+  "does": [
+    "Separa a objeção superficial ('está caro', 'agora não') da preocupação real do comprador.",
+    "Estrutura respostas empáticas (validar, esclarecer e responder) sem tom defensivo.",
+    "Oferece tanto pontos rápidos para falar em call quanto rascunhos por e-mail.",
+    "Indica onde usar provas reais, ROI ou documentação técnica em vez de promessas vagas."
+  ],
+  "examples": [
+    "Um prospect disse que nosso preço está 30% acima do Concorrente B — ajude a responder",
+    "Como conduzir 'vamos deixar para o próximo trimestre' em um negócio em andamento?",
+    "Redija um e-mail respondendo às dúvidas do comprador sobre segurança e prazo de implantação"
+  ]
+}

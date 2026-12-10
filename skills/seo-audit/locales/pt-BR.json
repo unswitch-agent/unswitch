@@ -1,0 +1,26 @@
+{
+  "name": "Auditoria de SEO e visibilidade",
+  "description": "Audita SEO on-page, intenção de palavras-chave, lacunas de conteúdo, estrutura e clareza para busca tradicional e por IA.",
+  "category": "Marketing",
+  "tags": [
+    "marketing",
+    "seo",
+    "palavras-chave",
+    "busca",
+    "conteudo",
+    "auditoria"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Avalia páginas web, rascunhos ou exportações de busca quanto a palavras-chave, títulos, meta tags, links internos, higiene técnica e respostas diretas.",
+  "does": [
+    "Revisa títulos, meta descrições, hierarquia de cabeçalhos, links internos e intenção de busca.",
+    "Identifica lacunas de palavras-chave e temas prioritários de conteúdo.",
+    "Avalia clareza estrutural tanto para buscadores clássicos quanto para respostas de IA.",
+    "Entrega um plano priorizado por impacto vs. esforço."
+  ],
+  "examples": [
+    "Audite o SEO on-page de https://example.com/pricing e sugira melhorias de título e texto",
+    "Revise este rascunho de blog avaliando intenção de busca, subtítulos e links internos",
+    "Priorize ganhos rápidos de SEO a partir desta exportação CSV do Search Console"
+  ]
+}

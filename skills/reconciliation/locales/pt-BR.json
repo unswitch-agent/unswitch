@@ -1,0 +1,25 @@
+{
+  "name": "Conciliação de contas",
+  "description": "Concilia saldos contábeis com extratos bancários, sub-razões ou exportações de gateways, separando diferenças de prazo de erros reais.",
+  "category": "Finanças e Contabilidade",
+  "tags": [
+    "financas",
+    "conciliacao",
+    "banco",
+    "contabilidade",
+    "divergencias"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Conduz conciliações estruturadas comparando saldos, classificando pendências por antiguidade e causa raiz e sinalizando ajustes para revisão.",
+  "does": [
+    "Compara saldos contábeis com extratos bancários, contas a pagar/receber ou meios de pagamento.",
+    "Diferencia itens de trânsito (timing) de erros ou lançamentos faltantes.",
+    "Destaca pendências antigas e sugere lançamentos de ajuste para aprovação.",
+    "Entrega um quadro de conciliação limpo em chat ou planilha Excel."
+  ],
+  "examples": [
+    "Concilie este extrato bancário CSV com a exportação do nosso livro caixa",
+    "Investigue a diferença entre o sub-razão de contas a receber e o balancete",
+    "Monte um checklist de conciliação de fechamento para caixa e receita diferida"
+  ]
+}

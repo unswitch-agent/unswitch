@@ -1,0 +1,26 @@
+{
+  "name": "Onboarding de novos colaboradores",
+  "description": "Cria checklists pré-início, agendas da primeira semana e planos de 30/60/90 dias sob medida para o cargo e senioridade.",
+  "category": "Recursos Humanos",
+  "tags": [
+    "rh",
+    "onboarding",
+    "integracao",
+    "30-60-90",
+    "checklist",
+    "pessoas"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Transforma os dados de contratação em um plano prático de pré-admissão, primeira semana e marcos de 30/60/90 dias com responsáveis claros.",
+  "does": [
+    "Monta checklists de acessos, equipamentos, buddy e boas-vindas antes do primeiro dia.",
+    "Organiza uma agenda equilibrada para a primeira semana e lista de apresentações-chave.",
+    "Define metas claras de aprendizado e entrega para 30, 60 e 90 dias.",
+    "Salva o plano completo como documento para download ou nas suas Notas."
+  ],
+  "examples": [
+    "Crie um plano de onboarding 30/60/90 dias para uma engenheira backend remota",
+    "Monte o checklist da primeira semana e guia de buddy para um novo Executivo de Contas",
+    "Redija o e-mail de boas-vindas e a agenda do primeiro dia para nossa líder de Operações"
+  ]
+}

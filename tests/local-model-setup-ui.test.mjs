@@ -1,0 +1,144 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { JSDOM } from "jsdom";
+import { act, createElement as el } from "react";
+import { assessLocalModelFit, LOCAL_LLM_CATALOG } from "../shared/local-llm.ts";
+
+const GiB = 1024 ** 3;
+
+function setupDom() {
+  const { window } = new JSDOM('<div id="root"></div>', { url: "http://localhost", pretendToBeVisual: true });
+  for (const key of [
+    "window", "document", "Element", "DocumentFragment", "HTMLElement", "Node", "NodeFilter",
+    "MutationObserver", "CustomEvent", "Event", "getComputedStyle",
+    "requestAnimationFrame", "cancelAnimationFrame", "localStorage",
+  ]) {
+    Object.defineProperty(globalThis, key, { configurable: true, value: window[key] });
+  }
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  return window;
+}
+
+function makeHw(ramGb, accelerator = "metal", freeDiskGb = 200) {
+  return {
+    platform: "darwin",
+    arch: "arm64",
+    cpuModel: accelerator === "metal" ? "Apple M5" : "Intel x64",
+    cpuCores: 10,
+    totalRamBytes: ramGb * GiB,
+    freeRamBytes: Math.floor(ramGb * 0.6 * GiB),
+    freeDiskBytes: freeDiskGb * GiB,
+    accelerator,
+    gpuName: accelerator === "metal" ? "Apple M5" : undefined,
+    unifiedMemory: accelerator === "metal",
+  };
+}
+
+function makeStatus(hw, downloadedIds = []) {
+  return {
+    binaryAvailable: true,
+    binaryPath: "/usr/local/bin/llama-server",
+    hardware: hw,
+    models: LOCAL_LLM_CATALOG.map((spec) => {
+      const downloaded = downloadedIds.includes(spec.id);
+      return {
+        spec,
+        downloaded,
+        downloading: false,
+        downloadedBytes: downloaded ? spec.size : 0,
+        active: false,
+        fit: assessLocalModelFit(spec, hw, { downloaded }),
+      };
+    }),
+  };
+}
+
+describe("LocalModelSetup hardware recommendations UI", () => {
+  it("orders realistic matches first, avoids duplicate pills, localizes EN/pt-BR, and works across desktop & mobile widths", async (t) => {
+    const window = setupDom();
+    const { createRoot } = await import("react-dom/client");
+    const { api } = await import("../src/lib/api.ts");
+    const { useApp } = await import("../src/lib/store.ts");
+    const { LocalModelSetup } = await import("../src/features/models/LocalModelSetup.tsx");
+
+    const prevSettings = useApp.getState().settings;
+    let currentStatus = makeStatus(makeHw(32, "metal"));
+    const downloadedCalls = [];
+
+    const statusSpy = t.mock.method(api, "localLlmStatus", async () => currentStatus);
+    const dlSpy = t.mock.method(api, "localLlmDownload", async (modelId) => {
+      downloadedCalls.push(modelId);
+      return currentStatus;
+    });
+
+    const root = createRoot(document.querySelector("#root"));
+    t.after(async () => {
+      await act(async () => root.unmount());
+      useApp.setState({ settings: prevSettings });
+      statusSpy.mock.restore();
+      dlSpy.mock.restore();
+      window.close();
+    });
+
+    const renderScenario = async (hw, locale = "en", width = 1280) => {
+      currentStatus = makeStatus(hw);
+      window.innerWidth = width;
+      await act(async () => {
+        useApp.setState((s) => ({ settings: { ...s.settings, locale, defaultModel: null } }));
+        root.render(el(LocalModelSetup, { key: `${locale}-${width}-${hw.totalRamBytes}-${hw.accelerator}`, onDone: () => {} }));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      return [...document.querySelectorAll("li[data-model-id]")];
+    };
+
+    // 1. 32 GB Metal (EN) at desktop & mobile: 30B-A3B is first, Best for this device pill without duplicate Fits well
+    for (const width of [1280, 375]) {
+      const items32 = await renderScenario(makeHw(32, "metal"), "en", width);
+      assert.equal(items32[0]?.getAttribute("data-model-id"), "qwen3-30b-a3b", `30B must appear first at width ${width}`);
+      assert.match(document.body.textContent ?? "", /Best match: Qwen 3 30B-A3B MoE \(Q4_K_M\)\. Handles multi-step apps and tools locally\./);
+      const firstText = items32[0].textContent ?? "";
+      assert.ok(firstText.includes("Best for this device"));
+      assert.equal(firstText.includes("Fits well"), false, "Best match card with recommended fit must not show duplicate Fits well badge");
+      assert.equal(items32.slice(1).some((li) => (li.textContent ?? "").includes("Fits well")), true);
+    }
+
+    const firstDownloadBtn = [...document.querySelectorAll("li[data-model-id='qwen3-30b-a3b'] button")].find((b) =>
+      b.textContent?.includes("Download"),
+    );
+    assert.ok(firstDownloadBtn);
+    await act(async () => {
+      firstDownloadBtn.click();
+      await Promise.resolve();
+    });
+    assert.deepEqual(downloadedCalls, ["qwen3-30b-a3b"]);
+
+    // 2. 8 GB Metal (EN): 4B is first with light guidance; 30B sits at bottom with disabled button
+    const items8 = await renderScenario(makeHw(8, "metal"), "en", 375);
+    assert.equal(items8[0]?.getAttribute("data-model-id"), "qwen3.5-4b");
+    assert.match(document.body.textContent ?? "", /Best match: Qwen 3\.5 4B \(Q4_K_M\)\. Best for simple offline chat; use a cloud model for complex tasks\./);
+    assert.deepEqual(
+      items8.slice(-1).map((li) => li.getAttribute("data-model-id")),
+      ["qwen3-30b-a3b"],
+    );
+    for (const oversizedLi of items8.slice(-1)) {
+      const btn = oversizedLi.querySelector("button");
+      assert.equal(btn?.disabled, true);
+    }
+
+    // 3. 16 GB CPU-only (pt-BR): 4B is first with both "Melhor para este dispositivo" and "Ajustado"
+    const itemsCpu = await renderScenario(makeHw(16, "cpu"), "pt-BR", 375);
+    assert.equal(itemsCpu[0]?.getAttribute("data-model-id"), "qwen3.5-4b");
+    assert.match(document.body.textContent ?? "", /Sem GPU — Qwen 3\.5 4B \(Q4_K_M\) é a opção local mais prática/);
+    assert.ok((itemsCpu[0].textContent ?? "").includes("Melhor para este dispositivo"));
+    assert.ok((itemsCpu[0].textContent ?? "").includes("Ajustado"));
+
+    // 4. 4 GB RAM (EN): shows unsupported warning and disables all download buttons
+    const items4 = await renderScenario(makeHw(4, "metal"), "en", 375);
+    assert.match(document.body.textContent ?? "", /Not enough memory or free disk space for local models\. Use a cloud provider like OpenRouter instead\./);
+    for (const li of items4) {
+      const btn = li.querySelector("button");
+      assert.equal(btn?.disabled, true);
+    }
+  });
+});

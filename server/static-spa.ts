@@ -1,0 +1,68 @@
+import { existsSync, readFileSync, statSync, type Stats } from "node:fs";
+import { join } from "node:path";
+import type { Context, Hono } from "hono";
+import { serveStatic } from "@hono/node-server/serve-static";
+
+function statSignature(st: Stats): string {
+  return `${st.mtimeMs}:${st.size}:${st.ino}`;
+}
+
+/**
+ * Registers static asset serving and SPA fallback HTML for production builds.
+ * Reloads cached `index.html` whenever mtime, size, or inode changes, serves all HTML shell
+ * responses with `no-store` (and no `Last-Modified`), and returns 404 (never immutable HTML)
+ * for missing `/assets/*` bundles so stale-chunk reloads cannot poison browser cache.
+ */
+export function registerProductionStatic(app: Hono, distDir = "dist"): boolean {
+  const indexPath = join(distDir, "index.html");
+  if (!existsSync(indexPath)) return false;
+
+  let cachedHtml = readFileSync(indexPath, "utf8");
+  let cachedSig = statSignature(statSync(indexPath));
+
+  const readIndexHtml = (): string => {
+    try {
+      const sig = statSignature(statSync(indexPath));
+      if (sig !== cachedSig) {
+        cachedHtml = readFileSync(indexPath, "utf8");
+        cachedSig = sig;
+      }
+    } catch {
+      // Keep last good HTML if a rebuild briefly swaps index.html.
+    }
+    return cachedHtml;
+  };
+
+  const sendHtml = (c: Context) => {
+    c.header("Cache-Control", "no-store, no-cache, must-revalidate");
+    c.header("Pragma", "no-cache");
+    return c.html(readIndexHtml());
+  };
+
+  app.use("/assets/*", async (c, next) => {
+    await next();
+    const contentType = c.res.headers.get("Content-Type") ?? "";
+    if (c.res.status === 200 && !contentType.includes("text/html")) {
+      c.res.headers.set("Cache-Control", "public, max-age=31536000, immutable");
+    }
+  });
+
+  app.get("/", sendHtml);
+  app.get("/index.html", sendHtml);
+
+  app.use("/*", serveStatic({ root: distDir }));
+
+  app.get("*", (c) => {
+    const pathname = new URL(c.req.url).pathname;
+    if (pathname.startsWith("/api/") || pathname === "/api" || pathname.startsWith("/internal/") || pathname.startsWith("/mcp/")) {
+      return c.json({ error: "Not found." }, 404);
+    }
+    if (pathname.startsWith("/assets/")) {
+      c.header("Cache-Control", "no-store");
+      return c.text("Not found.", 404);
+    }
+    return sendHtml(c);
+  });
+
+  return true;
+}

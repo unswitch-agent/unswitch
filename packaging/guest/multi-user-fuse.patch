@@ -1,0 +1,21 @@
+diff --git a/src/sandboxfs/main.zig b/src/sandboxfs/main.zig
+--- a/src/sandboxfs/main.zig
++++ b/src/sandboxfs/main.zig
+@@ -172,5 +172,5 @@
+ fn mountFuse(fuse_fd: sys.fd_t, mount_point: []const u8) !void {
+     var opts_buf: [128]u8 = undefined;
+-    const opts = try std.mem.printSentinel(&opts_buf, "fd={d},rootmode=40000,user_id=0,group_id=0,default_permissions", .{fuse_fd}, 0);
++    const opts = try std.mem.printSentinel(&opts_buf, "fd={d},rootmode=40000,user_id=0,group_id=0,default_permissions,allow_other", .{fuse_fd}, 0);
+     var path_buf: [sys.path_max]u8 = undefined;
+     const target = try sys.toPathZ(&path_buf, mount_point);
+--- a/src/sandboxfs/main.zig
++++ b/src/sandboxfs/main.zig
+@@ -740,7 +740,7 @@
+ fn openOut(res: fs_rpc.Response) error{InvalidResponse}!fuse.OpenOut {
+     return .{
+         .fh = getU64(res.res, "fh") orelse return error.InvalidResponse,
+-        .open_flags = getU32(res.res, "open_flags") orelse 0,
++        .open_flags = (getU32(res.res, "open_flags") orelse 0) | 1, // FOPEN_DIRECT_IO: check each shared-file read
+     };
+ }
+ 

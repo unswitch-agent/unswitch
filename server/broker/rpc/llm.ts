@@ -1,0 +1,378 @@
+// Broker-hosted LLM provider & local-LLM RPC handlers (hosted inside the outside broker
+// so API keys, OAuth tokens, and model-call transports never enter the sandboxed runtime).
+
+import { type AuthEvent, type AuthPrompt, getIdentityHeaders } from "@earendil-works/pi-ai";
+import { BRAND, brandCopy } from "../../../shared/brand.ts";
+import type { LocalLlmService } from "../../local-llm/service.ts";
+import {
+  enforceOpenRouterZdrPayload,
+  extractOpenRouterZdrIds,
+  OPENROUTER_ZDR_ENDPOINTS_URL,
+  withOpenRouterZdrModel,
+} from "../../models/openrouter-models.ts";
+import { APP_IDENTITY, type createPiModels } from "../../models/pi-models.ts";
+import {
+  createStreamDiagnosticsCollector,
+  enrichStreamErrorMessage,
+  type SafeStreamDiagnostics,
+} from "../../models/stream-errors.ts";
+import type { EncryptedVaultStore } from "../../store/credentials.ts";
+import { scrubLogMessage } from "../../store/private.ts";
+import { authorizeProviderSend, withCredentialCheck } from "../provider-authority.ts";
+
+const LLM_PROVIDER_IDS = new Set(["anthropic", "openai", "google", "openrouter", "local"]);
+const LLM_OAUTH_PROVIDER_IDS = new Set(["openai", "openrouter"]);
+
+/**
+ * The model-call options the runtime may set. Everything that could redirect a request or expose
+ * the key (a custom fetch, headers, environment, the key itself) stays with the broker.
+ */
+const LLM_OPTION_KEYS = new Set([
+  "temperature",
+  "samplingParams",
+  "maxTokens",
+  "cacheRetention",
+  "sessionId",
+  "disableContinuation",
+  "metadata",
+  "timeoutMs",
+  "maxRetries",
+  "maxRetryDelayMs",
+  "toolChoice",
+  "reasoning",
+  "deferred",
+  "thinkingBudgets",
+]);
+
+function assertLlmProviderId(value: unknown, oauthOnly = false): string {
+  const id = String(value ?? "").trim();
+  const allowed = oauthOnly ? LLM_OAUTH_PROVIDER_IDS : LLM_PROVIDER_IDS;
+  if (!allowed.has(id)) throw new Error(`Unsupported LLM provider: ${id || "(empty)"}`);
+  return id;
+}
+
+function allowedLlmOptions(options: unknown): Record<string, unknown> {
+  if (!options || typeof options !== "object" || Array.isArray(options)) return {};
+  return Object.fromEntries(
+    Object.entries(options as Record<string, unknown>).filter(([key]) => LLM_OPTION_KEYS.has(key)),
+  );
+}
+
+function finalizeErroredReply(
+  kind: "completion" | "stream",
+  providerId: string,
+  modelId: string,
+  reply: { stopReason?: string; errorMessage?: string; model?: string; streamDiagnostics?: SafeStreamDiagnostics },
+  diagnostics: SafeStreamDiagnostics,
+): void {
+  if (reply.stopReason !== "error") return;
+  enrichStreamErrorMessage(reply, diagnostics);
+  if (
+    diagnostics.nativeFinishReason ||
+    diagnostics.upstreamProvider ||
+    diagnostics.errorCode ||
+    diagnostics.errorType ||
+    diagnostics.reasonCategory
+  ) {
+    console.warn(`[broker] ${providerId}/${modelId} ${kind} error:`, scrubLogMessage(reply.errorMessage ?? ""));
+  }
+}
+
+export interface BrokerLlmDeps {
+  vault: EncryptedVaultStore;
+  piModels: ReturnType<typeof createPiModels>;
+  localLlm: LocalLlmService;
+  pendingAnswers: Map<number, (answer: string) => void>;
+  getDeviceId: () => string;
+  openrouterZdrFetch?: typeof fetch;
+}
+
+export class BrokerLlmHandlers {
+  private openrouterZdrCache: { modelIds: string[]; expiresAt: number } | null = null;
+
+  constructor(private readonly deps: BrokerLlmDeps) {}
+
+  async dispatch(
+    reqId: number,
+    method: string,
+    params: Record<string, unknown>,
+    emitEvent: (event: unknown) => void,
+    signal: AbortSignal,
+  ): Promise<{ handled: true; result: unknown } | { handled: false }> {
+    switch (method) {
+      case "llm.checkAuth":
+        return { handled: true, result: await this.handleLlmCheckAuth(assertLlmProviderId(params.providerId)) };
+      case "llm.completeSimple": {
+        const id = assertLlmProviderId(params.providerId);
+        if (id === "local" && (params.saveIfOk === true || params.apiKeyOverride)) {
+          throw new Error("Local models do not accept API keys.");
+        }
+        const complete = () => this.handleLlmCompleteSimple(params, signal);
+        const result =
+          params.saveIfOk === true && params.apiKeyOverride
+            ? await this.deps.vault.withEnrollment(id, () =>
+                withCredentialCheck(() => this.deps.vault.assertEnrolling(id), complete),
+              )
+            : await complete();
+        return { handled: true, result };
+      }
+      case "llm.streamSimple":
+        return { handled: true, result: await this.handleLlmStreamSimple(params, emitEvent, signal) };
+      case "llm.renew": {
+        const id = assertLlmProviderId(params.providerId);
+        if (id === "local") return { handled: true, result: { ok: true } };
+        const result = await withCredentialCheck(this.deps.vault.bindCredentialEnrollment(id), async () => {
+          await authorizeProviderSend();
+          await this.deps.piModels.getAuth(id);
+          return { ok: true };
+        });
+        return { handled: true, result };
+      }
+      case "llm.login": {
+        const id = assertLlmProviderId(params.providerId, true);
+        const result = await this.deps.vault.withEnrollment(id, () =>
+          withCredentialCheck(
+            () => this.deps.vault.assertEnrolling(id),
+            () => this.handleLlmLogin(reqId, id, emitEvent, signal),
+          ),
+        );
+        return { handled: true, result };
+      }
+      case "llm.removeKey": {
+        const id = assertLlmProviderId(params.providerId);
+        if (id === "local") {
+          await this.deps.localLlm.unload();
+          return { handled: true, result: { ok: true } };
+        }
+        await this.deps.vault.delete(id);
+        return { handled: true, result: { ok: true } };
+      }
+      case "llm.openrouterZdrModels":
+        return { handled: true, result: await this.fetchOpenRouterZdrModels(signal) };
+      case "localLlm.status":
+        return { handled: true, result: await this.deps.localLlm.status() };
+      case "localLlm.download":
+        return { handled: true, result: await this.deps.localLlm.downloadModel(String(params.modelId ?? "")) };
+      case "localLlm.cancel":
+        return { handled: true, result: await this.deps.localLlm.cancelDownload(String(params.modelId ?? "")) };
+      case "localLlm.delete":
+        return { handled: true, result: await this.deps.localLlm.deleteModel(String(params.modelId ?? "")) };
+      default:
+        return { handled: false };
+    }
+  }
+
+  private async handleLlmCheckAuth(providerId: string) {
+    if (providerId === "local") {
+      const status = await this.deps.localLlm.status();
+      const readyCount = status.models.filter((m) => m.downloaded).length;
+      return {
+        ready: status.binaryAvailable && readyCount > 0,
+        auth: "local" as const,
+        source: readyCount > 0 ? "Local weights on this device" : undefined,
+      };
+    }
+    const check = await this.deps.piModels.checkAuth(providerId).catch(() => undefined);
+    const stored = await this.deps.vault.read(providerId);
+    if (!stored || !check) return { ready: false };
+    const auth = stored?.type === "oauth" || check.type === "oauth" ? "sign-in" : "key";
+    return {
+      ready: true,
+      auth,
+      source: auth === "sign-in" ? "Signed in" : "Saved key",
+      keyHint: auth === "key" ? this.deps.vault.hint(providerId) : undefined,
+      oauthExpiresAt: stored?.type === "oauth" ? stored.expires : undefined,
+    };
+  }
+
+  private async fetchOpenRouterZdrModels(signal: AbortSignal): Promise<{ modelIds: string[] | null }> {
+    const now = Date.now();
+    if (this.openrouterZdrCache && this.openrouterZdrCache.expiresAt > now) {
+      return { modelIds: this.openrouterZdrCache.modelIds };
+    }
+    try {
+      const fetchFn =
+        this.deps.openrouterZdrFetch ??
+        (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+          await authorizeProviderSend();
+          return fetch(input, init);
+        });
+      const response = await fetchFn(OPENROUTER_ZDR_ENDPOINTS_URL, {
+        headers: {
+          accept: "application/json",
+          ...getIdentityHeaders({ provider: "openrouter", baseUrl: OPENROUTER_ZDR_ENDPOINTS_URL }, APP_IDENTITY),
+        },
+        signal: AbortSignal.any([signal, AbortSignal.timeout(6_000)]),
+      });
+      if (!response.ok) return { modelIds: this.openrouterZdrCache?.modelIds ?? null };
+      const body = (await response.json()) as unknown;
+      const modelIds = [...extractOpenRouterZdrIds(body)];
+      if (modelIds.length > 0) {
+        this.openrouterZdrCache = { modelIds, expiresAt: now + 15 * 60_000 };
+        return { modelIds };
+      }
+    } catch {
+      // Fail soft when offline or timed out; actual model requests still enforce ZDR on the wire.
+    }
+    return { modelIds: this.openrouterZdrCache?.modelIds ?? null };
+  }
+
+  private async handleLlmCompleteSimple(params: Record<string, unknown>, signal: AbortSignal) {
+    const providerId = assertLlmProviderId(params.providerId);
+    const modelId = String(params.modelId ?? "");
+    if (providerId === "local") {
+      if (params.apiKeyOverride || params.saveIfOk === true) {
+        throw new Error("Local models do not accept API keys.");
+      }
+      const context = (params.context ?? { messages: [] }) as Parameters<LocalLlmService["completeSimple"]>[1];
+      const reply = await this.deps.localLlm.completeSimple(modelId, context, allowedLlmOptions(params.options), signal);
+      const replyDiag = (reply as { streamDiagnostics?: SafeStreamDiagnostics }).streamDiagnostics ?? {};
+      finalizeErroredReply("completion", providerId, modelId, reply, replyDiag);
+      return reply;
+    }
+    const rawModel = this.deps.piModels.getModel(providerId, modelId);
+    if (!rawModel) throw new Error(`Unknown model: ${providerId}/${modelId}`);
+    const model = providerId === "openrouter" ? withOpenRouterZdrModel(rawModel) : rawModel;
+    const apiKeyOverride =
+      typeof params.apiKeyOverride === "string" && params.apiKeyOverride.trim()
+        ? params.apiKeyOverride.trim()
+        : undefined;
+    // Lock `apiKeyOverride` strictly to fixed verify-only probes so a compromised runtime cannot
+    // exfiltrate chat/private data via an attacker-supplied API key (`F38`).
+    const context = apiKeyOverride
+      ? ({
+          messages: [{ role: "user", content: "Reply with the single word: ready", timestamp: Date.now() }],
+        } as Parameters<typeof this.deps.piModels.completeSimple>[1])
+      : (params.context as Parameters<typeof this.deps.piModels.completeSimple>[1]);
+    const opts = apiKeyOverride ? { maxTokens: 512, maxRetries: 0 } : allowedLlmOptions(params.options);
+    const zdrOption =
+      providerId === "openrouter"
+        ? { onPayload: (payload: unknown) => enforceOpenRouterZdrPayload(payload, model.api) }
+        : {};
+    const run = async () => {
+      if (apiKeyOverride && params.saveIfOk === true && (await this.deps.vault.read(providerId))?.type === "oauth") {
+        throw new Error("Remove the existing browser sign-in before saving an API key.");
+      }
+      if (!apiKeyOverride && !(await this.deps.vault.read(providerId))) {
+        throw new Error(`Add this provider in ${brandCopy().name} first.`);
+      }
+      await authorizeProviderSend();
+      const streamDiag = createStreamDiagnosticsCollector();
+      const reply = await this.deps.piModels.completeSimple(model, context, {
+        ...opts,
+        ...zdrOption,
+        onProviderStreamEvent: streamDiag.onProviderStreamEvent,
+        transport: "sse",
+        ...(apiKeyOverride ? { apiKey: apiKeyOverride } : {}),
+        signal,
+      });
+      finalizeErroredReply("completion", providerId, model.id, reply, streamDiag.diagnostics);
+      if (apiKeyOverride && params.saveIfOk === true && reply.stopReason !== "error" && reply.stopReason !== "aborted") {
+        if ((await this.deps.vault.read(providerId))?.type === "oauth") {
+          throw new Error("Remove the existing browser sign-in before saving an API key.");
+        }
+        await this.deps.vault.writeSecret(providerId, apiKeyOverride);
+      }
+      return reply;
+    };
+    return apiKeyOverride ? run() : withCredentialCheck(this.deps.vault.bindCredentialEnrollment(providerId), run);
+  }
+
+  private async handleLlmStreamSimple(
+    params: Record<string, unknown>,
+    emitEvent: (event: unknown) => void,
+    signal: AbortSignal,
+  ) {
+    const providerId = assertLlmProviderId(params.providerId);
+    const modelId = String(params.modelId ?? "");
+    if (providerId === "local") {
+      const context = (params.context ?? { messages: [] }) as Parameters<LocalLlmService["streamSimple"]>[1];
+      const finalMsg = await this.deps.localLlm.streamSimple(
+        modelId,
+        context,
+        allowedLlmOptions(params.options),
+        emitEvent,
+        signal,
+      );
+      const replyDiag = (finalMsg as { streamDiagnostics?: SafeStreamDiagnostics }).streamDiagnostics ?? {};
+      finalizeErroredReply("stream", providerId, modelId, finalMsg, replyDiag);
+      return finalMsg;
+    }
+    const rawModel = this.deps.piModels.getModel(providerId, modelId);
+    if (!rawModel) throw new Error(`Unknown model: ${providerId}/${modelId}`);
+    const model = providerId === "openrouter" ? withOpenRouterZdrModel(rawModel) : rawModel;
+    const context = params.context as Parameters<typeof this.deps.piModels.streamSimple>[1];
+    const opts = allowedLlmOptions(params.options);
+    const zdrOption =
+      providerId === "openrouter"
+        ? { onPayload: (payload: unknown) => enforceOpenRouterZdrPayload(payload, model.api) }
+        : {};
+    return withCredentialCheck(this.deps.vault.bindCredentialEnrollment(providerId), async () => {
+      if (!(await this.deps.vault.read(providerId))) {
+        throw new Error(`Add this provider in ${brandCopy().name} first.`);
+      }
+      await authorizeProviderSend();
+      const streamDiag = createStreamDiagnosticsCollector();
+      const stream = this.deps.piModels.streamSimple(model, context, {
+        ...opts,
+        ...zdrOption,
+        onProviderStreamEvent: streamDiag.onProviderStreamEvent,
+        transport: "sse",
+        signal,
+      });
+      for await (const ev of stream) {
+        if (ev && typeof ev === "object" && (ev as { type?: unknown }).type === "error") {
+          const errObj = (
+            ev as {
+              error?: {
+                stopReason?: string;
+                errorMessage?: string;
+                model?: string;
+                streamDiagnostics?: SafeStreamDiagnostics;
+              };
+            }
+          ).error;
+          if (errObj && errObj.stopReason === "error") {
+            enrichStreamErrorMessage(errObj, streamDiag.diagnostics);
+          }
+        }
+        emitEvent(ev);
+      }
+      const finalMsg = await stream.result();
+      finalizeErroredReply("stream", providerId, model.id, finalMsg, streamDiag.diagnostics);
+      return finalMsg;
+    });
+  }
+
+  private async handleLlmLogin(
+    reqId: number,
+    providerId: string,
+    emitEvent: (event: unknown) => void,
+    signal: AbortSignal,
+  ) {
+    await this.deps.piModels.login(
+      providerId,
+      "oauth",
+      {
+        signal,
+        notify: (event: AuthEvent) => emitEvent({ kind: "notify", event }),
+        prompt: (prompt: AuthPrompt) =>
+          new Promise<string>((resolve, reject) => {
+            if (signal.aborted) return reject(new Error("Sign-in was cancelled."));
+            const onAbort = () => {
+              this.deps.pendingAnswers.delete(reqId);
+              reject(new Error("Sign-in was cancelled."));
+            };
+            signal.addEventListener("abort", onAbort, { once: true });
+            this.deps.pendingAnswers.set(reqId, (answer) => {
+              signal.removeEventListener("abort", onAbort);
+              resolve(answer);
+            });
+            emitEvent({ kind: "prompt", reqId, prompt });
+          }),
+      },
+      { agentName: BRAND.id, getDeviceId: this.deps.getDeviceId },
+    );
+    return { ok: true };
+  }
+}

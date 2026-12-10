@@ -1,0 +1,147 @@
+// Setup, settings, personality, and startup types.
+
+import type { Locale } from "../brand.ts";
+import type { ModelRef, ThinkingEffort } from "./models.ts";
+import type { NotesConfig } from "./notes.ts";
+import { DISCLOSURE_POLICIES, type DisclosurePolicy, type VoiceTtsProvider, type WebRule } from "./policy-primitives.ts";
+
+export { DISCLOSURE_POLICIES, type DisclosurePolicy };
+
+export type SetupStep = "model" | "personality" | "memory" | "notes" | "email" | "calendar" | "cloud" | "folders" | "done";
+
+export interface SetupState {
+  completed: boolean;
+  step: SetupStep;
+  /** A model has been connected and verified. */
+  modelReady?: boolean;
+  providerId?: string;
+}
+
+export type ThemeChoice = "system" | "light" | "dark";
+export type TextSize = "small" | "default" | "large";
+
+export const PROMPT_CACHE_RETENTIONS = ["short", "long"] as const;
+export type PromptCacheRetention = (typeof PROMPT_CACHE_RETENTIONS)[number];
+
+export const BACKGROUND_MODEL_TIERS = ["same", "fast"] as const;
+export type BackgroundModelTier = (typeof BACKGROUND_MODEL_TIERS)[number];
+
+export const MODEL_DISCLOSURE_POLICIES = ["ask", "allow"] as const;
+export type ModelDisclosurePolicy = (typeof MODEL_DISCLOSURE_POLICIES)[number];
+
+export const MODEL_DISCLOSURE_CATEGORIES = ["memory", "tools", "files"] as const;
+export type ModelDisclosureCategory = (typeof MODEL_DISCLOSURE_CATEGORIES)[number];
+export type ModelDisclosureRules = Record<ModelDisclosureCategory, ModelDisclosurePolicy> & {
+  /** Standardized sensitive-data check for the selected chat model ("ask" | "trust", default "ask"). */
+  sensitive: DisclosurePolicy;
+};
+
+/** Page/query values are digests. A domain grant covers all addresses on the displayed origin. */
+export type WebPermission =
+  | { kind: "searches" }
+  | { kind: "domain"; value: string }
+  | { kind: "page" | "query"; value: string };
+
+/** Permission ownership for the built-in tools listed in Connections. */
+export const BUILT_IN_CONNECTORS = {
+  web_search: ["searches", "query"],
+  web_fetch: ["domain", "page"],
+} as const satisfies Record<string, readonly WebPermission["kind"][]>;
+export type BuiltInConnectorId = keyof typeof BUILT_IN_CONNECTORS;
+export const BUILT_IN_CONNECTOR_IDS = Object.keys(BUILT_IN_CONNECTORS) as BuiltInConnectorId[];
+export const WEB_PERMISSION_KINDS = Object.values(BUILT_IN_CONNECTORS).flat();
+export const isBuiltInConnector = (id: string): id is BuiltInConnectorId => Object.hasOwn(BUILT_IN_CONNECTORS, id);
+export const ownsWebPermission = (id: BuiltInConnectorId, kind: string) => BUILT_IN_CONNECTORS[id].some(k => k === kind);
+
+export const DISCLOSURE_SCHEDULE_POLICIES = ["inherit", "ask", "trust"] as const;
+export type ScheduledDisclosurePolicy = (typeof DISCLOSURE_SCHEDULE_POLICIES)[number];
+
+export interface ComposioDisclosureSettings {
+  /** Chat lookup & sensitive-data trust for Composio discovery ("ask" | "trust", default "ask"). */
+  policy?: DisclosurePolicy;
+  /** Scheduled-task lookup & sensitive-data trust override ("inherit" | "ask" | "trust", default "inherit"). */
+  scheduledPolicy?: ScheduledDisclosurePolicy;
+}
+
+export interface Settings {
+  scheduledConnectors: Record<string, boolean>;
+  webPermissions?: WebPermission[];
+  /** Per-tool sensitive-data check policy for built-in web tools ("ask" | "trust", default "ask"). Broker-authoritative. */
+  webDisclosure?: Partial<Record<BuiltInConnectorId, DisclosurePolicy>>;
+  /** Lookup & sensitive-data trust policy for Composio discovery tools (chat + scheduled override). */
+  composioDisclosure?: ComposioDisclosureSettings;
+  webRules?: WebRule[];
+  removedConnectorWebRules?: string[];
+  /** Rules for sending memory, tool data, and local files to the selected chat model ("allow" | "ask") plus sensitive-data check ("ask" | "trust"). */
+  modelDisclosure?: Partial<ModelDisclosureRules>;
+  profileName: string;
+  defaultModel: ModelRef | null;
+  /** Default thinking effort for new chats (defaults to "medium" when unset). */
+  defaultThinkingEffort?: ThinkingEffort;
+  /** Prompt cache lifetime for interactive chats ("short" 5m default, or "long" 1h/24h when supported). */
+  promptCacheRetention?: PromptCacheRetention;
+  /** Model tier for background tasks such as memory review, schedule drafting, and compaction on the same provider. */
+  backgroundModelTier?: BackgroundModelTier;
+  theme: ThemeChoice;
+  textSize: TextSize;
+  /** UI & assistant preference locale (e.g. "en", "pt-BR"). */
+  locale: Locale;
+  memoryEnabled: boolean;
+  /** Find notes by meaning as well as by matching words (a local model; see MemorySearchStatus). */
+  memorySearch: boolean;
+  showTechnicalDetails: boolean;
+  /** User's chosen notes & to-do manager (Built-in Notes, Obsidian vault, or Notion). */
+  notes?: NotesConfig;
+  /** Voice text-to-speech provider preference ("kokoro" local default, or "elevenlabs" streaming). */
+  voice?: {
+    ttsProvider: VoiceTtsProvider;
+    elevenLabsVoiceId?: string;
+    disclosurePolicy?: DisclosurePolicy;
+    disclosureTrustEnrollment?: string;
+  };
+}
+
+export type AutostartReasonCode = "not-installed" | "invalid-location" | "translocated" | "managed-in-macos";
+
+/** Whether the installed Mac app starts by itself when the person logs in. */
+export interface AutostartStatus {
+  /** False anywhere but when in-app toggle is supported. */
+  available: boolean;
+  enabled: boolean;
+  /** Structured status code so the UI can render localized guidance. */
+  code?: AutostartReasonCode;
+  /** Plain explanation when unavailable or when a change could not be made. */
+  reason?: string;
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  releaseUrl: string;
+  checkedAt: string;
+}
+
+export type Tone = "warm" | "neutral" | "direct";
+export type Verbosity = "brief" | "balanced" | "detailed";
+export type Formatting = "minimal" | "balanced" | "structured";
+export type Initiative = "ask-first" | "balanced" | "proactive";
+export type PersonalityPreset = "balanced" | "concise" | "warm" | "formal" | "custom";
+
+export interface Personality {
+  preset: PersonalityPreset;
+  tone: Tone;
+  verbosity: Verbosity;
+  formatting: Formatting;
+  initiative: Initiative;
+  instructions: string;
+}
+
+export function normalizeModelDisclosure(entry?: Partial<ModelDisclosureRules>): ModelDisclosureRules {
+  return {
+    memory: entry?.memory === "allow" ? "allow" : "ask",
+    tools: entry?.tools === "allow" ? "allow" : "ask",
+    files: entry?.files === "allow" ? "allow" : "ask",
+    sensitive: entry?.sensitive === "trust" ? "trust" : "ask",
+  };
+}

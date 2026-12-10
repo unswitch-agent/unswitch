@@ -1,0 +1,27 @@
+{
+  "name": "Preparação de lançamentos contábeis",
+  "description": "Prepara lançamentos contábeis balanceados de provisões, despesas antecipadas, depreciação e folha com memória de cálculo.",
+  "category": "Finanças e Contabilidade",
+  "tags": [
+    "financas",
+    "lancamentos",
+    "provisoes",
+    "depreciacao",
+    "contabilidade",
+    "debito",
+    "credito"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Estrutura débitos, créditos, sinalização de estorno e justificativa documental para lançamentos recorrentes e de fechamento.",
+  "does": [
+    "Monta lançamentos balanceados de provisões, amortização antecipada, depreciação e folha.",
+    "Valida igualdade entre débitos e créditos, competência e necessidade de estorno automático.",
+    "Registra premissas de cálculo e suporte documental para revisão contábil.",
+    "Exporta a tabela de lançamentos para Markdown ou planilha Excel."
+  ],
+  "examples": [
+    "Prepare o lançamento mensal de amortização de softwares pré-pagos desta tabela",
+    "Elabore o lançamento de provisão de R$ 18.500 em serviços jurídicos não faturados",
+    "Calcule a depreciação linear mensal e monte a tabela de lançamentos"
+  ]
+}

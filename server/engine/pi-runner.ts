@@ -1,0 +1,415 @@
+// Pi agent-loop turn runner for API-key and OAuth model providers (Anthropic, OpenAI, OpenRouter).
+
+import { withProviderDispatch } from "../broker/client.ts";
+import { randomUUID } from "node:crypto";
+import { guestWorker } from "./guest-session.ts";
+import { attachJsonLineReader, encodeJsonLine } from "../workers/framing.mjs";
+import { clampThinkingLevel, type Api, normalizeContext, validateToolArguments, type Message, type ToolCall, type ClientIdentity, type Model, type Models } from "@earendil-works/pi-ai";
+import { DEFAULT_THINKING_EFFORT } from "../../shared/types.ts";
+import { hasDesktopFullControlConsent } from "../connectors/health-consent.ts";
+import { notifyPluginsConnectionReady } from "../core/plugins.ts";
+import type { TurnRequest, TurnResult, TurnRunnerContext } from "../core/providers.ts";
+import { modelToolResult, resolveArchiveToolSource } from "./model-tool-result.ts";
+import { compactTranscriptIfNeeded } from "./compaction.ts";
+import { ARCHIVE_THRESHOLD_CHARS, archiveToolOutput } from "./context-archive.ts";
+import { turnPrompt } from "./prompt.ts";
+import { classifyFailure, ensureSignedIn, signInRefused } from "./renewal.ts";
+import { rememberRequest } from "./run.ts";
+import { type RunSession } from "./session.ts";
+import {
+  abortableDelay,
+  enrichStreamErrorMessage,
+  isRetryableProviderStreamError,
+  type SafeStreamDiagnostics,
+  sanitizeDiagnosticDetail,
+  toSafeStreamDiagnostics,
+} from "../models/stream-errors.ts";
+import { scrubLogMessage } from "../store/private.ts";
+
+export interface PiRunnerDeps {
+  identity: ClientIdentity;
+  resolveModel: (providerId: string, modelId: string) => Model<Api> | undefined;
+  streamFn: Models["streamSimple"];
+  checkAuth: (providerId: string) => Promise<boolean>;
+  isOAuth: (providerId: string) => Promise<boolean>;
+  /** Test/override hook for delay between transient stream error retries. */
+  retryDelayMs?: (attempt: number) => number;
+}
+
+export const MAX_TRANSIENT_STREAM_RETRIES = 2;
+
+const MAX_GENERATE_STEPS = 40;
+const MAX_CONSECUTIVE_TOOL_ERRORS = 12;
+const MAX_UNDISPATCHED_TOOL_ENDS = 32;
+const IDLE_FRAME_TIMEOUT_MS = 120_000;
+
+export async function runPiTurn(
+  deps: PiRunnerDeps,
+  providerId: string,
+  modelId: string,
+  ctx: TurnRunnerContext,
+  mode: TurnRequest,
+): Promise<TurnResult> {
+  const session = ctx.session as RunSession;
+  const { state, chat, chatId } = session;
+  let transcript: Message[] = ((state.transcripts[chatId] ?? []) as Message[]).filter((m) => m.role !== "system");
+
+  const model = deps.resolveModel(providerId, modelId);
+  const ready = Boolean(model && await deps.checkAuth(providerId).catch(() => false));
+  if (!model || !ready) {
+    rememberRequest(state, chatId, mode);
+    return { failure: null, noModel: true };
+  }
+
+  try {
+    await ensureSignedIn(providerId);
+  } catch (err) {
+    rememberRequest(state, chatId, mode);
+    throw err;
+  }
+
+  const definitions = () => Array.from(session.specs.values(), ({ name, label, description, parameters }) => ({ name, label, description, parameters }));
+  const readyApps = new Set(state.connections.filter(c => c.state === "ready").map(c => c.app));
+  const { systemPrompt, turnContext } = await turnPrompt(session, mode.request, mode.voice);
+  const desiredEffort = chat.thinkingEffort ?? state.settings.defaultThinkingEffort ?? DEFAULT_THINKING_EFFORT;
+  const thinkingLevel = model.reasoning ? clampThinkingLevel(model, desiredEffort) : "off";
+  const cacheRetention = state.settings.promptCacheRetention === "long" ? "long" : "short";
+  const streamFn = deps.streamFn;
+  const calls = new Map<string, ToolCall>();
+  const completed = new Set<string>();
+  const initialUserContent = mode.type === "prompt" && turnContext ? `${turnContext}\n\n${mode.content}` : mode.content;
+  const users: { content: string; steer: boolean }[] = [];
+  if (mode.type === "prompt") users.push({ content: initialUserContent, steer: false });
+  const canUseArchive = session.specs.has("search_tool_output");
+  const resolveSource = (toolName: string, args?: unknown) => resolveArchiveToolSource(session, toolName, args);
+  const compaction = await compactTranscriptIfNeeded({
+    state,
+    userId: session.userId,
+    chat,
+    activeModel: { provider: providerId, id: model.id },
+    model,
+    systemPrompt,
+    tools: definitions(),
+    messages: transcript,
+    signal: session.stopSignal,
+    allowArchiveMasking: canUseArchive,
+    resolveSource,
+    onMasked: (toolName, originalText, stubText) => session.recordDerivedToolText(toolName, originalText, stubText),
+  });
+  if (session.stopped) return { failure: null };
+  transcript = compaction.messages;
+  if (compaction.compacted && compaction.modelGenerated && compaction.summaryMessageText) {
+    session.recordModelHistoryText("user", compaction.summaryMessageText);
+  }
+  let reviewedNext: string | undefined;
+  const contextFor = (messages: Message[]) => structuredClone(normalizeContext({ systemPrompt, messages, tools: definitions() }));
+  let failure: string | null = null;
+  let failureDiagnostics: SafeStreamDiagnostics | undefined;
+  const child = await guestWorker(session, "P");
+  const cancel = new AbortController();
+  const send = (frame: unknown) => {
+    if (!cancel.signal.aborted) child.stdin.write(encodeJsonLine(frame));
+  };
+  const finish = () => {
+    cancel.abort();
+    child.kill();
+  };
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let busy = false;
+      let generated = false;
+      let generateSteps = 0;
+      let consecutiveToolErrors = 0;
+      let undispatchedToolEnds = 0;
+      let idleTimer: ReturnType<typeof setTimeout> | null = null;
+      const clearIdle = () => {
+        if (idleTimer) {
+          clearTimeout(idleTimer);
+          idleTimer = null;
+        }
+      };
+      const armIdle = () => {
+        clearIdle();
+        if (busy || cancel.signal.aborted) return;
+        idleTimer = setTimeout(() => {
+          reject(new Error("The agent sandbox stopped responding."));
+        }, IDLE_FRAME_TIMEOUT_MS);
+        idleTimer.unref();
+      };
+      const settleResolve = () => {
+        clearIdle();
+        resolve();
+      };
+      const settleReject = (err: unknown) => {
+        clearIdle();
+        reject(err);
+      };
+      const protocolError = () => new Error("The agent sent an invalid turn request.");
+      const receive = async (line: string) => {
+        clearIdle();
+        const frame = JSON.parse(line);
+        if (cancel.signal.aborted) return;
+        if (!frame || busy) throw protocolError();
+        switch (frame.op) {
+          case "user": {
+            const user = users.shift();
+            if (!user) throw protocolError();
+            transcript.push({ role: "user", content: user.content, timestamp: Date.now() });
+            reviewedNext = undefined;
+            if (user.steer && session.queuedSteers > 0) {
+              session.queuedSteers--;
+              session.nextMessage();
+            }
+            armIdle();
+            return;
+          }
+          case "generate": {
+            if (calls.size || completed.size || (generated && transcript.at(-1)?.role === "assistant")) throw protocolError();
+            if (++generateSteps > MAX_GENERATE_STEPS) {
+              throw new Error("This turn reached the maximum number of model steps.");
+            }
+            busy = true;
+            generated = true;
+            session.setPhase("waiting-for-model", model.name || session.info.name);
+            // Routing, model options, history and tool declarations all originate here.
+            // The worker has no input slot for a URL, headers, account, or a new user message.
+            const context = contextFor(transcript);
+            if (reviewedNext !== session.modelTransferBinding(context)) {
+              const blocked = await session.reviewModelDisclosure(context, cancel.signal);
+              if (blocked) throw new Error(blocked);
+            }
+            reviewedNext = undefined;
+            cancel.signal.throwIfAborted();
+            const binding = session.modelTransferBinding(context);
+            const checkDestination = session.modelDestinationCheck();
+            const verifyDestinationAndBinding = () => {
+              checkDestination();
+              if (binding !== session.modelTransferBinding(context)) {
+                throw new Error("The model or sharing permissions changed. Review the request again.");
+              }
+            };
+            const delayForAttempt = deps.retryDelayMs ?? ((attempt: number) => 750 * 2 ** attempt);
+            let message!: Awaited<ReturnType<ReturnType<Models["streamSimple"]>["result"]>>;
+            for (let attempt = 0; ; attempt++) {
+              cancel.signal.throwIfAborted();
+              let emittedText = false;
+              message = await withProviderDispatch(verifyDestinationAndBinding, cancel.signal, async () => {
+                verifyDestinationAndBinding();
+                const stream = await streamFn(model, context, {
+                  identity: deps.identity,
+                  sessionId: chatId,
+                  cacheRetention,
+                  reasoning: thinkingLevel === "off" ? undefined : thinkingLevel,
+                  signal: cancel.signal,
+                });
+                session.endText();
+                for await (const event of stream) {
+                  cancel.signal.throwIfAborted();
+                  if (event.type === "text_delta" && event.delta) {
+                    emittedText = true;
+                    session.textDelta(event.delta);
+                  }
+                }
+                return stream.result();
+              });
+              cancel.signal.throwIfAborted();
+              if (
+                message.stopReason === "error" &&
+                !emittedText &&
+                attempt < MAX_TRANSIENT_STREAM_RETRIES &&
+                isRetryableProviderStreamError(
+                  message.errorMessage,
+                  (message as { streamDiagnostics?: SafeStreamDiagnostics }).streamDiagnostics,
+                )
+              ) {
+                verifyDestinationAndBinding();
+                const delayMs = delayForAttempt(attempt);
+                console.warn(
+                  `[run] ${providerId}/${model.id} mid-stream error (attempt ${attempt + 1}/${MAX_TRANSIENT_STREAM_RETRIES + 1}), retrying in ${delayMs}ms:`,
+                  scrubLogMessage(message.errorMessage ?? ""),
+                );
+                await abortableDelay(delayMs, cancel.signal);
+                continue;
+              }
+              break;
+            }
+            if (message.stopReason === "error") {
+              const replyWithDiag = message as {
+                stopReason?: string;
+                errorMessage?: string;
+                model?: string;
+                streamDiagnostics?: SafeStreamDiagnostics;
+              };
+              const safeDiag = toSafeStreamDiagnostics(
+                replyWithDiag.streamDiagnostics,
+                replyWithDiag.errorMessage,
+                model.id,
+              );
+              if (!replyWithDiag.streamDiagnostics) {
+                enrichStreamErrorMessage(replyWithDiag, safeDiag);
+              }
+              failureDiagnostics = safeDiag;
+              failure = replyWithDiag.errorMessage ?? "The request failed.";
+            } else {
+              session.recordSentTurnMessages(context.messages);
+              for (const entry of transcript) {
+                if (entry.role === "user" && typeof entry.content === "string") {
+                  session.recordModelHistoryText("user", entry.content);
+                }
+              }
+              const stored = { ...message, thinkingLevel };
+              transcript.push(stored);
+              session.recordModelAssistantMessage(stored);
+              if (message.usage) session.recordTurnUsage(message.usage);
+              if (message.stopReason !== "aborted") {
+                for (const block of message.content) {
+                  if (block.type !== "toolCall") continue;
+                  if (calls.has(block.id)) throw protocolError();
+                  calls.set(block.id, block);
+                }
+              }
+            }
+            busy = false;
+            send({ op: "reply", value: message });
+            armIdle();
+            return;
+          }
+          case "tool": {
+            const call = calls.get(frame.id);
+            if (!call) throw protocolError();
+            calls.delete(call.id);
+            busy = true;
+            const spec = session.specs.get(call.name);
+            const callId = randomUUID();
+            let result: Awaited<ReturnType<RunSession["callTool"]>>;
+            let validatedArgs: unknown;
+            try {
+              if (!spec) throw new Error("This tool is unavailable.");
+              validatedArgs = validateToolArguments(spec, call);
+              result = await session.callTool(callId, call.name, validatedArgs as Record<string, unknown>, cancel.signal, call.id);
+            } catch {
+              result = { isError: true, localRefusal: true, text: "This tool or its arguments were unavailable." };
+            }
+            cancel.signal.throwIfAborted();
+            let modelInputResult = result;
+            let archivedOutput = false;
+            if (
+              canUseArchive &&
+              !result.isError &&
+              call.name !== "search_tool_output" &&
+              call.name !== "load_skill" &&
+              typeof result.text === "string" &&
+              result.text.length > ARCHIVE_THRESHOLD_CHARS
+            ) {
+              const archived = archiveToolOutput({
+                chatId,
+                toolName: call.name,
+                text: result.text,
+                source: resolveSource(call.name, validatedArgs),
+              });
+              archivedOutput = true;
+              session.recordDerivedToolText(call.name, result.text, archived.preview);
+              modelInputResult = { ...result, text: archived.preview };
+            }
+            const base = { role: "toolResult" as const, toolCallId: call.id, toolName: call.name, timestamp: Date.now() };
+            let contextReviewed = false;
+            const { content, isError } = await modelToolResult(session, call.name, modelInputResult, cancel.signal, async (outgoing, meta) => {
+              contextReviewed = true;
+              const context = contextFor([...transcript, { ...base, ...outgoing }]);
+              const blocked = await session.reviewModelDisclosure(context, cancel.signal, Boolean(modelInputResult.images?.length), meta.categories, undefined, meta.unknownCategory, call.name);
+              if (!blocked) {
+                reviewedNext = session.modelTransferBinding(context);
+                session.recordSentTurnMessages(context.messages);
+              }
+              return blocked;
+            });
+            if (!contextReviewed && call.name.startsWith("desktop_") && hasDesktopFullControlConsent(chatId)) {
+              const context = contextFor([...transcript, { ...base, content, isError }]);
+              const blocked = await session.reviewModelDisclosure(context, cancel.signal, false, undefined, undefined, false, call.name);
+              if (blocked) throw new Error(blocked);
+              reviewedNext = session.modelTransferBinding(context);
+              session.recordSentTurnMessages(context.messages);
+            }
+            if (isError) {
+              if (++consecutiveToolErrors > MAX_CONSECUTIVE_TOOL_ERRORS) {
+                throw new Error("This turn stopped after too many consecutive tool errors.");
+              }
+            } else {
+              consecutiveToolErrors = 0;
+            }
+            if (!archivedOutput && content[0]?.type === "text" && content[0].text === result.text) {
+              session.recordSharedToolText(callId);
+            }
+            transcript.push({ ...base, content, isError });
+            completed.add(call.id);
+            const toolsAdded = session.syncReadyApps(readyApps, (app) => notifyPluginsConnectionReady(chatId, app));
+            if (toolsAdded) await ctx.refreshTools();
+            busy = false;
+            send({ op: "reply", value: { content, isError, ...(toolsAdded ? { tools: definitions() } : {}) } });
+            armIdle();
+            return;
+          }
+          case "toolEnd": {
+            if (completed.delete(frame.id)) {
+              armIdle();
+              return;
+            }
+            // Pi validates declarations before invoking a tool. A rejected call still needs a
+            // result in provider history. It has never been dispatched by the controller.
+            const call = calls.get(frame.id);
+            if (!call) throw protocolError();
+            if (++undispatchedToolEnds > MAX_UNDISPATCHED_TOOL_ENDS) {
+              throw new Error("This turn stopped after too many invalid tool calls.");
+            }
+            calls.delete(call.id);
+            transcript.push({ role: "toolResult", toolCallId: call.id, toolName: call.name, content: [{ type: "text", text: "Tool or arguments unavailable." }], isError: true, timestamp: Date.now() });
+            armIdle();
+            return;
+          }
+          case "done":
+            if (calls.size || completed.size || !generated) throw protocolError();
+            settleResolve();
+            return;
+          case "failed":
+            throw new Error("The agent turn worker failed.");
+          default: throw protocolError();
+        }
+      };
+
+      child.once("error", settleReject);
+      child.once("close", () => settleReject(new Error("The agent sandbox closed.")));
+      attachJsonLineReader(child.stdout, line => { void receive(line).catch(settleReject); }, { onOverflow: () => settleReject(protocolError()) });
+      session.onStop(() => { finish(); settleResolve(); });
+      if (session.stopped) { finish(); settleResolve(); return; }
+      send({ op: "start", messages: transcript, systemPrompt, thinkingLevel, tools: definitions(),
+        model: { id: model.id, api: model.api, provider: model.provider, reasoning: model.reasoning },
+        mode: { type: mode.type, content: initialUserContent } });
+      armIdle();
+      ctx.setSteer(content => {
+        users.push({ content, steer: true });
+        send({ op: "steer", content });
+      });
+    });
+  } catch (err) {
+    failure = err instanceof Error ? err.message : String(err);
+    failureDiagnostics = toSafeStreamDiagnostics(failureDiagnostics, failure, model.id);
+  } finally {
+    finish();
+    if (state.chats.includes(chat)) state.transcripts[chatId] = transcript;
+  }
+
+  const isOAuth = await deps.isOAuth(providerId);
+  if (
+    failure &&
+    (failureDiagnostics?.reasonCategory === "auth" ||
+      failureDiagnostics?.errorCode === "401" ||
+      classifyFailure(failure) === "refused") &&
+    isOAuth
+  ) {
+    const expired = signInRefused(providerId, sanitizeDiagnosticDetail(failure, failureDiagnostics) ?? "refused");
+    if (expired) throw expired;
+  }
+
+  return { failure, ...(failureDiagnostics ? { diagnostics: failureDiagnostics } : {}) };
+}

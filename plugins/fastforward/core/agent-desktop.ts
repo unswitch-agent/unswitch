@@ -1,0 +1,1040 @@
+import { beginDesktopScope } from "./agent-desktop-cli.ts";
+import { randomUUID } from "node:crypto";
+import type { DesktopModelConsent } from "../../../server/connectors/health-consent.ts";
+import { brandCopy, ownPorts } from "../../../shared/brand.ts";
+import { detectHostPlatform } from "../../../shared/host-platform.ts";
+import {
+  appDisplayName,
+  cleanText,
+  isBlockedAppName,
+  isBlockedBundleId,
+  isUnswitchWindowTitle,
+  normalizeAppName,
+  scrubCardNumbers,
+  SELF_TAB_WINDOW_TITLE,
+} from "../../../server/desktop/guardrails.ts";
+import { type ADNode, type ADResult, locateAgentDesktop, runADCommand, eraseDesktopState } from "./agent-desktop-cli.ts";
+import {
+  appBrandName,
+  blockedReason,
+  bundleIdsByPid,
+  confirmResultTarget,
+  type DesktopTarget,
+  isUsableWindow,
+  type ListedWindow,
+  LIST_WINDOWS_FIRST,
+  OWN_WINDOW_REASON,
+  parseWindowList,
+  type RefMetadata,
+  renderSnapshotTree,
+  type TargetPolicy,
+  type TargetResolution,
+  type UsableWindow,
+} from "../../../server/desktop/agent-desktop-parse.ts";
+export {
+  type ADDisposition,
+  type ADNode,
+  type ADWindowInfo,
+  type ADResult,
+  type AgentDesktopCheck,
+  type WindowBounds,
+  parseWindowBounds,
+  scrubbedAgentDesktopEnv,
+  locateAgentDesktop,
+  locateAgentDesktopOnHost,
+  parseADResult,
+  runADCommand,
+  checkAgentDesktop,
+} from "./agent-desktop-cli.ts";
+export {
+  renderSnapshotTree,
+  type RefMetadata,
+  type DesktopTarget,
+  type ListedWindow,
+  type UsableWindow,
+  type TargetPolicy,
+  type TargetResolution,
+  bundleIdsByPid,
+  parseWindowList,
+  isUsableWindow,
+  confirmResultTarget,
+} from "../../../server/desktop/agent-desktop-parse.ts";
+
+// Typed session-isolated wrapper around Vercel's cross-platform `agent-desktop` CLI (v1.2+ / envelope v2.6).
+// Handles binary discovery, permissions self-check, per-chat session lifecycle with visual cursor overlay,
+// --stdin text delivery, ADParser envelope/disposition decoding, qualified ref_id (@<snap>:eN) indexing,
+// harness-verified window targeting, per-chat read consent, and guarded global --headed physical fallback.
+
+function ownAppReason(app: string, hasOtherWindow = true): string {
+  const name = cleanText(app, 60);
+  if (!hasOtherWindow) {
+    return `${name}’s open window is currently showing ${appBrandName()} itself, which Computer Use cannot inspect or operate. Ask the user to move the target tabs into a separate ${name} window (or open ${appBrandName()} in another browser), then call desktop_list_windows and pass that window’s window_id.`;
+  }
+  return `${name} currently has a window showing ${appBrandName()} itself, so it cannot be targeted by app name. Choose a specific other window: call desktop_list_windows and pass its window_id.`;
+}
+
+const CURSOR_ACCENT = "#4299FF";
+const CURSOR_IDLE_LABEL = `${appBrandName()} · Operating`;
+/**
+ * agent-desktop fades its macOS cursor overlay after 6s with no instruction.
+ * Refresh at 3.5s (safely within the 6s window) only when idle or before slow observations so the
+ * second cursor stays continuously visible without spawning redundant overlays between burst actions.
+ */
+const DEFAULT_CURSOR_KEEPALIVE_MS = 3_500;
+
+export interface DesktopSessionState {
+  active: boolean;
+  label: string;
+  sessionCount: number;
+}
+
+export interface DesktopSessionManagerOptions {
+  keepaliveMs?: number;
+  runCommand?: typeof runADCommand;
+  locateBinary?: typeof locateAgentDesktop;
+  onStateChange?: (state: DesktopSessionState) => void;
+  /** True when the broker's DesktopAuthority performs atomic target re-verification inside `prepare()` (default when using `runADCommand`, `F22`). */
+  brokerVerifiesTargets?: boolean;
+}
+
+/** Ceiling on desktop actions in one chat turn (reset by endRun, not by ending the desktop session). */
+export const MAX_DESKTOP_STEPS_PER_TURN = 120;
+const MAX_CONSENT_CHATS = 200;
+const MAX_APP_NAME_CHARS = 80;
+
+interface DesktopSessionEntry {
+  scope: string;
+  binary: string;
+  sessionId?: string;
+  /** The last app/window the harness itself inspected or focused for this chat. */
+  last?: DesktopTarget;
+  /** Windows the harness saw in a `list-windows` result for this chat (blocked and Unswitch windows excluded). */
+  windows: Map<string, DesktopTarget>;
+  /** Last observed focus flags keyed by window_id from `list-windows` / `verifyTarget`. */
+  windowFocus?: Map<string, boolean>;
+  /** True after `listWindows(..., { record: true })` has populated `windows` at least once in this chat. */
+  listedWindows?: boolean;
+  /** Apps (normalized names) that had an Unswitch-titled window in that listing. */
+  selfApps: Set<string>;
+  selfTitles: string[];
+  inflight: Set<Promise<unknown>>;
+  refs: Map<string, RefMetadata>;
+  pauseDepth: number;
+  currentLabel: string;
+  expires: number;
+  lastCursorTouchAt: number;
+  ended: boolean;
+  keepaliveTimer?: ReturnType<typeof setTimeout>;
+  keepaliveAbort?: AbortController;
+  keepaliveInFlight?: Promise<void>;
+  keepaliveFailures?: number;
+  cursorOverlayUnavailable?: boolean;
+}
+
+export interface DesktopReadConsentRecord {
+  id: string;
+  label: string;
+  appKey: string;
+  bundleId?: string;
+}
+
+/** Per-chat isolated agent-desktop session with persistent cursor overlay, live status hooks, ref tracking, harness-verified window targeting, and cleanup. */
+export class DesktopSessionManager {
+  private sessions = new Map<string, DesktopSessionEntry>();
+  private starting = new Map<string, Promise<{ binary: string; sessionId?: string }>>();
+  /** Desktop actions taken in the current turn of each chat. Survives end(); cleared by endRun(). */
+  private turnSteps = new Map<string, number>();
+  /** Structured per-app read consents per chat (single atomic record per app+bundleId). Survives end(). */
+  private readConsent = new Map<string, DesktopReadConsentRecord[]>();
+  /** Per-chat Full Control upfront consent (also survives end() until chat/toggle reset). */
+  private fullControlConsent = new Map<string, DesktopModelConsent>();
+  private readonly keepaliveMs: number;
+  private readonly execCommand: typeof runADCommand;
+  private readonly findBinary: typeof locateAgentDesktop;
+  private readonly onStateChange?: (state: DesktopSessionState) => void;
+  private readonly brokerVerifiesTargets: boolean;
+  private lastEmittedState: { active: boolean; label: string } = { active: false, label: "" };
+
+  constructor(opts: DesktopSessionManagerOptions = {}) {
+    this.keepaliveMs = opts.keepaliveMs ?? DEFAULT_CURSOR_KEEPALIVE_MS;
+    this.execCommand = opts.runCommand ?? runADCommand;
+    this.findBinary = opts.locateBinary ?? locateAgentDesktop;
+    this.onStateChange = opts.onStateChange;
+    this.brokerVerifiesTargets = opts.brokerVerifiesTargets ?? (this.execCommand === runADCommand);
+  }
+
+  get activeState(): DesktopSessionState {
+    const activeEntries = [...this.sessions.values()].filter((e) => !e.ended);
+    if (!activeEntries.length) {
+      return { active: false, label: "", sessionCount: 0 };
+    }
+    const latest = activeEntries[activeEntries.length - 1];
+    return { active: true, label: latest.currentLabel || CURSOR_IDLE_LABEL, sessionCount: activeEntries.length };
+  }
+
+  /** Chat IDs with an active or starting Computer Use session (for scoping hardware Escape abort). */
+  activeChatIds(): string[] {
+    const active = [...this.sessions.entries()].filter(([, e]) => !e.ended).map(([chatId]) => chatId);
+    return [...new Set([...active, ...this.starting.keys()])];
+  }
+
+  /** Lists all active per-chat desktop read consents so Connections can inspect and revoke them. */
+  listReadConsents(): { chatId: string; targets: { id: string; label: string }[] }[] {
+    return [...this.readConsent.entries()]
+      .filter(([, list]) => list.length > 0)
+      .map(([chatId, list]) => ({
+        chatId,
+        targets: [...list]
+          .sort((a, b) => a.label.localeCompare(b.label))
+          .map(({ id, label }) => ({ id, label })),
+      }));
+  }
+
+  /** Revokes one app record (both app name & bundle ID atomically) or all desktop read consents for a chat. */
+  revokeReadConsent(chatId: string, target?: string): boolean {
+    const list = this.readConsent.get(chatId);
+    if (!list?.length) return false;
+    if (!target) {
+      this.readConsent.delete(chatId);
+      return true;
+    }
+    const needle = target.trim().toLowerCase();
+    const next = list.filter((rec) => {
+      if (rec.id === needle || rec.appKey === needle || `app:${rec.appKey}` === needle) return false;
+      if (rec.bundleId && (rec.bundleId === needle || `bundle:${rec.bundleId}` === needle)) return false;
+      return true;
+    });
+    if (next.length === list.length) return false;
+    if (next.length === 0) this.readConsent.delete(chatId);
+    else this.readConsent.set(chatId, next);
+    return true;
+  }
+
+  private emitState(): void {
+    const next = this.activeState;
+    if (this.lastEmittedState.active === next.active && this.lastEmittedState.label === next.label) return;
+    this.lastEmittedState = { active: next.active, label: next.label };
+    this.onStateChange?.(next);
+  }
+
+  private formatLabel(activity?: string): string {
+    const trimmed = activity ? cleanText(activity, 42) : "";
+    if (!trimmed) return CURSOR_IDLE_LABEL;
+    const name = appBrandName();
+    return trimmed.toLowerCase().startsWith(name.toLowerCase()) ? trimmed : `${name} · ${trimmed}`;
+  }
+
+  /** Updates the live operation label shown on the visual cue and cursor overlay for an active session. */
+  setActivity(chatId: string, activity?: string): void {
+    const entry = this.sessions.get(chatId);
+    if (!entry || entry.ended) return;
+    entry.currentLabel = this.formatLabel(activity);
+    this.emitState();
+  }
+
+  private pauseKeepalive(entry: DesktopSessionEntry): void {
+    if (entry.keepaliveTimer) {
+      clearTimeout(entry.keepaliveTimer);
+      entry.keepaliveTimer = undefined;
+    }
+    if (entry.keepaliveAbort) {
+      entry.keepaliveAbort.abort();
+      entry.keepaliveAbort = undefined;
+    }
+  }
+
+  private scheduleKeepalive(entry: DesktopSessionEntry): void {
+    if (entry.ended || !entry.sessionId || entry.pauseDepth > 0 || entry.cursorOverlayUnavailable || this.keepaliveMs <= 0) return;
+    if (entry.keepaliveTimer) {
+      clearTimeout(entry.keepaliveTimer);
+      entry.keepaliveTimer = undefined;
+    }
+    const failures = entry.keepaliveFailures ?? 0;
+    const interval = failures > 0 ? Math.min(30_000, this.keepaliveMs * 2 ** Math.min(failures, 4)) : this.keepaliveMs;
+    const elapsed = entry.lastCursorTouchAt > 0 ? Date.now() - entry.lastCursorTouchAt : interval;
+    const delay = failures > 0 ? interval : Math.max(0, interval - elapsed);
+    const timer = setTimeout(() => {
+      entry.keepaliveTimer = undefined;
+      if (entry.ended || !entry.sessionId || entry.pauseDepth > 0 || entry.cursorOverlayUnavailable) return;
+      const abort = new AbortController();
+      entry.keepaliveAbort = abort;
+      const label = entry.currentLabel || CURSOR_IDLE_LABEL;
+      const task = this.execCommand(
+        entry.binary,
+        ["cursor-overlay", "enable", "--label", label, "--accent", CURSOR_ACCENT],
+        { scope: entry.scope, sessionId: entry.sessionId, timeoutMs: 2_500, signal: abort.signal },
+      )
+        .then((res) => {
+          entry.lastCursorTouchAt = Date.now();
+          if (res?.data?.rendered === false) {
+            entry.cursorOverlayUnavailable = true;
+          } else if (res?.ok) {
+            entry.keepaliveFailures = 0;
+          } else if (!abort.signal.aborted) {
+            entry.keepaliveFailures = (entry.keepaliveFailures ?? 0) + 1;
+          }
+        })
+        .catch(() => {
+          entry.lastCursorTouchAt = Date.now();
+          if (!abort.signal.aborted) {
+            entry.keepaliveFailures = (entry.keepaliveFailures ?? 0) + 1;
+          }
+        })
+        .finally(() => {
+          if (entry.keepaliveAbort === abort) entry.keepaliveAbort = undefined;
+          if (entry.keepaliveInFlight === task) entry.keepaliveInFlight = undefined;
+          if (!entry.ended && entry.pauseDepth === 0 && !entry.cursorOverlayUnavailable) this.scheduleKeepalive(entry);
+        }) as Promise<void>;
+      entry.keepaliveInFlight = task;
+    }, delay);
+    timer.unref();
+    entry.keepaliveTimer = timer;
+  }
+
+  private async withCommand<T>(
+    chatId: string,
+    fn: (entry: DesktopSessionEntry) => Promise<T>,
+    opts: { activityLabel?: string; refreshAfter?: boolean; refreshBeforeIfStale?: boolean } = {},
+  ): Promise<T> {
+    await this.ensure(chatId, { activityLabel: opts.activityLabel });
+    const entry = this.sessions.get(chatId);
+    if (!entry || entry.ended) throw new Error("Desktop session was closed.");
+    const prevLabel = entry.currentLabel;
+    if (opts.activityLabel) {
+      entry.currentLabel = this.formatLabel(opts.activityLabel);
+      this.emitState();
+    }
+    // Pause and drain keepalive around every desktop command so cursor refreshes never collide
+    // with the broker's one-operation-per-scope lock (`F21`).
+    entry.pauseDepth++;
+    this.pauseKeepalive(entry);
+    if (entry.keepaliveInFlight) {
+      await entry.keepaliveInFlight.catch(() => undefined);
+    }
+    if (entry.ended) {
+      entry.pauseDepth = Math.max(0, entry.pauseDepth - 1);
+      throw new Error("Desktop session was closed.");
+    }
+    const staleThresholdMs = Math.max(10, Math.floor(this.keepaliveMs * 0.7));
+    if (
+      opts.refreshBeforeIfStale &&
+      entry.sessionId &&
+      !entry.cursorOverlayUnavailable &&
+      this.keepaliveMs > 0 &&
+      Date.now() - entry.lastCursorTouchAt >= staleThresholdMs
+    ) {
+      const label = entry.currentLabel || CURSOR_IDLE_LABEL;
+      const touch = await this.execCommand(
+        entry.binary,
+        ["cursor-overlay", "enable", "--label", cleanText(label, 48), "--accent", CURSOR_ACCENT],
+        { scope: entry.scope, sessionId: entry.sessionId, timeoutMs: 2_500 },
+      ).catch(() => null);
+      if (touch?.data?.rendered === false) entry.cursorOverlayUnavailable = true;
+      else if (touch?.ok) entry.lastCursorTouchAt = Date.now();
+      if (entry.ended) {
+        entry.pauseDepth = Math.max(0, entry.pauseDepth - 1);
+        throw new Error("Desktop session was closed.");
+      }
+    }
+    const pending = fn(entry);
+    (entry.inflight ??= new Set()).add(pending);
+    try {
+      return await pending;
+    } finally {
+      entry.inflight.delete(pending);
+      if (opts.activityLabel && !entry.ended) {
+        entry.currentLabel = prevLabel || CURSOR_IDLE_LABEL;
+        this.emitState();
+      }
+      if (opts.refreshAfter && !entry.ended) {
+        entry.lastCursorTouchAt = 0;
+      }
+      entry.pauseDepth = Math.max(0, entry.pauseDepth - 1);
+      if (entry.pauseDepth === 0 && !entry.ended) this.scheduleKeepalive(entry);
+    }
+  }
+
+  async ensure(
+    chatId: string,
+    opts: { activityLabel?: string } = {},
+  ): Promise<{ binary: string; sessionId?: string }> {
+    let existing = this.sessions.get(chatId);
+    if (existing && existing.expires <= Date.now()) {
+      await this.end(chatId);
+      existing = undefined;
+    }
+    if (existing?.ended) throw new Error("Desktop session is closing.");
+    if (existing) {
+      return { binary: existing.binary, sessionId: existing.sessionId };
+    }
+    const pending = this.starting.get(chatId);
+    if (pending) return pending;
+
+    const task = (async () => {
+      const binary = this.findBinary();
+      if (!binary) {
+        throw new Error("agent-desktop CLI is not installed on this computer. Install it first, then try again.");
+      }
+
+      const initialLabel = this.formatLabel(opts.activityLabel);
+      const scope = await beginDesktopScope(chatId);
+      const started = await this.execCommand(binary, ["session", "start", "--name", "Unswitch", "--cursor"], {
+        scope, timeoutMs: 8_000,
+      }).catch(() => null);
+      const sessionId =
+        typeof started?.data?.session_id === "string"
+          ? started.data.session_id
+          : typeof started?.data?.id === "string"
+            ? started.data.id
+            : undefined;
+      let cursorOverlayUnavailable = started?.data?.rendered === false;
+
+      if (sessionId && !cursorOverlayUnavailable) {
+        const enabledOverlay = await this.execCommand(
+          binary,
+          ["cursor-overlay", "enable", "--label", initialLabel, "--accent", CURSOR_ACCENT],
+          { scope, sessionId, timeoutMs: 4_000 },
+        ).catch(() => null);
+        if (enabledOverlay?.data?.rendered === false) {
+          cursorOverlayUnavailable = true;
+        }
+      }
+
+      const entry: DesktopSessionEntry = {
+        scope,
+        binary,
+        sessionId,
+        windows: new Map(),
+        selfApps: new Set(),
+        selfTitles: [],
+        inflight: new Set(),
+        refs: new Map(),
+        pauseDepth: 0,
+        currentLabel: initialLabel,
+        expires: Date.now() + 9 * 60_000,
+        lastCursorTouchAt: Date.now(),
+        ended: false,
+        cursorOverlayUnavailable,
+      };
+      this.sessions.set(chatId, entry);
+      this.emitState();
+      this.scheduleKeepalive(entry);
+      return { binary, sessionId };
+    })().finally(() => {
+      this.starting.delete(chatId);
+    });
+
+    this.starting.set(chatId, task);
+    return task;
+  }
+
+  /** Runs a non-act agent-desktop command within the chat session, pausing cursor keepalive for the command's duration. */
+  async run(
+    chatId: string,
+    args: string[],
+    opts: { timeoutMs?: number; signal?: AbortSignal; activityLabel?: string } = {},
+  ): Promise<ADResult> {
+    const isScreenshot = args[0] === "screenshot";
+    return this.withCommand(
+      chatId,
+      (entry) =>
+        this.execCommand(entry.binary, args, {
+          scope: entry.scope, sessionId: entry.sessionId,
+          timeoutMs: opts.timeoutMs,
+          signal: opts.signal,
+        }),
+      {
+        activityLabel: opts.activityLabel,
+        refreshAfter: isScreenshot,
+        refreshBeforeIfStale: !isScreenshot,
+      },
+    );
+  }
+
+  refInfo(chatId: string, ref: string): RefMetadata | undefined {
+    return this.sessions.get(chatId)?.refs.get(ref);
+  }
+
+  setLastTarget(chatId: string, target: DesktopTarget): void {
+    const entry = this.sessions.get(chatId);
+    if (entry) entry.last = { ...target };
+  }
+
+  clearWindowSelfTabActive(chatId: string, windowId?: string): void {
+    const entry = this.sessions.get(chatId);
+    if (!entry || !windowId) return;
+    const win = entry.windows.get(windowId);
+    if (win?.selfTabActive) {
+      entry.windows.set(windowId, { app: win.app, bundleId: win.bundleId, windowId: win.windowId, windowTitle: win.windowTitle });
+    }
+    if (entry.last?.windowId === windowId && entry.last.selfTabActive) {
+      entry.last = { app: entry.last.app, bundleId: entry.last.bundleId, windowId: entry.last.windowId, windowTitle: entry.last.windowTitle };
+    }
+  }
+
+  /** Stores element refs together with what the harness established about the window they belong to. */
+  recordRefs(
+    chatId: string,
+    refs: Map<string, Omit<RefMetadata, "app" | "bundleId" | "windowId" | "windowTitle">>,
+    target: DesktopTarget,
+  ): void {
+    const entry = this.sessions.get(chatId);
+    if (!entry) return;
+    const isSelfTab = target.selfTabActive === true || target.windowTitle === SELF_TAB_WINDOW_TITLE;
+    const normalized: DesktopTarget = {
+      app: target.app,
+      bundleId: target.bundleId,
+      windowId: target.windowId,
+      windowTitle: target.windowTitle,
+      ...(isSelfTab ? { selfTabActive: true } : {}),
+    };
+    entry.last = normalized;
+    if (normalized.windowId && entry.windows.has(normalized.windowId)) {
+      entry.windows.set(normalized.windowId, normalized);
+    }
+    for (const [ref, meta] of refs) {
+      entry.refs.set(ref, {
+        ...meta,
+        app: normalized.app,
+        bundleId: normalized.bundleId,
+        windowId: normalized.windowId,
+        windowTitle: normalized.windowTitle,
+        ...(isSelfTab ? { selfTabActive: true } : {}),
+      });
+    }
+  }
+
+  // ---------- Read consent (per chat, per app) ----------
+
+  /** True when the user allowed this chat to read the app, matched by its name or (when known) its bundle ID. */
+  hasReadConsent(chatId: string, app: string | undefined, bundleId?: string): boolean {
+    const list = this.readConsent.get(chatId);
+    if (!list?.length) return false;
+    const key = normalizeAppName(app);
+    const bundle = bundleId?.trim().toLowerCase();
+    return list.some((rec) => (Boolean(key) && rec.appKey === key) || (Boolean(bundle) && rec.bundleId === bundle));
+  }
+
+  grantReadConsent(chatId: string, app: string, bundleId?: string): void {
+    const key = normalizeAppName(app);
+    if (!key) return;
+    const bundle = bundleId?.trim().toLowerCase() || undefined;
+    const label = cleanText(app, 60) || app.trim();
+    let list = this.readConsent.get(chatId);
+    if (!list) {
+      if (this.readConsent.size >= MAX_CONSENT_CHATS) {
+        const oldest = this.readConsent.keys().next().value;
+        if (oldest !== undefined) this.readConsent.delete(oldest);
+      }
+      list = [];
+      this.readConsent.set(chatId, list);
+    }
+    const existing = list.find((rec) => rec.appKey === key || (bundle !== undefined && rec.bundleId === bundle));
+    if (existing) {
+      if (bundle && !existing.bundleId) existing.bundleId = bundle;
+      if (label && existing.label === existing.appKey) existing.label = label;
+      return;
+    }
+    list.push({ id: key, label, appKey: key, ...(bundle ? { bundleId: bundle } : {}) });
+  }
+
+  /** Forgets read consent for one chat (for example when it is deleted), or for every chat. */
+  forgetReadConsent(chatId?: string): void {
+    if (chatId === undefined) this.readConsent.clear();
+    else this.readConsent.delete(chatId);
+    this.forgetFullControlConsent(chatId);
+  }
+
+  hasFullControlConsent(chatId: string): boolean {
+    return this.fullControlConsent.has(chatId);
+  }
+
+  fullControlGrant(chatId: string): DesktopModelConsent | undefined {
+    return this.fullControlConsent.get(chatId);
+  }
+
+  grantFullControlConsent(chatId: string, destination?: string): void {
+    if (!chatId) return;
+    const existing = this.fullControlConsent.get(chatId);
+    if (existing && existing.destination === destination) return;
+    if (!this.fullControlConsent.has(chatId) && this.fullControlConsent.size >= MAX_CONSENT_CHATS) {
+      const oldest = this.fullControlConsent.keys().next().value;
+      if (oldest !== undefined) this.fullControlConsent.delete(oldest);
+    }
+    this.fullControlConsent.set(chatId, { id: randomUUID(), destination });
+  }
+
+  forgetFullControlConsent(chatId?: string): void {
+    if (chatId === undefined) this.fullControlConsent.clear();
+    else this.fullControlConsent.delete(chatId);
+  }
+
+  listFullControlConsents(): { chatId: string; destination?: string }[] {
+    return [...this.fullControlConsent.entries()].map(([chatId, grant]) => ({
+      chatId,
+      destination: grant.destination,
+    }));
+  }
+
+  revokeFullControlConsent(chatId: string): boolean {
+    return this.fullControlConsent.delete(chatId);
+  }
+
+  // ---------- Window targeting ----------
+
+  /**
+   * Runs `list-windows` and returns every window plus the ones that may be targeted. With `record`,
+   * the usable windows become this chat's record of acceptable window ids; windows of blocked apps
+   * and Unswitch's own windows never enter it.
+   */
+  async listWindows(
+    chatId: string,
+    opts: { policy: TargetPolicy; signal?: AbortSignal; record?: boolean; activityLabel?: string },
+  ): Promise<{ all: ListedWindow[]; usable: UsableWindow[]; selfApps: string[] }> {
+    const res = await this.run(chatId, ["list-windows"], {
+      timeoutMs: 10_000,
+      signal: opts.signal,
+      activityLabel: opts.activityLabel,
+    });
+    if (!res.ok) throw new Error(res.error?.message ?? "Could not list open windows.");
+    const allowNonMacFallback = detectHostPlatform() !== "darwin";
+    let all = parseWindowList(res.data, opts.policy, undefined, { allowNonMacFallback });
+    if (all.some(w => !w.bundleId)) {
+      const inventory = await this.run(chatId, ["list-apps"], { timeoutMs: 10_000, signal: opts.signal });
+      all = parseWindowList(res.data, opts.policy, bundleIdsByPid(inventory.data), { allowNonMacFallback });
+    }
+    const usable = all.filter(isUsableWindow);
+    const brokerSelfApps = Array.isArray((res.data as { self_apps?: unknown } | undefined)?.self_apps)
+      ? ((res.data as { self_apps: unknown[] }).self_apps).filter((a): a is string => typeof a === "string" && a.trim().length > 0)
+      : [];
+    const selfApps = [...new Set([...all.filter((w) => w.self && w.app).map((w) => w.app!), ...brokerSelfApps])];
+    if (opts.record) {
+      const entry = this.sessions.get(chatId);
+      if (entry && !entry.ended) {
+        entry.listedWindows = true;
+        entry.windows = new Map();
+        entry.windowFocus = new Map();
+        for (const w of usable) {
+          if (w.id) {
+            entry.windows.set(w.id, {
+              app: w.app,
+              bundleId: w.bundleId,
+              windowId: w.id,
+              windowTitle: w.title,
+              ...(w.selfTabActive ? { selfTabActive: true } : {}),
+              ...(w.bounds ? { bounds: w.bounds } : {}),
+            });
+            entry.windowFocus.set(w.id, w.focused);
+          }
+        }
+        entry.selfTitles = all.filter(w => w.self && w.title).map(w => w.title!.normalize("NFKC").toLowerCase());
+        entry.selfApps = new Set(selfApps.map((app) => normalizeAppName(app)));
+      }
+    }
+    return { all, usable, selfApps };
+  }
+
+  /** Returns true when `windowId` was exclusively focused in the most recent window inventory for `chatId`. */
+  isWindowFocused(chatId: string, windowId: string): boolean {
+    const focusMap = this.sessions.get(chatId)?.windowFocus;
+    if (!focusMap || focusMap.get(windowId) !== true) return false;
+    let focusedCount = 0;
+    for (const v of focusMap.values()) if (v) focusedCount++;
+    return focusedCount === 1;
+  }
+
+  containsProtectedTitle(chatId: string, query: string): boolean {
+    const needle = query.normalize("NFKC").trim().toLowerCase();
+    return !!needle && Boolean(this.sessions.get(chatId)?.selfTitles?.some(title => title.includes(needle)));
+  }
+
+  /**
+   * Works out which app/window a tool call is aimed at, from the harness's own records only.
+   * Synchronous, so review() can use it. A model-supplied window_id counts only when this chat's
+   * `list-windows` record has it; an element ref decides its own window; `app` and `window_id`
+   * must agree. The result is what gets checked, shown on the approval card and stored with refs.
+   */
+  resolveTarget(
+    chatId: string,
+    req: { app?: string; windowId?: string; ref?: string; allowLast?: boolean; press?: boolean; allowNoWindow?: boolean },
+    policy: TargetPolicy,
+  ): TargetResolution {
+    const entry = this.sessions.get(chatId);
+    const fail = (reason: string): TargetResolution => ({ ok: false, reason });
+    const windowId = req.windowId?.trim() || undefined;
+    const appArg = req.app?.trim() || undefined;
+    const ref = req.ref?.trim() || undefined;
+    const appKey = appArg ? normalizeAppName(appArg) : "";
+    if (appArg && (!appKey || appKey.length > MAX_APP_NAME_CHARS || appKey.startsWith("-") || /[\p{Cc}\p{Cf}]/u.test(appKey))) return fail("Provide a valid application name.");
+
+    let target: DesktopTarget;
+    let implicit = false;
+    if (ref) {
+      const meta = entry?.refs.get(ref);
+      if (!meta) {
+        return fail(`Element ${cleanText(ref, 40)} was not recorded in a recent desktop_snapshot. Take a fresh desktop_snapshot before acting.`);
+      }
+      if (!meta.app) {
+        return fail(`The app that element ${cleanText(ref, 40)} belongs to could not be determined. Take a fresh desktop_snapshot of a window_id from desktop_list_windows.`);
+      }
+      if ((windowId && windowId !== meta.windowId) || (appKey && appKey !== normalizeAppName(meta.app))) {
+        return fail(`Element ${cleanText(ref, 40)} belongs to ${cleanText(meta.app, 60)}, which does not match the app or window_id given.`);
+      }
+      target = {
+        app: meta.app,
+        bundleId: meta.bundleId,
+        windowId: meta.windowId,
+        windowTitle: meta.windowTitle,
+        ...(meta.selfTabActive ? { selfTabActive: true } : {}),
+      };
+    } else if (windowId) {
+      const known = entry?.windows.get(windowId);
+      if (!known) {
+        return fail(`window_id ${cleanText(windowId, 40)} was not returned by desktop_list_windows in this chat. ${LIST_WINDOWS_FIRST}`);
+      }
+      if (appKey && appKey !== normalizeAppName(known.app)) {
+        return fail(`window_id ${cleanText(windowId, 40)} belongs to ${cleanText(known.app, 60)}, not ${cleanText(appDisplayName(appArg), 60)}. Pass the matching app or leave app out.`);
+      }
+      target = { ...known };
+    } else if (appArg) {
+      if (isBlockedAppName(appArg, policy.extraBlocked)) return fail(blockedReason(appDisplayName(appArg)));
+      const listed = entry ? [...entry.windows.values()].find((w) => normalizeAppName(w.app) === appKey) : undefined;
+      if (!listed && entry?.listedWindows && !req.allowNoWindow && !entry.selfApps.has(appKey)) {
+        return fail(`No accessible open window belongs to ${cleanText(appDisplayName(appArg), 60)}. Call desktop_list_windows first, or open it with desktop_switch_app (action: "open_app").`);
+      }
+      target = { app: listed?.app ?? appDisplayName(appArg), bundleId: listed?.bundleId };
+    } else if (req.allowLast && entry?.last) {
+      target = { ...entry.last };
+      implicit = true;
+    } else {
+      return fail("No target app or window was given. Call desktop_list_windows, then pass app or window_id.");
+    }
+
+    if (isBlockedBundleId(target.bundleId, policy.extraBlocked) || isBlockedAppName(target.app, policy.extraBlocked)) {
+      return fail(blockedReason(target.app));
+    }
+    if (isUnswitchWindowTitle(target.windowTitle, policy.ownPorts)) return fail(OWN_WINDOW_REASON);
+    if (entry?.selfApps.has(normalizeAppName(target.app))) {
+      if (req.press) return fail(`Keyboard input is blocked while this app shows an ${brandCopy().name} window.`);
+      if (!target.windowId) {
+        const hasOtherWindow = [...entry.windows.values()].some((w) => normalizeAppName(w.app) === normalizeAppName(target.app));
+        return fail(ownAppReason(target.app, hasOtherWindow));
+      }
+    }
+    if (req.press && !target.windowId) {
+      const matching = [...(entry?.windows.values() ?? [])].filter(w => normalizeAppName(w.app) === normalizeAppName(target.app));
+      if (matching.length !== 1) return fail("Choose a listed window for this keyboard action.");
+      target = matching[0];
+    }
+    return { ok: true, target, implicit };
+  }
+
+  /**
+   * Checks a target against blocklists and Unswitch-window rules before it is read or acted on.
+   * When `brokerVerifiesTargets` is true (the production broker path), `DesktopAuthority.prepare()`
+   * performs the live `list-windows` re-check atomically for `windowId` targets unless the caller
+   * explicitly requests a pre-check via `requireFocus`; otherwise this method runs a fresh `list-windows`
+   * itself and fails closed if the window is gone, reassigned, blocked, or now shows Unswitch.
+   */
+  async verifyTarget(
+    chatId: string,
+    target: DesktopTarget,
+    opts: { policy: TargetPolicy; signal?: AbortSignal; allowNoWindow?: boolean; press?: boolean; requireFocus?: boolean; forceVerify?: boolean },
+  ): Promise<DesktopTarget> {
+    const key = normalizeAppName(target.app);
+    if (!key) throw new Error(`The target app could not be determined, so nothing was done. ${LIST_WINDOWS_FIRST}`);
+    if (isBlockedBundleId(target.bundleId, opts.policy.extraBlocked) || isBlockedAppName(target.app, opts.policy.extraBlocked)) {
+      throw new Error(blockedReason(target.app));
+    }
+    if (isUnswitchWindowTitle(target.windowTitle, opts.policy.ownPorts)) throw new Error(OWN_WINDOW_REASON);
+    // In production (`brokerVerifiesTargets: true`), DesktopAuthority re-verifies every window, bundle ID,
+    // blocklist, focus state, and ref atomically inside `prepare()`, unless the caller explicitly requests focus or live verification.
+    if (this.brokerVerifiesTargets && target.windowId && !opts.requireFocus && !opts.forceVerify) return target;
+    const { all, selfApps = [] } = await this.listWindows(chatId, { policy: opts.policy, signal: opts.signal });
+    const entry = this.sessions.get(chatId);
+    if (entry && !entry.ended) {
+      entry.windowFocus = new Map();
+      for (const item of all) {
+        if (item.id && !item.blocked && !item.self) entry.windowFocus.set(item.id, item.focused);
+      }
+    }
+    const hasSelfApp = selfApps.some((app) => normalizeAppName(app) === key);
+
+    if (opts.press && (hasSelfApp || all.some(w => w.self && (normalizeAppName(w.app) === key || (target.bundleId && w.bundleId === target.bundleId))))) throw new Error(`Keyboard input is blocked while this app shows an ${brandCopy().name} window.`);
+    if (target.windowId) {
+      const windowId = target.windowId;
+      const refuse = (reason: string): never => {
+        entry?.windows.delete(windowId);
+        throw new Error(reason);
+      };
+      const live = all.find((w) => w.id === windowId);
+      if (!live) return refuse(`Window ${cleanText(windowId, 40)} is no longer open, so nothing was done. ${LIST_WINDOWS_FIRST}`);
+      if (!live.app || typeof live.title !== "string") {
+        return refuse(`Window ${cleanText(windowId, 40)} could not be identified, so nothing was done. ${LIST_WINDOWS_FIRST}`);
+      }
+      if (normalizeAppName(live.app) !== key || (target.bundleId && live.bundleId?.toLowerCase() !== target.bundleId.toLowerCase())) {
+        return refuse(`Window ${cleanText(windowId, 40)} now belongs to ${cleanText(live.app, 60)}, not ${cleanText(target.app, 60)}, so nothing was done. ${LIST_WINDOWS_FIRST}`);
+      }
+      if (live.blocked) return refuse(blockedReason(live.app));
+      if (live.self) return refuse(OWN_WINDOW_REASON);
+      if (opts.requireFocus && (!live.focused || all.filter(w => w.focused).length !== 1)) throw new Error("The selected window does not have keyboard focus.");
+      const verified: DesktopTarget = {
+        app: live.app,
+        bundleId: live.bundleId,
+        windowId,
+        windowTitle: live.title,
+        ...(live.selfTabActive ? { selfTabActive: true } : {}),
+        ...(live.bounds ? { bounds: live.bounds } : target.bounds ? { bounds: target.bounds } : {}),
+      };
+      if (entry?.windows.has(windowId)) entry.windows.set(windowId, verified);
+      return verified;
+    }
+
+    const matches = all.filter((w) => w.app && normalizeAppName(w.app) === key);
+    if (!matches.length) {
+      if (hasSelfApp) {
+        entry?.selfApps.add(key);
+        throw new Error(ownAppReason(target.app, false));
+      }
+      if (opts.allowNoWindow) {
+        if (isBlockedAppName(target.app, opts.policy.extraBlocked) || isBlockedBundleId(target.bundleId, opts.policy.extraBlocked)) throw new Error(blockedReason(target.app));
+        // Closed-app bundle-ID resolution and custom-blocklist enforcement happen inside the broker
+        // (`DesktopAuthority`) before `/usr/bin/open -b` runs (`F111`).
+        return target;
+      }
+      throw new Error(`No open window belongs to an app named ${cleanText(target.app, 60)}, so nothing was done. ${LIST_WINDOWS_FIRST}`);
+    }
+    if (matches.some((w) => w.blocked)) throw new Error(blockedReason(target.app));
+    if (hasSelfApp || matches.some((w) => w.self)) {
+      entry?.selfApps.add(key);
+      throw new Error(ownAppReason(target.app, matches.some((w) => !w.self)));
+    }
+    if (matches.some((w) => typeof w.title !== "string")) {
+      throw new Error(`A window of ${cleanText(target.app, 60)} could not be identified, so it cannot be targeted by app name. ${LIST_WINDOWS_FIRST}`);
+    }
+    const bundleIds = new Set(matches.map((w) => w.bundleId?.toLowerCase()));
+    if (bundleIds.size !== 1) throw new Error("Multiple applications have this name. Choose a specific window.");
+    return {
+      app: matches[0].app!,
+      bundleId: bundleIds.size === 1 ? matches[0].bundleId : undefined,
+      windowId: matches.length === 1 ? matches[0].id : undefined,
+      windowTitle: matches.length === 1 ? matches[0].title : undefined,
+    };
+  }
+
+  /**
+   * Snapshots exactly the target the harness chose (--root, --window-id or --app). There is no
+   * fallback to "whatever is focused": a failed scope is an error, not a reason to read another window.
+   */
+  async snapshot(
+    chatId: string,
+    opts: {
+      /** Harness-verified target; decides the scope and what the recorded refs are stored under. */
+      target?: DesktopTarget;
+      app?: string;
+      windowId?: string;
+      root?: string;
+      surface?: string;
+      skeleton?: boolean;
+      includeAll?: boolean;
+      signal?: AbortSignal;
+      policy?: TargetPolicy;
+    },
+  ): Promise<{ result: ADResult; appName?: string; windowTitle?: string; windowId?: string; rendered: string }> {
+    const scopeApp = opts.target?.app ?? opts.app;
+    const scopeWindowId = opts.target ? opts.target.windowId : opts.windowId;
+    const policy = opts.policy ?? { extraBlocked: [], ownPorts: ownPorts() };
+    const label = scopeApp ? `Inspecting ${cleanText(scopeApp, 30)}` : "Inspecting window";
+    return this.withCommand(
+      chatId,
+      async (state) => {
+      const { binary, sessionId, scope } = state;
+      const args = ["snapshot", ...(opts.includeAll ? [] : ["-i"]), "--compact", "--timeout-ms", "8000"];
+      if (opts.skeleton && !opts.root && !opts.surface) args.push("--skeleton");
+      if (opts.root) args.push("--root", opts.root);
+      if (opts.surface && !opts.root) args.push("--surface", opts.surface);
+      if (!opts.root) {
+        if (scopeWindowId) args.push("--window-id", scopeWindowId);
+        else if (scopeApp) args.push("--app", scopeApp);
+        else throw new Error(`No target app or window was given. ${LIST_WINDOWS_FIRST}`);
+      }
+
+      const lastRes = await this.execCommand(binary, args, { scope, sessionId, timeoutMs: 15_000, signal: opts.signal });
+      if (!lastRes.ok) {
+        const suggestion = lastRes.error?.suggestion ? ` ${lastRes.error.suggestion}` : "";
+        throw new Error(`${lastRes.error?.message ?? `Desktop snapshot failed (${lastRes.errorCode ?? "unknown"}).`}${suggestion}`);
+      }
+
+      // Decide what was actually read before anything from it is rendered or recorded.
+      const expected = opts.target ?? (scopeApp && !opts.root ? { app: scopeApp, windowId: scopeWindowId } : undefined);
+      const confirmed = confirmResultTarget(lastRes.data, expected, policy, { requireWindowId: Boolean(expected?.windowId) });
+      const appName = confirmed.app;
+      const windowTitle = confirmed.windowTitle !== undefined ? scrubCardNumbers(cleanText(confirmed.windowTitle, 120)) : undefined;
+      const windowId = confirmed.windowId;
+      const tree = (lastRes.data?.tree ?? lastRes.data?.nodes ?? lastRes.data?.root) as ADNode | ADNode[] | undefined;
+      const { lines, refMap } = renderSnapshotTree(tree);
+      this.recordRefs(chatId, refMap, confirmed);
+
+      const completeNote = lastRes.data?.complete === false ? " [partial — use --root @ref to drill in]" : "";
+      const header = [
+        `App: ${appName}${windowTitle ? ` — ${windowTitle}` : ""}${windowId && state.windows.has(windowId) ? ` [window_id: ${windowId}]` : ""}`,
+        ...(typeof lastRes.data?.snapshot_id === "string"
+          ? [`Snapshot: ${lastRes.data.snapshot_id} (${refMap.size} addressable refs)${completeNote}`]
+          : []),
+      ].join("\n");
+
+      return {
+        result: lastRes,
+        appName,
+        windowTitle,
+        windowId,
+        rendered: `${header}\n${lines.length ? lines.join("\n") : "(empty tree)"}`,
+      };
+    }, { activityLabel: label, refreshBeforeIfStale: true });
+  }
+
+  /** Runs an interaction command with dynamic timeout and guarded global `--headed` fallback. */
+  async act(
+    chatId: string,
+    args: string[],
+    opts: {
+      cursorLabel?: string;
+      stdinText?: string;
+      allowPhysicalInput?: boolean;
+      requireHeaded?: boolean;
+      physicalFallbackArgs?: string[];
+      beforeInput?: () => Promise<void>;
+      beforePhysicalInput?: () => Promise<void>;
+      openApp?: boolean;
+      signal?: AbortSignal;
+    } = {},
+  ): Promise<ADResult> {
+    // App launch and window focus can take several seconds and do not animate a click ripple/caret,
+    // so keep the cursor keepalive running continuously during them.
+    const isWindowLevelAction = opts.openApp === true || args[0] === "launch" || args[0] === "focus-window";
+    return this.withCommand(
+      chatId,
+      async (entry) => {
+        const { binary, sessionId, scope } = entry;
+        // Counted per chat turn, not per desktop session: ending a session (which any connector
+        // tool call does) must not hand the model a fresh allowance.
+        const steps = (this.turnSteps.get(chatId) ?? 0) + 1;
+        this.turnSteps.set(chatId, steps);
+        if (steps > MAX_DESKTOP_STEPS_PER_TURN) {
+          throw new Error(`Stopped after reaching the ${MAX_DESKTOP_STEPS_PER_TURN}-step desktop action safety ceiling for this turn.`);
+        }
+
+        if (opts.requireHeaded && !opts.allowPhysicalInput) {
+          throw new Error(
+            'This action requires physical input (--headed), which is turned off in Skills → Computer Use & Fast-Forward ("Allow pointer & keyboard control").',
+          );
+        }
+
+        if (
+          sessionId &&
+          opts.cursorLabel &&
+          !entry.cursorOverlayUnavailable &&
+          this.keepaliveMs > 0 &&
+          Date.now() - entry.lastCursorTouchAt >= this.keepaliveMs
+        ) {
+          const res = await this.execCommand(
+            binary,
+            ["cursor-overlay", "enable", "--label", cleanText(opts.cursorLabel, 48), "--accent", CURSOR_ACCENT],
+            { scope, sessionId, timeoutMs: 2_500 },
+          ).catch(() => null);
+          if (res?.data?.rendered === false) entry.cursorOverlayUnavailable = true;
+          else if (res?.ok) entry.lastCursorTouchAt = Date.now();
+        }
+
+        const textLen = opts.stdinText?.length ?? 0;
+        const timeoutMs = ((opts.openApp ? 20 : 12) + 0.06 * textLen) * 1000;
+        const initialArgs = opts.requireHeaded ? ["--headed", ...args] : args;
+        if (entry.ended) throw new Error("Desktop session was closed.");
+        await opts.beforeInput?.();
+        if (opts.requireHeaded) await opts.beforePhysicalInput?.();
+        if (entry.ended) throw new Error("Desktop session was closed.");
+        const first = await this.execCommand(binary, initialArgs, {
+          scope, sessionId,
+          stdinText: opts.stdinText,
+          timeoutMs,
+          signal: opts.signal,
+        });
+
+        const shouldTryPhysical =
+          !first.ok &&
+          !opts.requireHeaded &&
+          opts.allowPhysicalInput &&
+          opts.physicalFallbackArgs &&
+          first.retrySafe && first.detailKind !== "post_action_verification" &&
+          first.errorCode !== "POLICY_DENIED" && !first.needsFreshSnapshot;
+
+        if (shouldTryPhysical) {
+          if (sessionId && !entry.cursorOverlayUnavailable && Date.now() - entry.lastCursorTouchAt >= this.keepaliveMs) {
+            const touch = await this.execCommand(
+              binary,
+              ["cursor-overlay", "enable", "--label", cleanText(opts.cursorLabel || entry.currentLabel, 48), "--accent", CURSOR_ACCENT],
+              { scope, sessionId, timeoutMs: 2_500 },
+            ).catch(() => null);
+            if (touch?.data?.rendered === false) entry.cursorOverlayUnavailable = true;
+            else if (touch?.ok) entry.lastCursorTouchAt = Date.now();
+          }
+          if (entry.ended) throw new Error("Desktop session was closed.");
+          await opts.beforeInput?.();
+          await opts.beforePhysicalInput?.();
+          if (entry.ended) throw new Error("Desktop session was closed.");
+          const retried = await this.execCommand(binary, ["--headed", ...opts.physicalFallbackArgs!], {
+            scope, sessionId,
+            stdinText: opts.stdinText,
+            timeoutMs,
+            signal: opts.signal,
+          });
+          return retried;
+        }
+        if (first.ok && !isWindowLevelAction && !opts.requireHeaded) entry.lastCursorTouchAt = Date.now();
+        return first;
+      },
+      {
+        activityLabel: opts.cursorLabel,
+        refreshBeforeIfStale: isWindowLevelAction,
+      },
+    );
+  }
+
+  async end(chatId: string): Promise<void> {
+    const pending = this.starting.get(chatId);
+    if (pending) {
+      await pending.catch(() => undefined);
+    }
+    const entry = this.sessions.get(chatId);
+    if (!entry) {
+      this.emitState();
+      return;
+    }
+    entry.ended = true;
+    this.pauseKeepalive(entry);
+    this.emitState();
+    if (entry.keepaliveInFlight) {
+      await entry.keepaliveInFlight.catch(() => undefined);
+    }
+    if (entry.inflight) await Promise.allSettled(entry.inflight);
+    if (this.sessions.get(chatId) === entry) this.sessions.delete(chatId);
+    if (!entry.sessionId) return eraseDesktopState({ scope: entry.scope });
+    await this.execCommand(entry.binary, ["cursor-overlay", "disable"], {
+      scope: entry.scope, sessionId: entry.sessionId,
+      timeoutMs: 3_000,
+    }).catch(() => undefined);
+    await this.execCommand(entry.binary, ["session", "end", entry.sessionId], { scope: entry.scope, timeoutMs: 5_000 }).catch(() => undefined);
+    await eraseDesktopState({ scope: entry.scope });
+  }
+
+  /** The chat turn is over: end the desktop session and start the next turn with a fresh step allowance. */
+  async endRun(chatId: string): Promise<void> {
+    this.turnSteps.delete(chatId);
+    await this.end(chatId);
+  }
+
+  async endAll(): Promise<void> {
+    const ids = new Set([...this.sessions.keys(), ...this.starting.keys()]);
+    await Promise.allSettled([...ids].map((id) => this.end(id)));
+  }
+}

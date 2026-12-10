@@ -1,0 +1,31 @@
+# Web Frontend (`src/`)
+
+The frontend is a React 19 + Vite + Tailwind CSS v4 single-page application designed for clarity and low cognitive load, with full keyboard navigation, light/dark themes, and multilingual support.
+
+## Directory Guide
+
+| Folder | Responsibility |
+|---|---|
+| `design/` | Design tokens (`tokens.css`), reusable UI primitives (`ui.tsx`), error boundaries (`ErrorBoundary.tsx`), and iconography (`icons.tsx`) |
+| `locales/` | Typed translation catalogs (`en.ts` canonical registry + `pt-BR.ts` Brazilian Portuguese) |
+| `lib/` | API client (`api.ts`), Zustand app store (`store.ts`), SSE event stream (`events.ts`), i18n hooks (`i18n.ts`), locale-aware formatting (`format.ts`), namespaced storage (`storage.ts`), web/disclosure approval helpers (`webApproval.ts`, `disclosureDecision.ts`), and plugin UI slot registry (`pluginUi.tsx`) |
+| `app/` | Top-level router (`App.tsx`), sidebar shell (`Shell.tsx`), command palette (`CommandPalette.tsx`), chat menu (`ChatMenu.tsx`), toasts (`Toasts.tsx`), and plugin client registration (`plugins.ts`) |
+| `features/setup/` | First-run onboarding wizard with language switcher |
+| `features/chat/` | New chat & conversation views, composer, model picker, streaming parts (activity, approvals, artifacts), Office & file previews, and artifact panel |
+| `features/models/` | Model provider list, OAuth sign-in flow, API key verification, local offline model setup (`LocalModelSetup.tsx`), and connect modal |
+| `features/connections/` | Built-in web permissions (`WebPermissionSettings.tsx`), Web Policies (`WebPolicies.tsx`), chat model context permissions (`ModelContextPermissions.tsx`), Composio & direct connector accounts (`ConnectionDetailsModal.tsx`, `OtherAppsSection.tsx`), per-app access/read/standing controls, scheduled connector access, and connect dialogs |
+| `features/files/` | Saved file library across chats and projects with preview, download, and deletion |
+| `features/folders/` | Local folder sharing picker and permission toggles |
+| `features/notes/` | Built-in and Obsidian notes browser, CRUD modals (`NoteActionModals.tsx`), and WYSIWYG rich/Markdown editor |
+| `features/schedules/` | Scheduled tasks list, editor, run history, and approval-stopped indicators |
+| `features/skills/` | Unified **Skills & Plugins** page and details modal (rendering `<PluginSettingsSlot />` for plugins with settings) |
+| `features/projects/` | Optional project workspaces (Chats, Files, Instructions, Project Memory) |
+| `features/memory/` | Memory list, visual entity/relationship map, and local SQLite and `Xenova/multilingual-e5-small` semantic search toggle |
+| `features/settings/` | Tabbed Settings page including Appearance (theme, text size, language), Model, Personality, Voice, Notes, Startup, Privacy (including optional offline **Local privacy check** `DisclosureModel.tsx`), Help, and **Advanced** (Custom MCP servers, export, reset) |
+| `features/voice/` | Local half-duplex live voice modal (`VoiceMode`, `useVoiceSession`, `useVoiceVisuals`, `VoiceOrb`, `VoiceSetup`, `VoiceCards`, VAD, speech segmenter) |
+
+## Key Conventions
+
+- **Internationalization (`src/lib/i18n.ts`):** Use `useT()` in React components and `t(key, vars)` in non-React helpers. Every key in `src/locales/en.ts` is checked by TypeScript against all other locale files (`Record<MessageKey, string>`).
+- **Plugin UI decoupling (`src/lib/pluginUi.tsx`):** Core pages never import plugin components directly. Plugins self-register via `registerPluginSettings(id, Component)` and are rendered inside `<PluginSettingsSlot pluginId={id} />`.
+- **Single source of state (`src/lib/store.ts`):** All server state arrives via `GET /api/bootstrap` and stays synchronized over Server-Sent Events (`/api/events`).

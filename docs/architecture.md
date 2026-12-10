@@ -1,0 +1,106 @@
+# Architecture Overview
+
+Unswitch is structured as a **local runtime + browser UI** harness with strict separation between core orchestration, declarative skills, code-backed plugins, and external app connectors.
+
+## Processes and trust boundaries
+
+A previously paired, trusted browser UI verifies a fresh listener proof and sends a per-request signed challenge header (`v2` HMAC over challenge, origin, method, target and body digest). It uses same-origin HTTP for commands and server-sent events for streamed replies. The supervisor binds the loopback ports and passes the listening sockets into the network-isolated HTTP runtime. The vault broker starts that service and owns the provider credentials, file workers and desktop adapters.
+
+The local runtime serves the UI and owns the run’s policy, chat history and consent decisions. The broker launches separate Gondolin Linux VMs per role: one VM for the Pi agent loop and a separate VM for `run_code` generated programs (using distinct unprivileged UIDs inside the read-only guest image containing the shell, Node, Python and C compiler). Private files in `/work` persist across `run_code` calls in the same turn.
+
+```mermaid
+flowchart LR
+    subgraph PiVM["Gondolin Linux guest · Pi role"]
+        Pi["Pi agent loop"]
+    end
+    subgraph CodeVM["Gondolin Linux guest · code role"]
+        Code["Shell, Python, Node and native code"]
+        Scratch[("/work · executable tmpfs")]
+        Code <--> Scratch
+    end
+    Pi <-->|Tool and generation frames| GD["OS-confined Gondolin host and QEMU"]
+    Code <-->|HTTP hook and sandboxfs| GD
+    GD <-->|Run-bound pipe| Policy["RunSession · policy and consent"]
+    UI["Paired UI, voice and scheduler"] <--> Policy
+    Policy --- Grants[("Chat, policy and grants")]
+    Broker --> Web["One approved socket · isolated HTTP worker"]
+    Broker --> Reviewer["Offline Qwen3.5-4B reviewer"]
+    Stdio["Custom stdio connector · separate offline guest"] <--> Broker
+    Policy <--> Broker["Vault broker"]
+    Broker --- Vault[("Managed credentials")]
+    Claude["Confined official Claude CLI"] <--> Gateway["Claude HTTPS and run-tool gateway"]
+    Gateway <--> Broker
+    Broker <--> Adapters["Provider, connector, desktop and file adapters"]
+```
+
+Gondolin owns the VM devices, synthetic DNS, HTTP interception and guest filesystem protocol. Each external HTTP operation ends at an Unswitch hook. The hook returns the response from the run’s reviewed web adapter. Shared files are object-provider operations under `/shared/<grant-id>`. On write, the proxy reviews the destination and final bytes and rechecks the grant and file identity before the host file worker commits. No host directory is mounted into the guest. The Claude subscription adapter stays outside the VM and submits tool proposals to the same run policy. [Security architecture](../SECURITY.md#security-architecture)
+
+The Gondolin host has no direct IP access. Trusted host adapters perform approved requests. Both file and HTTP operations are rechecked before publication or dispatch. With an API key, Pi runs in the VM. With a subscription, the host Claude CLI reads only allowlisted runtime and private turn files. Its external traffic uses the broker TLS gateway, limited to the configured official Anthropic HTTPS hosts and the exact tool bridge for that turn. Release acceptance covers live CLI sign-in and restarting a conversation with explicitly reconstructed history.
+
+### Outbound requests and second consent
+
+The runtime can accept paired browser traffic and exchange messages with the broker. macOS denies new outbound connections and Linux gives the runtime a private network namespace. Startup verifies that isolation before serving the UI. Generated programs can compile, run subprocesses and write files in the guest. A custom stdio connector receives its own offline guest without shared folders, managed credentials or package downloads.
+
+For a web search, page read or HTTP request, the broker freezes the destination, method, headers and body. It applies the user's rules before DNS, pins a validated public address, and rechecks the rules before sending. The HTTP worker receives a connected socket and has no independent network access. Redirects require a fresh request. The search card includes both the search engine and the Wikipedia fallback. Model generation and credentialed connector calls have typed provider and account checks. Cloud model generation includes conversation data supplied to the selected provider.
+
+Assistant-authored schedules retain server-owned evidence for identifiers copied into the task. Each run restores the evidence before contacting a model or connector. Memory extraction and dictation use the same live chat evidence and model selection. Cloud speech accepts sentences from a specific assistant reply after a local privacy decision. A pending approval question uses an installed local voice.
+
+A pinned Qwen3.5-4B Q4_K_M model (macOS and Linux hosts; Windows/WSL uses structural secret pre-checks and requires manual review whenever the local classifier is unavailable) compares the outgoing request with the user's intent, recorded private sources and bounded recent private results. The same reviewer assesses connector disclosure cards and newly assembled private input for the selected cloud model, including private tool results (from Composio, MCP, direct connectors, local files, notes and `run_code`) from either assistant engine. The model-input card identifies the destination provider and model, lists the included sources/tool, and shows the full outgoing content. Each connected app, built-in `web_search` and `web_fetch` (broker-authoritative in the vault), the selected chat model, Other Composio apps, custom MCP servers, Podcast ElevenLabs, and Voice ElevenLabs playback expose a standardized **Sensitive data check** setting (**Ask first** by default, or **Always trust**). Setting **Always trust** skips all sensitive-data checks for that destination while keeping all non-disclosure permissions intact. Under **Ask first**, structural secret formats (PEM keys, known API keys, JWTs, auth headers), chat-template control tokens, opaque/oversized bounds, and the local `Qwen3.5-4B` semantic model guard outgoing requests (with zero hardcoded prose word lists), and every sensitivity review card offers an explicit on-screen click (never voice) to **Always trust** that destination. Under **Connections → Chat model permissions**, four clear rules apply to whichever chat model provider you choose — **Saved memory & instructions**, **Connected apps & MCP tools**, **Local files & notes** (**Always allow** or **Ask first**), and **Sensitive data check** (**Ask first** or **Always trust**), with one-click reset; revoking any rule in Connections takes effect immediately on the next call. For built-in web requests the paired browser signs the digest of the complete request on the card, and the broker verifies it against the browser session; note that because the sandboxed runtime serves the UI and relays pairing credentials, this check protects against external processes and cross-site pages rather than a compromised runtime (which controls newly loaded page code and can forge approvals within broker policy). The trusted run controller enforces model-input and account reviews. Voice approves only the displayed call and schedules stop when review is required. Users can install the optional 2.74 GB model under **Settings → Privacy and security → Local privacy check**, and can separately download pinned GGUF chat models for completely offline execution via the broker-sandboxed `server/local-llm/` (`llama-server`) runner.
+
+The broker owns reusable web grants and policy decisions in the encrypted vault. Rules and saved allowances are managed directly under Connections or Settings → Privacy, and removing an allowance takes effect immediately at dispatch. The broker, installed UI, operating system and approved host adapters remain trusted. The risk rating is a heuristic and a person can approve a sensitive disclosure.
+
+Sensitive connector changes use explicit effect and destination permissions for the current account activation. Calendar publication and guest editing have separate effects. Cards, Connections and both assistant engines use the same grants. Revoking a grant invalidates pending dispatch. The permission to change a resource is independent of permission to disclose private inputs.
+
+### Permission changes and recovery
+
+The runtime owns chat and connector choices. The broker owns credentials, paired devices, web permissions and host access. Both use the same synchronous commit rule. A permission increase takes effect after the owning store saves it. If a mixed edit fails, the owner keeps the restrictions active in memory and reports the failed save. A retry writes the effective state. The broker records credential and device removals before replacing its encrypted vault so it can finish interrupted removals on restart. [Permission commit](../server/security/permission-change.ts) · [Vault removal](../server/store/credentials.ts)
+
+Account discovery updates provider health independently of the user's enabled switch. At startup, a fresh permission file causes surviving accounts to be held for explicit recovery. Pending reads, approvals and cloud recordings check that the same account or plugin enrollment still owns the action at dispatch. Replacing one account expires work bound to it while preserving the other accounts' chat grants. [Connector permissions](../server/connectors/connection-permissions.ts) · [Account read policy](../server/connectors/read-policy.ts)
+
+### Host integration and cutover
+
+| Host | Where Gondolin runs | Host-specific work |
+| --- | --- | --- |
+| macOS | Seatbelt-confined Gondolin daemon and signed Apple Silicon QEMU with HVF | The app bundles the executable, libraries, firmware and guest image. The broker supplies its private scratch and socket directory. |
+| Linux | Gondolin daemon and QEMU under bubblewrap with private namespaces | Use a verified host build and exercise the file worker, private sockets and VM under the production profile. |
+| Windows | Vault Broker, Bubblewrap runtime sandbox, and Gondolin QEMU VM inside the managed `Unswitch` WSL 2 distribution | `install.ps1` imports the managed `Unswitch` WSL 2 runtime image (`packaging/windows/wsl-runtime.Dockerfile`) with `/mnt/c` automount and WSL interop disabled. The Windows tray launcher (`packaging/windows/launcher/*.cs`) holds the DPAPI master key and speaks HMAC-SHA256 JSON-RPC over inherited stdio pipes (`server/broker/win-host-bridge.ts`) for host dialogs, UI Automation (`agent-desktop.exe`), hotkey-armed observation, and hardware `Esc` abort. |
+
+1. Build the shared guest from the locked revision and verify the image manifest at startup. Use the same SDK, network policy callback and filesystem provider across hosts.
+2. Exercise both engine paths through the broker. Require real compilation, native extensions, npm and pip installs, connector precedence, denied close, revocation, cancellation and teardown with disposable fixtures.
+3. Verify production launches on macOS (Seatbelt), Linux (Bubblewrap), and Windows (managed `Unswitch` WSL 2 runtime with Bubblewrap + authenticated `WinHostBridge`) that serve the UI, reach the broker over a private pipe, and fail a protected vault read.
+4. Gate release on the full suite, installers, production launches and live desktop and voice reviews on each supported host. The common guest removes the need for FSKit, WinFsp and host FUSE drivers for agent-generated code.
+
+## Turn Lifecycle
+
+1. **User message arrives** at `POST /api/chats/:id/messages` (from typing or local voice STT).
+2. **`RunSession` starts** (`server/engine/session.ts`):
+   - Builds the system prompt (`server/engine/prompt.ts`) combining persona dials, active locale instruction, project instructions, recalled memory notes, active declarative **skills**, and active **plugin** instructions.
+   - Resolves the active toolset (`server/tools/resolve.ts`): core artifact/memory/chat-search tools, local file tools (if folders are shared), Composio tools (if signed in), enabled **plugin** tools, and enabled **Custom MCP** tools.
+3. **Model executes** via either the Pi agent loop (`server/engine/pi-runner.ts`) or the local Claude Code subprocess bridge (`server/engine/claude-code/`).
+4. **Every tool call enters `RunSession.gate()`**:
+   - Emits an `ActivityPart` over SSE so the user sees live progress.
+   - Evaluates access rules (`off`, `read`, `ask`, `write` + lasting rules).
+   - If approval is required, pauses the promise and emits an `ApprovalPart` card. Execution resumes only after the user explicitly calls `POST /api/chats/:id/decisions`.
+5. **Post-turn memory review** (`server/memory/notetaker.ts`):
+   - When memory is enabled and not paused for the chat, a lightweight background pass inspects the completed exchange and proposes/records grounded facts (all validated through `server/memory/guard.ts`).
+
+The runtime keeps a scoped authorization alive while a connector or model operation is running. The broker asks the runtime for a fresh decision after connection or credential preparation. For HTTP requests it does so before giving the request to the isolated HTTP worker. Each reply applies to one pending send on the owning private channel. Cancellation, loss of that channel and an expired scope stop pending delivery. The runtime remains trusted to decide which operations have consent. Data already sent to a provider cannot be recalled.
+
+## Token & Sign-In Renewal (`server/engine/renewal.ts`)
+
+Four integrations authenticate via OAuth/sign-in rather than static API keys: ChatGPT, OpenRouter, Claude Code, and Composio. All share one renewal policy:
+- Expired tokens are refreshed automatically before use and in the background when the app opens. Claude Code renews its own sign-in in the CLI; Unswitch only checks its status and reports when it has expired.
+- Transient network failures retry once after 2 seconds and surface as connectivity errors instead of falsely logging the user out.
+- Only an explicit rejection from the provider marks a sign-in as expired.
+
+## Data Storage (`server/store/`)
+
+Application state stays under the private `DATA_DIR` directory. Newly written notes use mode 0644 on POSIX. Renaming an existing non-executable note within its vault preserves its permissions.
+- `state.json` — Chats, messages, artifacts metadata, memory notes, projects, display metadata and per-folder review choices for shared folders, Composio app rules, custom MCP configs (without secrets), and settings.
+- `broker-private/permissions.json` — The authoritative, vault-HMAC-authenticated and machine-bound store of host grants (shared-folder paths/modes/identities, Computer Use, iCloud Drive, Fast-Forward observer capabilities, and blocked apps). Only the broker reads or writes this file.
+- `broker-private/vault.enc` holds model API keys, OAuth tokens, plugin secrets, browser sessions and custom MCP credentials, including private endpoint paths and queries. The Vault Broker encrypts these with a key held in the OS keyring or explicitly provided by the headless Linux operator. Only the broker opens the folder. UI bootstrap responses and JSON exports exclude the vault. Top-level files in `DATA_DIR` are never auto-adopted into `broker-private/`.
+- `chat-files/` & `audio/` — Uploaded attachments, generated Office/PDF documents, and generated podcast recordings (`.wav` / `.mp3`). Deleting a project permanently deletes all files belonging to that project (including files from previously deleted chats). Deleting an individual chat does **not** delete its files — they stay in the Files library until the user manually deletes them, deletes the project, or resets local data.
+- `skills/` — User-supplied custom skills (`<id>/SKILL.md`).
+- `models/` & `memory-index/` — Downloaded checksum-verified voice and embedding models.
+
+Model review uses the application context prepared for dispatch. Pi reviews the normalized transcript, system prompt and tool definitions. Claude starts a fresh non-persistent CLI turn with explicit bounded conversation history, tool descriptions and the system prompt. Updates to its tool catalog and private tool responses receive their own checks. The broker owns built-in web policy and returns its committed revision to the runtime after signed changes.

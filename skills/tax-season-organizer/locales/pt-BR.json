@@ -1,0 +1,26 @@
+{
+  "name": "Organizador fiscal e de impostos",
+  "description": "Organiza receitas, despesas dedutíveis, pagamentos a terceiros e documentos em um pacote limpo para o contador.",
+  "category": "Pequenas Empresas",
+  "tags": [
+    "pequenas empresas",
+    "impostos",
+    "fiscal",
+    "contador",
+    "deducoes",
+    "pme"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Prepara resumos estruturados e checklists de documentos pendentes para entregar ao seu contador — separando valores conferidos de itens para validação profissional (não constitui consultoria tributária).",
+  "does": [
+    "Agrupa receitas e despesas anuais ou trimestrais em categorias fiscais organizadas.",
+    "Sinaliza lançamentos sem categoria, comprovantes faltantes e pagamentos a prestadores.",
+    "Organiza memórias de cálculo claramente marcadas para validação do contador.",
+    "Gera o pacote completo em documento Word/PDF e planilha Excel."
+  ],
+  "examples": [
+    "Organize este CSV anual de despesas por categoria fiscal e aponte pendências para meu contador",
+    "Resuma os pagamentos feitos a prestadores no ano e destaque o que precisa de informe",
+    "Monte um checklist de documentos e resumo trimestral para enviar à contabilidade"
+  ]
+}

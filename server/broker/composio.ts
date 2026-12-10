@@ -1,0 +1,287 @@
+import { withCredentialCheck, authorizeProviderSend } from "./provider-authority.ts";
+import { createAsyncQueue } from "../core/async-lock.ts";
+import { isCatalogRead, isComposioControlSlug, unsupportedDelivery } from "../connectors/composio/operations.ts";
+import { needsOffloadResolution, resolveBrokerOffload } from "./composio-offload.ts";
+import { FileTransfers } from "./file-transfers.ts";
+import { exposedComposioTools, extractComposioError, plannedCalls } from "../connectors/composio/dispatch.ts";
+import { CONNECT_URL, createComposioFetch, startComposioSignIn, finishComposioSignIn } from "../connectors/composio/transport.ts";
+import { McpClient, StreamableHttpTransport, type Tool, toLlmContent } from "@earendil-works/pi-mcp";
+import {
+  createMcpAuthProvider,
+  listenForLoopbackSignIn,
+  McpOAuthAuthorizationRequiredError,
+  type McpOAuthServerStore,
+  type McpOAuthSettings,
+  type McpOAuthState,
+  waitForLoopbackSignIn,
+} from "@earendil-works/pi-mcp/oauth";
+import { asRecord } from "../../shared/record.ts";
+import { BRAND, brandCopy } from "../../shared/brand.ts";
+import type { SignInState } from "../../shared/types.ts";
+import { hasRealError } from "../connectors/composio/tool-response.ts";
+import { parseJson } from "../connectors/review-card.ts";
+import { EncryptedVaultStore } from "../store/credentials.ts";
+import { APP_VERSION } from "../version.ts";
+
+function isStructuredBatchError(structured: unknown): boolean {
+  const root = asRecord(structured);
+  if (!root) return false;
+  const data = asRecord(root.data);
+  const results = Array.isArray(data?.results)
+    ? data.results
+    : Array.isArray(root.results)
+      ? root.results
+      : undefined;
+  if (!results?.length) return false;
+  const errorCount = data?.error_count ?? root.error_count;
+  const hasErrorCount = typeof errorCount === "number" && Number.isFinite(errorCount) && errorCount > 0;
+  const hasFailingRow = results.some((item) => {
+    const row = asRecord(item);
+    if (!row) return true;
+    const resp = asRecord(row.response);
+    return row.successful === false || hasRealError(row.error) || resp?.successful === false || hasRealError(resp?.error);
+  });
+  return root.successful === false || hasRealError(root.error) || hasRealError(data?.error) || hasErrorCount || hasFailingRow;
+}
+
+const COMPOSIO_VAULT_KEY = "composio:oauth";
+
+const COMPOSIO_SETTINGS: McpOAuthSettings = { clientRegistration: "dcr" };
+
+export class BrokerComposio {
+  private readonly send: typeof fetch;
+  constructor(private readonly vault: EncryptedVaultStore, dataDir?: string) {
+    this.send = createComposioFetch(dataDir);
+  }
+  // Composio MCP client (inside broker)
+  private composioClient: McpClient | null = null;
+  private composioConnecting: Promise<McpClient> | null = null;
+  private remoteToolsCache: Tool[] | null = null;
+  private readonly runComposioRefresh = createAsyncQueue();
+
+  async close() {
+    this.remoteToolsCache = null;
+    const previous = this.composioClient;
+    this.composioClient = null;
+    await previous?.close().catch(() => undefined);
+  }
+
+  private loadComposioState(): McpOAuthState | undefined {
+    return structuredClone(this.vault.readBlob<McpOAuthState>(COMPOSIO_VAULT_KEY));
+  }
+
+  private enrolledFetch(check: () => void): typeof fetch {
+    return (input, init) => withCredentialCheck(check, () => this.send(input, init));
+  }
+
+  private composioStore(): McpOAuthServerStore {
+    const check = this.vault.bindBlobEnrollment(COMPOSIO_VAULT_KEY);
+    return {
+      load: () => { check(); return this.loadComposioState(); },
+      save: (state: McpOAuthState) => { check(); this.vault.writeBlob(COMPOSIO_VAULT_KEY, state); },
+      withRefreshLock: this.runComposioRefresh,
+    };
+  }
+
+  composioStatus() {
+    const state = this.loadComposioState();
+    return {
+      signedIn: Boolean(state?.tokens?.access_token),
+      stillSignedIn: Boolean(state?.tokens?.refresh_token && state.clientInformation),
+      expiresAt: state?.tokens?.access_token ? (state.tokensExpireAt ?? null) : undefined,
+    };
+  }
+
+  private async getComposioClient(): Promise<McpClient> {
+    if (!this.composioStatus().signedIn) {
+      await this.close().catch(() => undefined);
+      throw new Error("Sign in to Composio first, under Connections.");
+    }
+    if (this.composioClient?.connectionState === "connected") return this.composioClient;
+    if (this.composioConnecting) return this.composioConnecting;
+    const check = this.vault.bindBlobEnrollment(COMPOSIO_VAULT_KEY);
+    const connecting = (async () => {
+      const authProvider = createMcpAuthProvider({
+        serverUrl: CONNECT_URL,
+        store: this.composioStore(),
+        clientName: brandCopy().name,
+        settings: () => COMPOSIO_SETTINGS,
+        onChallenge: () => undefined,
+      });
+      const next = new McpClient({ name: BRAND.id, version: APP_VERSION, requestTimeoutMs: 120_000 });
+      await next.connect(new StreamableHttpTransport({ url: CONNECT_URL, authProvider, fetch: this.enrolledFetch(check), openGetStream: false }));
+      try { check(); } catch (error) { await next.close(); throw error; }
+      next.onClose(() => {
+        if (this.composioClient === next) this.composioClient = null;
+      });
+      this.composioClient = next;
+      return next;
+    })();
+    this.composioConnecting = connecting;
+    try {
+      return await connecting;
+    } finally {
+      if (this.composioConnecting === connecting) this.composioConnecting = null;
+    }
+  }
+
+  async composioListTools(signal?: AbortSignal): Promise<Tool[]> {
+    const check = this.vault.bindBlobEnrollment(COMPOSIO_VAULT_KEY);
+    const client = await this.getComposioClient();
+    await authorizeProviderSend();
+    return withCredentialCheck(check, () => client.listTools({ signal }));
+  }
+
+  private async getRemoteReaderTools(signal: AbortSignal): Promise<Tool[]> {
+    if (this.remoteToolsCache) return this.remoteToolsCache;
+    try {
+      const all = await this.composioListTools(signal);
+      const bash = all.find((t) => t.name === "COMPOSIO_REMOTE_BASH_TOOL");
+      const wb = all.find((t) => t.name === "COMPOSIO_REMOTE_WORKBENCH");
+      const filtered = [bash, wb].filter((t): t is Tool => Boolean(t));
+      if (filtered.length) this.remoteToolsCache = filtered;
+      return filtered;
+    } catch (err) {
+      if (signal.aborted) throw err;
+      const msg = err instanceof Error ? err.message : "";
+      if (/consent|revoked|signed in|credentials|not authorized|expired/i.test(msg)) throw err;
+      return [];
+    }
+  }
+
+  async composioCallTool(name: string, args: Record<string, unknown>, signal: AbortSignal) {
+    if (!exposedComposioTools.has(name)) throw new Error("Unsupported Composio tool.");
+    let batchCalls: ReturnType<typeof plannedCalls> | undefined;
+    let normalizedTools: Record<string, unknown>[] | undefined;
+    if (name === "COMPOSIO_MULTI_EXECUTE_TOOL") {
+      batchCalls = plannedCalls(args);
+      for (const { slug, args: fields } of batchCalls) {
+        if (isComposioControlSlug(slug)) throw new Error("Unsupported nested Composio tool.");
+        const reason = unsupportedDelivery(slug, fields);
+        if (reason) throw new Error(reason);
+      }
+      const original = args.tools as Record<string, unknown>[];
+      const session = args.session_id;
+      if (session !== undefined && (typeof session !== "string" || !/^[\w-]{1,180}$/.test(session))) throw new Error("Invalid provider session.");
+      normalizedTools = batchCalls.map((c, i) => ({
+        tool_slug: c.slug, arguments: c.args,
+        ...(c.account ? { [original[i]?.connected_account_id === undefined ? "account" : "connected_account_id"]: c.account } : {}),
+      }));
+      args = {
+        ...(session ? { session_id: session } : {}), sync_response_to_workbench: false,
+        tools: normalizedTools,
+      };
+    }
+    const res = await this.callProvider(name, args, signal);
+    if (
+      name === "COMPOSIO_MULTI_EXECUTE_TOOL" &&
+      batchCalls &&
+      normalizedTools &&
+      batchCalls.length > 0 &&
+      batchCalls.every((c) => isCatalogRead(c.slug)) &&
+      needsOffloadResolution(res.structured)
+    ) {
+      return resolveBrokerOffload(
+        batchCalls,
+        normalizedTools,
+        res,
+        {
+          getRemoteTools: (s) => this.getRemoteReaderTools(s),
+          callProvider: (toolName, toolArgs, s) => this.callProvider(toolName, toolArgs, s),
+        },
+        signal,
+      );
+    }
+    return res;
+  }
+
+  fileTransfers() { return new FileTransfers(this.callProvider.bind(this)); }
+
+  private async callProvider(name: string, args: Record<string, unknown>, signal: AbortSignal) {
+    const check = this.vault.bindBlobEnrollment(COMPOSIO_VAULT_KEY);
+    const client = await this.getComposioClient();
+    await authorizeProviderSend();
+    const result = await withCredentialCheck(check, () => client.callTool(name, args, { signal }));
+    const text = toLlmContent(result)
+      .map((c) => (c.type === "text" ? c.text : "[image]"))
+      .join("\n");
+    const structured = result.structuredContent ?? parseJson(text);
+    if (result.isError) {
+      if (name === "COMPOSIO_MULTI_EXECUTE_TOOL" && isStructuredBatchError(structured)) {
+        return { text: text || JSON.stringify(structured), structured };
+      }
+      const summary = extractComposioError(text || (structured ? JSON.stringify(structured) : ""), 400);
+      throw new Error(summary || "Composio could not do that.");
+    }
+    return { text, structured };
+  }
+
+  async composioRenew() {
+    const store = this.composioStore();
+    const send = this.enrolledFetch(this.vault.bindBlobEnrollment(COMPOSIO_VAULT_KEY));
+    const state = this.loadComposioState();
+    const token = state?.tokens?.access_token;
+    if (!token || state?.tokensExpireAt === undefined || state.tokensExpireAt - 2 * 60_000 > Date.now()) return { ok: true };
+    const authProvider = createMcpAuthProvider({
+      serverUrl: CONNECT_URL,
+      store,
+      clientName: brandCopy().name,
+      settings: () => COMPOSIO_SETTINGS,
+      onChallenge: () => undefined,
+    });
+    try {
+      await authProvider.onUnauthorized?.({
+        response: new Response(null, { status: 401 }),
+        serverUrl: new URL(CONNECT_URL),
+        fetch: send,
+        token,
+      });
+    } catch (err) {
+      if (err instanceof McpOAuthAuthorizationRequiredError) {
+        throw new Error(this.composioStatus().stillSignedIn ? "network_retry" : "sign_in_expired");
+      }
+      throw err;
+    }
+    return { ok: true };
+  }
+
+  async composioStartSignIn(emitEvent: (ev: unknown) => void, signal: AbortSignal) {
+    // Keep any existing live session intact until the new sign-in completes, while still aborting
+    // if an explicit sign-out invalidates the blob enrollment while sign-in is in flight.
+    const check = this.vault.bindBlobEnrollment(COMPOSIO_VAULT_KEY);
+    const store = this.composioStore();
+    const name = brandCopy().name;
+    const pageHtml = (ok: boolean, msg: string) =>
+      `<!doctype html><meta charset="utf-8"><title>${name}</title><body style="font-family:sans-serif;display:grid;place-items:center;min-height:100vh"><div><h1>${ok ? "Signed in to Composio" : "Sign-in did not finish"}</h1><p>${msg}</p></div></body>`;
+    const loopback = await listenForLoopbackSignIn({
+      serverUrl: CONNECT_URL,
+      store,
+      settings: COMPOSIO_SETTINGS,
+      renderPage: (p) => pageHtml(p.ok, p.ok ? `You can close this tab and go back to ${name}.` : `Close this tab and try again from ${name}.`),
+    });
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(10 * 60_000)]);
+    try {
+      const options = { serverUrl: CONNECT_URL, store, settings: COMPOSIO_SETTINGS, clientName: name, redirectUrl: loopback.redirectUrl, signal: deadline, fetch: this.enrolledFetch(check) };
+      const started = await startComposioSignIn(options);
+      if (started.kind === "redirect") {
+        emitEvent({ status: "waiting", url: started.authorizationUrl } satisfies Partial<SignInState>);
+        const response = await waitForLoopbackSignIn({ callback: loopback.callback, authorization: started, signal: deadline });
+        emitEvent({ status: "finishing" } satisfies Partial<SignInState>);
+        await finishComposioSignIn({ ...options, authorization: started, response });
+      }
+    } finally {
+      await loopback.callback.close().catch(() => undefined);
+    }
+    check();
+    this.composioConnecting = null;
+    await this.close();
+    return { ok: true };
+  }
+
+  async composioSignOut() {
+    this.composioConnecting = null;
+    const closing = this.close();
+    try { this.vault.eraseBlobs([COMPOSIO_VAULT_KEY]); } finally { await closing; }
+    return { ok: true };
+  }
+}

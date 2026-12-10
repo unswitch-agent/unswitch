@@ -1,0 +1,164 @@
+// Shared approval labels and service naming for text chat (`Parts.tsx`) and voice mode (`VoiceCards.tsx`).
+
+import type { MessageKey } from "@/lib/i18n";
+import { webApprovalWords } from "@/lib/webApproval";
+import { deriveRememberOffer } from "@shared/consent-registry";
+import { APP_IDS, type AppId, type ApprovalPart, type Connection, type SourceId } from "@shared/types";
+import { approvalSpec } from "../voice/voiceApproval";
+
+type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string;
+type NonConnectionSourceId = Exclude<SourceId, AppId>;
+
+function isAppId(app: SourceId): app is AppId {
+  return (APP_IDS as readonly string[]).includes(app);
+}
+
+const NON_CONNECTION_SERVICE_KEYS = {
+  "model-provider": "disclosure.modelPermissions",
+  "local-files": "parts.approval.thisFolder",
+  notes: "nav.notes",
+  schedules: "nav.schedules",
+  desktop: "fastforward.desktopSource",
+  web: "parts.approval.service.web",
+  mcp: "parts.approval.service.mcp",
+  memory: "nav.memory",
+  garmin: "schedules.connector.garmin",
+  oura: "schedules.connector.oura",
+  podcast: "schedules.connector.podcast",
+  composio: "parts.approval.service.composio",
+} as const satisfies Record<NonConnectionSourceId, MessageKey>;
+
+export function isLocalComputerApproval(part: ApprovalPart): boolean {
+  if (part.reason === "desktop-inference") return false;
+  return part.app === "local-files" || part.app === "desktop" || part.app === "notes" || part.app === "schedules";
+}
+
+export function approvalAccountLabel(part: ApprovalPart, t: Translate): string | undefined {
+  if (!part.account) return undefined;
+  return t(
+    part.app === "model-provider" || part.reason === "desktop-inference"
+      ? "parts.approval.toAccount"
+      : "parts.approval.fromAccount",
+    { account: part.account },
+  );
+}
+
+export function approvalServiceName(part: ApprovalPart, connection: Connection | undefined, t: Translate): string {
+  if (connection?.name) return connection.name;
+  if (isAppId(part.app)) return t("parts.approval.thisApp");
+  return t(NON_CONNECTION_SERVICE_KEYS[part.app]);
+}
+
+function defaultAlwaysLabel(part: ApprovalPart, name: string, t: Translate): string {
+  const inApp = part.app !== "local-files" && part.app !== "notes";
+  if (part.reason === "read-disclosure" || part.reason === "unverified-tool") return "";
+  switch (part.kind) {
+    case "read":
+      return "";
+    case "send":
+      return t("parts.approval.sendAlways", { name });
+    case "share":
+      return t("parts.approval.shareAlways", { name });
+    case "invite":
+      return t("parts.approval.inviteAlways", { name });
+    case "delete":
+      return part.app === "memory" ? "" : t("parts.approval.deleteAlways", { name });
+    case "write":
+      return part.app === "memory"
+        ? ""
+        : inApp
+          ? t("parts.approval.otherAlways", { name })
+          : t("parts.approval.saveAlways", { name });
+    default: {
+      const _exhaustive: never = part.kind;
+      return _exhaustive;
+    }
+  }
+}
+
+/** The words on the buttons. Derived from the shared `approvalSpec` table and `deriveRememberOffer`. */
+export function approvalWords(
+  part: ApprovalPart,
+  name: string,
+  t: Translate,
+): { yes: string; no: string; always: string } {
+  const offer = deriveRememberOffer(part);
+  if (offer?.kind === "web-scope") return webApprovalWords(offer.primary, t);
+  if (part.webPermission) return webApprovalWords(part.webPermission, t);
+  const { chatYesKey } = approvalSpec(part);
+  const yes = t(chatYesKey);
+  const inApp = part.app !== "local-files" && part.app !== "notes";
+  if (offer?.kind === "disclosure-trust" || part.disclosureTrustTarget) {
+    const target = offer?.kind === "disclosure-trust" ? offer.target : part.disclosureTrustTarget!;
+    const no = part.reason === "read-disclosure"
+      ? t("common.cancel")
+      : target.kind === "web" || part.reason === "unverified-tool"
+        ? t("parts.approval.readNo")
+        : part.kind === "send" || part.kind === "invite"
+          ? t("parts.approval.sendNo")
+          : part.kind === "share"
+            ? t("parts.approval.shareNo")
+            : t("parts.approval.otherNo");
+    const scheduledTrust = target.kind === "composio" && target.scheduled === true;
+    return {
+      yes,
+      no,
+      always: t(scheduledTrust ? "disclosure.trustServiceScheduledAlways" : "disclosure.trustServiceAlways", { name: target.label }),
+    };
+  }
+  if (offer?.kind === "health-read-auto" || part.healthReadTarget) {
+    const target = offer?.kind === "health-read-auto" ? offer.target : part.healthReadTarget!;
+    return {
+      yes,
+      no: t("parts.approval.shareNo"),
+      always: t(target.scheduled ? "health.readPolicy.rememberScheduled" : "health.readPolicy.remember", { name: target.label }),
+    };
+  }
+  if (offer?.kind === "other-app-chat" || part.chatGrantTarget) {
+    const target = offer?.kind === "other-app-chat" ? offer.target : part.chatGrantTarget!;
+    const no = part.reason === "read-disclosure"
+      ? t("common.cancel")
+      : part.reason === "unverified-tool"
+        ? t("parts.approval.readNo")
+        : part.kind === "send" || part.kind === "invite"
+          ? t("parts.approval.sendNo")
+          : part.kind === "share"
+            ? t("parts.approval.shareNo")
+            : t("parts.approval.otherNo");
+    const always = target.account
+      ? t("parts.approval.allowOtherAppAccountChat", { name: target.label, account: target.account })
+      : t("parts.approval.allowOtherAppChat", { name: target.label });
+    return { yes, no, always };
+  }
+  if (offer?.kind === "folder-write") {
+    return {
+      yes,
+      no: t("parts.approval.saveNo"),
+      always: t(offer.scheduled ? "folders.rememberScheduled" : "folders.remember", { path: offer.path }),
+    };
+  }
+  if (part.reason === "read-disclosure") return { yes, no: t("common.cancel"), always: "" };
+  if (part.reason === "unverified-tool") return { yes, no: t("parts.approval.readNo"), always: "" };
+  const always = defaultAlwaysLabel(part, name, t);
+  switch (part.kind) {
+    case "read":
+      return { yes, no: t("parts.approval.readNo"), always: "" };
+    case "send":
+    case "invite":
+      return { yes, no: t("parts.approval.sendNo"), always };
+    case "share":
+      return { yes, no: t("parts.approval.shareNo"), always };
+    case "delete":
+      return { yes, no: t("common.keepIt"), always };
+    case "write":
+      return part.app === "memory"
+        ? { yes, no: t("parts.approval.rememberNo"), always: "" }
+        : inApp
+          ? { yes, no: t("parts.approval.otherNo"), always }
+          : { yes, no: t("parts.approval.saveNo"), always };
+    default: {
+      const _exhaustive: never = part.kind;
+      return _exhaustive;
+    }
+  }
+}

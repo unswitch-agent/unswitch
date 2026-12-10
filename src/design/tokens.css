@@ -1,0 +1,589 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter/wght.css";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* ------------------------------------------------------------------
+   Tokens, taken from unswitch.com: Inter, deep navy text, a clear blue
+   accent and a soft blue canvas. The site has no dark theme, so the dark
+   values below are derived from the same hues.
+   Every text/background pair meets WCAG AA.
+------------------------------------------------------------------- */
+:root {
+  --bg: #eef3fb;
+  --canvas:
+    radial-gradient(circle at 0% 0%, rgba(64, 196, 255, 0.18) 0%, rgba(64, 196, 255, 0) 36%),
+    radial-gradient(circle at 100% 10%, rgba(126, 87, 255, 0.14) 0%, rgba(126, 87, 255, 0) 34%),
+    linear-gradient(#f4f7ff 0%, #edf3fb 42%, #eef4fb 100%);
+  --surface: #ffffff;
+  --raised: #ffffff;
+  --sunken: #f1f5fb;
+  --hover: rgba(16, 33, 60, 0.05);
+  --pressed: rgba(16, 33, 60, 0.09);
+  --line: #d8e1ee;
+  --line-strong: #bcc8da;
+  --ink: #10213c;
+  --ink-2: #5c6a82;
+  --ink-3: #59667d;
+  --accent: #1f6feb;
+  --accent-ink: #ffffff;
+  --accent-soft: #e8f0ff;
+  --accent-line: #bcd2fb;
+  --primary: linear-gradient(135deg, #2370ea, #1f5bd0);
+  --primary-shadow: 0 8px 20px -6px rgba(33, 97, 214, 0.5);
+  --ok: #0a7a56;
+  --ok-soft: #e6f8f1;
+  --warn: #8f5a05;
+  --warn-soft: #fff5df;
+  --bad: #bf2d32;
+  --bad-soft: #feeef0;
+  --shadow-color: 15, 26, 46;
+  --shadow-sm: 0 1px 2px rgba(var(--shadow-color), 0.05);
+  --shadow-md: 0 2px 4px rgba(var(--shadow-color), 0.04), 0 12px 28px -10px rgba(var(--shadow-color), 0.16);
+  --shadow-lg: 0 4px 8px rgba(var(--shadow-color), 0.04), 0 24px 60px -18px rgba(var(--shadow-color), 0.28);
+  --composer-border: rgba(15, 23, 42, 0.08);
+  --composer-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.03),
+    0 8px 24px -8px rgba(15, 23, 42, 0.07),
+    0 20px 44px -18px rgba(31, 111, 235, 0.08);
+  --composer-shadow-flat:
+    0 1px 2px rgba(15, 23, 42, 0.03),
+    0 6px 18px -8px rgba(15, 23, 42, 0.06);
+  --hero-glow:
+    radial-gradient(ellipse 68% 48% at 50% 34%, rgba(251, 191, 128, 0.055) 0%, rgba(251, 191, 128, 0) 70%),
+    radial-gradient(ellipse 62% 46% at 52% 44%, rgba(59, 130, 246, 0.045) 0%, rgba(59, 130, 246, 0) 72%);
+  --scrim: rgba(16, 33, 60, 0.34);
+}
+
+[data-theme="dark"] {
+  --bg: #0b1220;
+  --canvas:
+    radial-gradient(circle at 0% 0%, rgba(64, 196, 255, 0.1) 0%, rgba(64, 196, 255, 0) 38%),
+    radial-gradient(circle at 100% 10%, rgba(126, 87, 255, 0.12) 0%, rgba(126, 87, 255, 0) 36%),
+    linear-gradient(#0c1424 0%, #0a111e 100%);
+  --surface: #111a2c;
+  --raised: #17223a;
+  --sunken: #0a101c;
+  --hover: rgba(214, 228, 255, 0.07);
+  --pressed: rgba(214, 228, 255, 0.12);
+  --line: #1f2c45;
+  --line-strong: #2e3f61;
+  --ink: #e8eefb;
+  --ink-2: #a9b6cf;
+  --ink-3: #8593ae;
+  --accent: #6ea2ff;
+  --accent-ink: #08142b;
+  --accent-soft: #14264a;
+  --accent-line: #24447f;
+  --primary: linear-gradient(135deg, #2f7df6, #2462dc);
+  --primary-shadow: 0 8px 22px -6px rgba(36, 98, 220, 0.6);
+  --ok: #58d0a4;
+  --ok-soft: #0f2a22;
+  --warn: #f0bd62;
+  --warn-soft: #2c2210;
+  --bad: #ff8f93;
+  --bad-soft: #33161a;
+  --shadow-color: 0, 0, 0;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 30px -10px rgba(0, 0, 0, 0.6);
+  --shadow-lg: 0 2px 4px rgba(0, 0, 0, 0.3), 0 28px 70px -20px rgba(0, 0, 0, 0.75);
+  --composer-border: rgba(214, 228, 255, 0.11);
+  --composer-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.32),
+    0 10px 28px -10px rgba(0, 0, 0, 0.55),
+    0 20px 44px -20px rgba(59, 130, 246, 0.14);
+  --composer-shadow-flat:
+    0 1px 2px rgba(0, 0, 0, 0.28),
+    0 8px 20px -10px rgba(0, 0, 0, 0.48);
+  --hero-glow:
+    radial-gradient(ellipse 68% 48% at 50% 34%, rgba(251, 191, 128, 0.045) 0%, rgba(251, 191, 128, 0) 70%),
+    radial-gradient(ellipse 62% 46% at 52% 44%, rgba(96, 165, 250, 0.06) 0%, rgba(96, 165, 250, 0) 72%);
+  --scrim: rgba(3, 8, 18, 0.62);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-sunken: var(--sunken);
+  --color-hover: var(--hover);
+  --color-pressed: var(--pressed);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-line: var(--accent-line);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-bad: var(--bad);
+  --color-bad-soft: var(--bad-soft);
+  --color-scrim: var(--scrim);
+
+  --font-sans: "Inter Variable", "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --shadow-soft: var(--shadow-sm);
+  --shadow-float: var(--shadow-md);
+  --shadow-overlay: var(--shadow-lg);
+
+  --animate-rise: rise 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-fade: fade 0.2s ease-out both;
+  --animate-sheet: sheet 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-drawer: drawer 0.26s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-pop: pop 0.16s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-breathe: breathe 1.6s ease-in-out infinite;
+}
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes sheet {
+  from { opacity: 0; transform: translateY(24px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes drawer {
+  from { transform: translateX(-100%); }
+  to { transform: none; }
+}
+@keyframes pop {
+  from { opacity: 0; transform: scale(0.97) translateY(-2px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes breathe {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+@keyframes orb {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.06); }
+}
+@keyframes ring {
+  from { transform: scale(0.9); opacity: 0.5; }
+  to { transform: scale(1.7); opacity: 0; }
+}
+@keyframes bar {
+  0%, 100% { transform: scaleY(0.3); }
+  50% { transform: scaleY(1); }
+}
+@keyframes caret {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+
+/* ------------------------------------------------------------------
+   Base
+------------------------------------------------------------------- */
+@layer base {
+  html {
+    font-size: 16px;
+    -webkit-text-size-adjust: 100%;
+  }
+  html[data-text="small"] { font-size: 15px; }
+  html[data-text="large"] { font-size: 17.5px; }
+
+  html, body, #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--canvas) fixed, var(--bg);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    overscroll-behavior: none;
+  }
+
+  ::selection {
+    background: var(--accent-line);
+    color: var(--ink);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  button, [role="button"], a, summary, label[for] {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  /* Quiet scrollbars that match the surface. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+  }
+}
+
+/* Brand classes live in the components layer so utilities (such as disabled states) can override them. */
+@layer components {
+  /* Headings: Inter, heavy and tight, as on unswitch.com. */
+  .font-display {
+    font-family: var(--font-sans);
+    font-weight: 760;
+    letter-spacing: -0.028em;
+  }
+
+  /* Softened hero greeting: refined medium-semibold weight with tight tracking. */
+  .font-hero {
+    font-family: var(--font-sans);
+    font-weight: 580;
+    letter-spacing: -0.024em;
+  }
+
+  /* Faint warm atmospheric backdrop for the empty chat canvas. */
+  .hero-atmosphere {
+    background-image: var(--hero-glow);
+  }
+
+  /* Airy composer surface with diffused ambient shadow and crisp focus ring. */
+  .composer-shell {
+    border: 1px solid var(--composer-border);
+    box-shadow: var(--composer-shadow-flat);
+    transition: border-color 180ms ease, box-shadow 200ms ease;
+  }
+  .composer-shell-elevated {
+    box-shadow: var(--composer-shadow);
+  }
+  .composer-shell:focus-within {
+    border-color: color-mix(in oklab, var(--accent) 48%, transparent);
+    box-shadow:
+      0 0 0 3px color-mix(in oklab, var(--accent) 13%, transparent),
+      var(--composer-shadow);
+  }
+
+  /* The page canvas with the brand's soft glow. */
+  .canvas {
+    background: var(--canvas) fixed, var(--bg);
+  }
+
+  /* Small capital label above a heading. */
+  .kicker {
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+  }
+
+  /* The main action: the brand's blue gradient. */
+  .btn-primary {
+    background-image: var(--primary);
+    color: #ffffff;
+    box-shadow: var(--primary-shadow);
+  }
+  .btn-primary:hover:not(:disabled) {
+    filter: brightness(1.06);
+  }
+  .btn-primary:active:not(:disabled) {
+    filter: brightness(0.96);
+  }
+  .btn-primary:disabled {
+    box-shadow: none;
+  }
+}
+
+/* Horizontal strips (tabs, pills, slide thumbnails) scroll without showing a bar. */
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
+.safe-b { padding-bottom: max(env(safe-area-inset-bottom), 0px); }
+.safe-t { padding-top: max(env(safe-area-inset-top), 0px); }
+
+/* Streaming caret shown at the end of an answer that is still being written. */
+.streaming > :last-child:not(ul, ol, .table-wrap, pre)::after,
+.streaming > :is(ul, ol):last-child > li:last-child::after {
+  content: "";
+  display: inline-block;
+  width: 0.5em;
+  height: 1em;
+  margin-left: 0.15em;
+  vertical-align: -0.15em;
+  border-radius: 2px;
+  background: var(--ink-3);
+  animation: caret 1s steps(1) infinite;
+}
+
+/* ------------------------------------------------------------------
+   Prose: assistant answers and document previews
+------------------------------------------------------------------- */
+.prose-u {
+  font-size: 1rem;
+  line-height: 1.68;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.prose-u > :first-child { margin-top: 0; }
+.prose-u > :last-child { margin-bottom: 0; }
+.prose-u p { margin: 0.8em 0; }
+.prose-u strong { font-weight: 650; }
+.prose-u a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.prose-u h1, .prose-u h2, .prose-u h3, .prose-u h4 {
+  font-weight: 700;
+  line-height: 1.3;
+  margin: 1.5em 0 0.5em;
+  letter-spacing: -0.015em;
+}
+.prose-u h1 { font-size: 1.3rem; }
+.prose-u h2 { font-size: 1.14rem; }
+.prose-u h3 { font-size: 1.02rem; }
+.prose-u h4 { font-size: 0.95rem; color: var(--ink-2); }
+.prose-u ul, .prose-u ol { margin: 0.7em 0; padding-left: 1.35em; }
+.prose-u ul { list-style: disc; }
+.prose-u ol { list-style: decimal; }
+.prose-u li { margin: 0.3em 0; padding-left: 0.15em; }
+.prose-u li::marker { color: var(--ink-3); }
+.prose-u li > p { margin: 0.3em 0; }
+.prose-u blockquote {
+  margin: 1em 0;
+  padding: 0.1em 0 0.1em 1em;
+  border-left: 2px solid var(--line-strong);
+  color: var(--ink-2);
+}
+.prose-u hr { border: 0; border-top: 1px solid var(--line); margin: 1.6em 0; }
+.prose-u code {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  background: var(--sunken);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.1em 0.35em;
+}
+.prose-u pre {
+  margin: 1em 0;
+  padding: 0.9em 1em;
+  background: var(--sunken);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow-x: auto;
+  font-size: 0.86rem;
+  line-height: 1.55;
+}
+.prose-u pre code { background: none; border: 0; padding: 0; font-size: inherit; }
+.prose-u .table-wrap {
+  margin: 1em 0;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.prose-u table { width: 100%; border-collapse: collapse; font-size: 0.93rem; }
+.prose-u th {
+  text-align: left;
+  font-weight: 600;
+  font-size: 0.8rem;
+  letter-spacing: 0.02em;
+  color: var(--ink-2);
+  background: var(--sunken);
+  padding: 0.55em 0.9em;
+  white-space: nowrap;
+}
+.prose-u td { padding: 0.6em 0.9em; border-top: 1px solid var(--line); vertical-align: top; }
+
+/* Slightly more compact typography inside chat bubbles than standalone document previews. */
+.prose-chat {
+  font-size: 0.90625rem;
+  line-height: 1.62;
+}
+.prose-chat h1 { font-size: 1.18rem; }
+.prose-chat h2 { font-size: 1.05rem; }
+.prose-chat h3 { font-size: 0.96rem; }
+.prose-chat h4 { font-size: 0.9rem; color: var(--ink-2); }
+.prose-chat pre { font-size: 0.82rem; }
+.prose-chat table { font-size: 0.875rem; }
+
+/* The document preview reads like a page, with serif headings. */
+.prose-doc h1 { font-weight: 780; font-size: 1.85rem; letter-spacing: -0.028em; margin-top: 0; }
+.prose-doc h2 { font-weight: 700; font-size: 1.25rem; letter-spacing: -0.018em; }
+
+/* Rich WYSIWYG Markdown Notes editor (TipTap + GFM task lists & tables). */
+/* Keep horizontal gutters and centering on .tiptap itself so drag-selecting into margins stays editable. */
+.notes-editor {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+.notes-editor .tiptap {
+  flex: 1 1 auto;
+  outline: none;
+  min-height: 100%;
+  overflow-wrap: anywhere;
+  padding-top: 1.5rem;
+  padding-bottom: 5rem;
+  padding-inline: max(1.25rem, calc((100% - 48rem) / 2));
+}
+@media (min-width: 640px) {
+  .notes-editor .tiptap {
+    padding-top: 2rem;
+    padding-bottom: 6rem;
+    padding-inline: max(2.25rem, calc((100% - 48rem) / 2));
+  }
+}
+.notes-editor .tiptap h1 {
+  font-weight: 760;
+  font-size: 1.75rem;
+  letter-spacing: -0.025em;
+  margin-top: 0.2em;
+}
+.notes-editor .tiptap h2 {
+  font-weight: 700;
+  font-size: 1.3rem;
+  letter-spacing: -0.018em;
+}
+.notes-editor .tiptap h3 {
+  font-weight: 650;
+  font-size: 1.08rem;
+}
+.notes-editor .tiptap p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+  color: var(--ink-3);
+}
+.notes-editor .tiptap ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 0;
+  margin: 0.7em 0;
+}
+.notes-editor .tiptap ul[data-type="taskList"] ul[data-type="taskList"] {
+  padding-left: 1.6rem;
+  margin: 0.25em 0;
+}
+.notes-editor .tiptap ul[data-type="taskList"] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  margin: 0.35em 0;
+  padding-left: 0;
+}
+.notes-editor .tiptap ul[data-type="taskList"] li > label {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  margin-top: 0.32em;
+  user-select: none;
+  cursor: pointer;
+}
+.notes-editor .tiptap ul[data-type="taskList"] li > label input[type="checkbox"] {
+  width: 1.05rem;
+  height: 1.05rem;
+  accent-color: var(--accent);
+  cursor: pointer;
+  border-radius: 4px;
+}
+.notes-editor .tiptap ul[data-type="taskList"] li > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.notes-editor .tiptap ul[data-type="taskList"] li > div > p {
+  margin: 0;
+}
+.notes-editor .tiptap ul[data-type="taskList"] li[data-checked="true"] > div {
+  color: var(--ink-3);
+  text-decoration: line-through;
+  text-decoration-color: var(--line-strong);
+}
+.notes-editor .tiptap .tableWrapper {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.notes-editor .tiptap table {
+  margin: 1em 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.notes-editor .tiptap th,
+.notes-editor .tiptap td {
+  border: 1px solid var(--line);
+  min-width: 5rem;
+}
+.notes-editor .tiptap .selectedCell {
+  background: var(--accent-soft);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Vector PDF export sheet for visual artifacts (hidden on screen, isolated during print). */
+[data-visual-print-root] {
+  position: fixed;
+  left: -99999px;
+  top: 0;
+  width: 780px;
+  pointer-events: none;
+  background: #ffffff;
+  color: #10213c;
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --raised: #ffffff;
+  --sunken: #f4f7fc;
+  --line: #d8e1ee;
+  --line-strong: #bcc8da;
+  --ink: #10213c;
+  --ink-2: #5c6a82;
+  --ink-3: #59667d;
+  --accent: #1f6feb;
+  --accent-soft: #e8f0ff;
+  --accent-line: #bcd2fb;
+  --ok: #0a7a56;
+  --ok-soft: #e6f8f1;
+  --warn: #8f5a05;
+  --warn-soft: #fff5df;
+  --bad: #bf2d32;
+  --bad-soft: #feeef0;
+}
+
+@media print {
+  @page {
+    margin: 12mm;
+  }
+  html[data-printing-visual="true"],
+  html[data-printing-visual="true"] body {
+    background: #ffffff !important;
+    height: auto !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  html[data-printing-visual="true"] body > :not([data-visual-print-root]) {
+    display: none !important;
+  }
+  html[data-printing-visual="true"] [data-visual-print-root] {
+    position: static !important;
+    left: auto !important;
+    top: auto !important;
+    width: 100% !important;
+    pointer-events: auto !important;
+    display: block !important;
+  }
+  [data-visual-print-root] .visual-print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "name": "Avaliação de desempenho",
+  "description": "Estrutura autoavaliações, avaliações de gestores, feedbacks objetivos e resumos de calibração baseados em entregas reais.",
+  "category": "Recursos Humanos",
+  "tags": [
+    "rh",
+    "desempenho",
+    "avaliacao",
+    "feedback",
+    "calibracao",
+    "gestao"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Ajuda colaboradores e gestores a transformar entregas, notas de projetos e feedbacks em avaliações claras, específicas e equilibradas.",
+  "does": [
+    "Organiza autoavaliações em torno de resultados concretos, escopo e impacto mensurável.",
+    "Redige avaliações de gestão com pontos fortes, áreas de desenvolvimento e metas claras.",
+    "Revisa rascunhos para evitar adjetivos vagos ou viés de eventos recentes.",
+    "Prepara resumos objetivos de calibração para a liderança."
+  ],
+  "examples": [
+    "Ajude a transformar estes tópicos de projetos em uma autoavaliação anual clara",
+    "Redija uma avaliação de desempenho equilibrando ótimas entregas com necessidade de delegar mais",
+    "Crie um modelo de resumo de calibração para cinco pessoas do meu time"
+  ]
+}

@@ -1,0 +1,1541 @@
+// ScreenCaptureKit + Apple Vision OCR context recorder (Section 4.1).
+// Active ONLY during an explicit user-triggered observation session (started via Right Option tap
+// when Fast-Forward Prompt Preparation is enabled and unpaused).
+// Strictly RAM-only: screenshots and OCR text are NEVER persisted to disk.
+import AppKit
+import CoreImage
+import CoreMedia
+import Foundation
+import ImageIO
+@preconcurrency import ScreenCaptureKit
+import UniformTypeIdentifiers
+import Vision
+
+final class ContextRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    private struct StoredScreen {
+        let time: Date
+        let app: String
+        let bundleId: String
+        let window: String
+        let windowKey: String
+        let text: String
+        let lineSet: Set<String>
+        let signature: [UInt8]
+        let jpegData: Data?
+        let trigger: String
+        let clickPoint: CGPoint?
+    }
+
+    /// A redacted capture together with the app, window, and dimensions it shows.
+    struct RedactedCapture {
+        let jpegBase64: String
+        let app: String
+        let bundleId: String
+        let window: String
+        let windowId: UInt32
+        let bounds: CGRect?
+        let imageWidth: Int
+        let imageHeight: Int
+
+        func replyPayload(replyId: String) -> [String: Any] {
+            var payload: [String: Any] = [
+                "reply": replyId,
+                "ok": true,
+                "redactionStatus": "complete",
+                "jpegBase64": jpegBase64,
+                "app": app,
+                "bundleId": bundleId,
+                "window": window,
+                "imageWidth": imageWidth,
+                "imageHeight": imageHeight,
+            ]
+            if windowId != 0 {
+                payload["windowId"] = "w-\(windowId)"
+            }
+            if let bounds {
+                payload["bounds"] = ["x": bounds.origin.x, "y": bounds.origin.y, "width": bounds.width, "height": bounds.height]
+            }
+            return payload
+        }
+    }
+
+    enum WindowScreenshotResult {
+        case ok(RedactedCapture)
+        case error(code: String, message: String)
+    }
+
+    private struct PendingFrame {
+        let image: CIImage
+        let signature: [UInt8]
+        let app: String
+        let bundleId: String
+        let window: String
+        let windowKey: String
+        let secureRects: [CGRect]
+        let secureCoverage: AXHelper.SecureFieldScanResult.Coverage
+        let cropOrigin: CGPoint
+        let pixelScale: CGFloat
+        let time: Date
+        let target: RecorderWindowTarget
+    }
+
+    private let queue = DispatchQueue(label: "unswitch.fastforward.recorder", qos: .utility)
+    private let ciContext = CIContext(options: [.cacheIntermediates: false])
+    private let stateLock = NSLock()
+
+    // Protected by stateLock (handed off from @MainActor).
+    private var frontApp: String = ""
+    private var frontBundleId: String = ""
+    private var frontPid: pid_t = 0
+    private var frontWindow: String = ""
+    private var frontWindowID: CGWindowID = 0
+    private var frontWindowFrame: CGRect?
+    private var frontSecureRects: [CGRect] = []
+    private var frontSecureCoverage: AXHelper.SecureFieldScanResult.Coverage = .missingRoot
+    private var frontSecureInput: Bool = false
+    private var frontBlocked: Bool = false
+    private var frontTerminal: Bool = false
+    private var maxScreens: Int = 12
+    private var ownPorts: [Int] = [8787, 5173]
+    private var latestTextByApp: [String: (bundleId: String, text: String)] = [:]
+    private var _bufferedCount: Int = 0
+    private var activeTasks: [UUID: Task<Void, Never>] = [:]
+
+    // Mutated exclusively on `queue`.
+    private var stream: SCStream?
+    private var streamTarget: RecorderWindowTarget?
+    private var streamWindowFrame: CGRect?
+    private var streamWindowID: CGWindowID = 0
+    private var streamRetryCount: Int = 0
+    private var hadInputSinceLastKeep: Bool = false
+    private var focusGeneration: UInt64 = 0
+    private var startTaskToken: UInt64 = 0
+
+    private func isSecureInputCached() -> Bool {
+        stateLock.withLock { frontSecureInput }
+    }
+
+    private func untrackTask(_ id: UUID) {
+        stateLock.withLock { _ = activeTasks.removeValue(forKey: id) }
+    }
+
+    var activeTaskCount: Int {
+        stateLock.withLock { activeTasks.count }
+    }
+
+    private func currentTargetLocked() -> RecorderWindowTarget? {
+        let unswitchWindow = NativeGuardrails.isUnswitchWindowTitle(frontWindow, ownPorts: ownPorts)
+        return RecorderWindowTarget(
+            bundle: frontBundleId,
+            title: frontWindow,
+            frame: frontWindowFrame,
+            restricted: frontBlocked || frontTerminal || frontSecureCoverage != .complete || frontSecureInput || unswitchWindow,
+            generation: focusGeneration
+        )
+    }
+
+    private func currentTarget() -> RecorderWindowTarget? {
+        stateLock.withLock { currentTargetLocked() }
+    }
+    private var startTask: Task<Void, Never>?
+    private var restartWork: DispatchWorkItem?
+    private var running = false
+    private var permanentlyStopped = false
+    private var kept: [StoredScreen] = []
+    private var pending: PendingFrame?
+    private var latestRedacted: (image: CGImage, app: String, bundleId: String, window: String, target: RecorderWindowTarget, secureRects: [CGRect], secureCoverage: AXHelper.SecureFieldScanResult.Coverage, cropOrigin: CGPoint, pixelScale: CGFloat)?
+    private var settleWork: DispatchWorkItem?
+
+    private let maxAgeSeconds: TimeInterval = 600 // 10 minutes RAM-only retention.
+
+    func updateFrontmost(
+        app: String,
+        bundleId: String,
+        pid: pid_t = 0,
+        window: String,
+        windowID: CGWindowID = 0,
+        frame: CGRect?,
+        secureRects: [CGRect],
+        secureCoverage: AXHelper.SecureFieldScanResult.Coverage = .complete,
+        secureInput: Bool = false,
+        blocked: Bool,
+        terminal: Bool
+    ) {
+        stateLock.withLock {
+            if frontPid != pid || frontBundleId != bundleId || frontWindow != window || frontWindowID != windowID ||
+                frontWindowFrame?.integral != frame?.integral || frontBlocked != blocked || frontTerminal != terminal ||
+                frontSecureRects != secureRects || frontSecureCoverage != secureCoverage || frontSecureInput != secureInput {
+                focusGeneration &+= 1
+            }
+            frontApp = app
+            frontBundleId = bundleId
+            frontPid = pid
+            frontWindow = window
+            frontWindowID = windowID
+            frontWindowFrame = frame
+            frontSecureRects = secureRects
+            frontSecureCoverage = secureCoverage
+            frontSecureInput = secureInput
+            frontBlocked = blocked
+            frontTerminal = terminal
+        }
+        queue.async { [weak self] in
+            guard let self, self.running else { return }
+            let (nextTarget, nextWindowID) = self.stateLock.withLock {
+                (self.currentTargetLocked(), self.frontWindowID)
+            }
+            if nextTarget == self.streamTarget { return }
+            // Flush any verified unsettled frame from the immediately preceding window before dropping it.
+            if let prior = self.pending, prior.target == self.streamTarget {
+                self.flushPending(force: true, verifiedTarget: prior.target)
+            }
+            self.pending = nil
+            self.latestRedacted = nil
+            self.settleWork?.cancel()
+            guard let next = nextTarget else {
+                // Immediately stop streaming when focus moves to a blocked app, terminal, or Unswitch window.
+                self.restartWork?.cancel()
+                self.restartWork = nil
+                self.hadInputSinceLastKeep = false
+                let old = self.stream
+                self.stream = nil
+                self.streamTarget = nil
+                self.streamWindowFrame = nil
+                self.streamWindowID = 0
+                self.streamRetryCount = 0
+                self.startTaskToken &+= 1
+                self.startTask?.cancel()
+                self.startTask = nil
+                if let old {
+                    self.launchTrackedTask { [weak self] in await self?.teardownStream(old) }
+                }
+                return
+            }
+            // Keep the active SCStream running when only the title or generation updates on the same window
+            // (e.g. Excel editing state, browser tab switches outside Unswitch, or focus rects).
+            if self.stream != nil,
+               self.streamWindowID != 0,
+               self.streamWindowID == nextWindowID,
+               let oldTarget = self.streamTarget,
+               oldTarget.bundle == next.bundle,
+               let liveFrame = self.streamWindowFrame,
+               Self.framesClose(liveFrame, next.frame, tol: 6) {
+                self.streamTarget = next
+                return
+            }
+            self.hadInputSinceLastKeep = false
+            self.streamRetryCount = 0
+            self.restartWork?.cancel()
+            self.restartWork = nil
+            self.startStreamIfNeeded()
+        }
+    }
+
+    func launchTrackedTask(_ body: @escaping @Sendable () async -> Void) {
+        let id = UUID()
+        // Create and register the Task under stateLock so a fast-finishing task's defer untrackTask(id)
+        // can never run before activeTasks[id] is inserted.
+        stateLock.withLock {
+            let task = Task { [weak self] in
+                defer { self?.untrackTask(id) }
+                await body()
+            }
+            activeTasks[id] = task
+        }
+    }
+
+    private func updateBufferedCount() {
+        let count = kept.count
+        stateLock.withLock { _bufferedCount = count }
+    }
+
+    func purgeBlocked(extra: [String]) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.kept.removeAll { s in
+                NativeGuardrails.isBlocked(s.bundleId, appName: s.app, extra: extra)
+            }
+            self.updateBufferedCount()
+            if let p = self.pending, NativeGuardrails.isBlocked(p.bundleId, appName: p.app, extra: extra) {
+                self.pending = nil
+            }
+            if let r = self.latestRedacted, NativeGuardrails.isBlocked(r.bundleId, appName: r.app, extra: extra) {
+                self.latestRedacted = nil
+            }
+            self.stateLock.withLock {
+                for (app, cached) in Array(self.latestTextByApp) {
+                    if NativeGuardrails.isBlocked(cached.bundleId, appName: app, extra: extra) {
+                        self.latestTextByApp.removeValue(forKey: app)
+                    }
+                }
+            }
+        }
+    }
+
+    func setMaxScreens(_ count: Int) {
+        let clamped = min(20, max(6, count))
+        stateLock.withLock { maxScreens = clamped }
+    }
+
+    func setOwnPorts(_ ports: [Int]) {
+        stateLock.withLock { ownPorts = ports }
+    }
+
+    func latestText(forApp app: String) -> String {
+        stateLock.withLock { latestTextByApp[app]?.text ?? "" }
+    }
+
+    var bufferedCount: Int {
+        stateLock.withLock { _bufferedCount }
+    }
+
+    func start() {
+        queue.async { [weak self] in
+            guard let self, !self.running, !self.permanentlyStopped else { return }
+            self.running = true
+            self.startStreamIfNeeded()
+        }
+    }
+
+    func stop(clearBuffer: Bool = true) {
+        Task { [weak self] in
+            await self?.stopAndAwait(clearBuffer: clearBuffer)
+        }
+    }
+
+    /**
+     * Cleanly awaits any in-flight `SCStream.startCapture()`, calls `SCStream.stopCapture()`, and
+     * removes the stream output so macOS `replayd` and Control Center immediately dismiss the
+     * Screen Sharing / Screen Recording menu-bar indicator without leaking a zombie session.
+     */
+    func stopAndAwait(clearBuffer: Bool = true, final: Bool = false) async {
+        let (oldStream, pendingStart): (SCStream?, Task<Void, Never>?) = await withCheckedContinuation { cont in
+            queue.async { [weak self] in
+                guard let self else { return cont.resume(returning: (nil, nil)) }
+                self.running = false
+                if final { self.permanentlyStopped = true }
+                self.restartWork?.cancel()
+                self.restartWork = nil
+                self.settleWork?.cancel()
+                self.settleWork = nil
+                self.pending = nil
+                self.latestRedacted = nil
+                if clearBuffer {
+                    self.kept.removeAll()
+                    self.updateBufferedCount()
+                    self.stateLock.withLock { self.latestTextByApp.removeAll() }
+                }
+                let old = self.stream
+                self.stream = nil
+                self.streamTarget = nil
+                self.streamWindowFrame = nil
+                self.streamWindowID = 0
+                self.streamRetryCount = 0
+                self.hadInputSinceLastKeep = false
+                self.startTaskToken &+= 1
+                let task = self.startTask
+                self.startTask = nil
+                task?.cancel()
+                cont.resume(returning: (old, task))
+            }
+        }
+
+        // Wait for any in-flight startStreamIfNeeded() task so a late-arriving SCStream finishes
+        // registering with replayd and is explicitly stopped rather than disconnected mid-handshake.
+        if let pendingStart {
+            await pendingStart.value
+        }
+
+        await teardownStream(oldStream)
+
+        // Drain all tracked background start/teardown tasks (including cancelled tasks from rapid switches).
+        while true {
+            let entries = stateLock.withLock { Array(activeTasks) }
+            if entries.isEmpty { break }
+            for (id, t) in entries {
+                if final { t.cancel() }
+                await t.value
+                untrackTask(id)
+            }
+        }
+
+        // Drain any stream that may have raced into `self.stream` right before cancellation settled.
+        // Never tear down a newly started stream if a subsequent start() resumed `self.running`.
+        let straggler: SCStream? = await withCheckedContinuation { cont in
+            queue.async { [weak self] in
+                guard let self else { return cont.resume(returning: nil) }
+                if self.running && !final { return cont.resume(returning: nil) }
+                let extra = self.stream
+                self.stream = nil
+                self.streamTarget = nil
+                self.streamWindowFrame = nil
+                self.streamWindowID = 0
+                self.streamRetryCount = 0
+                self.hadInputSinceLastKeep = false
+                cont.resume(returning: extra)
+            }
+        }
+        await teardownStream(straggler)
+    }
+
+    private func teardownStream(_ target: SCStream?) async {
+        guard let target else { return }
+        try? await target.stopCapture()
+        try? target.removeStreamOutput(self, type: .screen)
+    }
+
+    func forget(seconds: Int) {
+        Task { [weak self] in
+            await self?.forgetAndAwait(seconds: seconds)
+        }
+    }
+
+    func forgetAndAwait(seconds: Int) async {
+        stateLock.withLock { latestTextByApp.removeAll() }
+        let clamped = min(max(seconds, 0), 86_400)
+        let cutoff = Date().addingTimeInterval(-TimeInterval(clamped))
+        await withCheckedContinuation { cont in
+            queue.async { [weak self] in
+                guard let self else { return cont.resume() }
+                self.kept.removeAll { $0.time >= cutoff }
+                self.updateBufferedCount()
+                self.pending = nil
+                self.latestRedacted = nil
+                self.settleWork?.cancel()
+                cont.resume()
+            }
+        }
+    }
+
+    /** Pre-input trigger: captures what the user was viewing before a keypress mutates the screen. */
+    func noteInput() {
+        queue.async { [weak self] in
+            guard let self, self.running else { return }
+            self.hadInputSinceLastKeep = true
+            self.flushPending(force: false)
+        }
+    }
+
+    /** Click trigger: records a redacted keyframe with a non-secure click indicator. */
+    func noteClick(at point: CGPoint) {
+        queue.async { [weak self] in
+            guard let self, self.running,
+                  let target = self.currentTarget(),
+                  !self.isSecureInputCached() else { return }
+            let clickFrame = self.streamWindowFrame ?? target.frame
+            let secureRects = self.stateLock.withLock { self.frontSecureRects }
+            guard Self.isSafeClickPoint(point, in: clickFrame, secureRects: secureRects) else {
+                // Never capture or mark clicks inside or near secure password fields.
+                self.flushPending(force: false)
+                return
+            }
+            if let pending = self.pending, pending.target == target {
+                self.flushPending(force: true, trigger: "click", clickPoint: point)
+                return
+            }
+            guard let cached = self.latestRedacted, cached.target == target else { return }
+            let normX = min(1.0, max(0.0, Double((point.x - clickFrame.origin.x) / max(1, clickFrame.width))))
+            let normY = min(1.0, max(0.0, Double((point.y - clickFrame.origin.y) / max(1, clickFrame.height))))
+            let annotated = Self.renderAnnotatedKeyframe(
+                base: cached.image,
+                secureRects: cached.secureRects,
+                cropOrigin: cached.cropOrigin,
+                pixelScale: cached.pixelScale,
+                clickPoint: point
+            ) ?? cached.image
+            let jpeg = self.encodeJPEG(cgImage: annotated, maxSide: 1024, quality: 0.65)
+            let normWindow = cached.window.lowercased().replacingOccurrences(of: #"\d+"#, with: "#", options: .regularExpression)
+            let winKey = "\(cached.bundleId)|\(normWindow)"
+            let lastSameWindow = self.kept.last?.windowKey == winKey ? self.kept.last : nil
+            let ocrText = lastSameWindow?.text ?? self.recognizeText(cgImage: cached.image)
+            let lines = lastSameWindow?.lineSet ?? Set(ocrText.split(separator: "\n").map { String($0).trimmingCharacters(in: .whitespaces).lowercased() }.filter { $0.count >= 2 })
+            let sig = lastSameWindow?.signature ?? []
+
+            guard self.running, target == self.currentTarget(), !self.isSecureInputCached() else { return }
+            let entry = StoredScreen(
+                time: Date(),
+                app: cached.app,
+                bundleId: cached.bundleId,
+                window: cached.window,
+                windowKey: winKey,
+                text: ocrText,
+                lineSet: lines,
+                signature: sig,
+                jpegData: jpeg,
+                trigger: "click",
+                clickPoint: CGPoint(x: normX, y: normY)
+            )
+            self.appendOrMergeStoredScreen(entry)
+            self.trim()
+        }
+    }
+
+    /** On-demand snapshot flush when the user triggers Fast-Forward. */
+    func snapshotEpisode(completion: @escaping @Sendable ([RecordedScreenDTO]) -> Void) {
+        queue.async { [weak self] in
+            guard let self else { return completion([]) }
+            self.flushPending(force: true, trigger: "final")
+            self.trim()
+            let selected = Self.selectKeyframeIndices(
+                triggers: self.kept.map(\.trigger),
+                windowKeys: self.kept.map(\.windowKey),
+                hasImage: self.kept.map { $0.jpegData != nil },
+                maxCount: 6
+            )
+            let dtos = self.kept.enumerated().map { idx, s in
+                let includeImage = selected.contains(idx)
+                return RecordedScreenDTO(
+                    time: Int64(s.time.timeIntervalSince1970 * 1000),
+                    app: s.app,
+                    bundleId: s.bundleId,
+                    window: s.window,
+                    text: s.text,
+                    keyframeJpegBase64: includeImage ? s.jpegData?.base64EncodedString() : nil,
+                    keyframeTrigger: includeImage ? s.trigger : nil,
+                    clickX: includeImage ? s.clickPoint.map { Double($0.x) } : nil,
+                    clickY: includeImage ? s.clickPoint.map { Double($0.y) } : nil
+                )
+            }
+            completion(dtos)
+        }
+    }
+
+    /**
+     * Encodes one redacted screenshot of the frontmost window from the active observation stream,
+     * naming the exact app and window it shows. Never performs a silent one-shot screen capture
+     * when observation is inactive. Declines (nil) when a blocked app or terminal is in front,
+     * Secure Input is on, or no verified live observation frame is available.
+     */
+    func captureRedactedFrontmostJPEG(maxSide: Int = 1280, completion: @escaping @Sendable (RedactedCapture?) -> Void) {
+        guard let target = currentTarget(), !isSecureInputCached() else { return completion(nil) }
+        let frontWid = stateLock.withLock { frontWindowID }
+        queue.async { [weak self] in
+            guard let self, self.running, target == self.currentTarget(), !self.isSecureInputCached() else {
+                return completion(nil)
+            }
+            let effectiveWid = self.streamWindowID != 0 ? self.streamWindowID : frontWid
+            let effectiveBounds = self.streamWindowFrame ?? target.frame
+            if let frame = self.pending, frame.target == target,
+               let jpeg = self.encodeRedactedJPEG(from: frame, maxSide: maxSide, quality: 0.72),
+               target == self.currentTarget(), !self.isSecureInputCached() {
+                let dims = Self.jpegPixelDimensions(jpeg) ?? (width: Int(frame.image.extent.width), height: Int(frame.image.extent.height))
+                completion(RedactedCapture(
+                    jpegBase64: jpeg.base64EncodedString(),
+                    app: frame.app,
+                    bundleId: target.bundle,
+                    window: target.title,
+                    windowId: effectiveWid,
+                    bounds: effectiveBounds,
+                    imageWidth: dims.width,
+                    imageHeight: dims.height
+                ))
+                return
+            }
+            if let cached = self.latestRedacted, cached.target == target,
+               cached.secureCoverage == .complete,
+               let jpeg = self.encodeJPEG(cgImage: cached.image, maxSide: maxSide, quality: 0.72),
+               target == self.currentTarget(), !self.isSecureInputCached() {
+                let dims = Self.jpegPixelDimensions(jpeg) ?? (width: cached.image.width, height: cached.image.height)
+                completion(RedactedCapture(
+                    jpegBase64: jpeg.base64EncodedString(),
+                    app: cached.app,
+                    bundleId: target.bundle,
+                    window: target.title,
+                    windowId: effectiveWid,
+                    bounds: effectiveBounds,
+                    imageWidth: dims.width,
+                    imageHeight: dims.height
+                ))
+                return
+            }
+            completion(nil)
+        }
+    }
+
+    /**
+     * On-demand RAM-only single-window screenshot for Computer Use using ScreenCaptureKit,
+     * independent of whether passive Fast-Forward observation is running.
+     * Enforces Screen Recording permission, Secure Input, blocked apps/terminals, Unswitch window
+     * protection, and `AXSecureTextField` black-box redaction before returning any pixels.
+     */
+    func captureWindowScreenshot(
+        windowID: CGWindowID?,
+        expectedBundleId: String?,
+        expectedApp: String?,
+        maxSide: Int = 1600,
+        extraBlocked: [String],
+        ownPorts: [Int],
+        completion: @escaping @Sendable (WindowScreenshotResult) -> Void
+    ) {
+        guard CGPreflightScreenCaptureAccess() else {
+            completion(.error(
+                code: "PERM_DENIED",
+                message: "Screen Recording permission is not granted in System Settings → Privacy & Security → Screen Recording."
+            ))
+            return
+        }
+        guard !NativeGuardrails.isSecureInputEnabled() else {
+            completion(.error(
+                code: "SECURE_INPUT",
+                message: "Secure Input is active, so no screenshot was captured."
+            ))
+            return
+        }
+        let clampedMax = CGFloat(min(max(maxSide, 64), 2048))
+        let frontSnapshot = stateLock.withLock {
+            (target: currentTargetLocked(), pid: frontPid, windowID: frontWindowID)
+        }
+        let selfPid = ProcessInfo.processInfo.processIdentifier
+
+        launchTrackedTask { [weak self] in
+            guard let self else {
+                completion(.error(code: "CANCELLED", message: "The native observer stopped."))
+                return
+            }
+            do {
+                let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+                let chosen: SCWindow?
+                if let wid = windowID, wid != 0 {
+                    chosen = content.windows.first(where: { $0.windowID == wid })
+                    guard let win = chosen else {
+                        completion(.error(code: "WINDOW_NOT_FOUND", message: "The target window could not be found on screen."))
+                        return
+                    }
+                    let actualBundle = (win.owningApplication?.bundleIdentifier ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    if let expectedBid = expectedBundleId?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                       !expectedBid.isEmpty,
+                       !actualBundle.isEmpty,
+                       actualBundle != expectedBid {
+                        completion(.error(code: "WINDOW_MISMATCH", message: "The target window belongs to a different application."))
+                        return
+                    }
+                } else {
+                    let candidates = content.windows.map(CandidateWindow.init)
+                    var matchedWin: SCWindow?
+                    if let target = frontSnapshot.target,
+                       let matched = Self.matchShareableWindow(
+                        target: target,
+                        targetPid: frontSnapshot.pid,
+                        targetWindowID: frontSnapshot.windowID,
+                        selfPid: selfPid,
+                        ownPorts: ownPorts,
+                        candidates: candidates
+                       ),
+                       (expectedBundleId == nil || matched.bundleId.lowercased() == expectedBundleId!.lowercased()) {
+                        matchedWin = content.windows.first(where: { $0.windowID == matched.windowID })
+                    }
+                    if matchedWin == nil, expectedBundleId != nil || expectedApp != nil {
+                        let expBid = expectedBundleId?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+                        let expApp = expectedApp?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+                        let matching = content.windows.filter { w in
+                            let pid = w.owningApplication?.processID ?? 0
+                            guard pid != selfPid, w.windowLayer == 0, w.frame.width >= 40, w.frame.height >= 40 else { return false }
+                            let bid = (w.owningApplication?.bundleIdentifier ?? "").lowercased()
+                            let app = (w.owningApplication?.applicationName ?? "").lowercased()
+                            if !expBid.isEmpty && !bid.isEmpty { return bid == expBid }
+                            if !expApp.isEmpty { return app == expApp }
+                            return false
+                        }
+                        matchedWin = matching.max(by: { ($0.frame.width * $0.frame.height) < ($1.frame.width * $1.frame.height) })
+                    }
+                    guard let resolved = matchedWin else {
+                        completion(.error(code: "WINDOW_NOT_FOUND", message: "The target window could not be matched on screen."))
+                        return
+                    }
+                    chosen = resolved
+                }
+
+                guard let scWin = chosen else {
+                    completion(.error(code: "WINDOW_NOT_FOUND", message: "The target window could not be found on screen."))
+                    return
+                }
+                let pid = scWin.owningApplication?.processID ?? 0
+                let bundleId = (scWin.owningApplication?.bundleIdentifier ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let appName = (scWin.owningApplication?.applicationName ?? expectedApp ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let title = (scWin.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+
+                if pid == selfPid ||
+                    NativeGuardrails.isBlocked(bundleId, appName: appName, extra: extraBlocked) ||
+                    NativeGuardrails.isTerminal(bundleId) {
+                    completion(.error(code: "BLOCKED", message: "Access to this application is blocked for security and privacy."))
+                    return
+                }
+                if NativeGuardrails.isUnswitchWindowTitle(title, ownPorts: ownPorts) {
+                    completion(.error(code: "UNSWITCH_WINDOW", message: "Computer Use cannot capture Unswitch's own window."))
+                    return
+                }
+
+                let logicalFrame = scWin.frame
+                let logicalW = logicalFrame.width
+                let logicalH = logicalFrame.height
+                guard logicalW.isFinite, logicalH.isFinite, logicalW >= 4, logicalH >= 4 else {
+                    completion(.error(code: "WINDOW_TOO_SMALL", message: "The target window is too small or minimized to capture."))
+                    return
+                }
+
+                guard !NativeGuardrails.isSecureInputEnabled() else {
+                    completion(.error(code: "SECURE_INPUT", message: "Secure Input is active, so no screenshot was captured."))
+                    return
+                }
+
+                AXHelper.enableRendererAccessibility(pid: pid, bundleId: bundleId)
+                let scan = AXHelper.collectSecureFieldRects(pid: pid, windowTitle: title, windowFrame: logicalFrame)
+                switch scan.coverage {
+                case .complete:
+                    break
+                case .unreadableSecureBounds:
+                    completion(.error(code: "SECURE_FIELD", message: "A password field in this window could not be redacted, so the screenshot was discarded."))
+                    return
+                case .ambiguousWindow:
+                    completion(.error(code: "REDACTION_AMBIGUOUS", message: "Multiple matching windows could not be separated for password redaction, so the screenshot was discarded."))
+                    return
+                case .missingRoot, .budgetExceeded, .depthExceeded, .childrenTruncated, .accessibilityUnavailable:
+                    completion(.error(
+                        code: "REDACTION_INCOMPLETE",
+                        message: "Password redaction coverage could not be verified (\(scan.coverage.rawValue)), so the screenshot was discarded."
+                    ))
+                    return
+                }
+
+                let scale = min(2.0, clampedMax / max(logicalW, logicalH))
+                let outW = max(1, Int((logicalW * scale).rounded(.down)))
+                let outH = max(1, Int((logicalH * scale).rounded(.down)))
+
+                let filter = SCContentFilter(desktopIndependentWindow: scWin)
+                let cfg = SCStreamConfiguration()
+                cfg.ignoreShadowsSingleWindow = true
+                cfg.width = outW
+                cfg.height = outH
+                cfg.scalesToFit = true
+                cfg.showsCursor = false
+                cfg.capturesAudio = false
+                cfg.pixelFormat = kCVPixelFormatType_32BGRA
+
+                let rawImage: CGImage
+                if #available(macOS 14.0, *) {
+                    rawImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
+                } else {
+                    completion(.error(code: "UNSUPPORTED", message: "On-demand ScreenCaptureKit capture requires macOS 14 or later."))
+                    return
+                }
+
+                guard !NativeGuardrails.isSecureInputEnabled() else {
+                    completion(.error(code: "SECURE_INPUT", message: "Secure Input became active during capture, so the screenshot was discarded."))
+                    return
+                }
+
+                let scaleX = CGFloat(rawImage.width) / max(1, logicalW)
+                let scaleY = CGFloat(rawImage.height) / max(1, logicalH)
+                guard let redacted = self.redactCGImage(
+                    rawImage,
+                    secureRects: scan.rects,
+                    coverage: scan.coverage,
+                    cropOrigin: logicalFrame.origin,
+                    pixelScaleX: scaleX,
+                    pixelScaleY: scaleY
+                ),
+                let jpeg = self.encodeJPEG(cgImage: redacted, maxSide: Int(clampedMax), quality: 0.84) else {
+                    completion(.error(code: "CAPTURE_FAILED", message: "Could not encode the captured screenshot."))
+                    return
+                }
+                let dims = Self.jpegPixelDimensions(jpeg) ?? (width: redacted.width, height: redacted.height)
+                completion(.ok(RedactedCapture(
+                    jpegBase64: jpeg.base64EncodedString(),
+                    app: appName.isEmpty ? "Unknown" : appName,
+                    bundleId: bundleId,
+                    window: title,
+                    windowId: scWin.windowID,
+                    bounds: logicalFrame,
+                    imageWidth: dims.width,
+                    imageHeight: dims.height
+                )))
+            } catch {
+                completion(.error(
+                    code: "CAPTURE_FAILED",
+                    message: "Could not capture the target window screenshot: \(error.localizedDescription)"
+                ))
+            }
+        }
+    }
+
+    struct CandidateWindow: Equatable {
+        let windowID: CGWindowID
+        let bundleId: String
+        let pid: pid_t
+        let title: String
+        let frame: CGRect
+        let layer: Int
+    }
+
+    static func framesClose(_ a: CGRect, _ b: CGRect, tol: CGFloat = 6) -> Bool {
+        abs(a.origin.x - b.origin.x) <= tol &&
+        abs(a.origin.y - b.origin.y) <= tol &&
+        abs(a.size.width - b.size.width) <= tol &&
+        abs(a.size.height - b.size.height) <= tol
+    }
+
+    static func matchShareableWindow(
+        target: RecorderWindowTarget,
+        targetPid: pid_t,
+        targetWindowID: CGWindowID,
+        selfPid: pid_t,
+        ownPorts: [Int],
+        candidates: [CandidateWindow]
+    ) -> CandidateWindow? {
+        let isBrowser = NativeGuardrails.isBrowser(target.bundle)
+        let targetBundleLower = target.bundle.lowercased()
+        let eligible = candidates.filter { c in
+            let bundleMatches = c.bundleId.lowercased() == targetBundleLower ||
+                (targetPid > 0 && c.pid == targetPid && c.bundleId.isEmpty)
+            guard bundleMatches,
+                  targetPid <= 0 || c.pid == targetPid,
+                  c.pid != selfPid,
+                  c.layer == 0,
+                  c.frame.width >= 240, c.frame.height >= 160,
+                  !NativeGuardrails.isUnswitchWindowTitle(c.title, ownPorts: ownPorts) else {
+                return false
+            }
+            if isBrowser && c.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return false
+            }
+            return true
+        }
+
+        if targetWindowID != 0, let byID = eligible.first(where: { $0.windowID == targetWindowID }) {
+            return byID
+        }
+
+        let exact = eligible.filter { $0.frame.integral == target.frame && $0.title == target.title }
+        if exact.count == 1 { return exact[0] }
+
+        let closeExactTitle = eligible.filter { framesClose($0.frame.integral, target.frame, tol: 6) && $0.title == target.title }
+        if closeExactTitle.count == 1 { return closeExactTitle[0] }
+
+        let closeFrame = eligible.filter { framesClose($0.frame.integral, target.frame, tol: 6) }
+        if closeFrame.count == 1 { return closeFrame[0] }
+        if closeFrame.count > 1 {
+            let normTarget = target.title.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !normTarget.isEmpty {
+                let titleMatched = closeFrame.filter {
+                    let normCand = $0.title.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    return !normCand.isEmpty && (normCand == normTarget || normCand.contains(normTarget) || normTarget.contains(normCand))
+                }
+                if titleMatched.count == 1 { return titleMatched[0] }
+            }
+        }
+
+        if !isBrowser && eligible.count == 1 {
+            return eligible[0]
+        }
+
+        let exactTitle = eligible.filter { $0.title == target.title }
+        if exactTitle.count == 1 { return exactTitle[0] }
+
+        return nil
+    }
+
+    private func startStreamIfNeeded() {
+        guard running && !permanentlyStopped else { return }
+        guard CGPreflightScreenCaptureAccess() else { return }
+        guard startTask == nil else { return }
+
+        startTaskToken &+= 1
+        let token = startTaskToken
+        let taskId = UUID()
+        let task: Task<Void, Never> = stateLock.withLock {
+            let created = Task { [weak self] in
+                defer { self?.untrackTask(taskId) }
+                guard let self else { return }
+                var attemptedTarget: RecorderWindowTarget? = nil
+                var attached = false
+                defer {
+                    self.queue.async { [weak self] in
+                        guard let self, self.startTaskToken == token else { return }
+                        self.startTask = nil
+                        if self.running && !self.permanentlyStopped,
+                           let desired = self.currentTarget(),
+                           desired != self.streamTarget {
+                            if desired != attemptedTarget {
+                                self.streamRetryCount = 0
+                                self.startStreamIfNeeded()
+                            } else if !attached && self.streamRetryCount < 3 {
+                                self.streamRetryCount += 1
+                                let delay = 0.35 * Double(self.streamRetryCount)
+                                self.restartWork?.cancel()
+                                let work = DispatchWorkItem { [weak self] in
+                                    self?.restartWork = nil
+                                    self?.startStreamIfNeeded()
+                                }
+                                self.restartWork = work
+                                self.queue.asyncAfter(deadline: .now() + delay, execute: work)
+                            }
+                        }
+                    }
+                }
+                do {
+                    let snapshot = self.stateLock.withLock {
+                        (target: self.currentTargetLocked(), pid: self.frontPid, windowID: self.frontWindowID, ownPorts: self.ownPorts)
+                    }
+                    guard let target = snapshot.target else { return }
+                    attemptedTarget = target
+                    let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                    if Task.isCancelled || self.currentTarget() != target { return }
+
+                    let candidates = content.windows.map(CandidateWindow.init)
+                    guard let matched = Self.matchShareableWindow(
+                        target: target,
+                        targetPid: snapshot.pid,
+                        targetWindowID: snapshot.windowID,
+                        selfPid: ProcessInfo.processInfo.processIdentifier,
+                        ownPorts: snapshot.ownPorts,
+                        candidates: candidates
+                    ),
+                    let window = content.windows.first(where: { $0.windowID == matched.windowID }) else { return }
+
+                    let windowFrame = window.frame.integral
+                    guard windowFrame.width >= 240, windowFrame.height >= 160 else { return }
+                    let filter = SCContentFilter(desktopIndependentWindow: window)
+                    let cfg = SCStreamConfiguration()
+                    cfg.ignoreShadowsSingleWindow = true
+                    let scale = min(2, max(1, Int(filter.pointPixelScale)))
+                    cfg.width = Int(windowFrame.width) * scale
+                    cfg.height = Int(windowFrame.height) * scale
+                    cfg.minimumFrameInterval = CMTime(value: 1, timescale: 2) // 2 fps max
+                    cfg.pixelFormat = kCVPixelFormatType_32BGRA
+                    cfg.showsCursor = false
+                    cfg.queueDepth = 3
+
+                    let newStream = SCStream(filter: filter, configuration: cfg, delegate: self)
+                    try newStream.addStreamOutput(self, type: .screen, sampleHandlerQueue: self.queue)
+                    if Task.isCancelled {
+                        try? newStream.removeStreamOutput(self, type: .screen)
+                        return
+                    }
+                    try await newStream.startCapture()
+
+                    let previousOrAbort: (aborted: Bool, previous: SCStream?) = await withCheckedContinuation { cont in
+                        self.queue.async {
+                            if !self.running || self.permanentlyStopped || Task.isCancelled || self.currentTarget() != target {
+                                cont.resume(returning: (true, nil))
+                                return
+                            }
+                            let previous = self.stream
+                            self.stream = newStream
+                            self.streamTarget = target
+                            self.streamWindowFrame = windowFrame
+                            self.streamWindowID = window.windowID
+                            self.streamRetryCount = 0
+                            cont.resume(returning: (false, previous))
+                        }
+                    }
+                    if previousOrAbort.aborted {
+                        await self.teardownStream(newStream)
+                    } else {
+                        attached = true
+                        await self.teardownStream(previousOrAbort.previous)
+                    }
+                } catch {
+                    // Screen Recording unavailable, denied, or cancelled during debounce; stay quiet and allow bounded retry.
+                }
+            }
+            activeTasks[taskId] = created
+            return created
+        }
+        startTask = task
+    }
+
+    // MARK: - SCStreamOutput
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, running, self.stream === stream,
+              let target = streamTarget, target == currentTarget() else { return }
+        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+              let statusRaw = attachments.first?[.status] as? Int,
+              let status = SCFrameStatus(rawValue: statusRaw),
+              status == .complete else {
+            return
+        }
+
+        let ctx = stateLock.withLock {
+            (frontApp, frontBundleId, frontWindow, frontWindowFrame, frontSecureRects, frontBlocked, frontTerminal, frontSecureCoverage, ownPorts, frontSecureInput)
+        }
+        if ctx.5 || ctx.6 || ctx.7 != .complete || ctx.9 || NativeGuardrails.isUnswitchWindowTitle(ctx.2, ownPorts: ctx.8) {
+            pending = nil
+            latestRedacted = nil
+            settleWork?.cancel()
+            return
+        }
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+
+        guard ctx.1 == target.bundle, ctx.2 == target.title, ctx.3?.integral == target.frame else { return }
+        let captureFrame = streamWindowFrame ?? target.frame
+        let cropped = CIImage(cvPixelBuffer: pixelBuffer)
+        let scale = cropped.extent.width / max(1, captureFrame.width)
+        guard scale > 0, abs(cropped.extent.height - scale * captureFrame.height) <= max(4.0, scale * 2.0) else { return }
+        let cropOrigin = captureFrame.origin
+        guard let sig = thumbnailSignature(cropped) else { return }
+        let normWindow = ctx.2.lowercased().replacingOccurrences(of: #"\d+"#, with: "#", options: .regularExpression)
+        let winKey = "\(ctx.1)|\(normWindow)"
+
+        pending = PendingFrame(
+            image: cropped,
+            signature: sig,
+            app: ctx.0.isEmpty ? "Unknown" : ctx.0,
+            bundleId: ctx.1,
+            window: ctx.2,
+            windowKey: winKey,
+            secureRects: ctx.4,
+            secureCoverage: ctx.7,
+            cropOrigin: cropOrigin,
+            pixelScale: scale,
+            time: Date(),
+            target: target
+        )
+
+        settleWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.flushPending(force: false)
+        }
+        settleWork = work
+        queue.asyncAfter(deadline: .now() + 0.7, execute: work)
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            if self.stream === stream {
+                self.stream = nil
+                self.streamTarget = nil
+                self.streamWindowFrame = nil
+                self.streamWindowID = 0
+            }
+            if self.running && !self.permanentlyStopped {
+                self.restartWork?.cancel()
+                let work = DispatchWorkItem { [weak self] in
+                    self?.restartWork = nil
+                    self?.startStreamIfNeeded()
+                }
+                self.restartWork = work
+                self.queue.asyncAfter(deadline: .now() + 5.0, execute: work)
+            }
+        }
+    }
+
+    private func flushPending(force: Bool, verifiedTarget: RecorderWindowTarget? = nil, trigger: String? = nil, clickPoint: CGPoint? = nil) {
+        settleWork?.cancel()
+        guard let frame = pending else { return }
+        pending = nil
+
+        let expectedTarget = verifiedTarget ?? currentTarget()
+        guard let expectedTarget, frame.target == expectedTarget, !isSecureInputCached() else { return }
+        let clickFrame = streamWindowFrame ?? frame.target.frame
+        let safeClick: CGPoint? = clickPoint.flatMap { pt in
+            Self.isSafeClickPoint(pt, in: clickFrame, secureRects: frame.secureRects) ? pt : nil
+        }
+        let isClick = (trigger == "click") && safeClick != nil
+        let isFinal = (trigger == "final")
+        if let last = kept.last {
+            if !isClick && abs(frame.time.timeIntervalSince(last.time)) < 0.05 { return }
+            let windowChanged = frame.windowKey != last.windowKey
+            let diff = signatureDiff(frame.signature, last.signature)
+            let accepted = windowChanged || isClick || diff > 0.03 ||
+                ((force || hadInputSinceLastKeep || isFinal) && diff > 0.0005) ||
+                (isFinal && hadInputSinceLastKeep)
+            if !accepted {
+                // Still retain the redacted image for static-window screenshot or click requests if still on the same target.
+                if verifiedTarget == nil, frame.target == currentTarget(), let cgImage = renderRedactedCGImage(frame) {
+                    latestRedacted = (
+                        image: cgImage,
+                        app: frame.app,
+                        bundleId: frame.bundleId,
+                        window: frame.window,
+                        target: frame.target,
+                        secureRects: frame.secureRects,
+                        secureCoverage: frame.secureCoverage,
+                        cropOrigin: frame.cropOrigin,
+                        pixelScale: frame.pixelScale
+                    )
+                }
+                return
+            }
+        }
+
+        guard let cgImage = renderRedactedCGImage(frame) else { return }
+        if verifiedTarget == nil, frame.target == currentTarget(), !isSecureInputCached() {
+            latestRedacted = (
+                image: cgImage,
+                app: frame.app,
+                bundleId: frame.bundleId,
+                window: frame.window,
+                target: frame.target,
+                secureRects: frame.secureRects,
+                secureCoverage: frame.secureCoverage,
+                cropOrigin: frame.cropOrigin,
+                pixelScale: frame.pixelScale
+            )
+        }
+        let ocrText = recognizeText(cgImage: cgImage)
+        let lines = Set(ocrText.split(separator: "\n").map { String($0).trimmingCharacters(in: .whitespaces).lowercased() }.filter { $0.count >= 2 })
+
+        guard (verifiedTarget != nil || frame.target == currentTarget()), !isSecureInputCached() else { return }
+        let resolvedTrigger: String
+        if let trigger {
+            resolvedTrigger = trigger
+        } else if kept.isEmpty {
+            resolvedTrigger = "initial"
+        } else if kept.last?.windowKey != frame.windowKey {
+            resolvedTrigger = "window-switch"
+        } else {
+            resolvedTrigger = "change"
+        }
+
+        let keyframeImage: CGImage
+        let normalizedClick: CGPoint?
+        if let pt = safeClick {
+            keyframeImage = Self.renderAnnotatedKeyframe(
+                base: cgImage,
+                secureRects: frame.secureRects,
+                cropOrigin: frame.cropOrigin,
+                pixelScale: frame.pixelScale,
+                clickPoint: pt
+            ) ?? cgImage
+            let nx = min(1.0, max(0.0, Double((pt.x - clickFrame.origin.x) / max(1, clickFrame.width))))
+            let ny = min(1.0, max(0.0, Double((pt.y - clickFrame.origin.y) / max(1, clickFrame.height))))
+            normalizedClick = CGPoint(x: nx, y: ny)
+        } else {
+            keyframeImage = cgImage
+            normalizedClick = nil
+        }
+        let jpegData = encodeJPEG(cgImage: keyframeImage, maxSide: 1024, quality: 0.65)
+
+        let entry = StoredScreen(
+            time: frame.time,
+            app: frame.app,
+            bundleId: frame.bundleId,
+            window: frame.window,
+            windowKey: frame.windowKey,
+            text: ocrText,
+            lineSet: lines,
+            signature: frame.signature,
+            jpegData: jpegData,
+            trigger: resolvedTrigger,
+            clickPoint: normalizedClick
+        )
+
+        stateLock.withLock {
+            latestTextByApp[frame.app] = (bundleId: frame.bundleId, text: String(ocrText.prefix(2000)))
+        }
+
+        appendOrMergeStoredScreen(entry, diff: kept.last.map { signatureDiff(frame.signature, $0.signature) })
+        hadInputSinceLastKeep = false
+        trim()
+    }
+
+    enum MergeAction: Equatable {
+        case append
+        case replaceLast
+        case drop
+    }
+
+    static func mergeAction(
+        lastWindowKey: String,
+        lastTrigger: String,
+        lastLineSet: Set<String>,
+        lastClickPoint: CGPoint?,
+        nextWindowKey: String,
+        nextTrigger: String,
+        nextLineSet: Set<String>,
+        nextClickPoint: CGPoint?,
+        diff: Double?
+    ) -> MergeAction {
+        guard lastWindowKey == nextWindowKey else { return .append }
+        let linesIdentical = (lastLineSet == nextLineSet)
+        let maxCount = max(lastLineSet.count, nextLineSet.count)
+        let highLineOverlap = maxCount > 0 && Double(lastLineSet.intersection(nextLineSet).count) / Double(maxCount) > 0.95
+        let sameStaticVisual = (diff ?? 0.0) <= 0.03
+
+        if lastTrigger == "click" && nextTrigger == "click" {
+            if !linesIdentical { return .append }
+            if let a = lastClickPoint, let b = nextClickPoint,
+               abs(a.x - b.x) <= 0.025, abs(a.y - b.y) <= 0.025 {
+                return .replaceLast
+            }
+            return .append
+        }
+        if lastTrigger == "click" && nextTrigger != "click" {
+            if !linesIdentical || !sameStaticVisual {
+                return .append
+            }
+            return .drop
+        }
+        if linesIdentical {
+            if highLineOverlap || (nextTrigger == "click" && sameStaticVisual) {
+                return .replaceLast
+            }
+            return .append
+        }
+        // Preserve distinct before/after text on small edits (e.g. changing 1–2 Excel cells in a dense sheet).
+        if lastTrigger == "initial" || nextTrigger == "final" || nextTrigger == "click" {
+            return .append
+        }
+        if highLineOverlap {
+            return .replaceLast
+        }
+        return .append
+    }
+
+    private func appendOrMergeStoredScreen(_ entry: StoredScreen, diff: Double? = nil) {
+        guard let last = kept.last else {
+            kept.append(entry)
+            return
+        }
+        switch Self.mergeAction(
+            lastWindowKey: last.windowKey,
+            lastTrigger: last.trigger,
+            lastLineSet: last.lineSet,
+            lastClickPoint: last.clickPoint,
+            nextWindowKey: entry.windowKey,
+            nextTrigger: entry.trigger,
+            nextLineSet: entry.lineSet,
+            nextClickPoint: entry.clickPoint,
+            diff: diff
+        ) {
+        case .append:
+            kept.append(entry)
+        case .replaceLast:
+            kept[kept.count - 1] = entry
+        case .drop:
+            break
+        }
+    }
+
+    private func trim() {
+        let cutoff = Date().addingTimeInterval(-maxAgeSeconds)
+        kept.removeAll { $0.time < cutoff }
+        let limit = stateLock.withLock { maxScreens }
+        while kept.count > limit {
+            // Smart eviction: if any (app, window) pair holds > 2 slots, evict the 2nd occurrence
+            // of the most crowded window (preserving initial entry + latest state) so noisy typing
+            // never evicts the sole view of a source window.
+            var counts: [String: [Int]] = [:]
+            for (i, s) in kept.enumerated() {
+                counts[s.windowKey, default: []].append(i)
+            }
+            if let crowded = counts.values.filter({ $0.count > 2 }).max(by: { $0.count < $1.count }) {
+                let evictIdx = crowded.dropFirst().dropLast().first(where: { kept[$0].trigger != "click" }) ?? crowded[1]
+                kept.remove(at: evictIdx)
+            } else {
+                kept.removeFirst()
+            }
+        }
+        updateBufferedCount()
+    }
+
+    private func thumbnailSignature(_ image: CIImage) -> [UInt8]? {
+        let w = 48, h = 30
+        let sx = CGFloat(w) / max(1, image.extent.width)
+        let sy = CGFloat(h) / max(1, image.extent.height)
+        let translated = image.transformed(by: CGAffineTransform(translationX: -image.extent.origin.x, y: -image.extent.origin.y))
+        let scaled = translated.transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+        var pixels = [UInt8](repeating: 0, count: w * h)
+        let cs = CGColorSpaceCreateDeviceGray()
+        ciContext.render(scaled, toBitmap: &pixels, rowBytes: w, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .L8, colorSpace: cs)
+        return pixels
+    }
+
+    private func signatureDiff(_ a: [UInt8], _ b: [UInt8]) -> Double {
+        guard a.count == b.count, !a.isEmpty else { return 1.0 }
+        var changed = 0
+        for i in 0..<a.count {
+            if abs(Int(a[i]) - Int(b[i])) > 10 { changed += 1 }
+        }
+        return Double(changed) / Double(a.count)
+    }
+
+    /** Returns true only when `point` falls inside `windowFrame` and outside all `secureRects` (plus safety margin). */
+    static func isSafeClickPoint(_ point: CGPoint, in windowFrame: CGRect, secureRects: [CGRect], margin: CGFloat = 16) -> Bool {
+        guard windowFrame.width > 0, windowFrame.height > 0,
+              point.x.isFinite, point.y.isFinite,
+              windowFrame.contains(point) else {
+            return false
+        }
+        for sr in secureRects {
+            if sr.insetBy(dx: -margin, dy: -margin).contains(point) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /** Selects up to `maxCount` chronological keyframe indices, prioritizing start, end, distinct windows, and clicks. */
+    static func selectKeyframeIndices(triggers: [String], windowKeys: [String], hasImage: [Bool], maxCount: Int = 6) -> Set<Int> {
+        let valid = triggers.indices.filter { $0 < windowKeys.count && $0 < hasImage.count && hasImage[$0] }
+        guard !valid.isEmpty, maxCount > 0 else { return [] }
+        if valid.count <= maxCount { return Set(valid) }
+
+        var selected = Set<Int>()
+        if let first = valid.first { selected.insert(first) }
+        if let last = valid.last { selected.insert(last) }
+
+        var seenWindows = Set<String>()
+        for idx in valid {
+            if selected.count >= maxCount { break }
+            if seenWindows.insert(windowKeys[idx]).inserted {
+                selected.insert(idx)
+            }
+        }
+
+        let clicks = valid.filter { triggers[$0] == "click" && !selected.contains($0) }
+        let clickSlots = maxCount - selected.count
+        if clickSlots > 0 && !clicks.isEmpty {
+            if clicks.count <= clickSlots {
+                selected.formUnion(clicks)
+            } else if clickSlots == 1 {
+                selected.insert(clicks.last!)
+            } else {
+                for k in 0..<clickSlots {
+                    let pos = Int((Double(k) * Double(clicks.count - 1) / Double(clickSlots - 1)).rounded())
+                    selected.insert(clicks[pos])
+                }
+            }
+        }
+
+        let remainingPool = valid.filter { !selected.contains($0) }
+        let restSlots = maxCount - selected.count
+        if restSlots > 0 && !remainingPool.isEmpty {
+            if remainingPool.count <= restSlots {
+                selected.formUnion(remainingPool)
+            } else if restSlots == 1 {
+                selected.insert(remainingPool.last!)
+            } else {
+                for k in 0..<restSlots {
+                    let pos = Int((Double(k) * Double(remainingPool.count - 1) / Double(restSlots - 1)).rounded())
+                    selected.insert(remainingPool[pos])
+                }
+            }
+        }
+        return selected
+    }
+
+    private static func paintSecureMasks(
+        in ctx: CGContext,
+        height: Int,
+        secureRects: [CGRect],
+        cropOrigin: CGPoint,
+        pixelScale: CGFloat
+    ) {
+        paintSecureMasks(in: ctx, height: height, secureRects: secureRects, cropOrigin: cropOrigin, pixelScaleX: pixelScale, pixelScaleY: pixelScale)
+    }
+
+    private static func paintSecureMasks(
+        in ctx: CGContext,
+        height: Int,
+        secureRects: [CGRect],
+        cropOrigin: CGPoint,
+        pixelScaleX: CGFloat,
+        pixelScaleY: CGFloat
+    ) {
+        guard !secureRects.isEmpty else { return }
+        ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+        for sr in secureRects {
+            let rx = (sr.origin.x - cropOrigin.x) * pixelScaleX
+            let topY = (sr.origin.y - cropOrigin.y) * pixelScaleY
+            let rw = sr.size.width * pixelScaleX
+            let rh = sr.size.height * pixelScaleY
+            let cgRect = CGRect(x: rx - 2, y: CGFloat(height) - topY - rh - 2, width: rw + 4, height: rh + 4)
+            ctx.fill(cgRect)
+        }
+    }
+
+    /** Renders an annotated keyframe (optional non-secure click ring) and always paints opaque black over `secureRects` last. */
+    static func renderAnnotatedKeyframe(
+        base: CGImage,
+        secureRects: [CGRect],
+        cropOrigin: CGPoint,
+        pixelScale: CGFloat,
+        clickPoint: CGPoint?
+    ) -> CGImage? {
+        let w = base.width
+        let h = base.height
+        guard w > 0, h > 0, pixelScale > 0 else { return nil }
+        guard let ctx = CGContext(
+            data: nil,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+        ctx.draw(base, in: CGRect(x: 0, y: 0, width: w, height: h))
+
+        let logicalFrame = CGRect(
+            x: cropOrigin.x,
+            y: cropOrigin.y,
+            width: CGFloat(w) / pixelScale,
+            height: CGFloat(h) / pixelScale
+        )
+        if let pt = clickPoint, isSafeClickPoint(pt, in: logicalFrame, secureRects: secureRects) {
+            let px = (pt.x - cropOrigin.x) * pixelScale
+            let py = CGFloat(h) - (pt.y - cropOrigin.y) * pixelScale
+            let ringScale = max(1.0, pixelScale)
+            let radius = 15.0 * ringScale
+            let ringRect = CGRect(x: px - radius, y: py - radius, width: radius * 2, height: radius * 2)
+
+            ctx.saveGState()
+            ctx.setFillColor(CGColor(red: 0.95, green: 0.26, blue: 0.16, alpha: 0.16))
+            ctx.fillEllipse(in: ringRect)
+
+            ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.92))
+            ctx.setLineWidth(3.5 * ringScale)
+            ctx.strokeEllipse(in: ringRect)
+
+            ctx.setStrokeColor(CGColor(red: 0.95, green: 0.26, blue: 0.16, alpha: 0.95))
+            ctx.setLineWidth(2.5 * ringScale)
+            ctx.strokeEllipse(in: ringRect)
+
+            let dotOuter = 4.5 * ringScale
+            ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.95))
+            ctx.fillEllipse(in: CGRect(x: px - dotOuter, y: py - dotOuter, width: dotOuter * 2, height: dotOuter * 2))
+
+            let dotInner = 3.5 * ringScale
+            ctx.setFillColor(CGColor(red: 0.95, green: 0.26, blue: 0.16, alpha: 1.0))
+            ctx.fillEllipse(in: CGRect(x: px - dotInner, y: py - dotInner, width: dotInner * 2, height: dotInner * 2))
+            ctx.restoreGState()
+        }
+
+        // Always re-mask secure password rectangles AFTER drawing any indicator.
+        paintSecureMasks(in: ctx, height: h, secureRects: secureRects, cropOrigin: cropOrigin, pixelScale: pixelScale)
+        return ctx.makeImage()
+    }
+
+    private func renderRedactedCGImage(_ frame: PendingFrame) -> CGImage? {
+        guard frame.secureCoverage == .complete else { return nil }
+        guard let base = ciContext.createCGImage(frame.image, from: frame.image.extent) else { return nil }
+        return redactCGImage(base, secureRects: frame.secureRects, coverage: frame.secureCoverage, cropOrigin: frame.cropOrigin, pixelScale: frame.pixelScale)
+    }
+
+    private func redactCGImage(
+        _ base: CGImage,
+        secureRects: [CGRect],
+        coverage: AXHelper.SecureFieldScanResult.Coverage = .complete,
+        cropOrigin: CGPoint,
+        pixelScale: CGFloat
+    ) -> CGImage? {
+        redactCGImage(base, secureRects: secureRects, coverage: coverage, cropOrigin: cropOrigin, pixelScaleX: pixelScale, pixelScaleY: pixelScale)
+    }
+
+    private func redactCGImage(
+        _ base: CGImage,
+        secureRects: [CGRect],
+        coverage: AXHelper.SecureFieldScanResult.Coverage = .complete,
+        cropOrigin: CGPoint,
+        pixelScaleX: CGFloat,
+        pixelScaleY: CGFloat
+    ) -> CGImage? {
+        guard coverage == .complete else { return nil }
+        if secureRects.isEmpty { return base }
+
+        let w = base.width
+        let h = base.height
+        guard let ctx = CGContext(
+            data: nil,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+        ctx.draw(base, in: CGRect(x: 0, y: 0, width: w, height: h))
+        Self.paintSecureMasks(in: ctx, height: h, secureRects: secureRects, cropOrigin: cropOrigin, pixelScaleX: pixelScaleX, pixelScaleY: pixelScaleY)
+        return ctx.makeImage()
+    }
+
+    private static func jpegPixelDimensions(_ data: Data) -> (width: Int, height: Int)? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? Int,
+              let h = props[kCGImagePropertyPixelHeight] as? Int,
+              w > 0, h > 0 else {
+            return nil
+        }
+        return (width: w, height: h)
+    }
+
+    private func recognizeText(cgImage: CGImage) -> String {
+        let req = VNRecognizeTextRequest()
+        req.recognitionLevel = .accurate
+        req.usesLanguageCorrection = false
+        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        try? handler.perform([req])
+        guard let observations = req.results else { return "" }
+
+        struct Piece {
+            let text: String
+            let x: CGFloat
+            let y: CGFloat
+            let height: CGFloat
+        }
+
+        var pieces: [Piece] = []
+        for obs in observations {
+            guard let top = obs.topCandidates(1).first, top.confidence > 0.3 else { continue }
+            let box = obs.boundingBox
+            pieces.append(Piece(text: top.string, x: box.minX, y: 1.0 - box.maxY, height: box.height))
+        }
+        pieces.sort { a, b in
+            if abs(a.y - b.y) < max(0.006, min(a.height, b.height) * 0.6) { return a.x < b.x }
+            return a.y < b.y
+        }
+
+        var rows: [[Piece]] = []
+        for p in pieces {
+            if let lastRow = rows.last, let first = lastRow.first, abs(p.y - first.y) < max(0.006, first.height * 0.6) {
+                rows[rows.count - 1].append(p)
+            } else {
+                rows.append([p])
+            }
+        }
+
+        let lines = rows.map { row in
+            row.sorted { $0.x < $1.x }.map(\.text).joined(separator: "   ")
+        }
+        let joined = String(lines.joined(separator: "\n").prefix(12_000))
+        return NativeGuardrails.scrubCardNumbers(joined)
+    }
+
+    private func encodeRedactedJPEG(from frame: PendingFrame, maxSide: Int, quality: Double) -> Data? {
+        guard let cg = renderRedactedCGImage(frame) else { return nil }
+        return encodeJPEG(cgImage: cg, maxSide: maxSide, quality: quality)
+    }
+
+    private func encodeJPEG(cgImage: CGImage, maxSide: Int, quality: Double) -> Data? {
+        let data = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        let opts: [CFString: Any] = [
+            kCGImageDestinationLossyCompressionQuality: quality,
+            kCGImageDestinationImageMaxPixelSize: maxSide,
+        ]
+        CGImageDestinationAddImage(dest, cgImage, opts as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return data as Data
+    }
+}
+
+extension ContextRecorder.CandidateWindow {
+    init(_ window: SCWindow) {
+        self.init(
+            windowID: window.windowID,
+            bundleId: window.owningApplication?.bundleIdentifier ?? "",
+            pid: window.owningApplication?.processID ?? 0,
+            title: window.title ?? "",
+            frame: window.frame,
+            layer: window.windowLayer
+        )
+    }
+}

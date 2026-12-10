@@ -1,0 +1,26 @@
+{
+  "name": "Preparação de folha de pagamento",
+  "description": "Consolida folhas de ponto (horas normais, extras e folgas), sinaliza inconsistências e gera planilha de conferência pré-folha.",
+  "category": "Pequenas Empresas",
+  "tags": [
+    "pequenas empresas",
+    "folha",
+    "ponto",
+    "horas extras",
+    "ferias",
+    "pme"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Audita e totaliza horas trabalhadas a partir de CSVs, planilhas ou anotações — verificando horas extras, ausências, marcações faltantes e variações frente ao período anterior.",
+  "does": [
+    "Totaliza horas normais, extras, adicionais e férias/licenças por colaborador.",
+    "Sinaliza batidas faltantes, jornadas atípicas e variações bruscas frente ao mês anterior.",
+    "Separa mensalistas, horistas, reembolsos e descontos de forma organizada.",
+    "Gera uma planilha clara de conferência antes do envio ao contador ou sistema de folha."
+  ],
+  "examples": [
+    "Totalize horas normais, extras e folgas neste CSV de ponto e aponte inconsistências",
+    "Compare as horas deste período com o anterior destacando variações acima de 15%",
+    "Monte um checklist de conferência pré-folha em Excel para meus 12 colaboradores"
+  ]
+}

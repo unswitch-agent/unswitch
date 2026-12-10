@@ -1,0 +1,224 @@
+import { Tokenizer } from "htmlparser2";
+
+const hiddenTags = new Set(["head", "script", "style", "noscript", "svg", "iframe", "template", "title"]);
+const blockTags = new Set(["p", "div", "section", "article", "header", "footer", "aside", "main", "li", "tr", "table", "blockquote", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6"]);
+const voidTags = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
+const autoClosePeers = new Set(["p", "li", "dt", "dd", "td", "th", "tr", "option"]);
+const MAX_DEPTH = 256;
+const CSS_HIDDEN_RE = /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\s*(?:!important)?\s*(?:;|$)/i;
+
+interface OpenFrame {
+  name: string;
+  hides: boolean;
+}
+
+/**
+ * Single-pass O(N) HTML text extractor with bounded depth and spec-safe hidden-tag isolation.
+ * - Ignores trailing `/` on non-void HTML tags (so `<script/>` and `<template/>` remain hidden).
+ * - Ignores unmatched closing tags and never lets outer close tags unwind past hidden boundaries.
+ * - Tracks hidden elements independently of `MAX_DEPTH` truncation so deeply nested hidden tags
+ *   cannot leak invisible content.
+ * - Suppresses text inside elements carrying `hidden`, `aria-hidden="true"`, or CSS `display:none`/`visibility:hidden`.
+ */
+export function htmlText(html: string): { title: string; text: string } {
+  const content: string[] = [];
+  const title: string[] = [];
+  const openStack: OpenFrame[] = [];
+  const overflowHidden: string[] = [];
+  const rowCells: number[] = [];
+  let hidden = 0;
+  let depth = 0;
+  let inTitle = false;
+  let currentTag = "";
+  let currentAttr = "";
+  let currentAttrVal = "";
+  let currentHidesByAttr = false;
+
+  const finishAttr = () => {
+    if (!currentAttr) return;
+    if (currentAttr === "hidden") {
+      currentHidesByAttr = true;
+    } else if (currentAttr === "style" && CSS_HIDDEN_RE.test(currentAttrVal)) {
+      currentHidesByAttr = true;
+    }
+    currentAttr = "";
+    currentAttrVal = "";
+  };
+
+  const closeFrame = (frame: OpenFrame) => {
+    depth = Math.max(0, depth - 1);
+    if (frame.name === "tr" && rowCells.length) rowCells.pop();
+    if (frame.name === "title") inTitle = false;
+    if (frame.hides && hidden > 0) hidden--;
+    if (!hidden && blockTags.has(frame.name)) content.push("\n");
+  };
+
+  const pushOpen = (name: string, selfClosing: boolean) => {
+    finishAttr();
+    const hidesByAttr = currentHidesByAttr;
+    currentHidesByAttr = false;
+    if (!name) return;
+    // In HTML5, only void elements and foreign elements (e.g., `<svg/>`) can self-close.
+    // Non-void hidden elements like `<script/>`, `<style/>`, `<template/>`, `<iframe>`, `<noscript/>`
+    // MUST stay open so their content is never leaked as visible text.
+    const effectiveSelfClosing = voidTags.has(name) || (selfClosing && name === "svg");
+    if (effectiveSelfClosing) {
+      if (depth <= MAX_DEPTH && !hidden && blockTags.has(name)) content.push("\n");
+      return;
+    }
+    if (depth > 0 && depth <= MAX_DEPTH && autoClosePeers.has(name) && openStack[openStack.length - 1]?.name === name) {
+      const top = openStack.pop();
+      if (top) closeFrame(top);
+    }
+    const hides = hiddenTags.has(name) || hidesByAttr;
+    depth++;
+    if (depth > MAX_DEPTH) {
+      if (hides) {
+        overflowHidden.push(name);
+        hidden++;
+      }
+      return;
+    }
+    openStack.push({ name, hides });
+    if (hides) hidden++;
+    if (name === "title") inTitle = true;
+    if (name === "tr") rowCells.push(0);
+    if (!hidden && (name === "td" || name === "th") && rowCells.length) {
+      const row = rowCells.length - 1;
+      if ((rowCells[row] ?? 0) > 0) content.push(" | ");
+      rowCells[row] = (rowCells[row] ?? 0) + 1;
+    }
+    if (!hidden && name === "li") content.push("- ");
+  };
+
+  const emitText = (value: string) => {
+    if (depth > MAX_DEPTH || !value) return;
+    if (inTitle) title.push(value);
+    if (!hidden) content.push(value);
+  };
+
+  const noop = () => {};
+  const tokenizer = new Tokenizer(
+    { decodeEntities: true },
+    {
+      onopentagname(start, end) {
+        currentTag = html.slice(start, end).toLowerCase();
+        currentAttr = "";
+        currentAttrVal = "";
+        currentHidesByAttr = false;
+      },
+      onattribname(start, end) {
+        finishAttr();
+        currentAttr = html.slice(start, end).toLowerCase();
+        currentAttrVal = "";
+      },
+      onattribdata(start, end) {
+        if (currentAttr === "style" && currentAttrVal.length < 256) {
+          currentAttrVal += html.slice(start, end);
+        }
+      },
+      onattribentity(codepoint) {
+        if (currentAttr === "style" && currentAttrVal.length < 256) {
+          try {
+            currentAttrVal += String.fromCodePoint(codepoint);
+          } catch {
+            // Ignore out-of-range codepoint.
+          }
+        }
+      },
+      onattribend() {
+        finishAttr();
+      },
+      onopentagend() {
+        const tag = currentTag;
+        currentTag = "";
+        pushOpen(tag, false);
+      },
+      onselfclosingtag() {
+        const tag = currentTag;
+        currentTag = "";
+        pushOpen(tag, true);
+      },
+      onclosetag(start, end) {
+        const name = html.slice(start, end).toLowerCase();
+        if (!name || voidTags.has(name)) return;
+        if (depth > MAX_DEPTH) {
+          const ovIdx = overflowHidden.lastIndexOf(name);
+          if (ovIdx >= 0) {
+            for (let i = overflowHidden.length - 1; i >= ovIdx; i--) {
+              overflowHidden.pop();
+              if (hidden > 0) hidden--;
+            }
+          }
+          depth--;
+          return;
+        }
+        if (depth === 0) return;
+        // Close top match within the bounded stack (max 256 entries -> O(1) worst-case).
+        // Ignore unmatched closing tags and never unwind past a hidden-tag boundary (e.g. `<div><template></div>`).
+        let idx = -1;
+        for (let i = openStack.length - 1; i >= 0; i--) {
+          const entry = openStack[i];
+          if (!entry) break;
+          if (entry.name === name) {
+            idx = i;
+            break;
+          }
+          if (hiddenTags.has(entry.name)) break;
+        }
+        if (idx < 0) return;
+        for (let i = openStack.length - 1; i >= idx; i--) {
+          const frame = openStack.pop();
+          if (frame) closeFrame(frame);
+        }
+      },
+      ontext(start, end) {
+        emitText(html.slice(start, end));
+      },
+      ontextentity(codepoint) {
+        try {
+          emitText(String.fromCodePoint(codepoint));
+        } catch {
+          // Ignore invalid codepoints.
+        }
+      },
+      oncomment: noop,
+      oncdata: noop,
+      onprocessinginstruction: noop,
+      ondeclaration: noop,
+      onend: noop,
+    },
+  );
+  tokenizer.write(html);
+  tokenizer.end();
+
+  const text = content
+    .join("")
+    .replace(/\p{Cf}/gu, "")
+    .replace(/[ \t\r\f\u00a0]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  const cleanTitle = title
+    .join("")
+    .replace(/\p{Cf}/gu, "")
+    .replace(/[\s\u00a0]+/g, " ")
+    .trim();
+  return { title: cleanTitle, text };
+}
+
+/** Picks whichever extracted body carries the fuller email content (prefers rich HTML tables over short plain-text stubs). */
+export function pickRicherEmailBody(plainText: string, htmlTextValue: string): string {
+  const plain = plainText.trim();
+  const html = htmlTextValue.trim();
+  if (!html) return plain;
+  if (!plain) return html;
+  if (
+    (html.length > plain.length * 1.15 && html.length > 100) ||
+    html.length > plain.length + 120 ||
+    (/view\s+(?:this\s+)?(?:email|message)\s+in\s+(?:your\s+)?browser/i.test(plain) && html.length > plain.length)
+  ) {
+    return html;
+  }
+  return plain;
+}

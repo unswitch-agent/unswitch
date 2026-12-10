@@ -1,0 +1,449 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, it } from "node:test";
+import { runStaticInvariants } from "../scripts/check-invariants.ts";
+
+function setupFixtureRepo(files: Record<string, string>, opts?: { gitInit?: boolean; commitFiles?: string[] }): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-static-inv-"));
+  const baseFiles: Record<string, string> = {
+    "package.json": JSON.stringify({ name: "fixture", type: "module" }),
+    "tsconfig.server.json": JSON.stringify({
+      compilerOptions: { target: "ES2022", module: "NodeNext", moduleResolution: "NodeNext", strict: true, noEmit: true, allowImportingTsExtensions: true },
+      include: ["server/**/*.ts", "shared/**/*.ts", "plugins/**/*.ts"],
+    }),
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: { target: "ES2022", module: "ESNext", moduleResolution: "Bundler", jsx: "react-jsx", strict: true, noEmit: true, allowImportingTsExtensions: true },
+      include: ["src/**/*.ts", "src/**/*.tsx"],
+    }),
+    "scripts/quality-ratchet.json": JSON.stringify({
+      asAny: 0,
+      asNever: 0,
+      asUnknownAs: 0,
+      tsDirectives: 0,
+      eslintDisable: 0,
+      dangerousHtmlOrEval: 0,
+      emptyCatches: 0,
+      circularDependencySccs: 0,
+      brokerToEngineImports: 0,
+      leafUseEffects: 0,
+      filesOver800Lines: 0,
+    }),
+    "shared/index.ts": "export const SHARED_OK = true;\n",
+    "server/index.ts": "import { SHARED_OK } from '../shared/index.ts';\nexport const SERVER_OK = SHARED_OK;\n",
+    "src/main.tsx": "export const UI_OK = true;\n",
+    ...files,
+  };
+
+  for (const [rel, content] of Object.entries(baseFiles)) {
+    const abs = path.join(dir, rel);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, content, "utf8");
+  }
+
+  // Share node_modules so TS7 resolves Node builtins cleanly inside the temp workspace.
+  const nodeModules = path.join(process.cwd(), "node_modules");
+  if (fs.existsSync(nodeModules)) {
+    fs.symlinkSync(nodeModules, path.join(dir, "node_modules"), "dir");
+  }
+
+  if (opts?.gitInit) {
+    execFileSync("git", ["init", "-q"], { cwd: dir });
+    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: dir });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: dir });
+    const toAdd = opts.commitFiles ?? ["package.json", "tsconfig.server.json", "tsconfig.json", "shared/index.ts", "server/index.ts", "src/main.tsx"];
+    execFileSync("git", ["add", ...toAdd], { cwd: dir });
+    execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: dir });
+  }
+
+  return dir;
+}
+
+describe("Static architecture, security, and quality-ratchet invariants", () => {
+  it("passes with zero violations on the live repository", () => {
+    const report = runStaticInvariants({ requireGitTracked: false });
+    assert.deepEqual(report.violations, []);
+    assert.equal(report.metrics.circularDependencySccs, 0);
+    assert.equal(report.metrics.brokerToEngineImports, 0);
+    assert.equal(report.metrics.asAny, 0);
+    assert.equal(report.metrics.asNever, 0);
+    assert.equal(report.metrics.tsDirectives, 0);
+    assert.equal(report.metrics.eslintDisable, 0);
+    assert.equal(report.metrics.dangerousHtmlOrEval, 0);
+    assert.equal(report.metrics.emptyCatches, 0);
+    assert.ok(report.reachableFiles > 400, `expected >400 reachable files, got ${report.reachableFiles}`);
+  });
+
+  it("rejects unapproved child_process, raw network modules, and global fetch while allowing local fetch helpers", (t) => {
+    const dir = setupFixtureRepo({
+      "server/bad-spawn.ts": 'import { spawn } from "node:child_process";\nexport const x = spawn;\n',
+      "server/bad-net.ts": 'import https from "node:https";\nexport const h = https;\nexport async function ping() { return globalThis.fetch("https://example.com"); }\n',
+      "server/good-local-fetch.ts": 'export async function ok() { const client = { fetch: async () => "ok" }; const fetch = async () => "local"; return (await client.fetch()) + (await fetch()); }\n',
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    const report = runStaticInvariants({ rootDir: dir, requireGitTracked: false });
+    const rules = report.violations.map((v) => `${v.rule}:${v.file}`);
+    assert.ok(rules.includes("no-unapproved-child-process:server/bad-spawn.ts"), "must flag unapproved node:child_process");
+    assert.ok(rules.includes("no-unapproved-network:server/bad-net.ts"), "must flag unapproved node:https and global fetch");
+    assert.equal(
+      report.violations.some((v) => v.file === "server/good-local-fetch.ts"),
+      false,
+      "must not flag local fetch() variable or client.fetch() method calls",
+    );
+  });
+
+  it("rejects dotenv and ambient secret process.env lookups", (t) => {
+    const dir = setupFixtureRepo({
+      "server/bad-dotenv.ts": 'import "dotenv/config";\nexport const a = 1;\n',
+      "server/bad-env.ts": 'export const k1 = process.env.OPENAI_API_KEY;\nexport const k2 = process.env["COMPOSIO_SECRET"];\n',
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    const report = runStaticInvariants({ rootDir: dir, requireGitTracked: false });
+    assert.ok(report.violations.some((v) => v.rule === "no-ambient-secrets" && v.file === "server/bad-dotenv.ts"));
+    assert.equal(report.violations.filter((v) => v.rule === "no-ambient-secrets" && v.file === "server/bad-env.ts").length, 2);
+  });
+
+  it("rejects raw c.req.json() outside server/routes/validation.ts", (t) => {
+    const dir = setupFixtureRepo({
+      "server/routes/validation.ts": "export async function parseJsonObject(c: any) { return c.req.json(); }\n",
+      "server/routes/unsafe.ts": "export async function bad(c: { req: { json: () => Promise<unknown> } }) { return c.req.json(); }\n",
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    const report = runStaticInvariants({ rootDir: dir, requireGitTracked: false });
+    assert.equal(
+      report.violations.some((v) => v.rule === "no-raw-req-json" && v.file === "server/routes/unsafe.ts"),
+      true,
+    );
+  });
+
+  it("enforces ToolSpec review scheduled/unattended bans and server ownership metadata", (t) => {
+    const dir = setupFixtureRepo({
+      "server/tools/bad-tool.ts": `
+        export const badTool = {
+          name: "bad_tool",
+          parameters: {},
+          running: () => "Running",
+          review: (_args: unknown, ctx: { scheduled?: boolean; unattended?: boolean }) => {
+            if (ctx.scheduled || ctx.unattended) return { outcome: "refuse" };
+            return { outcome: "allow" };
+          },
+          run: async () => ({ text: "ok" }),
+        };
+      `,
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    const report = runStaticInvariants({ rootDir: dir, requireGitTracked: false });
+    const msgs = report.violations.filter((v) => v.rule === "tool-review-invariants").map((v) => v.message);
+    assert.ok(msgs.some((m) => m.includes("must declare scheduledConnector, app, or pluginId")));
+    assert.ok(msgs.some((m) => m.includes(".scheduled")));
+    assert.ok(msgs.some((m) => m.includes(".unattended")));
+  });
+
+  it("enforces layer boundaries and detects circular dependency SCCs", (t) => {
+    const dir = setupFixtureRepo({
+      "server/broker/leak.ts": 'import { bad } from "../engine/loop.ts";\nexport const x = bad;\n',
+      "server/engine/loop.ts": 'import { other } from "./cycle.ts";\nexport const bad = other;\n',
+      "server/engine/cycle.ts": 'import { bad } from "./loop.ts";\nexport const other = bad;\n',
+      "src/bad-ui.tsx": 'import { SERVER_OK } from "../server/index.ts";\nexport const Bad = () => <div>{String(SERVER_OK)}</div>;\n',
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    const report = runStaticInvariants({ rootDir: dir, requireGitTracked: false });
+    assert.ok(report.violations.some((v) => v.rule === "layer-boundaries" && v.file === "server/broker/leak.ts"));
+    assert.ok(report.violations.some((v) => v.rule === "layer-boundaries" && v.file === "src/bad-ui.tsx"));
+    assert.ok(report.violations.some((v) => v.rule === "no-circular-dependencies"));
+  });
+
+  it("catches escape hatches, directives, eval, and empty catches without catching string literals", (t) => {
+    const dir = setupFixtureRepo({
+      "server/bad-code.ts": [
+        "// @ts-ignore",
+        "// eslint-disable-next-line",
+        "// oxlint-disable-next-line",
+        "export const a = (1 as unknown) as any;",
+        "export const b = 1 as never;",
+        'export const safeString = "@ts-ignore eslint-disable oxlint-disable as any";',
+        'export function boom() { try { return eval("1"); } catch {} }',
+        "export function okCatch() { try { return 1; } catch { /* expected */ return 0; } }",
+      ].join("\n"),
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    const report = runStaticInvariants({ rootDir: dir, requireGitTracked: false });
+    const ratchetMsgs = report.violations.filter((v) => v.rule === "ratchet-checks").map((v) => v.message);
+    assert.ok(ratchetMsgs.some((m) => m.includes("TypeScript directive")));
+    assert.equal(ratchetMsgs.filter((m) => m.includes("lint-disable")).length, 2, "must catch both eslint-disable and oxlint-disable");
+    assert.ok(ratchetMsgs.some((m) => m.includes("as any")));
+    assert.ok(ratchetMsgs.some((m) => m.includes("as never")));
+    assert.ok(ratchetMsgs.some((m) => m.includes("eval()")));
+    assert.ok(ratchetMsgs.some((m) => m.includes("Empty catch {}")));
+    assert.equal(
+      report.violations.some((v) => v.file === "server/bad-code.ts" && v.line === 6),
+      false,
+      "must ignore directive words inside string literals",
+    );
+    assert.equal(
+      report.violations.some((v) => v.file === "server/bad-code.ts" && v.line === 8),
+      false,
+      "must allow commented catch blocks",
+    );
+  });
+
+  it("flags untracked reachable modules when requireGitTracked is enabled", (t) => {
+    const dir = setupFixtureRepo(
+      {
+        "server/index.ts": "import { UNTRACKED } from './untracked.ts';\nexport const SERVER_OK = UNTRACKED;\n",
+        "server/untracked.ts": "export const UNTRACKED = 42;\n",
+      },
+      { gitInit: true },
+    );
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    const report = runStaticInvariants({ rootDir: dir, requireGitTracked: true });
+    assert.equal(
+      report.violations.some((v) => v.rule === "entry-reachability-git-tracked" && v.file === "server/untracked.ts"),
+      true,
+    );
+  });
+
+  it("enforces host-fs write allowlist, single host-write policy, route JSON checks, vault withdrawal, and precheck isolation", (t) => {
+    const dir = setupFixtureRepo({
+      "server/tools/bad-fs.ts": 'import { writeFileSync } from "node:fs";\nexport function w() { writeFileSync("/tmp/x", "bad"); }\n',
+      "server/tools/bad-types.ts": 'export const HOST_WRITE_TYPES = new Set(["md"]);\n',
+      "server/files/tools.ts": 'export const readOnly = true;\n',
+      "plugins/demo/server.ts": 'export async function handle(c: { req: { json: () => Promise<unknown>; text: () => Promise<string> } }) { const a = await c.req.json(); const b = JSON.parse(await c.req.text()); return { a, b }; }\n',
+      "server/connectors/bad-vault.ts": 'export async function wipe(broker: { call: (m: string, p?: unknown) => Promise<void> }) { await broker.call("vault.deleteSecret", { id: "x" }); }\n',
+      "server/disclosure/precheck.ts": 'import { user } from "../store/db.ts";\nexport const u = user;\n',
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    const report = runStaticInvariants({ rootDir: dir, requireGitTracked: false });
+    const hasRule = (rule: string, file: string) =>
+      report.violations.some((v) => v.rule === rule && v.file === file);
+    assert.ok(hasRule("no-unapproved-host-fs-write", "server/tools/bad-fs.ts"), "must flag unapproved node:fs write in server/tools/");
+    assert.ok(hasRule("single-host-write-policy", "server/tools/bad-types.ts"), "must forbid re-declaring HOST_WRITE_TYPES");
+    assert.ok(hasRule("single-host-write-policy", "server/files/tools.ts"), "must require decideHostWrite import in server/files/tools.ts");
+    assert.equal(
+      report.violations.filter((v) => v.rule === "no-raw-req-json" && v.file === "plugins/demo/server.ts").length,
+      2,
+      "must catch both raw req.json() and JSON.parse(req.text()) in plugins/",
+    );
+    assert.ok(hasRule("vault-withdrawal-contract", "server/connectors/bad-vault.ts"), "must require withdrawCredentialOwner alongside vault.deleteSecret");
+    assert.ok(hasRule("disclosure-precheck-isolation", "server/disclosure/precheck.ts"), "must isolate server/disclosure/precheck.ts imports");
+  });
+
+  it("enforces permission ownership, schema discovery, and raw savePermissions bans", (t) => {
+    const dir = setupFixtureRepo({
+      "shared/types/settings.ts": "export interface Settings { newSecurityPolicy?: boolean; memoryEnabled: boolean; }\n",
+      "server/routes/rogue.ts": 'import type { Settings } from "../../shared/types/settings.ts";\nexport function savePermissions() {}\nexport function mutate(s: Settings) { s.memoryEnabled = false; savePermissions(); }\n',
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    const report = runStaticInvariants({ rootDir: dir, requireGitTracked: false });
+    assert.ok(
+      report.violations.some((v) => v.rule === "permission-schema-guard" && v.message.includes("Settings.newSecurityPolicy")),
+      "must flag unregistered permission-like schema field",
+    );
+    assert.ok(
+      report.violations.some((v) => v.rule === "permission-ownership" && v.file === "server/routes/rogue.ts" && v.message.includes("Settings.memoryEnabled")),
+      "must flag unauthorized Settings.memoryEnabled write",
+    );
+    assert.ok(
+      report.violations.some((v) => v.rule === "no-raw-save-permissions" && v.file === "server/routes/rogue.ts"),
+      "must flag raw savePermissions() call",
+    );
+  });
+
+  it("enforces no-unsafe-review-casts, decision via, approval UI single-source, no hardcoded plugin IDs, and retired ToolSpec.approval", (t) => {
+    const dir = setupFixtureRepo({
+      "shared/consent-registry.ts": 'export type RememberOffer = { kind: "standing" } | { kind: "sensitive" };\n',
+      "shared/types/chat.ts": 'export type ApprovalPart = { type: "approval"; id: string };\n',
+      "server/core/tools.ts": 'export type Review = { outcome: "allow" } | { outcome: "refuse" };\n',
+      "server/memory/notetaker.ts": "interface Review { ok: boolean }\nexport const note = ({ ok: true }) as Review;\n",
+      "server/routes/bad-casts.ts": [
+        'import type { RememberOffer } from "../../shared/consent-registry.ts";',
+        'import type { ApprovalPart } from "../../shared/types/chat.ts";',
+        'import type { Review } from "../core/tools.ts";',
+        'export const r1 = ({ outcome: "allow" }) as Review;',
+        'export const r2 = ({ type: "approval", id: "1" }) as ApprovalPart;',
+        'export const r3 = ({ kind: "standing" }) as RememberOffer;',
+      ].join("\n"),
+      "server/routes/bad-decision.ts": 'const app = { post: (_p: string, _fn: (c: unknown) => void) => {} };\napp.post("/decision", (_c) => {});\n',
+      "server/routes/good-decision.ts":
+        'const app = { post: (_p: string, _fn: (c: { via?: string }) => string | void) => {} };\napp.post("/decision", (c) => { const via = c.via === "voice" ? "voice" : "click"; if (via === "click") return "ok"; });\n',
+      "src/features/chat/Parts.tsx": "export function readRaw(part: { sensitiveScopes?: string[] }) { return part.sensitiveScopes; }\n",
+      "server/engine/bad-plugin.ts": 'export function isPod(id: string) { return id === "podcast"; }\n',
+      "server/tools/bad-legacy-tool.ts": [
+        "function helper(ctx: { scheduled?: boolean }) {",
+        '  return ctx.scheduled ? { outcome: "refuse" } : { outcome: "allow" };',
+        "}",
+        "export const legacyTool = {",
+        '  name: "legacy_tool",',
+        '  app: "gmail",',
+        "  parameters: {},",
+        '  approval: "always",',
+        '  running: () => "Running",',
+        "  review: (_args: unknown, ctx: { scheduled?: boolean }) => helper(ctx),",
+        '  run: async () => ({ text: "ok" }),',
+        "};",
+      ].join("\n"),
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    const report = runStaticInvariants({ rootDir: dir, requireGitTracked: false });
+    const castViolations = report.violations.filter((v) => v.rule === "no-unsafe-review-casts");
+    assert.equal(
+      castViolations.filter((v) => v.file === "server/routes/bad-casts.ts").length,
+      3,
+      `Expected 3 protected cast violations, got: ${JSON.stringify(castViolations)}`,
+    );
+    assert.equal(
+      castViolations.some((v) => v.file === "server/memory/notetaker.ts"),
+      false,
+      "Local unrelated interface Review in notetaker.ts must be allowed",
+    );
+
+    const viaViolations = report.violations.filter((v) => v.rule === "decision-endpoint-via-check");
+    assert.ok(viaViolations.some((v) => v.file === "server/routes/bad-decision.ts"));
+    assert.equal(viaViolations.some((v) => v.file === "server/routes/good-decision.ts"), false);
+
+    assert.ok(
+      report.violations.some((v) => v.rule === "approval-ui-single-source" && v.file === "src/features/chat/Parts.tsx"),
+    );
+    assert.ok(
+      report.violations.some((v) => v.rule === "no-hardcoded-plugin-ids" && v.file === "server/engine/bad-plugin.ts"),
+    );
+
+    const toolMsgs = report.violations
+      .filter((v) => v.rule === "tool-review-invariants" && v.file === "server/tools/bad-legacy-tool.ts")
+      .map((v) => v.message);
+    assert.ok(toolMsgs.some((m) => m.includes("ToolSpec.approval is retired")), JSON.stringify(toolMsgs));
+    assert.ok(toolMsgs.some((m) => m.includes("must not read or branch on .scheduled")), JSON.stringify(toolMsgs));
+  });
+
+  it("enforces approval-onetime-reason and no-partial-remember-suppression AST rules", (t) => {
+    const dir = setupFixtureRepo({
+      "server/connectors/bad-cards.ts": [
+        'export const missingReason = { kind: "write", noAlways: true };',
+        'export const invalidReason = { kind: "write", noAlways: true, oneTimeReason: "made-up-reason" };',
+        'export const conflicting = { kind: "read", noAlways: true, oneTimeReason: "read-disclosure", disclosureTrustTarget: { kind: "connection" } };',
+        'export const dynamicMissing = (grant: boolean) => ({ kind: "write", noAlways: !grant });',
+        'export const dynamicValid = (grant: boolean) => ({ kind: "write", noAlways: !grant, ...(!grant ? { oneTimeReason: "ungrantable-action" as const } : {}) });',
+        'export const valid = { kind: "delete", noAlways: true, oneTimeReason: "destructive-delete" };',
+      ].join("\n"),
+      "server/engine/session.ts": [
+        "export function offer(request: { partial?: boolean }, grant: boolean) {",
+        "  if (!request.partial && grant) return true;",
+        "  return false;",
+        "}",
+      ].join("\n"),
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    const report = runStaticInvariants({ rootDir: dir, requireGitTracked: false });
+    const oneTimeViolations = report.violations.filter((v) => v.rule === "approval-onetime-reason" && v.file === "server/connectors/bad-cards.ts");
+    assert.equal(oneTimeViolations.length, 4, `Expected 4 approval-onetime-reason violations, got: ${JSON.stringify(oneTimeViolations)}`);
+    assert.ok(oneTimeViolations.some((v) => v.message.includes("cannot appear alongside reusable consent target")));
+    assert.ok(oneTimeViolations.some((v) => v.message.includes("Dynamic noAlways must pair with a canonical oneTimeReason")));
+
+    const partialViolations = report.violations.filter((v) => v.rule === "no-partial-remember-suppression" && v.file === "server/engine/session.ts");
+    assert.equal(partialViolations.length, 1, `Expected 1 no-partial-remember-suppression violation, got: ${JSON.stringify(partialViolations)}`);
+  });
+
+  it("enforces no-raw-other-source-equality so account-qualified Other-app destinations cannot break trust resolution", (t) => {
+    const dir = setupFixtureRepo({
+      "server/engine/bad-other.ts": [
+        "export function match(entry: { id: string }, destinations: string[], transfer: { destination: string }) {",
+        "  const bad1 = `other:${entry.id}` === destinations[0];",
+        '  const bad2 = transfer.destination === "other:" + entry.id;',
+        "  return bad1 || bad2;",
+        "}",
+      ].join("\n"),
+      "server/engine/good-other.ts": [
+        "function otherAppIdFromSource(s: string) { return s.startsWith('other:') ? s.slice(6).split(':')[0] : undefined; }",
+        "export function match(entry: { id: string }, destinations: string[]) {",
+        "  return otherAppIdFromSource(destinations[0] ?? '') === entry.id;",
+        "}",
+      ].join("\n"),
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    const report = runStaticInvariants({ rootDir: dir, requireGitTracked: false });
+    const badHits = report.violations.filter((v) => v.rule === "no-raw-other-source-equality" && v.file === "server/engine/bad-other.ts");
+    assert.equal(badHits.length, 2, `Expected 2 no-raw-other-source-equality violations, got: ${JSON.stringify(badHits)}`);
+    assert.equal(
+      report.violations.some((v) => v.rule === "no-raw-other-source-equality" && v.file === "server/engine/good-other.ts"),
+      false,
+    );
+  });
+
+  it("enforces no-pii-in-repo across emails, live Composio IDs/aliases, and 16-hex Gmail IDs while allowing RFC 2606 fixtures", (t) => {
+    const dir = setupFixtureRepo({
+      "tests/bad-pii.test.ts": [
+        `export const badEmail = "${"personal"}@${"realdomain.org"}";`,
+        `export const badId1 = "${"ca_" + "Ab3xY9zK1mQp"}";`,
+        `export const badId2 = "${"ca__" + "RandomToken1"}";`,
+        `export const badAlias = "${"gmail_" + "qwer" + "-" + "zxcv"}";`,
+        `export const badMsgId = "${"1a2b3c4d" + "5e6f7a8b"}";`,
+      ].join("\n"),
+      "tests/good-fixture.test.ts": [
+        'export const okEmail = "alice@example.test";',
+        'export const okId = "ca_gmail_primary";',
+        'export const okAlias = "gmail_work-handle";',
+        'export const okMsgId = "msg_fixture_0001";',
+      ].join("\n"),
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    const report = runStaticInvariants({ rootDir: dir, requireGitTracked: false });
+    const badHits = report.violations.filter((v) => v.rule === "no-pii-in-repo" && v.file === "tests/bad-pii.test.ts");
+    assert.equal(badHits.length, 5, `Expected 5 no-pii-in-repo violations, got: ${JSON.stringify(badHits)}`);
+    assert.equal(
+      report.violations.some((v) => v.rule === "no-pii-in-repo" && v.file === "tests/good-fixture.test.ts"),
+      false,
+    );
+  });
+
+  it("enforces broker->plugins boundary, CLI empty-catch/network guards, desktop redaction fail-closed, and installer/workflow security", (t) => {
+    const dir = setupFixtureRepo({
+      "plugins/demo/helper.ts": "export const demo = 1;\n",
+      "server/broker/bad-plugin-import.ts": 'import { demo } from "../../plugins/demo/helper.ts";\nexport const x = demo;\n',
+      "cli/rogue.mjs": 'import https from "node:https";\nexport function f() { try { return https; } catch {} }\n',
+      "plugins/fastforward/tools/read-tools.ts": [
+        'export async function run(plan: { mode: string }) {',
+        '  if (plan.mode === "redacted") {',
+        "    try { return 'ok'; } catch { return await captureUnredactedScreenshot(); }",
+        "  }",
+        "  return await captureUnredactedScreenshot();",
+        "}",
+        "async function captureUnredactedScreenshot() { return 'raw'; }",
+      ].join("\n"),
+      "server/local-llm/local-model-pins.json": JSON.stringify({ models: [{ id: "gemma-3-12b-it" }] }),
+      "install.sh": '#!/bin/sh\ncurl -fsSL https://example.test/install.sh | sh\n',
+      ".github/workflows/release.yml": [
+        "jobs:",
+        "  release:",
+        "    steps:",
+        "      - run: |",
+        '          echo "${{ github.event.inputs.tag }}"',
+      ].join("\n"),
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    const report = runStaticInvariants({ rootDir: dir, requireGitTracked: false });
+    const has = (rule: string, file: string) => report.violations.some((v) => v.rule === rule && v.file === file);
+    assert.ok(has("layer-boundaries", "server/broker/bad-plugin-import.ts"), "must block server/broker -> plugins import");
+    assert.ok(has("no-unapproved-network", "cli/rogue.mjs"), "must enforce network allowlist in cli/");
+    assert.ok(has("ratchet-checks", "cli/rogue.mjs"), "must enforce non-empty catch in cli/");
+    assert.ok(has("desktop-security-invariants", "plugins/fastforward/tools/read-tools.ts"), "must block silent unredacted screenshot fallback");
+    assert.ok(has("licensing-invariants", "server/local-llm/local-model-pins.json"), "must block non-OSI Gemma models");
+    assert.ok(has("installer-security-invariants", "install.sh"), "must block curl|sh and missing SemVer validation");
+    assert.ok(has("workflow-security-invariants", ".github/workflows/release.yml"), "must block ${{}} in run: blocks and missing THIRD_PARTY_NOTICES.md");
+  });
+});

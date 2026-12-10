@@ -1,0 +1,62 @@
+# Contributing
+
+Contributions are welcome — whether you are adding a new declarative skill, building a plugin, translating the interface into another language, or improving the core harness.
+
+## Prerequisites
+
+- **Node.js 22.22+** (tested on Node 22 and 24)
+- **npm** (bundled with Node)
+
+## Development Setup
+
+```bash
+ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci
+npm run build:guest
+# Optional: build local offline LLM runner and Local privacy check binary
+npm run build:local-llm
+npm run build:reviewer
+export UNSWITCH_DATA_DIR="$PWD/.data-dev"
+npm run dev
+```
+
+See [Building and testing the agent guest](#building-and-testing-the-agent-guest) below for the guest build prerequisites (`npm run build:guest` is required before agent turns or tests can launch the Gondolin VM). Open the `http://127.0.0.1:5173/#k=…` link printed in the terminal. This shell now uses the ignored `.data-dev/` folder. On PowerShell, set `$env:UNSWITCH_DATA_DIR = "$PWD/.data-dev"` before starting. Set the override in every development shell. Without it, development opens the installed application profile in macOS Application Support, Windows LocalAppData or the Linux XDG data directory. **Start over** resets the active profile, including chats and connections. To check the development reset target first, run `npm run reset-data -- --data-dir "$PWD/.data-dev" --dry-run`.
+
+## Checks Before Opening a Pull Request
+
+Run all verification commands and ensure they pass cleanly:
+
+```bash
+npm run check         # Runs oxlint, AST/security/PII/permission invariants, check-locales, typecheck, strict-core, and knip
+npm test              # Runs the full unit, integration, and OS-sandbox test suite under tests/
+npm run build         # Verifies the production Vite bundle
+```
+
+## Code Organization Principles
+
+1. **Keep core generic.** Domain-specific capabilities belong in `skills/` (zero-code workflows) or `plugins/` (code-backed `HarnessPlugin` modules), not hardcoded inside `server/` or `src/`.
+2. **Keep files focused and acyclic.** Prefer small, single-responsibility modules without circular imports.
+3. **Never bypass security gates.** Every model-callable tool — built-in, plugin, or custom MCP — must execute through `RunSession.gate()` so access levels, approval cards, and activity logs stay consistent.
+4. **Keep UI strings localized.** Add any new user-facing frontend string to `src/locales/en.ts` **and** every other shipped locale (currently `src/locales/pt-BR.ts`). TypeScript enforces key parity via `Record<MessageKey, string>`.
+5. **Centralize branding.** Read product names and defaults from `shared/brand.ts` rather than hardcoding brand strings.
+
+## Common Contributions
+
+- **Add a Skill:** Create `skills/<id>/SKILL.md` and `skills/<id>/locales/pt-BR.json`. See [skills/README.md](skills/README.md).
+- **Add a Plugin:** Create `plugins/<id>/` and register it in `plugins/index.ts` (and `src/app/plugins.ts` if it has a settings UI). See [plugins/README.md](plugins/README.md).
+- **Add a Language:** Add the locale to `shared/brand.ts`, create `src/locales/<locale>.ts`, register it in `src/lib/i18n.ts`, and add overlays under `skills/*/locales/` and `plugins/*/locales/`. See [docs/extending.md](docs/extending.md).
+
+## License & Community
+
+Please follow our [Code of Conduct](CODE_OF_CONDUCT.md). By contributing, you agree that your contributions will be licensed under the [MIT License](LICENSE).
+
+## Building and testing the agent guest
+
+Run `npm ci` and `npm run build:guest` on a macOS or Linux builder before `npm test`. The builder needs Git, patch, tar, cpio, lz4, e2fsprogs, Rust 1.95 and Zig 0.17.0. Use QEMU for the host architecture for source tests. For the signed Apple Silicon release, build the pinned QEMU and its bundled libraries with `packaging/qemu/build.sh` before running the Mac packaging script. The QEMU builder uses Xcode command line tools, CMake, Meson, Ninja, pkg-config and Python 3. The build verifies its library source archives and compiles them for macOS 14. The installed release runs its bundled monitor. The build pins the Gondolin SDK, native daemon, guest helpers and init scripts together. The published npm CLI assembles the image. The runtime reads its local bundle under `server/guest/build/<platform>-<arch>`.
+
+The Linux host needs bubblewrap with unprivileged user namespaces. On Ubuntu 24.04, AppArmor must allow the system `/usr/bin/bwrap` executable to create a user namespace and initialize its private network. An application-specific AppArmor profile can grant `userns,` to that executable while preserving the system-wide namespace restriction. A missing permission prevents production startup.
+
+The patches in `packaging/guest` give host VM sockets stable private locations and let an unprivileged guest user open the virtual mount, preserve ownership of staged file data, discard failed final writes and recheck cached reads and file attributes. Test these behaviors before changing the Gondolin revision or dropping a patch.
+
+For Windows, end-user installations use `install.ps1` and the managed `Unswitch` WSL 2 runtime built by `packaging/windows/build-wsl-runtime.sh`. To package a standalone guest WSL archive from source, run `packaging/windows/build-wsl.sh` on a Linux Docker builder with a matching guest bundle; publish the archive's SHA-256 in a signed release manifest (do not rely solely on the adjacent `.sha256` sidecar file as a trust anchor), and run `packaging/windows/Install-Gondolin.ps1` with the archive path and expected SHA-256 from that release manifest. It imports a dedicated version-2 distro and checks its isolation settings and bundle parity metadata. The user's ordinary distro is independent. [WSL distribution import](https://learn.microsoft.com/en-us/windows/wsl/use-custom-distro)
+
+Run file and process policy tests on a machine able to start a real OS-confined process. Run the guest and production smoke checks. Release acceptance also covers protected desktop and voice reviews on supported hosts. Give tests disposable app state and dummy credentials through test fixtures. Live subscription tests use a separately authorized account and the CLI’s own sign-in.

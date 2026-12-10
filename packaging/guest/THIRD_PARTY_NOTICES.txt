@@ -1,0 +1,22 @@
+Unswitch Guest VM Bundle — Third-Party Licenses and Notices
+
+This guest sandbox bundle combines Gondolin and a read-only Alpine Linux guest VM image:
+
+- Gondolin guest sandbox runtime and daemon (Apache-2.0; modified by Unswitch, patches in
+  packaging/guest/multi-user-fuse.patch, object-ownership.patch, and private-sockets.patch): Gondolin-LICENSE
+  Upstream source: https://github.com/earendil-works/gondolin
+- libkrunfw v5.2.1 (krun-kernel, GPL-2.0-only; upstream source: https://github.com/containers/libkrunfw): GPL-2.0.txt
+- Alpine Linux 3.23.7 guest VM image, including:
+  - Linux kernel (linux-virt, GPL-2.0-only)
+  - BusyBox (GPL-2.0-only)
+  - apk-tools, scanelf, alpine-baselayout (GPL-2.0-only); musl-utils (GPL-2.0-or-later)
+  - GNU Bash (GPL-3.0-or-later)
+  - GNU toolchain (GCC, binutils, GNU Make, patch — GPL-3.0-or-later; libgcc/libstdc++ runtime libraries under GPL-3.0-with-GCC-exception)
+  - ca-certificates-bundle (MPL-2.0 AND MIT)
+  - musl libc (MIT), OpenSSL (Apache-2.0), curl (MIT), Python (PSF-2.0), Node.js (MIT)
+  Full Alpine Linux 3.23 corresponding package sources and APKBUILD recipes are published at:
+  https://dl-cdn.alpinelinux.org/alpine/v3.23/
+  https://gitlab.alpinelinux.org/alpine/aports/-/tree/v3.23.7 (tag v3.23.7 / branch 3.23-stable)
+- Full texts of GNU GPL v2, GNU GPL v3, and GNU LGPL v3 are shipped alongside the application
+  bundle in `licenses/GPL-2.0.txt`, `licenses/GPL-3.0.txt`, and `licenses/LGPL-3.0.txt` (and in
+  the repository under `packaging/mac/licenses/`).

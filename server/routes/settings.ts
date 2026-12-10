@@ -1,0 +1,301 @@
+import { commitPermission } from "../store/permission-commit.ts";
+import { invalidatePendingSends } from "../security/permission-revision.ts";
+import { clearPairingTokens, commitSignedBrokerAction, discardSignedBrokerAction, hasPendingSignedBrokerAction, revokeOtherSessionsAsync, SignedActionExpired } from "../security/gate.ts";
+import { setScheduledAccess, validScheduledConnector } from "../schedules/connectors.ts";
+import { scheduledComposioDisclosurePolicy, setComposioDisclosurePolicies } from "../connectors/composio/policy.ts";
+import { scheduledHealthReadPolicy, setHealthReadPolicies } from "../connectors/health-consent.ts";
+import { refreshAccountLabels } from "../connectors/composio/account-labels.ts";
+import { removeChatFiles } from "../store/chat-files.ts";
+import { applyWebCommit } from "../store/web-permissions.ts";
+import type { WebPolicyState } from "../security/web-policy-ops.ts";
+import { installedWebConnectors } from "../../shared/web-policy.ts";
+// Setup wizard, user settings, personality, data export, and full reset routes.
+
+import { existsSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { Hono } from "hono";
+import { BRAND, SUPPORTED_LOCALES, type Locale } from "../../shared/brand.ts";
+import { BACKGROUND_MODEL_TIERS, PROMPT_CACHE_RETENTIONS, THINKING_EFFORTS } from "../../shared/types.ts";
+import { clearConnections, signOutConnect } from "../connectors/composio/index.ts";
+import { clearAllDirectSecretsAsync, clearCalDavCaches } from "../connectors/direct/index.ts";
+import { disconnectAllMcp } from "../connectors/mcp.ts";
+import { notifyPluginsLocaleChanged, notifyPluginsReset, publishExtensions } from "../core/plugins.ts";
+import { knownModel, providerIds } from "../core/providers.ts";
+import { clearRunFiles, forgetAllClaudeSessions, unlinkClaudeCode } from "../engine/claude-code/index.ts";
+import { clearContextArchive } from "../engine/context-archive.ts";
+import { stopAllRuns } from "../engine/run.ts";
+import { cancelAllSignIns } from "../engine/signin.ts";
+import { reconcileFoldersWithBroker } from "../files/grants.ts";
+import { notesFileRequest, resetFileHelper, sandboxAllowsFiles } from "../files/sandbox/index.ts";
+import { dropMemoryIndex } from "../memory/search.ts";
+import { clearScheduledRunTimers } from "../schedules/runner.ts";
+import { getBrokerClient } from "../broker/client.ts";
+import { DATA_DIR, messagesForStorage, emit, flush, isResetting, LOCAL_USER, removeStateBackups, resetUser, save, setResetting, user } from "../store/db.ts";
+import { clearElevenLabsCache } from "../voice/elevenlabs.ts";
+import { bootstrap } from "./session.ts";
+import { oneOf, optionalJsonObject, parseJsonObject, personalityFields, PRESETS, SETUP_STEPS } from "./validation.ts";
+
+const uid = LOCAL_USER;
+const LOCALE_CODES = SUPPORTED_LOCALES.map((l) => l.code) as readonly Locale[];
+let pendingResetBroadcast: ReturnType<typeof setTimeout> | null = null;
+
+export const settingsRoutes = new Hono();
+
+// The broker consumes the signed, single-use POST before beginning a download.
+settingsRoutes.on(["GET", "POST"], "/settings/disclosure-model", async c => {
+  if (c.req.method === "POST" && (await c.req.text()).length > 0) {
+    return c.json({ error: "Expected an empty request body." }, 400);
+  }
+  return c.json(await getBrokerClient().call("disclosure.status"));
+});
+
+settingsRoutes.patch("/setup", async (c) => {
+  const input = await parseJsonObject(c);
+  if (!input) return c.json({ error: "Expected a JSON object body." }, 400);
+  const body = input;
+  const state = user(uid);
+  if (typeof body.completed === "boolean") state.setup.completed = body.completed;
+  if (typeof body.modelReady === "boolean") state.setup.modelReady = body.modelReady;
+  const step = oneOf(body.step, SETUP_STEPS);
+  if (step) state.setup.step = step;
+  if (typeof body.providerId === "string" && providerIds().includes(body.providerId)) {
+    state.setup.providerId = body.providerId;
+  }
+  save();
+  return c.json(state.setup);
+});
+
+settingsRoutes.patch("/settings/scheduled-connectors", async c => {
+  const input = await parseJsonObject(c);
+  if (!input) return c.json({ error: "Expected a JSON object body." }, 400);
+  const { id, enabled } = input;
+  const state = user(uid);
+  if (typeof id !== "string" || typeof enabled !== "boolean" || !validScheduledConnector(state, id) || id === "desktop") {
+    return c.json({ error: "This scheduled connector setting cannot be changed." }, 400);
+  }
+  setScheduledAccess(state, id, enabled);
+  if (!enabled && (id === "garmin" || id === "oura") && scheduledHealthReadPolicy(uid, id) === "allow") {
+    setHealthReadPolicies(uid, id, { scheduledReadPolicy: "inherit" });
+  }
+  if (!enabled && id === "composio" && scheduledComposioDisclosurePolicy(uid) === "trust") {
+    setComposioDisclosurePolicies(uid, { scheduledPolicy: "inherit" });
+  }
+  emit(uid, { type: "settings", settings: state.settings });
+  return c.json(state.settings);
+});
+
+settingsRoutes.patch("/settings", async (c) => {
+  const input = await parseJsonObject(c);
+  if (!input) return c.json({ error: "Expected a JSON object body." }, 400);
+  const body = input;
+  const state = user(uid);
+  const { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, theme, textSize, locale, memoryEnabled, showTechnicalDetails } = state.settings;
+  const settings = { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, theme, textSize, locale, memoryEnabled, showTechnicalDetails };
+  const previousLocale = locale;
+
+  if (typeof body.profileName === "string") {
+    settings.profileName = body.profileName.replace(/[\u0000-\u001f<>]/g, " ").trim().slice(0, 60);
+  }
+  if ("defaultModel" in body) {
+    const model = body.defaultModel === null ? null : knownModel(body.defaultModel);
+    if (model === undefined) return c.json({ error: "That model is not one this app offers." }, 400);
+    settings.defaultModel = model;
+  }
+  if ("defaultThinkingEffort" in body) {
+    const effort = oneOf(body.defaultThinkingEffort, THINKING_EFFORTS);
+    if (!effort) return c.json({ error: "Choose off, low, medium, high, or max for thinking effort." }, 400);
+    settings.defaultThinkingEffort = effort;
+  }
+  if ("promptCacheRetention" in body) {
+    const retention = oneOf(body.promptCacheRetention, PROMPT_CACHE_RETENTIONS);
+    if (!retention) return c.json({ error: 'Choose "short" or "long" for prompt cache retention.' }, 400);
+    settings.promptCacheRetention = retention;
+  }
+  if ("backgroundModelTier" in body) {
+    const tier = oneOf(body.backgroundModelTier, BACKGROUND_MODEL_TIERS);
+    if (!tier) return c.json({ error: 'Choose "same" or "fast" for background tasks.' }, 400);
+    settings.backgroundModelTier = tier;
+  }
+  settings.theme = oneOf(body.theme, ["system", "light", "dark"] as const) ?? settings.theme;
+  settings.textSize = oneOf(body.textSize, ["small", "default", "large"] as const) ?? settings.textSize;
+  const nextLocale = oneOf(body.locale, LOCALE_CODES);
+  if (nextLocale) settings.locale = nextLocale;
+  if (typeof body.memoryEnabled === "boolean") settings.memoryEnabled = body.memoryEnabled;
+  if (typeof body.showTechnicalDetails === "boolean") settings.showTechnicalDetails = body.showTechnicalDetails;
+
+  if ("defaultModel" in body) invalidatePendingSends(state.settings);
+  commitPermission(state.settings, settings, settings.memoryEnabled ? {} : { memoryEnabled: false });
+  if (settings.locale !== previousLocale) {
+    const { connections } = user(uid);
+    for (const conn of connections) refreshAccountLabels(conn, settings.locale);
+    emit(uid, { type: "connections", connections });
+    publishExtensions(uid);
+    void notifyPluginsLocaleChanged(uid);
+  }
+  return c.json(state.settings);
+});
+
+settingsRoutes.put("/personality", async (c) => {
+  const input = await parseJsonObject(c);
+  if (!input) return c.json({ error: "Expected a JSON object body." }, 400);
+  const body = input;
+  const state = user(uid);
+  state.personality = {
+    ...state.personality,
+    ...personalityFields(body),
+    preset: oneOf(body.preset, PRESETS) ?? state.personality.preset,
+    instructions: typeof body.instructions === "string" ? body.instructions.slice(0, 4000) : state.personality.instructions,
+  };
+  save();
+  return c.json(state.personality);
+});
+
+// POST, so it requires a signed v2 proof header and cannot be reached by following a link (a reply can contain one).
+settingsRoutes.post("/export", (c) => {
+  const state = user(uid);
+  c.header("Content-Disposition", `attachment; filename="${BRAND.id}-export.json"`);
+  // Explicit allowlist of user-facing fields so internal runtime metadata never leaks into exports.
+  return c.json({
+    exportedAt: new Date().toISOString(),
+    setup: state.setup,
+    settings: state.settings,
+    personality: state.personality,
+    chats: state.chats,
+    messages: messagesForStorage(state.messages),
+    projects: state.projects,
+    memories: state.memories,
+    graph: state.graph,
+    connections: state.connections,
+    otherApps: state.otherApps,
+    mcpServers: state.mcpServers.map(({ endpointKey: _endpointKey, ...rest }) => rest),
+    enabledExtensions: state.enabledExtensions,
+    pluginSettings: state.pluginSettings,
+    artifacts: state.artifacts,
+    folders: state.folders,
+    schedules: state.schedules,
+  });
+});
+
+/** Clears built-in notes via the confined built-in Notes worker (since runtime denies direct writes to `DATA_DIR/notes`). */
+export async function clearBuiltInNotesDirAsync(dir: string = join(DATA_DIR, "notes")): Promise<boolean> {
+  if (sandboxAllowsFiles()) {
+    try {
+      const res = await notesFileRequest<{ allRemoved: boolean }>(dir, "clearBuiltinNotes", {});
+      return res.allRemoved === true;
+    } catch {
+      return false;
+    }
+  }
+  return clearBuiltInNotesDir(dir);
+}
+export function clearBuiltInNotesDir(dir: string = join(DATA_DIR, "notes")): boolean {
+  if (!existsSync(dir)) return true;
+  let allRemoved = true;
+  for (const name of readdirSync(dir)) {
+    try {
+      rmSync(join(dir, name), { recursive: true, force: true });
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === "EPERM" || code === "EACCES") {
+        allRemoved = false;
+        continue;
+      }
+      throw err;
+    }
+  }
+  return allRemoved;
+}
+
+settingsRoutes.post("/reset", async (c) => {
+  if (!hasPendingSignedBrokerAction(c)) return c.json({ error: new SignedActionExpired().message }, 409);
+  const body = await optionalJsonObject(c);
+  if (!body) return c.json({ error: "Expected a JSON object body." }, 400);
+  const forgetKeys = body.forgetKeys === true;
+
+  if (pendingResetBroadcast) {
+    clearTimeout(pendingResetBroadcast);
+    pendingResetBroadcast = null;
+  }
+  const ownResetFlag = !isResetting();
+  if (ownResetFlag) setResetting(true);
+  try {
+    stopAllRuns(uid);
+    clearScheduledRunTimers();
+    cancelAllSignIns();
+    clearCalDavCaches();
+    let clearedHostPermissions = false;
+    try {
+      clearedHostPermissions = true;
+      await getBrokerClient().call("permissions.clear");
+      await signOutConnect();
+      clearConnections(uid);
+      await clearAllDirectSecretsAsync();
+      // state.mcpServers is wiped by resetUser below, so remove saved MCP endpoint/token secrets consistently.
+      await disconnectAllMcp(uid, true);
+      clearElevenLabsCache();
+
+      if (forgetKeys) {
+        await getBrokerClient().call("vault.clearAll", {});
+      }
+
+      // Keep the current web restrictions until all host and credential withdrawals have succeeded.
+      await commitSignedBrokerAction(c, true);
+    } catch (err) {
+      if (clearedHostPermissions) {
+        const approved = await getBrokerClient().call<{ path: string; mode: string }[]>("permissions.folders").catch(() => undefined);
+        if (approved) {
+          try { reconcileFoldersWithBroker(uid, approved); } catch { /* Best-effort runtime UI sync after partial reset failure. */ }
+        }
+      }
+      await discardSignedBrokerAction(c);
+      if (err instanceof SignedActionExpired) return c.json({ error: err.message }, 409);
+      throw err;
+    }
+
+    const warnings: string[] = [];
+    await notifyPluginsReset({ forgetKeys });
+    await forgetAllClaudeSessions(forgetKeys);
+    if (!(await clearBuiltInNotesDirAsync())) {
+      warnings.push("Some protected files in built-in Notes could not be removed.");
+    }
+    removeChatFiles();
+    resetUser(uid);
+    const authoritativeWeb = await getBrokerClient().call<WebPolicyState>("web.initialize", {
+      apps: installedWebConnectors(user(uid).connections).map(c => c.app),
+    }).catch(() => undefined);
+    if (authoritativeWeb) applyWebCommit(uid, { revision: 0, state: authoritativeWeb });
+    await unlinkClaudeCode();
+    // Stop any run that could have raced right before resetUser incremented the generation.
+    stopAllRuns(uid);
+    resetFileHelper();
+    clearRunFiles();
+    removeStateBackups();
+    await getBrokerClient().call("vault.resetDeviceId", {}).catch(() => {
+      warnings.push("Could not reset the local device identifier.");
+    });
+    await getBrokerClient().call("logs.clear", {}).catch(() => {
+      warnings.push("Could not clear runtime log files.");
+    });
+    rmSync(join(DATA_DIR, "device-id"), { force: true });
+    clearContextArchive();
+    await dropMemoryIndex(uid);
+    flush();
+    // Starting over signs out every other browser; the one that asked stays signed in.
+    await clearPairingTokens();
+    await revokeOtherSessionsAsync(c);
+
+    const data = await bootstrap();
+    // Broadcast after the HTTP response returns and `isResetting()` clears so other tabs
+    // reload cleanly without racing into 409 or aborting this request.
+    pendingResetBroadcast = setTimeout(() => {
+      pendingResetBroadcast = null;
+      if (!isResetting() && user(uid).installId === data.installId) {
+        emit(uid, { type: "reset", installId: data.installId });
+      }
+    }, 50);
+    pendingResetBroadcast.unref();
+    return c.json(warnings.length ? { ...data, warnings } : data);
+  } finally {
+    if (ownResetFlag) setResetting(false);
+  }
+});

@@ -1,0 +1,26 @@
+{
+  "name": "Avaliação de fornecedores",
+  "description": "Avalia novos fornecedores ou renovações com análise de custo total (TCO), matriz ponderada, riscos e recomendação clara.",
+  "category": "Operações",
+  "tags": [
+    "operacoes",
+    "fornecedor",
+    "compras",
+    "tco",
+    "renovacao",
+    "comparacao"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Estrutura comparações objetivas de fornecedores e renovações contratuais — custo total, aderência técnica, segurança, custo de troca e recomendação final.",
+  "does": [
+    "Monta matriz ponderada comparando recursos, confiabilidade, suporte e segurança.",
+    "Calcula o Custo Total de Propriedade (TCO) em 1 e 3 anos incluindo implantação e extras.",
+    "Avalia risco de lock-in, esforço de migração e requisitos de conformidade.",
+    "Entrega recomendação clara (contratar, renovar ou trocar) e planilha opcional."
+  ],
+  "examples": [
+    "Compare estes três fornecedores em TCO de 3 anos, recursos e risco de implantação",
+    "Vale renovar com o Fornecedor X com reajuste de 15% ou migrar? Monte uma matriz",
+    "Crie uma planilha ponderada comparando estas respostas de RFP"
+  ]
+}

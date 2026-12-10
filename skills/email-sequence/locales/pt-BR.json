@@ -1,0 +1,26 @@
+{
+  "name": "Sequências de e-mail marketing",
+  "description": "Projeta sequências de e-mails de onboarding, nutrição ou reengajamento com copy completo, cadência e critérios de saída.",
+  "category": "Marketing",
+  "tags": [
+    "marketing",
+    "email",
+    "sequencia",
+    "nutricao",
+    "onboarding",
+    "reengajamento"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Desenha fluxos completos de e-mail — gatilhos, intervalos, regras de saída, assuntos alternativos, texto completo e métricas de sucesso.",
+  "does": [
+    "Define arquitetura do fluxo: gatilho de entrada, cadência, ramificações e saída.",
+    "Escreve o texto completo de cada e-mail com assunto, pré-cabeçalho e CTA único.",
+    "Equilibra conteúdo útil e convites de conversão para evitar fadiga da lista.",
+    "Entrega a sequência pronta em tabela ou documento para download."
+  ],
+  "examples": [
+    "Crie uma sequência de 5 e-mails de onboarding para converter usuários de teste",
+    "Escreva um fluxo de 4 e-mails de reengajamento para assinantes inativos",
+    "Planeje uma sequência pós-webinar com assuntos, intervalos e regras de saída"
+  ]
+}

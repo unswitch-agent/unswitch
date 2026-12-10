@@ -1,0 +1,18 @@
+{
+  "extends": "./tsconfig.server.json",
+  "compilerOptions": {
+    "noUncheckedIndexedAccess": true
+  },
+  "include": [
+    "shared/**/*.ts",
+    "server/security/**/*.ts",
+    "server/broker/**/*.ts",
+    "server/disclosure/**/*.ts",
+    "server/memory/**/*.ts",
+    "server/files/**/*.ts",
+    "server/store/**/*.ts",
+    "server/schedules/**/*.ts",
+    "server/connectors/connection-permissions.ts",
+    "server/connectors/read-policy.ts"
+  ]
+}

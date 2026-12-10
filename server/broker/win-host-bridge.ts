@@ -1,0 +1,541 @@
+// Authenticated NDJSON RPC bridge between the outside Vault Broker (running in Unswitch WSL 2)
+// and the native Windows tray launcher (`Launcher.cs`).
+//
+// Security properties:
+// - Rides exclusively over the inherited anonymous stdin/stdout pipes between `Launcher.cs` and
+//   the outside Vault Broker (zero TCP ports, zero firewall prompts, zero `/mnt/c` or WSL interop).
+// - The sandboxed runtime runs with `stdin: "ignore"` and never sees `launcherSecret`, and the
+//   broker prefixes runtime output with `[runtime] `, so an untrusted runtime cannot spoof or
+//   intercept bridge frames.
+// - Every request, response, and asynchronous event is authenticated with HMAC-SHA256 keyed by the
+//   per-launch 256-bit `launcherSecret`, with monotonic sequence numbers on events.
+
+import { createHmac, randomUUID } from "node:crypto";
+import { sameSecret } from "./protocol.ts";
+
+export const WIN_HOST_PREFIX = "__UNSWITCH_WIN_HOST__ ";
+const MAX_BRIDGE_LINE_BYTES = 32 * 1024 * 1024;
+const MAX_PENDING_REQUESTS = 32;
+
+export interface WinHostRequestFrame {
+  id: string;
+  op: string;
+  body: string;
+  mac: string;
+}
+
+export interface WinHostReplyFrame {
+  type: "reply";
+  id: string;
+  ok: boolean;
+  body: string;
+  mac: string;
+}
+
+export interface WinHostEventFrame {
+  type: "event";
+  event: string;
+  seq: number;
+  body: string;
+  mac: string;
+}
+
+export interface WinObservationActivity {
+  kind: "clicked" | "typed" | "copied";
+  time: number;
+  app: string;
+  window?: string;
+  detail: string;
+  x?: number;
+  y?: number;
+  clickX?: number;
+  clickY?: number;
+  jpegBase64?: string;
+}
+
+export interface WinOverlayStateOptions {
+  active: boolean;
+  style?: "observation" | "computerUse";
+  label?: string;
+  keyText?: string;
+  hintText?: string;
+}
+
+export interface WinObservationWatchOptions {
+  active: boolean;
+  shareTypedContext?: boolean;
+  extraBlocked?: string[];
+  ownPorts?: number[];
+}
+
+export interface WinCaptureWindowOptions {
+  app?: string;
+  maxSide?: number;
+  clickX?: number;
+  clickY?: number;
+  redactRects?: Array<{ x: number; y: number; width: number; height: number }>;
+  extraBlocked?: string[];
+  ownPorts?: number[];
+}
+
+export interface WinCaptureWindowResult {
+  ok: boolean;
+  jpegBase64?: string;
+  app?: string;
+  window?: string;
+  width?: number;
+  height?: number;
+  reason?: string;
+}
+
+export type WinHostBridgeEvent =
+  | { event: "hardware_escape_state" | "hardware_escape"; ready?: boolean }
+  | { event: "fastforward_hotkey"; hotkey?: string }
+  | { event: "observation_activity"; data: WinObservationActivity };
+
+export function hmacWinHost(secret: string, message: string): string {
+  return createHmac("sha256", Buffer.from(secret, "utf8")).update(message, "utf8").digest("hex");
+}
+
+export function signWinHostRequest(secret: string, id: string, op: string, body: string): string {
+  return hmacWinHost(secret, `winhost:req:${id}:${op}:${body}`);
+}
+
+export function verifyWinHostRequest(secret: string, frame: Partial<WinHostRequestFrame>): boolean {
+  return (
+    typeof frame.id === "string" &&
+    frame.id.length > 0 &&
+    typeof frame.op === "string" &&
+    frame.op.length > 0 &&
+    typeof frame.body === "string" &&
+    typeof frame.mac === "string" &&
+    sameSecret(frame.mac, signWinHostRequest(secret, frame.id, frame.op, frame.body))
+  );
+}
+
+export function signWinHostReply(secret: string, id: string, ok: boolean, body: string): string {
+  return hmacWinHost(secret, `winhost:res:${id}:${ok ? "1" : "0"}:${body}`);
+}
+
+export function verifyWinHostReply(secret: string, frame: Partial<WinHostReplyFrame>): boolean {
+  return (
+    frame.type === "reply" &&
+    typeof frame.id === "string" &&
+    typeof frame.ok === "boolean" &&
+    typeof frame.body === "string" &&
+    typeof frame.mac === "string" &&
+    sameSecret(frame.mac, signWinHostReply(secret, frame.id, frame.ok, frame.body))
+  );
+}
+
+export function signWinHostEvent(secret: string, seq: number, event: string, body: string): string {
+  return hmacWinHost(secret, `winhost:evt:${seq}:${event}:${body}`);
+}
+
+export function verifyWinHostEvent(secret: string, frame: Partial<WinHostEventFrame>): boolean {
+  return (
+    frame.type === "event" &&
+    typeof frame.seq === "number" &&
+    Number.isSafeInteger(frame.seq) &&
+    frame.seq > 0 &&
+    typeof frame.event === "string" &&
+    frame.event.length > 0 &&
+    typeof frame.body === "string" &&
+    typeof frame.mac === "string" &&
+    sameSecret(frame.mac, signWinHostEvent(secret, frame.seq, frame.event, frame.body))
+  );
+}
+
+export interface WinHostExecOptions {
+  args: string[];
+  scope?: string;
+  session?: string;
+  stdinB64?: string;
+  timeoutMs: number;
+  maxBytes: number;
+  signal?: AbortSignal;
+}
+
+export interface WinHostExecResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+}
+
+interface PendingCall {
+  resolve: (data: Record<string, unknown>) => void;
+  reject: (err: Error) => void;
+  timer: NodeJS.Timeout;
+  cleanupAbort?: () => void;
+}
+
+export class WinHostBridge {
+  private readonly secret: string;
+  private readonly input: NodeJS.ReadableStream;
+  private readonly output: NodeJS.WritableStream;
+  private onEvent?: (evt: WinHostBridgeEvent) => void;
+  private readonly pending = new Map<string, PendingCall>();
+  private lastEventSeq = 0;
+  private buf: Buffer<ArrayBufferLike> = Buffer.alloc(0);
+  private droppingLine = false;
+  private closed = false;
+  private readonly onData: (chunk: Buffer | string) => void;
+  private readonly onEnd: () => void;
+  private readonly onError: () => void;
+
+  constructor(opts: {
+    secret: string;
+    input: NodeJS.ReadableStream;
+    output: NodeJS.WritableStream;
+    onEvent?: (evt: WinHostBridgeEvent) => void;
+  }) {
+    if (!opts.secret) throw new Error("WinHostBridge requires a non-empty HMAC secret.");
+    this.secret = opts.secret;
+    this.input = opts.input;
+    this.output = opts.output;
+    this.onEvent = opts.onEvent;
+
+    this.onData = (chunk) => this.handleChunk(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk);
+    this.onEnd = () => this.close("Windows host launcher disconnected.");
+    this.onError = () => this.close("Windows host launcher pipe error.");
+
+    this.input.on("data", this.onData);
+    this.input.on("end", this.onEnd);
+    this.input.on("close", this.onEnd);
+    this.input.on("error", this.onError);
+    if (typeof (this.input as { resume?: () => void }).resume === "function") {
+      (this.input as { resume: () => void }).resume();
+    }
+  }
+
+  get connected(): boolean {
+    return !this.closed;
+  }
+
+  setEventListener(listener: ((evt: WinHostBridgeEvent) => void) | undefined): void {
+    this.onEvent = listener;
+  }
+
+  close(reason = "Windows host bridge closed."): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.input.off("data", this.onData);
+    this.input.off("end", this.onEnd);
+    this.input.off("close", this.onEnd);
+    this.input.off("error", this.onError);
+    for (const [id, entry] of this.pending) {
+      this.pending.delete(id);
+      clearTimeout(entry.timer);
+      entry.cleanupAbort?.();
+      entry.reject(new Error(reason));
+    }
+    this.onEvent?.({ event: "hardware_escape_state", ready: false });
+  }
+
+  private handleChunk(chunk: Buffer): void {
+    if (this.closed) return;
+    let combined = this.buf.length ? Buffer.concat([this.buf, chunk]) : chunk;
+    let offset = 0;
+    while (offset < combined.length) {
+      const nl = combined.indexOf(0x0a, offset);
+      if (nl === -1) {
+        const tailLen = combined.length - offset;
+        if (this.droppingLine) {
+          this.buf = Buffer.alloc(0);
+          return;
+        }
+        if (tailLen > MAX_BRIDGE_LINE_BYTES) {
+          this.droppingLine = true;
+          this.buf = Buffer.alloc(0);
+          return;
+        }
+        this.buf = offset === 0 ? combined : Buffer.from(combined.subarray(offset));
+        return;
+      }
+      if (this.droppingLine) {
+        this.droppingLine = false;
+        offset = nl + 1;
+        continue;
+      }
+      const lineLen = nl - offset;
+      if (lineLen > 0 && lineLen <= MAX_BRIDGE_LINE_BYTES) {
+        const line = combined.subarray(offset, nl).toString("utf8").replace(/\r$/, "").trim();
+        if (line) this.handleLine(line);
+      }
+      offset = nl + 1;
+    }
+    this.buf = Buffer.alloc(0);
+  }
+
+  private handleLine(line: string): void {
+    let raw: unknown;
+    try {
+      raw = JSON.parse(line);
+    } catch {
+      return; // Ignore non-JSON noise on stdin.
+    }
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+    const obj = raw as Record<string, unknown>;
+
+    if (obj.type === "reply") {
+      const frame = obj as Partial<WinHostReplyFrame>;
+      if (!verifyWinHostReply(this.secret, frame)) return;
+      const pending = this.pending.get(frame.id!);
+      if (!pending) return;
+      this.pending.delete(frame.id!);
+      clearTimeout(pending.timer);
+      pending.cleanupAbort?.();
+      let parsed: Record<string, unknown> = {};
+      try {
+        const decoded = JSON.parse(frame.body!);
+        if (decoded && typeof decoded === "object" && !Array.isArray(decoded)) {
+          parsed = decoded as Record<string, unknown>;
+        }
+      } catch {
+        pending.reject(new Error("Invalid JSON payload from Windows launcher."));
+        return;
+      }
+      if (!frame.ok) {
+        const msg = typeof parsed.error === "string" && parsed.error ? parsed.error : "Windows host operation failed.";
+        pending.reject(new Error(msg));
+        return;
+      }
+      pending.resolve(parsed);
+      return;
+    }
+
+    if (obj.type === "event") {
+      const frame = obj as Partial<WinHostEventFrame>;
+      if (!verifyWinHostEvent(this.secret, frame)) return;
+      if (frame.seq! <= this.lastEventSeq) return;
+      this.lastEventSeq = frame.seq!;
+      let parsed: Record<string, unknown> = {};
+      try {
+        const decoded = JSON.parse(frame.body!);
+        if (decoded && typeof decoded === "object" && !Array.isArray(decoded)) {
+          parsed = decoded as Record<string, unknown>;
+        }
+      } catch {
+        return; // Ignore malformed event payload.
+      }
+      if (frame.event === "hardware_escape_state") {
+        this.onEvent?.({ event: "hardware_escape_state", ready: parsed.ready === true });
+      } else if (frame.event === "hardware_escape") {
+        this.onEvent?.({ event: "hardware_escape" });
+      } else if (frame.event === "fastforward_hotkey") {
+        this.onEvent?.({
+          event: "fastforward_hotkey",
+          ...(typeof parsed.hotkey === "string" ? { hotkey: parsed.hotkey } : {}),
+        });
+      } else if (frame.event === "observation_activity") {
+        const kind = parsed.kind === "clicked" || parsed.kind === "typed" || parsed.kind === "copied" ? parsed.kind : null;
+        const app = typeof parsed.app === "string" ? parsed.app : "";
+        const detail = typeof parsed.detail === "string" ? parsed.detail : "";
+        const time = typeof parsed.time === "number" && Number.isFinite(parsed.time) ? parsed.time : Date.now();
+        if (kind && app && detail) {
+          this.onEvent?.({
+            event: "observation_activity",
+            data: {
+              kind,
+              time,
+              app,
+              detail,
+              ...(typeof parsed.window === "string" ? { window: parsed.window } : {}),
+              ...(typeof parsed.x === "number" && Number.isFinite(parsed.x) ? { x: parsed.x } : {}),
+              ...(typeof parsed.y === "number" && Number.isFinite(parsed.y) ? { y: parsed.y } : {}),
+              ...(typeof parsed.clickX === "number" && Number.isFinite(parsed.clickX) ? { clickX: parsed.clickX } : {}),
+              ...(typeof parsed.clickY === "number" && Number.isFinite(parsed.clickY) ? { clickY: parsed.clickY } : {}),
+              ...(typeof parsed.jpegBase64 === "string" && parsed.jpegBase64 ? { jpegBase64: parsed.jpegBase64 } : {}),
+            },
+          });
+        }
+      }
+    }
+  }
+
+  private call(
+    op: string,
+    payload: Record<string, unknown>,
+    opts: { timeoutMs?: number; reqId?: string; signal?: AbortSignal; onAbort?: () => void } = {},
+  ): Promise<Record<string, unknown>> {
+    if (this.closed) {
+      return Promise.reject(new Error("Windows desktop launcher is not connected."));
+    }
+    if (opts.signal?.aborted) {
+      return Promise.reject(new Error("Operation was aborted."));
+    }
+    if (this.pending.size >= MAX_PENDING_REQUESTS) {
+      return Promise.reject(new Error("Too many pending Windows host requests."));
+    }
+    const id = opts.reqId ?? randomUUID();
+    const body = JSON.stringify(payload);
+    const mac = signWinHostRequest(this.secret, id, op, body);
+    const timeoutMs = Math.max(500, Math.min(180_000, opts.timeoutMs ?? 15_000));
+
+    return new Promise((resolve, reject) => {
+      const finishReject = (err: Error) => {
+        if (!this.pending.delete(id)) return;
+        clearTimeout(timer);
+        cleanupAbort?.();
+        reject(err);
+      };
+      const timer = setTimeout(() => {
+        opts.onAbort?.();
+        finishReject(new Error(`Windows host ${op} timed out.`));
+      }, timeoutMs);
+      timer.unref?.();
+
+      let cleanupAbort: (() => void) | undefined;
+      if (opts.signal) {
+        const sig = opts.signal;
+        const abortHandler = () => {
+          opts.onAbort?.();
+          finishReject(new Error("Desktop operation aborted."));
+        };
+        sig.addEventListener("abort", abortHandler, { once: true });
+        cleanupAbort = () => sig.removeEventListener("abort", abortHandler);
+      }
+
+      this.pending.set(id, { resolve, reject, timer, cleanupAbort });
+      try {
+        const line = `${WIN_HOST_PREFIX}${JSON.stringify({ id, op, body, mac } satisfies WinHostRequestFrame)}\n`;
+        this.output.write(line);
+      } catch (err) {
+        finishReject(err instanceof Error ? err : new Error("Failed writing to Windows host pipe."));
+      }
+    });
+  }
+
+  async confirm(message: string, title: string, timeoutMs = 95_000): Promise<boolean> {
+    const res = await this.call("confirm", { message, title, timeoutMs }, { timeoutMs: timeoutMs + 5_000 });
+    return res.confirmed === true;
+  }
+
+  async locateAgentDesktop(overridePath?: string): Promise<string | null> {
+    const res = await this.call("agent_desktop_locate", overridePath ? { overridePath } : {}, { timeoutMs: 5_000 });
+    return typeof res.path === "string" && res.path.trim() ? res.path.trim() : null;
+  }
+
+  async execAgentDesktop(opts: WinHostExecOptions): Promise<WinHostExecResult> {
+    const reqId = randomUUID();
+    const res = await this.call(
+      "agent_desktop_exec",
+      {
+        args: opts.args,
+        ...(opts.scope ? { scope: opts.scope } : {}),
+        ...(opts.session ? { session: opts.session } : {}),
+        ...(opts.stdinB64 ? { stdinB64: opts.stdinB64 } : {}),
+        timeoutMs: opts.timeoutMs,
+        maxBytes: opts.maxBytes,
+      },
+      {
+        reqId,
+        timeoutMs: opts.timeoutMs + 5_000,
+        signal: opts.signal,
+        onAbort: () => {
+          void this.killAgentDesktop({ reqId }).catch(() => undefined);
+        },
+      },
+    );
+    const stdoutB64 = typeof res.stdoutB64 === "string" ? res.stdoutB64 : "";
+    const stderrB64 = typeof res.stderrB64 === "string" ? res.stderrB64 : "";
+    return {
+      code: typeof res.code === "number" ? res.code : 1,
+      stdout: stdoutB64 ? Buffer.from(stdoutB64, "base64").toString("utf8") : "",
+      stderr: stderrB64 ? Buffer.from(stderrB64, "base64").toString("utf8") : "",
+      timedOut: res.timedOut === true,
+    };
+  }
+
+  async killAgentDesktop(filter: { reqId?: string; scope?: string } = {}): Promise<void> {
+    await this.call("agent_desktop_kill", filter, { timeoutMs: 3_000 });
+  }
+
+  async lookupApp(input: string): Promise<{ app: string; bundleId: string } | null> {
+    const res = await this.call("lookup_app", { input }, { timeoutMs: 5_000 });
+    if (typeof res.app === "string" && res.app && typeof res.bundleId === "string" && res.bundleId) {
+      return { app: res.app, bundleId: res.bundleId };
+    }
+    return null;
+  }
+
+  async launchApp(bundleId: string): Promise<void> {
+    await this.call("launch_app", { bundleId }, { timeoutMs: 8_000 });
+  }
+
+  async setEscapeWatch(active: boolean): Promise<boolean> {
+    const res = await this.call("escape_watch", { active }, { timeoutMs: 5_000 });
+    return res.ready === true;
+  }
+
+  async setHotkeyWatch(active: boolean, focusOnHotkey = true): Promise<boolean> {
+    const res = await this.call("hotkey_watch", { active, focusOnHotkey }, { timeoutMs: 5_000 });
+    return res.ready === true;
+  }
+
+  async focusUnswitch(): Promise<boolean> {
+    const res = await this.call("focus_unswitch", {}, { timeoutMs: 3_000 });
+    return res.focused === true;
+  }
+
+  async setOverlayState(opts: WinOverlayStateOptions): Promise<boolean> {
+    const res = await this.call(
+      "overlay_state",
+      {
+        active: opts.active === true,
+        ...(opts.style ? { style: opts.style } : {}),
+        ...(typeof opts.label === "string" ? { label: opts.label } : {}),
+        ...(typeof opts.keyText === "string" ? { keyText: opts.keyText } : {}),
+        ...(typeof opts.hintText === "string" ? { hintText: opts.hintText } : {}),
+      },
+      { timeoutMs: 3_000 },
+    );
+    return res.rendered === true;
+  }
+
+  async setObservationWatch(opts: WinObservationWatchOptions): Promise<boolean> {
+    const res = await this.call(
+      "observation_watch",
+      {
+        active: opts.active === true,
+        shareTypedContext: opts.shareTypedContext === true,
+        ...(Array.isArray(opts.extraBlocked) ? { extraBlocked: opts.extraBlocked } : {}),
+        ...(Array.isArray(opts.ownPorts) ? { ownPorts: opts.ownPorts } : {}),
+      },
+      { timeoutMs: 5_000 },
+    );
+    return res.ready === true;
+  }
+
+  async captureWindow(opts: WinCaptureWindowOptions = {}): Promise<WinCaptureWindowResult> {
+    const res = await this.call(
+      "capture_window",
+      {
+        ...(typeof opts.app === "string" ? { app: opts.app } : {}),
+        ...(typeof opts.maxSide === "number" ? { maxSide: opts.maxSide } : {}),
+        ...(typeof opts.clickX === "number" ? { clickX: opts.clickX } : {}),
+        ...(typeof opts.clickY === "number" ? { clickY: opts.clickY } : {}),
+        ...(Array.isArray(opts.redactRects) ? { redactRects: opts.redactRects } : {}),
+        ...(Array.isArray(opts.extraBlocked) ? { extraBlocked: opts.extraBlocked } : {}),
+        ...(Array.isArray(opts.ownPorts) ? { ownPorts: opts.ownPorts } : {}),
+      },
+      { timeoutMs: 8_000 },
+    );
+    return {
+      ok: res.ok === true,
+      ...(typeof res.jpegBase64 === "string" ? { jpegBase64: res.jpegBase64 } : {}),
+      ...(typeof res.app === "string" ? { app: res.app } : {}),
+      ...(typeof res.window === "string" ? { window: res.window } : {}),
+      ...(typeof res.width === "number" ? { width: res.width } : {}),
+      ...(typeof res.height === "number" ? { height: res.height } : {}),
+      ...(typeof res.reason === "string" ? { reason: res.reason } : {}),
+    };
+  }
+
+  async setWindowOpacity(opacity: number): Promise<boolean> {
+    const clamped = Number.isFinite(opacity) ? Math.max(0.2, Math.min(1, opacity)) : 1;
+    const res = await this.call("window_opacity", { opacity: clamped }, { timeoutMs: 3_000 });
+    return res.applied === true;
+  }
+}

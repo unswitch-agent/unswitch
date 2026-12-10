@@ -1,0 +1,26 @@
+{
+  "name": "Resumo de call e follow-up",
+  "description": "Transforma transcrições ou notas de calls comerciais em resumo estruturado do negócio, rascunho de e-mail de follow-up e lista de ações.",
+  "category": "Vendas",
+  "tags": [
+    "vendas",
+    "resumo",
+    "transcricao",
+    "follow-up",
+    "reuniao",
+    "notas"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Extrai compromissos confirmados, dores, objeções e próximos passos de reuniões com clientes, entregando um resumo interno e um rascunho de follow-up pronto para revisão.",
+  "does": [
+    "Extrai dores citadas, critérios de decisão, stakeholders, riscos e prazos combinados.",
+    "Redige um e-mail de follow-up objetivo baseado apenas no que foi realmente discutido.",
+    "Gera um resumo interno curto e checklist de atualização para Notas ou CRM.",
+    "Sempre aguarda sua aprovação antes de enviar qualquer mensagem."
+  ],
+  "examples": [
+    "Resuma esta transcrição de reunião e rascunhe o e-mail de follow-up para o cliente",
+    "Extraia objeções, participantes e próximos passos com datas destas notas de call",
+    "Transforme este resumo de demo em uma atualização interna e um rascunho para o cliente"
+  ]
+}

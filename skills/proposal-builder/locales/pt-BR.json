@@ -1,0 +1,27 @@
+{
+  "name": "Propostas comerciais e RFPs",
+  "description": "Transforma notas de descoberta, transcrições ou editais de RFP em propostas comerciais claras com escopo, prazos e preços estruturados.",
+  "category": "Pequenas Empresas",
+  "tags": [
+    "pequenas empresas",
+    "proposta",
+    "rfp",
+    "orcamento",
+    "escopo",
+    "preco",
+    "pme"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Converte anotações de reuniões com clientes ou requisitos de RFP em uma proposta persuasiva e objetiva — resumo executivo, escopo, exclusões, cronograma e investimento.",
+  "does": [
+    "Extrai objetivos do cliente, restrições, entregáveis e critérios de avaliação.",
+    "Faz checagem rápida de aderência em RFPs e mapeia todos os itens obrigatórios.",
+    "Define claramente limites de escopo, premissas, marcos de entrega e faixas de preço.",
+    "Gera a proposta pronta para envio em Word ou PDF via create_document."
+  ],
+  "examples": [
+    "Transforme estas notas de descoberta em uma proposta com 3 opções de preço",
+    "Revise esta RFP em PDF, mapeie os requisitos obrigatórios e rascunhe nossa resposta",
+    "Crie uma proposta de serviços em PDF com cronograma, exclusões e condições de pagamento"
+  ]
+}

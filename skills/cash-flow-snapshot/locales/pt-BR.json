@@ -1,0 +1,26 @@
+{
+  "name": "Previsão de fluxo de caixa (30/60/90 dias)",
+  "description": "Monta uma projeção de caixa de 30/60/90 dias para pequenas empresas com faixas de variação, análise de fôlego e alertas de aperto.",
+  "category": "Pequenas Empresas",
+  "tags": [
+    "pequenas empresas",
+    "fluxo de caixa",
+    "caixa",
+    "previsao",
+    "folha",
+    "pme"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Combina saldo inicial, recebíveis previstos, contas a pagar e custos fixos (de CSVs, planilhas ou sistemas conectados) em uma visão prática de caixa para 30, 60 e 90 dias.",
+  "does": [
+    "Confirma sempre o saldo inicial real em caixa antes de projetar (nunca presume saldo).",
+    "Projeta entradas e saídas em 30, 60 e 90 dias com cenários conservador e otimista.",
+    "Sinaliza datas de aperto de caixa, risco na cobertura da folha e concentração de clientes.",
+    "Entrega resumo objetivo e planilha Excel pronta para download."
+  ],
+  "examples": [
+    "Projete meu fluxo de caixa de 30/60/90 dias com esta planilha e saldo atual de R$ 42.000",
+    "Vou conseguir cobrir a folha do mês que vem com estas contas a pagar e faturas abertas?",
+    "Monte um panorama de caixa com base nos meus recebimentos e custos fixos mensais"
+  ]
+}

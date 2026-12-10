@@ -1,0 +1,27 @@
+{
+  "name": "Documentação de processos e POPs",
+  "description": "Transforma fluxos de trabalho em POPs claros, passo a passo operacional, matrizes RACI e melhorias de gargalos.",
+  "category": "Operações",
+  "tags": [
+    "operacoes",
+    "pop",
+    "sop",
+    "processo",
+    "raci",
+    "fluxo",
+    "documentacao"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Converte conhecimento informal ou anotações soltas em Procedimentos Operacionais Padrão (POPs) claros com responsáveis, decisões, handoffs e oportunidades de simplificação.",
+  "does": [
+    "Documenta etapas ponta a ponta com gatilhos, entradas, saídas, exceções e SLAs.",
+    "Monta matriz RACI clara para eliminar dúvidas sobre quem executa e quem aprova.",
+    "Aponta retrabalho, gargalos de aprovação e oportunidades de agilizar o fluxo.",
+    "Gera o documento pronto para salvar nas Notas ou baixar em Word/PDF."
+  ],
+  "examples": [
+    "Transforme estas anotações em um POP claro de reembolso de clientes com matriz RACI",
+    "Documente nosso fluxo de onboarding de fornecedores e destaque os gargalos",
+    "Escreva um procedimento operacional padrão para publicar releases mensais"
+  ]
+}

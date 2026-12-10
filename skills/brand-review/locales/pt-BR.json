@@ -1,0 +1,26 @@
+{
+  "name": "Revisão de voz da marca",
+  "description": "Revisa rascunhos frente ao tom de voz, guia de estilo e pilares da marca, apontando desvios com sugestões de antes e depois.",
+  "category": "Marketing",
+  "tags": [
+    "marketing",
+    "marca",
+    "tom de voz",
+    "estilo",
+    "revisao",
+    "copy"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Analisa textos de marketing, páginas web ou comunicados comparando com o seu guia de marca (em Notas, arquivos ou texto colado) e entrega correções diretas.",
+  "does": [
+    "Avalia tom, vocabulário, clareza, adequação ao público e termos a evitar.",
+    "Prioriza desvios por relevância (ajuste obrigatório vs. refinamento).",
+    "Mostra reescritas lado a lado (antes e depois) em vez de críticas genéricas.",
+    "Entrega a versão final revisada pronta para uso."
+  ],
+  "examples": [
+    "Revise este anúncio de produto usando o guia de marca nas minhas Notas",
+    "Melhore o texto desta landing page para soar claro e direto, sem jargões",
+    "Audite estes cinco e-mails de onboarding para padronizar tom e terminologia"
+  ]
+}

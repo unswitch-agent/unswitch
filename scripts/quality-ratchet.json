@@ -1,0 +1,13 @@
+{
+  "asAny": 0,
+  "asNever": 0,
+  "asUnknownAs": 9,
+  "tsDirectives": 0,
+  "eslintDisable": 0,
+  "dangerousHtmlOrEval": 0,
+  "emptyCatches": 0,
+  "circularDependencySccs": 0,
+  "brokerToEngineImports": 0,
+  "leafUseEffects": 64,
+  "filesOver800Lines": 23
+}

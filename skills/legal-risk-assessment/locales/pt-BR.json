@@ -1,0 +1,25 @@
+{
+  "name": "Avaliação de risco jurídico",
+  "description": "Classifica exposições jurídicas com matriz estruturada de gravidade por probabilidade, mitigações práticas e critérios de escalonamento.",
+  "category": "Jurídico e Conformidade",
+  "tags": [
+    "juridico",
+    "risco",
+    "matriz",
+    "escalonamento",
+    "governanca"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Aplica um framework estruturado de gravidade vs. probabilidade para classificar riscos jurídicos, estimar impactos e documentar opções de mitigação para liderança e advogados.",
+  "does": [
+    "Avalia probabilidade e impacto financeiro, regulatório, operacional e reputacional.",
+    "Enquadra cada risco em níveis Baixo, Médio, Alto ou Crítico com critérios de escalonamento.",
+    "Sugere mitigações contratuais, técnicas ou processuais concretas.",
+    "Gera um memorando claro para decisão executiva ou revisão jurídica."
+  ],
+  "examples": [
+    "Avalie o risco jurídico de usar esta dependência GPL no nosso software comercial",
+    "Classifique a exposição de iniciar um piloto na UE sem DPA assinado",
+    "Monte uma matriz de risco jurídico para lançar o produto em três novos países"
+  ]
+}

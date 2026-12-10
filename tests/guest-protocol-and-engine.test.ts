@@ -1,0 +1,648 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { describe, it } from "node:test";
+import { setImmediate } from "node:timers/promises";
+import type { ActivityPart, ApprovalPart, Chat, ConnectPart, ModelInfo } from "../shared/types.ts";
+import { BrokerClient } from "../server/broker/client.ts";
+import { registerModelProvider } from "../server/core/providers.ts";
+import type { ToolSpec } from "../server/core/tools.ts";
+import { codeSession } from "../server/engine/code-session.ts";
+import { guestWorker } from "../server/engine/guest-session.ts";
+import { runPiTurn, type PiRunnerDeps } from "../server/engine/pi-runner.ts";
+import { onRunCompleted } from "../server/engine/run.ts";
+import { RunSession } from "../server/engine/session.ts";
+import { addVerifiedFolder } from "../server/files/grants.ts";
+import { RunMount } from "../server/files/run-mount.ts";
+import { reviewExchange } from "../server/memory/notetaker.ts";
+import { addMemory, alwaysNotes, relevantMemories } from "../server/memory/store.ts";
+import { chatRoutes } from "../server/routes/chats.ts";
+import { DATA_DIR, flush, LOCAL_USER, resetUser, user } from "../server/store/db.ts";
+import { startTestBroker } from "./helpers/broker-harness.ts";
+
+class FakeGuestChild extends EventEmitter {
+  readonly stdin = new PassThrough();
+  readonly stdout = new PassThrough();
+  readonly stderr = new PassThrough();
+  killed = false;
+  readonly receivedLines: string[] = [];
+
+  constructor() {
+    super();
+    let buf = "";
+    this.stdin.on("data", (chunk: Buffer | string) => {
+      buf += chunk.toString("utf8");
+      for (;;) {
+        const idx = buf.indexOf("\n");
+        if (idx === -1) break;
+        const line = buf.slice(0, idx);
+        buf = buf.slice(idx + 1);
+        this.receivedLines.push(line);
+        this.emit("hostLine", line);
+      }
+    });
+  }
+
+  sendRaw(line: string) {
+    this.stdout.write(line + "\n");
+  }
+
+  sendFrame(channel: "P" | "C", obj: unknown) {
+    this.stdout.write(channel + JSON.stringify(obj) + "\n");
+  }
+
+  kill() {
+    if (this.killed) return false;
+    this.killed = true;
+    this.stdout.end();
+    this.emit("close", 0, null);
+    return true;
+  }
+}
+
+const TEST_MODEL_INFO: ModelInfo = {
+  provider: "openai",
+  id: "gpt-4o",
+  name: "GPT-4o",
+};
+
+function makeChat(id: string, extra: Partial<Chat> = {}): Chat {
+  const chat: Chat = {
+    id,
+    title: id,
+    projectId: null,
+    model: null,
+    pinned: false,
+    memoryPaused: false,
+    createdAt: 1,
+    updatedAt: 1,
+    preview: "",
+    running: false,
+    waiting: null,
+    privateSources: [],
+    ...extra,
+  };
+  const state = user(LOCAL_USER);
+  state.chats.push(chat);
+  state.messages[id] = [];
+  return chat;
+}
+
+describe("Harness 3: VM-free guest protocol, scheduled guest eligibility, card cap & memory scoping", () => {
+  it("deleting a running Pi chat discards its transcript after the guest stops", { timeout: 10_000 }, async t => {
+    resetUser(LOCAL_USER);
+    const broker = startTestBroker();
+    t.after(() => broker.close());
+    const fake = new FakeGuestChild();
+    t.mock.method(BrokerClient.prototype, "spawnSandboxed", async () => fake as never);
+    const model = { ...TEST_MODEL_INFO, provider: "pi-delete-fixture" };
+    registerModelProvider({
+      id: model.provider, displayName: "Fixture", order: 99, modelInfo: () => model, allModels: () => [model],
+      listInfo: async () => ({ id: model.provider, name: "Fixture", product: "", tagline: "", routes: [], status: "ready", models: [model] }),
+      verify: async () => ({ ok: true }), removeKey: async () => {}, completeOnce: async () => "",
+      runTurn: (context, request, id) => runPiTurn({
+        identity: {}, resolveModel: () => ({ ...model, reasoning: false }) as never, checkAuth: async () => true,
+        isOAuth: async () => false, streamFn: () => assert.fail("The guest paused before requesting generation."),
+      }, model.provider, id, context, request),
+    });
+    const chat = makeChat("pi-delete-live", { model });
+    const started = new Promise<void>(resolve => fake.on("hostLine", (line: string) => {
+      if (!line.startsWith('P{"op":"start"')) return;
+      fake.sendFrame("P", { op: "user" });
+      resolve();
+    }));
+    const completed = new Promise<string>(resolve => {
+      const unsubscribe = onRunCompleted(info => { if (info.chatId === chat.id) resolve(info.status); });
+      t.after(unsubscribe);
+    });
+    fake.sendRaw("UNSWITCH-GUEST/1");
+    const url = "/chats/" + chat.id;
+    assert.equal((await chatRoutes.request(url + "/messages", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "A disposable private conversation" }) })).status, 202);
+    await started;
+    assert.equal((await chatRoutes.request(url, { method: "DELETE" })).status, 200);
+    assert.equal(await completed, "stopped");
+    assert.ok(!Object.hasOwn(user(LOCAL_USER).transcripts, chat.id));
+    flush();
+    const saved = JSON.parse(readFileSync(join(DATA_DIR, "state.json"), "utf8")).users[LOCAL_USER];
+    assert.ok(!Object.hasOwn(saved.transcripts, chat.id));
+  });
+
+  it("F58: guest-session, runPiTurn and codeSession reject adversarial/malformed/out-of-order frames with zero tool executions", async (t) => {
+    resetUser(LOCAL_USER);
+    const broker = startTestBroker();
+    t.after(() => broker.close());
+
+    // 1. guest-session.ts raw mux framing guards (pre-banner frame, missing '{', unknown channel, bad write).
+    {
+      const fake = new FakeGuestChild();
+      const spy = t.mock.method(BrokerClient.prototype, "spawnSandboxed", async () => fake as never);
+      const chat = makeChat("chat_f58_mux");
+      const session = new RunSession(LOCAL_USER, chat, TEST_MODEL_INFO, []);
+
+      // Frame before UNSWITCH-GUEST/1 banner fails boot.
+      const bootPromise = guestWorker(session, "P");
+      await setImmediate();
+      fake.sendRaw('P{"op":"done"}');
+      await assert.rejects(() => bootPromise, /Linux guest failed to boot/i);
+      spy.mock.restore();
+
+      // Valid boot followed by malformed channel frame (missing '{') closes stream.
+      const fake2 = new FakeGuestChild();
+      const spy2 = t.mock.method(BrokerClient.prototype, "spawnSandboxed", async () => fake2 as never);
+      const chat2 = makeChat("chat_f58_mux2");
+      const session2 = new RunSession(LOCAL_USER, chat2, TEST_MODEL_INFO, []);
+      const openP = guestWorker(session2, "P");
+      await setImmediate();
+      fake2.sendRaw("UNSWITCH-GUEST/1");
+      const stream = await openP;
+      const closed = new Promise<void>((resolve) => stream.once("close", resolve));
+      // Multi-line write is rejected by GuestRun.write().
+      assert.throws(() => stream.stdin.write('{"a":1}\n{"b":2}\n'), /Invalid guest frame/);
+      await closed;
+      spy2.mock.restore();
+    }
+
+    // 2. runPiTurn adversarial protocol frames -> rejects with protocol error, zero tools executed.
+    const piViolations: {
+      name: string;
+      drive: (child: FakeGuestChild) => void;
+      emitToolCalls?: { id: string; name: string; arguments: Record<string, unknown> }[];
+      holdGenerate?: boolean;
+      errorRe: RegExp;
+    }[] = [
+      {
+        name: "unknown op",
+        drive: (child) => {
+          child.sendRaw("UNSWITCH-GUEST/1");
+          child.on("hostLine", (line: string) => {
+            if (line.includes('"start"')) child.sendFrame("P", { op: "execHostShell" });
+          });
+        },
+        errorRe: /invalid turn request/i,
+      },
+      {
+        name: "malformed JSON frame",
+        drive: (child) => {
+          child.sendRaw("UNSWITCH-GUEST/1");
+          child.on("hostLine", (line: string) => {
+            if (line.includes('"start"')) child.sendRaw("P{not-json");
+          });
+        },
+        errorRe: /JSON|Unexpected token|Expected property/i,
+      },
+      {
+        name: "generate while busy",
+        holdGenerate: true,
+        drive: (child) => {
+          child.sendRaw("UNSWITCH-GUEST/1");
+          child.on("hostLine", (line: string) => {
+            if (line.includes('"start"')) {
+              child.sendFrame("P", { op: "user" });
+              child.sendFrame("P", { op: "generate" });
+              // Send a second generate immediately while the first stream is still running.
+              setTimeout(() => child.sendFrame("P", { op: "generate" }), 5);
+            }
+          });
+        },
+        errorRe: /invalid turn request/i,
+      },
+      {
+        name: "duplicate tool-call id from model",
+        emitToolCalls: [
+          { id: "dup_1", name: "safe_tool", arguments: {} },
+          { id: "dup_1", name: "safe_tool", arguments: {} },
+        ],
+        drive: (child) => {
+          child.sendRaw("UNSWITCH-GUEST/1");
+          child.on("hostLine", (line: string) => {
+            if (line.includes('"start"')) {
+              child.sendFrame("P", { op: "user" });
+              child.sendFrame("P", { op: "generate" });
+            }
+          });
+        },
+        errorRe: /invalid turn request/i,
+      },
+      {
+        name: "unknown tool call id",
+        emitToolCalls: [{ id: "real_1", name: "safe_tool", arguments: {} }],
+        drive: (child) => {
+          child.sendRaw("UNSWITCH-GUEST/1");
+          child.on("hostLine", (line: string) => {
+            if (line.includes('"start"')) {
+              child.sendFrame("P", { op: "user" });
+              child.sendFrame("P", { op: "generate" });
+            } else if (line.includes('"reply"')) {
+              child.sendFrame("P", { op: "tool", id: "unknown_99" });
+            }
+          });
+        },
+        errorRe: /invalid turn request/i,
+      },
+      {
+        name: "done with tool calls pending",
+        emitToolCalls: [{ id: "pending_1", name: "safe_tool", arguments: {} }],
+        drive: (child) => {
+          child.sendRaw("UNSWITCH-GUEST/1");
+          child.on("hostLine", (line: string) => {
+            if (line.includes('"start"')) {
+              child.sendFrame("P", { op: "user" });
+              child.sendFrame("P", { op: "generate" });
+            } else if (line.includes('"reply"')) {
+              child.sendFrame("P", { op: "done" });
+            }
+          });
+        },
+        errorRe: /invalid turn request/i,
+      },
+      {
+        name: "second generate after assistant reply",
+        drive: (child) => {
+          child.sendRaw("UNSWITCH-GUEST/1");
+          child.on("hostLine", (line: string) => {
+            if (line.includes('"start"')) {
+              child.sendFrame("P", { op: "user" });
+              child.sendFrame("P", { op: "generate" });
+            } else if (line.includes('"reply"')) {
+              child.sendFrame("P", { op: "generate" });
+            }
+          });
+        },
+        errorRe: /invalid turn request/i,
+      },
+      {
+        name: "user op when no user message queued",
+        drive: (child) => {
+          child.sendRaw("UNSWITCH-GUEST/1");
+          child.on("hostLine", (line: string) => {
+            if (line.includes('"start"')) {
+              child.sendFrame("P", { op: "user" });
+              child.sendFrame("P", { op: "user" });
+            }
+          });
+        },
+        errorRe: /invalid turn request/i,
+      },
+    ];
+
+    user(LOCAL_USER).settings.modelDisclosure = { memory: "allow", tools: "allow", files: "allow", sensitive: "trust" };
+    for (const scenario of piViolations) {
+      let toolRuns = 0;
+      const fake = new FakeGuestChild();
+      const spy = t.mock.method(BrokerClient.prototype, "spawnSandboxed", async () => fake as never);
+      const chat = makeChat(`chat_f58_${scenario.name.replace(/\W+/g, "_")}`);
+      const tool: ToolSpec = {
+        name: "safe_tool",
+        label: "Safe tool",
+        live: false,
+        description: "Test tool",
+        parameters: { type: "object", properties: {} },
+        running: () => "Running",
+        run: async () => {
+          toolRuns++;
+          return { text: "ok", summary: "ok" };
+        },
+      };
+      const session = new RunSession(LOCAL_USER, chat, TEST_MODEL_INFO, [tool]);
+      t.mock.method(session, "reviewModelDisclosure", async () => null);
+      let releaseStream: (() => void) | undefined;
+      let streamCalled = 0;
+      const deps: PiRunnerDeps = {
+        identity: { agentName: "unswitch", getDeviceId: () => "dev-1" } as never,
+        resolveModel: () => ({ id: "gpt-4o", provider: "openai", reasoning: false } as never),
+        checkAuth: async () => true,
+        isOAuth: async () => false,
+        streamFn: () => {
+          streamCalled++;
+          const toolCalls = scenario.emitToolCalls ?? [];
+          return {
+            [Symbol.asyncIterator]() {
+              return {
+                async next() {
+                  if (scenario.holdGenerate) {
+                    await new Promise<void>((resolve) => {
+                      releaseStream = resolve;
+                      setTimeout(resolve, 200);
+                    });
+                  }
+                  return { done: true as const, value: undefined };
+                },
+              };
+            },
+            async result() {
+              return {
+                role: "assistant",
+                stopReason: toolCalls.length ? "toolUse" : "stop",
+                content: toolCalls.map((tc) => ({ type: "toolCall", id: tc.id, name: tc.name, arguments: tc.arguments })),
+                timestamp: Date.now(),
+              } as never;
+            },
+          } as never;
+        },
+      };
+      // Pre-seed provider key so ensureSignedIn succeeds.
+      await broker.vault.writeSecret("openai", "sk-test-f58");
+      scenario.drive(fake);
+      try {
+        const res = await Promise.race([
+          runPiTurn(
+            deps,
+            "openai",
+            "gpt-4o",
+            { session, setSteer: () => {}, refreshTools: async () => {} },
+            { type: "prompt", content: "Hello", request: "Hello", voice: false },
+          ),
+          new Promise<never>((_, reject) =>
+            setTimeout(
+              () => reject(new Error(`Timeout in scenario: ${scenario.name}; streamCalled=${streamCalled}; parts=${JSON.stringify(session.current.parts)}`)),
+              1500,
+            ).unref(),
+          ),
+        ]);
+        assert.match(res.failure ?? "", scenario.errorRe, `runPiTurn scenario: ${scenario.name}`);
+      } finally {
+        releaseStream?.();
+        spy.mock.restore();
+      }
+      assert.equal(toolRuns, 0, `${scenario.name}: no tool may execute`);
+    }
+
+    // 3. codeSession adversarial frames: non-increasing effect id & unknown effect kind close sandbox cleanly.
+    for (const badFrame of [
+      { op: "effect", id: 0, effect: "file", payload: { method: "stat", name: "/" } },
+      { op: "effect", id: 1, effect: "shell", payload: {} },
+      { op: "unknown_op" },
+    ]) {
+      const fake = new FakeGuestChild();
+      const origCall = broker.client.call.bind(broker.client);
+      const callSpy = t.mock.method(BrokerClient.prototype, "call", async function (this: BrokerClient, method: string, params?: Record<string, unknown>, opts?: never) {
+        if (method === "sandbox.codeStatus") return true;
+        return origCall(method, params, opts);
+      });
+      const spawnSpy = t.mock.method(BrokerClient.prototype, "spawnSandboxed", async () => fake as never);
+      try {
+        const chat = makeChat(`chat_f58_code_${Math.random().toString(36).slice(2, 7)}`);
+        const session = new RunSession(LOCAL_USER, chat, TEST_MODEL_INFO, []);
+        const cs = await codeSession(session);
+        assert.ok(cs);
+        fake.on("hostLine", (line: string) => {
+          if (line === "C+") fake.sendFrame("C", { op: "ready" });
+          else if (line.includes('"exec"')) fake.sendFrame("C", badFrame);
+        });
+        setImmediate().then(() => fake.sendRaw("UNSWITCH-GUEST/1"));
+        await assert.rejects(async () => { await cs.tool.run({ script: "echo hi" }, session.ctx); }, /code sandbox closed|could not start/i);
+        assert.equal(fake.killed, true);
+      } finally {
+        spawnSpy.mock.restore();
+        callSpy.mock.restore();
+      }
+    }
+  });
+
+  it("F67: scheduled chat with local-files off refuses RunMount readDir/readFile/writeFile with EACCES (13) and codeSession HTTP effect refuses when web_request is off", async (t) => {
+    resetUser(LOCAL_USER);
+    const broker = startTestBroker();
+    t.after(() => broker.close());
+
+    const shared = realpathSync(mkdtempSync(join(tmpdir(), "unswitch-f67-shared-")));
+    writeFileSync(join(shared, "secret.txt"), "top secret");
+    t.after(() => rmSync(shared, { recursive: true, force: true }));
+
+    const [grant] = addVerifiedFolder(LOCAL_USER, shared, "write", "never");
+    user(LOCAL_USER).settings.scheduledConnectors = {
+      "local-files": false,
+      web_request: false,
+      run_code: true,
+    };
+
+    const schedChat = makeChat("chat_f67_sched", { scheduledTaskId: "task_f67" });
+    const session = new RunSession(LOCAL_USER, schedChat, TEST_MODEL_INFO, [], { unattended: true });
+    const mount = new RunMount(session);
+    const ac = new AbortController();
+
+    // 1. RunMount readDir("/"), readFile, and writeFile all return errno 13 (EACCES).
+    assert.deepEqual(await mount.reply({ method: "readDir", name: "/" }, ac.signal), { errno: 13 });
+    assert.deepEqual(await mount.reply({ method: "readFile", name: `/${grant.id}/secret.txt` }, ac.signal), { errno: 13 });
+    assert.deepEqual(
+      await mount.reply({ method: "writeFile", name: `/${grant.id}/new.txt`, data: Buffer.from("hi").toString("base64") }, ac.signal),
+      { errno: 13 },
+    );
+
+    // 2. codeSession HTTP effect with web_request off for scheduled chats replies with 403 "off for scheduled".
+    const webRequestStub: ToolSpec = {
+      name: "web_request",
+      scheduledConnector: "web_request",
+      label: "Web request",
+      live: true,
+      description: "HTTP",
+      parameters: { type: "object", properties: { url: { type: "string" } } },
+      running: () => "Fetching",
+      run: async () => assert.fail("web_request must never run when off for scheduled tasks"),
+    };
+    const schedSession2 = new RunSession(LOCAL_USER, schedChat, TEST_MODEL_INFO, [webRequestStub], { unattended: true });
+    const fake = new FakeGuestChild();
+    const origCall = broker.client.call.bind(broker.client);
+    const callSpy = t.mock.method(BrokerClient.prototype, "call", async function (this: BrokerClient, method: string, params?: Record<string, unknown>, opts?: never) {
+      if (method === "sandbox.codeStatus") return true;
+      return origCall(method, params, opts);
+    });
+    const spawnSpy = t.mock.method(BrokerClient.prototype, "spawnSandboxed", async () => fake as never);
+    try {
+      const cs = await codeSession(schedSession2);
+      assert.ok(cs);
+      const httpReplies: Record<string, unknown>[] = [];
+      fake.on("hostLine", (line: string) => {
+        if (line === "C+") {
+          fake.sendFrame("C", { op: "ready" });
+        } else if (line.includes('"exec"')) {
+          fake.sendFrame("C", { op: "effect", id: 1, effect: "http", payload: { url: "https://example.com/api", method: "GET" } });
+        } else if (line.startsWith("C{") && line.includes('"reply"')) {
+          httpReplies.push(JSON.parse(line.slice(1)));
+          fake.sendFrame("C", { op: "exit", stdout: "done", stderr: "", code: 0, signal: null });
+        }
+      });
+      setImmediate().then(() => fake.sendRaw("UNSWITCH-GUEST/1"));
+      await cs.tool.run({ script: "curl https://example.com/api" }, schedSession2.ctx);
+      assert.equal(httpReplies.length, 1);
+      const val = (httpReplies[0] as { value?: { status?: number; body?: string } }).value;
+      assert.equal(val?.status, 403);
+      assert.match(val?.body ?? "", /turned off for scheduled|scheduled/i);
+    } finally {
+      spawnSpy.mock.restore();
+      callSpy.mock.restore();
+    }
+  });
+
+  it("F60: RunSession enforces the 25-card-per-turn cap across mixed tool/connect/model_input cards and does not reset on mid-turn steer", async (t) => {
+    resetUser(LOCAL_USER);
+    const broker = startTestBroker();
+    t.after(() => broker.close());
+
+    const chat = makeChat("chat_f60_cap");
+    // Put gmail in needs-setup so a gmail tool creates a ConnectPart card.
+    const gmail = user(LOCAL_USER).connections.find((c) => c.app === "gmail")!;
+    gmail.state = "needs-setup";
+    gmail.uninstalled = false;
+    gmail.disconnected = false;
+    gmail.userDisabled = false;
+
+    const askTool: ToolSpec = {
+      name: "demo_write",
+      label: "Demo write",
+      live: false,
+      description: "Always asks",
+      parameters: { type: "object", properties: {} },
+      running: () => "Writing",
+      review: () => ({
+        outcome: "ask",
+        request: { kind: "write", title: "Demo write?", fields: [], noAlways: true },
+      }),
+      run: async () => ({ text: "ok", summary: "ok" }),
+    };
+    const connectTool: ToolSpec = {
+      name: "gmail_check",
+      app: "gmail",
+      label: "Check Gmail",
+      live: true,
+      description: "Needs Gmail",
+      parameters: { type: "object", properties: {} },
+      running: () => "Checking",
+      run: async () => ({ text: "ok", summary: "ok" }),
+    };
+    const session = new RunSession(LOCAL_USER, chat, TEST_MODEL_INFO, [askTool, connectTool]);
+
+    let cardsShown = 0;
+    const drainOneCard = async (promise: Promise<unknown>) => {
+      await setImmediate();
+      const pending = (session.current.parts ?? []).find(
+        (p): p is ApprovalPart | ConnectPart => (p.type === "approval" || p.type === "connect") && p.status === "pending",
+      );
+      if (pending) {
+        cardsShown++;
+        assert.ok(session.decide({ partId: pending.id, decision: "deny" }));
+      }
+      return promise;
+    };
+
+    // 10 tool approval cards
+    for (let i = 1; i <= 10; i++) {
+      await drainOneCard(session.callTool(`t_${i}`, "demo_write", {}));
+    }
+    // Mid-turn steer (nextMessage) must NOT reset cardsShown!
+    session.nextMessage();
+    // 5 connect cards
+    for (let i = 11; i <= 15; i++) {
+      await drainOneCard(session.callTool(`c_${i}`, "gmail_check", {}));
+    }
+    // 5 model_input cards (trigger via privateDataRead + reviewModelDisclosure)
+    session.recordPromptSource("local-files", true);
+    user(LOCAL_USER).settings.modelDisclosure = { files: "ask" };
+    for (let i = 16; i <= 20; i++) {
+      const p = session.reviewModelDisclosure({ systemPrompt: "sys", messages: [{ role: "user", content: `turn ${i}` }] });
+      await setImmediate();
+      const pending = (session.current.parts ?? []).find(
+        (part): part is ApprovalPart => part.type === "approval" && part.status === "pending",
+      );
+      assert.ok(pending, `model_input card #${i} must appear`);
+      cardsShown++;
+      assert.ok(session.decide({ partId: pending.id, decision: "deny" }));
+      await p;
+    }
+    // 5 more tool approval cards -> brings total to exactly 25.
+    for (let i = 21; i <= 25; i++) {
+      await drainOneCard(session.callTool(`t_${i}`, "demo_write", {}));
+    }
+    assert.equal(cardsShown, 25, "exactly 25 cards must be shown");
+
+    // 26th request must be refused immediately without adding a pending card, with its activity step set to "blocked".
+    const refused = await session.callTool("t_26", "demo_write", {});
+    assert.equal(refused.isError, true);
+    assert.match(refused.text, /too many approval requests/i);
+    const pendingAfter26 = (session.current.parts ?? []).filter(
+      (p) => (p.type === "approval" || p.type === "connect") && p.status === "pending",
+    );
+    assert.equal(pendingAfter26.length, 0, "26th request must not create a pending card");
+    const step26 = (session.current.parts ?? [])
+      .filter((p): p is ActivityPart => p.type === "activity")
+      .at(-1);
+    assert.equal(step26?.status, "blocked");
+  });
+
+  it("F74: reviewExchange skips provider when tainted or chat.untrustedContentRead is set, and project-scoped memory stays isolated to its project", async (t) => {
+    resetUser(LOCAL_USER);
+    const broker = startTestBroker();
+    t.after(() => broker.close());
+
+    let providerCalls = 0;
+    const providerId = "test-mem-provider";
+    registerModelProvider({
+      id: providerId,
+      name: "Test Memory Provider",
+      order: 99,
+      allModels: () => [{ provider: providerId, id: "m1", name: "M1" }],
+      modelInfo: () => ({ provider: providerId, id: "m1", name: "M1" }),
+      listInfo: async () => ({ id: providerId, name: "Test Memory Provider", status: "ready", models: [{ provider: providerId, id: "m1", name: "M1" }] }),
+      verify: async () => ({ ok: true }),
+      removeKey: async () => {},
+      completeOnce: async () => {
+        providerCalls++;
+        return JSON.stringify({ notes: [{ text: "Should never save", kind: "fact", origin: "stated", scope: "personal" }] });
+      },
+      runTurn: async () => ({ failure: null }),
+    } as never);
+
+    const state = user(LOCAL_USER);
+    state.settings.memoryEnabled = true;
+    state.settings.modelDisclosure = { memory: "allow", tools: "allow", files: "allow", sensitive: "trust" };
+    state.settings.defaultModel = { provider: providerId, id: "m1" };
+    const ref = { provider: providerId, id: "m1" };
+
+    // 1. opts.tainted = true -> provider is NEVER called.
+    const chat1 = makeChat("chat_f74_tainted");
+    await reviewExchange(LOCAL_USER, chat1, ref, { said: "My favorite color is cerulean blue", answered: "Noted!" }, { tainted: true });
+    assert.equal(providerCalls, 0, "tainted exchange must never call model provider");
+
+    // 2. chat.untrustedContentRead = true -> provider is NEVER called.
+    const chat2 = makeChat("chat_f74_untrusted", { untrustedContentRead: true });
+    await reviewExchange(LOCAL_USER, chat2, ref, { said: "I live in Lisbon Portugal", answered: "Nice!" });
+    assert.equal(providerCalls, 0, "chat with untrustedContentRead=true must never call model provider");
+
+    // 3. Project-scoped memory for proj_a is excluded from alwaysNotes & relevantMemories for proj_b and null, and included for proj_a.
+    state.projects.push(
+      { id: "proj_a", name: "Project Alpha", description: "", instructions: "", tint: "indigo", personality: null, createdAt: 1, updatedAt: 1 },
+      { id: "proj_b", name: "Project Beta", description: "", instructions: "", tint: "sage", personality: null, createdAt: 1, updatedAt: 1 },
+    );
+    const alwaysProjA = addMemory(LOCAL_USER, {
+      author: { by: "person" },
+      text: "Alpha launch code is falcon-nine",
+      scope: "project",
+      projectId: "proj_a",
+      kind: "fact",
+      origin: "stated",
+      sourceLabel: "Test",
+      always: true,
+    });
+    const ordinaryProjA = addMemory(LOCAL_USER, {
+      author: { by: "person" },
+      text: "Alpha quarterly roadmap mentions zephyr milestone",
+      scope: "project",
+      projectId: "proj_a",
+      kind: "fact",
+      origin: "stated",
+      sourceLabel: "Test",
+      always: false,
+    });
+
+    assert.ok(alwaysNotes(LOCAL_USER, "proj_a").some((m) => m.id === alwaysProjA.id), "proj_a always note visible in proj_a");
+    assert.equal(alwaysNotes(LOCAL_USER, "proj_b").some((m) => m.id === alwaysProjA.id), false, "proj_a always note hidden from proj_b");
+    assert.equal(alwaysNotes(LOCAL_USER, null).some((m) => m.id === alwaysProjA.id), false, "proj_a always note hidden from personal/null");
+
+    assert.ok(relevantMemories(LOCAL_USER, "zephyr milestone", "proj_a").some((m) => m.id === ordinaryProjA.id), "proj_a memory recalled in proj_a");
+    assert.equal(relevantMemories(LOCAL_USER, "zephyr milestone", "proj_b").some((m) => m.id === ordinaryProjA.id), false, "proj_a memory hidden from proj_b");
+    assert.equal(relevantMemories(LOCAL_USER, "zephyr milestone", null).some((m) => m.id === ordinaryProjA.id), false, "proj_a memory hidden from null");
+  });
+});

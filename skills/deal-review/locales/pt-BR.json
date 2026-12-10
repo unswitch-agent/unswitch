@@ -1,0 +1,26 @@
+{
+  "name": "Revisão de negócio e plano de fechamento",
+  "description": "Audita oportunidades ativas quanto a lacunas de qualificação e riscos, e monta um plano mútuo de fechamento com datas.",
+  "category": "Vendas",
+  "tags": [
+    "vendas",
+    "deal",
+    "qualificacao",
+    "plano de fechamento",
+    "oportunidade",
+    "risco"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Faz um diagnóstico honesto da oportunidade — dor, champion, decisor econômico, processo de compra e riscos — e estrutura um plano mútuo até a assinatura.",
+  "does": [
+    "Avalia a saúde do negócio em dor, champion, processo de decisão, prazo e concorrência.",
+    "Aponta exatamente o que falta para avançar o negócio para a próxima etapa.",
+    "Monta um Plano de Ação Mútuo retroativo a partir da data-alvo de implantação.",
+    "Separa compromissos confirmados pelo comprador de suposições."
+  ],
+  "examples": [
+    "Revise nosso negócio com a Acme nestas notas e aponte lacunas de qualificação",
+    "Monte um plano mútuo de fechamento retroativo a partir de 30 de junho",
+    "Quais são os três maiores riscos de atraso nesta oportunidade?"
+  ]
+}

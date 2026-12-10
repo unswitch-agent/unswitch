@@ -1,0 +1,40 @@
+{
+  "dtc": {
+    "version": "1.8.1",
+    "sourceUrl": "https://mirrors.edge.kernel.org/pub/software/utils/dtc/dtc-1.8.1.tar.xz",
+    "sourceSha256": "23526015a6f1550e0541a53fe7acea1b5a11e3697cdf3a3bdc076abc38f6045d",
+    "notices": [
+      "BSD-2-Clause",
+      "GPL",
+      "README.license",
+      "libfdt/libfdt.h"
+    ]
+  },
+  "gettext": {
+    "version": "1.0",
+    "sourceUrl": "https://ftp.gnu.org/gnu/gettext/gettext-1.0.tar.gz",
+    "sourceSha256": "85d99b79c981a404874c02e0342176cf75c7698e2b51fe41031cf6526d974f1a",
+    "notices": [
+      "gettext-runtime/intl/COPYING.LIB",
+      "gettext-runtime/intl/AUTHORS"
+    ]
+  },
+  "pcre2": {
+    "version": "10.49",
+    "sourceUrl": "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.49/pcre2-10.49.tar.bz2",
+    "sourceSha256": "53c156e1ba416a20da8e65395daa132da0d80e76910424caca3fcdae7831d384",
+    "notices": [
+      "LICENCE.md",
+      "AUTHORS.md"
+    ]
+  },
+  "glib": {
+    "version": "2.90.1",
+    "sourceUrl": "https://download.gnome.org/sources/glib/2.90/glib-2.90.1.tar.xz",
+    "sourceSha256": "93c941aa17d5eb1d53fe838365f29a8b4e539c222a256d974ec8f30fc413e396",
+    "notices": [
+      "COPYING",
+      "LICENSES/LGPL-2.1-or-later.txt"
+    ]
+  }
+}

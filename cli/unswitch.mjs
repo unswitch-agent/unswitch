@@ -1,0 +1,659 @@
+#!/usr/bin/env node
+// Unified Unswitch CLI: manages launching the OS app window, runtime supervision, updates, and icons.
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { readBrowserPreference, writeBrowserPreference } from "./browser.mjs";
+import {
+  binDir,
+  controlSocketPath,
+  dataDir as resolveDataDir,
+  installHome,
+  launcherPrefsPath,
+  logFilePath,
+  portFilePath,
+  resolveAppRoot,
+  resolvePinnedNode,
+} from "./paths.mjs";
+import { sendControlCommand, runSupervisor } from "./supervisor.mjs";
+import { checkForUpdate, performUpdate, refreshInstalledIcon } from "./updater.mjs";
+
+const __filename = fileURLToPath(import.meta.url);
+
+export function parseCliArgs(argv) {
+  const args = [...argv];
+  let command = "open";
+  const rest = [];
+  if (args.length > 0 && !args[0].startsWith("-")) {
+    command = args.shift();
+  }
+  const flags = {};
+  for (let i = 0; i < args.length; i++) {
+    const tok = args[i];
+    if (tok === "--background" || tok === "--foreground" || tok === "--check" || tok === "--from-source" ||
+        tok === "--print" || tok === "--purge-data" || tok === "--force" || tok === "-f" || tok === "--help" || tok === "-h") {
+      flags[tok.replace(/^-+/, "")] = true;
+    } else if (tok.startsWith("--browser=")) {
+      flags.browser = tok.slice("--browser=".length);
+    } else if (tok === "--browser" && i + 1 < args.length) {
+      flags.browser = args[++i];
+    } else if (tok.startsWith("--version=")) {
+      flags.version = tok.slice("--version=".length);
+    } else if (tok === "--version" && i + 1 < args.length) {
+      flags.version = args[++i];
+    } else {
+      rest.push(tok);
+    }
+  }
+  return { command, subcommand: rest[0], args: rest, flags };
+}
+
+function readPackageVersion(appRoot) {
+  try {
+    return String(JSON.parse(fs.readFileSync(path.join(appRoot, "package.json"), "utf8")).version ?? "0.1.0");
+  } catch {
+    return "0.1.0";
+  }
+}
+
+/**
+ * Verifies that `pid` is actually an Unswitch runtime process owned by the current user before
+ * sending fallback termination signals without a live control socket (`I5`).
+ */
+export function verifyRuntimePidOwner(pid, opts = {}) {
+  if (!Number.isInteger(pid) || pid <= 1) return { owned: false };
+  const platform = opts.platform ?? process.platform;
+  if (platform === "win32") return { owned: false };
+  const execFileFn = opts.execFileSync ?? execFileSync;
+  const expectedUid = opts.expectedUid !== undefined ? opts.expectedUid : process.getuid?.();
+  try {
+    const out = String(
+      execFileFn("/bin/ps", ["-o", "uid=,pgid=,args=", "-p", String(pid)], {
+        encoding: "utf8",
+        timeout: 2_000,
+      }),
+    ).trim();
+    if (!out) return { owned: false };
+    const line = out.split(/\r?\n/).find((l) => l.trim().length > 0)?.trim() ?? "";
+    const m = /^(\d+)\s+(\d+)\s+(.+)$/.exec(line);
+    if (!m) return { owned: false };
+    const uid = Number(m[1]);
+    const pgid = Number(m[2]);
+    const args = m[3];
+    if (expectedUid !== undefined && uid !== expectedUid) return { owned: false };
+    if (!/(?:server\/boot\.mjs|cli\/unswitch\.mjs|\bunswitch\b)/.test(args)) return { owned: false };
+    return { owned: true, pgid, isGroupLeader: pgid === pid };
+  } catch {
+    return { owned: false };
+  }
+}
+
+/**
+ * Checks if `runtimePid` on macOS was spawned by `Unswitch.app/Contents/MacOS/Unswitch` owned
+ * by the current user, returning the menu-bar launcher PID so `stop` / `update` can ask the
+ * launcher to terminate gracefully instead of triggering its "Restart or Quit" modal.
+ */
+function findOwnedMacLauncherPid(runtimePid, opts = {}) {
+  const platform = opts.platform ?? process.platform;
+  if (platform !== "darwin" || !Number.isInteger(runtimePid) || runtimePid <= 1) return null;
+  const execFileFn = opts.execFileSync ?? execFileSync;
+  const expectedUid = opts.expectedUid !== undefined ? opts.expectedUid : process.getuid?.();
+  try {
+    const ppidRaw = String(execFileFn("/bin/ps", ["-o", "ppid=", "-p", String(runtimePid)], { encoding: "utf8", timeout: 2_000 })).trim();
+    const ppid = Number(ppidRaw);
+    if (!Number.isInteger(ppid) || ppid <= 1) return null;
+    const parentRaw = String(execFileFn("/bin/ps", ["-o", "uid=,args=", "-p", String(ppid)], { encoding: "utf8", timeout: 2_000 })).trim();
+    const m = /^(\d+)\s+(.+)$/.exec(parentRaw);
+    if (!m) return null;
+    if (expectedUid !== undefined && Number(m[1]) !== expectedUid) return null;
+    if (!/Unswitch\.app\/Contents\/MacOS\/Unswitch\b/.test(m[2])) return null;
+    return ppid;
+  } catch {
+    return null;
+  }
+}
+
+function readOwnedRunningRuntime(dataRoot) {
+  const pFile = portFilePath(dataRoot);
+  if (!fs.existsSync(pFile)) return null;
+  try {
+    const [, pidStr] = fs.readFileSync(pFile, "utf8").trim().split(/\s+/);
+    const pid = Number(pidStr);
+    const ownership = verifyRuntimePidOwner(pid);
+    if (!ownership.owned) return null;
+    return { pid, ownership };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Guards `unswitch uninstall` against destructive `rmSync(..., { recursive: true })` calls when
+ * `UNSWITCH_HOME` or `UNSWITCH_DATA_DIR` points to a root, home, or shared system directory.
+ */
+export function isSafeRemovalPath(targetPath, opts = {}) {
+  if (typeof targetPath !== "string" || !targetPath.trim()) return false;
+  const platform = opts.platform ?? process.platform;
+  const env = opts.env ?? process.env;
+  const pathMod = platform === "win32" ? path.win32 : path.posix;
+  const home = opts.home ?? os.homedir();
+  const normalize = (p) => {
+    const abs = pathMod.resolve(p);
+    const root = pathMod.parse(abs).root;
+    const trimmed = abs === root ? root : abs.replace(/[\\/]+$/, "") || root;
+    return platform === "win32" ? trimmed.toLowerCase() : trimmed;
+  };
+  const resolvedTarget = pathMod.resolve(targetPath);
+  const candidate = normalize(resolvedTarget);
+  const rootNorm = normalize(pathMod.parse(resolvedTarget).root);
+  if (!candidate || candidate === rootNorm || (platform === "win32" && /^[a-z]:\\?$/i.test(candidate))) {
+    return false;
+  }
+
+  const protectedRaw = [
+    home,
+    pathMod.join(home, ".local"),
+    pathMod.join(home, ".local", "lib"),
+    pathMod.join(home, ".local", "share"),
+    pathMod.join(home, ".local", "bin"),
+    pathMod.join(home, "Library"),
+    pathMod.join(home, "Library", "Application Support"),
+    pathMod.join(home, "Applications"),
+    ...(platform === "win32"
+      ? [env.LOCALAPPDATA, env.APPDATA, env.ProgramFiles, env["ProgramFiles(x86)"]]
+      : ["/Applications", "/opt", "/usr", "/usr/local", "/Users", "/home", "/var", "/etc", "/Library"]),
+  ].filter((p) => typeof p === "string" && p.trim().length > 0);
+
+  const protectedSet = new Set(protectedRaw.map(normalize));
+  return !protectedSet.has(candidate);
+}
+
+async function startDetachedSupervisor({ background, browserMode, dataRoot, logPath, sockPath, appRoot, nodeBin }) {
+  const args = ["--disable-sigusr1", __filename, "_supervise", "--foreground", ...(background ? ["--background"] : []), ...(browserMode ? [`--browser=${browserMode}`] : [])];
+  const logDir = path.dirname(logPath);
+  fs.mkdirSync(logDir, { recursive: true, mode: 0o700 });
+  const outFd = fs.openSync(logPath, "a", 0o600);
+  const child = spawn(nodeBin, args, {
+    cwd: appRoot,
+    detached: true,
+    stdio: ["ignore", outFd, outFd],
+    env: { ...process.env, UNSWITCH_DATA_DIR: dataRoot },
+  });
+  fs.closeSync(outFd);
+  child.unref();
+
+  const deadline = Date.now() + 65_000;
+  while (Date.now() < deadline) {
+    const status = await sendControlCommand(sockPath, { cmd: "status" }, 800).catch(() => null);
+    if (status?.ok && status.state === "running") return status;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error(`Unswitch did not become ready. See ${logPath}`);
+}
+
+export function macAppPath(
+  home = os.homedir(),
+  systemAppsDir = process.env.UNSWITCH_SYSTEM_APPS_DIR || "/Applications",
+) {
+  const sysApp = path.join(systemAppsDir, "Unswitch.app");
+  if (fs.existsSync(sysApp)) return sysApp;
+  const userApp = path.join(home, "Applications", "Unswitch.app");
+  return fs.existsSync(userApp) ? userApp : null;
+}
+
+export function removeMacAppIcons({
+  home = os.homedir(),
+  systemAppsDir = process.env.UNSWITCH_SYSTEM_APPS_DIR || "/Applications",
+} = {}) {
+  const candidates = [
+    path.join(systemAppsDir, "Unswitch.app"),
+    path.join(home, "Applications", "Unswitch.app"),
+  ];
+  const seen = new Set();
+  const removed = [];
+  const notRemoved = [];
+  for (const rawPath of candidates) {
+    const appPath = path.resolve(rawPath);
+    if (seen.has(appPath)) continue;
+    seen.add(appPath);
+    if (!fs.existsSync(appPath)) continue;
+    try {
+      fs.rmSync(appPath, { recursive: true, force: true });
+      if (fs.existsSync(appPath)) notRemoved.push(appPath);
+      else removed.push(appPath);
+    } catch {
+      notRemoved.push(appPath);
+    }
+  }
+  return { removed, notRemoved };
+}
+
+export const MAC_PRIVACY_BUNDLE_IDS = ["com.unswitch.app"];
+export const MAC_PRIVACY_TCC_SERVICES = ["Accessibility", "ScreenCapture", "ListenEvent", "AppleEvents"];
+const MAC_BUNDLE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z0-9-]+$/;
+
+/**
+ * Resets macOS TCC privacy entries for Unswitch so uninstall removes it from System Settings ->
+ * Privacy & Security (Accessibility, Screen Recording, Input Monitoring, Automation).
+ * Never runs `tccutil reset` without an explicit, validated reverse-DNS bundle identifier.
+ */
+export function resetMacPrivacyPermissions(opts = {}) {
+  const platform = opts.platform ?? process.platform;
+  if (platform !== "darwin") {
+    return { attempted: false, reset: [], failed: [] };
+  }
+  const execFileFn = opts.execFileSync ?? execFileSync;
+  const tccutilBin = opts.tccutilBin ?? "/usr/bin/tccutil";
+  const candidateIds = Array.isArray(opts.bundleIds) ? opts.bundleIds : MAC_PRIVACY_BUNDLE_IDS;
+  const validBundleIds = [...new Set(
+    candidateIds
+      .filter((id) => typeof id === "string")
+      .map((id) => id.trim())
+      .filter((id) => id.length > 0 && id.length <= 120 && !id.includes("..") && MAC_BUNDLE_ID_RE.test(id)),
+  )];
+  if (validBundleIds.length === 0) {
+    return { attempted: false, reset: [], failed: [] };
+  }
+
+  const reset = [];
+  const failed = [];
+  const callOpts = { stdio: "pipe", timeout: 5_000, env: { PATH: "/usr/bin:/bin" } };
+
+  for (const bundleId of validBundleIds) {
+    let resetAllOk = false;
+    try {
+      execFileFn(tccutilBin, ["reset", "All", bundleId], callOpts);
+      reset.push(`${bundleId}:All`);
+      resetAllOk = true;
+    } catch {
+      resetAllOk = false;
+    }
+    if (resetAllOk) continue;
+
+    for (const service of MAC_PRIVACY_TCC_SERVICES) {
+      try {
+        execFileFn(tccutilBin, ["reset", service, bundleId], callOpts);
+        reset.push(`${bundleId}:${service}`);
+      } catch {
+        failed.push(`${bundleId}:${service}`);
+      }
+    }
+  }
+  return { attempted: true, reset, failed };
+}
+
+function linuxDesktopPaths(home = os.homedir(), env = process.env) {
+  const xdg = env.XDG_DATA_HOME || path.join(home, ".local", "share");
+  return {
+    desktopFile: path.join(xdg, "applications", "unswitch.desktop"),
+    iconBase: path.join(xdg, "icons", "hicolor"),
+  };
+}
+
+function printHelp() {
+  console.log(`Unswitch CLI
+
+Usage:
+  unswitch [command] [options]
+
+Commands:
+  open [--browser=app|default]      Start or reuse Unswitch and open its window
+  start [--background]              Start Unswitch runtime (--background skips browser)
+  stop                              Stop the running Unswitch runtime
+  restart                           Restart the running Unswitch runtime
+  status                            Show running state, port, and installed version
+  logs [-f]                         Show runtime log (or follow with -f)
+  pair [--print]                    Mint a single-use pairing URL
+  update [--check] [--version TAG] [--from-source]
+                                    Check for or install updates
+  icon install | remove             Create or remove the native OS application icon
+  browser [app|default]             Use standalone app window (app) or OS default browser
+  doctor                            Check sandbox, guest VM, and OS keyring readiness
+  uninstall [--purge-data]          Remove Unswitch CLI, code, icon, and macOS privacy permissions`);
+}
+
+export async function runCli(argv = process.argv.slice(2)) {
+  const parsed = parseCliArgs(argv);
+  if (parsed.flags.help || parsed.flags.h || parsed.command === "help") {
+    printHelp();
+    return 0;
+  }
+
+  const installRoot = installHome();
+  const dataRoot = resolveDataDir();
+  const appRoot = resolveAppRoot(installRoot);
+  const nodeBin = resolvePinnedNode(installRoot);
+  const sockPath = controlSocketPath(dataRoot);
+  const logPath = logFilePath();
+  const prefsPath = launcherPrefsPath();
+  const currentVersion = readPackageVersion(appRoot);
+
+  switch (parsed.command) {
+    case "_supervise": {
+      if (parsed.flags.foreground) {
+        const sup = await runSupervisor({
+          dataDir: dataRoot,
+          appRoot,
+          nodePath: nodeBin,
+          logFile: logPath,
+          prefsPath,
+          background: Boolean(parsed.flags.background),
+          browserMode: parsed.flags.browser,
+        });
+        await sup.waitForExit();
+      } else {
+        await startDetachedSupervisor({
+          background: Boolean(parsed.flags.background),
+          browserMode: parsed.flags.browser,
+          dataRoot,
+          logPath,
+          sockPath,
+          appRoot,
+          nodeBin,
+        });
+      }
+      return 0;
+    }
+
+    case "open":
+    case "start": {
+      const background = parsed.command === "start" && Boolean(parsed.flags.background);
+      const browserMode = parsed.flags.browser === "default" || parsed.flags.browser === "app"
+        ? parsed.flags.browser
+        : undefined;
+      if (process.platform === "darwin" && !parsed.flags.foreground && macAppPath()) {
+        const app = macAppPath();
+        const extraArgs = [
+          ...(background ? ["--background"] : []),
+          ...(browserMode ? [`--browser=${browserMode}`] : []),
+        ];
+        const openArgs = ["-a", app, ...(extraArgs.length > 0 ? ["--args", ...extraArgs] : [])];
+        execFileSync("/usr/bin/open", openArgs, {
+          stdio: "inherit",
+          env: { ...process.env, ...(browserMode ? { UNSWITCH_BROWSER: browserMode } : {}) },
+        });
+        return 0;
+      }
+      const existing = await sendControlCommand(sockPath, { cmd: "status" }, 800).catch(() => null);
+      if (existing?.ok) {
+        if (!background) {
+          await sendControlCommand(sockPath, { cmd: "open", ...(browserMode ? { browserMode } : {}) }, 5_000);
+        }
+        return 0;
+      }
+      if (parsed.flags.foreground) {
+        const sup = await runSupervisor({
+          dataDir: dataRoot,
+          appRoot,
+          nodePath: nodeBin,
+          logFile: logPath,
+          prefsPath,
+          background,
+          browserMode,
+        });
+        await sup.waitForExit();
+        return 0;
+      }
+      const started = await startDetachedSupervisor({
+        background,
+        browserMode,
+        dataRoot,
+        logPath,
+        sockPath,
+        appRoot,
+        nodeBin,
+      });
+      console.log(`Unswitch running on http://localhost:${started.port}/`);
+      return 0;
+    }
+
+    case "version": {
+      console.log(currentVersion);
+      return 0;
+    }
+
+    case "stop": {
+      const existing = await sendControlCommand(sockPath, { cmd: "status" }, 800).catch(() => null);
+      if (existing?.ok) {
+        await sendControlCommand(sockPath, { cmd: "stop" }, 10_000);
+        console.log("Unswitch stopped.");
+        return 0;
+      }
+      const pFile = portFilePath(dataRoot);
+      if (fs.existsSync(pFile)) {
+        const [, pidStr] = fs.readFileSync(pFile, "utf8").trim().split(/\s+/);
+        const pid = Number(pidStr);
+        const ownership = verifyRuntimePidOwner(pid);
+        if (ownership.owned) {
+          const macLauncherPid = findOwnedMacLauncherPid(pid);
+          try {
+            if (macLauncherPid) {
+              process.kill(macLauncherPid, "SIGTERM");
+            } else {
+              process.kill(ownership.isGroupLeader && process.platform !== "win32" ? -pid : pid, "SIGTERM");
+            }
+            const stopDeadline = Date.now() + 5_000;
+            while (Date.now() < stopDeadline && verifyRuntimePidOwner(pid).owned) {
+              await new Promise((r) => setTimeout(r, 150));
+            }
+            console.log("Stopped Unswitch.");
+            return 0;
+          } catch {
+            // Process exited between ownership check and SIGTERM delivery.
+          }
+        } else {
+          try {
+            fs.rmSync(pFile, { force: true });
+          } catch {
+            // Best-effort cleanup of stale port record.
+          }
+        }
+      }
+      console.log("Unswitch is not running.");
+      return 0;
+    }
+
+    case "restart": {
+      await runCli(["stop"]);
+      return runCli(["start", ...(parsed.flags.background ? ["--background"] : [])]);
+    }
+
+    case "status": {
+      const existing = await sendControlCommand(sockPath, { cmd: "status" }, 800).catch(() => null);
+      console.log(`Version: ${currentVersion}`);
+      console.log(`Install: ${installRoot}`);
+      console.log(`Data:    ${dataRoot}`);
+      console.log(`Browser: ${readBrowserPreference(prefsPath)}`);
+      if (existing?.ok) {
+        console.log(`Status:  running (${existing.state}) on http://localhost:${existing.port}/ (pid ${existing.pid})`);
+      } else if (fs.existsSync(portFilePath(dataRoot))) {
+        const [portStr, pidStr] = fs.readFileSync(portFilePath(dataRoot), "utf8").trim().split(/\s+/);
+        console.log(`Status:  running on http://localhost:${portStr}/ (pid ${pidStr})`);
+      } else {
+        console.log("Status:  stopped");
+      }
+      return 0;
+    }
+
+    case "logs": {
+      if (!fs.existsSync(logPath)) {
+        console.log(`No log file yet at ${logPath}`);
+        return 0;
+      }
+      if (parsed.flags.f) {
+        spawnSync("tail", ["-n", "100", "-f", logPath], { stdio: "inherit" });
+      } else {
+        const lines = fs.readFileSync(logPath, "utf8").split(/\r?\n/);
+        console.log(lines.slice(-120).join("\n"));
+      }
+      return 0;
+    }
+
+    case "pair": {
+      const res = await sendControlCommand(sockPath, {
+        cmd: "pair",
+        openBrowser: !parsed.flags.print,
+        ...(parsed.flags.browser ? { browserMode: parsed.flags.browser } : {}),
+      }, 5_000).catch(() => null);
+      if (res?.ok) {
+        if (parsed.flags.print) console.log(res.url);
+        else console.log(`Opened pairing link on ${res.url.split("#")[0]}`);
+        return 0;
+      }
+      console.error("Start Unswitch with CLI supervision (`unswitch start --background`) or use the menu-bar icon / SIGUSR2 to obtain a pairing link.");
+      return 1;
+    }
+
+    case "update": {
+      if (parsed.flags.check) {
+        const res = await checkForUpdate({ currentVersion });
+        if (res.updateAvailable) {
+          console.log(`Update available: ${res.latestVersion} (current: ${res.currentVersion}). Run \`unswitch update\` to install.`);
+        } else {
+          console.log(`Unswitch is up to date (${res.currentVersion}).`);
+        }
+        return 0;
+      }
+      const wasRunning =
+        Boolean((await sendControlCommand(sockPath, { cmd: "status" }, 800).catch(() => null))?.ok) ||
+        Boolean(readOwnedRunningRuntime(dataRoot));
+      let stoppedForPublish = false;
+      try {
+        const out = await performUpdate({
+          installRoot,
+          currentVersion,
+          version: parsed.flags.version,
+          fromSource: Boolean(parsed.flags["from-source"]),
+          force: Boolean(parsed.flags.force),
+          nodeBin,
+          onBeforePublish: async () => {
+            if (wasRunning) {
+              stoppedForPublish = true;
+              await runCli(["stop"]);
+            }
+          },
+        });
+        if (out.updated) {
+          console.log(out.mode === "source" ? "Updated Unswitch from source." : `Updated Unswitch to ${out.latestVersion}.`);
+        } else {
+          console.log(`Unswitch is already up to date (${out.currentVersion}).`);
+        }
+      } finally {
+        if (stoppedForPublish) {
+          await runCli(["start", "--background"]);
+        }
+      }
+      return 0;
+    }
+
+    case "icon": {
+      if (parsed.subcommand === "install") {
+        refreshInstalledIcon(appRoot, installRoot, process.platform);
+        console.log("Installed native Unswitch application icon.");
+        return 0;
+      }
+      if (parsed.subcommand === "remove") {
+        if (process.platform === "darwin") {
+          const { notRemoved } = removeMacAppIcons();
+          for (const stuck of notRemoved) {
+            console.warn(`Could not remove ${stuck} automatically; drag it to Trash or remove with administrator privileges.`);
+          }
+        } else if (process.platform === "linux") {
+          const { desktopFile, iconBase } = linuxDesktopPaths();
+          fs.rmSync(desktopFile, { force: true });
+          for (const sz of ["64x64", "128x128", "256x256", "512x512"]) {
+            fs.rmSync(path.join(iconBase, sz, "apps", "unswitch.png"), { force: true });
+          }
+        }
+        console.log("Removed Unswitch application icon.");
+        return 0;
+      }
+      console.error("Usage: unswitch icon install | remove");
+      return 1;
+    }
+
+    case "browser": {
+      if (!parsed.subcommand) {
+        console.log(readBrowserPreference(prefsPath));
+        return 0;
+      }
+      writeBrowserPreference(prefsPath, parsed.subcommand);
+      console.log(`Browser launch mode set to "${parsed.subcommand}".`);
+      return 0;
+    }
+
+    case "doctor": {
+      const doctorScript = path.join(appRoot, "scripts", "doctor.ts");
+      const tsx = path.join(appRoot, "node_modules", ".bin", process.platform === "win32" ? "tsx.cmd" : "tsx");
+      const cmd = fs.existsSync(tsx) ? tsx : nodeBin;
+      const args = fs.existsSync(tsx) ? ["--no-cache", doctorScript] : ["--import", "tsx/esm", doctorScript];
+      const res = spawnSync(cmd, args, { cwd: appRoot, stdio: "inherit", env: { ...process.env, TSX_DISABLE_CACHE: "1", UNSWITCH_DATA_DIR: dataRoot } });
+      return res.status ?? 1;
+    }
+
+    case "uninstall": {
+      await runCli(["stop"]);
+      const tccResult = resetMacPrivacyPermissions();
+      await runCli(["icon", "remove"]);
+      const shim = path.join(binDir(), process.platform === "win32" ? "unswitch.cmd" : "unswitch");
+      fs.rmSync(shim, { force: true });
+      if (fs.existsSync(installRoot)) {
+        if (!isSafeRemovalPath(installRoot)) {
+          throw new Error(`Refusing to delete unsafe install directory: ${installRoot}`);
+        }
+        fs.rmSync(installRoot, { recursive: true, force: true });
+      }
+      if (parsed.flags["purge-data"]) {
+        if (fs.existsSync(dataRoot)) {
+          if (!isSafeRemovalPath(dataRoot)) {
+            throw new Error(`Refusing to delete unsafe data directory: ${dataRoot}`);
+          }
+          fs.rmSync(dataRoot, { recursive: true, force: true });
+        }
+        const logDir = path.dirname(logPath);
+        const logBase = path.basename(logDir).toLowerCase();
+        if (logBase === "unswitch" && fs.existsSync(logDir)) {
+          fs.rmSync(logDir, { recursive: true, force: true });
+        }
+        console.log(`Removed Unswitch and user data (${dataRoot}).`);
+      } else {
+        console.log(`Removed Unswitch installation. User data preserved at ${dataRoot} (pass --purge-data to remove it).`);
+      }
+      if (process.platform === "darwin") {
+        if (tccResult.reset.length > 0) {
+          console.log("Removed Unswitch from macOS Privacy & Security permissions.");
+        } else if (tccResult.attempted && tccResult.failed.length > 0) {
+          console.log(
+            "Could not automatically clear macOS Privacy & Security permissions. Run 'tccutil reset All com.unswitch.app' in Terminal or remove Unswitch in System Settings -> Privacy & Security.",
+          );
+        }
+        console.log("If you added Unswitch to macOS System Settings -> General -> Login Items, remove it there as well.");
+      }
+      return 0;
+    }
+
+    default:
+      console.error(`Unknown command: ${parsed.command}`);
+      printHelp();
+      return 1;
+  }
+}
+
+const isEntry = (() => {
+  try {
+    return process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(__filename);
+  } catch {
+    return false;
+  }
+})();
+
+if (isEntry) {
+  runCli(process.argv.slice(2))
+    .then((code) => process.exit(code))
+    .catch((err) => {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    });
+}

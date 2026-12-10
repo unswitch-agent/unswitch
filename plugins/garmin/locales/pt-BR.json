@@ -1,0 +1,18 @@
+{
+  "name": "Garmin Connect",
+  "description": "Lê treinos, sono, VFC, Body Battery, resumo diário, VO2 máximo e peso do Garmin.",
+  "category": "Saúde e Fitness",
+  "about": "Sua conexão vai direto deste computador ao Garmin, sem serviços intermediários. Os dados aprovados são enviados ao provedor de modelo de IA escolhido e salvos no histórico local.",
+  "does": [
+    "Lista treinos recentes com ritmo, distância, FC e elevação.",
+    "Busca passos diários, FC de repouso, calorias, estresse e hidratação.",
+    "Lê fases do sono, VFC (HRV) e recuperação Body Battery.",
+    "Acompanha tendências de VO2 máximo e peso em até 90 dias."
+  ],
+  "examples": [
+    "Como foram minhas corridas desta semana no Garmin?",
+    "Compare meu sono, VFC e Body Battery nos últimos 7 dias",
+    "Mostre um gráfico do meu VO2 máximo e volume semanal de treinos no último mês"
+  ],
+  "adds": "Adiciona seis ferramentas somente leitura do Garmin Connect."
+}

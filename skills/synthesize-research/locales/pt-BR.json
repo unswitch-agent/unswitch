@@ -1,0 +1,26 @@
+{
+  "name": "Síntese de pesquisa com usuários",
+  "description": "Sintetiza entrevistas, pesquisas e feedbacks de clientes em temas recorrentes, frequência, citações reais e recomendações priorizadas.",
+  "category": "Gestão de Produto",
+  "tags": [
+    "produto",
+    "pesquisa",
+    "entrevistas",
+    "feedback",
+    "ux",
+    "insights"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Condensa transcrições de entrevistas, chamados de suporte ou respostas de pesquisa em padrões sustentados por evidências reais.",
+  "does": [
+    "Agrupa relatos qualitativos em temas com contagem de frequência e recorte por segmento.",
+    "Preserva citações literais atribuídas à fonte (sem inventar falas).",
+    "Separa pedidos superficiais das dores reais e tarefas que o usuário precisa resolver.",
+    "Traduz descobertas em recomendações priorizadas de produto e próximos testes."
+  ],
+  "examples": [
+    "Sintetize estas 8 transcrições de entrevistas em principais temas e recomendações",
+    "Analise este CSV com 200 comentários de NPS por segmento e dor principal",
+    "Monte um resumo de 1 página para liderança com base nos nossos testes de usabilidade"
+  ]
+}

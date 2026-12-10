@@ -1,0 +1,254 @@
+import { auxiliaryOutgoing } from "../disclosure/auxiliary-input.ts";
+import { withProviderDispatch } from "../broker/client.ts";
+import { chatDisclosureEvidence, modelTransferDecision } from "../disclosure/model-transfer.ts";
+import { modelDisclosureBinding, modelDisclosureRules } from "../store/model-context.ts";
+import { user } from "../store/db.ts";
+// Model engine & provider adapter registry.
+//
+// Each model provider (Pi-backed providers such as Anthropic/OpenAI/OpenRouter, or local CLI
+// bridges such as Claude Code) registers one adapter here. The rest of the runtime (routes,
+// run loop, background note-taker, reset) talks to this registry rather than hardcoding
+// provider IDs.
+
+import type { Chat, ModelInfo, ModelRef, ProviderInfo, SignInState, VerifyResult } from "../../shared/types.ts";
+import { assessDisclosure } from "../disclosure/policy.ts";
+import type { Exposure } from "../../shared/disclosure.ts";
+import { abortableDelay, RetryableProviderStreamError } from "../models/stream-errors.ts";
+
+export interface CompleteImageBlock {
+  data: string;
+  mimeType: "image/jpeg" | "image/png" | "image/webp";
+  caption?: string;
+}
+
+export interface CompleteOptions {
+  maxTokens?: number;
+  signal?: AbortSignal;
+  images?: CompleteImageBlock[];
+}
+
+export interface TurnRequest {
+  type: "prompt" | "continue";
+  content: string;
+  request: string;
+  voice?: boolean;
+}
+
+export interface TurnRunnerContext {
+  /** Active RunSession instance (opaque here to avoid core -> engine cycles). */
+  session: unknown;
+  /** Optional hook allowing the runner to expose a mid-run steering function. */
+  setSteer: (fn: (content: string) => void) => void;
+  /** Refresh tools mid-run if a new connection became ready. */
+  refreshTools: () => Promise<void>;
+}
+
+export interface TurnResult {
+  /** Raw failure text, or null on success. */
+  failure: string | null;
+  /** Allowlisted bounded stream diagnostics for user-safe error reporting (`S7`, `DD3`). */
+  diagnostics?: import("../models/stream-errors.ts").SafeStreamDiagnostics;
+  /** True when no usable model/auth was ready (triggers the "No model connected" error card). */
+  noModel?: boolean;
+}
+
+export interface ModelProviderAdapter {
+  id: string;
+  /** Display name used in logs and error explanations. */
+  displayName: string;
+  /** Order in provider lists (lower first). */
+  order: number;
+  /** True when inference runs strictly on-device with zero external network egress. */
+  localOnly?: boolean;
+  /** True when the specified model accepts image content blocks alongside text. */
+  supportsVision?: (modelId: string) => boolean;
+  listInfo: () => Promise<ProviderInfo>;
+  allModels: () => ModelInfo[];
+  modelInfo: (modelId: string) => ModelInfo;
+  verify: (modelId: string | undefined, key: string | undefined) => Promise<VerifyResult>;
+  removeKey: () => Promise<void>;
+  /** Single non-streaming completion without tools (used by note-taker and plugins). */
+  completeOnce: (modelId: string, systemPrompt: string, prompt: string, options?: CompleteOptions) => Promise<string>;
+  /** Executes one chat turn against a RunSession. */
+  runTurn: (ctx: TurnRunnerContext, mode: TurnRequest, modelId: string) => Promise<TurnResult>;
+  /** Optional browser sign-in flow handler. */
+  signIn?: {
+    start: (update: (patch: Partial<SignInState>) => void, signal: AbortSignal, askPrompt: SignInPrompter) => Promise<void>;
+  };
+}
+
+export type SignInPrompter = (prompt: NonNullable<SignInState["prompt"]>) => Promise<string>;
+
+const adapters = new Map<string, ModelProviderAdapter>();
+
+export function registerModelProvider(adapter: ModelProviderAdapter): void {
+  adapters.set(adapter.id, adapter);
+}
+
+export function getModelProvider(id: string): ModelProviderAdapter | undefined {
+  return adapters.get(id);
+}
+
+export function isLocalOnlyProvider(id: string): boolean {
+  return adapters.get(id)?.localOnly === true;
+}
+
+export function allModelProviders(): ModelProviderAdapter[] {
+  return [...adapters.values()].sort((a, b) => a.order - b.order);
+}
+
+export function providerIds(): string[] {
+  return allModelProviders().map((p) => p.id);
+}
+
+export async function listProviders(): Promise<ProviderInfo[]> {
+  return Promise.all(allModelProviders().map((p) => p.listInfo()));
+}
+
+export function allModelsForProvider(providerId: string): ModelInfo[] {
+  return adapters.get(providerId)?.allModels() ?? [];
+}
+
+export function modelInfoFor(ref: ModelRef): ModelInfo {
+  return adapters.get(ref.provider)?.modelInfo(ref.id) ?? { ...ref, name: ref.id };
+}
+
+export function modelSupportsVision(ref: ModelRef): boolean {
+  return adapters.get(ref.provider)?.supportsVision?.(ref.id) === true;
+}
+
+/** Validates that a ModelRef from client input belongs to an offered provider & model. */
+export function knownModel(value: unknown): ModelRef | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const ref = value as Record<string, unknown>;
+  if (typeof ref.provider !== "string" || typeof ref.id !== "string") return undefined;
+  const adapter = adapters.get(ref.provider);
+  if (!adapter) return undefined;
+  return adapter.allModels().some((m) => m.id === ref.id) ? { provider: ref.provider, id: ref.id } : undefined;
+}
+
+export async function verifyProvider(providerId: string, modelId: string | undefined, key: string | undefined): Promise<VerifyResult> {
+  const adapter = adapters.get(providerId);
+  if (!adapter) return { ok: false, problem: "That provider is not known.", hint: "Choose another provider." };
+  return adapter.verify(modelId, key);
+}
+
+export async function removeProviderKey(providerId: string): Promise<void> {
+  await adapters.get(providerId)?.removeKey();
+}
+
+export async function firstConnectedModel(except?: string): Promise<ModelRef | null> {
+  for (const provider of await listProviders()) {
+    if (provider.id === except || provider.status !== "ready") continue;
+    const model = provider.models.find((m) => m.recommended) ?? provider.models[0];
+    if (model) return { provider: model.provider, id: model.id };
+  }
+  return null;
+}
+
+export async function completeOnce(ref: ModelRef, systemPrompt: string, prompt: string, options: {
+  maxTokens?: number;
+  signal?: AbortSignal;
+  userId: string;
+  stillAllowed?: () => boolean | Promise<boolean>;
+} & (
+  | { purpose: "schedule-draft"; chat: Chat }
+  | { purpose: "compaction"; chat: Chat; allowRunning?: boolean }
+  | { purpose: "memory"; chat: Chat; sources: string[] }
+  | {
+      purpose: "desktop-intent";
+      sources: string[];
+      images?: CompleteImageBlock[];
+      review: (outgoing: { systemPrompt: string; prompt: string }, risk: Exposure) => Promise<CompleteImageBlock[] | void>;
+    }
+)): Promise<string> {
+  const rawImages = "images" in options && Array.isArray(options.images) ? options.images : undefined;
+  if (options.purpose !== "desktop-intent" && rawImages && rawImages.length) {
+    throw new Error("This model operation accepts text only.");
+  }
+  const { provider, id } = ref;
+  const adapter = adapters.get(provider);
+  if (!adapter) throw new Error(`Unknown model provider: ${provider}`);
+  const candidateImages = rawImages?.length ? rawImages : undefined;
+  if (candidateImages) {
+    if (adapter.supportsVision?.(id) !== true) {
+      throw new Error("This model does not accept image input.");
+    }
+    for (const img of candidateImages) {
+      if (!img || typeof img.data !== "string" || !img.data.length ||
+          (img.mimeType !== "image/jpeg" && img.mimeType !== "image/png" && img.mimeType !== "image/webp")) {
+        throw new Error("Invalid image input.");
+      }
+    }
+  }
+  const { purpose, userId, stillAllowed, signal, maxTokens } = options;
+  const outgoing = { systemPrompt, prompt };
+  const state = user(userId);
+  if ((options.purpose === "memory" || options.purpose === "schedule-draft" || options.purpose === "compaction") && !options.chat) {
+    throw new ModelConsentRequired();
+  }
+  const allowRunning = options.purpose === "compaction" && options.allowRunning === true;
+  const evidence = options.purpose !== "desktop-intent"
+    ? chatDisclosureEvidence(state, options.chat, allowRunning, modelDisclosureRules(state).sensitive === "trust")
+    : undefined;
+  const sources = [...(evidence?.sources ?? []), ...("sources" in options ? options.sources : [])];
+  const input = { operation: purpose, destination: `${provider} / ${id}`, outgoing, sources, intent: "" };
+  let checkedPolicy: string | undefined;
+  let finalImages: CompleteImageBlock[] | undefined = candidateImages;
+  if (options.purpose === "desktop-intent") {
+    const risk = await assessDisclosure(input, Boolean(candidateImages?.length), signal);
+    signal?.throwIfAborted();
+    const reviewedImages = await options.review(outgoing, risk);
+    if (reviewedImages !== undefined) {
+      if (!Array.isArray(reviewedImages)) throw new Error("Unreviewed image cannot be sent.");
+      const keyOf = (img: CompleteImageBlock) => `${img.mimeType}\0${img.caption ?? ""}\0${img.data}`;
+      const allowed = new Set((candidateImages ?? []).map(keyOf));
+      for (const img of reviewedImages) {
+        if (!img || !allowed.has(keyOf(img))) {
+          throw new Error("Unreviewed image cannot be sent.");
+        }
+      }
+      finalImages = reviewedImages.length ? reviewedImages : undefined;
+    }
+  } else if (!adapter.localOnly) {
+    if (evidence && !evidence.allowed()) throw new ModelConsentRequired();
+    const privateTokens = evidence?.privateTokens;
+    const decision = await modelTransferDecision(state, options.purpose, { ...input, outgoing: auxiliaryOutgoing(options.purpose, systemPrompt, prompt, state.settings.locale) }, { signal, privateTokens });
+    if (decision.needsReview) throw new ModelConsentRequired();
+    checkedPolicy = decision.policy;
+  }
+  const authorize = async () => {
+    if (stillAllowed && !await stillAllowed()) {
+      if (purpose === "desktop-intent") throw new DOMException("The Fast-Forward destination or settings changed. Prepare a new prompt.", "AbortError");
+      throw new ModelConsentRequired();
+    }
+    signal?.throwIfAborted();
+    if (user(userId) !== state || (evidence && !evidence.allowed()) || (checkedPolicy && checkedPolicy !== modelDisclosureBinding(state))) throw new ModelConsentRequired();
+  };
+  const callOpts: CompleteOptions = {
+    maxTokens,
+    signal,
+    ...(finalImages?.length ? { images: finalImages } : {}),
+  };
+  const maxRetries = 1;
+  const retryDelayMs = 750;
+  for (let attempt = 0; ; attempt++) {
+    await authorize();
+    try {
+      return await withProviderDispatch(authorize, signal, () =>
+        adapter.completeOnce(id, outgoing.systemPrompt, outgoing.prompt, callOpts),
+      );
+    } catch (err) {
+      if (attempt < maxRetries && err instanceof RetryableProviderStreamError) {
+        await authorize();
+        await abortableDelay(retryDelayMs, signal);
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+export class ModelConsentRequired extends Error {
+  constructor() { super("This model transfer requires permission. Review the selected model’s data permissions in Connections."); }
+}

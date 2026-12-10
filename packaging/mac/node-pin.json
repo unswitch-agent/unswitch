@@ -1,0 +1,7 @@
+{
+  "version": "22.22.0",
+  "arch": "arm64",
+  "tarball": "node-v22.22.0-darwin-arm64.tar.xz",
+  "url": "https://nodejs.org/dist/v22.22.0/node-v22.22.0-darwin-arm64.tar.xz",
+  "tarballSha256": "2bd596bbfc4a275ceb8721a5954ee97daea5ebe673e96a185ebd732f6fb023ac"
+}

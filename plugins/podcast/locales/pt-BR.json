@@ -1,0 +1,18 @@
+{
+  "name": "Podcast",
+  "description": "Transforma qualquer conteúdo em uma conversa animada entre dois apresentadores.",
+  "category": "Áudio",
+  "about": "Transforma artigos, notas ou e-mails não lidos em um episódio com dois apresentadores, gravado localmente ou com ElevenLabs.",
+  "does": [
+    "Lê texto colado, arquivos, pastas compartilhadas ou apps permitidos.",
+    "Cria uma conversa dinâmica entre dois apresentadores com base nas suas fontes.",
+    "Informa caso algo da fonte não tenha podido ser lido.",
+    "Gera áudio reproduzível e baixável (~5 minutos por padrão)."
+  ],
+  "examples": [
+    "Faça um podcast sobre este artigo",
+    "Transforme meus e-mails não lidos em um podcast de cinco minutos",
+    "Explique este relatório como uma conversa de dez minutos para o público geral"
+  ],
+  "adds": "Permite gravar episódios de podcast localmente com Kokoro ou pela sua chave ElevenLabs."
+}

@@ -1,0 +1,27 @@
+{
+  "name": "Revisão de métricas de produto",
+  "description": "Analisa tendências de KPIs, funis, coortes de retenção e anomalias para diagnosticar causas raiz e recomendar ações concretas.",
+  "category": "Gestão de Produto",
+  "tags": [
+    "produto",
+    "metricas",
+    "analytics",
+    "kpi",
+    "retencao",
+    "funil",
+    "coortes"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Estrutura revisões semanais, mensais ou trimestrais de indicadores — separando sinal de ruído, investigando quedas ou picos e sugerindo próximos experimentos.",
+  "does": [
+    "Avalia métricas de aquisição, ativação, retenção, receita e engajamento de forma estruturada.",
+    "Investiga quedas ou picos por segmento, plataforma, sazonalidade e mudanças de coleta.",
+    "Produz leituras executivas claras e gráficos visuais quando agregarem valor.",
+    "Sugere investigações prioritárias, testes e ajustes de produto."
+  ],
+  "examples": [
+    "Analise nossos números semanais de ativação e retenção D30 neste arquivo CSV",
+    "Por que a conversão de cadastro caiu 14% na semana passada? Faça um diagnóstico de causa raiz",
+    "Transforme estes KPIs de produto do Q3 em um resumo executivo para liderança"
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "name": "Pesquisa de contas e prospects",
+  "description": "Pesquisa empresas-alvo e decisores — modelo de negócio, notícias recentes, prioridades prováveis, aderência ao ICP e ganchos de abordagem.",
+  "category": "Vendas",
+  "tags": [
+    "vendas",
+    "pesquisa",
+    "prospeccao",
+    "conta",
+    "icp",
+    "empresa"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Combina pesquisa web com suas notas, arquivos ou ferramentas conectadas para montar um dossiê objetivo e fundamentado antes de abordar um cliente.",
+  "does": [
+    "Resume modelo de negócio, porte, notícias recentes, sinais de contratação e prioridades.",
+    "Avalia aderência ao perfil de cliente ideal (ICP) e conecta dores a argumentos de valor.",
+    "Mapeia decisores-chave e sugere aberturas de conversa personalizadas.",
+    "Cita fontes reais e informa claramente quando um dado não foi encontrado."
+  ],
+  "examples": [
+    "Pesquise a Acme Logística e avalie a aderência ao nosso ICP e suas prioridades atuais",
+    "Monte um dossiê de uma página sobre o diretor de operações antes da minha abordagem",
+    "Resuma notícias recentes, aportes e lançamentos destas três contas-alvo"
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "name": "Planejamento e atualização de roadmap",
+  "description": "Cria, reprioriza e comunica roadmaps de produto (Agora/Próximo/Depois ou trimestrais) deixando claros os trade-offs.",
+  "category": "Gestão de Produto",
+  "tags": [
+    "produto",
+    "roadmap",
+    "priorizacao",
+    "estrategia",
+    "planejamento",
+    "pm"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Ajuda a estruturar roadmaps orientados a resultados, comparar iniciativas com critérios transparentes, mapear dependências e comunicar mudanças de prioridade.",
+  "does": [
+    "Organiza iniciativas em Agora / Próximo / Depois ou temas trimestrais por impacto.",
+    "Explicita trade-offs de priorização (impacto, esforço, risco e alinhamento estratégico).",
+    "Aponta dependências e o que precisa ser adiado quando uma nova demanda entra.",
+    "Gera resumos executivos, tabelas ou apresentações de slides."
+  ],
+  "examples": [
+    "Ajude a repriorizar o roadmap do Q3 após a entrada urgente de SSO corporativo",
+    "Organize este backlog de 12 ideias em um roadmap Agora/Próximo/Depois com trade-offs",
+    "Redija uma atualização de roadmap explicando o que foi entregue e o que mudou"
+  ]
+}

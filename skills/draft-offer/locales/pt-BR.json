@@ -1,0 +1,25 @@
+{
+  "name": "Redação de cartas-proposta",
+  "description": "Redige cartas-proposta de emprego claras e resumos de remuneração total com pontos marcados para revisão jurídica/RH.",
+  "category": "Recursos Humanos",
+  "tags": [
+    "rh",
+    "proposta",
+    "carta-proposta",
+    "contratacao",
+    "recrutamento"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Monta cartas-proposta acolhedoras e objetivas com cargo, início, remuneração, benefícios e condições padrão, destacando cláusulas para revisão do RH/jurídico.",
+  "does": [
+    "Confere os termos essenciais da vaga (cargo, gestão, data de início, modelo e pacote).",
+    "Redige a carta-proposta acompanhada de um resumo claro de remuneração total.",
+    "Sinaliza cláusulas sujeitas à legislação local para validação de RH ou jurídico.",
+    "Gera o documento pronto para revisão em Word ou PDF."
+  ],
+  "examples": [
+    "Redija uma carta-proposta para Engenheira Frontend Sênior com início em 4 de maio",
+    "Crie um resumo visual de remuneração total para acompanhar esta proposta",
+    "Transforme estes termos aprovados em um modelo de carta-proposta em Word"
+  ]
+}

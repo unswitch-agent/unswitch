@@ -1,0 +1,26 @@
+{
+  "name": "Criação de conteúdo de marketing",
+  "description": "Redige conteúdos prontos por canal — artigos de blog, posts sociais, newsletters, landing pages, press releases e estudos de caso.",
+  "category": "Marketing",
+  "tags": [
+    "marketing",
+    "copywriting",
+    "blog",
+    "redes sociais",
+    "landing page",
+    "estudo de caso"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Adapta seu tema, público e provas reais em textos sob medida para cada canal, com ganchos fortes, CTAs claros e recomendações práticas de SEO.",
+  "does": [
+    "Aplica estruturas específicas para blog, redes sociais, landing pages, e-mails e cases.",
+    "Baseia argumentos em fatos e métricas reais, evitando clichês genéricos.",
+    "Propõe variações de título, meta descrição e adaptações para outros canais.",
+    "Respeita o tom de voz da marca definido nas suas Notas ou exemplos."
+  ],
+  "examples": [
+    "Redija um estudo de caso de cliente com base nestas notas de entrevista e resultados",
+    "Escreva um post de blog de lançamento e três variações para LinkedIn",
+    "Crie textos de hero, benefícios e FAQ para a landing page do nosso plano empresarial"
+  ]
+}

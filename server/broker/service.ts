@@ -1,0 +1,799 @@
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import type { Duplex } from "node:stream";
+import { detectHostPlatform } from "../../shared/host-platform.ts";
+import type { Exposure } from "../../shared/disclosure.ts";
+import type { ProcessIsolation } from "../../shared/types.ts";
+import { isBlockedAppName, isBlockedBundleId, scrubSensitiveText } from "../desktop/guardrails.ts";
+import { DisclosureReviewer } from "../disclosure/service.ts";
+import { isolatedFetch } from "../egress/dispatch.ts";
+import { LocalLlmService, type LocalLlmTestServerFactory } from "../local-llm/service.ts";
+import { createPiModels } from "../models/pi-models.ts";
+import { PINNED_ORIGINS, assertPinnedOrigin } from "../security/http-gateway.ts";
+import { buildTailscaleOrigin } from "../security/lan-address.ts";
+import { EncryptedVaultStore } from "../store/credentials.ts";
+import { DATA_DIR } from "../store/data-dir.ts";
+import { brokerDirectory, privateDir, safeRmTree } from "../store/private.ts";
+import { VAULT_PRIVATE_FILES, vaultFile } from "../store/vault-paths.ts";
+import { attachJsonLineReader, encodeJsonLine } from "../workers/framing.mjs";
+import { BrowserSessions } from "./browser-sessions.ts";
+import { CLAUDE_SESSION_UUID_RE } from "./claude-invocation.ts";
+import { BrokerComposio } from "./composio.ts";
+import { isConnectorRequest, PreparedConnectorRequests } from "./connector-requests.ts";
+import { DesktopAuthority } from "./desktop-authority.ts";
+import { DirectAccounts } from "./direct-accounts.ts";
+import { assertSafeICloudUrl } from "./direct-caldav-transport.ts";
+import {
+  confirmOnHostPrompt,
+  HOST_POLICY_META_KEY,
+  HostPermissions,
+  setHostConfirmBridge,
+  type HostPolicyMeta,
+} from "./host-permissions.ts";
+import { BrokerHttpMcpPool } from "./http-mcp.ts";
+import { ModelDownloads } from "./model-downloads.ts";
+import { type BrokerFrame, MAX_BROKER_FRAME_BYTES } from "./protocol.ts";
+import { authorizeProviderSend, ProviderCheckChannel, withProviderAuthority } from "./provider-authority.ts";
+import { ProviderProxies } from "./provider-proxies.ts";
+import { dispatchDesktopAndPermissionsRpc } from "./rpc/desktop.ts";
+import { BrokerLlmHandlers } from "./rpc/llm.ts";
+import { BrokerSignedActionGate } from "./rpc/signed-actions.ts";
+import { dispatchVaultAndConnectorsRpc } from "./rpc/vault-and-connectors.ts";
+import { type SpawnPolicyContext } from "./spawn-policy.ts";
+import { BrokerSpawner } from "./spawner.ts";
+import type { TailscaleHttpsManager, TailscaleProxyConfig } from "./tailscale.ts";
+import { checkForAppUpdate } from "./update-check.ts";
+import { BrokerWebPolicyOwner } from "./web-policy-owner.ts";
+import { LinuxWindowOpacityController } from "./linux-window-opacity.ts";
+import type { WinHostBridge } from "./win-host-bridge.ts";
+
+export { observerFeaturesForAction, type NativeObserverAction } from "./spawner.ts";
+
+// Vault Broker & Sandbox Supervisor RPC server.
+//
+// Runs OUTSIDE the OS sandbox as a small, auditable parent process. Holds the encrypted local vault
+// (`EncryptedVaultStore`) and performs ALL credentialed outbound calls and sibling OS-sandboxed
+// child spawns on behalf of the sandboxed runtime process.
+//
+// Security invariants:
+// 1. ZERO RPC methods export stored secrets, API keys, passwords, OAuth tokens, or master keys
+//    (pairing RPCs return only freshly minted single-use pairing tokens, new browser credentials,
+//    or per-nonce launcher HMAC proofs).
+// 2. Built-in provider/connector credential injections are pinned to hardcoded origins
+//    (`assertPinnedOrigin`), while `mcpHttp.*` binds saved bearer tokens to their SSRF-checked
+//    user-configured HTTPS endpoint (`resolveStoredEndpoint`).
+// 3. Its RPC server serves only the private socket pair handed to `attach()` for the runtime
+//    it started — the RPC channel itself never listens (the broker opens short-lived loopback
+//    listeners only for the per-turn authenticated Claude gateway and OAuth sign-in callbacks).
+
+const MAX_GLOBAL_INFLIGHT_RPCS = 64;
+
+function sweepStaleChildDirs(dataDir: string): void {
+  const targets: Array<{ parent: string; match: (name: string) => boolean }> = [
+    { parent: path.join(dataDir, "child-work"), match: (n) => n.startsWith("turn-") || n.startsWith("vm-") || n === "claude-tmp" },
+  ];
+  for (const { parent, match } of targets) {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(parent, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink() || !match(entry.name)) continue;
+      safeRmTree(path.join(parent, entry.name));
+    }
+  }
+}
+
+export interface BrokerServerOptions {
+  dataDir?: string;
+  launcherSecret?: string | null;
+  stdinMasterKey?: Buffer | null;
+  vault?: EncryptedVaultStore;
+  /** How the runtime this broker serves was started, as the supervisor checked it. */
+  isolation?: ProcessIsolation;
+  /** Test-only: stand-ins for how the broker finds the programs it starts. */
+  spawnPolicy?: Partial<SpawnPolicyContext>;
+  confirmHostPermission?: (message: string) => Promise<void>;
+  /** Test-only: loopback/mock base URL override for ElevenLabs proxy tests. */
+  elevenLabsBaseUrl?: string;
+  /** Test-only: fetch implementation for Garmin/Oura/ElevenLabs provider proxies. */
+  providerFetch?: typeof fetch;
+  /** Test-only (NODE_ENV=test): fetch implementation for manual update checks. */
+  updateFetch?: typeof fetch;
+  /** Test-only (NODE_ENV=test): allow mcp.saveEndpoint without a signed browser enrollment token. */
+  allowUnsignedMcpForTest?: boolean;
+  /** Test-only (NODE_ENV=test): inject classifier verdicts into the broker DisclosureReviewer (F91). */
+  classifyDisclosureForTest?: (input: string, signal: AbortSignal) => Promise<Exposure>;
+  /** Test-only (NODE_ENV=test): local HTTP/Unix-socket server factory standing in for `llama-server`. */
+  localLlmTestServer?: LocalLlmTestServerFactory;
+  /** Broker-owned Tailscale HTTPS certificate & reverse-proxy manager. */
+  tailscale?: TailscaleHttpsManager;
+  /** Test-only (NODE_ENV=test): inject mock Tailscale HTTPS proxy config. */
+  lanProxyConfig?: () => TailscaleProxyConfig | null;
+  /** Test-only (NODE_ENV=test): inject custom async folder verification or timeout into HostPermissions. */
+  hostPinFolder?: (folder: string) => Promise<{ dev: string; ino: string }>;
+  hostPinTimeoutMs?: number;
+  /** Authenticated pipe bridge to the native Windows launcher (`Launcher.cs`). */
+  winHostBridge?: WinHostBridge;
+}
+
+export class BrokerServer {
+  private connectorRequests = new WeakMap<Set<string>, PreparedConnectorRequests>();
+  private readonly downloads: ModelDownloads;
+  private readonly allowUnsignedMcpForTest: boolean;
+  private readonly reviewer: DisclosureReviewer;
+  private readonly localLlm: LocalLlmService;
+  private readonly desktopAuthority: DesktopAuthority;
+  private readonly hostPermissions: HostPermissions;
+  private readonly spawner: BrokerSpawner;
+  private readonly httpMcp: BrokerHttpMcpPool;
+  readonly dataDir: string;
+  private readonly direct: DirectAccounts;
+  private readonly composio: BrokerComposio;
+  private readonly proxies: ProviderProxies;
+  private readonly vault: EncryptedVaultStore;
+  private readonly piModels: ReturnType<typeof createPiModels>;
+  private readonly sessions: BrowserSessions;
+  private readonly isolation: ProcessIsolation;
+  private readonly tailscale?: TailscaleHttpsManager;
+  private readonly lanProxyConfigOverride?: () => TailscaleProxyConfig | null;
+  private readonly spawnPolicy: Partial<SpawnPolicyContext>;
+  private readonly winHostBridge?: WinHostBridge;
+  private readonly linuxWindowOpacity: LinuxWindowOpacityController;
+  private readonly webPolicy: BrokerWebPolicyOwner;
+  private readonly signedActions: BrokerSignedActionGate;
+  private readonly llmHandlers: BrokerLlmHandlers;
+
+  private channels = new Set<Duplex>();
+  private activeProviderRequests = 0;
+  private inFlightAborts = new Map<number, AbortController>();
+  private pendingAnswers = new Map<number, (answer: string) => void>();
+  private readonly updateFetch?: typeof fetch;
+
+  desktopEscapeReady(): boolean {
+    return this.spawner.desktopEscapeReady();
+  }
+
+  private effectiveCapabilities() {
+    const caps = this.hostPermissions.capabilities;
+    if (
+      detectHostPlatform() === "linux" &&
+      !this.winHostBridge &&
+      !this.desktopEscapeReady() &&
+      caps.desktop.fullControl
+    ) {
+      return { ...caps, desktop: { ...caps.desktop, fullControl: false } };
+    }
+    return caps;
+  }
+
+  constructor(opts: BrokerServerOptions) {
+    if (process.env.NODE_ENV !== "test") {
+      if (
+        opts.vault !== undefined ||
+        opts.spawnPolicy !== undefined ||
+        opts.confirmHostPermission !== undefined ||
+        opts.elevenLabsBaseUrl !== undefined ||
+        opts.providerFetch !== undefined ||
+        opts.updateFetch !== undefined ||
+        opts.allowUnsignedMcpForTest !== undefined ||
+        opts.classifyDisclosureForTest !== undefined ||
+        opts.localLlmTestServer !== undefined ||
+        opts.lanProxyConfig !== undefined
+      ) {
+        throw new Error("BrokerServer test-only options are available only when NODE_ENV is test.");
+      }
+      if (!opts.isolation) {
+        throw new Error("BrokerServer requires a verified ProcessIsolation outside tests.");
+      }
+    }
+    this.tailscale = opts.tailscale;
+    this.lanProxyConfigOverride = opts.lanProxyConfig;
+    this.winHostBridge = opts.winHostBridge;
+    this.linuxWindowOpacity = new LinuxWindowOpacityController();
+    if (this.winHostBridge && !opts.confirmHostPermission) {
+      const bridge = this.winHostBridge;
+      setHostConfirmBridge((msg, title) => bridge.confirm(msg, title));
+    }
+    // Canonicalize the trusted parent once (with native casing on APFS/NTFS). Child profile grants always use lexical paths below it.
+    this.dataDir = (fs.realpathSync.native ?? fs.realpathSync)(privateDir(opts.dataDir ?? DATA_DIR));
+    this.allowUnsignedMcpForTest = opts.allowUnsignedMcpForTest === true && process.env.NODE_ENV === "test";
+    this.spawnPolicy = opts.spawnPolicy ?? {};
+    this.isolation = opts.isolation ?? {
+      engine: "none",
+      state: "standalone",
+      detail: "This broker was not started by the supervisor, so nothing checked a runtime sandbox.",
+    };
+    if (process.platform !== "win32") {
+      for (const name of ["broker-private", "child-work", "models", "memory-index", "notes"]) {
+        brokerDirectory(path.join(this.dataDir, name));
+      }
+    }
+    const checkModelDestination = (url: URL) => {
+      if (this.webPolicy.webRule({ url: url.href, method: "GET" }) === "deny") {
+        throw new Error("Web Policies blocks this download.");
+      }
+    };
+    this.downloads = new ModelDownloads(checkModelDestination, this.dataDir);
+    this.reviewer = new DisclosureReviewer(
+      path.join(this.dataDir, "broker-private"),
+      checkModelDestination,
+      this.dataDir,
+      undefined,
+      opts.classifyDisclosureForTest,
+    );
+    this.localLlm = new LocalLlmService(
+      this.dataDir,
+      checkModelDestination,
+      undefined,
+      process.env.NODE_ENV === "test" && opts.localLlmTestServer
+        ? { testServer: opts.localLlmTestServer }
+        : undefined,
+    );
+    sweepStaleChildDirs(this.dataDir);
+    this.vault = (
+      opts.vault ?? new EncryptedVaultStore(this.dataDir, opts.stdinMasterKey ? { stdinKey: opts.stdinMasterKey } : undefined)
+    ).markBrokerOwned();
+    this.httpMcp = new BrokerHttpMcpPool(this.vault, this.dataDir);
+    this.spawner = new BrokerSpawner({
+      dataDir: this.dataDir,
+      vault: this.vault,
+      spawnPolicy: this.spawnPolicy,
+      getHostPermissions: () => this.hostPermissions,
+      getDesktopAuthority: () => this.desktopAuthority,
+      winHostBridge: this.winHostBridge,
+      linuxWindowOpacity: this.linuxWindowOpacity,
+      onObserversStopped: () => {
+        this.desktopAuthority?.eraseObservationScopes();
+      },
+    });
+    if (this.winHostBridge) {
+      const bridge = this.winHostBridge;
+      bridge.setEventListener((evt) => {
+        this.spawner.desktopEscape.observe(bridge, evt);
+        if (evt.event === "hardware_escape") {
+          this.desktopAuthority.eraseObservationScopes();
+          if (this.winHostBridge?.connected) {
+            void this.winHostBridge.setWindowOpacity(1.0).catch(() => undefined);
+            void this.winHostBridge.setObservationWatch({ active: false }).catch(() => undefined);
+            void this.winHostBridge.setOverlayState({ active: false }).catch(() => undefined);
+          }
+          this.notifyHostEvent(evt.event);
+          return;
+        }
+        if (evt.event === "fastforward_hotkey") {
+          this.notifyHostEvent(evt.event);
+          return;
+        }
+        if (evt.event === "observation_activity") {
+          if (!this.hostPermissions.observerPolicy.prompt || !this.desktopAuthority.hasActiveObservationScope()) return;
+          const extraBlocked = this.hostPermissions.desktopPolicy.blocked;
+          const appName = typeof evt.data.app === "string" ? evt.data.app : "";
+          const bundleId =
+            typeof (evt.data as { bundleId?: unknown }).bundleId === "string"
+              ? String((evt.data as { bundleId?: unknown }).bundleId)
+              : "";
+          if (
+            isBlockedAppName(appName, extraBlocked) ||
+            isBlockedBundleId(appName, extraBlocked) ||
+            (bundleId && (isBlockedBundleId(bundleId, extraBlocked) || isBlockedAppName(bundleId, extraBlocked)))
+          ) {
+            return;
+          }
+          const payload: Record<string, unknown> = { ...evt.data };
+          if (typeof payload.window === "string") payload.window = scrubSensitiveText(payload.window);
+          if (typeof payload.detail === "string") payload.detail = scrubSensitiveText(payload.detail);
+          if (!this.hostPermissions.observerPolicy.typed) {
+            if (payload.kind === "copied") return;
+            if (payload.kind === "typed") payload.detail = "typed text";
+          }
+          this.notifyHostEvent("observation_activity", payload);
+        }
+      });
+    }
+    this.hostPermissions = new HostPermissions(
+      path.join(this.dataDir, "broker-private"),
+      () => this.spawner.stopFileWorkersAndDesktop(),
+      opts.confirmHostPermission,
+      () => this.spawner.stopObservers(),
+      (data) => this.vault.hmacForPurpose("host-permissions", data),
+      () => this.spawner.stopDesktop(),
+      undefined,
+      {
+        read: () => (this.vault.locked ? undefined : this.vault.readBlob<HostPolicyMeta>(HOST_POLICY_META_KEY)),
+        write: (meta) => this.vault.commitPolicyBlobs({ [HOST_POLICY_META_KEY]: meta }, { [HOST_POLICY_META_KEY]: meta }),
+      },
+      process.env.NODE_ENV === "test" && (opts.hostPinFolder || opts.hostPinTimeoutMs !== undefined)
+        ? { pinFolder: opts.hostPinFolder, pinTimeoutMs: opts.hostPinTimeoutMs }
+        : undefined,
+    );
+    if (fs.existsSync(vaultFile(this.dataDir, "vault.enc"))) {
+      for (const name of VAULT_PRIVATE_FILES) {
+        try {
+          fs.rmSync(path.join(this.dataDir, name), { force: true });
+        } catch {
+          // Best-effort cleanup of stray top-level vault copies.
+        }
+      }
+    }
+    this.desktopAuthority = new DesktopAuthority(
+      this.hostPermissions,
+      this.dataDir,
+      undefined,
+      undefined,
+      undefined,
+      (fullControl) => {
+        const platform = detectHostPlatform();
+        if (platform === "linux" && !this.winHostBridge) {
+          if (fullControl && !this.desktopEscapeReady()) {
+            throw new Error("Full Control Computer Use requires a working global Escape key.");
+          }
+          return;
+        }
+        if (!this.desktopEscapeReady()) {
+          throw new Error(
+            this.winHostBridge || platform === "win32"
+              ? "Computer Use needs a working global Escape key on Windows. Check that Unswitch is running from the tray and try again."
+              : "Computer Use needs a working global Escape key. Enable Input Monitoring and try again.",
+          );
+        }
+      },
+      this.winHostBridge,
+      () => this.desktopEscapeReady(),
+    );
+    if ((opts.providerFetch !== undefined || opts.elevenLabsBaseUrl !== undefined || opts.updateFetch !== undefined) && process.env.NODE_ENV !== "test") {
+      throw new Error("BrokerServer test overrides are available only when NODE_ENV is test.");
+    }
+    const fixtureFetch: typeof fetch | undefined =
+      opts.providerFetch &&
+      (async (input, init) => {
+        await authorizeProviderSend();
+        return opts.providerFetch!(input, init);
+      });
+    this.updateFetch = opts.updateFetch;
+    this.direct = new DirectAccounts(
+      this.vault,
+      this.dataDir,
+      fixtureFetch ?? isolatedFetch(this.dataDir, { authorize: (url) => { assertSafeICloudUrl(url.href); } }),
+    );
+    this.composio = new BrokerComposio(this.vault, this.dataDir);
+    this.sessions = new BrowserSessions(
+      this.vault,
+      opts.launcherSecret,
+      undefined,
+      opts.confirmHostPermission ? (msg) => opts.confirmHostPermission!(msg) : confirmOnHostPrompt,
+      undefined,
+      { getHttpsOrigin: () => this.activeHttpsOrigin() },
+    );
+    if (this.tailscale) {
+      this.tailscale.setHasPairedRemoteSessions(() => this.sessions.hasRemoteSessions());
+      this.tailscale.setOnConfigChange((cfg) => this.notifyLanProxyConfig(cfg));
+    }
+    const origins = Object.values(PINNED_ORIGINS).flat();
+    if (opts.elevenLabsBaseUrl) origins.push(new URL(opts.elevenLabsBaseUrl).origin);
+    this.proxies = new ProviderProxies(this.vault, {
+      elevenLabsBaseUrl: opts.elevenLabsBaseUrl,
+      fetch:
+        fixtureFetch ??
+        isolatedFetch(this.dataDir, {
+          authorize: (url) => { assertPinnedOrigin(url.href, origins); },
+          loopback: Boolean(opts.elevenLabsBaseUrl),
+        }),
+    });
+    this.piModels = createPiModels(this.vault);
+    this.webPolicy = new BrokerWebPolicyOwner(this.dataDir, this.vault, this.direct, this.reviewer, () => {
+      this.signedActions.resetAll();
+      this.connectorRequests = new WeakMap();
+    });
+    this.signedActions = new BrokerSignedActionGate({
+      vault: this.vault,
+      sessions: this.sessions,
+      direct: this.direct,
+      reviewer: this.reviewer,
+      webPolicy: this.webPolicy,
+      tailscale: this.tailscale,
+      activeHttpsOrigin: () => this.activeHttpsOrigin(),
+    });
+    this.llmHandlers = new BrokerLlmHandlers({
+      vault: this.vault,
+      piModels: this.piModels,
+      localLlm: this.localLlm,
+      pendingAnswers: this.pendingAnswers,
+      getDeviceId: () => this.deviceId(),
+      openrouterZdrFetch: fixtureFetch,
+    });
+  }
+
+  private activeLanProxyConfig(): TailscaleProxyConfig | null {
+    return this.tailscale?.activeProxyConfig() ?? this.lanProxyConfigOverride?.() ?? null;
+  }
+
+  private activeHttpsOrigin(): string | null {
+    const fromManager = this.tailscale?.activeOrigin();
+    if (fromManager) return fromManager;
+    const cfg = this.activeLanProxyConfig();
+    if (!cfg) return null;
+    try {
+      return buildTailscaleOrigin(cfg.hostname, cfg.httpsPort);
+    } catch {
+      return null;
+    }
+  }
+
+  attach(channel: Duplex): void {
+    this.handleConnection(channel);
+  }
+
+  warmVault(): void {
+    void this.vault.keyring;
+  }
+
+  mintPairingToken(ttlMs?: number): string {
+    return this.sessions.mintPairingToken(ttlMs);
+  }
+
+  notifyShutdown(): void {
+    const encoded = encodeJsonLine({ type: "shutdown" });
+    for (const ch of this.channels) {
+      if (!ch.destroyed) {
+        try {
+          ch.write(encoded);
+        } catch {
+          // Channel already closing.
+        }
+      }
+    }
+  }
+
+  notifyHostEvent(event: "fastforward_hotkey" | "hardware_escape" | "observation_activity", payload?: Record<string, unknown>): void {
+    const encoded = encodeJsonLine({ type: "host_event", event, ...(payload ? { payload } : {}) });
+    for (const ch of this.channels) {
+      if (!ch.destroyed) {
+        try {
+          ch.write(encoded);
+        } catch {
+          // Channel already closing.
+        }
+      }
+    }
+  }
+
+  notifyLanProxyConfig(config: TailscaleProxyConfig | null): void {
+    const encoded = encodeJsonLine({ type: "lan_proxy_config", config });
+    for (const ch of this.channels) {
+      if (!ch.destroyed) {
+        try {
+          ch.write(encoded);
+        } catch {
+          // Channel already closing.
+        }
+      }
+    }
+  }
+
+  isWebPolicyReady(): boolean {
+    return this.webPolicy.isWebPolicyReady();
+  }
+
+  authorizeProvider(url: URL, method: string): void {
+    this.webPolicy.authorizeProvider(url, method);
+  }
+
+  async stop(): Promise<void> {
+    if (this.linuxWindowOpacity.hasTrackedDimmedWindows) {
+      await this.linuxWindowOpacity.setOpacity(1.0).catch(() => undefined);
+    }
+    if (this.winHostBridge) {
+      setHostConfirmBridge(null);
+      this.winHostBridge.close();
+    }
+    this.downloads.stop();
+    this.reviewer.close();
+    await this.localLlm.shutdown();
+    for (const [, abort] of this.inFlightAborts) abort.abort();
+    this.inFlightAborts.clear();
+    await this.composio.close();
+    await this.httpMcp.closeAll();
+    for (const channel of this.channels) channel.destroy();
+    this.channels.clear();
+    await this.spawner.stopAll();
+  }
+
+  private handleConnection(sock: Duplex): void {
+    this.channels.add(sock);
+    const ownedChildren = new Set<string>();
+    const ownedRequests = new Set<AbortController>();
+    const transfers = this.composio.fileTransfers();
+    sock.on("error", () => undefined);
+
+    const send = (frame: BrokerFrame): boolean => {
+      if (sock.destroyed) return false;
+      return sock.write(encodeJsonLine(frame));
+    };
+
+    const permissions = new ProviderCheckChannel(send);
+    attachJsonLineReader(
+      sock,
+      (line) => {
+        try {
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(line);
+          } catch {
+            return;
+          }
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+          const frame = parsed as BrokerFrame;
+          if (frame.type === "authority_result") {
+            permissions.answer(frame.nonce, frame.allowed === true);
+            return;
+          }
+          if (frame.type === "abort") {
+            if (typeof frame.id === "number") this.inFlightAborts.get(frame.id)?.abort();
+            return;
+          }
+          if (frame.type === "answer") {
+            if (typeof frame.id !== "number" || typeof frame.answer !== "string") return;
+            const resolve = this.pendingAnswers.get(frame.id);
+            if (resolve) {
+              this.pendingAnswers.delete(frame.id);
+              resolve(frame.answer);
+            }
+            return;
+          }
+          if (frame.type === "child_stdin") {
+            if (typeof frame.childId !== "string") return;
+            this.spawner.writeChildStdin(frame.childId, ownedChildren, frame.b64, frame.eof);
+            return;
+          }
+          if (frame.type === "child_kill") {
+            if (typeof frame.childId !== "string") return;
+            this.spawner.killOwnedChild(frame.childId, ownedChildren, frame.signal);
+            return;
+          }
+          if (frame.type === "req") {
+            if (typeof frame.id !== "number" || typeof frame.method !== "string") return;
+            if (this.inFlightAborts.has(frame.id)) {
+              send({ type: "res", id: frame.id, ok: false, error: "Duplicate request id." });
+              return;
+            }
+            if (this.inFlightAborts.size >= MAX_GLOBAL_INFLIGHT_RPCS) {
+              send({ type: "res", id: frame.id, ok: false, error: "Too many active broker requests. Try again after one finishes." });
+              return;
+            }
+            const reqParams = frame.params && typeof frame.params === "object" && !Array.isArray(frame.params) ? frame.params : {};
+            const providerRequest = frame.method === "connector.dispatch" || /^(direct|http|mcpHttp|composio)\./.test(frame.method);
+            if (providerRequest && this.activeProviderRequests >= 8) {
+              send({ type: "res", id: frame.id, ok: false, error: "Too many active provider requests. Try again after one finishes." });
+              return;
+            }
+            if (providerRequest) this.activeProviderRequests++;
+            const abort = new AbortController();
+            this.inFlightAborts.set(frame.id, abort);
+            ownedRequests.add(abort);
+            const emitEvent = (event: unknown) => send({ type: "event", id: frame.id, event });
+            const check = frame.authority ? () => permissions.check(frame.authority!, abort.signal) : undefined;
+            void withProviderAuthority(check, () =>
+              this.dispatch(frame.id, frame.method, reqParams, { abort, emitEvent, send, ownedChildren, transfers, channel: sock }),
+            )
+              .then((result) => send({ type: "res", id: frame.id, ok: true, result }))
+              .catch((err) => send({ type: "res", id: frame.id, ok: false, error: err instanceof Error ? err.message : String(err) }))
+              .finally(() => {
+                if (providerRequest) this.activeProviderRequests--;
+                ownedRequests.delete(abort);
+                if (this.inFlightAborts.get(frame.id) === abort) this.inFlightAborts.delete(frame.id);
+                this.pendingAnswers.delete(frame.id);
+              });
+          }
+        } catch {
+          // Malformed runtime frames must never crash the outside broker supervisor.
+        }
+      },
+      { maxFrameBytes: MAX_BROKER_FRAME_BYTES },
+    );
+
+    sock.on("close", () => {
+      permissions.close();
+      this.channels.delete(sock);
+      this.signedActions.cleanupChannel(sock);
+      for (const request of ownedRequests) request.abort();
+      void transfers.closeAll();
+      this.spawner.cleanupOwned(ownedChildren);
+      if (this.channels.size === 0) {
+        if (this.winHostBridge?.connected) {
+          void this.winHostBridge.setWindowOpacity(1.0).catch(() => undefined);
+        }
+        if (this.linuxWindowOpacity.hasTrackedDimmedWindows) {
+          void this.linuxWindowOpacity.setOpacity(1.0).catch(() => undefined);
+        }
+      }
+    });
+  }
+
+  private async dispatch(
+    reqId: number,
+    method: string,
+    params: Record<string, unknown>,
+    ctx: {
+      abort: AbortController;
+      emitEvent: (event: unknown) => void;
+      send: (frame: BrokerFrame) => boolean;
+      ownedChildren: Set<string>;
+      transfers: ReturnType<BrokerComposio["fileTransfers"]>;
+      channel: Duplex;
+    },
+  ): Promise<unknown> {
+    if (method === "connector.prepare" || method === "connector.dispatch" || method === "connector.discard") {
+      let requests = this.connectorRequests.get(ctx.ownedChildren);
+      if (!requests) this.connectorRequests.set(ctx.ownedChildren, (requests = new PreparedConnectorRequests()));
+      if (method === "connector.prepare") {
+        if (typeof params.method !== "string" || !params.payload || typeof params.payload !== "object" || Array.isArray(params.payload)) {
+          throw new Error("Invalid connector request.");
+        }
+        return requests.stage(params.method, params.payload as Record<string, unknown>);
+      }
+      if (typeof params.id !== "string" || Object.keys(params).length !== 1) throw new Error("Invalid connector authorization.");
+      if (method === "connector.discard") {
+        requests.discard(params.id);
+        return true;
+      }
+      const prepared = requests.consume(params.id);
+      method = prepared.method;
+      params = prepared.params;
+    } else if (isConnectorRequest(method, params)) {
+      throw new Error("The connector requires a prepared request.");
+    }
+
+    const desktopHandled = await dispatchDesktopAndPermissionsRpc(method, params, ctx.abort.signal, {
+      dataDir: this.dataDir,
+      hostPermissions: this.hostPermissions,
+      desktopAuthority: this.desktopAuthority,
+      spawner: this.spawner,
+      winHostBridge: this.winHostBridge,
+      linuxWindowOpacity: this.linuxWindowOpacity,
+      effectiveCapabilities: () => this.effectiveCapabilities(),
+    });
+    if (desktopHandled.handled) return desktopHandled.result;
+
+    const llmHandled = await this.llmHandlers.dispatch(reqId, method, params, ctx.emitEvent, ctx.abort.signal);
+    if (llmHandled.handled) return llmHandled.result;
+
+    const vcHandled = await dispatchVaultAndConnectorsRpc(method, params, ctx, {
+      dataDir: this.dataDir,
+      vault: this.vault,
+      httpMcp: this.httpMcp,
+      proxies: this.proxies,
+      composio: this.composio,
+      direct: this.direct,
+      hostPermissions: this.hostPermissions,
+      webPolicy: this.webPolicy,
+      signedActions: this.signedActions,
+      allowUnsignedMcpForTest: this.allowUnsignedMcpForTest,
+      removeDrivePermissions: (id) => this.removeDrivePermissions(id),
+    });
+    if (vcHandled.handled) return vcHandled.result;
+
+    switch (method) {
+      case "runtime.isolation":
+        return this.isolation;
+      case "runtime.lanProxyConfig":
+        if (this.tailscale) await this.tailscale.waitForInitialBoot(1_500);
+        return this.activeLanProxyConfig();
+      case "tailscale.status":
+        return this.tailscale
+          ? await this.tailscale.status()
+          : {
+              ready: false,
+              code: "not_installed",
+              actionUrl: "https://tailscale.com/download",
+              error: "Install Tailscale on this computer and sign in to generate remote pairing links.",
+            };
+      case "tailscale.prepare":
+        return this.tailscale
+          ? await this.tailscale.prepare()
+          : {
+              ready: false,
+              code: "not_installed",
+              actionUrl: "https://tailscale.com/download",
+              error: "Install Tailscale on this computer and sign in to generate remote pairing links.",
+            };
+
+      case "sessions.exchangePairingToken":
+        return this.sessions.exchangePairingToken(
+          String(params.key ?? ""),
+          String(params.label ?? "Browser"),
+          typeof params.origin === "string" ? params.origin : "",
+        );
+      case "sessions.clearPairing":
+        this.signedActions.clearPairing();
+        return true;
+      case "sessions.challenge":
+        if (this.sessions.isVaultLocked()) return { locked: true };
+        return this.sessions.issueChallenge(params.tokens, String(params.nonce), String(params.origin));
+      case "sessions.verifyRequest":
+        return this.signedActions.verifyRequest(params, ctx.channel);
+      case "sessions.commitSignedAction":
+        return this.signedActions.commitSignedAction(typeof params.token === "string" ? params.token : "", ctx.channel);
+      case "sessions.discardSignedAction":
+        return this.signedActions.discardSignedAction(typeof params.token === "string" ? params.token : "", ctx.channel);
+      case "sessions.verifyCookie":
+        return this.sessions.verifyCookie(
+          String(params.cookieToken ?? ""),
+          params.transport === "https" || params.transport === "http" ? params.transport : undefined,
+        );
+      case "sessions.revokeCurrent": {
+        const res = this.sessions.revokeCurrentSession(String(params.cookieToken ?? ""));
+        this.signedActions.pruneRevokedSignedCommits();
+        return res;
+      }
+      case "sessions.revokeOthers": {
+        const revoked = this.sessions.revokeOtherSessions(String(params.cookieToken ?? ""));
+        this.signedActions.pruneRevokedSignedCommits();
+        return { revoked };
+      }
+      case "sessions.verifyLauncher":
+        return this.signedActions.verifyLauncher(params);
+      case "sessions.beginHostRecovery":
+        return this.sessions.beginHostRecovery(String(params.origin ?? ""), String(params.label ?? "Browser"));
+      case "sessions.completeHostRecovery":
+        return this.sessions.completeHostRecovery(
+          String(params.recoveryId ?? ""),
+          String(params.origin ?? ""),
+          String(params.label ?? "Browser"),
+        );
+
+      case "web.protectConnectors":
+        return this.webPolicy.handleProtectConnectors(params);
+      case "web.initialize":
+        return this.webPolicy.handleInitialize(params);
+      case "web.stage":
+        return this.webPolicy.handleStage(params, ctx.abort.signal);
+      case "web.discard":
+        this.webPolicy.webApprovals.discard(params.id);
+        return true;
+      case "web.send":
+        return this.webPolicy.handleSend(params, ctx.abort.signal);
+      case "models.openPinned":
+        return this.downloads.open(params.url, ctx.abort.signal);
+      case "models.readPinned":
+        return this.downloads.read(params.id, ctx.abort.signal);
+      case "models.closePinned":
+        this.downloads.close(params.id);
+        return true;
+      case "disclosure.status":
+        return this.reviewer.status();
+      case "disclosure.assess":
+        return this.reviewer.assess(params.input, ctx.abort.signal, {
+          extraPrivateTokens: this.webPolicy.collectDisclosureTokens(params.privateTokens),
+          trustIntent: false,
+        });
+
+      case "spawn.start":
+        return this.spawner.start(params.profile, ctx.send, ctx.ownedChildren, ctx.abort.signal, ctx.channel);
+      case "system.checkUpdate":
+        return checkForAppUpdate(this.dataDir, (action) => this.webPolicy.webRule(action), ctx.abort.signal, this.updateFetch);
+
+      default:
+        throw new Error(`Unknown broker method: ${method}`);
+    }
+  }
+
+  private async removeDrivePermissions(id?: string) {
+    for (const account of this.direct.directListPublicAccounts("icloud-drive")) {
+      if ((!id || id === account.id) && account.folderPath) {
+        await this.hostPermissions.setFolder(account.folderPath, null, "icloud");
+      }
+    }
+  }
+
+  private deviceId(): string {
+    const existing = this.vault.readBlob<string>("runtime:device-id");
+    if (typeof existing === "string" && CLAUDE_SESSION_UUID_RE.test(existing)) return existing;
+    const id = randomUUID();
+    this.vault.writeBlob("runtime:device-id", id);
+    return id;
+  }
+}

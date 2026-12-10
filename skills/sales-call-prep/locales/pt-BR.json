@@ -1,0 +1,26 @@
+{
+  "name": "Preparação para call de vendas",
+  "description": "Monta um briefing pré-call focado no cliente com histórico da conta, perfil dos participantes, status do negócio, perguntas de descoberta e pauta.",
+  "category": "Vendas",
+  "tags": [
+    "vendas",
+    "call",
+    "descoberta",
+    "reuniao",
+    "conta",
+    "cliente"
+  ],
+  "attribution": "Adaptado de Anthropic Knowledge Work Plugins (Apache 2.0)",
+  "about": "Prepara um plano objetivo de uma página antes da reunião comercial — histórico, participantes, objetivo da call, perguntas de qualificação e próximos passos desejados.",
+  "does": [
+    "Reúne contexto da agenda, e-mails, notas, transcrições enviadas ou CRM conectado.",
+    "Mapeia participantes, compromissos anteriores, objeções abertas e etapa da oportunidade.",
+    "Propõe objetivo da reunião, pauta com tempos e perguntas de descoberta sob medida.",
+    "Sinaliza lacunas de informação claramente sem inventar dados."
+  ],
+  "examples": [
+    "Me prepare para a call de descoberta das 15h com a Northwind Health",
+    "Monte um briefing pré-call a partir destes e-mails e anotações do negócio",
+    "Sugira 6 perguntas de descoberta e uma pauta para a demonstração executiva de amanhã"
+  ]
+}

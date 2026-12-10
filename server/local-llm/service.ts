@@ -1,0 +1,603 @@
+// Broker-hosted sandboxed local LLM inference manager (llama.cpp `llama-server` over a private Unix socket).
+
+import { type ChildProcess } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type {
+  AssistantMessage,
+  AssistantMessageEvent,
+  Context,
+} from "@earendil-works/pi-ai";
+import {
+  assessLocalModelFit,
+  findLocalLlmSpec,
+  type HardwareProfile,
+  LOCAL_LLM_CATALOG,
+  type LocalLlmModelStatus,
+  type LocalLlmSpec,
+  type LocalLlmStatus,
+} from "../../shared/local-llm.ts";
+import { ensureModel } from "../models/pinned.mjs";
+import { captureWeightsIdentity, verifyWeightsUnchanged, type WeightsIdentity } from "../models/weights-lock.ts";
+import { openModelFile } from "../models/download-adapter.ts";
+import { envName } from "../../shared/brand.ts";
+import { createAsyncQueue } from "../core/async-lock.ts";
+import { resolveTrustedExecutable, verifyPackagedBinary } from "../security/sealed-binary.ts";
+import { spawnWrapped, wrapLocalLlmCommand } from "../security/process-sandbox.ts";
+import { scrubLogMessage, brokerDirectory } from "../store/private.ts";
+import { inspectLocalHardware } from "./hardware.ts";
+import {
+  buildLocalOpenAiPayload,
+  estimateOpenAiPayloadTokens,
+  extractLocalLlmErrorDiagnostics,
+  LocalLlmRequestError,
+  resolveLocalContextSize,
+  toOpenAiPayload,
+} from "./openai-payload.ts";
+import {
+  completeLocalStreamWithError,
+  createInitialAssistantMessage,
+  streamLocalCompletionOverSocket,
+} from "./sse-stream.ts";
+
+export {
+  estimateOpenAiPayloadTokens,
+  extractLocalLlmErrorDiagnostics,
+  LocalLlmRequestError,
+  resolveLocalContextSize,
+  toOpenAiPayload,
+};
+
+const IDLE_UNLOAD_MS = 15 * 60_000;
+const HEALTH_POLL_MS = 120;
+const HEALTH_TIMEOUT_MS = 90_000;
+
+export interface LocalLlmTestServerHandle {
+  socketPath: string;
+  stderrTail?: string[];
+  exited?: boolean;
+  close?: () => Promise<void> | void;
+}
+
+export type LocalLlmTestServerFactory = (
+  spec: LocalLlmSpec,
+  hardware: HardwareProfile,
+  signal: AbortSignal,
+) => Promise<LocalLlmTestServerHandle>;
+
+export interface LocalLlmServiceOptions {
+  /** Test-only (NODE_ENV=test): local HTTP/Unix-socket server factory standing in for `llama-server`. */
+  testServer?: LocalLlmTestServerFactory;
+}
+
+interface ActiveServer {
+  spec: LocalLlmSpec;
+  weightsPath: string;
+  weightsIdentity: WeightsIdentity;
+  socketPath: string;
+  socketDir?: string;
+  child?: ChildProcess;
+  stderrTail: string[];
+  exited: boolean;
+  exitError?: Error;
+  idleTimer: ReturnType<typeof setTimeout>;
+  testHandle?: LocalLlmTestServerHandle;
+}
+
+/** Resolves and validates the bundled `llama-server` binary built by `npm run build:local-llm`. */
+export function locateLocalLlmBinary(): { path: string | null; hint?: string } {
+  const exe = process.platform === "win32" ? "llama-server.exe" : "llama-server";
+  const appPath = process.platform === "darwin" ? process.env[envName("APP_PATH")]?.trim() : undefined;
+  const sealed = appPath
+    ? [path.join(appPath, "Contents", "Resources", "app", "server", "local-llm", "build", exe)]
+    : [];
+  const candidates = [
+    ...sealed,
+    fileURLToPath(new URL(`./build/${exe}`, import.meta.url)),
+    fileURLToPath(new URL(`./build/bin/${exe}`, import.meta.url)),
+    fileURLToPath(new URL(`./build/Release/${exe}`, import.meta.url)),
+  ];
+  // Keep the configured path so the enclosing app remains identifiable across symlinks.
+  const allowedBasenames = new Set([exe]);
+  for (const candidate of candidates) {
+    if (resolveTrustedExecutable([candidate], { allowedBasenames })) return { path: candidate };
+  }
+  return {
+    path: null,
+    hint: "The local AI runner is not available in this build. If running from source, run `npm run build:local-llm`.",
+  };
+}
+
+function isWeightsPresentQuick(weightsPath: string, expectedSize: number): boolean {
+  return captureWeightsIdentity(weightsPath)?.size === expectedSize;
+}
+
+function cacheDirectory(dir: string): string {
+  if (process.platform !== "win32") return brokerDirectory(dir);
+  try { fs.mkdirSync(dir); } catch (err) { if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err; }
+  if (!fs.lstatSync(dir).isDirectory()) throw new Error("Untrusted local model directory.");
+  return dir;
+}
+
+/** Builds CLI flags for `llama-server` with safe context sizing and quantized GPU KV cache where accelerated. */
+export function buildLlamaServerArgs(
+  spec: LocalLlmSpec,
+  weightsPath: string,
+  socketPath: string,
+  hardware: HardwareProfile,
+): string[] {
+  const ctxSize = resolveLocalContextSize(spec, hardware);
+  const gpuLayers = hardware.accelerator === "cpu" ? "0" : "99";
+  const kvFlags = hardware.accelerator !== "cpu"
+    ? ["-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"]
+    : ["-fa", "auto"];
+  return [
+    "-m", weightsPath,
+    "--host", socketPath,
+    "-c", String(ctxSize),
+    "-ngl", gpuLayers,
+    "-np", "1",
+    ...kvFlags,
+    "--jinja",
+    "--no-webui",
+  ];
+}
+
+export class LocalLlmService {
+  private readonly cacheDir: string;
+  private readonly downloading = new Map<string, { controller: AbortController; loadedBytes: number; done: Promise<void> }>();
+  private readonly errors = new Map<string, string>();
+  private active: ActiveServer | null = null;
+  private startPromise: Promise<ActiveServer> | null = null;
+  private readonly runSerialized = createAsyncQueue();
+  private shutdownRequested = false;
+  private inferenceLifetimes = new Map<string, AbortController>();
+  private readonly testServer?: LocalLlmTestServerFactory;
+
+  constructor(
+    private readonly dataDir: string,
+    private readonly checkModelDestination: (url: URL) => void,
+    private readonly openWeights = openModelFile,
+    opts?: LocalLlmServiceOptions,
+  ) {
+    if (opts?.testServer !== undefined && process.env.NODE_ENV !== "test") {
+      throw new Error("LocalLlmService testServer option is available only when NODE_ENV is test.");
+    }
+    this.testServer = opts?.testServer;
+    const privateRoot = cacheDirectory(path.join(dataDir, "broker-private"));
+    this.cacheDir = cacheDirectory(path.join(privateRoot, "local-models"));
+  }
+
+  private weightsPath(spec: LocalLlmSpec): string {
+    const repo = spec.repo.split("/").reduce((parent, component) => cacheDirectory(path.join(parent, component)), this.cacheDir);
+    return path.join(repo, spec.filename);
+  }
+
+  async status(): Promise<LocalLlmStatus> {
+    const binary = locateLocalLlmBinary();
+    const hardware = await inspectLocalHardware(this.cacheDir);
+    const models: LocalLlmModelStatus[] = LOCAL_LLM_CATALOG.map((spec) => {
+      const weightsFile = this.weightsPath(spec);
+      const downloaded = isWeightsPresentQuick(weightsFile, spec.size);
+      const activeDownload = this.downloading.get(spec.id);
+      const fit = assessLocalModelFit(spec, hardware, { downloaded });
+      return {
+        spec,
+        downloaded,
+        downloading: Boolean(activeDownload),
+        downloadedBytes: downloaded ? spec.size : (activeDownload?.loadedBytes ?? 0),
+        active: this.active?.spec.id === spec.id && !this.active.exited && !this.active.testHandle?.exited,
+        fit,
+        error: this.errors.get(spec.id),
+      };
+    });
+    return {
+      binaryAvailable: Boolean(binary.path),
+      binaryPath: binary.path,
+      binaryHint: binary.hint,
+      hardware,
+      models,
+    };
+  }
+
+  downloadModel(modelId: string): Promise<LocalLlmStatus> {
+    return this.runSerialized(async () => {
+      const spec = findLocalLlmSpec(modelId);
+      if (!spec) throw new Error(`Unknown local model: ${modelId}`);
+      if (this.shutdownRequested) throw new Error("Local LLM service is shutting down.");
+      const hardware = await inspectLocalHardware(this.cacheDir);
+      const downloaded = isWeightsPresentQuick(this.weightsPath(spec), spec.size);
+      if (this.shutdownRequested) throw new Error("Local LLM service is shutting down.");
+      const fit = assessLocalModelFit(spec, hardware, { downloaded });
+      if (!downloaded && (fit.compatibility === "insufficient-disk" || fit.compatibility === "too-large")) {
+        throw new Error(fit.reason ?? `This device cannot fit ${spec.name}.`);
+      }
+      if (!downloaded && !this.downloading.has(spec.id)) {
+        this.errors.delete(spec.id);
+        const controller = new AbortController();
+        const entry = { controller, loadedBytes: 0, done: Promise.resolve() };
+        this.downloading.set(spec.id, entry);
+        entry.done = ensureModel(this.cacheDir, spec.repo, {
+          allowDownload: true,
+          openFile: (url: URL, sig: AbortSignal) => this.openWeights(url, sig, this.checkModelDestination, this.dataDir),
+          onProgress: (_file: string, loaded: number) => { entry.loadedBytes = Math.min(spec.size, loaded); },
+          signal: controller.signal,
+        }).catch(error => {
+          if (!controller.signal.aborted) this.errors.set(spec.id, error instanceof Error ? error.message : String(error));
+        }).finally(() => { this.downloading.delete(spec.id); });
+      }
+      return this.status();
+    });
+  }
+
+  cancelDownload(modelId: string): Promise<LocalLlmStatus> {
+    this.downloading.get(modelId)?.controller.abort();
+    return this.changeModel(modelId, false);
+  }
+
+  deleteModel(modelId: string): Promise<LocalLlmStatus> {
+    this.downloading.get(modelId)?.controller.abort();
+    this.inferenceLifetimes.get(modelId)?.abort();
+    this.inferenceLifetimes.delete(modelId);
+    return this.changeModel(modelId, true);
+  }
+
+  private changeModel(modelId: string, remove: boolean): Promise<LocalLlmStatus> {
+    return this.runSerialized(async () => {
+      const spec = findLocalLlmSpec(modelId);
+      if (!spec) throw new Error(`Unknown local model: ${modelId}`);
+      const entry = this.downloading.get(spec.id);
+      entry?.controller.abort();
+      await entry?.done;
+      this.errors.delete(spec.id);
+      if (remove) {
+        if (this.active?.spec.id === spec.id) await this.unload();
+        fs.rmSync(this.weightsPath(spec), { force: true });
+      }
+      return this.status();
+    });
+  }
+
+  async unload(): Promise<void> {
+    const current = this.active;
+    this.active = null;
+    if (!current) return;
+    clearTimeout(current.idleTimer);
+    await this.stopProcess(current);
+  }
+
+  async shutdown(): Promise<void> {
+    this.shutdownRequested = true;
+    for (const lifetime of this.inferenceLifetimes.values()) lifetime.abort();
+    this.inferenceLifetimes.clear();
+    for (const entry of this.downloading.values()) {
+      entry.controller.abort();
+    }
+    await Promise.all([...this.downloading.values()].map(entry => entry.done));
+    await this.startPromise?.catch(() => undefined);
+    await this.unload();
+  }
+
+  private async stopProcess(server: ActiveServer): Promise<void> {
+    if (server.testHandle) {
+      try {
+        await server.testHandle.close?.();
+      } catch {
+        // Best-effort test server cleanup.
+      }
+      return;
+    }
+    const child = server.child;
+    if (child && !server.exited) {
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          resolve();
+        };
+        const forceTimer = setTimeout(() => {
+          try { child.kill("SIGKILL"); } catch { /* Already gone. */ }
+          done();
+        }, 2_000);
+        forceTimer.unref();
+        child.once("exit", () => {
+          clearTimeout(forceTimer);
+          done();
+        });
+        try { child.kill("SIGTERM"); } catch { clearTimeout(forceTimer); done(); }
+      });
+    }
+    if (server.socketDir) {
+      try {
+        fs.rmSync(server.socketDir, { recursive: true, force: true });
+      } catch {
+        // Best-effort socket cleanup.
+      }
+    }
+  }
+
+  private touchIdle(server: ActiveServer): void {
+    clearTimeout(server.idleTimer);
+    server.idleTimer = setTimeout(() => {
+      if (this.active === server) void this.unload();
+    }, IDLE_UNLOAD_MS);
+    server.idleTimer.unref();
+  }
+
+  private async waitHealthy(server: ActiveServer, signal: AbortSignal): Promise<void> {
+    const deadline = Date.now() + HEALTH_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      signal.throwIfAborted();
+      if (server.exited) {
+        const tail = server.stderrTail.join("").trim();
+        const detail = server.exitError?.message || tail || "The local LLM server exited while starting.";
+        console.warn("[local-llm] server exited during startup:", scrubLogMessage(detail));
+        throw new LocalLlmRequestError(detail, { errorType: "server_exited", reasonCategory: "local_unavailable" });
+      }
+      const ok = await new Promise<boolean>((resolve) => {
+        const req = http.request(
+          { socketPath: server.socketPath, path: "/health", method: "GET", timeout: 1_500 },
+          (res) => {
+            res.resume();
+            resolve(res.statusCode === 200);
+          },
+        );
+        req.on("timeout", () => { req.destroy(); resolve(false); });
+        req.on("error", () => resolve(false));
+        req.end();
+      });
+      if (ok) return;
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          signal.removeEventListener("abort", onAbort);
+          resolve();
+        }, HEALTH_POLL_MS);
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(new DOMException("Aborted", "AbortError"));
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+      });
+    }
+    console.warn("[local-llm] timed out waiting for server health check");
+    throw new LocalLlmRequestError("Timed out waiting for the local LLM server to become ready.", {
+      errorType: "startup_timeout",
+      reasonCategory: "local_unavailable",
+    });
+  }
+
+  private async ensureRunning(spec: LocalLlmSpec, hardware: HardwareProfile, signal: AbortSignal): Promise<ActiveServer> {
+    if (this.shutdownRequested) {
+      throw new LocalLlmRequestError("Local LLM service is shutting down.", {
+        errorType: "service_shutting_down",
+        reasonCategory: "local_unavailable",
+      });
+    }
+    if (this.startPromise) await this.startPromise.catch(() => undefined);
+
+    const existing = this.active;
+    if (
+      existing &&
+      existing.spec.id === spec.id &&
+      !existing.exited &&
+      !existing.testHandle?.exited &&
+      (existing.testHandle || verifyWeightsUnchanged(existing.weightsPath, existing.weightsIdentity))
+    ) {
+      this.touchIdle(existing);
+      return existing;
+    }
+
+    const startWork = (async (): Promise<ActiveServer> => {
+      if (this.active) await this.unload();
+
+      if (this.testServer) {
+        let handle: LocalLlmTestServerHandle;
+        try {
+          handle = await this.testServer(spec, hardware, signal);
+        } catch (err) {
+          if (signal.aborted || err instanceof LocalLlmRequestError) throw err;
+          const msg = err instanceof Error ? err.message : String(err);
+          console.warn("[local-llm] server startup failed:", scrubLogMessage(msg));
+          throw new LocalLlmRequestError(msg, { errorType: "server_exited", reasonCategory: "local_unavailable" });
+        }
+        const dummyTimer = setTimeout(() => undefined, IDLE_UNLOAD_MS);
+        clearTimeout(dummyTimer);
+        const server: ActiveServer = {
+          spec,
+          weightsPath: "",
+          weightsIdentity: { dev: 0, ino: 0, size: 0, mtimeMs: 0, ctimeMs: 0, uid: 0 },
+          socketPath: handle.socketPath,
+          stderrTail: handle.stderrTail ?? [],
+          exited: Boolean(handle.exited),
+          idleTimer: dummyTimer,
+          testHandle: handle,
+        };
+        this.active = server;
+        this.touchIdle(server);
+        return server;
+      }
+
+      const binary = locateLocalLlmBinary();
+      if (!binary.path) {
+        console.warn(`[local-llm] inference binary unavailable (model=${spec.id})`);
+        throw new LocalLlmRequestError(binary.hint ?? "The local LLM binary is unavailable.", {
+          errorType: "binary_unavailable",
+          reasonCategory: "local_unavailable",
+        });
+      }
+
+      const weightsPath = this.weightsPath(spec);
+      try {
+        await ensureModel(this.cacheDir, spec.repo, { allowDownload: false, signal });
+      } catch (err) {
+        if (signal.aborted) throw err;
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn(`[local-llm] weights unavailable (model=${spec.id}):`, scrubLogMessage(msg));
+        throw new LocalLlmRequestError(msg, { errorType: "weights_unavailable", reasonCategory: "local_unavailable" });
+      }
+      signal.throwIfAborted();
+      const weightsIdentity = captureWeightsIdentity(weightsPath);
+      if (!weightsIdentity) {
+        console.warn(`[local-llm] weights could not be stat-locked (model=${spec.id})`);
+        throw new LocalLlmRequestError(`Local model weights could not be stat-locked (${spec.filename}).`, {
+          errorType: "weights_unavailable",
+          reasonCategory: "local_unavailable",
+        });
+      }
+
+      if (process.platform === "win32") {
+        throw new LocalLlmRequestError("Local LLM sandboxed execution currently requires macOS or Linux.", {
+          errorType: "local_sandbox_unsupported",
+          reasonCategory: "local_unavailable",
+        });
+      }
+
+      // Short private directory in /tmp keeps POSIX `sun_path` well below macOS's 104-byte limit.
+      const socketDir = fs.mkdtempSync("/tmp/usw-llm-");
+      fs.chmodSync(socketDir, 0o700);
+      const socketPath = path.join(socketDir, "s.sock");
+
+      const cmdArgs = buildLlamaServerArgs(spec, weightsPath, socketPath, hardware);
+
+      let wrapped;
+      try {
+        const verifiedBinary = await verifyPackagedBinary(binary.path, "local-llm.sha256", "com.unswitch.local-llm");
+        if (!verifiedBinary) throw new Error("Local LLM binary verification failed.");
+        wrapped = wrapLocalLlmCommand(verifiedBinary, cmdArgs, {}, {
+          weightsPath,
+          socketDir,
+          dataDir: this.dataDir,
+        });
+      } catch (err) {
+        fs.rmSync(socketDir, { recursive: true, force: true });
+        if (err instanceof LocalLlmRequestError) throw err;
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn(`[local-llm] binary verification/sandbox failed (model=${spec.id}):`, scrubLogMessage(msg));
+        throw new LocalLlmRequestError(msg, { errorType: "binary_verification_failed", reasonCategory: "local_unavailable" });
+      }
+
+      const child = spawnWrapped(wrapped, {
+        cwd: socketDir,
+        stdio: ["ignore", "ignore", "pipe"],
+      });
+
+      const server: ActiveServer = {
+        spec,
+        weightsPath,
+        weightsIdentity,
+        socketPath,
+        socketDir,
+        child,
+        stderrTail: [],
+        exited: false,
+        idleTimer: setTimeout(() => undefined, IDLE_UNLOAD_MS),
+      };
+      clearTimeout(server.idleTimer);
+
+      child.stderr?.setEncoding("utf8");
+      child.stderr?.on("data", (chunk: string) => {
+        server.stderrTail.push(chunk);
+        if (server.stderrTail.length > 24) server.stderrTail.shift();
+      });
+      child.once("error", (err) => {
+        server.exited = true;
+        server.exitError = err;
+      });
+      child.once("exit", (code, sig) => {
+        server.exited = true;
+        if (!server.exitError && code !== 0 && code !== null) {
+          server.exitError = new Error(`Local LLM server exited with status ${code}${sig ? ` (${sig})` : ""}.`);
+        }
+        clearTimeout(server.idleTimer);
+        if (this.active === server) this.active = null;
+      });
+
+      try {
+        await this.waitHealthy(server, signal);
+        this.active = server;
+        this.touchIdle(server);
+        return server;
+      } catch (err) {
+        await this.stopProcess(server);
+        throw err;
+      }
+    })();
+
+    this.startPromise = startWork;
+    try {
+      return await startWork;
+    } finally {
+      if (this.startPromise === startWork) this.startPromise = null;
+    }
+  }
+
+  async completeSimple(
+    modelId: string,
+    context: Context,
+    options: Record<string, unknown>,
+    signal: AbortSignal,
+  ): Promise<AssistantMessage> {
+    return this.streamSimple(modelId, context, options, () => undefined, signal);
+  }
+
+  async streamSimple(
+    modelId: string,
+    context: Context,
+    options: Record<string, unknown>,
+    emitEvent: (event: AssistantMessageEvent) => void,
+    requestSignal: AbortSignal,
+  ): Promise<AssistantMessage> {
+    const spec = findLocalLlmSpec(modelId);
+    if (!spec) throw new Error(`Unknown local model: ${modelId}`);
+
+    const lifetime = this.inferenceLifetimes.get(modelId) ?? new AbortController();
+    this.inferenceLifetimes.set(modelId, lifetime);
+    const signal = AbortSignal.any([requestSignal, lifetime.signal]);
+    return this.runSerialized(async () => {
+      try {
+        signal.throwIfAborted();
+        if (this.shutdownRequested) {
+          throw new LocalLlmRequestError("Local LLM service is shutting down.", {
+            errorType: "service_shutting_down",
+            reasonCategory: "local_unavailable",
+          });
+        }
+        const hardware = await inspectLocalHardware(this.cacheDir);
+        const server = await this.ensureRunning(spec, hardware, signal);
+        this.touchIdle(server);
+
+        const ctxSize = resolveLocalContextSize(spec, hardware);
+        const built = buildLocalOpenAiPayload(spec, context, options, true, ctxSize);
+        if (built.compacted) {
+          console.warn(
+            `[local-llm] compacted request context (model=${spec.id}, est_tokens=${built.estimatedTokensBefore}->${built.estimatedTokensAfter}, ctx=${ctxSize})`,
+          );
+        }
+        const payload = JSON.stringify(built.payload);
+        return await streamLocalCompletionOverSocket({
+          modelId: spec.id,
+          socketPath: server.socketPath,
+          payload,
+          signal,
+          emitEvent,
+          getServerErrorContext: () => ({
+            exited: server.exited || Boolean(server.testHandle?.exited),
+            stderrTail: server.testHandle?.stderrTail ?? server.stderrTail,
+          }),
+          onCompleteSuccess: () => this.touchIdle(server),
+        });
+      } catch (err) {
+        return completeLocalStreamWithError(
+          createInitialAssistantMessage(spec.id),
+          spec.id,
+          err,
+          signal.aborted,
+          emitEvent,
+        );
+      }
+    });
+  }
+}

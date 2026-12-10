@@ -1,0 +1,43 @@
+name: Bug Report
+description: Report a reproducible bug in Unswitch
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! If you are reporting a **security vulnerability**, please do NOT open a public issue — follow [SECURITY.md](../../SECURITY.md#reporting-a-vulnerability).
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Go to '...'
+        2. Click '...'
+        3. Observe '...'
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating System & Architecture
+      placeholder: e.g. macOS 15.2 (Apple Silicon), Ubuntu 24.04 x64, Windows 11 (WSL 2)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Unswitch Version or Commit
+      placeholder: e.g. v0.1.0 or git SHA
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs (scrub any private info first)
+      render: shell
