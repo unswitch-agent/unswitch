@@ -1,6 +1,18 @@
 [extend]
 useDefault = true
 
+[[rules]]
+id = "composio-live-connected-account-id"
+description = "Live Composio connected-account ID (double-underscore or mixed-case random token)"
+regex = '''\bca_(?:_[A-Za-z0-9_-]{6,}|[A-Za-z0-9_-]*[A-Z][A-Za-z0-9_-]*[0-9][A-Za-z0-9_-]*|[A-Za-z0-9_-]*[0-9][A-Za-z0-9_-]*[A-Z][A-Za-z0-9_-]*)\b'''
+keywords = ["ca_"]
+
+[[rules]]
+id = "unswitch-vault-master-key"
+description = "Hardcoded Unswitch master/vault hex key literal"
+regex = '''\bUNSWITCH_(?:MASTER|VAULT)_KEY\s*[:=]\s*["']?[A-Fa-f0-9]{32,}["']?'''
+keywords = ["UNSWITCH_MASTER_KEY", "UNSWITCH_VAULT_KEY"]
+
 # Exact synthetic credentials used by the vault migration, broker hardening, and simulated voice tests.
 [[allowlists]]
 description = "Named test credentials only"

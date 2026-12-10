@@ -27,9 +27,12 @@ Run all verification commands and ensure they pass cleanly:
 
 ```bash
 npm run check         # Runs oxlint, AST/security/PII/permission invariants, check-locales, typecheck, strict-core, and knip
+npm run check:pii     # Scans all tracked files for PII, local home paths, real tailnets, and forbidden binaries/env files
 npm test              # Runs the full unit, integration, and OS-sandbox test suite under tests/
 npm run build         # Verifies the production Vite bundle
 ```
+
+Running `npm ci` / `npm install` automatically activates the repo's `.githooks/pre-commit` and `.githooks/pre-push` guards (via `core.hooksPath = .githooks`) to catch PII, accidental screenshots/dumps, and secrets before commits leave your machine. Maintainers can additionally enforce GitHub noreply commit emails locally with `git config --local unswitch.requireNoreplyEmail true`.
 
 ## Code Organization Principles
 

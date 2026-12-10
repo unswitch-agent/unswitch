@@ -22,10 +22,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
-      - name: Scan complete history
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22.22.0'
+      - name: Scan complete history for secrets
         run: |
           go install github.com/zricethezav/gitleaks/v8@v8.30.1
           "$(go env GOPATH)/bin/gitleaks" git --redact --no-banner --log-opts="--all" .
+      - name: Scan commit history and tracked files for PII & forbidden assets
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          node scripts/pii-guard.mjs --repo
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ] && [ -n "$PR_HEAD_SHA" ]; then
+            node scripts/pii-guard.mjs --range "${PR_BASE_SHA}..${PR_HEAD_SHA}"
+          else
+            node scripts/pii-guard.mjs --range --all
+          fi
   static-analysis:
     name: Static analysis & architectural checks
     runs-on: ubuntu-latest
@@ -41,9 +56,9 @@ jobs:
       - run: npm run check
       - name: Lint shell scripts
         run: |
-          sh -n install.sh packaging/windows/wsl-controller packaging/windows/unswitch-wsl-start
+          sh -n install.sh .githooks/pre-commit .githooks/pre-push packaging/windows/wsl-controller packaging/windows/unswitch-wsl-start
           bash -n install.sh packaging/linux/install-icon.sh packaging/mac/bundle-lib.sh packaging/mac/build.sh packaging/mac/check-minos.sh packaging/mac/install-icon.sh packaging/qemu/build-deps.sh packaging/qemu/build.sh packaging/windows/build-wsl-runtime.sh
-          shellcheck -S error install.sh packaging/linux/install-icon.sh packaging/mac/bundle-lib.sh packaging/mac/build.sh packaging/mac/check-minos.sh packaging/mac/install-icon.sh packaging/qemu/build-deps.sh packaging/qemu/build.sh packaging/windows/build-wsl-runtime.sh packaging/windows/wsl-controller packaging/windows/unswitch-wsl-start
+          shellcheck -S error install.sh .githooks/pre-commit .githooks/pre-push packaging/linux/install-icon.sh packaging/mac/bundle-lib.sh packaging/mac/build.sh packaging/mac/check-minos.sh packaging/mac/install-icon.sh packaging/qemu/build-deps.sh packaging/qemu/build.sh packaging/windows/build-wsl-runtime.sh packaging/windows/wsl-controller packaging/windows/unswitch-wsl-start
   guest:
     name: Build Gondolin on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -358,14 +373,16 @@ jobs:
             shared/presentation/helpers.mjs shared/presentation/slides-content.mjs \
             shared/presentation/slides-charts.mjs shared/presentation/slides-closing.mjs \
             shared/presentation/markdown.mjs \
-            scripts/open-source-invariants.ts tests/open-source-security-invariants.test.ts
+            scripts/open-source-invariants.ts tests/open-source-security-invariants.test.ts \
+            scripts/pii-guard.mjs scripts/pii-guard.d.mts scripts/install-git-hooks.mjs \
+            .githooks/pre-commit .githooks/pre-push .github/CODEOWNERS
           test -z "$(git ls-files --others --exclude-standard -- server shared src plugins scripts tests packaging cli)"
 
       - name: Check packaging shell scripts syntax
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          sh -n install.sh packaging/windows/wsl-controller packaging/windows/unswitch-wsl-start
+          sh -n install.sh .githooks/pre-commit .githooks/pre-push packaging/windows/wsl-controller packaging/windows/unswitch-wsl-start
           bash -n install.sh packaging/linux/install-icon.sh packaging/mac/bundle-lib.sh packaging/mac/build.sh packaging/mac/check-minos.sh packaging/mac/install-icon.sh packaging/qemu/build.sh packaging/windows/build-wsl-runtime.sh
 
       - name: Typecheck and verify native macOS Swift sources

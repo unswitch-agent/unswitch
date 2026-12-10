@@ -1,0 +1,36 @@
+#!/bin/sh
+# Local pre-push guard: scans every outgoing commit (diffs, commit messages, and added files)
+# for PII, forbidden binaries/env files, and secrets before anything leaves this machine.
+set -eu
+
+repo_root="$(git rev-parse --show-toplevel)"
+zero_sha="0000000000000000000000000000000000000000"
+
+if ! command -v node >/dev/null 2>&1; then
+  echo "pre-push: node is required to run scripts/pii-guard.mjs" >&2
+  exit 1
+fi
+
+while IFS=' ' read -r _local_ref local_sha _remote_ref remote_sha; do
+  [ -n "${local_sha:-}" ] || continue
+  [ "$local_sha" = "$zero_sha" ] && continue
+
+  if [ "${remote_sha:-$zero_sha}" != "$zero_sha" ] && git cat-file -e "${remote_sha}^{commit}" 2>/dev/null; then
+    range="${remote_sha}..${local_sha}"
+  elif git rev-parse --verify --quiet origin/main >/dev/null 2>&1; then
+    base="$(git merge-base origin/main "$local_sha" 2>/dev/null || true)"
+    if [ -n "$base" ] && [ "$base" != "$local_sha" ]; then
+      range="${base}..${local_sha}"
+    else
+      range="$local_sha"
+    fi
+  else
+    range="$local_sha"
+  fi
+
+  node "$repo_root/scripts/pii-guard.mjs" --range "$range"
+
+  if command -v gitleaks >/dev/null 2>&1; then
+    gitleaks git --redact --no-banner --log-opts="$range" "$repo_root"
+  fi
+done

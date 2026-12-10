@@ -14,7 +14,7 @@ Never bypass static checks with `as any`, `as never`, `@ts-ignore`/`@ts-expect-e
 
 ## Zero PII & Synthetic Fixtures Only
 
-Never commit real personal email addresses, personal domains, real OAuth/Composio connected-account IDs or handles (`ca_*`, `*_xxxx-yyyy`), real Gmail/Outlook message IDs, real bank/card identifiers, or raw screenshots/logs from personal accounts into code, tests, fixtures, comments, or docs. Always use RFC 2606 reserved domains (`@example.test`, `@example.com`, `@example.org`, `*.example`) and clearly synthetic IDs (`ca_gmail_primary`, `msg_fixture_0001`). This invariant is enforced deterministically by `scripts/check-invariants.ts` (`no-pii-in-repo`).
+Never commit real personal email addresses, personal domains, real OAuth/Composio connected-account IDs or handles (`ca_*`, `*_xxxx-yyyy`), real Gmail/Outlook message IDs, local developer home paths (`/Users/<real-user>/`, `/home/<real-user>/`, `C:\Users\<real-user>\`), real Tailscale hostnames (`*.ts.net`), real bank/card identifiers, or raw screenshots/logs/dumps from personal accounts into code, tests, fixtures, commit messages, or docs. Always use RFC 2606 reserved domains (`@example.test`, `@example.com`, `@example.org`, `*.example`) and clearly synthetic IDs/paths/tailnets (`ca_gmail_primary`, `msg_fixture_0001`, `/Users/alice`, `my-mac.tail1234.ts.net`). This invariant is enforced deterministically on staged commits (`.githooks/pre-commit`), outgoing pushes (`.githooks/pre-push`), `npm run check` / `npm run check:pii`, and every PR commit diff in CI (`scripts/pii-guard.mjs` + `gitleaks`).
 
 ## Where to Register
 
