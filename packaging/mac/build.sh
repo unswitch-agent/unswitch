@@ -283,7 +283,7 @@ This application bundles open-source components whose full licenses and notices 
 - @huggingface/transformers (Apache-2.0): Apache-2.0
 - sharp-libvips (LGPL-3.0-or-later and component licenses, including Cairo under MPL-1.1 / LGPL-2.1): LGPL-3.0.txt, GPL-3.0.txt, libvips-notices.md, libvips-components.json
   Corresponding source and build recipes for the packaged libvips distribution are published at:
-  https://github.com/lovell/sharp-libvips/tree/ebb95f8add54eee8bed840e3fb587e4cbec857d7
+  https://github.com/lovell/sharp-libvips/tree/2f980c03e4bdb18da89c4761bfd9828d6b4dd158
 - @breezystack/lamejs MP3 encoder (LGPL-3.0; JavaScript port of LAME): LGPL-3.0.txt
   https://lame.sourceforge.net/
   https://github.com/shijinyu/lamejs
