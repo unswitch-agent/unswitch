@@ -539,6 +539,14 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
     });
     assert.equal(okAuthor.status, 0, `Expected noreply author to pass, got: ${okAuthor.stderr}`);
 
+    // GitHub's own squash/merge committer `noreply@github.com` must pass --range --check-author.
+    git(["commit", "-q", "-m", "Squash merge simulation"], { GIT_COMMITTER_EMAIL: "noreply@github.com" });
+    const ghCommitterRange = spawnSync(process.execPath, [piiGuardScript, "--range", `${headSha}..HEAD`, "--check-author"], {
+      cwd: tmpRepo,
+      encoding: "utf8",
+    });
+    assert.equal(ghCommitterRange.status, 0, `Expected GitHub noreply@github.com committer to pass, got: ${ghCommitterRange.stderr}`);
+
     // 3. Repo safeguard wiring invariants.
     const root = process.cwd();
     assert.ok(fs.existsSync(path.join(root, ".githooks/pre-commit")), ".githooks/pre-commit must exist");
