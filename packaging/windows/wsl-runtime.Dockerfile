@@ -1,6 +1,6 @@
 # Dedicated WSL 2 distro image (`Unswitch`) running Unswitch's Linux Vault Broker,
 # Bubblewrap runtime sandbox, Gondolin VM, and optional native helpers on Windows.
-FROM node:22.22.0-bookworm-slim@sha256:dd9d21971ec4395903fa6143c2b9267d048ae01ca6d3ea96f16cb30df6187d94 AS node
+FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS node
 RUN set -eu; mkdir -p /tmp/node-licenses; \
     for f in /usr/local/LICENSE /usr/local/share/doc/node/LICENSE; do \
       if [ -f "$f" ]; then cp "$f" /tmp/node-licenses/Node-LICENSE; break; fi; \
