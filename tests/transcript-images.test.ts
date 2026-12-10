@@ -40,6 +40,7 @@ test("a tool's image is kept for the running app and left out of what is saved",
 
 test("live model reviews keep full data while persistence, restart and export expose only receipts", async (t) => {
   const { settingsRoutes } = await import("../server/routes/settings.ts");
+  const { readZipArchive } = await import("../server/store/zip-archive.ts");
   const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { execFileSync } = await import("node:child_process");
@@ -52,7 +53,17 @@ test("live model reviews keep full data while persistence, restart and export ex
   flush();
   const snapshot = JSON.parse(readFileSync(join(DATA_DIR, "state.json"), "utf8"));
   assert.ok(!JSON.stringify(snapshot.users[LOCAL_USER].messages.reviews).includes(PNG));
-  const exported = await (await settingsRoutes.request("/export", { method: "POST" })).json();
+  const exportRes = await settingsRoutes.request("/export", { method: "POST" });
+  assert.equal(exportRes.status, 200);
+  const entries = readZipArchive(Buffer.from(await exportRes.arrayBuffer()), {
+    maxZipBytes: 10 * 1024 * 1024,
+    maxEntries: 500,
+    maxEntryBytes: 2 * 1024 * 1024,
+    maxTotalUncompressedBytes: 10 * 1024 * 1024,
+  });
+  const chatsEntry = entries.find((e) => e.path === "data/chats.json");
+  assert.ok(chatsEntry, "expected data/chats.json in export zip");
+  const exported = JSON.parse(chatsEntry.data.toString("utf8"));
   assert.ok(!JSON.stringify(exported.messages.reviews).includes(PNG));
   assert.deepEqual(exported.messages.reviews[0].parts.map((p: { status: string }) => p.status), statuses);
   assert.ok(JSON.stringify(state.messages.reviews).includes(PNG));

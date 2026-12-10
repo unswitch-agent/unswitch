@@ -629,9 +629,11 @@ export const sameOriginOnly: MiddlewareHandler = async (c, next) => {
     const hasBody = length > 0 || c.req.header("transfer-encoding") !== undefined;
     if (hasBody) {
       const type = (c.req.header("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
-      const audio = method === "POST" && type === "audio/wav" && new URL(c.req.url).pathname === "/api/voice/transcribe";
-      const file = method === "POST" && type === "application/octet-stream" && /^\/api\/chats\/[^/]+\/files$/.test(new URL(c.req.url).pathname);
-      if (type !== "application/json" && !audio && !file) return refuse(c, 415, "Send JSON.");
+      const pathname = new URL(c.req.url).pathname;
+      const audio = method === "POST" && type === "audio/wav" && pathname === "/api/voice/transcribe";
+      const file = method === "POST" && type === "application/octet-stream" && /^\/api\/chats\/[^/]+\/files$/.test(pathname);
+      const importArchive = method === "POST" && type === "application/zip" && pathname === "/api/import";
+      if (type !== "application/json" && !audio && !file && !importArchive) return refuse(c, 415, "Send JSON.");
     }
   }
   if (method === "OPTIONS") return refuse(c, 403, "Not allowed.");

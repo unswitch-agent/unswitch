@@ -65,7 +65,7 @@ export function plainError(err: unknown, fallback = "That did not work. Try agai
       default: return "That operation could not be completed.";
     }
   }
-  const cleaned = unwrapUntrustedForDisplay(err.message).split(/\r?\n/)[0].trim();
+  const cleaned = (unwrapUntrustedForDisplay(err.message).split(/\r?\n/)[0] ?? "").trim();
   if (!cleaned) return fallback;
   if (/^E[A-Z0-9_]+:\s/.test(cleaned) || HOST_PATH_RE.test(cleaned)) {
     return fallback;

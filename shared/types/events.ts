@@ -72,6 +72,28 @@ export interface Bootstrap {
   runtime: RuntimeStatus;
 }
 
+export const MAX_IMPORT_ZIP_BYTES = 256 * 1024 * 1024;
+
+export interface DataImportSummary {
+  chats: number;
+  projects: number;
+  memories: number;
+  memorySuggestions: number;
+  files: number;
+  notes: number;
+  skippedChats: number;
+  skippedProjects: number;
+  skippedMemories: number;
+  skippedFiles: number;
+  notesSkipped: number;
+  notesSkippedProvider?: "obsidian" | "notion";
+}
+
+export interface DataImportResponse {
+  imported: DataImportSummary;
+  bootstrap: Bootstrap;
+}
+
 export type ServerEvent =
   | { type: "hello" }
   | { type: "chat.upsert"; chat: Chat }

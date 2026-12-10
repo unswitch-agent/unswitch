@@ -1117,3 +1117,321 @@ export function relevantMemories(
     .slice(0, limit)
     .map((s) => s.m);
 }
+
+const VALID_MEMORY_KINDS = new Set<MemoryKind>(["preference", "fact", "decision", "task", "procedure"]);
+const VALID_MEMORY_VIA = new Set<NonNullable<Memory["via"]>>(["asked", "noticed", "manual", "suggested"]);
+const MEMORY_ID_RE = /^mem_[a-f0-9]{16}$/;
+const MEMORY_SUGGESTION_ID_RE = /^memsug_[a-f0-9]{16}$/;
+const MAX_IMPORT_MEMORIES = 5000;
+const MAX_IMPORT_ENTITIES = 5000;
+const MAX_IMPORT_RELATIONS = 10_000;
+
+export interface ImportMemoriesInput {
+  memories?: unknown[];
+  graph?: { entities?: unknown[]; relations?: unknown[] };
+  suggestions?: unknown[];
+}
+
+export interface ImportMemoriesResult {
+  memories: number;
+  memorySuggestions: number;
+  skippedMemories: number;
+  memoryIdMap: Map<string, string>;
+}
+
+function asPlainObject(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+function safeTimestamp(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : fallback;
+}
+
+/**
+ * Restores memories, knowledge-map entities/relations, and pending suggestions from an export
+ * archive inside the canonical memory owner so `always`/`pinned`, `ALWAYS_BUDGET`, `checkNote`,
+ * graph sanitization, and semantic-search re-indexing invariants are preserved.
+ */
+export function importMemories(
+  userId: string,
+  input: ImportMemoriesInput,
+  refs: {
+    projectIdMap: ReadonlyMap<string, string>;
+    chatIdMap: ReadonlyMap<string, string>;
+    validProjectIds: ReadonlySet<string>;
+    validChatIds: ReadonlySet<string>;
+  },
+): ImportMemoriesResult {
+  const state = user(userId);
+  const now = Date.now();
+  const person: Author = { by: "person" };
+
+  const existingIds = new Set(state.memories.map((m) => m.id));
+  const memoryIdMap = new Map<string, string>();
+  const pendingSupersedes: { memory: Memory; rawSupersededBy: string }[] = [];
+  const rawMemoryEntities = new Map<string, string[]>();
+  const addedMemories: Memory[] = [];
+  let skippedMemories = 0;
+
+  const rawMemories = Array.isArray(input.memories) ? input.memories.slice(0, MAX_IMPORT_MEMORIES) : [];
+  for (const rawItem of rawMemories) {
+    const raw = asPlainObject(rawItem);
+    if (!raw || typeof raw.text !== "string") continue;
+
+    let checkedText: string;
+    try {
+      checkedText = checkNote(raw.text, person).text;
+    } catch {
+      continue;
+    }
+
+    const oldId = typeof raw.id === "string" ? raw.id : "";
+    if (oldId && existingIds.has(oldId)) {
+      memoryIdMap.set(oldId, oldId);
+      skippedMemories++;
+      continue;
+    }
+
+    const rawProjectId = typeof raw.projectId === "string" ? raw.projectId : undefined;
+    const mappedProjectId = rawProjectId ? (refs.projectIdMap.get(rawProjectId) ?? rawProjectId) : undefined;
+    const scope: MemoryScope =
+      raw.scope === "project" && mappedProjectId && refs.validProjectIds.has(mappedProjectId) ? "project" : "personal";
+    const projectId = scope === "project" ? mappedProjectId : undefined;
+    const outdated = raw.outdated === true;
+
+    const duplicate = state.memories.find(
+      (m) =>
+        Boolean(m.outdated) === outdated &&
+        m.scope === scope &&
+        (scope !== "project" || m.projectId === projectId) &&
+        m.text.toLowerCase() === checkedText.toLowerCase(),
+    );
+    if (duplicate) {
+      if (oldId) memoryIdMap.set(oldId, duplicate.id);
+      skippedMemories++;
+      continue;
+    }
+
+    const id = oldId && MEMORY_ID_RE.test(oldId) && !existingIds.has(oldId) ? oldId : newId("mem");
+    existingIds.add(id);
+    if (oldId) memoryIdMap.set(oldId, id);
+
+    const kind: MemoryKind = VALID_MEMORY_KINDS.has(raw.kind as MemoryKind) ? (raw.kind as MemoryKind) : "fact";
+    const origin: Memory["origin"] = raw.origin === "inferred" ? "inferred" : "stated";
+    const via = VALID_MEMORY_VIA.has(raw.via as NonNullable<Memory["via"]>) ? (raw.via as NonNullable<Memory["via"]>) : undefined;
+    const rawChatId = typeof raw.sourceChatId === "string" ? raw.sourceChatId : undefined;
+    const mappedChatId = rawChatId ? (refs.chatIdMap.get(rawChatId) ?? rawChatId) : undefined;
+    const sourceChatId = mappedChatId && refs.validChatIds.has(mappedChatId) ? mappedChatId : undefined;
+    const sourceLabel = oneLine(typeof raw.sourceLabel === "string" ? raw.sourceLabel : "").slice(0, 120) || "Imported";
+    const createdAt = safeTimestamp(raw.createdAt, now);
+    const updatedAt = safeTimestamp(raw.updatedAt, createdAt);
+
+    const wantsAlways = !outdated && raw.always === true && checkedText.length <= ALWAYS_BUDGET;
+    const pinned = wantsAlways && raw.pinned === true ? true : undefined;
+    const rawExpires = typeof raw.expiresAt === "number" && Number.isFinite(raw.expiresAt) && raw.expiresAt > 0
+      ? Math.round(raw.expiresAt)
+      : undefined;
+    const expiresAt = wantsAlways ? undefined : rawExpires;
+
+    let history: { text: string; at: number }[] | undefined;
+    if (Array.isArray(raw.history)) {
+      const cleanedHistory: { text: string; at: number }[] = [];
+      for (const h of raw.history.slice(0, 20)) {
+        const rec = asPlainObject(h);
+        if (!rec || typeof rec.text !== "string") continue;
+        const hText = oneLine(rec.text).slice(0, 600);
+        if (!hText) continue;
+        cleanedHistory.push({ text: hText, at: safeTimestamp(rec.at, createdAt) });
+      }
+      if (cleanedHistory.length > 0) history = cleanedHistory;
+    }
+
+    const memory: Memory = {
+      id,
+      text: checkedText,
+      scope,
+      ...(projectId ? { projectId } : {}),
+      kind,
+      origin,
+      ...(via ? { via } : {}),
+      ...(sourceChatId ? { sourceChatId } : {}),
+      sourceLabel,
+      createdAt,
+      updatedAt,
+      ...(outdated ? { outdated: true } : {}),
+      ...(expiresAt !== undefined ? { expiresAt } : {}),
+      ...(outdated && raw.expiredAutomatically === true ? { expiredAutomatically: true } : {}),
+      ...(history ? { history } : {}),
+      ...(raw.mapCleared === true ? { mapCleared: true } : {}),
+      ...(wantsAlways ? { always: true } : {}),
+      ...(pinned ? { pinned: true } : {}),
+    };
+
+    if (typeof raw.supersededBy === "string" && raw.supersededBy) {
+      pendingSupersedes.push({ memory, rawSupersededBy: raw.supersededBy });
+    }
+    if (Array.isArray(raw.entities)) {
+      const entityIds = raw.entities.filter((e): e is string => typeof e === "string" && e.length > 0).slice(0, 24);
+      if (entityIds.length > 0) rawMemoryEntities.set(id, entityIds);
+    }
+
+    state.memories.push(memory);
+    addedMemories.push(memory);
+  }
+
+  for (const item of pendingSupersedes) {
+    const mapped = memoryIdMap.get(item.rawSupersededBy) ?? item.rawSupersededBy;
+    if (existingIds.has(mapped) && mapped !== item.memory.id) {
+      item.memory.supersededBy = mapped;
+    }
+  }
+
+  // Restore graph entities and relations referenced by imported memories.
+  const entityIdMap = new Map<string, string>();
+  const rawGraph = asPlainObject(input.graph);
+  const rawEntities = Array.isArray(rawGraph?.entities) ? rawGraph.entities.slice(0, MAX_IMPORT_ENTITIES) : [];
+  for (const rawEnt of rawEntities) {
+    const rec = asPlainObject(rawEnt);
+    if (!rec || typeof rec.id !== "string" || typeof rec.name !== "string") continue;
+    if (rec.id === SELF_ID) {
+      let self = state.graph.entities.find((e) => e.id === SELF_ID);
+      if (!self) {
+        self = { id: SELF_ID, name: "You", type: "person" };
+        state.graph.entities.push(self);
+      }
+      entityIdMap.set(SELF_ID, SELF_ID);
+      continue;
+    }
+    const entity = entityFor(
+      state,
+      { name: rec.name, type: typeof rec.type === "string" ? rec.type : undefined },
+      person,
+      { safeOnly: true },
+    );
+    if (entity) entityIdMap.set(rec.id, entity.id);
+  }
+
+  const memoryById = new Map(state.memories.map((m) => [m.id, m]));
+  for (const memory of addedMemories) {
+    const rawIds = rawMemoryEntities.get(memory.id);
+    if (!rawIds) continue;
+    const mapped = [...new Set(rawIds.map((id) => entityIdMap.get(id)).filter((id): id is string => Boolean(id)))];
+    if (mapped.length > 0) memory.entities = mapped;
+  }
+
+  const existingRelKeys = new Set(
+    state.graph.relations.map((r) => `${r.memoryId}\0${r.from}\0${key(r.label)}\0${r.to}`),
+  );
+  const rawRelations = Array.isArray(rawGraph?.relations) ? rawGraph.relations.slice(0, MAX_IMPORT_RELATIONS) : [];
+  for (const rawRel of rawRelations) {
+    const rec = asPlainObject(rawRel);
+    if (!rec || typeof rec.from !== "string" || typeof rec.to !== "string" || typeof rec.label !== "string" || typeof rec.memoryId !== "string") {
+      continue;
+    }
+    const from = entityIdMap.get(rec.from);
+    const to = entityIdMap.get(rec.to);
+    const memoryId = memoryIdMap.get(rec.memoryId);
+    if (!from || !to || !memoryId || from === to) continue;
+    const memory = memoryById.get(memoryId);
+    if (!memory) continue;
+    const label = sanitizeGraphLabel(rec.label, person, 60, "relation", { safeOnly: true });
+    if (!label) continue;
+    const relKey = `${memoryId}\0${from}\0${key(label)}\0${to}`;
+    if (existingRelKeys.has(relKey)) continue;
+    existingRelKeys.add(relKey);
+    state.graph.relations.push({ id: newId("rel"), from, to, label, memoryId });
+    const ids = new Set(memory.entities ?? []);
+    ids.add(from);
+    ids.add(to);
+    memory.entities = [...ids];
+  }
+
+  // Restore pending suggestions (bounded & deduplicated).
+  const existingSugIds = new Set(state.memorySuggestions.map((s) => s.id));
+  const rawSuggestions = Array.isArray(input.suggestions) ? input.suggestions.slice(0, MAX_MEMORY_SUGGESTIONS) : [];
+  let addedSuggestions = 0;
+  for (const rawItem of rawSuggestions) {
+    if (state.memorySuggestions.length >= MAX_MEMORY_SUGGESTIONS) break;
+    const raw = asPlainObject(rawItem);
+    if (!raw || typeof raw.text !== "string") continue;
+
+    let checkedText: string;
+    try {
+      checkedText = checkNote(raw.text, person).text;
+    } catch {
+      continue;
+    }
+
+    const oldId = typeof raw.id === "string" ? raw.id : "";
+    if (oldId && existingSugIds.has(oldId)) continue;
+
+    const rawProjectId = typeof raw.projectId === "string" ? raw.projectId : undefined;
+    const mappedProjectId = rawProjectId ? (refs.projectIdMap.get(rawProjectId) ?? rawProjectId) : undefined;
+    const scope: MemoryScope =
+      raw.scope === "project" && mappedProjectId && refs.validProjectIds.has(mappedProjectId) ? "project" : "personal";
+    const projectId = scope === "project" ? mappedProjectId : undefined;
+    const lower = checkedText.toLowerCase();
+
+    const duplicateSaved = state.memories.some(
+      (m) => !m.outdated && m.scope === scope && (scope !== "project" || m.projectId === projectId) && m.text.toLowerCase() === lower,
+    );
+    const duplicatePending = state.memorySuggestions.some(
+      (s) => s.scope === scope && (scope !== "project" || s.projectId === projectId) && s.text.toLowerCase() === lower,
+    );
+    if (duplicateSaved || duplicatePending) continue;
+
+    const id = oldId && MEMORY_SUGGESTION_ID_RE.test(oldId) && !existingSugIds.has(oldId) ? oldId : newId("memsug");
+    existingSugIds.add(id);
+
+    const kind: MemoryKind = VALID_MEMORY_KINDS.has(raw.kind as MemoryKind) ? (raw.kind as MemoryKind) : "fact";
+    const origin: MemorySuggestion["origin"] = raw.origin === "inferred" ? "inferred" : "stated";
+    const rawChatId = typeof raw.sourceChatId === "string" ? raw.sourceChatId : undefined;
+    const mappedChatId = rawChatId ? (refs.chatIdMap.get(rawChatId) ?? rawChatId) : undefined;
+    const sourceChatId = mappedChatId && refs.validChatIds.has(mappedChatId) ? mappedChatId : undefined;
+    const sourceLabel = oneLine(typeof raw.sourceLabel === "string" ? raw.sourceLabel : "").slice(0, 120) || "Imported";
+    const createdAt = safeTimestamp(raw.createdAt, now);
+    const always = raw.always === true && checkedText.length <= ALWAYS_BUDGET ? true : undefined;
+    const expiresAt = always ? undefined : parseExpiresAt(raw.expiresAt, now);
+    const graph = sanitizeSuggestionGraph(
+      person,
+      checkedText,
+      Array.isArray(raw.entities) ? (raw.entities as EntityInput[]) : undefined,
+      Array.isArray(raw.relations) ? (raw.relations as RelationInput[]) : undefined,
+    );
+
+    state.memorySuggestions.push({
+      id,
+      text: checkedText,
+      scope,
+      ...(projectId ? { projectId } : {}),
+      kind,
+      origin,
+      ...(raw.fromExternalContext === true ? { fromExternalContext: true } : {}),
+      ...(sourceChatId ? { sourceChatId } : {}),
+      sourceLabel,
+      createdAt,
+      ...(expiresAt !== undefined ? { expiresAt } : {}),
+      ...(always ? { always: true } : {}),
+      ...(graph.entities.length ? { entities: graph.entities } : {}),
+      ...(graph.relations.length ? { relations: graph.relations } : {}),
+    });
+    addedSuggestions++;
+  }
+
+  if (addedMemories.length > 0) {
+    fitAlways(state);
+    prune(state);
+    state.memories.sort((a, b) => b.createdAt - a.createdAt);
+    for (const mem of addedMemories) invalidatePendingSends(mem);
+    publish(userId, state);
+  } else if (addedSuggestions > 0) {
+    publishSuggestions(userId, state);
+  }
+
+  return {
+    memories: addedMemories.length,
+    memorySuggestions: addedSuggestions,
+    skippedMemories,
+    memoryIdMap,
+  };
+}

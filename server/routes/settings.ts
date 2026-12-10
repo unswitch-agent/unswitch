@@ -1,6 +1,6 @@
 import { commitPermission } from "../store/permission-commit.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
-import { clearPairingTokens, commitSignedBrokerAction, discardSignedBrokerAction, hasPendingSignedBrokerAction, revokeOtherSessionsAsync, SignedActionExpired } from "../security/gate.ts";
+import { clearPairingTokens, commitSignedBrokerAction, discardSignedBrokerAction, hasPendingSignedBrokerAction, revokeOtherSessionsAsync, SignedActionExpired, verifiedBody } from "../security/gate.ts";
 import { setScheduledAccess, validScheduledConnector } from "../schedules/connectors.ts";
 import { scheduledComposioDisclosurePolicy, setComposioDisclosurePolicies } from "../connectors/composio/policy.ts";
 import { scheduledHealthReadPolicy, setHealthReadPolicies } from "../connectors/health-consent.ts";
@@ -15,7 +15,9 @@ import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { BRAND, SUPPORTED_LOCALES, type Locale } from "../../shared/brand.ts";
-import { BACKGROUND_MODEL_TIERS, PROMPT_CACHE_RETENTIONS, THINKING_EFFORTS } from "../../shared/types.ts";
+import { BACKGROUND_MODEL_TIERS, MAX_IMPORT_ZIP_BYTES, PROMPT_CACHE_RETENTIONS, THINKING_EFFORTS, type DataImportResponse } from "../../shared/types.ts";
+import { readBoundedStream } from "../connectors/bounded-http.ts";
+import { DataTransferError, exportUserDataZip, importUserDataZip } from "../store/data-transfer.ts";
 import { clearConnections, signOutConnect } from "../connectors/composio/index.ts";
 import { clearAllDirectSecretsAsync, clearCalDavCaches } from "../connectors/direct/index.ts";
 import { disconnectAllMcp } from "../connectors/mcp.ts";
@@ -30,7 +32,7 @@ import { notesFileRequest, resetFileHelper, sandboxAllowsFiles } from "../files/
 import { dropMemoryIndex } from "../memory/search.ts";
 import { clearScheduledRunTimers } from "../schedules/runner.ts";
 import { getBrokerClient } from "../broker/client.ts";
-import { DATA_DIR, messagesForStorage, emit, flush, isResetting, LOCAL_USER, removeStateBackups, resetUser, save, setResetting, user } from "../store/db.ts";
+import { DATA_DIR, emit, flush, isResetting, LOCAL_USER, removeStateBackups, resetUser, save, setResetting, user } from "../store/db.ts";
 import { clearElevenLabsCache } from "../voice/elevenlabs.ts";
 import { bootstrap } from "./session.ts";
 import { oneOf, optionalJsonObject, parseJsonObject, personalityFields, PRESETS, SETUP_STEPS } from "./validation.ts";
@@ -38,6 +40,7 @@ import { oneOf, optionalJsonObject, parseJsonObject, personalityFields, PRESETS,
 const uid = LOCAL_USER;
 const LOCALE_CODES = SUPPORTED_LOCALES.map((l) => l.code) as readonly Locale[];
 let pendingResetBroadcast: ReturnType<typeof setTimeout> | null = null;
+let importInFlight = false;
 
 export const settingsRoutes = new Hono();
 
@@ -151,29 +154,44 @@ settingsRoutes.put("/personality", async (c) => {
 });
 
 // POST, so it requires a signed v2 proof header and cannot be reached by following a link (a reply can contain one).
-settingsRoutes.post("/export", (c) => {
-  const state = user(uid);
-  c.header("Content-Disposition", `attachment; filename="${BRAND.id}-export.json"`);
-  // Explicit allowlist of user-facing fields so internal runtime metadata never leaks into exports.
-  return c.json({
-    exportedAt: new Date().toISOString(),
-    setup: state.setup,
-    settings: state.settings,
-    personality: state.personality,
-    chats: state.chats,
-    messages: messagesForStorage(state.messages),
-    projects: state.projects,
-    memories: state.memories,
-    graph: state.graph,
-    connections: state.connections,
-    otherApps: state.otherApps,
-    mcpServers: state.mcpServers.map(({ endpointKey: _endpointKey, ...rest }) => rest),
-    enabledExtensions: state.enabledExtensions,
-    pluginSettings: state.pluginSettings,
-    artifacts: state.artifacts,
-    folders: state.folders,
-    schedules: state.schedules,
+settingsRoutes.post("/export", async (c) => {
+  const { zip } = await exportUserDataZip(uid);
+  return c.body(new Uint8Array(zip), 200, {
+    "Content-Type": "application/zip",
+    "Content-Disposition": `attachment; filename="${BRAND.id}-export.zip"`,
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
   });
+});
+
+settingsRoutes.post("/import", async (c) => {
+  if (isResetting()) return c.json({ error: "Reset is in progress. Try again when it finishes." }, 409);
+  if (importInFlight) return c.json({ error: "Another import is already in progress. Try again when it finishes." }, 409);
+  const declared = Number(c.req.header("content-length") ?? "");
+  if (Number.isFinite(declared) && declared > MAX_IMPORT_ZIP_BYTES) {
+    return c.json({ error: "Import archive exceeds the 256 MiB limit." }, 413);
+  }
+  importInFlight = true;
+  try {
+    const data = await readBoundedStream(c.req.raw.body, MAX_IMPORT_ZIP_BYTES, {
+      idleTimeoutMs: 30_000,
+      totalTimeoutMs: 120_000,
+    });
+    if (!data) return c.json({ error: "Import archive exceeds the 256 MiB limit." }, 413);
+    if (!verifiedBody(c, data)) return c.json({ error: "The authenticated request body changed." }, 401);
+    if (data.length === 0) return c.json({ error: "Choose a ZIP export file to import." }, 400);
+    if (isResetting()) return c.json({ error: "Reset is in progress. Try again when it finishes." }, 409);
+    const imported = await importUserDataZip(uid, data);
+    const response: DataImportResponse = { imported, bootstrap: await bootstrap() };
+    return c.json(response);
+  } catch (err) {
+    if (err instanceof DataTransferError) {
+      return c.json({ error: err.message }, err.status);
+    }
+    throw err;
+  } finally {
+    importInFlight = false;
+  }
 });
 
 /** Clears built-in notes via the confined built-in Notes worker (since runtime denies direct writes to `DATA_DIR/notes`). */

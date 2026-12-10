@@ -175,6 +175,8 @@ test("StartupSection is read-only (no dead switch) and AdvancedSection reset mod
   const { StartupSection } = await import("../src/features/settings/sections/StartupSection.tsx");
   const { AdvancedSection } = await import("../src/features/settings/sections/AdvancedSection.tsx");
   const { api } = await import("../src/lib/api.ts");
+  const { useApp } = await import("../src/lib/store.ts");
+  const { ptBR } = await import("../src/locales/pt-BR.ts");
 
   t.mock.method(api, "autostart", async () => ({
     available: false,
@@ -186,6 +188,59 @@ test("StartupSection is read-only (no dead switch) and AdvancedSection reset mod
   t.mock.method(api, "reset", async (forgetKeys) => {
     resetCalls.push(forgetKeys);
     return undefined;
+  });
+  const importedFiles = [];
+  t.mock.method(api, "importData", async (file) => {
+    importedFiles.push(file.name);
+    const cur = useApp.getState();
+    return {
+      imported: {
+        chats: 2,
+        projects: 1,
+        memories: 3,
+        memorySuggestions: 0,
+        files: 1,
+        notes: 4,
+        skippedChats: 0,
+        skippedProjects: 0,
+        skippedMemories: 0,
+        skippedFiles: 0,
+        notesSkipped: 0,
+      },
+      bootstrap: {
+        setup: cur.setup,
+        settings: cur.settings,
+        personality: cur.personality,
+        providers: cur.providers,
+        chats: cur.chats,
+        projects: cur.projects,
+        connections: cur.connections,
+        otherApps: cur.otherApps,
+        mcpServers: cur.mcpServers,
+        plugins: cur.plugins,
+        memories: cur.memories,
+        memorySuggestions: cur.memorySuggestions,
+        graph: cur.graph,
+        installId: "inst_ui_import_test",
+        memorySearch: cur.memorySearch ?? { enabled: false, stage: "off", progress: 0, downloadMb: 0, downloaded: false, indexed: null },
+        artifacts: cur.artifacts,
+        folders: cur.folders,
+        schedules: cur.schedules,
+        runtime: cur.runtime ?? {
+          version: "0.1.0",
+          piVersion: "0.0.0",
+          location: "This computer",
+          runtime: "running",
+          sandbox: "os",
+          sandboxEngine: "macos-seatbelt",
+          sandboxDetail: "",
+          isolation: { engine: "macos-seatbelt", state: "standalone", detail: "" },
+          keyring: "file-fallback",
+          composioConnected: false,
+          dataDir: "/Users/alice/.unswitch",
+        },
+      },
+    };
   });
 
   const root = createRoot(document.getElementById("root"));
@@ -207,10 +262,64 @@ test("StartupSection is read-only (no dead switch) and AdvancedSection reset mod
     Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
     await act(async () => root.render(createElement(Tooltip.Provider, null, createElement(MemoryRouter, null, createElement(AdvancedSection)))));
     await act(async () => new Promise(r => setTimeout(r, 20)));
+    assert.ok(document.body.textContent.includes(en["settings.advanced.exportTitle"]));
+    assert.ok(document.body.textContent.includes(en["settings.advanced.exportDesc"]));
+    assert.ok(document.body.textContent.includes(en["settings.advanced.importTitle"]));
+    assert.ok(document.body.textContent.includes(en["settings.advanced.importDesc"]));
     assert.ok(document.body.textContent.includes(en["settings.advanced.uninstallTitle"].replace("{brand}", brandCopy("en").name)));
     assert.ok(document.body.textContent.includes("--purge-data"));
     assert.ok(document.body.textContent.includes("unswitch uninstall"));
   }
+
+  // Picking a ZIP file opens the import confirmation modal and confirms restoring data.
+  const fileInput = document.querySelector(`input[type="file"][aria-label="${en["settings.advanced.importInputLabel"]}"]`);
+  assert.ok(fileInput, "expected hidden file input for ZIP import");
+  const prevNotesVersion = useApp.getState().notesVersion;
+  const fakeZip = new window.File([new Uint8Array([0x50, 0x4b, 0x05, 0x06])], "backup-2026-example.zip", { type: "application/zip" });
+  Object.defineProperty(fileInput, "files", { configurable: true, value: [fakeZip] });
+  await act(async () => {
+    fileInput.dispatchEvent(new window.Event("change", { bubbles: true }));
+  });
+  const importDialog = document.querySelector("[role=dialog]");
+  assert.ok(importDialog, "expected import confirmation modal");
+  assert.ok(importDialog.textContent.includes("backup-2026-example.zip"));
+  assert.ok(importDialog.textContent.includes(en["settings.advanced.importModalNotesBuiltIn"]));
+  const confirmImportBtn = [...importDialog.querySelectorAll("button")].find(b => b.textContent === en["common.import"]);
+  assert.ok(confirmImportBtn, "expected Import confirmation button");
+  await act(async () => confirmImportBtn.click());
+  await act(async () => new Promise(r => setTimeout(r, 20)));
+  assert.deepEqual(importedFiles, ["backup-2026-example.zip"]);
+  assert.equal(useApp.getState().notesVersion, prevNotesVersion + 1, "import must bump notesVersion so Notes UI reloads");
+  assert.ok(
+    useApp.getState().toasts.some(toast => toast.tone === "ok" && toast.text.includes("2 chats") && toast.text.includes("4 notes")),
+    "expected localized summary toast after import",
+  );
+
+  // When Notes is connected to Obsidian and locale is pt-BR, modal warns built-in notes won't be imported.
+  const prevSettings = useApp.getState().settings;
+  t.after(() => useApp.setState({ settings: prevSettings }));
+  await act(async () => {
+    useApp.setState({ settings: { ...prevSettings, locale: "pt-BR", notes: { provider: "obsidian", path: "/Users/alice/Vault" } } });
+  });
+  await act(async () => new Promise(r => setTimeout(r, 20)));
+  assert.ok(document.body.textContent.includes(ptBR["settings.advanced.importTitle"]));
+  const ptInput = document.querySelector(`input[type="file"][aria-label="${ptBR["settings.advanced.importInputLabel"]}"]`);
+  assert.ok(ptInput);
+  Object.defineProperty(ptInput, "files", { configurable: true, value: [fakeZip] });
+  await act(async () => {
+    ptInput.dispatchEvent(new window.Event("change", { bubbles: true }));
+  });
+  const ptDialog = document.querySelector("[role=dialog]");
+  assert.ok(ptDialog);
+  assert.ok(ptDialog.textContent.includes(ptBR["settings.advanced.importModalNotesExternal"].replace("{provider}", "Obsidian")));
+  const cancelPtBtn = [...ptDialog.querySelectorAll("button")].find(b => b.textContent === ptBR["common.cancel"]);
+  assert.ok(cancelPtBtn);
+  await act(async () => cancelPtBtn.click());
+  await act(async () => {
+    useApp.setState({ settings: prevSettings });
+  });
+  await act(async () => new Promise(r => setTimeout(r, 20)));
+
   const copyUninstallBtn = document.querySelector(`button[aria-label="${en["settings.advanced.copyUninstall"]}"]`);
   assert.ok(copyUninstallBtn, "expected copy uninstall command button");
   await act(async () => copyUninstallBtn.click());

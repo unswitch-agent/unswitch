@@ -7,13 +7,30 @@ import type { Artifact, ChatFileSource, Slide } from "../../shared/types.ts";
 import { convertWavToMp3 } from "../voice/mp3.ts";
 import { audioFile } from "./audio.ts";
 import { DATA_DIR, newId, user, type UserState } from "./db.ts";
-import { privateDir } from "./private.ts";
+import { privateDir, writePrivate } from "./private.ts";
 
 const root = join(DATA_DIR, "chat-files");
+export const CHAT_FILES_TOTAL_BYTES = 1024 ** 3;
 
 function filePath(id: string): string {
   if (!/^art_[a-f0-9]{16}$/.test(id)) throw new Error("Unknown file.");
   return join(root, id);
+}
+
+export function totalChatFileBytes(state: UserState): number {
+  let total = 0;
+  for (const artifact of state.artifacts) {
+    if (artifact.file) total += artifact.file.bytes;
+  }
+  return total;
+}
+
+/** Writes restored binary file bytes privately (`0600`) for an imported artifact ID and returns the disk path. */
+export function writeRestoredChatFile(id: string, data: Uint8Array): string {
+  privateDir(root);
+  const target = filePath(id);
+  writePrivate(target, data);
+  return target;
 }
 
 export class FileQuotaError extends Error {}
