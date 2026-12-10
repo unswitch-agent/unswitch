@@ -503,6 +503,11 @@ function shouldCheckNoreplyEmail(cwd, cliFlag) {
   }
 }
 
+function isGitHubCommitNoreplyEmail(email) {
+  const lower = String(email ?? "").trim().toLowerCase();
+  return lower.endsWith("@users.noreply.github.com") || lower === "noreply@github.com";
+}
+
 function checkLocalAuthorEmail(cwd) {
   try {
     const email = gitOut(["config", "user.email"], cwd).trim();
@@ -558,7 +563,7 @@ function runCli(argv) {
         .filter(Boolean);
       for (const entry of authorEmails) {
         const [sha, email] = entry.split(/\s+/, 2);
-        if (email && !email.toLowerCase().endsWith("@users.noreply.github.com")) {
+        if (email && !isGitHubCommitNoreplyEmail(email)) {
           violations.push({
             rule: "require-noreply-email",
             file: `commit:${sha.slice(0, 12)}`,
