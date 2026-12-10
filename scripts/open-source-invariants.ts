@@ -1,6 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { CONSENT_REGISTRY, DISCLOSURE_TRUST_OWNERS } from "../shared/consent-registry.ts";
+import { checkNoPiiInRepo } from "./pii-guard.mjs";
+
+export { checkNoPiiInRepo };
 
 export interface OpenSourceViolation {
   rule: string;
@@ -9,185 +12,12 @@ export interface OpenSourceViolation {
   message: string;
 }
 
-const PII_SCAN_ROOTS = [
-  "tests",
-  "server",
-  "shared",
-  "src",
-  "plugins",
-  "docs",
-  "skills",
-  "scripts",
-  "cli",
-  "packaging",
-] as const;
-
-const PII_SCAN_ROOT_FILES = [
-  "README.md",
-  "SECURITY.md",
-  "AGENTS.md",
-  "THIRD_PARTY_NOTICES.md",
-] as const;
-
-const PII_SKIP_DIRS = new Set(["node_modules", "dist", "build", ".git", "licenses"]);
-const PII_TEXT_EXTS = new Set([
-  ".ts", ".tsx", ".mts", ".mjs", ".js", ".jsx", ".json", ".md", ".txt",
-  ".sh", ".ps1", ".swift", ".cs", ".py", ".yml", ".yaml", ".css", ".html",
-]);
-
-const EMAIL_RE = /(?<![:/\w-])([A-Za-z0-9._%+-]+)@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})\b/g;
-const NON_EMAIL_TLDS = new Set([
-  "ts", "tsx", "mts", "mjs", "js", "jsx", "json", "md", "txt", "sh", "ps1",
-  "swift", "cs", "py", "yml", "yaml", "css", "html", "svg", "png", "jpg",
-  "jpeg", "webp", "ico", "icns", "pdf", "zip", "gz", "tgz", "xz", "dmg",
-  "exe", "app", "dll", "so", "dylib", "lock", "map", "woff", "woff2", "ttf",
-  "gguf", "onnx", "wav", "mp3", "mp4", "pub", "pem", "crt", "key",
-]);
-
-const RFC2606_DOMAIN_RE = /^(?:(?:[a-z0-9-]+\.)*(?:example|test|invalid|localhost)|(?:[a-z0-9-]+\.)*example\.(?:com|org|net))$/i;
-
-const SYNTHETIC_LOCAL_RE =
-  /^(?:you|voce|alice|bob|carol|dave|sarah|jane|alex|john\.doe|billing-secret|family|work|home|user|me|a|b|u|board|noreply|pr42|test|example|admin|info|support|security)$/i;
-const SYNTHETIC_COMMON_DOMAIN_RE =
-  /^(?:icloud\.com|proton\.me|yahoo\.com|gmail\.com|outlook\.com|company\.com|corp\.com|acme\.com|nonprofit\.org|b\.com|github\.com|users\.noreply\.github\.com)$/i;
-
-const COMPOSIO_ID_RE = /\bca_([A-Za-z0-9_-]{8,})\b/g;
-const COMPOSIO_ALIAS_RE =
-  /\b(?:gmail|outlook|slack|notion|google[a-z]*|onedrive|mercury_mcp)_([a-z]{4,7})-([a-z]{4,7})\b/g;
-const SYNTHETIC_ALIAS_WORDS = new Set([
-  "work", "home", "test", "fake", "demo", "mock", "sample", "legacy", "primary",
-  "secondary", "attacker", "handle", "rebound", "alias", "acct", "user", "alt",
-  "def", "fixture", "local", "dev",
-]);
-const LIVE_GMAIL_MSG_ID_RE = /["']1[89a-f][0-9a-f]{14}["']/g;
-
 function lineOf(text: string, index: number): number {
   let line = 1;
   for (let i = 0; i < index; i++) {
     if (text.charCodeAt(i) === 10) line++;
   }
   return line;
-}
-
-function collectPiiScanFiles(rootDir: string): string[] {
-  const out: string[] = [];
-  const walk = (absDir: string, relPrefix: string) => {
-    for (const ent of fs.readdirSync(absDir, { withFileTypes: true })) {
-      if (PII_SKIP_DIRS.has(ent.name)) continue;
-      const abs = path.join(absDir, ent.name);
-      const rel = relPrefix ? `${relPrefix}/${ent.name}` : ent.name;
-      if (ent.isDirectory()) {
-        walk(abs, rel);
-      } else {
-        const ext = path.extname(ent.name).toLowerCase();
-        if (PII_TEXT_EXTS.has(ext) || ent.name === "Dockerfile" || ent.name.endsWith(".Dockerfile")) {
-          out.push(rel);
-        }
-      }
-    }
-  };
-
-  for (const dir of PII_SCAN_ROOTS) {
-    const abs = path.join(rootDir, dir);
-    if (fs.existsSync(abs) && fs.statSync(abs).isDirectory()) {
-      walk(abs, dir);
-    }
-  }
-  for (const file of PII_SCAN_ROOT_FILES) {
-    const abs = path.join(rootDir, file);
-    if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
-      out.push(file);
-    }
-  }
-  return out.sort();
-}
-
-function isUrlUserinfo(text: string, matchStart: number): boolean {
-  const lookback = text.slice(Math.max(0, matchStart - 40), matchStart);
-  return /https?:\/\/[^\s"'`]*$/.test(lookback) || /:\/\/[^\s"'`]*$/.test(lookback);
-}
-
-/**
- * Deterministic zero-PII guard (`no-pii-in-repo`).
- * Blocks non-RFC-2606 personal emails, random/live Composio connected-account IDs & aliases,
- * and live 16-hex Gmail message IDs across tracked code, tests, fixtures, scripts, and docs.
- */
-export function checkNoPiiInRepo(rootDir: string): OpenSourceViolation[] {
-  const violations: OpenSourceViolation[] = [];
-  const files = collectPiiScanFiles(rootDir);
-
-  for (const rel of files) {
-    // Skip this validator file itself so regex documentation cannot self-trigger.
-    if (rel === "scripts/open-source-invariants.ts") continue;
-    const abs = path.join(rootDir, rel);
-    const text = fs.readFileSync(abs, "utf8");
-
-    // 1. Non-RFC-2606 email addresses.
-    for (const m of text.matchAll(EMAIL_RE)) {
-      const idx = m.index ?? 0;
-      const local = m[1]!;
-      const domain = m[2]!;
-      const tld = domain.slice(domain.lastIndexOf(".") + 1).toLowerCase();
-      if (NON_EMAIL_TLDS.has(tld)) continue;
-      if (isUrlUserinfo(text, idx)) continue;
-      if (RFC2606_DOMAIN_RE.test(domain)) continue;
-      if (SYNTHETIC_LOCAL_RE.test(local) && SYNTHETIC_COMMON_DOMAIN_RE.test(domain)) continue;
-      // Ignore npm package version specs like pkg@1.2.3 or scoped patterns.
-      if (/^\d/.test(domain)) continue;
-      violations.push({
-        rule: "no-pii-in-repo",
-        file: rel,
-        line: lineOf(text, idx),
-        message: `Non-RFC-2606 email "${local}@${domain}" is forbidden; use @example.test / @example.com synthetic fixtures.`,
-      });
-    }
-
-    // 2. Live Composio connected-account IDs (ca__... or mixed-case+digit random tokens).
-    for (const m of text.matchAll(COMPOSIO_ID_RE)) {
-      const idx = m.index ?? 0;
-      const suffix = m[1]!;
-      const isDoubleUnderscore = suffix.startsWith("_");
-      const isMixedCaseRandom = /[A-Z]/.test(suffix) && /[a-z]/.test(suffix) && /[0-9]/.test(suffix);
-      if (isDoubleUnderscore || isMixedCaseRandom) {
-        violations.push({
-          rule: "no-pii-in-repo",
-          file: rel,
-          line: lineOf(text, idx),
-          message: `Suspicious live Composio connected-account ID "ca_${suffix}"; use lowercase synthetic IDs like ca_gmail_primary.`,
-        });
-      }
-    }
-
-    // 3. Live Composio account aliases (<app>_xxxx-yyyy).
-    for (const m of text.matchAll(COMPOSIO_ALIAS_RE)) {
-      const idx = m.index ?? 0;
-      const partA = m[1]!;
-      const partB = m[2]!;
-      if (!SYNTHETIC_ALIAS_WORDS.has(partA) && !SYNTHETIC_ALIAS_WORDS.has(partB)) {
-        violations.push({
-          rule: "no-pii-in-repo",
-          file: rel,
-          line: lineOf(text, idx),
-          message: `Suspicious live Composio account alias "${m[0]}"; use clearly synthetic handles.`,
-        });
-      }
-    }
-
-    // 4. Live 16-hex Gmail message IDs in tests/ and docs/.
-    if ((rel.startsWith("tests/") || rel.startsWith("docs/")) && !rel.startsWith("skills/json-canvas/")) {
-      for (const m of text.matchAll(LIVE_GMAIL_MSG_ID_RE)) {
-        const idx = m.index ?? 0;
-        violations.push({
-          rule: "no-pii-in-repo",
-          file: rel,
-          line: lineOf(text, idx),
-          message: `Suspicious 16-hex Gmail message ID ${m[0]}; use synthetic IDs like "msg_fixture_0001".`,
-        });
-      }
-    }
-  }
-
-  return violations;
 }
 
 function joinRoutePath(prefix: string, subPath: string): string {

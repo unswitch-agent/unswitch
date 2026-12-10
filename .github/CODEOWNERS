@@ -1,0 +1,12 @@
+# Security, secret-scanning, PII-guard, and CI workflow ownership.
+# Changes to any of these guardrails require explicit maintainer review.
+/.gitleaks.toml @matvelloso
+/.githooks/ @matvelloso
+/.github/ @matvelloso
+/scripts/pii-guard.mjs @matvelloso
+/scripts/pii-guard.d.mts @matvelloso
+/scripts/install-git-hooks.mjs @matvelloso
+/scripts/open-source-invariants.ts @matvelloso
+/scripts/check-invariants.ts @matvelloso
+/server/security/ @matvelloso
+/SECURITY.md @matvelloso

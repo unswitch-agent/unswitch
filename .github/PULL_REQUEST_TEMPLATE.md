@@ -4,6 +4,7 @@
 
 ## Checklist
 
+- [ ] Zero PII or real secrets in code, tests, fixtures, commit messages, or PR screenshots/logs (RFC 2606 domains, synthetic IDs/paths/tailnets only; see `AGENTS.md`)
 - [ ] `npm run check` passes (lint, static/PII invariants, locales, typecheck, strict-core, knip)
 - [ ] `npm run build` passes
 - [ ] `npm test` passes

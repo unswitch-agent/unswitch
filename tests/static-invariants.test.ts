@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { runStaticInvariants } from "../scripts/check-invariants.ts";
+import {
+  checkForbiddenFilePath,
+  scanCommitMessages,
+  scanGitPatch,
+  scanTextForPii,
+  scanTextForSecrets,
+} from "../scripts/pii-guard.mjs";
 
 function setupFixtureRepo(files: Record<string, string>, opts?: { gitInit?: boolean; commitFiles?: string[] }): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-static-inv-"));
@@ -383,7 +390,7 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
     );
   });
 
-  it("enforces no-pii-in-repo across emails, live Composio IDs/aliases, and 16-hex Gmail IDs while allowing RFC 2606 fixtures", (t) => {
+  it("enforces no-pii-in-repo across emails, Composio IDs/aliases, Gmail IDs, home paths, tailnets, .github/, and forbidden assets", (t) => {
     const dir = setupFixtureRepo({
       "tests/bad-pii.test.ts": [
         `export const badEmail = "${"personal"}@${"realdomain.org"}";`,
@@ -391,23 +398,156 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
         `export const badId2 = "${"ca__" + "RandomToken1"}";`,
         `export const badAlias = "${"gmail_" + "qwer" + "-" + "zxcv"}";`,
         `export const badMsgId = "${"1a2b3c4d" + "5e6f7a8b"}";`,
+        `export const badMacPath = "${"/Users/" + "jsmith"}/Documents/notes.md";`,
+        `export const badLinuxPath = "${"/home/" + "jsmith"}/.config/app";`,
+        `export const badWinPath = "${"C:\\\\Users\\\\" + "jsmith"}\\\\AppData";`,
+        `export const badTailnet = "https://${"laptop"}.${"taila1b2c"}.ts.net:8788";`,
       ].join("\n"),
+      ".github/workflows/bad-workflow.yml": `env:\n  CONTACT: "${"owner"}@${"privatecorp.io"}"\n`,
+      "docs/personal-shot.png": "fake-png",
+      ".env.local": "API_KEY=demo\n",
+      "broker-private/signing/unswitch.keychain-db": "fake-keychain",
       "tests/good-fixture.test.ts": [
         'export const okEmail = "alice@example.test";',
+        'export const okNoreply = "devuser@users.noreply.github.com";',
         'export const okId = "ca_gmail_primary";',
         'export const okAlias = "gmail_work-handle";',
         'export const okMsgId = "msg_fixture_0001";',
+        'export const okMacPath = "/Users/alice/Documents";',
+        'export const okLinuxPath = "/home/user/work";',
+        'export const okWinPath = "C:\\\\Users\\\\alex\\\\AppData";',
+        'export const okUrlHome = "https://caldav.icloud.com/home/personal/cal.ics";',
+        'export const okTailnet = "https://my-mac.tail1234.ts.net:8788";',
       ].join("\n"),
+      "public/brand.png": "ok-brand-png",
+      ".env.example": "UNSWITCH_PORT=8787\n",
     });
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
     const report = runStaticInvariants({ rootDir: dir, requireGitTracked: false });
     const badHits = report.violations.filter((v) => v.rule === "no-pii-in-repo" && v.file === "tests/bad-pii.test.ts");
-    assert.equal(badHits.length, 5, `Expected 5 no-pii-in-repo violations, got: ${JSON.stringify(badHits)}`);
-    assert.equal(
-      report.violations.some((v) => v.rule === "no-pii-in-repo" && v.file === "tests/good-fixture.test.ts"),
-      false,
+    assert.equal(badHits.length, 9, `Expected 9 no-pii-in-repo violations, got: ${JSON.stringify(badHits)}`);
+    assert.ok(
+      report.violations.some((v) => v.rule === "no-pii-in-repo" && v.file === ".github/workflows/bad-workflow.yml"),
+      "must scan .github/ workflow files for PII",
     );
+    assert.ok(
+      report.violations.some((v) => v.rule === "no-forbidden-files" && v.file === "docs/personal-shot.png"),
+      "must block screenshots/images outside public/ and packaging/",
+    );
+    assert.ok(
+      report.violations.some((v) => v.rule === "no-forbidden-files" && v.file === ".env.local"),
+      "must block .env.* files other than .env.example",
+    );
+    assert.ok(
+      report.violations.some((v) => v.rule === "no-forbidden-files" && v.file === "broker-private/signing/unswitch.keychain-db"),
+      "must block broker-private/ and keychain files",
+    );
+    assert.equal(
+      report.violations.some((v) => v.file === "tests/good-fixture.test.ts" || v.file === "public/brand.png" || v.file === ".env.example"),
+      false,
+      `Expected zero violations for synthetic fixtures and allowed assets, got: ${JSON.stringify(report.violations)}`,
+    );
+  });
+
+  it("catches intermediate PR commit PII, commit-message leaks, fallback secrets, and non-noreply author emails", (t) => {
+    // 1. Unit checks on diff, commit message, secret fallback, and path guards.
+    const fakeKey = "sk-" + "proj-" + "Xy9Kp2Mn4Qr7St1Uv8Wx3Yz5";
+    const fakePem = ["-----BEGIN", "PRIVATE KEY-----\n" + "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw"].join(" ");
+    const fakeEmail = "leaked@" + "personalcorp.org";
+    const fakePath = "/Users/" + "jsmith" + "/secrets.txt";
+
+    assert.equal(scanTextForPii(`path: ${fakePath}`, "src/demo.ts").length, 1);
+    assert.equal(scanTextForSecrets(`const k = "${fakeKey}";`, "server/demo.ts").length, 1);
+    assert.equal(scanTextForSecrets(fakePem, "server/demo.ts").length, 1);
+    assert.equal(scanTextForSecrets(`const k = "${"sk-proj-" + "1234567890abcdefghijklmnop"}";`, "tests/demo.test.ts").length, 0);
+    assert.equal(checkForbiddenFilePath("screenshot.jpg")?.rule, "no-forbidden-files");
+    assert.equal(checkForbiddenFilePath("public/logo-symbol.png"), null);
+
+    const patchHits = scanGitPatch(
+      [
+        "+++ b/src/tmp.ts",
+        "@@ -0,0 +1,2 @@",
+        `+export const owner = "${fakeEmail}";`,
+        `+export const key = "${fakeKey}";`,
+      ].join("\n"),
+      { checkSecrets: true },
+    );
+    assert.equal(patchHits.length, 2, `Expected PII + secret hits in patch, got: ${JSON.stringify(patchHits)}`);
+
+    const msgHits = scanCommitMessages(`abc123456789\x1fFix bug for ${fakeEmail} with ${fakeKey}\x1e`);
+    assert.equal(msgHits.length, 2, `Expected PII + secret hits in commit message, got: ${JSON.stringify(msgHits)}`);
+
+    // 2. End-to-end temp git repo: commit 1 leaks PII, commit 2 deletes it — --range base..head MUST still fail!
+    const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-pii-history-"));
+    t.after(() => fs.rmSync(tmpRepo, { recursive: true, force: true }));
+    const git = (args: string[], envExtra?: Record<string, string>) =>
+      execFileSync("git", args, {
+        cwd: tmpRepo,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: "Test Dev",
+          GIT_AUTHOR_EMAIL: "dev@users.noreply.github.com",
+          GIT_COMMITTER_NAME: "Test Dev",
+          GIT_COMMITTER_EMAIL: "dev@users.noreply.github.com",
+          ...envExtra,
+        },
+      });
+    const piiGuardScript = path.resolve(process.cwd(), "scripts", "pii-guard.mjs");
+
+    git(["init", "-q"]);
+    fs.writeFileSync(path.join(tmpRepo, "README.md"), "# Clean base\n", "utf8");
+    git(["add", "README.md"]);
+    git(["commit", "-q", "-m", "Initial clean commit"]);
+    const baseSha = git(["rev-parse", "HEAD"]).trim();
+
+    // Commit 1 adds personal email; Commit 2 removes it so HEAD is clean again.
+    fs.writeFileSync(path.join(tmpRepo, "notes.md"), `Contact: ${fakeEmail}\n`, "utf8");
+    git(["add", "notes.md"]);
+    git(["commit", "-q", "-m", "Add note"]);
+    fs.writeFileSync(path.join(tmpRepo, "notes.md"), "Contact: alice@example.test\n", "utf8");
+    git(["add", "notes.md"]);
+    git(["commit", "-q", "-m", "Scrub note"]);
+    const headSha = git(["rev-parse", "HEAD"]).trim();
+
+    // --repo passes at HEAD, but --range base..head MUST fail and catch commit 1's leaked PII.
+    const repoCheck = spawnSync(process.execPath, [piiGuardScript, "--repo"], { cwd: tmpRepo, encoding: "utf8" });
+    assert.equal(repoCheck.status, 0, `Expected clean HEAD --repo check, got: ${repoCheck.stderr}`);
+    const rangeCheck = spawnSync(process.execPath, [piiGuardScript, "--range", `${baseSha}..${headSha}`], {
+      cwd: tmpRepo,
+      encoding: "utf8",
+    });
+    assert.notEqual(rangeCheck.status, 0, "Expected --range base..head to fail on intermediate commit PII leak");
+    assert.match(rangeCheck.stderr, /no-pii-in-repo/);
+
+    // --staged --check-author rejects personal git user.email and accepts @users.noreply.github.com.
+    fs.writeFileSync(path.join(tmpRepo, "notes.md"), "Updated clean note\n", "utf8");
+    git(["add", "notes.md"]);
+    git(["config", "user.email", fakeEmail]);
+    const badAuthor = spawnSync(process.execPath, [piiGuardScript, "--staged", "--check-author"], {
+      cwd: tmpRepo,
+      encoding: "utf8",
+    });
+    assert.notEqual(badAuthor.status, 0, "Expected --check-author to reject non-noreply email");
+    assert.match(badAuthor.stderr, /require-noreply-email/);
+
+    git(["config", "user.email", "dev@users.noreply.github.com"]);
+    const okAuthor = spawnSync(process.execPath, [piiGuardScript, "--staged", "--check-author"], {
+      cwd: tmpRepo,
+      encoding: "utf8",
+    });
+    assert.equal(okAuthor.status, 0, `Expected noreply author to pass, got: ${okAuthor.stderr}`);
+
+    // 3. Repo safeguard wiring invariants.
+    const root = process.cwd();
+    assert.ok(fs.existsSync(path.join(root, ".githooks/pre-commit")), ".githooks/pre-commit must exist");
+    assert.ok(fs.existsSync(path.join(root, ".githooks/pre-push")), ".githooks/pre-push must exist");
+    assert.ok(fs.existsSync(path.join(root, ".github/CODEOWNERS")), ".github/CODEOWNERS must exist");
+    const ciYml = fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8");
+    assert.ok(ciYml.includes("scripts/pii-guard.mjs --range"), "CI secrets job must run scripts/pii-guard.mjs --range on PR commits");
+    const gitleaksToml = fs.readFileSync(path.join(root, ".gitleaks.toml"), "utf8");
+    assert.ok(gitleaksToml.includes("composio-live-connected-account-id"), ".gitleaks.toml must define custom Composio ID rule");
   });
 
   it("enforces broker->plugins boundary, CLI empty-catch/network guards, desktop redaction fail-closed, and installer/workflow security", (t) => {

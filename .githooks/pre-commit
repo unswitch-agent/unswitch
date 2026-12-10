@@ -1,0 +1,17 @@
+#!/bin/sh
+# Local pre-commit guard: blocks PII, local home paths, real Tailscale hostnames,
+# forbidden screenshots/binaries/env/vault files, and leaked secrets before committing.
+set -eu
+
+repo_root="$(git rev-parse --show-toplevel)"
+
+if ! command -v node >/dev/null 2>&1; then
+  echo "pre-commit: node is required to run scripts/pii-guard.mjs" >&2
+  exit 1
+fi
+
+node "$repo_root/scripts/pii-guard.mjs" --staged
+
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks protect --staged --redact --no-banner
+fi

@@ -49,6 +49,13 @@ memory-index/
 *.pfx
 *.cer
 *.crt
+*.keychain
+*.keychain-db
+*.mobileprovision
+*.har
+*.pcap
+*.pcapng
+broker-private/
 
 # Packaging, installers & native binaries
 packaging/*/build/
