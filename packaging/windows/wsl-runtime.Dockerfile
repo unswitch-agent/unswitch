@@ -19,7 +19,7 @@ RUN set -eu; \
       amd64) QEMU_PKG=qemu-system-x86 ;; \
       *) echo "Unsupported target architecture: ${TARGETARCH:-unknown}" >&2; exit 1 ;; \
     esac; \
-    apt-get update && apt-get install -y --no-install-recommends "$QEMU_PKG" qemu-utils openssl ca-certificates bubblewrap git curl tar xz-utils procps \
+    apt-get update && apt-get install -y --no-install-recommends "$QEMU_PKG" qemu-utils openssl ca-certificates bubblewrap git curl tar xz-utils procps libatomic1 \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --shell /bin/bash unswitch \
     && if getent group kvm >/dev/null; then usermod -aG kvm unswitch; fi
@@ -32,7 +32,7 @@ RUN set -eu; \
       arm64) QEMU_PKG=qemu-system-arm ;; \
       amd64) QEMU_PKG=qemu-system-x86 ;; \
     esac; \
-    for pkg in qemu-system-common "$QEMU_PKG" qemu-utils openssl ca-certificates bubblewrap git curl tar xz-utils procps; do \
+    for pkg in qemu-system-common "$QEMU_PKG" qemu-utils openssl ca-certificates bubblewrap git curl tar xz-utils procps libatomic1; do \
       test -s "/usr/share/doc/$pkg/copyright"; \
       cp "/usr/share/doc/$pkg/copyright" "/opt/unswitch/licenses/$pkg-copyright"; \
     done; \
