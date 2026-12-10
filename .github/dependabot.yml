@@ -2,6 +2,7 @@ version: 2
 updates:
   - package-ecosystem: "npm"
     directory: "/"
+    open-pull-requests-limit: 1
     schedule:
       interval: "weekly"
     groups:
@@ -12,12 +13,15 @@ updates:
           - "minor"
           - "patch"
     # better-sqlite3 v13 triggers node-gyp rebuild during `npm ci` on npm 10.x/Windows despite gypfile:false (WiseLibs/better-sqlite3#1516).
+    # onnxruntime-node is pinned alongside `packaging/mac/licenses/ONNXRuntime-MIT.txt` and native ABI checks; bump manually in sync.
     ignore:
       - dependency-name: "better-sqlite3"
         update-types:
           - "version-update:semver-major"
+      - dependency-name: "onnxruntime-node"
   - package-ecosystem: "github-actions"
     directory: "/"
+    open-pull-requests-limit: 1
     schedule:
       interval: "weekly"
     groups:
@@ -26,5 +30,15 @@ updates:
           - "*"
   - package-ecosystem: "docker"
     directory: "/packaging/windows"
+    open-pull-requests-limit: 1
     schedule:
       interval: "weekly"
+    # Keep WSL runtime pinned to Node 22.22.x LTS and Ubuntu 24.04 LTS in sync with packaging/toolchain-pins.json, install.sh, install.ps1, and CI.
+    ignore:
+      - dependency-name: "node"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+      - dependency-name: "ubuntu"
+        update-types:
+          - "version-update:semver-major"

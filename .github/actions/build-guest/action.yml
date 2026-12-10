@@ -1,0 +1,256 @@
+name: Build or restore Gondolin guest and native CI bundles
+description: Restores cached Gondolin, disclosure reviewer, QEMU (macOS), and WSL2 rootfs (Linux) bundles with bounded retries and immediate per-artifact cache saves.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: '22.22.0'
+
+    - name: Compute native artifact cache keys
+      id: keys
+      shell: bash
+      run: |
+        guest_hash=$(node --input-type=module -e '
+          import { createHash } from "node:crypto";
+          import { computeGuestSourceHashes } from "./server/guest/build-inputs.mjs";
+          const sources = computeGuestSourceHashes(".");
+          console.log(createHash("sha256").update(JSON.stringify(sources)).digest("hex"));
+        ')
+        echo "guest=$guest_hash" >> "$GITHUB_OUTPUT"
+
+    - name: Restore offline disclosure reviewer cache
+      id: reviewer-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ runner.temp }}/reviewer.tgz
+        key: disclosure-reviewer-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/disclosure/CMakeLists.txt', 'server/disclosure/reviewer.cpp') }}
+
+    - name: Restore Gondolin guest bundle cache
+      id: guest-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ runner.temp }}/guest.tgz
+        key: gondolin-guest-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.guest }}
+
+    - name: Restore macOS QEMU bundle cache
+      id: qemu-cache
+      if: runner.os == 'macOS'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ runner.temp }}/qemu.tgz
+        key: qemu-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packaging/qemu/**', 'packaging/mac/check-minos.sh') }}
+
+    - name: Restore Windows WSL2 runtime rootfs cache
+      id: wsl-cache
+      if: runner.os == 'Linux'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: packaging/windows/build
+        key: gondolin-wsl2-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.guest }}-${{ hashFiles('packaging/windows/build-wsl-runtime.sh', 'packaging/windows/wsl-runtime.Dockerfile', 'packaging/windows/wsl-controller', 'packaging/windows/unswitch-wsl-start', 'packaging/toolchain-pins.json', 'server/guest/verify-bundle.mjs', 'LICENSE', 'packaging/mac/licenses/GPL-2.0.txt', 'packaging/mac/licenses/GPL-3.0.txt', 'packaging/mac/licenses/LGPL-3.0.txt', 'packaging/guest/THIRD_PARTY_NOTICES.txt') }}
+
+    - name: Install npm dependencies for guest build
+      if: steps.guest-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        delay=5
+        for i in 1 2 3; do
+          if npm ci --ignore-scripts; then exit 0; fi
+          if [ "$i" -eq 3 ]; then exit 1; fi
+          echo "npm ci failed (attempt $i/3), retrying in ${delay}s..." >&2
+          sleep "$delay"
+          delay=$((delay * 2))
+        done
+
+    - name: Install macOS build tools
+      if: runner.os == 'macOS' && (steps.reviewer-cache.outputs.cache-hit != 'true' || steps.guest-cache.outputs.cache-hit != 'true' || steps.qemu-cache.outputs.cache-hit != 'true')
+      shell: bash
+      env:
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      run: |
+        set -euo pipefail
+        delay=5
+        for i in 1 2 3; do
+          if brew install e2fsprogs lz4 ninja meson cmake pkgconf; then exit 0; fi
+          if [ "$i" -eq 3 ]; then exit 1; fi
+          echo "brew install failed (attempt $i/3), retrying in ${delay}s..." >&2
+          sleep "$delay"
+          delay=$((delay * 2))
+        done
+
+    - name: Install Linux build tools
+      if: runner.os == 'Linux' && (steps.reviewer-cache.outputs.cache-hit != 'true' || steps.guest-cache.outputs.cache-hit != 'true')
+      shell: bash
+      run: |
+        set -euo pipefail
+        delay=5
+        for i in 1 2 3; do
+          if sudo apt-get update && sudo apt-get install -y lz4 cpio e2fsprogs cmake; then exit 0; fi
+          if [ "$i" -eq 3 ]; then exit 1; fi
+          echo "apt-get install failed (attempt $i/3), retrying in ${delay}s..." >&2
+          sleep "$delay"
+          delay=$((delay * 2))
+        done
+
+    - name: Build and archive the pinned offline disclosure reviewer
+      if: steps.reviewer-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        delay=5
+        for i in 1 2 3; do
+          if npm run build:reviewer; then break; fi
+          if [ "$i" -eq 3 ]; then exit 1; fi
+          echo "build:reviewer failed (attempt $i/3), cleaning and retrying in ${delay}s..." >&2
+          rm -rf server/disclosure/build
+          sleep "$delay"
+          delay=$((delay * 2))
+        done
+        tar -czf "$RUNNER_TEMP/reviewer.tgz" -C server/disclosure/build disclosure-reviewer llama.cpp-LICENSE
+
+    - name: Save offline disclosure reviewer cache
+      if: steps.reviewer-cache.outputs.cache-hit != 'true'
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ runner.temp }}/reviewer.tgz
+        key: disclosure-reviewer-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/disclosure/CMakeLists.txt', 'server/disclosure/reviewer.cpp') }}
+
+    - name: Upload offline disclosure reviewer artifact
+      if: github.event_name != 'schedule'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: disclosure-reviewer-${{ runner.os }}
+        path: ${{ runner.temp }}/reviewer.tgz
+        compression-level: 0
+
+    - name: Prepare pinned native toolchains
+      if: steps.guest-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        retry() {
+          local attempts="$1"; shift
+          local delay=5
+          local i=1
+          while true; do
+            if "$@"; then return 0; fi
+            if [ "$i" -ge "$attempts" ]; then return 1; fi
+            echo "Command failed (attempt $i/$attempts), retrying in ${delay}s: $*" >&2
+            sleep "$delay"
+            i=$((i + 1))
+            delay=$((delay * 2))
+          done
+        }
+        revision=$(node --input-type=module -e "import {revision} from './packaging/guest/revision.mjs'; console.log(revision)")
+        source_dir="$RUNNER_TEMP/gondolin-src"
+        rm -rf "$source_dir"
+        git init -q "$source_dir"
+        retry 3 git -C "$source_dir" fetch --depth 1 https://github.com/earendil-works/gondolin.git "$revision"
+        git -C "$source_dir" checkout --detach FETCH_HEAD
+        echo "GONDOLIN_BUILD_SOURCE=$source_dir" >> "$GITHUB_ENV"
+        retry 3 bash "$source_dir/scripts/install-zig.sh" 0.17.0
+        retry 3 rustup toolchain install 1.95.0 --profile minimal
+        echo 'RUSTUP_TOOLCHAIN=1.95.0' >> "$GITHUB_ENV"
+
+    - name: Build and archive Gondolin guest bundle
+      if: steps.guest-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        delay=5
+        for i in 1 2 3; do
+          if npm run build:guest; then break; fi
+          if [ "$i" -eq 3 ]; then exit 1; fi
+          echo "build:guest failed (attempt $i/3), cleaning and retrying in ${delay}s..." >&2
+          rm -rf server/guest/build
+          sleep "$delay"
+          delay=$((delay * 2))
+        done
+        tar -czf "$RUNNER_TEMP/guest.tgz" -C server/guest/build .
+
+    - name: Save Gondolin guest bundle cache
+      if: steps.guest-cache.outputs.cache-hit != 'true'
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ runner.temp }}/guest.tgz
+        key: gondolin-guest-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.guest }}
+
+    - name: Upload Gondolin guest bundle artifact
+      if: github.event_name != 'schedule'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: gondolin-${{ runner.os }}
+        path: ${{ runner.temp }}/guest.tgz
+        compression-level: 0
+
+    - name: Build and archive macOS QEMU bundle
+      if: runner.os == 'macOS' && steps.qemu-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        delay=5
+        for i in 1 2 3; do
+          if packaging/qemu/build.sh; then break; fi
+          if [ "$i" -eq 3 ]; then exit 1; fi
+          echo "packaging/qemu/build.sh failed (attempt $i/3), cleaning and retrying in ${delay}s..." >&2
+          rm -rf packaging/qemu/build
+          sleep "$delay"
+          delay=$((delay * 2))
+        done
+        tar -czf "$RUNNER_TEMP/qemu.tgz" -C packaging/qemu/build qemu
+
+    - name: Save macOS QEMU bundle cache
+      if: runner.os == 'macOS' && steps.qemu-cache.outputs.cache-hit != 'true'
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ runner.temp }}/qemu.tgz
+        key: qemu-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packaging/qemu/**', 'packaging/mac/check-minos.sh') }}
+
+    - name: Upload macOS QEMU bundle artifact
+      if: runner.os == 'macOS' && github.event_name != 'schedule'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: qemu-macOS
+        path: ${{ runner.temp }}/qemu.tgz
+        compression-level: 0
+
+    - name: Build Windows WSL2 runtime rootfs
+      if: runner.os == 'Linux' && steps.wsl-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ ! -d server/guest/build ]; then
+          mkdir -p server/guest/build
+          tar -xzf "$RUNNER_TEMP/guest.tgz" -C server/guest/build
+        fi
+        delay=5
+        for i in 1 2 3; do
+          if packaging/windows/build-wsl-runtime.sh; then exit 0; fi
+          if [ "$i" -eq 3 ]; then exit 1; fi
+          echo "build-wsl-runtime.sh failed (attempt $i/3), cleaning and retrying in ${delay}s..." >&2
+          rm -rf packaging/windows/build
+          sleep "$delay"
+          delay=$((delay * 2))
+        done
+
+    - name: Save Windows WSL2 runtime rootfs cache
+      if: runner.os == 'Linux' && steps.wsl-cache.outputs.cache-hit != 'true'
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: packaging/windows/build
+        key: gondolin-wsl2-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.guest }}-${{ hashFiles('packaging/windows/build-wsl-runtime.sh', 'packaging/windows/wsl-runtime.Dockerfile', 'packaging/windows/wsl-controller', 'packaging/windows/unswitch-wsl-start', 'packaging/toolchain-pins.json', 'server/guest/verify-bundle.mjs', 'LICENSE', 'packaging/mac/licenses/GPL-2.0.txt', 'packaging/mac/licenses/GPL-3.0.txt', 'packaging/mac/licenses/LGPL-3.0.txt', 'packaging/guest/THIRD_PARTY_NOTICES.txt') }}
+
+    - name: Upload Windows WSL2 runtime rootfs artifact
+      if: runner.os == 'Linux' && github.event_name != 'schedule'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: gondolin-WSL2
+        path: packaging/windows/build/*
+        compression-level: 0
