@@ -141,6 +141,7 @@ function ConnectFlow({ conn, addAnother }: { conn: Connection; addAnother: boole
     void api
       .connect(conn.app, {
         addAnother: mode === "add-another",
+        reinitiate: mode === "reconnect",
         alias: alias.trim() || undefined,
       })
       .then((reply) => {
@@ -213,7 +214,9 @@ function ConnectFlow({ conn, addAnother }: { conn: Connection; addAnother: boole
         ? t("connectDialog.titleOpening", { vendor: conn.vendor })
         : step === "waiting"
           ? viaDashboard
-            ? t("connectDialog.titleWaitingDashboard")
+            ? mode === "add-another"
+              ? t("connectDialog.titleWaitingDashboard")
+              : t("connectDialog.titleWaitingDashboardConnect", { name: conn.name })
             : t("connectDialog.titleWaiting", { vendor: conn.vendor })
           : step === "done"
             ? mode === "already"
@@ -306,14 +309,24 @@ function ConnectFlow({ conn, addAnother }: { conn: Connection; addAnother: boole
           <AppIcon app={conn.app} size="lg" />
           <p className="mt-4 font-medium text-ink">
             {viaDashboard
-              ? tabBlocked
-                ? t("connectDialog.dashboardPrompt", { name: conn.name })
-                : t("connectDialog.dashboardFinishInTab", { name: conn.name })
+              ? mode === "add-another"
+                ? tabBlocked
+                  ? t("connectDialog.dashboardPrompt", { name: conn.name })
+                  : t("connectDialog.dashboardFinishInTab", { name: conn.name })
+                : tabBlocked
+                  ? t("connectDialog.dashboardConnectPrompt", { name: conn.name })
+                  : t("connectDialog.dashboardConnectFinishInTab", { name: conn.name })
               : tabBlocked
                 ? t("connectDialog.openPagePrompt", { vendor: conn.vendor })
                 : t("connectDialog.finishInTab")}
           </p>
-          <p className="mt-1 max-w-sm text-sm text-ink-2">{viaDashboard ? t("connectDialog.dashboardHint") : t("connectDialog.updatesOnOwn")}</p>
+          <p className="mt-1 max-w-sm text-sm text-ink-2">
+            {viaDashboard
+              ? mode === "add-another"
+                ? t("connectDialog.dashboardHint")
+                : t("connectDialog.dashboardConnectHint", { name: conn.name })
+              : t("connectDialog.updatesOnOwn")}
+          </p>
           {signInUrl &&
             (tabBlocked ? (
               <LinkButton href={signInUrl} target="_blank" rel="noreferrer noopener" className="mt-5" onClick={() => setTabBlocked(false)}>
@@ -360,9 +373,15 @@ function ConnectFlow({ conn, addAnother }: { conn: Connection; addAnother: boole
       )}
 
       {step === "error" && (
-        <Notice tone="bad" icon={<TriangleAlert className="size-4.5" aria-hidden />} title={t("connectDialog.notCompletedTitle")}>
-          {t("connectDialog.notCompletedBody", { error: error ?? t("connectDialog.somethingWrong") })}
-        </Notice>
+        <div className="space-y-4">
+          <Notice tone="bad" icon={<TriangleAlert className="size-4.5" aria-hidden />} title={t("connectDialog.notCompletedTitle")}>
+            {t("connectDialog.notCompletedBody", { error: error ?? t("connectDialog.somethingWrong") })}
+          </Notice>
+          <LinkButton href="https://connect.composio.dev" target="_blank" rel="noreferrer noopener" variant="secondary">
+            <ExternalLink className="size-4" aria-hidden />
+            {t("connectDialog.openComposio")}
+          </LinkButton>
+        </div>
       )}
     </Modal>
   );

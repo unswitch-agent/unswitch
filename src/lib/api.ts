@@ -499,9 +499,10 @@ export const api = {
   draftScheduleFromChat: (chatId: string, signal?: AbortSignal) =>
     apiRequest<ScheduleDraftResult>("POST", `/chats/${encodeURIComponent(chatId)}/schedule-draft`, {}, signal),
 
-  connect: (app: AppId, opts?: { addAnother?: boolean; alias?: string }) =>
+  connect: (app: AppId, opts?: { addAnother?: boolean; reinitiate?: boolean; alias?: string }) =>
     apiRequest<{ connection?: Connection; redirectUrl?: string; viaDashboard?: boolean }>("POST", `/connections/${encodeURIComponent(app)}/connect`, {
       addAnother: opts?.addAnother,
+      reinitiate: opts?.reinitiate,
       alias: opts?.alias,
     }),
   connectDirect: (app: AppId, input: DirectConnectInput) =>

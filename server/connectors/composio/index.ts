@@ -730,9 +730,9 @@ export function composioSpecs(userId: string, offered: Awaited<ReturnType<typeof
         (tool.name === "COMPOSIO_MULTI_EXECUTE_TOOL"
           ? cleanComposioResponse(rawResult.text, rawResult.structured)
           : rawResult);
-      const links = tool.name === "COMPOSIO_MANAGE_CONNECTIONS" ? consentLinks(structured ?? text, appNames) : [];
+      const links = tool.name === "COMPOSIO_MANAGE_CONNECTIONS" ? consentLinks([structured, text], appNames) : [];
       if (tool.name === "COMPOSIO_MANAGE_CONNECTIONS" || tool.name === "COMPOSIO_WAIT_FOR_CONNECTIONS") {
-        applyConnectionStates(ctx.userId, structured ?? text);
+        applyConnectionStates(ctx.userId, structured, text);
       }
       if (tool.name === "COMPOSIO_SEARCH_TOOLS" || tool.name === "COMPOSIO_MANAGE_CONNECTIONS" || tool.name === "COMPOSIO_WAIT_FOR_CONNECTIONS") {
         observeBuiltInAccountHandles(ctx.userId, rawResult.structured, rawResult.text);

@@ -12,7 +12,6 @@ import { invalidatePendingSends, permissionRevision } from "../../security/permi
 import { clearOtherAppsOnSignOut } from "../access.ts";
 import { resetComposioDisclosurePolicy } from "./policy.ts";
 import { appForSlug, isBuiltInToolkit, TOOLKIT, validToolkit } from "./toolkits.ts";
-import { parseJson } from "../review-card.ts";
 import { callComposioTool, listComposioTools } from "./client.ts";
 import { CONNECT_DASHBOARD } from "./oauth.ts";
 import { asRecord } from "../../../shared/record.ts";
@@ -23,11 +22,13 @@ import {
   cleanString,
   consentLinks,
   extractJsonPayload,
+  extractResponseError,
   hasRealError,
   listArgsFor,
   manageArgs,
   PROFILE_KEYS,
   STATUS_WORDS,
+  supportsReinitiate,
 } from "./tool-response.ts";
 import { resetObservedOtherAppsForUser } from "./other-apps-status.ts";
 export { DEFAULT_ACCOUNT_LABEL, formatAccountLabel, summarizeAccounts } from "./account-labels.ts";
@@ -55,14 +56,43 @@ export {
   startConnectOtherApp,
 } from "./other-apps-status.ts";
 
-const NESTED_LIST_KEYS = new Set(["connected_accounts", "connectedAccounts", "accounts", "connections", "items"]);
-const HANDLE_LIST_KEYS = new Set([
-  ...NESTED_LIST_KEYS,
+const NESTED_LIST_KEYS = new Set([
+  "connected_accounts",
+  "connectedAccounts",
+  "accounts",
+  "connections",
+  "items",
   "active_connections",
   "activeConnections",
   "active_accounts",
   "activeAccounts",
 ]);
+const HANDLE_LIST_KEYS = NESTED_LIST_KEYS;
+const SINGLE_CONNECTION_KEYS = new Set([
+  "active_connection",
+  "activeConnection",
+  "connected_account",
+  "connectedAccount",
+  "connection",
+]);
+const STRINGIFIED_JSON_KEYS = new Set(["result", "output", "text", "body", "content", "payload", "data"]);
+const TOOLKIT_CONTAINER_KEYS = new Set([
+  "results",
+  "toolkits",
+  "toolkit_connection_statuses",
+  "toolkitConnectionStatuses",
+  "connection_statuses",
+  "connectionStatuses",
+  "toolkit_statuses",
+  "toolkitStatuses",
+]);
+const ACTIVE_STATUS_RE = /^(active|connected|enabled|success|already_active|already_connected|authorized|authenticated|ready|completed)$/i;
+const ATTENTION_STATUS_RE = /^(expired|revoked|needs?_?reauth|attention|invalid)$/i;
+const INACTIVE_STATUS_RE = /^(inactive|disconnected|not_connected|disabled|pending|initiated|failed|error)$/i;
+const INITIATION_STATUS_RE = /^(pending|initiated)$/i;
+const STATUS_MSG_NEGATIVE_RE = /\b(?:no active connection|not connected|no connection|disconnected|call composio_manage_connections)\b/i;
+const STATUS_MSG_ATTENTION_RE = /\b(?:expired|revoked|needs?[-_\s]*reauth|re-?authenticate)\b/i;
+const STATUS_MSG_POSITIVE_RE = /\b(?:active connection|already connected|already active|is connected|has active connection|\d+\s+active connections?)\b/i;
 const GENERIC_HANDLE_WORDS = new Set(["me", "default", "primary"]);
 const ALL_CAPS_TOOL_SLUG_RE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
 const MAX_PROVIDER_ALIASES = 8;
@@ -92,20 +122,80 @@ interface SeenApp {
   fallbackActive: boolean;
 }
 
+function parseStatusMessage(rawMessage: unknown): ConnectedAccount["status"] | undefined {
+  const msg = cleanString(rawMessage);
+  if (!msg) return undefined;
+  if (STATUS_MSG_NEGATIVE_RE.test(msg)) return "inactive";
+  if (STATUS_MSG_ATTENTION_RE.test(msg)) return "needs-attention";
+  if (STATUS_MSG_POSITIVE_RE.test(msg)) return "active";
+  return undefined;
+}
+
+function parseActiveCount(record: Record<string, unknown>): ConnectedAccount["status"] | undefined {
+  const count = [
+    record.active_connection_count,
+    record.active_connections_count,
+    record.activeConnectionCount,
+    record.activeConnectionsCount,
+    record.active_account_count,
+    record.activeAccountCount,
+  ].find((v): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0);
+  if (count === undefined) return undefined;
+  return count > 0 ? "active" : "inactive";
+}
+
+function hasExplicitBooleanFlag(record: Record<string, unknown>): boolean {
+  return [
+    record.has_active_connection,
+    record.hasActiveConnection,
+    record.is_active,
+    record.isActive,
+    record.active,
+    record.connected,
+    record.is_connected,
+    record.isConnected,
+  ].some((v) => typeof v === "boolean");
+}
+
+function isPendingInitiationRecord(record: Record<string, unknown>): boolean {
+  if (hasExplicitBooleanFlag(record)) return false;
+  const rawStatus = [record.status, record.connection_status, record.connectionStatus, record.state].find((v): v is string => typeof v === "string");
+  if (!rawStatus || !INITIATION_STATUS_RE.test(rawStatus.trim())) return false;
+  return Boolean(cleanString(record.redirect_url) ?? cleanString(record.redirectUrl));
+}
+
 function parseAccountStatus(record: Record<string, unknown>): ConnectedAccount["status"] | undefined {
-  const flag = [record.has_active_connection, record.is_active, record.active, record.connected].find((v): v is boolean => typeof v === "boolean");
+  const flag = [
+    record.has_active_connection,
+    record.hasActiveConnection,
+    record.is_active,
+    record.isActive,
+    record.active,
+    record.connected,
+    record.is_connected,
+    record.isConnected,
+  ].find((v): v is boolean => typeof v === "boolean");
   const rawStatus = [record.status, record.connection_status, record.connectionStatus, record.state].find((v): v is string => typeof v === "string");
   if (flag !== undefined) {
     if (flag) return "active";
-    if (rawStatus && /^(expired|revoked|needs?_?reauth|attention|invalid)$/i.test(rawStatus.trim())) return "needs-attention";
+    if (rawStatus && ATTENTION_STATUS_RE.test(rawStatus.trim())) return "needs-attention";
     return "inactive";
   }
   if (rawStatus !== undefined) {
     const trimmed = rawStatus.trim();
-    if (/^(active|connected|enabled|success)$/i.test(trimmed)) return "active";
-    if (/^(expired|revoked|needs?_?reauth|attention|invalid)$/i.test(trimmed)) return "needs-attention";
-    return "inactive";
+    if (ACTIVE_STATUS_RE.test(trimmed)) return "active";
+    if (ATTENTION_STATUS_RE.test(trimmed)) return "needs-attention";
+    if (INACTIVE_STATUS_RE.test(trimmed)) return "inactive";
   }
+  const countStatus = parseActiveCount(record);
+  if (countStatus !== undefined) return countStatus;
+  const msgStatus = parseStatusMessage(record.status_message) ?? parseStatusMessage(record.statusMessage) ?? parseStatusMessage(record.message);
+  if (msgStatus !== undefined) return msgStatus;
+  const hasRedirect = Boolean(cleanString(record.redirect_url) ?? cleanString(record.redirectUrl));
+  const activeAccountId = [record.connected_account_id, record.connectedAccountId, record.active_connection_id]
+    .map(cleanString)
+    .find(Boolean);
+  if (!hasRedirect && activeAccountId) return "active";
   return undefined;
 }
 
@@ -298,11 +388,62 @@ function mergeAccounts(
 }
 
 /** Reads per-app and per-account status out of a Composio result and updates both Connections and dependent Skills. */
-export function applyConnectionStates(userId: string, value: unknown): string[] {
-  return reconcileConnectionStates(userId, value);
+export function applyConnectionStates(userId: string, value: unknown, text?: string): string[] {
+  return reconcileConnectionStates(userId, value, text ? { text } : undefined);
 }
 
-function reconcileConnectionStates(userId: string, value: unknown, enrollingApp?: AppId): string[] {
+function payloadHasExplicitToolkit(roots: readonly unknown[], knownToolkits?: readonly string[]): boolean {
+  let found = false;
+  const scan = (node: unknown, underContainer = false, depth = 0) => {
+    if (found || depth > 10 || !node) return;
+    if (typeof node === "string") {
+      if (node.includes("{") || node.includes("[")) {
+        const parsed = extractJsonPayload(node);
+        if (parsed && typeof parsed === "object") scan(parsed, underContainer, depth + 1);
+      }
+      return;
+    }
+    if (Array.isArray(node)) {
+      for (const item of node) scan(item, underContainer, depth + 1);
+      return;
+    }
+    const rec = asRecord(node);
+    if (!rec) return;
+    const toolkitObj = asRecord(rec.toolkit);
+    for (const raw of [rec.toolkit, toolkitObj?.slug, toolkitObj?.name, rec.toolkit_slug, rec.toolkitSlug, rec.appName, rec.app_name, rec.slug, rec.app]) {
+      const cleaned = cleanString(raw);
+      if (cleaned && (appForSlug(cleaned, knownToolkits) || validToolkit(cleaned.toLowerCase()))) {
+        found = true;
+        return;
+      }
+    }
+    for (const [k, child] of Object.entries(rec)) {
+      if (PROFILE_KEYS.has(k)) continue;
+      if (underContainer && child && typeof child === "object" && !Array.isArray(child)) {
+        const lowerKey = k.toLowerCase();
+        if (appForSlug(k, knownToolkits) || validToolkit(lowerKey)) {
+          found = true;
+          return;
+        }
+      }
+      if (typeof child === "string" && STRINGIFIED_JSON_KEYS.has(k) && (child.includes("{") || child.includes("["))) {
+        const parsed = extractJsonPayload(child);
+        if (parsed && typeof parsed === "object") scan(parsed, TOOLKIT_CONTAINER_KEYS.has(k), depth + 1);
+        continue;
+      }
+      scan(child, TOOLKIT_CONTAINER_KEYS.has(k), depth + 1);
+    }
+  };
+  for (const root of roots) scan(root);
+  return found;
+}
+
+function reconcileConnectionStates(
+  userId: string,
+  value: unknown,
+  options?: { text?: string; enrollingApp?: AppId; fallbackApp?: AppId },
+): string[] {
+  const enrollingApp = options?.enrollingApp;
   const state = user(userId);
   let newToolkits = false;
   const seen = new Map<AppId, SeenApp>();
@@ -315,9 +456,27 @@ function reconcileConnectionStates(userId: string, value: unknown, enrollingApp?
     return entry;
   };
 
-  const visit = (node: unknown, key?: string, inheritedApp?: AppId, inList = false) => {
+  const visit = (node: unknown, key?: string, inheritedApp?: AppId, inList = false, containerKey?: string, depth = 0) => {
+    if (depth > 12) return;
+    if (typeof node === "string") {
+      if (inheritedApp && inList && containerKey && containerKey.toLowerCase().includes("active")) {
+        const cleaned = cleanString(node);
+        if (cleaned && COMPOSIO_ACCOUNT_ID_RE.test(cleaned)) {
+          const entry = ensure(inheritedApp);
+          entry.hasExplicitList = true;
+          upsertParsed(entry.accounts, {
+            id: cleaned,
+            composioId: cleaned,
+            label: DEFAULT_ACCOUNT_LABEL,
+            status: "active",
+            hasIdentity: true,
+          });
+        }
+      }
+      return;
+    }
     if (Array.isArray(node)) {
-      for (const item of node) visit(item, undefined, inheritedApp, true);
+      for (const item of node) visit(item, undefined, inheritedApp, true, containerKey, depth + 1);
       return;
     }
     if (!node || typeof node !== "object") return;
@@ -346,54 +505,87 @@ function reconcileConnectionStates(userId: string, value: unknown, enrollingApp?
     const app = ownSlug ? appForSlug(ownSlug, state.knownComposioToolkits) : providerToolkit ? undefined : inheritedApp;
 
     const listEntries = Object.entries(record).filter(([k, child]) => NESTED_LIST_KEYS.has(k) && Array.isArray(child));
-    const status = app ? parseAccountStatus(record) : undefined;
+    const hasRedirect = Boolean(cleanString(record.redirect_url) ?? cleanString(record.redirectUrl));
+    const inActiveContainer = Boolean(containerKey && containerKey.toLowerCase().includes("active"));
+    let status = app ? parseAccountStatus(record) : undefined;
+    if (app && status === undefined && inActiveContainer && !hasRedirect) {
+      const probe = extractAccount(record, app, "active");
+      if (probe.hasIdentity) status = "active";
+    }
 
     if (app && listEntries.length > 0) {
       const entry = ensure(app);
       entry.hasExplicitList = true;
       const beforeCount = entry.accounts.length;
-      for (const [k, child] of listEntries) visit(child, k, app, true);
+      for (const [k, child] of listEntries) visit(child, k, app, true, k, depth + 1);
       if (entry.accounts.length === beforeCount && status !== undefined) {
         if (status === "active") {
           entry.fallbackActive = true;
           const parsed = extractAccount(record, app, status);
           if (parsed.hasIdentity) upsertParsed(entry.accounts, parsed);
-        } else if (status === "inactive") {
+        } else if (status === "inactive" && !isPendingInitiationRecord(record)) {
           entry.explicitInactive = true;
         }
       }
       for (const [k, child] of Object.entries(record)) {
         if (NESTED_LIST_KEYS.has(k) || PROFILE_KEYS.has(k)) continue;
-        visit(child, k, app, false);
+        if (typeof child === "string" && STRINGIFIED_JSON_KEYS.has(k) && (child.includes("{") || child.includes("["))) {
+          const parsed = extractJsonPayload(child);
+          if (parsed && typeof parsed === "object") visit(parsed, undefined, app, false, undefined, depth + 1);
+          continue;
+        }
+        visit(child, k, app, false, SINGLE_CONNECTION_KEYS.has(k) ? k : undefined, depth + 1);
       }
       return;
     }
 
     if (app && status !== undefined) {
-      const entry = ensure(app);
-      const parsed = extractAccount(record, app, status);
-      if (inList) {
-        entry.hasExplicitList = true;
-        upsertParsed(entry.accounts, parsed);
-      } else if (parsed.hasIdentity) {
-        upsertParsed(entry.accounts, parsed);
-      } else if (status === "active") {
-        entry.fallbackActive = true;
-      } else if (status === "inactive") {
-        entry.explicitInactive = true;
+      if (status === "inactive" && !inList && isPendingInitiationRecord(record)) {
+        // An in-flight OAuth initiation does not invalidate existing active accounts.
       } else {
-        upsertParsed(entry.accounts, parsed);
+        const entry = ensure(app);
+        const parsed = extractAccount(record, app, status);
+        if (inList) {
+          entry.hasExplicitList = true;
+          upsertParsed(entry.accounts, parsed);
+        } else if (parsed.hasIdentity) {
+          upsertParsed(entry.accounts, parsed);
+        } else if (status === "active") {
+          entry.fallbackActive = true;
+        } else if (status === "inactive") {
+          entry.explicitInactive = true;
+        } else {
+          upsertParsed(entry.accounts, parsed);
+        }
       }
     }
 
     for (const [k, child] of Object.entries(record)) {
       if (PROFILE_KEYS.has(k)) continue;
-      visit(child, k, app, false);
+      if (typeof child === "string" && STRINGIFIED_JSON_KEYS.has(k) && (child.includes("{") || child.includes("["))) {
+        const parsed = extractJsonPayload(child);
+        if (parsed && typeof parsed === "object") visit(parsed, undefined, app, false, undefined, depth + 1);
+        continue;
+      }
+      visit(child, k, app, false, SINGLE_CONNECTION_KEYS.has(k) ? k : undefined, depth + 1);
     }
   };
 
-  const parsedValue = typeof value === "string" ? parseJson(value) : value;
-  visit(parsedValue);
+  const roots: unknown[] = [];
+  const primary = value !== undefined && value !== null ? extractJsonPayload(value) : undefined;
+  if (primary && typeof primary === "object") roots.push(primary);
+  if (options?.text) {
+    const fromText = extractJsonPayload(options.text);
+    if (fromText && typeof fromText === "object") {
+      const sameAsPrimary = primary !== undefined && JSON.stringify(primary) === JSON.stringify(fromText);
+      if (!sameAsPrimary) roots.push(fromText);
+    }
+  }
+  const singleFallbackApp =
+    options?.fallbackApp && !payloadHasExplicitToolkit(roots, state.knownComposioToolkits)
+      ? options.fallbackApp
+      : undefined;
+  for (const root of roots) visit(root, undefined, singleFallbackApp, false, undefined, 0);
 
   const newlyReady: string[] = [];
   for (const conn of state.connections) {
@@ -440,7 +632,10 @@ function reconcileConnectionStates(userId: string, value: unknown, enrollingApp?
     }
     refreshAccountLabels(conn, state.settings.locale);
   }
-  const handlesUpdated = parsedValue ? correlateBuiltInHandles(userId, parsedValue) : false;
+  let handlesUpdated = false;
+  for (const root of roots) {
+    if (correlateBuiltInHandles(userId, root)) handlesUpdated = true;
+  }
   if (newToolkits && !seen.size && !handlesUpdated) save();
   if (seen.size) {
     emit(userId, { type: "connections", connections: state.connections });
@@ -724,11 +919,15 @@ export async function syncConnect(userId: string, options?: { force?: boolean; a
   const manage = (await listComposioTools()).find((t) => t.name === "COMPOSIO_MANAGE_CONNECTIONS");
   if (!manage || isResetting() || !isCurrent()) return;
   const requestedToolkit = options?.app ? TOOLKIT[options.app] : undefined;
-  const args = listArgs(manage) ?? (requestedToolkit ? manageArgs(manage, [requestedToolkit]) : null);
+  const explicitList = listArgs(manage);
+  const args = explicitList ?? (requestedToolkit ? manageArgs(manage, [requestedToolkit]) : null);
   if (!args) return;
   const { structured, text } = await callComposioTool(manage.name, args);
   if (isResetting() || !isCurrent()) return;
-  applyConnectionStates(userId, structured ?? text);
+  reconcileConnectionStates(userId, structured, {
+    text,
+    fallbackApp: !explicitList && options?.app ? options.app : undefined,
+  });
   const protectedApps = installedWebConnectors(state.connections).map((c) => c.app);
   if (protectedApps.length) {
     await getBrokerClient().call("web.protectConnectors", { apps: protectedApps }).catch(() => undefined);
@@ -769,19 +968,20 @@ async function watchConnection(userId: string, app: AppId, target?: WatchTarget)
     try {
       const { structured, text } = await callComposioTool(wait.name, manageArgs(wait, [toolkit]));
       if (stale()) return;
-      applyConnectionStates(userId, structured ?? text);
+      reconcileConnectionStates(userId, structured, { text, fallbackApp: app });
     } catch {
       // Fall through to one direct check.
     }
-  }
-  if (!stale() && !isDone() && manage) {
-    try {
-      const checkArgs = listArgs(manage) ?? manageArgs(manage, [toolkit]);
-      const { structured, text } = await callComposioTool(manage.name, checkArgs);
-      if (stale()) return;
-      applyConnectionStates(userId, structured ?? text);
-    } catch {
-      // The person can click "I have finished" to check again.
+    if (!stale() && !isDone() && manage) {
+      try {
+        const explicitList = listArgs(manage);
+        const checkArgs = explicitList ?? manageArgs(manage, [toolkit]);
+        const { structured, text } = await callComposioTool(manage.name, checkArgs);
+        if (stale()) return;
+        reconcileConnectionStates(userId, structured, { text, fallbackApp: !explicitList ? app : undefined });
+      } catch {
+        // The person can click "I have finished" to check again.
+      }
     }
   }
   if (!stale() && isDone()) for (const handler of readyHandlers) handler(userId, app);
@@ -804,26 +1004,69 @@ export async function startConnectApp(
   const beforeKeys = new Set(beforeActive.map((a) => a.composioId ?? a.id));
 
   const alias = cleanAlias(options?.alias);
-  const { structured, text } = await callComposioTool(manage.name, manageArgs(manage, [toolkit], options));
-  const links = consentLinks(structured ?? text, new Map(state.connections.map((c) => [c.app, c.name])));
-  if (conn && (links.length || options?.addAnother)) installConnection(conn);
-  if (alias) pendingAliases.set(`${userId}:${app}`, { alias, at: Date.now() });
-  reconcileConnectionStates(userId, structured ?? text, app);
-  if (links[0]) {
-    void watchConnection(userId, app, options?.addAnother ? { addAnother: true, beforeCount, beforeKeys } : undefined).catch(() => undefined);
-    return { redirectUrl: links[0].url };
-  }
-
-  if (options?.addAnother) {
+  const appNames = new Map(state.connections.map((c) => [c.app, c.name]));
+  const isActiveConn = () =>
+    Boolean(
+      conn &&
+        !conn.uninstalled &&
+        !conn.disconnected &&
+        (conn.state === "ready" || conn.accounts?.some((a) => a.status === "active")),
+    );
+  const addedAnotherAccount = () => {
     const afterActive = (user(userId).connections.find((c) => c.app === app)?.accounts ?? []).filter((a) => a.status === "active");
-    const added = afterActive.length > beforeCount || afterActive.some((a) => !beforeKeys.has(a.composioId ?? a.id));
-    if (added) return { redirectUrl: "" };
-    return { redirectUrl: CONNECT_DASHBOARD, viaDashboard: true };
-  }
+    return afterActive.length > beforeCount || afterActive.some((a) => !beforeKeys.has(a.composioId ?? a.id));
+  };
 
-  if (conn && !conn.uninstalled && !conn.disconnected && (conn.state === "ready" || conn.accounts?.some(a => a.status === "active"))) return { redirectUrl: "" };
-  pendingAliases.delete(`${userId}:${app}`);
-  throw new Error("Composio did not return a sign-in page for this app. You can connect it from your Composio account instead.");
+  const inspectAttempt = (
+    res: { structured: unknown; text: string },
+    reinitiated: boolean,
+  ): { done?: { redirectUrl: string; viaDashboard?: boolean }; responseErr?: string } => {
+    const links = consentLinks([res.structured, res.text], appNames);
+    const link = links.find((l) => l.app === app) ?? links[0];
+    const responseErr = extractResponseError(res.structured) ?? (res.text ? extractResponseError(res.text) : undefined);
+    if (alias) pendingAliases.set(`${userId}:${app}`, { alias, at: Date.now() });
+    reconcileConnectionStates(userId, res.structured, { text: res.text, enrollingApp: app, fallbackApp: app });
+
+    if (!options?.addAnother && (!reinitiated || !link) && isActiveConn()) {
+      return { done: { redirectUrl: "" } };
+    }
+    if (link) {
+      if (conn) installConnection(conn, state);
+      void watchConnection(userId, app, options?.addAnother ? { addAnother: true, beforeCount, beforeKeys } : undefined).catch(() => undefined);
+      return { done: { redirectUrl: link.url } };
+    }
+    if (options?.addAnother && addedAnotherAccount()) {
+      return { done: { redirectUrl: "" } };
+    }
+    return { responseErr };
+  };
+
+  try {
+    const first = await callComposioTool(manage.name, manageArgs(manage, [toolkit], options));
+    const firstOutcome = inspectAttempt(first, Boolean(options?.reinitiate));
+    if (firstOutcome.done) return firstOutcome.done;
+    if (firstOutcome.responseErr) {
+      pendingAliases.delete(`${userId}:${app}`);
+      throw new Error(firstOutcome.responseErr);
+    }
+
+    if (!options?.addAnother && !options?.reinitiate && supportsReinitiate(manage)) {
+      const retry = await callComposioTool(manage.name, manageArgs(manage, [toolkit], { ...options, reinitiate: true }));
+      const retryOutcome = inspectAttempt(retry, true);
+      if (retryOutcome.done) return retryOutcome.done;
+      if (retryOutcome.responseErr) {
+        pendingAliases.delete(`${userId}:${app}`);
+        throw new Error(retryOutcome.responseErr);
+      }
+    }
+
+    if (conn) installConnection(conn, state);
+    void watchConnection(userId, app, options?.addAnother ? { addAnother: true, beforeCount, beforeKeys } : undefined).catch(() => undefined);
+    return { redirectUrl: CONNECT_DASHBOARD, viaDashboard: true };
+  } catch (err) {
+    pendingAliases.delete(`${userId}:${app}`);
+    throw err;
+  }
 }
 
 /** Updates the human-friendly label/alias on one connected account so the user and assistant can distinguish accounts. */
