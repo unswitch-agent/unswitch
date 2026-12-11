@@ -1,0 +1,89 @@
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: codeql-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: actions
+            build-mode: none
+            os: ubuntu-latest
+          - language: c-cpp
+            build-mode: none
+            os: ubuntu-latest
+          - language: csharp
+            build-mode: none
+            os: ubuntu-latest
+          - language: javascript-typescript
+            build-mode: none
+            os: ubuntu-latest
+          - language: python
+            build-mode: none
+            os: ubuntu-latest
+          - language: swift
+            build-mode: manual
+            os: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+
+      # CodeQL's Swift extractor requires tracing a build, and Unswitch compiles its macOS
+      # binaries directly with swiftc rather than via Xcode or SwiftPM.
+      - name: Build native macOS Swift binaries
+        if: matrix.language == 'swift'
+        shell: bash
+        run: |
+          set -euo pipefail
+          swift_target="arm64-apple-macos14.0"
+          if [ "$(uname -m)" = "x86_64" ]; then
+            swift_target="x86_64-apple-macos14.0"
+          fi
+          swiftc -O -target "$swift_target" \
+            -o "$RUNNER_TEMP/Unswitch" \
+            packaging/mac/Launcher.swift \
+            packaging/mac/LauncherProof.swift \
+            -framework AppKit -framework ApplicationServices
+          swiftc -O -target "$swift_target" \
+            plugins/fastforward/native/*.swift \
+            -o "$RUNNER_TEMP/unswitch-observer" \
+            -framework AppKit -framework ApplicationServices -framework ScreenCaptureKit \
+            -framework Vision -framework Carbon -framework CoreImage -framework ImageIO
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: "/language:${{ matrix.language }}"
