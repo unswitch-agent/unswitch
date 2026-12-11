@@ -18,9 +18,11 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { type Duplex, duplexPair } from "node:stream";
+import { EventEmitter } from "node:events";
+import { type Duplex, duplexPair, PassThrough } from "node:stream";
 import test from "node:test";
-import { BrokerClient } from "../server/broker/client.ts";
+import { BrokerChildHandle, BrokerClient } from "../server/broker/client.ts";
+import { consumeGuestGreeting } from "../server/guest/launch.ts";
 import { isMacCiWithoutHvf } from "./helpers/mac-hvf.ts";
 import { assertPinnedOrigin, PINNED_ORIGINS } from "../server/security/http-gateway.ts";
 import { BrokerServer } from "../server/broker/service.ts";
@@ -684,6 +686,73 @@ function attachedClient(broker: BrokerServer): BrokerClient {
   return new BrokerClient(clientEnd);
 }
 
+test("BrokerChildHandle drains active flowing stdout before emitting close without deadlocking unlistened stderr", async () => {
+  const [peer, clientEnd] = duplexPair();
+  const client = new BrokerClient(clientEnd);
+  try {
+    const handle = new BrokerChildHandle(client, "ch_drain_test", 4242);
+    // Buffer stdout before attaching the listener (so resume runs on nextTick) and leave stderr unlistened.
+    handle._pushData("stdout", Buffer.from('["fixture"]\n').toString("base64"));
+    handle._pushData("stderr", Buffer.from("ignored stderr\n").toString("base64"));
+    const events: string[] = [];
+    let output = "";
+    handle.stdout.on("data", (chunk: Buffer) => {
+      output += chunk.toString("utf8");
+      events.push("data");
+    });
+    handle.once("exit", () => events.push("exit"));
+    const closed = new Promise<number | null>((resolve) => {
+      handle.once("close", (code: number | null) => {
+        events.push("close");
+        resolve(code);
+      });
+    });
+    handle._handleExit(0, null);
+    // Repeated _handleExit calls (e.g. broker disconnect after exit) must be idempotent.
+    handle._handleExit(1, "SIGTERM");
+    assert.equal(await closed, 0);
+    assert.equal(output, '["fixture"]\n');
+    assert.ok(events.indexOf("data") < events.indexOf("close"), `Expected data before close, got ${JSON.stringify(events)}`);
+  } finally {
+    client.close();
+    peer.destroy();
+  }
+});
+
+test("consumeGuestGreeting handles split greeting chunks, preserves trailing payload bytes, and rejects invalid/truncated streams", async () => {
+  const stream = new PassThrough();
+  const lifecycle = new EventEmitter();
+  const done = consumeGuestGreeting(stream, lifecycle, new AbortController().signal);
+  stream.write(Buffer.from("UNSWITCH-"));
+  stream.write(Buffer.from('GUEST/1\n{"ok":true}\n'));
+  await done;
+  let rest = "";
+  const ended = new Promise<void>((resolve) => {
+    stream.on("data", (chunk: Buffer) => { rest += chunk.toString("utf8"); });
+    stream.resume();
+    stream.once("end", () => resolve());
+  });
+  stream.write(Buffer.from('{"next":2}\n'));
+  stream.end();
+  await ended;
+  assert.equal(rest, '{"ok":true}\n{"next":2}\n');
+
+  const badStream = new PassThrough();
+  const bad = consumeGuestGreeting(badStream, new EventEmitter(), new AbortController().signal);
+  badStream.write(Buffer.from("WRONG-PROTOCOL/99\n"));
+  await assert.rejects(bad, /Unexpected guest protocol/);
+
+  const shortStream = new PassThrough();
+  const shortRes = consumeGuestGreeting(shortStream, new EventEmitter(), new AbortController().signal);
+  shortStream.end(Buffer.from("UNSWITCH-"));
+  await assert.rejects(shortRes, /Unexpected guest protocol/);
+
+  const emptyStream = new PassThrough();
+  const emptyRes = consumeGuestGreeting(emptyStream, new EventEmitter(), new AbortController().signal);
+  emptyStream.end();
+  await assert.rejects(emptyRes, /could not start/);
+});
+
 if (process.platform === "linux" || process.platform === "darwin") test("offline MCP exchanges stdio in a private Linux guest", { timeout: 120_000 }, async t => {
   if (isMacCiWithoutHvf()) {
     t.skip("Virtualized macOS CI runner does not expose nested Hypervisor.framework (HVF)");
@@ -701,14 +770,27 @@ if (process.platform === "linux" || process.platform === "darwin") test("offline
     const port = (listener.address() as {port: number}).port;
     const script = `
       const fs = require("node:fs"), net = require("node:net");
-      process.stdin.once("data", data => {
-        fs.writeFileSync("/work/echo", data);
+      let input = "";
+      process.stdin.setEncoding("utf8");
+      process.stdin.on("data", chunk => {
+        input += chunk;
+        const nl = input.indexOf("\\n");
+        if (nl === -1) return;
+        const line = input.slice(0, nl + 1);
+        process.stdin.destroy();
+        fs.writeFileSync("/work/echo", line);
         const socket = net.connect(+process.argv[2], "127.0.0.1");
-        socket.on("connect", () => process.exit(2));
+        socket.on("connect", () => {
+          process.stdout.write(JSON.stringify({ error: "unexpected_connect" }) + "\\n");
+          socket.destroy();
+        });
         socket.on("error", error => {
-          if (!["EACCES","EPERM","ECONNREFUSED","ENETUNREACH"].includes(error.code)) process.exit(3);
+          if (!["EACCES","EPERM","ECONNREFUSED","ENETUNREACH"].includes(error.code)) {
+            process.stdout.write(JSON.stringify({ error: error.code ?? String(error) }) + "\\n");
+            return;
+          }
           process.stdout.write(JSON.stringify([fs.readFileSync("/work/echo","utf8"), fs.existsSync(process.argv[1]),
-            fs.existsSync("/etc/passwd"), process.env.MCP_TEST_KEY ?? null]) + "\\n", () => process.exit(0));
+            fs.existsSync("/etc/passwd"), process.env.MCP_TEST_KEY ?? null]) + "\\n");
         });
       });
     `;
@@ -719,7 +801,8 @@ if (process.platform === "linux" || process.platform === "darwin") test("offline
     child.stderr.on("data", data => { errors += data; });
     const done = new Promise(resolve => child.once("close", resolve));
     child.stdin.write("fixture request\n");
-    assert.equal(await done, 0, errors);
+    assert.equal(await done, 0, JSON.stringify({ output, errors }));
+    assert.ok(output.trim().length > 0, `Expected JSON output from guest stdio MCP; got output=${JSON.stringify(output)} errors=${JSON.stringify(errors)}`);
     assert.deepEqual(JSON.parse(output), ["fixture request\n", false, true, null]);
   } finally {
     listener.close();
