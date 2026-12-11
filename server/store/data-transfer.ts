@@ -55,9 +55,10 @@ export const EXPORT_ARCHIVE_FORMAT = "unswitch-export";
 export const EXPORT_ARCHIVE_VERSION = 1;
 
 const MAX_ARCHIVE_ENTRIES = 10_000;
-const MAX_TOTAL_UNCOMPRESSED_BYTES = 512 * 1024 * 1024;
+const MAX_TOTAL_UNCOMPRESSED_BYTES = 1024 * 1024 * 1024;
 const MAX_MANIFEST_BYTES = 128 * 1024;
-const MAX_DATA_JSON_BYTES = 32 * 1024 * 1024;
+const MAX_DATA_JSON_BYTES = 128 * 1024 * 1024;
+const MAX_IMPORT_AUDIO_BYTES = 256 * 1024 * 1024;
 const MAX_IMPORT_NOTES = 2_000;
 const ALREADY_COMPRESSED_MIME_RE = /^(?:audio\/mpeg|image\/(?:jpeg|png|webp|gif|avif|heic)|video\/|application\/(?:zip|gzip|pdf|vnd\.openxmlformats-))/i;
 
@@ -273,7 +274,8 @@ function entryByteLimitForPath(path: string): number {
   if (path === "manifest.json") return MAX_MANIFEST_BYTES;
   if (path.startsWith("data/") && path.endsWith(".json")) return MAX_DATA_JSON_BYTES;
   if (path.startsWith("notes/")) return MAX_NOTE_BYTES;
-  if (path.startsWith("files/") || path.startsWith("audio/")) return MAX_CONNECTOR_FILE_BYTES;
+  if (path.startsWith("files/")) return MAX_CONNECTOR_FILE_BYTES;
+  if (path.startsWith("audio/")) return MAX_IMPORT_AUDIO_BYTES;
   return 0;
 }
 
@@ -308,7 +310,7 @@ export async function importUserDataZip(userId: string, zipBytes: Buffer): Promi
     entries = readZipArchive(zipBytes, {
       maxZipBytes: MAX_IMPORT_ZIP_BYTES,
       maxEntries: MAX_ARCHIVE_ENTRIES,
-      maxEntryBytes: MAX_CONNECTOR_FILE_BYTES,
+      maxEntryBytes: MAX_IMPORT_AUDIO_BYTES,
       maxTotalUncompressedBytes: MAX_TOTAL_UNCOMPRESSED_BYTES,
       entryByteLimit: entryByteLimitForPath,
     });
@@ -507,8 +509,8 @@ export async function importUserDataZip(userId: string, zipBytes: Buffer): Promi
       for (const fmt of [preferred, fallback] as const) {
         const bin = byPath.get(`audio/${oldId}.${fmt}`);
         if (bin) {
-          if (bin.length > MAX_CONNECTOR_FILE_BYTES) {
-            throw new DataTransferError(`Audio recording "${oldId}" exceeds the 64 MiB limit.`, 413);
+          if (bin.length > MAX_IMPORT_AUDIO_BYTES) {
+            throw new DataTransferError(`Audio recording "${oldId}" exceeds the 256 MiB limit.`, 413);
           }
           audioBytes = { format: fmt, data: bin };
           break;

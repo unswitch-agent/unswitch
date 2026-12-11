@@ -2,7 +2,7 @@
 // audio recordings, and built-in notes gated strictly on Notes not being connected to Obsidian/Notion).
 
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -761,5 +761,78 @@ describe("ZIP export & import routes and data fidelity", () => {
     assert.equal(protoRes.status, 200);
     assert.equal(({} as Record<string, unknown>).polluted, undefined, "Object.prototype must never be polluted");
     assert.equal(user(LOCAL_USER).projects.some((p) => p.name === "Safe Project"), true);
+  });
+
+  it("imports archives larger than MAX_STANDARD_BODY_BYTES (2 MiB) through sessionOnly while still verifying body HMAC", async () => {
+    await cleanWorkspace();
+    const state = user(LOCAL_USER);
+    const chatId = "chat_large_archive_01";
+    state.chats.push({
+      id: chatId,
+      title: "Large Podcast & Attachment Chat",
+      projectId: null,
+      createdAt: 1_700_000_010_000,
+      updatedAt: 1_700_000_011_000,
+      model: null,
+      thinkingEffort: null,
+      pinned: false,
+      memoryPaused: false,
+      running: false,
+      waiting: null,
+      preview: "Large file attached.",
+    });
+    // Use incompressible random bytes (> 3 MiB) so the exported ZIP itself exceeds MAX_STANDARD_BODY_BYTES (2 MiB).
+    const largeAttachment = randomBytes(2_200_000);
+    const largeAudio = randomBytes(1_500_000);
+    const art = storeChatFile(state, chatId, "dataset.bin", "application/octet-stream", largeAttachment, "upload");
+    const audioId = "art_aabbccddeeff0011";
+    writeAudioFile(audioId, "mp3", largeAudio);
+    state.artifacts.unshift({
+      id: audioId,
+      chatId,
+      projectId: null,
+      kind: "audio",
+      title: "Long Episode",
+      createdAt: 1_700_000_012_000,
+      audio: { seconds: 600, bytes: largeAudio.length, format: "mp3", voice: "local", transcript: [] },
+    });
+    flush();
+
+    const exportRes = await browser.request("/api/export", { method: "POST" });
+    assert.equal(exportRes.status, 200);
+    const largeZip = Buffer.from(await exportRes.arrayBuffer());
+    assert.ok(largeZip.length > 3 * 1024 * 1024, `expected export ZIP > 3 MiB, got ${largeZip.length}`);
+
+    await cleanWorkspace();
+
+    // Tampered > 2 MiB body must still fail authenticated body-digest verification with 401.
+    const signedHeaders = await browser.signHeaders("POST", "/api/import", new Uint8Array(largeZip), {
+      "Content-Type": "application/zip",
+      "Content-Length": String(largeZip.length),
+    });
+    const flipped = Buffer.from(largeZip);
+    flipped[flipped.length - 1] ^= 0xff;
+    const tamperedRes = await app.request(`${origin}/api/import`, {
+      method: "POST",
+      headers: signedHeaders,
+      body: new Uint8Array(flipped),
+    });
+    assert.equal(tamperedRes.status, 401);
+
+    // Valid signed > 2 MiB archive must pass sessionOnly + bodyLimit and restore both binary payloads byte-for-byte.
+    const importRes = await browser.request("/api/import", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/zip",
+        "Content-Length": String(largeZip.length),
+      },
+      body: new Uint8Array(largeZip),
+    });
+    assert.equal(importRes.status, 200, await importRes.clone().text());
+    const body = (await importRes.json()) as DataImportResponse;
+    assert.equal(body.imported.chats, 1);
+    assert.equal(body.imported.files, 2);
+    assert.deepEqual(readFileSync(chatFilePath(art.id)), largeAttachment);
+    assert.deepEqual(readFileSync(audioFile(audioId, "mp3")), largeAudio);
   });
 });

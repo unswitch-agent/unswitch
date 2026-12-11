@@ -31,6 +31,7 @@ import {
   hasSessionAsync,
   isCanonicalApiPath,
   isRouteOwnedSignedCommit,
+  isStreamingBinaryUploadRoute,
   loopbackHostOnly,
   noBrowsers,
   sameOriginOnly,
@@ -100,10 +101,7 @@ export function createRuntimeApp(): Hono {
     const pathname = new URL(c.req.url).pathname;
     // Streaming binary upload routes enforce their own bounded stream & concurrency caps directly
     // without buffering the entire body twice via Hono's bodyLimit middleware.
-    if (
-      c.req.method === "POST" &&
-      (/^\/api\/chats\/[^/]+\/files$/.test(pathname) || pathname === "/api/voice/transcribe" || pathname === "/api/import")
-    ) {
+    if (isStreamingBinaryUploadRoute(c.req.method, pathname)) {
       return next();
     }
     const maxSize = pathname === "/api/session" || pathname === "/api/session/prove" ? 16 * 1024 : MAX_STANDARD_BODY_BYTES;

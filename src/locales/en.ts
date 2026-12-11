@@ -1568,7 +1568,7 @@ export const en = {
   "settings.advanced.importDesc": "Restore chats, projects, memory, files, and built-in notes from an export ZIP. External note apps and keys aren't changed.",
   "settings.advanced.importInputLabel": "Choose an export ZIP file",
   "settings.advanced.importEmpty": "That file is empty. Choose an export ZIP file.",
-  "settings.advanced.importTooLarge": "That archive is over 256 MB and cannot be imported.",
+  "settings.advanced.importTooLarge": "That archive is over 512 MB and cannot be imported.",
   "settings.advanced.importModalTitle": "Import data from ZIP?",
   "settings.advanced.importModalDesc": "Adds chats, projects, memory, and files from this backup. Existing items stay; model keys and connections aren't changed.",
   "settings.advanced.importFileLabel": "Selected archive",

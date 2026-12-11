@@ -289,6 +289,15 @@ export function verifiedBody(c: Context, bytes: Uint8Array) {
   return !digest || createHash("sha256").update(bytes).digest("hex") === digest;
 }
 
+export function isStreamingBinaryUploadRoute(method: string, pathname: string): boolean {
+  return (
+    method.toUpperCase() === "POST" &&
+    (pathname === "/api/voice/transcribe" ||
+      /^\/api\/chats\/[^/]+\/files$/.test(pathname) ||
+      pathname === "/api/import")
+  );
+}
+
 export function isRouteOwnedSignedCommit(method: string, pathname: string): boolean {
   const upper = method.toUpperCase();
   if (upper === "POST") {
@@ -692,7 +701,7 @@ export const sessionOnly: MiddlewareHandler = async (c, next) => {
     }
     return refuse(c, 401, `Open ${brandCopy().name} with its own link to continue.`, "no-session");
   }
-  if (verifiedRequests.has(c) && !verifiedBodyAlreadyChecked.has(c) && !(c.req.method === "POST" && (path === "/api/voice/transcribe" || /^\/api\/chats\/[^/]+\/files$/.test(path)))) {
+  if (verifiedRequests.has(c) && !verifiedBodyAlreadyChecked.has(c) && !isStreamingBinaryUploadRoute(c.req.method, path)) {
     let bytes: Buffer | null;
     try {
       bytes = await readBoundedStream(c.req.raw.body, MAX_STANDARD_BODY_BYTES, { idleTimeoutMs: 10_000 });

@@ -1570,7 +1570,7 @@ export const ptBR: Messages = {
   "settings.advanced.importDesc": "Restaure conversas, projetos, memória, arquivos e notas integradas de um ZIP. Apps externos de notas e chaves não mudam.",
   "settings.advanced.importInputLabel": "Escolher arquivo ZIP de exportação",
   "settings.advanced.importEmpty": "Esse arquivo está vazio. Escolha um ZIP de exportação.",
-  "settings.advanced.importTooLarge": "Esse arquivo tem mais de 256 MB e não pode ser importado.",
+  "settings.advanced.importTooLarge": "Esse arquivo tem mais de 512 MB e não pode ser importado.",
   "settings.advanced.importModalTitle": "Importar dados do ZIP?",
   "settings.advanced.importModalDesc": "Adiciona conversas, projetos, memória e arquivos deste backup. Itens atuais ficam; chaves e conexões não mudam.",
   "settings.advanced.importFileLabel": "Arquivo selecionado",

@@ -72,7 +72,7 @@ export interface Bootstrap {
   runtime: RuntimeStatus;
 }
 
-export const MAX_IMPORT_ZIP_BYTES = 256 * 1024 * 1024;
+export const MAX_IMPORT_ZIP_BYTES = 512 * 1024 * 1024;
 
 export interface DataImportSummary {
   chats: number;

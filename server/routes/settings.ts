@@ -169,7 +169,7 @@ settingsRoutes.post("/import", async (c) => {
   if (importInFlight) return c.json({ error: "Another import is already in progress. Try again when it finishes." }, 409);
   const declared = Number(c.req.header("content-length") ?? "");
   if (Number.isFinite(declared) && declared > MAX_IMPORT_ZIP_BYTES) {
-    return c.json({ error: "Import archive exceeds the 256 MiB limit." }, 413);
+    return c.json({ error: "Import archive exceeds the 512 MiB limit." }, 413);
   }
   importInFlight = true;
   try {
@@ -177,7 +177,7 @@ settingsRoutes.post("/import", async (c) => {
       idleTimeoutMs: 30_000,
       totalTimeoutMs: 120_000,
     });
-    if (!data) return c.json({ error: "Import archive exceeds the 256 MiB limit." }, 413);
+    if (!data) return c.json({ error: "Import archive exceeds the 512 MiB limit." }, 413);
     if (!verifiedBody(c, data)) return c.json({ error: "The authenticated request body changed." }, 401);
     if (data.length === 0) return c.json({ error: "Choose a ZIP export file to import." }, 400);
     if (isResetting()) return c.json({ error: "Reset is in progress. Try again when it finishes." }, 409);
