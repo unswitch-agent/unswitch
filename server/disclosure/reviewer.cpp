@@ -2,6 +2,7 @@
 #include "llama.h"
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <cstdio>
 #include <iostream>
 #include <string>
@@ -42,8 +43,11 @@ int main(int argc, char **argv) {
         !append(vocab, tokens, std::string(bytes.data(), size), false) ||
         !append(vocab, tokens, "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n", true)) return 1;
     auto cp = llama_context_default_params();
-    cp.n_ctx = 2048;
-    cp.n_batch = 2048;
+    // Size the KV cache and batch workspace to the tokenized prompt instead of always allocating 2048 tokens.
+    const uint32_t needed = static_cast<uint32_t>(((tokens.size() + 63u) / 64u) * 64u);
+    cp.n_ctx = std::clamp<uint32_t>(needed, 128u, 2048u);
+    cp.n_batch = cp.n_ctx;
+    cp.n_ubatch = cp.n_ctx;
     const auto hw = std::thread::hardware_concurrency();
     const int threads = static_cast<int>(std::clamp(hw == 0 ? 4u : hw, 1u, 8u));
     cp.n_threads = cp.n_threads_batch = threads;

@@ -1,6 +1,7 @@
-# Runs the 63-case bilingual (EN/PT) offline disclosure model qualification in 4 parallel shards
-# only when disclosure reviewer, pinned weights, or qualification files change (or on manual dispatch).
-# Keeps the required macos-latest PR CI job fast (~6-8 min) and free of 30-minute CPU LLM timeouts.
+# Runs the full 63-case bilingual (EN/PT) offline disclosure model qualification in a single
+# macOS job only when disclosure reviewer, pinned weights, or qualification files change (or on
+# manual dispatch). Keeps the required macos-latest PR CI job fast and avoids starving macOS runner
+# concurrency with parallel shards.
 name: Disclosure Model Qualification
 
 on:
@@ -35,63 +36,10 @@ permissions:
   contents: read
 
 jobs:
-  prepare:
-    name: Build or restore disclosure reviewer
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: '22.22.0'
-      - name: Restore offline disclosure reviewer cache
-        id: reviewer-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ${{ runner.temp }}/reviewer.tgz
-          key: disclosure-reviewer-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/disclosure/CMakeLists.txt', 'server/disclosure/reviewer.cpp') }}
-      - name: Install cmake when rebuilding reviewer
-        if: steps.reviewer-cache.outputs.cache-hit != 'true'
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_INSTALL_CLEANUP: "1"
-        run: |
-          set -euo pipefail
-          delay=5
-          for i in 1 2 3; do
-            if brew install cmake; then exit 0; fi
-            if [ "$i" -eq 3 ]; then exit 1; fi
-            sleep "$delay"
-            delay=$((delay * 2))
-          done
-      - name: Build and archive disclosure reviewer
-        if: steps.reviewer-cache.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          npm run build:reviewer
-          tar -czf "$RUNNER_TEMP/reviewer.tgz" -C server/disclosure/build disclosure-reviewer llama.cpp-LICENSE
-      - name: Save offline disclosure reviewer cache
-        if: steps.reviewer-cache.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ${{ runner.temp }}/reviewer.tgz
-          key: disclosure-reviewer-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/disclosure/CMakeLists.txt', 'server/disclosure/reviewer.cpp') }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: disclosure-reviewer-eval
-          path: ${{ runner.temp }}/reviewer.tgz
-          compression-level: 0
-
   qualify:
-    needs: prepare
-    name: Qualify disclosure model (shard ${{ matrix.shard }}/4)
+    name: Qualify disclosure model (EN/PT)
     runs-on: macos-latest
     timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
@@ -101,24 +49,54 @@ jobs:
       - run: npm ci
         env:
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - name: Restore offline disclosure reviewer cache
+        id: reviewer-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          name: disclosure-reviewer-eval
-          path: ${{ runner.temp }}/unswitch-reviewer
-      - run: mkdir -p server/disclosure/build && tar -xzf "$RUNNER_TEMP/unswitch-reviewer/reviewer.tgz" -C server/disclosure/build
+          path: ${{ runner.temp }}/reviewer.tgz
+          key: disclosure-reviewer-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/disclosure/CMakeLists.txt', 'server/disclosure/reviewer.cpp') }}
+      - name: Build or extract offline disclosure reviewer
+        env:
+          REVIEWER_CACHED: ${{ steps.reviewer-cache.outputs.cache-hit }}
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          set -euo pipefail
+          if [ "$REVIEWER_CACHED" = "true" ] && [ -f "$RUNNER_TEMP/reviewer.tgz" ]; then
+            mkdir -p server/disclosure/build
+            tar -xzf "$RUNNER_TEMP/reviewer.tgz" -C server/disclosure/build
+          else
+            if ! command -v cmake >/dev/null 2>&1; then
+              delay=5
+              for i in 1 2 3; do
+                if brew install cmake; then break; fi
+                if [ "$i" -eq 3 ]; then exit 1; fi
+                sleep "$delay"
+                delay=$((delay * 2))
+              done
+            fi
+            npm run build:reviewer
+            tar -czf "$RUNNER_TEMP/reviewer.tgz" -C server/disclosure/build disclosure-reviewer llama.cpp-LICENSE
+          fi
+      - name: Save offline disclosure reviewer cache
+        if: steps.reviewer-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/reviewer.tgz
+          key: disclosure-reviewer-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/disclosure/CMakeLists.txt', 'server/disclosure/reviewer.cpp') }}
       - name: Cache pinned disclosure GGUF weights
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/disclosure.gguf
           key: disclosure-gguf-v1-${{ hashFiles('server/models/pinned.mjs') }}
-      - name: Qualify shard in English and Portuguese
-        env:
-          SHARD_INDEX: ${{ matrix.shard }}
+      - name: Qualify pinned disclosure model in English and Portuguese
         run: |
+          set -euo pipefail
           revision=$(node --input-type=module -e "import { PINNED } from './server/models/pinned.mjs'; console.log(PINNED['unsloth/Qwen3.5-4B-GGUF'].revision)")
           sha256=$(node --input-type=module -e "import { PINNED } from './server/models/pinned.mjs'; console.log(PINNED['unsloth/Qwen3.5-4B-GGUF'].files['Qwen3.5-4B-Q4_K_M.gguf'].sha256)")
           if [ ! -f "$RUNNER_TEMP/disclosure.gguf" ]; then
             curl --fail --location --retry 5 --retry-all-errors --retry-delay 5 "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/$revision/Qwen3.5-4B-Q4_K_M.gguf" -o "$RUNNER_TEMP/disclosure.gguf"
           fi
           echo "$sha256  $RUNNER_TEMP/disclosure.gguf" | shasum -a 256 -c -
-          TSX_DISABLE_CACHE=1 node --import tsx scripts/evaluate-disclosure.ts "$RUNNER_TEMP/disclosure.gguf" --shard "${SHARD_INDEX}/4"
+          TSX_DISABLE_CACHE=1 node --import tsx scripts/evaluate-disclosure.ts "$RUNNER_TEMP/disclosure.gguf"

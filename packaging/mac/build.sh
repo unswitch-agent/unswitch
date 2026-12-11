@@ -127,11 +127,20 @@ fi
 build_model_helper() {
   local project="$1" component="$2" target="$3"
   local build="$SCRATCH/$project-build" install="$STAGE/server/$project/build"
-  step "Building $target"
-  cmake -S "$STAGE/server/$project" -B "$build" -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_OSX_DEPLOYMENT_TARGET="$MIN_OS" -DCMAKE_OSX_ARCHITECTURES=arm64
-  cmake --build "$build" --config Release --target "$target" --parallel 4
-  cmake --install "$build" --prefix "$install" --component "$component" --config Release
+  if [ "${REUSE_PREBUILT_HELPERS:-0}" = "1" ] && [ -z "${SIGN_IDENTITY:-}" ] \
+    && [ -x "$REPO/server/$project/build/$target" ] \
+    && [ -s "$REPO/server/$project/build/llama.cpp-LICENSE" ]; then
+    step "Reusing prebuilt $target"
+    mkdir -p "$install"
+    cp -p "$REPO/server/$project/build/$target" "$install/$target"
+    cp -p "$REPO/server/$project/build/llama.cpp-LICENSE" "$install/llama.cpp-LICENSE"
+  else
+    step "Building $target"
+    cmake -S "$STAGE/server/$project" -B "$build" -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_OSX_DEPLOYMENT_TARGET="$MIN_OS" -DCMAKE_OSX_ARCHITECTURES=arm64
+    cmake --build "$build" --config Release --target "$target" --parallel 4
+    cmake --install "$build" --prefix "$install" --component "$component" --config Release
+  fi
   local binary="$install/$target" libraries
   [ -x "$binary" ] && [ "$(lipo -archs "$binary")" = arm64 ] || die "$target must be an executable arm64 Mach-O."
   check_macho_minos "$binary"

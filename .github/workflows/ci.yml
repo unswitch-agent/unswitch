@@ -268,9 +268,45 @@ jobs:
       - run: npm run build
       - name: Start the production runtime with kernel isolation
         run: node scripts/smoke-production.mjs
+      - name: Restore macOS local-llm server cache
+        id: local-llm-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/local-llm.tgz
+          key: local-llm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/local-llm/CMakeLists.txt') }}
+      - name: Build or extract macOS local-llm server for ad-hoc packaging
+        env:
+          LOCAL_LLM_CACHED: ${{ steps.local-llm-cache.outputs.cache-hit }}
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          set -euo pipefail
+          if [ "$LOCAL_LLM_CACHED" = "true" ] && [ -f "$RUNNER_TEMP/local-llm.tgz" ]; then
+            mkdir -p server/local-llm/build
+            tar -xzf "$RUNNER_TEMP/local-llm.tgz" -C server/local-llm/build
+          else
+            if ! command -v cmake >/dev/null 2>&1; then
+              brew install cmake
+            fi
+            npm run build:local-llm
+            tar -czf "$RUNNER_TEMP/local-llm.tgz" -C server/local-llm/build llama-server llama.cpp-LICENSE
+          fi
+      - name: Save macOS local-llm server cache
+        if: steps.local-llm-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/local-llm.tgz
+          key: local-llm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/local-llm/CMakeLists.txt') }}
+      - name: Cache pinned macOS Node tarball for packaging
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .cache/node
+          key: mac-node-tarball-v1-${{ hashFiles('packaging/mac/node-pin.json') }}
       - name: Verify macOS ad-hoc packaging, sealed digests and entitlements (F9)
         env:
           BUNDLE_VOICE_MODELS: "0"
+          REUSE_PREBUILT_HELPERS: "1"
           UNSWITCH_CI_ALLOW_NO_HVF: "1"
         run: |
           node packaging/qemu/verify-bundle.mjs packaging/qemu/build/qemu
