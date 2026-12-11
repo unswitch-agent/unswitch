@@ -37,8 +37,8 @@ jobs:
             build-mode: none
             os: ubuntu-latest
           - language: csharp
-            build-mode: none
-            os: ubuntu-latest
+            build-mode: manual
+            os: windows-latest
           - language: javascript-typescript
             build-mode: none
             os: ubuntu-latest
@@ -62,8 +62,39 @@ jobs:
           build-mode: ${{ matrix.build-mode }}
           config-file: ./.github/codeql/codeql-config.yml
 
+      # CodeQL's C# build-mode: none on Linux lacks Windows .NET Framework desktop assemblies
+      # (System.Windows.Forms, UIAutomationClient, etc.), dropping call-target resolution below 85%.
+      # Trace the exact csc.exe invocation used by packaging/windows/install-icon.ps1 on Windows.
+      - name: Build native Windows C# launcher
+        if: matrix.language == 'csharp'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $csc = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          if (-not (Test-Path $csc)) { throw "Missing .NET Framework csc.exe at $csc" }
+          $cscDir = Split-Path -Parent $csc
+          $outExe = Join-Path $env:RUNNER_TEMP 'Unswitch.exe'
+          $sources = @((Resolve-Path 'packaging\windows\Launcher.cs').Path) + (Get-ChildItem -Path 'packaging\windows\launcher' -Filter '*.cs' | Sort-Object Name | ForEach-Object { $_.FullName })
+          $cscArgs = @(
+            '/nologo', '/target:winexe', "/out:$outExe",
+            '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Security.dll', '/r:System.Web.Extensions.dll'
+          )
+          $uiaClient = Join-Path $cscDir 'WPF\UIAutomationClient.dll'
+          $uiaTypes = Join-Path $cscDir 'WPF\UIAutomationTypes.dll'
+          $winBase = Join-Path $cscDir 'WPF\WindowsBase.dll'
+          if ((Test-Path $uiaClient) -and (Test-Path $uiaTypes)) {
+            $cscArgs += "/r:$uiaClient"
+            $cscArgs += "/r:$uiaTypes"
+            if (Test-Path $winBase) { $cscArgs += "/r:$winBase" }
+            $cscArgs += '/define:HAS_UIA'
+          }
+          $cscArgs += $sources
+          & $csc @cscArgs
+          if ($LASTEXITCODE -ne 0) { throw "csc.exe failed with exit code $LASTEXITCODE" }
+
       # CodeQL's Swift extractor requires tracing a build, and Unswitch compiles its macOS
-      # binaries directly with swiftc rather than via Xcode or SwiftPM.
+      # binaries directly with swiftc rather than via Xcode or SwiftPM. Use -Onone since CodeQL
+      # extracts frontend AST/SIL and does not need whole-module LLVM optimization.
       - name: Build native macOS Swift binaries
         if: matrix.language == 'swift'
         shell: bash
@@ -73,12 +104,12 @@ jobs:
           if [ "$(uname -m)" = "x86_64" ]; then
             swift_target="x86_64-apple-macos14.0"
           fi
-          swiftc -O -target "$swift_target" \
+          swiftc -Onone -target "$swift_target" \
             -o "$RUNNER_TEMP/Unswitch" \
             packaging/mac/Launcher.swift \
             packaging/mac/LauncherProof.swift \
             -framework AppKit -framework ApplicationServices
-          swiftc -O -target "$swift_target" \
+          swiftc -Onone -target "$swift_target" \
             plugins/fastforward/native/*.swift \
             -o "$RUNNER_TEMP/unswitch-observer" \
             -framework AppKit -framework ApplicationServices -framework ScreenCaptureKit \
