@@ -408,6 +408,44 @@ export function buildDesktopTools(ctx: PluginContext, sessions = desktopSessions
   return desktopTools(ctx, sessions, deps);
 }
 
+/** Formats an actionable macOS error when Fast-Forward captured zero screens and zero events. */
+export function describeEmptyMacCaptureError(
+  perms: Pick<NativePermissions, "screenRecording" | "accessibility" | "secureInput"> | null,
+  skipReason: string | null,
+): string {
+  if (perms && !perms.screenRecording) {
+    return "Screen Recording permission is needed before Fast-Forward can see your screen. Grant it in Settings → Permissions (and toggle Unswitch off and back on if it was already listed), then try again.";
+  }
+  if ((perms && !perms.accessibility) || skipReason === "accessibility_unavailable") {
+    return "Accessibility permission is needed so Unswitch can safely inspect windows for password fields before capturing. Grant Accessibility in Settings → Permissions (or System Settings → Privacy & Security → Accessibility) and try again.";
+  }
+  if (skipReason === "secure_input" || perms?.secureInput) {
+    return "macOS Secure Input is active (for example in a password field or password manager), so Unswitch paused screen capture. Move focus out of the protected field and try again.";
+  }
+  if (skipReason === "unreadable_secure_field") {
+    return "Unswitch detected a password field whose screen area could not be verified for redaction, so it skipped capturing that window for privacy.";
+  }
+  if (skipReason === "redaction_ambiguous") {
+    return "Multiple overlapping windows from the same app matched the same position, so Unswitch could not safely verify password redaction. Bring only the target window forward or separate overlapping windows, then try again.";
+  }
+  if (skipReason === "redaction_incomplete") {
+    return "Unswitch could not verify accessibility coverage on that window (for example an unresponsive renderer, a very complex page, or an app running under another macOS user account), so it skipped capture to avoid missing password fields.";
+  }
+  if (skipReason === "blocked_app") {
+    return "That app is blocked from capture for privacy (such as terminals, password managers, or System Settings). Switch to a non-blocked app window and try again.";
+  }
+  if (skipReason === "only_unswitch") {
+    return "Only Unswitch was focused during observation, and Unswitch skips its own window. Switch to the app window you want to show before tapping Right Option again.";
+  }
+  if (skipReason === "no_frames_captured") {
+    return "Unswitch saw your target window, but macOS ScreenCaptureKit did not deliver a frame in time. Make sure Screen Recording is enabled for Unswitch, keep the window visible on screen for a moment, and try again.";
+  }
+  if (skipReason === "window_not_matched" || skipReason === "stream_error") {
+    return "macOS ScreenCaptureKit could not attach to that window. Make sure the window is visible on screen (not minimized) and try tapping Right Option again.";
+  }
+  return "No screen activity was captured yet. Switch to the app(s) you want to show, tap Right Option to start observing, perform your steps, then tap Right Option again to generate the prompt.";
+}
+
 /** Synthesizes a grounded, editable Fast-Forward prompt from recent in-memory desktop activity. */
 async function inferFastForward(
   userId: string,
@@ -479,16 +517,9 @@ async function inferFastForward(
       }
       const perms = await observerBridge.permissions().catch(() => null);
       signal?.throwIfAborted();
-      if (perms && !perms.screenRecording) {
-        return {
-          ok: false,
-          error: "Screen Recording permission is required to observe your apps. Grant it under Skills → Computer Use & Fast-Forward.",
-        };
-      }
       return {
         ok: false,
-        error:
-          "No screen activity was captured yet. Switch to the app(s) you want to show, tap Right Option to start observing, perform your steps, then tap Right Option again to generate the prompt.",
+        error: describeEmptyMacCaptureError(perms, observerBridge.snapshotSkipReason),
       };
     }
     const fallbackError =

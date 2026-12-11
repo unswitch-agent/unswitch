@@ -523,5 +523,291 @@ struct NativePolicyChecks {
         let encodedDto = try! JSONEncoder().encode(dto)
         let decodedDto = try! JSONDecoder().decode(PermissionsDTO.self, from: encodedDto)
         precondition(decodedDto.eventTapActive && decodedDto.eventTapMode == "listen-only" && decodedDto.macOSMajorVersion == 27)
+
+        // Multi-profile Chrome / Chromium PWA classification, AX window matching, AXWebArea search predicate, and skipReason diagnostics.
+        for bid in [
+            "com.google.Chrome",
+            "com.google.Chrome.beta",
+            "com.google.Chrome.dev",
+            "com.google.Chrome.canary",
+            "org.chromium.Chromium",
+            "com.google.Chrome.app.abcdef0123456789",
+            "com.brave.browser.app.demo1234",
+            "com.microsoft.edgemac.app.demo5678",
+        ] {
+            precondition(NativeGuardrails.isChromium(bid), "Expected \(bid) to be classified as Chromium")
+            precondition(NativeGuardrails.isBrowser(bid), "Expected \(bid) to be classified as a browser")
+        }
+        precondition(!NativeGuardrails.isChromium("com.apple.Safari") && NativeGuardrails.isBrowser("com.apple.Safari"))
+        precondition(!NativeGuardrails.isChromium("com.apple.Preview") && !NativeGuardrails.isBrowser("com.apple.Preview"))
+
+        // Multi-profile Chrome overlapping windows: AXWindow appends " - Google Chrome - <Profile>" while SCWindow omits it.
+        let chromeFrame = CGRect(x: 0, y: 25, width: 1440, height: 875)
+        let profileA = (item: 101, title: "Unswitch - Google Chrome - Personal", frame: Optional(chromeFrame))
+        let profileB = (item: 102, title: "Project Board - Google Chrome - Work", frame: Optional(chromeFrame))
+        switch AXHelper.selectMatchingWindow(candidates: [profileA, profileB], targetTitle: "Project Board", targetFrame: chromeFrame) {
+        case .matched(let id): precondition(id == 102, "Expected unique loose title match to select Work profile window")
+        default: preconditionFailure("Multi-profile Chrome title suffix mismatch should disambiguate cleanly when unique")
+        }
+        // Fail closed when two overlapping Chrome profile windows both match the same title.
+        let profileC = (item: 103, title: "Project Board - Google Chrome - Personal", frame: Optional(chromeFrame))
+        switch AXHelper.selectMatchingWindow(candidates: [profileC, profileB], targetTitle: "Project Board", targetFrame: chromeFrame) {
+        case .ambiguous: break
+        default: preconditionFailure("Two overlapping Chrome profile windows with matching titles must remain .ambiguous")
+        }
+
+        // AXWebArea search predicate scans huge/deep Chromium DOMs in one IPC call while failing closed on cap/bounds errors.
+        var deeplyNested = FakeAXNode(role: "AXGroup", children: (0..<1200).map { _ in FakeAXNode(role: "AXGroup") })
+        for _ in 0..<30 {
+            deeplyNested = FakeAXNode(role: "AXGroup", children: [deeplyNested])
+        }
+        let webArea = FakeAXNode(role: "AXWebArea", children: [deeplyNested])
+        // Simulate a Chrome window with 150 open tabs in AXTabGroup alongside AXWebArea.
+        let chromeTabs = (0..<150).map { _ in FakeAXNode(role: "AXTab", children: [FakeAXNode(role: "AXButton")]) }
+        let chromeRoot = FakeAXNode(role: "AXWindow", children: [
+            FakeAXNode(role: "AXTabGroup", children: chromeTabs),
+            webArea,
+        ])
+        let visiblePwdRect = CGRect(x: 120, y: 240, width: 220, height: 32)
+        let offscreenPwdRect = CGRect(x: 120, y: 2400, width: 220, height: 32)
+        let webSearchAdapter = AXHelper.SecureScanAdapter<FakeAXNode>(
+            isSecureField: { $0.secure },
+            bounds: { $0.bounds },
+            role: { $0.role },
+            children: { n, _ in n.children },
+            searchWebAreaTextFields: { _ in
+                [
+                    FakeAXNode(role: "AXTextField", secure: false, bounds: CGRect(x: 120, y: 180, width: 220, height: 32)),
+                    FakeAXNode(role: "AXTextField", secure: true, bounds: visiblePwdRect),
+                    FakeAXNode(role: "AXTextField", secure: true, bounds: offscreenPwdRect),
+                ]
+            },
+            now: { Date() }
+        )
+        let chromeScan = AXHelper.scanSecureNodes(root: chromeRoot, windowFrame: wf, adapter: webSearchAdapter)
+        precondition(chromeScan.coverage == .complete && !chromeScan.unredactedSecureField, "Chrome AXWebArea search predicate must succeed on deep DOM with 150 tabs")
+        precondition(chromeScan.rects == [visiblePwdRect], "Only visible password field rect must be recorded, got \(chromeScan.rects)")
+
+        // Empty web-area text field list (page with 0 inputs) succeeds cleanly.
+        let emptyWebAdapter = AXHelper.SecureScanAdapter<FakeAXNode>(
+            isSecureField: { $0.secure },
+            bounds: { $0.bounds },
+            role: { $0.role },
+            children: { n, _ in n.children },
+            searchWebAreaTextFields: { _ in [] },
+            now: { Date() }
+        )
+        let emptyWebScan = AXHelper.scanSecureNodes(root: chromeRoot, windowFrame: wf, adapter: emptyWebAdapter)
+        precondition(emptyWebScan.coverage == .complete && emptyWebScan.rects.isEmpty)
+
+        // Password field with unreadable bounds returned by search predicate MUST fail closed.
+        let unreadableWebAdapter = AXHelper.SecureScanAdapter<FakeAXNode>(
+            isSecureField: { $0.secure },
+            bounds: { $0.bounds },
+            role: { $0.role },
+            children: { n, _ in n.children },
+            searchWebAreaTextFields: { _ in [FakeAXNode(role: "AXTextField", secure: true, bounds: nil)] },
+            now: { Date() }
+        )
+        let unreadableWebScan = AXHelper.scanSecureNodes(root: chromeRoot, windowFrame: wf, adapter: unreadableWebAdapter)
+        precondition(unreadableWebScan.coverage == .unreadableSecureBounds && unreadableWebScan.unredactedSecureField)
+
+        // Exceeding maxWebTextFields in search predicate MUST fail closed with .budgetExceeded.
+        let overflowWebAdapter = AXHelper.SecureScanAdapter<FakeAXNode>(
+            isSecureField: { $0.secure },
+            bounds: { $0.bounds },
+            role: { $0.role },
+            children: { n, _ in n.children },
+            searchWebAreaTextFields: { _ in (0..<6).map { _ in FakeAXNode(role: "AXTextField") } },
+            now: { Date() }
+        )
+        let overflowWebScan = AXHelper.scanSecureNodes(root: chromeRoot, windowFrame: wf, adapter: overflowWebAdapter, maxWebTextFields: 5)
+        precondition(overflowWebScan.coverage == .budgetExceeded && overflowWebScan.unredactedSecureField)
+
+        // Unsupported search predicate (returns nil) falls back to bounded BFS and fails closed on huge deep DOM.
+        let fallbackWebAdapter = AXHelper.SecureScanAdapter<FakeAXNode>(
+            isSecureField: { $0.secure },
+            bounds: { $0.bounds },
+            role: { $0.role },
+            children: { n, _ in n.children },
+            searchWebAreaTextFields: { _ in nil },
+            now: { Date() }
+        )
+        let fallbackWebScan = AXHelper.scanSecureNodes(root: chromeRoot, windowFrame: wf, adapter: fallbackWebAdapter)
+        precondition(fallbackWebScan.coverage != .complete && fallbackWebScan.unredactedSecureField)
+
+        // Same live window check tolerates title/generation churn on the same windowID while rejecting window switches.
+        let t1 = RecorderWindowTarget(bundle: "com.google.Chrome", title: "Tab A", frame: chromeFrame, restricted: false, generation: 1)!
+        let t2 = RecorderWindowTarget(bundle: "com.google.Chrome", title: "Tab A — Loading", frame: chromeFrame, restricted: false, generation: 2)!
+        let tOtherApp = RecorderWindowTarget(bundle: "com.apple.Safari", title: "Tab A", frame: chromeFrame, restricted: false, generation: 2)!
+        precondition(ContextRecorder.isSameLiveWindow(t1, t2, windowID: 777, liveWindowID: 777))
+        precondition(!ContextRecorder.isSameLiveWindow(t1, t2, windowID: 777, liveWindowID: 888))
+        precondition(!ContextRecorder.isSameLiveWindow(t1, tOtherApp, windowID: 777, liveWindowID: 777))
+
+        // ContextRecorder surfaces accurate skipReason diagnostics when zero screens were captured.
+        func snapshotSkipReason(_ rec: ContextRecorder) async -> String? {
+            await withCheckedContinuation { cont in
+                rec.snapshotEpisode { _, reason in cont.resume(returning: reason) }
+            }
+        }
+        let skipRec = ContextRecorder(enableLiveCapture: false)
+        skipRec.updateFrontmost(
+            app: "", bundleId: "", pid: 0, window: "", windowID: 0, frame: nil,
+            secureRects: [], secureCoverage: .missingRoot, secureInput: false,
+            blocked: true, terminal: false, isUnswitch: true
+        )
+        skipRec.start()
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        let firstSkipReason = await snapshotSkipReason(skipRec)
+        precondition(firstSkipReason == "only_unswitch", "Unswitch self focus must classify as only_unswitch")
+
+        // Moving from Unswitch to a Chrome window whose secure scan was incomplete records redaction_incomplete,
+        // and returning to Unswitch afterward must NOT overwrite that concrete cause with only_unswitch.
+        skipRec.updateFrontmost(
+            app: "Google Chrome", bundleId: "com.google.Chrome", pid: 4321, window: "Portal", windowID: 901,
+            frame: chromeFrame, secureRects: [], secureCoverage: .budgetExceeded, secureInput: false,
+            blocked: false, terminal: false, isUnswitch: false
+        )
+        skipRec.updateFrontmost(
+            app: "", bundleId: "", pid: 0, window: "", windowID: 0, frame: nil,
+            secureRects: [], secureCoverage: .missingRoot, secureInput: false,
+            blocked: true, terminal: false, isUnswitch: true
+        )
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        let secondSkipReason = await snapshotSkipReason(skipRec)
+        precondition(secondSkipReason == "redaction_incomplete", "Returning to Unswitch must preserve prior redaction_incomplete skipReason")
+        await skipRec.stopAndAwait(clearBuffer: true, final: true)
+
+        // isUnswitchWindowTitle must protect real Unswitch windows/tabs while never blocking Chrome profiles
+        // named "Unswitch" or unrelated pages/repos that mention Unswitch.
+        for ownTitle in [
+            "Unswitch",
+            "Unswitch — Local AI",
+            "Unswitch – Notes",
+            "Unswitch - Google Chrome",
+            "Unswitch - Google Chrome - Personal",
+            "Unswitch - Google Chrome - Unswitch",
+            "Unswitch — Mozilla Firefox",
+            "Unswitch - Audio playing - Google Chrome - Work",
+            "(1) Unswitch - Google Chrome",
+            "• Unswitch",
+            "http://localhost:8787",
+            "127.0.0.1:8787 - Google Chrome",
+            "DevTools - http://localhost:8787/",
+        ] {
+            precondition(
+                NativeGuardrails.isUnswitchWindowTitle(ownTitle, ownPorts: [8787, 5173]),
+                "Expected real Unswitch title \(ownTitle) to be protected"
+            )
+        }
+        for otherTitle in [
+            "Inbox - Google Chrome - Unswitch",
+            "New Tab - Google Chrome - Unswitch",
+            "Sales Portal - Google Chrome - Unswitch",
+            "Dashboard - Microsoft Edge - Unswitch Work",
+            "Other - Unswitch",
+            "Pull requests · unswitch-agent/unswitch - Google Chrome",
+            "unswitch-agent/unswitch: Open-source harness - Google Chrome",
+            "Re: Unswitch launch - Gmail - Google Chrome",
+            "Unswitch Docs - Google Docs - Google Chrome",
+        ] {
+            precondition(
+                !NativeGuardrails.isUnswitchWindowTitle(otherTitle, ownPorts: [8787, 5173]),
+                "Non-Unswitch Chrome profile/page title \(otherTitle) must NOT be misclassified as Unswitch"
+            )
+        }
+
+        // First frame on a window and continuous 2fps frames past maxDeferSeconds must flush immediately (zero settle starvation).
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        precondition(ContextRecorder.shouldFlushPendingImmediately(keptWindowKey: nil, nextWindowKey: "com.google.Chrome|portal", firstReceivedAt: t0, now: t0))
+        precondition(ContextRecorder.shouldFlushPendingImmediately(keptWindowKey: "com.apple.Safari|docs", nextWindowKey: "com.google.Chrome|portal", firstReceivedAt: t0, now: t0))
+        precondition(!ContextRecorder.shouldFlushPendingImmediately(keptWindowKey: "com.google.Chrome|portal", nextWindowKey: "com.google.Chrome|portal", firstReceivedAt: t0, now: t0.addingTimeInterval(0.5)))
+        precondition(ContextRecorder.shouldFlushPendingImmediately(keptWindowKey: "com.google.Chrome|portal", nextWindowKey: "com.google.Chrome|portal", firstReceivedAt: t0, now: t0.addingTimeInterval(1.25)))
+
+        // End-to-end multi-profile Chrome observation regression:
+        // 1) Start on Unswitch, switch to a Chrome tab under a different user identity/profile without any frame arriving,
+        //    switch back to Unswitch -> skipReason MUST be "no_frames_captured", NEVER falsely "only_unswitch".
+        func snapshotEpisodeResult(_ rec: ContextRecorder) async -> ([RecordedScreenDTO], String?) {
+            await withCheckedContinuation { cont in
+                rec.snapshotEpisode { screens, reason in cont.resume(returning: (screens, reason)) }
+            }
+        }
+        let noFrameRec = ContextRecorder(enableLiveCapture: false)
+        noFrameRec.updateFrontmost(
+            app: "Google Chrome", bundleId: "com.google.Chrome", pid: 4321,
+            window: "Unswitch - Google Chrome - Personal", windowID: 900, frame: chromeFrame,
+            secureRects: [], secureCoverage: .complete, secureInput: false,
+            blocked: true, terminal: false, isUnswitch: true
+        )
+        noFrameRec.start()
+        noFrameRec.updateFrontmost(
+            app: "Google Chrome", bundleId: "com.google.Chrome", pid: 4321,
+            window: "Sales Portal - Google Chrome - Unswitch", windowID: 902, frame: chromeFrame,
+            secureRects: [], secureCoverage: .complete, secureInput: false,
+            blocked: false, terminal: false, isUnswitch: false
+        )
+        noFrameRec.updateFrontmost(
+            app: "Google Chrome", bundleId: "com.google.Chrome", pid: 4321,
+            window: "Unswitch - Google Chrome - Personal", windowID: 900, frame: chromeFrame,
+            secureRects: [], secureCoverage: .complete, secureInput: false,
+            blocked: true, terminal: false, isUnswitch: true
+        )
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        let (noFrameScreens, noFrameReason) = await snapshotEpisodeResult(noFrameRec)
+        precondition(noFrameScreens.isEmpty && noFrameReason == "no_frames_captured", "Expected no_frames_captured after visiting non-Unswitch Chrome window, got \(String(describing: noFrameReason))")
+        await noFrameRec.stopAndAwait(clearBuffer: true, final: true)
+
+        // 2) Start on Unswitch, switch to Chrome Profile B ("Sales Portal - Google Chrome - Unswitch"), ingest a frame,
+        //    bump focusGeneration on the same live window, then switch back to Unswitch -> MUST retain captured screen!
+        let chromeRec = ContextRecorder(enableLiveCapture: false)
+        let testFrame = CGRect(x: 0, y: 0, width: 400, height: 300)
+        chromeRec.updateFrontmost(
+            app: "Google Chrome", bundleId: "com.google.Chrome", pid: 4321,
+            window: "Unswitch - Google Chrome - Personal", windowID: 900, frame: testFrame,
+            secureRects: [], secureCoverage: .complete, secureInput: false,
+            blocked: true, terminal: false, isUnswitch: true
+        )
+        chromeRec.start()
+        chromeRec.updateFrontmost(
+            app: "Google Chrome", bundleId: "com.google.Chrome", pid: 4321,
+            window: "Sales Portal - Google Chrome - Unswitch", windowID: 902, frame: testFrame,
+            secureRects: [], secureCoverage: .complete, secureInput: false,
+            blocked: false, terminal: false, isUnswitch: false
+        )
+        if let ctx = CGContext(
+            data: nil,
+            width: 400,
+            height: 300,
+            bitsPerComponent: 8,
+            bytesPerRow: 400 * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) {
+            ctx.setFillColor(CGColor(red: 0.96, green: 0.97, blue: 0.99, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: 400, height: 300))
+            if let img = ctx.makeImage() {
+                await chromeRec.ingestSyntheticFrameForTesting(img, windowFrame: testFrame, windowID: 902)
+                // Simulate same-window AX focus/title churn before switching back to Unswitch.
+                chromeRec.updateFrontmost(
+                    app: "Google Chrome", bundleId: "com.google.Chrome", pid: 4321,
+                    window: "Sales Portal (Updated) - Google Chrome - Unswitch", windowID: 902, frame: testFrame,
+                    secureRects: [], secureCoverage: .complete, secureInput: false,
+                    blocked: false, terminal: false, isUnswitch: false
+                )
+                chromeRec.updateFrontmost(
+                    app: "Google Chrome", bundleId: "com.google.Chrome", pid: 4321,
+                    window: "Unswitch - Google Chrome - Personal", windowID: 900, frame: testFrame,
+                    secureRects: [], secureCoverage: .complete, secureInput: false,
+                    blocked: true, terminal: false, isUnswitch: true
+                )
+                let (capturedScreens, capturedReason) = await snapshotEpisodeResult(chromeRec)
+                precondition(capturedScreens.count == 1, "Expected 1 captured Chrome Profile B screen, got \(capturedScreens.count)")
+                precondition(capturedScreens[0].app == "Google Chrome")
+                precondition(capturedScreens[0].window == "Sales Portal - Google Chrome - Unswitch")
+                precondition(capturedScreens[0].keyframeJpegBase64 != nil)
+                precondition(capturedReason == nil, "Expected nil skipReason after capturing screen, got \(String(describing: capturedReason))")
+            }
+        }
+        await chromeRec.stopAndAwait(clearBuffer: true, final: true)
     }
 }

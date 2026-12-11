@@ -374,6 +374,7 @@ final class ObserverCoordinator: NSObject, NSApplicationDelegate {
         let terminal = NativeGuardrails.isTerminal(bid)
 
         if blockedByApp {
+            let isUnswitchSelf = NativeGuardrails.isUnswitchApp(bid, appName: name)
             detachAXObserver()
             frontAppName = ""
             frontBundleId = ""
@@ -389,7 +390,8 @@ final class ObserverCoordinator: NSObject, NSApplicationDelegate {
                 secureCoverage: .missingRoot,
                 secureInput: secureInput,
                 blocked: true,
-                terminal: false
+                terminal: false,
+                isUnswitch: isUnswitchSelf
             )
             return
         }
@@ -412,7 +414,8 @@ final class ObserverCoordinator: NSObject, NSApplicationDelegate {
             secureCoverage: info.secureCoverage,
             secureInput: secureInput,
             blocked: unswitchWindow,
-            terminal: terminal
+            terminal: terminal,
+            isUnswitch: unswitchWindow
         )
     }
 
@@ -778,17 +781,18 @@ final class ObserverCoordinator: NSObject, NSApplicationDelegate {
             let events = activity.snapshot()
             let replyId = cmd.id ?? ""
             let wasObserving = observing
-            recorder.snapshotEpisode { [weak self] screens in
+            recorder.snapshotEpisode { [weak self] screens, skipReason in
                 struct EpisodePayload: Encodable {
                     let screens: [RecordedScreenDTO]
                     let events: [ActivityEventDTO]
+                    let skipReason: String?
                 }
                 struct Reply: Encodable {
                     let reply: String
                     let ok: Bool
                     let data: EpisodePayload
                 }
-                StdoutEmitter.sendEncodable(Reply(reply: replyId, ok: true, data: EpisodePayload(screens: screens, events: events)))
+                StdoutEmitter.sendEncodable(Reply(reply: replyId, ok: true, data: EpisodePayload(screens: screens, events: events, skipReason: skipReason)))
                 if wasObserving {
                     Task { @MainActor [weak self] in
                         await self?.stopObservation(clearBuffer: true)

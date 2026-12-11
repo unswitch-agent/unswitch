@@ -345,23 +345,34 @@ enum NativeGuardrails {
 
     static let chromiumBundleIDs: Set<String> = [
         "com.google.chrome",
+        "com.google.chrome.beta",
+        "com.google.chrome.dev",
         "com.google.chrome.canary",
         "com.brave.browser",
+        "com.brave.browser.beta",
+        "com.brave.browser.nightly",
         "com.microsoft.edgemac",
+        "com.microsoft.edgemac.beta",
+        "com.microsoft.edgemac.dev",
         "company.thebrowser.browser",
+        "company.thebrowser.dia",
         "com.vivaldi.vivaldi",
         "com.operasoftware.opera",
+        "com.operasoftware.operagx",
+        "org.chromium.chromium",
+        "ai.perplexity.comet",
+    ]
+
+    static let chromiumAppShimPrefixes: [String] = [
+        "com.google.chrome.app.",
+        "com.google.chrome.canary.app.",
+        "com.google.chrome.beta.app.",
+        "com.google.chrome.dev.app.",
+        "com.brave.browser.app.",
+        "com.microsoft.edgemac.app.",
     ]
 
     static let browserBundleIDs: Set<String> = Set(chromiumBundleIDs).union([
-        "com.google.chrome.beta",
-        "com.google.chrome.dev",
-        "com.brave.browser.beta",
-        "com.brave.browser.nightly",
-        "com.microsoft.edgemac.beta",
-        "com.microsoft.edgemac.dev",
-        "com.operasoftware.operagx",
-        "org.chromium.chromium",
         "com.apple.safari",
         "com.apple.safaritechnologypreview",
         "org.mozilla.firefox",
@@ -449,12 +460,24 @@ enum NativeGuardrails {
     ]
 
     private static let cardRegex = try! NSRegularExpression(pattern: #"\b\d(?:[ -]?\d){12,18}\b"#)
+    private static let leadingTabDecorationRegex = try! NSRegularExpression(
+        pattern: #"^(?:(?:\(\d+\)|\[\d+\]|[•●🔊🔇🔈🔉])\s+)+"#,
+        options: []
+    )
     private static let brandLock = NSLock()
     private static var _brandBundleId: String = "com.unswitch.app"
     private static var _brandNames: [String] = ["unswitch"]
     private static var _brandRegexes: [NSRegularExpression] = [
-        try! NSRegularExpression(pattern: #"\bunswitch\b"#, options: [.caseInsensitive]),
+        Self.makeBrandTitleRegex("unswitch")!,
     ]
+
+    private static func makeBrandTitleRegex(_ name: String) -> NSRegularExpression? {
+        let escaped = NSRegularExpression.escapedPattern(for: name)
+        return try? NSRegularExpression(
+            pattern: "^" + escaped + #"(?:$|[—–|:·•]|\s+(?:—|–|\||·|•|:|\(|-(?:\s|$)))"#,
+            options: [.caseInsensitive]
+        )
+    }
 
     /** Updates dynamic brand tokens from broker policy so renamed forks keep own-window protection. */
     static func configureBrand(bundleId: String?, names: [String]?) {
@@ -466,10 +489,7 @@ enum NativeGuardrails {
                 let clean = Array(Set(list.map { $0.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty }))
                 if !clean.isEmpty {
                     _brandNames = clean
-                    _brandRegexes = clean.compactMap { name in
-                        let escaped = NSRegularExpression.escapedPattern(for: name)
-                        return try? NSRegularExpression(pattern: "\\b\(escaped)\\b", options: [.caseInsensitive])
-                    }
+                    _brandRegexes = clean.compactMap(Self.makeBrandTitleRegex)
                 }
             }
         }
@@ -499,16 +519,18 @@ enum NativeGuardrails {
 
     static func isUnswitchWindowTitle(_ title: String?, ownPorts: [Int]? = nil) -> Bool {
         guard let raw = title?.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return false }
-        let range = NSRange(raw.startIndex..<raw.endIndex, in: raw)
-        let regexes = brandLock.withLock { _brandRegexes }
-        for re in regexes {
-            if re.firstMatch(in: raw, options: [], range: range) != nil { return true }
-        }
         let lower = raw.lowercased()
         for port in ownPortSet(ownPorts) {
             if lower.contains("localhost:\(port)") || lower.contains("127.0.0.1:\(port)") || lower.contains("[::1]:\(port)") {
                 return true
             }
+        }
+        let fullRange = NSRange(raw.startIndex..<raw.endIndex, in: raw)
+        let stripped = leadingTabDecorationRegex.stringByReplacingMatches(in: raw, options: [], range: fullRange, withTemplate: "")
+        let strippedRange = NSRange(stripped.startIndex..<stripped.endIndex, in: stripped)
+        let regexes = brandLock.withLock { _brandRegexes }
+        for re in regexes {
+            if re.firstMatch(in: stripped, options: [], range: strippedRange) != nil { return true }
         }
         return false
     }
@@ -540,12 +562,21 @@ enum NativeGuardrails {
         return terminalBundleIDs.contains(raw)
     }
 
+    static func isChromium(_ bundleId: String?) -> Bool {
+        guard let raw = bundleId?.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !raw.isEmpty else {
+            return false
+        }
+        if chromiumBundleIDs.contains(raw) { return true }
+        return chromiumAppShimPrefixes.contains(where: { raw.hasPrefix($0) })
+    }
+
     static func isBrowser(_ bundleId: String?) -> Bool {
         guard let raw = bundleId?.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
               !raw.isEmpty else {
             return false
         }
-        return browserBundleIDs.contains(raw)
+        return browserBundleIDs.contains(raw) || isChromium(raw)
     }
 
     static func isUnswitchApp(_ bundleId: String?, appName: String? = nil) -> Bool {
@@ -690,6 +721,7 @@ enum AXHelper {
         let bounds: (Node) -> CGRect?
         let role: (Node) -> String
         let children: (Node, _ role: String) -> [Node]?
+        let searchWebAreaTextFields: ((Node) -> [Node]?)?
         let now: () -> Date
 
         init(
@@ -697,12 +729,14 @@ enum AXHelper {
             bounds: @escaping (Node) -> CGRect?,
             role: @escaping (Node) -> String,
             children: @escaping (Node, _ role: String) -> [Node]?,
+            searchWebAreaTextFields: ((Node) -> [Node]?)? = nil,
             now: @escaping () -> Date = { Date() }
         ) {
             self.isSecureField = isSecureField
             self.bounds = bounds
             self.role = role
             self.children = children
+            self.searchWebAreaTextFields = searchWebAreaTextFields
             self.now = now
         }
     }
@@ -737,6 +771,8 @@ enum AXHelper {
         "AXGrowArea",
         "AXPopUpButton",
         "AXDisclosureTriangle",
+        "AXTab",
+        "AXListMarker",
     ]
 
     private static let virtualizedContainerRoles: Set<String> = [
@@ -765,7 +801,18 @@ enum AXHelper {
         abs(a.size.height - b.size.height) <= tol
     }
 
-    private static func frontmostCGWindow(pid: pid_t, preferredFrame: CGRect? = nil) -> (windowID: CGWindowID, title: String, frame: CGRect)? {
+    private static func titlesLooselyMatch(_ a: String, _ b: String) -> Bool {
+        let na = a.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let nb = b.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !na.isEmpty, !nb.isEmpty else { return false }
+        return na == nb || na.contains(nb) || nb.contains(na)
+    }
+
+    private static func frontmostCGWindow(
+        pid: pid_t,
+        preferredFrame: CGRect? = nil,
+        preferredTitle: String? = nil
+    ) -> (windowID: CGWindowID, title: String, frame: CGRect)? {
         guard pid > 0,
               let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return nil
@@ -784,9 +831,31 @@ enum AXHelper {
             let title = (entry[kCGWindowName as String] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             candidates.append((windowID: CGWindowID(num), title: title, frame: frame))
         }
-        if let preferredFrame,
-           let matched = candidates.first(where: { framesWithinTolerance($0.frame, preferredFrame, tol: 8) }) {
-            return matched
+        let normPreferredTitle = preferredTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if let preferredFrame {
+            let frameMatches = candidates.filter { framesWithinTolerance($0.frame, preferredFrame, tol: 8) }
+            if frameMatches.count == 1 {
+                return frameMatches[0]
+            }
+            if frameMatches.count > 1 {
+                if !normPreferredTitle.isEmpty {
+                    if let exact = frameMatches.first(where: { $0.title == normPreferredTitle }) {
+                        return exact
+                    }
+                    if let loose = frameMatches.first(where: { titlesLooselyMatch($0.title, normPreferredTitle) }) {
+                        return loose
+                    }
+                }
+                return frameMatches[0]
+            }
+        }
+        if !normPreferredTitle.isEmpty {
+            if let exact = candidates.first(where: { $0.title == normPreferredTitle }) {
+                return exact
+            }
+            if let loose = candidates.first(where: { titlesLooselyMatch($0.title, normPreferredTitle) }) {
+                return loose
+            }
         }
         return candidates.first
     }
@@ -808,22 +877,33 @@ enum AXHelper {
             }
             if frameMatches.count > 1 {
                 if !normTitle.isEmpty {
-                    let titleMatches = frameMatches.filter {
+                    let exactTitleMatches = frameMatches.filter {
                         $0.title.trimmingCharacters(in: .whitespacesAndNewlines) == normTitle
                     }
-                    if titleMatches.count == 1 {
-                        return .matched(titleMatches[0].item)
+                    if exactTitleMatches.count == 1 {
+                        return .matched(exactTitleMatches[0].item)
+                    }
+                    if exactTitleMatches.isEmpty {
+                        // Multi-profile browsers (e.g. Chrome) often append " - Google Chrome - <Profile>"
+                        // to AXWindow titles while SCWindow/CGWindow titles omit the suffix.
+                        let looseTitleMatches = frameMatches.filter { titlesLooselyMatch($0.title, normTitle) }
+                        if looseTitleMatches.count == 1 {
+                            return .matched(looseTitleMatches[0].item)
+                        }
                     }
                 }
                 return .ambiguous
             }
         }
         if !normTitle.isEmpty {
-            let titleMatches = candidates.filter {
+            let exactTitleMatches = candidates.filter {
                 $0.title.trimmingCharacters(in: .whitespacesAndNewlines) == normTitle
             }
-            if titleMatches.count == 1 { return .matched(titleMatches[0].item) }
-            if titleMatches.count > 1 { return .ambiguous }
+            if exactTitleMatches.count == 1 { return .matched(exactTitleMatches[0].item) }
+            if exactTitleMatches.count > 1 { return .ambiguous }
+            let looseTitleMatches = candidates.filter { titlesLooselyMatch($0.title, normTitle) }
+            if looseTitleMatches.count == 1 { return .matched(looseTitleMatches[0].item) }
+            if looseTitleMatches.count > 1 { return .ambiguous }
         }
         return .missing
     }
@@ -831,7 +911,7 @@ enum AXHelper {
     static func frontmostWindowInfo(pid: pid_t, bundleId: String = "", appName: String = "", ownPorts: [Int]? = nil) -> FrontmostWindowInfo {
         let trusted = AXIsProcessTrusted()
         let appEl = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(appEl, 0.12)
+        AXUIElementSetMessagingTimeout(appEl, 0.15)
         let focusedObj = trusted ? copyAttr(appEl, kAXFocusedWindowAttribute) : nil
         let mainObj = trusted ? copyAttr(appEl, kAXMainWindowAttribute) : nil
 
@@ -882,7 +962,11 @@ enum AXHelper {
             axFrame = nil
         }
 
-        let cg = frontmostCGWindow(pid: pid, preferredFrame: isSubstantialWindowFrame(axFrame) ? axFrame : nil)
+        let cg = frontmostCGWindow(
+            pid: pid,
+            preferredFrame: isSubstantialWindowFrame(axFrame) ? axFrame : nil,
+            preferredTitle: axTitle.isEmpty ? nil : axTitle
+        )
         let resolvedFrame: CGRect? = isSubstantialWindowFrame(axFrame) ? axFrame : (cg?.frame ?? axFrame)
         let cgTitle = cg?.title ?? ""
         let fallbackNativeTitle = (!NativeGuardrails.isBrowser(bundleId) && resolvedFrame != nil)
@@ -935,7 +1019,7 @@ enum AXHelper {
             return SecureFieldScanResult(rects: [], coverage: .accessibilityUnavailable)
         }
         let appEl = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(appEl, 0.08)
+        AXUIElementSetMessagingTimeout(appEl, 0.15)
 
         var chosenWin: AXUIElement?
         if let axWindows = copyAttr(appEl, kAXWindowsAttribute) as? [AXUIElement], !axWindows.isEmpty {
@@ -988,10 +1072,11 @@ enum AXHelper {
         root: Node?,
         windowFrame: CGRect?,
         adapter: SecureScanAdapter<Node>,
-        maxNodes: Int = 350,
-        maxDuration: TimeInterval = 0.04,
-        maxDepth: Int = 18,
-        maxChildren: Int = 80
+        maxNodes: Int = 600,
+        maxDuration: TimeInterval = 0.15,
+        maxDepth: Int = 24,
+        maxChildren: Int = 250,
+        maxWebTextFields: Int = 500
     ) -> SecureFieldScanResult {
         var out: [CGRect] = []
         var incompleteCoverage: SecureFieldScanResult.Coverage?
@@ -1050,6 +1135,27 @@ enum AXHelper {
                 continue
             }
 
+            // Browser documents (Chromium, WebKit, Gecko) can expose thousands of deeply nested DOM
+            // nodes under `AXWebArea`. When the browser supports `AXUIElementsForSearchPredicate`,
+            // query all text fields in-process (including `AXSecureTextField` / `<input type="password">`)
+            // in one IPC call while still failing closed if the cap is exceeded or bounds are unreadable.
+            if role == "AXWebArea", let searchFields = adapter.searchWebAreaTextFields, let fields = searchFields(node) {
+                if fields.count > maxWebTextFields {
+                    markIncomplete(.budgetExceeded)
+                    continue
+                }
+                for field in fields {
+                    if adapter.now() >= deadline {
+                        markIncomplete(.budgetExceeded)
+                        break
+                    }
+                    if adapter.isSecureField(field) {
+                        recordSecureNode(field, checkWindowBounds: true)
+                    }
+                }
+                continue
+            }
+
             guard let children = adapter.children(node, role), !children.isEmpty else { continue }
             if depth >= maxDepth {
                 markIncomplete(.depthExceeded)
@@ -1089,6 +1195,22 @@ enum AXHelper {
                     }
                 }
                 return copyAttr(el, kAXChildrenAttribute) as? [AXUIElement]
+            },
+            searchWebAreaTextFields: { webArea in
+                let predicate: [String: Any] = [
+                    "AXSearchKey": "AXTextFieldSearchKey",
+                    "AXDirection": "AXDirectionNext",
+                    "AXResultsLimit": 501,
+                ]
+                var value: AnyObject?
+                let err = AXUIElementCopyParameterizedAttributeValue(
+                    webArea,
+                    "AXUIElementsForSearchPredicate" as CFString,
+                    predicate as CFDictionary,
+                    &value
+                )
+                guard err == .success else { return nil }
+                return value as? [AXUIElement]
             }
         )
         return scanSecureNodes(focusedElement: focusedNode, root: root, windowFrame: windowFrame, adapter: adapter)
@@ -1097,7 +1219,7 @@ enum AXHelper {
     /** Enables AX accessibility trees inside Chromium / Electron apps when needed. */
     static func enableRendererAccessibility(pid: pid_t, bundleId: String?) {
         let appEl = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(appEl, 0.08)
+        AXUIElementSetMessagingTimeout(appEl, 0.12)
         var settable = DarwinBoolean(false)
         if AXUIElementIsAttributeSettable(appEl, "AXManualAccessibility" as CFString, &settable) == .success, settable.boolValue {
             let current = copyAttr(appEl, "AXManualAccessibility") as? Bool ?? false
@@ -1106,7 +1228,7 @@ enum AXHelper {
             }
             return
         }
-        if let bid = bundleId?.precomposedStringWithCompatibilityMapping.lowercased(), NativeGuardrails.chromiumBundleIDs.contains(bid) {
+        if NativeGuardrails.isChromium(bundleId) {
             var enhSettable = DarwinBoolean(false)
             if AXUIElementIsAttributeSettable(appEl, "AXEnhancedUserInterface" as CFString, &enhSettable) == .success, enhSettable.boolValue {
                 let current = copyAttr(appEl, "AXEnhancedUserInterface") as? Bool ?? false
