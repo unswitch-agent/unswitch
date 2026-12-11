@@ -14,8 +14,9 @@ const BRAND_APP_NAMES: readonly string[] = [
       .filter(Boolean),
   ),
 ];
-const BRAND_WORD_REGEXES: readonly RegExp[] = BRAND_APP_NAMES.map(
-  (name) => new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i"),
+const LEADING_TAB_DECORATION_RE = /^(?:(?:\(\d+\)|\[\d+\]|[•●🔊🔇🔈🔉])\s+)+/u;
+const BRAND_TITLE_REGEXES: readonly RegExp[] = BRAND_APP_NAMES.map(
+  (name) => new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:$|[—–|:·•]|\\s+(?:—|–|\\||·|•|:|\\(|-(?:\\s|$)))`, "i"),
 );
 
 /** Terminal apps excluded from passive screen text, SourceMemory, and PhraseMemory learning. */
@@ -541,13 +542,24 @@ const BROWSER_APP_NAMES = new Set([
   "chatgpt atlas",
 ]);
 
+const CHROMIUM_APP_SHIM_PREFIXES: readonly string[] = [
+  "com.google.chrome.app.",
+  "com.google.chrome.canary.app.",
+  "com.google.chrome.beta.app.",
+  "com.google.chrome.dev.app.",
+  "com.brave.browser.app.",
+  "com.microsoft.edgemac.app.",
+];
+
 /**
  * Returns true when an application is a multi-tab web browser that may host Unswitch
  * in one tab alongside unrelated user tabs in the same OS window.
  */
 export function isBrowserApp(appName?: string, bundleId?: string): boolean {
   const bundle = bundleId?.trim().toLowerCase();
-  if (bundle && BROWSER_BUNDLE_IDS.has(bundle)) return true;
+  if (bundle && (BROWSER_BUNDLE_IDS.has(bundle) || CHROMIUM_APP_SHIM_PREFIXES.some((prefix) => bundle.startsWith(prefix)))) {
+    return true;
+  }
   const name = normalizeAppName(appName);
   return Boolean(name && BROWSER_APP_NAMES.has(name));
 }
@@ -558,12 +570,13 @@ export function isBrowserApp(appName?: string, bundleId?: string): boolean {
  */
 export function isUnswitchWindowTitle(title: string | undefined, ports: readonly number[] = ownPorts()): boolean {
   if (!title) return false;
-  const lower = title.normalize("NFKC").toLowerCase();
-  if (BRAND_WORD_REGEXES.some((re) => re.test(lower))) return true;
+  const lower = title.normalize("NFKC").trim().toLowerCase();
+  if (!lower) return false;
   for (const port of ports) {
     if (lower.includes(`localhost:${port}`) || lower.includes(`127.0.0.1:${port}`) || lower.includes(`[::1]:${port}`)) return true;
   }
-  return false;
+  const stripped = lower.replace(LEADING_TAB_DECORATION_RE, "");
+  return BRAND_TITLE_REGEXES.some((re) => re.test(stripped));
 }
 
 export function protectedTitleWait(value: string, ports: readonly number[]): boolean {

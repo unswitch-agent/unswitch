@@ -175,6 +175,7 @@ export class NativeObserverBridge {
   private restartTimer: NodeJS.Timeout | null = null;
   private crashTimestamps: number[] = [];
   private lastSnapshotError: string | null = null;
+  private lastSnapshotSkipReason: string | null = null;
 
   get isObserving(): boolean {
     return this.isRunning && this.observing;
@@ -191,6 +192,10 @@ export class NativeObserverBridge {
 
   get snapshotError(): string | null {
     return this.lastSnapshotError;
+  }
+
+  get snapshotSkipReason(): string | null {
+    return this.lastSnapshotSkipReason;
   }
 
   setHandlers(handlers: {
@@ -839,6 +844,7 @@ export class NativeObserverBridge {
 
   async snapshotEpisode(): Promise<Episode | null> {
     this.lastSnapshotError = null;
+    this.lastSnapshotSkipReason = null;
     if (!this.isRunning) {
       if (this.buildError) {
         this.lastSnapshotError = this.buildError;
@@ -852,7 +858,9 @@ export class NativeObserverBridge {
       const data = (reply.data ?? {}) as {
         screens?: unknown[];
         events?: ActivityEvent[];
+        skipReason?: unknown;
       };
+      this.lastSnapshotSkipReason = typeof data.skipReason === "string" && data.skipReason.trim() ? data.skipReason.trim() : null;
       const screens: RecordedScreen[] = Array.isArray(data.screens)
         ? data.screens.flatMap((raw) => {
             if (!raw || typeof raw !== "object") return [];

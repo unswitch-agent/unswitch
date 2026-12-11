@@ -2548,4 +2548,114 @@ describe("Phase 3 S4, S12, and DD1 regressions", () => {
       rmSync(brokerDir, { recursive: true, force: true });
     }
   });
+
+  it("recognizes Chromium PWA app shims as browsers and surfaces specific macOS empty-capture reasons", async () => {
+    const { describeEmptyMacCaptureError } = await import("../plugins/fastforward/server.ts");
+
+    assert.equal(guardrails.isBrowserApp("Google Chrome", "com.google.Chrome"), true);
+    assert.equal(guardrails.isBrowserApp("Portal", "com.google.Chrome.app.abcdef0123456789"), true);
+    assert.equal(guardrails.isBrowserApp(undefined, "com.brave.browser.app.demo1234"), true);
+    assert.equal(guardrails.isBrowserApp(undefined, "com.microsoft.edgemac.app.demo5678"), true);
+    assert.equal(guardrails.isBrowserApp("Preview", "com.apple.Preview"), false);
+
+    const granted = { screenRecording: true, accessibility: true, secureInput: false };
+    assert.match(
+      describeEmptyMacCaptureError({ ...granted, screenRecording: false }, null),
+      /Screen Recording permission/i,
+    );
+    assert.match(
+      describeEmptyMacCaptureError({ ...granted, accessibility: false }, null),
+      /Accessibility permission/i,
+    );
+    assert.match(
+      describeEmptyMacCaptureError(granted, "accessibility_unavailable"),
+      /Accessibility permission/i,
+    );
+    assert.match(
+      describeEmptyMacCaptureError(granted, "secure_input"),
+      /Secure Input/i,
+    );
+    assert.match(
+      describeEmptyMacCaptureError({ ...granted, secureInput: true }, null),
+      /Secure Input/i,
+    );
+    assert.match(
+      describeEmptyMacCaptureError(granted, "unreadable_secure_field"),
+      /password field/i,
+    );
+    assert.match(
+      describeEmptyMacCaptureError(granted, "redaction_ambiguous"),
+      /overlapping windows/i,
+    );
+    assert.match(
+      describeEmptyMacCaptureError(granted, "redaction_incomplete"),
+      /accessibility coverage.*macOS user account/i,
+    );
+    assert.match(
+      describeEmptyMacCaptureError(granted, "blocked_app"),
+      /blocked from capture/i,
+    );
+    assert.match(
+      describeEmptyMacCaptureError(granted, "only_unswitch"),
+      /Only Unswitch was focused/i,
+    );
+    assert.match(
+      describeEmptyMacCaptureError(granted, "no_frames_captured"),
+      /ScreenCaptureKit did not deliver a frame/i,
+    );
+    assert.match(
+      describeEmptyMacCaptureError(granted, "window_not_matched"),
+      /ScreenCaptureKit/i,
+    );
+    assert.match(
+      describeEmptyMacCaptureError(granted, "stream_error"),
+      /ScreenCaptureKit/i,
+    );
+    assert.match(
+      describeEmptyMacCaptureError(granted, null),
+      /No screen activity was captured yet/i,
+    );
+
+    // Own-window title matching protects real Unswitch windows/tabs while never falsely blocking
+    // Chrome profiles named "Unswitch" or unrelated pages/repos mentioning Unswitch.
+    for (const own of [
+      "Unswitch",
+      "Unswitch — Local AI",
+      "Unswitch – Notes",
+      "Unswitch - Google Chrome",
+      "Unswitch - Google Chrome - Personal",
+      "Unswitch - Google Chrome - Unswitch",
+      "(2) Unswitch - Google Chrome",
+      "• Unswitch",
+      "DevTools - http://localhost:8787/",
+    ]) {
+      assert.equal(isUnswitchWindowTitle(own), true, `Expected real Unswitch title ${JSON.stringify(own)} to be protected`);
+    }
+    for (const other of [
+      "Inbox - Google Chrome - Unswitch",
+      "New Tab - Google Chrome - Unswitch",
+      "Sales Portal - Google Chrome - Unswitch",
+      "Dashboard - Microsoft Edge - Unswitch Work",
+      "Other - Unswitch",
+      "Pull requests · unswitch-agent/unswitch - Google Chrome",
+      "unswitch-agent/unswitch: Open-source harness - Google Chrome",
+      "Re: Unswitch launch - Gmail - Google Chrome",
+      "Unswitch Docs - Google Docs",
+    ]) {
+      assert.equal(isUnswitchWindowTitle(other), false, `Non-Unswitch Chrome profile/page ${JSON.stringify(other)} must NOT match`);
+    }
+
+    // Window inventory keeps multi-profile Chrome tabs in a profile named "Unswitch" usable while protecting the real Unswitch tab.
+    const listed = parseWindowList(
+      {
+        windows: [
+          { id: "w-self", app: "Google Chrome", bundle_id: "com.google.Chrome", title: "Unswitch - Google Chrome - Unswitch", focused: false },
+          { id: "w-work", app: "Google Chrome", bundle_id: "com.google.Chrome", title: "Sales Portal - Google Chrome - Unswitch", focused: true },
+        ],
+      },
+      { extraBlocked: [], ownPorts: [8787, 5173] },
+    );
+    assert.equal(listed.find((w) => w.id === "w-self")?.self, true);
+    assert.equal(listed.find((w) => w.id === "w-work")?.self, false);
+  });
 });
