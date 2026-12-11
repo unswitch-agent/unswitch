@@ -564,7 +564,7 @@ describe("Open-source security invariants & Wave 1-3 regressions", () => {
             servername: "unswitch-test.tail1234.ts.net",
             path: "/oauth/callback?code=fake",
             method: "GET",
-            rejectUnauthorized: false,
+            ca: ca.caCertPem,
           },
           (res) => {
             res.resume();

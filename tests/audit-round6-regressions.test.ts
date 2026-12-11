@@ -619,9 +619,9 @@ describe("Round-6 connectors, MCP, disclosure & voice/health lifecycles", () => 
     let ouraProfile: Record<string, unknown> = { id: "u1", email: "old@example.com" };
     const harness = startTestBroker({
       providerFetch: async (input) => {
-        const url = String(input);
-        if (url.includes("elevenlabs.io")) return new Response(JSON.stringify({ voices: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
-        if (url.includes("ouraring.com")) return new Response(JSON.stringify(ouraProfile), { status: 200, headers: { "Content-Type": "application/json" } });
+        const host = new URL(String(input)).hostname;
+        if (host === "api.elevenlabs.io") return new Response(JSON.stringify({ voices: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+        if (host === "api.ouraring.com") return new Response(JSON.stringify(ouraProfile), { status: 200, headers: { "Content-Type": "application/json" } });
         return new Response("not found", { status: 404 });
       },
     });

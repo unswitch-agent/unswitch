@@ -244,6 +244,8 @@ const SECRET_EXT = new RegExp(`\\.(${SECRET_EXTENSIONS.join("|")})$`);
 const SECRET_KEY_WITH_SUFFIX = new RegExp(`\\.(?:${SECRET_KEY_SUFFIX_EXTENSIONS.join("|")})(?:[.~_-].*)$`, "i");
 // Any name that ends in `.env` or has `.env.` in it: `.env`, `prod.env`, `.env.local`, `app.env.production`.
 const ENV_FILE = /\.env($|[._~-])|^\.envrc($|\.)/;
+const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 // `service-account*.json`, `*credentials*.json`, `client_secret*.json`, `*firebase-adminsdk*.json`, `*.tfvars.json`.
 const SECRET_JSON = new RegExp(
   `^(${SECRET_JSON_RULES.map((r) =>
@@ -254,7 +256,7 @@ const SECRET_JSON = new RegExp(
         : r.kind === "prefix"
           ? `${r.word}.*`
           : `.*${r.first}[-_]${r.second}.*`,
-  ).join("|")})\\.json$|${SECRET_JSON_EXACT_SUFFIXES.map((s) => `${s.replace(/\./g, "\\.")}$`).join("|")}`,
+  ).join("|")})\\.json$|${SECRET_JSON_EXACT_SUFFIXES.map((s) => `${escapeRegExp(s)}$`).join("|")}`,
 );
 const WIREGUARD_CONF = /^wg\d*\.conf$/;
 const BACKUP_SUFFIX_RE = new RegExp(

@@ -328,9 +328,10 @@ it("binds iCloud event writes to the reviewed collection and checks read permiss
     if (method === "PUT") return redirect ? new Response(null, { status: 307, headers: { location: "/shared/event.ics" } }) : new Response(null, { status: 201 });
     assert.equal(method, "PROPFIND");
     if (fail) return new Response(null, { status: 503 });
-    if (url.endsWith("icloud.com/")) { duringPrincipal?.(); return new Response("<current-user-principal><href>/user/</href></current-user-principal>"); }
-    if (url.endsWith("/user/")) return new Response("<calendar-home-set><href>/cal/</href></calendar-home-set>");
-    assert.ok(url.endsWith("/cal/"));
+    const parsedUrl = new URL(url);
+    if (parsedUrl.hostname === "caldav.icloud.com" && parsedUrl.pathname === "/") { duringPrincipal?.(); return new Response("<current-user-principal><href>/user/</href></current-user-principal>"); }
+    if (parsedUrl.pathname === "/user/") return new Response("<calendar-home-set><href>/cal/</href></calendar-home-set>");
+    assert.equal(parsedUrl.pathname, "/cal/");
     listCount++;
     duringList?.();
     // A new default on a third discovery must never receive the reviewed write.

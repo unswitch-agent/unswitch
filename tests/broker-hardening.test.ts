@@ -73,12 +73,29 @@ describe("Vault Broker hardening", () => {
       assert.equal(ok1.status, 200);
       assert.equal(tokenCalls, 1);
 
+      // Unsaved verifyOnly override exchanges a fresh token without clobbering the saved key's cache
+      const probeOther = await harness.client.call<{ ok: boolean }>("http.garmin", {
+        verifyOnly: true,
+        apiKeyOverride: "gk_secret_unsaved_probe",
+        region: "global",
+      });
+      assert.equal(probeOther.ok, true);
+      assert.equal(tokenCalls, 2);
+
+      const ok2 = await harness.client.call<{ status: number; ok: boolean }>("http.garmin", {
+        action: "fetch",
+        path: "/usersummary-service/usersummary/daily",
+        region: "global",
+      });
+      assert.equal(ok2.status, 200);
+      assert.equal(tokenCalls, 2, "saved Garmin JWT cache must remain intact after unsaved apiKeyOverride probe");
+
       // Attempting to send the Global-bound key to China region is refused without calling upstream
       await assert.rejects(
         () => harness.client.call("http.garmin", { action: "fetch", path: "/usersummary-service/usersummary/daily", region: "cn" }),
         /region|re-enter/i,
       );
-      assert.equal(tokenCalls, 1, "cross-region request must never contact CN host with Global key");
+      assert.equal(tokenCalls, 2, "cross-region request must never contact CN host with Global key");
 
       // Disconnect clears cached token; next HTML token reply or 401 is handled cleanly
       await harness.client.call("http.garmin", { action: "disconnect" });
