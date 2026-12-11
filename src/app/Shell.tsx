@@ -69,7 +69,45 @@ export function NavToggle({ className }: { className?: string }) {
   );
 }
 
-function NavItem({ to, icon, label, badge }: { to: string; icon: React.ReactNode; label: string; badge?: React.ReactNode }) {
+function NavItem({
+  to,
+  icon,
+  label,
+  badge,
+  disabled,
+  disabledReason,
+}: {
+  to: string;
+  icon: React.ReactNode;
+  label: string;
+  badge?: React.ReactNode;
+  disabled?: boolean;
+  disabledReason?: string;
+}) {
+  if (disabled) {
+    const button = (
+      <button
+        type="button"
+        disabled
+        aria-disabled="true"
+        aria-label={disabledReason ? `${label} — ${disabledReason}` : label}
+        className="flex h-9 w-full cursor-not-allowed items-center gap-3 rounded-xl px-3 text-left text-[0.9rem] text-ink-3 opacity-55"
+      >
+        <span className="text-ink-3">{icon}</span>
+        <span className="flex-1 truncate">{label}</span>
+        {badge}
+      </button>
+    );
+    return disabledReason ? (
+      <Tip label={disabledReason} side="right">
+        <span className="block" title={disabledReason}>
+          {button}
+        </span>
+      </Tip>
+    ) : (
+      button
+    );
+  }
   return (
     <NavLink
       to={to}
@@ -488,6 +526,7 @@ function Sidebar({ drawer }: { drawer?: boolean }) {
   const connections = useApp((s) => s.connections);
   const schedules = useApp((s) => s.schedules);
   const suggestionCount = useApp((s) => (s.memorySuggestions ?? []).length);
+  const notesDisabled = useApp((s) => s.settings.notes?.provider === "notion");
   const navigate = useNavigate();
   // Only standalone (non-project) chats appear in the main Conversations list; project chats live inside their project.
   const visibleChats = sortChats(chats.filter((c) => !c.projectId && (c.title !== "New chat" || c.running)));
@@ -592,7 +631,20 @@ function Sidebar({ drawer }: { drawer?: boolean }) {
               }
             />
             <NavItem to="/files" icon={<Files className="size-4" />} label={t("nav.files")} />
-            <NavItem to="/notes" icon={<NotebookPen className="size-4" />} label={t("nav.notes")} />
+            <NavItem
+              to="/notes"
+              icon={<NotebookPen className="size-4" />}
+              label={t("nav.notes")}
+              disabled={notesDisabled}
+              disabledReason={notesDisabled ? t("nav.notesDisabledNotion") : undefined}
+              badge={
+                notesDisabled ? (
+                  <span className="shrink-0 rounded-full bg-sunken px-2 py-0.5 text-[0.6875rem] font-medium text-ink-3">
+                    {t("notes.pref.notionTitle")}
+                  </span>
+                ) : undefined
+              }
+            />
           </NavSection>
 
           <NavSection
