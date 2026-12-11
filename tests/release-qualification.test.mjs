@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { parse } from "yaml";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -37,9 +37,11 @@ test("installer, WSL rootfs, package engines and all CI builders agree on suppor
   assert.equal(JSON.parse(read("package.json")).engines.node, engines);
   assert.equal(JSON.parse(read("package-lock.json")).packages[""].engines.node, engines);
   for (const workflow of [ci, guest, release, read(".github/workflows/disclosure-eval.yml")]) {
-    const versions = [...workflow.matchAll(/node-version: '([^']+)'/g)];
-    assert.ok(versions.length > 0);
-    for (const match of versions) assert.equal(match[1], version);
+    const doc = parse(workflow);
+    const steps = doc.runs?.steps ?? Object.values(doc.jobs).flatMap(job => job.steps ?? []);
+    const setups = steps.filter(step => step.uses?.startsWith("actions/setup-node@"));
+    assert.ok(setups.length > 0);
+    for (const step of setups) assert.equal(step.with["node-version"], version);
   }
   const sh = read("install.sh");
   assert.match(sh, /node_is_supported "\$existing_node"/);
@@ -65,25 +67,30 @@ test("guest caches expire when only toolchain pins change", t => {
   for (const workflow of [release, guest]) assert.match(workflow, /node scripts\/guest-cache-key\.mjs/);
 });
 
-test("publication requires same-ref CI, production smoke checks and verified installer provenance", () => {
-  assert.match(release, /qualify:[\s\S]*uses: \.\/\.github\/workflows\/ci\.yml\s+with:\s+release: .*startsWith\(github\.ref, 'refs\/tags\/v'\)/);
-  assert.match(release, /publish:\s+needs: \[build-app, build-platform, qualify\]\s+if: .*needs\.qualify\.result == 'success'/);
-  assert.match(release, /subject-path:[\s\S]*\/install\.sh[\s\S]*\/install\.ps1[\s\S]*\/release-manifest\.json/);
-  assert.match(release, /commits\/\$tag.*\$GITHUB_SHA[\s\S]*gh release create[\s\S]*--verify-tag/);
-  for (const check of ["npm audit --audit-level=high", "npm test", "smoke-production.mjs", "smoke-wsl-release.mjs", "smoke-guest.mjs"]) {
-    assert.ok(ci.includes(check), check);
+test("publication requires same-ref CI, verified helper components and installer provenance", () => {
+  const { permissions, jobs } = parse(release);
+  assert.deepEqual(permissions, { contents: "read" });
+  assert.equal(jobs.qualify.uses, "./.github/workflows/ci.yml");
+  assert.equal(jobs.qualify.with.release, "${{ startsWith(github.ref, 'refs/tags/v') }}");
+  assert.deepEqual(jobs.publish.needs, ["build-app", "build-platform", "qualify"]);
+  assert.equal(jobs.publish.if, "startsWith(github.ref, 'refs/tags/v') && needs.qualify.result == 'success'");
+  assert.equal(jobs.publish.permissions.contents, "write");
+  const steps = jobs.publish.steps;
+  assert.ok(steps.some(step => /^actions\/download-artifact@[a-f0-9]{40}$/.test(step.uses)));
+  const subjects = steps.find(step => step.uses?.startsWith("actions/attest-build-provenance@")).with["subject-path"];
+  for (const file of ["install.sh", "install.ps1", "release-manifest.json"]) {
+    assert.ok(subjects.split("\n").some(line => line.endsWith("/" + file)));
   }
-  assert.match(ci, /UNSWITCH_CI_ALLOW_NO_HVF: .*inputs\.release && '0'/);
-  const verdict = ci.split("\n  release-verdict:")[1];
-  assert.match(verdict, /if: always\(\) && inputs\.release/);
-  const required = verdict.match(/needs: \[([^\]]+)\]/)[1].split(", ");
-  assert.deepEqual(required, ["secrets", "static-analysis", "guest-linux", "guest-macos", "test-linux-windows", "test-macos"]);
-  const program = verdict.match(/node -e '([\s\S]+?)'/)[1];
-  const result = results => spawnSync(process.execPath, ["-e", program], {
-    env: { ...process.env, RESULTS: JSON.stringify(results) },
-  }).status;
-  const green = required.map(() => "success");
-  assert.equal(result(green), 0);
-  assert.equal(result(green.slice(1)), 1);
-  for (const state of ["skipped", "failure", "cancelled"]) assert.equal(result([...green.slice(1), state]), 1);
+  const publish = steps.find(step => step.run?.includes("gh release create"));
+  assert.match(publish.run, /commits\/\$tag.*\$GITHUB_SHA[\s\S]*gh release create[\s\S]*--verify-tag/);
+  const builds = jobs["build-platform"].steps;
+  for (const [project, component] of [["disclosure", "reviewer"], ["local-llm", "local-llm"]]) {
+    const build = builds.find(step => step.run?.includes("npm run build:" + component));
+    assert.ok(build.if.includes("cache-hit"));
+    const install = build.run.split("\n").find(line => line.includes("cmake --install"));
+    const args = install.trim().split(/\s+/);
+    assert.equal(args[args.indexOf("--install") + 1], "server/" + project + "/build/cmake");
+    assert.equal(args[args.indexOf("--component") + 1], component);
+    assert.equal(args[args.indexOf("--prefix") + 1], '"$RUNNER_TEMP/helpers/' + project + '/build"');
+  }
 });

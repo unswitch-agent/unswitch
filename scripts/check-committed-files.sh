@@ -125,7 +125,8 @@ git ls-files --error-unmatch server/boot.mjs server/start.ts server/index.ts \
   scripts/pii-guard.mjs scripts/pii-guard.d.mts scripts/install-git-hooks.mjs \
   scripts/check-committed-files.sh \
   .githooks/pre-commit .githooks/pre-push .github/CODEOWNERS \
-  .github/actions/build-guest/action.yml \
+  .github/actions/build-guest/action.yml .github/actions/restore-macos/action.yml \
+  scripts/ci-wsl.mjs scripts/ci-codeql.mjs tests/ci-workflows.test.mjs \
   server/store/zip-archive.ts server/store/data-transfer-sanitize.ts \
   server/store/data-transfer.ts tests/export-import.test.ts \
   server/store/data-transfer-limits.ts server/store/data-transfer-notes.ts server/store/transcript-privacy.ts \

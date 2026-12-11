@@ -1,0 +1,23 @@
+name: Restore macOS CI bundles
+description: Use the same verified guest, QEMU and reviewer inputs for macOS tests and packaging.
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: qemu-macOS
+        path: ${{ runner.temp }}/qemu
+    - shell: bash
+      run: mkdir -p packaging/qemu/build && tar -xzf "$RUNNER_TEMP/qemu/qemu.tgz" -C packaging/qemu/build
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: gondolin-macOS
+        path: ${{ runner.temp }}/unswitch-guest
+    - shell: bash
+      run: mkdir -p server/guest/build && tar -xzf "$RUNNER_TEMP/unswitch-guest/guest.tgz" -C server/guest/build
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: disclosure-reviewer-macOS
+        path: ${{ runner.temp }}/unswitch-reviewer
+    - shell: bash
+      run: mkdir -p server/disclosure/build && tar -xzf "$RUNNER_TEMP/unswitch-reviewer/reviewer.tgz" -C server/disclosure/build
