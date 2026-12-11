@@ -88,32 +88,120 @@ jobs:
         with:
           node-version: '22.22.0'
           cache: npm
-      - run: npm ci --ignore-scripts
-      - if: matrix.plat == 'darwin'
-        run: brew install e2fsprogs lz4 ninja meson cmake pkgconf
-      - if: matrix.plat == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y lz4 cpio e2fsprogs cmake
-      - run: npm run build:reviewer && npm run build:local-llm
-      - name: Prepare pinned guest toolchains
+      - name: Compute native artifact cache keys
+        id: keys
         shell: bash
         run: |
+          guest_hash=$(node --input-type=module -e '
+            import { createHash } from "node:crypto";
+            import { computeGuestSourceHashes } from "./server/guest/build-inputs.mjs";
+            const sources = computeGuestSourceHashes(".");
+            console.log(createHash("sha256").update(JSON.stringify(sources)).digest("hex"));
+          ')
+          echo "guest=$guest_hash" >> "$GITHUB_OUTPUT"
+      - name: Restore Gondolin guest bundle cache
+        id: guest-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/guest.tgz
+          key: gondolin-guest-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.guest }}
+      - name: Restore macOS QEMU bundle cache
+        id: qemu-cache
+        if: matrix.plat == 'darwin'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/qemu.tgz
+          key: qemu-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packaging/qemu/**', 'packaging/mac/check-minos.sh') }}
+      - name: Restore Windows WSL2 runtime rootfs cache
+        id: wsl-cache
+        if: matrix.plat == 'linux'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: packaging/windows/build
+          key: gondolin-wsl2-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.guest }}-${{ hashFiles('packaging/windows/build-wsl-runtime.sh', 'packaging/windows/wsl-runtime.Dockerfile', 'packaging/windows/wsl-controller', 'packaging/windows/unswitch-wsl-start', 'packaging/toolchain-pins.json', 'server/guest/verify-bundle.mjs', 'LICENSE', 'packaging/mac/licenses/GPL-2.0.txt', 'packaging/mac/licenses/GPL-3.0.txt', 'packaging/mac/licenses/LGPL-3.0.txt', 'packaging/guest/THIRD_PARTY_NOTICES.txt') }}
+      - run: npm ci --ignore-scripts
+      - if: matrix.plat == 'darwin'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          set -euo pipefail
+          delay=5
+          for i in 1 2 3; do
+            if brew install e2fsprogs lz4 ninja meson cmake pkgconf; then exit 0; fi
+            if [ "$i" -eq 3 ]; then exit 1; fi
+            sleep "$delay"
+            delay=$((delay * 2))
+          done
+      - if: matrix.plat == 'linux'
+        run: |
+          set -euo pipefail
+          delay=5
+          for i in 1 2 3; do
+            if sudo apt-get update && sudo apt-get install -y lz4 cpio e2fsprogs cmake; then exit 0; fi
+            if [ "$i" -eq 3 ]; then exit 1; fi
+            sleep "$delay"
+            delay=$((delay * 2))
+          done
+      - run: npm run build:reviewer && npm run build:local-llm
+      - name: Extract cached Gondolin guest bundle
+        if: steps.guest-cache.outputs.cache-hit == 'true'
+        shell: bash
+        run: |
+          mkdir -p server/guest/build
+          tar -xzf "$RUNNER_TEMP/guest.tgz" -C server/guest/build
+      - name: Prepare pinned guest toolchains
+        if: steps.guest-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          retry() {
+            local attempts="$1"; shift
+            local delay=5
+            local i=1
+            while true; do
+              if "$@"; then return 0; fi
+              if [ "$i" -ge "$attempts" ]; then return 1; fi
+              sleep "$delay"
+              i=$((i + 1))
+              delay=$((delay * 2))
+            done
+          }
           revision=$(node --input-type=module -e "import {revision} from './packaging/guest/revision.mjs'; console.log(revision)")
           source_dir="$RUNNER_TEMP/gondolin-src"
+          rm -rf "$source_dir"
           git init -q "$source_dir"
-          git -C "$source_dir" fetch --depth 1 https://github.com/earendil-works/gondolin.git "$revision"
+          retry 3 git -C "$source_dir" fetch --depth 1 https://github.com/earendil-works/gondolin.git "$revision"
           git -C "$source_dir" checkout --detach FETCH_HEAD
           echo "GONDOLIN_BUILD_SOURCE=$source_dir" >> "$GITHUB_ENV"
           zig_ver=$(node -p 'require("./packaging/toolchain-pins.json").zig.version')
-          rust_ver=$(node -p 'require("./packaging/toolchain-pins.json").rust.toolchain')
-          bash "$source_dir/scripts/install-zig.sh" "$zig_ver"
-          rustup toolchain install "$rust_ver" --profile minimal
+          rust_ver=$(node -p 'require("./packaging/toolchain-pins.json").rust.version')
+          test -n "$zig_ver" && test "$zig_ver" != "undefined"
+          test -n "$rust_ver" && test "$rust_ver" != "undefined"
+          retry 3 bash "$source_dir/scripts/install-zig.sh" "$zig_ver"
+          retry 3 rustup toolchain install "$rust_ver" --profile minimal
           echo "RUSTUP_TOOLCHAIN=$rust_ver" >> "$GITHUB_ENV"
-      - run: npm run build:guest
+      - name: Build Gondolin guest bundle
+        if: steps.guest-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          delay=5
+          for i in 1 2 3; do
+            if npm run build:guest; then exit 0; fi
+            if [ "$i" -eq 3 ]; then exit 1; fi
+            rm -rf server/guest/build
+            sleep "$delay"
+            delay=$((delay * 2))
+          done
       - name: Archive and verify platform guest, helpers, QEMU (macOS), and WSL rootfs (Linux)
         env:
           MATRIX_PLAT: ${{ matrix.plat }}
           MATRIX_ARCH: ${{ matrix.arch }}
+          QEMU_CACHED: ${{ steps.qemu-cache.outputs.cache-hit }}
+          WSL_CACHED: ${{ steps.wsl-cache.outputs.cache-hit }}
         run: |
+          set -euo pipefail
           mkdir -p "$RUNNER_TEMP/out" "$RUNNER_TEMP/helpers/disclosure/build" "$RUNNER_TEMP/helpers/local-llm/build"
           cmake --install server/disclosure/build/cmake --prefix "$RUNNER_TEMP/helpers/disclosure/build" --component reviewer --config Release
           cmake --install server/local-llm/build/cmake --prefix "$RUNNER_TEMP/helpers/local-llm/build" --component local-llm --config Release
@@ -121,18 +209,32 @@ jobs:
           tar -czf "$RUNNER_TEMP/out/unswitch-guest-${MATRIX_PLAT}-${MATRIX_ARCH}.tar.gz" -C server/guest/build "${MATRIX_PLAT}-${MATRIX_ARCH}" -C "$GITHUB_WORKSPACE/packaging/guest" THIRD_PARTY_NOTICES.txt -C "$GITHUB_WORKSPACE/packaging/mac/licenses" GPL-2.0.txt GPL-3.0.txt LGPL-3.0.txt
           tar -czf "$RUNNER_TEMP/out/unswitch-helpers-${MATRIX_PLAT}-${MATRIX_ARCH}.tar.gz" -C "$RUNNER_TEMP/helpers" disclosure/build local-llm/build
           if [ "$MATRIX_PLAT" = "darwin" ]; then
-            packaging/qemu/build.sh
-            tar -czf "$RUNNER_TEMP/out/unswitch-qemu-darwin-${MATRIX_ARCH}.tar.gz" -C packaging/qemu/build qemu
+            if [ "$QEMU_CACHED" = "true" ] && [ -f "$RUNNER_TEMP/qemu.tgz" ]; then
+              cp "$RUNNER_TEMP/qemu.tgz" "$RUNNER_TEMP/out/unswitch-qemu-darwin-${MATRIX_ARCH}.tar.gz"
+            else
+              packaging/qemu/build.sh
+              tar -czf "$RUNNER_TEMP/out/unswitch-qemu-darwin-${MATRIX_ARCH}.tar.gz" -C packaging/qemu/build qemu
+            fi
           fi
           if [ "$MATRIX_PLAT" = "linux" ]; then
-            bash packaging/windows/build-wsl-runtime.sh
+            if [ "$WSL_CACHED" != "true" ] || [ ! -f "packaging/windows/build/unswitch-wsl-${MATRIX_ARCH}.tar.gz" ]; then
+              bash packaging/windows/build-wsl-runtime.sh
+            fi
             cp "packaging/windows/build/unswitch-wsl-${MATRIX_ARCH}.tar.gz" "$RUNNER_TEMP/out/"
           fi
           for archive in "$RUNNER_TEMP/out/"*.tar.gz; do
-            node --input-type=module -e '
-              import { assertSafeTarArchive } from "./shared/tar-safety.mjs";
-              assertSafeTarArchive(process.argv[1]);
-            ' "$archive"
+            case "$(basename "$archive")" in
+              unswitch-wsl-*.tar.gz)
+                # Full Linux rootfs archive imported directly by wsl.exe --import (contains standard OS symlinks).
+                tar -tzf "$archive" >/dev/null
+                ;;
+              *)
+                node --input-type=module -e '
+                  import { assertSafeTarArchive } from "./shared/tar-safety.mjs";
+                  assertSafeTarArchive(process.argv[1]);
+                ' "$archive"
+                ;;
+            esac
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

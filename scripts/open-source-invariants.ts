@@ -325,6 +325,23 @@ export function checkInstallerAndWorkflowInvariants(rootDir: string): OpenSource
         message: "release.yml must run `npm run check` before building release artifacts.",
       });
     }
+    if (fs.existsSync(pinsAbs)) {
+      const pinsObj = JSON.parse(fs.readFileSync(pinsAbs, "utf8")) as Record<string, unknown>;
+      for (const m of text.matchAll(/require\(["']\.\/packaging\/toolchain-pins\.json["']\)\.([A-Za-z0-9_.-]+)/g)) {
+        const keyPath = m[1]!;
+        let cur: unknown = pinsObj;
+        for (const seg of keyPath.split(".")) {
+          cur = cur && typeof cur === "object" && Object.hasOwn(cur, seg) ? (cur as Record<string, unknown>)[seg] : undefined;
+        }
+        if (typeof cur !== "string" || !cur.trim()) {
+          violations.push({
+            rule: "workflow-security-invariants",
+            file: releaseRel,
+            message: `release.yml references packaging/toolchain-pins.json.${keyPath}, which does not resolve to a non-empty string.`,
+          });
+        }
+      }
+    }
   }
 
   // 4. WSL runtime Dockerfile + unswitch.ps1 hardening.
