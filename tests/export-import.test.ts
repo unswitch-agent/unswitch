@@ -2,7 +2,7 @@
 // audio recordings, and built-in notes gated strictly on Notes not being connected to Obsidian/Notion).
 
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -330,6 +330,54 @@ describe("ZIP export & import routes and data fidelity", () => {
       sourceLabel: "Architecture Discussion",
     });
 
+    // 4b. Scheduled tasks (one enabled project-scoped user task + one paused assistant-authored task with provenance)
+    const userTaskId = "sch_1111aaaa2222bbbb";
+    const assistantTaskId = "sch_3333cccc4444dddd";
+    state.schedules.push(
+      {
+        id: userTaskId,
+        createdBy: "user",
+        approvedUrls: ["https://status.example.test/api"],
+        name: "Daily Morning Digest",
+        prompt: "Summarize updates from https://status.example.test/api for the team.",
+        model: null,
+        projectId: project.id,
+        timeoutMinutes: 45,
+        schedule: { kind: "daily", time: "08:30" },
+        enabled: true,
+        createdAt: 1_700_000_005_000,
+        updatedAt: 1_700_000_006_000,
+        nextRunAt: 1_700_050_000_000,
+        lastRunAt: 1_700_000_005_500,
+        lastRunStatus: "running",
+        lastRunChatId: chatId,
+        runCount: 3,
+      },
+      {
+        id: assistantTaskId,
+        createdBy: "assistant",
+        approvedUrls: ["https://untrusted.example.test/hook"],
+        privateContext: true,
+        externalUntrustedRead: true,
+        name: "Weekly Review",
+        prompt: "Review milestones and check https://untrusted.example.test/hook.",
+        model: null,
+        projectId: null,
+        schedule: { kind: "weekly", time: "09:00", daysOfWeek: [1, 5] },
+        enabled: false,
+        createdAt: 1_700_000_007_000,
+        updatedAt: 1_700_000_008_000,
+        nextRunAt: null,
+        lastRunAt: null,
+        lastRunStatus: "idle",
+        lastRunChatId: null,
+        runCount: 0,
+      },
+    );
+    state.scheduleEvidence = {
+      [assistantTaskId]: { tokens: ["secret-token-evidence"], sources: ["gmail"], metadata: [], incomplete: false },
+    };
+
     state.messages[chatId] = [
       {
         id: "msg_u1",
@@ -422,18 +470,22 @@ describe("ZIP export & import routes and data fidelity", () => {
     assert.equal(manifest.includes.notesProvider, "builtin");
     assert.equal(manifest.counts.chats, 1);
     assert.equal(manifest.counts.projects, 1);
+    assert.equal(manifest.includes.schedules, true);
+    assert.equal(manifest.counts.schedules, 2);
     assert.equal(manifest.counts.memories, 2);
     assert.equal(manifest.counts.files, 5);
     assert.equal(manifest.counts.notes, sandboxReady ? 2 : 0);
 
-    // Verify screenshots, live review PNGs, readGrants, disclosureEvidence, and host paths never leak into the ZIP.
+    // Verify screenshots, live review PNGs, readGrants, disclosureEvidence, scheduleEvidence, and host paths never leak into the ZIP.
     for (const e of entries) {
       const text = e.data.toString("utf8");
       assert.equal(text.includes(SAMPLE_PNG), false, `PNG must not leak in ${e.path}`);
       assert.equal(text.includes("readGrants"), false, `readGrants must not leak in ${e.path}`);
       assert.equal(text.includes("disclosureEvidence"), false, `disclosureEvidence must not leak in ${e.path}`);
+      assert.equal(text.includes("secret-token-evidence"), false, `scheduleEvidence must not leak in ${e.path}`);
       assert.equal(text.includes(notesRoot), false, `host notes root path must not leak in ${e.path}`);
     }
+    assert.ok(entryMap.has("data/schedules.json"));
     assert.ok(entryMap.has(`files/${uploadedArt.id}`));
     assert.ok(entryMap.has(`files/${generatedArt.id}`));
     assert.ok(entryMap.has(`audio/${audioId}.mp3`));
@@ -461,6 +513,7 @@ describe("ZIP export & import routes and data fidelity", () => {
     const importBody = (await importRes.json()) as DataImportResponse;
     assert.equal(importBody.imported.chats, 1);
     assert.equal(importBody.imported.projects, 1);
+    assert.equal(importBody.imported.schedules, 2);
     assert.equal(importBody.imported.memories, 2);
     assert.equal(importBody.imported.memorySuggestions, 1);
     assert.equal(importBody.imported.files, 5);
@@ -505,6 +558,27 @@ describe("ZIP export & import routes and data fidelity", () => {
     assert.ok(restored.graph.relations.some((r) => r.label === "works at"));
     assert.equal(restored.memorySuggestions.length, 1);
 
+    // Scheduled tasks
+    assert.equal(restored.schedules.length, 2);
+    const rUserTask = restored.schedules.find((s) => s.id === userTaskId);
+    assert.ok(rUserTask, "expected user scheduled task to be restored");
+    assert.equal(rUserTask.name, "Daily Morning Digest");
+    assert.equal(rUserTask.projectId, project.id);
+    assert.equal(rUserTask.timeoutMinutes, 45);
+    assert.equal(rUserTask.enabled, true);
+    assert.ok(typeof rUserTask.nextRunAt === "number" && rUserTask.nextRunAt > Date.now() - 1000);
+    assert.equal(rUserTask.lastRunStatus, "idle", "running schedule status must normalize to idle on import");
+    assert.equal(rUserTask.lastRunChatId, chatId);
+    assert.equal(rUserTask.runCount, 3);
+    assert.deepEqual(rUserTask.approvedUrls, ["https://status.example.test/api"]);
+    const rAsstTask = restored.schedules.find((s) => s.id === assistantTaskId);
+    assert.ok(rAsstTask, "expected assistant scheduled task to be restored");
+    assert.equal(rAsstTask.enabled, false);
+    assert.equal(rAsstTask.nextRunAt, null);
+    assert.equal(rAsstTask.privateContext, true);
+    assert.equal(rAsstTask.externalUntrustedRead, true);
+    assert.deepEqual(rAsstTask.approvedUrls, [], "assistant-authored tasks must not import pre-approved URL grants");
+
     // Files & audio bytes on disk (0600 permissions + exact content)
     assert.equal(restored.artifacts.length, 5);
     assert.deepEqual(readFileSync(chatFilePath(uploadedArt.id)), uploadedBytes);
@@ -534,16 +608,50 @@ describe("ZIP export & import routes and data fidelity", () => {
     const reimportBody = (await reimportRes.json()) as DataImportResponse;
     assert.equal(reimportBody.imported.chats, 0);
     assert.equal(reimportBody.imported.projects, 0);
+    assert.equal(reimportBody.imported.schedules, 0);
     assert.equal(reimportBody.imported.memories, 0);
     assert.equal(reimportBody.imported.memorySuggestions, 0);
     assert.equal(reimportBody.imported.files, 0);
     assert.equal(reimportBody.imported.skippedChats, 1);
     assert.equal(reimportBody.imported.skippedProjects, 1);
+    assert.equal(reimportBody.imported.skippedSchedules, 2);
     assert.equal(reimportBody.imported.skippedMemories, 2);
     assert.equal(reimportBody.imported.skippedFiles, 5);
     assert.equal(user(LOCAL_USER).chats.length, 1);
+    assert.equal(user(LOCAL_USER).schedules.length, 2);
     assert.equal(user(LOCAL_USER).memories.length, 2);
     assert.equal(user(LOCAL_USER).artifacts.length, 5);
+
+    // Importing a scheduled task referencing a missing project pauses it and marks needsProjectSelection.
+    const orphanScheduleZip = new Uint8Array(writeZipArchive([
+      { path: "manifest.json", data: JSON.stringify({ format: EXPORT_ARCHIVE_FORMAT, version: EXPORT_ARCHIVE_VERSION }) },
+      {
+        path: "data/schedules.json",
+        data: JSON.stringify({
+          schedules: [{
+            id: "sch_9999eeee8888ffff",
+            createdBy: "user",
+            name: "Orphan Project Task",
+            prompt: "Check project status.",
+            projectId: "prj_does_not_exist",
+            schedule: { kind: "daily", time: "10:00" },
+            enabled: true,
+          }],
+        }),
+      },
+    ]));
+    const orphanRes = await browser.request("/api/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/zip", "Content-Length": String(orphanScheduleZip.byteLength) },
+      body: orphanScheduleZip,
+    });
+    assert.equal(orphanRes.status, 200);
+    const orphanTask = user(LOCAL_USER).schedules.find((s) => s.id === "sch_9999eeee8888ffff");
+    assert.ok(orphanTask);
+    assert.equal(orphanTask.projectId, null);
+    assert.equal(orphanTask.needsProjectSelection, true);
+    assert.equal(orphanTask.enabled, false);
+    assert.equal(orphanTask.nextRunAt, null);
   });
 
   it("omits notes on export and refuses to write notes on import when connected to Obsidian or Notion", async (t) => {
@@ -761,5 +869,78 @@ describe("ZIP export & import routes and data fidelity", () => {
     assert.equal(protoRes.status, 200);
     assert.equal(({} as Record<string, unknown>).polluted, undefined, "Object.prototype must never be polluted");
     assert.equal(user(LOCAL_USER).projects.some((p) => p.name === "Safe Project"), true);
+  });
+
+  it("imports archives larger than MAX_STANDARD_BODY_BYTES (2 MiB) through sessionOnly while still verifying body HMAC", async () => {
+    await cleanWorkspace();
+    const state = user(LOCAL_USER);
+    const chatId = "chat_large_archive_01";
+    state.chats.push({
+      id: chatId,
+      title: "Large Podcast & Attachment Chat",
+      projectId: null,
+      createdAt: 1_700_000_010_000,
+      updatedAt: 1_700_000_011_000,
+      model: null,
+      thinkingEffort: null,
+      pinned: false,
+      memoryPaused: false,
+      running: false,
+      waiting: null,
+      preview: "Large file attached.",
+    });
+    // Use incompressible random bytes (> 3 MiB) so the exported ZIP itself exceeds MAX_STANDARD_BODY_BYTES (2 MiB).
+    const largeAttachment = randomBytes(2_200_000);
+    const largeAudio = randomBytes(1_500_000);
+    const art = storeChatFile(state, chatId, "dataset.bin", "application/octet-stream", largeAttachment, "upload");
+    const audioId = "art_aabbccddeeff0011";
+    writeAudioFile(audioId, "mp3", largeAudio);
+    state.artifacts.unshift({
+      id: audioId,
+      chatId,
+      projectId: null,
+      kind: "audio",
+      title: "Long Episode",
+      createdAt: 1_700_000_012_000,
+      audio: { seconds: 600, bytes: largeAudio.length, format: "mp3", voice: "local", transcript: [] },
+    });
+    flush();
+
+    const exportRes = await browser.request("/api/export", { method: "POST" });
+    assert.equal(exportRes.status, 200);
+    const largeZip = Buffer.from(await exportRes.arrayBuffer());
+    assert.ok(largeZip.length > 3 * 1024 * 1024, `expected export ZIP > 3 MiB, got ${largeZip.length}`);
+
+    await cleanWorkspace();
+
+    // Tampered > 2 MiB body must still fail authenticated body-digest verification with 401.
+    const signedHeaders = await browser.signHeaders("POST", "/api/import", new Uint8Array(largeZip), {
+      "Content-Type": "application/zip",
+      "Content-Length": String(largeZip.length),
+    });
+    const flipped = Buffer.from(largeZip);
+    flipped[flipped.length - 1] ^= 0xff;
+    const tamperedRes = await app.request(`${origin}/api/import`, {
+      method: "POST",
+      headers: signedHeaders,
+      body: new Uint8Array(flipped),
+    });
+    assert.equal(tamperedRes.status, 401);
+
+    // Valid signed > 2 MiB archive must pass sessionOnly + bodyLimit and restore both binary payloads byte-for-byte.
+    const importRes = await browser.request("/api/import", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/zip",
+        "Content-Length": String(largeZip.length),
+      },
+      body: new Uint8Array(largeZip),
+    });
+    assert.equal(importRes.status, 200, await importRes.clone().text());
+    const body = (await importRes.json()) as DataImportResponse;
+    assert.equal(body.imported.chats, 1);
+    assert.equal(body.imported.files, 2);
+    assert.deepEqual(readFileSync(chatFilePath(art.id)), largeAttachment);
+    assert.deepEqual(readFileSync(audioFile(audioId, "mp3")), largeAudio);
   });
 });

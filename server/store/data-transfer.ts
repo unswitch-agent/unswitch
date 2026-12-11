@@ -14,6 +14,7 @@ import {
 } from "../../shared/types.ts";
 import { notesFileRequest, sandboxAllowsFiles } from "../files/sandbox/index.ts";
 import { importMemories } from "../memory/store.ts";
+import { importSchedules } from "../schedules/store.ts";
 import {
   currentNotesConfig,
   defaultNotesRoot,
@@ -38,6 +39,7 @@ import {
   exportMemoryPayload,
   exportMessagesMap,
   exportProject,
+  exportSchedule,
   exportTranscriptsMap,
   EXPORT_MAX_ARTIFACTS,
   parseSafeJson,
@@ -55,9 +57,10 @@ export const EXPORT_ARCHIVE_FORMAT = "unswitch-export";
 export const EXPORT_ARCHIVE_VERSION = 1;
 
 const MAX_ARCHIVE_ENTRIES = 10_000;
-const MAX_TOTAL_UNCOMPRESSED_BYTES = 512 * 1024 * 1024;
+const MAX_TOTAL_UNCOMPRESSED_BYTES = 1024 * 1024 * 1024;
 const MAX_MANIFEST_BYTES = 128 * 1024;
-const MAX_DATA_JSON_BYTES = 32 * 1024 * 1024;
+const MAX_DATA_JSON_BYTES = 128 * 1024 * 1024;
+const MAX_IMPORT_AUDIO_BYTES = 256 * 1024 * 1024;
 const MAX_IMPORT_NOTES = 2_000;
 const ALREADY_COMPRESSED_MIME_RE = /^(?:audio\/mpeg|image\/(?:jpeg|png|webp|gif|avif|heic)|video\/|application\/(?:zip|gzip|pdf|vnd\.openxmlformats-))/i;
 
@@ -78,6 +81,7 @@ export interface ExportManifest {
   includes: {
     chats: true;
     projects: true;
+    schedules: true;
     memory: true;
     files: true;
     notes: boolean;
@@ -86,6 +90,7 @@ export interface ExportManifest {
   counts: {
     chats: number;
     projects: number;
+    schedules: number;
     memories: number;
     files: number;
     notes: number;
@@ -152,6 +157,7 @@ export async function exportUserDataZip(userId: string): Promise<{ zip: Buffer; 
 
   const projects = state.projects.map(exportProject);
   const chats = state.chats.map(exportChat);
+  const schedules = state.schedules.map(exportSchedule);
   const messages = exportMessagesMap(state.messages);
   const transcripts = exportTranscriptsMap(state.chats, state.transcripts);
   const memoryPayload = exportMemoryPayload(state);
@@ -230,6 +236,7 @@ export async function exportUserDataZip(userId: string): Promise<{ zip: Buffer; 
     includes: {
       chats: true,
       projects: true,
+      schedules: true,
       memory: true,
       files: true,
       notes: includeNotes,
@@ -238,6 +245,7 @@ export async function exportUserDataZip(userId: string): Promise<{ zip: Buffer; 
     counts: {
       chats: chats.length,
       projects: projects.length,
+      schedules: schedules.length,
       memories: memoryPayload.memories.length,
       files: exportedArtifacts.length,
       notes: builtInNotes.notes.length,
@@ -247,6 +255,7 @@ export async function exportUserDataZip(userId: string): Promise<{ zip: Buffer; 
   entries.push({ path: "manifest.json", data: JSON.stringify(manifest, null, 2), mtimeMs: now });
   entries.push({ path: "data/projects.json", data: JSON.stringify({ projects }), mtimeMs: now });
   entries.push({ path: "data/chats.json", data: JSON.stringify({ chats, messages, transcripts }), mtimeMs: now });
+  entries.push({ path: "data/schedules.json", data: JSON.stringify({ schedules }), mtimeMs: now });
   entries.push({ path: "data/memory.json", data: JSON.stringify(memoryPayload), mtimeMs: now });
   entries.push({ path: "data/files.json", data: JSON.stringify({ artifacts: exportedArtifacts }), mtimeMs: now });
 
@@ -273,7 +282,8 @@ function entryByteLimitForPath(path: string): number {
   if (path === "manifest.json") return MAX_MANIFEST_BYTES;
   if (path.startsWith("data/") && path.endsWith(".json")) return MAX_DATA_JSON_BYTES;
   if (path.startsWith("notes/")) return MAX_NOTE_BYTES;
-  if (path.startsWith("files/") || path.startsWith("audio/")) return MAX_CONNECTOR_FILE_BYTES;
+  if (path.startsWith("files/")) return MAX_CONNECTOR_FILE_BYTES;
+  if (path.startsWith("audio/")) return MAX_IMPORT_AUDIO_BYTES;
   return 0;
 }
 
@@ -308,7 +318,7 @@ export async function importUserDataZip(userId: string, zipBytes: Buffer): Promi
     entries = readZipArchive(zipBytes, {
       maxZipBytes: MAX_IMPORT_ZIP_BYTES,
       maxEntries: MAX_ARCHIVE_ENTRIES,
-      maxEntryBytes: MAX_CONNECTOR_FILE_BYTES,
+      maxEntryBytes: MAX_IMPORT_AUDIO_BYTES,
       maxTotalUncompressedBytes: MAX_TOTAL_UNCOMPRESSED_BYTES,
       entryByteLimit: entryByteLimitForPath,
     });
@@ -344,6 +354,7 @@ export async function importUserDataZip(userId: string, zipBytes: Buffer): Promi
       entry.path === "manifest.json" ||
       entry.path === "data/projects.json" ||
       entry.path === "data/chats.json" ||
+      entry.path === "data/schedules.json" ||
       entry.path === "data/memory.json" ||
       entry.path === "data/files.json"
     ) {
@@ -392,6 +403,7 @@ export async function importUserDataZip(userId: string, zipBytes: Buffer): Promi
 
   const projectsDoc = byPath.has("data/projects.json") ? parseJsonEntry(byPath.get("data/projects.json")!, "data/projects.json") : {};
   const chatsDoc = byPath.has("data/chats.json") ? parseJsonEntry(byPath.get("data/chats.json")!, "data/chats.json") : {};
+  const schedulesDoc = byPath.has("data/schedules.json") ? parseJsonEntry(byPath.get("data/schedules.json")!, "data/schedules.json") : {};
   const memoryDoc = byPath.has("data/memory.json") ? parseJsonEntry(byPath.get("data/memory.json")!, "data/memory.json") : {};
   const filesDoc = byPath.has("data/files.json") ? parseJsonEntry(byPath.get("data/files.json")!, "data/files.json") : {};
 
@@ -507,8 +519,8 @@ export async function importUserDataZip(userId: string, zipBytes: Buffer): Promi
       for (const fmt of [preferred, fallback] as const) {
         const bin = byPath.get(`audio/${oldId}.${fmt}`);
         if (bin) {
-          if (bin.length > MAX_CONNECTOR_FILE_BYTES) {
-            throw new DataTransferError(`Audio recording "${oldId}" exceeds the 64 MiB limit.`, 413);
+          if (bin.length > MAX_IMPORT_AUDIO_BYTES) {
+            throw new DataTransferError(`Audio recording "${oldId}" exceeds the 256 MiB limit.`, 413);
           }
           audioBytes = { format: fmt, data: bin };
           break;
@@ -650,6 +662,13 @@ export async function importUserDataZip(userId: string, zipBytes: Buffer): Promi
     },
   );
 
+  const scheduleResult = importSchedules(userId, schedulesDoc.schedules, {
+    projectIdMap: projectPlan.projectIdMap,
+    chatIdMap: chatPlan.chatIdMap,
+    validProjectIds: projectPlan.validProjectIds,
+    validChatIds: chatPlan.validChatIds,
+  });
+
   if (memoryResult.memoryIdMap.size > 0 && chatPlan.added.length > 0) {
     for (const { chat } of chatPlan.added) {
       for (const msg of state.messages[chat.id] ?? []) {
@@ -681,12 +700,14 @@ export async function importUserDataZip(userId: string, zipBytes: Buffer): Promi
   return {
     chats: chatPlan.added.length,
     projects: projectPlan.added.length,
+    schedules: scheduleResult.schedules,
     memories: memoryResult.memories,
     memorySuggestions: memoryResult.memorySuggestions,
     files: plannedArtifacts.length,
     notes: restoredNotes,
     skippedChats: chatPlan.skipped,
     skippedProjects: projectPlan.skipped,
+    skippedSchedules: scheduleResult.skippedSchedules,
     skippedMemories: memoryResult.skippedMemories,
     skippedFiles,
     notesSkipped,

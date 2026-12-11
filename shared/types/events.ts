@@ -72,17 +72,19 @@ export interface Bootstrap {
   runtime: RuntimeStatus;
 }
 
-export const MAX_IMPORT_ZIP_BYTES = 256 * 1024 * 1024;
+export const MAX_IMPORT_ZIP_BYTES = 512 * 1024 * 1024;
 
 export interface DataImportSummary {
   chats: number;
   projects: number;
+  schedules: number;
   memories: number;
   memorySuggestions: number;
   files: number;
   notes: number;
   skippedChats: number;
   skippedProjects: number;
+  skippedSchedules: number;
   skippedMemories: number;
   skippedFiles: number;
   notesSkipped: number;
