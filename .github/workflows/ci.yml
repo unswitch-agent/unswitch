@@ -105,6 +105,9 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
+          for f in /etc/apt/sources.list.d/*; do
+            if [ -f "$f" ] && grep -q 'packages\.microsoft\.com' "$f"; then sudo rm -f "$f"; fi
+          done
           delay=5
           for i in 1 2 3; do
             if sudo apt-get update && sudo apt-get install -y bubblewrap qemu-system-x86 qemu-utils openssl; then break; fi
