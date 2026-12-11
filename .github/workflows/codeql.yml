@@ -74,7 +74,7 @@ jobs:
           if (-not (Test-Path $csc)) { throw "Missing .NET Framework csc.exe at $csc" }
           $cscDir = Split-Path -Parent $csc
           $outExe = Join-Path $env:RUNNER_TEMP 'Unswitch.exe'
-          $sources = @('packaging/windows/Launcher.cs') + (Get-ChildItem -Path 'packaging/windows/launcher' -Filter '*.cs' | Sort-Object Name | ForEach-Object { $_.FullName })
+          $sources = @((Resolve-Path 'packaging\windows\Launcher.cs').Path) + (Get-ChildItem -Path 'packaging\windows\launcher' -Filter '*.cs' | Sort-Object Name | ForEach-Object { $_.FullName })
           $cscArgs = @(
             '/nologo', '/target:winexe', "/out:$outExe",
             '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Security.dll', '/r:System.Web.Extensions.dll'

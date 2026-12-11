@@ -162,7 +162,9 @@ jobs:
         run: |
           set -euo pipefail
           npm run build:reviewer
-          tar -czf "$RUNNER_TEMP/reviewer.tgz" -C server/disclosure/build disclosure-reviewer llama.cpp-LICENSE
+          mkdir -p "$RUNNER_TEMP/helpers/disclosure/build"
+          cmake --install server/disclosure/build/cmake --prefix "$RUNNER_TEMP/helpers/disclosure/build" --component reviewer --config Release
+          tar -czf "$RUNNER_TEMP/reviewer.tgz" -C "$RUNNER_TEMP/helpers/disclosure/build" disclosure-reviewer llama.cpp-LICENSE
       - name: Save offline disclosure reviewer cache
         if: steps.reviewer-cache.outputs.cache-hit != 'true'
         continue-on-error: true
@@ -175,7 +177,9 @@ jobs:
         run: |
           set -euo pipefail
           npm run build:local-llm
-          tar -czf "$RUNNER_TEMP/local-llm.tgz" -C server/local-llm/build llama-server llama.cpp-LICENSE
+          mkdir -p "$RUNNER_TEMP/helpers/local-llm/build"
+          cmake --install server/local-llm/build/cmake --prefix "$RUNNER_TEMP/helpers/local-llm/build" --component local-llm --config Release
+          tar -czf "$RUNNER_TEMP/local-llm.tgz" -C "$RUNNER_TEMP/helpers/local-llm/build" llama-server llama.cpp-LICENSE
       - name: Save local-llm server cache
         if: steps.local-llm-cache.outputs.cache-hit != 'true'
         continue-on-error: true
