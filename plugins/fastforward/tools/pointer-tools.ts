@@ -363,7 +363,7 @@ export function buildDesktopPointerTools(rt: DesktopToolRuntime): ToolSpec[] {
               cursorLabel: `${subcmd === "click" ? "Click" : subcmd === "double-click" ? "Double-click" : "Right-click"} ${meta!.label || ""}`.trim(),
               allowPhysicalInput: s.allowPhysicalInput,
               requireHeaded: subcmd === "double-click",
-              physicalFallbackArgs: [subcmd, ref],
+              physicalFallbackArgs: target.selfTabActive ? undefined : [subcmd, ref],
               beforePhysicalInput: focusBeforePhysicalInput(ctx.chatId, target, s, signal),
               signal,
             }),
@@ -572,7 +572,7 @@ export function buildDesktopPointerTools(rt: DesktopToolRuntime): ToolSpec[] {
           sessions.act(ctx.chatId, cli, {
             cursorLabel: `${action} ${meta.label || ""}`.trim(),
             allowPhysicalInput: s.allowPhysicalInput,
-            physicalFallbackArgs: action === "scroll" || action === "focus" ? cli : undefined,
+            physicalFallbackArgs: target.selfTabActive ? undefined : cli,
             beforePhysicalInput: focusBeforePhysicalInput(ctx.chatId, target, s, signal),
             signal,
           }),

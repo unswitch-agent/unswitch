@@ -5,12 +5,13 @@ import { user } from "../../../server/store/db.ts";
 import { permissionRevision } from "../../../server/security/permission-revision.ts";
 import { modelSelectionKey } from "../../../server/disclosure/model-transfer.ts";
 import { brandCopy } from "../../../shared/brand.ts";
-import { DesktopSessionManager, type DesktopTarget, type TargetPolicy } from "../core/agent-desktop.ts";
+import { type ADResult, DesktopSessionManager, type DesktopTarget, type TargetPolicy, WINDOW_NOT_FOCUSED_ERROR } from "../core/agent-desktop.ts";
 import { cleanText, isUnswitchWindowTitle } from "../../../server/desktop/guardrails.ts";
 import { currentSettings, type FastForwardSettings } from "../settings.ts";
 import {
   type DesktopToolDeps,
   OWN_PORTS,
+  sleepAbortable,
   textArg,
 } from "../desktop-review.ts";
 
@@ -103,6 +104,82 @@ export function createDesktopToolRuntime(
     signal,
   });
 
+  const PHYSICAL_FOCUS_REQUIRED_ERROR =
+    'Focusing another window requires physical input (--headed), which is turned off in Skills → Computer Use & Fast-Forward ("Allow pointer & keyboard control"). Focus the target window manually or ask the user to enable that toggle.';
+
+  const formatFocusError = (focus: ADResult): Error => {
+    const code = focus.errorCode ? ` (${focus.errorCode})` : "";
+    const detail = focus.error?.message?.trim() || "window focus did not succeed";
+    if (focus.errorCode === "POLICY_DENIED") {
+      return new Error(
+        `Could not focus the selected window: ${detail}${code} Do not retry blindly — verify "Allow pointer & keyboard control" is enabled in Skills → Computer Use & Fast-Forward or ask the user to bring the window forward.`,
+      );
+    }
+    return new Error(`Could not focus the selected window: ${detail}${code}`);
+  };
+
+  const ensureWindowFocused = async (
+    chatId: string,
+    target: DesktopTarget,
+    s: FastForwardSettings,
+    signal?: AbortSignal,
+    opts?: { press?: boolean; forceFocus?: boolean },
+  ): Promise<void> => {
+    const policy = { ...verifyOpts(s, signal), ...(opts?.press ? { press: true } : {}) };
+    const id = target.windowId;
+    if (!id) throw new Error("Choose a listed window (window_id) before sending physical desktop input.");
+
+    const verifyFocused = async (settleAfterFocus: boolean): Promise<void> => {
+      const maxAttempts = settleAfterFocus ? 4 : 1;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        try {
+          await sessions.verifyTarget(chatId, target, { ...policy, requireFocus: true });
+          return;
+        } catch (err) {
+          const isUnfocused = err instanceof Error && err.message === WINDOW_NOT_FOCUSED_ERROR;
+          if (!isUnfocused || attempt + 1 >= maxAttempts) throw err;
+          await sleepAbortable(120, signal);
+        }
+      }
+    };
+
+    const runHeadedFocus = async (): Promise<void> => {
+      if (!s.allowPhysicalInput) throw new Error(PHYSICAL_FOCUS_REQUIRED_ERROR);
+      // agent-desktop v1.4+ requires `--headed` for `focus-window` because raising/activating
+      // another window changes OS focus (headless `focus-window` always returns POLICY_DENIED).
+      const focus = await sessions.run(chatId, ["--headed", "focus-window", "--window-id", id], { signal });
+      if (!focus.ok) throw formatFocusError(focus);
+    };
+
+    const alreadyFocused = !opts?.forceFocus && (sessions.isWindowFocused?.(chatId, id) ?? false);
+    if (!alreadyFocused) {
+      if (!s.allowPhysicalInput) {
+        // Without physical input, never emit `--headed focus-window`; allow only if the target is already focused right now.
+        try {
+          await verifyFocused(false);
+          return;
+        } catch (err) {
+          if (err instanceof Error && err.message === WINDOW_NOT_FOCUSED_ERROR) {
+            throw new Error(PHYSICAL_FOCUS_REQUIRED_ERROR);
+          }
+          throw err;
+        }
+      }
+      await runHeadedFocus();
+      await verifyFocused(true);
+      return;
+    }
+
+    try {
+      await verifyFocused(false);
+    } catch (err) {
+      const isUnfocused = err instanceof Error && err.message === WINDOW_NOT_FOCUSED_ERROR;
+      if (!isUnfocused) throw err;
+      await runHeadedFocus();
+      await verifyFocused(true);
+    }
+  };
+
   const focusBeforePhysicalInput = (
     chatId: string,
     target: DesktopTarget,
@@ -110,22 +187,7 @@ export function createDesktopToolRuntime(
     signal?: AbortSignal,
     opts?: { press?: boolean },
   ) => async () => {
-    const policy = { ...verifyOpts(s, signal), ...(opts?.press ? { press: true } : {}) };
-    const id = target.windowId;
-    if (!id) throw new Error("Choose a listed window (window_id) before sending physical desktop input.");
-    const alreadyFocused = sessions.isWindowFocused?.(chatId, id) ?? false;
-    if (!alreadyFocused) {
-      const focus = await sessions.run(chatId, ["focus-window", "--window-id", id], { signal });
-      if (!focus.ok) throw new Error("Could not focus the selected window.");
-    }
-    try {
-      await sessions.verifyTarget(chatId, target, { ...policy, requireFocus: true });
-    } catch (err) {
-      if (!alreadyFocused) throw err;
-      const focus = await sessions.run(chatId, ["focus-window", "--window-id", id], { signal });
-      if (!focus.ok) throw new Error("Could not focus the selected window.");
-      await sessions.verifyTarget(chatId, target, { ...policy, requireFocus: true });
-    }
+    await ensureWindowFocused(chatId, target, s, signal, opts);
   };
 
   const checkRefBlocked = (chatId: string, ref: string, s: FastForwardSettings) => {
@@ -243,6 +305,7 @@ export function createDesktopToolRuntime(
     selfTabSwitchHint,
     targetFields,
     verifyOpts,
+    ensureWindowFocused,
     focusBeforePhysicalInput,
     checkRefBlocked,
     verifyRefTarget,

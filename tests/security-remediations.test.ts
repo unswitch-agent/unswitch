@@ -774,7 +774,17 @@ describe("security architecture & policy hardening", () => {
       locateBinary: () => "fixture",
       runCommand: async (_bin, args) => {
         commands.push(args);
-        if (args[0] === "focus-window") focused = true;
+        if (args[0] === "focus-window") {
+          return {
+            ok: false,
+            errorCode: "POLICY_DENIED",
+            error: { code: "POLICY_DENIED", message: "focus-window requires --headed" },
+            retrySafe: true,
+            needsFreshSnapshot: false,
+            rawStdout: "",
+          };
+        }
+        if (args[0] === "--headed" && args[1] === "focus-window") focused = true;
         if (args[0] === "list-windows") {
           return {
             ok: true,
@@ -802,8 +812,10 @@ describe("security architecture & policy hardening", () => {
         { app: "Safari", bundleId: "com.apple.Safari", windowId: "w1", windowTitle: "Docs" },
       );
       await clickTool.run({ ref: "@s1:e1", action: "double_click" }, toolCtx);
-      const relevant = commands.filter((c) => ["focus-window", "list-windows", "--headed"].includes(c[0])).map((c) => c[0]);
-      assert.deepEqual(relevant.slice(-3), ["focus-window", "list-windows", "--headed"]);
+      const relevant = commands
+        .filter((c) => c[0] === "list-windows" || c[0] === "--headed")
+        .map((c) => (c[0] === "--headed" ? `${c[0]} ${c[1]}` : c[0]));
+      assert.deepEqual(relevant.slice(-3), ["--headed focus-window", "list-windows", "--headed double-click"]);
 
       // Flag-like args refused on desktop_find & desktop_wait
       assert.equal(findTool.review!({ window_id: "w1", name: "--all" }, toolCtx).outcome, "refuse");

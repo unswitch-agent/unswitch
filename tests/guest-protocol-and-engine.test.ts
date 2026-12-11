@@ -645,4 +645,97 @@ describe("Harness 3: VM-free guest protocol, scheduled guest eligibility, card c
     assert.equal(relevantMemories(LOCAL_USER, "zephyr milestone", "proj_b").some((m) => m.id === ordinaryProjA.id), false, "proj_a memory hidden from proj_b");
     assert.equal(relevantMemories(LOCAL_USER, "zephyr milestone", null).some((m) => m.id === ordinaryProjA.id), false, "proj_a memory hidden from null");
   });
+
+  it("runPiTurn coaches after 3 identical tool errors and stops on the 5th instead of looping 13 times", { timeout: 10_000 }, async (t) => {
+    resetUser(LOCAL_USER);
+    const broker = startTestBroker();
+    t.after(() => broker.close());
+
+    const fake = new FakeGuestChild();
+    t.mock.method(BrokerClient.prototype, "spawnSandboxed", async () => {
+      queueMicrotask(() => fake.sendRaw("UNSWITCH-GUEST/1"));
+      return fake as never;
+    });
+
+    const chat = makeChat("pi-identical-tool-error-loop");
+    const failingTool: ToolSpec = {
+      name: "demo_fail_tool",
+      label: "Failing tool",
+      description: "Always fails identically.",
+      parameters: { type: "object", properties: {} },
+      running: () => "Running failing tool",
+      readsPrivateData: false,
+      run: async () => {
+        throw new Error("Target window could not be focused (POLICY_DENIED).");
+      },
+    };
+    const session = new RunSession(LOCAL_USER, chat, TEST_MODEL_INFO, [failingTool]);
+    const replies: { content: { type: string; text?: string }[]; isError: boolean }[] = [];
+    let dispatchedCount = 0;
+    let lastCallId = "";
+
+    fake.on("hostLine", (line: string) => {
+      if (!line.startsWith("P{")) return;
+      const frame = JSON.parse(line.slice(1)) as {
+        op: string;
+        value?: { role?: string; content?: { type: string; id?: string; text?: string }[]; isError?: boolean };
+      };
+      if (frame.op === "start") {
+        fake.sendFrame("P", { op: "user" });
+        fake.sendFrame("P", { op: "generate" });
+      } else if (frame.op === "reply" && frame.value?.role === "assistant") {
+        const callBlock = frame.value.content?.find((b) => b.type === "toolCall" && typeof b.id === "string");
+        if (callBlock?.id) {
+          lastCallId = callBlock.id;
+          fake.sendFrame("P", { op: "tool", id: lastCallId });
+        }
+      } else if (frame.op === "reply" && Array.isArray(frame.value?.content)) {
+        replies.push({ content: frame.value.content, isError: Boolean(frame.value.isError) });
+        fake.sendFrame("P", { op: "toolEnd", id: lastCallId });
+        fake.sendFrame("P", { op: "generate" });
+      }
+    });
+
+    const deps: PiRunnerDeps = {
+      identity: {},
+      resolveModel: () => ({ id: "gpt-4o", name: "GPT-4o", api: "openai-responses", provider: "openai", reasoning: false } as never),
+      checkAuth: async () => true,
+      isOAuth: async () => false,
+      streamFn: (() => {
+        dispatchedCount++;
+        const id = `call_${dispatchedCount}`;
+        const msg = {
+          role: "assistant" as const,
+          api: "openai-responses",
+          provider: "openai",
+          model: "gpt-4o",
+          stopReason: "toolUse" as const,
+          timestamp: Date.now(),
+          content: [{ type: "toolCall" as const, id, name: "demo_fail_tool", arguments: {} }],
+        };
+        return {
+          async *[Symbol.asyncIterator]() {
+            // No text deltas before tool call.
+          },
+          result: async () => msg,
+        };
+      }) as never,
+    };
+
+    const outcome = await runPiTurn(
+      deps,
+      "openai",
+      "gpt-4o",
+      { session, setSteer: () => undefined, refreshTools: async () => undefined },
+      { type: "prompt", request: "Click cell B2", content: "Click cell B2" },
+    );
+    assert.match(outcome.failure ?? "", /too many consecutive tool errors/i);
+
+    assert.equal(dispatchedCount, 5, "should abort on the 5th consecutive identical tool error");
+    assert.equal(replies.length, 4, "first 4 errors should be returned to the model before aborting on the 5th");
+    assert.doesNotMatch(replies[0]?.content[0]?.text ?? "", /Repeated error/i);
+    assert.doesNotMatch(replies[1]?.content[0]?.text ?? "", /Repeated error/i);
+    assert.match(replies[2]?.content[0]?.text ?? "", /Repeated error: demo_fail_tool failed with the same error 3 times/i);
+    assert.match(replies[3]?.content[0]?.text ?? "", /Repeated error: demo_fail_tool failed with the same error 4 times/i);
+  });
 });

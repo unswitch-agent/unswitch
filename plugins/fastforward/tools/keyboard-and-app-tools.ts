@@ -56,6 +56,7 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
     selfTabSwitchHint,
     targetFields,
     verifyOpts,
+    ensureWindowFocused,
     focusBeforePhysicalInput,
     checkRefBlocked,
     verifyRefTarget,
@@ -223,9 +224,7 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
             allowPhysicalInput: s.allowPhysicalInput,
             physicalFallbackArgs: pressArgs,
             beforeInput: async () => {
-              const focus = await sessions.run(ctx.chatId, ["focus-window", "--window-id", id], { signal });
-              if (!focus.ok) throw new Error("Could not focus the selected window.");
-              await sessions.verifyTarget(ctx.chatId, target, { ...policy, requireFocus: true });
+              await ensureWindowFocused(ctx.chatId, target, s, signal, { press: true, forceFocus: s.allowPhysicalInput });
             },
             signal,
           }),
@@ -320,6 +319,8 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
           const focusArgs = target.windowId ? ["focus-window", "--window-id", target.windowId] : ["focus-window", "--app", appName];
           return sessions.act(ctx.chatId, focusArgs, {
             cursorLabel: `Focus ${appName}`,
+            allowPhysicalInput: s.allowPhysicalInput,
+            requireHeaded: true,
             signal,
           });
         });

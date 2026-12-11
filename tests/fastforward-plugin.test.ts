@@ -2319,4 +2319,233 @@ describe("Phase 3 S4, S12, and DD1 regressions", () => {
     assert.equal(caps.desktop.enabled, true);
     assert.equal(caps.observer.prompt, true);
   });
+
+  it("uses --headed focus-window (with settle polling) and guarded --headed fallback on safe POLICY_DENIED while failing closed when disabled or unsafe", async () => {
+    const { registerBuiltInPlugins } = await import("../plugins/index.ts");
+    const { desktopTools } = await import("../plugins/fastforward/desktop-tools.ts");
+    const { setHostCapabilities, updateSettings } = await import("../plugins/fastforward/settings.ts");
+    const { pluginContextFor } = await import("../server/core/plugins.ts");
+    const { LOCAL_USER } = await import("../server/store/db.ts");
+    const { startTestBroker } = await import("./helpers/broker-harness.ts");
+
+    registerBuiltInPlugins();
+    const brokerDir = mkdtempSync(join(tmpdir(), "unswitch-ff-v14-"));
+    const broker = startTestBroker({ simulateDesktopEscape: true, dataDir: brokerDir });
+    await broker.client.call("permissions.capabilities", {
+      desktop: { enabled: true, readOnly: false, fullControl: true, physical: true },
+      paused: false,
+    });
+    setHostCapabilities({
+      desktop: { enabled: true, readOnly: false, fullControl: true, physical: true, blocked: [] },
+      observer: { prompt: false, typed: false, ghost: false, endpoint: "" },
+      paused: false,
+    });
+
+    const commands: string[][] = [];
+    let excelFocused = false;
+    let settlePollsRemaining = 0;
+    let focusShouldFailWith: { code: string; message: string } | null = null;
+    let clickPolicyDetailKind: string | undefined;
+    let clickRetrySafe = true;
+
+    const sessions = new DesktopSessionManager({
+      locateBinary: () => "fixture",
+      runCommand: async (_binary, args) => {
+        commands.push([...args]);
+        if (args[0] === "session" && args[1] === "start") {
+          return { ok: true, retrySafe: false, needsFreshSnapshot: false, data: { session_id: "s-v14" }, rawStdout: "" };
+        }
+        if (args[0] === "list-windows") {
+          if (settlePollsRemaining > 0) {
+            settlePollsRemaining--;
+            if (settlePollsRemaining === 0) excelFocused = true;
+          }
+          return {
+            ok: true,
+            retrySafe: false,
+            needsFreshSnapshot: false,
+            data: {
+              windows: [
+                {
+                  id: "w-excel",
+                  app: "Microsoft Excel",
+                  bundle_id: "com.microsoft.Excel",
+                  title: "Budget.xlsx",
+                  focused: excelFocused,
+                  bounds: { x: 0, y: 0, width: 1200, height: 800 },
+                },
+                {
+                  id: "w-chrome-self",
+                  app: "Google Chrome",
+                  bundle_id: "com.google.Chrome",
+                  title: "Unswitch browser tab (protected)",
+                  focused: false,
+                  self_tab_active: true,
+                },
+              ],
+            },
+            rawStdout: "",
+          };
+        }
+        // agent-desktop v1.4.0 rejects headless focus-window with POLICY_DENIED.
+        if (args[0] === "focus-window") {
+          return {
+            ok: false,
+            errorCode: "POLICY_DENIED",
+            error: { code: "POLICY_DENIED", message: "This desktop action requires physical input or was denied by desktop policy." },
+            retrySafe: true,
+            needsFreshSnapshot: false,
+            rawStdout: "",
+          };
+        }
+        if (args[0] === "--headed" && args[1] === "focus-window") {
+          if (focusShouldFailWith) {
+            return {
+              ok: false,
+              errorCode: focusShouldFailWith.code,
+              error: { code: focusShouldFailWith.code, message: focusShouldFailWith.message },
+              retrySafe: true,
+              needsFreshSnapshot: false,
+              rawStdout: "",
+            };
+          }
+          // Simulate brief macOS Space/activation lag: first list-windows sees unfocused, second sees focused.
+          excelFocused = false;
+          settlePollsRemaining = 1;
+          return { ok: true, retrySafe: false, needsFreshSnapshot: false, data: { app: "Microsoft Excel", bundle_id: "com.microsoft.Excel" }, rawStdout: "" };
+        }
+        // Simulate headless click / type / select returning safe POLICY_DENIED requiring --headed.
+        if (["click", "type", "select"].includes(args[0] ?? "")) {
+          return {
+            ok: false,
+            errorCode: "POLICY_DENIED",
+            detailKind: clickPolicyDetailKind,
+            error: { code: "POLICY_DENIED", message: "This desktop action requires physical input or was denied by desktop policy." },
+            retrySafe: clickRetrySafe,
+            needsFreshSnapshot: false,
+            rawStdout: "",
+          };
+        }
+        if (args[0] === "--headed" && ["mouse-click", "click", "type", "select", "press"].includes(args[1] ?? "")) {
+          return { ok: true, delivery: "delivered_verified", retrySafe: false, needsFreshSnapshot: false, data: {}, rawStdout: "" };
+        }
+        if (args[0] === "press") {
+          return { ok: true, delivery: "delivered_verified", retrySafe: false, needsFreshSnapshot: false, data: {}, rawStdout: "" };
+        }
+        return { ok: true, retrySafe: false, needsFreshSnapshot: false, data: {}, rawStdout: "" };
+      },
+    });
+
+    const plugin = pluginContextFor(LOCAL_USER, "fastforward");
+    updateSettings(plugin, { computerUseEnabled: true, paused: false, computerUseAccess: "full-control", allowPhysicalInput: true });
+    const tools = desktopTools(plugin, sessions);
+    const switchTool = tools.find((t) => t.name === "desktop_switch_app")!;
+    const clickTool = tools.find((t) => t.name === "desktop_click")!;
+    const typeTool = tools.find((t) => t.name === "desktop_type")!;
+    const selectTool = tools.find((t) => t.name === "desktop_select")!;
+    const pressTool = tools.find((t) => t.name === "desktop_press")!;
+    const toolCtx = { userId: LOCAL_USER, chatId: "chat_v14_focus", chatTitle: "Excel", projectId: null, memoryAllowed: false };
+
+    try {
+      await sessions.listWindows(toolCtx.chatId, { policy: { extraBlocked: [], ownPorts: [] }, record: true });
+      sessions.recordRefs(
+        toolCtx.chatId,
+        new Map([
+          ["@s1:e5", { role: "AXButton", label: "Format...", secure: false, disabled: false, readonly: false }],
+          ["@s1:e6", { role: "AXTextField", label: "Formula", secure: false, disabled: false, readonly: false }],
+          ["@s1:e7", { role: "AXPopUpButton", label: "Font", secure: false, disabled: false, readonly: false }],
+        ]),
+        { app: "Microsoft Excel", bundleId: "com.microsoft.Excel", windowId: "w-excel", windowTitle: "Budget.xlsx" },
+      );
+
+      // 1. desktop_switch_app passes --headed focus-window (never headless focus-window).
+      const switched = await switchTool.run({ app: "Microsoft Excel", window_id: "w-excel" }, toolCtx);
+      assert.match(switched.summary, /Switched to Microsoft Excel/);
+      assert.ok(commands.some((c) => c[0] === "--headed" && c[1] === "focus-window" && c.includes("w-excel")));
+      assert.equal(commands.some((c) => c[0] === "focus-window"), false, "must never invoke headless focus-window");
+
+      // 2. Coordinate desktop_click focuses Excel with --headed focus-window, settles focus lag, and clicks.
+      excelFocused = false;
+      const clickedCoord = await clickTool.run({ window_id: "w-excel", x: 0.4, y: 0.3 }, toolCtx);
+      assert.match(clickedCoord.summary, /Clicked Microsoft Excel/);
+      assert.ok(commands.some((c) => c[0] === "--headed" && c[1] === "mouse-click"));
+
+      // 3. Ref click, type, and select fall back to --headed on safe POLICY_DENIED when physical input is enabled.
+      const clickedRef = await clickTool.run({ ref: "@s1:e5" }, toolCtx);
+      assert.match(clickedRef.summary, /Clicked Format/);
+      assert.ok(commands.some((c) => c[0] === "--headed" && c[1] === "click" && c[2] === "@s1:e5"));
+
+      const typedRef = await typeTool.run({ mode: "type", ref: "@s1:e6", text: "=SUM(A1:A5)" }, toolCtx);
+      assert.match(typedRef.summary, /Entered text/);
+      assert.ok(commands.some((c) => c[0] === "--headed" && c[1] === "type" && c[2] === "@s1:e6"));
+
+      const selectedRef = await selectTool.run({ action: "select", ref: "@s1:e7", option: "Arial" }, toolCtx);
+      assert.match(selectedRef.summary, /Ran select/);
+      assert.ok(commands.some((c) => c[0] === "--headed" && c[1] === "select" && c[2] === "@s1:e7"));
+
+      // 4. desktop_press focuses via --headed focus-window and sends key press.
+      excelFocused = false;
+      const pressed = await pressTool.run({ window_id: "w-excel", keys: "return" }, toolCtx);
+      assert.match(pressed.summary, /Pressed return/);
+
+      // 5. Non-retryable detailKind (secure_field / focus_unreadable) or retrySafe:false MUST NOT fall back to --headed!
+      commands.length = 0;
+      clickPolicyDetailKind = "secure_field";
+      await assert.rejects(async () => clickTool.run({ ref: "@s1:e5" }, toolCtx), /POLICY_DENIED/);
+      assert.equal(commands.some((c) => c[0] === "--headed"), false, "secure_field POLICY_DENIED must never retry headed");
+
+      commands.length = 0;
+      clickPolicyDetailKind = "focus_unreadable";
+      await assert.rejects(async () => clickTool.run({ ref: "@s1:e5" }, toolCtx), /POLICY_DENIED/);
+      assert.equal(commands.some((c) => c[0] === "--headed"), false, "focus_unreadable POLICY_DENIED must never retry headed");
+
+      commands.length = 0;
+      clickPolicyDetailKind = undefined;
+      clickRetrySafe = false;
+      await assert.rejects(async () => clickTool.run({ ref: "@s1:e5" }, toolCtx), /POLICY_DENIED/);
+      assert.equal(commands.some((c) => c[0] === "--headed"), false, "unsafe retry must never retry headed");
+      clickRetrySafe = true;
+
+      // 6. Real focus-window failure preserves error code and message instead of generic swallowed error.
+      excelFocused = false;
+      focusShouldFailWith = { code: "PERM_DENIED", message: "macOS denied Accessibility access." };
+      await assert.rejects(
+        async () => clickTool.run({ window_id: "w-excel", x: 0.4, y: 0.3 }, toolCtx),
+        /macOS denied Accessibility access.*PERM_DENIED/,
+      );
+      focusShouldFailWith = null;
+
+      // 7. When allowPhysicalInput is disabled, switch_app / coordinate click / unfocused press NEVER emit --headed
+      //    and explain the Settings toggle clearly, while an already-focused window can still run headless press.
+      setHostCapabilities({
+        desktop: { enabled: true, readOnly: false, fullControl: true, physical: false, blocked: [] },
+        observer: { prompt: false, typed: false, ghost: false, endpoint: "" },
+        paused: false,
+      });
+      commands.length = 0;
+      excelFocused = false;
+      await assert.rejects(async () => switchTool.run({ app: "Microsoft Excel", window_id: "w-excel" }, toolCtx), /Allow pointer & keyboard control/i);
+      await assert.rejects(async () => clickTool.run({ window_id: "w-excel", x: 0.4, y: 0.3 }, toolCtx), /Allow pointer & keyboard control/i);
+      await assert.rejects(async () => pressTool.run({ window_id: "w-excel", keys: "return" }, toolCtx), /Allow pointer & keyboard control/i);
+      await assert.rejects(async () => clickTool.run({ ref: "@s1:e5" }, toolCtx), /POLICY_DENIED/);
+      assert.equal(commands.some((c) => c[0] === "--headed"), false, "must never emit --headed when allowPhysicalInput is false");
+
+      // Already-focused window still allows headless desktop_press when allowPhysicalInput is false.
+      excelFocused = true;
+      await sessions.listWindows(toolCtx.chatId, { policy: { extraBlocked: [], ownPorts: [] }, record: true });
+      commands.length = 0;
+      const headlessPress = await pressTool.run({ window_id: "w-excel", keys: "return" }, toolCtx);
+      assert.match(headlessPress.summary, /Pressed return/);
+      assert.equal(commands.some((c) => c[0] === "--headed" || c[0] === "focus-window"), false);
+    } finally {
+      await sessions.endRun(toolCtx.chatId);
+      setHostCapabilities({
+        desktop: { enabled: false, readOnly: false, physical: false, blocked: [] },
+        observer: { prompt: false, typed: false, ghost: false, endpoint: "" },
+        paused: false,
+      });
+      broker.close();
+      rmSync(brokerDir, { recursive: true, force: true });
+    }
+  });
 });
