@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { deflateRawSync } from "node:zlib";
 import type { DataImportResponse } from "../shared/types.ts";
@@ -24,6 +24,7 @@ import {
   importUserDataZip,
 } from "../server/store/data-transfer.ts";
 import { flush, LOCAL_USER, resetUser, user } from "../server/store/db.ts";
+import { _setWritePrivateHooksForTest } from "../server/store/private.ts";
 import { crc32, readZipArchive, writeZipArchive, ZipArchiveError } from "../server/store/zip-archive.ts";
 import { startTestBroker, type TestBrokerHarness } from "./helpers/broker-harness.ts";
 import { pairTestBrowser, type PairedTestBrowser } from "./helpers/signed-request.ts";
@@ -191,6 +192,35 @@ describe("ZIP export & import routes and data fidelity", () => {
     await clearBuiltInNotesDirAsync();
     flush();
   }
+
+  it("rolls back new notes and directories on a failed state save while preserving pre-existing notes", async (t) => {
+    if (!sandboxReady) return t.skip("This test needs the confined Notes worker.");
+    await cleanWorkspace();
+    const root = defaultNotesRoot();
+    mkdirSync(root, { recursive: true });
+    const original = join(root, "Existing.md");
+    await notesFileRequest(root, "write", { path: original, content: "# Original\n" });
+    const backup = writeZipArchive([
+      { path: "manifest.json", data: JSON.stringify({ format: EXPORT_ARCHIVE_FORMAT, version: EXPORT_ARCHIVE_VERSION }) },
+      { path: "data/projects.json", data: JSON.stringify({ projects: [{ name: "Restored project" }] }) },
+      { path: "notes/Existing.md", data: "# Original\n" },
+      { path: "notes/New/Folder/Memo.md", data: "# New\n" },
+      { path: "notes/New/Empty/" },
+    ]);
+    let attemptedCommit = false;
+    _setWritePrivateHooksForTest({ onFileFsync(file) {
+      if (basename(file) === "state.json") {
+        attemptedCommit = true;
+        throw new Error("Fixture write failed.");
+      }
+    } });
+    try { await assert.rejects(importUserDataZip(LOCAL_USER, backup), /Could not safely restore/); }
+    finally { _setWritePrivateHooksForTest(null); }
+    assert.equal(attemptedCommit, true);
+    assert.equal(existsSync(join(root, "New")), false);
+    assert.equal(readFileSync(original, "utf8"), "# Original\n");
+    assert.deepEqual(user(LOCAL_USER).projects, []);
+  });
 
   it("exports chats, projects, memory, files, audio, and built-in notes as one ZIP and restores everything cleanly", async () => {
     await cleanWorkspace();
@@ -565,15 +595,17 @@ describe("ZIP export & import routes and data fidelity", () => {
     assert.equal(rUserTask.name, "Daily Morning Digest");
     assert.equal(rUserTask.projectId, project.id);
     assert.equal(rUserTask.timeoutMinutes, 45);
-    assert.equal(rUserTask.enabled, true);
-    assert.ok(typeof rUserTask.nextRunAt === "number" && rUserTask.nextRunAt > Date.now() - 1000);
+    assert.equal(rUserTask.enabled, false);
+    assert.equal(rUserTask.needsImportReview, true);
+    assert.equal(rUserTask.nextRunAt, null);
     assert.equal(rUserTask.lastRunStatus, "idle", "running schedule status must normalize to idle on import");
     assert.equal(rUserTask.lastRunChatId, chatId);
     assert.equal(rUserTask.runCount, 3);
-    assert.deepEqual(rUserTask.approvedUrls, ["https://status.example.test/api"]);
+    assert.deepEqual(rUserTask.approvedUrls, [], "archived authorship cannot grant URL access");
     const rAsstTask = restored.schedules.find((s) => s.id === assistantTaskId);
     assert.ok(rAsstTask, "expected assistant scheduled task to be restored");
     assert.equal(rAsstTask.enabled, false);
+    assert.equal(rAsstTask.needsImportReview, true);
     assert.equal(rAsstTask.nextRunAt, null);
     assert.equal(rAsstTask.privateContext, true);
     assert.equal(rAsstTask.externalUntrustedRead, true);
@@ -612,6 +644,19 @@ describe("ZIP export & import routes and data fidelity", () => {
     assert.equal(reimportBody.imported.memories, 0);
     assert.equal(reimportBody.imported.memorySuggestions, 0);
     assert.equal(reimportBody.imported.files, 0);
+    assert.equal(reimportBody.imported.notes, 0, "unchanged notes should not be rewritten");
+    if (sandboxReady) {
+      const edited = join(notesRoot, "Work", "Roadmap.md");
+      const changed = "# Roadmap\nNewer local content.\n";
+      await notesFileRequest(notesRoot, "write", { path: edited, content: changed });
+      const conflict = await browser.request("/api/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/zip" },
+        body: new Uint8Array(zipBuf),
+      });
+      assert.equal(conflict.status, 409);
+      assert.equal(readFileSync(edited, "utf8"), changed);
+    }
     assert.equal(reimportBody.imported.skippedChats, 1);
     assert.equal(reimportBody.imported.skippedProjects, 1);
     assert.equal(reimportBody.imported.skippedSchedules, 2);
@@ -842,6 +887,7 @@ describe("ZIP export & import routes and data fidelity", () => {
         }),
       },
       { path: `files/${rollbackArtId}`, data: rollbackBytes },
+      { path: "notes/Temporary/First.md", data: "# Temporary" },
       { path: "notes/BadNote.md", data: "```dataviewjs\napp.vault.adapter.fs.readFileSync('/etc/passwd')\n```\n" },
     ]));
     const rollbackRes = await browser.request("/api/import", {
@@ -850,6 +896,7 @@ describe("ZIP export & import routes and data fidelity", () => {
       body: rollbackZip,
     });
     assert.equal(rollbackRes.status, 422, "sandboxed file-worker must refuse active dataviewjs note syntax");
+    assert.equal(existsSync(join(defaultNotesRoot(), "Temporary")), false, "roll back earlier successful notes and empty directories");
     assert.equal(existsSync(chatFilePath(rollbackArtId)), false, "failed note import must roll back written chat files");
     assert.equal(user(LOCAL_USER).artifacts.length, 0, "failed import must not mutate state");
 

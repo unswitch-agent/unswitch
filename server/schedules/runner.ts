@@ -1,7 +1,6 @@
 // Automatic and manual runs each get a dedicated chat, a time limit and a concurrency slot.
 
 import {
-  DEFAULT_SCHEDULE_TIMEOUT_MINUTES,
   resolveScheduleTimeoutMinutes,
   type Chat,
   type ChatMessage,
@@ -32,7 +31,6 @@ function sanitizeScheduleError(raw: unknown): string {
 }
 
 const TICK_MS = 15_000;
-export const SCHEDULED_RUN_TIMEOUT_MS = DEFAULT_SCHEDULE_TIMEOUT_MINUTES * 60_000;
 export const MAX_CONCURRENT_SCHEDULED_RUNS = 2;
 
 /** Builds a contextual timeout error from the run's live execution phase when the automatic deadline fires. */
@@ -118,6 +116,12 @@ function activeRunCount(userId: string): number {
   return [...activeRuns.values()].filter(run => run.userId === userId).length;
 }
 
+function checkCapacity(userId: string): void {
+  if (activeRunCount(userId) >= MAX_CONCURRENT_SCHEDULED_RUNS) {
+    throw new Error(`Up to ${MAX_CONCURRENT_SCHEDULED_RUNS} scheduled tasks can run at once. Wait for one to finish first.`);
+  }
+}
+
 function clearRunTimer(chatId: string): void {
   const handle = activeRuns.get(chatId);
   if (!handle) return;
@@ -147,14 +151,12 @@ export function runScheduledTaskNow(
   const state = user(userId);
   const task = state.schedules.find((t) => t.id === id);
   if (!task) throw new Error("That scheduled task was not found.");
+  if (task.needsImportReview) throw new Error("Review and save this imported task before running it.");
   if (task.needsProjectSelection || (task.projectId && !state.projects.some(p => p.id === task.projectId))) throw new Error("Choose where this task should run first.");
   if (task.lastRunStatus === "running") {
     throw new Error("This scheduled task is already running.");
   }
-  const runningCount = activeRunCount(userId);
-  if (runningCount >= MAX_CONCURRENT_SCHEDULED_RUNS) {
-    throw new Error(`Up to ${MAX_CONCURRENT_SCHEDULED_RUNS} scheduled tasks can run at once. Wait for one to finish first.`);
-  }
+  checkCapacity(userId);
 
   const evidence = scheduleProvenance(state, task);
   const chat: Chat = {
@@ -238,7 +240,7 @@ export function tickSchedules(userId: string, now = Date.now()): number {
   let changed = false;
 
   for (const task of state.schedules) {
-    if (!task.enabled || task.needsProjectSelection) continue;
+    if (!task.enabled || task.needsImportReview || task.needsProjectSelection) continue;
     if (task.lastRunStatus === "running") continue;
 
     if (task.nextRunAt === null) {
@@ -292,7 +294,13 @@ onRunCompleted(({ userId, chatId, status, error, stoppedFor }) => {
 
 onChatRetry(({ userId, chatId }) => {
   const state = user(userId);
-  const task = state.schedules.find((t) => t.lastRunChatId === chatId && t.lastRunStatus !== "running");
+  const task = state.schedules.find((t) => t.lastRunChatId === chatId);
+  if (!task && !state.chats.some(chat => chat.id === chatId && chat.scheduledTaskId)) return;
+  if (task?.lastRunStatus === "running") throw new Error("This scheduled task is already running.");
+  if (task?.needsImportReview || task?.needsProjectSelection) throw new Error("Review this task in Schedules before retrying.");
+  checkCapacity(userId);
+  // Retries are attended, like Run now. Completion releases the slot even for an older run.
+  activeRuns.set(chatId, { userId });
   if (!task) return;
   task.stoppedFor = undefined;
   task.lastError = undefined;
@@ -303,27 +311,10 @@ onChatRetry(({ userId, chatId }) => {
 
 let timer: NodeJS.Timeout | null = null;
 
-/** Resets any stale persisted `running` task statuses left behind by an earlier crash/restart. */
-export function recoverInterruptedSchedules(userId: string, now = Date.now()): number {
-  const state = user(userId);
-  let recovered = 0;
-  for (const task of state.schedules) {
-    if (task.lastRunStatus === "running") {
-      task.lastRunStatus = "error";
-      task.lastError = "Interrupted by runtime restart.";
-      task.updatedAt = now;
-      recovered++;
-    }
-  }
-  if (recovered > 0) publishSchedules(userId);
-  return recovered;
-}
-
 /** Starts the background local scheduler tick loop (idempotent). */
 export function startScheduler(userId: string): void {
   if (timer) return;
   const now = Date.now();
-  recoverInterruptedSchedules(userId, now);
   const state = user(userId);
   let normalized = false;
   for (const task of state.schedules) {

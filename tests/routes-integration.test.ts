@@ -236,6 +236,31 @@ Always open with a friendly greeting.
     assert.equal(afterReset.providers.find((p) => p.id === "claude-code")?.status, "needs-setup");
   });
 
+  it("retains a reset cleanup warning through bootstrap until a successful retry", async t => {
+    // Isolate this HTTP/cleanup test from Claude's separately tested OS-confined eraser.
+    const { BrokerSpawner } = await import("../server/broker/spawner.ts");
+    t.mock.method(BrokerSpawner.prototype, "eraseClaudeData", async () => undefined);
+    const { allPlugins } = await import("../server/core/plugins.ts");
+    const plugin = allPlugins().find(p => p.manifest.id === "podcast");
+    assert.ok(plugin);
+    const original = plugin.onReset;
+    const reset = () => reqJson("POST", "/api/reset", { forgetKeys: false });
+    try {
+      plugin.onReset = () => { throw new Error("Synthetic cleanup failure"); };
+      const response = await reset();
+      assert.equal(response.status, 200);
+      const result = await response.json() as { resetWarnings?: string[] };
+      assert.ok(result.resetWarnings?.includes("plugins"));
+      const reload = await (await req("/api/bootstrap")).json() as { resetWarnings?: string[] };
+      assert.deepEqual(reload.resetWarnings, result.resetWarnings);
+    } finally {
+      plugin.onReset = original;
+    }
+    const retry = await reset();
+    assert.equal(retry.status, 200);
+    assert.ok(!((await retry.json()) as { resetWarnings?: string[] }).resetWarnings?.includes("plugins"));
+  });
+
   it("reset signs out every other browser and keeps the one that asked", async () => {
     const pairRes = await reqJson("POST", "/api/session/pair", { target: "local" });
     assert.equal(pairRes.status, 200);

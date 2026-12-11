@@ -27,7 +27,8 @@ export function defaultRuntimeLogDirForBrand(
   env = process.env,
   home = os.homedir(),
 ) {
-  const prefix = brand.envPrefix || brand.id.toUpperCase();
+  // Runtime brand prefixes include a trailing separator. CLI brand prefixes omit it.
+  const prefix = (brand.envPrefix || brand.id.toUpperCase()).replace(/_+$/, "");
   const override = env[`${prefix}_LOG_DIR`]?.trim();
   if (override) return path.resolve(override);
   const p = pathApiFor(platform);

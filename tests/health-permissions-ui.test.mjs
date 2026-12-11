@@ -115,8 +115,9 @@ describe("Garmin and Oura read-consent and scheduled permission UI", () => {
       });
     };
 
-    const renderAndSettle = async (node) => {
+    const renderAndSettle = async (node, patch) => {
       await act(async () => {
+        if (patch) useApp.getState().set(patch);
         root.render(el(MemoryRouter, { initialEntries: ["/connections"] }, el(Tooltip.Provider, {}, node)));
       });
       await settle();
@@ -135,7 +136,7 @@ describe("Garmin and Oura read-consent and scheduled permission UI", () => {
 
     // 1. Disconnected state: plugin panel shows Ask once per chat and disables widening to allow.
     const state = user(LOCAL_USER);
-    useApp.getState().set({
+    await renderAndSettle(el(PluginSettingsSlot, { pluginId: "garmin" }), {
       plugins: listExtensions(LOCAL_USER),
       settings: structuredClone(state.settings),
       connections: [],
@@ -145,7 +146,6 @@ describe("Garmin and Oura read-consent and scheduled permission UI", () => {
       chats: [],
       runtime: { composioConnected: false },
     });
-    await renderAndSettle(el(PluginSettingsSlot, { pluginId: "garmin" }));
     const garminAllowDisabled = document.querySelector(
       `[data-consent-control="${CONSENT_REGISTRY["health-read-auto"].settingsUiControlId}"] [role="radio"][value="allow"]`,
     );
@@ -171,11 +171,10 @@ describe("Garmin and Oura read-consent and scheduled permission UI", () => {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
 
       for (const provider of ["garmin", "oura"]) {
-        useApp.getState().set({
+        await renderAndSettle(el(PluginSettingsSlot, { pluginId: provider }), {
           plugins: listExtensions(LOCAL_USER),
           settings: structuredClone(state.settings),
         });
-        await renderAndSettle(el(PluginSettingsSlot, { pluginId: provider }));
 
         const readRoot = document.querySelector(`[data-consent-control="${CONSENT_REGISTRY["health-read-auto"].settingsUiControlId}"]`);
         const schedRoot = document.querySelector(`[data-consent-control="${CONSENT_REGISTRY["health-read-scheduled"].settingsUiControlId}"]`);
@@ -208,7 +207,7 @@ describe("Garmin and Oura read-consent and scheduled permission UI", () => {
       }
 
       // Connections -> Scheduled task access shows per-provider Garmin & Oura scheduled read policy selects when enabled.
-      useApp.getState().set({
+      await renderAndSettle(el(ConnectionsPage), {
         plugins: listExtensions(LOCAL_USER),
         settings: structuredClone(state.settings),
         connections: [],
@@ -216,7 +215,6 @@ describe("Garmin and Oura read-consent and scheduled permission UI", () => {
         mcpServers: [],
         folders: [],
       });
-      await renderAndSettle(el(ConnectionsPage));
       const trigger = [...document.querySelectorAll("button")].find((b) => b.textContent.includes(dict["schedules.access.title"]));
       assert.ok(trigger);
       await clickAndSettle(trigger);
@@ -246,11 +244,10 @@ describe("Garmin and Oura read-consent and scheduled permission UI", () => {
     state.settings.scheduledConnectors = { oura: true };
     setHealthReadPolicies(LOCAL_USER, "oura", { readPolicy: "allow", scheduledReadPolicy: "allow" });
     await setExtensionEnabledAsync(LOCAL_USER, "oura", false);
-    useApp.getState().set({
+    await renderAndSettle(el(PluginSettingsSlot, { pluginId: "oura" }), {
       plugins: listExtensions(LOCAL_USER),
       settings: structuredClone(state.settings),
     });
-    await renderAndSettle(el(PluginSettingsSlot, { pluginId: "oura" }));
 
     const revokeButtons = [...document.querySelectorAll("button")].filter((b) => b.textContent.trim() === en["sensitive.revoke"]);
     assert.equal(revokeButtons.length, 2, "expected Revoke buttons for both chat and scheduled auto-grant while disabled");

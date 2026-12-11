@@ -8,16 +8,16 @@ Learn more and see demos at www.unswitch.com
 
 ## Key Capabilities & Privacy Principles
 
-- **Local-first data:** Chats, notes, memories, and files stay under your local `<DATA_DIR>` (`state.json`, `memory-index/`, `notes/`, `chat-files/`, `audio/`) with owner-only permissions. Your chosen model provider and connected apps only receive requests and approved attachments sent to them. Use full-disk encryption (FileVault, LUKS, or BitLocker) for at-rest protection.
+- **Local-first data.** Chats, transcripts, memories, notes and files live in your local data folder. They can contain plaintext. Use full-disk encryption (FileVault, LUKS or BitLocker) and protect exported backups. Cloud models and connected apps can receive conversation context and files according to your permissions.
 - **Integrated notes:** Connect your Obsidian, Notion or let Unswitch manage your notes directly, all without leaving the app. Allow your agent to update your to-do lists, notes and anything else that is relevant to you.
 - **Computer use with "fast-forward":** Sometimes it is easier to show than tell. Computer use with fast-forward allows you to demonstrate on screen what task you are trying to complete, and let Unswitch take it from there, using your LLM model of choice (results vary by model).
-- **Zero data retention approach:** While Unswitch allows you to choose your MCP servers and LLM providers, it recommends using OpenRouter for LLMs and Composio.dev for MCPs, all with zero data retention settings applied. This gives you both optionality and also simplicity, while making your privacy non negotiable.
+- **Cloud retention.** Unswitch requests Zero Data Retention routing and denies data collection for OpenRouter models. Connected services, including Composio and custom MCP servers, have their own policies. Check provider settings, logs and plan terms before sharing sensitive data.
 - **Human-in-the-loop approvals:** Sending emails or messages, sharing files, deleting items, modifying host folders, and sending sensitive context default to **Ask first** with inspectable review cards. Built-in web search uses DuckDuckGo (with Wikipedia fallback).
 - **Self explanatory:** Don't know how to do a thing? Ask Unswitch and let it guide you.
 - **Personalized memory:** Unswitch learns with you and keeps important things in mind, with your authorization and control. Remember personal preferences, or memories per project. It associates entities and maps them. For example, where do you keep your shopping lists, todo items, which email account you use for what, which projects are you working on, etc.
 - **Plugins, skills and connectors:** Want to receive a morning podcast with your agenda for the day and unread emails? This and many more capabilities are built in functionality that you can enable, both with local voice models or with high quality cloud models.
 - **Offline voice, search, and chat models:** Whisper transcription, Kokoro-82M speech playback (`Apache-2.0`, GPL-free), `multilingual-e5-small` semantic search, optional `Qwen3.5-4B` **Local privacy check**, and optional local offline chat models (`llama-server`) verify pinned SHA-256 checksums on download and run offline in network-denied sandboxes.
-- **Hardware-isolated secret vault:** API keys, OAuth tokens, and passwords are stored in an encrypted vault (`AES-256-GCM`) unlocked by your OS keychain (macOS Keychain, Linux Secret Service, Windows DPAPI, or a headless Linux master key), inaccessible to model-driven workers.
+- **Encrypted secret vault.** The broker stores managed credentials in an AES-256-GCM vault. It uses macOS Keychain, Linux Secret Service, Windows DPAPI or a headless Linux master key. Hardware protection depends on the host.
 - **OS-enforced sandboxing:** Code execution runs inside a Gondolin Linux VM, while local file workers, document renderers, web/mail relays, local LLMs (`llama-server`), and local ML workers run as sibling OS-sandboxed processes (macOS Seatbelt / Linux Bubblewrap).
 - **Multilingual & extensible:** Ships in **English (`en`)** and **Português (Brasil) (`pt-BR`)**, with zero-code Markdown **Skills**, code-backed **Plugins**, and custom HTTP/stdio **MCP servers**.
 
@@ -25,16 +25,42 @@ Learn more and see demos at www.unswitch.com
 
 ### Install, Update, and Uninstall (Recommended)
 
-One command installs Unswitch, creates a native app launcher, and keeps your local data separate:
+Use a recent [GitHub CLI](https://cli.github.com/) with attestation support and sign in with `gh auth login` on github.com. Start in an empty directory. These commands download and verify the installer against the selected release tag and publishing workflow before running it. The installer checks the release manifest and archive digests. Updates also need GitHub CLI access.
 
-- **macOS & Linux** (prebuilt releases cover `darwin-arm64`, `linux-x64`, and Windows `wsl-x64`; pass `--from-source` on `darwin-x64` or `linux-arm64`):
-  ```bash
-  curl -fsSL https://raw.githubusercontent.com/unswitch-agent/unswitch/main/install.sh | sh
-  ```
-- **Windows (PowerShell, requires WSL 2):**
-  ```powershell
-  irm https://raw.githubusercontent.com/unswitch-agent/unswitch/main/install.ps1 | iex
-  ```
+**macOS (Apple Silicon) and Linux (x64)**
+
+```sh
+(
+  set -eu
+  repo=unswitch-agent/unswitch
+  tag=$(gh release view --repo "$repo" --json tagName --jq '.tagName')
+  gh release download "$tag" --repo "$repo" --pattern install.sh
+  gh attestation verify install.sh --hostname github.com --repo "$repo" \
+    --signer-workflow "$repo/.github/workflows/release.yml" \
+    --source-ref "refs/tags/$tag" --deny-self-hosted-runners
+  sh ./install.sh --version "$tag"
+)
+```
+
+**Windows (PowerShell, x64, WSL 2)**
+
+```powershell
+& {
+  $ErrorActionPreference = 'Stop'
+  $repo = 'unswitch-agent/unswitch'
+  $tag = gh release view --repo $repo --json tagName --jq '.tagName'
+  if ($LASTEXITCODE -ne 0 -or !$tag) { throw 'Could not resolve a release' }
+  gh release download $tag --repo $repo --pattern install.ps1
+  if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
+  gh attestation verify install.ps1 --hostname github.com --repo $repo --signer-workflow "$repo/.github/workflows/release.yml" --source-ref "refs/tags/$tag" --deny-self-hosted-runners
+  if ($LASTEXITCODE -ne 0) { throw 'Installer verification failed' }
+  .\install.ps1 -Version $tag
+}
+```
+
+Windows updates stop before switching versions if the managed WSL guest is incompatible. Use the verified Windows installer with `-FromSource -Version $tag` to rebuild it for the same release.
+
+If a release predates attested installers, use a newer attested release or build from a trusted checkout. Source builds rely on your checkout and local toolchain.
 
 To install directly from a local clone on your machine:
 - **macOS & Linux** (prebuilt releases cover `darwin-arm64`, `linux-x64`, and Windows `wsl-x64`; pass `--from-source` on `darwin-x64` or `linux-arm64`): `sh ./install.sh --local-repo /path/to/unswitch`
@@ -47,7 +73,7 @@ To install directly from a local clone on your machine:
 
 ### Running from Source
 
-Requires **Node.js 22.22+**, QEMU, **Bubblewrap (`bwrap`)** on Linux, and guest build tools (see [CONTRIBUTING.md](CONTRIBUTING.md#building-and-testing-the-agent-guest)):
+Requires **Node.js 22.24+ (22.x), 24.24+ (24.x) or 26.15+ (26.x)**, QEMU, **Bubblewrap (`bwrap`)** on Linux, and guest build tools (see [CONTRIBUTING.md](CONTRIBUTING.md#building-and-testing-the-agent-guest)):
 
 ```bash
 ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci

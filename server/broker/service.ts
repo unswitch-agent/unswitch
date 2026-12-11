@@ -48,7 +48,7 @@ import { BrokerWebPolicyOwner } from "./web-policy-owner.ts";
 import { LinuxWindowOpacityController } from "./linux-window-opacity.ts";
 import type { WinHostBridge } from "./win-host-bridge.ts";
 
-export { observerFeaturesForAction, type NativeObserverAction } from "./spawner.ts";
+export { observerFeaturesForAction } from "./spawner.ts";
 
 // Vault Broker & Sandbox Supervisor RPC server.
 //
@@ -234,9 +234,9 @@ export class BrokerServer {
         : undefined,
     );
     sweepStaleChildDirs(this.dataDir);
-    this.vault = (
-      opts.vault ?? new EncryptedVaultStore(this.dataDir, opts.stdinMasterKey ? { stdinKey: opts.stdinMasterKey } : undefined)
-    ).markBrokerOwned();
+    this.vault = (opts.vault ?? new EncryptedVaultStore(this.dataDir, {
+      stdinKey: opts.stdinMasterKey, stdinSource: this.winHostBridge ? "windows-dpapi" : "headless",
+    })).markBrokerOwned();
     this.httpMcp = new BrokerHttpMcpPool(this.vault, this.dataDir);
     this.spawner = new BrokerSpawner({
       dataDir: this.dataDir,

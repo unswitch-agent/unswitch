@@ -1,4 +1,4 @@
-import { commitPermissionChange } from "../security/permission-change.ts";
+import { commitPermissionChange, recoverHostChange } from "../security/permission-change.ts";
 import { flushIfDirty, savePermissions, stagePermissionRecovery } from "./db.ts";
 
 export class PermissionSaveError extends Error {
@@ -12,11 +12,8 @@ export function commitPermission<T extends object>(owner: T, next: Partial<T>, r
 }
 
 /**
- * Shared two-phase transaction helper for runtime permission changes backed by broker host confirmation
- * (e.g. shared folders and iCloud Drive):
- * - Increases: await host confirmation in the broker FIRST before mutating runtime state; if runtime
- *   persistence fails afterward, roll back the broker host permission.
- * - Decreases: commit the fail-closed runtime restriction first and revoke in the broker in `finally`.
+ * Increases require host confirmation first. Decreases always revoke at the broker,
+ * including when saving the runtime restriction fails.
  */
 export async function commitWithHostApproval<T>(opts: {
   isIncrease: boolean;
@@ -24,39 +21,15 @@ export async function commitWithHostApproval<T>(opts: {
   rollbackBroker: () => Promise<void>;
   commitRuntime: () => T;
 }): Promise<T> {
-  if (opts.isIncrease) {
-    await opts.applyBroker();
-    try {
-      return opts.commitRuntime();
-    } catch (err) {
-      await opts.rollbackBroker().catch(() => undefined);
-      throw err;
-    }
-  }
+  if (opts.isIncrease) await opts.applyBroker();
+  let result: T;
   try {
-    return opts.commitRuntime();
-  } finally {
-    await opts.applyBroker();
-  }
-}
-
-/**
- * Shared two-phase folder enrollment helper across Folders Settings, Obsidian setup, and iCloud Drive.
- * Captures the prior host grant state (new vs existing) before requesting host confirmation, commits the
- * runtime record, and restores/removes the host grant if runtime persistence fails.
- */
-export async function enrollHostFolder<T>(opts: {
-  commitHost: () => Promise<string>;
-  rollbackHost: (resolvedPath: string) => Promise<void>;
-  commitRuntime: (resolvedPath: string) => T;
-}): Promise<{ resolvedPath: string; result: T }> {
-  const resolvedPath = await opts.commitHost();
-  try {
-    return { resolvedPath, result: opts.commitRuntime(resolvedPath) };
+    result = opts.commitRuntime();
   } catch (err) {
-    await opts.rollbackHost(resolvedPath).catch(() => undefined);
-    throw err;
+    return recoverHostChange(err, opts.isIncrease ? opts.rollbackBroker : opts.applyBroker);
   }
+  if (!opts.isIncrease) await opts.applyBroker();
+  return result;
 }
 
 /**

@@ -1,9 +1,7 @@
 export {
-  type DesktopActionJudgmentInput,
   type DesktopToolDeps,
   judgeDesktopAction,
   OWN_PORTS,
-  typedTextCard,
 } from "./desktop-review.ts";
 import { type PluginContext } from "../../server/core/plugins.ts";
 import type { ToolSpec } from "../../server/core/tools.ts";

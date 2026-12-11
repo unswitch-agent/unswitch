@@ -79,11 +79,11 @@ export async function runPiTurn(
   const streamFn = deps.streamFn;
   const calls = new Map<string, ToolCall>();
   const completed = new Set<string>();
-  const initialUserContent = mode.type === "prompt" && turnContext ? `${turnContext}\n\n${mode.content}` : mode.content;
   const users: { content: string; steer: boolean }[] = [];
-  if (mode.type === "prompt") users.push({ content: initialUserContent, steer: false });
+  if (mode.type === "prompt") users.push({ content: mode.content, steer: false });
   const canUseArchive = session.specs.has("search_tool_output");
   const resolveSource = (toolName: string, args?: unknown) => resolveArchiveToolSource(session, toolName, args);
+  session.assertHistoryCurrent();
   const compaction = await compactTranscriptIfNeeded({
     state,
     userId: session.userId,
@@ -94,17 +94,28 @@ export async function runPiTurn(
     tools: definitions(),
     messages: transcript,
     signal: session.stopSignal,
+    historyCurrent: () => session.historyCurrent(),
     allowArchiveMasking: canUseArchive,
     resolveSource,
     onMasked: (toolName, originalText, stubText) => session.recordDerivedToolText(toolName, originalText, stubText),
   });
   if (session.stopped) return { failure: null };
+  session.assertHistoryCurrent();
   transcript = compaction.messages;
   if (compaction.compacted && compaction.modelGenerated && compaction.summaryMessageText) {
     session.recordModelHistoryText("user", compaction.summaryMessageText);
   }
   let reviewedNext: string | undefined;
-  const contextFor = (messages: Message[]) => structuredClone(normalizeContext({ systemPrompt, messages, tools: definitions() }));
+  // Only the outgoing envelope gets recalled notes, local time and skill hints. Keep
+  // the original request for replay, context compaction, storage and export.
+  let currentRequest = mode.type === "continue" ? transcript.findLast(entry => entry.role === "user") : undefined;
+  const contextFor = (messages: Message[]) => {
+    const outgoing = messages.map(entry =>
+      entry === currentRequest && entry.role === "user" && typeof entry.content === "string" && turnContext
+        ? { ...entry, content: `${turnContext}\n\n${entry.content}` }
+        : entry);
+    return structuredClone(normalizeContext({ systemPrompt, messages: outgoing, tools: definitions() }));
+  };
   let failure: string | null = null;
   let failureDiagnostics: SafeStreamDiagnostics | undefined;
   const child = await guestWorker(session, "P");
@@ -159,7 +170,9 @@ export async function runPiTurn(
           case "user": {
             const user = users.shift();
             if (!user) throw protocolError();
-            transcript.push({ role: "user", content: user.content, timestamp: Date.now() });
+            const entry = { role: "user" as const, content: user.content, timestamp: Date.now() };
+            if (!user.steer) currentRequest = entry;
+            transcript.push(entry);
             reviewedNext = undefined;
             if (user.steer && session.queuedSteers > 0) {
               session.queuedSteers--;
@@ -409,7 +422,7 @@ export async function runPiTurn(
       if (session.stopped) { finish(); settleResolve(); return; }
       send({ op: "start", messages: transcript, systemPrompt, thinkingLevel, tools: definitions(),
         model: { id: model.id, api: model.api, provider: model.provider, reasoning: model.reasoning },
-        mode: { type: mode.type, content: initialUserContent } });
+        mode: { type: mode.type, content: mode.content } });
       armIdle();
       ctx.setSteer(content => {
         users.push({ content, steer: true });
@@ -421,7 +434,8 @@ export async function runPiTurn(
     failureDiagnostics = toSafeStreamDiagnostics(failureDiagnostics, failure, model.id);
   } finally {
     finish();
-    if (state.chats.includes(chat)) state.transcripts[chatId] = transcript;
+    // A deletion may have already scrubbed the persisted history while this run was awaiting a provider.
+    if (state.chats.includes(chat) && session.historyCurrent()) state.transcripts[chatId] = transcript;
   }
 
   const isOAuth = await deps.isOAuth(providerId);

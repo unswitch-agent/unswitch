@@ -10,15 +10,13 @@ import {
   type Artifact,
   type DataImportSummary,
   type NotesProvider,
-  type NoteTreeNode,
 } from "../../shared/types.ts";
-import { notesFileRequest, sandboxAllowsFiles } from "../files/sandbox/index.ts";
-import { importMemories } from "../memory/store.ts";
-import { importSchedules } from "../schedules/store.ts";
+import { sandboxAllowsFiles } from "../files/sandbox/index.ts";
+import { MAX_MEMORY_SUGGESTIONS, planMemoryImport } from "../memory/store.ts";
+import { commitImportedData, MAX_TASKS } from "../schedules/store.ts";
 import {
   currentNotesConfig,
   defaultNotesRoot,
-  listTreeSandboxed,
   MAX_NOTE_BYTES,
   resolveLexicalNotePath,
 } from "../notes/store.ts";
@@ -30,7 +28,7 @@ import {
   totalChatFileBytes,
   writeRestoredChatFile,
 } from "./chat-files.ts";
-import { emit, flush, newId, user } from "./db.ts";
+import { emit, newId, user } from "./db.ts";
 import {
   ARTIFACT_ID_RE,
   asRecord,
@@ -41,7 +39,6 @@ import {
   exportProject,
   exportSchedule,
   exportTranscriptsMap,
-  EXPORT_MAX_ARTIFACTS,
   parseSafeJson,
   planChatImports,
   planProjectImports,
@@ -50,9 +47,11 @@ import {
   sanitizeTranscript,
   type PlannedArtifactImport,
 } from "./data-transfer-sanitize.ts";
-import { privateDir } from "./private.ts";
+import { checkTransferLimits, DataTransferError } from "./data-transfer-limits.ts";
+import { collectBuiltInNotesForExport, NoteRestore } from "./data-transfer-notes.ts";
 import { readZipArchive, writeZipArchive, ZipArchiveError, type ZipWriteEntry } from "./zip-archive.ts";
 
+export { DataTransferError };
 export const EXPORT_ARCHIVE_FORMAT = "unswitch-export";
 export const EXPORT_ARCHIVE_VERSION = 1;
 
@@ -61,17 +60,7 @@ const MAX_TOTAL_UNCOMPRESSED_BYTES = 1024 * 1024 * 1024;
 const MAX_MANIFEST_BYTES = 128 * 1024;
 const MAX_DATA_JSON_BYTES = 128 * 1024 * 1024;
 const MAX_IMPORT_AUDIO_BYTES = 256 * 1024 * 1024;
-const MAX_IMPORT_NOTES = 2_000;
 const ALREADY_COMPRESSED_MIME_RE = /^(?:audio\/mpeg|image\/(?:jpeg|png|webp|gif|avif|heic)|video\/|application\/(?:zip|gzip|pdf|vnd\.openxmlformats-))/i;
-
-export class DataTransferError extends Error {
-  readonly status: 400 | 409 | 413 | 422;
-  constructor(message: string, status: 400 | 409 | 413 | 422 = 400) {
-    super(message);
-    this.name = "DataTransferError";
-    this.status = status;
-  }
-}
 
 export interface ExportManifest {
   format: typeof EXPORT_ARCHIVE_FORMAT;
@@ -97,54 +86,6 @@ export interface ExportManifest {
   };
 }
 
-interface CollectedBuiltInNotes {
-  notes: { relPath: string; content: string; updatedAt: number }[];
-  emptyFolders: { relPath: string; updatedAt: number }[];
-}
-
-async function collectBuiltInNotesForExport(): Promise<CollectedBuiltInNotes> {
-  const out: CollectedBuiltInNotes = { notes: [], emptyFolders: [] };
-  if (!sandboxAllowsFiles()) return out;
-  const root = defaultNotesRoot();
-  if (!existsSync(root)) return out;
-
-  const request = <T>(op: string, args: object) => notesFileRequest<T>(root, op, args);
-  let tree: NoteTreeNode[];
-  try {
-    tree = await listTreeSandboxed(request, root);
-  } catch {
-    return out;
-  }
-
-  const walk = async (nodes: readonly NoteTreeNode[]): Promise<void> => {
-    for (const node of nodes) {
-      if (node.kind === "folder") {
-        if (!node.children || node.children.length === 0) {
-          out.emptyFolders.push({ relPath: node.path, updatedAt: node.updatedAt ?? Date.now() });
-        } else {
-          await walk(node.children);
-        }
-        continue;
-      }
-      if (node.kind === "note") {
-        const { rel, full } = resolveLexicalNotePath(root, node.path, { requireMarkdown: true });
-        try {
-          const read = await request<{ text: string; modified?: number }>("read", {
-            path: full,
-            maxBytes: MAX_NOTE_BYTES,
-            failIfTooLarge: true,
-          });
-          out.notes.push({ relPath: rel, content: read.text, updatedAt: read.modified ?? node.updatedAt ?? Date.now() });
-        } catch {
-          // Skip unreadable or oversized notes rather than failing the whole export.
-        }
-      }
-    }
-  };
-  await walk(tree);
-  return out;
-}
-
 /**
  * Exports the user's chats, projects, memory, files/audio, and (when Notes is not connected
  * to Obsidian or Notion) built-in Markdown notes into a single PKZIP archive.
@@ -159,9 +100,13 @@ export async function exportUserDataZip(userId: string): Promise<{ zip: Buffer; 
   const chats = state.chats.map(exportChat);
   const schedules = state.schedules.map(exportSchedule);
   const messages = exportMessagesMap(state.messages);
-  const transcripts = exportTranscriptsMap(state.chats, state.transcripts);
+  const transcripts = exportTranscriptsMap(state.chats, state.transcripts, state.messages);
   const memoryPayload = exportMemoryPayload(state);
 
+  checkTransferLimits({
+    projects, chats, schedules, messages, transcripts, memory: memoryPayload, artifacts: state.artifacts,
+    notes: 0, maxTasks: MAX_TASKS, maxSuggestions: MAX_MEMORY_SUGGESTIONS,
+  });
   const exportedArtifacts: Artifact[] = [];
   const binaryEntries: ZipWriteEntry[] = [];
 
@@ -185,8 +130,7 @@ export async function exportUserDataZip(userId: string): Promise<{ zip: Buffer; 
           compress: !ALREADY_COMPRESSED_MIME_RE.test(artifact.file.mime),
         });
       } else {
-        delete artifact.file;
-        if (artifact.kind === "file") continue;
+        throw new DataTransferError("A saved file is missing. Check your files before exporting.", 422);
       }
     }
 
@@ -217,7 +161,7 @@ export async function exportUserDataZip(userId: string): Promise<{ zip: Buffer; 
           compress: resolvedFormat === "wav",
         });
       } else {
-        continue;
+        throw new DataTransferError("A recording is missing. Check your files before exporting.", 422);
       }
     }
 
@@ -270,7 +214,19 @@ export async function exportUserDataZip(userId: string): Promise<{ zip: Buffer; 
     }
   }
 
-  return { zip: writeZipArchive(entries), manifest };
+  let total = 0;
+  for (const entry of entries) {
+    const bytes = typeof entry.data === "string" ? Buffer.byteLength(entry.data) : entry.data?.byteLength ?? 0;
+    total += bytes;
+    if (bytes > entryByteLimitForPath(entry.path) || total > MAX_TOTAL_UNCOMPRESSED_BYTES || entries.length > MAX_ARCHIVE_ENTRIES) {
+      throw new DataTransferError("This backup would exceed the restore limits. Reduce its size and try again.", 413);
+    }
+  }
+  const zip = writeZipArchive(entries);
+  if (zip.length > MAX_IMPORT_ZIP_BYTES) {
+    throw new DataTransferError("This backup would exceed the 512 MiB restore limit. Reduce its size and try again.", 413);
+  }
+  return { zip, manifest };
 }
 
 function isIgnoredOsMetadataPath(path: string): boolean {
@@ -306,11 +262,9 @@ function parseJsonEntry(data: Buffer, label: string): Record<string, unknown> {
  * previously exported Unswitch ZIP archive.
  *
  * Security & atomicity guarantees:
- * - Parses and validates every archive entry, JSON record, SHA-256 checksum, quota, and note path
- *   BEFORE mutating user state or writing to disk.
- * - Never imports credentials, OAuth tokens, permissions, folders, MCP servers, or schedules.
- * - Never writes into an external Obsidian vault or Notion workspace when connected.
- * - Rolls back newly written file/audio bytes if a disk write or sandboxed note write fails.
+ * - Restores schedules paused, with review required and no URL grants.
+ * - Keeps credentials, permissions, external notes and existing files untouched.
+ * - Stages a create-only file journal, then commits all state together before notifying clients.
  */
 export async function importUserDataZip(userId: string, zipBytes: Buffer): Promise<DataImportSummary> {
   let entries;
@@ -408,9 +362,11 @@ export async function importUserDataZip(userId: string, zipBytes: Buffer): Promi
   const filesDoc = byPath.has("data/files.json") ? parseJsonEntry(byPath.get("data/files.json")!, "data/files.json") : {};
 
   // Validate all built-in note paths and payloads up front (rejecting traversal, dotfiles, non-.md, NUL bytes).
-  if (rawNoteFiles.length > MAX_IMPORT_NOTES) {
-    throw new DataTransferError("Archive contains too many notes to import at once.", 413);
-  }
+  const rawSchedules = checkTransferLimits({
+    projects: projectsDoc.projects, chats: chatsDoc.chats, messages: chatsDoc.messages, transcripts: chatsDoc.transcripts,
+    artifacts: filesDoc.artifacts, memory: memoryDoc, schedules: schedulesDoc.schedules, notes: rawNoteFiles.length,
+    counts: manifest.counts, maxTasks: MAX_TASKS, maxSuggestions: MAX_MEMORY_SUGGESTIONS,
+  });
   const notesRoot = defaultNotesRoot();
   const seenNoteFolded = new Set<string>();
   const plannedNoteDirs: { rel: string; full: string }[] = [];
@@ -459,6 +415,10 @@ export async function importUserDataZip(userId: string, zipBytes: Buffer): Promi
   }
 
   // Phase 1: Plan all project, chat, and artifact imports in memory before mutating state or disk.
+  const collectionIds = () => JSON.stringify([
+    state.projects.map(p => p.id), state.chats.map(c => [c.id, c.projectId]), state.artifacts.map(a => a.id),
+  ]);
+  const beforeIds = collectionIds();
   const projectPlan = planProjectImports(projectsDoc.projects, state.projects);
   const chatPlan = planChatImports(
     chatsDoc.chats,
@@ -478,7 +438,7 @@ export async function importUserDataZip(userId: string, zipBytes: Buffer): Promi
   let skippedFiles = 0;
   let projectedFileBytes = totalChatFileBytes(state);
 
-  const rawArtifacts = Array.isArray(filesDoc.artifacts) ? filesDoc.artifacts.slice(0, EXPORT_MAX_ARTIFACTS) : [];
+  const rawArtifacts = Array.isArray(filesDoc.artifacts) ? filesDoc.artifacts : [];
   for (const rawItem of rawArtifacts) {
     const rec = asRecord(rawItem);
     if (!rec) continue;
@@ -548,7 +508,9 @@ export async function importUserDataZip(userId: string, zipBytes: Buffer): Promi
       fileSha256,
       audioBytes,
     });
-    if (!artifact) continue;
+    if (!artifact || (rawFile && !fileBytes) || (rawAudio && !audioBytes)) {
+      throw new DataTransferError("An artifact or its original file is missing or invalid.");
+    }
 
     existingArtifactIds.add(targetId);
     if (oldId) artifactIdMap.set(oldId, targetId);
@@ -571,117 +533,92 @@ export async function importUserDataZip(userId: string, zipBytes: Buffer): Promi
         projectPlan.validProjectIds,
       ),
     );
-    plannedTranscripts.set(chat.id, sanitizeTranscript(rawTranscriptsMap[key]));
+    plannedTranscripts.set(chat.id, sanitizeTranscript(rawTranscriptsMap[key], plannedMessages.get(chat.id)));
   }
 
-  // Phase 2: Write disk artifacts & sandboxed built-in notes (rolling back written files on failure).
+  // No observer sees staged state. Only writes guarded by the rollback journal may precede the commit.
   const writtenFiles: string[] = [];
-  let restoredNotes = 0;
-  try {
-    for (const item of plannedArtifacts) {
-      if (item.fileBytes) {
-        writtenFiles.push(writeRestoredChatFile(item.artifact.id, item.fileBytes));
-      }
-      if (item.audioBytes) {
-        writtenFiles.push(writeAudioFile(item.artifact.id, item.audioBytes.format, item.audioBytes.data));
-      }
-    }
-
-    if (shouldRestoreNotes) {
-      if (!existsSync(notesRoot)) {
-        try {
-          privateDir(notesRoot);
-        } catch {
-          // Broker creates DATA_DIR/notes outside the runtime sandbox when needed.
-        }
-      }
-      for (const dir of plannedNoteDirs) {
-        await notesFileRequest(notesRoot, "mkdir", { path: dir.full });
-      }
-      for (const note of plannedNotes) {
-        await notesFileRequest(notesRoot, "write", {
-          path: note.full,
-          content: note.content,
-          maxBytes: MAX_NOTE_BYTES,
-        });
-        restoredNotes++;
-      }
-    }
-  } catch (err) {
-    for (const file of writtenFiles) {
-      try {
-        rmSync(file, { force: true });
-      } catch {
-        // Best-effort rollback of newly created files from this failed import.
-      }
-    }
-    if (err instanceof DataTransferError) throw err;
-    throw new DataTransferError(
-      err instanceof Error ? err.message : "Could not restore files or notes from the archive.",
-      422,
-    );
-  }
-
-  // Phase 3: Commit validated projects, chats, artifacts, and memories to runtime state and flush.
-  if (projectPlan.added.length > 0) {
-    state.projects.push(...projectPlan.added);
-    state.projects.sort((a, b) => b.updatedAt - a.updatedAt);
-  }
-  if (chatPlan.added.length > 0) {
-    for (const { chat } of chatPlan.added) {
-      state.chats.push(chat);
-      state.messages[chat.id] = plannedMessages.get(chat.id) ?? [];
-      state.transcripts[chat.id] = plannedTranscripts.get(chat.id) ?? [];
-    }
-    state.chats.sort((a, b) => b.updatedAt - a.updatedAt);
-  }
-  if (plannedArtifacts.length > 0) {
-    for (const { artifact } of plannedArtifacts) {
-      state.artifacts.push(artifact);
-    }
-    state.artifacts.sort((a, b) => b.createdAt - a.createdAt);
-  }
-
-  const memoryResult = importMemories(
-    userId,
-    {
-      memories: Array.isArray(memoryDoc.memories) ? memoryDoc.memories : undefined,
-      graph: asRecord(memoryDoc.graph)
-        ? {
-            entities: Array.isArray(asRecord(memoryDoc.graph)?.entities) ? (asRecord(memoryDoc.graph)?.entities as unknown[]) : undefined,
-            relations: Array.isArray(asRecord(memoryDoc.graph)?.relations) ? (asRecord(memoryDoc.graph)?.relations as unknown[]) : undefined,
-          }
-        : undefined,
-      suggestions: Array.isArray(memoryDoc.suggestions) ? memoryDoc.suggestions : undefined,
-    },
-    {
-      projectIdMap: projectPlan.projectIdMap,
-      chatIdMap: chatPlan.chatIdMap,
-      validProjectIds: projectPlan.validProjectIds,
-      validChatIds: chatPlan.validChatIds,
-    },
-  );
-
-  const scheduleResult = importSchedules(userId, schedulesDoc.schedules, {
+  const journal = new NoteRestore(notesRoot);
+  const refs = {
     projectIdMap: projectPlan.projectIdMap,
     chatIdMap: chatPlan.chatIdMap,
     validProjectIds: projectPlan.validProjectIds,
     validChatIds: chatPlan.validChatIds,
-  });
-
-  if (memoryResult.memoryIdMap.size > 0 && chatPlan.added.length > 0) {
-    for (const { chat } of chatPlan.added) {
-      for (const msg of state.messages[chat.id] ?? []) {
-        for (const part of msg.parts ?? []) {
-          if (part.type === "memory" && memoryResult.memoryIdMap.has(part.memoryId)) {
-            part.memoryId = memoryResult.memoryIdMap.get(part.memoryId)!;
+  };
+  let restoredNotes = 0;
+  let memoryResult: ReturnType<typeof planMemoryImport>;
+  let scheduleResult: ReturnType<typeof commitImportedData>;
+  try {
+    if (shouldRestoreNotes) {
+      restoredNotes = await journal.apply(plannedNoteDirs, plannedNotes);
+      if (state !== user(userId) || currentNotesConfig(userId).provider !== "builtin" || collectionIds() !== beforeIds) {
+        throw new DataTransferError("Your workspace changed during import. Try again.", 409);
+      }
+    }
+    // No awaits after the final check until state is durable. Preserve concurrent edits to live chats.
+    memoryResult = planMemoryImport(
+      userId,
+      {
+        memories: Array.isArray(memoryDoc.memories) ? memoryDoc.memories : undefined,
+        graph: asRecord(memoryDoc.graph)
+          ? {
+              entities: Array.isArray(asRecord(memoryDoc.graph)?.entities) ? (asRecord(memoryDoc.graph)?.entities as unknown[]) : undefined,
+              relations: Array.isArray(asRecord(memoryDoc.graph)?.relations) ? (asRecord(memoryDoc.graph)?.relations as unknown[]) : undefined,
+            }
+          : undefined,
+        suggestions: Array.isArray(memoryDoc.suggestions) ? memoryDoc.suggestions : undefined,
+      },
+      refs,
+    );
+    if (memoryResult.memoryIdMap.size > 0 && chatPlan.added.length > 0) {
+      for (const { chat } of chatPlan.added) {
+        for (const msg of plannedMessages.get(chat.id) ?? []) {
+          for (const part of msg.parts ?? []) {
+            if (part.type === "memory" && memoryResult.memoryIdMap.has(part.memoryId)) {
+              part.memoryId = memoryResult.memoryIdMap.get(part.memoryId)!;
+            }
           }
         }
       }
     }
-  }
 
-  flush();
+    // A directory fsync may fail after the atomic rename has already published the file.
+    // Journal each absent target before its write so this path is also rolled back.
+    for (const item of plannedArtifacts) {
+      if (item.fileBytes) {
+        const path = chatFilePath(item.artifact.id);
+        if (existsSync(path)) throw new DataTransferError("A saved file already exists.", 409);
+        writtenFiles.push(path);
+        writeRestoredChatFile(item.artifact.id, item.fileBytes);
+      }
+      if (item.audioBytes) {
+        const path = audioFile(item.artifact.id, item.audioBytes.format);
+        if (existsSync(path)) throw new DataTransferError("A recording already exists.", 409);
+        writtenFiles.push(path);
+        writeAudioFile(item.artifact.id, item.audioBytes.format, item.audioBytes.data);
+      }
+    }
+    scheduleResult = commitImportedData(userId, {
+      ...memoryResult.changes,
+      projects: [...state.projects, ...projectPlan.added].sort((a, b) => b.updatedAt - a.updatedAt),
+      chats: [...state.chats, ...chatPlan.added.map(item => item.chat)].sort((a, b) => b.updatedAt - a.updatedAt),
+      messages: { ...state.messages, ...Object.fromEntries(plannedMessages) },
+      transcripts: { ...state.transcripts, ...Object.fromEntries(plannedTranscripts) },
+      artifacts: [...state.artifacts, ...plannedArtifacts.map(item => item.artifact)].sort((a, b) => b.createdAt - a.createdAt),
+    }, rawSchedules, refs);
+  } catch (err) {
+    let complete = true;
+    for (const file of writtenFiles) {
+      try { rmSync(file, { force: true }); }
+      catch { complete = false; }
+    }
+    if (!(await journal.rollback()) || !complete) {
+      throw new DataTransferError("Import failed and some new files could not be removed. Review local files before retrying.", 422);
+    }
+    if (err instanceof DataTransferError) throw err;
+    throw new DataTransferError("Could not safely restore all files and settings from this backup.", 422);
+  }
+  memoryResult.notify();
 
   if (projectPlan.added.length > 0) {
     emit(userId, { type: "projects", projects: state.projects });

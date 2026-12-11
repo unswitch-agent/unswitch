@@ -6,18 +6,13 @@ runs:
   steps:
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
       with:
-        node-version: '22.22.0'
+        node-version: '22.24.0'
 
     - name: Compute native artifact cache keys
       id: keys
       shell: bash
       run: |
-        guest_hash=$(node --input-type=module -e '
-          import { createHash } from "node:crypto";
-          import { computeGuestSourceHashes } from "./server/guest/build-inputs.mjs";
-          const sources = computeGuestSourceHashes(".");
-          console.log(createHash("sha256").update(JSON.stringify(sources)).digest("hex"));
-        ')
+        guest_hash=$(node scripts/guest-cache-key.mjs)
         echo "guest=$guest_hash" >> "$GITHUB_OUTPUT"
 
     - name: Restore offline disclosure reviewer cache
@@ -32,7 +27,7 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: ${{ runner.temp }}/guest.tgz
-        key: gondolin-guest-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.guest }}
+        key: gondolin-guest-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.guest }}
 
     - name: Restore macOS QEMU bundle cache
       id: qemu-cache
@@ -133,31 +128,7 @@ runs:
     - name: Prepare pinned native toolchains
       if: steps.guest-cache.outputs.cache-hit != 'true'
       shell: bash
-      run: |
-        set -euo pipefail
-        retry() {
-          local attempts="$1"; shift
-          local delay=5
-          local i=1
-          while true; do
-            if "$@"; then return 0; fi
-            if [ "$i" -ge "$attempts" ]; then return 1; fi
-            echo "Command failed (attempt $i/$attempts), retrying in ${delay}s: $*" >&2
-            sleep "$delay"
-            i=$((i + 1))
-            delay=$((delay * 2))
-          done
-        }
-        revision=$(node --input-type=module -e "import {revision} from './packaging/guest/revision.mjs'; console.log(revision)")
-        source_dir="$RUNNER_TEMP/gondolin-src"
-        rm -rf "$source_dir"
-        git init -q "$source_dir"
-        retry 3 git -C "$source_dir" fetch --depth 1 https://github.com/earendil-works/gondolin.git "$revision"
-        git -C "$source_dir" checkout --detach FETCH_HEAD
-        echo "GONDOLIN_BUILD_SOURCE=$source_dir" >> "$GITHUB_ENV"
-        retry 3 bash "$source_dir/scripts/install-zig.sh" 0.17.0
-        retry 3 rustup toolchain install 1.95.0 --profile minimal
-        echo 'RUSTUP_TOOLCHAIN=1.95.0' >> "$GITHUB_ENV"
+      run: bash scripts/prepare-guest-toolchains.sh
 
     - name: Build and archive Gondolin guest bundle
       if: steps.guest-cache.outputs.cache-hit != 'true'
@@ -181,7 +152,7 @@ runs:
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: ${{ runner.temp }}/guest.tgz
-        key: gondolin-guest-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.guest }}
+        key: gondolin-guest-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.guest }}
 
     - name: Upload Gondolin guest bundle artifact
       if: github.event_name != 'schedule'

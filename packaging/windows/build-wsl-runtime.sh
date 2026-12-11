@@ -19,6 +19,11 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir -p "$work/context/licenses"
+node_version=$(node -p 'require("./packaging/toolchain-pins.json").node.version')
+node_file=$(node -p 'require("./packaging/toolchain-pins.json").node.tarballs["linux-" + process.arch].file')
+node_sha=$(node -p 'require("./packaging/toolchain-pins.json").node.tarballs["linux-" + process.arch].sha256')
+curl --fail --location --proto '=https' --retry 3 --output "$work/context/node.tar.xz" "https://nodejs.org/dist/v$node_version/$node_file"
+printf '%s  %s\n' "$node_sha" "$work/context/node.tar.xz" | sha256sum --check -
 cp packaging/windows/wsl-controller "$work/context/"
 cp packaging/windows/unswitch-wsl-start "$work/context/"
 cp server/guest/verify-bundle.mjs "$work/context/verify-bundle.mjs"
@@ -26,7 +31,7 @@ cp -a "$bundle" "$work/context/bundle"
 cp LICENSE "$work/context/licenses/Unswitch-LICENSE"
 cp packaging/mac/licenses/GPL-2.0.txt packaging/mac/licenses/GPL-3.0.txt packaging/mac/licenses/LGPL-3.0.txt "$work/context/licenses/"
 cp packaging/guest/THIRD_PARTY_NOTICES.txt "$work/context/licenses/GUEST_THIRD_PARTY_NOTICES.txt"
-cat > "$work/context/licenses/THIRD_PARTY_NOTICES.txt" <<'NOTICES'
+cat > "$work/context/licenses/THIRD_PARTY_NOTICES.txt" <<NOTICES
 Unswitch WSL2 Runtime Distribution — Third-Party Licenses and Notices
 
 This WSL2 rootfs distribution bundles open-source components whose full licenses are included in /opt/unswitch/licenses/:
@@ -40,7 +45,7 @@ This WSL2 rootfs distribution bundles open-source components whose full licenses
   Corresponding Ubuntu source packages and build metadata: https://archive.ubuntu.com/ubuntu/pool/
   Upstream QEMU source releases: https://download.qemu.org/
   Upstream Bubblewrap source releases: https://github.com/containers/bubblewrap
-- Node.js 22.22.0 (MIT and bundled dependencies): /opt/unswitch/licenses/Node-LICENSE (https://nodejs.org/)
+- Node.js $node_version (MIT and bundled dependencies): /opt/unswitch/licenses/Node-LICENSE (https://nodejs.org/)
 - Gondolin guest sandbox runtime (Apache-2.0; modified by Unswitch, patches in packaging/guest/*.patch): /opt/unswitch/guest/Gondolin-LICENSE
 - libkrunfw v5.2.1 (GPL-2.0-only; upstream source: https://github.com/containers/libkrunfw): /opt/unswitch/licenses/GPL-2.0.txt
 - Alpine Linux 3.23.7 guest VM image (Linux kernel linux-virt GPL-2.0-only, BusyBox GPL-2.0-only, apk-tools/scanelf/alpine-baselayout GPL-2.0-only,
@@ -54,7 +59,7 @@ if [ "$arch" = "arm64" ]; then qemu_pkg="qemu-system-arm"; fi
 docker build -f packaging/windows/wsl-runtime.Dockerfile --iidfile "$work/image" "$work/context"
 image=$(cat "$work/image")
 docker run --rm --user unswitch "$image" /bin/sh -ec "
-  /usr/bin/node --version &&
+  test \"\$(/usr/bin/node --version)\" = \"v$node_version\" &&
   /usr/bin/bwrap --version &&
   /usr/bin/pkill --version &&
   /opt/unswitch/guest/gondolind --version &&

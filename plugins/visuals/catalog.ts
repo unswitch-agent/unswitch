@@ -5,7 +5,7 @@
 import { defineCatalog } from "@json-render/core";
 import { schema } from "@json-render/react/schema";
 import { z } from "zod";
-import { VISUAL_HUES, VISUAL_TONES, type VisualHue, type VisualTone } from "../../shared/types/visual.ts";
+import { VISUAL_HUES, VISUAL_TONES } from "../../shared/types/visual.ts";
 
 const HueEnum = z.enum(VISUAL_HUES);
 const ToneEnum = z.enum(VISUAL_TONES);
@@ -289,18 +289,12 @@ export const CalloutPropsSchema = z.object({
   hue: SafeHue,
 });
 
-export type SectionProps = z.infer<typeof SectionPropsSchema>;
 export type MetricCardProps = z.infer<typeof MetricCardPropsSchema>;
 export type LineChartProps = z.infer<typeof LineChartPropsSchema>;
 export type BarChartProps = z.infer<typeof BarChartPropsSchema>;
 export type DonutChartProps = z.infer<typeof DonutChartPropsSchema>;
 export type CandlestickChartProps = z.infer<typeof CandlestickChartPropsSchema>;
-export type ProgressListProps = z.infer<typeof ProgressListPropsSchema>;
-export type InfoCardProps = z.infer<typeof InfoCardPropsSchema>;
-export type TimelineProps = z.infer<typeof TimelinePropsSchema>;
 export type FlowGraphProps = z.infer<typeof FlowGraphPropsSchema>;
-export type DataTableProps = z.infer<typeof DataTablePropsSchema>;
-export type CalloutProps = z.infer<typeof CalloutPropsSchema>;
 
 export const visualCatalog = defineCatalog(schema, {
   components: {
@@ -382,4 +376,3 @@ export const visualCatalog = defineCatalog(schema, {
 });
 
 export type VisualComponentName = keyof typeof visualCatalog.data.components;
-export type { VisualHue, VisualTone };

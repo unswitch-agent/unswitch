@@ -114,6 +114,7 @@ function NewChat() {
 
           <div className="order-last animate-rise sm:order-none">
             <Composer
+              key={draftKey}
               draftKey={draftKey}
               autoFocus
               elevated

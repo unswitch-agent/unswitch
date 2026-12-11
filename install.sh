@@ -5,10 +5,29 @@
 set -eu
 
 REPO_URL="https://github.com/unswitch-agent/unswitch.git"
-PINNED_NODE_VERSION="22.22.0"
-PINNED_DARWIN_ARM64_NODE_SHA256="2bd596bbfc4a275ceb8721a5954ee97daea5ebe673e96a185ebd732f6fb023ac"
-PINNED_LINUX_X64_NODE_SHA256="9aa8e9d2298ab68c600bd6fb86a6c13bce11a4eca1ba9b39d79fa021755d7c37"
-PINNED_LINUX_ARM64_NODE_SHA256="1bf1eb9ee63ffc4e5d324c0b9b62cf4a289f44332dfef9607cea1a0d9596ba6f"
+# BEGIN generated Node pins
+PINNED_NODE_VERSION="22.24.0"
+PINNED_DARWIN_X64_NODE_SHA256="69056ebc84cffca68420333923a49f5add99040b42d3245d72d55f21b0f09322"
+PINNED_DARWIN_ARM64_NODE_SHA256="f9ae3f7a1f6b2824904a30a5c9bb0b9cd9ef0d8fbc1f1c9545adaa5bc8f071b8"
+PINNED_LINUX_X64_NODE_SHA256="d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2"
+PINNED_LINUX_ARM64_NODE_SHA256="2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152"
+node_is_supported() {
+  [ -x "$1" ] || return 1
+  node_version="$("$1" --version 2>/dev/null)" || return 1
+  "$1" -e '
+// This function is also embedded in the standalone Unix installer. Keep it dependency-free.
+function supportsNode(version, minimums) {
+  if (!/^v?\d+\.\d+\.\d+$/.test(version)) return false;
+  const [major, minor, patch] = version.replace(/^v/, "").split(".").map(Number);
+  const minimum = minimums[major];
+  if (!minimum || !/^\d+\.\d+\.\d+$/.test(minimum)) return false;
+  const [requiredMajor, requiredMinor, requiredPatch] = minimum.split(".").map(Number);
+  return major === requiredMajor && (minor > requiredMinor || (minor === requiredMinor && patch >= requiredPatch));
+}
+if (!supportsNode(process.argv[1], {"22":"22.24.0","24":"24.24.0","26":"26.15.0"})) process.exit(1);
+  ' "$node_version" 2>/dev/null
+}
+# END generated Node pins
 PINNED_AGENT_DESKTOP_VERSION="v1.4.0"
 PINNED_AD_SHA256_DARWIN_ARM64="39f611c44c6e1b3619356bc081f535030b3e096df7e8a39994eb9667417a6fb2"
 PINNED_AD_SHA256_DARWIN_X64="4ebddfbb7f0bb46d6ae08a46f30a02a14943cef0a6bbdefcc5aa9508018c59f6"
@@ -182,183 +201,15 @@ fetch_file() {
   esac
 }
 
-verify_tar_safe() {
-  tar_file="$1"
-  tar_mod=""
-  for cand in \
-    "${LOCAL_REPO:+$LOCAL_REPO/shared/tar-safety.mjs}" \
-    "$UNSWITCH_HOME/current/shared/tar-safety.mjs"; do
-    if [ -n "$cand" ] && [ -f "$cand" ]; then
-      tar_mod="$cand"
-      break
-    fi
-  done
-  if [ -n "$tar_mod" ]; then
-    if ! "$NODE_BIN" --input-type=module - "$tar_mod" "$tar_file" <<'JS'
-      import { pathToFileURL } from "node:url";
-      const { assertSafeTarArchive } = await import(pathToFileURL(process.argv[2]).href);
-      assertSafeTarArchive(process.argv[3]);
-JS
-    then
-      echo "Refusing unsafe archive: $tar_file" >&2
-      exit 1
-    fi
-    return 0
-  fi
-  if ! "$NODE_BIN" --input-type=module - "$tar_file" <<'JS'
-    import fs from "node:fs";
-    import path from "node:path";
-    import { gunzipSync } from "node:zlib";
-
-    const H = 512;
-    const MAX_TAR_BYTES = 1024 * 1024 * 1024;
-    const ALLOWED = new Set(["0", "\0", "2", "5"]);
-    const META = new Set(["L", "K", "x", "g"]);
-    const fold = (p) => String(p ?? "").normalize("NFC").toLowerCase();
-    const readCStr = (b, s, e) => {
-      let i = s;
-      while (i < e && b[i] !== 0) i += 1;
-      return b.subarray(s, i).toString("utf8");
-    };
-    const parseOct = (b, s, e) => {
-      const r = readCStr(b, s, e).trim();
-      if (!r) return 0;
-      if (!/^[0-7]+$/.test(r)) throw new Error("Invalid tar octal field: " + r);
-      return Number.parseInt(r, 8);
-    };
-    const isZero = (b, o) => {
-      for (let i = 0; i < H; i += 1) if (b[o + i] !== 0) return false;
-      return true;
-    };
-    const checkSum = (b, o) => {
-      const exp = parseOct(b, o + 148, o + 156);
-      let sum = 0;
-      for (let i = 0; i < H; i += 1) sum += i >= 148 && i < 156 ? 0x20 : b[o + i];
-      if (sum !== exp) throw new Error("Invalid tar header checksum.");
-    };
-    const parsePax = (p) => {
-      const out = {};
-      let pos = 0;
-      while (pos < p.length) {
-        const sp = p.indexOf(0x20, pos);
-        if (sp <= pos) break;
-        const len = Number.parseInt(p.subarray(pos, sp).toString("ascii"), 10);
-        if (!Number.isInteger(len) || len <= 0 || pos + len > p.length) throw new Error("Malformed PAX header.");
-        const ln = p.subarray(sp + 1, pos + len);
-        const tr = ln.length && ln[ln.length - 1] === 0x0a ? ln.subarray(0, ln.length - 1) : ln;
-        const eq = tr.indexOf(0x3d);
-        if (eq > 0) out[tr.subarray(0, eq).toString("utf8")] = tr.subarray(eq + 1).toString("utf8");
-        pos += len;
-      }
-      return out;
-    };
-    const norm = (raw, lbl) => {
-      const v = String(raw ?? "");
-      if (!v || v.includes("\0") || v.includes("\\") || v.startsWith("/") || /^[A-Za-z]:/.test(v)) {
-        throw new Error("Unsafe tar " + lbl + ": " + v);
-      }
-      const c = v.replace(/^\.\/+/, "").replace(/\/+$/, "");
-      if (c && c !== "." && c.split("/").some((s) => s === "..")) {
-        throw new Error("Tar " + lbl + " traversal rejected: " + v);
-      }
-      return c === "." ? "" : c;
-    };
-    const prefixes = (p) => {
-      if (!p) return [];
-      const parts = p.split("/");
-      const out = [];
-      for (let i = 1; i < parts.length; i += 1) out.push(parts.slice(0, i).join("/"));
-      return out;
-    };
-
-    const raw = fs.readFileSync(process.argv[2]);
-    if (raw.length > MAX_TAR_BYTES) throw new Error("Tar archive exceeds max size.");
-    const buf = raw.length >= 2 && raw[0] === 0x1f && raw[1] === 0x8b ? gunzipSync(raw, { maxOutputLength: MAX_TAR_BYTES }) : raw;
-    if (buf.length === 0 || buf.length % H !== 0) throw new Error("Malformed tar size.");
-    let off = 0, gp = {}, np = null, nl = null, nk = null;
-    const links = new Set(), linkTargets = [], dirs = new Set(), files = new Set();
-    while (off + H <= buf.length) {
-      if (isZero(buf, off)) { off += H; continue; }
-      checkSum(buf, off);
-      const name = readCStr(buf, off, off + 100);
-      const pre = readCStr(buf, off + 345, off + 500);
-      const base = pre ? pre + "/" + name : name;
-      const tb = buf[off + 156];
-      const tf = tb === 0 ? "0" : String.fromCharCode(tb);
-      const lraw = readCStr(buf, off + 157, off + 257);
-      let sz = parseOct(buf, off + 124, off + 136);
-      if (!META.has(tf)) {
-        const ps = np?.size ?? gp.size;
-        if (typeof ps === "string" && /^\d+$/.test(ps.trim())) sz = Number.parseInt(ps.trim(), 10);
-      }
-      const dStart = off + H;
-      const pSz = Math.ceil(sz / H) * H;
-      if (!Number.isSafeInteger(sz) || sz < 0 || dStart + pSz > buf.length) throw new Error("Truncated tar entry.");
-      const pay = buf.subarray(dStart, dStart + sz);
-      off = dStart + pSz;
-      if (tf === "L") { nl = pay.toString("utf8").replace(/\0.*$/, ""); continue; }
-      if (tf === "K") { nk = pay.toString("utf8").replace(/\0.*$/, ""); continue; }
-      if (tf === "x") { np = { ...(np ?? {}), ...parsePax(pay) }; continue; }
-      if (tf === "g") { gp = { ...gp, ...parsePax(pay) }; continue; }
-      const epRaw = np?.path ?? nl ?? gp.path ?? base;
-      const lkRaw = np?.linkpath ?? nk ?? gp.linkpath ?? lraw;
-      np = null; nl = null; nk = null;
-      if (!ALLOWED.has(tf)) throw new Error("Disallowed tar entry type '" + tf + "' for " + epRaw);
-      const ep = norm(epRaw, "path");
-      const fep = fold(ep);
-      for (const a of prefixes(ep)) {
-        const fa = fold(a);
-        if (links.has(fa)) throw new Error("Tar entry traverses symlinked dir '" + a + "': " + epRaw);
-        dirs.add(fa);
-      }
-      if (tf === "2") {
-        if (!ep) throw new Error("Refusing symlink at archive root.");
-        if (dirs.has(fep) || files.has(fep)) throw new Error("Tar symlink conflicts with path: " + ep);
-        if (!lkRaw || lkRaw.includes("\0") || lkRaw.includes("\\") || lkRaw.startsWith("/") || /^[A-Za-z]:/.test(lkRaw)) {
-          throw new Error("Unsafe tar symlink target for " + ep + ": " + lkRaw);
-        }
-        const par = ep.includes("/") ? path.posix.dirname(ep) : ".";
-        const res = path.posix.normalize(path.posix.join(par, lkRaw)).replace(/^\.\/+/, "").replace(/\/+$/, "");
-        if (res === ".." || res.startsWith("../") || path.posix.isAbsolute(res)) {
-          throw new Error("Tar symlink escapes root: " + ep + " -> " + lkRaw);
-        }
-        links.add(fep);
-        linkTargets.push([ep, res]);
-      } else if (tf === "5") {
-        if (ep) { if (links.has(fep)) throw new Error("Tar dir conflicts with symlink: " + ep); dirs.add(fep); }
-      } else {
-        if (!ep) throw new Error("Refusing unnamed file in tar archive.");
-        if (links.has(fep)) throw new Error("Tar file overwrites symlink: " + ep);
-        files.add(fep);
-      }
-    }
-    for (const [lp, tgt] of linkTargets) {
-      if (links.has(fold(tgt)) || prefixes(tgt).some((p) => links.has(fold(p)))) {
-        throw new Error("Chained tar symlink target rejected: " + lp + " -> " + tgt);
-      }
-    }
-JS
-  then
-    echo "Refusing unsafe archive: $tar_file" >&2
-    exit 1
-  fi
-}
-
 ensure_node() {
   existing_node="$(command -v node 2>/dev/null || true)"
-  if [ -n "$existing_node" ] && [ -x "$existing_node" ]; then
-    ver="$("$existing_node" -p 'process.versions.node' 2>/dev/null || echo 0.0.0)"
-    major="${ver%%.*}"
-    rest="${ver#*.}"
-    minor="${rest%%.*}"
-    if [ "${major:-0}" -gt 22 ] || { [ "${major:-0}" -eq 22 ] && [ "${minor:-0}" -ge 22 ]; }; then
-      NODE_BIN="$existing_node"
-      return 0
-    fi
+  if node_is_supported "$existing_node"; then
+    NODE_BIN="$existing_node"
+    return 0
   fi
 
   bundled="$UNSWITCH_HOME/runtime/node/bin/node"
-  if [ -x "$bundled" ]; then
+  if node_is_supported "$bundled"; then
     NODE_BIN="$bundled"
     return 0
   fi
@@ -366,23 +217,17 @@ ensure_node() {
   node_plat="$PLAT"
   node_tarball="node-v${PINNED_NODE_VERSION}-${node_plat}-${ARCH}.tar.xz"
   node_url="https://nodejs.org/dist/v${PINNED_NODE_VERSION}/${node_tarball}"
-  sums_url="https://nodejs.org/dist/v${PINNED_NODE_VERSION}/SHASUMS256.txt"
 
   echo "==> Downloading verified Node.js v${PINNED_NODE_VERSION} (${node_plat}-${ARCH})"
   node_archive="$SCRATCH/$node_tarball"
   fetch_file "$node_url" "$node_archive"
-  if [ "$PLAT" = "darwin" ] && [ "$ARCH" = "arm64" ]; then
-    expected_node="$PINNED_DARWIN_ARM64_NODE_SHA256"
-  elif [ "$PLAT" = "linux" ] && [ "$ARCH" = "x64" ]; then
-    expected_node="$PINNED_LINUX_X64_NODE_SHA256"
-  elif [ "$PLAT" = "linux" ] && [ "$ARCH" = "arm64" ]; then
-    expected_node="$PINNED_LINUX_ARM64_NODE_SHA256"
-  else
-    node_sums="$SCRATCH/node-SHASUMS256.txt"
-    fetch_file "$sums_url" "$node_sums"
-    expected_node="$(awk -v f="$node_tarball" '$2 == f {print tolower($1); exit}' "$node_sums")"
-  fi
-  [ -n "${expected_node:-}" ] || { echo "Could not find SHA-256 for $node_tarball" >&2; exit 1; }
+  case "$PLAT-$ARCH" in
+    darwin-arm64) expected_node="$PINNED_DARWIN_ARM64_NODE_SHA256" ;;
+    darwin-x64) expected_node="$PINNED_DARWIN_X64_NODE_SHA256" ;;
+    linux-x64) expected_node="$PINNED_LINUX_X64_NODE_SHA256" ;;
+    linux-arm64) expected_node="$PINNED_LINUX_ARM64_NODE_SHA256" ;;
+    *) echo "Unsupported Node.js platform $PLAT-$ARCH" >&2; exit 1 ;;
+  esac
   actual_node="$(sha256_file "$node_archive")"
   [ "$actual_node" = "$expected_node" ] || { echo "Node SHA-256 mismatch: expected $expected_node, got $actual_node" >&2; exit 1; }
 
@@ -390,6 +235,9 @@ ensure_node() {
   rm -rf "$UNSWITCH_HOME/runtime/node.staging"
   mkdir -p "$UNSWITCH_HOME/runtime/node.staging"
   tar -xJf "$node_archive" --strip-components=1 -C "$UNSWITCH_HOME/runtime/node.staging"
+  [ "$("$UNSWITCH_HOME/runtime/node.staging/bin/node" -p 'process.versions.node')" = "$PINNED_NODE_VERSION" ] || {
+    echo "Downloaded Node.js runtime failed its version check." >&2; exit 1;
+  }
   rm -rf "$UNSWITCH_HOME/runtime/node"
   mv "$UNSWITCH_HOME/runtime/node.staging" "$UNSWITCH_HOME/runtime/node"
   NODE_BIN="$UNSWITCH_HOME/runtime/node/bin/node"
@@ -1068,8 +916,10 @@ check_os_prereqs() {
 
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/unswitch-install.XXXXXX")"
 STAGE_DIR=""
+qemu_dir=""
 cleanup_install() {
   rm -rf "$SCRATCH"
+  if [ -n "${qemu_dir:-}" ]; then rm -rf "$qemu_dir"; fi
   if [ -n "$STAGE_DIR" ] && [ -d "$STAGE_DIR" ]; then
     rm -rf "$STAGE_DIR"
   fi
@@ -1089,20 +939,610 @@ if [ ! -x "$NPM_BIN" ]; then
 fi
 [ -n "$NPM_BIN" ] || { echo "npm is required alongside Node.js." >&2; exit 1; }
 
-swap_current_symlink() {
-  "$NODE_BIN" -e '
-    const fs = require("node:fs");
-    const target = process.argv[1];
-    const link = process.argv[2];
-    const tmp = link + ".tmp." + process.pid;
-    try { fs.rmSync(tmp, { force: true }); } catch {}
-    fs.symlinkSync(target, tmp, "dir");
-    fs.renameSync(tmp, link);
-    if (fs.realpathSync(link) !== fs.realpathSync(target)) {
-      throw new Error("current symlink verification failed after swap");
-    }
-  ' "$1" "$2"
+RELEASE_HELPER="$SCRATCH/release-install.mjs"
+# BEGIN generated verification helpers (node scripts/sync-installers.mjs)
+cat > "$SCRATCH/tar-safety.mjs" <<'JS'
+import fs from "node:fs";
+import path from "node:path";
+import { gunzipSync } from "node:zlib";
+
+const HEADER_SIZE = 512;
+const ALLOWED_ENTRY_TYPES = new Set(["0", "\0", "2", "5"]);
+const META_ENTRY_TYPES = new Set(["L", "K", "x", "g"]);
+export const DEFAULT_MAX_TAR_BYTES = 1024 * 1024 * 1024; // 1 GiB uncompressed safety ceiling against gzip bombs
+const MAX_TAR_ENTRIES = 100_000;
+
+/** Case- and Unicode-normalization-folded lookup key so macOS APFS / Windows NTFS collisions are caught. */
+function foldArchiveKey(normPath) {
+  return String(normPath ?? "").normalize("NFC").toLowerCase();
 }
+
+function readCString(buf, start, end) {
+  let stop = start;
+  while (stop < end && buf[stop] !== 0) stop += 1;
+  return buf.subarray(start, stop).toString("utf8");
+}
+
+function parseOctal(buf, start, end) {
+  const raw = readCString(buf, start, end).trim();
+  if (!raw) return 0;
+  if (!/^[0-7]+$/.test(raw)) {
+    throw new Error(`Invalid tar octal field: ${raw}`);
+  }
+  return Number.parseInt(raw, 8);
+}
+
+function isZeroBlock(buf, offset) {
+  for (let i = 0; i < HEADER_SIZE; i += 1) {
+    if (buf[offset + i] !== 0) return false;
+  }
+  return true;
+}
+
+function verifyHeaderChecksum(buf, offset) {
+  const expected = parseOctal(buf, offset + 148, offset + 156);
+  let sum = 0;
+  for (let i = 0; i < HEADER_SIZE; i += 1) {
+    sum += i >= 148 && i < 156 ? 0x20 : buf[offset + i];
+  }
+  if (sum !== expected) {
+    throw new Error("Invalid tar header checksum.");
+  }
+}
+
+function parsePaxRecords(payload) {
+  const out = {};
+  let pos = 0;
+  while (pos < payload.length) {
+    const sp = payload.indexOf(0x20, pos);
+    if (sp <= pos) break;
+    const len = Number.parseInt(payload.subarray(pos, sp).toString("ascii"), 10);
+    if (!Number.isInteger(len) || len <= 0 || pos + len > payload.length) {
+      throw new Error("Malformed PAX extended tar header.");
+    }
+    const line = payload.subarray(sp + 1, pos + len);
+    const trimmed = line.length > 0 && line[line.length - 1] === 0x0a ? line.subarray(0, line.length - 1) : line;
+    const eq = trimmed.indexOf(0x3d);
+    if (eq > 0) {
+      const key = trimmed.subarray(0, eq).toString("utf8");
+      const value = trimmed.subarray(eq + 1).toString("utf8");
+      out[key] = value;
+    }
+    pos += len;
+  }
+  return out;
+}
+
+function normalizeArchivePath(raw, label = "path") {
+  const value = String(raw ?? "");
+  if (
+    !value ||
+    value.includes("\0") ||
+    value.includes("\\") ||
+    value.startsWith("/") ||
+    /^[A-Za-z]:/.test(value)
+  ) {
+    throw new Error(`Unsafe tar archive ${label}: ${value}`);
+  }
+  const clean = value.replace(/^\.\/+/, "").replace(/\/+$/, "");
+  if (clean && clean !== ".") {
+    const parts = clean.split("/");
+    if (parts.some((p) => p === "..")) {
+      throw new Error(`Tar archive ${label} traversal rejected: ${value}`);
+    }
+  }
+  return clean === "." ? "" : clean;
+}
+
+function ancestorPrefixes(normPath) {
+  if (!normPath) return [];
+  const parts = normPath.split("/");
+  const prefixes = [];
+  for (let i = 1; i < parts.length; i += 1) {
+    prefixes.push(parts.slice(0, i).join("/"));
+  }
+  return prefixes;
+}
+
+function assertSafeSymlinkTarget(entryPath, linkTarget, symlinks) {
+  const target = String(linkTarget ?? "");
+  if (
+    !target ||
+    target.includes("\0") ||
+    target.includes("\\") ||
+    target.startsWith("/") ||
+    /^[A-Za-z]:/.test(target)
+  ) {
+    throw new Error(`Unsafe tar symlink target for ${entryPath}: ${target}`);
+  }
+  const parent = entryPath.includes("/") ? path.posix.dirname(entryPath) : ".";
+  const resolved = path.posix.normalize(path.posix.join(parent, target)).replace(/^\.\/+/, "").replace(/\/+$/, "");
+  if (resolved === ".." || resolved.startsWith("../") || path.posix.isAbsolute(resolved)) {
+    throw new Error(`Tar symlink target escapes archive root: ${entryPath} -> ${target}`);
+  }
+  if (symlinks.has(foldArchiveKey(resolved)) || ancestorPrefixes(resolved).some((prefix) => symlinks.has(foldArchiveKey(prefix)))) {
+    throw new Error(`Chained tar symlink target rejected: ${entryPath} -> ${target}`);
+  }
+}
+
+/**
+ * Validates raw tar or tar.gz buffer headers before extraction: rejects unsafe paths,
+ * hardlinks, device nodes/FIFOs, escaping/chained symlinks, case-folded symlink collisions,
+ * gzip bombs, and directory writes through symlinks.
+ */
+export function assertSafeTarBuffer(inputBytes, opts = {}) {
+  const maxBytes = Number.isSafeInteger(opts.maxBytes) && opts.maxBytes > 0 ? opts.maxBytes : DEFAULT_MAX_TAR_BYTES;
+  const maxEntries = Number.isSafeInteger(opts.maxEntries) && opts.maxEntries > 0 ? opts.maxEntries : MAX_TAR_ENTRIES;
+  const raw = Buffer.isBuffer(inputBytes) ? inputBytes : Buffer.from(inputBytes);
+  if (raw.length > maxBytes) {
+    throw new Error(`Tar archive exceeds maximum allowed size (${maxBytes} bytes).`);
+  }
+  let tarBytes;
+  if (raw.length >= 2 && raw[0] === 0x1f && raw[1] === 0x8b) {
+    try {
+      tarBytes = gunzipSync(raw, { maxOutputLength: maxBytes });
+    } catch (err) {
+      if (err && typeof err === "object" && "code" in err && err.code === "ERR_BUFFER_TOO_LARGE") {
+        throw new Error(`Decompressed tar archive exceeds maximum allowed size (${maxBytes} bytes).`);
+      }
+      throw err;
+    }
+  } else {
+    tarBytes = raw;
+  }
+  if (tarBytes.length === 0 || tarBytes.length % HEADER_SIZE !== 0) {
+    throw new Error("Malformed tar archive size.");
+  }
+
+  let offset = 0;
+  let entries = 0;
+  let globalPax = {};
+  let nextPax = null;
+  let nextLongName = null;
+  let nextLongLink = null;
+  const symlinks = new Set();
+  const symlinkTargets = [];
+  const seenDirs = new Set();
+  const seenFiles = new Set();
+
+  while (offset + HEADER_SIZE <= tarBytes.length) {
+    if (isZeroBlock(tarBytes, offset)) {
+      offset += HEADER_SIZE;
+      continue;
+    }
+    if (++entries > maxEntries) {
+      throw new Error(`Tar archive exceeds maximum allowed entry count (${maxEntries}).`);
+    }
+    verifyHeaderChecksum(tarBytes, offset);
+
+    const nameField = readCString(tarBytes, offset, offset + 100);
+    const prefixField = readCString(tarBytes, offset + 345, offset + 500);
+    const basePath = prefixField ? `${prefixField}/${nameField}` : nameField;
+    const rawTypeByte = tarBytes[offset + 156];
+    const typeFlag = rawTypeByte === 0 ? "0" : String.fromCharCode(rawTypeByte);
+    const rawLinkName = readCString(tarBytes, offset + 157, offset + 257);
+
+    let size = parseOctal(tarBytes, offset + 124, offset + 136);
+    if (!META_ENTRY_TYPES.has(typeFlag)) {
+      const paxSize = nextPax?.size ?? globalPax.size;
+      if (typeof paxSize === "string" && /^\d+$/.test(paxSize.trim())) {
+        size = Number.parseInt(paxSize.trim(), 10);
+      }
+    }
+    if (!Number.isSafeInteger(size) || size < 0) {
+      throw new Error("Invalid tar entry size.");
+    }
+
+    const dataStart = offset + HEADER_SIZE;
+    const paddedSize = Math.ceil(size / HEADER_SIZE) * HEADER_SIZE;
+    if (dataStart + paddedSize > tarBytes.length) {
+      throw new Error("Truncated tar archive entry.");
+    }
+    const payload = tarBytes.subarray(dataStart, dataStart + size);
+    offset = dataStart + paddedSize;
+
+    if (typeFlag === "L") {
+      nextLongName = payload.toString("utf8").replace(/\0.*$/, "");
+      continue;
+    }
+    if (typeFlag === "K") {
+      nextLongLink = payload.toString("utf8").replace(/\0.*$/, "");
+      continue;
+    }
+    if (typeFlag === "x") {
+      nextPax = { ...nextPax, ...parsePaxRecords(payload) };
+      continue;
+    }
+    if (typeFlag === "g") {
+      globalPax = { ...globalPax, ...parsePaxRecords(payload) };
+      continue;
+    }
+
+    const effectiveRawPath = nextPax?.path ?? nextLongName ?? globalPax.path ?? basePath;
+    const effectiveRawLink = nextPax?.linkpath ?? nextLongLink ?? globalPax.linkpath ?? rawLinkName;
+    nextPax = null;
+    nextLongName = null;
+    nextLongLink = null;
+
+    if (!ALLOWED_ENTRY_TYPES.has(typeFlag)) {
+      throw new Error(`Disallowed tar entry type '${typeFlag}' for ${effectiveRawPath}`);
+    }
+
+    const normPath = normalizeArchivePath(effectiveRawPath, "path");
+    const foldedPath = foldArchiveKey(normPath);
+    const ancestors = ancestorPrefixes(normPath);
+    for (const prefix of ancestors) {
+      const foldedPrefix = foldArchiveKey(prefix);
+      if (symlinks.has(foldedPrefix)) {
+        throw new Error(`Tar entry traverses symlinked directory '${prefix}': ${effectiveRawPath}`);
+      }
+      seenDirs.add(foldedPrefix);
+    }
+
+    if (typeFlag === "2") {
+      if (!normPath) throw new Error("Refusing symlink at archive root.");
+      if (seenDirs.has(foldedPath) || seenFiles.has(foldedPath)) {
+        throw new Error(`Tar symlink conflicts with earlier path: ${normPath}`);
+      }
+      assertSafeSymlinkTarget(normPath, effectiveRawLink, symlinks);
+      const parent = normPath.includes("/") ? path.posix.dirname(normPath) : ".";
+      const resolvedTarget = path.posix.normalize(path.posix.join(parent, effectiveRawLink)).replace(/^\.\/+/, "").replace(/\/+$/, "");
+      symlinks.add(foldedPath);
+      symlinkTargets.push([normPath, resolvedTarget]);
+    } else if (typeFlag === "5") {
+      if (normPath) {
+        if (symlinks.has(foldedPath)) {
+          throw new Error(`Tar directory conflicts with symlink: ${normPath}`);
+        }
+        seenDirs.add(foldedPath);
+      }
+    } else {
+      if (!normPath) throw new Error("Refusing unnamed regular file entry in tar archive.");
+      if (symlinks.has(foldedPath)) {
+        throw new Error(`Tar file overwrites symlink: ${normPath}`);
+      }
+      seenFiles.add(foldedPath);
+    }
+  }
+
+  for (const [linkPath, target] of symlinkTargets) {
+    if (symlinks.has(foldArchiveKey(target)) || ancestorPrefixes(target).some((prefix) => symlinks.has(foldArchiveKey(prefix)))) {
+      throw new Error(`Chained tar symlink target rejected: ${linkPath} -> ${target}`);
+    }
+  }
+}
+
+/** Validates a `.tar`, `.tar.gz`, or `.tgz` file on disk before extraction. */
+export function assertSafeTarArchive(archivePath, opts = {}) {
+  const maxBytes = Number.isSafeInteger(opts.maxBytes) && opts.maxBytes > 0 ? opts.maxBytes : DEFAULT_MAX_TAR_BYTES;
+  const st = fs.statSync(archivePath);
+  if (st.size > maxBytes) {
+    throw new Error(`Tar archive exceeds maximum allowed size (${maxBytes} bytes).`);
+  }
+  assertSafeTarBuffer(fs.readFileSync(archivePath), opts);
+}
+JS
+cat > "$RELEASE_HELPER" <<'JS'
+// Shared, dependency-free release URL policy, version comparator, checksum parser, and platform asset rules
+// used by `cli/updater.mjs`, `server/broker/update-check.ts`, and `install.sh`.
+
+export const RELEASE_REPO = "unswitch-agent/unswitch";
+export const DEFAULT_MANIFEST_URL = `https://github.com/${RELEASE_REPO}/releases/latest/download/release-manifest.json`;
+export const UPDATE_API_LATEST_URL = `https://api.github.com/repos/${RELEASE_REPO}/releases/latest`;
+export const RELEASES_PAGE_URL = `https://github.com/${RELEASE_REPO}/releases`;
+
+export const ALLOWED_RELEASE_HOSTS = new Set([
+  "github.com",
+  "api.github.com",
+  "objects.githubusercontent.com",
+  "release-assets.githubusercontent.com",
+]);
+
+export const ALLOWED_RELEASE_ORIGINS = new Set([...ALLOWED_RELEASE_HOSTS].map((host) => `https://${host}`));
+
+export function isAllowedReleaseUrl(rawUrl, allowLoopback = false) {
+  try {
+    const u = rawUrl instanceof URL ? rawUrl : new URL(String(rawUrl));
+    const loopback = u.hostname === "127.0.0.1" || u.hostname === "[::1]" || u.hostname === "localhost";
+    if (allowLoopback && u.protocol === "http:" && loopback) return true;
+    return u.protocol === "https:" && ALLOWED_RELEASE_HOSTS.has(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function assertAllowedReleaseUrl(rawUrl, allowLoopback = false) {
+  const u = rawUrl instanceof URL ? rawUrl : new URL(String(rawUrl));
+  if (!isAllowedReleaseUrl(u, allowLoopback)) {
+    throw new Error(`Disallowed release download origin: ${u.origin}`);
+  }
+  return u;
+}
+
+export const SAFE_VERSION_RE =
+  /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+
+const NUMERIC_ID_RE = /^\d+$/;
+
+/** Parses a SemVer 2.0.0 string (with optional leading `v`), returning `null` if invalid. */
+export function parseSemver(raw) {
+  const m = SAFE_VERSION_RE.exec(String(raw ?? "").trim());
+  if (!m) return null;
+  return {
+    major: BigInt(m[1]),
+    minor: BigInt(m[2]),
+    patch: BigInt(m[3]),
+    pre: m[4] ? m[4].split(".") : [],
+    build: m[5] ? m[5].split(".") : [],
+    version: String(raw).trim().replace(/^v/, ""),
+  };
+}
+
+export function isValidReleaseVersion(raw) {
+  return parseSemver(raw) !== null;
+}
+
+/**
+ * Compares two SemVer 2.0.0 versions per §11 (BigInt numeric core + prerelease identifiers;
+ * ignores build metadata per §10). Returns `-1` when `a < b`, `0` when equal, `1` when `a > b`.
+ */
+export function compareSemver(a, b) {
+  const pa = parseSemver(a);
+  const pb = parseSemver(b);
+  if (!pa || !pb) {
+    const sa = String(a ?? "");
+    const sb = String(b ?? "");
+    return sa === sb ? 0 : sa < sb ? -1 : 1;
+  }
+  for (const k of ["major", "minor", "patch"]) {
+    if (pa[k] !== pb[k]) return pa[k] < pb[k] ? -1 : 1;
+  }
+  if (pa.pre.length === 0 && pb.pre.length === 0) return 0;
+  if (pa.pre.length === 0) return 1;
+  if (pb.pre.length === 0) return -1;
+  const len = Math.min(pa.pre.length, pb.pre.length);
+  for (let i = 0; i < len; i++) {
+    const ai = pa.pre[i];
+    const bi = pb.pre[i];
+    if (ai === bi) continue;
+    const aNum = NUMERIC_ID_RE.test(ai);
+    const bNum = NUMERIC_ID_RE.test(bi);
+    if (aNum && bNum) {
+      const an = BigInt(ai);
+      const bn = BigInt(bi);
+      if (an !== bn) return an < bn ? -1 : 1;
+      continue;
+    }
+    if (aNum !== bNum) return aNum ? -1 : 1;
+    return ai < bi ? -1 : 1;
+  }
+  if (pa.pre.length === pb.pre.length) return 0;
+  return pa.pre.length < pb.pre.length ? -1 : 1;
+}
+
+/** Parses standard `sha256sum` / `shasum -a 256` output into `<filename> -> <lowerHex64>`. */
+export function parseSha256Sums(text) {
+  const map = new Map();
+  for (const rawLine of String(text ?? "").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const m = /^([a-fA-F0-9]{64})\s+[* ]?(.+)$/.exec(line);
+    if (!m) throw new Error(`Malformed SHA256SUMS line: ${line}`);
+    const digest = m[1].toLowerCase();
+    const name = m[2].replace(/^\.\//, "").trim();
+    if (!name || name.includes("/") || name.includes("\\") || name.includes("\0")) {
+      throw new Error(`Unsafe filename in SHA256SUMS: ${name}`);
+    }
+    if (map.has(name) && map.get(name) !== digest) {
+      throw new Error(`Conflicting checksum entries for ${name}`);
+    }
+    map.set(name, digest);
+  }
+  return map;
+}
+
+/** Required/optional release asset keys for `(platform, arch)`. */
+export function platformReleaseAssets(platform = process.platform, arch = process.arch) {
+  if (platform === "darwin") {
+    return ["app", `guest-darwin-${arch}`, `qemu-darwin-${arch}`, `helpers-darwin-${arch}`];
+  }
+  if (platform === "linux") {
+    return ["app", `guest-linux-${arch}`, `helpers-linux-${arch}`];
+  }
+  if (platform === "win32") {
+    return ["app", `wsl-${arch}`];
+  }
+  throw new Error(`Unsupported platform: ${platform}-${arch}`);
+}
+// Used by both the CLI and the standalone shell installer. Regenerate the latter with
+// node scripts/sync-installers.mjs after changing this module or shared/release-policy.mjs.
+import fs from "node:fs";
+import path from "node:path";
+
+/** Authenticate the exact manifest bytes, then bind each download to that manifest.
+ * The separately downloaded checksum list is a consistency check, never a trust root. */
+export function verifiedRelease(execFileSync, manifestFile, sumsText, requestedVersion, platform, arch, managedWsl) {
+  const manifest = JSON.parse(fs.readFileSync(manifestFile, "utf8"));
+  const version = manifest?.version;
+  if (typeof version !== "string" || version.trim() !== version || version.startsWith("v") || !isValidReleaseVersion(version)) {
+    throw new Error("Release manifest contained an invalid version.");
+  }
+  const tag = "v" + version;
+  if (manifest.tag !== tag || (requestedVersion && requestedVersion.replace(/^v/, "") !== version)) {
+    throw new Error("Release manifest does not match the requested tag.");
+  }
+  try {
+    execFileSync("gh", [
+      "attestation", "verify", manifestFile, "--hostname", "github.com", "--repo", RELEASE_REPO,
+      "--signer-workflow", RELEASE_REPO + "/.github/workflows/release.yml",
+      "--source-ref", "refs/tags/" + tag, "--deny-self-hosted-runners",
+    ], { timeout: 90_000, stdio: ["ignore", "ignore", "inherit"] });
+  } catch (cause) {
+    throw new Error("Could not verify release provenance. Install a current GitHub CLI, sign in with gh auth login and retry.", { cause });
+  }
+
+  const checksums = parseSha256Sums(sumsText);
+  const assets = [];
+  for (const key of platformReleaseAssets(platform, arch)) {
+    if (managedWsl && key.startsWith("guest-")) continue;
+    const entry = manifest.assets?.[key];
+    if (!entry) {
+      if (key === "app" || key.startsWith("guest-")) {
+        throw new Error("Release manifest is missing required asset " + key + ". Try --from-source.");
+      }
+      continue;
+    }
+    const file = entry.file;
+    const expectedName = "unswitch-" + (key === "app" ? "app-" + tag : key) + ".tar.gz";
+    if (file !== expectedName) throw new Error("Invalid asset filename for " + key + ".");
+    if (typeof entry.sha256 !== "string" || !/^[a-f0-9]{64}$/i.test(entry.sha256) || checksums.get(file) !== entry.sha256.toLowerCase()) {
+      throw new Error("Missing or conflicting release checksum for " + file + ".");
+    }
+    assets.push({ key, file, sha256: entry.sha256.toLowerCase() });
+  }
+  return { version, assets };
+}
+
+/** Resolve only a tag for a pinned build. A previous pin leaves HEAD detached. */
+export function updateSourceCheckout(execFileSync, repo, version) {
+  if (version && !isValidReleaseVersion(version)) throw new Error("Invalid source tag.");
+  const git = (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
+  if (!version && git("rev-parse", "--abbrev-ref", "HEAD") !== "HEAD") {
+    git("pull", "--ff-only");
+    return;
+  }
+  const ref = version ? "refs/tags/v" + version.replace(/^v/, "") + "^{commit}" : "refs/remotes/origin/HEAD^{commit}";
+  const commit = git("rev-parse", "--verify", ref);
+  git("checkout", "--detach", commit);
+  if (git("rev-parse", "HEAD") !== commit) throw new Error("Source checkout did not match the requested commit.");
+}
+
+function swapCurrentSymlink(installRoot, targetReleaseDir) {
+  const linkPath = path.join(installRoot, "current");
+  const tmpLink = path.join(installRoot, `.current.tmp.${process.pid}`);
+  try {
+    fs.rmSync(tmpLink, { force: true });
+  } catch {
+    // Ignore absent temporary link.
+  }
+  fs.symlinkSync(targetReleaseDir, tmpLink, process.platform === "win32" ? "junction" : "dir");
+  if (process.platform === "win32") {
+    let hasExisting = false;
+    try {
+      fs.lstatSync(linkPath);
+      hasExisting = true;
+    } catch {
+      // No existing `current` junction/symlink yet.
+    }
+    if (hasExisting) {
+      const prevLink = path.join(installRoot, `.current.prev.${process.pid}`);
+      try {
+        fs.rmSync(prevLink, { force: true });
+      } catch {
+        // Ignore absent backup link.
+      }
+      fs.renameSync(linkPath, prevLink);
+      try {
+        fs.renameSync(tmpLink, linkPath);
+      } catch (err) {
+        try {
+          fs.renameSync(prevLink, linkPath);
+        } catch {
+          // Best-effort rollback of previous `current` link.
+        }
+        throw err;
+      }
+      try {
+        fs.rmdirSync(prevLink);
+      } catch {
+        try {
+          fs.unlinkSync(prevLink);
+        } catch {
+          // Best-effort cleanup of retired `current` junction/symlink.
+        }
+      }
+      return;
+    }
+  }
+  fs.renameSync(tmpLink, linkPath);
+}
+
+/** Publish a compatible app + QEMU pair. Preserve the previous app on same-version retries.
+ * Put the staging directory and metadata on the destination filesystem before switching. */
+export function publishRelease(installRoot, version, stageDir, stagedQemuDir, source) {
+  const root = fs.realpathSync(installRoot);
+  const link = path.join(root, "current");
+  const previousRelease = fs.existsSync(link) ? fs.realpathSync(link) : null;
+  const finalDir = path.join(root, "releases", version);
+  const publishedDir = fs.existsSync(finalDir) ? finalDir + ".r" + Date.now() + "." + process.pid : finalDir;
+  const qemu = path.join(root, "runtime", "qemu");
+  const backup = path.join(root, "runtime", ".qemu.backup." + process.pid);
+  const meta = path.join(root, ".release." + process.pid);
+  const record = { version, installedAt: new Date().toISOString(), ...(source ? { source } : {}) };
+  let moved = false;
+  let replaced = false;
+  let installed = false;
+  let linked = false;
+  fs.writeFileSync(meta, JSON.stringify(record) + "\n", { mode: 0o644, flag: "wx" });
+  try {
+    fs.renameSync(stageDir, publishedDir);
+    moved = true;
+    if (stagedQemuDir) {
+      fs.mkdirSync(path.dirname(qemu), { recursive: true });
+      if (fs.existsSync(qemu)) {
+        fs.renameSync(qemu, backup);
+        replaced = true;
+      }
+      fs.renameSync(stagedQemuDir, qemu);
+      installed = true;
+    }
+    swapCurrentSymlink(root, publishedDir);
+    linked = true;
+    if (fs.realpathSync(link) !== publishedDir) throw new Error("Updated symlink verification failed.");
+    fs.renameSync(meta, path.join(root, "release.json"));
+  } catch (err) {
+    if (linked) {
+      if (previousRelease) swapCurrentSymlink(root, previousRelease);
+      else fs.unlinkSync(link);
+    }
+    if (installed) fs.renameSync(qemu, stagedQemuDir);
+    if (replaced) fs.renameSync(backup, qemu);
+    if (moved) fs.renameSync(publishedDir, stageDir);
+    throw err;
+  } finally {
+    fs.rmSync(meta, { force: true });
+  }
+  if (replaced) fs.rmSync(backup, { recursive: true, force: true });
+  return { publishedDir, previousRelease };
+}
+JS
+# END generated verification helpers
+
+cat >> "$RELEASE_HELPER" <<'JS'
+import { execFileSync } from "node:child_process";
+import { assertSafeTarArchive } from "./tar-safety.mjs";
+const [action, ...args] = process.argv.slice(2);
+switch (action) {
+  case "verify": {
+    const [manifest, sums, target, platform, arch, assetList] = args;
+    const release = verifiedRelease(execFileSync, manifest, fs.readFileSync(sums, "utf8"), target, platform, arch);
+    fs.writeFileSync(assetList, release.assets.map(a => [a.key, a.file, a.sha256].join("\t") + "\n").join(""));
+    console.log(release.version);
+    break;
+  }
+  case "tar": assertSafeTarArchive(args[0]); break;
+  case "publish": publishRelease(...args); break;
+  case "checkout": updateSourceCheckout(execFileSync, ...args); break;
+  case "local-version": {
+    const version = JSON.parse(fs.readFileSync(args[0], "utf8")).version;
+    if (typeof version !== "string" || !isValidReleaseVersion(version)) throw new Error("Invalid local version.");
+    console.log(version.trim().replace(/^v/, ""));
+    break;
+  }
+  case "link": swapCurrentSymlink(...args); break;
+  default: throw new Error("Invalid release operation.");
+}
+JS
 
 verify_qemu_staged() {
   "$NODE_BIN" --input-type=module - "$1" "$2" "$3" <<'JS'
@@ -1113,83 +1553,20 @@ JS
 }
 
 publish_staged_release() {
-  pub_ver="$1"
-  pub_stage="$2"
-  pub_qemu_stage="$3"
-  pub_source="${4:-}"
-
-  mkdir -p "$UNSWITCH_HOME/releases"
-  PREV_RESOLVED=""
-  if [ -e "$UNSWITCH_HOME/current" ]; then
-    PREV_RESOLVED="$("$NODE_BIN" -e 'const fs = require("node:fs"); console.log(fs.realpathSync(process.argv[1]))' "$UNSWITCH_HOME/current" 2>/dev/null || true)"
-  fi
-  FINAL_DIR="$UNSWITCH_HOME/releases/${pub_ver}"
-  PUBLISH_DIR="$FINAL_DIR"
-  if [ -e "$FINAL_DIR" ]; then
-    PUBLISH_DIR="$UNSWITCH_HOME/releases/${pub_ver}.r$(date -u +%s).$$"
-  fi
-
-  if [ -n "$pub_qemu_stage" ] && [ -d "$pub_qemu_stage/qemu" ]; then
+  qemu_dir=""
+  if [ -d "$3/qemu" ]; then
+    # Keep staging on the same filesystem as the final runtime, even with a separate TMPDIR.
+    qemu_dir="$UNSWITCH_HOME/runtime/.qemu-staged.$$"
     mkdir -p "$UNSWITCH_HOME/runtime"
-    QEMU_DEST="$UNSWITCH_HOME/runtime/qemu"
-    QEMU_BACKUP="$UNSWITCH_HOME/runtime/.qemu.backup.$$"
-    rm -rf "$QEMU_BACKUP"
-    if [ -e "$QEMU_DEST" ]; then
-      mv "$QEMU_DEST" "$QEMU_BACKUP"
-    fi
-    if mv "$pub_qemu_stage/qemu" "$QEMU_DEST"; then
-      rm -rf "$QEMU_BACKUP"
-    else
-      if [ ! -e "$QEMU_DEST" ] && [ -e "$QEMU_BACKUP" ]; then
-        mv "$QEMU_BACKUP" "$QEMU_DEST"
-      fi
-      exit 1
-    fi
+    mv "$3/qemu" "$qemu_dir"
   fi
-
-  mv "$pub_stage" "$PUBLISH_DIR"
+  "$NODE_BIN" "$RELEASE_HELPER" publish "$UNSWITCH_HOME" "$1" "$2" "$qemu_dir" "${4:-}"
   STAGE_DIR=""
-  swap_current_symlink "$PUBLISH_DIR" "$UNSWITCH_HOME/current"
-
-  if [ -e "$FINAL_DIR" ] && [ "$FINAL_DIR" != "$PUBLISH_DIR" ] && [ "$PREV_RESOLVED" != "$FINAL_DIR" ]; then
-    rm -rf "$FINAL_DIR"
-  fi
-
-  "$NODE_BIN" -e '
-    const fs = require("node:fs");
-    const meta = {
-      version: process.argv[2],
-      installedAt: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
-    };
-    if (process.argv[3]) meta.source = process.argv[3];
-    fs.writeFileSync(process.argv[1], JSON.stringify(meta) + "\n", { mode: 0o644 });
-    fs.chmodSync(process.argv[1], 0o644);
-  ' "$UNSWITCH_HOME/release.json" "$pub_ver" "$pub_source"
 }
 
 if [ -n "$LOCAL_REPO" ]; then
   echo "==> Installing Unswitch from local repository: $LOCAL_REPO"
-  POLICY_MOD=""
-  if [ -f "$LOCAL_REPO/shared/release-policy.mjs" ]; then
-    POLICY_MOD="$LOCAL_REPO/shared/release-policy.mjs"
-  fi
-  REL_VERSION="$("$NODE_BIN" --input-type=module - "$LOCAL_REPO/package.json" "$POLICY_MOD" <<'JS'
-    import fs from "node:fs";
-    import { pathToFileURL } from "node:url";
-    const pkg = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
-    const v = String(pkg.version || "").replace(/^v/, "").trim();
-    const policyPath = process.argv[3];
-    let ok = false;
-    if (policyPath && fs.existsSync(policyPath)) {
-      const mod = await import(pathToFileURL(policyPath).href);
-      ok = mod.isValidReleaseVersion(v);
-    } else {
-      ok = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(v);
-    }
-    if (!ok) process.exit(1);
-    console.log(v);
-JS
-)"
+  REL_VERSION="$("$NODE_BIN" "$RELEASE_HELPER" local-version "$LOCAL_REPO/package.json")"
 
   STAGE_DIR="$UNSWITCH_HOME/releases/${REL_VERSION}.staging.$$"
   QEMU_STAGE="$SCRATCH/qemu-stage"
@@ -1391,15 +1768,11 @@ elif [ "$FROM_SOURCE" -eq 1 ]; then
   SRC_DIR="$UNSWITCH_HOME/src"
   if [ -d "$SRC_DIR/.git" ]; then
     git -C "$SRC_DIR" fetch --tags
-    if [ -n "$TARGET_VERSION" ]; then
-      git -C "$SRC_DIR" checkout -- "$TARGET_VERSION"
-    else
-      git -C "$SRC_DIR" pull --ff-only
-    fi
+    "$NODE_BIN" "$RELEASE_HELPER" checkout "$SRC_DIR" "$TARGET_VERSION"
   else
     git clone "$REPO_URL" "$SRC_DIR"
     if [ -n "$TARGET_VERSION" ]; then
-      git -C "$SRC_DIR" checkout -- "$TARGET_VERSION"
+      "$NODE_BIN" "$RELEASE_HELPER" checkout "$SRC_DIR" "$TARGET_VERSION"
     fi
   fi
   if [ "$DEFERRED_ZIG_INSTALL" -eq 1 ]; then
@@ -1433,7 +1806,7 @@ elif [ "$FROM_SOURCE" -eq 1 ]; then
       echo "Note: cmake not found; skipping optional native reviewer and local-llm builds." >&2
     fi
   )
-  swap_current_symlink "$SRC_DIR" "$UNSWITCH_HOME/current"
+  "$NODE_BIN" "$RELEASE_HELPER" link "$UNSWITCH_HOME" "$SRC_DIR"
 else
   ensure_dependencies 0 0 0 ""
   if [ -z "$RELEASE_BASE" ]; then
@@ -1455,78 +1828,21 @@ else
   fetch_file "$RELEASE_BASE/release-manifest.json" "$MANIFEST_FILE"
   fetch_file "$RELEASE_BASE/SHA256SUMS.txt" "$SUMS_FILE"
 
-  POLICY_MOD="$SCRATCH/release-policy.mjs"
-  if [ -f "$UNSWITCH_HOME/current/shared/release-policy.mjs" ]; then
-    POLICY_MOD="$UNSWITCH_HOME/current/shared/release-policy.mjs"
-  fi
-
-  REL_VERSION="$("$NODE_BIN" --input-type=module - "$MANIFEST_FILE" "$POLICY_MOD" <<'JS'
-    import fs from "node:fs";
-    import { pathToFileURL } from "node:url";
-    const m = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
-    const v = String(m.version || "").replace(/^v/, "").trim();
-    const policyPath = process.argv[3];
-    let ok = false;
-    if (policyPath && fs.existsSync(policyPath)) {
-      const mod = await import(pathToFileURL(policyPath).href);
-      ok = mod.isValidReleaseVersion(v);
-    } else {
-      ok = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(v);
-    }
-    if (!ok) process.exit(1);
-    console.log(v);
-JS
-)"
-
-  ASSET_LIST="$("$NODE_BIN" --input-type=module - "$MANIFEST_FILE" "$PLAT" "$ARCH" "$POLICY_MOD" <<'JS'
-    import fs from "node:fs";
-    import { pathToFileURL } from "node:url";
-    const m = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
-    const plat = process.argv[3];
-    const arch = process.argv[4];
-    const policyPath = process.argv[5];
-    let keys;
-    if (policyPath && fs.existsSync(policyPath)) {
-      const mod = await import(pathToFileURL(policyPath).href);
-      keys = mod.platformReleaseAssets(plat, arch);
-    } else {
-      keys = plat === "darwin"
-        ? ["app", "guest-darwin-" + arch, "qemu-darwin-" + arch, "helpers-darwin-" + arch]
-        : ["app", "guest-linux-" + arch, "helpers-linux-" + arch];
-    }
-    for (const k of keys) {
-      const entry = m.assets && m.assets[k];
-      if (!entry) {
-        if (k === "app" || k.startsWith("guest-")) {
-          console.error("Release manifest does not include a prebuilt asset for " + k + " (" + plat + "-" + arch + "). Try --from-source.");
-          process.exit(2);
-        }
-        continue;
-      }
-      const file = typeof entry === "string" ? entry : entry.file;
-      console.log(k + "\t" + file);
-    }
-JS
-)"
+  ASSET_LIST="$SCRATCH/release-assets"
+  REL_VERSION="$("$NODE_BIN" "$RELEASE_HELPER" verify "$MANIFEST_FILE" "$SUMS_FILE" "$TARGET_VERSION" "$PLAT" "$ARCH" "$ASSET_LIST")"
 
   STAGE_DIR="$UNSWITCH_HOME/releases/${REL_VERSION}.staging.$$"
-  FINAL_DIR="$UNSWITCH_HOME/releases/${REL_VERSION}"
   QEMU_STAGE="$SCRATCH/qemu-stage"
   rm -rf "$STAGE_DIR" "$QEMU_STAGE"
   mkdir -p "$STAGE_DIR"
 
-  printf '%s\n' "$ASSET_LIST" | while IFS="$(printf '\t')" read -r asset_key asset_file; do
-    [ -n "$asset_key" ] || continue
-    case "$asset_file" in */*|*\\*|*..*) echo "Unsafe asset name: $asset_file" >&2; exit 1 ;; esac
-    expected_sum="$(awk -v f="$asset_file" '{gsub(/^\.\//, "", $2); gsub(/^\*/, "", $2); if ($2 == f) {print tolower($1); exit}}' "$SUMS_FILE")"
-    [ -n "$expected_sum" ] || { echo "Missing SHA-256 entry for $asset_file in SHA256SUMS.txt" >&2; exit 1; }
-
+  while IFS="$(printf '\t')" read -r asset_key asset_file expected_sum; do
     echo "==> Fetching $asset_file"
     dl="$SCRATCH/$asset_file"
     fetch_file "$RELEASE_BASE/$asset_file" "$dl"
     actual_sum="$(sha256_file "$dl")"
     [ "$actual_sum" = "$expected_sum" ] || { echo "SHA-256 mismatch for $asset_file" >&2; exit 1; }
-    verify_tar_safe "$dl"
+    "$NODE_BIN" "$RELEASE_HELPER" tar "$dl"
 
     case "$asset_key" in
       app)
@@ -1545,7 +1861,7 @@ JS
         tar -xzf "$dl" -C "$STAGE_DIR/server"
         ;;
     esac
-  done
+  done < "$ASSET_LIST"
 
   if [ -f "$STAGE_DIR/package-lock.json" ]; then
     echo "==> Installing production Node modules"
@@ -1613,7 +1929,7 @@ install_agent_desktop() {
   fi
   actual_ad="$(sha256_file "$ad_archive")"
   [ "$actual_ad" = "$ad_sha" ] || { echo "agent-desktop SHA-256 mismatch: expected $ad_sha, got $actual_ad" >&2; exit 1; }
-  verify_tar_safe "$ad_archive"
+  "$NODE_BIN" "$RELEASE_HELPER" tar "$ad_archive"
   ad_extract="$SCRATCH/ad-extract"
   rm -rf "$ad_extract"
   mkdir -p "$ad_extract"

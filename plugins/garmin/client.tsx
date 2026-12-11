@@ -3,14 +3,14 @@ import { HealthPermissionsControl } from "@/features/connections/HealthPermissio
 // Garmin Connect plugin client settings & guided setup panel.
 // Registers into the plugin UI slot rendered inside SkillDetails.
 
-import { CircleAlert, CircleCheck, ExternalLink, KeyRound, RefreshCw, ShieldCheck } from "lucide-react";
-import { useCallback, useId, useState } from "react";
+import { CircleAlert, CircleCheck, ExternalLink, KeyRound, ShieldCheck } from "lucide-react";
+import { useId, useState } from "react";
 import { Button, cn, SecretInput, Spinner } from "@/design/ui";
 import { apiRequest } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { registerPluginSettings } from "@/lib/pluginUi";
 import { attempt, useApp } from "@/lib/store";
-import { useFocusReload } from "@/lib/useFocusReload";
+import { usePluginStatus } from "@/features/skills/usePluginStatus";
 import type { GarminRegion, GarminStatus } from "./types";
 
 const PORTAL_URL: Record<GarminRegion, string> = {
@@ -30,8 +30,6 @@ function GarminSettingsPanel() {
   const settings = useApp((s) => s.settings);
   const pluginRecord = useApp((s) => s.plugins.find((p) => p.id === "garmin"));
   const enabled = !pluginRecord || pluginRecord.state === "ready";
-  const [status, setStatus] = useState<GarminStatus | null>(null);
-  const [loadError, setLoadError] = useState(false);
   const [region, setRegion] = useState<GarminRegion>("global");
   const [key, setKey] = useState("");
   const [replacing, setReplacing] = useState(false);
@@ -39,43 +37,11 @@ function GarminSettingsPanel() {
   const [problem, setProblem] = useState<string | null>(null);
   const keyId = useId();
 
-  const fetchStatus = useCallback(async (isActive: () => boolean) => {
-    setLoadError(false);
-    try {
-      const s = await garminApi.status();
-      if (!isActive()) return;
-      setStatus(s);
-      setRegion(s.region);
-    } catch {
-      if (isActive()) setLoadError(true);
-    }
-  }, []);
+  const { status, setStatus, fallback } = usePluginStatus(garminApi.status, [pluginRecord, settings], s => {
+    setRegion(s.region);
+  });
 
-  useFocusReload(
-    (isActive) => {
-      void fetchStatus(isActive);
-    },
-    [pluginRecord, settings, fetchStatus],
-  );
-
-  if (!status) {
-    if (loadError) {
-      return (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-sunken/50 px-3.5 py-2.5 text-xs text-ink-2">
-          <span>{t("skills.details.loadFailed")}</span>
-          <Button size="sm" icon={<RefreshCw className="size-3.5" aria-hidden />} onClick={() => void fetchStatus(() => true)}>
-            {t("skills.details.retry")}
-          </Button>
-        </div>
-      );
-    }
-    return (
-      <div className="flex items-center gap-2 py-2 text-xs text-ink-3" role="status" aria-live="polite">
-        <Spinner className="size-4" />
-        <span>{t("common.loading")}</span>
-      </div>
-    );
-  }
+  if (!status) return fallback;
 
   const connected = status.connected;
   const showForm = !connected || replacing;

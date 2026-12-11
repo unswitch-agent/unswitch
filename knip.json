@@ -24,25 +24,17 @@
     "server/**/*.{ts,mts,mjs,js}",
     "shared/**/*.{ts,mts,mjs,js}",
     "plugins/**/*.{ts,tsx,mts,mjs,js}",
-    "src/**/*.{ts,tsx,js}",
+    "src/**/*.{ts,tsx,js,css}",
     "scripts/**/*.{ts,mjs}",
     "tests/**/*.{ts,mjs}"
   ],
   "ignore": ["**/*.d.mts"],
   "ignoreDependencies": [
-    "@fontsource-variable/inter",
-    "tailwindcss",
     "@earendil-works/gondolin"
   ],
   "ignoreBinaries": ["cmake", "bwrap", "swiftc", "icacls", "pwsh"],
   "ignoreUnresolved": ["./framing.mjs", "./sdk.mjs"],
-  "rules": {
-    "exports": "off",
-    "types": "off",
-    "nsExports": "off",
-    "nsTypes": "off",
-    "enumMembers": "off"
-  },
+  "ignoreExportsUsedInFile": true,
   "paths": {
     "@/*": ["src/*"],
     "@shared/*": ["shared/*"],

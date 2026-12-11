@@ -42,10 +42,8 @@ export function ChatMenu({
     setDeleting(false);
     if (!ok) return;
     setDialog(null);
-    useApp.setState((s) => {
-      const { [chat.id]: _gone, ...messages } = s.messages;
-      return { chats: s.chats.filter((c) => c.id !== chat.id), messages };
-    });
+    useApp.getState().removeChat(chat.id);
+    if (ok.pluginCleanupFailed) useApp.getState().toast(t("chatMenu.cleanupFailed"), "bad");
     if (chatId === chat.id) navigate(chat.projectId ? `/projects/${chat.projectId}` : "/");
   };
 

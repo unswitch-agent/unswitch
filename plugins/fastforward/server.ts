@@ -52,7 +52,7 @@ import {
   updateSettings,
 } from "./settings.ts";
 import { OWN_PORTS, type DesktopToolDeps, desktopTools } from "./desktop-tools.ts";
-export { type DesktopActionJudgmentInput, judgeDesktopAction, typedTextCard, type DesktopToolDeps } from "./desktop-tools.ts";
+export { judgeDesktopAction, type DesktopToolDeps } from "./desktop-tools.ts";
 
 // Computer Use & Fast-Forward plugin entrypoint:
 //   - Registers 10 `desktop_*` tools when Computer Use is enabled (all routed through RunSession.gate)

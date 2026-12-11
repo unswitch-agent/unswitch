@@ -6,7 +6,7 @@
  *   npm run doctor
  */
 
-import { existsSync, lstatSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import "../server/env.ts";
 import { registerBuiltInPlugins } from "../plugins/index.ts";
@@ -19,15 +19,18 @@ import { probeSandbox } from "../server/files/sandbox/index.ts";
 import { DATA_DIR } from "../server/store/db.ts";
 import { selectKeyringDriver } from "../server/store/keyring/index.ts";
 import { brandCopy, envName } from "../shared/brand.ts";
+import { supportsNode } from "../shared/node-support.mjs";
 
 function badge(kind: "ok" | "warn" | "fail"): string {
   return kind === "ok" ? "[OK]  " : kind === "warn" ? "[WARN]" : "[FAIL]";
 }
 
 function checkNodeVersion(): { ok: boolean; label: string } {
-  const [major, minor] = process.versions.node.split(".").map(Number);
-  const ok = major > 22 || (major === 22 && minor >= 22);
-  return { ok, label: `Node.js v${process.versions.node} (requires >= 22.22.0)` };
+  const { node } = JSON.parse(readFileSync(new URL("../packaging/toolchain-pins.json", import.meta.url), "utf8")) as {
+    node: { minimums: Record<string, string> };
+  };
+  const ok = supportsNode(process.versions.node, node.minimums);
+  return { ok, label: `Node.js v${process.versions.node} (supported LTS minimums: ${Object.values(node.minimums).join(", ")})` };
 }
 
 function checkKeyring(): { kind: "ok" | "fail"; detail: string } {

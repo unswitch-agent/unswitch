@@ -21,6 +21,8 @@ if (process.platform === "win32") {
 const dir = mkdtempSync(join(tmpdir(), "unswitch-test-data-"));
 // Always replaced, never kept: a data folder exported in the shell is exactly what must not be used.
 process.env.UNSWITCH_DATA_DIR = dir;
+// The broker removes runtime logs during reset. Isolate those even if the shell overrides the log path.
+process.env.UNSWITCH_LOG_DIR = join(dir, "logs");
 process.env.NODE_ENV ||= "test";
 delete process.env.UNSWITCH_MASTER_KEY;
 await import("./disposable-keyring.mjs");

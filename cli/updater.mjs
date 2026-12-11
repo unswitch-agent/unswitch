@@ -1,10 +1,11 @@
 // Self-updater and release verification helpers for `unswitch update`.
 // Never makes background network requests; runs only when explicitly invoked by the user.
-import { execFileSync, spawnSync } from "node:child_process";
+import childProcess, { spawnSync } from "node:child_process";
 import { createHash, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { updateSourceCheckout, verifiedRelease, publishRelease } from "./release-install.mjs";
 import { verifyQemuBundle } from "../server/guest/verify-qemu.mjs";
 import {
   DEFAULT_MANIFEST_URL,
@@ -17,6 +18,7 @@ import {
   platformReleaseAssets,
 } from "../shared/release-policy.mjs";
 import { assertSafeTarArchive } from "../shared/tar-safety.mjs";
+import { supportsNode } from "../shared/node-support.mjs";
 
 export {
   DEFAULT_MANIFEST_URL,
@@ -116,7 +118,11 @@ async function downloadCheckedToFile(url, destPath, fetchImpl, allowLoopbackForT
   }
 }
 
-export async function checkForUpdate({
+export async function checkForUpdate(options) {
+  return (await fetchManifest(options)).check;
+}
+
+async function fetchManifest({
   currentVersion,
   manifestUrl = DEFAULT_MANIFEST_URL,
   fetchImpl = globalThis.fetch,
@@ -126,76 +132,38 @@ export async function checkForUpdate({
   if (!res.ok) {
     throw new Error(`Release check failed with HTTP ${res.status}`);
   }
-  const manifest = await res.json();
+  const bytes = Buffer.from(await res.arrayBuffer());
+  const manifest = JSON.parse(bytes.toString("utf8"));
   const latestVersion = String(manifest?.version ?? "").replace(/^v/, "").trim();
   if (!isValidReleaseVersion(latestVersion)) {
     throw new Error("Release manifest contained an invalid version string.");
   }
   const normalizedCurrent = String(currentVersion ?? "0.0.0").replace(/^v/, "").trim();
   const updateAvailable = compareSemver(normalizedCurrent, latestVersion) < 0;
-  return {
+  const check = {
     currentVersion: normalizedCurrent,
     latestVersion,
     updateAvailable,
     manifest,
     releaseUrl: typeof manifest?.releaseUrl === "string" ? manifest.releaseUrl : RELEASES_PAGE_URL,
   };
+  return { bytes, check };
 }
 
 function listAndExtractTar(archivePath, destDir) {
   assertSafeTarArchive(archivePath);
   fs.mkdirSync(destDir, { recursive: true, mode: 0o755 });
-  execFileSync("tar", ["-xzf", archivePath, "-C", destDir], { stdio: "inherit" });
+  childProcess.execFileSync("tar", ["-xzf", archivePath, "-C", destDir], { stdio: "inherit" });
 }
 
-export function swapCurrentSymlink(installRoot, targetReleaseDir) {
-  const linkPath = path.join(installRoot, "current");
-  const tmpLink = path.join(installRoot, `.current.tmp.${process.pid}`);
-  try {
-    fs.rmSync(tmpLink, { force: true });
-  } catch {
-    // Ignore absent temporary link.
+function requireCompatibleRuntime(app, nodeBin, installedMinimums) {
+  const pinsPath = path.join(app, "packaging", "toolchain-pins.json");
+  const stagedPins = fs.existsSync(pinsPath) ? JSON.parse(fs.readFileSync(pinsPath, "utf8")) : null;
+  const minimums = stagedPins?.node?.minimums ?? installedMinimums;
+  const actual = childProcess.execFileSync(nodeBin, ["--version"], { encoding: "utf8" }).trim();
+  if (!minimums || !supportsNode(actual, minimums)) {
+    throw new Error("The installed Node.js version is unsupported. Run the verified installer to upgrade the runtime.");
   }
-  fs.symlinkSync(targetReleaseDir, tmpLink, process.platform === "win32" ? "junction" : "dir");
-  if (process.platform === "win32") {
-    let hasExisting = false;
-    try {
-      fs.lstatSync(linkPath);
-      hasExisting = true;
-    } catch {
-      // No existing `current` junction/symlink yet.
-    }
-    if (hasExisting) {
-      const prevLink = path.join(installRoot, `.current.prev.${process.pid}`);
-      try {
-        fs.rmSync(prevLink, { force: true });
-      } catch {
-        // Ignore absent backup link.
-      }
-      fs.renameSync(linkPath, prevLink);
-      try {
-        fs.renameSync(tmpLink, linkPath);
-      } catch (err) {
-        try {
-          fs.renameSync(prevLink, linkPath);
-        } catch {
-          // Best-effort rollback of previous `current` link.
-        }
-        throw err;
-      }
-      try {
-        fs.rmdirSync(prevLink);
-      } catch {
-        try {
-          fs.unlinkSync(prevLink);
-        } catch {
-          // Best-effort cleanup of retired `current` junction/symlink.
-        }
-      }
-      return;
-    }
-  }
-  fs.renameSync(tmpLink, linkPath);
 }
 
 /**
@@ -223,6 +191,9 @@ export async function performUpdate({
     throw new Error(`Invalid target version: ${version}`);
   }
 
+  // Capture the current policy before a source checkout can replace it with an older pin format.
+  const installedPins = new URL("../packaging/toolchain-pins.json", import.meta.url);
+  const installedMinimums = JSON.parse(fs.readFileSync(installedPins, "utf8")).node?.minimums;
   const isManagedWslRuntime =
     managedWsl ??
     (process.env.UNSWITCH_WSL_HOST === "1" ||
@@ -238,12 +209,13 @@ export async function performUpdate({
     }
     const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
     const runOpts = { cwd: repoDir, stdio: "inherit" };
-    execFileSync("git", ["fetch", "--tags"], runOpts);
+    childProcess.execFileSync("git", ["fetch", "--tags"], runOpts);
     if (onBeforePublish) await onBeforePublish();
-    execFileSync("git", version ? ["checkout", "--", version] : ["pull", "--ff-only"], runOpts);
-    execFileSync(npmCmd, ["ci"], { ...runOpts, env: { ...process.env, ONNXRUNTIME_NODE_INSTALL_CUDA: "skip" } });
-    execFileSync(npmCmd, ["run", "build:guest"], runOpts);
-    execFileSync(npmCmd, ["run", "build"], runOpts);
+    updateSourceCheckout(childProcess.execFileSync, repoDir, version);
+    requireCompatibleRuntime(repoDir, nodeBin, installedMinimums);
+    childProcess.execFileSync(npmCmd, ["ci"], { ...runOpts, env: { ...process.env, ONNXRUNTIME_NODE_INSTALL_CUDA: "skip" } });
+    childProcess.execFileSync(npmCmd, ["run", "build:guest"], runOpts);
+    childProcess.execFileSync(npmCmd, ["run", "build"], runOpts);
     if (!skipIconRefresh && !isManagedWslRuntime) refreshInstalledIcon(repoDir, installRoot, platform);
     return { ok: true, mode: "source", repoDir, updated: true };
   }
@@ -255,7 +227,7 @@ export async function performUpdate({
       ? `https://github.com/${RELEASE_REPO}/releases/download/${tag}`
       : `https://github.com/${RELEASE_REPO}/releases/latest/download`;
 
-  const check = await checkForUpdate({
+  const { bytes, check } = await fetchManifest({
     currentVersion,
     manifestUrl: `${baseUrl}/release-manifest.json`,
     fetchImpl,
@@ -268,50 +240,18 @@ export async function performUpdate({
 
   const sumsRes = await fetchChecked(`${baseUrl}/SHA256SUMS.txt`, fetchImpl, allowLoopbackForTest);
   if (!sumsRes.ok) throw new Error(`Failed to fetch SHA256SUMS.txt (HTTP ${sumsRes.status})`);
-  const checksums = parseSha256Sums(await sumsRes.text());
+  const sumsText = await sumsRes.text();
 
   const releasesDir = path.join(installRoot, "releases");
   fs.mkdirSync(releasesDir, { recursive: true, mode: 0o755 });
   const stageDownloadDir = fs.mkdtempSync(path.join(releasesDir, ".download-"));
   const stageDir = path.join(releasesDir, `${check.latestVersion}.staging.${process.pid}`);
-  const finalDir = path.join(releasesDir, check.latestVersion);
-  let previousRelease = null;
   try {
-    const cur = path.join(installRoot, "current");
-    if (fs.existsSync(cur)) previousRelease = fs.realpathSync(cur);
-  } catch {
-    // Ignore absent or broken `current` symlink before first publish.
-  }
-
-  try {
-    const manifestAssets = check.manifest?.assets ?? {};
-    // Inside the managed WSL2 runtime, keep root-owned `/opt/unswitch/guest` authoritative
-    // by skipping `guest-linux-*` extraction into user-writable `releases/`.
-    const wantedKeys = platformReleaseAssets(platform, arch).filter(
-      (key) => !(isManagedWslRuntime && key.startsWith("guest-")),
-    );
+    const manifestFile = path.join(stageDownloadDir, "release-manifest.json");
+    fs.writeFileSync(manifestFile, bytes, { mode: 0o600, flag: "wx" });
+    const { assets } = verifiedRelease(childProcess.execFileSync, manifestFile, sumsText, tag, platform, arch, isManagedWslRuntime);
     const downloaded = new Map();
-
-    for (const key of wantedKeys) {
-      const entry = manifestAssets[key];
-      if (!entry) {
-        if (key === "app" || key.startsWith("guest-")) {
-          throw new Error(`Release manifest is missing required asset "${key}".`);
-        }
-        continue;
-      }
-      const file = typeof entry === "string" ? entry : String(entry.file ?? "");
-      if (!file || file.includes("/") || file.includes("\\") || file.includes("..")) {
-        throw new Error(`Invalid asset filename in release manifest: ${file}`);
-      }
-      const sumExpected = checksums.get(file);
-      const manifestExpected = typeof entry === "object" && typeof entry.sha256 === "string" ? entry.sha256.toLowerCase() : null;
-      const expected = sumExpected ?? manifestExpected;
-      if (!expected) throw new Error(`Missing SHA-256 checksum for ${file}.`);
-      if (sumExpected && manifestExpected && sumExpected !== manifestExpected) {
-        throw new Error(`Checksum mismatch between release-manifest.json and SHA256SUMS.txt for ${file}.`);
-      }
-
+    for (const { key, file, sha256: expected } of assets) {
       const archivePath = path.join(stageDownloadDir, file);
       await downloadCheckedToFile(`${baseUrl}/${encodeURIComponent(file)}`, archivePath, fetchImpl, allowLoopbackForTest);
       verifyFileSha256(archivePath, expected);
@@ -337,6 +277,23 @@ export async function performUpdate({
       }
     }
 
+    requireCompatibleRuntime(stageDir, nodeBin, installedMinimums);
+    const verifyGuestScript = path.join(stageDir, "server", "guest", "verify-bundle.mjs");
+    const stagedGuestDir = path.join(stageDir, "server", "guest", "build", `${platform}-${arch}`);
+    if (isManagedWslRuntime) {
+      try {
+        childProcess.execFileSync(nodeBin, ["--disable-sigusr1", verifyGuestScript, "/opt/unswitch/guest"], { stdio: "inherit" });
+      } catch (cause) {
+        throw new Error("The installed WSL guest is incompatible. Use the verified Windows installer to update.", { cause });
+      }
+    } else if (fs.existsSync(verifyGuestScript) && fs.existsSync(stagedGuestDir)) {
+      childProcess.execFileSync(nodeBin, ["--disable-sigusr1", verifyGuestScript, "--sealed", stagedGuestDir], { stdio: "inherit" });
+    }
+    if (stagedQemuDir) {
+      const qemuConfigDir = path.join(stageDir, "packaging", "qemu");
+      verifyQemuBundle(stagedQemuDir, fs.existsSync(path.join(qemuConfigDir, "build.sh")) ? { qemuDir: qemuConfigDir } : {});
+    }
+
     if (!skipNpmInstall && fs.existsSync(path.join(stageDir, "package-lock.json"))) {
       const npmCli = path.join(path.dirname(nodeBin), "npm");
       const env = {
@@ -344,60 +301,16 @@ export async function performUpdate({
         PATH: `${path.dirname(nodeBin)}${path.delimiter}${process.env.PATH ?? ""}`,
         ONNXRUNTIME_NODE_INSTALL_CUDA: "skip",
       };
-      execFileSync(fs.existsSync(npmCli) ? npmCli : "npm", ["ci", "--omit=dev", "--no-audit", "--no-fund"], {
+      childProcess.execFileSync(fs.existsSync(npmCli) ? npmCli : "npm", ["ci", "--omit=dev", "--no-audit", "--no-fund"], {
         cwd: stageDir,
         env,
         stdio: "inherit",
       });
     }
 
-    const verifyGuestScript = path.join(stageDir, "server", "guest", "verify-bundle.mjs");
-    const stagedGuestDir = path.join(stageDir, "server", "guest", "build", `${platform}-${arch}`);
-    if (fs.existsSync(verifyGuestScript) && fs.existsSync(stagedGuestDir)) {
-      execFileSync(nodeBin, ["--disable-sigusr1", verifyGuestScript, "--sealed", stagedGuestDir], { stdio: "inherit" });
-    }
-    if (stagedQemuDir) {
-      const qemuConfigDir = path.join(stageDir, "packaging", "qemu");
-      verifyQemuBundle(stagedQemuDir, fs.existsSync(path.join(qemuConfigDir, "build.sh")) ? { qemuDir: qemuConfigDir } : {});
-    }
-
     if (onBeforePublish) await onBeforePublish();
 
-    if (stagedQemuDir) {
-      const runtimeDir = path.join(installRoot, "runtime");
-      const qemuDest = path.join(runtimeDir, "qemu");
-      const qemuBackup = path.join(runtimeDir, `.qemu.backup.${process.pid}.${Date.now()}`);
-      fs.mkdirSync(runtimeDir, { recursive: true, mode: 0o755 });
-      if (fs.existsSync(qemuDest)) fs.renameSync(qemuDest, qemuBackup);
-      try {
-        fs.renameSync(stagedQemuDir, qemuDest);
-        fs.rmSync(qemuBackup, { recursive: true, force: true });
-      } catch (err) {
-        if (!fs.existsSync(qemuDest) && fs.existsSync(qemuBackup)) {
-          fs.renameSync(qemuBackup, qemuDest);
-        }
-        throw err;
-      }
-    }
-
-    const publishedDir = fs.existsSync(finalDir)
-      ? path.join(releasesDir, `${check.latestVersion}-r${Date.now()}`)
-      : finalDir;
-    fs.renameSync(stageDir, publishedDir);
-    swapCurrentSymlink(installRoot, publishedDir);
-    if (fs.realpathSync(path.join(installRoot, "current")) !== fs.realpathSync(publishedDir)) {
-      throw new Error("Updated symlink verification failed: current does not resolve to the newly installed release.");
-    }
-    if (fs.existsSync(finalDir) && previousRelease && path.dirname(previousRelease) === releasesDir && previousRelease === finalDir && publishedDir !== previousRelease) {
-      fs.rmSync(previousRelease, { recursive: true, force: true });
-      previousRelease = null;
-    }
-
-    fs.writeFileSync(
-      path.join(installRoot, "release.json"),
-      JSON.stringify({ version: check.latestVersion, installedAt: new Date().toISOString() }, null, 2) + "\n",
-      { mode: 0o644 },
-    );
+    const { publishedDir, previousRelease } = publishRelease(installRoot, check.latestVersion, stageDir, stagedQemuDir);
 
     if (!skipIconRefresh && !isManagedWslRuntime) refreshInstalledIcon(publishedDir, installRoot, platform);
 

@@ -1,6 +1,6 @@
 import { classifyFailure, type FailureKind } from "../models/failure-classification.ts";
 
-export { classifyFailure, type FailureKind };
+export { classifyFailure };
 //
 // Several things here run on a sign-in rather than a key: ChatGPT and OpenRouter (through Pi), a
 // Claude plan (through the Claude Code app) and Composio (app connections). Each renews in its own

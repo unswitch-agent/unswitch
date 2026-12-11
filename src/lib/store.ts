@@ -36,10 +36,11 @@ import {
 } from "@shared/types";
 import { create } from "zustand";
 import { api, ApiError, clearRequestKey, isUnauthorizedError, setOnUnauthorized } from "./api";
-import { uploadAttachments } from "./attachments";
+import { checkAttachmentSizes, clearAttachmentCache, sendDraft } from "./attachments";
+import { ConversationCache } from "./conversationCache";
 import { connectEvents, disconnectEvents, getChatEventSeq } from "./events";
 import { bindLocaleSource, t } from "./i18n";
-import { forgetLocal, readDrafts, readFlag, startedOver, STORAGE_KEYS, writeDrafts } from "./storage";
+import { forgetLocal, readDrafts, readFlag, startedOver, STORAGE_KEYS } from "./storage";
 
 export interface Toast {
   id: number;
@@ -51,6 +52,7 @@ interface State {
   status: "loading" | "ready" | "offline" | "locked";
   /** The runtime's own explanation when it refused to pair this browser because its vault is locked. */
   pairingError: string | null;
+  resetWarnings: Bootstrap["resetWarnings"];
   setup: SetupState;
   settings: Settings;
   personality: Personality;
@@ -131,12 +133,15 @@ interface State {
   loadReadyProviderCatalogs: () => Promise<void>;
   upsertProject: (p: Project) => void;
   removeProject: (id: string) => void;
+  replaceProjects: (projects: Project[]) => void;
+  removeChat: (chatId: string) => void;
   upsertChat: (chat: Chat) => void;
   moveChatToProject: (chatId: string, projectId: string | null, opts?: { silent?: boolean }) => Promise<Chat | undefined>;
 }
 
 export function createFreshSensitiveState(): Pick<
   State,
+  | "resetWarnings"
   | "setup"
   | "settings"
   | "personality"
@@ -176,6 +181,7 @@ export function createFreshSensitiveState(): Pick<
   | "toasts"
 > {
   return {
+    resetWarnings: undefined,
     setup: { completed: false, step: "model" },
     settings: {
       scheduledConnectors: {},
@@ -261,12 +267,32 @@ function mergeMessagesWithLive(fetched: ChatMessage[], live: ChatMessage[] | und
 let sessionEpoch = 0;
 
 export const useApp = create<State>((set, get) => {
-  const privateDrafts = new Set<string>();
+  const cache = new ConversationCache();
+  let installation: string | undefined;
+  function invalidate() {
+    sessionEpoch++;
+    catalogInFlight.clear();
+    cache.reset();
+    clearAttachmentCache();
+    for (const cleanup of logoutCleanups) {
+      try { cleanup(); } catch { /* Best-effort plugin cleanup */ }
+    }
+  }
   async function resync() {
     const epoch = sessionEpoch;
     try {
+      const before = get();
       const boot = await api.bootstrap();
       if (epoch !== sessionEpoch || get().status === "locked") return;
+      // Preserve live changes that arrived during this snapshot, including removals.
+      const latest = get();
+      if (boot.installId === installation) {
+        for (const key of Object.keys(boot) as (keyof Bootstrap)[]) {
+          if (key in latest && Reflect.get(latest, key) !== Reflect.get(before, key)) {
+            Object.assign(boot, { [key]: Reflect.get(latest, key) });
+          }
+        }
+      }
       get().applyBootstrap(boot);
       const loaded = Object.keys(get().loaded);
       set({ loaded: {} });
@@ -299,6 +325,7 @@ export const useApp = create<State>((set, get) => {
   }
 
   async function consumeLaunchKey(): Promise<void> {
+    const epoch = sessionEpoch;
     const key = captureLaunchKeyFromHash();
     if (!key) return;
     pendingLaunchKey = null;
@@ -309,7 +336,7 @@ export const useApp = create<State>((set, get) => {
       // Any other refusal leads to the not-paired screen, which already says what to do.
       if (err instanceof ApiError && err.code === "vault-locked") pairingError = err.message;
     }
-    set({ pairingError });
+    if (epoch === sessionEpoch) set({ pairingError });
   }
 
   return {
@@ -323,15 +350,11 @@ export const useApp = create<State>((set, get) => {
     paletteOpen: false,
 
     clearSensitiveState: (opts) => {
-      sessionEpoch++;
-      catalogInFlight.clear();
+      invalidate();
+      installation = undefined;
       disconnectEvents();
       clearRequestKey();
       forgetLocal();
-      privateDrafts.clear();
-      for (const cleanup of logoutCleanups) {
-        try { cleanup(); } catch { /* Best-effort plugin cleanup */ }
-      }
       set({
         status: "locked",
         ...(opts?.keepPairingError ? {} : { pairingError: null }),
@@ -344,15 +367,20 @@ export const useApp = create<State>((set, get) => {
       // Always eagerly scrub `#k=` from the URL hash even if an earlier `init()` is still in flight.
       captureLaunchKeyFromHash();
       if (initInFlight) return initInFlight;
+      const epoch = sessionEpoch;
       const run = (async () => {
         try {
           await consumeLaunchKey();
-          get().applyBootstrap(await api.bootstrap());
+          if (epoch !== sessionEpoch) return;
+          const boot = await api.bootstrap();
+          if (epoch !== sessionEpoch) return;
+          get().applyBootstrap(boot);
           connectEvents({ set, get, onResync: resync, onLocked: () => get().clearSensitiveState() });
         } catch (err) {
+          if (epoch !== sessionEpoch) return;
           if (isUnauthorizedError(err)) return get().clearSensitiveState({ keepPairingError: true });
           set({ status: "offline" });
-          setTimeout(() => void get().init(), 2000);
+          setTimeout(() => { if (epoch === sessionEpoch && get().status === "offline") void get().init(); }, 2000);
         } finally {
           initInFlight = null;
           if (pendingLaunchKey) void get().init();
@@ -363,7 +391,9 @@ export const useApp = create<State>((set, get) => {
     },
 
     applyBootstrap: (b) => {
-      const restarted = startedOver(b.installId);
+      const restarted = startedOver(b.installId) || (installation !== undefined && installation !== b.installId);
+      installation = b.installId;
+      if (restarted) invalidate();
       set((s) => {
         const nextCatalogs: Record<string, ModelInfo[]> = {};
         if (!restarted) {
@@ -374,9 +404,10 @@ export const useApp = create<State>((set, get) => {
           }
         }
         return {
-          ...(restarted ? { drafts: {}, messages: {}, loaded: {} } : {}),
+          ...(restarted ? { ...createFreshSensitiveState(), drafts: {} } : cache.reconcile(s, b.chats, b.projects)),
           status: "ready",
           pairingError: null,
+          resetWarnings: b.resetWarnings,
           setup: b.setup,
           settings: { ...createFreshSensitiveState().settings, ...b.settings, locale: normalizeLocale(b.settings?.locale) },
           personality: b.personality,
@@ -433,19 +464,17 @@ export const useApp = create<State>((set, get) => {
         const drafts = { ...s.drafts };
         if (text) drafts[key] = text;
         else delete drafts[key];
-        if (!text) privateDrafts.delete(key);
-        else if (memoryOnly) privateDrafts.add(key);
-        writeDrafts(Object.fromEntries(Object.entries(drafts).filter(([id]) => !privateDrafts.has(id))));
+        cache.edit(key, text, memoryOnly);
         return { drafts };
       }),
 
     takeDraft: key => {
       const text = get().drafts[key];
-      const privateDraft = privateDrafts.has(key);
-      const epoch = sessionEpoch;
+      const privateDraft = cache.isPrivate(key);
+      const valid = cache.guard(key);
       get().setDraft(key, "");
       return () => {
-        if (text && epoch === sessionEpoch && !get().drafts[key]) get().setDraft(key, text, privateDraft);
+        if (text && valid() && !get().drafts[key]) get().setDraft(key, text, privateDraft);
       };
     },
 
@@ -491,6 +520,7 @@ export const useApp = create<State>((set, get) => {
         return true;
       }
 
+      const valid = cache.guard(draftKey);
       const existing = state.chats.find((c) => c.id === draftKey);
       if (!existing || existing.running) return false;
       set((s) => ({
@@ -498,11 +528,13 @@ export const useApp = create<State>((set, get) => {
       }));
       try {
         const updated = await api.patchChat(draftKey, { model: normalizedModel, thinkingEffort: normalizedEffort });
+        if (!valid()) return false;
         set((s) => ({
           chats: s.chats.map((c) => (c.id === draftKey ? updated : c)),
         }));
         return true;
       } catch {
+        if (!valid()) return false;
         set((s) => ({
           chats: s.chats.map((c) => (c.id === draftKey ? existing : c)),
         }));
@@ -512,11 +544,11 @@ export const useApp = create<State>((set, get) => {
 
     loadChat: async (chatId) => {
       if (get().loaded[chatId]) return true;
-      const epoch = sessionEpoch;
+      const valid = cache.guard(chatId);
       const startSeq = getChatEventSeq(chatId);
       try {
         const { chat, messages } = await api.getChat(chatId);
-        if (epoch !== sessionEpoch || get().status === "locked") return false;
+        if (!valid() || get().status === "locked") return false;
         set((s) => ({
           loaded: { ...s.loaded, [chatId]: true },
           messages: {
@@ -528,98 +560,101 @@ export const useApp = create<State>((set, get) => {
         }));
         return true;
       } catch (err) {
-        if (epoch !== sessionEpoch || get().status === "locked") return false;
-        if (err instanceof ApiError && err.status === 404) return false;
+        if (!valid() || get().status === "locked") return false;
+        if (err instanceof ApiError && err.status === 404) { get().removeChat(chatId); return false; }
         get().toast(err instanceof Error ? err.message : t("errors.openChatFailed"), "bad");
         return true;
       }
     },
 
     send: async (chatId, text, opts = {}) => {
+      const draftKey = chatId ?? (opts.projectId ? `new:${opts.projectId}` : "new");
+      const current = cache.guard(draftKey);
       try {
         opts.signal?.throwIfAborted();
-        const draftKey = chatId ?? (opts.projectId ? `new:${opts.projectId}` : "new");
+        checkAttachmentSizes(opts.attachments);
         const selection = acceptedDraftModel(draftKey, text);
         if (selection) {
           if (!chatId) opts = { ...opts, ...selection };
           else if (!await get().applyDraftModelSelection(chatId, selection)) throw new Error(t("errors.sendFailed"));
         }
-        opts.signal?.throwIfAborted();
-        let id = chatId;
-        if (!id) {
-          const chat = await api.createChat(opts.projectId ?? null);
-          id = chat.id;
-          set((s) => ({
+        return await sendDraft(chatId, text, opts, {
+          current, chatGuard: id => cache.guard(id),
+          findEmpty: id => get().loaded[id] && !get().messages[id]?.length ? get().chats.find(c => c.id === id && !c.running) : undefined,
+          created: chat => set((s) => ({
             chats: s.chats.some((c) => c.id === chat.id) ? s.chats : [chat, ...s.chats],
             loaded: { ...s.loaded, [chat.id]: true },
             messages: { ...s.messages, [chat.id]: s.messages[chat.id] ?? [] },
-          }));
-          if (opts.model || opts.thinkingEffort) {
-            await api.patchChat(id, {
-              ...(opts.model ? { model: opts.model } : {}),
-              ...(opts.thinkingEffort ? { thinkingEffort: opts.thinkingEffort } : {}),
-            });
-          }
-        }
-        const attachments = await uploadAttachments(id, opts.attachments);
-        opts.signal?.throwIfAborted();
-        await api.send(id, { text, attachments, viaVoice: opts.viaVoice });
-        return id;
+          })),
+          retained: () => get().toast(t("errors.attachmentsRetained")),
+        });
       } catch (err) {
-        if (!opts.signal?.aborted) get().toast(err instanceof Error ? err.message : t("errors.sendFailed"), "bad");
+        if (current() && !opts.signal?.aborted) get().toast(err instanceof Error ? err.message : t("errors.sendFailed"), "bad");
         return null;
       }
     },
 
     patchSettings: async (patch) => {
+      const epoch = sessionEpoch;
       const seq = ++settingsSeq;
       const before = get().settings;
       set({ settings: { ...before, ...patch } });
       try {
         const saved = await api.patchSettings(patch);
+        if (epoch !== sessionEpoch) return;
         if (seq === settingsSeq) set({ settings: saved });
       } catch (err) {
+        if (epoch !== sessionEpoch) return;
         if (seq === settingsSeq) set({ settings: before });
         get().toast(err instanceof Error ? err.message : t("errors.saveSettingFailed"), "bad");
       }
     },
 
     setMemorySearch: async (on) => {
+      const epoch = sessionEpoch;
       try {
         const status = await api.setMemorySearch(on);
+        if (epoch !== sessionEpoch) return;
         set((s) => ({ memorySearch: status, settings: { ...s.settings, memorySearch: status.enabled } }));
       } catch (err) {
-        get().toast(err instanceof Error ? err.message : t("errors.changeSettingFailed"), "bad");
+        if (epoch === sessionEpoch) get().toast(err instanceof Error ? err.message : t("errors.changeSettingFailed"), "bad");
       }
     },
 
     downloadSemanticModel: async () => {
+      const epoch = sessionEpoch;
       try {
         const status = await api.downloadSemanticModel();
+        if (epoch !== sessionEpoch) return;
         set({ memorySearch: status });
       } catch (err) {
-        get().toast(err instanceof Error ? err.message : t("errors.changeSettingFailed"), "bad");
+        if (epoch === sessionEpoch) get().toast(err instanceof Error ? err.message : t("errors.changeSettingFailed"), "bad");
       }
     },
 
     patchSetup: async (patch) => {
+      const epoch = sessionEpoch;
       set((s) => ({ setup: { ...s.setup, ...patch } }));
       try {
-        set({ setup: await api.patchSetup(patch) });
+        const setup = await api.patchSetup(patch);
+        if (epoch === sessionEpoch) set({ setup });
       } catch {
         // Setup progress is saved again on the next step.
       }
     },
 
     savePersonality: async (p) => {
+      const epoch = sessionEpoch;
       const seq = ++personalitySeq;
       const before = get().personality;
       set({ personality: p });
       try {
         const saved = await api.putPersonality(p);
+        if (epoch !== sessionEpoch) return false;
         if (seq === personalitySeq) set({ personality: saved });
         return true;
       } catch (err) {
+        if (epoch !== sessionEpoch) return false;
         if (seq === personalitySeq) set({ personality: before });
         get().toast(err instanceof Error ? err.message : t("errors.saveFailed"), "bad");
         return false;
@@ -661,9 +696,9 @@ export const useApp = create<State>((set, get) => {
         } catch {
           return get().providers.find((p) => p.id === providerId)?.models ?? provider.models;
         } finally {
-          catalogInFlight.delete(providerId);
+          if (epoch === sessionEpoch) catalogInFlight.delete(providerId);
           set((s) => {
-            if (!s.providerCatalogLoading[providerId]) return s;
+            if (epoch !== sessionEpoch || !s.providerCatalogLoading[providerId]) return s;
             const next = { ...s.providerCatalogLoading };
             delete next[providerId];
             return { providerCatalogLoading: next };
@@ -680,16 +715,22 @@ export const useApp = create<State>((set, get) => {
       await Promise.all(targets.map((p) => get().loadProviderCatalog(p.id)));
     },
     upsertProject: (p) => set((s) => ({ projects: s.projects.some((x) => x.id === p.id) ? s.projects.map((x) => (x.id === p.id ? p : x)) : [p, ...s.projects] })),
-    removeProject: (id) => set((s) => ({ projects: s.projects.filter((p) => p.id !== id) })),
+    removeProject: (id) => set((s) => ({ ...cache.remove(s, [`new:${id}`]), projects: s.projects.filter((p) => p.id !== id) })),
+    replaceProjects: projects => set(s => {
+      const ids = new Set(projects.map(p => p.id));
+      return { projects, ...cache.remove(s, s.projects.filter(p => !ids.has(p.id)).map(p => `new:${p.id}`)) };
+    }),
+    removeChat: id => set(s => ({ ...cache.remove(s, [id]), chats: s.chats.filter(c => c.id !== id) })),
     upsertChat: (chat) =>
       set((s) => ({
-        chats: s.chats.some((c) => c.id === chat.id) ? s.chats.map((c) => (c.id === chat.id ? chat : c)) : [chat, ...s.chats],
+        chats: s.chats.map((c) => c.id === chat.id ? chat : c),
       })),
     moveChatToProject: async (chatId, projectId, opts) => {
       const current = get().chats.find((c) => c.id === chatId);
       if (current && current.projectId === projectId) return current;
+      const valid = cache.guard(chatId);
       const updated = await attempt(() => api.patchChat(chatId, { projectId }));
-      if (!updated) return undefined;
+      if (!valid() || !updated) return undefined;
       const now = Date.now();
       set((s) => ({
         chats: s.chats.some((c) => c.id === chatId) ? s.chats.map((c) => (c.id === chatId ? updated : c)) : [updated, ...s.chats],
@@ -737,9 +778,12 @@ export function findModel(
 }
 
 export async function attempt<T>(fn: () => Promise<T>, fallbackMessage?: string): Promise<T | undefined> {
+  const epoch = sessionEpoch;
   try {
-    return await fn();
+    const result = await fn();
+    return epoch === sessionEpoch ? result : undefined;
   } catch (err) {
+    if (epoch !== sessionEpoch) return undefined;
     useApp.getState().toast(err instanceof Error ? err.message : (fallbackMessage ?? t("errors.requestFailed")), "bad");
     return undefined;
   }

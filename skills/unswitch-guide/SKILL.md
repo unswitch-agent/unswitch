@@ -38,6 +38,7 @@ does:
   - Explains scheduled-task safety defaults and approval pauses clearly
   - Respects every permission boundary without offering bypasses or workarounds
 examples:
+  - How do I review an imported task before it runs?
   - Why couldn't my scheduled task create or email a podcast?
   - Where do I enable a plugin or change an app's permissions?
   - How do I set up Computer Use, agent-desktop, and Fast-Forward?

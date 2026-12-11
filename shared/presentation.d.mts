@@ -1,7 +1,6 @@
 import type {
   Artifact,
   PresentationMeta,
-  PresentationThemeOverride,
   Slide,
   SlideChartType,
   SlideLayout,
@@ -10,20 +9,8 @@ import type {
 export const SLIDE_WIDTH: number;
 export const SLIDE_HEIGHT: number;
 
-export const MAX_SLIDES: number;
-export const MAX_BULLETS_PER_SLIDE: number;
-export const MAX_COLUMNS: number;
-export const MAX_METRICS: number;
-export const MAX_STEPS: number;
-export const MAX_TABLE_COLS: number;
-export const MAX_TABLE_ROWS: number;
-export const MAX_CHART_CATEGORIES: number;
-export const MAX_CHART_SERIES: number;
-export const MAX_NOTES_CHARS: number;
-
 export const SLIDE_LAYOUTS: readonly SlideLayout[];
 export const CHART_TYPES: readonly SlideChartType[];
-export const SAFE_OFFICE_FONTS: readonly string[];
 
 export interface ResolvedPresentationTheme {
   id: string;
@@ -51,7 +38,6 @@ export interface ResolvedPresentationTheme {
   chartPalette: readonly string[];
 }
 
-export const PRESENTATION_THEMES: Record<string, ResolvedPresentationTheme>;
 export const PRESENTATION_THEME_IDS: readonly string[];
 
 export interface SlideTextRun {
@@ -142,17 +128,6 @@ export interface PresentationSourceInput {
   slides?: Slide[];
   presentation?: PresentationMeta;
 }
-
-export function resolvePresentationTheme(
-  themeId?: string,
-  customTheme?: PresentationThemeOverride,
-): ResolvedPresentationTheme;
-
-export function validatePresentationSource(source: PresentationSourceInput): {
-  title: string;
-  slides: Slide[];
-  presentation: PresentationMeta;
-};
 
 export function compilePresentation(source: PresentationSourceInput): CompiledPresentation;
 

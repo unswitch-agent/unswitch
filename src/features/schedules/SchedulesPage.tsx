@@ -251,15 +251,16 @@ export function SchedulesPage() {
                       )}
                     </div>
                     <p className="mt-1.5 line-clamp-2 text-sm leading-relaxed text-ink-2">{task.prompt}</p>
+                    {task.needsImportReview && <p className="mt-1 text-sm text-ink-2">{t("schedules.importReview")}</p>}
                     {task.needsProjectSelection && <p className="mt-1 text-sm text-ink-2">{t("schedules.chooseProject")}</p>}
-                    {task.runCount === 0 && task.lastRunStatus === "idle" && !task.needsProjectSelection && (
+                    {task.runCount === 0 && task.lastRunStatus === "idle" && !task.needsProjectSelection && !task.needsImportReview && (
                       <p className="mt-1.5 text-xs text-ink-3 [overflow-wrap:anywhere]">{t("schedules.firstRunHint")}</p>
                     )}
                   </div>
 
                   <div className="flex shrink-0 items-center gap-1.5">
                     <Switch
-                      disabled={task.needsProjectSelection}
+                      disabled={task.needsProjectSelection || task.needsImportReview}
                       checked={task.enabled}
                       onChange={(v) => void toggleEnabled(task, v)}
                       label={t("schedules.toggleAria", { name: task.name })}
@@ -269,7 +270,7 @@ export function SchedulesPage() {
                       variant="secondary"
                       icon={<Play className="size-3.5" />}
                       loading={isRunning}
-                      disabled={isRunning || task.needsProjectSelection}
+                      disabled={isRunning || task.needsProjectSelection || task.needsImportReview}
                       onClick={() => void runNow(task)}
                     >
                       {t("schedules.runNow")}

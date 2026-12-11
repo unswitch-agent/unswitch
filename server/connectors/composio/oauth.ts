@@ -9,10 +9,8 @@ import type { SignInState } from "../../../shared/types.ts";
 import { getBrokerClient } from "../../broker/client.ts";
 import { classifyFailure, registerSignIn, SignInExpired, signInSettled } from "../../engine/renewal.ts";
 import { scrubLogMessage } from "../../store/private.ts";
-import { CONNECT_URL } from "./constants.ts";
 import { resetComposioDisclosurePolicy } from "./policy.ts";
 
-export { CONNECT_URL };
 /** Where a person manages their Composio account and connected apps. */
 export const CONNECT_DASHBOARD = "https://connect.composio.dev";
 

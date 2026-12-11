@@ -55,6 +55,49 @@ switch ($Command.ToLowerInvariant()) {
             throw "Missing required helper $commonScript. Re-run install.ps1 to repair the Windows CLI."
         }
         $wasRunning = (Get-Process -Name 'Unswitch' -ErrorAction SilentlyContinue) -ne $null
+        # Keep GitHub authentication on Windows. The isolated distro has neither gh
+        # nor host credentials. Authenticate a versioned installer before invoking it.
+        if ($Rest -notcontains '--from-source') {
+            $repo = 'unswitch-agent/unswitch'
+            $version = ''
+            for ($i = 0; $i -lt $Rest.Count; ++$i) {
+                if ($Rest[$i] -eq '--version') {
+                    ++$i
+                    $version = Assert-ReleaseVersion $Rest[$i]
+                } elseif ($Rest[$i] -match '^--version=(.+)$') {
+                    $version = Assert-ReleaseVersion $Matches[1]
+                } elseif ($Rest[$i] -ne '--force') {
+                    throw "Unknown update option: $($Rest[$i])"
+                }
+            }
+            if (-not $version) {
+                $latest = & gh release view --repo $repo --json tagName --jq '.tagName'
+                if ($LASTEXITCODE -ne 0) { throw 'Could not determine the latest Unswitch release.' }
+                $version = Assert-ReleaseVersion $latest
+                if ($Rest -notcontains '--force') {
+                    $compare = "import {compareSemver} from '/opt/unswitch/app/current/shared/release-policy.mjs'; import fs from 'node:fs'; const current = JSON.parse(fs.readFileSync('/opt/unswitch/app/current/package.json','utf8')); console.log(compareSemver(current.version,process.argv[1]));"
+                    $result = & $wslExe -d Unswitch -u unswitch --exec /usr/bin/node --input-type=module -e $compare $version
+                    if ($LASTEXITCODE -ne 0) { throw 'Unable to check the installed version.' }
+                    if ([int]$result -ge 0) { Write-Host 'Unswitch is up to date.'; break }
+                }
+            }
+            $tag = "v$version"
+            $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("unswitch-update-" + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $tmp -ErrorAction Stop | Out-Null
+            try {
+                $installer = Join-Path $tmp 'install.ps1'
+                & gh release download $tag --repo $repo --pattern install.ps1 --dir $tmp
+                if ($LASTEXITCODE -ne 0) { throw 'Could not download the Windows installer.' }
+                Assert-ReleaseAttestation $installer $tag
+                & $installer -Version $tag
+            } finally {
+                Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+                if ($wasRunning -and (Test-Path $exePath) -and -not (Get-Process -Name 'Unswitch' -ErrorAction SilentlyContinue)) {
+                    Start-Process -FilePath $exePath -ArgumentList '--background'
+                }
+            }
+            break
+        }
         $stopped = $false
         try {
             if ($wasRunning) {

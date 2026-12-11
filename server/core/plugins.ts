@@ -1136,14 +1136,17 @@ export function mountPluginRoutes(app: Hono): void {
   }
 }
 
-export async function notifyPluginsChatDeleted(chatId: string): Promise<void> {
+export async function notifyPluginsChatDeleted(chatId: string): Promise<boolean> {
+  let cleaned = true;
   for (const plugin of allPlugins()) {
     try {
       await plugin.onChatDeleted?.(chatId);
     } catch (err) {
+      cleaned = false;
       console.warn(`[plugins] ${plugin.manifest.id}.onChatDeleted failed:`, scrubLogMessage(err));
     }
   }
+  return cleaned;
 }
 
 export async function notifyPluginsLocaleChanged(userId: string): Promise<void> {
@@ -1157,14 +1160,17 @@ export async function notifyPluginsLocaleChanged(userId: string): Promise<void> 
   }
 }
 
-export async function notifyPluginsReset(options: { forgetKeys: boolean }): Promise<void> {
+export async function notifyPluginsReset(options: { forgetKeys: boolean }): Promise<boolean> {
+  let cleaned = true;
   for (const plugin of allPlugins()) {
     try {
       await plugin.onReset?.(options);
     } catch (err) {
+      cleaned = false;
       console.warn(`[plugins] ${plugin.manifest.id}.onReset failed:`, scrubLogMessage(err));
     }
   }
+  return cleaned;
 }
 
 // Register enabled plugin tools with the central ToolProvider registry.

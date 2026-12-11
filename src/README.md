@@ -29,3 +29,9 @@ The frontend is a React 19 + Vite + Tailwind CSS v4 single-page application desi
 - **Internationalization (`src/lib/i18n.ts`):** Use `useT()` in React components and `t(key, vars)` in non-React helpers. Every key in `src/locales/en.ts` is checked by TypeScript against all other locale files (`Record<MessageKey, string>`).
 - **Plugin UI decoupling (`src/lib/pluginUi.tsx`):** Core pages never import plugin components directly. Plugins self-register via `registerPluginSettings(id, Component)` and are rendered inside `<PluginSettingsSlot pluginId={id} />`.
 - **Single source of state (`src/lib/store.ts`):** All server state arrives via `GET /api/bootstrap` and stays synchronized over Server-Sent Events (`/api/events`).
+
+## Initial JavaScript budget
+
+`npm run build` reports the combined gzip size of the entry scripts and their static imports. It fails above 350,000 bytes. The check compresses each file separately with Node's `gzipSync` and counts shared chunks once. Vite's own gzip estimates can differ slightly.
+
+Open optional routes and dialogs through `lazyImport` and a local `Suspense` fallback. Chat replies and documents render as plain text until the Markdown formatter loads. To inspect the static and dynamic imports, run `npm run build -- --manifest` and open `dist/.vite/manifest.json`.

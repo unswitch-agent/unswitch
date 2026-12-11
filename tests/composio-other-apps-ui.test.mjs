@@ -311,8 +311,8 @@ it("keeps Other-app VoiceLinkCard visible after turn ends, speaks setupApp once,
 
   const root = createRoot(document.querySelector("#root"));
   t.after(async () => {
-    useApp.getState().set({ voiceFor: null, setupOtherApp: null });
     await act(async () => root.unmount());
+    useApp.getState().set({ voiceFor: null, setupOtherApp: null });
     window.close();
   });
 

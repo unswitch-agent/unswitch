@@ -26,3 +26,15 @@ export function commitPermissionChange<T extends object>(owner: T, next: Partial
     throw error;
   }
 }
+
+/** Preserve the original save failure as well as any host rollback or revocation failure. */
+export async function recoverHostChange(saveError: unknown, recover: () => Promise<void>): Promise<never> {
+  try {
+    await recover();
+  } catch (hostError) {
+    throw new Error("The permission could not be saved or reconciled with the host. Restart and review permissions in Settings.", {
+      cause: new AggregateError([saveError, hostError]),
+    });
+  }
+  throw saveError;
+}

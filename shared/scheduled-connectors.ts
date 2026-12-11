@@ -1,6 +1,5 @@
 // The same registry drives Connections and the trusted scheduled-run gate.
 import {
-  ALL_SCHEDULE_DEFAULT_IDS,
   isScheduledCapabilityLocked,
   SCHEDULED_CAPABILITY_META,
   type ScheduledCapabilityId,
@@ -20,7 +19,6 @@ export const SCHEDULE_DEFAULTS: Readonly<Record<string, boolean>> = Object.freez
   ...capabilityDefaults,
 });
 
-export { ALL_SCHEDULE_DEFAULT_IDS };
 
 export function scheduledConnectorEnabled(settings: Record<string, boolean> | undefined, id: string): boolean {
   if (isScheduledCapabilityLocked(id)) return false;

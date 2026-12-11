@@ -225,26 +225,17 @@ export async function dispatchVaultAndConnectorsRpc(
     case "direct.upsertAccount": {
       const app = String(params.app ?? "");
       if (!isDirectApp(app)) throw new Error(`Unsupported direct app: ${app || "(empty)"}`);
-      if (app !== "icloud-drive") {
-        const saved = deps.direct.directUpsertAccount({ ...params, app });
+      const save = (account: Record<string, unknown>) => {
+        const saved = deps.direct.directUpsertAccount({ ...account, app });
         deps.webPolicy.protectInstalled([app]);
-        return { handled: true, result: saved };
-      }
+        return saved;
+      };
+      if (app !== "icloud-drive") return { handled: true, result: save(params) };
       const { verifyICloudDriveFolder } = await import("../../connectors/direct/icloud-drive-probe.ts");
       const folder = verifyICloudDriveFolder(typeof params.folderPath === "string" ? params.folderPath : undefined);
-      const priorMode = deps.hostPermissions.folderMode(folder, "icloud");
       const requestedMode = params.folderMode === "write" ? "write" : "read";
-      await deps.hostPermissions.setFolder(folder, requestedMode, "icloud");
-      try {
-        const saved = deps.direct.directUpsertAccount({ ...params, app, folderPath: folder });
-        deps.webPolicy.protectInstalled([app]);
-        return { handled: true, result: saved };
-      } catch (err) {
-        if (priorMode !== requestedMode) {
-          await deps.hostPermissions.setFolder(folder, priorMode, "icloud").catch(() => undefined);
-        }
-        throw err;
-      }
+      const result = await deps.hostPermissions.enrollDrive(folder, requestedMode, confirmed => save({ ...params, folderPath: confirmed }));
+      return { handled: true, result };
     }
     case "direct.removeAccount": {
       const app = String(params.app ?? "");

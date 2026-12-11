@@ -475,6 +475,9 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
     );
     assert.equal(patchHits.length, 2, `Expected PII + secret hits in patch, got: ${JSON.stringify(patchHits)}`);
 
+    for (const hit of patchHits) {
+      assert.ok(!hit.message.includes(fakeEmail) && !hit.message.includes(fakeKey.slice(0, 8)));
+    }
     const msgHits = scanCommitMessages(`abc123456789\x1fFix bug for ${fakeEmail} with ${fakeKey}\x1e`);
     assert.equal(msgHits.length, 2, `Expected PII + secret hits in commit message, got: ${JSON.stringify(msgHits)}`);
 
@@ -520,6 +523,7 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
     });
     assert.notEqual(rangeCheck.status, 0, "Expected --range base..head to fail on intermediate commit PII leak");
     assert.match(rangeCheck.stderr, /no-pii-in-repo/);
+    assert.ok(!(rangeCheck.stdout + rangeCheck.stderr).includes(fakeEmail));
 
     // --staged --check-author rejects personal git user.email and accepts @users.noreply.github.com.
     fs.writeFileSync(path.join(tmpRepo, "notes.md"), "Updated clean note\n", "utf8");
@@ -531,6 +535,7 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
     });
     assert.notEqual(badAuthor.status, 0, "Expected --check-author to reject non-noreply email");
     assert.match(badAuthor.stderr, /require-noreply-email/);
+    assert.ok(!(badAuthor.stdout + badAuthor.stderr).includes(fakeEmail));
 
     git(["config", "user.email", "dev@users.noreply.github.com"]);
     const okAuthor = spawnSync(process.execPath, [piiGuardScript, "--staged", "--check-author"], {

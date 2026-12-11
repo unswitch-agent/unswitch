@@ -17,7 +17,7 @@ try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::S
 
 $SEMVER_RE = '^v?[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$'
 if ($Version) {
-    if ($Version -notmatch $SEMVER_RE) {
+    if ($Version -cnotmatch $SEMVER_RE -or $Version.Trim() -cne $Version) {
         throw "Invalid -Version value (expected SemVer like v0.1.0): $Version"
     }
 }
@@ -64,14 +64,17 @@ $UBUNTU_BASE_SHA256 = @{
     x64   = 'e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86'
     arm64 = 'a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2'
 }
+# BEGIN generated Node pins
+$NODE_VERSION = '22.24.0'
 $NODE_LINUX_URLS = @{
-    x64   = 'https://nodejs.org/dist/v22.22.0/node-v22.22.0-linux-x64.tar.xz'
-    arm64 = 'https://nodejs.org/dist/v22.22.0/node-v22.22.0-linux-arm64.tar.xz'
+    x64   = 'https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-x64.tar.xz'
+    arm64 = 'https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-arm64.tar.xz'
 }
 $NODE_LINUX_SHA256 = @{
-    x64   = '9aa8e9d2298ab68c600bd6fb86a6c13bce11a4eca1ba9b39d79fa021755d7c37'
-    arm64 = '1bf1eb9ee63ffc4e5d324c0b9b62cf4a289f44332dfef9607cea1a0d9596ba6f'
+    x64   = 'd97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2'
+    arm64 = '2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152'
 }
+# END generated Node pins
 $AGENT_DESKTOP_VERSION = 'v1.4.0'
 $AGENT_DESKTOP_URLS = @{
     x64   = 'https://github.com/vercel-labs/agent-desktop/releases/download/v1.4.0/agent-desktop-v1.4.0-x86_64-pc-windows-msvc.tar.gz'
@@ -101,7 +104,30 @@ function Get-RemoteFile([string] $Url, [string] $Dest) {
     Invoke-WebRequest -Uri $Url -OutFile $Dest -UseBasicParsing
 }
 
+# BEGIN generated verification helpers (node scripts/sync-installers.mjs)
+# Shared Windows PowerShell verification & safe tar helpers for `install.ps1` and `unswitch.ps1`.
+
+function Assert-ReleaseVersion([string] $RawVer) {
+    if ($RawVer -cnotmatch '^v?[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z') {
+        throw "Invalid release version: $RawVer"
+    }
+    return $RawVer.TrimStart('v')
+}
+
+function Assert-ReleaseAttestation([string] $FilePath, [string] $Tag) {
+    $repo = 'unswitch-agent/unswitch'
+    $gh = Get-Command gh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $gh) {
+        throw 'Install the GitHub CLI and sign in with gh auth login to verify this release.'
+    }
+    & $gh.Source attestation verify $FilePath --hostname github.com --repo $repo --signer-workflow "$repo/.github/workflows/release.yml" --source-ref "refs/tags/$Tag" --deny-self-hosted-runners | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "Cannot authenticate the Unswitch release for $Tag." }
+}
+
 function Assert-Sha256([string] $FilePath, [string] $ExpectedHex) {
+    if ($ExpectedHex -notmatch '^[A-Fa-f0-9]{64}$') {
+        throw "Invalid expected SHA-256 digest: $ExpectedHex"
+    }
     $actual = (Get-FileHash -LiteralPath $FilePath -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($actual -ne $ExpectedHex.ToLowerInvariant()) {
         throw "SHA-256 verification failed for $(Split-Path -Leaf $FilePath): expected $ExpectedHex, got $actual"
@@ -242,17 +268,17 @@ function Test-SafeTarArchive([string] $ArchivePath, [long] $MaxBytes = 107374182
         $off = $dStart + $pSz
 
         if ($tf -ceq 'L') {
-            $nextLongName = ([System.Text.Encoding]::UTF8.GetString($tarBytes, $dStart, [int]$sz) -replace '\x00.*$', '')
+            $nextLongName = ([System.Text.Encoding]::UTF8.GetString($tarBytes, [int]$dStart, [int]$sz) -replace '\x00.*$', '')
             continue
         }
         if ($tf -ceq 'K') {
-            $nextLongLink = ([System.Text.Encoding]::UTF8.GetString($tarBytes, $dStart, [int]$sz) -replace '\x00.*$', '')
+            $nextLongLink = ([System.Text.Encoding]::UTF8.GetString($tarBytes, [int]$dStart, [int]$sz) -replace '\x00.*$', '')
             continue
         }
         if ($tf -ceq 'x' -or $tf -ceq 'g') {
             $targetMap = if ($tf -ceq 'g') { $globalPax } else { if (-not $nextPax) { $nextPax = @{} }; $nextPax }
-            $pEnd = $dStart + [int]$sz
-            $p = $dStart
+            $pEnd = [int]($dStart + $sz)
+            $p = [int]$dStart
             while ($p -lt $pEnd) {
                 $sp = [Array]::IndexOf($tarBytes, [byte]0x20, $p, $pEnd - $p)
                 if ($sp -le $p) { break }
@@ -313,13 +339,7 @@ function Test-SafeTarArchive([string] $ArchivePath, [long] $MaxBytes = 107374182
         }
     }
 }
-
-function Assert-ReleaseVersion([string] $RawVer) {
-    if ($RawVer -notmatch '^v?[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$') {
-        throw "Invalid release version: $RawVer"
-    }
-    return $RawVer.TrimStart('v')
-}
+# END generated verification helpers
 
 function Get-ReleaseMetadata([string] $BaseUrl, [string] $WorkDir) {
     Write-Host '==> Fetching Unswitch release metadata'
@@ -341,12 +361,18 @@ function Get-ReleaseMetadata([string] $BaseUrl, [string] $WorkDir) {
 
     $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
     $relVer = Assert-ReleaseVersion ([string]$manifest.version)
+    if ($manifest.tag -cne "v$relVer" -or ($Version -and (Assert-ReleaseVersion $Version) -cne $relVer)) {
+        throw 'Release manifest does not match the requested tag.'
+    }
+    Assert-ReleaseAttestation $manifestPath "v$relVer"
 
     $sums = @{}
     foreach ($line in Get-Content $sumsPath) {
         if ($line -match '^([A-Fa-f0-9]{64})\s+\*?(.+)$') {
+            $digest = $Matches[1].ToLowerInvariant()
             $name = $Matches[2].Trim() -replace '^\./', ''
-            $sums[$name] = $Matches[1].ToLowerInvariant()
+            if ($sums.ContainsKey($name)) { throw 'Duplicate release checksum.' }
+            $sums[$name] = $digest
         }
     }
 
@@ -362,7 +388,10 @@ function Get-VerifiedWslAsset($Meta, [string] $BaseUrl, [string] $WorkDir, [stri
     if (-not $wslEntry) {
         throw "Release manifest is missing required Windows WSL asset ($WslKey)."
     }
-    $wslFile = if ($wslEntry -is [string]) { $wslEntry } else { [string]$wslEntry.file }
+    $wslFile = [string]$wslEntry.file
+    if ($wslFile -cne "unswitch-$WslKey.tar.gz" -or $wslEntry.sha256 -ne $Meta.Sums[$wslFile]) {
+        throw 'Missing or conflicting WSL release asset.'
+    }
     if ($wslFile -match '[/\\]|\.\.') { throw 'Unsafe archive filename.' }
     if (-not $Meta.Sums.ContainsKey($wslFile) -or $Meta.Sums[$wslFile] -notmatch '^[a-f0-9]{64}$') {
         throw "Missing or invalid SHA-256 entry for $wslFile."
@@ -374,6 +403,44 @@ function Get-VerifiedWslAsset($Meta, [string] $BaseUrl, [string] $WorkDir, [stri
     return $wslArchive
 }
 
+function Get-VerifiedNodeArchive([string] $Arch, [string] $WorkDir) {
+    $nodeUrl = $NODE_LINUX_URLS[$Arch]
+    $nodeSha = $NODE_LINUX_SHA256[$Arch]
+    $nodeFile = Split-Path -Leaf $nodeUrl
+    $nodeDest = Join-Path $WorkDir $nodeFile
+
+    Write-Host "==> Downloading verified Node.js v$NODE_VERSION Linux runtime ($nodeFile)"
+    Get-RemoteFile $nodeUrl $nodeDest
+    Assert-Sha256 $nodeDest $nodeSha
+
+    return $nodeDest
+}
+
+function Install-WslNode([string] $Archive) {
+    Write-Host "==> Installing verified Node.js v$NODE_VERSION into Unswitch WSL 2 distribution"
+    $nodeScript = @'
+set -eu
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+work="$(mktemp -d /tmp/unswitch-node.XXXXXX)"
+trap 'rm -rf "$work"' EXIT
+tar -xJf - -C "$work"
+node_root="$(find "$work" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+test -n "$node_root" && test -x "$node_root/bin/node"
+test "$("$node_root/bin/node" --version)" = "v$1"
+install -d -m 0755 -o root -g root /opt/unswitch/licenses /usr/local/lib/node_modules
+install -m 0644 -o root -g root "$node_root/LICENSE" /opt/unswitch/licenses/Node-LICENSE
+install -m 0755 -o root -g root "$node_root/bin/node" /usr/bin/node
+# Preserve unrelated global packages on an existing managed distro.
+rm -rf /usr/local/lib/node_modules/npm
+cp -a "$node_root/lib/node_modules/npm" /usr/local/lib/node_modules/npm
+ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/bin/npm
+ln -sf /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/bin/npx
+test "$(/usr/bin/node --version)" = "v$1"
+/usr/bin/npm --version
+'@
+    Invoke-WslScript -User 'root' -Script $nodeScript -ScriptArgs @($NODE_VERSION) -StdinFile $Archive -ErrorMessage 'Failed installing Node.js inside WSL 2'
+}
+
 function Get-VerifiedBootstrapAssets([string] $Arch, [string] $WorkDir) {
     if (-not $UBUNTU_BASE_URLS.ContainsKey($Arch) -or -not $NODE_LINUX_URLS.ContainsKey($Arch)) {
         throw "Unsupported Windows architecture for local WSL 2 bootstrap: $Arch"
@@ -383,22 +450,13 @@ function Get-VerifiedBootstrapAssets([string] $Arch, [string] $WorkDir) {
     $rootfsFile = Split-Path -Leaf $rootfsUrl
     $rootfsDest = Join-Path $WorkDir $rootfsFile
 
-    $nodeUrl = $NODE_LINUX_URLS[$Arch]
-    $nodeSha = $NODE_LINUX_SHA256[$Arch]
-    $nodeFile = Split-Path -Leaf $nodeUrl
-    $nodeDest = Join-Path $WorkDir $nodeFile
-
     Write-Host "==> Downloading verified Ubuntu 24.04.5 WSL 2 base rootfs ($rootfsFile)"
     Get-RemoteFile $rootfsUrl $rootfsDest
     Assert-Sha256 $rootfsDest $rootfsSha
 
-    Write-Host "==> Downloading verified Node.js v22.22.0 Linux runtime ($nodeFile)"
-    Get-RemoteFile $nodeUrl $nodeDest
-    Assert-Sha256 $nodeDest $nodeSha
-
     return @{
         Rootfs = $rootfsDest
-        Node   = $nodeDest
+        Node   = (Get-VerifiedNodeArchive $Arch $WorkDir)
     }
 }
 
@@ -552,7 +610,9 @@ if [ "$mode" = "__STDIN__" ]; then
 else
   /usr/bin/git clone https://github.com/unswitch-agent/unswitch.git "$work/src"
   if [ "$mode" != "__HEAD__" ]; then
-    /usr/bin/git -C "$work/src" checkout "$mode"
+    commit="$(/usr/bin/git -C "$work/src" rev-parse --verify "refs/tags/v${mode#v}^{commit}")"
+    /usr/bin/git -C "$work/src" checkout --detach "$commit"
+    test "$(/usr/bin/git -C "$work/src" rev-parse HEAD)" = "$commit"
   fi
 fi
 
@@ -724,7 +784,10 @@ try {
         if (-not $appEntry -or -not $wslEntry) {
             throw "Release manifest is missing required Windows assets (app, $wslKey)."
         }
-        $appFile = if ($appEntry -is [string]) { $appEntry } else { [string]$appEntry.file }
+        $appFile = [string]$appEntry.file
+        if ($appFile -cne "unswitch-app-v$relVer.tar.gz" -or $appEntry.sha256 -ne $releaseMeta.Sums[$appFile]) {
+            throw 'Missing or conflicting application release asset.'
+        }
         if ($appFile -match '[/\\]|\.\.') { throw 'Unsafe archive filename.' }
         if (-not $releaseMeta.Sums.ContainsKey($appFile) -or $releaseMeta.Sums[$appFile] -notmatch '^[a-f0-9]{64}$') {
             throw "Missing or invalid SHA-256 entry for $appFile."
@@ -784,27 +847,7 @@ install -d -m 0755 -o root -g root /opt/unswitch/licenses /usr/local/libexec
 '@
             Invoke-WslScript -User 'root' -Script $phase1Script -ScriptArgs @($qemuPkg) -ErrorMessage 'Failed installing WSL 2 runtime packages'
 
-            Write-Host '==> Installing verified Node.js v22.22.0 into Unswitch WSL 2 distribution'
-            $phase2Script = @'
-set -eu
-export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-work="$(mktemp -d /tmp/unswitch-node.XXXXXX)"
-trap 'rm -rf "$work"' EXIT
-tar -xJf - -C "$work"
-node_root="$(find "$work" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
-test -n "$node_root" && test -x "$node_root/bin/node"
-install -m 0755 -o root -g root "$node_root/bin/node" /usr/bin/node
-rm -rf /usr/local/lib/node_modules
-mkdir -p /usr/local/lib
-cp -a "$node_root/lib/node_modules" /usr/local/lib/node_modules
-ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/bin/npm
-ln -sf /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/bin/npx
-if [ -s "$node_root/LICENSE" ]; then
-  install -m 0644 -o root -g root "$node_root/LICENSE" /opt/unswitch/licenses/Node-LICENSE
-fi
-/usr/bin/node --version
-'@
-            Invoke-WslScript -User 'root' -Script $phase2Script -StdinFile $bootstrapAssets.Node -ErrorMessage 'Failed installing Node.js inside WSL 2'
+            Install-WslNode $bootstrapAssets.Node
 
             if ($installMode -eq 'local-repo') {
                 Sync-WslGuestRuntime -AppArchivePath $appArchive
@@ -817,6 +860,11 @@ fi
             if ($LASTEXITCODE -ne 0) { throw 'Failed terminating Unswitch WSL 2 distribution to apply /etc/wsl.conf.' }
         } else {
             Ensure-WslConfHardened
+            # An existing distro can still have the Node version from an older installer.
+            $installedNode = Invoke-WslCapture @('-d', 'Unswitch', '-u', 'unswitch', '--exec', '/usr/bin/node', '--version')
+            if ($installedNode.ExitCode -ne 0 -or $installedNode.Stdout.Trim() -ne "v$NODE_VERSION") {
+                Install-WslNode (Get-VerifiedNodeArchive $arch $scratch)
+            }
         }
 
         # Verify WSL distribution isolation & guest status
@@ -842,16 +890,20 @@ src="$base/src"
 mkdir -p "$base"
 if [ -d "$src/.git" ]; then
   /usr/bin/git -C "$src" fetch --tags
-  if [ -n "$targetRef" ]; then
-    /usr/bin/git -C "$src" checkout -- "$targetRef"
-  else
-    /usr/bin/git -C "$src" pull --ff-only
+  if [ -z "$targetRef" ]; then
+    if [ "$(/usr/bin/git -C "$src" rev-parse --abbrev-ref HEAD)" = "HEAD" ]; then
+      /usr/bin/git -C "$src" checkout --detach 'refs/remotes/origin/HEAD^{commit}'
+    else
+      /usr/bin/git -C "$src" pull --ff-only
+    fi
   fi
 else
   /usr/bin/git clone https://github.com/unswitch-agent/unswitch.git "$src"
-  if [ -n "$targetRef" ]; then
-    /usr/bin/git -C "$src" checkout -- "$targetRef"
-  fi
+fi
+if [ -n "$targetRef" ]; then
+  commit="$(/usr/bin/git -C "$src" rev-parse --verify "refs/tags/v${targetRef#v}^{commit}")"
+  /usr/bin/git -C "$src" checkout --detach "$commit"
+  test "$(/usr/bin/git -C "$src" rev-parse HEAD)" = "$commit"
 fi
 cd "$src"
 if [ -f package-lock.json ]; then
@@ -930,6 +982,13 @@ trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage"
 tar -xzf - -C "$stage"
 cd "$stage"
+# A released app uses the root-owned guest. Never publish a user-writable replacement.
+if [ "$installMode" = "archive" ]; then
+  /usr/bin/node --disable-sigusr1 server/guest/verify-bundle.mjs /opt/unswitch/guest || {
+    echo "Guest compatibility could not be verified. Kept current release. Run the verified installer with -FromSource -Version v$relVer to rebuild the guest." >&2
+    exit 1
+  }
+fi
 if [ "$installMode" = "local-repo" ] && [ -f package-lock.json ] && [ -d src ]; then
   ONNXRUNTIME_NODE_INSTALL_CUDA=skip /usr/bin/npm ci --prefer-offline --no-audit --no-fund
   /usr/bin/npm run build
@@ -958,9 +1017,7 @@ mv "$stage" "$publish"
   if (installMode === "local-repo") meta.source = "local-repo";
   fs.writeFileSync("/opt/unswitch/app/release.json", JSON.stringify(meta) + "\n");
 ' "$publish" "$base/current" "$relVer" "$installMode"
-if [ -e "$final" ] && [ "$final" != "$publish" ]; then
-  rm -rf "$final"
-fi
+# Keep a previous same-version installation available for recovery.
 '@
         Write-Host "==> Installing and building Unswitch v$relVer inside WSL 2"
         Invoke-WslScript -User 'unswitch' -Script $installShellScript -ScriptArgs @($relVer, $installMode) -StdinFile $appArchive -ErrorMessage 'Failed installing Unswitch inside WSL 2'

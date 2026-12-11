@@ -86,6 +86,7 @@ export const PERMISSION_OWNERS: Readonly<Record<string, Readonly<Record<string, 
   },
   ScheduledTask: {
     enabled: ["server/schedules/store.ts", "server/schedules/runner.ts", "server/routes/projects.ts"],
+    needsImportReview: ["server/schedules/store.ts"],
     needsProjectSelection: ["server/schedules/store.ts", "server/routes/projects.ts"],
     approvedUrls: ["server/schedules/store.ts"],
     externalUntrustedRead: ["server/schedules/store.ts"],

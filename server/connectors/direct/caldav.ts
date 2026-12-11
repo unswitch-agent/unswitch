@@ -21,7 +21,7 @@ import {
   ICLOUD_CALDAV_BASE,
   isStrongEventTag,
 } from "./caldav-url.ts";
-export { assertICloudEventUrl, assertSafeICloudUrl, isStrongEventTag } from "./caldav-url.ts";
+export { assertICloudEventUrl, assertSafeICloudUrl } from "./caldav-url.ts";
 import {
   type DirectAccountSecret,
   checkedDirectConnection,

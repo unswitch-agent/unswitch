@@ -7,6 +7,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
   schedule:
     # Touch main's Gondolin/QEMU/WSL2/reviewer caches every 4 days so GitHub's 7-day cache TTL never evicts them.
     - cron: '17 9 */4 * *'
@@ -28,7 +33,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: '22.22.0'
+          node-version: '22.24.0'
       - name: Scan complete history for secrets
         run: |
           go install github.com/zricethezav/gitleaks/v8@v8.30.1
@@ -54,19 +59,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: '22.22.0'
+          node-version: '22.24.0'
           cache: npm
-      - run: npm ci
+      - run: npm ci --no-audit --no-fund
         env:
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+      - run: npm audit --audit-level=high
       - run: npm run check
       - name: Files the app starts from are committed
         run: sh scripts/check-committed-files.sh
       - name: Lint shell scripts
         run: |
-          sh -n install.sh .githooks/pre-commit .githooks/pre-push scripts/check-committed-files.sh packaging/windows/wsl-controller packaging/windows/unswitch-wsl-start
-          bash -n install.sh packaging/linux/install-icon.sh packaging/mac/bundle-lib.sh packaging/mac/build.sh packaging/mac/check-minos.sh packaging/mac/install-icon.sh packaging/qemu/build-deps.sh packaging/qemu/build.sh packaging/windows/build-wsl-runtime.sh
-          shellcheck -S error install.sh .githooks/pre-commit .githooks/pre-push scripts/check-committed-files.sh packaging/linux/install-icon.sh packaging/mac/bundle-lib.sh packaging/mac/build.sh packaging/mac/check-minos.sh packaging/mac/install-icon.sh packaging/qemu/build-deps.sh packaging/qemu/build.sh packaging/windows/build-wsl-runtime.sh packaging/windows/wsl-controller packaging/windows/unswitch-wsl-start
+          for file in install.sh .githooks/pre-commit .githooks/pre-push scripts/check-committed-files.sh packaging/windows/wsl-controller packaging/windows/unswitch-wsl-start; do sh -n "$file"; done
+          for file in install.sh scripts/prepare-guest-toolchains.sh packaging/linux/install-icon.sh packaging/mac/bundle-lib.sh packaging/mac/build.sh packaging/mac/check-minos.sh packaging/mac/install-icon.sh packaging/qemu/build-deps.sh packaging/qemu/build.sh packaging/windows/build-wsl-runtime.sh; do bash -n "$file"; done
+          shellcheck -S error install.sh scripts/prepare-guest-toolchains.sh .githooks/pre-commit .githooks/pre-push scripts/check-committed-files.sh packaging/linux/install-icon.sh packaging/mac/bundle-lib.sh packaging/mac/build.sh packaging/mac/check-minos.sh packaging/mac/install-icon.sh packaging/qemu/build-deps.sh packaging/qemu/build.sh packaging/windows/build-wsl-runtime.sh packaging/windows/wsl-controller packaging/windows/unswitch-wsl-start
 
   guest-linux:
     name: Build Gondolin on ubuntu-24.04
@@ -84,25 +90,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: ./.github/actions/build-guest
 
-  test-linux-windows:
-    if: github.event_name != 'schedule'
+  test-linux:
+    if: ${{ !cancelled() && github.event_name != 'schedule' }}
     needs: guest-linux
-    name: ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+    name: ubuntu-24.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-latest]
     steps:
+      - name: Require Linux guest build
+        if: needs.guest-linux.result != 'success'
+        run: exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: '22.22.0'
+          node-version: '22.24.0'
           cache: npm
-
       - name: Install Linux sandbox dependencies on the disposable runner
-        if: runner.os == 'Linux'
         run: |
           set -euo pipefail
           for f in /etc/apt/sources.list.d/*; do
@@ -126,90 +129,21 @@ jobs:
           PROFILE
           fi
 
-      - run: npm ci
+      - run: npm ci --no-audit --no-fund
         env:
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: gondolin-${{ runner.os == 'Windows' && 'WSL2' || runner.os }}
+          name: gondolin-Linux
           path: ${{ runner.temp }}/unswitch-guest
-      - if: runner.os != 'Windows'
-        run: mkdir -p server/guest/build && tar -xzf "$RUNNER_TEMP/unswitch-guest/guest.tgz" -C server/guest/build
-      - if: runner.os != 'Windows'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - run: mkdir -p server/guest/build && tar -xzf "$RUNNER_TEMP/unswitch-guest/guest.tgz" -C server/guest/build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: disclosure-reviewer-${{ runner.os }}
           path: ${{ runner.temp }}/unswitch-reviewer
-      - if: runner.os != 'Windows'
-        run: mkdir -p server/disclosure/build && tar -xzf "$RUNNER_TEMP/unswitch-reviewer/reviewer.tgz" -C server/disclosure/build
-      - name: Import verified Windows WSL2 runtime rootfs
-        if: runner.os == 'Windows'
-        timeout-minutes: 8
-        shell: pwsh
-        run: |
-          . ./packaging/windows/common.ps1
-          $rootfs = Join-Path $env:RUNNER_TEMP 'unswitch-guest/unswitch-wsl-x64.tar.gz'
-          $hash = ((Get-Content "$rootfs.sha256").Trim() -split '\s+')[0]
-          Assert-Sha256 -FilePath $rootfs -ExpectedHex $hash
-          $wslExe = Join-Path $env:SystemRoot 'System32\wsl.exe'
-          $wslDir = Join-Path $env:RUNNER_TEMP 'unswitch-wsl-distro'
-          $imported = $false
-          for ($attempt = 1; $attempt -le 2; $attempt++) {
-            if (Test-Path $wslDir) { Remove-Item -Recurse -Force $wslDir }
-            New-Item -ItemType Directory -Force -Path $wslDir | Out-Null
-            $proc = Start-Process -FilePath $wslExe -ArgumentList @('--import', 'Unswitch', $wslDir, $rootfs, '--version', '2') -NoNewWindow -PassThru
-            if ($proc.WaitForExit(180000) -and $proc.ExitCode -eq 0) {
-              $imported = $true
-              break
-            }
-            if (-not $proc.HasExited) {
-              Write-Warning "wsl --import hung after 180s (attempt $attempt/2); killing and resetting WSL..."
-              try { $proc.Kill($true) } catch {}
-            } else {
-              Write-Warning "wsl --import exited with $($proc.ExitCode) (attempt $attempt/2); resetting WSL..."
-            }
-            & $wslExe --unregister Unswitch 2>$null | Out-Null
-            & $wslExe --shutdown 2>$null | Out-Null
-            Start-Sleep -Seconds 5
-          }
-          if (-not $imported) { throw "wsl --import Unswitch failed after 2 attempts" }
-      - name: Validate PowerShell script AST syntax
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $files = @(Get-Item install.ps1) + @(Get-ChildItem -Path packaging/windows -Filter '*.ps1')
-          foreach ($f in $files) {
-            $errors = $null; $tokens = $null
-            [void][System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$tokens, [ref]$errors)
-            if ($errors -and $errors.Count -gt 0) {
-              $errors | ForEach-Object { Write-Error "$($f.Name): $($_.ToString())" }
-              exit 1
-            }
-          }
-      - run: npm audit --audit-level=high
-      - name: Files the app starts from are committed
-        shell: bash
-        run: sh scripts/check-committed-files.sh
-      - name: Check packaging shell scripts syntax
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          sh -n install.sh .githooks/pre-commit .githooks/pre-push scripts/check-committed-files.sh packaging/windows/wsl-controller packaging/windows/unswitch-wsl-start
-          bash -n install.sh packaging/linux/install-icon.sh packaging/mac/bundle-lib.sh packaging/mac/build.sh packaging/mac/check-minos.sh packaging/mac/install-icon.sh packaging/qemu/build.sh packaging/windows/build-wsl-runtime.sh
-      - run: npm run check-locales
-      - run: npm run typecheck
+      - run: mkdir -p server/disclosure/build && tar -xzf "$RUNNER_TEMP/unswitch-reviewer/reviewer.tgz" -C server/disclosure/build
       - name: Verify guest source parity
-        if: runner.os != 'Windows'
         run: node --input-type=module -e "import {verifyGuestBundle} from './server/guest/verify-bundle.mjs'; verifyGuestBundle('server/guest/build/'+process.platform+'-'+process.arch)"
-      - name: Verify Windows WSL guest source parity
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $status = & "$env:SystemRoot\System32\wsl.exe" -d Unswitch -u unswitch --exec /usr/local/libexec/unswitch-gondolin --status
-          if ($LASTEXITCODE -ne 0) { throw "wsl-controller --status failed" }
-          $status | node server/guest/verify-bundle.mjs --verify-status-json
-          & "$env:SystemRoot\System32\wsl.exe" -d Unswitch -u unswitch --exec /usr/bin/pkill --version
-          if ($LASTEXITCODE -ne 0) { throw "procps pkill missing in Unswitch WSL rootfs" }
       - name: Boot the packaged guest and use the policy channel
         env:
           TSX_DISABLE_CACHE: "1"
@@ -221,43 +155,94 @@ jobs:
       - name: Start the production runtime with kernel isolation
         run: node scripts/smoke-production.mjs
 
+  test-windows:
+    if: github.event_name != 'schedule'
+    name: Windows native tests
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22.24.0'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+        env:
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+      - name: Validate PowerShell script AST syntax
+        shell: pwsh
+        run: |
+          $files = @(Get-Item install.ps1) + @(Get-ChildItem -Path packaging/windows -Filter '*.ps1')
+          foreach ($f in $files) {
+            $errors = $null; $tokens = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$tokens, [ref]$errors)
+            if ($errors -and $errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Error "$($f.Name): $($_.ToString())" }
+              exit 1
+            }
+          }
+      - name: Run the full test suite
+        timeout-minutes: 25
+        run: npm test
+      - run: npm run build
+      - name: Start the production runtime with kernel isolation
+        run: node scripts/smoke-production.mjs
+
+  wsl:
+    if: github.event_name != 'schedule'
+    needs: guest-linux
+    name: Windows WSL2 runtime
+    runs-on: windows-latest
+    timeout-minutes: ${{ inputs.release && 22 || 10 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22.24.0'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ inputs.release && 'release-linux-x64' || 'gondolin-WSL2' }}
+          path: ${{ runner.temp }}/unswitch-guest
+      - name: Import verified Windows WSL2 runtime rootfs
+        timeout-minutes: 4
+        run: node scripts/ci-wsl.mjs import
+      - name: Verify Windows WSL guest source parity and procps
+        timeout-minutes: 2
+        run: node scripts/ci-wsl.mjs verify
+      - name: Boot the packaged guest and use the policy channel
+        timeout-minutes: 4
+        run: node scripts/smoke-guest.mjs
+      - if: inputs.release
+        run: npm ci --no-audit --no-fund
+        env:
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+      - name: Download the app archive for managed Windows qualification
+        if: inputs.release
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release-app
+          path: ${{ runner.temp }}/release-app
+      - name: Pair with the staged production app through the managed WSL launcher
+        if: inputs.release
+        timeout-minutes: 8
+        run: node --import tsx scripts/smoke-wsl-release.mjs
+
   test-macos:
     if: github.event_name != 'schedule'
     needs: guest-macos
-    name: macos-latest
-    runs-on: macos-latest
+    name: macOS tests
+    runs-on: ${{ inputs.release && vars.UNSWITCH_RELEASE_MACOS_RUNNER || 'macos-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: '22.22.0'
+          node-version: '22.24.0'
           cache: npm
-      - run: npm ci
+      - run: npm ci --no-audit --no-fund
         env:
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: qemu-macOS
-          path: ${{ runner.temp }}/qemu
-      - run: mkdir -p packaging/qemu/build && tar -xzf "$RUNNER_TEMP/qemu/qemu.tgz" -C packaging/qemu/build
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: gondolin-macOS
-          path: ${{ runner.temp }}/unswitch-guest
-      - run: mkdir -p server/guest/build && tar -xzf "$RUNNER_TEMP/unswitch-guest/guest.tgz" -C server/guest/build
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: disclosure-reviewer-macOS
-          path: ${{ runner.temp }}/unswitch-reviewer
-      - run: mkdir -p server/disclosure/build && tar -xzf "$RUNNER_TEMP/unswitch-reviewer/reviewer.tgz" -C server/disclosure/build
-      - run: npm audit --audit-level=high
-      - name: Files the app starts from are committed
-        run: sh scripts/check-committed-files.sh
-      - name: Check packaging shell scripts syntax
-        run: |
-          sh -n install.sh .githooks/pre-commit .githooks/pre-push scripts/check-committed-files.sh packaging/windows/wsl-controller packaging/windows/unswitch-wsl-start
-          bash -n install.sh packaging/linux/install-icon.sh packaging/mac/bundle-lib.sh packaging/mac/build.sh packaging/mac/check-minos.sh packaging/mac/install-icon.sh packaging/qemu/build.sh packaging/windows/build-wsl-runtime.sh
+      - uses: ./.github/actions/restore-macos
       - name: Typecheck and verify native macOS Swift sources
         run: |
           swiftc -warnings-as-errors -typecheck -target arm64-apple-macos14.0 plugins/fastforward/native/*.swift
@@ -273,23 +258,38 @@ jobs:
           "$RUNNER_TEMP/check-native-policy"
           swiftc -warnings-as-errors plugins/fastforward/native/RecorderWindowTarget.swift tests/RecorderWindowTargetChecks.swift -o "$RUNNER_TEMP/check-target"
           "$RUNNER_TEMP/check-target"
-      - run: npm run check-locales
-      - run: npm run typecheck
       - name: Verify guest source parity
         run: node --input-type=module -e "import {verifyGuestBundle} from './server/guest/verify-bundle.mjs'; verifyGuestBundle('server/guest/build/'+process.platform+'-'+process.arch)"
       - name: Boot the packaged guest and use the policy channel
         env:
           TSX_DISABLE_CACHE: "1"
-          UNSWITCH_CI_ALLOW_NO_HVF: "1"
+          UNSWITCH_CI_ALLOW_NO_HVF: ${{ inputs.release && '0' || '1' }}
         run: node --import tsx scripts/smoke-guest.mjs
       - name: Run the full test suite
         timeout-minutes: 25
         env:
-          UNSWITCH_CI_ALLOW_NO_HVF: "1"
+          UNSWITCH_CI_ALLOW_NO_HVF: ${{ inputs.release && '0' || '1' }}
         run: npm test
       - run: npm run build
       - name: Start the production runtime with kernel isolation
         run: node scripts/smoke-production.mjs
+
+  package-macos:
+    if: github.event_name != 'schedule'
+    needs: guest-macos
+    name: macOS packaging
+    runs-on: ${{ inputs.release && vars.UNSWITCH_RELEASE_MACOS_RUNNER || 'macos-latest' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22.24.0'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+        env:
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+      - uses: ./.github/actions/restore-macos
       - name: Restore macOS local-llm server cache
         id: local-llm-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -329,7 +329,7 @@ jobs:
         env:
           BUNDLE_VOICE_MODELS: "0"
           REUSE_PREBUILT_HELPERS: "1"
-          UNSWITCH_CI_ALLOW_NO_HVF: "1"
+          UNSWITCH_CI_ALLOW_NO_HVF: ${{ inputs.release && '0' || '1' }}
         run: |
           node packaging/qemu/verify-bundle.mjs packaging/qemu/build/qemu
           packaging/mac/build.sh
@@ -343,3 +343,48 @@ jobs:
           entitlements="$(codesign -d --entitlements - "$RES/runtime/node" 2>&1)"
           printf '%s\n' "$entitlements" | grep -q 'com.apple.security.cs.allow-jit'
           ! printf '%s\n' "$entitlements" | grep -q 'com.apple.security.cs.allow-unsigned-executable-memory'
+
+  # Keep the protected check names while letting each leg be retried independently.
+  windows:
+    if: always() && github.event_name != 'schedule'
+    name: windows-latest
+    needs: [guest-linux, test-windows, wsl]
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "$BUILD" = success && test "$TESTS" = success && test "$RUNTIME" = success
+        env:
+          BUILD: ${{ needs.guest-linux.result }}
+          TESTS: ${{ needs.test-windows.result }}
+          RUNTIME: ${{ needs.wsl.result }}
+
+  macos:
+    if: always() && github.event_name != 'schedule'
+    name: macos-latest
+    needs: [guest-macos, test-macos, package-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "$BUILD" = success && test "$TESTS" = success && test "$PACKAGE" = success
+        env:
+          BUILD: ${{ needs.guest-macos.result }}
+          TESTS: ${{ needs.test-macos.result }}
+          PACKAGE: ${{ needs.package-macos.result }}
+
+  verdict:
+    name: CI verdict
+    if: always() && github.event_name != 'schedule'
+    needs: [secrets, static-analysis, guest-linux, guest-macos, test-linux, test-windows, wsl, test-macos, package-macos, windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every CI and release check to have succeeded
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        shell: node {0}
+        run: |
+          const jobs = JSON.parse(process.env.RESULTS);
+          const required = ["secrets", "static-analysis", "guest-linux", "guest-macos", "test-linux",
+            "test-windows", "wsl", "test-macos", "package-macos", "windows", "macos"];
+          const failed = required.filter(name => jobs[name]?.result !== "success");
+          if (failed.length || Object.keys(jobs).length !== required.length) {
+            console.error("Unexpected job list or unsuccessful CI dependencies", failed);
+            process.exit(1);
+          }

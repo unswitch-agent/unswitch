@@ -9,12 +9,11 @@ import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 
 const launcher = pathToFileURL(path.resolve("server/guest/launch.ts"));
-const { launchGuest } = await import(launcher.href);
 const data = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-smoke-"));
 const child = process.platform === "win32"
   ? spawn(path.join(process.env.SystemRoot || "C:\\Windows", "System32", "wsl.exe"),
     ["-d", "Unswitch", "-u", "unswitch", "--exec", "/usr/local/libexec/unswitch-gondolin", "--run"], { stdio: "pipe" })
-  : launchGuest(data);
+  : (await import(launcher.href)).launchGuest(data);
 let stderr = "";
 child.stderr.on("data", chunk => {
   const text = String(chunk);
@@ -22,7 +21,11 @@ child.stderr.on("data", chunk => {
   process.stderr.write(text);
 });
 const closed = once(child, "close");
-const timer = setTimeout(() => child.stdin.end(), 180_000);
+const timer = setTimeout(() => {
+  console.error("Guest smoke test exceeded 180s");
+  child.kill("SIGKILL");
+  process.exitCode = 1;
+}, 180_000);
 const send = frame => child.stdin.write("C" + JSON.stringify(frame) + "\n");
 let requests = 0;
 let executed = false;
@@ -70,7 +73,7 @@ try {
   }
 } finally {
   child.stdin.end();
-  clearTimeout(timer);
   await closed;
+  clearTimeout(timer);
   fs.rmSync(data, { recursive: true, force: true });
 }

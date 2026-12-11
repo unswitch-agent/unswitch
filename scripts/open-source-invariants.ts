@@ -27,7 +27,7 @@ function joinRoutePath(prefix: string, subPath: string): string {
   return `${cleanPrefix}${cleanSub}`.replace(/\/+/g, "/");
 }
 
-function collectMountedApiRoutes(rootDir: string): Set<string> {
+function collectDeclaredApiRoutes(rootDir: string): Set<string> {
   const mounted = new Set<string>();
   const ROUTE_DECL_RE = /\.(get|post|put|patch|delete)\(\s*["']([^"']+)["']/g;
 
@@ -67,7 +67,7 @@ function collectMountedApiRoutes(rootDir: string): Set<string> {
 
 /**
  * Verifies every `revokeEndpoint` declared in `CONSENT_REGISTRY` and `DISCLOSURE_TRUST_OWNERS`
- * corresponds to an actually mounted Hono route with matching HTTP method and path.
+ * has a matching declaration. The composed router is checked in the consent route test.
  */
 export function checkConsentRegistryRevokeEndpoints(rootDir: string): OpenSourceViolation[] {
   const violations: OpenSourceViolation[] = [];
@@ -78,8 +78,7 @@ export function checkConsentRegistryRevokeEndpoints(rootDir: string): OpenSource
     return violations;
   }
 
-  const mounted = collectMountedApiRoutes(rootDir);
-  if (mounted.size === 0) return violations;
+  const declared = collectDeclaredApiRoutes(rootDir);
 
   const entries: Array<[string, string]> = [
     ...Object.entries(CONSENT_REGISTRY).map(([k, v]): [string, string] => [`CONSENT_REGISTRY.${k}`, v.revokeEndpoint]),
@@ -87,11 +86,11 @@ export function checkConsentRegistryRevokeEndpoints(rootDir: string): OpenSource
   ];
 
   for (const [label, endpoint] of entries) {
-    if (!mounted.has(endpoint)) {
+    if (!declared.has(endpoint)) {
       violations.push({
         rule: "consent-registry-coherence",
         file: "shared/consent-registry.ts",
-        message: `${label}.revokeEndpoint "${endpoint}" does not match any mounted HTTP route.`,
+        message: `${label}.revokeEndpoint "${endpoint}" does not match any declared HTTP route.`,
       });
     }
   }

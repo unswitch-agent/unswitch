@@ -40,6 +40,11 @@ describe("Cross-OS install, WSL vault handoff, and update-check server support",
       const resolved = resolveMasterKey(tmp, { stdinKey: Buffer.from(keyHex, "hex"), platform: "linux" });
       assert.equal(resolved.key.toString("hex"), keyHex);
       assert.equal(resolved.status.backend, "env");
+      const viaWindows = resolveMasterKey(tmp, {
+        stdinKey: Buffer.from(keyHex, "hex"), platform: "linux", stdinSource: "windows-dpapi",
+      });
+      assert.equal(viaWindows.status.backend, "windows-dpapi");
+      assert.equal(viaWindows.key.equals(resolved.key), true);
       assert.throws(
         () => resolveMasterKey(tmp, { stdinKey: Buffer.from(keyHex, "hex"), platform: "darwin" }),
         /Keychain/,

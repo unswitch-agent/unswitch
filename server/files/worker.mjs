@@ -1,8 +1,8 @@
 // File helper. This is the only code that opens files on the assistant's behalf.
 //
 // It runs as its own process confined by the OS sandbox (macOS Seatbelt or Linux Bubblewrap),
-// with no network access and no secrets in its environment. Every open uses O_NOFOLLOW (where
-// O_NOFOLLOW (where supported) and shares the canonical path, .git, and secret-file rules from
+// with no network access and no secrets in its environment. Every open uses O_NOFOLLOW
+// where supported and shares the canonical path, .git, and secret-file rules from
 // `server/files/rules.mjs` as a second lock. Plain JavaScript with no external dependencies.
 
 import { spawnSync } from "node:child_process";
@@ -658,7 +658,7 @@ const ops = {
     atomicWriteFile(file, payload, existing.exists ? existing.mode & 0o777 : 0o644, snapshot);
     let modified = Date.now();
     try { modified = Math.round(fs.lstatSync(file).mtimeMs); } catch { /* best-effort */ }
-    return { path: file, bytes, created: !existing.exists, modified };
+    return { path: file, bytes, created: !existing.exists, modified, ...(config.builtinNotes && { identity: entryIdentity(file) }) };
   },
 
   edit({ path: target, edits, expected }) {
@@ -667,7 +667,7 @@ const ops = {
     return { path: file, bytes: payload.byteLength, replacements: edits.length };
   },
 
-  mkdir({ path: target }) {
+  mkdir({ path: target, parents = true }) {
     const dir = check(target, "write");
     requireChange(dir, { operation: "mkdir", directory: true });
     try {
@@ -677,9 +677,9 @@ const ops = {
     } catch (err) {
       if (err && err.code !== "ENOENT") throw err;
     }
-    fs.mkdirSync(dir, { recursive: true });
+    fs.mkdirSync(dir, { recursive: parents !== false });
     check(dir, "write");
-    return { path: dir, created: true };
+    return { path: dir, created: true, ...(config.builtinNotes && { identity: entryIdentity(dir) }) };
   },
 
   rename({ from, to, expected, requireMarkdown = false }) {
@@ -793,17 +793,18 @@ if (config.probe) {
     try {
       const res = spawnSync(process.execPath, ["-v"], { stdio: "pipe", timeout: 3000 });
       if (res.error) return { forked: false, code: res.error.code };
-      return { forked: res.status === 0 };
+      return { forked: true }; // Any child exit proves that spawning succeeded.
     } catch (err) {
       return { forked: false, code: err && err.code };
     }
   };
   ops.probeNet = async () => {
+    if (process.platform === "linux") return { namespace: fs.readlinkSync("/proc/self/ns/net") };
     return new Promise((resolve) => {
-      const sock = net.createConnection({ host: "192.0.2.1", port: 80 });
+      const sock = net.createConnection({ host: "127.0.0.1", port: 9 });
       const timer = setTimeout(() => {
         sock.destroy();
-        resolve({ allowed: true, code: "ETIMEDOUT" });
+        resolve({ code: "ETIMEDOUT" });
       }, 1500);
       sock.once("connect", () => {
         clearTimeout(timer);

@@ -15,7 +15,7 @@ import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { BRAND, SUPPORTED_LOCALES, type Locale } from "../../shared/brand.ts";
-import { BACKGROUND_MODEL_TIERS, MAX_IMPORT_ZIP_BYTES, PROMPT_CACHE_RETENTIONS, THINKING_EFFORTS, type DataImportResponse } from "../../shared/types.ts";
+import { BACKGROUND_MODEL_TIERS, MAX_IMPORT_ZIP_BYTES, PROMPT_CACHE_RETENTIONS, THINKING_EFFORTS, type DataImportResponse, type ResetWarning } from "../../shared/types.ts";
 import { readBoundedStream } from "../connectors/bounded-http.ts";
 import { DataTransferError, exportUserDataZip, importUserDataZip } from "../store/data-transfer.ts";
 import { clearConnections, signOutConnect } from "../connectors/composio/index.ts";
@@ -40,7 +40,9 @@ import { oneOf, optionalJsonObject, parseJsonObject, personalityFields, PRESETS,
 const uid = LOCAL_USER;
 const LOCALE_CODES = SUPPORTED_LOCALES.map((l) => l.code) as readonly Locale[];
 let pendingResetBroadcast: ReturnType<typeof setTimeout> | null = null;
-let importInFlight = false;
+// An export must never snapshot Notes midway through a restore or its rollback.
+let transferInFlight = false;
+const transferBusy = "Another import or export is already in progress. Try again when it finishes.";
 
 export const settingsRoutes = new Hono();
 
@@ -155,7 +157,17 @@ settingsRoutes.put("/personality", async (c) => {
 
 // POST, so it requires a signed v2 proof header and cannot be reached by following a link (a reply can contain one).
 settingsRoutes.post("/export", async (c) => {
-  const { zip } = await exportUserDataZip(uid);
+  if (transferInFlight) return c.json({ error: transferBusy }, 409);
+  transferInFlight = true;
+  let zip: Buffer;
+  try {
+    ({ zip } = await exportUserDataZip(uid));
+  } catch (err) {
+    if (err instanceof DataTransferError) return c.json({ error: err.message }, err.status);
+    throw err;
+  } finally {
+    transferInFlight = false;
+  }
   return c.body(new Uint8Array(zip), 200, {
     "Content-Type": "application/zip",
     "Content-Disposition": `attachment; filename="${BRAND.id}-export.zip"`,
@@ -166,12 +178,12 @@ settingsRoutes.post("/export", async (c) => {
 
 settingsRoutes.post("/import", async (c) => {
   if (isResetting()) return c.json({ error: "Reset is in progress. Try again when it finishes." }, 409);
-  if (importInFlight) return c.json({ error: "Another import is already in progress. Try again when it finishes." }, 409);
+  if (transferInFlight) return c.json({ error: transferBusy }, 409);
   const declared = Number(c.req.header("content-length") ?? "");
   if (Number.isFinite(declared) && declared > MAX_IMPORT_ZIP_BYTES) {
     return c.json({ error: "Import archive exceeds the 512 MiB limit." }, 413);
   }
-  importInFlight = true;
+  transferInFlight = true;
   try {
     const data = await readBoundedStream(c.req.raw.body, MAX_IMPORT_ZIP_BYTES, {
       idleTimeoutMs: 30_000,
@@ -190,7 +202,7 @@ settingsRoutes.post("/import", async (c) => {
     }
     throw err;
   } finally {
-    importInFlight = false;
+    transferInFlight = false;
   }
 });
 
@@ -270,14 +282,21 @@ settingsRoutes.post("/reset", async (c) => {
       throw err;
     }
 
-    const warnings: string[] = [];
-    await notifyPluginsReset({ forgetKeys });
+    const warnings = new Set<ResetWarning>();
+    // Credential and permission withdrawal above must succeed. For local stores, continue
+    // independent cleanup even if one fails and retain the affected categories for recovery.
+    const clean = async (area: ResetWarning, remove: () => unknown) => {
+      try {
+        if (await remove() === false) warnings.add(area);
+      } catch {
+        warnings.add(area);
+      }
+    };
+    await clean("plugins", () => notifyPluginsReset({ forgetKeys }));
     await forgetAllClaudeSessions(forgetKeys);
-    if (!(await clearBuiltInNotesDirAsync())) {
-      warnings.push("Some protected files in built-in Notes could not be removed.");
-    }
-    removeChatFiles();
-    resetUser(uid);
+    await clean("notes", clearBuiltInNotesDirAsync);
+    await clean("files", removeChatFiles);
+    const fresh = resetUser(uid);
     const authoritativeWeb = await getBrokerClient().call<WebPolicyState>("web.initialize", {
       apps: installedWebConnectors(user(uid).connections).map(c => c.app),
     }).catch(() => undefined);
@@ -286,17 +305,14 @@ settingsRoutes.post("/reset", async (c) => {
     // Stop any run that could have raced right before resetUser incremented the generation.
     stopAllRuns(uid);
     resetFileHelper();
-    clearRunFiles();
-    removeStateBackups();
-    await getBrokerClient().call("vault.resetDeviceId", {}).catch(() => {
-      warnings.push("Could not reset the local device identifier.");
-    });
-    await getBrokerClient().call("logs.clear", {}).catch(() => {
-      warnings.push("Could not clear runtime log files.");
-    });
-    rmSync(join(DATA_DIR, "device-id"), { force: true });
-    clearContextArchive();
-    await dropMemoryIndex(uid);
+    await clean("sessions", clearRunFiles);
+    await clean("backups", removeStateBackups);
+    await clean("device", () => getBrokerClient().call("vault.resetDeviceId", {}));
+    await clean("logs", () => getBrokerClient().call("logs.clear", {}));
+    await clean("device", () => rmSync(join(DATA_DIR, "device-id"), { force: true }));
+    await clean("archive", clearContextArchive);
+    await clean("index", () => dropMemoryIndex(uid));
+    if (warnings.size) fresh.resetWarnings = [...warnings];
     flush();
     // Starting over signs out every other browser; the one that asked stays signed in.
     await clearPairingTokens();
@@ -312,7 +328,7 @@ settingsRoutes.post("/reset", async (c) => {
       }
     }, 50);
     pendingResetBroadcast.unref();
-    return c.json(warnings.length ? { ...data, warnings } : data);
+    return c.json(data);
   } finally {
     if (ownResetFlag) setResetting(false);
   }

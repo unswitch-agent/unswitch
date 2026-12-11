@@ -310,7 +310,7 @@ test("FastForwardSettingsPanel shows guided macOS setup, never mislabels install
 });
 
 test("FastForwardSettingsPanel renders cleanly in pt-BR on narrow mobile viewport (360px)", async (t) => {
-  const { window, cleanup } = setupDom(360);
+  const { cleanup } = setupDom(360);
   const { createRoot } = await import("react-dom/client");
   const { Tooltip } = await import("radix-ui");
   const { useApp } = await import("../src/lib/store.ts");
@@ -346,7 +346,6 @@ test("FastForwardSettingsPanel renders cleanly in pt-BR on narrow mobile viewpor
   assert.match(container.textContent ?? "", /Mostrar Unswitch\.app/);
   assert.match(container.textContent ?? "", /Testar atalho/);
   assert.doesNotMatch(container.textContent ?? "", /Não encontrado/);
-  void window;
 });
 
 test("FastForwardSettingsPanel auto-prompts missing macOS permissions when enabling Computer Use (en & pt-BR on 360px)", async (t) => {
@@ -469,7 +468,7 @@ test("FastForwardSettingsPanel auto-prompts missing macOS permissions when enabl
     cuSwitchEn().click();
   });
   await flushUi();
-  resetStore(useApp, "pt-BR");
+  await act(async () => resetStore(useApp, "pt-BR"));
   settingsMode = "enable-all-missing";
   await flushUi();
   const cuSwitchPt = container.querySelector('button[role="switch"][aria-label="Uso do Computador"]');

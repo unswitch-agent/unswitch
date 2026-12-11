@@ -39,9 +39,10 @@ import {
   type VisualRenderElement,
   type VisualSpec,
 } from "../../shared/types.ts";
+import { DataTransferError } from "./data-transfer-limits.ts";
 import { knownModel } from "../core/providers.ts";
 import { oneOf, personalityFields } from "../routes/validation.ts";
-import { messagesForStorage, newId, transcriptForDisk, type UserState } from "./db.ts";
+import { clearReviewPayload, newId, transcriptForDisk, type UserState } from "./db.ts";
 
 const PROJECT_TINTS: readonly Project["tint"][] = ["indigo", "clay", "sage", "sand", "plum"];
 const ARTIFACT_KINDS: readonly ArtifactKind[] = ["document", "spreadsheet", "presentation", "audio", "visual", "file"];
@@ -54,14 +55,6 @@ const VISUAL_HUE_SET = new Set<string>(VISUAL_HUES);
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,80}$/;
 export const ARTIFACT_ID_RE = /^art_[a-f0-9]{16}$/;
 const MIME_RE = /^[\w.+-]+\/[\w.+-]+$/;
-
-const MAX_PROJECTS = 500;
-const MAX_CHATS = 5_000;
-const MAX_MESSAGES_PER_CHAT = 5_000;
-const MAX_PARTS_PER_MESSAGE = 200;
-const MAX_TRANSCRIPT_ENTRIES = 10_000;
-const MAX_ARTIFACTS = 5_000;
-const MAX_TEXT_CHARS = 500_000;
 
 export function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -124,30 +117,17 @@ export function exportChat(c: Chat): Chat {
   };
 }
 
-export function exportMessagesMap(messages: UserState["messages"]): UserState["messages"] {
-  const stored = messagesForStorage(messages);
-  const out: UserState["messages"] = {};
-  for (const [chatId, list] of Object.entries(stored)) {
-    out[chatId] = list.map((msg) => ({
-      ...msg,
-      parts: msg.parts?.map((part) => {
-        if (part.type !== "approval" || !part.previews) return part;
-        const { previews: _previews, ...rest } = part;
-        return rest;
-      }),
-    }));
-  }
-  return out;
-}
+export { messagesForStorage as exportMessagesMap } from "./db.ts";
 
 export function exportTranscriptsMap(
   chats: readonly Chat[],
   transcripts: UserState["transcripts"],
+  messages?: UserState["messages"],
 ): Record<string, unknown[]> {
   const out: Record<string, unknown[]> = {};
   for (const chat of chats) {
     const raw = transcripts[chat.id];
-    if (Array.isArray(raw)) out[chat.id] = transcriptForDisk(raw);
+    if (Array.isArray(raw)) out[chat.id] = transcriptForDisk(raw, messages?.[chat.id]);
   }
   return out;
 }
@@ -291,10 +271,10 @@ export function planProjectImports(
   const added: Project[] = [];
   let skipped = 0;
 
-  const list = Array.isArray(rawProjects) ? rawProjects.slice(0, MAX_PROJECTS) : [];
+  const list = Array.isArray(rawProjects) ? rawProjects : [];
   for (const rawItem of list) {
     const rec = asRecord(rawItem);
-    if (!rec) continue;
+    if (!rec) throw new DataTransferError("The archive contains an invalid project.");
     const oldId = typeof rec.id === "string" ? rec.id : "";
     if (oldId && existingIds.has(oldId)) {
       projectIdMap.set(oldId, oldId);
@@ -302,7 +282,7 @@ export function planProjectImports(
       continue;
     }
     const name = safeCleanLine(rec.name, 60);
-    if (!name) continue;
+    if (!name) throw new DataTransferError("The archive contains an unnamed project.");
     const id = oldId && SAFE_ID_RE.test(oldId) && !existingIds.has(oldId) ? oldId : newId("prj");
     existingIds.add(id);
     if (oldId) projectIdMap.set(oldId, id);
@@ -345,10 +325,10 @@ export function planChatImports(
   const added: { oldId: string; chat: Chat }[] = [];
   let skipped = 0;
 
-  const list = Array.isArray(rawChats) ? rawChats.slice(0, MAX_CHATS) : [];
+  const list = Array.isArray(rawChats) ? rawChats : [];
   for (const rawItem of list) {
     const rec = asRecord(rawItem);
-    if (!rec) continue;
+    if (!rec) throw new DataTransferError("The archive contains an invalid chat.");
     const oldId = typeof rec.id === "string" ? rec.id : "";
     if (oldId && existingIds.has(oldId)) {
       chatIdMap.set(oldId, oldId);
@@ -362,6 +342,9 @@ export function planChatImports(
     const rawProjectId = typeof rec.projectId === "string" ? rec.projectId : null;
     const mappedProject = rawProjectId ? (projectIdMap.get(rawProjectId) ?? rawProjectId) : null;
     const projectId = mappedProject && validProjectIds.has(mappedProject) ? mappedProject : null;
+    if (rec.projectId != null && !projectId) {
+      throw new DataTransferError("An imported chat has no matching project.", 422);
+    }
     const model = rec.model === null || rec.model === undefined ? null : (knownModel(rec.model) ?? null);
     const thinkingEffort =
       rec.thinkingEffort === null || rec.thinkingEffort === undefined
@@ -399,7 +382,7 @@ function sanitizeAttachment(raw: unknown, artifactIdMap: ReadonlyMap<string, str
   const name = safeCleanLine(rec.name, 200, "file");
   const size = typeof rec.size === "number" && Number.isFinite(rec.size) && rec.size >= 0 ? Math.round(rec.size) : 0;
   const mime = typeof rec.mime === "string" && MIME_RE.test(rec.mime) ? rec.mime : "application/octet-stream";
-  const text = typeof rec.text === "string" ? rec.text.slice(0, 60_000) : undefined;
+  const text = typeof rec.text === "string" ? rec.text : undefined;
   return { id: mappedId, name, size, mime, ...(text !== undefined ? { text } : {}) };
 }
 
@@ -451,7 +434,7 @@ function sanitizePart(
   switch (rec.type) {
     case "text":
       if (typeof rec.text !== "string") return null;
-      return { type: "text", id, text: rec.text.slice(0, MAX_TEXT_CHARS) } satisfies TextPart;
+      return { type: "text", id, text: rec.text } satisfies TextPart;
 
     case "activity": {
       const rawStatus = oneOf(rec.status, ACTIVITY_STATUSES) ?? "done";
@@ -495,8 +478,9 @@ function sanitizePart(
         id,
         memoryId: safeCleanLine(rec.memoryId, 80, id),
         ...(typeof rec.suggestionId === "string" ? { suggestionId: rec.suggestionId.slice(0, 80) } : {}),
-        text: safeString(rec.text, 600),
-        scope: projectId ? "project" : "personal",
+        text: status === "removed" ? "" : safeString(rec.text, 600),
+        // A historical receipt can outlive its project. Keep its original scope.
+        scope,
         ...(projectId ? { projectId } : {}),
         ...(kind ? { kind } : {}),
         ...(rec.always === true ? { always: true } : {}),
@@ -527,11 +511,11 @@ function sanitizePart(
         title: safeCleanLine(rec.title, 200, "Approval"),
         ...(typeof rec.account === "string" ? { account: rec.account.slice(0, 160) } : {}),
         fields,
-        // Never restore live model-provider bodies/details or previews from an archive.
-        ...(app !== "model-provider" && typeof rec.body === "string" ? { body: rec.body.slice(0, 4000) } : {}),
-        ...(app !== "model-provider" && typeof rec.details === "string" ? { details: rec.details.slice(0, 8000) } : {}),
+        ...(typeof rec.body === "string" ? { body: rec.body.slice(0, 4000) } : {}),
+        ...(typeof rec.details === "string" ? { details: rec.details.slice(0, 8000) } : {}),
         status,
       };
+      clearReviewPayload(part);
       return part;
     }
 
@@ -576,17 +560,18 @@ export function sanitizeMessagesForChat(
   if (!Array.isArray(rawList)) return [];
   const now = Date.now();
   const out: ChatMessage[] = [];
-  for (const rawItem of rawList.slice(0, MAX_MESSAGES_PER_CHAT)) {
+  for (const rawItem of rawList) {
     const rec = asRecord(rawItem);
-    if (!rec || (rec.role !== "user" && rec.role !== "assistant")) continue;
+    if (!rec || (rec.role !== "user" && rec.role !== "assistant")) {
+      throw new DataTransferError("The archive contains an invalid chat message.");
+    }
     const id = typeof rec.id === "string" && rec.id.trim() ? rec.id.slice(0, 80) : newId("msg");
     const createdAt = safeTimestamp(rec.createdAt, now);
     const attachments = Array.isArray(rec.attachments)
-      ? rec.attachments.slice(0, 20).map((a) => sanitizeAttachment(a, artifactIdMap)).filter((a): a is Attachment => a !== null)
+      ? rec.attachments.map((a) => sanitizeAttachment(a, artifactIdMap)).filter((a): a is Attachment => a !== null)
       : undefined;
     const parts = Array.isArray(rec.parts)
       ? rec.parts
-          .slice(0, MAX_PARTS_PER_MESSAGE)
           .map((p) => sanitizePart(p, artifactIdMap, projectIdMap, validProjectIds))
           .filter((p): p is Part => p !== null)
       : undefined;
@@ -610,7 +595,7 @@ export function sanitizeMessagesForChat(
       chatId,
       role: rec.role,
       createdAt,
-      ...(typeof rec.text === "string" ? { text: rec.text.slice(0, MAX_TEXT_CHARS) } : {}),
+      ...(typeof rec.text === "string" ? { text: rec.text } : {}),
       ...(attachments?.length ? { attachments } : {}),
       ...(rec.viaVoice === true ? { viaVoice: true } : {}),
       ...(parts ? { parts } : {}),
@@ -623,16 +608,14 @@ export function sanitizeMessagesForChat(
   return out;
 }
 
-export function sanitizeTranscript(rawList: unknown): unknown[] {
+export function sanitizeTranscript(rawList: unknown, messages?: readonly ChatMessage[]): unknown[] {
   if (!Array.isArray(rawList)) return [];
   const validRoles = new Set(["user", "assistant", "toolResult"]);
-  const filtered = rawList
-    .slice(0, MAX_TRANSCRIPT_ENTRIES)
-    .filter((entry) => {
-      const rec = asRecord(entry);
-      return rec !== null && typeof rec.role === "string" && validRoles.has(rec.role);
-    });
-  return transcriptForDisk(filtered);
+  const filtered = rawList.filter((entry) => {
+    const rec = asRecord(entry);
+    return rec !== null && typeof rec.role === "string" && validRoles.has(rec.role);
+  });
+  return transcriptForDisk(filtered, messages);
 }
 
 function sanitizeVisualSpec(raw: unknown): VisualSpec | undefined {
@@ -713,14 +696,14 @@ export function sanitizeArtifactStructure(
         }
       : undefined;
 
-  const markdown = typeof rec.markdown === "string" ? rec.markdown.slice(0, MAX_TEXT_CHARS) : undefined;
+  const markdown = typeof rec.markdown === "string" ? rec.markdown : undefined;
   const columns = Array.isArray(rec.columns)
-    ? rec.columns.slice(0, 200).map((c) => safeString(c, 500))
+    ? rec.columns.map((c) => typeof c === "string" ? c : "")
     : undefined;
   const rows = Array.isArray(rec.rows)
-    ? rec.rows.slice(0, 10_000).map((row) => (Array.isArray(row) ? row.slice(0, 200).map((cell) => safeString(cell, 2000)) : []))
+    ? rec.rows.map((row) => (Array.isArray(row) ? row.map((cell) => typeof cell === "string" ? cell : "") : []))
     : undefined;
-  const slides = Array.isArray(rec.slides) ? (rec.slides.slice(0, 200) as Slide[]) : undefined;
+  const slides = Array.isArray(rec.slides) ? (rec.slides as Slide[]) : undefined;
   const presentation = asRecord(rec.presentation) ? (rec.presentation as PresentationMeta) : undefined;
   const visual = sanitizeVisualSpec(rec.visual);
 
@@ -728,10 +711,10 @@ export function sanitizeArtifactStructure(
   const rawAudio = asRecord(rec.audio);
   if (kind === "audio" && rawAudio && opts.audioBytes) {
     const transcript = Array.isArray(rawAudio.transcript)
-      ? rawAudio.transcript.slice(0, 2000).flatMap((entry) => {
+      ? rawAudio.transcript.flatMap((entry) => {
           const er = asRecord(entry);
           if (!er || typeof er.speaker !== "string" || typeof er.text !== "string") return [];
-          return [{ speaker: er.speaker.slice(0, 80), text: er.text.slice(0, 10_000) }];
+          return [{ speaker: er.speaker, text: er.text }];
         })
       : [];
     const seconds = typeof rawAudio.seconds === "number" && Number.isFinite(rawAudio.seconds) && rawAudio.seconds >= 0
@@ -772,5 +755,3 @@ export function sanitizeArtifactStructure(
     ...(visual ? { visual } : {}),
   };
 }
-
-export const EXPORT_MAX_ARTIFACTS = MAX_ARTIFACTS;

@@ -207,6 +207,17 @@ export async function dispatchDesktopAndPermissionsRpc(
     }
     case "permissions.folders":
       return { handled: true, result: deps.hostPermissions.folderModes() };
+    case "permissions.restrictSharedFolders": {
+      if (!Array.isArray(params.folders)) throw new Error("Invalid shared folder policy.");
+      const folders = params.folders.map((item: unknown) => {
+        if (!item || typeof item !== "object" || !("path" in item) || typeof item.path !== "string" ||
+            !("mode" in item) || (item.mode !== "read" && item.mode !== "write")) {
+          throw new Error("Invalid shared folder policy.");
+        }
+        return { path: item.path, mode: item.mode } as const;
+      });
+      return { handled: true, result: await deps.hostPermissions.restrictSharedFolders(folders) };
+    }
     case "permissions.capabilities": {
       if (!Object.keys(params).length) return { handled: true, result: deps.effectiveCapabilities() };
       const desktop = params.desktop as Partial<DesktopSettings> | undefined;

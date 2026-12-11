@@ -31,6 +31,8 @@ export interface EventSlice {
   status: "loading" | "ready" | "offline" | "locked";
   chats: Chat[];
   projects: Project[];
+  replaceProjects: (projects: Project[]) => void;
+  removeChat: (id: string) => void;
   messages: Record<string, ChatMessage[]>;
   connections: Connection[];
   otherApps: OtherApp[];
@@ -134,14 +136,11 @@ export function applyServerEvent(event: ServerEvent, set: Setter, get: Getter): 
       });
       return;
     case "projects":
-      set({ projects: event.projects });
+      get().replaceProjects(event.projects);
       return;
     case "chat.removed":
-      bumpChatEvent(event.chatId);
-      set((s) => {
-        const { [event.chatId]: _gone, ...messages } = s.messages;
-        return { chats: s.chats.filter((c) => c.id !== event.chatId), messages };
-      });
+      chatEventSeq.delete(event.chatId);
+      get().removeChat(event.chatId);
       return;
     case "message.upsert":
       bumpChatEvent(event.chatId);
@@ -244,6 +243,7 @@ function clearReconnectTimer(): void {
 /** Immediately tears down the live SSE stream, pending reconnect timers, and lifecycle listeners (e.g. on logout/lock). */
 export function disconnectEvents(): void {
   ++connectAttempt;
+  chatEventSeq.clear();
   clearReconnectTimer();
   pageLifecycle?.abort();
   pageLifecycle = undefined;
@@ -297,7 +297,6 @@ export function connectEvents(opts: { set: Setter; get: Getter; onResync: () => 
 function openStream(opts: { set: Setter; get: Getter; onResync: () => Promise<void>; onLocked: () => void }, ticket: string, attempt: number): void {
   if (opts.get().status === "locked") return;
   const lock = () => opts.onLocked();
-  let opened = opts.get().status === "offline";
   const source = new EventSource(`/api/events?ticket=${encodeURIComponent(ticket)}`);
   activeSource = source;
 
@@ -312,8 +311,8 @@ function openStream(opts: { set: Setter; get: Getter; onResync: () => Promise<vo
 
   source.onopen = () => {
     if (activeSource !== source || attempt !== connectAttempt || opts.get().status === "locked") return;
-    if (opened || opts.get().status === "offline") void opts.onResync();
-    opened = true;
+    // The initial bootstrap also predates the subscription and can miss changes.
+    void opts.onResync();
   };
 
   source.onerror = () => {

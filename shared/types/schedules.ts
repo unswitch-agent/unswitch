@@ -42,6 +42,8 @@ export interface ScheduledTask {
   privateContext?: boolean;
   externalUntrustedRead?: boolean;
   needsProjectSelection?: boolean;
+  /** Imported work must be explicitly reviewed on this installation before any run. */
+  needsImportReview?: boolean;
   stoppedFor?: ScheduleApproval;
   id: string;
   name: string;

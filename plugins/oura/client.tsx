@@ -3,8 +3,8 @@ import { HealthPermissionsControl } from "@/features/connections/HealthPermissio
 // Oura Ring plugin client settings & guided OAuth 2.0 setup panel.
 // Registers into the plugin UI slot rendered inside SkillDetails.
 
-import { Check, ChevronRight, CircleAlert, CircleCheck, Copy, ExternalLink, KeyRound, RefreshCw, ShieldCheck } from "lucide-react";
-import { useCallback, useId, useState } from "react";
+import { Check, ChevronRight, CircleAlert, CircleCheck, Copy, ExternalLink, KeyRound, ShieldCheck } from "lucide-react";
+import { useId, useState } from "react";
 import { Button, cn, SecretInput, Spinner, TextInput } from "@/design/ui";
 import { useOAuthPolling } from "@/features/connections/useOAuthPolling";
 import { apiRequest } from "@/lib/api";
@@ -13,7 +13,7 @@ import { registerPluginSettings } from "@/lib/pluginUi";
 import { safeExternalUrl } from "@/lib/safeUrl";
 import { attempt, useApp } from "@/lib/store";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
-import { useFocusReload } from "@/lib/useFocusReload";
+import { usePluginStatus } from "@/features/skills/usePluginStatus";
 import type { OuraStatus } from "./types";
 
 const ouraApi = {
@@ -31,8 +31,6 @@ function OuraSettingsPanel() {
   const settings = useApp((s) => s.settings);
   const pluginRecord = useApp((s) => s.plugins.find((p) => p.id === "oura"));
   const enabled = !pluginRecord || pluginRecord.state === "ready";
-  const [status, setStatus] = useState<OuraStatus | null>(null);
-  const [loadError, setLoadError] = useState(false);
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
   const [manualToken, setManualToken] = useState("");
@@ -46,28 +44,13 @@ function OuraSettingsPanel() {
   const clientSecretInputId = useId();
   const manualTokenInputId = useId();
 
-  const fetchStatus = useCallback(async (isActive: () => boolean) => {
-    setLoadError(false);
-    try {
-      const s = await ouraApi.status();
-      if (!isActive()) return;
-      setStatus(s);
-      if (s.clientId) setClientId((prev) => prev || s.clientId || "");
-      if (s.connected) {
-        setPendingAuthUrl(null);
-        setReconfiguring(false);
-      }
-    } catch {
-      if (isActive()) setLoadError(true);
+  const { status, setStatus, fallback } = usePluginStatus(ouraApi.status, [pluginRecord, settings], s => {
+    if (s.clientId) setClientId((prev) => prev || s.clientId || "");
+    if (s.connected) {
+      setPendingAuthUrl(null);
+      setReconfiguring(false);
     }
-  }, []);
-
-  useFocusReload(
-    (isActive) => {
-      void fetchStatus(isActive);
-    },
-    [pluginRecord, settings, fetchStatus],
-  );
+  });
 
   // Reuse bounded OAuth polling (with 6-min timeout) while waiting for Oura consent in the browser tab.
   useOAuthPolling({
@@ -90,24 +73,7 @@ function OuraSettingsPanel() {
     },
   });
 
-  if (!status) {
-    if (loadError) {
-      return (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-sunken/50 px-3.5 py-2.5 text-xs text-ink-2">
-          <span>{t("skills.details.loadFailed")}</span>
-          <Button size="sm" icon={<RefreshCw className="size-3.5" aria-hidden />} onClick={() => void fetchStatus(() => true)}>
-            {t("skills.details.retry")}
-          </Button>
-        </div>
-      );
-    }
-    return (
-      <div className="flex items-center gap-2 py-2 text-xs text-ink-3" role="status" aria-live="polite">
-        <Spinner className="size-4" />
-        <span>{t("common.loading")}</span>
-      </div>
-    );
-  }
+  if (!status) return fallback;
 
   const connected = status.connected;
   const showSetup = !connected || reconfiguring;

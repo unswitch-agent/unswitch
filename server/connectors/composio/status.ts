@@ -32,19 +32,14 @@ import {
   supportsReinitiate,
 } from "./tool-response.ts";
 import { resetObservedOtherAppsForUser } from "./other-apps-status.ts";
-export { DEFAULT_ACCOUNT_LABEL, formatAccountLabel, summarizeAccounts } from "./account-labels.ts";
+export { formatAccountLabel, summarizeAccounts } from "./account-labels.ts";
 export {
-  cleanAlias,
-  type ConnectAppOptions,
   consentLinks,
   extractJsonPayload,
   hasRealError,
   manageArgs,
-  normalizeToolkitKey,
 } from "./tool-response.ts";
 export {
-  type ComposioOtherAppDeps,
-  type ParsedOtherAppDetails,
   checkOtherAppStatus,
   checkOtherAppStatuses,
   clearObservedOtherAppStatus,
