@@ -10,6 +10,7 @@ on:
     paths:
       - 'server/disclosure/**'
       - 'server/models/pinned.mjs'
+      - 'shared/local-model-pins.json'
       - 'server/egress/request.ts'
       - 'server/security/process-sandbox.ts'
       - 'shared/disclosure.ts'
@@ -20,6 +21,7 @@ on:
     paths:
       - 'server/disclosure/**'
       - 'server/models/pinned.mjs'
+      - 'shared/local-model-pins.json'
       - 'server/egress/request.ts'
       - 'server/security/process-sandbox.ts'
       - 'shared/disclosure.ts'
@@ -85,18 +87,43 @@ jobs:
         with:
           path: ${{ runner.temp }}/reviewer.tgz
           key: disclosure-reviewer-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/disclosure/CMakeLists.txt', 'server/disclosure/reviewer.cpp') }}
-      - name: Cache pinned disclosure GGUF weights
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      - name: Read the exact disclosure model pin
+        id: model
+        run: |
+          node --input-type=module <<'NODE' >> "$GITHUB_OUTPUT"
+          import assert from "node:assert/strict";
+          import { PINNED } from "./server/models/pinned.mjs";
+          const model = PINNED["unsloth/Qwen3.5-4B-GGUF"];
+          const hash = model.files["Qwen3.5-4B-Q4_K_M.gguf"].sha256;
+          assert.match(hash, /^[a-f0-9]{64}$/);
+          assert.match(model.revision, /^[a-f0-9]{40}$/);
+          console.log("sha256=" + hash);
+          console.log("revision=" + model.revision);
+          NODE
+      - name: Restore pinned disclosure GGUF weights
+        id: weights
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/disclosure.gguf
-          key: disclosure-gguf-v1-${{ hashFiles('server/models/pinned.mjs') }}
-      - name: Qualify pinned disclosure model in English and Portuguese
+          key: disclosure-gguf-v2-${{ steps.model.outputs.sha256 }}
+      - name: Download missing weights and verify every restored file
+        env:
+          SHA256: ${{ steps.model.outputs.sha256 }}
+          REVISION: ${{ steps.model.outputs.revision }}
         run: |
           set -euo pipefail
-          revision=$(node --input-type=module -e "import { PINNED } from './server/models/pinned.mjs'; console.log(PINNED['unsloth/Qwen3.5-4B-GGUF'].revision)")
-          sha256=$(node --input-type=module -e "import { PINNED } from './server/models/pinned.mjs'; console.log(PINNED['unsloth/Qwen3.5-4B-GGUF'].files['Qwen3.5-4B-Q4_K_M.gguf'].sha256)")
-          if [ ! -f "$RUNNER_TEMP/disclosure.gguf" ]; then
-            curl --fail --location --retry 5 --retry-all-errors --retry-delay 5 "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/$revision/Qwen3.5-4B-Q4_K_M.gguf" -o "$RUNNER_TEMP/disclosure.gguf"
+          file="$RUNNER_TEMP/disclosure.gguf"
+          if [ ! -f "$file" ] || ! echo "$SHA256  $file" | shasum -a 256 -c -; then
+            curl --fail --location --retry 5 --retry-all-errors --retry-delay 5 "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/$REVISION/Qwen3.5-4B-Q4_K_M.gguf" -o "$file.part"
+            echo "$SHA256  $file.part" | shasum -a 256 -c -
+            mv "$file.part" "$file"
           fi
-          echo "$sha256  $RUNNER_TEMP/disclosure.gguf" | shasum -a 256 -c -
-          TSX_DISABLE_CACHE=1 node --import tsx scripts/evaluate-disclosure.ts "$RUNNER_TEMP/disclosure.gguf"
+      - name: Share verified weights only from main
+        if: github.ref == 'refs/heads/main' && steps.weights.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/disclosure.gguf
+          key: ${{ steps.weights.outputs.cache-primary-key }}
+      - name: Qualify pinned disclosure model in English and Portuguese
+        run: TSX_DISABLE_CACHE=1 node --import tsx scripts/evaluate-disclosure.ts "$RUNNER_TEMP/disclosure.gguf"

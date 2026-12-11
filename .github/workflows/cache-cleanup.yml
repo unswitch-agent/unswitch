@@ -1,0 +1,40 @@
+name: Clean closed PR caches
+
+# The default branch owns this job. Never check out a PR with an Actions write token.
+on:
+  schedule:
+    - cron: '41 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  pull-requests: read
+
+concurrency:
+  group: closed-pr-cache-cleanup
+
+jobs:
+  cleanup:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Remove only merge-ref caches belonging to closed pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          # Snapshot all pages before deleting anything. A changing list can skip entries.
+          gh api --paginate "$repo/actions/caches?per_page=100" \
+            --jq '.actions_caches[] | [.ref, .id] | @tsv' > "$RUNNER_TEMP/cache-refs.tsv"
+          while IFS=$'\t' read -r ref id; do
+            [[ "$id" =~ ^[0-9]+$ ]] || continue
+            [[ "$ref" =~ ^refs/pull/([0-9]+)/merge$ ]] || continue
+            number="${BASH_REMATCH[1]}"
+            state=$(gh api "$repo/pulls/$number" --jq .state)
+            if [[ "$state" == closed ]]; then
+              echo "Removing cache $id for closed PR #$number"
+              gh api --method DELETE "$repo/actions/caches/$id"
+            fi
+          done < "$RUNNER_TEMP/cache-refs.tsv"

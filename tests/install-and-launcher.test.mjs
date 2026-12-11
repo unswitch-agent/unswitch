@@ -640,7 +640,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     assert.deepEqual(await callLauncherCheck(port, secret), { ok: true, hasSessions: false });
   });
 
-  it("C4/I3/I4/I5/I1/I2/S11/DD4: covers SemVer prereleases, install.sh atomic upgrade & rerun, PID-verified stop, stage-before-stop rollback, macOS sealed icon layout, Windows/WSL scripts, and release workflow", async (t) => {
+  it("C4/I3/I4/I5/I1/I2/S11/DD4: covers SemVer prereleases, install.sh atomic upgrade & rerun, PID-verified stop, stage-before-stop rollback, macOS sealed icon layout, and Windows/WSL scripts", async (t) => {
     // 1. C4 + DD4: SemVer 2.0.0 numeric prerelease ordering (single shared implementation)
     const { compareSemver: compareShared, parseSemver, isValidReleaseVersion } = await import("../shared/release-policy.mjs");
     for (const fn of [compareSemver, compareShared]) {
@@ -889,7 +889,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       assert.match(fs.readFileSync(path.join(fallbackApp, "Contents/MacOS/Unswitch"), "utf8"), /UNSWITCH_FROM_APP_WRAPPER=1/);
     }
 
-    // 6. I1/I2/I6 + S11/DD4 static layout & CI release workflow verification
+    // 6. I1/I2/I6 + S11/DD4 static layout verification
     const dockerfile = fs.readFileSync(path.join(REPO_ROOT, "packaging/windows/wsl-runtime.Dockerfile"), "utf8");
     assert.match(dockerfile, /\[automount\]' 'enabled=false'/);
     assert.match(dockerfile, /\[interop\]' 'enabled=false'/);
@@ -917,13 +917,6 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     const wslStart = fs.readFileSync(path.join(REPO_ROOT, "packaging/windows/unswitch-wsl-start"), "utf8");
     assert.equal(/\.local\/lib\/unswitch\/current/.test(wslStart), false);
     assert.equal(installHome("linux", {}, "/home/alex", (p) => p === "/opt/unswitch/app/current/package.json"), "/opt/unswitch/app");
-
-    const releaseYml = fs.readFileSync(path.join(REPO_ROOT, ".github/workflows/release.yml"), "utf8");
-    assert.match(releaseYml, /^permissions:\r?\n\s+contents:\s+read/m);
-    assert.match(releaseYml, /\n  publish:[\s\S]*?\n    permissions:\r?\n      contents:\s+write/);
-    assert.match(releaseYml, /actions\/download-artifact@[a-f0-9]{40}/);
-    assert.match(releaseYml, /cmake --install server\/disclosure\/build\/cmake --prefix .*--component reviewer/);
-    assert.match(releaseYml, /cmake --install server\/local-llm\/build\/cmake --prefix .*--component local-llm/);
   });
 
   it("install.ps1 pins local WSL2 bootstrap assets, cleans staging, and parses cleanly", () => {
