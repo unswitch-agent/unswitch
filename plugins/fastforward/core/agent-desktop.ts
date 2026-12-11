@@ -99,6 +99,7 @@ export interface DesktopSessionManagerOptions {
 
 /** Ceiling on desktop actions in one chat turn (reset by endRun, not by ending the desktop session). */
 export const MAX_DESKTOP_STEPS_PER_TURN = 120;
+export const WINDOW_NOT_FOCUSED_ERROR = "The selected window does not have keyboard focus.";
 const MAX_CONSENT_CHATS = 200;
 const MAX_APP_NAME_CHARS = 80;
 
@@ -777,7 +778,7 @@ export class DesktopSessionManager {
       }
       if (live.blocked) return refuse(blockedReason(live.app));
       if (live.self) return refuse(OWN_WINDOW_REASON);
-      if (opts.requireFocus && (!live.focused || all.filter(w => w.focused).length !== 1)) throw new Error("The selected window does not have keyboard focus.");
+      if (opts.requireFocus && (!live.focused || all.filter(w => w.focused).length !== 1)) throw new Error(WINDOW_NOT_FOCUSED_ERROR);
       const verified: DesktopTarget = {
         app: live.app,
         bundleId: live.bundleId,
@@ -960,13 +961,22 @@ export class DesktopSessionManager {
           signal: opts.signal,
         });
 
+        const nonRetryableDetailKind =
+          first.detailKind === "post_action_verification" ||
+          first.detailKind === "secure_field" ||
+          first.detailKind === "focus_unreadable";
+        // agent-desktop v1.4+ returns POLICY_DENIED (with delivery: "not_delivered", retry: "safe")
+        // when a semantic headless action requires `--headed` physical input or focus. Allow the
+        // guarded `--headed` retry only when physical input is explicitly enabled, retry is safe,
+        // and the refusal is not a secure-field / unreadable-focus / post-action verification failure.
         const shouldTryPhysical =
           !first.ok &&
           !opts.requireHeaded &&
           opts.allowPhysicalInput &&
           opts.physicalFallbackArgs &&
-          first.retrySafe && first.detailKind !== "post_action_verification" &&
-          first.errorCode !== "POLICY_DENIED" && !first.needsFreshSnapshot;
+          first.retrySafe &&
+          !nonRetryableDetailKind &&
+          !first.needsFreshSnapshot;
 
         if (shouldTryPhysical) {
           if (sessionId && !entry.cursorOverlayUnavailable && Date.now() - entry.lastCursorTouchAt >= this.keepaliveMs) {

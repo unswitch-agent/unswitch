@@ -196,7 +196,11 @@ export function formatActionOutcome(verb: string, target: string, res: ADResult)
   if (!res.ok) {
     const code = res.errorCode ? ` (${res.errorCode})` : "";
     const suggestion = res.error?.suggestion ? ` ${res.error.suggestion}` : "";
-    const hint = res.needsFreshSnapshot ? " Take a fresh desktop_snapshot before retrying with updated qualified refs." : "";
+    const hint = res.needsFreshSnapshot
+      ? " Take a fresh desktop_snapshot before retrying with updated qualified refs."
+      : res.errorCode === "POLICY_DENIED"
+        ? ' Do not repeat the same call — check that "Allow pointer & keyboard control" is enabled in Skills → Computer Use & Fast-Forward or explain the blocker to the user.'
+        : "";
     const msg = res.error?.message ?? "The desktop action did not succeed.";
     throw new Error(`${msg}${code}.${suggestion}${hint}`.trim());
   }
