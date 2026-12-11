@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -262,7 +262,7 @@ echo '{"ok":true,"data":{}}'
   }
 
   // Global list-windows was probed only once (first call); subsequent targeted snapshot went straight to --app Finder.
-  const calls = execFileSync("/bin/cat", [logFile], { encoding: "utf8" }).trim().split("\n");
+  const calls = readFileSync(logFile, "utf8").trim().split("\n");
   const globalProbes = calls.filter((line) => line.startsWith("list-windows --timeout-ms"));
   assert.equal(globalProbes.length, 1, `Expected 1 global probe, saw: ${calls.join(" | ")}`);
 });
@@ -315,7 +315,7 @@ echo '{"ok":true,"data":{}}'
     snap.finish();
   }
 
-  const calls = execFileSync("/bin/cat", [logFile], { encoding: "utf8" }).trim().split("\n");
+  const calls = readFileSync(logFile, "utf8").trim().split("\n");
   assert.ok(calls.some((line) => line.startsWith("list-windows --app Finder")), `Expected targeted list-windows call, saw: ${calls.join(" | ")}`);
   assert.equal(calls.filter((line) => line.startsWith("list-windows --timeout-ms")).length, 0, `Expected 0 global list-windows sweeps, saw: ${calls.join(" | ")}`);
 });

@@ -17,7 +17,7 @@ function escapeMdLine(value) {
 }
 
 function escapeMdCell(value) {
-  return escapeMdLine(value).replace(/\|/g, "\\|");
+  return escapeMdLine(value).replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
 }
 
 export function presentationToMarkdown(artifact) {

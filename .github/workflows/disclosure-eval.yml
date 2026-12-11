@@ -1,0 +1,102 @@
+# Runs the full 63-case bilingual (EN/PT) offline disclosure model qualification in a single
+# macOS job only when disclosure reviewer, pinned weights, or qualification files change (or on
+# manual dispatch). Keeps the required macos-latest PR CI job fast and avoids starving macOS runner
+# concurrency with parallel shards.
+name: Disclosure Model Qualification
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'server/disclosure/**'
+      - 'server/models/pinned.mjs'
+      - 'server/egress/request.ts'
+      - 'server/security/process-sandbox.ts'
+      - 'shared/disclosure.ts'
+      - 'scripts/evaluate-disclosure.ts'
+      - 'scripts/disclosure-qualification.ts'
+      - '.github/workflows/disclosure-eval.yml'
+  pull_request:
+    paths:
+      - 'server/disclosure/**'
+      - 'server/models/pinned.mjs'
+      - 'server/egress/request.ts'
+      - 'server/security/process-sandbox.ts'
+      - 'shared/disclosure.ts'
+      - 'scripts/evaluate-disclosure.ts'
+      - 'scripts/disclosure-qualification.ts'
+      - '.github/workflows/disclosure-eval.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: disclosure-eval-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    name: Qualify disclosure model (EN/PT)
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22.22.0'
+          cache: npm
+      - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+      - name: Restore offline disclosure reviewer cache
+        id: reviewer-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/reviewer.tgz
+          key: disclosure-reviewer-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/disclosure/CMakeLists.txt', 'server/disclosure/reviewer.cpp') }}
+      - name: Build or extract offline disclosure reviewer
+        env:
+          REVIEWER_CACHED: ${{ steps.reviewer-cache.outputs.cache-hit }}
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          set -euo pipefail
+          if [ "$REVIEWER_CACHED" = "true" ] && [ -f "$RUNNER_TEMP/reviewer.tgz" ]; then
+            mkdir -p server/disclosure/build
+            tar -xzf "$RUNNER_TEMP/reviewer.tgz" -C server/disclosure/build
+          else
+            if ! command -v cmake >/dev/null 2>&1; then
+              delay=5
+              for i in 1 2 3; do
+                if brew install cmake; then break; fi
+                if [ "$i" -eq 3 ]; then exit 1; fi
+                sleep "$delay"
+                delay=$((delay * 2))
+              done
+            fi
+            npm run build:reviewer
+            tar -czf "$RUNNER_TEMP/reviewer.tgz" -C server/disclosure/build disclosure-reviewer llama.cpp-LICENSE
+          fi
+      - name: Save offline disclosure reviewer cache
+        if: steps.reviewer-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/reviewer.tgz
+          key: disclosure-reviewer-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/disclosure/CMakeLists.txt', 'server/disclosure/reviewer.cpp') }}
+      - name: Cache pinned disclosure GGUF weights
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/disclosure.gguf
+          key: disclosure-gguf-v1-${{ hashFiles('server/models/pinned.mjs') }}
+      - name: Qualify pinned disclosure model in English and Portuguese
+        run: |
+          set -euo pipefail
+          revision=$(node --input-type=module -e "import { PINNED } from './server/models/pinned.mjs'; console.log(PINNED['unsloth/Qwen3.5-4B-GGUF'].revision)")
+          sha256=$(node --input-type=module -e "import { PINNED } from './server/models/pinned.mjs'; console.log(PINNED['unsloth/Qwen3.5-4B-GGUF'].files['Qwen3.5-4B-Q4_K_M.gguf'].sha256)")
+          if [ ! -f "$RUNNER_TEMP/disclosure.gguf" ]; then
+            curl --fail --location --retry 5 --retry-all-errors --retry-delay 5 "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/$revision/Qwen3.5-4B-Q4_K_M.gguf" -o "$RUNNER_TEMP/disclosure.gguf"
+          fi
+          echo "$sha256  $RUNNER_TEMP/disclosure.gguf" | shasum -a 256 -c -
+          TSX_DISABLE_CACHE=1 node --import tsx scripts/evaluate-disclosure.ts "$RUNNER_TEMP/disclosure.gguf"

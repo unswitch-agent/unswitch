@@ -8,6 +8,9 @@ import { sameSecret } from "./same-secret.ts";
 import { PINNED_APPLE_TEAM_ID } from "./release-signing.ts";
 
 const CODESIGN_BIN = "/usr/bin/codesign";
+// Whole-bundle `codesign --verify --strict` hashes every file inside `Contents/Resources/app/node_modules`,
+// which regularly exceeds 5 seconds on cold APFS caches and 3-vCPU CI runners.
+const CODESIGN_VERIFY_TIMEOUT_MS = 30_000;
 const execFileAsync = promisify(execFile);
 
 /** True only for a regular, non-symlink file owned by the current user (or root) and not group/world-writable. */
@@ -98,12 +101,12 @@ export async function verifySealedMacAppBinary(opts: SealedMacAppBinaryOptions):
     const appVerifyArgs = pinnedTeamId
       ? ["--verify", "--strict", "-R", `anchor apple generic and certificate leaf[subject.OU] = "${pinnedTeamId}"`, opts.bundleReal]
       : ["--verify", "--strict", opts.bundleReal];
-    await execFileAsync(CODESIGN_BIN, appVerifyArgs, { timeout: 5000, env: cleanEnv });
+    await execFileAsync(CODESIGN_BIN, appVerifyArgs, { timeout: CODESIGN_VERIFY_TIMEOUT_MS, env: cleanEnv });
     const digestReal = fs.realpathSync(opts.digestFile);
     if (!digestReal.startsWith(opts.bundleReal + path.sep)) return false;
     if (!verifyDigestFile(opts.binaryReal, digestReal)) return false;
     const { stderr: appInfo } = await execFileAsync(CODESIGN_BIN, ["-dv", "--verbose=2", opts.bundleReal], {
-      timeout: 5000,
+      timeout: CODESIGN_VERIFY_TIMEOUT_MS,
       env: cleanEnv,
     });
     const teamMatch = appInfo.match(/^TeamIdentifier=([A-Z0-9]{10})$/m);
@@ -113,7 +116,7 @@ export async function verifySealedMacAppBinary(opts: SealedMacAppBinaryOptions):
       ? `=identifier "${opts.codesignId}" and anchor apple generic and certificate leaf[subject.OU] = "${effectiveTeam}"`
       : `=identifier "${opts.codesignId}"`;
     await execFileAsync(CODESIGN_BIN, ["--verify", "--strict", "-R", req, opts.binaryReal], {
-      timeout: 5000,
+      timeout: CODESIGN_VERIFY_TIMEOUT_MS,
       env: cleanEnv,
     });
     return true;
@@ -149,9 +152,9 @@ export function verifyMacAppSignatureSync(
     const appVerifyArgs = pinnedTeamId
       ? ["--verify", "--strict", "-R", `anchor apple generic and certificate leaf[subject.OU] = "${pinnedTeamId}"`, bundleReal]
       : ["--verify", "--strict", bundleReal];
-    execFileSync(CODESIGN_BIN, appVerifyArgs, { timeout: 5000, env: cleanEnv, stdio: "ignore" });
+    execFileSync(CODESIGN_BIN, appVerifyArgs, { timeout: CODESIGN_VERIFY_TIMEOUT_MS, env: cleanEnv, stdio: "ignore" });
     const info = spawnSync(CODESIGN_BIN, ["-dv", "--verbose=2", bundleReal], {
-      timeout: 5000,
+      timeout: CODESIGN_VERIFY_TIMEOUT_MS,
       env: cleanEnv,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -186,7 +189,7 @@ export function verifySealedMacAppBundleSync(opts: SealedMacAppBinarySyncOptions
     const binArgs = clauses.length
       ? ["--verify", "--strict", "-R", clauses.join(" and "), opts.binaryReal]
       : ["--verify", "--strict", opts.binaryReal];
-    execFileSync(CODESIGN_BIN, binArgs, { timeout: 5000, env: cleanEnv, stdio: "ignore" });
+    execFileSync(CODESIGN_BIN, binArgs, { timeout: CODESIGN_VERIFY_TIMEOUT_MS, env: cleanEnv, stdio: "ignore" });
     return true;
   } catch {
     return false;

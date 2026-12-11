@@ -391,6 +391,20 @@ confinedOffice("creates themed, multi-layout presentations with charts, tables, 
   assert.match(md, /\| Quarter \| Target ARR \| Gross Margin \|/);
   assert.match(md, /Elena Vance/);
   assert.match(md, /Speaker notes: Opening speaker cue/);
+
+  const escapedMd = presentationToMarkdown({
+    title: "Escaping Check",
+    slides: [
+      {
+        title: "Table Escaping",
+        table: {
+          headers: ["Path", "Expression"],
+          rows: [["C:\\docs\\team", "a\\|b | c"]],
+        },
+      },
+    ],
+  });
+  assert.match(escapedMd, /\| C:\\\\docs\\\\team \| a\\\\\\\|b \\\| c \|/);
 });
 
 it("validates all preset themes, custom themes, structural caps, and legacy bullet-only presentations", async () => {

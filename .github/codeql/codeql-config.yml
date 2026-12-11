@@ -1,0 +1,5 @@
+name: "Unswitch CodeQL config"
+
+paths-ignore:
+  - tests
+  - tests/**

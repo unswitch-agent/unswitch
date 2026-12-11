@@ -52,9 +52,9 @@ export class ProviderProxies {
     this.elevenLabsBaseUrl = opts.elevenLabsBaseUrl;
     this.fetchImpl = opts.fetch;
   }
-  // Garmin 24h JWT cache (inside broker)
+  // Garmin 24h JWT cache (inside broker, keyed by region + credential generation)
   private garminGeneration = 0;
-  private garminJwtCache: { cacheKey: string; token: string; expiresAt: number } | null = null;
+  private garminJwtCache: { region: "global" | "cn"; generation: number; token: string; expiresAt: number } | null = null;
 
   // Oura PKCE pending states, generation counter & serialized refresh lock (inside broker)
   private ouraPendingStates = new Map<string, { codeVerifier: string; redirectUri: string; expiresAt: number; generation: number; clientId: string; clientSecret: string }>();
@@ -106,9 +106,14 @@ export class ProviderProxies {
       ? undefined
       : checkedBrokerPath(reqPath, origin, allowedOrigins, GARMIN_ALLOWED_PREFIXES, "Garmin");
 
-    let apiKey: string | undefined;
-    if (typeof params.apiKeyOverride === "string" && params.apiKeyOverride.trim()) {
-      apiKey = params.apiKeyOverride.trim();
+    const rawApiKeyOverride =
+      typeof params.apiKeyOverride === "string" && params.apiKeyOverride.trim()
+        ? params.apiKeyOverride.trim()
+        : undefined;
+    const hasOverride = rawApiKeyOverride !== undefined;
+    let apiKey: string;
+    if (hasOverride) {
+      apiKey = rawApiKeyOverride;
     } else {
       const saved = await this.readGarminAuth();
       if (!saved) throw new Error("Garmin Personal API Key is not configured.");
@@ -120,7 +125,6 @@ export class ProviderProxies {
       apiKey = saved.apiKey;
     }
 
-    const cacheKey = `${region}:${createHash("sha256").update(apiKey).digest("hex").slice(0, 16)}`;
     const exchangeToken = async (): Promise<{ ok: true; token: string; expiresAt: number } | { ok: false; status: number; message: string }> => {
       const tokenUrl = assertPinnedOrigin(
         `${origin}/personalapitoken-service/personal-api/personal-api-key/token`,
@@ -145,16 +149,20 @@ export class ProviderProxies {
       if (!parsed) throw new Error("Garmin Connect responded without a valid access token.");
       const { token, expiresAt } = parsed;
       current();
-      this.garminJwtCache = { cacheKey, token, expiresAt };
+      if (!hasOverride) {
+        this.garminJwtCache = { region, generation, token, expiresAt };
+      }
       return { ok: true, token, expiresAt };
     };
 
     const forceRefresh = params.forceRefresh === true;
     let jwt: { token: string; expiresAt: number };
     if (
+      !hasOverride &&
       !forceRefresh &&
       this.garminJwtCache &&
-      this.garminJwtCache.cacheKey === cacheKey &&
+      this.garminJwtCache.region === region &&
+      this.garminJwtCache.generation === generation &&
       this.garminJwtCache.expiresAt - 10 * 60_000 > Date.now()
     ) {
       jwt = this.garminJwtCache;
@@ -169,9 +177,10 @@ export class ProviderProxies {
 
     if (params.verifyOnly) {
       current();
-      if (params.saveIfOk && typeof params.apiKeyOverride === "string") {
-        this.garminGeneration++;
+      if (params.saveIfOk && hasOverride) {
+        const nextGeneration = ++this.garminGeneration;
         this.vault.writeBlob(GARMIN_AUTH_KEY, { apiKey, region } satisfies StoredGarminAuth);
+        this.garminJwtCache = { region, generation: nextGeneration, token: jwt.token, expiresAt: jwt.expiresAt };
         await this.vault.delete(GARMIN_SECRET_ID);
       }
       return { ok: true, region, tokenExpiresAt: jwt.expiresAt, keyHint: maskTail(apiKey) };
