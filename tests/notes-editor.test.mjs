@@ -947,6 +947,8 @@ describe("Markdown Notes editor (TipTap checklists, lists, drag selection, sync)
     }
     Object.defineProperty(window, "PointerEvent", { configurable: true, value: ShimPointerEvent });
     Object.defineProperty(globalThis, "PointerEvent", { configurable: true, value: ShimPointerEvent });
+    window.requestAnimationFrame = globalThis.requestAnimationFrame;
+    window.cancelAnimationFrame = globalThis.cancelAnimationFrame;
     Object.defineProperty(globalThis, "ResizeObserver", {
       configurable: true,
       value: class ResizeObserver {
@@ -1046,7 +1048,7 @@ describe("Markdown Notes editor (TipTap checklists, lists, drag selection, sync)
         root.render(
           el(
             Tooltip.Provider,
-            { delayDuration: 0 },
+            { delayDuration: 0, skipDelayDuration: 0 },
             el(
               MemoryRouter,
               { initialEntries: ["/"] },
@@ -1130,7 +1132,7 @@ describe("Markdown Notes editor (TipTap checklists, lists, drag selection, sync)
         directRoot.render(
           el(
             Tooltip.Provider,
-            { delayDuration: 0 },
+            { delayDuration: 0, skipDelayDuration: 0 },
             el(
               MemoryRouter,
               { initialEntries: ["/notes"] },
@@ -1151,12 +1153,19 @@ describe("Markdown Notes editor (TipTap checklists, lists, drag selection, sync)
 
       // Switch back to Built-in Notes: NotesPage immediately loads and re-enables the editor.
       await setNotesProvider({ provider: "builtin" });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 40));
+      });
       assert.ok(notesFetches >= 1, "NotesPage should fetch notes once switched back to Built-in Notes");
       assert.ok(directContainer.querySelector('aside[aria-label="Notes folders and files"]'), "Notes editor tree should mount once re-enabled");
     } finally {
       await act(async () => {
         directRoot?.unmount();
         root.unmount();
+      });
+      // Drain any pending TipTap / Radix microtasks or timers before setupDom tears down globalThis.window.
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 50));
       });
       directContainer?.remove();
     }
