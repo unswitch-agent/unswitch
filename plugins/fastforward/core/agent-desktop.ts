@@ -32,16 +32,12 @@ import {
   type UsableWindow,
 } from "../../../server/desktop/agent-desktop-parse.ts";
 export {
-  type ADDisposition,
   type ADNode,
-  type ADWindowInfo,
   type ADResult,
   type AgentDesktopCheck,
   type WindowBounds,
-  parseWindowBounds,
   scrubbedAgentDesktopEnv,
   locateAgentDesktop,
-  locateAgentDesktopOnHost,
   parseADResult,
   runADCommand,
   checkAgentDesktop,

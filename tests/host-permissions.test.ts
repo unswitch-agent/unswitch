@@ -12,6 +12,29 @@ import { EncryptedVaultStore } from "../server/store/credentials.ts";
 process.env.NODE_ENV = "test";
 const testSignMac = (data: string) => createHmac("sha256", "host-permissions-test-key").update(data).digest("hex");
 
+it("rolls back failed iCloud vault saves without prompting or restoring broader access", async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "unswitch-drive-rollback-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const store = join(root, "broker-private");
+  const folder = join(root, "Drive");
+  mkdirSync(store);
+  mkdirSync(folder);
+  let prompts = 0;
+  const reopen = () => new HostPermissions(store, () => {}, async () => { prompts++; }, async () => {}, testSignMac);
+  const host = reopen();
+  const fail = () => { throw new Error("Could not save the vault"); };
+  await assert.rejects(host.enrollDrive(folder, "write", fail), /save the vault/);
+  assert.throws(() => reopen().checkFolders([{ path: folder, mode: "read" }]), /Settings/);
+  await host.enrollDrive(folder, "read", confirmed => assert.equal(confirmed, folder));
+  await assert.rejects(host.enrollDrive(folder, "write", fail), /save the vault/);
+  assert.deepEqual(reopen().readOnlyDrivePaths(), [folder]);
+  assert.equal(prompts, 3);
+  await host.driveAccess(null);
+  await assert.rejects(host.enrollDrive(folder, "write", fail), /save the vault/);
+  assert.deepEqual(reopen().inactiveDrivePaths(), [folder]);
+  assert.equal(prompts, 4);
+});
+
 it("requires fresh host approval, preserves narrower modes and invalidates replaced or revoked folders", async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "unswitch-permissions-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));

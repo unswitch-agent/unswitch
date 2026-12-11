@@ -319,7 +319,8 @@ describe("Context compaction, prompt caching, and tool archival", () => {
         resolveModel: () => model,
         checkAuth: async () => true,
         isOAuth: async () => false,
-        streamFn: (_m, _ctx, opts) => {
+        streamFn: (_m, context, opts) => {
+          assert.match(JSON.stringify(context.messages), /<turn-context>/);
           capturedOptions.push({ ...opts });
           const stream = createAssistantMessageEventStream();
           const msg: AssistantMessage = {
@@ -350,6 +351,7 @@ describe("Context compaction, prompt caching, and tool archival", () => {
         setSteer: () => {},
         refreshTools: async () => {},
       }, { type: "prompt", content: "Hello", request: "Hello" });
+      assert.equal((user(LOCAL_USER).transcripts[chatId][0] as Message).content, "Hello");
       session.finish("done");
       return { res, usage: session.current.usage };
     };

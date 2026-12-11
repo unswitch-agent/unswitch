@@ -243,9 +243,11 @@ it("renders interactive remember controls on every RememberOffer kind (including
 
   for (const [locale, dict] of [["en", en], ["pt-BR", ptBR]]) {
     const tFn = makeT(dict);
-    useApp.getState().set({
-      settings: { ...state.settings, locale },
-      connections: structuredClone(state.connections),
+    await act(async () => {
+      useApp.getState().set({
+        settings: { ...state.settings, locale },
+        connections: structuredClone(state.connections),
+      });
     });
 
     for (const { label, part, expectedKind } of rememberCases) {

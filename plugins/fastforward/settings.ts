@@ -274,5 +274,4 @@ export function defaultBlockedBundleIds(): readonly string[] {
   return DEFAULT_BLOCKED_BUNDLE_IDS;
 }
 
-export type { MacPrivacyPermissionKind } from "./core/mac-permissions.ts";
 export { missingMacPermissionsForEnable } from "./core/mac-permissions.ts";

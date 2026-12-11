@@ -6,7 +6,7 @@ import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import { brokerDirectory, safeRmTree } from "../store/private.ts";
 import { wrapGuestCommand, spawnWrapped, type WrappedSpawn } from "../security/process-sandbox.ts";
 import { withoutEngine } from "../security/sandbox-platform.ts";
-import { resolveTrustedExecutable, verifyDigestFile, verifyMacAppSignatureSync, verifySealedMacAppBundleSync } from "../security/sealed-binary.ts";
+import { resolveTrustedExecutable, verifyMacAppSignatureSync, verifySealedMacAppBundleSync } from "../security/sealed-binary.ts";
 
 import { verifyGuestBundle } from "./verify-bundle.mjs";
 import { verifyQemuBundle } from "./verify-qemu.mjs";
@@ -69,8 +69,7 @@ export function resolveQemuBinary(opts: {
     const qemu = resolveTrustedExecutable([path.join(resources, "runtime", "qemu", name)], trustedOpts);
     if (!qemu) return undefined;
     const digestFile = path.join(resources, "qemu.sha256");
-    // Fail closed if `qemu.sha256` is missing, tampered, or the enclosing `.app` / QEMU signature fails.
-    if (!verifyDigestFile(qemu, digestFile)) return undefined;
+    // Seal verification covers the digest, its location and both code signatures together.
     let bundleReal: string;
     try {
       bundleReal = fs.realpathSync(path.dirname(path.dirname(resources)));
@@ -119,12 +118,14 @@ export function resolveQemuBinary(opts: {
   return resolveTrustedExecutable(["/usr/local/bin", "/usr/bin"].map((d) => path.join(d, name)), trustedOpts) ?? undefined;
 }
 
-export function guestAvailable() {
+function hasGuestFiles(bundleDir: string): boolean {
   if (!["arm64", "x64"].includes(process.arch)) return false;
   if (!["darwin", "linux"].includes(process.platform)) return false;
-  const bundleDir = guestBundlePath();
-  return !!resolveQemuBinary() &&
-    ["controller.mjs", "gondolind", "sdk.mjs", "release.json", "image/manifest.json"].every(file => fs.existsSync(path.join(bundleDir, file)));
+  return ["controller.mjs", "gondolind", "sdk.mjs", "release.json", "image/manifest.json"].every(file => fs.existsSync(path.join(bundleDir, file)));
+}
+
+export function guestAvailable() {
+  return hasGuestFiles(guestBundlePath()) && !!resolveQemuBinary();
 }
 
 export function launchGuest(dataDir: string) {
@@ -134,6 +135,7 @@ export function launchGuest(dataDir: string) {
   try {
     if (process.platform === "win32") withoutEngine("run-guest", "The Gondolin host");
     const bundleDir = guestBundlePath();
+    if (!hasGuestFiles(bundleDir)) throw new Error("The Gondolin runtime is unavailable. Check the guest bundle and host platform.");
     verifyGuestBundle(bundleDir, {
       verifyMacApp: (appReal: string) => {
         if (!verifyMacAppSignatureSync(appReal).ok) {

@@ -5,7 +5,7 @@ import { useApp } from "@/lib/store";
 import type { ActivityPart, ChatMessage, Part } from "@shared/types";
 import { Check, Copy, Mic, Paperclip } from "lucide-react";
 import { memo, useState } from "react";
-import { Markdown } from "./Markdown";
+import { DeferredMarkdown } from "./DeferredMarkdown";
 import { ActivityRow, ApprovalCard, ArtifactCard, ConnectCard, ErrorNote, LinkCard, MemoryChip, ScheduleApprovalNote } from "./Parts";
 
 function UserMessage({ message }: { message: ChatMessage }) {
@@ -112,7 +112,7 @@ export function AssistantMessage({ message }: { message: ChatMessage }) {
         }
         switch (group.type) {
           case "text":
-            return group.text.trim() ? <Markdown key={group.id} text={group.text} className={cn("prose-chat my-1.5", streaming && i === groups.length - 1 && "streaming")} /> : null;
+            return group.text.trim() ? <DeferredMarkdown key={group.id} text={group.text} className={cn("prose-chat my-1.5", streaming && i === groups.length - 1 && "streaming")} /> : null;
           case "approval":
             return <ApprovalCard key={group.id} part={group} chatId={message.chatId} />;
           case "connect":

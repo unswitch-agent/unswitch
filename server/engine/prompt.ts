@@ -462,8 +462,7 @@ export interface TurnPromptResult {
 export async function turnPrompt(session: RunSession, request: string, voice?: boolean): Promise<TurnPromptResult> {
   const { state, userId, chat } = session;
   const notes = await notesFor(state, userId, chat, request, session.unattended);
-  const memory = [...notes.always, ...notes.relevant];
-  if (memory.length) session.recordPromptSource("memory", false, memory.map(note => note.text).join("\n"));
+  session.recordPromptMemories([...notes.always, ...notes.relevant]);
   const scheduled = isScheduledRun(chat, session.unattended);
   const suggested = await suggestSkillsForTurn(userId, request, { scheduled });
   const recordPrivate = (source: string, evidence?: string) => session.recordPromptSource(source, false, evidence);

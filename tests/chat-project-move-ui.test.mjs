@@ -227,10 +227,10 @@ test("Fast-Forward composer button is removed while shortcut review receiver and
 
   const root = createRoot(document.getElementById("root"));
   t.after(async () => {
+    await act(async () => root.unmount());
     useFastForward.getState().dismissProposal();
     useFastForward.getState().setActiveDraftKey("");
     useApp.getState().setDraft("chat-ff", "", true);
-    await act(async () => root.unmount());
     cleanup();
   });
 
@@ -388,7 +388,7 @@ test("ChatMenu moves a chat via MoveChatToProjectModal (0 projects inline creati
     baseProject({ id: "prj-alpha", name: longName, updatedAt: 600 }),
   ];
   const runningChat = { ...useApp.getState().chats[0], running: true };
-  useApp.setState({ projects: manyProjects, chats: [runningChat] });
+  await act(async () => useApp.setState({ projects: manyProjects, chats: [runningChat] }));
 
   await renderMenu(useApp.getState().chats[0]);
   await openMenu(window, document.querySelector('button[aria-label="Chat options"]'));
@@ -429,7 +429,7 @@ test("ChatMenu moves a chat via MoveChatToProjectModal (0 projects inline creati
   assert.equal(useApp.getState().chats[0].projectId, "prj-alpha");
 
   // 3. Portuguese locale + 1-click "Remover do projeto"
-  useApp.setState((s) => ({ settings: { ...s.settings, locale: "pt-BR" } }));
+  await act(async () => useApp.setState((s) => ({ settings: { ...s.settings, locale: "pt-BR" } })));
   await renderMenu(useApp.getState().chats[0]);
   await openMenu(window, document.querySelector('button[aria-label="Opções da conversa"]'));
   const ptItems = [...document.querySelectorAll('[role="menuitem"]')];

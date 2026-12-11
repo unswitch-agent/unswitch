@@ -1,3 +1,4 @@
+import { DataTransferError } from "../store/data-transfer-limits.ts";
 import { todayIsoDate } from "../../shared/health-dates.ts";
 import {
   ALWAYS_BUDGET,
@@ -10,7 +11,8 @@ import {
   type MemorySuggestion,
 } from "../../shared/types.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
-import { emit, newId, save, user, type UserState } from "../store/db.ts";
+import { emit, flushIfDirty, newId, save, user, type UserState } from "../store/db.ts";
+import { retainedTranscript } from "../store/transcript-privacy.ts";
 import { extractGraphFromMemory } from "./extract-graph.ts";
 import { type Author, checkNote, isGroundedGraphLabel, isSafeGraphLabel, NoteRefused, oneLine, sanitizeGraphLabel } from "./guard.ts";
 import { notesChanged } from "./search.ts";
@@ -346,7 +348,7 @@ export function addMemory(userId: string, input: AddMemoryInput, approved = fals
   return memory;
 }
 
-const MAX_MEMORY_SUGGESTIONS = 40;
+export const MAX_MEMORY_SUGGESTIONS = 40;
 
 export interface AddMemorySuggestionInput {
   author: Author;
@@ -554,13 +556,51 @@ export function removeProjectMemorySuggestions(userId: string, projectId: string
 }
 
 export function forgetMemory(userId: string, memoryId: string): boolean {
+  const removed = forgetMemories(userId, new Set([memoryId]));
+  // The chat tool and Settings both acknowledge deletion only after the scrubbed history is durable.
+  flushIfDirty();
+  return removed;
+}
+
+/** Remove a project's notes in one pass over chat history and the knowledge map. */
+export function forgetProjectMemories(userId: string, projectId: string): void {
+  const ids = user(userId).memories.filter(note => note.projectId === projectId).map(note => note.id);
+  if (ids.length) forgetMemories(userId, new Set(ids));
+}
+
+function forgetMemories(userId: string, ids: ReadonlySet<string>): boolean {
   const state = user(userId);
-  const target = state.memories.find((m) => m.id === memoryId);
-  if (!target) return false;
-  invalidatePendingSends(target);
-  state.memories = state.memories.filter((m) => m.id !== memoryId);
-  state.graph.relations = state.graph.relations.filter((r) => r.memoryId !== memoryId);
-  for (const m of state.memories) if (m.supersededBy === memoryId) m.supersededBy = undefined;
+  const targets = state.memories.filter(note => ids.has(note.id));
+  if (!targets.length) return false;
+  for (const target of targets) invalidatePendingSends(target);
+  state.memories = state.memories.filter(note => !ids.has(note.id));
+  state.graph.relations = state.graph.relations.filter(r => !ids.has(r.memoryId));
+  for (const m of state.memories) if (m.supersededBy && ids.has(m.supersededBy)) m.supersededBy = undefined;
+  // This path is shared by Settings, the forget tool and project deletion. Keep
+  // the deletion receipt but never its copy of the forgotten text.
+  for (const [chatId, list] of Object.entries(state.messages)) {
+    for (const message of list) {
+      for (const part of message.parts ?? []) {
+        if (part.type !== "memory" || !ids.has(part.memoryId)) continue;
+        part.status = "removed";
+        part.text = "";
+        emit(userId, { type: "part.upsert", chatId, messageId: message.id, part });
+      }
+    }
+  }
+  for (const chat of state.chats) {
+    const history = state.transcripts[chat.id];
+    if (!history) continue;
+    const messages = state.messages[chat.id] ?? [];
+    // Older checkpoints have source labels at chat granularity only. Invalidate
+    // derived summaries for affected chats, retaining separately authored prose.
+    const discard = !chat.privateSources || chat.privateSources.includes("memory");
+    const cleaned = retainedTranscript(history, messages, discard);
+    if (history.length !== cleaned.length || cleaned.some((m, i) => m !== history[i])) {
+      invalidatePendingSends(messages);
+      state.transcripts[chat.id] = cleaned;
+    }
+  }
   prune(state);
   publish(userId, state);
   return true;
@@ -1122,9 +1162,6 @@ const VALID_MEMORY_KINDS = new Set<MemoryKind>(["preference", "fact", "decision"
 const VALID_MEMORY_VIA = new Set<NonNullable<Memory["via"]>>(["asked", "noticed", "manual", "suggested"]);
 const MEMORY_ID_RE = /^mem_[a-f0-9]{16}$/;
 const MEMORY_SUGGESTION_ID_RE = /^memsug_[a-f0-9]{16}$/;
-const MAX_IMPORT_MEMORIES = 5000;
-const MAX_IMPORT_ENTITIES = 5000;
-const MAX_IMPORT_RELATIONS = 10_000;
 
 export interface ImportMemoriesInput {
   memories?: unknown[];
@@ -1132,7 +1169,9 @@ export interface ImportMemoriesInput {
   suggestions?: unknown[];
 }
 
-export interface ImportMemoriesResult {
+interface ImportMemoriesResult {
+  changes: Pick<UserState, "memories" | "graph" | "memorySuggestions">;
+  notify: () => void;
   memories: number;
   memorySuggestions: number;
   skippedMemories: number;
@@ -1147,12 +1186,8 @@ function safeTimestamp(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : fallback;
 }
 
-/**
- * Restores memories, knowledge-map entities/relations, and pending suggestions from an export
- * archive inside the canonical memory owner so `always`/`pinned`, `ALWAYS_BUDGET`, `checkNote`,
- * graph sanitization, and semantic-search re-indexing invariants are preserved.
- */
-export function importMemories(
+/** Stage memory changes separately so a failed restore cannot alter existing grants or publish partial events. */
+export function planMemoryImport(
   userId: string,
   input: ImportMemoriesInput,
   refs: {
@@ -1162,7 +1197,22 @@ export function importMemories(
     validChatIds: ReadonlySet<string>;
   },
 ): ImportMemoriesResult {
-  const state = user(userId);
+  const current = user(userId);
+  const state: UserState = {
+    ...current,
+    memories: [...current.memories],
+    memorySuggestions: [...current.memorySuggestions],
+    graph: structuredClone(current.graph),
+  };
+  function resolveScope(raw: Record<string, unknown>): { scope: MemoryScope; projectId?: string } {
+    if (raw.scope === "personal" && raw.projectId == null) return { scope: "personal" };
+    const id = typeof raw.projectId === "string" ? raw.projectId : "";
+    const projectId = refs.projectIdMap.get(id) ?? id;
+    if (raw.scope !== "project" || !projectId || !refs.validProjectIds.has(projectId)) {
+      throw new DataTransferError("A memory has no matching project or valid scope. Restore its project before importing.", 422);
+    }
+    return { scope: "project", projectId };
+  }
   const now = Date.now();
   const person: Author = { by: "person" };
 
@@ -1173,16 +1223,17 @@ export function importMemories(
   const addedMemories: Memory[] = [];
   let skippedMemories = 0;
 
-  const rawMemories = Array.isArray(input.memories) ? input.memories.slice(0, MAX_IMPORT_MEMORIES) : [];
+  const rawMemories = Array.isArray(input.memories) ? input.memories : [];
   for (const rawItem of rawMemories) {
     const raw = asPlainObject(rawItem);
-    if (!raw || typeof raw.text !== "string") continue;
+    if (!raw || typeof raw.text !== "string") throw new DataTransferError("Invalid memory in archive.");
+    const { scope, projectId } = resolveScope(raw);
 
     let checkedText: string;
     try {
       checkedText = checkNote(raw.text, person).text;
     } catch {
-      continue;
+      throw new DataTransferError("A memory could not be restored safely.", 422);
     }
 
     const oldId = typeof raw.id === "string" ? raw.id : "";
@@ -1192,11 +1243,6 @@ export function importMemories(
       continue;
     }
 
-    const rawProjectId = typeof raw.projectId === "string" ? raw.projectId : undefined;
-    const mappedProjectId = rawProjectId ? (refs.projectIdMap.get(rawProjectId) ?? rawProjectId) : undefined;
-    const scope: MemoryScope =
-      raw.scope === "project" && mappedProjectId && refs.validProjectIds.has(mappedProjectId) ? "project" : "personal";
-    const projectId = scope === "project" ? mappedProjectId : undefined;
     const outdated = raw.outdated === true;
 
     const duplicate = state.memories.find(
@@ -1236,7 +1282,7 @@ export function importMemories(
     let history: { text: string; at: number }[] | undefined;
     if (Array.isArray(raw.history)) {
       const cleanedHistory: { text: string; at: number }[] = [];
-      for (const h of raw.history.slice(0, 20)) {
+      for (const h of raw.history) {
         const rec = asPlainObject(h);
         if (!rec || typeof rec.text !== "string") continue;
         const hText = oneLine(rec.text).slice(0, 600);
@@ -1271,7 +1317,7 @@ export function importMemories(
       pendingSupersedes.push({ memory, rawSupersededBy: raw.supersededBy });
     }
     if (Array.isArray(raw.entities)) {
-      const entityIds = raw.entities.filter((e): e is string => typeof e === "string" && e.length > 0).slice(0, 24);
+      const entityIds = raw.entities.filter((e): e is string => typeof e === "string" && e.length > 0);
       if (entityIds.length > 0) rawMemoryEntities.set(id, entityIds);
     }
 
@@ -1289,7 +1335,7 @@ export function importMemories(
   // Restore graph entities and relations referenced by imported memories.
   const entityIdMap = new Map<string, string>();
   const rawGraph = asPlainObject(input.graph);
-  const rawEntities = Array.isArray(rawGraph?.entities) ? rawGraph.entities.slice(0, MAX_IMPORT_ENTITIES) : [];
+  const rawEntities = Array.isArray(rawGraph?.entities) ? rawGraph.entities : [];
   for (const rawEnt of rawEntities) {
     const rec = asPlainObject(rawEnt);
     if (!rec || typeof rec.id !== "string" || typeof rec.name !== "string") continue;
@@ -1311,7 +1357,7 @@ export function importMemories(
     if (entity) entityIdMap.set(rec.id, entity.id);
   }
 
-  const memoryById = new Map(state.memories.map((m) => [m.id, m]));
+  const memoryById = new Map(addedMemories.map((m) => [m.id, m]));
   for (const memory of addedMemories) {
     const rawIds = rawMemoryEntities.get(memory.id);
     if (!rawIds) continue;
@@ -1322,7 +1368,7 @@ export function importMemories(
   const existingRelKeys = new Set(
     state.graph.relations.map((r) => `${r.memoryId}\0${r.from}\0${key(r.label)}\0${r.to}`),
   );
-  const rawRelations = Array.isArray(rawGraph?.relations) ? rawGraph.relations.slice(0, MAX_IMPORT_RELATIONS) : [];
+  const rawRelations = Array.isArray(rawGraph?.relations) ? rawGraph.relations : [];
   for (const rawRel of rawRelations) {
     const rec = asPlainObject(rawRel);
     if (!rec || typeof rec.from !== "string" || typeof rec.to !== "string" || typeof rec.label !== "string" || typeof rec.memoryId !== "string") {
@@ -1348,28 +1394,23 @@ export function importMemories(
 
   // Restore pending suggestions (bounded & deduplicated).
   const existingSugIds = new Set(state.memorySuggestions.map((s) => s.id));
-  const rawSuggestions = Array.isArray(input.suggestions) ? input.suggestions.slice(0, MAX_MEMORY_SUGGESTIONS) : [];
+  const rawSuggestions = Array.isArray(input.suggestions) ? input.suggestions : [];
   let addedSuggestions = 0;
   for (const rawItem of rawSuggestions) {
-    if (state.memorySuggestions.length >= MAX_MEMORY_SUGGESTIONS) break;
     const raw = asPlainObject(rawItem);
-    if (!raw || typeof raw.text !== "string") continue;
+    if (!raw || typeof raw.text !== "string") throw new DataTransferError("Invalid memory in archive.");
+    const { scope, projectId } = resolveScope(raw);
 
     let checkedText: string;
     try {
       checkedText = checkNote(raw.text, person).text;
     } catch {
-      continue;
+      throw new DataTransferError("A memory could not be restored safely.", 422);
     }
 
     const oldId = typeof raw.id === "string" ? raw.id : "";
     if (oldId && existingSugIds.has(oldId)) continue;
 
-    const rawProjectId = typeof raw.projectId === "string" ? raw.projectId : undefined;
-    const mappedProjectId = rawProjectId ? (refs.projectIdMap.get(rawProjectId) ?? rawProjectId) : undefined;
-    const scope: MemoryScope =
-      raw.scope === "project" && mappedProjectId && refs.validProjectIds.has(mappedProjectId) ? "project" : "personal";
-    const projectId = scope === "project" ? mappedProjectId : undefined;
     const lower = checkedText.toLowerCase();
 
     const duplicateSaved = state.memories.some(
@@ -1379,6 +1420,9 @@ export function importMemories(
       (s) => s.scope === scope && (scope !== "project" || s.projectId === projectId) && s.text.toLowerCase() === lower,
     );
     if (duplicateSaved || duplicatePending) continue;
+    if (state.memorySuggestions.length >= MAX_MEMORY_SUGGESTIONS) {
+      throw new DataTransferError("Too many pending memory suggestions. Review existing suggestions before restoring.", 413);
+    }
 
     const id = oldId && MEMORY_SUGGESTION_ID_RE.test(oldId) && !existingSugIds.has(oldId) ? oldId : newId("memsug");
     existingSugIds.add(id);
@@ -1419,16 +1463,24 @@ export function importMemories(
   }
 
   if (addedMemories.length > 0) {
-    fitAlways(state);
+    if (alwaysSize(state) > ALWAYS_BUDGET) {
+      throw new DataTransferError("Restoring these memories would exceed the Always in mind limit.", 413);
+    }
     prune(state);
     state.memories.sort((a, b) => b.createdAt - a.createdAt);
-    for (const mem of addedMemories) invalidatePendingSends(mem);
-    publish(userId, state);
-  } else if (addedSuggestions > 0) {
-    publishSuggestions(userId, state);
   }
 
   return {
+    changes: {
+      memories: state.memories,
+      graph: addedMemories.length ? state.graph : current.graph,
+      memorySuggestions: state.memorySuggestions,
+    },
+    notify() {
+      if (!addedMemories.length && !addedSuggestions) return;
+      emit(userId, { type: "memories", memories: current.memories, graph: current.graph, suggestions: current.memorySuggestions });
+      if (addedMemories.length) notesChanged(userId);
+    },
     memories: addedMemories.length,
     memorySuggestions: addedSuggestions,
     skippedMemories,

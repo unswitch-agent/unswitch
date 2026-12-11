@@ -3,10 +3,16 @@
 Unswitch is a self-hosted, local-first personal assistant harness designed around five privacy and security principles:
 
 1. **OS-enforced boundaries over prompt trust:** Prompt injection cannot be eliminated, so every file, network, guest-VM, and credential rule is enforced in the local runtime and operating system kernel rather than relying on model behavior alone.
-2. **Hardware-isolated secrets:** API keys, OAuth tokens, and passwords live inside an AES-256-GCM vault unlocked by your OS keychain (`broker-private/vault.enc`), inaccessible to model-driven code and workers.
+2. **Broker-managed secrets.** An AES-256-GCM vault (`broker-private/vault.enc`) protects managed credentials. The broker uses the configured platform key store or a headless Linux master key. Hardware protection varies by host.
 3. **Human-in-the-loop approvals:** Sending emails or messages, sharing files, deleting data, modifying host folders, and sending sensitive context pause at **Ask first** until you approve an inspectable review card.
-4. **Local-first storage & offline ML:** Chats, notes, memories, local chat models, voice models, semantic search, and the optional **Local privacy check** stay on this device (rely on full-disk encryption at rest).
+4. **Local storage and offline ML.** Local chat history, model transcripts, memories, notes, files and exports can contain plaintext. Protect the disk and backups. Cloud requests follow the selected model and connector policies. Provider retention depends on the service and account settings.
 5. **Explicit known limits:** Where a control has a concrete platform limit or residual risk, it is stated directly alongside the control below.
+
+## Data recovery and deletion
+
+Protect exported archives as sensitive data. Imports reject over-limit collections and invalid references that could lose history or broaden memory access. A conflicting built-in Note stops the restore. Imported scheduled tasks stay paused until reviewed. Review their instructions, project, model and timing before enabling them.
+
+Forgetting a memory or deleting an attachment clears affected model context and generated excerpts. User messages, earlier answers, independent tool outputs, exported backups and provider records can still contain copies. Review those separately. If a reset reports incomplete cleanup, check each named location before handing the computer to anyone else.
 
 ## Security Architecture
 

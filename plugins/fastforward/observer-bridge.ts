@@ -16,7 +16,6 @@ import { createAsyncQueue } from "../../server/core/async-lock.ts";
 import { LOCAL_USER, user } from "../../server/store/db.ts";
 import { locateAgentDesktop, runADCommand } from "./core/agent-desktop.ts";
 import {
-  type FallbackEpisodeFailure,
   type FallbackEpisodeResult,
   listUsableDesktopWindows,
   selectFallbackWindows,
@@ -25,7 +24,7 @@ import {
 import { isKeyframeTrigger, type ActivityEvent, type Episode, type RecordedScreen } from "./core/episode.ts";
 import type { FastForwardSettings, NativePermissions } from "./settings.ts";
 
-export { selectFallbackWindows, type FallbackEpisodeFailure, type FallbackEpisodeResult };
+export { selectFallbackWindows, type FallbackEpisodeResult };
 
 const execFileAsync = promisify(execFile);
 

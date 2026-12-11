@@ -786,16 +786,26 @@ test("the microphone captures a short decision with the same lead-in immediately
   assert.deepEqual(record(0, false), []);
 });
 
+function installDraftDom(t) {
+  const dom = new JSDOM("", { url: "http://localhost/" });
+  for (const key of ["window", "document", "localStorage"]) {
+    const saved = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] });
+    t.after(() => {
+      if (saved) Object.defineProperty(globalThis, key, saved);
+      else delete globalThis[key];
+    });
+  }
+  t.after(() => dom.window.close());
+}
+
 test("Fast-Forward only writes into an empty composer or edits the proposal it placed there", async t => {
+  installDraftDom(t);
   const { useApp } = await import("../src/lib/store.ts");
   const { useFastForward } = await import("../plugins/fastforward/client-state.tsx");
   const state = useApp.getState();
   const ff = useFastForward.getState();
   ff.setActiveDraftKey("new");
-  if (!globalThis.document) {
-    Object.defineProperty(globalThis, "document", { configurable: true, value: { getElementById: () => null } });
-    t.after(() => { delete globalThis.document; });
-  }
   const proposal = { id: "fixture", prompt: "Generated draft", title: "Title", task: "Generated draft",
     alternative: "Alternative", data: [{ name: "where", value: "Somewhere" }], createdAt: Date.now() };
   for (const original of ["My edits", "   ", proposal.prompt]) {
@@ -815,20 +825,11 @@ test("Fast-Forward only writes into an empty composer or edits the proposal it p
 });
 
 test("a delayed screen proposal stays in its original conversation and out of shared browser storage", async t => {
+  installDraftDom(t);
   const { useApp } = await import("../src/lib/store.ts");
   const { readDrafts } = await import("../src/lib/storage.ts");
   const { mountReviewReceiver, useFastForward } = await import("../plugins/fastforward/client-state.tsx");
   const { dispatchPluginEvent } = await import("../src/lib/pluginEvents.ts");
-  const dom = new JSDOM("", { url: "http://localhost/" });
-  for (const key of ["window", "document", "localStorage"]) {
-    const saved = Object.getOwnPropertyDescriptor(globalThis, key);
-    Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] });
-    t.after(() => {
-      if (saved) Object.defineProperty(globalThis, key, saved);
-      else delete globalThis[key];
-    });
-  }
-  t.after(() => dom.window.close());
   const card = { type: "approval", id: "pending", status: "pending", fields: [], reason: "desktop-inference",
     app: "desktop", kind: "send", details: '{"prompt":"Visible"}', verifyDisplayedRequest: true };
   let finish, received;

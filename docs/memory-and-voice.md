@@ -6,6 +6,8 @@ Memory notes are stored on your computer. Voice Mode transcribes microphone audi
 
 Unswitch maintains transparent, inspectable notes about lasting preferences, facts, people, projects, and decisions. Everything lives on the **Memory** page, where you can search, edit, pin, mark out of date, forget, or export.
 
+Forgetting a memory removes its saved text, memory cards and generated context from future replay. Removing an attachment clears its generated excerpt. Independently written messages, previous replies, tool results, external services and older backups can still contain copies. Review those separately. A turn that was using the deleted material may ask you to retry.
+
 ### How Notes Work
 - **Always in mind (pinned profile):** A curated set of high-signal notes (capped at 1,400 characters) included in every chat prompt so the assistant knows who you are and how you work without bloating context.
 - **Brought in when relevant:** All other personal and project-scoped notes are ranked and recalled automatically when a conversation touches them.

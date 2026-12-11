@@ -10,6 +10,7 @@ import { beginLocalReset, finishLocalReset } from "@/lib/events";
 import { useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
+import { ResetWarnings } from "../ResetWarnings";
 import { CustomMcpSection } from "./CustomMcpSection";
 import { Section } from "./SectionFrame";
 
@@ -130,6 +131,7 @@ export function AdvancedSection() {
 
   return (
     <Section title={t("settings.nav.advanced")} description={t("settings.advanced.desc")}>
+      <ResetWarnings />
       <CustomMcpSection />
 
       <div>

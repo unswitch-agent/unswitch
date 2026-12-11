@@ -84,6 +84,7 @@ export async function bootstrap(): Promise<Bootstrap> {
     otherAppStatuses: getObservedOtherAppStatuses(uid),
     mcpServers: state.mcpServers,
     installId: state.installId,
+    resetWarnings: state.resetWarnings,
     plugins: listExtensions(uid),
     memories: state.memories,
     memorySuggestions: state.memorySuggestions,
@@ -216,11 +217,13 @@ sessionRoutes.get("/events", (c) => {
     const queue: ServerEvent[] = [{ type: "hello" }];
     let wake: (() => void) | null = null;
     const unsubscribe = subscribe(uid, (event) => {
-      if (queue.length >= MAX_SSE_QUEUE) queue.shift();
+      // A dropped event would leave this tab stale. Reconnect with a new ticket and resync.
+      if (queue.length >= MAX_SSE_QUEUE) return close();
       queue.push(event);
       wake?.();
     });
     const close = () => {
+      if (!open) return;
       open = false;
       queue.length = 0;
       unsubscribe();

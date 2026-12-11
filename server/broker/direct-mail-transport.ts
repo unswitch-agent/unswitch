@@ -16,7 +16,7 @@ import {
 } from "../connectors/direct/mail-rules.ts";
 import type { DirectAccountSecret } from "../connectors/direct/store.ts";
 
-export { type DirectMailAppId, isDirectMailApp, MAIL_PROFILES, resolveMailEndpoints, validateMailHeaderValue, validateMessageId } from "../connectors/direct/mail-rules.ts";
+export { type DirectMailAppId, isDirectMailApp, validateMailHeaderValue, validateMessageId } from "../connectors/direct/mail-rules.ts";
 
 function mailTls(app: DirectMailAppId, secret: DirectAccountSecret): ConnectionOptions {
   if (app !== "proton-mail") return { rejectUnauthorized: true };

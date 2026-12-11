@@ -315,6 +315,11 @@ export function ScheduleTaskModal({
         }}
       >
         {topBanner}
+        {task?.needsImportReview && (
+          <Notice tone="warn" icon={<TriangleAlert className="size-4" />}>
+            {t("schedules.importReviewDetails")}
+          </Notice>
+        )}
 
         <Field label={t("schedules.nameLabel")} htmlFor="sch-name">
           <TextInput

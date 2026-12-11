@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import type { Project } from "../../shared/types.ts";
 import { removeArtifact } from "../store/artifacts.ts";
 import { stopRun } from "../engine/run.ts";
-import { forgetMemory, removeProjectMemorySuggestions } from "../memory/store.ts";
+import { forgetProjectMemories, removeProjectMemorySuggestions } from "../memory/store.ts";
 import { emit, flush, LOCAL_USER, newId, save, touchChat, user } from "../store/db.ts";
 import { parseJsonObject, personalityFields } from "./validation.ts";
 
@@ -68,7 +68,7 @@ projectRoutes.delete("/projects/:id", (c) => {
   }
   state.projects = state.projects.filter((p) => p.id !== id);
   for (const chat of chats) touchChat(uid, chat, { projectId: null, pinned: false });
-  for (const memory of state.memories.filter((m) => m.projectId === id)) forgetMemory(uid, memory.id);
+  forgetProjectMemories(uid, id);
   removeProjectMemorySuggestions(uid, id);
   for (const schedule of state.schedules) {
     if (schedule.projectId === id) {

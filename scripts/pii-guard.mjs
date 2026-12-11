@@ -250,7 +250,7 @@ export function scanTextForPii(text, relPath, opts = {}) {
       rule: "no-pii-in-repo",
       file: rel,
       line: baseLine + lineOf(text, idx),
-      message: `Non-RFC-2606 email "${local}@${domain}" is forbidden; use @example.test / @example.com synthetic fixtures.`,
+      message: `Non-RFC-2606 email is forbidden; use @example.test / @example.com synthetic fixtures.`,
     });
   }
 
@@ -265,7 +265,7 @@ export function scanTextForPii(text, relPath, opts = {}) {
         rule: "no-pii-in-repo",
         file: rel,
         line: baseLine + lineOf(text, idx),
-        message: `Suspicious live Composio connected-account ID "ca_${suffix}"; use lowercase synthetic IDs like ca_gmail_primary.`,
+        message: `Suspicious live Composio connected-account ID; use lowercase synthetic IDs like ca_gmail_primary.`,
       });
     }
   }
@@ -280,7 +280,7 @@ export function scanTextForPii(text, relPath, opts = {}) {
         rule: "no-pii-in-repo",
         file: rel,
         line: baseLine + lineOf(text, idx),
-        message: `Suspicious live Composio account alias "${m[0]}"; use clearly synthetic handles.`,
+        message: `Suspicious live Composio account alias; use clearly synthetic handles.`,
       });
     }
   }
@@ -296,7 +296,7 @@ export function scanTextForPii(text, relPath, opts = {}) {
         rule: "no-pii-in-repo",
         file: rel,
         line: baseLine + lineOf(text, idx),
-        message: `Suspicious 16-hex Gmail message ID ${m[0]}; use synthetic IDs like "msg_fixture_0001".`,
+        message: `Suspicious 16-hex Gmail message ID; use synthetic IDs like "msg_fixture_0001".`,
       });
     }
   }
@@ -311,7 +311,7 @@ export function scanTextForPii(text, relPath, opts = {}) {
       rule: "no-pii-in-repo",
       file: rel,
       line: baseLine + lineOf(text, idx),
-      message: `Local machine home path "${m[0]}" exposes a non-synthetic username; use synthetic placeholders like /Users/alice or /home/user.`,
+      message: `Local machine home path exposes a non-synthetic username; use synthetic placeholders like /Users/alice or /home/user.`,
     });
   }
 
@@ -324,7 +324,7 @@ export function scanTextForPii(text, relPath, opts = {}) {
       rule: "no-pii-in-repo",
       file: rel,
       line: baseLine + lineOf(text, idx),
-      message: `Non-synthetic Tailscale hostname "${m[0]}"; use synthetic tailnets like *.tail1234.ts.net or *.example.ts.net.`,
+      message: `Non-synthetic Tailscale hostname; use synthetic tailnets like *.tail1234.ts.net or *.example.ts.net.`,
     });
   }
 
@@ -350,7 +350,7 @@ export function scanTextForSecrets(text, relPath, opts = {}) {
       rule: "no-secrets-in-repo",
       file: rel,
       line: baseLine + lineOf(text, idx),
-      message: `Potential provider secret token detected (prefix "${token.slice(0, 8)}…"); never commit real credentials.`,
+      message: `Potential provider secret token detected; never commit real credentials.`,
     });
   }
 
@@ -516,7 +516,7 @@ function checkLocalAuthorEmail(cwd) {
       return [{
         rule: "require-noreply-email",
         file: ".git/config",
-        message: `Git user.email "${email}" is not a GitHub noreply address (*@users.noreply.github.com). Run: git config user.email "<user>@users.noreply.github.com"`,
+        message: `Git user.email is not a GitHub noreply address (*@users.noreply.github.com). Run: git config user.email "<user>@users.noreply.github.com"`,
       }];
     }
   } catch {
@@ -567,7 +567,7 @@ function runCli(argv) {
           violations.push({
             rule: "require-noreply-email",
             file: `commit:${sha.slice(0, 12)}`,
-            message: `Commit author/committer email "${email}" is not a GitHub noreply address.`,
+            message: `Commit author/committer email is not a GitHub noreply address.`,
           });
         }
       }

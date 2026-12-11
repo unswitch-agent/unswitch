@@ -358,6 +358,7 @@ export async function runClaudeCode(session: RunSession, turn: ClaudeCodeTurn, r
 
 export async function runClaudeCodeTurn(ctx: TurnRunnerContext, mode: TurnRequest, modelId: string): Promise<TurnResult> {
   const session = ctx.session as RunSession;
+  session.assertHistoryCurrent();
   const { state, chat } = session;
   const transcript = ((state.transcripts[chat.id] ??= []) as AgentMessage[]).filter((m) => m.role !== "system");
   if (mode.type === "prompt") transcript.push({ role: "user", content: mode.content, timestamp: Date.now() });

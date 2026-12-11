@@ -3,12 +3,25 @@ import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
+import { initialJavaScriptGzip } from "./scripts/frontend-budget.ts";
 import { BRAND, brandCopy, envName } from "./shared/brand.ts";
 import { buildSecurityHeadersRecord } from "./shared/security-headers.ts";
 
 const runtime = `http://127.0.0.1:${process.env[envName("PORT")] ?? BRAND.defaultPort}`;
 const webPort = Number(process.env[envName("WEB_PORT")] ?? BRAND.defaultWebPort);
 const devCspNonce = randomBytes(16).toString("base64");
+const initialJsLimit = 350_000;
+
+const frontendBudget: Plugin = {
+  name: "frontend-budget",
+  apply: "build",
+  writeBundle(_options, bundle) {
+    const bytes = initialJavaScriptGzip(bundle);
+    const report = `Initial JavaScript (gzip) ${bytes} / ${initialJsLimit} bytes`;
+    if (bytes > initialJsLimit) this.error(`${report}. Load optional dependencies on demand.`);
+    this.info(report);
+  },
+};
 
 const brandHtmlPlugin = (): Plugin => ({
   name: "brand-html-meta",
@@ -24,7 +37,7 @@ const brandHtmlPlugin = (): Plugin => ({
 export default defineConfig(({ command }) => {
   const isServe = command === "serve";
   return {
-    plugins: [react(), tailwindcss(), brandHtmlPlugin()],
+    plugins: [react(), tailwindcss(), brandHtmlPlugin(), frontendBudget],
     ...(isServe ? { html: { cspNonce: devCspNonce } } : {}),
     resolve: {
       alias: {

@@ -10,6 +10,7 @@ import { completeOnce, ModelConsentRequired } from "../core/providers.ts";
 import { buildCompactionInstructions } from "../disclosure/auxiliary-input.ts";
 import { effectiveChatModel, modelSelectionKey } from "../disclosure/model-transfer.ts";
 import type { UserState } from "../store/db.ts";
+import { SUMMARY_START, SUMMARY_END } from "../store/transcript-privacy.ts";
 import { scrubLogMessage } from "../store/private.ts";
 import { resolveBackgroundModel } from "./background-model.ts";
 import { modelCategoriesForSource } from "../store/model-context.ts";
@@ -23,8 +24,8 @@ const TIER2_RESERVE_TOKENS = 16_384;
 const MAX_SERIALIZED_COMPACTION_CHARS = 48_000;
 const STALE_TOOL_IMAGE_NOTE = "[Earlier tool screenshot omitted to save context tokens.]";
 
-export const COMPACTION_SUMMARY_PREFIX = "<conversation-summary>\n";
-export const COMPACTION_SUMMARY_SUFFIX = "\n</conversation-summary>";
+export const COMPACTION_SUMMARY_PREFIX = SUMMARY_START;
+export const COMPACTION_SUMMARY_SUFFIX = SUMMARY_END;
 
 export interface CompactionOutcome {
   messages: Message[];
@@ -303,6 +304,7 @@ export interface CompactTranscriptParams {
   tools: readonly unknown[];
   messages: Message[];
   signal?: AbortSignal;
+  historyCurrent?: () => boolean;
   allowArchiveMasking?: boolean;
   resolveSource?: (toolName: string) => string;
   onMasked?: (toolName: string, originalText: string, stubText: string) => void;
@@ -364,6 +366,7 @@ export async function compactTranscriptIfNeeded(params: CompactTranscriptParams)
   const bgModel = resolveBackgroundModel(state, activeModel);
   const bgKey = modelSelectionKey(bgModel);
   const stillAllowed = () =>
+    params.historyCurrent?.() !== false &&
     state.chats.includes(chat) &&
     modelSelectionKey(effectiveChatModel(state, chat)) === activeKey &&
     modelSelectionKey(resolveBackgroundModel(state, activeModel)) === bgKey;

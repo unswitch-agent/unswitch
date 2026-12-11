@@ -6,15 +6,15 @@
 import { existsSync } from "node:fs";
 import { basename, extname, join, posix, relative, resolve, sep } from "node:path";
 import { brandCopy } from "../../shared/brand.ts";
-import type { FolderGrant, NoteDocument, NotesConfig, NotesProvider, NotesWorkspace, NoteTreeNode } from "../../shared/types.ts";
+import type { NoteDocument, NotesConfig, NotesProvider, NotesWorkspace, NoteTreeNode } from "../../shared/types.ts";
 import { getBrokerClient } from "../broker/client.ts";
-import { addVerifiedFolder, effectiveFolderGrant, icloudPolicyError, restoreVerifiedFolder, resolveShared, unshareable, usableGrants, type EffectiveFolderGrant } from "../files/grants.ts";
+import { addVerifiedFolder, enrollSharedFolder, withFolderLock, effectiveFolderGrant, icloudPolicyError, restoreVerifiedFolder, resolveShared, unshareable, usableGrants, type EffectiveFolderGrant } from "../files/grants.ts";
 import { bestGrant, inGitFolder, inside, isSecretFile, realTarget, unsafeNotesRoot } from "../files/paths.ts";
 import { hasUnsafePathChars, isAutoRunOrScript } from "../files/rules.mjs";
 import { fileRequest, notesFileRequest, sandboxAllowsFiles } from "../files/sandbox/index.ts";
 import { addMemory, updateMemory } from "../memory/store.ts";
 import { DATA_DIR, emit, user } from "../store/db.ts";
-import { commitPermission, enrollHostFolder } from "../store/permission-commit.ts";
+import { commitPermission } from "../store/permission-commit.ts";
 import { privateDir } from "../store/private.ts";
 
 export const MAX_NOTE_BYTES = 512 * 1024;
@@ -214,21 +214,29 @@ export async function listTreeSandboxed(
   rootDir: string,
   maxDepth = MAX_TREE_DEPTH,
   maxEntries = MAX_TREE_ENTRIES,
+  requireComplete = false,
 ): Promise<NoteTreeNode[]> {
   let count = 0;
   const walk = async (dir: string, depth: number): Promise<NoteTreeNode[]> => {
-    if (depth > maxDepth || count >= maxEntries) return [];
-    let listed: { path: string; entries: { name: string; kind: string; size: number; modified: number }[] };
+    if (depth > maxDepth || count >= maxEntries) {
+      if (requireComplete) throw new Error("The Notes tree is too large to export.");
+      return [];
+    }
+    let listed: { path: string; truncated?: boolean; entries: { name: string; kind: string; size: number; modified: number }[] };
     try {
       listed = await request("list", { path: dir });
     } catch (error) {
-      if (depth === 0) throw error;
+      if (depth === 0 || requireComplete) throw error;
       return [];
     }
+    if (requireComplete && listed.truncated) throw new Error("Too many notes in one folder to export.");
     const folderNodes: NoteTreeNode[] = [];
     const noteNodes: NoteTreeNode[] = [];
     for (const entry of listed.entries) {
-      if (count >= maxEntries) break;
+      if (count >= maxEntries) {
+        if (requireComplete) throw new Error("The Notes tree is too large to export.");
+        break;
+      }
       if (entry.name.startsWith(".")) continue;
       const full = join(dir, entry.name);
       const rel = relative(rootDir, full).split(sep).join(posix.sep);
@@ -480,32 +488,21 @@ export async function configureNotesPreferenceAsync(
     if (!rawPath) {
       throw new Error("Choose your Obsidian vault folder first.");
     }
-    resolvedPath = await getBrokerClient().call<string>("folders.verify", { path: rawPath });
-    const blocked = unsafeNotesRoot(resolvedPath);
-    if (blocked) throw new Error(blocked);
-    const icloudReadErr = icloudPolicyError(state, resolvedPath, "read");
-    if (icloudReadErr) throw new Error(icloudReadErr);
-    const existingGrant = state.folders.find((g) => inside(g.path, resolvedPath!) && inside(resolvedPath!, g.path));
-    if (!existingGrant && state.folders.some((g) => g.mode === "read" && inside(g.path, resolvedPath!))) {
-      throw new Error("The vault is inside a read-only shared folder.");
-    }
-    const icloudReadOnly = Boolean(icloudPolicyError(state, resolvedPath, "write"));
-    const mode = existingGrant ? (icloudReadOnly ? "read" : existingGrant.mode) : (icloudReadOnly ? "read" : "write");
-    const approvedBefore = await getBrokerClient().call<{ path: string; mode: FolderGrant["mode"] }[]>("permissions.folders").catch(() => []);
-    const priorHostMode = approvedBefore.find((g) => g.path === resolvedPath)?.mode ?? null;
-    const { resolvedPath: confirmedPath } = await enrollHostFolder({
-      commitHost: () => getBrokerClient().call<string>("permissions.folder", { path: resolvedPath, mode }),
-      rollbackHost: async (confirmed) => {
-        if (priorHostMode !== mode) {
-          await getBrokerClient().call("permissions.folder", { path: confirmed, mode: priorHostMode });
-        }
-      },
-      commitRuntime: (confirmed) => {
+    resolvedPath = await withFolderLock(async () => {
+      const verified = await getBrokerClient().call<string>("folders.verify", { path: rawPath });
+      const blocked = unsafeNotesRoot(verified) ?? icloudPolicyError(state, verified, "read");
+      if (blocked) throw new Error(blocked);
+      const existingGrant = state.folders.find(g => inside(g.path, verified) && inside(verified, g.path));
+      if (!existingGrant && state.folders.some(g => g.mode === "read" && inside(g.path, verified))) {
+        throw new Error("The vault is inside a read-only shared folder.");
+      }
+      const mode = icloudPolicyError(state, verified, "write") ? "read" : existingGrant?.mode ?? "write";
+      return enrollSharedFolder(userId, verified, mode, confirmed => {
         if (!existingGrant) addVerifiedFolder(userId, confirmed, mode);
         else if (existingGrant.requiresReauthorization) restoreVerifiedFolder(userId, existingGrant.id, confirmed, mode);
-      },
+        return confirmed;
+      });
     });
-    resolvedPath = confirmedPath;
   }
 
   const config = saveNotesConfigAndMemory(userId, provider, resolvedPath);

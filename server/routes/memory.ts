@@ -193,20 +193,7 @@ memoryRoutes.patch("/memories/:id", async (c) => {
 });
 
 memoryRoutes.delete("/memories/:id", (c) => {
-  const id = c.req.param("id");
-  const state = user(uid);
-  forgetMemory(uid, id);
-  for (const [chatId, list] of Object.entries(state.messages)) {
-    for (const message of list) {
-      for (const part of message.parts ?? []) {
-        if (part.type === "memory" && part.memoryId === id && part.status !== "removed") {
-          part.status = "removed";
-          emit(uid, { type: "part.upsert", chatId, messageId: message.id, part });
-        }
-      }
-    }
-  }
-  save();
+  forgetMemory(uid, c.req.param("id"));
   return c.json({ ok: true });
 });
 

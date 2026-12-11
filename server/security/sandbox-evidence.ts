@@ -1,0 +1,31 @@
+// Check the precise OS effect expected from each probe. In particular, absence is evidence only
+// for paths that Bubblewrap deliberately hides, never for a regular file or an executable.
+import type { SandboxEngine } from "../../shared/types.ts";
+
+type Driver = Exclude<SandboxEngine, "none">;
+export type ProbeVerdict = "allowed" | "denied" | "inconclusive";
+type LinuxEffect = "hidden" | "read-only" | "sentinel";
+const linuxErrors = { hidden: "ENOENT", "read-only": "EROFS", sentinel: "EACCES" };
+
+export function accessVerdict(engine: Driver, allowed: unknown, code: unknown, linux?: LinuxEffect): ProbeVerdict {
+  if (allowed === true && code === undefined) return "allowed";
+  if (allowed !== false) return "inconclusive";
+  const confirmed = engine === "macos-seatbelt"
+    ? code === "EPERM" || code === "EACCES"
+    : linux !== undefined && code === linuxErrors[linux];
+  return confirmed ? "denied" : "inconclusive";
+}
+
+export function networkNamespaceVerdict(host: string, child: unknown): ProbeVerdict {
+  const valid = /^net:\[[1-9]\d*\]$/;
+  if (!valid.test(host) || typeof child !== "string" || !valid.test(child)) return "inconclusive";
+  return host === child ? "allowed" : "denied";
+}
+
+/** A probe reports its witnessed result on stdout and exits cleanly, even on expected denials. */
+export function probeOutput(child: { status: number | null; signal: string | null; error?: Error; stdout: string }): string {
+  if (child.error || child.signal !== null || child.status !== 0 || !child.stdout) {
+    throw new Error("The sandbox verification process did not complete.");
+  }
+  return child.stdout;
+}

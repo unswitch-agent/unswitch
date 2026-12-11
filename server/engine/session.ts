@@ -6,12 +6,14 @@ import { commitConnectionPolicy, connectionIsOff } from "../connectors/connectio
 import { commitPermission, PermissionSaveError } from "../store/permission-commit.ts";
 import { commitPluginSettings } from "../core/plugins.ts";
 import { rememberFolderWrite, reviewedFolder } from "../files/grants.ts";
+import { isMemoryExpired } from "../memory/store.ts";
 import { permissionRevision } from "../security/permission-revision.ts";
 import { bindChatProject, effectiveChatModel, modelSelectionKey, chatModelSources, incompleteChatEvidence, modelTransferDecision } from "../disclosure/model-transfer.ts";
 import { withProviderDispatch, getBrokerClient } from "../broker/client.ts";
 import type { Exposure } from "../../shared/disclosure.ts";
 import { createHash } from "node:crypto";
 import { assessDisclosure, applyDisclosureReview } from "../disclosure/policy.ts";
+import { resolveSingleUntrustedTarget, restrictDisclosureTrust } from "../disclosure/targets.ts";
 import { deterministicDisclosureCheck, extractHighSignalTokens } from "../disclosure/precheck.ts";
 import {
   modelDisclosureBinding,
@@ -28,11 +30,11 @@ import { isScheduledRun, scheduledAccessSignal, scheduledAccessBinding, canSched
 import type { ScheduleApproval } from "../../shared/types/schedules.ts";
 import type { RememberOffer } from "../../shared/consent-registry.ts";
 import { isBuiltInConnector, ownsWebPermission } from "../../shared/types.ts";
-import { otherAppIdFromSource, setOtherApp } from "../connectors/access.ts";
+import { setOtherApp } from "../connectors/access.ts";
 import { planAccountReads, type ReadReview } from "../connectors/read-policy.ts";
 import { jsonDetails, reviewJson } from "../../shared/review-json.ts";
 import { buildReadDisclosure, reviewLabel, showInvisible } from "../connectors/review-card.ts";
-import { displayOtherAppName, formatDuration } from "../../shared/format.ts";
+import { formatDuration } from "../../shared/format.ts";
 import type {
   ActivityPart,
   ApprovalPart,
@@ -42,6 +44,7 @@ import type {
   Connection,
   DecisionBody,
   DisclosureTrustTarget,
+  Memory,
   MemoryPart,
   ModelInfo,
   ModelDisclosureCategory,
@@ -51,7 +54,7 @@ import type {
 } from "../../shared/types.ts";
 import { extensionEnrollment, getPlugin, hasActiveExtension, notifyPluginsToolStart, notifyPluginsUserPromptWaiting } from "../core/plugins.ts";
 import type { ApprovalRequest, ConnectorTransfer, ReadDisclosureRequest, InspectedResponse, Review, ToolContext, ToolImageBlock, ToolOutcome, ToolSpec } from "../core/tools.ts";
-import { clearModelReviewPayload, emit, findChat, generation, isResetting, newId, save, touchChat, user, type UserState } from "../store/db.ts";
+import { clearReviewPayload, emit, findChat, generation, isResetting, newId, save, touchChat, user, type UserState } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
 
 /** Preserve live permission getters and their enumerability for connector option spreads. */
@@ -263,6 +266,8 @@ export class RunSession {
   private readonly initialModelSelection: string;
   private readonly startGeneration: number;
   private readonly existedInStore: boolean;
+  private readonly historyRevision: number;
+  private promptMemories: { note: Memory; revision: number }[] = [];
 
   constructor(
     readonly userId: string,
@@ -277,6 +282,7 @@ export class RunSession {
     this.initialModelSelection = this.selectedModelKey();
     this.existedInStore = Boolean(findChat(this.state, chat.id));
     this.list = this.state.messages[chat.id] ??= [];
+    this.historyRevision = permissionRevision(this.list);
     this.specs = new Map(specs.map((s) => [s.name, s]));
     this.unattended = options.unattended === true;
     this.scheduled = isScheduledRun(chat, this.unattended);
@@ -429,6 +435,29 @@ export class RunSession {
 
   recordSystemSections(sections: readonly SystemPromptSection[]) {
     this.systemSections = sections;
+  }
+
+  historyCurrent(): boolean {
+    return this.historyRevision === permissionRevision(this.list);
+  }
+
+  assertHistoryCurrent(): void {
+    if (!this.historyCurrent()) {
+      throw new Error(this.state.settings.locale === "pt-BR" ? "O contexto mudou. Tente novamente." : "The chat context changed. Please retry.");
+    }
+  }
+
+  recordPromptMemories(notes: Memory[]): void {
+    this.promptMemories = notes.map(note => ({ note, revision: permissionRevision(note) }));
+    if (notes.length) this.recordPromptSource("memory", false, notes.map(note => note.text).join("\n"));
+  }
+
+  private promptCurrent(): boolean {
+    return this.historyCurrent() && (!this.promptMemories.length || (
+      this.state.settings.memoryEnabled && !this.chat.memoryPaused && this.allowsScheduledConnector("memory") &&
+      this.promptMemories.every(({ note, revision }) => revision === permissionRevision(note) &&
+        !note.outdated && !isMemoryExpired(note) && this.state.memories.includes(note))
+    ));
   }
 
   recordTurnContext(text: string, sections: readonly SystemPromptSection[]) {
@@ -866,55 +895,6 @@ export class RunSession {
     return Boolean(conn && conn.disclosurePolicy === "trust");
   }
 
-  /** Resolves a single untrusted connection or Other-app trust target when every destination belongs to the same service. */
-  private resolveSingleUntrustedTarget(destinations: readonly string[]): DisclosureTrustTarget | undefined {
-    if (!destinations.length) return undefined;
-    let resolvedKey: string | undefined;
-    let resolvedTarget: DisclosureTrustTarget | undefined;
-    for (const dest of destinations) {
-      const otherId = otherAppIdFromSource(dest);
-      if (otherId) {
-        const entry = this.state.otherApps.find((a) => a.id === otherId);
-        if (!entry || entry.disclosurePolicy === "trust") return undefined;
-        const key = `other:${entry.id}`;
-        if (resolvedKey && resolvedKey !== key) return undefined;
-        resolvedKey = key;
-        resolvedTarget = { kind: "other-app", id: entry.id, label: displayOtherAppName(entry) };
-        continue;
-      }
-      const prefix = dest.split(/[:/]/)[0] as SourceId | undefined;
-      const conn = prefix ? this.connection(prefix) : undefined;
-      if (!conn || conn.disclosurePolicy === "trust") return undefined;
-      const key = `conn:${conn.app}`;
-      if (resolvedKey && resolvedKey !== key) return undefined;
-      resolvedKey = key;
-      resolvedTarget = { kind: "connection", app: conn.app, label: conn.name };
-    }
-    return resolvedTarget;
-  }
-
-  /** True when a single-service disclosure trust target covers the given transfer destination string. */
-  private trustTargetCoversDestination(target: DisclosureTrustTarget, destination: string): boolean {
-    switch (target.kind) {
-      case "other-app":
-        return otherAppIdFromSource(destination) === target.id;
-      case "connection":
-        return destination.split(/[:/]/)[0] === target.app;
-      case "mcp":
-        return destination === `mcp:${target.serverId}`;
-      case "composio":
-        return destination === "composio";
-      case "web":
-        return destination === "web" || destination.startsWith("web:");
-      case "plugin":
-        return destination === target.pluginId || destination.startsWith(`${target.pluginId}:`);
-      default: {
-        const _exhaustive: never = target;
-        return _exhaustive;
-      }
-    }
-  }
-
   private async applyDisclosureTrust(target: DisclosureTrustTarget): Promise<void> {
     if (target.kind === "connection") {
       const conn = this.connection(target.app);
@@ -1180,7 +1160,7 @@ export class RunSession {
       const account = target?.account ?? (accounts.length ? [...new Set(accounts.map(a => a.label))].join(", ") : destinations.join(", "));
       const details = target?.details ?? content;
       const owner = this.connection(app);
-      const singleOtherTarget = !owner ? this.resolveSingleUntrustedTarget(destinations) : undefined;
+      const singleOtherTarget = !owner ? resolveSingleUntrustedTarget(this.state, destinations) : undefined;
       const singleOther = singleOtherTarget?.kind === "other-app" ? singleOtherTarget : undefined;
       const fields = { app, targetName, account, actionLabel: spec.label, args: { outgoing: content }, details };
       const trustTarget: DisclosureTrustTarget | undefined = owner
@@ -1265,7 +1245,7 @@ export class RunSession {
         ? [...flagged]
         : transfers.filter((t) => !t.trusted).map((t) => t.destination);
       const singleUntrustedTarget = !trustedDisclosure && risk !== "low"
-        ? this.resolveSingleUntrustedTarget(untrustedDestinations)
+        ? resolveSingleUntrustedTarget(this.state, untrustedDestinations)
         : undefined;
       const otherAppTrustTarget = singleUntrustedTarget?.kind === "other-app" ? singleUntrustedTarget : undefined;
       const mcpServer = spec.app === "mcp" && !trustedDisclosure && risk !== "low" && spec.scheduledConnector?.startsWith("mcp:")
@@ -1319,22 +1299,7 @@ export class RunSession {
           review = { ...review, request: { ...review.request, noAlways: false, disclosureTrustTarget: fallbackTrust } };
         }
       }
-      // Multi-destination guard: never show a single-service trust checkbox if another untrusted
-      // destination was also flagged in the same batch.
-      if (review.outcome === "ask" && review.request.disclosureTrustTarget && flagged.size > 0) {
-        const candidateTrust = review.request.disclosureTrustTarget;
-        if ([...flagged].some((dest) => !this.trustTargetCoversDestination(candidateTrust, dest))) {
-          const { disclosureTrustTarget: _strippedTrust, ...restRequest } = review.request;
-          review = {
-            ...review,
-            request: {
-              ...restRequest,
-              noAlways: true,
-              oneTimeReason: "high-risk-disclosure",
-            },
-          };
-        }
-      }
+      review = restrictDisclosureTrust(review, flagged);
       if (staged && !staged.automatic && review.outcome === "allow") review = { outcome: "ask", request: effectiveEffect.card };
       review = applyDisclosureReview(review, effectiveEffect, risk, pt);
       if (transfers.length > 1 && flagged.size && review.outcome === "ask") {
@@ -1635,7 +1600,7 @@ export class RunSession {
     const pt = this.state.settings.locale === "pt-BR";
     const changedMessage = pt ? "O contexto mudou. O envio ao modelo foi interrompido." : "The context changed. The transfer to the model was stopped.";
     const contextChanged = () =>
-      this.stopped || signal?.aborted || !this.isLive() || this.initialModelSelection !== this.selectedModelKey() || revision !== this.disclosureProvenance();
+      this.stopped || signal?.aborted || !this.isLive() || !this.promptCurrent() || this.initialModelSelection !== this.selectedModelKey() || revision !== this.disclosureProvenance();
     // Strictly offline local models never leave the device; check live context/selection only
     // while retaining privateSources & disclosureEvidence in case the chat later switches to cloud.
     if (isLocalOnlyProvider(this.info.provider)) {
@@ -1852,7 +1817,7 @@ export class RunSession {
     this.setStep(callId, { status: "waiting" });
     if (this.isLive()) touchChat(userId, chat, { waiting: "approval" });
     const decision = await this.waitFor(card.id, "approval", card.app, signal, staged?.expires);
-    clearModelReviewPayload(card);
+    clearReviewPayload(card);
     if (this.isLive()) touchChat(userId, chat, { waiting: null });
     if (decision?.decision === "approve") {
       const remember = decision.always && canAlways && decision.via === "click";
@@ -2087,7 +2052,7 @@ export class RunSession {
   modelDestinationCheck() {
     const revision = permissionRevision(this.state.settings);
     return () => {
-      if (!this.isLive() || this.stopped || (this.usedDesktopGrant && this.usedDesktopGrant !== this.desktopGrant()) || revision !== permissionRevision(this.state.settings) ||
+      if (!this.isLive() || this.stopped || !this.promptCurrent() || (this.usedDesktopGrant && this.usedDesktopGrant !== this.desktopGrant()) || revision !== permissionRevision(this.state.settings) ||
           this.initialModelSelection !== this.selectedModelKey()) throw new Error("The model or sharing permissions changed. Review the request again.");
     };
   }
@@ -2416,7 +2381,7 @@ export class RunSession {
         if (part.type === "activity" && (part.status === "running" || part.status === "waiting")) part.status = "blocked";
         if ((part.type === "approval" || part.type === "connect") && part.status === "pending") {
           part.status = "expired";
-          clearModelReviewPayload(part);
+          clearReviewPayload(part);
         }
       }
     }

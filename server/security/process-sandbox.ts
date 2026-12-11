@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { accessVerdict, networkNamespaceVerdict, probeOutput } from "./sandbox-evidence.ts";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -984,16 +985,7 @@ export interface SandboxVerification {
   remediation?: string;
 }
 
-const firstExisting = (candidates: string[]): string => candidates.find((c) => fs.existsSync(c)) ?? candidates[0] ?? "";
-
-/**
- * Proves the runtime sandbox works on this machine before anything is started inside it.
- *
- * Finding a sandbox program is not proof: bubblewrap can be installed and still be unable to
- * create a sandbox (user namespaces switched off), and Seatbelt cannot be applied from inside
- * another sandbox. So the real runtime profile is run twice: once on a command that must succeed,
- * and once reading a canary file the profile must make unreadable. Only both together count.
- */
+/** Require a successful startup and explicit evidence of each OS confinement effect. */
 export function verifyRuntimeSandbox(opts: RuntimeSandboxOptions = {}): SandboxVerification {
   const engine = detectProcessSandboxEngine();
   if (engine === "none") {
@@ -1001,38 +993,39 @@ export function verifyRuntimeSandbox(opts: RuntimeSandboxOptions = {}): SandboxV
   }
   const dataDir = realTarget(opts.dataDir ?? DATA_DIR);
   const nodeBin = fs.realpathSync(process.execPath);
-  const truePath = firstExisting(["/usr/bin/true", "/bin/true"]);
   // Both macOS and Linux place the canary inside broker-private, proving the vault folder itself is hidden from the runtime.
   const canaryDir = brokerDirectory(path.join(privateDir(dataDir), "broker-private"));
   const canary = path.join(canaryDir, "sandbox-canary");
   try {
     fs.writeFileSync(canary, "canary\n", { mode: 0o600 });
-    const run = (command: string, args: string[]) => {
-      const wrapped = wrapRuntimeCommandFor(engine, command, args, { PATH: "/usr/bin:/bin" }, opts);
-      return spawnSync(wrapped.command, wrapped.args, { env: wrapped.env, encoding: "utf8", timeout: 15_000, stdio: ["ignore", "pipe", "pipe"] });
+    const run = (script: string, ...args: string[]) => {
+      const wrapped = wrapRuntimeCommandFor(engine, nodeBin, ["-e", script, ...args], { PATH: "/usr/bin:/bin" }, opts);
+      return probeOutput(spawnSync(wrapped.command, wrapped.args, {
+        env: wrapped.env, encoding: "utf8", timeout: 15_000, stdio: ["ignore", "pipe", "pipe"],
+      }));
     };
-    const starts = run(nodeBin, ["-e", "process.exit(0)"]);
-    if (starts.status !== 0) {
-      const why = (starts.stderr || starts.error?.message || `exit ${starts.status}`).trim().split("\n").pop();
-      return { engine, verified: false, detail: `The ${engine} sandbox could not be started: ${why}`, remediation: sandboxRemediation() };
+    if (run('process.stdout.write("ready")') !== "ready") throw new Error("The runtime failed its startup check.");
+    const read = run(`try {
+      require("node:fs").readFileSync(process.argv[1]);
+      process.stdout.write("allowed");
+    } catch (err) { process.stdout.write(err.code); }`, canary);
+    if (accessVerdict(engine, false, read, "hidden") !== "denied" || fs.readFileSync(canary, "utf8") !== "canary\n") {
+      throw new Error("The runtime could not verify vault folder isolation.");
     }
-    const reads = run(nodeBin, ["-e", 'process.stdout.write(require("node:fs").readFileSync(process.argv[1], "utf8"));', canary]);
-    if (reads.status === 0 || reads.stdout.includes("canary")) {
-      return { engine, verified: false, detail: `The ${engine} sandbox started but did not block a read it must block.`, remediation: sandboxRemediation() };
+    if (engine === "macos-seatbelt") {
+      // Run the check inside Node so an unrelated sandbox-exec failure cannot stand in for EPERM.
+      fs.accessSync("/usr/bin/true", fs.constants.X_OK);
+      const exec = run(`const result = require("node:child_process").spawnSync("/usr/bin/true", [], { timeout: 3000 });
+        process.stdout.write(result.error?.code ?? "allowed");`);
+      if (accessVerdict(engine, false, exec) !== "denied") throw new Error("The runtime could not verify process isolation.");
     }
-    if (engine === "macos-seatbelt" && truePath) {
-      const foreignExec = run(truePath, []);
-      if (foreignExec.status === 0) {
-        return { engine, verified: false, detail: "The runtime sandbox did not block non-Node process execution.", remediation: sandboxRemediation() };
-      }
-    }
-    const networkProbe = engine === "linux-bwrap"
-      ? `const ns = require("node:fs").readlinkSync("/proc/self/ns/net"); process.exit(ns === process.argv[1] ? 1 : 0);`
-      : `const s = require("node:net").connect(9, "127.0.0.1"); s.on("connect", () => process.exit(1)); s.on("error", e => process.exit(["EPERM","EACCES"].includes(e.code) ? 0 : 1));`;
-    const namespace = engine === "linux-bwrap" ? fs.readlinkSync("/proc/self/ns/net") : "";
-    if (run(nodeBin, ["-e", networkProbe, namespace]).status !== 0) {
-      return { engine, verified: false, detail: "The runtime could not verify outbound network isolation.", remediation: sandboxRemediation() };
-    }
+    const network = engine === "linux-bwrap"
+      ? networkNamespaceVerdict(fs.readlinkSync("/proc/self/ns/net"),
+          run('process.stdout.write(require("node:fs").readlinkSync("/proc/self/ns/net"))'))
+      : accessVerdict(engine, false, run(`const s = require("node:net").connect(9, "127.0.0.1");
+          s.on("connect", () => { s.destroy(); process.stdout.write("allowed"); });
+          s.on("error", err => process.stdout.write(err.code));`));
+    if (network !== "denied") throw new Error("The runtime could not verify outbound network isolation.");
     return { engine, verified: true, detail: `The runtime sandbox (${engine}) passed its protected file and network isolation checks.` };
   } catch (err) {
     return { engine, verified: false, detail: `The ${engine} sandbox could not be checked: ${err instanceof Error ? err.message : String(err)}`, remediation: sandboxRemediation() };

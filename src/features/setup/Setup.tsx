@@ -1,3 +1,4 @@
+import { ResetWarnings } from "@/features/settings/ResetWarnings";
 import { DisclosureModel } from "@/features/settings/DisclosureModel";
 import { SUPPORTED_LOCALES, type Locale } from "@shared/brand";
 import type { AppId, ModelInfo, SetupStep } from "@shared/types";
@@ -461,6 +462,7 @@ export function Setup() {
         </div>
 
         <main className="flex-1 pb-8">
+          <ResetWarnings />
           {phase === "model" && !providerId && (
             <div className="animate-rise">
               <Heading title={t("setup.model.title")}>{t("setup.model.lead")}</Heading>

@@ -1,18 +1,7 @@
 # Dedicated WSL 2 distro image (`Unswitch`) running Unswitch's Linux Vault Broker,
 # Bubblewrap runtime sandbox, Gondolin VM, and optional native helpers on Windows.
-FROM node:22.22.3-bookworm-slim@sha256:e21fc383b50d5347dc7a9f1cae45b8f4e2f0d39f7ade28e4eef7d2934522b752 AS node
-RUN set -eu; mkdir -p /tmp/node-licenses; \
-    for f in /usr/local/LICENSE /usr/local/share/doc/node/LICENSE; do \
-      if [ -f "$f" ]; then cp "$f" /tmp/node-licenses/Node-LICENSE; break; fi; \
-    done; \
-    test -s /tmp/node-licenses/Node-LICENSE
-
 FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
 ARG TARGETARCH
-COPY --from=node /usr/local/bin/node /usr/bin/node
-COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
-RUN ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/bin/npm \
-    && ln -sf /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/bin/npx
 RUN set -eu; \
     case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
       arm64) QEMU_PKG=qemu-system-arm ;; \
@@ -26,7 +15,17 @@ RUN set -eu; \
 
 COPY --chown=root:root bundle/ /opt/unswitch/guest/
 COPY --chown=root:root licenses/ /opt/unswitch/licenses/
-COPY --from=node --chown=root:root /tmp/node-licenses/ /opt/unswitch/licenses/
+# Reuse the SHA-256-verified Linux tarball from the installer manifest.
+COPY node.tar.xz /tmp/node.tar.xz
+RUN set -eu; \
+    mkdir /tmp/node-dist; \
+    tar -xJf /tmp/node.tar.xz --strip-components=1 -C /tmp/node-dist; \
+    install -m 0755 /tmp/node-dist/bin/node /usr/bin/node; \
+    cp -a /tmp/node-dist/lib/node_modules /usr/local/lib/; \
+    install -m 0644 /tmp/node-dist/LICENSE /opt/unswitch/licenses/Node-LICENSE; \
+    ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/bin/npm; \
+    ln -sf /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/bin/npx; \
+    rm -rf /tmp/node-dist /tmp/node.tar.xz
 RUN set -eu; \
     case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
       arm64) QEMU_PKG=qemu-system-arm ;; \

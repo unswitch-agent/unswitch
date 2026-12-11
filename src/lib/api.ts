@@ -491,7 +491,7 @@ export const api = {
   getChat: (id: string) => apiRequest<{ chat: Chat; messages: ChatMessage[] }>("GET", `/chats/${encodeURIComponent(id)}`),
   patchChat: (id: string, patch: Partial<Pick<Chat, "title" | "projectId" | "model" | "thinkingEffort" | "pinned" | "memoryPaused">>) =>
     apiRequest<Chat>("PATCH", `/chats/${encodeURIComponent(id)}`, patch),
-  deleteChat: (id: string) => apiRequest<{ ok: boolean }>("DELETE", `/chats/${encodeURIComponent(id)}`),
+  deleteChat: (id: string) => apiRequest<{ ok: boolean; pluginCleanupFailed?: boolean }>("DELETE", `/chats/${encodeURIComponent(id)}`),
   send: (id: string, body: SendMessageBody) => apiRequest<{ ok: boolean }>("POST", `/chats/${encodeURIComponent(id)}/messages`, body),
   retry: (id: string) => apiRequest<{ ok: boolean }>("POST", `/chats/${encodeURIComponent(id)}/retry`),
   stop: (id: string) => apiRequest<{ ok: boolean }>("POST", `/chats/${encodeURIComponent(id)}/stop`),

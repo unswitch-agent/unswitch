@@ -1,7 +1,7 @@
 {
   "name": "unswitch",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "author": "Mat Velloso",
   "homepage": "https://github.com/unswitch-agent/unswitch",
@@ -25,7 +25,7 @@
   "description": "Unswitch: an open-source, local-first personal assistant harness with skills, plugins, memory, voice, and human-in-the-loop approvals.",
   "type": "module",
   "engines": {
-    "node": ">=22.22.0"
+    "node": "^22.24.0 || ^24.24.0 || ^26.15.0"
   },
   "scripts": {
     "dev": "concurrently -k -n server,web -c gray,gray \"npm:dev:server\" \"npm:dev:web\"",
@@ -36,15 +36,16 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
     "typecheck:strict-core": "tsc -p tsconfig.strict-core.json --noEmit",
     "lint": "oxlint --deny-warnings",
-    "check:arch": "tsx --no-cache scripts/check-invariants.ts",
+    "check:arch": "node --import tsx scripts/check-invariants.ts",
+    "check:installers": "node scripts/sync-installers.mjs --check",
     "check:pii": "node scripts/pii-guard.mjs --repo",
     "check:unused": "knip --no-progress",
-    "check": "npm run lint && npm run check:arch && npm run check-locales && npm run typecheck && npm run typecheck:strict-core && npm run check:unused",
+    "check": "npm run lint && npm run check:arch && npm run check:installers && npm run check-locales && npm run typecheck && npm run typecheck:strict-core && npm run check:unused",
     "prepare": "node scripts/install-git-hooks.mjs",
     "test": "tsx --no-cache --import ./tests/setup-env.mjs --test tests/*.test.ts tests/*.test.mjs",
     "reset-data": "tsx --no-cache scripts/reset-data.ts",
     "doctor": "tsx --no-cache scripts/doctor.ts",
-    "check-locales": "tsx --no-cache scripts/check-locales.ts",
+    "check-locales": "node --import tsx scripts/check-locales.ts",
     "prefetch-voice-models": "node scripts/prefetch-voice-models.mjs",
     "new-skill": "tsx --no-cache scripts/new-skill.ts",
     "build:reviewer": "cmake -S server/disclosure -B server/disclosure/build/cmake -DCMAKE_BUILD_TYPE=Release && cmake --build server/disclosure/build/cmake --config Release --target disclosure-reviewer --parallel 4 && cmake --install server/disclosure/build/cmake --prefix server/disclosure/build --component reviewer --config Release",

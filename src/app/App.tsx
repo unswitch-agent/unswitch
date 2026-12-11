@@ -4,8 +4,6 @@ import { ErrorBoundary, lazyImport, OverlayErrorBoundary } from "@/design/ErrorB
 import { Logo } from "@/design/icons";
 import { Button, Spinner } from "@/design/ui";
 import { ChatPage } from "@/features/chat/ChatPage";
-import { ModelDialog } from "@/features/models/ModelDialog";
-import { Setup } from "@/features/setup/Setup";
 import { VoiceMode } from "@/features/voice/VoiceMode";
 import { useLocale, useT } from "@/lib/i18n";
 import { api, ApiError } from "@/lib/api";
@@ -18,6 +16,8 @@ import { CommandPalette } from "./CommandPalette";
 import { Shell } from "./Shell";
 import { Toasts } from "./Toasts";
 
+const Setup = lazyImport(() => import("@/features/setup/Setup"), (m) => m.Setup);
+const ModelDialog = lazyImport(() => import("@/features/models/ModelDialog"), (m) => m.ModelDialog);
 const ConnectionsPage = lazyImport(() => import("@/features/connections/ConnectionsPage"), (m) => m.ConnectionsPage);
 const SkillsPage = lazyImport(() => import("@/features/skills/SkillsPage"), (m) => m.SkillsPage);
 const ConnectDialog = lazyImport(() => import("@/features/connections/ConnectDialog"), (m) => m.ConnectDialog);
@@ -167,6 +167,7 @@ export function App() {
   const completed = useApp((s) => s.setup.completed);
   const plugins = useApp((s) => s.plugins);
   const connectApp = useApp((s) => s.connectApp);
+  const modelDialog = useApp((s) => s.modelDialog);
   const setupOtherApp = useApp((s) => s.setupOtherApp);
   const enabledPluginIds = new Set(plugins.filter((p) => p.state === "ready").map((p) => p.id));
   useAppearance();
@@ -189,7 +190,7 @@ export function App() {
     <>
       <ErrorBoundary resetKey={routeResetKey}>
         <Routes>
-          <Route path="/setup" element={<Setup />} />
+          <Route path="/setup" element={<Suspense fallback={<PageFallback />}><Setup /></Suspense>} />
           <Route element={completed ? <Shell /> : <Navigate to="/setup" replace />}>
             <Route index element={<ChatPage />} />
             <Route path="chat/:chatId" element={<ChatPage />} />
@@ -276,9 +277,13 @@ export function App() {
           </Suspense>
         </OverlayErrorBoundary>
       )}
-      <OverlayErrorBoundary onError={() => useApp.getState().set({ modelDialog: false, modelDialogProvider: null })}>
-        <ModelDialog />
-      </OverlayErrorBoundary>
+      {modelDialog && (
+        <OverlayErrorBoundary onError={() => useApp.getState().set({ modelDialog: false, modelDialogProvider: null })}>
+          <Suspense fallback={null}>
+            <ModelDialog />
+          </Suspense>
+        </OverlayErrorBoundary>
+      )}
       <OverlayErrorBoundary onError={() => useApp.getState().set({ paletteOpen: false })}>
         <CommandPalette />
       </OverlayErrorBoundary>

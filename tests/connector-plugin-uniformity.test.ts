@@ -50,21 +50,14 @@ describe("Built-in connector, plugin, schedule default, and ToolSpec uniformity"
     }
   });
 
-  it("keeps PLUGIN_IDS, SERVER_PLUGINS, CLIENT_PLUGIN_IDS, manifests, and plugin disclosure/external metadata aligned", () => {
+  it("keeps PLUGIN_IDS, SERVER_PLUGINS, client imports, manifests, and plugin disclosure/external metadata aligned", () => {
     assert.deepEqual(Object.keys(SERVER_PLUGINS).sort(), [...PLUGIN_IDS].sort());
     assert.deepEqual(Object.keys(PLUGIN_CAPABILITY_META).sort(), [...PLUGIN_IDS].sort());
 
     const clientPluginsSrc = fs.readFileSync(path.join(process.cwd(), "src/app/plugins.ts"), "utf8");
+    const imports = [...clientPluginsSrc.matchAll(/^import\s+["'](@plugins\/[^"']+\/client)["']/gm)].map(match => match[1]);
+    assert.deepEqual(imports.sort(), PLUGIN_IDS.map(id => `@plugins/${id}/client`).sort());
     for (const pluginId of PLUGIN_IDS) {
-      assert.ok(
-        clientPluginsSrc.includes(`@plugins/${pluginId}/client`),
-        `src/app/plugins.ts must import @plugins/${pluginId}/client`,
-      );
-      assert.match(
-        clientPluginsSrc,
-        new RegExp(`["']?${pluginId}["']?\\s*:\\s*true`),
-        `src/app/plugins.ts CLIENT_PLUGIN_IDS must declare ${pluginId}`,
-      );
       assert.ok(
         fs.existsSync(path.join(process.cwd(), "plugins", pluginId, "manifest.ts")),
         `Missing manifest.ts for plugin ${pluginId}`,

@@ -8,7 +8,7 @@ import { reserveDecision, retry, sendMessage, stopRun } from "../engine/run.ts";
 import { deleteArchivedChat } from "../engine/context-archive.ts";
 import { draftScheduleFromChat, ScheduleDraftError } from "../schedules/draft.ts";
 import { commitSignedBrokerAction, discardSignedBrokerAction, SignedActionExpired } from "../security/gate.ts";
-import { emit, findChat, LOCAL_USER, newId, save, touchChat, user } from "../store/db.ts";
+import { emit, findChat, flush, LOCAL_USER, newId, save, touchChat, user } from "../store/db.ts";
 import { oneOf, optionalJsonObject, parseJsonObject } from "./validation.ts";
 
 const uid = LOCAL_USER;
@@ -110,15 +110,26 @@ chatRoutes.delete("/chats/:id", async (c) => {
   const id = c.req.param("id");
   // Remove chat state synchronously before any awaited cleanup so concurrent requests cannot race on a deleted chat.
   stopRun(id);
-  state.chats = state.chats.filter((chat) => chat.id !== id);
-  delete state.messages[id];
-  delete state.transcripts[id];
-  if (state.disclosureEvidence) delete state.disclosureEvidence[id];
-  deleteArchivedChat(id);
+  const { chats, messages, transcripts, disclosureEvidence } = state;
+  const prior = { messages: messages[id], transcript: transcripts[id], evidence: disclosureEvidence?.[id] };
+  try {
+    deleteArchivedChat(id);
+    state.chats = chats.filter((chat) => chat.id !== id);
+    delete messages[id];
+    delete transcripts[id];
+    if (disclosureEvidence) delete disclosureEvidence[id];
+    flush();
+  } catch {
+    // Restore the live record so deletion can be retried. Archive deletion is idempotent.
+    state.chats = chats;
+    if (prior.messages) messages[id] = prior.messages;
+    if (prior.transcript) transcripts[id] = prior.transcript;
+    if (prior.evidence && disclosureEvidence) disclosureEvidence[id] = prior.evidence;
+    return c.json({ error: "Could not finish deleting this chat. Check disk access and try again." }, 500);
+  }
   emit(uid, { type: "chat.removed", chatId: id });
-  save();
-  await notifyPluginsChatDeleted(id);
-  return c.json({ ok: true });
+  const cleaned = await notifyPluginsChatDeleted(id);
+  return c.json(cleaned ? { ok: true } : { ok: true, pluginCleanupFailed: true });
 });
 
 chatRoutes.post("/chats/:id/messages", async (c) => {

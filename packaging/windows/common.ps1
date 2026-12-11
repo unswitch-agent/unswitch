@@ -1,10 +1,20 @@
 # Shared Windows PowerShell verification & safe tar helpers for `install.ps1` and `unswitch.ps1`.
 
 function Assert-ReleaseVersion([string] $RawVer) {
-    if ($RawVer -notmatch '^v?[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$') {
+    if ($RawVer -cnotmatch '^v?[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z') {
         throw "Invalid release version: $RawVer"
     }
     return $RawVer.TrimStart('v')
+}
+
+function Assert-ReleaseAttestation([string] $FilePath, [string] $Tag) {
+    $repo = 'unswitch-agent/unswitch'
+    $gh = Get-Command gh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $gh) {
+        throw 'Install the GitHub CLI and sign in with gh auth login to verify this release.'
+    }
+    & $gh.Source attestation verify $FilePath --hostname github.com --repo $repo --signer-workflow "$repo/.github/workflows/release.yml" --source-ref "refs/tags/$Tag" --deny-self-hosted-runners | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "Cannot authenticate the Unswitch release for $Tag." }
 }
 
 function Assert-Sha256([string] $FilePath, [string] $ExpectedHex) {

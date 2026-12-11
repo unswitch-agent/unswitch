@@ -41,7 +41,7 @@ import { registerPiProviders } from "./engine/models.ts";
 import { onSignInAttention } from "./engine/renewal.ts";
 import { connectionChanged } from "./engine/run.ts";
 import { onSignedIn } from "./engine/signin.ts";
-import { dropUnsafeGrants, reconcileFoldersWithBroker } from "./files/grants.ts";
+import { dropUnsafeGrants, reconcileFoldersWithBroker, restrictHostFolders } from "./files/grants.ts";
 import { probeSandbox } from "./files/sandbox/index.ts";
 import "./files/tools.ts";
 import "./notes/tools.ts";
@@ -116,8 +116,9 @@ await Promise.all([
   syncDirectAccountsFromBroker(),
   notifyPluginsBrokerReady(),
 ]);
-const approved = await getBrokerClient().call<{ path: string; mode: string }[]>("permissions.folders");
-reconcileFoldersWithBroker(uid, approved);
+const dropped = dropUnsafeGrants(uid);
+if (dropped.length) console.log(`[folders] removed ${dropped.length} unsafe shared folder grant(s) (whole home or system directories are not permitted).`);
+reconcileFoldersWithBroker(uid, await restrictHostFolders(uid));
 const isolation = processIsolation();
 if (isolation.state !== "enforced") throw new Error("The runtime requires a verified OS sandbox.");
 console.log(`[isolation] runtime sandbox active (${isolation.engine})`);
@@ -128,13 +129,6 @@ const sandboxTag =
     ? `operating-system limits active (${sandbox.engine})`
     : "fail-closed (local folder tools disabled)";
 console.log(`[sandbox] ${sandboxTag}: ${sandbox.detail}`);
-
-// Prune any legacy unsafe grants from runtime state and broker host permissions.
-const dropped = dropUnsafeGrants(uid);
-if (dropped.length) {
-  await Promise.allSettled(dropped.map((folderPath) => getBrokerClient().call("permissions.folder", { path: folderPath, mode: null })));
-  console.log(`[folders] removed ${dropped.length} unsafe shared folder grant(s) (whole home or system directories are not permitted).`);
-}
 
 const kr = keyringStatus();
 console.log(`[vault] ${kr.backend}: ${kr.detail}`);

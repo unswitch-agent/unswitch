@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { findExistingObserverBinary, observerChildEnv, resolveObserverBinary } from "../desktop/observer-binary.ts";
 import { locateAgentDesktopOnHost } from "../desktop/agent-desktop-parse.ts";
 import { validateLocalLlmUrl } from "../desktop/guardrails.ts";
-import { BRAND, brandCopy, envName, ownPorts } from "../../shared/brand.ts";
+import { BRAND, envName, ownPorts } from "../../shared/brand.ts";
 import type { WinHostBridge } from "./win-host-bridge.ts";
 import type { LinuxWindowOpacityController } from "./linux-window-opacity.ts";
 import { decodeStdioSecret, MCP_COMMAND_CHANGED, sameCommand } from "../connectors/mcp-secrets.ts";
@@ -19,7 +19,7 @@ import { probeLocalFileSandbox } from "../files/sandbox/local-probe.ts";
 import { linuxSandboxDriver } from "../files/sandbox/linux.ts";
 import { macosSandboxDriver } from "../files/sandbox/macos.ts";
 import type { SandboxStatus } from "../files/sandbox/types.ts";
-import { guestAvailable, launchGuest, launchStdioGuest } from "../guest/launch.ts";
+import { launchGuest, launchStdioGuest } from "../guest/launch.ts";
 import {
   type ObserverFeatureAccess,
   type ProcessSandboxEngine,
@@ -523,11 +523,7 @@ export class BrokerSpawner {
 
     switch (profile.kind) {
       case "run-guest": {
-        if (!guestAvailable()) {
-          throw new Error(
-            `The Gondolin runtime is unavailable. Install the ${brandCopy().name} guest bundle and its virtualization prerequisites.`,
-          );
-        }
+        // launchGuest checks the guest inventory and verifies QEMU immediately before launch.
         break;
       }
       case "document-worker": {

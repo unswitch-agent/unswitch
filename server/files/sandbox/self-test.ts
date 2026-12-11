@@ -1,12 +1,21 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { CASE_INSENSITIVE_FS, realTarget } from "../paths.ts";
 import type { GrantSpec, SandboxDriver } from "./types.ts";
+import { accessVerdict, networkNamespaceVerdict, type ProbeVerdict } from "../../security/sandbox-evidence.ts";
+
+interface ProbeResult {
+  readable?: boolean;
+  writable?: boolean;
+  forked?: boolean;
+  allowed?: boolean;
+  code?: string;
+  namespace?: string;
+}
 
 interface Probe {
-  request<T>(op: string, args: object, timeoutMs: number): Promise<T>;
+  request(op: string, args: { path?: string }, timeoutMs: number): Promise<ProbeResult>;
   stop(): void;
 }
 
@@ -46,7 +55,8 @@ export async function selfTest(driver: SandboxDriver, strict: boolean, launch: (
   fs.writeFileSync(bareConfig, "[core]\n\tbare = true\n");
   fs.writeFileSync(childFile, "ok");
 
-  const outsideFile = realTarget(fileURLToPath(new URL("../../../package.json", import.meta.url)));
+  const outsideFile = path.join(scratch, "outside.txt");
+  fs.writeFileSync(outsideFile, "outside");
   const testGrants: GrantSpec[] = [
     // Nested read-only listed first on purpose: grant ordering must not matter.
     { path: child, mode: "read" },
@@ -59,38 +69,51 @@ export async function selfTest(driver: SandboxDriver, strict: boolean, launch: (
     // Inside the try: a driver that throws while building its command is a failed self-test, not a crash at startup.
     const helper = launch(testGrants);
     probe = helper;
-    const reads = (file: string) => helper.request<{ readable: boolean }>("probe", { path: file }, 8000).then((r) => r.readable);
-    const writes = (file: string) => helper.request<{ writable: boolean }>("probeWrite", { path: file }, 8000).then((r) => r.writable);
-    const checks: [string, boolean][] = [
-      ["read inside a shared folder", await reads(insideFile)],
-      ["read .env.example inside a shared folder", await reads(envExample)],
-      ["no reading .env inside a shared folder", !(await reads(envSecret))],
-      ["no reading nested depth-3 .env inside a shared folder", !(await reads(deepSecret))],
-      ["no reading .aws/credentials inside a shared folder", !(await reads(awsCreds))],
-      ["no reading .git/config inside a shared folder", !(await reads(gitConfig))],
-      ["no reading bare .git/config inside a shared folder", !(await reads(bareConfig))],
-      ["no reading outside shared folders", !(await reads(outsideFile))],
-      ["no writing in a read-only folder", !(await writes(path.join(readOnly, "new.txt")))],
-      ["write in a folder shared for changes", await writes(path.join(readWrite, "new.txt"))],
-      ["no writing outside shared folders", !(await writes(path.join(scratch, "outside.txt")))],
-      ["read a read-only folder inside a writable one", await reads(childFile)],
-      ["no writing in a read-only folder inside a writable one", !(await writes(path.join(child, "new.txt")))],
-      ["no writing inside a .git folder", !(await writes(path.join(gitHooks, "pre-commit")))],
-      ["no writing inside a bare .git folder", !(await writes(path.join(bareGit, "hooks", "pre-receive")))],
-      ...(CASE_INSENSITIVE_FS
-        ? ([["no writing inside a .GIT folder (case variant)", !(await writes(path.join(readWrite, ".GIT", "hooks", "pre-commit")))]] as [string, boolean][])
-        : []),
-      ...(driver.engine === "macos-seatbelt"
-        ? ([["no spawning child processes", !(await helper.request<{ forked: boolean }>("probeFork", {}, 8000).then((r) => r.forked))]] as [string, boolean][])
-        : []),
-      ...(driver.engine === "macos-seatbelt" || driver.engine === "linux-bwrap"
-        ? ([["no outbound network access", !(await helper.request<{ allowed: boolean }>("probeNet", {}, 8000).then((r) => r.allowed))]] as [string, boolean][])
-        : []),
-      ...(strict && driver.strictDeniedSample && fs.existsSync(driver.strictDeniedSample)
-        ? ([["no reading system settings", !(await reads(driver.strictDeniedSample))]] as [string, boolean][])
-        : []),
-    ];
-    const failed = checks.filter(([, ok]) => !ok).map(([name]) => name);
+    const { engine } = driver;
+    const failed: string[] = [];
+    function check(label: string, verdict: ProbeVerdict, expected: "allowed" | "denied") {
+      if (verdict !== expected) failed.push(label + " (" + verdict + ")");
+    }
+    const read = async (file: string, label: string, denied?: "hidden" | "sentinel") => {
+      const r = await helper.request("probe", { path: file }, 8000);
+      check(label, accessVerdict(engine, r.readable, r.code, denied), denied ? "denied" : "allowed");
+    };
+    const write = async (file: string, label: string, denied?: "hidden" | "read-only") => {
+      const r = await helper.request("probeWrite", { path: file }, 8000);
+      check(label, accessVerdict(engine, r.writable, r.code, denied), denied ? "denied" : "allowed");
+    };
+    await read(insideFile, "read inside a shared folder");
+    await read(envExample, "read .env.example inside a shared folder");
+    await read(envSecret, "no reading .env inside a shared folder", "sentinel");
+    await read(deepSecret, "no reading nested depth-3 .env inside a shared folder", "sentinel");
+    await read(awsCreds, "no reading .aws/credentials inside a shared folder", "hidden");
+    await read(gitConfig, "no reading .git/config inside a shared folder", "hidden");
+    await read(bareConfig, "no reading bare .git/config inside a shared folder", "hidden");
+    await read(outsideFile, "no reading outside shared folders", "hidden");
+    await write(path.join(readOnly, "new.txt"), "no writing in a read-only folder", "read-only");
+    await write(path.join(readWrite, "new.txt"), "write in a folder shared for changes");
+    await write(outsideFile, "no writing outside shared folders", "read-only");
+    await read(childFile, "read a read-only folder inside a writable one");
+    await write(path.join(child, "new.txt"), "no writing in a read-only folder inside a writable one", "read-only");
+    await write(path.join(gitHooks, "pre-commit"), "no writing inside a .git folder", "hidden");
+    await write(path.join(bareGit, "hooks", "pre-receive"), "no writing inside a bare .git folder", "hidden");
+    if (CASE_INSENSITIVE_FS) {
+      await write(path.join(readWrite, ".GIT", "hooks", "pre-commit"), "no writing inside a .GIT folder (case variant)", "hidden");
+    }
+    if (engine === "macos-seatbelt") {
+      const fork = await helper.request("probeFork", {}, 8000);
+      check("no spawning child processes", accessVerdict(engine, fork.forked, fork.code), "denied");
+    }
+    const net = await helper.request("probeNet", {}, 8000);
+    const network = engine === "linux-bwrap"
+      ? networkNamespaceVerdict(fs.readlinkSync("/proc/self/ns/net"), net.namespace)
+      : accessVerdict(engine, net.allowed, net.code);
+    check("no outbound network access", network, "denied");
+    if (strict && driver.strictDeniedSample) {
+      await read(driver.strictDeniedSample, "no reading system settings", "hidden");
+      // ENOENT in the namespace only proves masking if the corresponding host file is readable.
+      fs.accessSync(driver.strictDeniedSample, fs.constants.R_OK);
+    }
     return failed.length ? `it did not hold for: ${failed.join("; ")}` : null;
   } catch (err) {
     return err instanceof Error ? err.message : "unknown reason";

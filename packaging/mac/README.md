@@ -10,7 +10,7 @@ The Apple Silicon release includes the pinned Gondolin daemon, Linux guest, sign
 A Mac app and an installer for Unswitch, so it runs without a command line. The app appears in the Dock and
 menu bar, runs the Unswitch runtime on this computer, and opens Unswitch in a standalone browser app window.
 
-Apple Silicon Macs only. Requires Node.js 22.22 or newer and macOS 14.0 or newer (matching the bundled Node runtime and ScreenCaptureKit observer helper).
+Apple Silicon Macs only. Requires a supported Node.js LTS version (see package.json) and macOS 14.0 or newer (matching the bundled Node runtime and ScreenCaptureKit observer helper).
 
 ## Build
 
@@ -85,8 +85,8 @@ Then have Apple check the installer, and attach the result to it:
 # Once: save your Apple ID, team and an app-specific password under a name.
 xcrun notarytool store-credentials unswitch-notary --apple-id you@example.com --team-id TEAMID
 
-xcrun notarytool submit packaging/mac/build/Unswitch-0.1.0.pkg --keychain-profile unswitch-notary --wait
-xcrun stapler staple packaging/mac/build/Unswitch-0.1.0.pkg
+xcrun notarytool submit packaging/mac/build/Unswitch-0.1.1.pkg --keychain-profile unswitch-notary --wait
+xcrun stapler staple packaging/mac/build/Unswitch-0.1.1.pkg
 ```
 
 With `SIGN_IDENTITY` set, every program and native library inside the app is signed with the

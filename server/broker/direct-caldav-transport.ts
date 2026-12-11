@@ -4,7 +4,7 @@ import { boundedBody } from "../connectors/bounded-http.ts";
 import { assertSafeICloudUrl } from "../connectors/direct/caldav-url.ts";
 import { fixedOriginFetch, MAX_STANDARD_BODY_BYTES } from "../security/http-gateway.ts";
 
-export { assertICloudEventUrl, assertSafeICloudUrl, ICLOUD_CALDAV_BASE, isStrongEventTag } from "../connectors/direct/caldav-url.ts";
+export { assertICloudEventUrl, assertSafeICloudUrl, isStrongEventTag } from "../connectors/direct/caldav-url.ts";
 
 /** A single constrained transport for CalDAV discovery, reads and changes inside the broker. */
 export async function fetchICloudCalendar(

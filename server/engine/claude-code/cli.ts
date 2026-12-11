@@ -4,7 +4,7 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { BRAND } from "../../../shared/brand.ts";
 import { type ClaudeInvocation } from "../../broker/claude-invocation.ts";
-export { CLAUDE_SESSION_UUID_RE, findBinary } from "../../broker/claude-invocation.ts";
+export { findBinary } from "../../broker/claude-invocation.ts";
 import { type BrokerChildHandle, getBrokerClient } from "../../broker/client.ts";
 import { MAX_STANDARD_BODY_BYTES } from "../../security/http-gateway.ts";
 import { DATA_DIR } from "../../store/data-dir.ts";

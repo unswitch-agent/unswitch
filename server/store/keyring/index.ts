@@ -17,10 +17,10 @@ import { privateDir, writePrivate } from "../private.ts";
 import { vaultDir, vaultFile } from "../vault-paths.ts";
 import { linuxKeyringDriver } from "./linux.ts";
 import { macosKeyringDriver } from "./macos.ts";
-import type { KeyringBackend, KeyringDriver, KeyringStatus } from "./types.ts";
+import type { KeyringDriver, KeyringStatus } from "./types.ts";
 import { windowsKeyringDriver } from "./windows.ts";
 
-export type { KeyringBackend, KeyringDriver, KeyringStatus };
+export type { KeyringDriver, KeyringStatus };
 
 const HEX_KEY = /^[a-f0-9]{64}$/i;
 const VAULT_AAD = Buffer.from(`${BRAND.id}-vault-v1`, "utf8");
@@ -172,6 +172,8 @@ export function resolveMasterKey(
     envKey?: string;
     keyFile?: string;
     stdinKey?: Buffer | null;
+    /** Set by the broker from the established launcher bridge before lazy vault initialization. */
+    stdinSource?: "windows-dpapi" | "headless";
     backendOverride?: string;
     requireOsKeyring?: boolean;
     driver?: KeyringDriver | null;
@@ -192,10 +194,9 @@ export function resolveMasterKey(
     if (!Buffer.isBuffer(options.stdinKey) || options.stdinKey.length !== 32) {
       throw new Error("Stdin master key must contain exactly 256 bits.");
     }
-    const viaWinBridge = process.env[envName("WIN_HOST_BRIDGE")] === "1";
     return {
       key: Buffer.from(options.stdinKey),
-      status: viaWinBridge
+      status: options.stdinSource === "windows-dpapi"
         ? {
             backend: "windows-dpapi",
             detail: "Encrypted with Windows DPAPI master key provided by the host launcher.",

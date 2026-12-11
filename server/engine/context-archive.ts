@@ -1,7 +1,7 @@
 // Per-chat SQLite FTS5 archive for oversized tool outputs so the live model transcript stores
 // compact previews while full content remains searchable on demand within the same chat.
 
-import { chmodSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { DATA_DIR, newId } from "../store/db.ts";
@@ -450,33 +450,24 @@ export function listArchivedEntries(chatId: string): ArchivedEntrySummary[] {
 }
 
 export function deleteArchivedChat(chatId: string): void {
-  memoryFallback.delete(chatId);
-  const db = ensureArchiveDb();
-  if (!db) return;
-  try {
+  // Absence is fine. A read error or an existing archive we cannot open is not.
+  if (statSync(dbFilePath(), { throwIfNoEntry: false })) {
+    const db = ensureArchiveDb();
+    if (!db) throw new Error("Could not open archived tool results for deletion.");
     withTransaction(db, () => {
       db.prepare("DELETE FROM chunks_fts WHERE chat_id = ?").run(chatId);
       db.prepare("DELETE FROM entries WHERE chat_id = ?").run(chatId);
     });
-  } catch (err) {
-    console.warn("[context-archive] failed to delete chat entries:", scrubLogMessage(err));
   }
+  memoryFallback.delete(chatId);
 }
 
 export function clearContextArchive(): void {
   memoryFallback.clear();
   if (dbHandle) {
-    try {
-      dbHandle.close();
-    } catch {
-      // Ignore errors closing handle during full reset.
-    }
+    dbHandle.close();
     dbHandle = null;
     dbHandlePath = null;
   }
-  try {
-    rmSync(archiveDir(), { recursive: true, force: true });
-  } catch {
-    // Ignore cleanup errors if the archive directory was already removed.
-  }
+  rmSync(archiveDir(), { recursive: true, force: true });
 }

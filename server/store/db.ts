@@ -20,6 +20,7 @@ import type {
   OtherApp,
   Personality,
   Project,
+  ResetWarning,
   ScheduledTask,
   ServerEvent,
   Settings,
@@ -29,6 +30,7 @@ import { isStateBackup, privateDir, recoverPermissionFile, scrubLogMessage, stag
 import { defaultPersonality, defaultSettings, defaultSetup, seedConnections } from "./seed.ts";
 
 import { defaultDataDir, DATA_DIR } from "./data-dir.ts";
+import { retainedTranscript } from "./transcript-privacy.ts";
 export { defaultDataDir, DATA_DIR };
 
 const STATE_FILE = join(DATA_DIR, "state.json");
@@ -46,6 +48,7 @@ export interface UserState {
   messages: Record<string, ChatMessage[]>;
   /** Rotates on reset so browsers drop stale drafts and UI flags. */
   installId: string;
+  resetWarnings?: ResetWarning[];
   /** Pi transcripts (without system messages), one per chat. */
   transcripts: Record<string, unknown[]>;
   /** Server-only provenance for retained chats. Never included in the browser state or export. */
@@ -132,13 +135,13 @@ let scrubbedOnLoad = false;
 const IMAGE_NOT_KEPT = "[A screenshot or image was returned here. Images from tools are held in memory only and were not saved.]";
 
 /**
- * A transcript as it may be written to disk: the same, minus the images tools returned.
+ * Persist only durable history, excluding ephemeral turn context and tool images.
  * A tool result can carry a screenshot of the person's screen. Those stay in memory for the model
  * to look at while the app runs and are never written to the state file. Images the person
  * attached themselves are theirs to keep and are left alone.
  */
-export function transcriptForDisk(transcript: unknown[]): unknown[] {
-  return transcript.map((message) => {
+export function transcriptForDisk(transcript: unknown[], messages?: readonly ChatMessage[]): unknown[] {
+  return retainedTranscript(transcript, messages).map((message) => {
     const m = message as { role?: unknown; content?: unknown };
     if (m?.role !== "toolResult" || !Array.isArray(m.content)) return message;
     if (!m.content.some((part) => (part as { type?: unknown })?.type === "image")) return message;
@@ -146,20 +149,30 @@ export function transcriptForDisk(transcript: unknown[]): unknown[] {
   });
 }
 
-/** Only the live paired review needs the complete model-bound payload. */
-export function clearModelReviewPayload(part: NonNullable<ChatMessage["parts"]>[number]): boolean {
-  if (part.type !== "approval" || part.app !== "model-provider" || (part.details === undefined && part.body === undefined)) return false;
-  delete part.details;
-  delete part.body;
-  return true;
+/** A completed approval is a receipt. Previews, model payloads and note text are live-review only. */
+export function clearReviewPayload(part: NonNullable<ChatMessage["parts"]>[number]): boolean {
+  if (part.type !== "approval") return false;
+  let changed = part.previews !== undefined;
+  delete part.previews;
+  if (part.app === "memory" && part.fields?.length) {
+    part.fields = [];
+    changed = true;
+  }
+  if (part.app === "model-provider" || part.app === "memory") {
+    changed ||= part.details !== undefined || part.body !== undefined;
+    delete part.details;
+    delete part.body;
+  }
+  return changed;
 }
 
 export function messagesForStorage(messages: UserState["messages"]): UserState["messages"] {
   return Object.fromEntries(Object.entries(messages).map(([id, list]) => [id, list.map(message => ({
     ...message, parts: message.parts?.map(part => {
-      if (part.type !== "approval" || part.app !== "model-provider") return part;
+      if (part.type === "memory" && part.status === "removed") return { ...part, text: "" };
+      if (part.type !== "approval") return part;
       const receipt = { ...part };
-      clearModelReviewPayload(receipt);
+      clearReviewPayload(receipt);
       return receipt;
     }),
   }))]));
@@ -219,7 +232,7 @@ function ensureLoaded(): void {
         scrubbedOnLoad = true;
         continue;
       }
-      const scrubbed = transcriptForDisk(transcript as unknown[]);
+      const scrubbed = transcriptForDisk(transcript as unknown[], state.messages[chatId] ?? []);
       if (scrubbed.some((m, i) => m !== (transcript as unknown[])[i])) {
         (state.transcripts as Record<string, unknown>)[chatId] = scrubbed;
         scrubbedOnLoad = true;
@@ -237,11 +250,18 @@ function ensureLoaded(): void {
       chat.running = false;
       chat.waiting = null;
     }
+    const memoryIds = new Set(state.memories.map(note => note.id));
     for (const list of Object.values(state.messages)) {
       for (const msg of list) {
         if (msg.status === "streaming") msg.status = "stopped";
         for (const part of msg.parts ?? []) {
-          if (clearModelReviewPayload(part)) scrubbedOnLoad = true;
+          if (clearReviewPayload(part)) scrubbedOnLoad = true;
+          if (part.type === "memory" && ((part.status === "removed" && part.text) ||
+            ((part.status === "saved" || part.status === "updated") && !memoryIds.has(part.memoryId)))) {
+            part.status = "removed";
+            part.text = "";
+            scrubbedOnLoad = true;
+          }
           if (part.type === "activity" && (part.status === "running" || part.status === "waiting")) part.status = "blocked";
           if ((part.type === "approval" || part.type === "connect") && part.status === "pending") part.status = "expired";
         }
@@ -258,7 +278,7 @@ function stateForDisk(): string {
     const transcripts: Record<string, unknown[]> = {};
     for (const chat of state.chats) {
       const transcript = state.transcripts?.[chat.id];
-      if (transcript) transcripts[chat.id] = transcriptForDisk(transcript);
+      if (transcript) transcripts[chat.id] = transcriptForDisk(transcript, state.messages[chat.id] ?? []);
     }
     users[id] = { ...state, transcripts, messages: messagesForStorage(state.messages) };
   }
@@ -325,6 +345,7 @@ export function user(userId: string = LOCAL_USER): UserState {
 function migrate(state: UserState): void {
   state.folders ??= [];
   state.artifacts ??= [];
+  state.memories ??= [];
   state.memorySuggestions ??= [];
   state.installId ??= newId("inst");
   state.graph ??= { entities: [], relations: [] };
@@ -348,6 +369,8 @@ function migrate(state: UserState): void {
     if (task.lastRunStatus === "running") {
       task.lastRunStatus = "error";
       task.lastError = "Interrupted when the runtime stopped.";
+      task.updatedAt = Date.now();
+      scrubbedOnLoad = true;
     }
   }
 

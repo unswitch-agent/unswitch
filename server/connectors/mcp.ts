@@ -3,7 +3,6 @@ import { clearScheduledAccess } from "../schedules/connectors.ts";
 import { wrapUntrusted } from "../security/untrusted-text.ts";
 import { checkedMcpUrl } from "../security/mcp-url.ts";
 import { listMcpToolsBounded, sanitizeToolSchema } from "../security/mcp-tools.ts";
-export { sanitizeToolSchema } from "../security/mcp-tools.ts";
 import { publicEndpoint } from "./mcp-endpoint.ts";
 // Advanced Custom MCP connector (Streamable HTTP + local stdio).
 //

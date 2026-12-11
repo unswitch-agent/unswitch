@@ -454,8 +454,9 @@ it("keeps Podcast ElevenLabs out of Connections and manages Sensitive data check
     return Response.json({}, { status: 404 });
   });
 
-  const renderAndSettle = async (component) => {
+  const renderAndSettle = async (component, patch) => {
     await act(async () => {
+      if (patch) useApp.getState().set(patch);
       root.render(el(MemoryRouter, {}, el(Tooltip.Provider, {}, component)));
     });
     await act(async () => {
@@ -471,23 +472,21 @@ it("keeps Podcast ElevenLabs out of Connections and manages Sensitive data check
     state.settings.locale = locale;
     await setExtensionEnabledAsync(LOCAL_USER, "podcast", true);
     state.pluginSettings.podcast = { quality: "hyper", disclosurePolicy: "trust" };
-    useApp.getState().set({
+    await renderAndSettle(el(ConnectionsPage), {
       connections: [],
       otherApps: [],
       plugins: listExtensions(LOCAL_USER),
       settings: { ...state.settings, locale },
       runtime: { composioConnected: false },
     });
-    await renderAndSettle(el(ConnectionsPage));
     assert.equal(document.body.textContent.includes("ElevenLabs"), false, "ConnectionsPage must not show floating ElevenLabs settings");
 
     // 2. Podcast plugin settings slot renders Sensitive data check and toggles trust <-> ask.
     state.pluginSettings.podcast = { quality: "hyper" };
-    useApp.getState().set({
+    await renderAndSettle(el(PluginSettingsSlot, { pluginId: "podcast" }), {
       plugins: listExtensions(LOCAL_USER),
       settings: { ...state.settings, locale },
     });
-    await renderAndSettle(el(PluginSettingsSlot, { pluginId: "podcast" }));
     assert.ok(document.body.textContent.includes(dict["disclosure.sensitiveCheck"]));
 
     const trustRadio = document.querySelector(`[role="radiogroup"][aria-label="ElevenLabs · ${dict["disclosure.sensitiveCheck"]}"] [role="radio"][value="trust"]`);
@@ -570,8 +569,9 @@ it("renders Voice ElevenLabs Sensitive data check, MCP/Podcast partial cards, an
     return { ok: true };
   });
 
-  const renderAndSettle = async (component) => {
+  const renderAndSettle = async (component, patch) => {
     await act(async () => {
+      if (patch) useApp.getState().set(patch);
       root.render(el(MemoryRouter, {}, el(Tooltip.Provider, {}, component)));
     });
     await act(async () => {
@@ -598,8 +598,7 @@ it("renders Voice ElevenLabs Sensitive data check, MCP/Podcast partial cards, an
     // 2. VoiceSection renders ElevenLabs Sensitive data check, toggles trust, and still lets user revoke after switching back to Kokoro.
     state.settings.locale = locale;
     state.settings.voice = { ttsProvider: "elevenlabs", elevenLabsVoiceId: "cjVigY5qzO86Huf0OWal" };
-    useApp.getState().set({ settings: structuredClone(state.settings) });
-    await renderAndSettle(el(VoiceSection));
+    await renderAndSettle(el(VoiceSection), { settings: structuredClone(state.settings) });
 
     const groupSel = `[role="radiogroup"][aria-label="ElevenLabs · ${dict["disclosure.sensitiveCheck"]}"]`;
     const trustBtn = document.querySelector(`${groupSel} [role="radio"][value="trust"]`);

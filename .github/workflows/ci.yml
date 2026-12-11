@@ -7,6 +7,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
   schedule:
     # Touch main's Gondolin/QEMU/WSL2/reviewer caches every 4 days so GitHub's 7-day cache TTL never evicts them.
     - cron: '17 9 */4 * *'
@@ -28,7 +33,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: '22.22.0'
+          node-version: '22.24.0'
       - name: Scan complete history for secrets
         run: |
           go install github.com/zricethezav/gitleaks/v8@v8.30.1
@@ -54,7 +59,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: '22.22.0'
+          node-version: '22.24.0'
           cache: npm
       - run: npm ci
         env:
@@ -66,7 +71,7 @@ jobs:
         run: |
           sh -n install.sh .githooks/pre-commit .githooks/pre-push scripts/check-committed-files.sh packaging/windows/wsl-controller packaging/windows/unswitch-wsl-start
           bash -n install.sh packaging/linux/install-icon.sh packaging/mac/bundle-lib.sh packaging/mac/build.sh packaging/mac/check-minos.sh packaging/mac/install-icon.sh packaging/qemu/build-deps.sh packaging/qemu/build.sh packaging/windows/build-wsl-runtime.sh
-          shellcheck -S error install.sh .githooks/pre-commit .githooks/pre-push scripts/check-committed-files.sh packaging/linux/install-icon.sh packaging/mac/bundle-lib.sh packaging/mac/build.sh packaging/mac/check-minos.sh packaging/mac/install-icon.sh packaging/qemu/build-deps.sh packaging/qemu/build.sh packaging/windows/build-wsl-runtime.sh packaging/windows/wsl-controller packaging/windows/unswitch-wsl-start
+          shellcheck -S error install.sh scripts/prepare-guest-toolchains.sh .githooks/pre-commit .githooks/pre-push scripts/check-committed-files.sh packaging/linux/install-icon.sh packaging/mac/bundle-lib.sh packaging/mac/build.sh packaging/mac/check-minos.sh packaging/mac/install-icon.sh packaging/qemu/build-deps.sh packaging/qemu/build.sh packaging/windows/build-wsl-runtime.sh packaging/windows/wsl-controller packaging/windows/unswitch-wsl-start
 
   guest-linux:
     name: Build Gondolin on ubuntu-24.04
@@ -98,7 +103,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: '22.22.0'
+          node-version: '22.24.0'
           cache: npm
 
       - name: Install Linux sandbox dependencies on the disposable runner
@@ -131,7 +136,7 @@ jobs:
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: gondolin-${{ runner.os == 'Windows' && 'WSL2' || runner.os }}
+          name: ${{ runner.os == 'Windows' && (inputs.release && 'release-linux-x64' || 'gondolin-WSL2') || 'gondolin-Linux' }}
           path: ${{ runner.temp }}/unswitch-guest
       - if: runner.os != 'Windows'
         run: mkdir -p server/guest/build && tar -xzf "$RUNNER_TEMP/unswitch-guest/guest.tgz" -C server/guest/build
@@ -221,17 +226,28 @@ jobs:
       - name: Start the production runtime with kernel isolation
         run: node scripts/smoke-production.mjs
 
+      - name: Download the app archive for managed Windows qualification
+        if: inputs.release && runner.os == 'Windows'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release-app
+          path: ${{ runner.temp }}/release-app
+      - name: Pair with the staged production app through the managed WSL launcher
+        if: inputs.release && runner.os == 'Windows'
+        timeout-minutes: 8
+        run: node --import tsx scripts/smoke-wsl-release.mjs
+
   test-macos:
     if: github.event_name != 'schedule'
     needs: guest-macos
     name: macos-latest
-    runs-on: macos-latest
+    runs-on: ${{ inputs.release && vars.UNSWITCH_RELEASE_MACOS_RUNNER || 'macos-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: '22.22.0'
+          node-version: '22.24.0'
           cache: npm
       - run: npm ci
         env:
@@ -280,12 +296,12 @@ jobs:
       - name: Boot the packaged guest and use the policy channel
         env:
           TSX_DISABLE_CACHE: "1"
-          UNSWITCH_CI_ALLOW_NO_HVF: "1"
+          UNSWITCH_CI_ALLOW_NO_HVF: ${{ inputs.release && '0' || '1' }}
         run: node --import tsx scripts/smoke-guest.mjs
       - name: Run the full test suite
         timeout-minutes: 25
         env:
-          UNSWITCH_CI_ALLOW_NO_HVF: "1"
+          UNSWITCH_CI_ALLOW_NO_HVF: ${{ inputs.release && '0' || '1' }}
         run: npm test
       - run: npm run build
       - name: Start the production runtime with kernel isolation
@@ -329,7 +345,7 @@ jobs:
         env:
           BUNDLE_VOICE_MODELS: "0"
           REUSE_PREBUILT_HELPERS: "1"
-          UNSWITCH_CI_ALLOW_NO_HVF: "1"
+          UNSWITCH_CI_ALLOW_NO_HVF: ${{ inputs.release && '0' || '1' }}
         run: |
           node packaging/qemu/verify-bundle.mjs packaging/qemu/build/qemu
           packaging/mac/build.sh
@@ -343,3 +359,20 @@ jobs:
           entitlements="$(codesign -d --entitlements - "$RES/runtime/node" 2>&1)"
           printf '%s\n' "$entitlements" | grep -q 'com.apple.security.cs.allow-jit'
           ! printf '%s\n' "$entitlements" | grep -q 'com.apple.security.cs.allow-unsigned-executable-memory'
+
+  release-verdict:
+    if: always() && inputs.release
+    needs: [secrets, static-analysis, guest-linux, guest-macos, test-linux-windows, test-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every release check to have succeeded
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          node -e '
+            const results = JSON.parse(process.env.RESULTS);
+            if (results.length !== 6 || results.some(result => result !== "success")) {
+              console.error("Release checks failed, skipped or cancelled", results);
+              process.exit(1);
+            }
+          '

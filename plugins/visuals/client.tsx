@@ -2,7 +2,7 @@
 // Lazy-loads the renderer/ECharts chunk on first visual so initial app startup stays lightweight.
 
 import { lazyImport } from "@/design/ErrorBoundary";
-import { Button, RadioCard, Spinner } from "@/design/ui";
+import { RadioCard, Spinner } from "@/design/ui";
 import { apiRequest } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import {
@@ -13,10 +13,10 @@ import {
   type ArtifactVoiceProps,
 } from "@/lib/pluginUi";
 import { useApp } from "@/lib/store";
-import { useFocusReload } from "@/lib/useFocusReload";
-import { CircleAlert, RefreshCw } from "lucide-react";
+import { usePluginStatus } from "@/features/skills/usePluginStatus";
+import { CircleAlert } from "lucide-react";
 import { RadioGroup } from "radix-ui";
-import { Suspense, useCallback, useState } from "react";
+import { Suspense, useState } from "react";
 import type { VisualMode, VisualSettingsStatus } from "./settings";
 
 const loadRenderer = () => import("./components/VisualRenderer");
@@ -30,46 +30,12 @@ function VisualsSettingsPanel() {
   const t = useT();
   const pluginRecord = useApp((s) => s.plugins.find((p) => p.id === "visuals"));
   const enabled = !pluginRecord || pluginRecord.state === "ready";
-  const [status, setStatus] = useState<VisualSettingsStatus | null>(null);
-  const [loadError, setLoadError] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
-  const fetchStatus = useCallback(async (isActive: () => boolean) => {
-    setLoadError(false);
-    try {
-      const s = await visualsApi.status();
-      if (isActive()) setStatus(s);
-    } catch {
-      if (isActive()) setLoadError(true);
-    }
-  }, []);
+  const { status, setStatus, fallback } = usePluginStatus(visualsApi.status, [pluginRecord?.state]);
 
-  useFocusReload(
-    (isActive) => {
-      void fetchStatus(isActive);
-    },
-    [pluginRecord?.state, fetchStatus],
-  );
-
-  if (!status) {
-    if (loadError) {
-      return (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-sunken/50 px-3.5 py-2.5 text-xs text-ink-2">
-          <span>{t("skills.details.loadFailed")}</span>
-          <Button size="sm" icon={<RefreshCw className="size-3.5" aria-hidden />} onClick={() => void fetchStatus(() => true)}>
-            {t("skills.details.retry")}
-          </Button>
-        </div>
-      );
-    }
-    return (
-      <div className="flex items-center gap-2 py-2 text-xs text-ink-3" role="status" aria-live="polite">
-        <Spinner className="size-4" />
-        <span>{t("common.loading")}</span>
-      </div>
-    );
-  }
+  if (!status) return fallback;
 
   const choose = async (next: VisualMode) => {
     if (!enabled || next === status.mode) return;

@@ -1,16 +1,16 @@
 // Podcast plugin client settings panel: registers into the plugin UI slot rendered inside SkillDetails.
 
 import { type DisclosurePolicy } from "@shared/types";
-import { CircleAlert, CircleCheck, RefreshCw } from "lucide-react";
+import { CircleAlert, CircleCheck } from "lucide-react";
 import { RadioGroup } from "radix-ui";
-import { useCallback, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Button, cn, RadioCard, SecretInput, Spinner } from "@/design/ui";
 import { DisclosurePolicyControl } from "@/features/connections/DisclosurePolicyControl";
 import { apiRequest } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { registerPluginSettings } from "@/lib/pluginUi";
 import { attempt, useApp } from "@/lib/store";
-import { useFocusReload } from "@/lib/useFocusReload";
+import { usePluginStatus } from "@/features/skills/usePluginStatus";
 import type { PodcastQuality as Quality, PodcastVoiceStatus } from "./types";
 
 const podcastApi = {
@@ -28,8 +28,6 @@ function PodcastQualityPanel() {
   const locale = useApp((s) => s.settings.locale);
   const podcastPlugin = useApp((s) => s.plugins.find((p) => p.id === "podcast"));
   const enabled = !podcastPlugin || podcastPlugin.state === "ready";
-  const [status, setStatus] = useState<PodcastVoiceStatus | null>(null);
-  const [loadError, setLoadError] = useState(false);
   const [picked, setPicked] = useState<Quality>("standard");
   const lastSavedQualityRef = useRef<Quality | null>(null);
   const [key, setKey] = useState("");
@@ -37,46 +35,14 @@ function PodcastQualityPanel() {
   const [problem, setProblem] = useState<string | null>(null);
   const keyId = useId();
 
-  const fetchStatus = useCallback(async (isActive: () => boolean) => {
-    setLoadError(false);
-    try {
-      const s = await podcastApi.status();
-      if (!isActive()) return;
-      setStatus(s);
-      if (lastSavedQualityRef.current !== s.quality) {
-        lastSavedQualityRef.current = s.quality;
-        setPicked(s.quality);
-      }
-    } catch {
-      if (isActive()) setLoadError(true);
+  const { status, setStatus, fallback } = usePluginStatus(podcastApi.status, [podcastPlugin?.state, locale], s => {
+    if (lastSavedQualityRef.current !== s.quality) {
+      lastSavedQualityRef.current = s.quality;
+      setPicked(s.quality);
     }
-  }, []);
+  });
 
-  useFocusReload(
-    (isActive) => {
-      void fetchStatus(isActive);
-    },
-    [podcastPlugin?.state, locale, fetchStatus],
-  );
-
-  if (!status) {
-    if (loadError) {
-      return (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-sunken/50 px-3.5 py-2.5 text-xs text-ink-2">
-          <span>{t("skills.details.loadFailed")}</span>
-          <Button size="sm" icon={<RefreshCw className="size-3.5" aria-hidden />} onClick={() => void fetchStatus(() => true)}>
-            {t("skills.details.retry")}
-          </Button>
-        </div>
-      );
-    }
-    return (
-      <div className="flex items-center gap-2 py-2 text-xs text-ink-3" role="status" aria-live="polite">
-        <Spinner className="size-4" />
-        <span>{t("common.loading")}</span>
-      </div>
-    );
-  }
+  if (!status) return fallback;
   const connected = status.elevenLabs.connected;
 
   const choose = async (next: Quality) => {

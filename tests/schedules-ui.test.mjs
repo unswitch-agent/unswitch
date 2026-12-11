@@ -479,16 +479,55 @@ describe("SchedulesPage timeout configuration and readable error display", () =>
         await act(async () => {
           useApp.setState({
             settings: { ...prevState.settings, locale, defaultModel: null },
-            schedules: [idleTask, approvalTask, errorTask],
+            schedules: [idleTask, approvalTask, errorTask, {
+              ...idleTask, id: "sch_imported", name: "Imported", enabled: false, needsImportReview: true,
+            }],
           });
           root.render(el(Tooltip.Provider, null, el(MemoryRouter, null, el(SchedulesPage))));
         });
         const bodyText = document.body.textContent ?? "";
         assert.ok(bodyText.includes(dict["schedules.firstRunHint"]), `missing firstRunHint (${locale}, ${width})`);
         assert.ok(bodyText.includes(dict["schedules.needsApprovalHint"]), `missing needsApprovalHint (${locale}, ${width})`);
+        const imported = [...document.querySelectorAll("article")].find(card => card.textContent.includes(dict["schedules.importReview"]));
+        assert.ok(imported);
+        assert.equal(imported.querySelector('[role="switch"]').disabled, true);
+        assert.equal([...imported.querySelectorAll("button")].find(button => button.textContent.includes(dict["schedules.runNow"])).disabled, true);
         assert.ok(bodyText.includes(errorTask.lastError), `missing lastError (${locale}, ${width})`);
         assert.ok(bodyText.includes(dict["schedules.errorRunHint"]), `missing errorRunHint (${locale}, ${width})`);
       }
     }
   });
+});
+
+it("shows incomplete cleanup on desktop and short mobile screens until recovery in both locales", async t => {
+  const window = setupDom();
+  const { createRoot } = await import("react-dom/client");
+  const { useApp } = await import("../src/lib/store.ts");
+  const { ResetWarnings } = await import("../src/features/settings/ResetWarnings.tsx");
+  const { en } = await import("../src/locales/en.ts");
+  const { ptBR } = await import("../src/locales/pt-BR.ts");
+  const prev = useApp.getState();
+  const root = createRoot(document.querySelector("#root"));
+  t.after(async () => {
+    await act(async () => root.unmount());
+    useApp.setState({ settings: prev.settings, resetWarnings: prev.resetWarnings });
+    window.close();
+  });
+  for (const [width, height] of [[1280, 800], [360, 340]]) {
+    window.innerWidth = width;
+    window.innerHeight = height;
+    for (const [locale, labels] of [["en", en], ["pt-BR", ptBR]]) {
+      await act(async () => {
+        useApp.setState({ settings: { ...prev.settings, locale }, resetWarnings: ["notes", "plugins", "backups"] });
+        root.render(el(ResetWarnings));
+      });
+      const alert = document.querySelector('[role="alert"]');
+      assert.ok(alert);
+      for (const area of ["title", "description", "notes", "plugins", "backups"]) {
+        assert.ok(alert.textContent.includes(labels[`settings.cleanup.${area}`]));
+      }
+      await act(async () => useApp.setState({ resetWarnings: [] }));
+      assert.equal(document.querySelector('[role="alert"]'), null);
+    }
+  }
 });

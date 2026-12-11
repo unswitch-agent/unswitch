@@ -1,0 +1,75 @@
+// Runs only in the disposable, already-imported CI distro. Exercise the actual release
+// archive and Linux entry point with an ephemeral launcher key and a deny-only host peer.
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { closeSync, openSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
+import { callLauncherPair, findFreePort } from "../cli/supervisor.mjs";
+import { signWinHostReply, verifyWinHostRequest, WIN_HOST_PREFIX } from "../server/broker/win-host-bridge.ts";
+import { checkPairedSession } from "./smoke-session.mjs";
+
+assert.equal(process.platform, "win32");
+assert.equal(process.env.GITHUB_ACTIONS, "true");
+const wsl = join(process.env.SystemRoot, "System32", "wsl.exe");
+const args = ["-d", "Unswitch", "-u", "unswitch", "--exec"];
+const dir = join(process.env.RUNNER_TEMP, "release-app");
+const archives = readdirSync(dir).filter(file => /^unswitch-app-.*\.tar\.gz$/.test(file));
+assert.equal(archives.length, 1);
+const nodeVersion = JSON.parse(readFileSync("packaging/toolchain-pins.json", "utf8")).node.version;
+const port = await findFreePort();
+assert.ok(port);
+const root = "/opt/unswitch/app/smoke-" + randomBytes(12).toString("hex");
+const inputFile = openSync(join(dir, archives[0]), "r");
+try {
+  // Pass archive bytes over stdin, without enabling Windows mounts or interoperability.
+  execFileSync(wsl, [...args, "/bin/sh", "-ec", `
+    umask 077
+    test "$(/usr/bin/node --version)" = "v$2"
+    mkdir "$1"
+    cd "$1"
+    tar -xzf -
+    ONNXRUNTIME_NODE_INSTALL_CUDA=skip /usr/bin/npm ci --omit=dev --no-audit --no-fund
+    /usr/bin/node --disable-sigusr1 server/guest/verify-bundle.mjs /opt/unswitch/guest
+  `, "_", root, nodeVersion], { stdio: [inputFile, "inherit", "inherit"], timeout: 300_000 });
+  const secret = randomBytes(32).toString("hex");
+  const child = spawn(wsl, [...args, "/usr/bin/env", "UNSWITCH_PORT=" + port, "UNSWITCH_APP_ROOT=" + root,
+    "UNSWITCH_DATA_DIR=" + root + "-data", "UNSWITCH_LAUNCHER_SECRET_STDIN=1", "UNSWITCH_MASTER_KEY_STDIN=1",
+    "UNSWITCH_WIN_HOST_BRIDGE=1", "/usr/local/libexec/unswitch-wsl-start"], { stdio: ["pipe", "pipe", "inherit"] });
+  child.stdin.write(secret + "\n" + randomBytes(32).toString("hex") + "\n");
+  const lines = createInterface({ input: child.stdout });
+  lines.on("line", line => {
+    if (!line.startsWith(WIN_HOST_PREFIX)) return;
+    const frame = JSON.parse(line.slice(WIN_HOST_PREFIX.length));
+    assert.ok(verifyWinHostRequest(secret, frame));
+    const body = JSON.stringify({ error: "Host operations disabled during CI." });
+    const mac = signWinHostReply(secret, frame.id, false, body);
+    child.stdin.write(JSON.stringify({ type: "reply", id: frame.id, ok: false, body, mac }) + "\n");
+  });
+  try {
+    let token;
+    for (let attempt = 0; attempt < 100 && child.exitCode === null; attempt++) {
+      token = await callLauncherPair(port, secret, true, 1500);
+      if (token) break;
+      await delay(250);
+    }
+    assert.ok(token, "Windows launcher pairing failed");
+    const origin = "http://127.0.0.1:" + port;
+    assert.equal((await fetch(origin)).status, 200);
+    assert.equal((await fetch(origin + "/api/bootstrap")).status, 401);
+    const { runtime } = await checkPairedSession(origin, token);
+    assert.equal(runtime.keyring, "windows-dpapi");
+    assert.equal(runtime.vaultLocked, false);
+    assert.equal(runtime.isolation.state, "enforced");
+    console.log("Managed Windows release passed launcher pairing, browser proof and sandbox checks.");
+  } finally {
+    lines.close();
+    child.stdin.end();
+    child.kill();
+  }
+} finally {
+  closeSync(inputFile);
+  execFileSync(wsl, [...args, "/bin/rm", "-rf", "--", root, root + "-data"], { timeout: 30_000 });
+}

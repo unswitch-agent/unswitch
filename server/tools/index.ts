@@ -38,7 +38,7 @@ import type { EntityType, PresentationMeta, PresentationThemeOverride, Slide } f
 import { chatFile, readChatFile, storeChatFile } from "../store/chat-files.ts";
 import { emit, save, user } from "../store/db.ts";
 
-export type { ApprovalRequest, Review, ToolContext, ToolOutcome, ToolSpec } from "../core/tools.ts";
+export type { ToolSpec } from "../core/tools.ts";
 
 function ownWords(ctx: ToolContext): string {
   return (user(ctx.userId).messages[ctx.chatId] ?? [])
@@ -1103,7 +1103,7 @@ export const TOOLS: ToolSpec[] = [
       if (!ctx.memoryAllowed) return { text: "Memory is off or paused for this conversation, so nothing was removed.", summary: "Memory is paused; nothing removed" };
       const ok = forgetMemory(ctx.userId, String(a.id));
       if (!ok) throw new Error(`No memory with id ${a.id}.`);
-      return { text: "Removed. It will not be used again.", summary: "Removed from memory" };
+      return { text: "Removed from saved memory. Previous replies or independent copies can still mention it.", summary: "Removed from memory" };
     },
   },
 ];

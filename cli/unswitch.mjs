@@ -52,9 +52,9 @@ export function parseCliArgs(argv) {
 
 function readPackageVersion(appRoot) {
   try {
-    return String(JSON.parse(fs.readFileSync(path.join(appRoot, "package.json"), "utf8")).version ?? "0.1.0");
+    return String(JSON.parse(fs.readFileSync(path.join(appRoot, "package.json"), "utf8")).version ?? "0.1.1");
   } catch {
-    return "0.1.0";
+    return "0.1.1";
   }
 }
 

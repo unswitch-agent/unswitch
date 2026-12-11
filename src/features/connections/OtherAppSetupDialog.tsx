@@ -1,3 +1,4 @@
+import { SignInProgress } from "./SignInProgress";
 import { displayOtherAppName } from "@shared/format";
 import { scheduledConnectorEnabled } from "@shared/scheduled-connectors";
 import type { DisclosurePolicy, OtherApp, OtherAppStatusResult } from "@shared/types";
@@ -580,27 +581,14 @@ function OtherAppSetupFlow({ setup }: { setup: { id: string; name?: string; conn
           <p className="mt-1 max-w-sm text-sm text-ink-2">
             {viaDashboard ? t("connectDialog.dashboardHint") : t("connectDialog.updatesOnOwn")}
           </p>
-          {signInUrl &&
-            (tabBlocked ? (
-              <LinkButton href={signInUrl} target="_blank" rel="noreferrer noopener" className="mt-5" onClick={() => setTabBlocked(false)}>
-                <ExternalLink className="size-4" aria-hidden />
-                {viaDashboard ? t("connectDialog.openComposio") : t("models.openSignInPage")}
-              </LinkButton>
-            ) : (
-              <a
-                href={signInUrl}
-                target="_blank"
-                rel="noreferrer noopener"
-                className="mt-4 inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-accent underline decoration-accent-line underline-offset-4 hover:decoration-accent"
-              >
-                {viaDashboard ? t("connectDialog.openComposio") : t("connectDialog.openAgain")}
-                <ExternalLink className="size-3.5" aria-hidden />
-              </a>
-            ))}
-          <div className="mt-4 flex items-center gap-2 text-[0.8125rem] text-ink-3">
-            <Spinner className="size-3.5" />
-            {checkFailed ? t("connectDialog.stillWaitingError") : t("connectDialog.waitingConfirm", { vendor: viaDashboard ? "Composio" : displayName })}
-          </div>
+          <SignInProgress
+            signInUrl={signInUrl}
+            viaDashboard={viaDashboard}
+            tabBlocked={tabBlocked}
+            onOpened={() => setTabBlocked(false)}
+            checkFailed={checkFailed}
+            vendor={displayName}
+          />
           {notActiveYet && (
             <Notice tone="warn" className="mt-4 w-full text-left" icon={<TriangleAlert className="size-4.5" aria-hidden />}>
               {t("otherAppDialog.notConnectedYet", { name: displayName })}

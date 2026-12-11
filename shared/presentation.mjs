@@ -10,25 +10,11 @@ import { validatePresentationSource } from "./presentation/validate.mjs";
 
 export {
   CHART_TYPES,
-  MAX_BULLETS_PER_SLIDE,
-  MAX_CHART_CATEGORIES,
-  MAX_CHART_SERIES,
-  MAX_COLUMNS,
-  MAX_METRICS,
-  MAX_NOTES_CHARS,
-  MAX_SLIDES,
-  MAX_STEPS,
-  MAX_TABLE_COLS,
-  MAX_TABLE_ROWS,
-  PRESENTATION_THEMES,
   PRESENTATION_THEME_IDS,
-  SAFE_OFFICE_FONTS,
   SLIDE_HEIGHT,
   SLIDE_LAYOUTS,
   SLIDE_WIDTH,
-  resolvePresentationTheme,
 } from "./presentation/themes.mjs";
-export { validatePresentationSource } from "./presentation/validate.mjs";
 export { isNumericCell, presentationToMarkdown } from "./presentation/markdown.mjs";
 
 export function compilePresentation(source) {
@@ -118,4 +104,3 @@ export function compilePresentation(source) {
 
   return { title, theme, slides: compiledSlides };
 }
-

@@ -1,5 +1,5 @@
 import { brandCopy } from "../../shared/brand.ts";
-import { commitPermissionChange } from "../security/permission-change.ts";
+import { commitPermissionChange, recoverHostChange } from "../security/permission-change.ts";
 import { execFile, execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, realpath, realpathSync, rmSync } from "node:fs";
@@ -658,9 +658,40 @@ export class HostPermissions {
     }
   }
   folderModes() { return this.state.folders.filter(g => g.source === "shared").map(({ path, mode }) => ({ path, mode })); }
-  folderMode(folderPath: string, source: StoredGrant["source"] = "shared"): Grant["mode"] | null {
-    const match = this.state.folders.find(g => g.source === source && g.path === folderPath && !g.inactive);
-    return match ? match.mode : null;
+  /** Intersect shared grants with runtime policy. No new paths, modes or inode pins are accepted. */
+  async restrictSharedFolders(runtime: readonly Grant[]) {
+    if (this.changing || this.desktopConfirming) throw new Error("A host permission change is in progress.");
+    const modes = new Map(runtime.map(g => [g.path, g.mode]));
+    const desired: StoredGrant[] = [];
+    for (const grant of this.state.folders) {
+      if (grant.source !== "shared") {
+        desired.push(grant);
+        continue;
+      }
+      const mode = modes.get(grant.path);
+      if (mode) desired.push({ ...grant, mode });
+    }
+    await this.restrictFolders(desired);
+    return this.folderModes();
+  }
+  private async restrictFolders(desired: StoredGrant[]) {
+    // An unmatched nested read-only grant may be the only fence on a writable ancestor.
+    // Use the same monotonic intersection as recovery from a failed host-policy write.
+    const { folders } = restrictedHostPolicy(this.state, { ...this.state, folders: desired });
+    const unchanged = folders.length === this.state.folders.length && folders.every(g =>
+      this.state.folders.some(old => old.source === g.source && old.path === g.path && old.mode === g.mode &&
+        old.dev === g.dev && old.ino === g.ino && old.inactive === g.inactive));
+    if (!unchanged || this.policySavePending) await this.change(async () => ({ ...this.state, folders }));
+  }
+  /** Roll back a failed vault commit without prompting for fresh access or replacing old pins. */
+  async enrollDrive<T>(folder: string, mode: Grant["mode"], save: (confirmed: string) => T): Promise<T> {
+    const previous = this.state.folders;
+    const confirmed = await this.setFolder(folder, mode, "icloud");
+    try {
+      return await save(confirmed);
+    } catch (error) {
+      return recoverHostChange(error, () => this.restrictFolders(previous));
+    }
   }
   get desktopEnabled() { return !this.changing && !this.desktopConfirming && !this.state.paused && this.state.desktop; }
   private async change(update: () => Promise<Permissions>) {

@@ -229,10 +229,9 @@ export function computeNextRun(spec: ScheduleSpec, fromMs = Date.now()): number 
     }
     case "cron": {
       const parsed = parseCronExpression(spec.cron ?? "");
-      // Start at the next whole minute after fromMs; scan up to 4 years cleanly by skipping non-matching months/days/hours.
-      const d = new Date(fromMs);
-      d.setSeconds(0, 0);
-      d.setMinutes(d.getMinutes() + 1);
+      // Step through real minutes, including both occurrences of a repeated local hour.
+      // Local setters on an ambiguous time can move backwards into the first occurrence.
+      const d = new Date((Math.floor(fromMs / 60_000) + 1) * 60_000);
       const maxYear = d.getFullYear() + 4;
 
       for (let guard = 0; guard < 100_000 && d.getFullYear() <= maxYear; guard++) {
@@ -252,15 +251,10 @@ export function computeNextRun(spec: ScheduleSpec, fromMs = Date.now()): number 
           d.setHours(0, 0, 0, 0);
           continue;
         }
-        if (!parsed.hours.has(d.getHours())) {
-          d.setHours(d.getHours() + 1, 0, 0, 0);
-          continue;
+        if (parsed.hours.has(d.getHours()) && parsed.minutes.has(d.getMinutes()) && d.getTime() > fromMs) {
+          return d.getTime();
         }
-        if (!parsed.minutes.has(d.getMinutes())) {
-          d.setMinutes(d.getMinutes() + 1, 0, 0);
-          continue;
-        }
-        return d.getTime();
+        d.setTime(d.getTime() + 60_000);
       }
       return null;
     }

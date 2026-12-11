@@ -8,7 +8,7 @@ import { attempt } from "@/lib/store";
 import { useT } from "@/lib/i18n";
 import { Download } from "lucide-react";
 import { useState } from "react";
-import { Markdown } from "./Markdown";
+import { DeferredMarkdown } from "./DeferredMarkdown";
 import { PresentationPreview } from "./PresentationPreview";
 
 function download(name: string, content: string, mime: string) {
@@ -99,7 +99,7 @@ export function OfficePreview({ artifact, compact = false }: { artifact: Artifac
   if (artifact.kind === "presentation") return <PresentationPreview artifact={artifact} compact={compact} />;
   return <div className="relative h-full overflow-y-auto">
     <div className="mx-auto max-w-[40rem] px-5 py-6 [overflow-wrap:anywhere] sm:px-10 sm:py-10">
-      <Markdown text={artifact.markdown ?? ""} className="prose-doc" />
+      <DeferredMarkdown text={artifact.markdown ?? ""} className="prose-doc" />
     </div>
   </div>;
 }

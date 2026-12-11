@@ -48,7 +48,11 @@ export interface RuntimeStatus {
   dataDir: string;
 }
 
+/** Confirmed cleanup failures survive reload until the next successful reset. */
+export type ResetWarning = "plugins" | "notes" | "files" | "device" | "logs" | "archive" | "index" | "backups" | "sessions";
+
 export interface Bootstrap {
+  resetWarnings?: ResetWarning[];
   setup: SetupState;
   settings: Settings;
   personality: Personality;

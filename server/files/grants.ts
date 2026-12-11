@@ -1,4 +1,6 @@
-import { commitPermission } from "../store/permission-commit.ts";
+import { getBrokerClient } from "../broker/client.ts";
+import { createAsyncQueue } from "../core/async-lock.ts";
+import { commitPermission, commitWithHostApproval } from "../store/permission-commit.ts";
 import { invalidatePendingSends, permissionRevision } from "../security/permission-revision.ts";
 import type { ApprovalRequest } from "../core/tools.ts";
 import { expand } from "./picker.ts";
@@ -146,20 +148,41 @@ function notifyFolders(userId: string, reset = true) {
   return state.folders;
 }
 
-/** Reconciles runtime folder reauthorization flags against the broker's authoritative folder list. */
+/** Settings and Obsidian share one queue so their host confirmations and rollbacks cannot interleave. */
+export const withFolderLock = createAsyncQueue();
+
+/** Revoke excess authority without upgrading a mode, repinning any folder or prompting on startup. */
+export async function restrictHostFolders(userId: string) {
+  const folders = user(userId).folders.filter(g => !g.requiresReauthorization).map(({ path, mode }) => ({ path, mode }));
+  return getBrokerClient().call<Pick<FolderGrant, "path" | "mode">[]>("permissions.restrictSharedFolders", { folders });
+}
+
+/** The prior host policy must be known before any host confirmation. Rollback can only narrow it. */
+export async function enrollSharedFolder<T>(
+  userId: string, verified: string, mode: FolderGrant["mode"], commit: (resolved: string) => T,
+): Promise<T> {
+  const before = await restrictHostFolders(userId);
+  let resolved = verified;
+  return commitWithHostApproval({
+    isIncrease: true,
+    applyBroker: async () => {
+      resolved = await getBrokerClient().call<string>("permissions.folder", { path: verified, mode });
+    },
+    rollbackBroker: async () => {
+      await getBrokerClient().call("permissions.restrictSharedFolders", { folders: before });
+    },
+    commitRuntime: () => commit(resolved),
+  });
+}
+
+/** Only explicit host enrollment may clear a previous reauthorization requirement. */
 export function reconcileFoldersWithBroker(userId: string, approved: ReadonlyArray<{ path: string; mode: string }>): FolderGrant[] {
-  const state = user(userId);
-  for (const grant of state.folders) {
-    const host = approved.find(g => g.path === grant.path);
-    const nextReauth = !host || (grant.mode === "write" && host.mode === "read");
-    if (Boolean(grant.requiresReauthorization) !== nextReauth) {
-      if (nextReauth) invalidatePendingSends(grant);
-      commitPermission(grant, { requiresReauthorization: nextReauth }, nextReauth ? { requiresReauthorization: true } : {});
-    }
+  for (const grant of user(userId).folders) {
+    if (grant.requiresReauthorization || approved.some(g => g.path === grant.path && g.mode === grant.mode)) continue;
+    invalidatePendingSends(grant);
+    commitPermission(grant, { requiresReauthorization: true }, { requiresReauthorization: true });
   }
-  resetFileHelper();
-  emit(userId, { type: "folders", folders: state.folders });
-  return state.folders;
+  return notifyFolders(userId);
 }
 
 /**

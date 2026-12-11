@@ -13,10 +13,11 @@ import {
 } from "../../shared/types.ts";
 import { knownModel } from "../core/providers.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
-import { emit, newId, save, user } from "../store/db.ts";
+import { DataTransferError } from "../store/data-transfer-limits.ts";
+import { emit, newId, save, user, type UserState } from "../store/db.ts";
 import { computeNextRun, normalizeScheduleSpec } from "./cron.ts";
 
-const MAX_TASKS = 100;
+export const MAX_TASKS = 100;
 
 export function publishSchedules(userId: string): ScheduledTask[] {
   const list = user(userId).schedules;
@@ -146,12 +147,20 @@ export function updateSchedule(
   id: string,
   patch: Partial<ScheduledTaskInput>,
   now = Date.now(),
+  review?: "signed-form",
 ): ScheduledTask {
   const state = user(userId);
   const stored = state.schedules.find((t) => t.id === id);
   if (!stored) throw new Error("That scheduled task was not found.");
 
   const task = { ...stored };
+  if (task.needsImportReview) {
+    if (review !== "signed-form" || patch.name === undefined || patch.prompt === undefined || patch.schedule === undefined ||
+        patch.projectId === undefined || patch.model === undefined) {
+      throw new Error("Review the task, destination and model before saving this imported task.");
+    }
+    task.needsImportReview = false;
+  }
   if (patch.name !== undefined) task.name = cleanName(patch.name);
   if (patch.prompt !== undefined) {
     const prepared = prepareSchedulePrompt(patch.prompt);
@@ -227,19 +236,14 @@ export function deleteSchedule(userId: string, id: string): boolean {
 const SCHEDULE_ID_RE = /^sch_[a-f0-9]{16}$/;
 const VALID_RUN_STATUSES = new Set<ScheduledTask["lastRunStatus"]>(["idle", "ok", "error", "needs-approval"]);
 
-export interface ImportSchedulesResult {
-  schedules: number;
-  skippedSchedules: number;
-}
+/** Restore has a single durable commit, including all independently prepared non-policy collections. */
+type RestoredCollections = Pick<UserState, "projects" | "chats" | "messages" | "transcripts" | "artifacts"
+  | "memories" | "memorySuggestions" | "graph">;
 
-/**
- * Restores scheduled tasks from an export archive through the canonical schedule owner so
- * schedule validation, project-selection gating, URL-grant fail-closed defaults, and
- * `commitPermission` invariants are enforced consistently.
- */
-export function importSchedules(
+export function commitImportedData(
   userId: string,
-  rawSchedules: unknown,
+  changes: RestoredCollections,
+  rawSchedules: unknown[],
   refs: {
     projectIdMap: ReadonlyMap<string, string>;
     chatIdMap: ReadonlyMap<string, string>;
@@ -247,10 +251,7 @@ export function importSchedules(
     validChatIds: ReadonlySet<string>;
   },
   now = Date.now(),
-): ImportSchedulesResult {
-  if (!Array.isArray(rawSchedules) || rawSchedules.length === 0) {
-    return { schedules: 0, skippedSchedules: 0 };
-  }
+) {
   const state = user(userId);
   const existingIds = new Set(state.schedules.map((t) => t.id));
   const existingSignatures = new Set(
@@ -261,8 +262,7 @@ export function importSchedules(
   let skippedSchedules = 0;
 
   for (const rawItem of rawSchedules) {
-    if (state.schedules.length + added.length >= MAX_TASKS) break;
-    if (!rawItem || typeof rawItem !== "object" || Array.isArray(rawItem)) continue;
+    if (!rawItem || typeof rawItem !== "object" || Array.isArray(rawItem)) throw new DataTransferError("Invalid scheduled task.");
     const rec = rawItem as Record<string, unknown>;
 
     const oldId = typeof rec.id === "string" ? rec.id : "";
@@ -271,23 +271,26 @@ export function importSchedules(
       continue;
     }
 
-    const { name } = prepareScheduleName(rec.name);
+    const { name, truncated } = prepareScheduleName(rec.name);
     const prepared = prepareSchedulePrompt(rec.prompt);
-    if (!name || !prepared.prompt) continue;
+    if (!name || !prepared.prompt || truncated || prepared.truncated) throw new DataTransferError("Invalid scheduled task name or prompt.");
 
     let schedule: ScheduledTask["schedule"];
     try {
       schedule = normalizeScheduleSpec(rec.schedule);
     } catch {
-      continue;
+      throw new DataTransferError("Invalid schedule in archive.");
     }
 
     const sig = `${name.toLowerCase()}\0${prepared.prompt}\0${JSON.stringify(schedule)}`;
-    if (existingSignatures.has(sig)) {
+    if (!oldId && existingSignatures.has(sig)) {
       skippedSchedules++;
       continue;
     }
 
+    if (state.schedules.length + added.length >= MAX_TASKS) {
+      throw new DataTransferError(`Restoring these tasks would exceed the ${MAX_TASKS}-task limit.`, 413);
+    }
     const id = oldId && SCHEDULE_ID_RE.test(oldId) && !existingIds.has(oldId) ? oldId : newId("sch");
     const model = rec.model === null || rec.model === undefined ? null : (knownModel(rec.model) ?? null);
 
@@ -303,16 +306,6 @@ export function importSchedules(
     const projectMissing = rawProjectId !== null && (!mappedProject || !refs.validProjectIds.has(mappedProject));
     const projectId = mappedProject && refs.validProjectIds.has(mappedProject) ? mappedProject : null;
     const needsProjectSelection = rec.needsProjectSelection === true || projectMissing;
-
-    const createdBy: "user" | "assistant" = rec.createdBy === "user" ? "user" : "assistant";
-    // Assistant-authored tasks never auto-grant URL access from an imported archive.
-    const approvedUrls = createdBy === "user" ? prepared.approvedUrls : [];
-
-    let enabled = rec.enabled !== false && !needsProjectSelection;
-    let nextRunAt = enabled ? computeNextRun(schedule, now) : null;
-    if (enabled && nextRunAt === null && schedule.kind === "once") {
-      enabled = false;
-    }
 
     const createdAt = typeof rec.createdAt === "number" && Number.isFinite(rec.createdAt) && rec.createdAt > 0
       ? Math.round(rec.createdAt)
@@ -334,8 +327,10 @@ export function importSchedules(
 
     const task: ScheduledTask = {
       id,
-      createdBy,
-      approvedUrls,
+      // Authorship and prior URL review are not portable between installations.
+      createdBy: "assistant",
+      approvedUrls: [],
+      needsImportReview: true,
       ...(rec.privateContext === true ? { privateContext: true } : {}),
       ...(rec.externalUntrustedRead === true ? { externalUntrustedRead: true } : {}),
       ...(needsProjectSelection ? { needsProjectSelection: true } : {}),
@@ -345,10 +340,10 @@ export function importSchedules(
       projectId,
       ...(timeoutMinutes !== undefined ? { timeoutMinutes } : {}),
       schedule,
-      enabled,
+      enabled: false,
       createdAt,
       updatedAt,
-      nextRunAt,
+      nextRunAt: null,
       lastRunAt,
       lastRunStatus,
       lastRunChatId,
@@ -360,12 +355,10 @@ export function importSchedules(
     added.push(task);
   }
 
-  if (added.length > 0) {
-    const nextSchedules = [...added, ...state.schedules].sort((a, b) => b.updatedAt - a.updatedAt);
-    for (const task of added) invalidatePendingSends(task);
-    commitPermission(state, { schedules: nextSchedules });
-    notifySchedules(userId);
-  }
-
+  const schedules = added.length
+    ? [...added, ...state.schedules].sort((a, b) => b.updatedAt - a.updatedAt)
+    : state.schedules;
+  commitPermission(state, { ...changes, schedules });
+  if (added.length) notifySchedules(userId);
   return { schedules: added.length, skippedSchedules };
 }

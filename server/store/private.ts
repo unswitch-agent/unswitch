@@ -15,7 +15,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
-  truncateSync,
+  ftruncateSync,
   unlinkSync,
   writeSync,
 } from "node:fs";
@@ -278,8 +278,9 @@ export function listRuntimeLogs(
   let entries;
   try {
     entries = readdirSync(logDir, { withFileTypes: true });
-  } catch {
-    return [];
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw err;
   }
   const out: string[] = [];
   for (const entry of entries) {
@@ -288,7 +289,7 @@ export function listRuntimeLogs(
     const file = join(logDir, entry.name);
     // Skip already-empty runtime.log so reset doesn't report phantom pending cleanup.
     if (entry.name === "runtime.log") {
-      try { if (lstatSync(file).size === 0) continue; } catch { continue; }
+      if (lstatSync(file).size === 0) continue;
     }
     out.push(file);
   }
@@ -298,15 +299,28 @@ export function listRuntimeLogs(
 /** Truncates `runtime.log` and removes rotated `runtime.log.<n>` files without following symlinks. */
 export function clearRuntimeLogs(): number {
   let cleared = 0;
-  for (const file of listRuntimeLogs()) {
+  const files = listRuntimeLogs();
+  for (const file of files) {
     try {
-      if (file.endsWith("/runtime.log") || file.endsWith("\\runtime.log")) truncateSync(file, 0);
-      else rmSync(file, { force: true });
+      if (file.endsWith("/runtime.log") || file.endsWith("\\runtime.log")) {
+        const fd = openSync(file, constants.O_WRONLY | O_NOFOLLOW | (constants.O_NONBLOCK ?? 0));
+        try {
+          const stat = fstatSync(fd);
+          if (!stat.isFile() || stat.nlink !== 1) throw new Error("Unsafe runtime log.");
+          ftruncateSync(fd, 0);
+        } finally {
+          closeSync(fd);
+        }
+      } else {
+        unlinkSync(file);
+      }
       cleared++;
-    } catch {
-      // Best-effort log cleanup.
+    } catch (err) {
+      // Rotation can remove the file concurrently. Report any other failure after the remaining files.
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") cleared++;
     }
   }
+  if (cleared !== files.length) throw new Error("Some runtime logs could not be cleared.");
   return cleared;
 }
 

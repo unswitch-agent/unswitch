@@ -2,21 +2,16 @@
 
 import { Hono } from "hono";
 import { SCHEDULED_FOLDER_POLICIES, type FolderGrant, type FolderListing, type ScheduledFolderPolicy } from "../../shared/types.ts";
-import { createAsyncQueue } from "../core/async-lock.ts";
 import { getBrokerClient } from "../broker/client.ts";
-import { addVerifiedFolder, patchFolder, removeFolder } from "../files/grants.ts";
+import { addVerifiedFolder, enrollSharedFolder, patchFolder, removeFolder, restrictHostFolders, withFolderLock } from "../files/grants.ts";
 import { inside } from "../files/paths.ts";
 import { LOCAL_USER, user } from "../store/db.ts";
-import { commitWithHostApproval, enrollHostFolder } from "../store/permission-commit.ts";
+import { commitWithHostApproval } from "../store/permission-commit.ts";
 import { parseJsonObject, plainError } from "./validation.ts";
 
 const uid = LOCAL_USER;
 
 export const folderRoutes = new Hono();
-
-// Serialize mutating folder operations so PATCH and DELETE on the same folder cannot interleave
-// around asynchronous host permission confirmations and leave behind orphaned broker write grants.
-const withFolderLock = createAsyncQueue();
 
 folderRoutes.get("/folders/browse", async (c) => {
   const path = c.req.query("path");
@@ -39,17 +34,7 @@ folderRoutes.post("/folders", async (c) => {
       if (user(uid).folders.some((g) => inside(g.path, verified) && inside(verified, g.path))) {
         throw new Error("Remove the existing folder in Settings before adding it again.");
       }
-      const approvedBefore = await getBrokerClient().call<{ path: string; mode: FolderGrant["mode"] }[]>("permissions.folders").catch(() => []);
-      const priorHostMode = approvedBefore.find((g) => g.path === verified)?.mode ?? null;
-      const { result } = await enrollHostFolder({
-        commitHost: () => getBrokerClient().call<string>("permissions.folder", { path: verified, mode }),
-        rollbackHost: async (resolved) => {
-          if (priorHostMode !== mode) {
-            await getBrokerClient().call("permissions.folder", { path: resolved, mode: priorHostMode });
-          }
-        },
-        commitRuntime: (resolved) => addVerifiedFolder(uid, resolved, mode, writePolicy),
-      });
+      const result = await enrollSharedFolder(uid, verified, mode, resolved => addVerifiedFolder(uid, resolved, mode, writePolicy));
       return c.json(result);
     } catch (err) {
       return c.json({ error: plainError(err) }, 400);
@@ -95,10 +80,7 @@ folderRoutes.patch("/folders/:id", async (c) => {
           applyBroker: async () => {
             await getBrokerClient().call("permissions.folder", { path: folderPath, mode: nextMode });
           },
-          rollbackBroker: async () => {
-            const stillExists = user(uid).folders.some((g) => g.id === id);
-            await getBrokerClient().call("permissions.folder", { path: folderPath, mode: stillExists ? previousMode : null });
-          },
+          rollbackBroker: async () => { await restrictHostFolders(uid); },
           commitRuntime: () => patchFolder(uid, id, patch),
         });
         return c.json(updated);

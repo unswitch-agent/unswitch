@@ -4,7 +4,7 @@ Contributions are welcome — whether you are adding a new declarative skill, bu
 
 ## Prerequisites
 
-- **Node.js 22.22+** (tested on Node 22 and 24)
+- **Node.js LTS** at least 22.24.0, 24.24.0 or 26.15.0 on the corresponding major line
 - **npm** (bundled with Node)
 
 ## Development Setup
@@ -60,6 +60,12 @@ The Linux host needs bubblewrap with unprivileged user namespaces. On Ubuntu 24.
 
 The patches in `packaging/guest` give host VM sockets stable private locations and let an unprivileged guest user open the virtual mount, preserve ownership of staged file data, discard failed final writes and recheck cached reads and file attributes. Test these behaviors before changing the Gondolin revision or dropping a patch.
 
-For Windows, end-user installations use `install.ps1` and the managed `Unswitch` WSL 2 runtime built by `packaging/windows/build-wsl-runtime.sh`. To package a standalone guest WSL archive from source, run `packaging/windows/build-wsl.sh` on a Linux Docker builder with a matching guest bundle; publish the archive's SHA-256 in a signed release manifest (do not rely solely on the adjacent `.sha256` sidecar file as a trust anchor), and run `packaging/windows/Install-Gondolin.ps1` with the archive path and expected SHA-256 from that release manifest. It imports a dedicated version-2 distro and checks its isolation settings and bundle parity metadata. The user's ordinary distro is independent. [WSL distribution import](https://learn.microsoft.com/en-us/windows/wsl/use-custom-distro)
+On Windows, `install.ps1` manages a dedicated `Unswitch` WSL 2 distribution. Build its runtime archive on a Linux Docker builder with the matching guest bundle using `packaging/windows/build-wsl-runtime.sh`. For a local checkout, `install.ps1 -LocalRepo <path>` uses the prebuilt archive in `packaging/windows/build` when available. The user’s ordinary distro is independent. [WSL distribution import](https://learn.microsoft.com/en-us/windows/wsl/use-custom-distro)
 
 Run file and process policy tests on a machine able to start a real OS-confined process. Run the guest and production smoke checks. Release acceptance also covers protected desktop and voice reviews on supported hosts. Give tests disposable app state and dummy credentials through test fixtures. Live subscription tests use a separately authorized account and the CLI’s own sign-in.
+
+## Release qualification
+
+Update Node.js versions and official SHA-256 values in `packaging/toolchain-pins.json`, then run `node scripts/sync-installers.mjs` to regenerate installer pins and the macOS manifest. Keep package engine ranges and workflow versions in sync. Run `npm run check` and the full test suite before tagging.
+
+The release workflow calls CI at the same revision and requires all six prerequisite jobs to succeed. The Windows job pairs with the packaged app in its disposable managed WSL distro. Tagged releases also require a working macOS hypervisor. If the default macOS runner lacks HVF, set the repository variable `UNSWITCH_RELEASE_MACOS_RUNNER` to the label of an isolated, HVF-capable Apple Silicon runner dedicated to trusted release builds. Keep release tags protected.

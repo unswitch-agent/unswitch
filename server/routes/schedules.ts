@@ -63,7 +63,7 @@ scheduleRoutes.patch("/schedules/:id", async (c) => {
   if (typeof body.enabled === "boolean") patch.enabled = body.enabled;
 
   try {
-    const task = updateSchedule(uid, c.req.param("id"), patch);
+    const task = updateSchedule(uid, c.req.param("id"), patch, Date.now(), "signed-form");
     return c.json(task);
   } catch (err) {
     const msg = plainError(err);

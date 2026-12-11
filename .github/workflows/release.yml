@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: '22.22.0'
+          node-version: '22.24.0'
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run check
@@ -69,6 +69,14 @@ jobs:
           path: ${{ runner.temp }}/unswitch-app-*.tar.gz
           compression-level: 0
 
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-installers
+          path: |
+            install.sh
+            install.ps1
+          if-no-files-found: error
+
   build-platform:
     needs: build-app
     strategy:
@@ -86,18 +94,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: '22.22.0'
+          node-version: '22.24.0'
           cache: npm
       - name: Compute native artifact cache keys
         id: keys
         shell: bash
         run: |
-          guest_hash=$(node --input-type=module -e '
-            import { createHash } from "node:crypto";
-            import { computeGuestSourceHashes } from "./server/guest/build-inputs.mjs";
-            const sources = computeGuestSourceHashes(".");
-            console.log(createHash("sha256").update(JSON.stringify(sources)).digest("hex"));
-          ')
+          guest_hash=$(node scripts/guest-cache-key.mjs)
           echo "guest=$guest_hash" >> "$GITHUB_OUTPUT"
       - name: Restore offline disclosure reviewer cache
         id: reviewer-cache
@@ -116,7 +119,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ runner.temp }}/guest.tgz
-          key: gondolin-guest-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.guest }}
+          key: gondolin-guest-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.guest }}
       - name: Restore macOS QEMU bundle cache
         id: qemu-cache
         if: matrix.plat == 'darwin'
@@ -199,34 +202,8 @@ jobs:
       - name: Prepare pinned guest toolchains
         if: steps.guest-cache.outputs.cache-hit != 'true'
         shell: bash
-        run: |
-          set -euo pipefail
-          retry() {
-            local attempts="$1"; shift
-            local delay=5
-            local i=1
-            while true; do
-              if "$@"; then return 0; fi
-              if [ "$i" -ge "$attempts" ]; then return 1; fi
-              sleep "$delay"
-              i=$((i + 1))
-              delay=$((delay * 2))
-            done
-          }
-          revision=$(node --input-type=module -e "import {revision} from './packaging/guest/revision.mjs'; console.log(revision)")
-          source_dir="$RUNNER_TEMP/gondolin-src"
-          rm -rf "$source_dir"
-          git init -q "$source_dir"
-          retry 3 git -C "$source_dir" fetch --depth 1 https://github.com/earendil-works/gondolin.git "$revision"
-          git -C "$source_dir" checkout --detach FETCH_HEAD
-          echo "GONDOLIN_BUILD_SOURCE=$source_dir" >> "$GITHUB_ENV"
-          zig_ver=$(node -p 'require("./packaging/toolchain-pins.json").zig.version')
-          rust_ver=$(node -p 'require("./packaging/toolchain-pins.json").rust.version')
-          test -n "$zig_ver" && test "$zig_ver" != "undefined"
-          test -n "$rust_ver" && test "$rust_ver" != "undefined"
-          retry 3 bash "$source_dir/scripts/install-zig.sh" "$zig_ver"
-          retry 3 rustup toolchain install "$rust_ver" --profile minimal
-          echo "RUSTUP_TOOLCHAIN=$rust_ver" >> "$GITHUB_ENV"
+        run: bash scripts/prepare-guest-toolchains.sh
+
       - name: Build Gondolin guest bundle
         if: steps.guest-cache.outputs.cache-hit != 'true'
         shell: bash
@@ -271,6 +248,7 @@ jobs:
               bash packaging/windows/build-wsl-runtime.sh
             fi
             cp "packaging/windows/build/unswitch-wsl-${MATRIX_ARCH}.tar.gz" "$RUNNER_TEMP/out/"
+            (cd "$RUNNER_TEMP/out" && sha256sum "unswitch-wsl-${MATRIX_ARCH}.tar.gz" > "unswitch-wsl-${MATRIX_ARCH}.tar.gz.sha256")
           fi
           for archive in "$RUNNER_TEMP/out/"*.tar.gz; do
             case "$(basename "$archive")" in
@@ -289,11 +267,19 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: release-${{ matrix.plat }}-${{ matrix.arch }}
-          path: ${{ runner.temp }}/out/*.tar.gz
+          path: ${{ runner.temp }}/out/*.tar.gz*
           compression-level: 0
 
-  publish:
+  # The local reusable workflow is resolved at the caller's commit, including tag pushes.
+  qualify:
     needs: [build-app, build-platform]
+    uses: ./.github/workflows/ci.yml
+    with:
+      release: ${{ startsWith(github.ref, 'refs/tags/v') }}
+
+  publish:
+    needs: [build-app, build-platform, qualify]
+    if: startsWith(github.ref, 'refs/tags/v') && needs.qualify.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -302,6 +288,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
+          pattern: release-*
           path: ${{ runner.temp }}/artifacts
           merge-multiple: true
       - name: Generate release-manifest.json and SHA256SUMS.txt
@@ -309,7 +296,16 @@ jobs:
         env:
           REPO_SLUG: ${{ github.repository }}
         run: |
+          set -euo pipefail
+          test -s install.sh
+          test -s install.ps1
+          for part in "app-$GITHUB_REF_NAME" guest-{darwin-arm64,linux-x64} helpers-{darwin-arm64,linux-x64} qemu-darwin-arm64 wsl-x64; do
+            test -s "unswitch-$part.tar.gz"
+          done
+          sha256sum --check unswitch-wsl-x64.tar.gz.sha256
+          rm unswitch-wsl-x64.tar.gz.sha256
           sha256sum *.tar.gz > SHA256SUMS.txt
+          test "$(wc -l < SHA256SUMS.txt)" -eq 7
           node -e '
             const fs = require("node:fs");
             const repoSlug = process.env.REPO_SLUG;
@@ -343,13 +339,18 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
+            ${{ runner.temp }}/artifacts/install.sh
+            ${{ runner.temp }}/artifacts/install.ps1
             ${{ runner.temp }}/artifacts/*.tar.gz
             ${{ runner.temp }}/artifacts/SHA256SUMS.txt
             ${{ runner.temp }}/artifacts/release-manifest.json
       - name: Create GitHub Release (fail closed if tag already published)
         if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: ${{ runner.temp }}/artifacts
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${GITHUB_REF_NAME}"
-          gh release create "$tag" "$RUNNER_TEMP/artifacts/"* --title "Unswitch $tag" --generate-notes
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+          gh release create "$tag" *.tar.gz SHA256SUMS.txt release-manifest.json install.sh install.ps1 \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "Unswitch $tag" --generate-notes

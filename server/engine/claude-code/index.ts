@@ -5,7 +5,6 @@ import { signInSettled } from "../renewal.ts";
 import {
   claudeCodeModels,
   claudeCodeProviderInfo,
-  claudeCodeStatus,
   isClaudeCodeLinked,
   signOutClaudeCode,
   startClaudeCodeSignIn,
@@ -15,16 +14,14 @@ import {
 } from "./auth.ts";
 import { clearRunFiles, forgetAllClaudeSessions } from "./cli.ts";
 import { claudeCodeMcp } from "./mcp-server.ts";
-import { completeClaudeCode, runClaudeCode, runClaudeCodeTurn } from "./runner.ts";
+import { completeClaudeCode, runClaudeCodeTurn } from "./runner.ts";
 
 export {
   claudeCodeMcp,
   claudeCodeModels,
-  claudeCodeStatus,
   clearRunFiles,
   forgetAllClaudeSessions,
   isClaudeCodeLinked,
-  runClaudeCode,
   completeClaudeCode,
   verifyClaudeCode,
   signOutClaudeCode,

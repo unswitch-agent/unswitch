@@ -12,7 +12,6 @@ import {
 export {
   type DirectMailAppId,
   isDirectMailApp,
-  MAIL_PROFILES,
   resolveMailEndpoints,
   validateLoopbackHost,
   validateMailHeaderValue,

@@ -129,11 +129,14 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       /broker-committed web policy.*web-permissions\.ts/i.test(serverReadme),
       "server/README.md must document web-permissions.ts accurately",
     );
-    assert.ok(
-      readme.includes("https://raw.githubusercontent.com/unswitch-agent/unswitch/main/install.sh") &&
-        readme.includes("https://raw.githubusercontent.com/unswitch-agent/unswitch/main/install.ps1"),
-      "README.md must link install scripts directly from GitHub",
-    );
+    for (const script of ["install.sh", "install.ps1"]) {
+      const verification = readme.indexOf(`gh attestation verify ${script}`);
+      const execution = readme.indexOf(script === "install.sh" ? "sh ./install.sh --version" : ".\\install.ps1 -Version");
+      assert.ok(verification >= 0 && execution > verification, `verify ${script} before running it`);
+      const policy = readme.slice(verification, execution);
+      for (const flag of ["--signer-workflow", "--source-ref", "--deny-self-hosted-runners"]) assert.ok(policy.includes(flag));
+    }
+    assert.doesNotMatch(readme, /raw\.githubusercontent\.com\/unswitch-agent\/unswitch\/main\/install\.(sh|ps1)/);
     assert.ok(
       readme.includes("--local-repo") && readme.includes("-LocalRepo"),
       "README.md must document local-repo install options for both installers",

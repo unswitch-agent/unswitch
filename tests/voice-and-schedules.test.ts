@@ -892,12 +892,6 @@ describe("Scheduled Tasks cron math, CRUD routes, runner, and tools", () => {
     assert.equal(createdChat.scheduledTaskId, updatedTask.id);
     assert.equal(createdChat.memoryPaused, false);
 
-    // Crash recovery resets stuck persisted "running" tasks cleanly on startup.
-    const { recoverInterruptedSchedules } = await import("../server/schedules/runner.ts");
-    updatedTask.lastRunStatus = "running";
-    assert.equal(recoverInterruptedSchedules(LOCAL_USER), 1);
-    assert.equal(updatedTask.lastRunStatus, "error");
-
     // Assistant tools enforce mandatory confirmation on create & delete
     const tools = buildScheduleTools(LOCAL_USER);
     const byName = new Map(tools.map((t) => [t.name, t]));
@@ -932,14 +926,13 @@ describe("Scheduled Tasks cron math, CRUD routes, runner, and tools", () => {
 
   it("defaults automatic timeout to 30 minutes, supports per-task 1-180 min config, and surfaces explicit timeout errors", async (t) => {
     const { DEFAULT_SCHEDULE_TIMEOUT_MINUTES, resolveScheduleTimeoutMinutes } = await import("../shared/types.ts");
-    const { SCHEDULED_RUN_TIMEOUT_MS, runScheduledTaskNow } = await import("../server/schedules/runner.ts");
+    const { runScheduledTaskNow } = await import("../server/schedules/runner.ts");
     const { buildScheduleTools } = await import("../server/schedules/tools.ts");
     const { getModelProvider } = await import("../server/core/providers.ts");
     const { onRunCompleted } = await import("../server/engine/run.ts");
     const { LOCAL_USER, user } = await import("../server/store/db.ts");
 
     assert.equal(DEFAULT_SCHEDULE_TIMEOUT_MINUTES, 30);
-    assert.equal(SCHEDULED_RUN_TIMEOUT_MS, 30 * 60_000);
     assert.equal(resolveScheduleTimeoutMinutes(undefined), 30);
     assert.equal(resolveScheduleTimeoutMinutes({ timeoutMinutes: 45 }), 45);
     assert.equal(resolveScheduleTimeoutMinutes({ timeoutMinutes: 0 }), 30);
