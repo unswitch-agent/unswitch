@@ -1000,6 +1000,7 @@ export class BrokerSpawner {
       }
       relayStream("stdout", chunk);
     });
+    if (profile.kind === "stdio-mcp") child.stdout?.resume();
     child.stderr?.on("data", (chunk: Buffer) => {
       if (desktop?.filter) return;
       relayStream("stderr", chunk);

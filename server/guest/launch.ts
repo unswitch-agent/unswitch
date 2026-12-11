@@ -199,32 +199,52 @@ export function launchGuest(dataDir: string) {
   }
 }
 
+const GUEST_GREETING = Buffer.from("UNSWITCH-GUEST/1\n");
+
+/**
+ * Consumes the exact guest protocol greeting from `stdout` using `"readable"` mode
+ * without touching any trailing payload bytes, then removes the `"readable"` listener
+ * so downstream `"data"` consumers can resume the stream cleanly.
+ */
+export function consumeGuestGreeting(
+  stdout: import("node:stream").Readable,
+  lifecycle: Pick<import("node:events").EventEmitter, "once" | "off">,
+  startup: AbortSignal,
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    let settled = false;
+    function finish(error?: Error) {
+      if (settled) return;
+      settled = true;
+      stdout.off("readable", read);
+      stdout.off("end", closed);
+      lifecycle.off("close", closed);
+      lifecycle.off("error", onError);
+      startup.removeEventListener("abort", aborted);
+      if (error) reject(error); else resolve();
+    }
+    function closed() { finish(new Error("The isolated MCP guest could not start.")); }
+    function onError(err: unknown) { finish(err instanceof Error ? err : new Error(String(err))); }
+    function aborted() { finish(new Error("MCP guest startup stopped.")); }
+    function read() {
+      const bytes = stdout.read(GUEST_GREETING.length) as Buffer | null;
+      if (bytes) finish(bytes.equals(GUEST_GREETING) ? undefined : new Error("Unexpected guest protocol."));
+    }
+    stdout.on("readable", read);
+    stdout.once("end", closed);
+    lifecycle.once("close", closed);
+    lifecycle.once("error", onError);
+    startup.addEventListener("abort", aborted, { once: true });
+    if (startup.aborted) aborted();
+  });
+}
+
 /** Select a single offline stdio program before handing any stream to its caller. */
 export async function launchStdioGuest(dataDir: string, argv: string[], signal: AbortSignal) {
   const child = launchGuest(dataDir);
-  const greeting = Buffer.from("UNSWITCH-GUEST/1\n");
   const startup = AbortSignal.any([signal, AbortSignal.timeout(180_000)]);
   try {
-    await new Promise<void>((resolve, reject) => {
-      function finish(error?: Error) {
-        child.stdout.off("readable", read);
-        child.off("close", closed);
-        child.off("error", finish);
-        startup.removeEventListener("abort", aborted);
-        if (error) reject(error); else resolve();
-      }
-      function closed() { finish(new Error("The isolated MCP guest could not start.")); }
-      function aborted() { finish(new Error("MCP guest startup stopped.")); }
-      function read() {
-        const bytes = child.stdout.read(greeting.length) as Buffer | null;
-        if (bytes) finish(bytes.equals(greeting) ? undefined : new Error("Unexpected guest protocol."));
-      }
-      child.stdout.on("readable", read);
-      child.once("close", closed);
-      child.once("error", finish);
-      startup.addEventListener("abort", aborted, { once: true });
-      if (startup.aborted) aborted();
-    });
+    await consumeGuestGreeting(child.stdout, child, startup);
     child.stdin.on("error", () => {});
     child.stdin.write("M" + JSON.stringify(argv) + "\n");
     return child;

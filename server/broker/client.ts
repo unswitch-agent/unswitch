@@ -75,6 +75,7 @@ export class BrokerChildHandle extends EventEmitter {
   killed = false;
   exitCode: number | null = null;
   signalCode: NodeJS.Signals | null = null;
+  private exited = false;
 
   constructor(
     private readonly client: BrokerClient,
@@ -108,13 +109,43 @@ export class BrokerChildHandle extends EventEmitter {
 
   /** @internal */
   _handleExit(code: number | null, signal: string | null, error?: string): void {
+    if (this.exited) return;
+    this.exited = true;
     this.exitCode = code;
     this.signalCode = (signal as NodeJS.Signals | null) ?? null;
     this.stdout.end();
     this.stderr.end();
     if (error) this.emit("error", new Error(error));
     this.emit("exit", code, signal);
-    this.emit("close", code, signal);
+    const pending = [this.stdout, this.stderr].filter(
+      (stream) => stream.readableFlowing === true && !stream.readableEnded && !stream.destroyed,
+    );
+    if (pending.length === 0) {
+      this.emit("close", code, signal);
+      return;
+    }
+    let remaining = pending.length;
+    let closed = false;
+    const emitClose = () => {
+      if (closed) return;
+      remaining -= 1;
+      if (remaining <= 0) {
+        closed = true;
+        this.emit("close", code, signal);
+      }
+    };
+    for (const stream of pending) {
+      let streamDone = false;
+      const onFinish = () => {
+        if (streamDone) return;
+        streamDone = true;
+        stream.off("end", onFinish);
+        stream.off("close", onFinish);
+        emitClose();
+      };
+      stream.once("end", onFinish);
+      stream.once("close", onFinish);
+    }
   }
 }
 
