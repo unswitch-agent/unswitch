@@ -99,6 +99,18 @@ jobs:
             console.log(createHash("sha256").update(JSON.stringify(sources)).digest("hex"));
           ')
           echo "guest=$guest_hash" >> "$GITHUB_OUTPUT"
+      - name: Restore offline disclosure reviewer cache
+        id: reviewer-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/reviewer.tgz
+          key: disclosure-reviewer-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/disclosure/CMakeLists.txt', 'server/disclosure/reviewer.cpp') }}
+      - name: Restore local-llm server cache
+        id: local-llm-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/local-llm.tgz
+          key: local-llm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/local-llm/CMakeLists.txt') }}
       - name: Restore Gondolin guest bundle cache
         id: guest-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -120,7 +132,8 @@ jobs:
           path: packaging/windows/build
           key: gondolin-wsl2-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.guest }}-${{ hashFiles('packaging/windows/build-wsl-runtime.sh', 'packaging/windows/wsl-runtime.Dockerfile', 'packaging/windows/wsl-controller', 'packaging/windows/unswitch-wsl-start', 'packaging/toolchain-pins.json', 'server/guest/verify-bundle.mjs', 'LICENSE', 'packaging/mac/licenses/GPL-2.0.txt', 'packaging/mac/licenses/GPL-3.0.txt', 'packaging/mac/licenses/LGPL-3.0.txt', 'packaging/guest/THIRD_PARTY_NOTICES.txt') }}
       - run: npm ci --ignore-scripts
-      - if: matrix.plat == 'darwin'
+      - name: Install macOS build tools when rebuilding uncached components
+        if: matrix.plat == 'darwin' && (steps.reviewer-cache.outputs.cache-hit != 'true' || steps.local-llm-cache.outputs.cache-hit != 'true' || steps.guest-cache.outputs.cache-hit != 'true' || steps.qemu-cache.outputs.cache-hit != 'true')
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
@@ -133,7 +146,8 @@ jobs:
             sleep "$delay"
             delay=$((delay * 2))
           done
-      - if: matrix.plat == 'linux'
+      - name: Install Linux build tools when rebuilding uncached components
+        if: matrix.plat == 'linux' && (steps.reviewer-cache.outputs.cache-hit != 'true' || steps.local-llm-cache.outputs.cache-hit != 'true' || steps.guest-cache.outputs.cache-hit != 'true')
         run: |
           set -euo pipefail
           delay=5
@@ -143,7 +157,32 @@ jobs:
             sleep "$delay"
             delay=$((delay * 2))
           done
-      - run: npm run build:reviewer && npm run build:local-llm
+      - name: Build offline disclosure reviewer on cache miss
+        if: steps.reviewer-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          npm run build:reviewer
+          tar -czf "$RUNNER_TEMP/reviewer.tgz" -C server/disclosure/build disclosure-reviewer llama.cpp-LICENSE
+      - name: Save offline disclosure reviewer cache
+        if: steps.reviewer-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/reviewer.tgz
+          key: disclosure-reviewer-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/disclosure/CMakeLists.txt', 'server/disclosure/reviewer.cpp') }}
+      - name: Build local-llm server on cache miss
+        if: steps.local-llm-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          npm run build:local-llm
+          tar -czf "$RUNNER_TEMP/local-llm.tgz" -C server/local-llm/build llama-server llama.cpp-LICENSE
+      - name: Save local-llm server cache
+        if: steps.local-llm-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/local-llm.tgz
+          key: local-llm-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/local-llm/CMakeLists.txt') }}
       - name: Extract cached Gondolin guest bundle
         if: steps.guest-cache.outputs.cache-hit == 'true'
         shell: bash
@@ -203,8 +242,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/out" "$RUNNER_TEMP/helpers/disclosure/build" "$RUNNER_TEMP/helpers/local-llm/build"
-          cmake --install server/disclosure/build/cmake --prefix "$RUNNER_TEMP/helpers/disclosure/build" --component reviewer --config Release
-          cmake --install server/local-llm/build/cmake --prefix "$RUNNER_TEMP/helpers/local-llm/build" --component local-llm --config Release
+          tar -xzf "$RUNNER_TEMP/reviewer.tgz" -C "$RUNNER_TEMP/helpers/disclosure/build"
+          tar -xzf "$RUNNER_TEMP/local-llm.tgz" -C "$RUNNER_TEMP/helpers/local-llm/build"
+          test -x "$RUNNER_TEMP/helpers/disclosure/build/disclosure-reviewer"
+          test -s "$RUNNER_TEMP/helpers/disclosure/build/llama.cpp-LICENSE"
+          test -x "$RUNNER_TEMP/helpers/local-llm/build/llama-server"
+          test -s "$RUNNER_TEMP/helpers/local-llm/build/llama.cpp-LICENSE"
           test -z "$(find "$RUNNER_TEMP/helpers" \( -type d -name 'cmake*' -o -name '*.o' -o -name '*.a' \) -print -quit)"
           tar -czf "$RUNNER_TEMP/out/unswitch-guest-${MATRIX_PLAT}-${MATRIX_ARCH}.tar.gz" -C server/guest/build "${MATRIX_PLAT}-${MATRIX_ARCH}" -C "$GITHUB_WORKSPACE/packaging/guest" THIRD_PARTY_NOTICES.txt -C "$GITHUB_WORKSPACE/packaging/mac/licenses" GPL-2.0.txt GPL-3.0.txt LGPL-3.0.txt
           tar -czf "$RUNNER_TEMP/out/unswitch-helpers-${MATRIX_PLAT}-${MATRIX_ARCH}.tar.gz" -C "$RUNNER_TEMP/helpers" disclosure/build local-llm/build

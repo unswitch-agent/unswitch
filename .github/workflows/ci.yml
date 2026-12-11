@@ -141,16 +141,35 @@ jobs:
         run: mkdir -p server/disclosure/build && tar -xzf "$RUNNER_TEMP/unswitch-reviewer/reviewer.tgz" -C server/disclosure/build
       - name: Import verified Windows WSL2 runtime rootfs
         if: runner.os == 'Windows'
+        timeout-minutes: 8
         shell: pwsh
         run: |
           . ./packaging/windows/common.ps1
           $rootfs = Join-Path $env:RUNNER_TEMP 'unswitch-guest/unswitch-wsl-x64.tar.gz'
           $hash = ((Get-Content "$rootfs.sha256").Trim() -split '\s+')[0]
           Assert-Sha256 -FilePath $rootfs -ExpectedHex $hash
+          $wslExe = Join-Path $env:SystemRoot 'System32\wsl.exe'
           $wslDir = Join-Path $env:RUNNER_TEMP 'unswitch-wsl-distro'
-          New-Item -ItemType Directory -Force -Path $wslDir | Out-Null
-          & "$env:SystemRoot\System32\wsl.exe" --import Unswitch $wslDir $rootfs --version 2
-          if ($LASTEXITCODE -ne 0) { throw "wsl --import Unswitch failed (exit $LASTEXITCODE)" }
+          $imported = $false
+          for ($attempt = 1; $attempt -le 2; $attempt++) {
+            if (Test-Path $wslDir) { Remove-Item -Recurse -Force $wslDir }
+            New-Item -ItemType Directory -Force -Path $wslDir | Out-Null
+            $proc = Start-Process -FilePath $wslExe -ArgumentList @('--import', 'Unswitch', $wslDir, $rootfs, '--version', '2') -NoNewWindow -PassThru
+            if ($proc.WaitForExit(180000) -and $proc.ExitCode -eq 0) {
+              $imported = $true
+              break
+            }
+            if (-not $proc.HasExited) {
+              Write-Warning "wsl --import hung after 180s (attempt $attempt/2); killing and resetting WSL..."
+              try { $proc.Kill($true) } catch {}
+            } else {
+              Write-Warning "wsl --import exited with $($proc.ExitCode) (attempt $attempt/2); resetting WSL..."
+            }
+            & $wslExe --unregister Unswitch 2>$null | Out-Null
+            & $wslExe --shutdown 2>$null | Out-Null
+            Start-Sleep -Seconds 5
+          }
+          if (-not $imported) { throw "wsl --import Unswitch failed after 2 attempts" }
       - name: Validate PowerShell script AST syntax
         if: runner.os == 'Windows'
         shell: pwsh
