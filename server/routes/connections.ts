@@ -372,6 +372,7 @@ connectionRoutes.post("/connections/:app/connect", async (c) => {
   try {
     const started = await startConnectApp(uid, conn.app, {
       addAnother: body.addAnother === true,
+      reinitiate: body.reinitiate === true,
       alias: typeof body.alias === "string" ? body.alias : undefined,
     });
     notifyConnections();

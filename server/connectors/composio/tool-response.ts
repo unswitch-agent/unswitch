@@ -86,32 +86,134 @@ export function listArgsFor(tool: Tool, toolkits: string[]): Record<string, unkn
   return { [key]: list, ...("toolkits" in props ? { toolkits } : "toolkit" in props && toolkits.length === 1 ? { toolkit: toolkits[0] } : {}) };
 }
 
-/** Sign-in links inside a Composio result. Only Composio's own domains are ever offered as buttons. */
+export function supportsReinitiate(tool: Tool): boolean {
+  const properties = propsOf(tool);
+  return "reinitiate_all" in properties || "reinitiate" in properties || "force" in properties;
+}
+
+const REDIRECT_URL_KEYS = new Set([
+  "redirect_url",
+  "redirectUrl",
+  "auth_url",
+  "authUrl",
+  "oauth_url",
+  "oauthUrl",
+  "authorization_url",
+  "authorizationUrl",
+  "connect_url",
+  "connectUrl",
+  "connection_url",
+  "connectionUrl",
+  "sign_in_url",
+  "signInUrl",
+  "login_url",
+  "loginUrl",
+]);
+
+const GOOGLE_OAUTH_APPS = new Set<AppId>([
+  "gmail",
+  "google-calendar",
+  "google-docs",
+  "google-sheets",
+  "google-slides",
+  "google-drive",
+]);
+const MICROSOFT_OAUTH_APPS = new Set<AppId>(["outlook", "onedrive"]);
+
+function isComposioHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return lower === "composio.dev" || lower.endsWith(".composio.dev");
+}
+
+function isComposioSignInUrl(url: URL, fromRedirectKey: boolean): boolean {
+  if (url.protocol !== "https:" || url.username || url.password || !isComposioHost(url.hostname)) return false;
+  if (/link|auth|connect|redirect|oauth/i.test(url.pathname + url.search)) return true;
+  if (/^\/(?:api\/v\d+(?:\.\d+)?\/)?(?:s|l|c|r|u)\/[a-zA-Z0-9_-]+/i.test(url.pathname)) return true;
+  if (fromRedirectKey && url.pathname !== "/" && !/^\/(?:docs|pricing|blog|terms|privacy)(?:\/|$)/i.test(url.pathname)) {
+    return true;
+  }
+  return false;
+}
+
+function matchDirectProviderOAuth(url: URL, hintedApp?: AppId): { ok: true; app?: AppId } | undefined {
+  if (url.protocol !== "https:" || url.username || url.password) return undefined;
+  if (!url.searchParams.get("client_id")) return undefined;
+  const callbackRaw = url.searchParams.get("redirect_uri");
+  if (!callbackRaw) return undefined;
+  let callback: URL;
+  try {
+    callback = new URL(callbackRaw);
+  } catch {
+    return undefined;
+  }
+  if (callback.protocol !== "https:" || callback.username || callback.password || !isComposioHost(callback.hostname)) {
+    return undefined;
+  }
+  const host = url.hostname.toLowerCase();
+  const path = url.pathname;
+  if (host === "api.notion.com" && path === "/v1/oauth/authorize") {
+    return !hintedApp || hintedApp === "notion" ? { ok: true, app: "notion" } : undefined;
+  }
+  if (host === "accounts.google.com" && /^\/o\/oauth2\/(?:v2\/)?auth$/i.test(path)) {
+    if (hintedApp && !GOOGLE_OAUTH_APPS.has(hintedApp)) return undefined;
+    return { ok: true, app: hintedApp };
+  }
+  if (
+    (host === "login.microsoftonline.com" && /^\/[^/]+\/oauth2\/(?:v2\.0\/)?authorize$/i.test(path)) ||
+    (host === "login.live.com" && /^\/oauth20_authorize\.srf$/i.test(path))
+  ) {
+    if (hintedApp && !MICROSOFT_OAUTH_APPS.has(hintedApp)) return undefined;
+    return { ok: true, app: hintedApp };
+  }
+  if ((host === "slack.com" || host.endsWith(".slack.com")) && /^\/oauth\/(?:v2\/)?authorize$/i.test(path)) {
+    return !hintedApp || hintedApp === "slack" ? { ok: true, app: "slack" } : undefined;
+  }
+  return undefined;
+}
+
+/** Sign-in links inside a Composio result. Only Composio sign-in URLs or verified built-in OAuth authorize URLs calling back to Composio are offered. */
 export function consentLinks(value: unknown, appNames: Map<AppId, string>): { title: string; url: string; note?: string; app?: SourceId }[] {
   const found = new Map<string, { title: string; url: string; note?: string; app?: SourceId }>();
-  const visit = (node: unknown, hint?: string) => {
+  const visit = (node: unknown, hint?: string, fromRedirectKey = false, depth = 0) => {
+    if (depth > 12) return;
     if (typeof node === "string") {
-      for (const match of node.matchAll(/https:\/\/[^\s"'<>)\]]+/g)) {
+      if (!fromRedirectKey && (node.includes("{") || node.includes("["))) {
+        const parsed = extractJsonPayload(node);
+        if (parsed && typeof parsed === "object") {
+          visit(parsed, hint, false, depth + 1);
+        }
+      }
+      const normalized = node.replace(/\\\//g, "/");
+      for (const match of normalized.matchAll(/https:\/\/[^\s"'<>)\]]+/g)) {
+        const rawUrl = match[0].replace(/[.,;:!?]+$/, "");
         let url: URL;
         try {
-          url = new URL(match[0]);
+          url = new URL(rawUrl);
         } catch {
           continue;
         }
-        if (url.hostname !== "composio.dev" && !url.hostname.endsWith(".composio.dev")) continue;
-        if (!/link|auth|connect|redirect|oauth/i.test(url.pathname + url.search) && !/^\/(?:api\/v\d+\/)?s\/[a-zA-Z0-9_-]+/i.test(url.pathname)) continue;
-        const app = hint ? appForSlug(hint, [hint.toLowerCase()]) : undefined;
-        const name = app ? appNames.get(app) : hint ? humanise(hint) : undefined;
-        found.set(url.href, {
-          url: url.href,
-          app: app ?? "composio",
-          title: name ? `Connect ${name}` : "Connect this app",
-          note: "Opens the provider's own sign-in page. Come back here when you are done.",
-        });
+        const hintedApp = hint ? appForSlug(hint, [hint.toLowerCase()]) : undefined;
+        let resolvedApp = hintedApp;
+        if (!isComposioSignInUrl(url, fromRedirectKey)) {
+          const direct = matchDirectProviderOAuth(url, hintedApp);
+          if (!direct) continue;
+          resolvedApp = direct.app ?? hintedApp;
+        }
+        const existing = found.get(url.href);
+        const nextApp: SourceId = resolvedApp ?? "composio";
+        if (!existing || (existing.app === "composio" && nextApp !== "composio")) {
+          const name = resolvedApp ? appNames.get(resolvedApp) : hint ? humanise(hint) : undefined;
+          found.set(url.href, {
+            url: url.href,
+            app: nextApp,
+            title: name ? `Connect ${name}` : "Connect this app",
+            note: "Opens the provider's own sign-in page. Come back here when you are done.",
+          });
+        }
       }
       return;
     }
-    if (Array.isArray(node)) return node.forEach((n) => visit(n, hint));
+    if (Array.isArray(node)) return node.forEach((n) => visit(n, hint, fromRedirectKey, depth + 1));
     if (node && typeof node === "object") {
       const record = node as Record<string, unknown>;
       const toolkitObj = asRecord(record.toolkit);
@@ -119,9 +221,14 @@ export function consentLinks(value: unknown, appNames: Map<AppId, string>): { ti
         cleanString(record.toolkit) ??
         cleanString(toolkitObj?.slug) ??
         cleanString(record.toolkit_slug) ??
+        cleanString(record.toolkitSlug) ??
         hint;
       for (const [key, child] of Object.entries(record)) {
-        visit(child, child && typeof child === "object" && !Array.isArray(child) && /^[a-z_]+$/.test(key) && appForSlug(key, [key]) ? key : own);
+        const childHint =
+          child && typeof child === "object" && !Array.isArray(child) && /^[a-z_]+$/.test(key) && appForSlug(key, [key])
+            ? key
+            : own;
+        visit(child, childHint, REDIRECT_URL_KEYS.has(key), depth + 1);
       }
     }
   };
