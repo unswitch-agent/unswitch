@@ -650,7 +650,7 @@ struct NativePolicyChecks {
                 rec.snapshotEpisode { _, reason in cont.resume(returning: reason) }
             }
         }
-        let skipRec = ContextRecorder()
+        let skipRec = ContextRecorder(enableLiveCapture: false)
         skipRec.updateFrontmost(
             app: "", bundleId: "", pid: 0, window: "", windowID: 0, frame: nil,
             secureRects: [], secureCoverage: .missingRoot, secureInput: false,
@@ -658,7 +658,8 @@ struct NativePolicyChecks {
         )
         skipRec.start()
         try? await Task.sleep(nanoseconds: 50_000_000)
-        precondition(await snapshotSkipReason(skipRec) == "only_unswitch", "Unswitch self focus must classify as only_unswitch")
+        let firstSkipReason = await snapshotSkipReason(skipRec)
+        precondition(firstSkipReason == "only_unswitch", "Unswitch self focus must classify as only_unswitch")
 
         // Moving from Unswitch to a Chrome window whose secure scan was incomplete records redaction_incomplete,
         // and returning to Unswitch afterward must NOT overwrite that concrete cause with only_unswitch.
@@ -673,7 +674,8 @@ struct NativePolicyChecks {
             blocked: true, terminal: false, isUnswitch: true
         )
         try? await Task.sleep(nanoseconds: 50_000_000)
-        precondition(await snapshotSkipReason(skipRec) == "redaction_incomplete", "Returning to Unswitch must preserve prior redaction_incomplete skipReason")
+        let secondSkipReason = await snapshotSkipReason(skipRec)
+        precondition(secondSkipReason == "redaction_incomplete", "Returning to Unswitch must preserve prior redaction_incomplete skipReason")
         await skipRec.stopAndAwait(clearBuffer: true, final: true)
 
         // isUnswitchWindowTitle must protect real Unswitch windows/tabs while never blocking Chrome profiles
@@ -730,7 +732,7 @@ struct NativePolicyChecks {
                 rec.snapshotEpisode { screens, reason in cont.resume(returning: (screens, reason)) }
             }
         }
-        let noFrameRec = ContextRecorder()
+        let noFrameRec = ContextRecorder(enableLiveCapture: false)
         noFrameRec.updateFrontmost(
             app: "Google Chrome", bundleId: "com.google.Chrome", pid: 4321,
             window: "Unswitch - Google Chrome - Personal", windowID: 900, frame: chromeFrame,
@@ -757,7 +759,7 @@ struct NativePolicyChecks {
 
         // 2) Start on Unswitch, switch to Chrome Profile B ("Sales Portal - Google Chrome - Unswitch"), ingest a frame,
         //    bump focusGeneration on the same live window, then switch back to Unswitch -> MUST retain captured screen!
-        let chromeRec = ContextRecorder()
+        let chromeRec = ContextRecorder(enableLiveCapture: false)
         let testFrame = CGRect(x: 0, y: 0, width: 400, height: 300)
         chromeRec.updateFrontmost(
             app: "Google Chrome", bundleId: "com.google.Chrome", pid: 4321,
@@ -784,7 +786,7 @@ struct NativePolicyChecks {
             ctx.setFillColor(CGColor(red: 0.96, green: 0.97, blue: 0.99, alpha: 1))
             ctx.fill(CGRect(x: 0, y: 0, width: 400, height: 300))
             if let img = ctx.makeImage() {
-                chromeRec.ingestSyntheticFrameForTesting(img, windowFrame: testFrame, windowID: 902)
+                await chromeRec.ingestSyntheticFrameForTesting(img, windowFrame: testFrame, windowID: 902)
                 // Simulate same-window AX focus/title churn before switching back to Unswitch.
                 chromeRec.updateFrontmost(
                     app: "Google Chrome", bundleId: "com.google.Chrome", pid: 4321,
@@ -798,7 +800,6 @@ struct NativePolicyChecks {
                     secureRects: [], secureCoverage: .complete, secureInput: false,
                     blocked: true, terminal: false, isUnswitch: true
                 )
-                try? await Task.sleep(nanoseconds: 100_000_000)
                 let (capturedScreens, capturedReason) = await snapshotEpisodeResult(chromeRec)
                 precondition(capturedScreens.count == 1, "Expected 1 captured Chrome Profile B screen, got \(capturedScreens.count)")
                 precondition(capturedScreens[0].app == "Google Chrome")

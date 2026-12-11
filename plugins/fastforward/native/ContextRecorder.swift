@@ -81,7 +81,14 @@ final class ContextRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
 
     private let queue = DispatchQueue(label: "unswitch.fastforward.recorder", qos: .utility)
     private let ciContext = CIContext(options: [.cacheIntermediates: false])
+    private let softwareCIContext = CIContext(options: [.useSoftwareRenderer: true, .cacheIntermediates: false])
+    private let enableLiveCapture: Bool
     private let stateLock = NSLock()
+
+    init(enableLiveCapture: Bool = true) {
+        self.enableLiveCapture = enableLiveCapture
+        super.init()
+    }
 
     // Protected by stateLock (handed off from @MainActor).
     private var frontApp: String = ""
@@ -228,7 +235,7 @@ final class ContextRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
         terminal: Bool,
         isUnswitch: Bool = false
     ) {
-        stateLock.withLock {
+        let (hadValidTargetSnapshot, skipReasonSnapshot): (Bool, String?) = stateLock.withLock {
             if frontPid != pid || frontBundleId != bundleId || frontWindow != window || frontWindowID != windowID ||
                 frontWindowFrame?.integral != frame?.integral || frontBlocked != blocked || frontTerminal != terminal ||
                 frontIsUnswitch != isUnswitch ||
@@ -247,9 +254,19 @@ final class ContextRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
             frontBlocked = blocked
             frontTerminal = terminal
             frontIsUnswitch = isUnswitch
+            let validNow = currentTargetLocked() != nil
+            return (validNow, validNow ? nil : classifyCurrentSkipReasonLocked())
         }
         queue.async { [weak self] in
             guard let self, self.running else { return }
+            if hadValidTargetSnapshot {
+                self.sawExternalWindow = true
+                if self.sessionSkipReason == "only_unswitch" {
+                    self.sessionSkipReason = nil
+                }
+            } else if let reason = skipReasonSnapshot {
+                self.recordSkipReason(reason)
+            }
             let (nextTarget, nextWindowID, nextSecureRects) = self.stateLock.withLock {
                 (self.currentTargetLocked(), self.frontWindowID, self.frontSecureRects)
             }
@@ -259,7 +276,7 @@ final class ContextRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
                     self.sessionSkipReason = nil
                 }
             }
-            if nextTarget == self.streamTarget { return }
+            if let next = nextTarget, next == self.streamTarget { return }
 
             // Keep the active SCStream (and any in-flight/cached frame when redaction rects match) running
             // when only the title, tab, or focus generation updates on the same live window.
@@ -1014,6 +1031,7 @@ final class ContextRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
     }
 
     private func startStreamIfNeeded() {
+        guard enableLiveCapture else { return }
         guard running && !permanentlyStopped else { return }
         guard CGPreflightScreenCaptureAccess() else { return }
         guard startTask == nil else { return }
@@ -1218,15 +1236,18 @@ final class ContextRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
         startTask = task
     }
 
-    /** Test & live ingestion entrypoint: verifies live redaction state, buffers, and flushes without starvation. */
-    func ingestSyntheticFrameForTesting(_ cgImage: CGImage, windowFrame: CGRect, windowID: CGWindowID) {
-        queue.async { [weak self] in
-            guard let self, self.running else { return }
-            self.streamTarget = self.currentTarget()
-            self.streamWindowFrame = windowFrame.integral
-            self.streamWindowID = windowID
-            self.streamSecureRects = self.stateLock.withLock { self.frontSecureRects }
-            self.ingestSampleImage(CIImage(cgImage: cgImage), from: nil)
+    /** Test ingestion entrypoint: awaits queue processing so Swift policy tests run deterministically without sleeps. */
+    func ingestSyntheticFrameForTesting(_ cgImage: CGImage, windowFrame: CGRect, windowID: CGWindowID) async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            queue.async { [weak self] in
+                defer { cont.resume() }
+                guard let self, self.running else { return }
+                self.streamTarget = self.currentTarget()
+                self.streamWindowFrame = windowFrame.integral
+                self.streamWindowID = windowID
+                self.streamSecureRects = self.stateLock.withLock { self.frontSecureRects }
+                self.ingestSampleImage(CIImage(cgImage: cgImage), from: nil)
+            }
         }
     }
 
@@ -1764,7 +1785,11 @@ final class ContextRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
 
     private func renderRedactedCGImage(_ frame: PendingFrame) -> CGImage? {
         guard frame.secureCoverage == .complete else { return nil }
-        guard let base = ciContext.createCGImage(frame.image, from: frame.image.extent) else { return nil }
+        guard let base = frame.image.cgImage
+            ?? ciContext.createCGImage(frame.image, from: frame.image.extent)
+            ?? softwareCIContext.createCGImage(frame.image, from: frame.image.extent) else {
+            return nil
+        }
         return redactCGImage(base, secureRects: frame.secureRects, coverage: frame.secureCoverage, cropOrigin: frame.cropOrigin, pixelScale: frame.pixelScale)
     }
 
@@ -1819,6 +1844,7 @@ final class ContextRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
     }
 
     private func recognizeText(cgImage: CGImage) -> String {
+        guard enableLiveCapture else { return "" }
         let req = VNRecognizeTextRequest()
         req.recognitionLevel = .accurate
         req.usesLanguageCorrection = false
