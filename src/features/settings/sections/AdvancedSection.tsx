@@ -68,6 +68,7 @@ export function AdvancedSection() {
     const parts: string[] = [];
     if (summary.chats > 0) parts.push(t("settings.advanced.importCountChats", { count: summary.chats }));
     if (summary.projects > 0) parts.push(t("settings.advanced.importCountProjects", { count: summary.projects }));
+    if (summary.schedules > 0) parts.push(t("settings.advanced.importCountSchedules", { count: summary.schedules }));
     const totalMemories = summary.memories + summary.memorySuggestions;
     if (totalMemories > 0) parts.push(t("settings.advanced.importCountMemories", { count: totalMemories }));
     if (summary.files > 0) parts.push(t("settings.advanced.importCountFiles", { count: summary.files }));

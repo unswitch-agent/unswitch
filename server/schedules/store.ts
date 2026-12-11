@@ -223,3 +223,149 @@ export function deleteSchedule(userId: string, id: string): boolean {
     throw error;
   }
 }
+
+const SCHEDULE_ID_RE = /^sch_[a-f0-9]{16}$/;
+const VALID_RUN_STATUSES = new Set<ScheduledTask["lastRunStatus"]>(["idle", "ok", "error", "needs-approval"]);
+
+export interface ImportSchedulesResult {
+  schedules: number;
+  skippedSchedules: number;
+}
+
+/**
+ * Restores scheduled tasks from an export archive through the canonical schedule owner so
+ * schedule validation, project-selection gating, URL-grant fail-closed defaults, and
+ * `commitPermission` invariants are enforced consistently.
+ */
+export function importSchedules(
+  userId: string,
+  rawSchedules: unknown,
+  refs: {
+    projectIdMap: ReadonlyMap<string, string>;
+    chatIdMap: ReadonlyMap<string, string>;
+    validProjectIds: ReadonlySet<string>;
+    validChatIds: ReadonlySet<string>;
+  },
+  now = Date.now(),
+): ImportSchedulesResult {
+  if (!Array.isArray(rawSchedules) || rawSchedules.length === 0) {
+    return { schedules: 0, skippedSchedules: 0 };
+  }
+  const state = user(userId);
+  const existingIds = new Set(state.schedules.map((t) => t.id));
+  const existingSignatures = new Set(
+    state.schedules.map((t) => `${t.name.toLowerCase()}\0${t.prompt}\0${JSON.stringify(t.schedule)}`),
+  );
+
+  const added: ScheduledTask[] = [];
+  let skippedSchedules = 0;
+
+  for (const rawItem of rawSchedules) {
+    if (state.schedules.length + added.length >= MAX_TASKS) break;
+    if (!rawItem || typeof rawItem !== "object" || Array.isArray(rawItem)) continue;
+    const rec = rawItem as Record<string, unknown>;
+
+    const oldId = typeof rec.id === "string" ? rec.id : "";
+    if (oldId && existingIds.has(oldId)) {
+      skippedSchedules++;
+      continue;
+    }
+
+    const { name } = prepareScheduleName(rec.name);
+    const prepared = prepareSchedulePrompt(rec.prompt);
+    if (!name || !prepared.prompt) continue;
+
+    let schedule: ScheduledTask["schedule"];
+    try {
+      schedule = normalizeScheduleSpec(rec.schedule);
+    } catch {
+      continue;
+    }
+
+    const sig = `${name.toLowerCase()}\0${prepared.prompt}\0${JSON.stringify(schedule)}`;
+    if (existingSignatures.has(sig)) {
+      skippedSchedules++;
+      continue;
+    }
+
+    const id = oldId && SCHEDULE_ID_RE.test(oldId) && !existingIds.has(oldId) ? oldId : newId("sch");
+    const model = rec.model === null || rec.model === undefined ? null : (knownModel(rec.model) ?? null);
+
+    let timeoutMinutes: number | undefined;
+    try {
+      timeoutMinutes = cleanTimeoutMinutes(rec.timeoutMinutes);
+    } catch {
+      timeoutMinutes = undefined;
+    }
+
+    const rawProjectId = typeof rec.projectId === "string" && rec.projectId ? rec.projectId : null;
+    const mappedProject = rawProjectId ? (refs.projectIdMap.get(rawProjectId) ?? rawProjectId) : null;
+    const projectMissing = rawProjectId !== null && (!mappedProject || !refs.validProjectIds.has(mappedProject));
+    const projectId = mappedProject && refs.validProjectIds.has(mappedProject) ? mappedProject : null;
+    const needsProjectSelection = rec.needsProjectSelection === true || projectMissing;
+
+    const createdBy: "user" | "assistant" = rec.createdBy === "user" ? "user" : "assistant";
+    // Assistant-authored tasks never auto-grant URL access from an imported archive.
+    const approvedUrls = createdBy === "user" ? prepared.approvedUrls : [];
+
+    let enabled = rec.enabled !== false && !needsProjectSelection;
+    let nextRunAt = enabled ? computeNextRun(schedule, now) : null;
+    if (enabled && nextRunAt === null && schedule.kind === "once") {
+      enabled = false;
+    }
+
+    const createdAt = typeof rec.createdAt === "number" && Number.isFinite(rec.createdAt) && rec.createdAt > 0
+      ? Math.round(rec.createdAt)
+      : now;
+    const updatedAt = typeof rec.updatedAt === "number" && Number.isFinite(rec.updatedAt) && rec.updatedAt > 0
+      ? Math.round(rec.updatedAt)
+      : createdAt;
+    const lastRunAt = typeof rec.lastRunAt === "number" && Number.isFinite(rec.lastRunAt) && rec.lastRunAt > 0
+      ? Math.round(rec.lastRunAt)
+      : null;
+    const rawLastChat = typeof rec.lastRunChatId === "string" && rec.lastRunChatId ? rec.lastRunChatId : null;
+    const mappedLastChat = rawLastChat ? (refs.chatIdMap.get(rawLastChat) ?? rawLastChat) : null;
+    const lastRunChatId = mappedLastChat && refs.validChatIds.has(mappedLastChat) ? mappedLastChat : null;
+    const rawStatus = rec.lastRunStatus as ScheduledTask["lastRunStatus"];
+    const lastRunStatus: ScheduledTask["lastRunStatus"] = VALID_RUN_STATUSES.has(rawStatus) ? rawStatus : "idle";
+    const runCount = typeof rec.runCount === "number" && Number.isInteger(rec.runCount) && rec.runCount >= 0
+      ? rec.runCount
+      : 0;
+
+    const task: ScheduledTask = {
+      id,
+      createdBy,
+      approvedUrls,
+      ...(rec.privateContext === true ? { privateContext: true } : {}),
+      ...(rec.externalUntrustedRead === true ? { externalUntrustedRead: true } : {}),
+      ...(needsProjectSelection ? { needsProjectSelection: true } : {}),
+      name,
+      prompt: prepared.prompt,
+      model,
+      projectId,
+      ...(timeoutMinutes !== undefined ? { timeoutMinutes } : {}),
+      schedule,
+      enabled,
+      createdAt,
+      updatedAt,
+      nextRunAt,
+      lastRunAt,
+      lastRunStatus,
+      lastRunChatId,
+      runCount,
+    };
+
+    existingIds.add(id);
+    existingSignatures.add(sig);
+    added.push(task);
+  }
+
+  if (added.length > 0) {
+    const nextSchedules = [...added, ...state.schedules].sort((a, b) => b.updatedAt - a.updatedAt);
+    for (const task of added) invalidatePendingSends(task);
+    commitPermission(state, { schedules: nextSchedules });
+    notifySchedules(userId);
+  }
+
+  return { schedules: added.length, skippedSchedules };
+}

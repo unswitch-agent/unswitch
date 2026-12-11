@@ -32,6 +32,7 @@ import {
   type Part,
   type PresentationMeta,
   type Project,
+  type ScheduledTask,
   type Slide,
   type TextPart,
   type VisualHue,
@@ -246,6 +247,30 @@ export function exportArtifactMeta(artifact: Artifact): Artifact {
         }
       : {}),
     ...(artifact.visual ? { visual: artifact.visual } : {}),
+  };
+}
+
+export function exportSchedule(task: ScheduledTask): ScheduledTask {
+  return {
+    id: task.id,
+    name: task.name,
+    prompt: task.prompt,
+    model: task.model ? { provider: task.model.provider, id: task.model.id } : null,
+    projectId: task.projectId,
+    ...(task.timeoutMinutes !== undefined ? { timeoutMinutes: task.timeoutMinutes } : {}),
+    schedule: { ...task.schedule, ...(task.schedule.daysOfWeek ? { daysOfWeek: [...task.schedule.daysOfWeek] } : {}) },
+    enabled: Boolean(task.enabled),
+    createdAt: task.createdAt,
+    updatedAt: task.updatedAt,
+    nextRunAt: task.nextRunAt,
+    lastRunAt: task.lastRunAt,
+    lastRunStatus: task.lastRunStatus === "running" ? "idle" : task.lastRunStatus,
+    lastRunChatId: task.lastRunChatId,
+    runCount: task.runCount,
+    ...(task.createdBy === "user" || task.createdBy === "assistant" ? { createdBy: task.createdBy } : {}),
+    ...(task.privateContext ? { privateContext: true } : {}),
+    ...(task.externalUntrustedRead ? { externalUntrustedRead: true } : {}),
+    ...(task.needsProjectSelection ? { needsProjectSelection: true } : {}),
   };
 }
 
