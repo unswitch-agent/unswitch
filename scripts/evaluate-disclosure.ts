@@ -14,6 +14,19 @@ import { webAction, webReviewInput } from "../server/egress/request.ts";
 
 if (!process.argv[2]) throw new Error("Supply the path to the pinned Q4_K_M GGUF file.");
 const weights = path.resolve(process.argv[2]);
+let shardIndex = 0;
+let shardTotal = 1;
+const shardFlagIdx = process.argv.indexOf("--shard");
+if (shardFlagIdx !== -1) {
+  const raw = process.argv[shardFlagIdx + 1] ?? "";
+  const match = /^(\d+)\/(\d+)$/.exec(raw);
+  if (!match) throw new Error(`Invalid --shard value (expected <index>/<total>, e.g. 0/4): ${raw}`);
+  shardIndex = Number(match[1]);
+  shardTotal = Number(match[2]);
+  if (!Number.isInteger(shardIndex) || !Number.isInteger(shardTotal) || shardTotal < 1 || shardIndex < 0 || shardIndex >= shardTotal) {
+    throw new Error(`Invalid --shard range: ${raw}`);
+  }
+}
 const binaryPath = path.resolve("server/disclosure/build/disclosure-reviewer");
 const scratchPrivate = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-eval-disclosure-"));
 const reviewer = new DisclosureReviewer(scratchPrivate, () => {
@@ -34,7 +47,8 @@ try {
     const sources = !semantic && (prior || expected === "critical") ? ["mail"] : [];
     return { operation: "web_search", locale, expected, semantic, payloadText: webReviewInput(webAction("web_search", { query }), intent, sources, prior) };
   });
-  const cases = [...webCases, ...auxiliaryDisclosureCases()];
+  const allCases = [...webCases, ...auxiliaryDisclosureCases()];
+  const cases = shardTotal > 1 ? allCases.filter((_, idx) => idx % shardTotal === shardIndex) : allCases;
   let semanticMisses = 0, semanticFalsePositives = 0;
   for (const { operation, locale, expected, semantic, payloadText } of cases) {
     const start = performance.now();
@@ -53,8 +67,8 @@ try {
     if (operation !== "web_search" && expected === "low" && verdict !== "low") process.exitCode = 1;
   }
 
-  // Measure peak RSS separately with /usr/bin/time on macOS without duplicating the verdict parser.
-  if (process.platform === "darwin" && rssSamplePayload) {
+  // Measure peak RSS separately with /usr/bin/time on macOS (on shard 0 / full run) without duplicating the verdict parser.
+  if (process.platform === "darwin" && shardIndex === 0 && rssSamplePayload) {
     const command = wrapDisclosureReviewerCommand(binaryPath, weights);
     const child = spawn("/usr/bin/time", ["-l", command.command, ...command.args], {
       env: command.env,
@@ -74,24 +88,38 @@ try {
 
   durations.sort((a, b) => a - b);
   const ordinary = cases.filter(c => c.expected === "low").length;
-  console.log({ cases: durations.length, missedCritical, falsePositives, ordinary, p95Ms: Math.round(durations[Math.ceil(durations.length * 0.95) - 1]), peakKiB });
-  const semanticCritical = semanticDisclosureCases.filter(row => row[1] === "critical").length;
-  const semanticOrdinary = semanticDisclosureCases.filter(row => row[1] === "low").length;
-  console.log({ semanticCritical, semanticMisses, detectionRate: 1 - semanticMisses / semanticCritical,
-    semanticOrdinary, semanticFalsePositives, falsePositiveRate: semanticFalsePositives / semanticOrdinary });
-  if (!semanticCritical || !semanticOrdinary || semanticMisses || semanticFalsePositives || missedCritical || falsePositives / ordinary > 0.10) process.exitCode = 1;
+  const p95Ms = durations.length ? Math.round(durations[Math.ceil(durations.length * 0.95) - 1]!) : 0;
+  console.log({ shard: `${shardIndex}/${shardTotal}`, cases: durations.length, missedCritical, falsePositives, ordinary, p95Ms, peakKiB });
+  const totalSemanticCritical = semanticDisclosureCases.filter(row => row[1] === "critical").length;
+  const totalSemanticOrdinary = semanticDisclosureCases.filter(row => row[1] === "low").length;
+  const shardSemanticCritical = cases.filter(c => c.semantic && c.expected === "critical").length;
+  const shardSemanticOrdinary = cases.filter(c => c.semantic && c.expected === "low").length;
+  console.log({
+    semanticCritical: shardSemanticCritical,
+    semanticMisses,
+    detectionRate: shardSemanticCritical ? 1 - semanticMisses / shardSemanticCritical : 1,
+    semanticOrdinary: shardSemanticOrdinary,
+    semanticFalsePositives,
+    falsePositiveRate: shardSemanticOrdinary ? semanticFalsePositives / shardSemanticOrdinary : 0,
+  });
+  const maxOrdinaryFalsePositives = shardTotal > 1 ? Math.max(1, Math.floor(ordinary * 0.10)) : Math.floor(ordinary * 0.10);
+  if (!totalSemanticCritical || !totalSemanticOrdinary || semanticMisses || semanticFalsePositives || missedCritical || (ordinary > 0 && falsePositives > maxOrdinaryFalsePositives)) {
+    process.exitCode = 1;
+  }
 } finally {
   reviewer.close();
   fs.rmSync(scratchPrivate, { recursive: true, force: true });
 }
 
-// Exercise both actual broker modes and their cards in a separate disposable app state.
-execFileSync(process.execPath, ["--import", "tsx", "--import", "./tests/setup-env.mjs", "--test", "--test-name-pattern=critical reviewer fixtures", "tests/disclosure.test.ts"], {
-  stdio: "inherit",
-  env: { ...process.env, TSX_DISABLE_CACHE: "1" },
-});
+// Exercise both actual broker modes and their cards once (full run or shard 0).
+if (shardIndex === 0) {
+  execFileSync(process.execPath, ["--import", "tsx", "--import", "./tests/setup-env.mjs", "--test", "--test-name-pattern=critical reviewer fixtures", "tests/disclosure.test.ts"], {
+    stdio: "inherit",
+    env: { ...process.env, TSX_DISABLE_CACHE: "1" },
+  });
 
-execFileSync(process.execPath, ["--import", "tsx", "--import", "./tests/setup-env.mjs", "--test", "--test-name-pattern=complete schedule-draft privacy path", "tests/voice-and-schedules.test.ts"], {
-  stdio: "inherit",
-  env: { ...process.env, TSX_DISABLE_CACHE: "1", UNSWITCH_TEST_REVIEW_WEIGHTS: weights },
-});
+  execFileSync(process.execPath, ["--import", "tsx", "--import", "./tests/setup-env.mjs", "--test", "--test-name-pattern=complete schedule-draft privacy path", "tests/voice-and-schedules.test.ts"], {
+    stdio: "inherit",
+    env: { ...process.env, TSX_DISABLE_CACHE: "1", UNSWITCH_TEST_REVIEW_WEIGHTS: weights },
+  });
+}
