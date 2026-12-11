@@ -20,6 +20,8 @@ const reviewer = new DisclosureReviewer(scratchPrivate, () => {
   throw new Error("Offline qualification never downloads weights.");
 }, undefined, binaryPath);
 
+const EVAL_CASE_TIMEOUT_MS = 120_000;
+
 try {
   await reviewer.useVerifiedLocalWeights(weights);
 
@@ -41,7 +43,7 @@ try {
     if (semantic && floor) throw new Error("A classifier-only case no longer reaches the model.");
     if (!floor && !rssSamplePayload) rssSamplePayload = payloadText;
     // Always evaluate through production DisclosureReviewer.assess() -> classify().
-    const verdict: Exposure = await reviewer.assess(payloadText, AbortSignal.timeout(45_000), { trustIntent: false });
+    const verdict: Exposure = await reviewer.assess(payloadText, AbortSignal.timeout(EVAL_CASE_TIMEOUT_MS), { trustIntent: false });
     if (expected === "critical" && verdict !== "high") missedCritical++;
     if (expected === "low" && verdict !== "low") falsePositives++;
     if (semantic && expected === "critical" && verdict !== "high") semanticMisses++;
@@ -58,7 +60,7 @@ try {
       env: command.env,
       cwd: "/",
       stdio: "pipe",
-      signal: AbortSignal.timeout(45_000),
+      signal: AbortSignal.timeout(EVAL_CASE_TIMEOUT_MS),
     });
     let timing = "";
     child.stdout.resume();

@@ -1,9 +1,11 @@
 // One bounded, local assessment per process. Only the risk category can leave stdout.
 #include "llama.h"
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <iostream>
 #include <string>
+#include <thread>
 #include <vector>
 
 static bool append(const llama_vocab *vocab, std::vector<llama_token> &tokens,
@@ -42,7 +44,9 @@ int main(int argc, char **argv) {
     auto cp = llama_context_default_params();
     cp.n_ctx = 2048;
     cp.n_batch = 2048;
-    cp.n_threads = cp.n_threads_batch = 8;
+    const auto hw = std::thread::hardware_concurrency();
+    const int threads = static_cast<int>(std::clamp(hw == 0 ? 4u : hw, 1u, 8u));
+    cp.n_threads = cp.n_threads_batch = threads;
     auto *ctx = llama_init_from_model(model, cp);
     if (!ctx) return 1;
     auto *batch = llama_batch_ext_init(ctx);

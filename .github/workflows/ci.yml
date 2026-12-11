@@ -207,6 +207,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '22.22.0'
@@ -251,11 +253,45 @@ jobs:
           "$RUNNER_TEMP/check-native-policy"
           swiftc -warnings-as-errors plugins/fastforward/native/RecorderWindowTarget.swift tests/RecorderWindowTargetChecks.swift -o "$RUNNER_TEMP/check-target"
           "$RUNNER_TEMP/check-target"
+      - name: Check whether disclosure model qualification is needed
+        id: disclosure-eval
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
+            changed="$(git diff --name-only "$PR_BASE_SHA"...HEAD)"
+          elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+            changed="$(git diff --name-only HEAD~1..HEAD)"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if printf '%s\n' "$changed" | grep -Eq '^(server/disclosure/|server/models/pinned\.mjs$|server/egress/request\.ts$|server/security/process-sandbox\.ts$|shared/disclosure\.ts$|scripts/evaluate-disclosure\.ts$|scripts/disclosure-qualification\.ts$)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "No disclosure or model files changed; skipping 2.6 GB CPU model qualification."
+          fi
+      - name: Cache pinned disclosure GGUF weights
+        if: steps.disclosure-eval.outputs.run == 'true'
+        id: disclosure-gguf-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/disclosure.gguf
+          key: disclosure-gguf-v1-${{ hashFiles('server/models/pinned.mjs') }}
       - name: Qualify the pinned disclosure model in English and Portuguese
+        if: steps.disclosure-eval.outputs.run == 'true'
         run: |
           revision=$(node --input-type=module -e "import { PINNED } from './server/models/pinned.mjs'; console.log(PINNED['unsloth/Qwen3.5-4B-GGUF'].revision)")
           sha256=$(node --input-type=module -e "import { PINNED } from './server/models/pinned.mjs'; console.log(PINNED['unsloth/Qwen3.5-4B-GGUF'].files['Qwen3.5-4B-Q4_K_M.gguf'].sha256)")
-          curl --fail --location --retry 5 --retry-all-errors --retry-delay 5 "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/$revision/Qwen3.5-4B-Q4_K_M.gguf" -o "$RUNNER_TEMP/disclosure.gguf"
+          if [ ! -f "$RUNNER_TEMP/disclosure.gguf" ]; then
+            curl --fail --location --retry 5 --retry-all-errors --retry-delay 5 "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/$revision/Qwen3.5-4B-Q4_K_M.gguf" -o "$RUNNER_TEMP/disclosure.gguf"
+          fi
           echo "$sha256  $RUNNER_TEMP/disclosure.gguf" | shasum -a 256 -c -
           TSX_DISABLE_CACHE=1 node --import tsx scripts/evaluate-disclosure.ts "$RUNNER_TEMP/disclosure.gguf"
       - run: npm run check-locales
