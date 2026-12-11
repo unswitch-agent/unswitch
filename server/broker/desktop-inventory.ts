@@ -92,6 +92,8 @@ export const SAFE_DETAIL_KINDS = new Set([
   "not_actionable",
   "element_not_found",
   "stale_ref",
+  "secure_field",
+  "focus_unreadable",
 ]);
 
 export function refuseDesktopTarget(): never {

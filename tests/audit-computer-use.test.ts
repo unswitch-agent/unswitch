@@ -27,7 +27,17 @@ it("focuses and freshly verifies a recorded window before keyboard input", async
     locateBinary: () => "fixture",
     runCommand: async (_binary, args) => {
       commands.push(args);
-      if (args[0] === "focus-window") focused = canFocus;
+      if (args[0] === "focus-window") {
+        return {
+          ok: false,
+          errorCode: "POLICY_DENIED",
+          error: { code: "POLICY_DENIED", message: "focus-window requires --headed" },
+          retrySafe: true,
+          needsFreshSnapshot: false,
+          rawStdout: "",
+        };
+      }
+      if (args[0] === "--headed" && args[1] === "focus-window") focused = canFocus;
       const windows = [{ id: "w1", app: "Fixture", bundle_id: "test.fixture", title: "Meeting", focused },
         ...(showOwn ? [{ id: "w2", app: "Fixture", bundle_id: "test.fixture", title: "Unswitch — Preferences", focused: false }] : [])];
       return { ok: true, data: args[0] === "list-windows" ? { windows } : { session_id: "fixture" }, retrySafe: false, needsFreshSnapshot: false, rawStdout: "" };
@@ -42,7 +52,10 @@ it("focuses and freshly verifies a recorded window before keyboard input", async
   try {
     await list();
     await press.run(args, ctx);
-    assert.deepEqual(commands.filter(c => ["press", "list-windows", "focus-window"].includes(c[0])).slice(-3).map(c => c[0]), ["focus-window", "list-windows", "press"]);
+    const keyOps = commands
+      .filter(c => c[0] === "press" || c[0] === "list-windows" || (c[0] === "--headed" && c[1] === "focus-window"))
+      .map(c => (c[0] === "--headed" ? `${c[0]} ${c[1]}` : c[0]));
+    assert.deepEqual(keyOps.slice(-3), ["--headed focus-window", "list-windows", "press"]);
     canFocus = false;
     await assert.rejects(async () => press.run(args, ctx), /focus/);
     showOwn = true;

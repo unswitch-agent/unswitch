@@ -40,6 +40,8 @@ export const MAX_TRANSIENT_STREAM_RETRIES = 2;
 
 const MAX_GENERATE_STEPS = 40;
 const MAX_CONSECUTIVE_TOOL_ERRORS = 12;
+const MAX_CONSECUTIVE_IDENTICAL_TOOL_ERRORS = 4;
+const IDENTICAL_ERROR_HINT_THRESHOLD = 3;
 const MAX_UNDISPATCHED_TOOL_ENDS = 32;
 const IDLE_FRAME_TIMEOUT_MS = 120_000;
 
@@ -121,6 +123,8 @@ export async function runPiTurn(
       let generated = false;
       let generateSteps = 0;
       let consecutiveToolErrors = 0;
+      let consecutiveIdenticalErrors = 0;
+      let lastIdenticalErrorSig = "";
       let undispatchedToolEnds = 0;
       let idleTimer: ReturnType<typeof setTimeout> | null = null;
       const clearIdle = () => {
@@ -293,6 +297,17 @@ export async function runPiTurn(
             }
             cancel.signal.throwIfAborted();
             let modelInputResult = result;
+            let pendingIdenticalErrors = 0;
+            let pendingIdenticalSig = "";
+            if (result.isError) {
+              const rawErrText = typeof result.text === "string" ? result.text.trim() : "";
+              pendingIdenticalSig = `${call.name}::${rawErrText.slice(0, 240)}`;
+              pendingIdenticalErrors = pendingIdenticalSig === lastIdenticalErrorSig ? consecutiveIdenticalErrors + 1 : 1;
+              if (pendingIdenticalErrors >= IDENTICAL_ERROR_HINT_THRESHOLD && pendingIdenticalErrors <= MAX_CONSECUTIVE_IDENTICAL_TOOL_ERRORS) {
+                const suffix = `\n\n[Repeated error: ${call.name} failed with the same error ${pendingIdenticalErrors} times in a row. Stop repeating the same call and either try a genuinely different approach or explain the blocker to the user.]`;
+                modelInputResult = { ...result, text: `${rawErrText}${suffix}` };
+              }
+            }
             let archivedOutput = false;
             if (
               canUseArchive &&
@@ -332,11 +347,21 @@ export async function runPiTurn(
               session.recordSentTurnMessages(context.messages);
             }
             if (isError) {
-              if (++consecutiveToolErrors > MAX_CONSECUTIVE_TOOL_ERRORS) {
+              const sig =
+                pendingIdenticalSig ||
+                `${call.name}::${content.filter((b) => b.type === "text").map((b) => b.text).join("\n").trim().slice(0, 240)}`;
+              if (sig === lastIdenticalErrorSig) consecutiveIdenticalErrors++;
+              else {
+                lastIdenticalErrorSig = sig;
+                consecutiveIdenticalErrors = 1;
+              }
+              if (++consecutiveToolErrors > MAX_CONSECUTIVE_TOOL_ERRORS || consecutiveIdenticalErrors > MAX_CONSECUTIVE_IDENTICAL_TOOL_ERRORS) {
                 throw new Error("This turn stopped after too many consecutive tool errors.");
               }
             } else {
               consecutiveToolErrors = 0;
+              consecutiveIdenticalErrors = 0;
+              lastIdenticalErrorSig = "";
             }
             if (!archivedOutput && content[0]?.type === "text" && content[0].text === result.text) {
               session.recordSharedToolText(callId);

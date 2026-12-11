@@ -429,6 +429,58 @@ describe("Vault Broker hardening", () => {
       "broker must refuse press when another window of the same app displays Unswitch",
     );
     includeSameAppUnswitchWindow = false;
+
+    // --headed focus-window works on unfocused windows when physical:true, forwards --headed/--app/--window-id,
+    // and filters safe non-retryable detail kinds (`secure_field`, `focus_unreadable`) while dropping unknown kinds.
+    windowFocused = false;
+    prompts.length = 0;
+    const headedFocusOp = await authority.prepare(baseProfile(["--headed", "focus-window", "--window-id", "w1"]), ac.signal);
+    try {
+      assert.equal(prompts.length, 1);
+      assert.ok(headedFocusOp.wrapped.args.includes("--headed"));
+      assert.ok(headedFocusOp.wrapped.args.includes("focus-window"));
+      assert.ok(headedFocusOp.wrapped.args.includes("--app"));
+      assert.ok(headedFocusOp.wrapped.args.includes("Notes"));
+      const secureErr = JSON.parse(
+        headedFocusOp.filter!(
+          JSON.stringify({
+            ok: false,
+            error: {
+              code: "POLICY_DENIED",
+              message: "raw secret helper text",
+              disposition: { delivery: "not_delivered", retry: "safe" },
+              details: { kind: "secure_field" },
+            },
+          }),
+          1,
+        ),
+      ) as { ok: boolean; error: { code: string; message: string; details?: { kind?: string } } };
+      assert.equal(secureErr.ok, false);
+      assert.equal(secureErr.error.code, "POLICY_DENIED");
+      assert.equal(secureErr.error.details?.kind, "secure_field");
+      assert.doesNotMatch(secureErr.error.message, /raw secret helper text/);
+      const unknownErr = JSON.parse(
+        headedFocusOp.filter!(
+          JSON.stringify({
+            ok: false,
+            error: { code: "POLICY_DENIED", message: "raw", details: { kind: "unlisted_kind" } },
+          }),
+          1,
+        ),
+      ) as { error: { details?: { kind?: string } } };
+      assert.equal(unknownErr.error.details, undefined);
+    } finally {
+      headedFocusOp.finish();
+    }
+
+    // Disabling physical input makes broker refuse `--headed focus-window` (fail closed).
+    await host.setCapabilities({ enabled: true, fullControl: false, physical: false });
+    const noPhysScope = await authority.begin("chat_no_phys", ac.signal);
+    await assert.rejects(
+      () => authority.prepare({ ...baseProfile(["--headed", "focus-window", "--window-id", "w1"]), desktopScope: noPhysScope }, ac.signal),
+      /target or its permission changed/i,
+      "broker must refuse --headed focus-window when desktopPolicy.physical is false",
+    );
   });
 
   it("WorkerHost.prepare() succeeds after its initial stop() and rejects if stopped concurrently during prepare()", async () => {
