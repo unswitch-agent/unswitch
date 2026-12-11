@@ -109,6 +109,55 @@ export function activeAccounts(conn?: Connection, requested?: string) {
     : active;
 }
 
+/** Formats actionable, PII-free account ID guidance when a model omits or mismatches a built-in account selector. */
+export function accountSelectorRefusal(
+  kind: "missing" | "unmatched" | "ambiguous",
+  conn: Connection | undefined,
+  requested?: string,
+  matches?: readonly { composioId?: string }[],
+): { reason: string; retryable: boolean } {
+  const appName = conn?.name ?? "this app";
+  const active = activeAccounts(conn);
+  const ids = (kind === "ambiguous" && matches ? matches : active)
+    .map((a) => a.composioId)
+    .filter((v): v is string => Boolean(v));
+  const idList = ids.length ? ids.slice(0, 10).join(", ") : "";
+  if (kind === "missing") {
+    return {
+      retryable: true,
+      reason: `Multiple ${appName} accounts are connected. Specify which account to use.${idList ? ` Active account IDs: ${idList}.` : ""}`,
+    };
+  }
+  if (kind === "ambiguous") {
+    return {
+      retryable: true,
+      reason: `Multiple connected accounts matched “${requested ?? ""}”. Specify the exact account ID.${idList ? ` Matching account IDs: ${idList}.` : ""}`,
+    };
+  }
+  if (active.length === 1 && ids.length === 1) {
+    return {
+      retryable: true,
+      reason: `No active connected account matched “${requested ?? ""}”. Retry with account="${ids[0]}" or omit account, or refresh Connections.`,
+    };
+  }
+  if (active.length === 1 && ids.length === 0 && active[0]?.id.startsWith("default:")) {
+    return {
+      retryable: true,
+      reason: `No active connected account matched “${requested ?? ""}”. Omit the account parameter to use the default connected ${appName} account, or refresh Connections.`,
+    };
+  }
+  if (ids.length > 0) {
+    return {
+      retryable: true,
+      reason: `No active connected account matched “${requested ?? ""}”. Active account IDs: ${idList}. Refresh Connections if another account is missing.`,
+    };
+  }
+  return {
+    retryable: false,
+    reason: `No active connected account matched “${requested ?? ""}”. Refresh Connections to sync your ${appName} account ID.`,
+  };
+}
+
 function routingError(locale: string): Error {
   const pt = locale === "pt-BR";
   return new Error(

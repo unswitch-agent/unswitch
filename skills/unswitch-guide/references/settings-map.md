@@ -16,7 +16,7 @@ Use these exact screen, section, and button names when guiding the user. Always 
   - Global **Remember things between chats** toggle, **Suggested to remember** (`Sugestões para lembrar`) review queue (with 1-click **Save**, **Edit**, scope selection between **Personal** and a **Project**, and **Dismiss**; project-specific suggestions also appear under **Projects → `<Project>` → Memory** and inline in chat), search, **What I remember** / **Map** tabs (entities map automatically and can be adjusted in chat), **Add a memory**, **Find notes by meaning** local search, and per-memory expiration or forget actions.
   - Individual chats can pause memory via `...` → **Don't remember this chat** (`Não lembrar desta conversa`).
 - **Files** (`Arquivos`) — All uploaded, received, and assistant-created files saved locally on this computer (filterable by **General** / `Geral` or by project).
-- **Notes** (`Notas`) — Built-in Markdown Notes or connected Obsidian vault workspace.
+- **Notes** (`Notas`) — Built-in Markdown Notes or connected Obsidian vault workspace (disabled while **Notion** is selected as the main notes app).
 
 ### Capabilities (`Recursos`)
 - **Connections** (`Conexões`)
@@ -42,7 +42,7 @@ Use these exact screen, section, and button names when guiding the user. Always 
 2. **Personality** (`Personalidade`)
    - **Presets** (`Predefinições`), tone/length/formatting/initiative fine-tuning, live preview, and custom user instructions.
 3. **Notes & To-Dos** (`Notas e Tarefas`)
-   - Switch notes workspace between Unswitch built-in Notes, an Obsidian vault folder, or Notion.
+   - Switch notes workspace between Unswitch built-in Notes, an Obsidian vault folder, or Notion (choosing Notion disables the local **Notes** tab until you switch back to Built-in Notes or Obsidian).
 4. **Voice** (`Voz`)
    - Choose local **Kokoro** voices or **ElevenLabs** streaming voices, set voice ID/API key, preview voice, and configure ElevenLabs **Sensitive data check**.
 5. **Appearance** (`Aparência`)

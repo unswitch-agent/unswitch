@@ -21,6 +21,27 @@ export const TOOLKIT: Partial<Record<AppId, string>> = TOOLKIT_BY_COMPOSIO_APP;
 const BUILTIN_TOOLKIT_NAMES = new Set<string>(
   Object.values(TOOLKIT).flatMap((id) => (id ? [id, id.replaceAll("_", "")] : [])),
 );
+const BUILTIN_EXACT_NAMES = new Set<string>([
+  ...BUILTIN_TOOLKIT_NAMES,
+  ...Object.keys(TOOLKIT),
+  "composio_search",
+]);
+const ALL_CAPS_SLUG_RE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
+const HANDLE_SHAPE_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/;
+
+/** True only when `value` equals a bare built-in toolkit/app slug (never a `<toolkit>_<handle>` account ID). */
+export function isExactBuiltInToolkitName(value: string): boolean {
+  return BUILTIN_EXACT_NAMES.has(value.trim().toLowerCase());
+}
+
+/** True when `value` looks like an opaque provider-issued built-in account handle (e.g. `gmail_work-handle`). */
+export function isBuiltInToolkitHandle(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.includes("@") || !HANDLE_SHAPE_RE.test(trimmed) || ALL_CAPS_SLUG_RE.test(trimmed)) return false;
+  const lower = trimmed.toLowerCase();
+  if (BUILTIN_EXACT_NAMES.has(lower)) return false;
+  return [...BUILTIN_TOOLKIT_NAMES].some((name) => lower.startsWith(name + "_") && lower.length > name.length + 1);
+}
 
 /** Toolkit identifiers originate in the catalog or structured provider connection metadata. */
 export function validToolkit(value: unknown): value is string {

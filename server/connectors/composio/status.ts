@@ -11,7 +11,7 @@ import { emit, generation, isResetting, save, user } from "../../store/db.ts";
 import { invalidatePendingSends, permissionRevision } from "../../security/permission-revision.ts";
 import { clearOtherAppsOnSignOut } from "../access.ts";
 import { resetComposioDisclosurePolicy } from "./policy.ts";
-import { appForSlug, isBuiltInToolkit, TOOLKIT, validToolkit } from "./toolkits.ts";
+import { appForSlug, isBuiltInToolkit, isExactBuiltInToolkitName, TOOLKIT, validToolkit } from "./toolkits.ts";
 import { callComposioTool, listComposioTools } from "./client.ts";
 import { CONNECT_DASHBOARD } from "./oauth.ts";
 import { asRecord } from "../../../shared/record.ts";
@@ -27,6 +27,7 @@ import {
   listArgsFor,
   manageArgs,
   PROFILE_KEYS,
+  propsOf,
   STATUS_WORDS,
   supportsReinitiate,
 } from "./tool-response.ts";
@@ -97,6 +98,22 @@ const GENERIC_HANDLE_WORDS = new Set(["me", "default", "primary"]);
 const ALL_CAPS_TOOL_SLUG_RE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
 const MAX_PROVIDER_ALIASES = 8;
 const PENDING_ALIAS_TTL_MS = 10 * 60_000;
+
+function isValidBuiltInAccountId(raw: unknown, app: AppId): string | undefined {
+  const cleaned = cleanString(raw);
+  if (!cleaned || STATUS_WORDS.test(cleaned) || ALL_CAPS_TOOL_SLUG_RE.test(cleaned)) return undefined;
+  const lower = cleaned.toLowerCase();
+  const toolkit = TOOLKIT[app];
+  if (
+    GENERIC_HANDLE_WORDS.has(lower) ||
+    lower === app ||
+    isExactBuiltInToolkitName(lower) ||
+    (toolkit && (lower === toolkit || lower === toolkit.replaceAll("_", "")))
+  ) {
+    return undefined;
+  }
+  return cleaned;
+}
 
 const pendingAliases = new Map<string, { alias: string; at: number }>();
 
@@ -228,9 +245,17 @@ function extractAccountLabel(record: Record<string, unknown>, rawId?: string): {
 }
 
 function extractAccount(record: Record<string, unknown>, app: AppId, status: ConnectedAccount["status"]): ParsedAccount {
-  const rawId = [record.connected_account_id, record.connectedAccountId, record.account_id, record.accountId, record.id]
-    .map(cleanString)
-    .find((v) => v && !appForSlug(v) && v.toLowerCase() !== app);
+  const rawId = [
+    record.connected_account_id,
+    record.connectedAccountId,
+    record.active_connection_id,
+    record.activeConnectionId,
+    record.account_id,
+    record.accountId,
+    record.id,
+  ]
+    .map((v) => isValidBuiltInAccountId(v, app))
+    .find((v): v is string => Boolean(v));
 
   const rawAlias = [record.alias, record.account_alias, record.accountAlias, record.connection_alias, record.account_label]
     .map(cleanString)
@@ -456,27 +481,32 @@ function reconcileConnectionStates(
     return entry;
   };
 
-  const visit = (node: unknown, key?: string, inheritedApp?: AppId, inList = false, containerKey?: string, depth = 0) => {
+  const visit = (node: unknown, key?: string, inheritedApp?: AppId, inList = false, containerKey?: string, parentActive = false, depth = 0) => {
     if (depth > 12) return;
     if (typeof node === "string") {
-      if (inheritedApp && inList && containerKey && containerKey.toLowerCase().includes("active")) {
-        const cleaned = cleanString(node);
-        if (cleaned && COMPOSIO_ACCOUNT_ID_RE.test(cleaned)) {
+      if (inList && inheritedApp && (parentActive || containerKey?.toLowerCase().includes("active"))) {
+        const handleId = isValidBuiltInAccountId(node, inheritedApp);
+        if (handleId) {
           const entry = ensure(inheritedApp);
           entry.hasExplicitList = true;
           upsertParsed(entry.accounts, {
-            id: cleaned,
-            composioId: cleaned,
+            id: handleId,
+            composioId: handleId,
             label: DEFAULT_ACCOUNT_LABEL,
             status: "active",
             hasIdentity: true,
           });
+          return;
         }
+      }
+      if (key && STRINGIFIED_JSON_KEYS.has(key) && (node.includes("{") || node.includes("["))) {
+        const embedded = extractJsonPayload(node);
+        if (embedded && typeof embedded === "object") visit(embedded, undefined, inheritedApp, inList, containerKey, parentActive, depth + 1);
       }
       return;
     }
     if (Array.isArray(node)) {
-      for (const item of node) visit(item, undefined, inheritedApp, true, containerKey, depth + 1);
+      for (const item of node) visit(item, undefined, inheritedApp, true, containerKey, parentActive, depth + 1);
       return;
     }
     if (!node || typeof node !== "object") return;
@@ -506,18 +536,20 @@ function reconcileConnectionStates(
 
     const listEntries = Object.entries(record).filter(([k, child]) => NESTED_LIST_KEYS.has(k) && Array.isArray(child));
     const hasRedirect = Boolean(cleanString(record.redirect_url) ?? cleanString(record.redirectUrl));
-    const inActiveContainer = Boolean(containerKey && containerKey.toLowerCase().includes("active"));
+    const inActiveList = Boolean(inList && (parentActive || containerKey?.toLowerCase().includes("active")));
+    const inActiveSingle = Boolean(!inList && key && SINGLE_CONNECTION_KEYS.has(key) && (parentActive || key.toLowerCase().includes("active")));
     let status = app ? parseAccountStatus(record) : undefined;
-    if (app && status === undefined && inActiveContainer && !hasRedirect) {
-      const probe = extractAccount(record, app, "active");
-      if (probe.hasIdentity) status = "active";
+    if (app && status === undefined && (inActiveList || inActiveSingle) && !hasRedirect) {
+      const probed = extractAccount(record, app, "active");
+      if (probed.hasIdentity) status = "active";
     }
 
     if (app && listEntries.length > 0) {
       const entry = ensure(app);
       entry.hasExplicitList = true;
       const beforeCount = entry.accounts.length;
-      for (const [k, child] of listEntries) visit(child, k, app, true, k, depth + 1);
+      const childrenInheritActive = status === "active" && !hasRedirect;
+      for (const [k, child] of listEntries) visit(child, k, app, true, k, childrenInheritActive, depth + 1);
       if (entry.accounts.length === beforeCount && status !== undefined) {
         if (status === "active") {
           entry.fallbackActive = true;
@@ -531,10 +563,11 @@ function reconcileConnectionStates(
         if (NESTED_LIST_KEYS.has(k) || PROFILE_KEYS.has(k)) continue;
         if (typeof child === "string" && STRINGIFIED_JSON_KEYS.has(k) && (child.includes("{") || child.includes("["))) {
           const parsed = extractJsonPayload(child);
-          if (parsed && typeof parsed === "object") visit(parsed, undefined, app, false, undefined, depth + 1);
+          if (parsed && typeof parsed === "object") visit(parsed, undefined, app, false, undefined, false, depth + 1);
           continue;
         }
-        visit(child, k, app, false, SINGLE_CONNECTION_KEYS.has(k) ? k : undefined, depth + 1);
+        const singleActive = SINGLE_CONNECTION_KEYS.has(k) && (childrenInheritActive || (k.toLowerCase().includes("active") && !hasRedirect));
+        visit(child, k, app, false, SINGLE_CONNECTION_KEYS.has(k) ? k : undefined, singleActive, depth + 1);
       }
       return;
     }
@@ -560,14 +593,16 @@ function reconcileConnectionStates(
       }
     }
 
+    const childrenInheritActive = status === "active" && !hasRedirect;
     for (const [k, child] of Object.entries(record)) {
       if (PROFILE_KEYS.has(k)) continue;
       if (typeof child === "string" && STRINGIFIED_JSON_KEYS.has(k) && (child.includes("{") || child.includes("["))) {
         const parsed = extractJsonPayload(child);
-        if (parsed && typeof parsed === "object") visit(parsed, undefined, app, false, undefined, depth + 1);
+        if (parsed && typeof parsed === "object") visit(parsed, undefined, app, false, undefined, false, depth + 1);
         continue;
       }
-      visit(child, k, app, false, SINGLE_CONNECTION_KEYS.has(k) ? k : undefined, depth + 1);
+      const singleActive = SINGLE_CONNECTION_KEYS.has(k) && (childrenInheritActive || (k.toLowerCase().includes("active") && !hasRedirect));
+      visit(child, k, app, false, SINGLE_CONNECTION_KEYS.has(k) ? k : undefined, singleActive, depth + 1);
     }
   };
 
@@ -585,7 +620,7 @@ function reconcileConnectionStates(
     options?.fallbackApp && !payloadHasExplicitToolkit(roots, state.knownComposioToolkits)
       ? options.fallbackApp
       : undefined;
-  for (const root of roots) visit(root, undefined, singleFallbackApp, false, undefined, 0);
+  for (const root of roots) visit(root, undefined, singleFallbackApp, false, undefined, false, 0);
 
   const newlyReady: string[] = [];
   for (const conn of state.connections) {
@@ -676,10 +711,27 @@ function collectBuiltInHandleEntries(userId: string, parsed: unknown): Map<AppId
   const state = user(userId);
   const collected = new Map<AppId, ObservedBuiltInHandle[]>();
 
-  const visit = (node: unknown, inheritedApp?: AppId, arrayKey?: string, key?: string, depth = 0) => {
-    if (depth > 12 || !node || typeof node !== "object") return;
+  const visit = (node: unknown, inheritedApp?: AppId, arrayKey?: string, key?: string, parentActive = false, depth = 0) => {
+    if (depth > 12) return;
+    if (typeof node === "string") {
+      if (inheritedApp && arrayKey && HANDLE_LIST_KEYS.has(arrayKey) && (parentActive || arrayKey.toLowerCase().includes("active"))) {
+        const handle = sanitizeBuiltInProviderHandle(node, inheritedApp);
+        if (handle) {
+          const list = collected.get(inheritedApp) ?? [];
+          list.push({ handle, isDefault: false });
+          collected.set(inheritedApp, list);
+          return;
+        }
+      }
+      if (key && STRINGIFIED_JSON_KEYS.has(key)) {
+        const embedded = extractJsonPayload(node);
+        if (embedded && typeof embedded === "object") visit(embedded, inheritedApp, arrayKey, undefined, parentActive, depth + 1);
+      }
+      return;
+    }
+    if (!node || typeof node !== "object") return;
     if (Array.isArray(node)) {
-      for (const item of node) visit(item, inheritedApp, arrayKey, undefined, depth + 1);
+      for (const item of node) visit(item, inheritedApp, arrayKey, undefined, parentActive, depth + 1);
       return;
     }
     const rec = asRecord(node);
@@ -701,28 +753,41 @@ function collectBuiltInHandleEntries(userId: string, parsed: unknown): Map<AppId
       key,
     ].find((v): v is string => typeof v === "string" && Boolean(appForSlug(v, state.knownComposioToolkits)));
     const app = ownSlug ? appForSlug(ownSlug, state.knownComposioToolkits) : providerToolkit ? undefined : inheritedApp;
+    const hasRedirect = Boolean(cleanString(rec.redirect_url) ?? cleanString(rec.redirectUrl));
+    const status = parseAccountStatus(rec);
 
     const listEntries = Object.entries(rec).filter(([k, child]) => HANDLE_LIST_KEYS.has(k) && Array.isArray(child));
+    const childrenInheritActive = status === "active" && !hasRedirect;
     if (listEntries.length > 0) {
-      for (const [k, child] of listEntries) visit(child, app, k, k, depth + 1);
+      for (const [k, child] of listEntries) visit(child, app, k, k, childrenInheritActive, depth + 1);
       for (const [k, child] of Object.entries(rec)) {
         if (HANDLE_LIST_KEYS.has(k) || PROFILE_KEYS.has(k)) continue;
-        visit(child, app, undefined, k, depth + 1);
+        const singleActive = SINGLE_CONNECTION_KEYS.has(k) && (childrenInheritActive || (k.toLowerCase().includes("active") && !hasRedirect));
+        visit(child, app, undefined, k, singleActive, depth + 1);
       }
       return;
     }
 
     const inAccountList = Boolean(arrayKey && HANDLE_LIST_KEYS.has(arrayKey));
-    const inActiveList = Boolean(inAccountList && arrayKey!.toLowerCase().includes("active"));
-    const hasRedirect = Boolean(cleanString(rec.redirect_url) ?? cleanString(rec.redirectUrl));
-    const status = parseAccountStatus(rec);
-    const caId = [rec.connected_account_id, rec.connectedAccountId, rec.active_connection_id, rec.account_id, rec.accountId, rec.id]
+    const inSingleConnection = Boolean(!inAccountList && key && SINGLE_CONNECTION_KEYS.has(key));
+    const inActiveContext =
+      Boolean(inAccountList && (parentActive || arrayKey!.toLowerCase().includes("active"))) ||
+      Boolean(inSingleConnection && (parentActive || key!.toLowerCase().includes("active")));
+    const caId = [
+      rec.connected_account_id,
+      rec.connectedAccountId,
+      rec.active_connection_id,
+      rec.activeConnectionId,
+      rec.account_id,
+      rec.accountId,
+      rec.id,
+    ]
       .map(cleanString)
       .find((v): v is string => Boolean(v && COMPOSIO_ACCOUNT_ID_RE.test(v)));
 
     if (app && status !== "inactive" && status !== "needs-attention") {
-      const isActiveEntry = status === "active" || (status === undefined && inActiveList && !hasRedirect);
-      if (isActiveEntry && (inAccountList || Boolean(caId))) {
+      const isActiveEntry = status === "active" || (status === undefined && inActiveContext && !hasRedirect);
+      if (isActiveEntry && (inAccountList || inSingleConnection || Boolean(caId))) {
         const handle = [
           rec.account,
           rec.id,
@@ -730,6 +795,8 @@ function collectBuiltInHandleEntries(userId: string, parsed: unknown): Map<AppId
           rec.accountId,
           rec.connected_account_id,
           rec.connectedAccountId,
+          rec.active_connection_id,
+          rec.activeConnectionId,
           rec.alias,
           rec.account_alias,
           rec.accountAlias,
@@ -754,7 +821,8 @@ function collectBuiltInHandleEntries(userId: string, parsed: unknown): Map<AppId
 
     for (const [k, child] of Object.entries(rec)) {
       if (PROFILE_KEYS.has(k)) continue;
-      visit(child, app, undefined, k, depth + 1);
+      const singleActive = SINGLE_CONNECTION_KEYS.has(k) && (childrenInheritActive || (k.toLowerCase().includes("active") && !hasRedirect));
+      visit(child, app, undefined, k, singleActive, depth + 1);
     }
   };
 
@@ -777,13 +845,24 @@ function correlateBuiltInHandles(userId: string, parsed: unknown): boolean {
     if (!activeLocal.length) continue;
 
     const handlesByTimestamp = new Map<number, Set<string>>();
+    const handlesBySecond = new Map<number, Set<string>>();
     const labelGroups = new Map<string, { handles: Set<string>; defaultHandles: Set<string> }>();
+    const unlinkedHandles = new Set<string>();
+    const unlinkedDefaultHandles = new Set<string>();
     for (const entry of entries) {
       const lowerHandle = entry.handle.toLowerCase();
+      if (entry.caId === undefined) {
+        unlinkedHandles.add(lowerHandle);
+        if (entry.isDefault) unlinkedDefaultHandles.add(lowerHandle);
+      }
       if (entry.createdAt !== undefined) {
         let set = handlesByTimestamp.get(entry.createdAt);
         if (!set) { set = new Set(); handlesByTimestamp.set(entry.createdAt, set); }
         set.add(lowerHandle);
+        const sec = Math.floor(entry.createdAt / 1000);
+        let secSet = handlesBySecond.get(sec);
+        if (!secSet) { secSet = new Set(); handlesBySecond.set(sec, secSet); }
+        secSet.add(lowerHandle);
       }
       if (entry.label) {
         const lowerLabel = entry.label.toLowerCase();
@@ -800,16 +879,22 @@ function correlateBuiltInHandles(userId: string, parsed: unknown): boolean {
 
       if (entry.caId !== undefined) {
         target = activeLocal.find(a => a.composioId === entry.caId);
-      } else if (
-        entry.createdAt !== undefined &&
-        (handlesByTimestamp.get(entry.createdAt)?.size ?? 0) === 1
-      ) {
-        const tsMatches = activeLocal.filter(
-          a =>
-            a.providerConnectedAt === entry.createdAt &&
-            (!entry.label || a.label === DEFAULT_ACCOUNT_LABEL || a.label.toLowerCase() === entry.label.toLowerCase()),
-        );
-        if (tsMatches.length === 1) target = tsMatches[0];
+      } else if (entry.createdAt !== undefined) {
+        const labelCompatible = (a: ConnectedAccount) =>
+          !entry.label || a.label === DEFAULT_ACCOUNT_LABEL || Boolean(a.fallbackNumber) || a.label.toLowerCase() === entry.label.toLowerCase();
+        if ((handlesByTimestamp.get(entry.createdAt)?.size ?? 0) === 1) {
+          const tsMatches = activeLocal.filter(a => a.providerConnectedAt === entry.createdAt && labelCompatible(a));
+          if (tsMatches.length === 1) target = tsMatches[0];
+        }
+        if (!target) {
+          const sec = Math.floor(entry.createdAt / 1000);
+          if ((handlesBySecond.get(sec)?.size ?? 0) === 1) {
+            const secMatches = activeLocal.filter(
+              a => a.providerConnectedAt !== undefined && Math.floor(a.providerConnectedAt / 1000) === sec && labelCompatible(a),
+            );
+            if (secMatches.length === 1) target = secMatches[0];
+          }
+        }
       }
 
       if (!target && entry.caId === undefined && entry.label) {
@@ -822,8 +907,32 @@ function correlateBuiltInHandles(userId: string, parsed: unknown): boolean {
         );
         if (uniqueForLabel) {
           const allLabelMatches = activeLocal.filter(a => a.label.toLowerCase() === lowerLabel);
-          if (allLabelMatches.length === 1 && allLabelMatches[0]?.providerConnectedAt === undefined) {
+          if (
+            allLabelMatches.length === 1 &&
+            (allLabelMatches[0]?.providerConnectedAt === undefined || entry.createdAt === undefined)
+          ) {
             target = allLabelMatches[0];
+          }
+        }
+      }
+
+      // Single verified active account + unambiguous sole or default handle when either side lacks timestamp/email metadata.
+      if (!target && entry.caId === undefined && activeLocal.length === 1) {
+        const sole = activeLocal[0];
+        if (sole) {
+          const timestampCompatible = sole.providerConnectedAt === undefined || entry.createdAt === undefined;
+          const labelCompatible =
+            !entry.label ||
+            sole.label === DEFAULT_ACCOUNT_LABEL ||
+            Boolean(sole.fallbackNumber) ||
+            sole.label.toLowerCase() === entry.label.toLowerCase();
+          if (
+            timestampCompatible &&
+            labelCompatible &&
+            (unlinkedHandles.size === 1 ||
+              (entry.isDefault && unlinkedDefaultHandles.size === 1 && unlinkedDefaultHandles.has(lowerHandle)))
+          ) {
+            target = sole;
           }
         }
       }
@@ -859,19 +968,18 @@ function correlateBuiltInHandles(userId: string, parsed: unknown): boolean {
 
 /** Extracts provider-issued account handles for connected built-in apps without altering enrollment or permissions. */
 export function observeBuiltInAccountHandles(userId: string, structured: unknown, text?: string): boolean {
-  const candidates: unknown[] = [];
+  let anyChanged = false;
   if (structured !== undefined && structured !== null) {
     const parsedStructured = extractJsonPayload(structured);
-    if (parsedStructured && typeof parsedStructured === "object") candidates.push(parsedStructured);
+    if (parsedStructured && typeof parsedStructured === "object" && correlateBuiltInHandles(userId, parsedStructured)) {
+      anyChanged = true;
+    }
   }
-  if (!candidates.length && typeof text === "string" && text.trim()) {
+  if (!anyChanged && typeof text === "string" && text.trim()) {
     const parsedText = extractJsonPayload(text);
-    if (parsedText && typeof parsedText === "object") candidates.push(parsedText);
-  }
-  if (!candidates.length) return false;
-  let anyChanged = false;
-  for (const parsed of candidates) {
-    if (correlateBuiltInHandles(userId, parsed)) anyChanged = true;
+    if (parsedText && typeof parsedText === "object" && correlateBuiltInHandles(userId, parsedText)) {
+      anyChanged = true;
+    }
   }
   if (anyChanged) save();
   return anyChanged;
@@ -892,7 +1000,15 @@ function hostedEnrollment(userId: string) {
 }
 
 /** Marks Composio-backed apps as live and queries Composio for connected status (when side-effect free, or for a specific app after OAuth). */
-export async function syncConnect(userId: string, options?: { force?: boolean; app?: AppId }): Promise<void> {
+export async function syncConnect(
+  userId: string,
+  options?: { force?: boolean; app?: AppId },
+  deps?: {
+    listTools?: typeof listComposioTools;
+    callTool?: typeof callComposioTool;
+    protectConnectors?: (apps: AppId[]) => Promise<unknown>;
+  },
+): Promise<void> {
   if (isResetting()) return;
   const isCurrent = hostedEnrollment(userId);
   const state = user(userId);
@@ -913,24 +1029,50 @@ export async function syncConnect(userId: string, options?: { force?: boolean; a
   save();
 
   const minInterval = options?.force ? 2_000 : 15_000;
-  if (Date.now() - lastSync < minInterval) return;
-  lastSync = Date.now();
+  if (!deps && Date.now() - lastSync < minInterval) return;
+  if (!deps) lastSync = Date.now();
 
-  const manage = (await listComposioTools()).find((t) => t.name === "COMPOSIO_MANAGE_CONNECTIONS");
+  const listTools = deps?.listTools ?? listComposioTools;
+  const callTool = deps?.callTool ?? callComposioTool;
+  const manage = (await listTools()).find((t) => t.name === "COMPOSIO_MANAGE_CONNECTIONS");
   if (!manage || isResetting() || !isCurrent()) return;
   const requestedToolkit = options?.app ? TOOLKIT[options.app] : undefined;
   const explicitList = listArgs(manage);
-  const args = explicitList ?? (requestedToolkit ? manageArgs(manage, [requestedToolkit]) : null);
-  if (!args) return;
-  const { structured, text } = await callComposioTool(manage.name, args);
-  if (isResetting() || !isCurrent()) return;
-  reconcileConnectionStates(userId, structured, {
-    text,
-    fallbackApp: !explicitList && options?.app ? options.app : undefined,
-  });
+  const calls: { args: Record<string, unknown>; fallbackApp?: AppId }[] = [];
+  if (explicitList) {
+    calls.push({ args: explicitList });
+  } else if (requestedToolkit) {
+    calls.push({ args: manageArgs(manage, [requestedToolkit]), fallbackApp: options?.app });
+  } else {
+    // Re-sync already-connected built-in Composio apps without initiating OAuth for unconnected apps.
+    const installed = state.connections
+      .filter((c) => c.connector !== "direct" && !c.uninstalled && !c.disconnected && (c.state === "ready" || c.state === "needs-attention"))
+      .map((c) => ({ app: c.app, toolkit: TOOLKIT[c.app] }))
+      .filter((item): item is { app: AppId; toolkit: string } => typeof item.toolkit === "string");
+    if (installed.length) {
+      const props = propsOf(manage);
+      if ("toolkits" in props || "apps" in props) {
+        calls.push({
+          args: manageArgs(manage, installed.map((i) => i.toolkit)),
+          fallbackApp: installed.length === 1 ? installed[0]?.app : undefined,
+        });
+      } else if ("toolkit" in props) {
+        for (const item of installed) {
+          calls.push({ args: manageArgs(manage, [item.toolkit]), fallbackApp: item.app });
+        }
+      }
+    }
+  }
+  if (!calls.length) return;
+  for (const { args, fallbackApp } of calls) {
+    const { structured, text } = await callTool(manage.name, args);
+    if (isResetting() || !isCurrent()) return;
+    reconcileConnectionStates(userId, structured, { text, fallbackApp });
+  }
   const protectedApps = installedWebConnectors(state.connections).map((c) => c.app);
   if (protectedApps.length) {
-    await getBrokerClient().call("web.protectConnectors", { apps: protectedApps }).catch(() => undefined);
+    const protect = deps?.protectConnectors ?? ((apps: AppId[]) => getBrokerClient().call("web.protectConnectors", { apps }));
+    await protect(protectedApps).catch(() => undefined);
   }
 }
 

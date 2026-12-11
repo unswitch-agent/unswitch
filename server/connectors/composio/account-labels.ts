@@ -1,13 +1,18 @@
 import type { ConnectedAccount, Connection } from "../../../shared/types.ts";
 import { formatAccountLabel } from "../../../shared/format.ts";
+import { isBuiltInToolkitHandle } from "./toolkits.ts";
 
 export { formatAccountLabel };
 
 export const DEFAULT_ACCOUNT_LABEL = "Connected through Composio";
 
 export function opaqueAccountLabel(label: string, providerId?: string): boolean {
-  return label === DEFAULT_ACCOUNT_LABEL || /^ca_[\w-]+$/i.test(label) ||
-    (label === providerId && !label.includes("@"));
+  return (
+    label === DEFAULT_ACCOUNT_LABEL ||
+    /^ca_[\w-]+$/i.test(label) ||
+    isBuiltInToolkitHandle(label) ||
+    (label === providerId && !label.includes("@"))
+  );
 }
 
 export function summarizeAccounts(accounts: ConnectedAccount[] | undefined): string | undefined {

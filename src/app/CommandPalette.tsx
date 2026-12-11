@@ -23,6 +23,7 @@ export function CommandPalette() {
   const open = useApp((s) => s.paletteOpen);
   const chats = useApp((s) => s.chats);
   const projects = useApp((s) => s.projects);
+  const notesDisabled = useApp((s) => s.settings.notes?.provider === "notion");
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -48,7 +49,9 @@ export function CommandPalette() {
       { id: "schedules", label: t("nav.schedules"), icon: <CalendarClock className="size-4" />, group: goToGroup, run: go("/schedules") },
       { id: "memory", label: t("nav.memory"), icon: <Brain className="size-4" />, group: goToGroup, run: go("/memory") },
       { id: "files", label: t("nav.files"), icon: <Files className="size-4" />, group: goToGroup, run: go("/files") },
-      { id: "notes", label: t("nav.notes"), icon: <NotebookPen className="size-4" />, group: goToGroup, run: go("/notes") },
+      ...(!notesDisabled
+        ? [{ id: "notes", label: t("nav.notes"), icon: <NotebookPen className="size-4" />, group: goToGroup, run: go("/notes") }]
+        : []),
       { id: "connections", label: t("nav.connections"), icon: <Plug className="size-4" />, group: goToGroup, run: go("/connections") },
       { id: "skills", label: t("nav.skills"), icon: <Wand className="size-4" />, group: goToGroup, run: go("/skills") },
       { id: "personality", label: t("settings.nav.personality"), icon: <Sparkles className="size-4" />, group: goToGroup, run: go("/settings?section=personality") },
@@ -79,7 +82,7 @@ export function CommandPalette() {
       ...chatItems.filter((c) => match(c.label) || match(c.preview ?? "") || match(c.hint ?? "")),
       ...actions.filter((a) => match(a.label)),
     ];
-  }, [chats, projects, query, navigate, locale, t]);
+  }, [chats, projects, notesDisabled, query, navigate, locale, t]);
 
   useEffect(() => {
     setActive(0);

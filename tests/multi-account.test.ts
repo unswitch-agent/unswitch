@@ -11,7 +11,7 @@ import type { ApprovalPart, Chat } from "../shared/types.ts";
 const dataDir = mkdtempSync(join(tmpdir(), "unswitch-multi-acct-"));
 process.env.UNSWITCH_DATA_DIR = dataDir;
 
-const { applyConnectionStates, clearConnections, manageArgs, observeBuiltInAccountHandles, setAccountAlias } = await import("../server/connectors/composio/status.ts");
+const { applyConnectionStates, clearConnections, manageArgs, observeBuiltInAccountHandles, setAccountAlias, syncConnect } = await import("../server/connectors/composio/status.ts");
 const { composioSpecs, reviewFor } = await import("../server/connectors/composio/index.ts");
 const { buildSystemPrompt } = await import("../server/engine/prompt.ts");
 const { RunSession } = await import("../server/engine/session.ts");
@@ -626,5 +626,564 @@ describe("multi-account connections", () => {
       false,
     );
     assert.equal(user(LOCAL_USER).connections.find((c) => c.app === "gmail")!.accounts![0].providerAliases, undefined);
+  });
+
+  it("preserves provider-issued <toolkit>_<handle> IDs across built-in connectors, active lists, singular connections, and already_active statuses", async () => {
+    resetUser(LOCAL_USER);
+    applyConnectionStates(LOCAL_USER, {
+      result: JSON.stringify({
+        results: {
+          gmail: {
+            status: "already_active",
+            accounts: [
+              { id: "gmail_work-handle" },
+              { id: "gmail_home-handle" },
+            ],
+          },
+          one_drive: {
+            status: "ACTIVE",
+            active_connections: ["one_drive_work-handle"],
+          },
+          googlesheets: {
+            status: "already_connected",
+            active_connection_id: "googlesheets_demo-acct",
+          },
+          outlook: {
+            status: "ACTIVE",
+            active_connection: { id: "outlook_home-handle" },
+          },
+          slack: {
+            status: "ACTIVE",
+            connected_accounts: [
+              { id: "slack", status: "ACTIVE" },
+              { id: "GMAIL_FETCH_EMAILS", status: "ACTIVE" },
+              { id: "me", status: "ACTIVE" },
+            ],
+          },
+        },
+      }),
+    });
+
+    const state = user(LOCAL_USER);
+    const gmail = state.connections.find((c) => c.app === "gmail")!;
+    assert.equal(gmail.state, "ready");
+    assert.deepEqual(
+      gmail.accounts?.map((a) => [a.id, a.composioId, a.label]),
+      [
+        ["gmail_work-handle", "gmail_work-handle", "Gmail account"],
+        ["gmail_home-handle", "gmail_home-handle", "Gmail account 2"],
+      ],
+    );
+    assert.equal(gmail.account, "Gmail account, Gmail account 2");
+
+    const onedrive = state.connections.find((c) => c.app === "onedrive")!;
+    assert.deepEqual(
+      onedrive.accounts?.map((a) => [a.id, a.composioId, a.label]),
+      [["one_drive_work-handle", "one_drive_work-handle", "OneDrive account"]],
+    );
+
+    const sheets = state.connections.find((c) => c.app === "google-sheets")!;
+    assert.deepEqual(
+      sheets.accounts?.map((a) => [a.id, a.composioId, a.label]),
+      [["googlesheets_demo-acct", "googlesheets_demo-acct", "Google Sheets account"]],
+    );
+
+    const outlook = state.connections.find((c) => c.app === "outlook")!;
+    assert.deepEqual(
+      outlook.accounts?.map((a) => [a.id, a.composioId, a.label]),
+      [["outlook_home-handle", "outlook_home-handle", "Outlook account"]],
+    );
+
+    // Bare toolkit names, ALL-CAPS tool slugs, and generic words ("me") must never become composioId.
+    const slack = state.connections.find((c) => c.app === "slack")!;
+    assert.equal(slack.accounts?.some((a) => Boolean(a.composioId)), false);
+
+    // Executing GMAIL_GET_PROFILE + GMAIL_FETCH_EMAILS on each <toolkit>_<handle> account must succeed.
+    gmail.disclosurePolicy = "trust";
+    const dispatched: Record<string, unknown>[] = [];
+    const specs = composioSpecs(
+      LOCAL_USER,
+      [
+        {
+          name: "COMPOSIO_MULTI_EXECUTE_TOOL",
+          inputSchema: {
+            type: "object",
+            properties: {
+              tools: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: { tool_slug: { type: "string" }, account: { type: "string" }, arguments: { type: "object" } },
+                },
+              },
+            },
+          },
+        },
+      ],
+      async (_name, args) => {
+        dispatched.push(args);
+        return {
+          text: "",
+          structured: {
+            successful: true,
+            data: {
+              results: [
+                { index: 0, tool_slug: "GMAIL_GET_PROFILE", response: { successful: true, data: { emailAddress: "work@example.test" } } },
+                { index: 1, tool_slug: "GMAIL_FETCH_EMAILS", response: { successful: true, data: { messages: [] } } },
+              ],
+            },
+          },
+        };
+      },
+    );
+    const chat: Chat = {
+      id: "chat-handles",
+      title: "Handles",
+      projectId: null,
+      model: null,
+      pinned: false,
+      memoryPaused: false,
+      running: false,
+      waiting: null,
+      preview: "",
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const session = new RunSession(LOCAL_USER, chat, { provider: "test", id: "test", name: "Test" }, specs, {
+      requestText: "Check my recent emails.",
+    });
+    try {
+      for (const handle of ["gmail_work-handle", "gmail_home-handle"]) {
+        const res = await session.callTool(`fetch-${handle}`, "COMPOSIO_MULTI_EXECUTE_TOOL", {
+          tools: [
+            { tool_slug: "GMAIL_GET_PROFILE", account: handle, arguments: {} },
+            { tool_slug: "GMAIL_FETCH_EMAILS", account: handle, arguments: { max_results: 5 } },
+          ],
+        });
+        assert.equal(res.isError, false, `expected ${handle} to succeed: ${res.text}`);
+      }
+      assert.equal(dispatched.length, 2);
+      assert.deepEqual(
+        dispatched.map((req) => (req.tools as { account?: string }[]).map((t) => t.account)),
+        [
+          ["gmail_work-handle", "gmail_work-handle"],
+          ["gmail_home-handle", "gmail_home-handle"],
+        ],
+      );
+      const labels = (session.current.parts ?? [])
+        .filter((p) => p.type === "activity")
+        .map((p) => p.label);
+      assert.deepEqual(labels, [
+        "Gmail (Gmail account): Get profile and 1 more",
+        "Gmail (Gmail account 2): Get profile and 1 more",
+      ]);
+    } finally {
+      session.stop();
+    }
+  });
+
+  it("observes built-in account handles from COMPOSIO_GET_TOOL_SCHEMAS and handles missing/truncated timestamps and fallback labels", { timeout: 15_000 }, async () => {
+    resetUser(LOCAL_USER);
+    // Simulate a connected Gmail account whose sync response omitted email and created_at (fallback label "Gmail account").
+    applyConnectionStates(LOCAL_USER, {
+      results: {
+        gmail: {
+          has_active_connection: true,
+          status: "ACTIVE",
+          connected_accounts: [{ id: "ca_gmail_primary", status: "ACTIVE" }],
+        },
+      },
+    });
+    const gmail = user(LOCAL_USER).connections.find((c) => c.app === "gmail")!;
+    gmail.disclosurePolicy = "trust";
+    assert.equal(gmail.accounts?.[0]?.label, "Gmail account");
+    assert.equal(gmail.accounts?.[0]?.fallbackNumber, 1);
+
+    const dispatched: Record<string, unknown>[] = [];
+    const schemaPayload = {
+      successful: true,
+      data: {
+        tool_schemas: {
+          GMAIL_GET_PROFILE: { input_parameters: { type: "object", properties: {} } },
+          GMAIL_FETCH_EMAILS: { input_parameters: { type: "object", properties: { max_results: { type: "number" } } } },
+        },
+        toolkit_connection_statuses: [
+          {
+            toolkit: "gmail",
+            has_active_connection: true,
+            accounts: [
+              { id: "gmail_demo-handle", status: "ACTIVE", is_default: true, created_at: "2026-01-02T00:00:00Z" },
+              { id: "gmail_alt-handle", status: "ACTIVE", is_default: false, created_at: "2025-12-01T00:00:00Z" },
+              { id: "gmail_legacy-handle", status: "ACTIVE", is_default: false, created_at: "2025-11-01T00:00:00Z" },
+            ],
+          },
+        ],
+      },
+    };
+    const specs = composioSpecs(
+      LOCAL_USER,
+      [
+        {
+          name: "COMPOSIO_GET_TOOL_SCHEMAS",
+          inputSchema: { type: "object", properties: { tool_slugs: { type: "array", items: { type: "string" } } } },
+        },
+        {
+          name: "COMPOSIO_MULTI_EXECUTE_TOOL",
+          inputSchema: {
+            type: "object",
+            properties: {
+              tools: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: { tool_slug: { type: "string" }, account: { type: "string" }, arguments: { type: "object" } },
+                },
+              },
+            },
+          },
+        },
+      ],
+      async (name, args) => {
+        if (name === "COMPOSIO_GET_TOOL_SCHEMAS") {
+          return { text: JSON.stringify(schemaPayload), structured: schemaPayload };
+        }
+        dispatched.push(args);
+        return {
+          text: "",
+          structured: {
+            successful: true,
+            data: {
+              results: [
+                { index: 0, tool_slug: "GMAIL_GET_PROFILE", response: { successful: true, data: { emailAddress: "alice@example.test" } } },
+                { index: 1, tool_slug: "GMAIL_FETCH_EMAILS", response: { successful: true, data: { messages: [{ messageId: "m_1" }] } } },
+              ],
+            },
+          },
+        };
+      },
+    );
+    const chat: Chat = {
+      id: "chat-schema-obs",
+      title: "Schemas",
+      projectId: null,
+      model: null,
+      pinned: false,
+      memoryPaused: false,
+      running: false,
+      waiting: null,
+      preview: "",
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const session = new RunSession(LOCAL_USER, chat, { provider: "test", id: "test", name: "Test" }, specs, {
+      requestText: "Fetch my latest Gmail messages.",
+    });
+    try {
+      const schemaRes = await session.callTool("call-schemas", "COMPOSIO_GET_TOOL_SCHEMAS", {
+        tool_slugs: ["GMAIL_GET_PROFILE", "GMAIL_FETCH_EMAILS"],
+      });
+      assert.equal(schemaRes.isError, false);
+      // Only the unambiguous default handle should bind to the sole verified account.
+      assert.deepEqual(gmail.accounts?.[0]?.providerAliases, ["gmail_demo-handle"]);
+
+      const execRes = await session.callTool("call-gmail", "COMPOSIO_MULTI_EXECUTE_TOOL", {
+        tools: [
+          { tool_slug: "GMAIL_GET_PROFILE", account: "gmail_demo-handle", arguments: {} },
+          { tool_slug: "GMAIL_FETCH_EMAILS", account: "gmail_demo-handle", arguments: { max_results: 5 } },
+        ],
+      });
+      assert.equal(execRes.isError, false);
+      assert.equal(dispatched.length, 1);
+      assert.deepEqual(
+        (dispatched[0].tools as { account?: string }[]).map((t) => t.account),
+        ["ca_gmail_primary", "ca_gmail_primary"],
+      );
+
+      // Non-default handles stay fail-closed (zero extra dispatches) and guide the model to ca_gmail_primary.
+      const refused = await session.callTool("call-alt", "COMPOSIO_MULTI_EXECUTE_TOOL", {
+        tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", account: "gmail_alt-handle", arguments: {} }],
+      });
+      assert.equal(refused.isError, true);
+      assert.match(refused.text, /No active connected account matched/);
+      assert.match(refused.text, /account="ca_gmail_primary"/);
+      assert.equal(dispatched.length, 1);
+    } finally {
+      session.stop();
+    }
+
+    // Millisecond-truncated timestamps match even when the local account still has a fallback label ("Gmail account").
+    resetUser(LOCAL_USER);
+    applyConnectionStates(LOCAL_USER, {
+      results: {
+        gmail: {
+          has_active_connection: true,
+          status: "ACTIVE",
+          connected_accounts: [{ id: "ca_gmail_ms", status: "ACTIVE", created_at: "2026-01-02T00:00:00.456Z" }],
+        },
+      },
+    });
+    assert.equal(
+      observeBuiltInAccountHandles(LOCAL_USER, {
+        toolkit_connection_statuses: [
+          {
+            toolkit: "gmail",
+            accounts: [
+              { id: "gmail_test-acct", status: "ACTIVE", created_at: "2026-01-02T00:00:00Z", user_info: { email: "alice@example.test" } },
+            ],
+          },
+        ],
+      }),
+      true,
+    );
+    assert.deepEqual(
+      user(LOCAL_USER).connections.find((c) => c.app === "gmail")!.accounts?.[0]?.providerAliases,
+      ["gmail_test-acct"],
+    );
+
+    // Conflicting emails must still fail closed even on a single local account without providerConnectedAt.
+    resetUser(LOCAL_USER);
+    applyConnectionStates(LOCAL_USER, {
+      results: {
+        gmail: {
+          has_active_connection: true,
+          status: "ACTIVE",
+          connected_accounts: [{ id: "ca_gmail_alice", status: "ACTIVE", current_user_info: { email: "alice@example.test" } }],
+        },
+      },
+    });
+    assert.equal(
+      observeBuiltInAccountHandles(LOCAL_USER, {
+        toolkit_connection_statuses: [
+          {
+            toolkit: "gmail",
+            accounts: [
+              { id: "gmail_fake-handle", status: "ACTIVE", is_default: true, user_info: { email: "bob@example.test" } },
+            ],
+          },
+        ],
+      }),
+      false,
+    );
+    assert.equal(user(LOCAL_USER).connections.find((c) => c.app === "gmail")!.accounts?.[0]?.providerAliases, undefined);
+  });
+
+  it("gives retryable, PII-free account ID guidance on omitted read selectors and unmatched handles while failing closed", async () => {
+    const batchSchema = {
+      type: "object",
+      properties: {
+        tools: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: { tool_slug: { type: "string" }, account: { type: "string" }, arguments: { type: "object" } },
+          },
+        },
+      },
+    };
+    const makeSession = (onDispatch: (args: Record<string, unknown>) => void) => {
+      const specs = composioSpecs(
+        LOCAL_USER,
+        [{ name: "COMPOSIO_MULTI_EXECUTE_TOOL", inputSchema: batchSchema }],
+        async (_name, args) => {
+          onDispatch(args);
+          return {
+            text: "",
+            structured: {
+              successful: true,
+              data: { results: [{ index: 0, tool_slug: "GMAIL_FETCH_EMAILS", response: { successful: true, data: { messages: [] } } }] },
+            },
+          };
+        },
+      );
+      const chat: Chat = {
+        id: "chat-guidance",
+        title: "Guidance",
+        projectId: null,
+        model: null,
+        pinned: false,
+        memoryPaused: false,
+        running: false,
+        waiting: null,
+        preview: "",
+        createdAt: 1,
+        updatedAt: 1,
+      };
+      return new RunSession(LOCAL_USER, chat, { provider: "test", id: "test", name: "Test" }, specs, {
+        requestText: "Check my inbox.",
+      });
+    };
+
+    // 1. Multi-account Gmail: omitted read selector AND unmatched handle are retryable and PII-free.
+    resetUser(LOCAL_USER);
+    applyConnectionStates(LOCAL_USER, {
+      results: {
+        gmail: {
+          has_active_connection: true,
+          status: "ACTIVE",
+          connected_accounts: [
+            { id: "ca_gmail_work", status: "ACTIVE", current_user_info: { email: "work@example.test" } },
+            { id: "ca_gmail_home", status: "ACTIVE", current_user_info: { email: "home@example.test" } },
+          ],
+        },
+      },
+    });
+    user(LOCAL_USER).connections.find((c) => c.app === "gmail")!.disclosurePolicy = "trust";
+    const dispatched: Record<string, unknown>[] = [];
+    const multiSession = makeSession((args) => dispatched.push(args));
+    try {
+      const omittedRead = await multiSession.callTool("read-omit", "COMPOSIO_MULTI_EXECUTE_TOOL", {
+        tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", arguments: { max_results: 5 } }],
+      });
+      assert.equal(omittedRead.isError, true);
+      assert.match(omittedRead.text, /Multiple Gmail accounts are connected/);
+      assert.match(omittedRead.text, /ca_gmail_work, ca_gmail_home/);
+      assert.equal(omittedRead.text.includes("work@example.test"), false);
+      assert.equal(omittedRead.text.includes("home@example.test"), false);
+      assert.doesNotMatch(omittedRead.text, /Do not retry/);
+      const omittedActivity = (multiSession.current.parts ?? []).findLast((p) => p.type === "activity");
+      assert.equal(omittedActivity?.type === "activity" ? omittedActivity.summary : "", "Needs different parameters");
+
+      const badMulti = await multiSession.callTool("read-bad", "COMPOSIO_MULTI_EXECUTE_TOOL", {
+        tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", account: "gmail_fake-handle", arguments: { max_results: 5 } }],
+      });
+      assert.equal(badMulti.isError, true);
+      assert.match(badMulti.text, /No active connected account matched/);
+      assert.match(badMulti.text, /ca_gmail_work, ca_gmail_home/);
+      assert.equal(badMulti.text.includes("work@example.test"), false);
+      const badActivity = (multiSession.current.parts ?? []).findLast((p) => p.type === "activity");
+      assert.equal(badActivity?.type === "activity" ? badActivity.summary : "", "Needs different parameters");
+      assert.equal(dispatched.length, 0);
+
+      // Following the guidance with an active composioId succeeds.
+      const recovered = await multiSession.callTool("read-ok", "COMPOSIO_MULTI_EXECUTE_TOOL", {
+        tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", account: "ca_gmail_work", arguments: { max_results: 5 } }],
+      });
+      assert.equal(recovered.isError, false);
+      assert.equal(dispatched.length, 1);
+    } finally {
+      multiSession.stop();
+    }
+
+    // 2. Placeholder default:gmail account: unmatched handle tells the model to omit account, and omitting succeeds.
+    resetUser(LOCAL_USER);
+    applyConnectionStates(LOCAL_USER, { results: { gmail: { has_active_connection: true, status: "ACTIVE" } } });
+    user(LOCAL_USER).connections.find((c) => c.app === "gmail")!.disclosurePolicy = "trust";
+    const defaultDispatched: Record<string, unknown>[] = [];
+    const defaultSession = makeSession((args) => defaultDispatched.push(args));
+    try {
+      const badPlaceholder = await defaultSession.callTool("def-bad", "COMPOSIO_MULTI_EXECUTE_TOOL", {
+        tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", account: "gmail_demo-handle", arguments: {} }],
+      });
+      assert.equal(badPlaceholder.isError, true);
+      assert.match(badPlaceholder.text, /Omit the account parameter/);
+      assert.equal(defaultDispatched.length, 0);
+
+      const okDefault = await defaultSession.callTool("def-ok", "COMPOSIO_MULTI_EXECUTE_TOOL", {
+        tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", arguments: {} }],
+      });
+      assert.equal(okDefault.isError, false);
+      assert.equal(defaultDispatched.length, 1);
+    } finally {
+      defaultSession.stop();
+    }
+
+    // 3. Named account without composioId (acct:...): non-retryable refusal asking to refresh Connections (never suggests omitting account).
+    resetUser(LOCAL_USER);
+    const brokenGmail = user(LOCAL_USER).connections.find((c) => c.app === "gmail")!;
+    Object.assign(brokenGmail, {
+      live: true,
+      state: "ready",
+      accounts: [{ id: "acct:alice@example.test", label: "alice@example.test", status: "active" as const, connectedAt: 10 }],
+    });
+    const brokenReview = reviewFor(LOCAL_USER, {
+      tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", account: "gmail_demo-handle", arguments: {} }],
+    });
+    assert.equal(brokenReview.outcome, "refuse");
+    assert.equal(brokenReview.retryable, undefined);
+    assert.match(brokenReview.reason, /Refresh Connections to sync your Gmail account ID/);
+    assert.doesNotMatch(brokenReview.reason, /Omit the account parameter/);
+  });
+
+  it("syncConnect self-heals already-connected built-in apps with toolkit-only manage schemas without probing unconnected apps", async () => {
+    resetUser(LOCAL_USER);
+    const state = user(LOCAL_USER);
+    const gmail = state.connections.find((c) => c.app === "gmail")!;
+    const outlook = state.connections.find((c) => c.app === "outlook")!;
+    const slack = state.connections.find((c) => c.app === "slack")!;
+    const notion = state.connections.find((c) => c.app === "notion")!;
+    const drive = state.connections.find((c) => c.app === "google-drive")!;
+
+    Object.assign(gmail, {
+      live: true,
+      state: "ready",
+      account: "Gmail account",
+      accounts: [{ id: "default:gmail", label: "Gmail account", status: "active" as const, connectedAt: 10 }],
+    });
+    Object.assign(outlook, { live: true, state: "needs-attention" });
+    Object.assign(slack, { live: true, state: "needs-setup" });
+    Object.assign(notion, { live: true, state: "ready", disconnected: true });
+    Object.assign(drive, { live: true, state: "ready", uninstalled: true });
+
+    const calls: { name: string; args: Record<string, unknown> }[] = [];
+    await syncConnect(
+      LOCAL_USER,
+      { force: true },
+      {
+        listTools: async () => [
+          { name: "COMPOSIO_MANAGE_CONNECTIONS", inputSchema: { type: "object", properties: { toolkits: { type: "array" } } } } as unknown as Tool,
+        ],
+        callTool: async (name, args) => {
+          calls.push({ name, args });
+          return {
+            text: "",
+            structured: {
+              results: {
+                gmail: {
+                  status: "ACTIVE",
+                  connected_accounts: [
+                    { id: "gmail_work-handle", status: "ACTIVE" },
+                    { id: "gmail_home-handle", status: "ACTIVE" },
+                  ],
+                },
+                outlook: {
+                  status: "ACTIVE",
+                  connected_accounts: [{ id: "outlook_work-handle", status: "ACTIVE" }],
+                },
+              },
+            },
+          };
+        },
+        protectConnectors: async () => undefined,
+      },
+    );
+
+    assert.deepEqual(calls, [{ name: "COMPOSIO_MANAGE_CONNECTIONS", args: { toolkits: ["gmail", "outlook"] } }]);
+    assert.deepEqual(
+      gmail.accounts?.map((a) => a.composioId),
+      ["gmail_work-handle", "gmail_home-handle"],
+    );
+    assert.deepEqual(
+      outlook.accounts?.map((a) => a.composioId),
+      ["outlook_work-handle"],
+    );
+    assert.equal(slack.state, "needs-setup");
+
+    // Singular `toolkit` schema also refreshes each already-connected built-in app individually.
+    const singularCalls: Record<string, unknown>[] = [];
+    await syncConnect(
+      LOCAL_USER,
+      { force: true },
+      {
+        listTools: async () => [
+          { name: "COMPOSIO_MANAGE_CONNECTIONS", inputSchema: { type: "object", properties: { toolkit: { type: "string" } } } } as unknown as Tool,
+        ],
+        callTool: async (_name, args) => {
+          singularCalls.push(args);
+          return { text: "", structured: { results: {} } };
+        },
+        protectConnectors: async () => undefined,
+      },
+    );
+    assert.deepEqual(singularCalls, [{ toolkit: "gmail" }, { toolkit: "outlook" }]);
   });
 });

@@ -1,7 +1,7 @@
 import { connectionIsOff } from "../connection-permissions.ts";
 import { accountReadRevision } from "../read-policy.ts";
 import { batchProblem, batchResults } from "./batch-result.ts";
-import { activeAccounts, providerAccountRoute, providerAccountSelector, type AccountSelector } from "./account-routing.ts";
+import { accountSelectorRefusal, activeAccounts, providerAccountRoute, providerAccountSelector, type AccountSelector } from "./account-routing.ts";
 import { exposedComposioTools as ALLOWED, extractBatchStepErrors, plannedCalls } from "./dispatch.ts";
 import { jsonDetails } from "../../../shared/review-json.ts";
 import { toolkitPermissionScopes, validToolkit } from "./toolkits.ts";
@@ -232,20 +232,22 @@ function refuseInvalidAccountSelectors(userId: string, calls: PlannedCall[], opt
     if (app && !call.account) {
       const conn = state.connections.find((c) => c.app === app);
       const active = (conn?.accounts ?? []).filter((a) => a.status === "active");
-      const kind = reviewKind(call.slug, call.args, trustForSlug(call.slug, state.knownComposioToolkits));
-      if (kind !== null && active.length > 1) {
-        return { outcome: "refuse", retryable: true, reason: `Multiple ${conn!.name} accounts are connected. Specify which account to use.` };
+      if (active.length > 1) {
+        const refusal = accountSelectorRefusal("missing", conn);
+        return { outcome: "refuse", reason: refusal.reason, ...(refusal.retryable ? { retryable: true } : {}) };
       }
     }
     if (app && call.account) {
+      const conn = state.connections.find((c) => c.app === app);
       const { hasAccounts, matches } = matchingActiveAccounts(userId, app, call.account);
       if (!hasAccounts && [...(opts.privateSources ?? [])].length) {
         return { outcome: "refuse", reason: "This account identifier could not be verified. Refresh Connections or use the provider default without an account selector." };
       }
       if (hasAccounts && matches.length !== 1) {
-        return matches.length === 0
-          ? { outcome: "refuse", reason: `No active connected account matched “${call.account}”. Refresh Connections and choose an active account.` }
-          : { outcome: "refuse", retryable: true, reason: `Multiple connected accounts matched “${call.account}”. Specify the exact account ID.` };
+        const refusal = matches.length === 0
+          ? accountSelectorRefusal("unmatched", conn, call.account)
+          : accountSelectorRefusal("ambiguous", conn, call.account, matches);
+        return { outcome: "refuse", reason: refusal.reason, ...(refusal.retryable ? { retryable: true } : {}) };
       }
     }
   }
@@ -734,7 +736,12 @@ export function composioSpecs(userId: string, offered: Awaited<ReturnType<typeof
       if (tool.name === "COMPOSIO_MANAGE_CONNECTIONS" || tool.name === "COMPOSIO_WAIT_FOR_CONNECTIONS") {
         applyConnectionStates(ctx.userId, structured, text);
       }
-      if (tool.name === "COMPOSIO_SEARCH_TOOLS" || tool.name === "COMPOSIO_MANAGE_CONNECTIONS" || tool.name === "COMPOSIO_WAIT_FOR_CONNECTIONS") {
+      if (
+        tool.name === "COMPOSIO_SEARCH_TOOLS" ||
+        tool.name === "COMPOSIO_GET_TOOL_SCHEMAS" ||
+        tool.name === "COMPOSIO_MANAGE_CONNECTIONS" ||
+        tool.name === "COMPOSIO_WAIT_FOR_CONNECTIONS"
+      ) {
         observeBuiltInAccountHandles(ctx.userId, rawResult.structured, rawResult.text);
         observeOtherAppConnections(ctx.userId, rawResult.structured, rawResult.text);
       }

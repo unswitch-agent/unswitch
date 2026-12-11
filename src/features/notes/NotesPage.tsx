@@ -215,7 +215,37 @@ function TreeRow({
   );
 }
 
+function NotionNotesDisabled() {
+  const t = useT();
+  return (
+    <section className="grid h-full overflow-y-auto p-5" aria-label={t("nav.notes")}>
+      <div className="m-auto max-w-md text-center">
+        <EmptyState
+          icon={<NotebookPen className="size-5" />}
+          title={t("notes.notionDisabledTitle")}
+          action={
+            <Link
+              to="/settings?section=notes"
+              className="inline-flex min-h-10 items-center justify-center rounded-xl bg-accent px-4 text-sm font-medium text-accent-ink transition-colors hover:bg-accent-hover"
+            >
+              {t("notes.settingsLink")}
+            </Link>
+          }
+        >
+          {t("notes.notionDisabledBody")}
+        </EmptyState>
+      </div>
+    </section>
+  );
+}
+
 export function NotesPage() {
+  const isNotion = useApp((s) => s.settings.notes?.provider === "notion");
+  if (isNotion) return <NotionNotesDisabled />;
+  return <NotesEditorPage />;
+}
+
+function NotesEditorPage() {
   const t = useT();
   const notesVersion = useApp((s) => s.notesVersion);
 
@@ -565,9 +595,11 @@ export function NotesPage() {
   const providerBadge =
     workspace?.provider === "obsidian"
       ? t("notes.providerBadgeObsidian")
-      : workspace?.provider === "notion"
-        ? t("notes.providerBadgeLocal")
-        : t("notes.providerBadgeBuiltIn");
+      : t("notes.providerBadgeBuiltIn");
+
+  if (workspace?.provider === "notion") {
+    return <NotionNotesDisabled />;
+  }
 
   if (workspace?.vaultIssue) {
     const permission = workspace.vaultIssue === "permission";
@@ -685,15 +717,6 @@ export function NotesPage() {
           activePath && !mobileShowList ? "flex" : "hidden md:flex",
         )}
       >
-        {workspace?.provider === "notion" && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-accent-soft/45 px-4 py-2 text-xs text-ink-2">
-            <span>{t("notes.notionPrimaryBanner")}</span>
-            <Link to="/settings?section=notes" className="font-semibold text-accent hover:underline">
-              {t("notes.settingsLink")}
-            </Link>
-          </div>
-        )}
-
         {!activePath ? (
           <div className="grid flex-1 place-items-center p-6">
             <EmptyState
