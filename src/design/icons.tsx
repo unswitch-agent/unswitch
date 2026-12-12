@@ -1,6 +1,6 @@
 import { BRAND, brandCopy, type Locale } from "@shared/brand";
 import type { ArtifactKind, SourceId } from "@shared/types";
-import { Activity, AudioLines, BarChart3, Brain, Calendar, CalendarClock, Cloud, FileText, FolderOpen, Globe, HardDrive, Hash, HeartPulse, Inbox, Mail, Monitor, NotebookPen, NotebookText, Plug, Presentation, Server, Shield, Table } from "lucide-react";
+import { Activity, AudioLines, BarChart3, Brain, Calendar, CalendarClock, Cloud, FileText, FolderOpen, Globe, HardDrive, Hash, HeartPulse, Inbox, Mail, Mic, Monitor, Music, NotebookPen, NotebookText, Plug, Presentation, Server, Shield, Table } from "lucide-react";
 import type { CSSProperties } from "react";
 import { type MessageKey, t, useLocale } from "@/lib/i18n";
 import { cn } from "./ui";
@@ -42,6 +42,8 @@ const APP: Record<SourceId, { icon: typeof Mail; hue: string }> = {
   "model-provider": { icon: Cloud, hue: "#4a55a8" },
   web: { icon: Globe, hue: "#1f6feb" },
   podcast: { icon: AudioLines, hue: "#7b3f86" },
+  standup: { icon: Mic, hue: "#c25e1a" },
+  music: { icon: Music, hue: "#1a7f64" },
 };
 
 const SIZES = {

@@ -26,6 +26,8 @@ const NON_CONNECTION_SERVICE_KEYS = {
   garmin: "schedules.connector.garmin",
   oura: "schedules.connector.oura",
   podcast: "schedules.connector.podcast",
+  standup: "schedules.connector.standup",
+  music: "schedules.connector.music",
   composio: "parts.approval.service.composio",
 } as const satisfies Record<NonConnectionSourceId, MessageKey>;
 

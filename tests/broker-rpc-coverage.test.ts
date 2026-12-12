@@ -865,13 +865,58 @@ describe("Direct Vault Broker RPC coverage", () => {
       const afterRelease = await harness.client.call<{ status: number }>("http.elevenlabs", { path: "/voices", method: "GET" });
       assert.equal(afterRelease.status, 200);
 
-      // ElevenLabs proxy accepts bounded timeoutMs up to 120s
+      // ElevenLabs proxy accepts bounded timeoutMs up to 300s and allows /text-to-dialogue & /music (only with saved key, never unsaved apiKeyOverride)
       const withTimeout = await harness.client.call<{ status: number }>("http.elevenlabs", {
         path: "/voices",
         method: "GET",
         timeoutMs: 120_000,
       });
       assert.equal(withTimeout.status, 200);
+
+      harness.setProviderFetch(async (input) => {
+        const url = String(input);
+        if (url.includes("/text-to-dialogue") || url.includes("/music")) {
+          return new Response(new Uint8Array([0xff, 0xfb, 0x90, 0x00]), {
+            status: 200,
+            headers: { "content-type": "audio/mpeg" },
+          });
+        }
+        return new Response("ok", { status: 200 });
+      });
+      const dialogueRes = await harness.client.call<{ status: number; ok: boolean }>("http.elevenlabs", {
+        path: "/text-to-dialogue?output_format=mp3_44100_128",
+        method: "POST",
+        body: JSON.stringify({ model_id: "eleven_v4", inputs: [{ text: "Hi", voice_id: "v1" }] }),
+        timeoutMs: 240_000,
+      });
+      assert.equal(dialogueRes.status, 200);
+      const musicRes = await harness.client.call<{ status: number; ok: boolean }>("http.elevenlabs", {
+        path: "/music?output_format=mp3_44100_128",
+        method: "POST",
+        body: JSON.stringify({ model_id: "music_v2_5", prompt: "Warm acoustic folk instrumental" }),
+        timeoutMs: 300_000,
+      });
+      assert.equal(musicRes.status, 200);
+      await assert.rejects(
+        () =>
+          harness.client.call("http.elevenlabs", {
+            path: "/text-to-dialogue",
+            method: "POST",
+            body: JSON.stringify({ text: "x" }),
+            apiKeyOverride: "xi-other-test-key-0987654321",
+          }),
+        /verification checks/i,
+      );
+      await assert.rejects(
+        () =>
+          harness.client.call("http.elevenlabs", {
+            path: "/music",
+            method: "POST",
+            body: JSON.stringify({ text: "x" }),
+            apiKeyOverride: "xi-other-test-key-0987654321",
+          }),
+        /verification checks/i,
+      );
 
       // agentDesktop.begin fails closed while Computer Use is disabled; erase succeeds cleanly
       await assert.rejects(

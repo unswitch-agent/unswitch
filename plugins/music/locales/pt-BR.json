@@ -1,0 +1,19 @@
+{
+  "name": "Gerador de Música",
+  "description": "Cria músicas originais ou faixas instrumentais a partir de qualquer tema ou fonte com o ElevenLabs Music.",
+  "category": "Áudio",
+  "tags": ["musica", "cancao", "letra", "audio", "elevenlabs"],
+  "about": "Escreve letras originais e estilos musicais — ou trilhas instrumentais — e gera faixas MP3 com sua chave compartilhada da ElevenLabs (requer plano pago da ElevenLabs).",
+  "does": [
+    "Lê texto colado, arquivos anexados, pastas compartilhadas ou apps permitidos.",
+    "Transforma notas de estudo, resumos ou ideias em músicas originais fáceis de lembrar.",
+    "Compõe faixas MP3 vocais ou instrumentais com o ElevenLabs Music.",
+    "Gera áudio reproduzível e baixável junto com o estilo e a letra."
+  ],
+  "examples": [
+    "Crie uma música animada resumindo estas notas de estudo",
+    "Componha uma bossa nova suave sobre a minha semana",
+    "Faça uma trilha instrumental lo-fi de 60 segundos para foco"
+  ],
+  "adds": "Permite compor músicas originais e faixas instrumentais usando sua chave compartilhada da ElevenLabs."
+}

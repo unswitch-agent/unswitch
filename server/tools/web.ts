@@ -345,7 +345,8 @@ export const WEB_TOOLS: ToolSpec[] = [
     live: true,
     readsPrivateData: false,
     readsUntrustedExternal: true,
-    description: "Read a public HTTP or HTTPS page. When following a search result, pass its returned URL exactly. If the page redirects to another site, request the reported address through this tool.",
+    description:
+      "Default tool for reading any public HTTP or HTTPS web page, article, blog post, paper, or documentation URL (fast, read-only, no Hosted Browser required). Always use web_fetch first before considering Hosted Browser (browser_open). When following a search result, pass its returned URL exactly. If the page redirects to another site, request the reported address through this tool.",
     parameters: obj({
       url: str({ description: "Full public https:// or http:// URL to read." }),
     }),

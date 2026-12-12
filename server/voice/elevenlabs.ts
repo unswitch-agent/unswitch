@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-// Streaming Text-to-Speech via ElevenLabs v4 Turbo (`eleven_v4_turbo`).
-// Shares the encrypted `"elevenlabs"` key slot in the outside Vault Broker with the Podcast plugin
-// so users only need to save their ElevenLabs API key once for both live Voice Mode and Podcasts.
+// Streaming Text-to-Speech via ElevenLabs v4 Turbo (`eleven_v4_turbo`), plus shared
+// Vault Broker secret lifecycle for Voice Mode, Podcast, Standup Comedy, and Music Generator
+// so users only configure their ElevenLabs API key once.
 
 import { emit, LOCAL_USER, user } from "../store/db.ts";
 import { commitPermission, withdrawCredentialOwner } from "../store/permission-commit.ts";
@@ -18,7 +18,11 @@ import { MAX_STANDARD_BODY_BYTES } from "../security/http-gateway.ts";
 
 export const ELEVENLABS_SECRET_ID = "elevenlabs";
 export const ELEVENLABS_VOICE_MODEL = "eleven_v4_turbo";
+export const ELEVENLABS_DIALOGUE_MODEL = "eleven_v4";
+export const ELEVENLABS_MUSIC_MODEL = "music_v2_5";
 export const ELEVENLABS_PCM_SAMPLE_RATE = 24_000;
+
+const ELEVENLABS_DISCLOSURE_PLUGINS = ["podcast", "standup", "music"] as const;
 
 const TIMEOUT_MS = 45_000;
 const VOICE_CACHE_TTL_MS = 10 * 60_000;
@@ -64,14 +68,30 @@ interface CachedVoices {
 
 let cachedVoices: CachedVoices | null = null;
 let cacheEpoch = 0;
+let cachedKeyPresent = false;
+let keyCacheGeneration = 0;
+
+function setCachedKeyPresent(present: boolean): void {
+  keyCacheGeneration++;
+  cachedKeyPresent = present;
+}
 
 function fingerprintKey(key: string): string {
   return createHash("sha256").update(key).digest("hex").slice(0, 16);
 }
 
-export function clearElevenLabsCache(): void {
+export function clearElevenLabsCache(options?: { forgetKey?: boolean }): void {
   cacheEpoch++;
   cachedVoices = null;
+  if (options?.forgetKey) setCachedKeyPresent(false);
+}
+
+export function hasElevenLabsKeyCached(): boolean {
+  return cachedKeyPresent;
+}
+
+export async function syncElevenLabsStatusFromBroker(): Promise<boolean> {
+  return (await checkElevenLabsKeyState()) === "present";
 }
 
 /** Cleans accidental whitespace, surrounding quotes, or copied `xi-api-key:` header prefixes. */
@@ -93,8 +113,10 @@ export function resolveElevenLabsVoiceId(voiceId?: string | null, available: Voi
 export type ElevenLabsKeyState = "present" | "missing" | "unavailable";
 
 export async function checkElevenLabsKeyState(): Promise<ElevenLabsKeyState> {
+  const gen = keyCacheGeneration;
   try {
     const present = await getBrokerClient().call<boolean>("vault.hasSecret", { id: ELEVENLABS_SECRET_ID });
+    if (gen === keyCacheGeneration) cachedKeyPresent = present;
     return present ? "present" : "missing";
   } catch {
     return "unavailable";
@@ -125,14 +147,16 @@ export function beginVoiceSettings(userId: string) {
 }
 
 export async function saveElevenLabsKey(key: string, enrollment?: string, userId = LOCAL_USER): Promise<void> {
-  // Replacing the ElevenLabs key may point at a different account: persist clearing BOTH
-  // Podcast and Voice disclosure trust BEFORE writing the new key to the vault so a crash or
-  // failed state save can never leave the replacement key wearing the previous account's trust.
+  // Replacing the ElevenLabs key may point at a different account: persist clearing Voice
+  // and all ElevenLabs-backed plugin disclosure trust BEFORE writing the new key to the vault
+  // so a crash or failed state save can never leave the replacement key wearing prior trust.
   const state = user(userId);
-  const podcast = state.pluginSettings.podcast;
-  if (podcast && (podcast.disclosurePolicy !== undefined || podcast.disclosureTrustEnrollment !== undefined)) {
-    const clearPodcast = { disclosurePolicy: undefined, disclosureTrustEnrollment: undefined };
-    commitPluginSettings(userId, "podcast", clearPodcast, clearPodcast);
+  const clearTrust = { disclosurePolicy: undefined, disclosureTrustEnrollment: undefined };
+  for (const pluginId of ELEVENLABS_DISCLOSURE_PLUGINS) {
+    const bucket = state.pluginSettings[pluginId];
+    if (bucket && (bucket.disclosurePolicy !== undefined || bucket.disclosureTrustEnrollment !== undefined)) {
+      commitPluginSettings(userId, pluginId, clearTrust, clearTrust);
+    }
   }
   if (state.settings.voice && (state.settings.voice.disclosurePolicy !== undefined || state.settings.voice.disclosureTrustEnrollment !== undefined)) {
     const { disclosurePolicy: _d, disclosureTrustEnrollment: _e, ...rest } = state.settings.voice;
@@ -141,6 +165,7 @@ export async function saveElevenLabsKey(key: string, enrollment?: string, userId
     emit(userId, { type: "settings", settings: state.settings });
   }
   await getBrokerClient().call("vault.setSecret", { id: ELEVENLABS_SECRET_ID, value: key, enrollment });
+  setCachedKeyPresent(true);
   clearElevenLabsCache();
 }
 
@@ -158,17 +183,25 @@ export async function verifyAndSaveVoiceKey(raw: string, current: () => boolean,
 export async function deleteElevenLabsKey(userId = LOCAL_USER): Promise<void> {
   beginVoiceSettings(userId);
   const state = user(userId);
+  setCachedKeyPresent(false);
   clearElevenLabsCache();
   await withdrawCredentialOwner({
     revokeRuntime: () => {
+      const clearTrust = { disclosurePolicy: undefined, disclosureTrustEnrollment: undefined };
       const podcast = state.pluginSettings.podcast;
       if (podcast && (podcast.quality === "hyper" || podcast.disclosurePolicy === "trust" || podcast.disclosureTrustEnrollment !== undefined)) {
         const nextPodcast = {
           quality: "standard",
-          disclosurePolicy: undefined,
-          disclosureTrustEnrollment: undefined,
+          ...clearTrust,
         };
         commitPluginSettings(userId, "podcast", nextPodcast, nextPodcast);
+      }
+      for (const pluginId of ELEVENLABS_DISCLOSURE_PLUGINS) {
+        if (pluginId === "podcast") continue;
+        const bucket = state.pluginSettings[pluginId];
+        if (bucket && (bucket.disclosurePolicy === "trust" || bucket.disclosureTrustEnrollment !== undefined)) {
+          commitPluginSettings(userId, pluginId, clearTrust, clearTrust);
+        }
       }
       if (state.settings.voice && (state.settings.voice.ttsProvider === "elevenlabs" || state.settings.voice.disclosurePolicy === "trust" || state.settings.voice.disclosureTrustEnrollment !== undefined)) {
         const { disclosurePolicy: _d, disclosureTrustEnrollment: _e, ...rest } = state.settings.voice;
@@ -185,6 +218,7 @@ export async function deleteElevenLabsKey(userId = LOCAL_USER): Promise<void> {
       await getBrokerClient().call("vault.deleteSecret", { id: ELEVENLABS_SECRET_ID });
     },
     cleanup: () => {
+      setCachedKeyPresent(false);
       clearElevenLabsCache();
     },
   });
@@ -232,10 +266,13 @@ function isGenericInvalidKeyMessage(message?: string): boolean {
 export function explainElevenLabsError(
   status: number,
   err: ElevenLabsErrorInfo,
-  context: "verify-voices" | "verify-tts" | "speak" | "podcast",
+  context: "verify-voices" | "verify-tts" | "speak" | "podcast" | "standup" | "music",
 ): string {
   if (isMissingPermissions(err)) {
-    if (context === "podcast" || context === "verify-tts" || context === "speak" || (err.message && /text[_ ]to[_ ]speech/i.test(err.message))) {
+    if (context === "music") {
+      return "This ElevenLabs API key is missing the Music Generation permission. Edit the key in ElevenLabs and enable Music Generation (or turn off Restrict key).";
+    }
+    if (context === "podcast" || context === "standup" || context === "verify-tts" || context === "speak" || (err.message && /text[_ ]to[_ ]speech/i.test(err.message))) {
       return "This ElevenLabs API key is missing the Text to Speech permission. Edit the key in ElevenLabs and enable Text to Speech (or turn off Restrict key).";
     }
     return err.message
@@ -246,18 +283,26 @@ export function explainElevenLabsError(
     return "ElevenLabs blocked this request due to unusual activity on the account (common on free-tier accounts or VPNs).";
   }
   if (status === 402 || err.code === "quota_exceeded" || err.code === "payment_required") {
-    return context === "podcast"
-      ? "The ElevenLabs account has no credits left for this episode."
-      : "Your ElevenLabs account has no credits left for voice playback.";
+    if (context === "podcast") return "The ElevenLabs account has no credits left for this episode.";
+    if (context === "standup") return "Your ElevenLabs account has no credits left for this standup comedy act.";
+    if (context === "music") return "Your ElevenLabs account has no credits left to generate this song.";
+    return "Your ElevenLabs account has no credits left for voice playback.";
   }
   if (err.code === "voice_not_found" || status === 404) {
-    return context === "podcast"
-      ? "ElevenLabs could not find the podcast voices on this account."
-      : "That ElevenLabs voice is not available on this account. Choose another voice in Settings → Voice.";
+    if (context === "podcast") return "ElevenLabs could not find the podcast voices on this account.";
+    if (context === "standup") return "ElevenLabs could not find the selected comedian voice on this account.";
+    if (context === "music") return "ElevenLabs Music is unavailable on this endpoint or account.";
+    return "That ElevenLabs voice is not available on this account. Choose another voice in Settings → Voice.";
   }
   if (status === 401 || err.code === "invalid_api_key") {
     if (context === "podcast") {
       return "ElevenLabs did not accept the key. Check it under Settings → Voice or Skills → Podcast.";
+    }
+    if (context === "standup") {
+      return "ElevenLabs did not accept the key. Check it under Settings → Voice or Skills & Plugins → Standup Comedy.";
+    }
+    if (context === "music") {
+      return "ElevenLabs did not accept the key. Check it under Settings → Voice or Skills & Plugins → Music Generator.";
     }
     if (context === "speak") {
       return "ElevenLabs did not accept that API key. Check it under Settings → Voice.";
@@ -267,10 +312,16 @@ export function explainElevenLabsError(
   }
   if (status === 403) {
     if (context === "podcast") return "This ElevenLabs account may not use the voices or the model the podcast needs.";
+    if (context === "standup") return "This ElevenLabs account may not use the voice or dialogue model needed for standup comedy.";
+    if (context === "music") {
+      return err.message
+        ? `ElevenLabs Music requires a paid ElevenLabs plan and Music Generation access (${err.message}).`
+        : "ElevenLabs Music requires a paid ElevenLabs plan (and an API key with Music Generation enabled).";
+    }
     return err.message ?? "This ElevenLabs account does not allow that voice or audio format.";
   }
   if (status === 429) {
-    return context === "podcast"
+    return context === "podcast" || context === "standup" || context === "music"
       ? "ElevenLabs is asking to slow down. Try again in a minute."
       : "ElevenLabs is rate-limiting requests right now. Try again in a moment.";
   }

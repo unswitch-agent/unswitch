@@ -187,6 +187,8 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
     assert.deepEqual(Object.keys(SERVER_PLUGINS).sort(), [...PLUGIN_IDS].sort());
     const pluginGuideMatchers: Record<PluginId, RegExp> = {
       podcast: /Podcast/i,
+      standup: /Standup Comedy/i,
+      music: /Music Generator/i,
       visuals: /Diagram|Visual/i,
       fastforward: /Computer Use & Fast-Forward/,
       browser: /Hosted Browser/,
@@ -221,6 +223,8 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       garmin: /Garmin/,
       oura: /Oura/,
       podcast: /Podcast/i,
+      standup: /Standup Comedy/i,
+      music: /Music Generator/i,
       visuals: /Diagram|Visual/i,
       schedules: /Manage schedules/,
       desktop: /Computer Use/,

@@ -95,7 +95,7 @@ export function browserTools(): ToolSpec[] {
       recheckBeforeRun: true,
       dispatchPolicyKey: permissionKey,
       description:
-        "Open an external HTTP or HTTPS website URL (for example https://www.amazon.com) in Unswitch's built-in sandboxed Chromium web browser (Hosted Browser). Always prefer this over desktop_* Computer Use for website tasks; supports live user takeover for sign-in, 2FA, or CAPTCHAs.",
+        "Open an external HTTP or HTTPS website in Unswitch's sandboxed Chromium browser (Hosted Browser) ONLY when interactive browsing is needed (clicking, forms, JS-only web apps) or user assistance, sign-in, 2FA, or CAPTCHA takeover is required—or after web_fetch cannot read a JS-rendered or gated page. Do NOT use this just to read a public article, blog post, paper, or static webpage; use web_fetch instead. Prefer this over desktop_* Computer Use for interactive websites.",
       parameters: obj({
         url: str({ description: "Full external https:// or http:// website URL to open." }),
       }),

@@ -2,6 +2,7 @@
 
 import { boundedBody } from "../../server/connectors/bounded-http.ts";
 import { writeAudioFile } from "../../server/store/audio.ts";
+import { stripId3Tags } from "../../server/voice/mp3.ts";
 import {
   DEFAULT_ELEVENLABS_VOICE,
   ELEVENLABS_VOICE_MODEL,
@@ -56,24 +57,7 @@ export function pieces(script: Turn[]): Turn[] {
   return out;
 }
 
-export function withoutId3(data: Buffer): Buffer {
-  let start = 0;
-  if (data.length > 10 && data.subarray(0, 3).toString("latin1") === "ID3") {
-    // Reject invalid synchsafe bytes (MSB must be 0 in ID3v2 size header).
-    if (((data[6] | data[7] | data[8] | data[9]) & 0x80) === 0) {
-      const size = ((data[6] & 0x7f) << 21) | ((data[7] & 0x7f) << 14) | ((data[8] & 0x7f) << 7) | (data[9] & 0x7f);
-      const footer = (data[5] & 0x10) !== 0 ? 10 : 0;
-      const offset = 10 + size + footer;
-      if (offset <= data.length) start = offset;
-    }
-  }
-  let end = data.length;
-  // Also strip a trailing 128-byte ID3v1 tag ("TAG") so concatenated MP3 segments stay clean.
-  if (end - start >= 128 && data[end - 128] === 0x54 && data[end - 127] === 0x41 && data[end - 126] === 0x47) {
-    end -= 128;
-  }
-  return start === 0 && end === data.length ? data : data.subarray(start, end);
-}
+export const withoutId3 = stripId3Tags;
 
 const pause = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve) => {

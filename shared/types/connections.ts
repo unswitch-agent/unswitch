@@ -48,7 +48,7 @@ export interface ICloudDriveProbe {
 }
 
 /** Where a step or review comes from: a connected app, shared folders, built-in notes, scheduled tasks, desktop automation, custom MCP, or memory. */
-export type SourceId = AppId | "local-files" | "notes" | "schedules" | "desktop" | "browser" | "composio" | "mcp" | "memory" | "web" | "model-provider" | "garmin" | "oura" | "podcast";
+export type SourceId = AppId | "local-files" | "notes" | "schedules" | "desktop" | "browser" | "composio" | "mcp" | "memory" | "web" | "model-provider" | "garmin" | "oura" | "podcast" | "standup" | "music";
 
 export type ConnectionState = "needs-setup" | "ready" | "disabled" | "needs-attention";
 

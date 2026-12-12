@@ -1,0 +1,52 @@
+# Release Notes
+
+## v0.1.1
+
+### Highlights
+
+- **Hosted Browser plugin (disposable VM Chromium):** Opt-in, supervised web browsing inside a read-only Gondolin Linux VM with live view, user takeover, encrypted cookies/logins, and Web Policy enforcement.
+- **Built-in offline Email & Drive Attachment Reader + OCR:** Inspect PDF, Office (`.docx`, `.xlsx`, `.pptx`), plain text, and image attachments (with offline English & Portuguese OCR) directly without saving copies to Files.
+- **Standup Comedy & Music Generator plugins + Shared ElevenLabs Key:** Two new ElevenLabs-powered audio plugins that automatically reuse the single ElevenLabs API key configured in **Settings → Voice**.
+- **Smarter public URL reading (`web_fetch` first):** Public articles, blog posts, documentation, and papers are read directly via built-in **Website reading** (`web_fetch`); Hosted Browser is reserved strictly for interactive browsing, JS-only web apps, or sites needing user assistance/sign-in.
+- **Security, recovery, and release-verification hardening:** Tighter sandbox checks, folder/vault reconciliation, transcript privacy, restore boundaries, schedule recovery, and attested installer/release checks.
+
+---
+
+### New Features
+
+#### Hosted Browser Plugin (`Skills & Plugins → Hosted Browser`)
+- **Isolated, disposable Chromium VM:** Runs headless Chromium with its own Linux sandbox inside a hardware-accelerated Gondolin Linux VM (`HVF` on Apple Silicon Mac or `/dev/kvm` on Linux/WSL 2; max 1 active VM globally). Enabling the plugin automatically downloads cryptographically verified Alpine/Chromium packages in the broker and assembles the Browser VM image inside an offline OS sandbox—no terminal commands required.
+- **Live supervised viewport & takeover control:** Streams a live view on desktop and mobile with **Take control** / **Hand back**, presence pause, **Show Hosted Browser** multi-window handoff, **Reconnect**, and immediate **Stop**.
+- **Granular browser permissions & encrypted vault state (`Settings → Browser`):**
+  - Manage exact site access, third-party site resource loading, AI typing permissions, and per-session approvals (**Allow actions for this session** and **Allow site resources for session**).
+  - Automatically encrypts and reuses cookies in the OS vault across chats for approved sites, with one-click per-site or global **Clear cookies**.
+  - Stores encrypted **Saved logins** that can be filled only by the user during **Take control** (the assistant never sees passwords and `browser_type` refuses password fields).
+  - Supports reviewed chat file uploads (up to 10 files / 12 MiB per batch); downloads and WebSockets remain disabled.
+- **Policy & schedule guardrails:** Enforces **Web Policies** and installed connector web protections on every navigation and subresource request, and stays unconditionally locked off in scheduled tasks.
+- **`web_fetch`-first web routing:** System prompts, tool descriptions, plugin instructions, and the built-in Unswitch guide explicitly route public URL/article/paper reading through built-in `web_fetch` first, reserving Hosted Browser strictly for interactive browsing, JS-only apps, or user-assisted sign-in/2FA/CAPTCHA flows.
+
+#### Built-in Offline Attachment Reader & OCR
+- **Read without saving:** Analyze up to 10 listed attachments per account (up to 20 MiB each) from Gmail, Outlook, Google Drive, iCloud Mail, Proton Mail, and Yahoo Mail without saving copies into **Files**.
+- **Broad offline extraction + OCR:** Runs inside the offline confined document worker to extract text from PDFs, Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), plain text, and JPEG/PNG images, plus offline English and Portuguese OCR (`tesseract.js-core`) for scanned PDFs (up to 4 scanned pages per call) and images.
+- **Direct mail & per-account Temporary downloads policy:** Direct mail connections (**iCloud Mail**, **Proton Mail**, **Yahoo Mail**) read attachments locally without Composio. For verified hosted Gmail, Outlook, and Google Drive accounts, **Connections → `<App>` → Details → Temporary downloads** lets you choose **Ask first**, **Allow**, or **Block** with clear 24-hour Composio R2 staging disclosure and exact message/file binding.
+
+#### Standup Comedy & Music Generator Plugins (Shared ElevenLabs Key)
+- **Standup Comedy (`Skills & Plugins → Standup Comedy`):** Turns pasted text, public URLs (via `web_fetch`), attached files, shared folders, or connected app updates into a performed standup comedy set recorded with ElevenLabs Text-to-Dialogue (`eleven_v4`) expressive audio tags, optional comedian voice selection, outbound sensitive-data review, and playable/downloadable MP3 output with an expandable transcript.
+- **Music Generator (`Skills & Plugins → Music Generator`):** Composes original vocal songs (structured lyrics with strict anti-imitation copyright guardrails) or instrumental tracks using ElevenLabs Music (`music_v2_5`, requires a paid ElevenLabs plan), with single-retry `bad_prompt` recovery, outbound sensitive-data review, and playable/downloadable MP3 output displaying style and lyrics.
+- **Single shared ElevenLabs API key:** Configure your ElevenLabs API key once in **Settings → Voice** (or in any audio plugin's **Details**) and automatically reuse it across **Voice Mode**, **Podcast**, **Standup Comedy**, and **Music Generator**—with unified status sync and atomic sensitive-data trust clearing when the key is changed or removed.
+- **Scheduled tasks & bilingual UI:** Both plugins are opt-in in **Skills & Plugins**, default off in **Connections → Scheduled task access → Tools**, and ship with full English (`en`) and Brazilian Portuguese (`pt-BR`) localization and updated Unswitch guide documentation.
+
+---
+
+### Security, Reliability & Developer Improvements
+
+- **Runtime permissions & recovery hardening:** Strengthened sandbox evidence verification, host-folder reconciliation against surviving vault credentials, permission commit rollback, and scheduled-task recovery after interruptions or restarts.
+- **Transcript privacy & safe backup restore:** Keeps full private payloads available for live review while persisting only receipts, and enforces strict restore boundaries so unmapped memories/chats are rejected and imported scheduled tasks/web grants never auto-activate.
+- **Release integrity & installer verification:** Added signed installer provenance checks (`gh attestation verify`), release archive & WSL qualification checks, synchronized installer helpers, and an enforced frontend initial-bundle gzip budget (`350 KB`).
+- **Process & CI reliability:** Fixed stdio guest stdout draining and `BrokerChildHandle` shutdown handling, and hardened macOS, Linux, and Windows CI/CodeQL workflows.
+
+---
+
+## v0.1.0
+
+Initial open-source release of Unswitch.

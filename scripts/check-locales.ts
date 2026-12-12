@@ -18,8 +18,10 @@ import { seedConnections } from "../server/store/seed.ts";
 import { BROWSER_MANIFEST } from "../plugins/browser/manifest.ts";
 import { FASTFORWARD_MANIFEST } from "../plugins/fastforward/manifest.ts";
 import { GARMIN_MANIFEST } from "../plugins/garmin/manifest.ts";
+import { MUSIC_MANIFEST } from "../plugins/music/manifest.ts";
 import { OURA_MANIFEST } from "../plugins/oura/manifest.ts";
 import { PODCAST_MANIFEST } from "../plugins/podcast/manifest.ts";
+import { STANDUP_MANIFEST } from "../plugins/standup/manifest.ts";
 import { VISUALS_MANIFEST } from "../plugins/visuals/manifest.ts";
 import { en } from "../src/locales/en.ts";
 import { ptBR } from "../src/locales/pt-BR.ts";
@@ -28,6 +30,8 @@ const MAX_UI_COPY_CHARS = 140;
 
 const PLUGIN_MANIFESTS: Record<PluginId, BuiltInPluginManifest> = {
   podcast: PODCAST_MANIFEST,
+  standup: STANDUP_MANIFEST,
+  music: MUSIC_MANIFEST,
   visuals: VISUALS_MANIFEST,
   fastforward: FASTFORWARD_MANIFEST,
   browser: BROWSER_MANIFEST,

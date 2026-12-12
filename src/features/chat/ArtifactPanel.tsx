@@ -31,12 +31,23 @@ function Recording({ artifact }: { artifact: Artifact }) {
         )}
         <h3 className="mt-8 mb-3 text-sm font-semibold text-ink">{t("artifact.transcriptHeading")}</h3>
         <ol className="space-y-3.5">
-          {(audio?.transcript ?? []).map((turn, i) => (
-            <li key={i} className="grid grid-cols-[3.25rem_minmax(0,1fr)] gap-x-3 text-[0.9375rem] leading-relaxed">
-              <span className="pt-px text-[0.8125rem] font-semibold text-ink-3">{turn.speaker}</span>
-              <span className="text-ink">{turn.text}</span>
-            </li>
-          ))}
+          {(audio?.transcript ?? []).map((turn, i) =>
+            !turn.speaker ? (
+              <li key={i} className="whitespace-pre-line text-[0.9375rem] leading-relaxed text-ink">
+                {turn.text}
+              </li>
+            ) : turn.speaker.length > 6 ? (
+              <li key={i} className="space-y-1 text-[0.9375rem] leading-relaxed">
+                <span className="block text-[0.8125rem] font-semibold text-ink-3">{turn.speaker}</span>
+                <span className="block whitespace-pre-line text-ink">{turn.text}</span>
+              </li>
+            ) : (
+              <li key={i} className="grid grid-cols-[minmax(3.25rem,auto)_minmax(0,1fr)] gap-x-3 text-[0.9375rem] leading-relaxed">
+                <span className="pt-px text-[0.8125rem] font-semibold text-ink-3">{turn.speaker}</span>
+                <span className="whitespace-pre-line text-ink">{turn.text}</span>
+              </li>
+            ),
+          )}
         </ol>
       </div>
     </div>

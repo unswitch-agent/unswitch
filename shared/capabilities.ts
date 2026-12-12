@@ -2,7 +2,7 @@ import { APP_IDS } from "./types/policy-primitives.ts";
 import { BUILT_IN_CONNECTOR_IDS, type BuiltInConnectorId, type ModelDisclosureCategory } from "./types/settings.ts";
 
 /** Canonical registry of built-in code-backed plugin IDs. */
-export const PLUGIN_IDS = ["podcast", "visuals", "fastforward", "browser", "garmin", "oura"] as const;
+export const PLUGIN_IDS = ["podcast", "standup", "music", "visuals", "fastforward", "browser", "garmin", "oura"] as const;
 export type PluginId = (typeof PLUGIN_IDS)[number];
 
 /** Ordered built-in capability toggles shown under Scheduled access (after `BUILT_IN_CONNECTOR_IDS`). */
@@ -18,6 +18,8 @@ export const BUILT_IN_SCHEDULE_IDS = [
   "garmin",
   "oura",
   "podcast",
+  "standup",
+  "music",
   "visuals",
   "schedules",
   "desktop",
@@ -38,6 +40,20 @@ export interface PluginCapabilityMeta {
 export const PLUGIN_CAPABILITY_META = {
   podcast: {
     scheduledId: "podcast",
+    defaultScheduled: false,
+    lockedOffScheduled: false,
+    modelDisclosureCategory: null,
+    externalDestination: false,
+  },
+  standup: {
+    scheduledId: "standup",
+    defaultScheduled: false,
+    lockedOffScheduled: false,
+    modelDisclosureCategory: null,
+    externalDestination: false,
+  },
+  music: {
+    scheduledId: "music",
     defaultScheduled: false,
     lockedOffScheduled: false,
     modelDisclosureCategory: null,
@@ -108,6 +124,14 @@ export const SCHEDULED_CAPABILITY_META = {
   podcast: {
     defaultEnabled: PLUGIN_CAPABILITY_META.podcast.defaultScheduled,
     lockedOff: PLUGIN_CAPABILITY_META.podcast.lockedOffScheduled,
+  },
+  standup: {
+    defaultEnabled: PLUGIN_CAPABILITY_META.standup.defaultScheduled,
+    lockedOff: PLUGIN_CAPABILITY_META.standup.lockedOffScheduled,
+  },
+  music: {
+    defaultEnabled: PLUGIN_CAPABILITY_META.music.defaultScheduled,
+    lockedOff: PLUGIN_CAPABILITY_META.music.lockedOffScheduled,
   },
   visuals: {
     defaultEnabled: PLUGIN_CAPABILITY_META.visuals.defaultScheduled,

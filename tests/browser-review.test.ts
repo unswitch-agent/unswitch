@@ -9,6 +9,10 @@ import {
   reviewBrowserPress,
   reviewBrowserType,
 } from "../plugins/browser/review.ts";
+import { browserInstructions } from "../plugins/browser/manifest.ts";
+import { musicInstructions } from "../plugins/music/manifest.ts";
+import { podcastInstructions } from "../plugins/podcast/manifest.ts";
+import { standupInstructions } from "../plugins/standup/manifest.ts";
 import { registerBuiltInPlugins } from "../plugins/index.ts";
 import type { BrowserElementRef, BrowserSessionSnapshot } from "../server/broker/browser-authority.ts";
 import type { ToolContext } from "../server/core/tools.ts";
@@ -288,6 +292,31 @@ describe("Hosted Browser review policy & scheduled lockout", () => {
       const promptWithoutBrowser = buildSystemPrompt(state, LOCAL_USER, dummyChat, { always: [], relevant: [] });
       assert.match(promptWithoutBrowser, /Hosted Browser \(not enabled yet\)/);
       assert.match(promptWithoutBrowser, /recommend enabling Hosted Browser under Skills & Plugins/);
+
+      // Public web page reading must always prefer web_fetch first and never require Hosted Browser.
+      for (const promptText of [promptWithBrowser, promptWithoutBrowser]) {
+        assert.match(promptText, /ALWAYS use.*web_fetch.*never (?:use or )?require Hosted Browser/i);
+        assert.match(promptText, /interactive browsing|interactive website tasks/i);
+      }
+
+      const webFetch = tools.find((t) => t.name === "web_fetch");
+      const browserOpen = tools.find((t) => t.name === "browser_open");
+      assert.ok(webFetch, "web_fetch must be registered");
+      assert.ok(browserOpen, "browser_open must be registered when Hosted Browser is enabled");
+      assert.match(webFetch.description, /default tool for reading any public/i);
+      assert.match(webFetch.description, /before considering Hosted Browser/i);
+      assert.match(browserOpen.description, /ONLY when interactive browsing/i);
+      assert.match(browserOpen.description, /Do NOT use this just to read a public article/i);
+      assert.match(browserOpen.description, /use web_fetch instead/i);
+
+      const bInstr = browserInstructions();
+      assert.match(bInstr, /ALWAYS use `web_fetch`.*FIRST/i);
+      assert.match(bInstr, /do NOT use `browser_open` just to read a public URL/i);
+      assert.doesNotMatch(bInstr, /For ANY request to visit, open, navigate, or interact with a website/i);
+
+      for (const audioInstr of [standupInstructions(true), podcastInstructions("standard"), musicInstructions(true)]) {
+        assert.match(audioInstr, /read public links directly with web_fetch rather than Hosted Browser/i);
+      }
     } finally {
       if (prevBrowser === undefined) delete state.enabledExtensions.browser;
       else state.enabledExtensions.browser = prevBrowser;

@@ -70,6 +70,10 @@ describe("Built-in connector, plugin, schedule default, and ToolSpec uniformity"
 
     assert.equal(typeof SERVER_PLUGINS.podcast.disclosure?.isTrusted, "function");
     assert.equal(typeof SERVER_PLUGINS.podcast.disclosure?.applyTrust, "function");
+    assert.equal(typeof SERVER_PLUGINS.standup.disclosure?.isTrusted, "function");
+    assert.equal(typeof SERVER_PLUGINS.standup.disclosure?.applyTrust, "function");
+    assert.equal(typeof SERVER_PLUGINS.music.disclosure?.isTrusted, "function");
+    assert.equal(typeof SERVER_PLUGINS.music.disclosure?.applyTrust, "function");
     assert.equal(PLUGIN_CAPABILITY_META.garmin.externalDestination, true);
     assert.equal(PLUGIN_CAPABILITY_META.oura.externalDestination, true);
   });
@@ -120,6 +124,8 @@ describe("Built-in connector, plugin, schedule default, and ToolSpec uniformity"
 
     const pluginTools: ToolSpec[] = [
       ...(SERVER_PLUGINS.podcast.tools?.(pluginContextFor(LOCAL_USER, "podcast")) ?? []),
+      ...(SERVER_PLUGINS.standup.tools?.(pluginContextFor(LOCAL_USER, "standup")) ?? []),
+      ...(SERVER_PLUGINS.music.tools?.(pluginContextFor(LOCAL_USER, "music")) ?? []),
       ...(SERVER_PLUGINS.visuals.tools?.(pluginContextFor(LOCAL_USER, "visuals")) ?? []),
     ];
     assert.ok(pluginTools.length > 0);

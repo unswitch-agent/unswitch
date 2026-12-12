@@ -146,7 +146,7 @@ function slidesText(slides: readonly Slide[]): string {
 
 function artifactInspectableText(artifact: Artifact, rawBytes?: Buffer): string | undefined {
   if (artifact.kind === "audio" && artifact.audio?.transcript?.length) {
-    const text = artifact.audio.transcript.map(t => `${t.speaker}: ${t.text}`).join("\n\n").trim();
+    const text = artifact.audio.transcript.map(t => (t.speaker ? `${t.speaker}: ${t.text}` : t.text)).join("\n\n").trim();
     if (text) return text;
   }
   if (typeof artifact.markdown === "string" && artifact.markdown.trim()) return artifact.markdown.trim();

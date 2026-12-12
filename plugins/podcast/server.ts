@@ -13,7 +13,7 @@ import { optionalJsonObject } from "../../server/routes/validation.ts";
 import { removeAllAudio, removeAudio } from "../../server/store/audio.ts";
 import { emit, LOCAL_USER, newId, user } from "../../server/store/db.ts";
 import { LOCAL_SYNTHESIS } from "../../server/voice/config.mjs";
-import { clearElevenLabsCache, elevenLabsEnrollment, isElevenLabsDisclosureTrusted, withElevenLabsEnrollment } from "../../server/voice/elevenlabs.ts";
+import { clearElevenLabsCache, elevenLabsEnrollment, isElevenLabsDisclosureTrusted, syncElevenLabsStatusFromBroker, withElevenLabsEnrollment } from "../../server/voice/elevenlabs.ts";
 import { pieces, recordWithElevenLabs } from "./elevenlabs.ts";
 import { detectPodcastLocale, prepareScript, recordPodcastLocally } from "./local.ts";
 import { PODCAST_MANIFEST, podcastInstructions } from "./manifest.ts";
@@ -91,6 +91,9 @@ function buildElevenLabsCard(args: Record<string, unknown>, defaultLocale: strin
 
 export const podcastPlugin: BuiltInHarnessPlugin = {
   manifest: PODCAST_MANIFEST,
+  onBrokerReady: async () => {
+    await syncElevenLabsStatusFromBroker();
+  },
 
   instructions: (ctx) => LOCAL_SYNTHESIS || currentQuality(ctx) === "hyper" ? podcastInstructions(currentQuality(ctx)) : "Podcast recording is off. Users can enable ElevenLabs in Podcast settings.",
 
@@ -263,8 +266,8 @@ export const podcastPlugin: BuiltInHarnessPlugin = {
     return router;
   },
 
-  onReset: () => {
+  onReset: ({ forgetKeys }) => {
     removeAllAudio();
-    clearElevenLabsCache();
+    clearElevenLabsCache({ forgetKey: forgetKeys });
   },
 };

@@ -1,0 +1,19 @@
+{
+  "name": "Comédia Stand-up",
+  "description": "Transforma qualquer tema, documento ou resumo em um show de stand-up gravado com ElevenLabs.",
+  "category": "Áudio",
+  "tags": ["standup", "comedia", "humor", "audio", "elevenlabs"],
+  "about": "Transforma notas, artigos ou atualizações diárias em um show de stand-up comedy usando sua chave compartilhada da ElevenLabs.",
+  "does": [
+    "Lê texto colado, arquivos anexados, pastas compartilhadas ou apps permitidos.",
+    "Escreve um roteiro de stand-up afiado, limpo e rico em conteúdo com base nas suas fontes.",
+    "Usa marcações expressivas do ElevenLabs v4 para ritmo cômico e reações naturais.",
+    "Gera áudio MP3 reproduzível e baixável junto com o roteiro."
+  ],
+  "examples": [
+    "Transforme este artigo em um show de stand-up comedy",
+    "Faça um show de stand-up sobre meus e-mails não lidos",
+    "Crie uma apresentação de stand-up de 3 minutos sobre estas notas de projeto"
+  ],
+  "adds": "Permite gravar apresentações de stand-up comedy usando sua chave compartilhada da ElevenLabs."
+}

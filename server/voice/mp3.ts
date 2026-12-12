@@ -79,3 +79,27 @@ export function convertWavToMp3(wavBytes: Uint8Array, kbps = MP3_DEFAULT_KBPS): 
   const { samples, sampleRate } = decodeWav(wavBytes, { maxFrames: MAX_PODCAST_WAV_FRAMES });
   return encodeMp3(samples, sampleRate, kbps);
 }
+
+/** Strips a leading ID3v2 header and trailing 128-byte ID3v1 tag so concatenated MP3 segments stay clean. */
+export function stripId3Tags(data: Buffer): Buffer {
+  let start = 0;
+  if (data.length > 10 && data.subarray(0, 3).toString("latin1") === "ID3") {
+    const b5 = data[5] ?? 0;
+    const b6 = data[6] ?? 0;
+    const b7 = data[7] ?? 0;
+    const b8 = data[8] ?? 0;
+    const b9 = data[9] ?? 0;
+    // Reject invalid synchsafe bytes (MSB must be 0 in ID3v2 size header).
+    if (((b6 | b7 | b8 | b9) & 0x80) === 0) {
+      const size = ((b6 & 0x7f) << 21) | ((b7 & 0x7f) << 14) | ((b8 & 0x7f) << 7) | (b9 & 0x7f);
+      const footer = (b5 & 0x10) !== 0 ? 10 : 0;
+      const offset = 10 + size + footer;
+      if (offset <= data.length) start = offset;
+    }
+  }
+  let end = data.length;
+  if (end - start >= 128 && data[end - 128] === 0x54 && data[end - 127] === 0x41 && data[end - 126] === 0x47) {
+    end -= 128;
+  }
+  return start === 0 && end === data.length ? data : data.subarray(start, end);
+}

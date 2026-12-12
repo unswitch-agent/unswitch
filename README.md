@@ -106,7 +106,7 @@ See [docs/connecting-apps.md](docs/connecting-apps.md) for app permissions, [doc
 ```text
 cli/            Cross-platform CLI wrapper (`unswitch`, `unswitch update`, `unswitch uninstall`)
 skills/         60 zero-code Markdown skills (+ locales/)
-plugins/        Code-backed plugins: podcast, visuals, fastforward, garmin, oura
+plugins/        Code-backed plugins: podcast, standup, music, visuals, fastforward, browser, garmin, oura
 shared/         Brand config, i18n, local model catalog, WAV encoder, shared types
 server/         Hono runtime on loopback (127.0.0.1 and ::1, bound by the broker), Vault Broker,
                 Gondolin VM guest, local-llm, voice, memory, disclosure, and egress workers
@@ -119,6 +119,7 @@ tests/          Automated unit and UI test suite (`npm test`)
 
 ## Documentation
 
+- [Release Notes](RELEASE_NOTES.md) — Highlights and changes by version
 - [Security Policy & Model](SECURITY.md) — Privacy principles, process isolation, vault encryption, and reporting
 - [Architecture Overview](docs/architecture.md) — Processes, trust boundaries, tool gate, and storage
 - [Connecting Apps & Custom MCP](docs/connecting-apps.md) — OAuth, direct connections, shared folders, and schedules

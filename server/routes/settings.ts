@@ -304,7 +304,7 @@ settingsRoutes.post("/reset", async (c) => {
       await clearAllDirectSecretsAsync();
       // state.mcpServers is wiped by resetUser below, so remove saved MCP endpoint/token secrets consistently.
       await disconnectAllMcp(uid, true);
-      clearElevenLabsCache();
+      clearElevenLabsCache({ forgetKey: forgetKeys });
 
       if (forgetKeys) {
         await getBrokerClient().call("vault.clearAll", {});

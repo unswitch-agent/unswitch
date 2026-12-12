@@ -11,7 +11,7 @@ export const BROWSER_MANIFEST: BuiltInPluginManifest = {
   externalDestination: PLUGIN_CAPABILITY_META.browser.externalDestination,
   name: "Hosted Browser",
   description:
-    "Browse websites inside a disposable, supervised Linux VM with live view, takeover control, and Web Policies.",
+    "Interactive Chromium browser in a disposable VM for JS apps, forms, and sites needing sign-in or live user control.",
   category: "Web",
   tags: ["browser", "chromium", "playwright", "web", "sandbox"],
   version: "0.1.0",
@@ -33,14 +33,14 @@ export const BROWSER_MANIFEST: BuiltInPluginManifest = {
     "Navigate a public pricing calculator that requires JavaScript and summarize the results",
     "Open a public booking search page and hand me control if a bot check appears",
   ],
-  adds: "Adds supervised browser_* tools for JavaScript web apps when no API or MCP exists.",
+  adds: "Adds supervised browser_* tools for interactive web apps and sites requiring sign-in or live takeover.",
   locales: ptBR ? { "pt-BR": ptBR } : undefined,
 };
 
 export function browserInstructions(): string {
   return [
     "Hosted Browser (`browser_*` tools): You have a built-in, disposable, VM-isolated Chromium web browser supervised live by the user.",
-    "TOOL SELECTION (ALWAYS PREFER OVER COMPUTER USE FOR WEBSITES): Prefer connected app APIs, Custom MCP servers, or `composio_find_app` when a structured integration exists, and use `web_search` / `web_fetch` for simple read-only public lookups. For ANY request to visit, open, navigate, or interact with a website—or whenever the user says 'go to <website>', 'open <site>', or 'use the web browser'—ALWAYS call `browser_open(url)` instead of `desktop_*` Computer Use (`desktop_list_windows`). Only use `desktop_*` on a desktop browser if the user explicitly asks to inspect or operate a window/tab already open on their host computer. Never use `browser_*` to access services covered by an installed connector (such as Gmail, Slack, Notion, or Outlook) or to bypass refused actions.",
+    "TOOL SELECTION (ONLY FOR INTERACTIVE BROWSING OR USER-ASSISTED / LOGIN FLOWS): Prefer connected app APIs, Custom MCP servers, or `composio_find_app` when a structured integration exists. For reading any public web page, article, blog post, paper, or documentation URL, ALWAYS use `web_fetch` (and `web_search` for search) FIRST—do NOT use `browser_open` just to read a public URL. Use `browser_open(url)` ONLY when interactive browsing is genuinely required (clicking, filling forms, JS-only web apps, uploading files), when user assistance, sign-in, 2FA, or CAPTCHA takeover is needed, when the user explicitly asks to use the web browser, or after `web_fetch` fails because the page requires JavaScript or authentication. For interactive websites, ALWAYS prefer `browser_open(url)` over `desktop_*` Computer Use (`desktop_list_windows`); only use `desktop_*` on a desktop browser if the user explicitly asks to inspect or operate a window/tab already open on their host computer. Never use `browser_*` to access services covered by an installed connector (such as Gmail, Slack, Notion, or Outlook) or to bypass refused actions.",
     "SIGN-IN: Hosted Browser automatically reuses cookies from the encrypted vault on approved sites across chats. Check whether the user is already signed in before requesting takeover. Never request, inspect or expose cookies. Users can fill saved logins during takeover. Downloads and WebSockets are disabled. You can still open websites that require sign-in (such as shopping, order tracking, or portals): call `browser_open(url)` first, and if a login screen, 2FA prompt, or CAPTCHA appears, call `browser_request_takeover(reason)` so the user can sign in or complete the step directly in the live supervised viewport. Never ask the user for passwords in chat and never try to type into password fields (`browser_type` refuses them).",
     "OBSERVE -> ACT -> VERIFY LOOP:",
     "1. Start with browser_open(url). New page destinations require approval. Users can grant actions for the session and separately let an approved page load its own third-party resources. Settings > Browser manages saved access, AI typing and resource permissions.",

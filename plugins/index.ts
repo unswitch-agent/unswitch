@@ -6,12 +6,16 @@ import { registerPlugin, type BuiltInHarnessPlugin } from "../server/core/plugin
 import { browserPlugin } from "./browser/server.ts";
 import { fastForwardPlugin } from "./fastforward/server.ts";
 import { garminPlugin } from "./garmin/server.ts";
+import { musicPlugin } from "./music/server.ts";
 import { ouraPlugin } from "./oura/server.ts";
 import { podcastPlugin } from "./podcast/server.ts";
+import { standupPlugin } from "./standup/server.ts";
 import { visualsPlugin } from "./visuals/server.ts";
 
 export const SERVER_PLUGINS = {
   podcast: podcastPlugin,
+  standup: standupPlugin,
+  music: musicPlugin,
   visuals: visualsPlugin,
   fastforward: fastForwardPlugin,
   browser: browserPlugin,

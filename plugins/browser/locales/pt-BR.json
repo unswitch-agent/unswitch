@@ -1,6 +1,6 @@
 {
   "name": "Navegador Isolado",
-  "description": "Navegue em sites em uma VM Linux descartável com visualização ao vivo, controle manual e Políticas da Web.",
+  "description": "Navegador Chromium em VM descartável para sites interativos, formulários e páginas que exigem login ou controle manual.",
   "category": "Web",
   "about": "O navegador salva cookies no cofre criptografado para manter logins em sites aprovados. Gerencie em Configurações → Navegador.",
   "does": [
@@ -15,5 +15,5 @@
     "Navegue em uma calculadora pública em JavaScript e resuma os resultados",
     "Abra uma busca pública e passe o controle para mim se aparecer uma verificação de robô"
   ],
-  "adds": "Adiciona ferramentas browser_* supervisionadas para sites interativos sem API ou MCP."
+  "adds": "Adiciona ferramentas browser_* para sites interativos e páginas que exigem login ou controle manual."
 }

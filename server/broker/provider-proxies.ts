@@ -545,7 +545,7 @@ export class ProviderProxies {
     signal: AbortSignal,
   ) {
     const rawTimeout = typeof params.timeoutMs === "number" && Number.isFinite(params.timeoutMs) ? params.timeoutMs : 45_000;
-    const timeoutMs = Math.min(Math.max(Math.round(rawTimeout), 5_000), 120_000);
+    const timeoutMs = Math.min(Math.max(Math.round(rawTimeout), 5_000), 300_000);
     signal = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
     if (typeof params.body === "string" && Buffer.byteLength(params.body) > 256 * 1024) throw new Error("Speech request is too large.");
     let baseRoot = `${PINNED_ORIGINS.elevenlabs[0]}/v1`;
@@ -583,12 +583,16 @@ export class ProviderProxies {
     const relPath = basePathname ? targetUrl.pathname.slice(basePathname.length) : targetUrl.pathname;
     const allowedRoute =
       (method === "GET" && relPath === "/voices") ||
-      (method === "POST" && /^\/text-to-speech\/[A-Za-z0-9_-]{1,128}(\/stream)?$/.test(relPath));
+      (method === "POST" && /^\/text-to-speech\/[A-Za-z0-9_-]{1,128}(\/stream)?$/.test(relPath)) ||
+      (method === "POST" && (relPath === "/text-to-dialogue" || relPath === "/music"));
     if (!allowedRoute) {
       throw new Error(`Broker refused disallowed ElevenLabs endpoint: ${method} ${relPath}`);
     }
     if (rawOverride && method === "POST") {
-      // An unsaved key override is only permitted for short key-verification probes, never arbitrary speech content.
+      // An unsaved key override is only permitted for short text-to-speech verification probes, never dialogue/music or arbitrary speech content.
+      if (!/^\/text-to-speech\/[A-Za-z0-9_-]{1,128}$/.test(relPath)) {
+        throw new Error("ElevenLabs key overrides are limited to short verification checks.");
+      }
       let probeText = "";
       try {
         const parsed = typeof params.body === "string" ? JSON.parse(params.body) as { text?: unknown } : null;
