@@ -115,13 +115,27 @@ mkdir -p "$STAGE" "$RES/runtime" "$APP/Contents/MacOS"
 # ---------- The runtime's code and its dependencies ----------
 
 step "Staging the runtime"
+# The browser assembler uses the pinned guest revision. Include its complete set
+# of source inputs so the runtime can verify the guest manifest at launch.
+guest_inputs="$("$NODE_BIN" --input-type=module -e '
+  import { BUILD_SOURCE_INPUTS } from "./server/guest/build-inputs.mjs";
+  for (const file of BUILD_SOURCE_INPUTS) if (file.startsWith("packaging/guest/")) console.log(file);
+')"
+runtime_assets=(
+  packaging/browser-guest/browser-launcher.py packaging/browser-guest/browser-proxy-bridge.mjs
+  packaging/browser-guest/browser-worker.mjs packaging/browser-guest/THIRD_PARTY_NOTICES.txt
+)
+while IFS= read -r input; do
+  runtime_assets+=("$input")
+done <<< "$guest_inputs"
 source_revision=local-build
 if git rev-parse --verify HEAD >/dev/null 2>&1; then source_revision="$(git rev-parse HEAD)"; fi
 if [ -n "${SIGN_IDENTITY:-}${INSTALLER_IDENTITY:-}" ]; then
   [ "$source_revision" != local-build ] && [ -z "$(git status --porcelain)" ] || die "Build a signed package from a clean Git checkout."
-  git archive HEAD -- server shared skills plugins LICENSE package.json package-lock.json | tar -xf - -C "$STAGE"
+  git archive HEAD -- server shared skills plugins LICENSE package.json package-lock.json "${runtime_assets[@]}" | tar -xf - -C "$STAGE"
 else
-  rsync -a --exclude=/guest/build/ --exclude=/disclosure/build/ --exclude=/local-llm/build/ server/ "$STAGE/server/"
+  tar -cf - "${runtime_assets[@]}" | tar -xf - -C "$STAGE"
+  rsync -a --exclude=/guest/build/ --exclude=/guest/build-browser/ --exclude=/disclosure/build/ --exclude=/local-llm/build/ server/ "$STAGE/server/"
   cp -R shared skills plugins LICENSE package.json package-lock.json "$STAGE/"
 fi
 build_model_helper() {
@@ -193,6 +207,10 @@ for excluded in kokoro-js phonemizer; do
 done
 
 step "Removing what the app does not use"
+# The browser needs Gondolin's image builder. Both guests run on the bundled QEMU,
+# so omit the optional macOS 15-only krun runner before generating the inventory.
+rm -rf "$STAGE/node_modules/@earendil-works/gondolin-krun-runner-darwin-arm64"
+rm -f "$STAGE/node_modules/.bin/gondolin-krun-runner"
 # onnxruntime-node ships binaries for every system: keep macOS arm64 only.
 while IFS= read -r -d '' dir; do
   case "$dir" in
@@ -205,9 +223,17 @@ find "$STAGE/node_modules" -type f -name '*.map' -delete
 # What is left over from compiling better-sqlite3, when it was built here instead of downloaded.
 rm -rf "$STAGE/node_modules/better-sqlite3/build/Release/obj" "$STAGE/node_modules/better-sqlite3/build/Release/obj.target" "$STAGE/node_modules/better-sqlite3/build/Release/.deps"
 # Nothing personal may be shipped.
-for unwanted in .env .data .claude src packaging; do
+for unwanted in .env .data .claude src; do
   [ ! -e "$STAGE/$unwanted" ] || die "$unwanted must not be inside the app."
 done
+
+# Only the guest verification and browser runtime assets belong here. Reject missing files, links and extra build inputs.
+for asset in "${runtime_assets[@]}"; do
+  [ -f "$STAGE/$asset" ] && [ ! -L "$STAGE/$asset" ] || die "Missing or invalid guest asset: $asset"
+done
+expected="$(printf '%s\n' "${runtime_assets[@]}" | LC_ALL=C sort)"
+actual="$(cd "$STAGE" && find packaging ! -type d -print | LC_ALL=C sort)"
+[ "$actual" = "$expected" ] || die "Unexpected files in the app's packaging directory."
 
 step "Recording the production dependency inventory"
 (cd "$STAGE" && npm pkg delete devDependencies && npm sbom --sbom-format=spdx --omit=dev) > "$RES/licenses/npm.spdx.json"
@@ -302,6 +328,9 @@ step "Checking the native modules with the bundled Node"
 run_staged_node -- --input-type=module -e '
     import { createRequire } from "node:module";
     const require = createRequire(process.cwd() + "/");
+    await import("./packaging/guest/alpine-verify.mjs");
+    require.resolve("./node_modules/@earendil-works/gondolin/dist/bin/gondolin.js");
+    require.resolve("playwright-core/package.json");
     const Database = require("better-sqlite3");
     const db = new Database(":memory:");
     db.exec("create table t (n integer); insert into t values (41), (1)");
