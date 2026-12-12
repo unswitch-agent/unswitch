@@ -13,6 +13,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import zlib from "node:zlib";
+import sharp from "sharp";
 import { registerModelProvider, type ModelProviderAdapter, type TurnRequest } from "../server/core/providers.ts";
 import { extractPdfText, MAX_PDF_EXTRACT_BYTES } from "../server/documents/pdf.ts";
 import { renderOffice } from "../server/documents/render.ts";
@@ -226,6 +227,18 @@ describe("Sandboxed PDF reading (document-worker, chat attachments, read_chat_fi
     assert.equal(page1Only.truncated, true, "stopping before final page marks truncated:true");
     assert.equal(page1Only.endPage, 1);
 
+    // Scan an embedded image with no text layer in the same confined process as PDF.js.
+    const jpeg = await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="160"><rect width="100%" height="100%" fill="white"/><text x="40" y="110" font-size="80">INVOICE 1234</text></svg>')).jpeg().toBuffer();
+    const draw = "q 400 0 0 80 0 0 cm /Im1 Do Q";
+    const imagePdf = assemblePdf([
+      "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 80] /Resources << /XObject << /Im1 5 0 R >> >> /Contents 4 0 R >>",
+      `<< /Length ${draw.length} >>\nstream\n${draw}\nendstream`,
+      `<< /Type /XObject /Subtype /Image /Width 800 /Height 160 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>\nstream\n${jpeg.toString("latin1")}\nendstream`,
+    ]);
+    const recognized = await extractPdfText(imagePdf, { ocr: true });
+    assert.ok(recognized.ok, JSON.stringify(recognized));
+    assert.match(recognized.text, /Offline OCR[\s\S]*INVOICE 1234/i);
     // 3. Scanned / image-only PDF reports noText:true cleanly.
     const scanned = await extractPdfText(buildScannedPdf());
     assert.equal(scanned.ok, true, JSON.stringify(scanned));

@@ -3,6 +3,7 @@ import path from "node:path";
 import { arr, int, obj, opt, str } from "@earendil-works/pi-schema";
 import { OFFICE_MIME, officeFormat } from "../../shared/office.ts";
 import type { FolderGrant, SourceId } from "../../shared/types.ts";
+import { attachmentText } from "../documents/attachment.ts";
 import { extractPdfText, MAX_PDF_EXTRACT_BYTES, pdfPaginationHint } from "../documents/pdf.ts";
 import { chatFile, readChatFile } from "../store/chat-files.ts";
 import { formatBytes } from "../../shared/format.ts";
@@ -340,7 +341,7 @@ export function buildFolderTools(adapter: FolderToolsAdapter): ToolSpec[] {
       run: async (a, ctx, signal) => {
         const sched = { scheduled: ctx.scheduled };
         const { path: targetPath, grants } = adapter.resolveRead(ctx.userId, a.path, a, "read", sched);
-        if (targetPath && path.extname(targetPath).toLowerCase() === ".pdf") {
+        if (targetPath && /\.(pdf|docx|xlsx|pptx|png|jpe?g)$/i.test(targetPath)) {
           const CHUNK_BYTES = 4 * 1024 * 1024;
           const chunks: Buffer[] = [];
           let offset = 0;
@@ -351,7 +352,7 @@ export function buildFolderTools(adapter: FolderToolsAdapter): ToolSpec[] {
             signal?.throwIfAborted();
             const part = await fileRequest<{ path: string; size: number; stamp: string; offset: number; base64: string }>(
               grants,
-              "readPdfChunk",
+              "readDocumentChunk",
               { path: targetPath, offset, length: CHUNK_BYTES, ...(stamp ? { stamp } : {}) },
               undefined,
               undefined,
@@ -365,10 +366,15 @@ export function buildFolderTools(adapter: FolderToolsAdapter): ToolSpec[] {
             offset += buf.length;
             if (offset >= totalSize || buf.length === 0 || offset > MAX_PDF_EXTRACT_BYTES) break;
           }
-          const pdfBytes = Buffer.concat(chunks);
+          const documentBytes = Buffer.concat(chunks);
+          if (path.extname(targetPath).toLowerCase() !== ".pdf") {
+            const text = await attachmentText({ name: canonicalPath }, documentBytes, {}, signal);
+            adapter.afterRun?.(ctx.userId);
+            return formatFileRead({ path: canonicalPath, text, size: totalSize, truncated: false }, adapter.showTruncatedInSummary);
+          }
           const startPage = typeof a.start_page === "number" ? a.start_page : undefined;
           const endPage = typeof a.end_page === "number" ? a.end_page : undefined;
-          const extracted = await extractPdfText(pdfBytes, { startPage, endPage, maxChars: 120_000 }, signal);
+          const extracted = await extractPdfText(documentBytes, { startPage, endPage, maxChars: 120_000, ocr: true }, signal);
           adapter.afterRun?.(ctx.userId);
           if (!extracted.ok) {
             return { isError: true, text: `Could not read ${canonicalPath}: ${extracted.error}`, summary: `Could not read ${path.basename(canonicalPath)}` };
@@ -649,7 +655,7 @@ const CORE_LOCAL_TOOLS = buildFolderTools({
   descriptions: {
     list: "List the user's shared folders (when path is omitted) or the files and folders inside a shared folder.",
     search: "Search the user's shared folders on this computer by file name and, for text files, by content. Returns absolute paths.",
-    read: "Read a text or PDF file from one of the user's shared folders on this computer. Use an absolute path. Supports start_page and end_page for PDFs.",
+    read: "Read text, PDF, DOCX, XLSX, PPTX or JPEG/PNG (offline OCR) from one of the user's shared folders on this computer. Use an absolute path. Supports start_page and end_page for PDFs.",
     edit: "Update part of an existing text file in a folder the user shared for changes using targeted search-and-replace edits. Always prefer this over files_write when updating an existing file (such as a large note or to-do list) so the rest of the file stays untouched. The user reviews the diff before it is saved. Fails in folders shared for reading only.",
     write: "Create a new text file, or completely replace a small text file, in a folder the user shared for changes. To update an existing file, prefer files_edit instead of creating a separate companion file or rewriting the whole file. The user reviews the file before it is saved. Fails in folders shared for reading only.",
   },

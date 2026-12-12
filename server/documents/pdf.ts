@@ -19,6 +19,7 @@ export type PdfExtractionResult =
       endPage: number;
       text: string;
       truncated: boolean;
+      scanned?: boolean;
       noText: boolean;
     }
   | {
@@ -31,6 +32,7 @@ export interface PdfExtractOptions {
   startPage?: number;
   endPage?: number;
   maxChars?: number;
+  ocr?: boolean;
 }
 
 /** True when a file name or MIME type identifies a PDF document. */
@@ -72,6 +74,7 @@ export async function extractPdfText(
     return await runDocumentWorker<PdfExtractionResult>({
       payload: {
         op: "extract-pdf",
+        ocr: opts.ocr === true,
         base64: bytes.toString("base64"),
         ...(opts.startPage !== undefined ? { startPage: opts.startPage } : {}),
         ...(opts.endPage !== undefined ? { endPage: opts.endPage } : {}),

@@ -14,7 +14,7 @@ Scheduled tasks use the same permission checks as interactive chats, plus an ext
 | **Website reading** / *Leitura de sites* | **On** | Read-only GET of public pages using saved site/domain rules under **Built-in connectors**. Unapproved URLs stop unattended runs. |
 | **Shared folders** / *Pastas compartilhadas* | **On** | Reads/writes inside shared folders according to each folder's permission (**Read only**, **Ask me before each change**, or **Allow changes without asking**). |
 | **Notes** / *Notas* | **On** | Read, search, and create/edit non-executable Notes in the configured Notes workspace. |
-| **Documents** / *Documentos* | **On** | Creates downloadable Word, PDF, Excel, PowerPoint, and image artifacts, and reads text from attached/downloaded chat PDFs and text files inside the offline sandboxed document worker. |
+| **Documents** / *Documentos* | **On** | Creates downloadable Word, PDF, Excel, PowerPoint, and image artifacts, and reads text from chat files, shared folders and iCloud Drive files. PDFs, Office documents and image OCR run in the offline sandboxed document worker. |
 | **Skills catalog** / *Catálogo de habilidades* | **On** | Allows `search_skills` and `load_skill` for ready, schedule-eligible skills and plugins. |
 | **Memory** / *Memória* | **On** | Reads/searches saved memories in scheduled runs (automatic post-turn memory extraction and in-chat memory suggestions stay off in schedules). |
 | **Code execution** / *Execução de código* | **On** | Runs sandboxed Python/code inside the isolated Linux guest VM. |

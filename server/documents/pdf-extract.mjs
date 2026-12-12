@@ -167,6 +167,7 @@ export async function extractPdfTextFromBytes(bytes, opts = {}) {
       useWorkerFetch: false,
       useWasm: false,
       enableXfa: false,
+      maxImageSize: 16_000_000,
       disableAutoFetch: true,
       disableRange: true,
       disableStream: true,
@@ -205,6 +206,7 @@ export async function extractPdfTextFromBytes(bytes, opts = {}) {
     let lastPageIncluded = reqStart - 1;
     let truncated = reqEnd < pageCount;
     let hasAnyText = false;
+    let scanned = 0;
 
     for (let pageNum = reqStart; pageNum <= reqEnd; pageNum++) {
       const page = await doc.getPage(pageNum);
@@ -212,6 +214,16 @@ export async function extractPdfTextFromBytes(bytes, opts = {}) {
       try {
         const tc = await page.getTextContent({ includeMarkedContent: false });
         pageText = formatPageItems(tc.items);
+        if (!pageText && opts.ocr) {
+          if (++scanned > 4) { truncated = true; break; }
+          try {
+            const { scannedPage } = await import("./recognize.mjs");
+            pageText = await scannedPage(doc, page);
+          } catch {
+            // Keep readable pages even when an embedded image cannot be rendered or recognized.
+            pageText = "";
+          }
+        }
       } finally {
         page.cleanup();
       }
@@ -243,6 +255,7 @@ export async function extractPdfTextFromBytes(bytes, opts = {}) {
       text: hasAnyText ? sections.join("\n\n") : "",
       truncated,
       noText: !hasAnyText,
+      scanned: scanned > 0,
     };
   } catch (err) {
     return classifyPdfError(err);

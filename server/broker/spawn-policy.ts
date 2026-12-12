@@ -172,7 +172,8 @@ export function sanitizeSpawnProfile(raw: unknown, ctx: SpawnPolicyContext): App
     case "document-worker": return {
       kind: "document-worker",
       workerPath: DOCUMENT_WORKER,
-      env: { PATH: "/usr/bin:/bin", LANG: "C" },
+      // PDF.js canvas must never probe the user home directory or load system fonts.
+      env: { PATH: "/usr/bin:/bin", LANG: "C", DISABLE_SYSTEM_FONTS_LOAD: "1" },
     };
     case "file-worker": {
       if (request.builtinNotes === true) {

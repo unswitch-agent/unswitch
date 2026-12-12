@@ -287,6 +287,10 @@ This application bundles open-source components whose full licenses and notices 
   https://huggingface.co/unsloth/Qwen3-30B-A3B-GGUF
 - Vercel agent-desktop v1.4.0 desktop accessibility CLI (Apache-2.0, installed by installer scripts): Apache-2.0
   https://github.com/vercel-labs/agent-desktop
+- Tesseract.js Core (Apache-2.0) — https://github.com/naptha/tesseract.js-core
+- English and Portuguese OCR data (Apache-2.0, npm wrappers under MIT) — https://github.com/tesseract-ocr/tessdata_best and https://github.com/naptha/tessdata
+- JSZip (MIT) — https://github.com/Stuk/jszip
+- @napi-rs/canvas (MIT) — https://github.com/Brooooooklyn/canvas
 - PDF.js (`pdfjs-dist`, Apache-2.0): https://github.com/mozilla/pdf.js
 - Built-in adapted skills (Apache-2.0 / MIT): see app/skills/THIRD_PARTY_NOTICES.md
 - @huggingface/transformers (Apache-2.0): Apache-2.0
@@ -307,8 +311,11 @@ run_staged_node -- --input-type=module -e '
     db.exec("create table t (n integer); insert into t values (41), (1)");
     if (db.prepare("select sum(n) as total from t").get().total !== 42) throw new Error("better-sqlite3 gave a wrong answer");
     db.close();
+    for (const lang of ["eng", "por"]) {
+      require.resolve("@tesseract.js-data/" + lang + "/4.0.0_best_int/" + lang + ".traineddata.gz");
+    }
     // Everything the runtime and its helper processes load, so a missing file shows up now and not in use.
-    for (const name of ["tsx/esm/api", "hono", "@hono/node-server", "onnxruntime-node", "sharp", "@huggingface/transformers", "@breezystack/lamejs"]) {
+    for (const name of ["tsx/esm/api", "jszip", "@napi-rs/canvas", "tesseract.js-core/tesseract-core-lstm.js", "hono", "@hono/node-server", "onnxruntime-node", "sharp", "@huggingface/transformers", "@breezystack/lamejs"]) {
       await import(name);
     }
     console.log("ok: better-sqlite3 and the other modules load under Node " + process.versions.node);

@@ -526,25 +526,25 @@ const ops = {
     }
   },
 
-  readPdfChunk({ path: target, offset = 0, length = 4 * 1024 * 1024, stamp }) {
-    const MAX_PDF_BYTES = 20 * 1024 * 1024;
+  readDocumentChunk({ path: target, offset = 0, length = 4 * 1024 * 1024, stamp }) {
+    const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024;
     const MAX_CHUNK_BYTES = 4 * 1024 * 1024;
     const file = check(target, "read");
-    if (path.extname(file).toLowerCase() !== ".pdf") throw new Error("Only PDF files can be read through readPdfChunk.");
+    if (!/\.(pdf|docx|xlsx|pptx|png|jpe?g)$/i.test(file)) throw new Error("Unsupported document type.");
     const fd = openReadNoFollow(file);
     try {
       const st = fs.fstatSync(fd, { bigint: true });
       if (st.isDirectory()) throw new Error("That is a folder, not a file. List it instead.");
       if (!st.isFile()) throw new Error("That is not an ordinary file, so it cannot be read.");
       const size = Number(st.size);
-      if (size > MAX_PDF_BYTES) throw new Error("This PDF exceeds the 20 MB text-extraction limit.");
+      if (size > MAX_DOCUMENT_BYTES) throw new Error("This document exceeds the 20 MB text-extraction limit.");
       const currentStamp = [st.dev, st.ino, st.ctimeNs].join("/");
-      if (typeof stamp === "string" && stamp && stamp !== currentStamp) throw new Error("The PDF file changed while being read.");
+      if (typeof stamp === "string" && stamp && stamp !== currentStamp) throw new Error("The document changed while being read.");
       const start = Number.isSafeInteger(offset) && offset >= 0 ? offset : 0;
       const reqLen = Number.isSafeInteger(length) && length > 0 ? Math.min(length, MAX_CHUNK_BYTES) : MAX_CHUNK_BYTES;
       const toRead = Math.min(reqLen, Math.max(0, size - start));
       const chunk = toRead > 0 ? readExact(fd, toRead, start) : Buffer.alloc(0);
-      if (start === 0 && !chunk.subarray(0, Math.min(chunk.length, 1024)).includes("%PDF-")) {
+      if (/\.pdf$/i.test(file) && start === 0 && !chunk.subarray(0, Math.min(chunk.length, 1024)).includes("%PDF-")) {
         throw new Error("This file does not appear to be a valid PDF document.");
       }
       return { path: file, size, stamp: currentStamp, offset: start, base64: chunk.toString("base64"), modified: Math.round(Number(st.mtimeMs)) };

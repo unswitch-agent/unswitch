@@ -42,8 +42,25 @@ attachJsonLineReader(
             startPage: msg.startPage,
             endPage: msg.endPage,
             maxChars: msg.maxChars,
+            ocr: msg.ocr === true,
           });
           reply({ ok: true, result });
+          return;
+        }
+        if (msg.op === "read-file") {
+          if (typeof msg.base64 !== "string" || msg.base64.length > MAX_PDF_BASE64_CHARS) throw new Error("File too large.");
+          const bytes = Buffer.from(msg.base64, "base64");
+          if (bytes.length > MAX_PDF_EXTRACT_BYTES) throw new Error("File too large.");
+          const limit = 180_000;
+          let text;
+          if (msg.format === "image") {
+            const { imageText } = await import("./recognize.mjs");
+            text = await imageText(bytes);
+          } else if (["docx", "xlsx", "pptx"].includes(msg.format)) {
+            const { officeText } = await import("./office-extract.mjs");
+            text = await officeText(bytes, msg.format, limit);
+          } else throw new Error("Unsupported format.");
+          reply({ ok: true, text: text.slice(0, limit), truncated: text.length > limit });
           return;
         }
         if (Buffer.byteLength(line, "utf8") > MAX_RENDER_FRAME_BYTES) {

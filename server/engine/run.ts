@@ -141,7 +141,7 @@ async function prepareAttachmentsForTurn(
       prepared.push({ ...a, note: "This attached PDF file is no longer available.", opaque: true });
       continue;
     }
-    const res = await extractPdfText(bytes, { maxChars: perPdfChars }, signal);
+    const res = await extractPdfText(bytes, { maxChars: perPdfChars, ocr: true }, signal);
     if (!res.ok) {
       prepared.push({ ...a, note: res.error, opaque: true });
       continue;
@@ -159,7 +159,7 @@ async function prepareAttachmentsForTurn(
       ...a,
       text: `${res.text}${hint}`,
       pagesLabel: res.pageCount > 1 ? `${res.startPage}-${res.endPage} of ${res.pageCount}` : "1",
-      opaque: res.truncated,
+      opaque: res.truncated || res.scanned,
     });
   }
   return prepared;

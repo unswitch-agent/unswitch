@@ -32,6 +32,7 @@ import {
   type RelationInput,
   validateMemoryMapPatch,
 } from "../memory/store.ts";
+import { attachmentFormat, attachmentText } from "../documents/attachment.ts";
 import { extractPdfText, hasPdfMagic, isPdfAttachment, pdfPaginationHint } from "../documents/pdf.ts";
 import { OFFICE_MIME, officeName, type OfficeFormat, type OfficeSource } from "../../shared/office.ts";
 import type { EntityType, PresentationMeta, PresentationThemeOverride, Slide } from "../../shared/types.ts";
@@ -303,7 +304,7 @@ export const TOOLS: ToolSpec[] = [
     readsUntrustedExternal: true,
     sources: () => ["attachment"],
     description:
-      "Read the text of a PDF or text file attached, uploaded, generated, or downloaded in this chat using its file_id (art_...). Supports start_page and end_page for multi-page PDFs. Scoped strictly to the current chat.",
+      "Read text from PDF, DOCX, XLSX, PPTX, JPEG/PNG (offline OCR) or text files attached, uploaded, generated, or downloaded in this chat using its file_id (art_...). Supports start_page and end_page for multi-page PDFs. Scoped strictly to the current chat.",
     parameters: obj({
       file_id: str({ description: "Exact file_id (art_...) of a file in this chat." }),
       start_page: opt(int({ description: "1-based starting page number for PDFs (default 1)." })),
@@ -316,7 +317,7 @@ export const TOOLS: ToolSpec[] = [
       if (isPdfAttachment(file.title, file.file?.mime) || hasPdfMagic(bytes)) {
         const startPage = typeof a.start_page === "number" ? a.start_page : undefined;
         const endPage = typeof a.end_page === "number" ? a.end_page : undefined;
-        const res = await extractPdfText(bytes, { startPage, endPage, maxChars: 120_000 }, signal);
+        const res = await extractPdfText(bytes, { startPage, endPage, maxChars: 120_000, ocr: true }, signal);
         if (!res.ok) {
           return { isError: true, text: `Could not read ${file.title}: ${res.error}`, summary: `Could not read ${file.title}` };
         }
@@ -338,6 +339,12 @@ export const TOOLS: ToolSpec[] = [
           text: wrapUntrusted("chat-file", `${file.title}${rangeLabel}\n\n${res.text}${hint}`, "a file attached in this chat"),
           summary: `Read ${file.title}${rangeLabel}`,
         };
+      }
+      const info = { name: file.title, mime: file.file?.mime };
+      const format = attachmentFormat(info);
+      if (format && format !== "text") {
+        const text = await attachmentText(info, bytes, {}, signal);
+        return { text: wrapUntrusted("chat-file", file.title + "\n\n" + text, "a file attached in this chat"), summary: "Read attachment" };
       }
       const probeLen = Math.min(bytes.length, 8192);
       for (let i = 0; i < probeLen; i++) {

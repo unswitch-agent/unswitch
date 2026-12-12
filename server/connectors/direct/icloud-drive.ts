@@ -99,7 +99,7 @@ export function buildICloudDriveTools(): ToolSpec[] {
     descriptions: {
       list: "List files and folders inside the user's connected iCloud Drive folder. Pass a relative path inside iCloud Drive (or omit for the root).",
       search: "Search files in the user's connected iCloud Drive by filename and text content.",
-      read: "Read a text or PDF file from the user's connected iCloud Drive folder. Supports start_page and end_page for PDFs.",
+      read: "Read text, PDF, DOCX, XLSX, PPTX or JPEG/PNG (offline OCR) from the user's connected iCloud Drive folder. Supports start_page and end_page for PDFs.",
       edit: "Apply targeted search-and-replace edits to an existing text file in iCloud Drive. Prefer this over icloud_drive_write for existing files.",
       write: "Create a new text file, or replace a small text file, in the user's connected iCloud Drive folder.",
     },
