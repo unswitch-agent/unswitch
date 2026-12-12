@@ -1826,7 +1826,7 @@ describe("Phase 3 S4, S12, and DD1 regressions", () => {
     const { EventEmitter } = await import("node:events");
     const { PassThrough } = await import("node:stream");
     const { Hono } = await import("hono");
-    const { checkAgentDesktop, refreshDesktopLocation } = await import("../plugins/fastforward/core/agent-desktop-cli.ts");
+    const { checkAgentDesktop, locateAgentDesktop, refreshDesktopLocation } = await import("../plugins/fastforward/core/agent-desktop-cli.ts");
     const { fastForwardPlugin, computeSetupReady } = await import("../plugins/fastforward/server.ts");
     const { observerBridge } = await import("../plugins/fastforward/observer-bridge.ts");
     const { setHostCapabilities } = await import("../plugins/fastforward/settings.ts");
@@ -1840,6 +1840,7 @@ describe("Phase 3 S4, S12, and DD1 regressions", () => {
     assert.equal(await isMacAppAdHocSigned("/nonexistent/Unswitch.app"), false);
 
     let mockBinaryPath: string | null = "/opt/homebrew/bin/agent-desktop";
+    let locationError: Error | null = null;
     let accState: "granted" | "denied" = "denied";
     let computerUseSpawns = 0;
     const brokerCalls: Array<[string, Record<string, unknown>]> = [];
@@ -1848,7 +1849,10 @@ describe("Phase 3 S4, S12, and DD1 regressions", () => {
     const prevBroker = _setBrokerClientForTest({
       call: async (method: string, params: Record<string, unknown> = {}) => {
         brokerCalls.push([method, params]);
-        if (method === "agentDesktop.location") return mockBinaryPath;
+        if (method === "agentDesktop.location") {
+          if (locationError) throw locationError;
+          return mockBinaryPath;
+        }
         if (method === "mac.appSigningStatus") return { adHocSigned: true };
         if (method === "mac.openWindow") return params.destination === "reveal-app";
         return null;
@@ -1933,6 +1937,20 @@ describe("Phase 3 S4, S12, and DD1 regressions", () => {
     assert.equal(missingCli.available, false);
     assert.equal(missingCli.status, "not-installed");
     assert.ok(missingCli.installCommand && missingCli.installCommand.length > 0);
+    await refreshDesktopLocation();
+
+    // 4b. Host bridge denial/errors fail closed to null without crashing startup or status checks.
+    mockBinaryPath = "/opt/homebrew/bin/agent-desktop";
+    await refreshDesktopLocation();
+    assert.equal(locateAgentDesktop(), "/opt/homebrew/bin/agent-desktop");
+    locationError = new Error("Host operations disabled during CI.");
+    await refreshDesktopLocation();
+    assert.equal(locateAgentDesktop(), null);
+    const deniedCli = await checkAgentDesktop();
+    assert.equal(deniedCli.installed, false);
+    assert.equal(deniedCli.status, "not-installed");
+    locationError = null;
+    mockBinaryPath = null;
     await refreshDesktopLocation();
 
     // 5. needsSetup & computeSetupReady track enabled features + permissions accurately.

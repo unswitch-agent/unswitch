@@ -51,7 +51,11 @@ test("protected checks retain full platform coverage and independent retry bound
   for (const name of ["test-macos", "package-macos"]) {
     assert.equal(jobs[name].needs, "guest-macos");
     assert.ok(jobs[name].steps.some(step => step.uses === "./.github/actions/restore-macos"));
-    assert.ok(jobs[name].steps.some(step => step.env?.UNSWITCH_CI_ALLOW_NO_HVF?.includes("inputs.release && '0'")));
+    assert.ok(
+      jobs[name].steps.some(step =>
+        step.env?.UNSWITCH_CI_ALLOW_NO_HVF?.includes("inputs.release && vars.UNSWITCH_RELEASE_MACOS_RUNNER && '0'"),
+      ),
+    );
   }
   for (const name of ["test-linux", "test-macos", "test-windows"]) {
     assert.ok(commands(name).includes("npm test"));

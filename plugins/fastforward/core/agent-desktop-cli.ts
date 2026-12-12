@@ -47,7 +47,12 @@ export async function setDesktopWindowOpacity(opacity: number): Promise<boolean>
 const MAX_AD_OUTPUT_BYTES = 16 * 1024 * 1024;
 let brokerHelperPath: string | null = null;
 export async function refreshDesktopLocation(): Promise<void> {
-  brokerHelperPath = await getBrokerClient().call<string | null>("agentDesktop.location");
+  try {
+    brokerHelperPath = await getBrokerClient().call<string | null>("agentDesktop.location");
+  } catch {
+    // Fail closed to unavailable when the broker or Windows host bridge declines or cannot probe agent-desktop.
+    brokerHelperPath = null;
+  }
 }
 
 /** Runtime-side lookup returning the broker-verified `agent-desktop` location. */

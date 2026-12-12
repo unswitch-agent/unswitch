@@ -263,12 +263,12 @@ jobs:
       - name: Boot the packaged guest and use the policy channel
         env:
           TSX_DISABLE_CACHE: "1"
-          UNSWITCH_CI_ALLOW_NO_HVF: ${{ inputs.release && '0' || '1' }}
+          UNSWITCH_CI_ALLOW_NO_HVF: ${{ inputs.release && vars.UNSWITCH_RELEASE_MACOS_RUNNER && '0' || '1' }}
         run: node --import tsx scripts/smoke-guest.mjs
       - name: Run the full test suite
         timeout-minutes: 25
         env:
-          UNSWITCH_CI_ALLOW_NO_HVF: ${{ inputs.release && '0' || '1' }}
+          UNSWITCH_CI_ALLOW_NO_HVF: ${{ inputs.release && vars.UNSWITCH_RELEASE_MACOS_RUNNER && '0' || '1' }}
         run: npm test
       - run: npm run build
       - name: Start the production runtime with kernel isolation
@@ -329,7 +329,7 @@ jobs:
         env:
           BUNDLE_VOICE_MODELS: "0"
           REUSE_PREBUILT_HELPERS: "1"
-          UNSWITCH_CI_ALLOW_NO_HVF: ${{ inputs.release && '0' || '1' }}
+          UNSWITCH_CI_ALLOW_NO_HVF: ${{ inputs.release && vars.UNSWITCH_RELEASE_MACOS_RUNNER && '0' || '1' }}
         run: |
           node packaging/qemu/verify-bundle.mjs packaging/qemu/build/qemu
           packaging/mac/build.sh
