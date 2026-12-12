@@ -172,6 +172,7 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       voice: /\*\*Voice\*\*/,
       appearance: /\*\*Appearance\*\*/,
       startup: /\*\*Startup\*\*/,
+      browser: /\*\*Browser\*\*/,
       privacy: /\*\*Privacy and security\*\*/,
       help: /\*\*Help\*\*/,
       advanced: /\*\*Advanced\*\*/,
@@ -188,6 +189,7 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       podcast: /Podcast/i,
       visuals: /Diagram|Visual/i,
       fastforward: /Computer Use & Fast-Forward/,
+      browser: /Hosted Browser/,
       garmin: /Garmin Connect/,
       oura: /Oura Ring/,
     };
@@ -222,6 +224,7 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       visuals: /Diagram|Visual/i,
       schedules: /Manage schedules/,
       desktop: /Computer Use/,
+      browser: /Hosted Browser/,
     };
     for (const schedId of BUILT_IN_SCHEDULE_IDS) {
       assert.match(

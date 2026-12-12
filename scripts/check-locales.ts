@@ -15,6 +15,7 @@ import { canonicalSkillCategory } from "../shared/skill-categories.ts";
 import { parseFrontmatter } from "../server/core/frontmatter.ts";
 import type { BuiltInPluginManifest } from "../server/core/plugins.ts";
 import { seedConnections } from "../server/store/seed.ts";
+import { BROWSER_MANIFEST } from "../plugins/browser/manifest.ts";
 import { FASTFORWARD_MANIFEST } from "../plugins/fastforward/manifest.ts";
 import { GARMIN_MANIFEST } from "../plugins/garmin/manifest.ts";
 import { OURA_MANIFEST } from "../plugins/oura/manifest.ts";
@@ -29,6 +30,7 @@ const PLUGIN_MANIFESTS: Record<PluginId, BuiltInPluginManifest> = {
   podcast: PODCAST_MANIFEST,
   visuals: VISUALS_MANIFEST,
   fastforward: FASTFORWARD_MANIFEST,
+  browser: BROWSER_MANIFEST,
   garmin: GARMIN_MANIFEST,
   oura: OURA_MANIFEST,
 };

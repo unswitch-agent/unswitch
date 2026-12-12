@@ -1,3 +1,4 @@
+import { browserSessionChoice } from "../../shared/browser-navigation.ts";
 // Chat CRUD, streaming message triggers, retries, stops, and approval decisions.
 
 import { Hono } from "hono";
@@ -209,7 +210,13 @@ chatRoutes.post("/chats/:id/decisions", async (c) => {
     return c.json({ error: "Saving a permanent permission requires clicking on screen." }, 400);
   }
   const displayedHash = typeof raw.displayedHash === "string" && /^[a-f0-9]{64}$/i.test(raw.displayedHash) ? raw.displayedHash.toLowerCase() : undefined;
+  const browserSession = browserSessionChoice(raw.browserSession);
+  if (raw.browserSession !== undefined && (!browserSession || via !== "click" || decision !== "approve")) {
+    await discardSignedBrokerAction(c);
+    return c.json({ error: "Choose session permissions on the approval card." }, 400);
+  }
   const body: DecisionBody = {
+    ...(browserSession ? { browserSession } : {}),
     ...(webPermissionKind ? { webPermissionKind } : {}),
     ...(displayedHash ? { displayedHash } : {}),
     partId,

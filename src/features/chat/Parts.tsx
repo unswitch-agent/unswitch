@@ -1,5 +1,5 @@
 import { accessLabel } from "@/features/connections/shared";
-import { disclosureDecision } from "@/lib/disclosureDecision";
+import { sendApproval } from "@/lib/disclosureDecision";
 import { acceptDecisionClick } from "@/lib/decisionGuard";
 import { ErrorBoundary } from "@/design/ErrorBoundary";
 import { AppIcon, ArtifactIcon } from "@/design/icons";
@@ -99,8 +99,8 @@ export function ApprovalCard({ part, chatId }: { part: ApprovalPart; chatId: str
   const decide = async (button: HTMLElement, decision: "approve" | "deny", focusComposer = false, choice = remember) => {
     if (busy !== null || !acceptDecisionClick(button, part.id)) return;
     setBusy(decision);
-    const ok = await attempt(async () => api.decide(chatId, { ...(decision === "approve" ? await disclosureDecision(part) : {}), partId: part.id, decision, via: "click", ...(decision === "approve" ? rememberApproval(choice) : {}) }));
-    if (!ok) setBusy(null);
+    const ok = await attempt(() => sendApproval(chatId, part, { decision, via: "click", ...(decision === "approve" ? rememberApproval(choice) : {}) }));
+    if (!ok || part.app === "browser") setBusy(null);
     if (focusComposer) document.getElementById("composer-input")?.focus();
   };
 

@@ -15,6 +15,6 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "exclude": ["server/disclosure/build", "server/local-llm/build", "server/guest/build"],
+  "exclude": ["server/disclosure/build", "server/local-llm/build", "server/guest/build", "server/guest/build-browser", "plugins/browser/useBrowserSession.ts", "plugins/browser/useBrowserView.ts"],
   "include": ["server", "shared", "plugins/**/*.ts", "scripts/**/*.ts"]
 }

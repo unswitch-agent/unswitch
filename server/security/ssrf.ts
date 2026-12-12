@@ -177,7 +177,7 @@ export function assertPublicHostLiteral(parsed: URL): LookupEntry | null {
 export async function assertSafePublicUrlWithPin(
   rawUrl: string,
   lookupFn: LookupFn = defaultDnsLookup,
-): Promise<{ url: URL; pinned: LookupEntry }> {
+): Promise<{ url: URL; pinned: LookupEntry; addresses: LookupEntry[] }> {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl.trim());
@@ -185,7 +185,7 @@ export async function assertSafePublicUrlWithPin(
     throw new Error("Invalid URL. Provide a full https:// or http:// web address.");
   }
   const literalPin = assertPublicHostLiteral(parsed);
-  if (literalPin) return { url: parsed, pinned: literalPin };
+  if (literalPin) return { url: parsed, pinned: literalPin, addresses: [literalPin] };
   const host = parsed.hostname.toLowerCase().replace(/\.+$/, "");
 
   let addresses: LookupEntry[];
@@ -201,5 +201,5 @@ export async function assertSafePublicUrlWithPin(
       throw new Error("Local or private network addresses cannot be fetched.");
     }
   }
-  return { url: parsed, pinned: firstAddress };
+  return { url: parsed, pinned: firstAddress, addresses };
 }

@@ -488,14 +488,14 @@ export const api = {
     ),
 
   createChat: (projectId?: string | null) => apiRequest<Chat>("POST", "/chats", { projectId }),
-  getChat: (id: string) => apiRequest<{ chat: Chat; messages: ChatMessage[] }>("GET", `/chats/${encodeURIComponent(id)}`),
+  getChat: (id: string, signal?: AbortSignal) => apiRequest<{ chat: Chat; messages: ChatMessage[] }>("GET", `/chats/${encodeURIComponent(id)}`, undefined, signal),
   patchChat: (id: string, patch: Partial<Pick<Chat, "title" | "projectId" | "model" | "thinkingEffort" | "pinned" | "memoryPaused">>) =>
     apiRequest<Chat>("PATCH", `/chats/${encodeURIComponent(id)}`, patch),
   deleteChat: (id: string) => apiRequest<{ ok: boolean; pluginCleanupFailed?: boolean }>("DELETE", `/chats/${encodeURIComponent(id)}`),
   send: (id: string, body: SendMessageBody) => apiRequest<{ ok: boolean }>("POST", `/chats/${encodeURIComponent(id)}/messages`, body),
   retry: (id: string) => apiRequest<{ ok: boolean }>("POST", `/chats/${encodeURIComponent(id)}/retry`),
   stop: (id: string) => apiRequest<{ ok: boolean }>("POST", `/chats/${encodeURIComponent(id)}/stop`),
-  decide: (id: string, body: DecisionBody) => apiRequest<{ ok: boolean }>("POST", `/chats/${encodeURIComponent(id)}/decisions`, body),
+  decide: (id: string, body: DecisionBody, signal?: AbortSignal) => apiRequest<{ ok: boolean }>("POST", `/chats/${encodeURIComponent(id)}/decisions`, body, signal),
   draftScheduleFromChat: (chatId: string, signal?: AbortSignal) =>
     apiRequest<ScheduleDraftResult>("POST", `/chats/${encodeURIComponent(chatId)}/schedule-draft`, {}, signal),
 

@@ -1,4 +1,4 @@
-import { disclosureDecision } from "@/lib/disclosureDecision";
+import { sendApproval } from "@/lib/disclosureDecision";
 import { toAttachment } from "@/lib/attachments";
 import { rememberApproval, type RememberChoice } from "@/lib/webApproval";
 import { clearDecisionAction, recordDecisionAction } from "@/lib/decisionGuard";
@@ -78,7 +78,7 @@ export function useVoiceSession(voiceFor: string) {
   const featureReview = useApp(s => s.featureReview);
   const approval = review?.approval ?? featureReview?.card;
   const setupOtherApp = useApp((s) => s.setupOtherApp);
-  const modalOpen = useApp((s) => Boolean(s.connectApp || s.modelDialog || s.paletteOpen || s.setupOtherApp));
+  const modalOpen = useApp((s) => Boolean(s.connectApp || s.modelDialog || s.paletteOpen || s.setupOtherApp || s.voiceSuspendedByPlugin));
   const [dismissedLinkId, setDismissedLinkId] = useState<string | null>(null);
   const prevSetupOtherRef = useRef<{ id: string } | null>(null);
   const [mediaPlaying, setMediaPlaying] = useState(false);
@@ -269,7 +269,7 @@ export function useVoiceSession(voiceFor: string) {
         return;
       }
       if (!chatId) return;
-      await api.decide(chatId, { ...(choice === "approve" ? await disclosureDecision(approval) : {}), partId: approval.id, decision: choice, via, ...permanent });
+      await sendApproval(chatId, approval, { decision: choice, via, ...permanent });
     } catch (err) {
       if (submitting.current !== approval.id || !alive.current) return;
       clearDecisionAction(approval.id);

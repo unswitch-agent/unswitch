@@ -144,12 +144,21 @@ it("renders interactive remember controls on every RememberOffer kind (including
     label: "Mercury MCP",
   });
 
-  // Cover EVERY single one of the 8 RememberOffer kinds + canonical one-time cards!
+  // Cover EVERY single one of the 9 RememberOffer kinds + canonical one-time cards!
   const rememberCases = [
     { label: "live 7-step Gmail batch (standing)", part: liveStandingBatchCard, expectedKind: "standing" },
     { label: "live 7-step Gmail batch (disclosure-trust)", part: liveDisclosureBatchCard, expectedKind: "disclosure-trust" },
     { label: "live 3-step Mercury MCP cross-source batch (other-app disclosure-trust)", part: liveMercuryCrossBatchCard, expectedKind: "disclosure-trust" },
     { label: "live Gmail TRASH batch (sensitive)", part: liveSensitiveBatchCard, expectedKind: "sensitive" },
+    {
+      label: "browser-site typing",
+      expectedKind: "browser-site",
+      part: {
+        type: "approval", id: "card-browser-site", app: "browser", kind: "send", title: "Type into Title",
+        fields: [], canAlways: true, status: "pending",
+        remember: { kind: "browser-site", site: { origin: "https://portal.example.test", permission: "typing" } },
+      },
+    },
     {
       label: "web-scope radios",
       expectedKind: "web-scope",
@@ -323,6 +332,38 @@ it("renders interactive remember controls on every RememberOffer kind (including
         assert.ok(vAlways, `${locale} ${label}: expected secondary always button in VoiceApprovalCard`);
         await act(async () => vAlways.click());
         assert.equal(voiceDecisions[0]?.remember, true, `${locale} ${label}: voice secondary button must pass remember:true`);
+      }
+    }
+
+    // Browser session choices are independent of saved access and require an explicit click.
+    const origin = "https://portal.example.test";
+    for (const opening of [true, false]) {
+      const part = {
+        type: "approval", id: "card-session-" + opening, app: "browser", kind: "send", title: "Browser action",
+        fields: [], canAlways: opening, status: "pending",
+        browserSession: { scopeId: opening ? null : "scope_demo", revision: 0, origin, actions: true, ...(opening ? { resources: true } : {}) },
+        ...(opening ? { remember: { kind: "browser-site", site: { origin, permission: "access" } } } : { oneTimeReason: "browser-committing-action" }),
+      };
+      const prompt = approvalPrompt(part, tFn, locale);
+      const { rememberApproval } = await import("../src/lib/webApproval.ts");
+      for (const voice of [false, true]) {
+        let clicked;
+        const card = voice ? el(VoiceApprovalCard, { approval: part, prompt, busy: false, status: "Listening",
+          onDecide: (_choice, remember) => { clicked = rememberApproval(remember); } })
+          : el(ApprovalCard, { part, chatId: "matrix-ui" });
+        const key = [locale, part.id, voice].join("-");
+        await renderAndSettle(el("div", { key, "data-decision-view": key }, card));
+        const boxes = [...document.querySelectorAll('input[type="checkbox"]')];
+        assert.equal(boxes.length, opening ? 3 : 1);
+        assert.ok(boxes.every(b => !b.checked));
+        await act(async () => boxes[0].click());
+        if (opening) await act(async () => boxes[1].click());
+        const label = voice ? prompt.approve : resolveApprovalPresentation(part, undefined, tFn).yesLabel;
+        const approve = [...document.querySelectorAll("button")].find(b => b.textContent === label);
+        await act(async () => approve.click());
+        const choice = voice ? clicked : sentDecisions.at(-1).body;
+        assert.deepEqual(choice.browserSession, opening ? { actions: true, resources: true } : { actions: true });
+        assert.ok(!choice.always);
       }
     }
 

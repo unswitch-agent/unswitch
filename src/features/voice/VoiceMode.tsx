@@ -4,7 +4,7 @@ import { ArtifactIcon } from "@/design/icons";
 import { ErrorBoundary } from "@/design/ErrorBoundary";
 import { Button, cn, IconButton, Spinner } from "@/design/ui";
 import { type MessageKey, useT } from "@/lib/i18n";
-import { hasArtifactRenderer, PluginArtifactVoice, PluginComposerActions } from "@/lib/pluginUi";
+import { hasArtifactRenderer, PluginArtifactVoice, PluginComposerActions, PluginSidePanels } from "@/lib/pluginUi";
 import { useApp } from "@/lib/store";
 import { BarChart3, ChevronLeft, ChevronRight, CircleAlert, EyeOff, Keyboard, Maximize2, Mic, MicOff, Minimize2, Paperclip, Square, X } from "lucide-react";
 import { Dialog } from "radix-ui";
@@ -466,6 +466,12 @@ function VoiceSession({
         </p>
       </footer>
       {showArtifactOverlay && <ArtifactPanel overlay />}
+      {!hasPriorityCard && (
+        <PluginSidePanels
+          enabledPluginIds={new Set(plugins.filter((p) => p.state === "ready").map((p) => p.id))}
+          overlay
+        />
+      )}
     </div>
   );
 }

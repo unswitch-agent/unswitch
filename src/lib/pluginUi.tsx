@@ -42,6 +42,10 @@ export interface ComposerSlotProps {
 const composerActions = new Map<string, ComponentType<ComposerSlotProps>>();
 const composerBanners = new Map<string, ComponentType<ComposerSlotProps>>();
 const globalOverlays = new Map<string, ComponentType>();
+export interface SidePanelSlotProps {
+  overlay?: boolean;
+}
+const sidePanels = new Map<string, ComponentType<SidePanelSlotProps>>();
 
 
 export function registerComposerAction(pluginId: string, Component: ComponentType<ComposerSlotProps>): void {
@@ -54,6 +58,10 @@ export function registerComposerBanner(pluginId: string, Component: ComponentTyp
 
 export function registerGlobalOverlay(pluginId: string, Component: ComponentType): void {
   globalOverlays.set(pluginId, Component);
+}
+
+export function registerSidePanel(pluginId: string, Component: ComponentType<SidePanelSlotProps>): void {
+  sidePanels.set(pluginId, Component);
 }
 
 export { registerPluginEventHandler } from "./pluginEvents";
@@ -89,6 +97,18 @@ export function PluginGlobalOverlays({ enabledPluginIds }: { enabledPluginIds: S
     <>
       {items.map(([id, Component]) => (
         <Component key={id} />
+      ))}
+    </>
+  );
+}
+
+export function PluginSidePanels({ enabledPluginIds, overlay }: { enabledPluginIds: Set<string>; overlay?: boolean }) {
+  const items = [...sidePanels.entries()].filter(([id]) => enabledPluginIds.has(id));
+  if (!items.length) return null;
+  return (
+    <>
+      {items.map(([id, Component]) => (
+        <Component key={id} overlay={overlay} />
       ))}
     </>
   );

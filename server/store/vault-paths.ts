@@ -25,6 +25,8 @@ export const VAULT_ALL_FILES = [...VAULT_PRIVATE_FILES, ...VAULT_TEMP_FILES] as 
 export const KEEP_KEYS_RESET_BLOBS = [
   "runtime:device-id",
   "runtime:sessions",
+  "hosted-browser:cookies:v1",
+  "hosted-browser:logins:v1",
   "claude-code:linked",
   "composio:oauth",
   "direct:accounts",

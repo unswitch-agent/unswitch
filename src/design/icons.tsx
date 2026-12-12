@@ -33,6 +33,7 @@ const APP: Record<SourceId, { icon: typeof Mail; hue: string }> = {
   notes: { icon: NotebookPen, hue: "#2a7a4c" },
   schedules: { icon: CalendarClock, hue: "#7c3aed" },
   desktop: { icon: Monitor, hue: "#3b6ea5" },
+  browser: { icon: Globe, hue: "#0f766e" },
   composio: { icon: Plug, hue: "#4a55a8" },
   mcp: { icon: Server, hue: "#3d7f8f" },
   memory: { icon: Brain, hue: "#6b5aa6" },

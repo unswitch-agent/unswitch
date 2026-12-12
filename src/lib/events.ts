@@ -251,20 +251,74 @@ export function disconnectEvents(): void {
   activeSource = null;
 }
 
+type EventOptions = { set: Setter; get: Getter; onResync: () => Promise<void>; onLocked: () => void };
+
+// On local HTTP, leave room for the signed browser preview and at least
+// one ordinary request (approval, heartbeat, Stop). Only excess windows
+// defer chat events. A newly focused window gets a slot and resyncs.
+function withEventSlot(signal: AbortSignal, start: () => void, suspend: () => void, retry: () => void) {
+  const locks = window.navigator.locks;
+  if (!locks || window.location.protocol !== "http:") return start();
+
+  let release: (() => void) | undefined;
+  let timer: number | undefined;
+  const wake = () => { if (!signal.aborted) retry(); };
+  const cleanup = () => {
+    window.clearTimeout(timer);
+    window.removeEventListener("focus", wake);
+    release?.();
+  };
+  signal.addEventListener("abort", cleanup, { once: true });
+  const waitForFocus = () => {
+    if (signal.aborted) return;
+    cleanup();
+    suspend();
+    window.addEventListener("focus", wake, { once: true });
+    timer = window.setTimeout(wake, 15_000);
+  };
+  const request = (slot: number, steal = false) => {
+    if (signal.aborted) return;
+    void locks.request("unswitch-events:" + slot, steal ? { steal: true } : { ifAvailable: true }, async lock => {
+      if (signal.aborted) return;
+      if (!lock) {
+        if (slot < 4) request(slot + 1);
+        else if (document.hasFocus()) request(slot, true);
+        else waitForFocus();
+        return;
+      }
+      await new Promise<void>(resolve => {
+        release = resolve;
+        start();
+      });
+    }).catch(() => {
+      if (signal.aborted) return;
+      // Lock theft revokes the old listener. If storage access blocks the
+      // Locks API altogether, keep the standard authenticated stream.
+      if (release) waitForFocus();
+      else start();
+    });
+  };
+  request(1);
+}
+
 /** Opens and maintains the `/api/events` SSE stream with automatic reconnect & resync. */
-export function connectEvents(opts: { set: Setter; get: Getter; onResync: () => Promise<void>; onLocked: () => void }): void {
+export function connectEvents(opts: EventOptions): void {
   if (opts.get().status === "locked") return;
-  const lock = () => opts.onLocked();
   clearReconnectTimer();
   pageLifecycle?.abort();
   pageLifecycle = new AbortController();
   const { signal } = pageLifecycle;
-  // Cached documents share the browser's per-origin connection budget with the visible UI.
-  window.addEventListener("pagehide", () => {
+  const lease = new AbortController();
+  signal.addEventListener("abort", () => lease.abort(), { once: true });
+  const suspend = () => {
     ++connectAttempt;
     clearReconnectTimer();
     activeSource?.close();
     activeSource = null;
+  };
+  window.addEventListener("pagehide", () => {
+    lease.abort();
+    suspend();
   }, { signal });
   window.addEventListener("pageshow", event => {
     if (event.persisted && opts.get().status !== "locked") {
@@ -275,6 +329,10 @@ export function connectEvents(opts: { set: Setter; get: Getter; onResync: () => 
   activeSource?.close();
   activeSource = null;
   const attempt = ++connectAttempt;
+  withEventSlot(lease.signal, () => requestEventTicket(opts, attempt), suspend, () => connectEvents(opts));
+}
+
+function requestEventTicket(opts: EventOptions, attempt: number) {
   // An EventSource cannot send the request key, so the stream is opened with a ticket: asked for
   // with the key, good once and for 30 seconds. Every reconnect asks for a new one.
   void api.eventsTicket().then(
@@ -283,7 +341,7 @@ export function connectEvents(opts: { set: Setter; get: Getter; onResync: () => 
     },
     (err) => {
       if (attempt !== connectAttempt || opts.get().status === "locked") return;
-      if (isUnauthorizedError(err)) return lock();
+      if (isUnauthorizedError(err)) return opts.onLocked();
       if (opts.get().status === "ready") opts.set({ status: "offline" });
       clearReconnectTimer();
       reconnectTimer = window.setTimeout(() => {
@@ -294,7 +352,7 @@ export function connectEvents(opts: { set: Setter; get: Getter; onResync: () => 
   );
 }
 
-function openStream(opts: { set: Setter; get: Getter; onResync: () => Promise<void>; onLocked: () => void }, ticket: string, attempt: number): void {
+function openStream(opts: EventOptions, ticket: string, attempt: number): void {
   if (opts.get().status === "locked") return;
   const lock = () => opts.onLocked();
   const source = new EventSource(`/api/events?ticket=${encodeURIComponent(ticket)}`);

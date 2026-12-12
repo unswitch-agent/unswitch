@@ -2,6 +2,7 @@ import { ErrorBoundary } from "@/design/ErrorBoundary";
 import { Logo, Wordmark } from "@/design/icons";
 import { cn, Dot, IconButton, Kbd, StatusPill, Tip } from "@/design/ui";
 import { ArtifactPanel } from "@/features/chat/ArtifactPanel";
+import { PluginSidePanels } from "@/lib/pluginUi";
 import { ProjectMark } from "@/features/projects/shared";
 import { modKey, sortChats } from "@/lib/format";
 import { useT } from "@/lib/i18n";
@@ -709,6 +710,8 @@ export function Shell() {
   const collapsed = useApp((s) => s.navCollapsed);
   const voiceOpen = useApp((s) => s.voiceFor !== null);
   const artifactId = useApp((s) => s.artifactId);
+  const plugins = useApp((s) => s.plugins);
+  const enabledPluginIds = new Set(plugins.filter((p) => p.state === "ready").map((p) => p.id));
   const location = useLocation();
   const navigate = useNavigate();
   const isChat = location.pathname === "/" || location.pathname.startsWith("/chat/");
@@ -767,9 +770,14 @@ export function Shell() {
             </div>
           </main>
           {!voiceOpen && (
-            <ErrorBoundary compact resetKey={artifactId ?? "none"}>
-              <ArtifactPanel />
-            </ErrorBoundary>
+            <>
+              <ErrorBoundary compact resetKey={artifactId ?? "none"}>
+                <ArtifactPanel />
+              </ErrorBoundary>
+              <ErrorBoundary compact resetKey="plugin-side-panels">
+                <PluginSidePanels enabledPluginIds={enabledPluginIds} />
+              </ErrorBoundary>
+            </>
           )}
         </div>
       </div>

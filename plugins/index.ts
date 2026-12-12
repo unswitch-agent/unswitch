@@ -3,6 +3,7 @@
 
 import { PLUGIN_IDS, type PluginId } from "../shared/capabilities.ts";
 import { registerPlugin, type BuiltInHarnessPlugin } from "../server/core/plugins.ts";
+import { browserPlugin } from "./browser/server.ts";
 import { fastForwardPlugin } from "./fastforward/server.ts";
 import { garminPlugin } from "./garmin/server.ts";
 import { ouraPlugin } from "./oura/server.ts";
@@ -13,6 +14,7 @@ export const SERVER_PLUGINS = {
   podcast: podcastPlugin,
   visuals: visualsPlugin,
   fastforward: fastForwardPlugin,
+  browser: browserPlugin,
   garmin: garminPlugin,
   oura: ouraPlugin,
 } as const satisfies Record<PluginId, BuiltInHarnessPlugin>;

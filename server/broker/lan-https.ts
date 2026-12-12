@@ -157,7 +157,11 @@ export async function startLanHttpsProxy(opts: StartLanHttpsProxyOptions): Promi
       (upstreamRes) => {
         const contentType = String(upstreamRes.headers["content-type"] ?? "").toLowerCase();
         // Disable socket timeouts ONLY after the local runtime confirms an authenticated SSE stream.
-        if (pathname === "/api/events" && upstreamRes.statusCode === 200 && contentType.startsWith("text/event-stream")) {
+        if (
+          (pathname === "/api/events" || pathname === "/api/plugins/browser/stream") &&
+          upstreamRes.statusCode === 200 &&
+          contentType.startsWith("text/event-stream")
+        ) {
           req.setTimeout(0);
           res.setTimeout(0);
           upstreamReq.setTimeout(0);

@@ -13,9 +13,58 @@ import type { CheckedWebRequest } from "./request.ts";
 const workerPath = fileURLToPath(new URL("./http-worker.mjs", import.meta.url));
 const maxHttpWorkers = 24;
 const maxBridgeWorkers = 8;
+const maxBrowserWorkers = 8;
+const maxBrowserQueue = 64;
 let activeHttpWorkers = 0;
 let activeBridgeWorkers = 0;
+let activeBrowserWorkers = 0;
+const browserWaiters: Array<{ resolve: () => void; reject: (err: Error) => void }> = [];
+
+function acquireBrowserSlot(signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(new Error("The browser request was cancelled."));
+  if (activeBrowserWorkers < maxBrowserWorkers) {
+    activeBrowserWorkers++;
+    return Promise.resolve();
+  }
+  if (browserWaiters.length >= maxBrowserQueue) {
+    return Promise.reject(new Error("The browser network gateway is busy. Try again shortly."));
+  }
+  return new Promise<void>((resolve, reject) => {
+    const entry = {
+      resolve: () => {
+        signal.removeEventListener("abort", onAbort);
+        resolve();
+      },
+      reject: (err: Error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    };
+    const onAbort = () => {
+      const idx = browserWaiters.indexOf(entry);
+      if (idx !== -1) browserWaiters.splice(idx, 1);
+      reject(new Error("The browser request was cancelled."));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    browserWaiters.push(entry);
+  });
+}
+
+function releaseBrowserSlot() {
+  const next = browserWaiters.shift();
+  if (next) {
+    next.resolve();
+  } else if (activeBrowserWorkers > 0) {
+    activeBrowserWorkers--;
+  }
+}
+
+export function browserEgressPoolStats() {
+  return { active: activeBrowserWorkers, queued: browserWaiters.length, maxWorkers: maxBrowserWorkers, maxQueue: maxBrowserQueue };
+}
+
 export interface WebReply { status: number; location: string | null; contentType: string; bodyBase64: string }
+export interface BrowserReply { status: number; headers: string[]; bodyBase64: string }
 type ProviderPolicy = (url: URL, method: string) => void;
 let providerPolicy: ProviderPolicy | undefined;
 /** Installed once by the production supervisor, before starting providers or accepting runtime requests. */
@@ -37,20 +86,23 @@ export function checkProviderPolicy(url: URL, method: string) {
 const transferFailed = () => new Error("The isolated HTTP transfer did not complete.");
 
 async function fetchOnConnection(dataDir: string, socket: net.Socket, request: CheckedWebRequest,
-  signal: AbortSignal, authorize: () => void, limit: number, complete: boolean,
-  opts: { idleTimeoutMs?: number; bridgePool?: boolean } = {}): Promise<Response> {
+  signal: AbortSignal, authorize: () => void | Promise<void>, limit: number, complete: boolean,
+  opts: { idleTimeoutMs?: number; bridgePool?: boolean; browserSlotHeld?: boolean } = {}): Promise<Response> {
   signal.throwIfAborted();
   socket.pause();
   const fd = (socket as net.Socket & { _handle?: { fd: number } })._handle?.fd;
   if (fd === undefined || fd < 0) throw transferFailed();
   const isBridge = opts.bridgePool === true;
-  if (isBridge ? activeBridgeWorkers >= maxBridgeWorkers : activeHttpWorkers >= maxHttpWorkers) {
+  const isBrowser = opts.browserSlotHeld === true;
+  if (!isBrowser && (isBridge ? activeBridgeWorkers >= maxBridgeWorkers : activeHttpWorkers >= maxHttpWorkers)) {
     throw new Error("The HTTP gateway is busy. Try again shortly.");
   }
   const wrapped = wrapEgressWorkerCommand(workerPath, { dataDir });
   const child = spawnWrapped(wrapped, { cwd: "/", stdio: ["pipe", "pipe", "ignore", fd, "pipe"] });
-  if (isBridge) activeBridgeWorkers++;
-  else activeHttpWorkers++;
+  if (!isBrowser) {
+    if (isBridge) activeBridgeWorkers++;
+    else activeHttpWorkers++;
+  }
   let released = false;
   let idleTimer: NodeJS.Timeout | undefined;
   const clearIdle = () => { if (idleTimer) { clearTimeout(idleTimer); idleTimer = undefined; } };
@@ -65,8 +117,10 @@ async function fetchOnConnection(dataDir: string, socket: net.Socket, request: C
     if (released) return;
     released = true;
     clearIdle();
-    if (isBridge) activeBridgeWorkers--;
-    else activeHttpWorkers--;
+    if (!isBrowser) {
+      if (isBridge) activeBridgeWorkers--;
+      else activeHttpWorkers--;
+    }
     signal.removeEventListener("abort", kill);
     socket.destroy();
   };
@@ -90,17 +144,24 @@ async function fetchOnConnection(dataDir: string, socket: net.Socket, request: C
     const ready = await metadata.next();
     if (ready.done || !Buffer.from(ready.value).equals(Buffer.from([1]))) throw transferFailed();
     await authorizeProviderSend();
-    authorize();
+    await authorize();
     signal.throwIfAborted();
     child.stdin!.end(JSON.stringify({ request, limit, complete }));
     let header = "";
     for await (const bytes of metadata) {
       bumpIdle();
       header += bytes.toString("latin1");
-      if (header.length > 65536) throw transferFailed();
+      if (header.length > 131_072) throw transferFailed();
       if (header.endsWith("\n")) break;
     }
-    if (!header.endsWith("\n")) { await finished; throw new Error("The isolated HTTP worker stopped before sending headers (" + (child.exitCode ?? "signal") + ")."); }
+    if (!header.endsWith("\n")) {
+      await finished;
+      const code = child.exitCode;
+      if (code === 34 || code === 35 || code === 37) {
+        throw new Error(`The upstream server closed the connection before sending headers (${code}).`);
+      }
+      throw new Error("The isolated HTTP worker stopped before sending headers (" + (code ?? "signal") + ").");
+    }
     const meta = JSON.parse(Buffer.from(header, "latin1").toString("utf8"));
     const headers = new Headers();
     for (let i = 0; i < meta.headers.length; i += 2) headers.append(meta.headers[i], meta.headers[i + 1]);
@@ -131,26 +192,47 @@ async function fetchOnConnection(dataDir: string, socket: net.Socket, request: C
 }
 
 async function connectAndFetch(dataDir: string, request: CheckedWebRequest, address: string,
-  signal: AbortSignal, authorize: () => void, limit: number, complete: boolean,
-  opts: { idleTimeoutMs?: number; connectTimeoutMs?: number; bridgePool?: boolean } = {}) {
+  signal: AbortSignal, authorize: () => void | Promise<void>, limit: number, complete: boolean,
+  opts: { idleTimeoutMs?: number; connectTimeoutMs?: number; bridgePool?: boolean; browserSlotHeld?: boolean } = {}) {
   await authorizeProviderSend();
-  authorize();
+  await authorize();
   signal.throwIfAborted();
   const url = new URL(request.url);
-  const connectSignal = AbortSignal.any([signal, AbortSignal.timeout(opts.connectTimeoutMs ?? 30_000)]);
-  const socket = await connectPinned(address, Number(url.port || (url.protocol === "https:" ? 443 : 80)), connectSignal);
+  const connectTimeoutMs = opts.connectTimeoutMs ?? 30_000;
+  const connectAbort = new AbortController();
+  const onParentAbort = () => connectAbort.abort();
+  signal.addEventListener("abort", onParentAbort, { once: true });
+  const connectTimer = setTimeout(() => connectAbort.abort(), connectTimeoutMs);
+  connectTimer.unref();
+  let socket: net.Socket;
+  try {
+    socket = await connectPinned(address, Number(url.port || (url.protocol === "https:" ? 443 : 80)), connectAbort.signal);
+  } finally {
+    clearTimeout(connectTimer);
+    signal.removeEventListener("abort", onParentAbort);
+  }
   try { return await fetchOnConnection(dataDir, socket, request, signal, authorize, limit, complete, opts); }
   catch (error) { socket.destroy(); throw error; }
 }
 
 export async function connectPinned(address: string, port: number, signal: AbortSignal) {
   if (!net.isIP(address)) throw new Error("A numeric destination is required.");
-  const socket = net.createConnection({ host: address, port, signal });
+  signal.throwIfAborted();
+  const socket = net.createConnection({ host: address, port });
   // Pause before Node handles connect. A parent read would race the worker on the shared receive queue.
   socket.pause();
   socket.on("error", () => {});
-  try { await once(socket, "connect", { signal }); return socket; }
-  catch (error) { socket.destroy(); throw error; }
+  const onAbort = () => socket.destroy();
+  signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    await once(socket, "connect", { signal });
+    signal.removeEventListener("abort", onAbort);
+    return socket;
+  } catch (error) {
+    signal.removeEventListener("abort", onAbort);
+    socket.destroy();
+    throw error;
+  }
 }
 
 /** Resolve after authorization and connect to that numeric address. The worker cannot open a second socket. */
@@ -165,6 +247,123 @@ export async function dispatchPublic(dataDir: string, request: CheckedWebRequest
   if (body === null) throw new Error("The isolated HTTP response exceeded its size limit.");
   return { status: response.status, location: response.headers.get("location"), contentType: response.headers.get("content-type") ?? "",
     bodyBase64: body.toString("base64") };
+}
+
+const IDEMPOTENT_BROWSER_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+function isRetryableBrowserTransportError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const code = (err as NodeJS.ErrnoException).code;
+  if (
+    code === "ECONNRESET" ||
+    code === "EPIPE" ||
+    code === "EHOSTUNREACH" ||
+    code === "ENETUNREACH" ||
+    code === "ECONNREFUSED" ||
+    code === "ETIMEDOUT" ||
+    code === "ERR_SOCKET_CLOSED"
+  ) {
+    return true;
+  }
+  const msg = err instanceof Error ? err.message : "";
+  return (
+    /closed the connection before sending headers \((34|35|37)\)/.test(msg) ||
+    /stopped before sending headers \((24|25|27|34|35|37)\)/.test(msg) ||
+    msg === "The isolated HTTP transfer did not complete."
+  );
+}
+
+function orderValidatedAddresses(entries: ReadonlyArray<{ address: string; family: number }>): string[] {
+  // Prefer IPv4 candidates before IPv6 (avoids stalling on hosts with broken IPv6 routes),
+  // deduplicated while retaining validated IPv6 fallbacks.
+  const v4: string[] = [];
+  const v6: string[] = [];
+  const seen = new Set<string>();
+  for (const e of entries) {
+    if (seen.has(e.address)) continue;
+    seen.add(e.address);
+    if (e.family === 4) v4.push(e.address);
+    else v6.push(e.address);
+  }
+  return [...v4, ...v6];
+}
+
+/**
+ * Dedicated bounded-pool egress dispatch for the hosted browser VM.
+ * Requires an explicit non-optional `authorize` callback checked before DNS, before TCP connect,
+ * and again after upstream TLS completes right before request bytes leave the host.
+ */
+export async function dispatchBrowser(
+  dataDir: string,
+  request: CheckedWebRequest,
+  signal: AbortSignal,
+  authorize: () => void | Promise<void>,
+  opts: { limit?: number; timeoutMs?: number; idleTimeoutMs?: number; loopbackForTest?: boolean } = {},
+): Promise<BrowserReply> {
+  if (typeof authorize !== "function") throw new Error("Explicit broker browser grant is required.");
+  const limit = opts.limit ?? 16 * 1024 * 1024;
+  const timeout = AbortSignal.any([signal, AbortSignal.timeout(opts.timeoutMs ?? 30_000)]);
+  await authorize();
+  // Acquire bounded browser slot BEFORE opening any upstream TCP socket so queued
+  // subresource bursts never hold idle sockets open against CDN reset timers.
+  await acquireBrowserSlot(timeout);
+  try {
+    await authorize();
+    const url = new URL(request.url);
+    const localTest = opts.loopbackForTest === true && process.env.NODE_ENV === "test" && isLoopbackHost(url.hostname);
+    const bareHost = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    const candidates = localTest
+      ? [bareHost === "::1" ? "::1" : "127.0.0.1"]
+      : orderValidatedAddresses((await assertSafePublicUrlWithPin(request.url)).addresses);
+    const method = request.method.toUpperCase();
+    const maxAttempts = IDEMPOTENT_BROWSER_METHODS.has(method) ? 3 : 1;
+
+    let lastErr: unknown;
+    let response: Response | undefined;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      timeout.throwIfAborted();
+      const address = candidates[attempt % candidates.length]!;
+      try {
+        response = await connectAndFetch(dataDir, request, address, timeout, authorize, limit, true, {
+          browserSlotHeld: true,
+          idleTimeoutMs: opts.idleTimeoutMs ?? 15_000,
+          connectTimeoutMs: 12_000,
+        });
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (timeout.aborted || attempt + 1 >= maxAttempts || !isRetryableBrowserTransportError(err)) {
+          throw err;
+        }
+        await new Promise<void>((resolve) => {
+          const onAbort = () => { clearTimeout(t); resolve(); };
+          const t = setTimeout(() => { timeout.removeEventListener("abort", onAbort); resolve(); }, 120 * (attempt + 1));
+          t.unref();
+          timeout.addEventListener("abort", onAbort, { once: true });
+        });
+      }
+    }
+    if (!response) throw lastErr instanceof Error ? lastErr : transferFailed();
+    const body = response.body ? await readBoundedStream(response.body, limit) : Buffer.alloc(0);
+    if (body === null) throw new Error("The isolated browser response exceeded its size limit.");
+    const flatHeaders: string[] = [];
+    for (const [k, v] of response.headers.entries()) {
+      flatHeaders.push(k, v);
+    }
+    const setCookies = typeof response.headers.getSetCookie === "function" ? response.headers.getSetCookie() : [];
+    if (setCookies.length) {
+      // Replace combined set-cookie entry with individual header entries.
+      const filtered: string[] = [];
+      for (let i = 0; i < flatHeaders.length; i += 2) {
+        if (flatHeaders[i] !== "set-cookie") filtered.push(flatHeaders[i]!, flatHeaders[i + 1]!);
+      }
+      for (const sc of setCookies) filtered.push("set-cookie", sc);
+      return { status: response.status, headers: filtered, bodyBase64: body.toString("base64") };
+    }
+    return { status: response.status, headers: flatHeaders, bodyBase64: body.toString("base64") };
+  } finally {
+    releaseBrowserSlot();
+  }
 }
 
 /** Private broker adapter for fixed providers, model storage and explicitly enrolled MCP endpoints. */

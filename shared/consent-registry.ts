@@ -34,6 +34,7 @@ export type RememberOffer =
   | { kind: "standing"; app: SourceId }
   | { kind: "sensitive"; app: SourceId; scopes: SensitiveScope[] }
   | { kind: "disclosure-trust"; target: DisclosureTrustTarget }
+  | { kind: "browser-site"; site: import("./browser-navigation.ts").BrowserSitePermission }
   | { kind: "web-scope"; primary: WebPermission; alternatives: WebPermission[] }
   | { kind: "folder-write"; path: string; scheduled: boolean }
   | { kind: "other-app-chat"; target: ChatGrantTarget }
@@ -50,6 +51,7 @@ export const REMEMBER_OFFER_UI = {
   standing: { control: "checkbox", voiceClickAllowed: true, voiceSpeechAllowed: false },
   sensitive: { control: "secondary-button", voiceClickAllowed: true, voiceSpeechAllowed: false },
   "disclosure-trust": { control: "checkbox", voiceClickAllowed: true, voiceSpeechAllowed: false },
+  "browser-site": { control: "checkbox", voiceClickAllowed: true, voiceSpeechAllowed: false },
   "web-scope": { control: "radios", voiceClickAllowed: true, voiceSpeechAllowed: false },
   "folder-write": { control: "checkbox", voiceClickAllowed: true, voiceSpeechAllowed: false },
   "other-app-chat": { control: "checkbox", voiceClickAllowed: true, voiceSpeechAllowed: false },
@@ -87,6 +89,10 @@ export const ONE_TIME_ONLY_REASONS = {
   "read-disclosure": "Default one-time read-disclosure fallback when no destination trust target is known.",
   "high-risk-disclosure": "High-risk outbound disclosure without an eligible trust target.",
   "account-read-policy": "Account read approval follows the connector's per-chat or per-request read policy.",
+  "browser-origin-navigation": "Navigation containing sensitive data requires one-time approval.",
+  "browser-upload": "Each batch of browser file uploads requires review of the files and site.",
+  "browser-committing-action": "Sensitive browser actions require review. Routine form actions can be approved for the current session.",
+  "browser-takeover": "Handing browser control to the user pauses the assistant until control is returned.",
 } as const;
 
 export type OneTimeOnlyReason = keyof typeof ONE_TIME_ONLY_REASONS;
@@ -154,6 +160,15 @@ export const CONSENT_REGISTRY = {
     settingsOwnerFile: "server/connectors/composio/policy.ts",
     settingsUiControlId: "connections.scheduled.composioDisclosure",
     revokeEndpoint: "DELETE /api/connections/composio/policy",
+  },
+  "browser-site": {
+    scope: "permanent",
+    voiceSpeechCanGrant: false,
+    scheduledBehavior: "always-stops",
+    scheduledNote: "Hosted Browser requires live supervision.",
+    settingsOwnerFile: "server/store/browser-sites.ts",
+    settingsUiControlId: "settings.browser.sites",
+    revokeEndpoint: "PATCH /api/settings/browser-sites",
   },
   "web-scope": {
     scope: "permanent",

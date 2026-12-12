@@ -1,0 +1,14 @@
+Unswitch Browser Guest VM — Third-Party Software Notices
+========================================================
+
+This optional Gondolin Linux browser guest image bundles:
+- Alpine Linux (MIT / GPL / BSD / Apache-2.0 per APK package metadata)
+- Linux kernel (linux-virt) — GPL-2.0-only
+- Chromium (Alpine `chromium` package) — BSD-3-Clause & Chromium third-party licenses
+- Mozilla NSS & nss-tools — MPL-2.0
+- Playwright (`playwright-core`) — Apache-2.0
+- Node.js — MIT
+- FreeType, HarfBuzz, Noto Fonts, GNU FreeFont — FTL / MIT / OFL-1.1 / GPL-3.0-with-font-exception
+- Gondolin guest helpers (`sandboxd`, `sandboxfs`, `sandboxssh`, `sandboxingress`) — Apache-2.0 / MIT
+
+Full per-package license records are recorded in the built image's `release.json` and Alpine APK metadata.
