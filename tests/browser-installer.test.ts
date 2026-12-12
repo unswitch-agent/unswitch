@@ -168,7 +168,37 @@ function isolatedImageStatus(dataDir: string) {
   };
 }
 
-test("BrowserGuestInstaller installs a verified prebuilt archive atomically, verifies checksums, and supports removal", async () => {
+// Native Windows runs the application through WSL2. The native process
+// must refuse installation before it starts a download, even with mock hardware.
+test("BrowserGuestInstaller directs native Windows to WSL2 without fetching an image", {
+  skip: process.platform !== "win32",
+}, async () => {
+  const tmpDir = makeTempDir("unswitch-browser-installer-windows-");
+  try {
+    let attempted = false;
+    const installer = new BrowserGuestInstaller(tmpDir, makePolicy(tmpDir), {
+      getImageStatus: isolatedImageStatus,
+      checkHardwareAccel: () => ({ available: true, engine: "kvm" }),
+      resolveQemu: () => "/usr/bin/qemu",
+      fetchBytes: async () => {
+        attempted = true;
+        throw new Error("Unexpected download on native Windows");
+      },
+    });
+    const started = installer.startInstall();
+    assert.equal(started.state, "error");
+    assert.match(started.error ?? "", /WSL 2 with KVM/);
+    assert.equal((await installer.whenIdle()).state, "error");
+    assert.equal(attempted, false);
+    assert.equal(fs.existsSync(path.join(tmpDir, "browser-guest")), false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+const supportedHost = { skip: process.platform === "win32" ? "Image installation runs inside WSL2" : false };
+
+test("BrowserGuestInstaller installs a verified prebuilt archive atomically, verifies checksums, and supports removal", supportedHost, async () => {
   const tmpDir = makeTempDir("unswitch-browser-installer-ok-");
   try {
     const webPolicy = makePolicy(tmpDir);
@@ -219,7 +249,7 @@ test("BrowserGuestInstaller installs a verified prebuilt archive atomically, ver
   }
 });
 
-test("BrowserGuestInstaller enforces Web Policy denies, rejects tampered archives, and supports cancellation", async () => {
+test("BrowserGuestInstaller enforces Web Policy denies, rejects tampered archives, and supports cancellation", supportedHost, async () => {
   const tmpDir = makeTempDir("unswitch-browser-installer-sec-");
   try {
     const key = `${process.platform}-${process.arch}`;
