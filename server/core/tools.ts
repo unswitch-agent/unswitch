@@ -37,6 +37,7 @@ export interface ToolContext {
 }
 
 export interface ApprovalRequest {
+  temporaryStorage?: boolean;
   actionScopes?: SensitiveScope[];
   /** Default grant for clients that send only the original "always" flag. */
   webPermission?: WebPermission;
@@ -145,6 +146,9 @@ export interface ToolOutcome {
 }
 
 export interface AccountRead {
+  /** Only passed for broker-mediated file reads. File labels come from confirmed provider metadata. */
+  files?: { name: string; bytes?: number }[];
+  temporaryStorage?: boolean;
   app: AppId;
   /** Absent when the provider cannot identify the account. Only one-time review is possible. */
   accountId?: string;

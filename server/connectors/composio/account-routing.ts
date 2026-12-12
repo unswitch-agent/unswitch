@@ -1,9 +1,9 @@
 import { isRecord } from "../../../shared/record.ts";
 import type { Connection } from "../../../shared/types.ts";
+import { COMPOSIO_ACCOUNT_ID_RE } from "../../../shared/attachment-storage.ts";
 
 export type AccountSelector = "account" | "connected_account_id";
-
-export const COMPOSIO_ACCOUNT_ID_RE = /^ca_[a-zA-Z0-9_-]{1,64}$/;
+export { COMPOSIO_ACCOUNT_ID_RE };
 export const OTHER_APP_ACCOUNT_ALIAS_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/;
 
 type JsonRecord = Record<string, unknown>;

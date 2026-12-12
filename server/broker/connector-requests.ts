@@ -4,7 +4,7 @@ import { MAX_BROKER_FRAME_BYTES } from "./protocol.ts";
 /** Provider operations. Connection setup and credential management have their own typed routes. */
 export function isConnectorRequest(method: string, params: Record<string, unknown>): boolean {
   switch (method) {
-    case "composio.callTool": case "composio.transferBegin": case "composio.transferStep": case "direct.mailOp": return true;
+    case "composio.readAttachment": case "composio.callTool": case "composio.transferBegin": case "composio.transferStep": case "direct.mailOp": return true;
     case "direct.caldavOp": return true;
     case "mcpHttp.op": return params.action === "callTool";
     case "http.garmin": return params.action !== "status" && params.action !== "disconnect";

@@ -91,8 +91,9 @@ export function batchResults(calls: readonly { slug: string }[], envelope: unkno
 
   if (completeEnvelope || consistentPartialFailure) {
     for (let i = 0; i < steps.length; i++) {
-      if (steps[i].status === "confirmed" && exactSlugData[i] && candidateData[i]) {
-        steps[i].data = candidateData[i];
+      const step = steps[i];
+      if (step?.status === "confirmed" && exactSlugData[i] && candidateData[i]) {
+        step.data = candidateData[i];
       }
     }
   }
@@ -103,7 +104,7 @@ export function batchProblem(calls: readonly { slug: string }[], steps: Step[], 
   if (steps.every(step => step.status === "confirmed")) return;
   const labels = pt ? { confirmed: "confirmada", failed: "falhou", unconfirmed: "sem confirmação" }
     : { confirmed: "confirmed", failed: "failed", unconfirmed: "unconfirmed" };
-  const details = calls.map((call, i) => (i + 1) + ". " + call.slug + " — " + labels[steps[i].status]);
+  const details = calls.map((call, i) => (i + 1) + ". " + call.slug + " — " + labels[steps[i]?.status ?? "unconfirmed"]);
   const count = (status: Step["status"]) => steps.filter(step => step.status === status).length;
   const summary = pt ? `Lote incompleto. Confirmadas: ${count("confirmed")}. Falhas: ${count("failed")}. Sem confirmação: ${count("unconfirmed")}.`
     : `Batch incomplete. ${count("confirmed")} confirmed, ${count("failed")} failed, ${count("unconfirmed")} unconfirmed.`;

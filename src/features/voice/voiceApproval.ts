@@ -65,7 +65,9 @@ export function approvalSpec(part: ApprovalPart): ApprovalSpec {
   switch (part.kind) {
     case "read":
       return {
-        questionKey: part.readDuration === "chat" ? "voice.approval.readChat" : "voice.approval.readOnce",
+        questionKey: part.temporaryStorage
+          ? part.readDuration === "chat" ? "voice.approval.filesChat" : "voice.approval.filesOnce"
+          : part.readDuration === "chat" ? "voice.approval.readChat" : "voice.approval.readOnce",
         voiceActionKey: "connections.readPolicy.allow",
         chatYesKey: part.readDuration === "chat" ? "parts.approval.readChat" : "parts.approval.readOnce",
       };

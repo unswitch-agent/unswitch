@@ -1,3 +1,4 @@
+import { formatBytes } from "../../shared/format.ts";
 import { connectionIsOff } from "./connection-permissions.ts";
 import { scopedProviderAccount } from "./composio/operations.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
@@ -34,8 +35,12 @@ export function planAccountReads(reads: AccountRead[], connections: Connection[]
     if (!conn || connectionIsOff(conn) || conn.state !== "ready") throw new Error("The account connection changed. Check Connections before reading.");
     const policy = conn.readPolicy ?? "allow";
     const key = accountGrantKey(read, conn);
-    bindings.push([key, chat.readGrantRevisions?.[key] ?? 0, read.operation, read.args]);
-    if (policy === "allow") continue;
+    const storage = read.temporaryStorage ? conn.attachmentStorage?.find(rule =>
+      rule.accountId === read.accountId && rule.connectedAt === read.connectedAt)?.policy ?? "ask" : undefined;
+    if (read.temporaryStorage && (!read.files?.length || !grantAccount(conn, read.accountId, read.connectedAt, read.providerScope) || storage === "block"))
+      throw new Error(locale === "pt-BR" ? "Download temporário bloqueado. Confira a conta em Conexões." : "Temporary download blocked. Check the account in Connections.");
+    bindings.push([key, chat.readGrantRevisions?.[key] ?? 0, read.operation, read.args, read.files, storage]);
+    if (policy === "allow" && storage !== "ask") continue;
     const group = groups.get(key);
     if (group) group.push(read);
     else groups.set(key, [read]);
@@ -45,21 +50,37 @@ export function planAccountReads(reads: AccountRead[], connections: Connection[]
     if (!first) continue;
     const conn = connections.find(c => c.app === first.app)!;
     const chatGrant = conn.readPolicy === "chat" && grantAccount(conn, first.accountId, first.connectedAt, first.providerScope) ? key : undefined;
-    if (chatGrant && chat.readGrants?.includes(chatGrant)) continue;
-    const duration = chatGrant ? "chat" : "once";
+    const held = chatGrant && chat.readGrants?.includes(chatGrant);
+    const staged = group.some(read => read.temporaryStorage);
+    const askStorage = staged && !conn.attachmentStorage?.some(g =>
+      g.accountId === first.accountId && g.connectedAt === first.connectedAt && g.policy === "allow");
+    if (held && !askStorage) continue;
+    const duration = chatGrant && !held ? "chat" : "once";
     const pt = locale === "pt-BR";
-    const scope = chatGrant
+    const scope = chatGrant && !held
       ? pt ? "Leituras desta conta durante esta conversa." : "Reads from this account for this chat."
-      : conn.readPolicy === "chat"
+      : conn.readPolicy === "chat" && !held
         ? pt ? "Somente esta solicitação. O escopo da conta não pôde ser confirmado." : "This request only. The provider has not supplied a stable account ID or scope."
         : pt ? "Somente as leituras listadas nesta solicitação." : "Only the reads listed in this request.";
     const title = pt
       ? `Permitir leituras de ${conn.name} ${chatGrant ? "nesta conversa" : "nesta solicitação"}?`
       : `Allow ${conn.name} reads${chatGrant ? " in this chat" : " for this request"}?`;
-    reviews.push({ outcome: "ask", chatGrant, chatGrantRevision: chat.readGrantRevisions?.[key] ?? 0, request: {
-      app: first.app, kind: "read", account: showInvisible(accountScopeLabel(first.label, first.providerScope)!), readDuration: duration, title,
+    const files = group.flatMap(read => read.files ?? []);
+    const fileTitle = pt ? `Ler arquivos de ${conn.name} (${files.length})?` : `Read ${files.length} ${files.length === 1 ? "file" : "files"} from ${conn.name}?`;
+    reviews.push({ outcome: "ask", chatGrant: held ? undefined : chatGrant, chatGrantRevision: chat.readGrantRevisions?.[key] ?? 0, request: {
+      app: first.app, kind: "read", account: showInvisible(accountScopeLabel(first.label, first.providerScope)!), readDuration: duration, title: files.length ? fileTitle : title,
+      ...(staged ? { temporaryStorage: true } : {}),
       noAlways: true, oneTimeReason: "account-read-policy",
-      fields: [{ label: pt ? "Permissão" : "Permission", value: scope }],
+      fields: [
+        ...files.map(file => ({ label: pt ? "Arquivo" : "File", value: showInvisible(file.name) + (file.bytes === undefined ? "" : " · " + formatBytes(file.bytes)), source: "server" as const })),
+        ...(staged ? [{ label: pt ? "Cópia temporária" : "Temporary copy", value: pt
+          ? "O Composio armazena estes arquivos no Cloudflare R2 por 24 horas. A leitura local não salva cópias em Arquivos."
+          : "Composio stores these files in Cloudflare R2 for 24 hours. Local reading leaves no copy in Files." }] : []),
+        { label: pt ? "Permissão" : "Permission", value: scope },
+        ...(askStorage && duration === "chat" ? [{ label: pt ? "Armazenamento" : "Storage", value: pt
+          ? "Só estes arquivos. Leituras futuras ainda pedem permissão para cópias temporárias."
+          : "Only these files. Future temporary copies still need your approval." }] : []),
+      ],
       ...jsonDetails(group.map(r => ({ operation: r.operation, arguments: r.args }))),
     } });
   }

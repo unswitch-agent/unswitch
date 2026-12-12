@@ -19,6 +19,8 @@ const questions = {
 const cases: [Partial<ApprovalPart>, keyof typeof en][] = [
   ...Object.entries(questions).map(([kind, key]): [Partial<ApprovalPart>, keyof typeof en] => [{ kind: kind as ApprovalPart["kind"] }, key]),
   [{ kind: "read", reason: "read-disclosure" }, "voice.approval.readDisclosure"],
+  [{ kind: "read", readDuration: "chat", temporaryStorage: true }, "voice.approval.filesChat"],
+  [{ kind: "read", readDuration: "once", temporaryStorage: true }, "voice.approval.filesOnce"],
   [{ kind: "read", readDuration: "chat" }, "voice.approval.readChat"],
   [{ kind: "read", reason: "read-disclosure", actionCount: 3 }, "voice.approval.lookupBatch"],
   [{ app: "schedules", kind: "write" }, "voice.approval.createSchedule"],

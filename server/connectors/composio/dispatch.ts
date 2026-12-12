@@ -124,6 +124,7 @@ export function extractComposioError(raw: string, maxChars = 400): string {
 // Pin provider defaults that determine the reviewed destination, audience or outgoing content.
 const quietPost = { unfurl_links: false, unfurl_media: false };
 const requestDefaults: Record<string, Record<string, unknown>> = {
+  OUTLOOK_LIST_OUTLOOK_ATTACHMENTS: { response_detail: "minimal" },
   GOOGLECALENDAR_CREATE_EVENT: { calendar_id: "primary" },
   GMAIL_SEND_EMAIL: { include_signature: false },
   GMAIL_CREATE_EMAIL_DRAFT: { include_signature: false },

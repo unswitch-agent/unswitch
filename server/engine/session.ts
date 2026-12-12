@@ -1368,7 +1368,7 @@ export class RunSession {
         return [a.id, permissionRevision(a), a.access, a.disclosurePolicy, activeChatGrants, grantRevs];
       }),
       this.state.connections.filter(c => scopes.has(c.app)).map(c =>
-        [c.app, permissionRevision(c), c.state, c.userDisabled, c.access, c.disconnected, c.uninstalled, c.standing, c.disclosurePolicy, c.readPolicy,
+        [c.app, permissionRevision(c), c.state, c.userDisabled, c.access, c.disconnected, c.uninstalled, c.standing, c.attachmentStorage, c.disclosurePolicy, c.readPolicy,
           c.readPolicyRevision, c.accounts?.map(a => [a.id, a.composioId, a.connectedAt, a.readRevision, a.status, a.alias, a.label])])]);
   }
 
@@ -1762,6 +1762,7 @@ export class RunSession {
       details: staged?.details ?? (request.detailsFormat === "json" || request.app === "model-provider" ? request.details : request.details !== undefined ? showInvisible(request.details) : undefined),
       partial: request.partial || undefined,
       readDuration,
+      ...(request.temporaryStorage ? { temporaryStorage: true } : {}),
       ...(request.actionScopes?.length ? { actionScopes: request.actionScopes } : {}),
       ...(rememberOffer?.kind === "web-scope"
         ? { webPermission: rememberOffer.primary, webPermissionAlternatives: rememberOffer.alternatives }

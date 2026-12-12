@@ -517,6 +517,8 @@ export const api = {
   uninstallConnector: (app: AppId) => apiRequest<Connection>("DELETE", `/connections/${encodeURIComponent(app)}/installation`),
   disconnect: (app: AppId) => apiRequest<Connection>("POST", `/connections/${encodeURIComponent(app)}/disconnect`),
   setEnabled: (app: AppId, enabled: boolean) => apiRequest<Connection>("POST", `/connections/${encodeURIComponent(app)}/enabled`, { enabled }),
+  setAttachmentStorage: (app: AppId, accountId: string, connectedAt: number, policy: "allow" | "ask" | "block") =>
+    apiRequest<Connection>("PATCH", `/connections/${encodeURIComponent(app)}`, { attachmentStorageDecision: { accountId, connectedAt, policy } }),
   setReadPolicy: (app: AppId, readPolicy: ReadPolicy) => apiRequest<Connection>("PATCH", `/connections/${encodeURIComponent(app)}`, { readPolicy }),
   setDisclosurePolicy: (app: AppId, disclosurePolicy: DisclosurePolicy) =>
     apiRequest<Connection>("PATCH", `/connections/${encodeURIComponent(app)}`, { disclosurePolicy }),

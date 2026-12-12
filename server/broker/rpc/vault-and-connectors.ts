@@ -200,6 +200,8 @@ export async function dispatchVaultAndConnectorsRpc(
     case "composio.transferClose":
       await ctx.transfers.close(String(params.id));
       return { handled: true, result: true };
+    case "composio.readAttachment":
+      return { handled: true, result: await deps.composio.readAttachment(params, ctx.abort.signal) };
     case "composio.callTool":
       return {
         handled: true,

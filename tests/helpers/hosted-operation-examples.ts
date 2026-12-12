@@ -20,7 +20,7 @@ export const hostedExamples = {
   gmail: [
     ["GMAIL_FETCH_EMAILS", "automatic", { query: "is:unread" }],
     ["GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", "automatic", { message_id: "msg-1" }],
-    ["GMAIL_GET_ATTACHMENT", "automatic", { message_id: "msg-1", attachment_id: "attachment-1", file_name: "minutes.pdf" }],
+    ["GMAIL_GET_ATTACHMENT", "handoff", { message_id: "msg-1", attachment_id: "attachment-1", file_name: "minutes.pdf" }],
     ["GMAIL_FETCH_MESSAGE_BY_THREAD_ID", "automatic", { thread_id: "thread-1" }],
     ["GMAIL_LIST_THREADS", "automatic"], ["GMAIL_GET_DRAFT", "automatic", { draft_id: "draft-1" }],
     ["GMAIL_LIST_DRAFTS", "automatic"], ["GMAIL_LIST_LABELS", "automatic"], ["GMAIL_GET_LABEL", "automatic", { id: "INBOX" }],
@@ -40,6 +40,7 @@ export const hostedExamples = {
     ["GMAIL_BATCH_DELETE_MESSAGES", "delete", { user_id: "me", ids: ["msg-1", "msg-2"] }],
   ],
   outlook: [
+    ["OUTLOOK_LIST_OUTLOOK_ATTACHMENTS", "automatic", { message_id: "msg-1", response_detail: "minimal" }],
     ["OUTLOOK_LIST_MESSAGES", "automatic", { top: 10 }], ["OUTLOOK_OUTLOOK_LIST_MESSAGES", "automatic", { top: 10 }],
     ["OUTLOOK_GET_MESSAGE", "automatic", { message_id: "message-1" }], ["OUTLOOK_SEARCH_MESSAGES", "automatic", { query: "minutes" }],
     ["OUTLOOK_SEARCH_EVENTS", "automatic", { start_datetime: start, end_datetime: end }], ["OUTLOOK_LIST_EVENTS", "automatic"],
@@ -81,7 +82,7 @@ export const hostedExamples = {
   "google-drive": [
     ["GOOGLEDRIVE_FIND_FILE", "automatic", { q: "name = 'Minutes'" }], ["GOOGLEDRIVE_LIST_FILES", "automatic"],
     ["GOOGLEDRIVE_FIND_FOLDER", "automatic", { name_exact: "Minutes" }], ["GOOGLEDRIVE_GET_FILE_METADATA", "automatic", { fileId: "file-1" }],
-    ["GOOGLEDRIVE_DOWNLOAD_FILE", "automatic", { fileId: "file-1" }],
+    ["GOOGLEDRIVE_DOWNLOAD_FILE", "handoff", { fileId: "file-1" }],
     ["GOOGLEDRIVE_CREATE_PERMISSION", "share", { file_id: "file-1", role: "reader", type: "user", email_address: recipient }],
   ],
   "google-docs": [

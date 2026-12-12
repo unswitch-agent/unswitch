@@ -167,6 +167,8 @@ export interface Connection {
   standing: StandingGrant[];
   /** Ordinary account reads are automatic in installations created before this setting existed. */
   readPolicy?: ReadPolicy;
+  /** Per-enrollment consent for temporary copies made by hosted attachment reads. Absent means ask. */
+  attachmentStorage?: { accountId: string; connectedAt: number; policy: "block" | "allow" }[];
   readPolicyRevision?: number;
   accountReadClock?: number;
   /** Whether sending private/sensitive data to this service requires review ("ask") or is trusted ("trust"). Defaults to "ask". */

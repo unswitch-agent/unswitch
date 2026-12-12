@@ -28,6 +28,7 @@ import { ReadReferences, inlineReadPreview } from "./read-references.ts";
 import { catalogSchemas, connectorCatalog, localReadLookup, searchQueryScopes } from "./catalog.ts";
 import { composioFindApp } from "./lookup.ts";
 import { callComposioTool, listComposioTools } from "./client.ts";
+import { hostedFileReaders } from "./read-files.ts";
 import { fileTransfer } from "./files.ts";
 import { CONNECT_DASHBOARD, connectSignedIn, signOutConnect, startConnectSignIn, syncComposioStatusFromBroker } from "./oauth.ts";
 import { isComposioDisclosureTrusted } from "./policy.ts";
@@ -622,7 +623,8 @@ export function composioSpecs(userId: string, offered: Awaited<ReturnType<typeof
   const transfers = canTransfer
     ? (["gmail", "onedrive"] as const).filter(transferReady).map(app => fileTransfer(app, call, selector))
     : [];
-  return [connectorCatalog(call, discovered), composioFindApp(call), ...transfers, ...tools.map((tool): ToolSpec => ({
+  const readers = hostedFileReaders(userId, selector, references, accountScope);
+  return [connectorCatalog(call, discovered), composioFindApp(call), ...readers, ...transfers, ...tools.map((tool): ToolSpec => ({
     name: tool.name,
     app: "composio",
     scheduledConnector: "composio",
