@@ -50,7 +50,8 @@
     "new-skill": "tsx --no-cache scripts/new-skill.ts",
     "build:reviewer": "cmake -S server/disclosure -B server/disclosure/build/cmake -DCMAKE_BUILD_TYPE=Release && cmake --build server/disclosure/build/cmake --config Release --target disclosure-reviewer --parallel 4 && cmake --install server/disclosure/build/cmake --prefix server/disclosure/build --component reviewer --config Release",
     "build:local-llm": "cmake -S server/local-llm -B server/local-llm/build/cmake -DCMAKE_BUILD_TYPE=Release && cmake --build server/local-llm/build/cmake --config Release --target llama-server --parallel 4 && cmake --install server/local-llm/build/cmake --prefix server/local-llm/build --component local-llm --config Release",
-    "build:guest": "node packaging/guest/build.mjs"
+    "build:guest": "node packaging/guest/build.mjs",
+    "build:browser-guest": "node packaging/browser-guest/build.mjs"
   },
   "dependencies": {
     "@breezystack/lamejs": "^1.2.7",
@@ -97,6 +98,7 @@
     "remark-gfm": "^4.0.1",
     "remark-parse": "11.0.0",
     "sharp": "0.35.6",
+    "tldts": "7.6.6",
     "tsx": "^4.23.15",
     "unified": "11.0.5",
     "write-excel-file": "4.1.9",
@@ -129,6 +131,7 @@
     "jszip": "3.10.2",
     "knip": "^6.54.0",
     "oxlint": "^1.97.0",
+    "playwright-core": "1.66.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",

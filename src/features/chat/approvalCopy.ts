@@ -19,6 +19,7 @@ const NON_CONNECTION_SERVICE_KEYS = {
   notes: "nav.notes",
   schedules: "nav.schedules",
   desktop: "fastforward.desktopSource",
+  browser: "schedules.connector.browser",
   web: "parts.approval.service.web",
   mcp: "parts.approval.service.mcp",
   memory: "nav.memory",
@@ -88,6 +89,12 @@ export function approvalWords(
   const { chatYesKey } = approvalSpec(part);
   const yes = t(chatYesKey);
   const inApp = part.app !== "local-files" && part.app !== "notes";
+  if (offer?.kind === "browser-site") {
+    return {
+      yes, no: t("common.cancel"),
+      always: t(offer.site.permission === "access" ? "browser.site.alwaysAccess" : "browser.site.alwaysType", { site: offer.site.origin }),
+    };
+  }
   if (offer?.kind === "disclosure-trust" || part.disclosureTrustTarget) {
     const target = offer?.kind === "disclosure-trust" ? offer.target : part.disclosureTrustTarget!;
     const no = part.reason === "read-disclosure"

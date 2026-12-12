@@ -755,7 +755,7 @@ export interface RuntimeSandboxOptions {
  * so even an in-process agent compromise cannot read stored credentials directly.
  */
 const runtimeFiles = (appRoot: string) => ["server", "shared", "plugins", "skills", "dist", "node_modules", "package.json", "tsconfig.json", "tsconfig.server.json"].map((name) => path.join(appRoot, name));
-const brokerFolders = ["broker-private", "mcp-home", "child-work"];
+const brokerFolders = ["broker-private", "mcp-home", "child-work", "browser-guest"];
 
 /** Resolves read-only bundled `esbuild` helper binaries strictly inside `ownCode` so `tsx` can transpile `.ts` under `(deny process-exec*)`. */
 function runtimeEsbuildExecPaths(appRoot: string, ownCode: string): string[] {
@@ -1034,10 +1034,27 @@ export function verifyRuntimeSandbox(opts: RuntimeSandboxOptions = {}): SandboxV
   }
 }
 
+export interface GuestSandboxOptions {
+  /** Optional separate verified guest image root (e.g. `<DATA_DIR>/browser-guest/<platform>-<arch>`). */
+  imageDir?: string;
+  /** Optional controller entrypoint script (defaults to `<bundle>/controller.mjs`). */
+  controllerEntry?: string;
+}
+
 /** The host side of the run channel may use only its own Unix sockets. */
-export function buildGuestMacProfile(bundle: string, qemu: string, work: string, monitor = false, dataDir = DATA_DIR) {
+export function buildGuestMacProfile(
+  bundle: string,
+  qemu: string,
+  work: string,
+  monitor = false,
+  dataDir = DATA_DIR,
+  opts: GuestSandboxOptions = {},
+) {
   const daemon = path.join(bundle, "gondolind");
-  const binaries = monitor ? [path.join(bundle, "image"), daemon, path.dirname(qemu)] : [bundle, ...nodeReads()];
+  const imageRoot = opts.imageDir ? path.join(opts.imageDir, "image") : path.join(bundle, "image");
+  const binaries = monitor
+    ? [imageRoot, daemon, path.dirname(qemu)]
+    : [bundle, ...(opts.imageDir ? [opts.imageDir] : []), ...nodeReads()];
   const executables = monitor ? [daemon, qemu] : [fs.realpathSync(process.execPath), "/usr/bin/openssl"];
   // A developer's Homebrew QEMU links other formulae. The distributed executable
   // has its library closure beside it and needs only its own directory.
@@ -1057,8 +1074,9 @@ export function buildGuestMacProfile(bundle: string, qemu: string, work: string,
     `(deny file-read* file-read-data file-map-executable ${privatePaths.map(p => `(regex ${ciSubpathRegex(p)})`).join(" ")})`,
     // Source checkouts and signed app binaries may live under a protected parent; allow literal
     // lstat traversal on exact ancestor directories without allowing reads or directory listings.
-    ...macosAncestorMetadataLines([...binaries, work]),
+    ...macosAncestorMetadataLines([...binaries, ...(opts.controllerEntry ? [opts.controllerEntry] : []), work]),
     `(allow file-read-data file-read-metadata file-map-executable ${binaries.map(p => `(subpath ${quoteSeatbelt(p)})`).join(" ")})`,
+    ...(!monitor && opts.controllerEntry ? [`(allow file-read-data file-read-metadata (literal ${quoteSeatbelt(opts.controllerEntry)}))`] : []),
     ...writeAllowlistLines([]), ...macosKeychainDenyLines(home, true), ...secretFileSeatbeltRules(),
     `(allow file-read-data file-read-metadata file-write* (subpath ${quoteSeatbelt(work)}))`,
     ...macosVaultDenyLines(dataRoot, "file-read* file-read-data file-write*"),
@@ -1078,10 +1096,11 @@ export function buildGuestBwrapArgs(
   qemu: string,
   work: string,
   monitor = false,
-  opts: { nodePath?: string; existingPaths?: ReadonlySet<string> } = {},
+  opts: GuestSandboxOptions & { nodePath?: string; existingPaths?: ReadonlySet<string> } = {},
 ): string[] {
   const node = opts.nodePath ?? realTarget(process.execPath);
-  const entry = path.join(bundle, "controller.mjs");
+  const entry = opts.controllerEntry ?? path.join(bundle, "controller.mjs");
+  const imageRoot = opts.imageDir ? path.join(opts.imageDir, "image") : path.join(bundle, "image");
   const daemon = path.join(bundle, "gondolind");
   const command = monitor ? [daemon] : [node, "--disable-sigusr1", entry];
   const exists = (p: string) => (opts.existingPaths ? opts.existingPaths.has(p) : fs.existsSync(p));
@@ -1089,39 +1108,57 @@ export function buildGuestBwrapArgs(
   const binds = [
     "/usr/lib", "/usr/lib64", "/lib", "/lib64", "/etc/ld.so.cache", "/etc/localtime",
     ...(monitor
-      ? ["/usr/share/qemu", "/usr/share/seabios", "/usr/share/ipxe", qemu, daemon, path.join(bundle, "image")]
-      : ["/usr/bin/openssl", node, bundle]),
+      ? ["/usr/share/qemu", "/usr/share/seabios", "/usr/share/ipxe", qemu, daemon, imageRoot]
+      : ["/usr/bin/openssl", node, bundle, ...(opts.imageDir ? [opts.imageDir] : []), ...(opts.controllerEntry ? [opts.controllerEntry] : [])]),
   ];
   for (const p of binds) {
     if (exists(p)) args.push("--ro-bind", p, p);
   }
   if (monitor && exists("/dev/kvm")) args.push("--dev-bind", "/dev/kvm", "/dev/kvm");
-  const guestEnv = {
+  const guestEnv: Record<string, string> = {
     LANG: "C",
     PATH: "/usr/bin:/bin",
     TMPDIR: "/work",
     HOME: "/work",
     UNSWITCH_QEMU: qemu,
-    GONDOLIN_GUEST_DIR: path.join(bundle, "image"),
+    GONDOLIN_GUEST_DIR: imageRoot,
     GONDOLIN_VIRTIOFS: "0",
+    ...(opts.imageDir ? { UNSWITCH_GUEST_BUNDLE: bundle, UNSWITCH_BROWSER_IMAGE: opts.imageDir } : {}),
   };
   args.push("--bind", work, "/work", "--chdir", "/work", ...bwrapEnvArgs(guestEnv), "--remount-ro", "/", "--", ...command);
   return args;
 }
 
-export function wrapGuestCommand(bundle: string, qemu: string, work: string, monitor = false, dataDir = DATA_DIR): WrappedSpawn {
+export function wrapGuestCommand(
+  bundle: string,
+  qemu: string,
+  work: string,
+  monitor = false,
+  dataDir = DATA_DIR,
+  opts: GuestSandboxOptions = {},
+): WrappedSpawn {
   const engine = detectProcessSandboxEngine();
   const node = realTarget(process.execPath);
-  const entry = path.join(bundle, "controller.mjs");
+  const entry = opts.controllerEntry ?? path.join(bundle, "controller.mjs");
+  const imageRoot = opts.imageDir ? path.join(opts.imageDir, "image") : path.join(bundle, "image");
   const daemon = path.join(bundle, "gondolind");
   const command = monitor ? [daemon] : [node, "--disable-sigusr1", entry];
-  const env = { LANG: "C", PATH: "/usr/bin:/bin", TMPDIR: work, HOME: work, UNSWITCH_QEMU: qemu, GONDOLIN_GUEST_DIR: path.join(bundle, "image"), GONDOLIN_VIRTIOFS: "0" };
+  const env: Record<string, string> = {
+    LANG: "C",
+    PATH: "/usr/bin:/bin",
+    TMPDIR: work,
+    HOME: work,
+    UNSWITCH_QEMU: qemu,
+    GONDOLIN_GUEST_DIR: imageRoot,
+    GONDOLIN_VIRTIOFS: "0",
+    ...(opts.imageDir ? { UNSWITCH_GUEST_BUNDLE: bundle, UNSWITCH_BROWSER_IMAGE: opts.imageDir } : {}),
+  };
   if (engine === "macos-seatbelt") {
-    const profile = buildGuestMacProfile(bundle, qemu, work, monitor, dataDir);
+    const profile = buildGuestMacProfile(bundle, qemu, work, monitor, dataDir, opts);
     return { command: SANDBOX_EXEC, args: ["-p", profile, ...command], env, engine, profile };
   }
   if (engine !== "linux-bwrap") return withoutEngine("run-guest", "The Gondolin host");
-  const args = buildGuestBwrapArgs(bundle, qemu, work, monitor, { nodePath: node });
+  const args = buildGuestBwrapArgs(bundle, qemu, work, monitor, { ...opts, nodePath: node });
   return { command: findBwrap() ?? "/usr/bin/bwrap", args, env: { PATH: "/usr/bin:/bin" }, engine };
 }
 
@@ -1225,5 +1262,182 @@ export function wrapLocalLlmCommand(
   return withoutEngine("local-llm", "Local LLM inference");
 }
 
-export const ALL_MAC_PROFILES = ["guest", "runtime", "files", "egress", "claude", "desktop", "ml"] as const;
+export interface BrowserBuildSandboxOptions {
+  /** Ephemeral per-install work directory (`<DATA_DIR>/child-work/browser-install-*`). Only writable path. */
+  workDir: string;
+  /** Verified base Gondolin guest bundle directory (read-only source of helper binaries & init scripts). */
+  baseBundleDir: string;
+  /** Resolved host `mke2fs` or `mkfs.ext4` executable path. */
+  mke2fsPath: string;
+  /** Resolved host `debugfs` executable path. */
+  debugfsPath: string;
+  /** Resolved host `lz4` executable path. */
+  lz4Path: string;
+  appRoot?: string;
+  dataDir?: string;
+  homeDir?: string;
+  nodePath?: string;
+  existingPaths?: Set<string>;
+}
+
+/**
+ * Builds a strictly OFFLINE macOS Seatbelt profile for assembling the Hosted Browser VM image.
+ * All network downloads happen beforehand in the Broker with cryptographic verification; this
+ * sandbox has zero network access, zero Keychain/vault access, and writes ONLY inside `workDir`.
+ */
+export function buildBrowserBuildMacProfile(opts: BrowserBuildSandboxOptions): string {
+  const home = realTarget(opts.homeDir ?? os.homedir());
+  const dataRoot = realTarget(opts.dataDir ?? DATA_DIR);
+  const appRoot = realTarget(opts.appRoot ?? APP_ROOT);
+  const workDir = canonicalParent(opts.workDir);
+  const baseBundle = realTarget(opts.baseBundleDir);
+  const nodeExec = realTarget(opts.nodePath ?? process.execPath);
+  const toolInputs = [opts.mke2fsPath, opts.debugfsPath, opts.lz4Path].filter(Boolean);
+  const toolReals = toolInputs.map((p) => realTarget(p));
+
+  const toolReadDirs = new Set<string>();
+  const toolReadFiles = new Set<string>();
+  for (const p of [...toolInputs, ...toolReals]) {
+    toolReadDirs.add(path.dirname(p));
+    const cellar = p.match(/^(.*)\/Cellar\/[^/]+\//)?.[1];
+    if (cellar) {
+      toolReadDirs.add(path.join(cellar, "Cellar"));
+      toolReadDirs.add(path.join(cellar, "opt"));
+      toolReadFiles.add(path.join(cellar, "etc", "mke2fs.conf"));
+    }
+  }
+
+  const appReadSubpaths = [
+    path.join(appRoot, "node_modules"),
+    path.join(appRoot, "packaging", "browser-guest"),
+    path.join(appRoot, "packaging", "guest"),
+    path.join(appRoot, "server", "guest"),
+    path.join(appRoot, "shared"),
+    baseBundle,
+    ...toolReadDirs,
+    ...nodeReads(),
+  ];
+  const denied = [
+    ...new Set([
+      ...alwaysDenied(),
+      ...macosPersonalDocPaths(home),
+    ].map((p) => realTarget(p))),
+  ];
+  const allowedExecs = [
+    ...new Set([
+      nodeExec,
+      opts.nodePath ?? process.execPath,
+      ...toolInputs,
+      ...toolReals,
+      "/bin/sh",
+      "/bin/bash",
+      "/usr/bin/find",
+      "/usr/bin/cpio",
+      "/usr/bin/which",
+    ]),
+  ];
+
+  return [
+    ...macosAllowDefaultBase(),
+    ...executableReadRules(nodeExec),
+    `(deny file-read* file-read-data file-map-executable ${denied.map((p) => `(regex ${ciSubpathRegex(p)})`).join(" ")})`,
+    ...macosAncestorMetadataLines([workDir, appRoot, ...appReadSubpaths, ...toolReadFiles, ...toolInputs, ...toolReals], {
+      canonicalize: canonicalParent,
+    }),
+    `(allow file-read-data file-read-metadata file-map-executable ${[...new Set(appReadSubpaths)].map((p) => `(subpath ${quoteSeatbelt(p)})`).join(" ")})`,
+    `(allow file-read-data file-read-metadata ${[path.join(appRoot, "package.json"), appRoot, ...toolReadFiles].map((p) => `(literal ${quoteSeatbelt(p)})`).join(" ")})`,
+    ...writeAllowlistLines([]),
+    ...macosKeychainDenyLines(home, true),
+    ...secretFileSeatbeltRules(),
+    `(allow file-read* file-read-data file-read-metadata file-write* (subpath ${quoteSeatbelt(workDir)}))`,
+    ...pinRoots(workDir),
+    ...macosVaultDenyLines(dataRoot, "file-read* file-read-data file-write*"),
+    "(deny process-exec*)",
+    `(allow process-exec* ${allowedExecs.map((p) => `(literal ${quoteSeatbelt(p)})`).join(" ")})`,
+    ...OFFLINE_NETWORK,
+  ].join("\n");
+}
+
+/** Builds a strictly OFFLINE Linux Bubblewrap argv (`--unshare-all`) for assembling the Browser VM image. */
+export function buildBrowserBuildBwrapArgs(
+  assemblerPath: string,
+  scriptArgs: string[],
+  env: Record<string, string>,
+  opts: BrowserBuildSandboxOptions,
+): string[] {
+  const nodeExec = realTarget(opts.nodePath ?? process.execPath);
+  const appRoot = realTarget(opts.appRoot ?? APP_ROOT);
+  const workDir = realTarget(opts.workDir);
+  const baseBundle = realTarget(opts.baseBundleDir);
+  const assemblerReal = realTarget(assemblerPath);
+  const exists = (p: string) => (opts.existingPaths ? opts.existingPaths.has(p) : fs.existsSync(p));
+  const cleanEnv = stripLinuxSecretEnv(env);
+
+  const args: string[] = bwrapBaseArgs({
+    env: cleanEnv,
+    tmpfsTmp: 268435456,
+    chdir: workDir,
+  });
+  for (const sysPath of [...LINUX_OFFLINE_SYSTEM_RO_MOUNTS, "/sbin", "/usr/sbin", "/etc/mke2fs.conf"]) {
+    if (exists(sysPath)) args.push("--ro-bind", sysPath, sysPath);
+  }
+  for (const file of safeNodeMounts(nodeExec, alwaysDenied().map(realTarget), exists)) {
+    args.push("--ro-bind", file, file);
+  }
+  const roPaths = [
+    path.join(appRoot, "node_modules"),
+    path.join(appRoot, "packaging", "browser-guest"),
+    path.join(appRoot, "packaging", "guest"),
+    path.join(appRoot, "server", "guest"),
+    path.join(appRoot, "shared"),
+    path.join(appRoot, "package.json"),
+    baseBundle,
+    assemblerReal,
+    opts.mke2fsPath,
+    opts.debugfsPath,
+    opts.lz4Path,
+  ];
+  const seen = new Set<string>();
+  for (const raw of roPaths) {
+    if (!raw) continue;
+    const p = realTarget(raw);
+    if (seen.has(p)) continue;
+    seen.add(p);
+    if (exists(p)) args.push("--ro-bind", p, p);
+  }
+  args.push("--bind", workDir, workDir, "--remount-ro", "/", "--", nodeExec, "--disable-sigusr1", assemblerReal, ...scriptArgs);
+  return args;
+}
+
+export function wrapBrowserBuildCommand(
+  assemblerPath: string,
+  scriptArgs: string[],
+  env: Record<string, string>,
+  opts: BrowserBuildSandboxOptions,
+): WrappedSpawn {
+  const engine = detectProcessSandboxEngine();
+  const nodeExec = realTarget(opts.nodePath ?? process.execPath);
+  if (engine === "macos-seatbelt") {
+    const profile = buildBrowserBuildMacProfile(opts);
+    return {
+      command: SANDBOX_EXEC,
+      args: ["-p", profile, nodeExec, "--disable-sigusr1", assemblerPath, ...scriptArgs],
+      env,
+      engine,
+      profile,
+    };
+  }
+  if (engine === "linux-bwrap") {
+    const bwrap = findBwrap() ?? "/usr/bin/bwrap";
+    return {
+      command: bwrap,
+      args: buildBrowserBuildBwrapArgs(assemblerPath, scriptArgs, env, opts),
+      env: stripLinuxSecretEnv(env),
+      engine,
+    };
+  }
+  return withoutEngine("browser-build", "The Hosted Browser image installer");
+}
+
+export const ALL_MAC_PROFILES = ["guest", "runtime", "files", "egress", "claude", "desktop", "ml", "browser-build"] as const;
 export type MacProfileName = (typeof ALL_MAC_PROFILES)[number];

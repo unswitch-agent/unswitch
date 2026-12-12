@@ -65,6 +65,7 @@ export interface ComposioDisclosureSettings {
 
 export interface Settings {
   scheduledConnectors: Record<string, boolean>;
+  browserSitePermissions?: import("../browser-navigation.ts").BrowserSitePermission[];
   webPermissions?: WebPermission[];
   /** Per-tool sensitive-data check policy for built-in web tools ("ask" | "trust", default "ask"). Broker-authoritative. */
   webDisclosure?: Partial<Record<BuiltInConnectorId, DisclosurePolicy>>;

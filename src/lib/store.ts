@@ -93,6 +93,7 @@ interface State {
   modelDialogProvider: string | null;
   featureReview?: { card: ApprovalPart; decide: (decision: "approve" | "deny", excludedPreviewIds?: string[], via?: "voice" | "click") => Promise<string | undefined> };
   voiceFor: string | null;
+  voiceSuspendedByPlugin?: boolean;
   voiceNewChatOptions?: Pick<Chat, "model" | "thinkingEffort">;
   pendingModels: Record<string, ModelRef | null>;
   pendingEfforts: Record<string, ThinkingEffort | null>;
@@ -110,7 +111,7 @@ interface State {
   setPendingEffort: (draftKey: string, effort: ThinkingEffort | null) => void;
   applyDraftModelSelection: (draftKey: string, selection: { model: ModelRef | null; thinkingEffort: ThinkingEffort | null }) => Promise<boolean>;
 
-  loadChat: (chatId: string) => Promise<boolean>;
+  loadChat: (chatId: string, refresh?: AbortSignal) => Promise<boolean>;
   send: (
     chatId: string | null,
     text: string,
@@ -542,12 +543,12 @@ export const useApp = create<State>((set, get) => {
       }
     },
 
-    loadChat: async (chatId) => {
-      if (get().loaded[chatId]) return true;
+    loadChat: async (chatId, refresh) => {
+      if (!refresh && get().loaded[chatId]) return true;
       const valid = cache.guard(chatId);
       const startSeq = getChatEventSeq(chatId);
       try {
-        const { chat, messages } = await api.getChat(chatId);
+        const { chat, messages } = await api.getChat(chatId, refresh);
         if (!valid() || get().status === "locked") return false;
         set((s) => ({
           loaded: { ...s.loaded, [chatId]: true },

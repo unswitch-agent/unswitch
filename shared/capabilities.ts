@@ -2,7 +2,7 @@ import { APP_IDS } from "./types/policy-primitives.ts";
 import { BUILT_IN_CONNECTOR_IDS, type BuiltInConnectorId, type ModelDisclosureCategory } from "./types/settings.ts";
 
 /** Canonical registry of built-in code-backed plugin IDs. */
-export const PLUGIN_IDS = ["podcast", "visuals", "fastforward", "garmin", "oura"] as const;
+export const PLUGIN_IDS = ["podcast", "visuals", "fastforward", "browser", "garmin", "oura"] as const;
 export type PluginId = (typeof PLUGIN_IDS)[number];
 
 /** Ordered built-in capability toggles shown under Scheduled access (after `BUILT_IN_CONNECTOR_IDS`). */
@@ -21,6 +21,7 @@ export const BUILT_IN_SCHEDULE_IDS = [
   "visuals",
   "schedules",
   "desktop",
+  "browser",
 ] as const;
 export type BuiltInScheduleId = (typeof BUILT_IN_SCHEDULE_IDS)[number];
 export type ScheduledCapabilityId = BuiltInConnectorId | BuiltInScheduleId;
@@ -56,6 +57,13 @@ export const PLUGIN_CAPABILITY_META = {
     modelDisclosureCategory: "tools",
     externalDestination: false,
     desktopModelGrant: true,
+  },
+  browser: {
+    scheduledId: "browser",
+    defaultScheduled: false,
+    lockedOffScheduled: true,
+    modelDisclosureCategory: "tools",
+    externalDestination: true,
   },
   garmin: {
     scheduledId: "garmin",
@@ -109,6 +117,10 @@ export const SCHEDULED_CAPABILITY_META = {
   desktop: {
     defaultEnabled: PLUGIN_CAPABILITY_META.fastforward.defaultScheduled,
     lockedOff: PLUGIN_CAPABILITY_META.fastforward.lockedOffScheduled,
+  },
+  browser: {
+    defaultEnabled: PLUGIN_CAPABILITY_META.browser.defaultScheduled,
+    lockedOff: PLUGIN_CAPABILITY_META.browser.lockedOffScheduled,
   },
 } as const satisfies Record<ScheduledCapabilityId, ScheduledCapabilityMeta>;
 

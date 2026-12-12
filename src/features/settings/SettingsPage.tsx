@@ -1,10 +1,11 @@
-import { CircleHelp, Cpu, NotebookPen, Palette, Power, ShieldCheck, SlidersHorizontal, Sparkles, Volume2 } from "lucide-react";
+import { CircleHelp, Cpu, Globe, NotebookPen, Palette, Power, ShieldCheck, SlidersHorizontal, Sparkles, Volume2 } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { Link, useSearchParams } from "react-router";
 import { cn, Page } from "@/design/ui";
 import { type MessageKey, useT } from "@/lib/i18n";
 import { AdvancedSection } from "./sections/AdvancedSection";
 import { AppearanceSection } from "./sections/AppearanceSection";
+import { BrowserSection } from "./sections/BrowserSection";
 import { HelpSection } from "./sections/HelpSection";
 import { ModelSection } from "./sections/ModelSection";
 import { NotesSection } from "./sections/NotesSection";
@@ -13,7 +14,7 @@ import { PrivacySection } from "./sections/PrivacySection";
 import { StartupSection } from "./sections/StartupSection";
 import { VoiceSection } from "./sections/VoiceSection";
 
-type SectionId = "model" | "personality" | "notes" | "voice" | "appearance" | "startup" | "privacy" | "help" | "advanced";
+type SectionId = "model" | "personality" | "notes" | "voice" | "appearance" | "startup" | "privacy" | "browser" | "help" | "advanced";
 
 const SECTIONS: { id: SectionId; labelKey: MessageKey; icon: typeof Cpu }[] = [
   { id: "model", labelKey: "settings.nav.model", icon: Cpu },
@@ -22,6 +23,7 @@ const SECTIONS: { id: SectionId; labelKey: MessageKey; icon: typeof Cpu }[] = [
   { id: "voice", labelKey: "settings.nav.voice", icon: Volume2 },
   { id: "appearance", labelKey: "settings.nav.appearance", icon: Palette },
   { id: "startup", labelKey: "settings.nav.startup", icon: Power },
+  { id: "browser", labelKey: "browser.site.title", icon: Globe },
   { id: "privacy", labelKey: "settings.nav.privacy", icon: ShieldCheck },
   { id: "help", labelKey: "settings.nav.help", icon: CircleHelp },
   { id: "advanced", labelKey: "settings.nav.advanced", icon: SlidersHorizontal },
@@ -78,6 +80,7 @@ export function SettingsPage() {
           {section === "voice" && <VoiceSection />}
           {section === "appearance" && <AppearanceSection />}
           {section === "startup" && <StartupSection />}
+          {section === "browser" && <BrowserSection />}
           {section === "privacy" && <PrivacySection />}
           {section === "help" && <HelpSection />}
           {section === "advanced" && <AdvancedSection />}

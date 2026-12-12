@@ -28,6 +28,7 @@ Unswitch is licensed under the [MIT License](LICENSE). Packaged releases and sou
 - **sharp / libvips** (LGPL-3.0-or-later and component licenses, including bundled Cairo under MPL-1.1 / LGPL-2.1; corresponding source at https://github.com/lovell/sharp-libvips) — [packaging/mac/licenses/LGPL-3.0.txt](packaging/mac/licenses/LGPL-3.0.txt)
 - **@breezystack/lamejs** (LGPL-3.0; JavaScript port of the LAME MP3 encoder, https://lame.sourceforge.net/ & https://github.com/shijinyu/lamejs) — [packaging/mac/licenses/LGPL-3.0.txt](packaging/mac/licenses/LGPL-3.0.txt)
 - **ical.js** (MPL-2.0) — https://github.com/kewisch/ical.js
+- **tldts / tldts-core** (MIT) — https://github.com/remusao/tldts
 - **PDF.js** (`pdfjs-dist`, Apache-2.0) — offline PDF text extraction inside the OS-confined document worker (`server/documents/pdf-extract.mjs`); https://github.com/mozilla/pdf.js
 - **Apache ECharts** (Apache-2.0) — https://echarts.apache.org/
 - **Inter Variable & Roboto fonts** (SIL OFL-1.1) — [packaging/mac/licenses/Roboto-OFL.txt](packaging/mac/licenses/Roboto-OFL.txt)

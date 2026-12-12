@@ -11,7 +11,7 @@ import { Hono } from "hono";
 import { browserRequestText, REQUEST_KEY_HEADER } from "../shared/brand.ts";
 import { hmacHex, listenerProofFor, sha256Hex } from "./helpers/signed-request.ts";
 import { buildMacProfile, SANDBOX_SIGNAL_RULES } from "../server/files/sandbox/macos.ts";
-import { ALL_MAC_PROFILES, buildEgressWorkerMacProfile, buildClaudeCodeMacProfile, buildComputerUseMacProfile,
+import { ALL_MAC_PROFILES, buildBrowserBuildMacProfile, buildEgressWorkerMacProfile, buildClaudeCodeMacProfile, buildComputerUseMacProfile,
   buildRuntimeMacProfile, buildGuestMacProfile, buildMlWorkerMacProfile, type MacProfileName } from "../server/security/process-sandbox.ts";
 import { sanitizeLaunchEnvironment } from "../server/security/launch-environment.mjs";
 import { resolveMasterKey } from "../server/store/keyring/index.ts";
@@ -59,6 +59,14 @@ test("R7 all host profiles confine signals, writes and access to Keychain", () =
     claude: buildClaudeCodeMacProfile({ dataDir, binaryPath: process.execPath, workDir: work, gatewayPort: 41234 }),
     desktop: buildComputerUseMacProfile({ dataDir }),
     ml: buildMlWorkerMacProfile({ dataDir, workerPath: process.execPath, cacheDir: work }),
+    "browser-build": buildBrowserBuildMacProfile({
+      dataDir,
+      workDir: work,
+      baseBundleDir: own,
+      mke2fsPath: "/usr/sbin/mke2fs",
+      debugfsPath: "/usr/sbin/debugfs",
+      lz4Path: "/usr/bin/lz4",
+    }),
   };
   for (const name of ALL_MAC_PROFILES) {
     const profile = profiles[name];

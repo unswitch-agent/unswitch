@@ -233,7 +233,13 @@ export async function hasSessionAsync(c: Context, cookieOnly = false): Promise<b
 }
 
 const verifiedRequests = new WeakMap<Context, string>();
+const verifiedSessionIds = new WeakMap<Context, string>();
 const verifiedBodyAlreadyChecked = new WeakSet<Context>();
+
+/** Returns the opaque broker-verified paired session ID for an authenticated request, if available. */
+export function verifiedSessionId(c: Context): string | undefined {
+  return verifiedSessionIds.get(c);
+}
 const pendingSignedCommits = new WeakMap<Context, string>();
 
 type SignedActionOutcome = {
@@ -303,6 +309,9 @@ export function isRouteOwnedSignedCommit(method: string, pathname: string): bool
   if (upper === "POST") {
     return (
       pathname === "/api/reset" ||
+      pathname === "/api/settings/browser-logins" ||
+      pathname === "/api/settings/browser-cookies" ||
+      pathname === "/api/plugins/browser/fill-login" ||
       pathname === "/api/session/pair" ||
       /^\/api\/chats\/[a-zA-Z0-9_-]+\/decisions$/.test(pathname)
     );
@@ -356,6 +365,7 @@ async function verifyBrowserRequest(c: Context) {
     const verified = await getBrokerClient().call<{
       valid: boolean;
       extended: boolean;
+      sessionId?: string;
       reason?: "challenge-expired" | "invalid" | "vault-locked";
       signedCommitToken?: string;
       invitation?: string;
@@ -391,6 +401,7 @@ async function verifyBrowserRequest(c: Context) {
     const rewroteRoot = selectCookie(c, token ?? "", reqOrigin.isHttps);
     if (verified.extended && !rewroteRoot && token) c.header("Set-Cookie", sessionCookie(token, reqOrigin.isHttps), { append: true });
     verifiedRequests.set(c, digest);
+    if (verified.sessionId) verifiedSessionIds.set(c, verified.sessionId);
     if (checkedBody) verifiedBodyAlreadyChecked.add(c);
     return true;
   }
@@ -704,7 +715,8 @@ export const sessionOnly: MiddlewareHandler = async (c, next) => {
   if (verifiedRequests.has(c) && !verifiedBodyAlreadyChecked.has(c) && !isStreamingBinaryUploadRoute(c.req.method, path)) {
     let bytes: Buffer | null;
     try {
-      bytes = await readBoundedStream(c.req.raw.body, MAX_STANDARD_BODY_BYTES, { idleTimeoutMs: 10_000 });
+      const limit = path === "/api/plugins/browser/upload" && c.req.method === "POST" ? 17 * 1024 * 1024 : MAX_STANDARD_BODY_BYTES;
+      bytes = await readBoundedStream(c.req.raw.body, limit, { idleTimeoutMs: 10_000 });
     } catch (err) {
       await discardSignedBrokerAction(c);
       throw err;

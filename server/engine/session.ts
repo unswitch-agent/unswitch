@@ -1,3 +1,5 @@
+import { browserSessionChoice, type BrowserSessionGrant } from "../../shared/browser-navigation.ts";
+import { changeBrowserSite } from "../store/browser-sites.ts";
 import { brandCopy } from "../../shared/brand.ts";
 import { isLocalOnlyProvider } from "../core/providers.ts";
 import { desktopModelConsent, setHealthReadPolicies } from "../connectors/health-consent.ts";
@@ -88,6 +90,7 @@ function formatPrivateSources(sources: ReadonlySet<string>, pt: boolean): string
     project: ["Project instructions", "Instruções do projeto"],
     "connected-tools": ["Connected apps and tools", "Aplicativos e ferramentas"],
     desktop: ["Desktop windows", "Janelas do computador"],
+    browser: ["Hosted browser", "Navegador isolado"],
   };
   const labels: string[] = [];
   for (const raw of sources) {
@@ -256,7 +259,7 @@ export class RunSession {
   private incompletePrivateEvidence = false;
   private dispatchedIds = new Set<string>();
   private reviewInProgress = new Set<string>();
-  private callBindings = new Map<string, { digest: string; expires: number; folder?: ApprovalRequest["folderPermission"]; egressPermit?: string; provenance?: string; accounts?: string; action?: string; target?: string; policy: string; localOnly?: boolean; checkDisclosure?: () => void }>();
+  private callBindings = new Map<string, { browserGrant?: BrowserSessionGrant; digest: string; expires: number; folder?: ApprovalRequest["folderPermission"]; egressPermit?: string; provenance?: string; accounts?: string; action?: string; target?: string; policy: string; localOnly?: boolean; checkDisclosure?: () => void }>();
   private reviewQueue: Promise<unknown> = Promise.resolve();
   private waiters = new Map<string, Waiter>();
   private activities = new Map<string, { message: ChatMessage; part: ActivityPart; persisted: boolean }>();
@@ -1310,8 +1313,10 @@ export class RunSession {
       if (staged) await getBrokerClient().call("web.discard", { id: staged.id }).catch(() => {});
       return "The connector permission changed. Review the action again.";
     }
+    let browserGrant: BrowserSessionGrant | undefined;
     if (review.outcome === "ask") {
-      const blocked = await this.ask(callId, spec, args, review, signal, context, staged, undefined, readBinding, checkDisclosure);
+      const blocked = await this.ask(callId, spec, args, review, signal, context, staged, undefined, readBinding, checkDisclosure,
+        grant => { browserGrant = grant; });
       if (blocked) {
         if (staged) await getBrokerClient().call("web.discard", { id: staged.id }).catch(() => {});
         this.callBindings.delete(callId);
@@ -1350,7 +1355,7 @@ export class RunSession {
       reviewedAction = refreshed.outcome === "ask" ? JSON.stringify(refreshed.request) : undefined;
     }
     const localOnly = review.outcome === "allow" && review.localOnly === true;
-    this.callBindings.set(callId, { digest, folder, expires: Date.now() + 300_000, provenance, egressPermit: staged?.id, accounts: readBinding, action: reviewedAction, target, checkDisclosure, policy: this.providerPolicyBinding(spec, args, context), localOnly });
+    this.callBindings.set(callId, { digest, browserGrant, folder, expires: Date.now() + 300_000, provenance, egressPermit: staged?.id, accounts: readBinding, action: reviewedAction, target, checkDisclosure, policy: this.providerPolicyBinding(spec, args, context), localOnly });
 
     const entry = this.activities.get(callId);
     if (entry?.part.status === "waiting") this.setStep(callId, { status: "running" });
@@ -1694,7 +1699,7 @@ export class RunSession {
     return message;
   }
 
-  private async ask(callId: string, spec: Pick<ToolSpec, "app" | "name" | "onAlways" | "onApprove" | "targetIdentity">, args: unknown, review: Extract<Review, { outcome: "ask" }> | ReadReview, signal?: AbortSignal, context = this.ctx, staged?: { id: string; details: string; expires?: number }, modelGrant?: ModelDisclosureCategory[] | "sensitive", approvedReads?: string, checkDisclosure?: () => void): Promise<string | null> {
+  private async ask(callId: string, spec: Pick<ToolSpec, "app" | "name" | "onAlways" | "onApprove" | "targetIdentity">, args: unknown, review: Extract<Review, { outcome: "ask" }> | ReadReview, signal?: AbortSignal, context = this.ctx, staged?: { id: string; details: string; expires?: number }, modelGrant?: ModelDisclosureCategory[] | "sensitive", approvedReads?: string, checkDisclosure?: () => void, acceptBrowserGrant?: (grant: BrowserSessionGrant) => void): Promise<string | null> {
     if (this.stopped || signal?.aborted) return "Stopped.";
     const { userId, chat } = this;
     const { request } = review;
@@ -1722,6 +1727,10 @@ export class RunSession {
             : disclosureTrustTarget;
         return { kind: "disclosure-trust", target };
       }
+      if (request.browserSite && !this.scheduled &&
+          spec.name === (request.browserSite.permission === "typing" ? "browser_type" : "browser_open")) {
+        return { kind: "browser-site", site: request.browserSite };
+      }
       if (webPermission) {
         return { kind: "web-scope", primary: webPermission, alternatives: alternatives ?? [] };
       }
@@ -1742,6 +1751,8 @@ export class RunSession {
       return undefined;
     })();
     const canAlways = rememberOffer !== undefined;
+    const browserSession = !this.scheduled && acceptBrowserGrant &&
+      ["browser_open", "browser_click", "browser_type", "browser_press"].includes(spec.name) ? request.browserSession : undefined;
     const rawAccount = request.account ?? shown?.account;
     const card: ApprovalPart = {
       type: "approval",
@@ -1769,6 +1780,7 @@ export class RunSession {
       ...(rememberOffer?.kind === "folder-write"
         ? { folderScope: rememberOffer.path, ...(rememberOffer.scheduled ? { folderScopeScheduled: true } : {}) }
         : {}),
+      ...(browserSession ? { browserSession } : {}),
       ...(rememberOffer ? { remember: rememberOffer } : {}),
       canAlways,
       ...(!canAlways && request.oneTimeReason ? { oneTimeReason: request.oneTimeReason } : {}),
@@ -1838,6 +1850,10 @@ export class RunSession {
           const grants = chat.readGrants ?? [];
           if (!grants.includes(review.chatGrant)) commitPermission(chat, { readGrants: [...grants, review.chatGrant] });
         }
+        if (browserSession && decision.browserSession && decision.via === "click") {
+          const { scopeId, origin, revision } = browserSession;
+          acceptBrowserGrant?.({ scopeId, origin, revision, choice: decision.browserSession });
+        }
         spec.onApprove?.(args ?? {}, context);
         // The box is honoured only where it was offered, whatever the browser sent.
         // Permanent grants require an explicit on-screen click (`via: "click"`), never voice or omitted `via`.
@@ -1879,6 +1895,16 @@ export class RunSession {
                 }
               }
               break;
+            case "browser-site": {
+              const tool = this.specs.get(spec.name);
+              const current = tool?.review?.(args ?? {}, context);
+              if (current?.outcome !== "ask" || current.request.browserSite?.origin !== rememberOffer.site.origin ||
+                  current.request.browserSite.permission !== rememberOffer.site.permission) {
+                throw new Error("Browser destination changed.");
+              }
+              await changeBrowserSite(userId, rememberOffer.site, true);
+              break;
+            }
             case "web-scope":
               break; // Broker commits web permissions synchronously inside POST /decisions.
             case "model-disclosure":
@@ -2109,6 +2135,7 @@ export class RunSession {
         context = withReviewedTarget(this.ctx, target);
       }
       if (reviewed.policy !== this.providerPolicyBinding(spec, args, context)) throw new Error("Connector permission or account changed. Review the action again.");
+      if (reviewed.browserGrant) context = { ...context, browserGrant: reviewed.browserGrant };
       if (reviewed.egressPermit) context = { ...context, egressPermit: reviewed.egressPermit };
       if (reviewed.folder) reviewedFolder(this.userId, reviewed.folder, this.scheduled);
       if (spec.review) {
@@ -2285,6 +2312,12 @@ export class RunSession {
     if (!waiter || waiter.reserved) return false;
     if ((body.always === true || body.webPermissionKind !== undefined) && body.via !== "click") return false;
     const card = this.current.parts?.find(p => p.id === body.partId);
+    if (body.browserSession !== undefined) {
+      const choice = browserSessionChoice(body.browserSession);
+      if (body.decision !== "approve" || body.via !== "click" || !choice || card?.type !== "approval" ||
+          !card.browserSession || (choice.actions && !card.browserSession.actions) ||
+          (choice.resources && !card.browserSession.resources)) return false;
+    }
     if (waiter.app === "model-provider" && body.always) {
       if (body.decision !== "approve" || card?.type !== "approval" || !card.canAlways || !(card.modelDisclosureSensitive || card.modelDisclosureCategories?.length)) return false;
     }

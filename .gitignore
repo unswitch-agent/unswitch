@@ -59,6 +59,7 @@ broker-private/
 
 # Packaging, installers & native binaries
 packaging/*/build/
+server/guest/build-browser/
 *.app/
 *.pkg
 *.dmg

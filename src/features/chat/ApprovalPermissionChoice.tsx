@@ -6,7 +6,7 @@ import { webApprovalWords, type RememberChoice } from "@/lib/webApproval";
 import type { ApprovalPart } from "@shared/types";
 import { extractVerifiedWebRequest } from "./ApprovalCardBody";
 
-/** One selection per card. Only the server can supply scopes and destinations. */
+/** Only the server can supply scopes and destinations. Browser session choices are independent of saved access. */
 export function ApprovalPermissionChoice({ part, label, value, onChange, disabled, compact }: {
   part: ApprovalPart;
   label: string;
@@ -18,6 +18,29 @@ export function ApprovalPermissionChoice({ part, label, value, onChange, disable
   const t = useT();
   const locale = useLocale();
   const offer = deriveRememberOffer(part);
+  if (part.app === "browser" && part.browserSession) {
+    const selected = typeof value === "object" ? value : { always: value === true };
+    const { actions, resources, origin } = part.browserSession;
+    return (
+      <div className="min-w-0 space-y-2 [overflow-wrap:anywhere]">
+        {actions && (
+          <Checkbox checked={!!selected.actions} disabled={disabled} onChange={next => onChange({ ...selected, actions: next })}>
+            <span>{t("browser.session.actions")}<span className="block text-xs text-ink-2">{t("browser.session.actionsHint")}</span></span>
+          </Checkbox>
+        )}
+        {resources && (
+          <Checkbox checked={!!selected.resources} disabled={disabled} onChange={next => onChange({ ...selected, resources: next })}>
+            <span>{t("browser.session.resources", { site: origin })}<span className="block text-xs text-ink-2">{t("browser.session.resourcesHint")}</span></span>
+          </Checkbox>
+        )}
+        {offer?.kind === "browser-site" && label && (
+          <Checkbox disabled={disabled} checked={!!selected.always} onChange={next => onChange({ ...selected, always: next })}>
+            <span>{label}</span>
+          </Checkbox>
+        )}
+      </div>
+    );
+  }
   if (!offer) return null;
   if (offer.kind === "model-disclosure") return null;
   if (offer.kind === "sensitive") {

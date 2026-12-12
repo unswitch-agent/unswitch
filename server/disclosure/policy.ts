@@ -85,6 +85,8 @@ function buildDisclosedRequest(
 
 export function applyDisclosureReview(base: Review, effect: OutboundDisclosure, risk: Exposure, pt: boolean): Review {
   if (base.outcome === "refuse" || risk === "low") return base;
+  // Ordinary field contents can include private chat context. Confirmed sensitive data still needs review.
+  if (base.outcome === "allow" && (base.browserTypingGranted || base.browserSessionGranted) && risk !== "high") return base;
   const request = base.outcome === "ask" ? base.request : effect.card;
   // When no secret or cross-source leak was detected (`uncertain`, e.g. optional offline Qwen model
   // not downloaded or >8 KiB batch), preserve verified action standing/sensitive grants so users are
@@ -99,7 +101,8 @@ export function applyDisclosureReview(base: Review, effect: OutboundDisclosure, 
   // offer permanent web-scope grants (domain/page/search) for an unapproved destination.
   const stripWebPermission = risk === "high" && Boolean(request.webPermission || request.webPermissionAlternatives?.length);
   const allowWebPerm = Boolean(request.webPermission) && !stripWebPermission;
-  const forbidAlways = !allowWebPerm && !request.disclosureTrustTarget && !preserveActionGrant;
+  const allowSite = Boolean(request.browserSite) && risk !== "high";
+  const forbidAlways = !allowSite && !allowWebPerm && !request.disclosureTrustTarget && !preserveActionGrant;
   const copy = explanations[pt ? "pt" : "en"];
   const explanation = risk === "high" && forbidAlways ? copy.highNoAlways : copy[risk];
   const nextFields = [
@@ -111,6 +114,6 @@ export function applyDisclosureReview(base: Review, effect: OutboundDisclosure, 
     outcome: "ask",
     ...(preserveActionGrant && base.grant ? { grant: base.grant } : {}),
     ...(preserveActionGrant && base.sensitiveGrants?.length ? { sensitiveGrants: base.sensitiveGrants } : {}),
-    request: buildDisclosedRequest(request, nextFields, detailsPatch, forbidAlways, stripWebPermission),
+    request: buildDisclosedRequest(risk === "high" && request.browserSession ? { ...request, browserSession: undefined } : request, nextFields, detailsPatch, forbidAlways, stripWebPermission),
   };
 }

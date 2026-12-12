@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "minVersion": 5,
+  "minChromiumMajor": 130,
+  "disabled": false,
+  "disabledReason": "",
+  "images": {}
+}

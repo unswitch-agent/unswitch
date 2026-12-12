@@ -8,10 +8,13 @@
     "server/disclosure/worker.ts",
     "server/documents/worker.mjs",
     "server/egress/http-worker.mjs",
+    "server/egress/browser-proxy-worker.mjs",
     "server/egress/mail-relay.mjs",
     "server/engine/pi-worker.mjs",
     "server/files/worker.mjs",
     "server/guest/controller.mjs",
+    "server/guest/browser-controller.mjs",
+    "server/guest/browser-image-assembler.mjs",
     "server/memory/index-worker.mjs",
     "server/voice/worker.mjs",
     "src/main.tsx",
@@ -30,7 +33,8 @@
   ],
   "ignore": ["**/*.d.mts"],
   "ignoreDependencies": [
-    "@earendil-works/gondolin"
+    "@earendil-works/gondolin",
+    "playwright-core"
   ],
   "ignoreBinaries": ["cmake", "bwrap", "swiftc", "icacls", "pwsh"],
   "ignoreUnresolved": ["./framing.mjs", "./sdk.mjs"],

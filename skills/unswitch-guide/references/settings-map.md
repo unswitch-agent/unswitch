@@ -49,15 +49,19 @@ Use these exact screen, section, and button names when guiding the user. Always 
    - **Theme** (System / Light / Dark), **Text size** (Small / Default / Large), **Language** (English / Português (Brasil)), and display name.
 6. **Startup** (`Inicialização`)
    - **Start Unswitch when you log in** (macOS app).
-7. **Privacy and security** (`Privacidade e segurança`)
+7. **Browser** (`Navegador`)
+   - Manage site access, AI typing and **Allow site resources** independently. The last option lets an approved page load content and send requests to other sites. Each entry covers one exact origin. Web Policies and connector protections still apply.
+   - **Saved cookies** keeps sign-ins in the encrypted vault across browser sessions. Clear one site and its subdomains or all sites. This leaves passwords and permissions unchanged.
+   - Create, edit or delete encrypted **Saved logins** for HTTPS sites. Fill a focused field using the key icon during manual control.
+8. **Privacy and security** (`Privacidade e segurança`)
    - **Folders on this computer** (`Pastas neste computador`): Enroll shared folders and set **Read only**, **Ask me before each change**, or **Allow changes without asking**.
    - **Local privacy check** (`Verificação local de privacidade`): Download or check status of the offline 2.7 GB privacy check model.
    - **Keychain-protected secret vault** status, link to **Manage in Connections**, and **Show technical details in chats** toggle (also reveals per-reply token counts and prompt-cache hit rates, while long chats automatically compact older turns and archive large tool outputs for searchable recall within that chat).
    - **Web permissions**: Quick links to **Web search** / **Website reading** and forget saved permissions.
    - **Browser sessions**: Generate one-time Tailscale HTTPS pairing links and QR codes (for phones and other computers on your tailnet; paired devices stay signed in across restarts and updates without expiring until you sign out or revoke them), sign out other browsers, or sign out this browser.
-8. **Help** (`Ajuda`)
+9. **Help** (`Ajuda`)
    - Keyboard shortcuts (including Search `Cmd/Ctrl + K`, New chat `Cmd/Ctrl + Shift + O`), setup walkthrough, and runtime info.
-9. **Advanced** (`Avançado`)
+10. **Advanced** (`Avançado`)
    - **Custom MCP servers** (`Servidores MCP personalizados`): Add, test, enable/disable, and set access/disclosure policy for stdio or HTTP MCP servers.
    - **Your data**: Data folder path (custom user skills live in `<DATA_DIR>/skills/`), **Export everything** (`Exportar tudo` — downloads a `.zip` archive with chats, projects, scheduled tasks, memory, files, and built-in notes when Notes is not connected to Obsidian or Notion; never includes keys or tokens), **Import data** (`Importar dados` — restores chats, projects, scheduled tasks, memory, files, and built-in notes from an export `.zip` without changing external note apps, keys, or connections), **Start over** / reset, and **Uninstall Unswitch** (`unswitch uninstall` / `unswitch uninstall --purge-data`, which also removes macOS privacy permissions on Mac).
    - **Restore and reset.** Protect exported ZIP files as sensitive data. If import reports a conflict, back up and move the conflicting built-in Note before retrying. If it reports missing references or size limits, use a complete supported export. Imported tasks stay paused for review. After **Start over**, follow any cleanup warning in setup or **Advanced** and retry cleanup before sharing the device.

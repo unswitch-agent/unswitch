@@ -97,6 +97,15 @@ describe("Harness 4: Sandbox wrapper registry, rule order, guest bwrap parity, l
     writeFileSync(modelFile, "weights");
 
     const invocations: Record<string, () => sandbox.WrappedSpawn> = {
+      wrapBrowserBuildCommand: () =>
+        sandbox.wrapBrowserBuildCommand(path.resolve("server/guest/browser-image-assembler.mjs"), [], {}, {
+          workDir: work,
+          baseBundleDir: dir,
+          mke2fsPath: "/usr/sbin/mke2fs",
+          debugfsPath: "/usr/sbin/debugfs",
+          lz4Path: "/usr/bin/lz4",
+          dataDir: dir,
+        }),
       wrapClaudeCodeCommand: () =>
         sandbox.wrapClaudeCodeCommand([], {}, {
           binaryPath: "/usr/bin/true",
@@ -153,6 +162,14 @@ describe("Harness 4: Sandbox wrapper registry, rule order, guest bwrap parity, l
       ["computer-use", sandbox.buildComputerUseMacProfile({ dataDir: dir, binaryPath: "/usr/bin/true" })],
       ["guest-controller", sandbox.buildGuestMacProfile(join(dir, "bundle"), "/usr/bin/qemu", work, false, dir)],
       ["guest-monitor", sandbox.buildGuestMacProfile(join(dir, "bundle"), "/usr/bin/qemu", work, true, dir)],
+      ["browser-build", sandbox.buildBrowserBuildMacProfile({
+        workDir: work,
+        baseBundleDir: dir,
+        mke2fsPath: "/usr/sbin/mke2fs",
+        debugfsPath: "/usr/sbin/debugfs",
+        lz4Path: "/usr/bin/lz4",
+        dataDir: dir,
+      })],
     ];
     if (process.platform === "darwin") {
       macProfiles.push(

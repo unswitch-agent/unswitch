@@ -17,6 +17,8 @@ import { DATA_DIR } from "../store/data-dir.ts";
 import { brokerDirectory, privateDir, safeRmTree } from "../store/private.ts";
 import { VAULT_PRIVATE_FILES, vaultFile } from "../store/vault-paths.ts";
 import { attachJsonLineReader, encodeJsonLine } from "../workers/framing.mjs";
+import { BrowserAuthority, type BrowserAuthorityTestHooks } from "./browser-authority.ts";
+import { browserLoginList } from "./browser-logins.ts";
 import { BrowserSessions } from "./browser-sessions.ts";
 import { CLAUDE_SESSION_UUID_RE } from "./claude-invocation.ts";
 import { BrokerComposio } from "./composio.ts";
@@ -36,6 +38,7 @@ import { ModelDownloads } from "./model-downloads.ts";
 import { type BrokerFrame, MAX_BROKER_FRAME_BYTES } from "./protocol.ts";
 import { authorizeProviderSend, ProviderCheckChannel, withProviderAuthority } from "./provider-authority.ts";
 import { ProviderProxies } from "./provider-proxies.ts";
+import { dispatchBrowserRpc } from "./rpc/browser.ts";
 import { dispatchDesktopAndPermissionsRpc } from "./rpc/desktop.ts";
 import { BrokerLlmHandlers } from "./rpc/llm.ts";
 import { BrokerSignedActionGate } from "./rpc/signed-actions.ts";
@@ -50,39 +53,20 @@ import type { WinHostBridge } from "./win-host-bridge.ts";
 
 export { observerFeaturesForAction } from "./spawner.ts";
 
-// Vault Broker & Sandbox Supervisor RPC server.
-//
-// Runs OUTSIDE the OS sandbox as a small, auditable parent process. Holds the encrypted local vault
-// (`EncryptedVaultStore`) and performs ALL credentialed outbound calls and sibling OS-sandboxed
-// child spawns on behalf of the sandboxed runtime process.
-//
-// Security invariants:
-// 1. ZERO RPC methods export stored secrets, API keys, passwords, OAuth tokens, or master keys
-//    (pairing RPCs return only freshly minted single-use pairing tokens, new browser credentials,
-//    or per-nonce launcher HMAC proofs).
-// 2. Built-in provider/connector credential injections are pinned to hardcoded origins
-//    (`assertPinnedOrigin`), while `mcpHttp.*` binds saved bearer tokens to their SSRF-checked
-//    user-configured HTTPS endpoint (`resolveStoredEndpoint`).
-// 3. Its RPC server serves only the private socket pair handed to `attach()` for the runtime
-//    it started — the RPC channel itself never listens (the broker opens short-lived loopback
-//    listeners only for the per-turn authenticated Claude gateway and OAuth sign-in callbacks).
+// Vault Broker & Sandbox Supervisor RPC server (runs outside OS sandbox; owns vault & sibling spawns).
+// Invariants: zero RPCs export raw secrets; provider proxies pin origins; RPC runs only on private socketpair.
 
 const MAX_GLOBAL_INFLIGHT_RPCS = 64;
 
 function sweepStaleChildDirs(dataDir: string): void {
-  const targets: Array<{ parent: string; match: (name: string) => boolean }> = [
-    { parent: path.join(dataDir, "child-work"), match: (n) => n.startsWith("turn-") || n.startsWith("vm-") || n === "claude-tmp" },
-  ];
-  for (const { parent, match } of targets) {
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(parent, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      if (entry.isSymbolicLink() || !match(entry.name)) continue;
-      safeRmTree(path.join(parent, entry.name));
+  const parent = path.join(dataDir, "child-work");
+  let entries: fs.Dirent[];
+  try { entries = fs.readdirSync(parent, { withFileTypes: true }); } catch { return; }
+  for (const entry of entries) {
+    if (entry.isSymbolicLink()) continue;
+    const n = entry.name;
+    if (n.startsWith("turn-") || n.startsWith("vm-") || n.startsWith("browser-") || n === "claude-tmp") {
+      safeRmTree(path.join(parent, n));
     }
   }
 }
@@ -118,6 +102,8 @@ export interface BrokerServerOptions {
   hostPinTimeoutMs?: number;
   /** Authenticated pipe bridge to the native Windows launcher (`Launcher.cs`). */
   winHostBridge?: WinHostBridge;
+  /** Test-only (NODE_ENV=test): hooks for BrowserAuthority unit/E2E tests. */
+  browserHooks?: BrowserAuthorityTestHooks;
 }
 
 export class BrokerServer {
@@ -127,6 +113,7 @@ export class BrokerServer {
   private readonly reviewer: DisclosureReviewer;
   private readonly localLlm: LocalLlmService;
   private readonly desktopAuthority: DesktopAuthority;
+  private readonly browserAuthority: BrowserAuthority;
   private readonly hostPermissions: HostPermissions;
   private readonly spawner: BrokerSpawner;
   private readonly httpMcp: BrokerHttpMcpPool;
@@ -182,7 +169,8 @@ export class BrokerServer {
         opts.allowUnsignedMcpForTest !== undefined ||
         opts.classifyDisclosureForTest !== undefined ||
         opts.localLlmTestServer !== undefined ||
-        opts.lanProxyConfig !== undefined
+        opts.lanProxyConfig !== undefined ||
+        opts.browserHooks !== undefined
       ) {
         throw new Error("BrokerServer test-only options are available only when NODE_ENV is test.");
       }
@@ -208,7 +196,7 @@ export class BrokerServer {
       detail: "This broker was not started by the supervisor, so nothing checked a runtime sandbox.",
     };
     if (process.platform !== "win32") {
-      for (const name of ["broker-private", "child-work", "models", "memory-index", "notes"]) {
+      for (const name of ["broker-private", "child-work", "browser-guest", "models", "memory-index", "notes"]) {
         brokerDirectory(path.join(this.dataDir, name));
       }
     }
@@ -387,8 +375,11 @@ export class BrokerServer {
     this.webPolicy = new BrokerWebPolicyOwner(this.dataDir, this.vault, this.direct, this.reviewer, () => {
       this.signedActions.resetAll();
       this.connectorRequests = new WeakMap();
+      void this.browserAuthority?.stopAll();
     });
+    this.browserAuthority = new BrowserAuthority(this.dataDir, this.webPolicy, this.vault, opts.browserHooks);
     this.signedActions = new BrokerSignedActionGate({
+      browser: this.browserAuthority,
       vault: this.vault,
       sessions: this.sessions,
       direct: this.direct,
@@ -492,6 +483,7 @@ export class BrokerServer {
     }
     this.downloads.stop();
     this.reviewer.close();
+    await this.browserAuthority.shutdown();
     await this.localLlm.shutdown();
     for (const [, abort] of this.inFlightAborts) abort.abort();
     this.inFlightAborts.clear();
@@ -647,6 +639,10 @@ export class BrokerServer {
       throw new Error("The connector requires a prepared request.");
     }
 
+    if (method === "browser.logins") return browserLoginList(this.vault);
+    const browserHandled = await dispatchBrowserRpc(this.browserAuthority, method, params, ctx);
+    if (browserHandled.handled) return browserHandled.result;
+
     const desktopHandled = await dispatchDesktopAndPermissionsRpc(method, params, ctx.abort.signal, {
       dataDir: this.dataDir,
       hostPermissions: this.hostPermissions,
@@ -727,11 +723,13 @@ export class BrokerServer {
       case "sessions.revokeCurrent": {
         const res = this.sessions.revokeCurrentSession(String(params.cookieToken ?? ""));
         this.signedActions.pruneRevokedSignedCommits();
+        await this.browserAuthority.shutdown();
         return res;
       }
       case "sessions.revokeOthers": {
         const revoked = this.sessions.revokeOtherSessions(String(params.cookieToken ?? ""));
         this.signedActions.pruneRevokedSignedCommits();
+        await this.browserAuthority.shutdown();
         return { revoked };
       }
       case "sessions.verifyLauncher":

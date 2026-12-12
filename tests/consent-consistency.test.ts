@@ -172,7 +172,7 @@ describe("Approval card & scheduled-task consent consistency invariants", () => 
         `consentControls.ts must bind UI control for disclosure trust kind "${kind}"`,
       );
     }
-    assert.equal(Object.keys(REMEMBER_OFFER_UI).length, 8);
+    assert.equal(Object.keys(REMEMBER_OFFER_UI).length, 9);
   });
 
   it("exhaustively validates EVERY catalog action across access × disclosurePolicy × privateSources × single/batch with zero silent dead-ends", () => {

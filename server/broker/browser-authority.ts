@@ -1,0 +1,799 @@
+// Vault Broker authority for Gate 1 Hosted Chromium (supervised).
+//
+// Security invariants enforced outside the runtime sandbox:
+// - Strictly 1 disposable Gondolin Browser VM globally (`MAX_BROWSER_SESSIONS = 1`); never shared across chats/tasks.
+// - Raw guest HTTP/TLS parsing runs in a separate `(deny default)` + offline worker (`browser-proxy-worker.mjs`).
+// - Explicit broker-owned live send grant required on EVERY request (pre-DNS and post-TLS-handshake).
+// - Web Policy for every request, plus exact site approval or a verified resource request under an opted-in site.
+// - Single controlling paired session (`controllerSessionId`) with renewable presence heartbeat; priority Stop for any session.
+// - `modeEpoch` fencing: drains/cancels in-flight agent work before takeover, drops stale input, clears frames & refs on change.
+import { type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import type { EncryptedVaultStore } from "../store/credentials.ts";
+import { BrowserCookieSession, browserCookieSites, clearBrowserCookies } from "./browser-cookies.ts";
+import { BrowserPermissions } from "./browser-permissions.ts";
+import { subscribeToFrames, initialBrowserMetrics, sendGuestCommand, revokeBrowserScope, uploadCommand, type BrowserUpload, handleGuestFrame } from "./browser-actions.ts";
+import { browserAddress, type BrowserNavigation, type BrowserSessionGrant } from "../../shared/browser-navigation.ts";
+import { browserEgressPoolStats, dispatchBrowser } from "../egress/dispatch.ts";
+import { launchBrowserGuest, type BrowserGuestHandle } from "../guest/browser-launch.ts";
+import { spawnWrapped, wrapEgressWorkerCommand } from "../security/process-sandbox.ts";
+import { assertPublicHostLiteral } from "../security/ssrf.ts";
+import { attachJsonLineReader } from "../workers/framing.mjs";
+import {
+  applyPageResult,
+  bootBrowserVmSession,
+  BROWSER_IDLE_TIMEOUT_MS,
+  BROWSER_MAX_APPROVED_ORIGINS,
+  BROWSER_MAX_BANDWIDTH_BPS,
+  BROWSER_MAX_STEPS_PER_TURN,
+  BROWSER_PRESENCE_TTL_MS,
+  BROWSER_STALE_FRAME_MS,
+  dispatchBrowserProxyRequest,
+  MAX_BROWSER_SESSIONS,
+  normalizeOrigin,
+  noteBlockedOrigin,
+  sanitizeSnapshotElements,
+  scrubText,
+  snapshotOfScope,
+  type ActiveScope as GuestScope,
+  type BrowserAuthorityTestHooks,
+  type BrowserDispatchFn,
+  type BrowserElementRef,
+  type BrowserMode,
+  type BrowserPauseReason,
+  type BrowserSessionSnapshot,
+} from "./browser-egress-gate.ts";
+import { BrowserGuestInstaller, type BrowserInstallStatus } from "./browser-guest-installer.ts";
+import type { BrokerWebPolicyOwner } from "./web-policy-owner.ts";
+
+export {
+  MAX_BROWSER_SESSIONS, BROWSER_PRESENCE_TTL_MS, BROWSER_IDLE_TIMEOUT_MS,
+  BROWSER_STALE_FRAME_MS, BROWSER_MAX_STEPS_PER_TURN, BROWSER_MAX_BANDWIDTH_BPS,
+  type BrowserAuthorityTestHooks, type BrowserDispatchFn, type BrowserElementRef, type BrowserInstallStatus,
+  type BrowserMode, type BrowserPauseReason, type BrowserSessionSnapshot,
+};
+
+const BROWSER_PROXY_WORKER_PATH = fileURLToPath(
+  new URL("../egress/browser-proxy-worker.mjs", import.meta.url),
+);
+const VALID_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+type ActiveScope = GuestScope & { cookies: BrowserCookieSession };
+
+export class BrowserAuthority {
+  private active: ActiveScope | null = null;
+  private startingOrigins?: Set<string>;
+  private startingPermissions?: BrowserPermissions;
+  private starting = false;
+  private lastStopDurationMs: number | null = null;
+  private readonly launchGuestImpl: (dataDir: string) => BrowserGuestHandle;
+  private readonly hasCustomLauncher: boolean;
+  private readonly spawnProxyWorkerImpl: (dataDir: string) => ChildProcess;
+  private readonly dispatchBrowserImpl: BrowserDispatchFn;
+  private readonly installer: BrowserGuestInstaller;
+  private readonly presenceTtlMs: number;
+  private readonly maxBandwidthBps: number;
+
+  constructor(
+    private readonly dataDir: string,
+    private readonly webPolicy: BrokerWebPolicyOwner,
+    private readonly vault: EncryptedVaultStore,
+    hooks: BrowserAuthorityTestHooks = {},
+  ) {
+    this.launchGuestImpl = hooks.launchGuest ?? launchBrowserGuest;
+    this.hasCustomLauncher = Boolean(hooks.launchGuest);
+    this.spawnProxyWorkerImpl =
+      hooks.spawnProxyWorker ??
+      ((dir) => {
+        const wrapped = wrapEgressWorkerCommand(BROWSER_PROXY_WORKER_PATH, {
+          dataDir: dir,
+          nodeArgs: ["--max-old-space-size=256"],
+        });
+        return spawnWrapped(wrapped, { cwd: "/", stdio: ["pipe", "pipe", "pipe", "pipe"] });
+      });
+    this.dispatchBrowserImpl = hooks.dispatchBrowser ?? dispatchBrowser;
+    this.installer = new BrowserGuestInstaller(this.dataDir, this.webPolicy, {
+      ...(hooks.getImageStatus ? { getImageStatus: hooks.getImageStatus } : {}),
+      ...hooks.installer,
+    });
+    this.presenceTtlMs = hooks.presenceTtlMs ?? BROWSER_PRESENCE_TTL_MS;
+    this.maxBandwidthBps = hooks.maxBandwidthBps ?? BROWSER_MAX_BANDWIDTH_BPS;
+  }
+
+  status() {
+    return {
+      image: this.installer.imageStatus(),
+      install: this.installer.getStatus(),
+      active: this.active && !this.active.stopped ? snapshotOfScope(this.active) : null,
+      egressPool: browserEgressPoolStats(),
+      lastStopDurationMs: this.lastStopDurationMs,
+      maxSessions: MAX_BROWSER_SESSIONS,
+    };
+  }
+
+  cookieSettings() {
+    return { sites: browserCookieSites(this.vault), scopeId: this.active?.scopeId ?? null };
+  }
+
+  clearCookies(site: unknown) {
+    if (this.active || this.starting) throw new Error("Stop Hosted Browser before clearing cookies.");
+    clearBrowserCookies(this.vault, site);
+  }
+
+  installImage(): BrowserInstallStatus {
+    return this.installer.startInstall();
+  }
+
+  cancelInstall(): BrowserInstallStatus {
+    return this.installer.cancel();
+  }
+
+  async removeImage(): Promise<BrowserInstallStatus> {
+    await this.stop();
+    return this.installer.remove();
+  }
+
+  getActiveForChat(chatId: string): BrowserSessionSnapshot | null {
+    if (!this.active || this.active.stopped || this.active.chatId !== chatId) return null;
+    return snapshotOfScope(this.active);
+  }
+
+  private broadcastState(scope: ActiveScope) {
+    const state = snapshotOfScope(scope);
+    for (const sub of scope.subscribers) {
+      try { sub.send({ type: "state", state }); } catch { /* Cleaned up on close. */ }
+    }
+  }
+
+  private assertScope(scopeId: unknown): ActiveScope {
+    if (typeof scopeId !== "string" || !this.active || this.active.scopeId !== scopeId || this.active.stopped) {
+      throw new Error("Hosted browser session is not active.");
+    }
+    return this.active;
+  }
+
+  private assertController(scope: ActiveScope, sessionId: unknown): void {
+    if (typeof sessionId !== "string" || !sessionId) {
+      throw new Error("A paired supervising browser session is required.");
+    }
+    if (scope.controllerSessionId === null) {
+      scope.controllerSessionId = sessionId;
+      return;
+    }
+    if (scope.controllerSessionId !== sessionId) {
+      throw new Error("Another paired browser session is supervising this hosted browser.");
+    }
+  }
+
+  private pauseScope(scope: ActiveScope, reason: BrowserPauseReason) {
+    if (scope.stopped || (scope.mode === "paused" && scope.pauseReason === reason)) return;
+    if (scope.mode !== "paused") scope.resumeTakeover = scope.mode === "takeover";
+    scope.mode = "paused";
+    scope.pauseReason = reason;
+    scope.modeEpoch++;
+    scope.refs.clear();
+    scope.latestFrame = null;
+    scope.agentAbort?.abort();
+    this.broadcastState(scope);
+  }
+
+  private recordBlockedOrigin(scope: ActiveScope, origin: string, reason: string, hardDenied: boolean, destination?: string) {
+    noteBlockedOrigin(scope.blockedOrigins, origin, reason, hardDenied, destination);
+    this.broadcastState(scope);
+  }
+
+  private assertLiveScope(scope: ActiveScope): void {
+    if (scope.stopped || scope.closing || scope.abort.signal.aborted) {
+      throw new Error("Hosted browser session is closed.");
+    }
+    const now = Date.now();
+    if (scope.mode === "paused") throw new Error("Hosted browser is paused.");
+    if (!scope.supervisorVisible || now > scope.presenceExpiresAt) {
+      this.pauseScope(scope, !scope.supervisorVisible ? "visibility-lost" : "presence-expired");
+      throw new Error("Supervisor presence expired; hosted browser paused.");
+    }
+    if (!scope.turnActive && scope.mode !== "takeover") {
+      throw new Error("No active browser turn or supervision takeover authorizes network traffic.");
+    }
+  }
+
+  assertLiveSendGrant(scope: ActiveScope, url: URL, method: string, destination?: string, dependency = false): void {
+    this.assertLiveScope(scope);
+    assertPublicHostLiteral(url);
+    const policy = this.webPolicy.evaluateBrowserPolicy(url.href, method);
+    if (policy.decision === "deny") {
+      this.recordBlockedOrigin(scope, url.origin, policy.reason, true, destination);
+      throw new Error(policy.reason);
+    }
+    if (!dependency && !scope.approvedOrigins.has(url.origin)) {
+      this.recordBlockedOrigin(scope, url.origin, "Origin not approved for this browser session.", false, destination);
+      throw new Error(`Destination origin ${url.origin} requires explicit approval.`);
+    }
+  }
+
+  private allowOrigin(scope: ActiveScope, origin: string) {
+    if (scope.approvedOrigins.has(origin)) return;
+    scope.approvedOrigins.add(origin);
+    void scope.cookies.include(scope).catch(() => this.stop(scope.scopeId));
+  }
+
+  setSessionPermission(params: { scopeId: string; controllerSessionId: string; kind: "actions" | "resources";
+    origin: string; enabled: boolean; revision: number }) {
+    const scope = this.assertScope(params.scopeId);
+    this.assertController(scope, params.controllerSessionId);
+    if (scope.permissions.revision !== params.revision) throw new Error("Browser permissions changed.");
+    if (params.kind === "resources" && (normalizeOrigin(scope.currentUrl) !== params.origin ||
+        !scope.approvedOrigins.has(params.origin))) throw new Error("The approved page changed.");
+    scope.permissions.update(params.kind, params.origin, params.enabled);
+    this.broadcastState(scope);
+    return snapshotOfScope(scope);
+  }
+
+  updateSavedResources(origin: string, enabled: boolean) {
+    if (normalizeOrigin(origin) !== origin ||
+        (enabled && this.webPolicy.evaluateBrowserPolicy(origin + "/", "GET").decision === "deny")) throw new Error("Invalid resource permission.");
+    const scope = this.active;
+    const permissions = scope?.permissions ?? this.startingPermissions;
+    permissions?.update("resources", origin, enabled);
+    if (scope) this.broadcastState(scope);
+  }
+
+  updateSavedOrigin(origin: string, enabled: boolean) {
+    if (normalizeOrigin(origin) !== origin) throw new Error("Invalid origin.");
+    const scope = this.active;
+    if (enabled) {
+      const policy = this.webPolicy.evaluateBrowserPolicy(origin + "/", "GET");
+      if (policy.decision === "deny") throw new Error(policy.reason);
+      this.startingOrigins?.add(origin);
+      if (!scope) return;
+      scope.savedOrigins.add(origin);
+      this.allowOrigin(scope, origin);
+      if (!scope.blockedOrigins.get(origin)?.hardDenied) scope.blockedOrigins.delete(origin);
+    } else {
+      this.startingOrigins?.delete(origin);
+      if (!scope) return;
+      scope.savedOrigins.delete(origin);
+      scope.approvedOrigins.delete(origin);
+      scope.permissions.resetRequests();
+    }
+    this.broadcastState(scope);
+  }
+
+  async begin(params: {
+    chatId: string;
+    initialOrigin: string;
+    savedOrigins?: string[];
+    savedResources?: string[];
+    expectedScope?: string | null;
+    expectedRevision?: number;
+    grant?: BrowserSessionGrant;
+    controllerSessionId?: string | null;
+    signal?: AbortSignal;
+  }): Promise<BrowserSessionSnapshot> {
+    if (!VALID_ID_RE.test(params.chatId)) throw new Error("Invalid chat identifier.");
+    const origin = normalizeOrigin(params.initialOrigin);
+    const initialPolicy = this.webPolicy.evaluateBrowserPolicy(origin + "/", "GET");
+    if (initialPolicy.decision === "deny") throw new Error(initialPolicy.reason);
+    if (params.expectedScope !== undefined && (this.active?.scopeId ?? null) !== params.expectedScope) throw new Error("Browser session changed.");
+    if (this.active?.stopped) throw new Error("Hosted browser is stopping.");
+    if (this.active) {
+      if (this.active.chatId === params.chatId) {
+        if (this.active.approvedOrigins.size - this.active.savedOrigins.size >= BROWSER_MAX_APPROVED_ORIGINS && !this.active.approvedOrigins.has(origin)) {
+          throw new Error("Too many approved origins in one browser session.");
+        }
+        if (params.expectedRevision !== undefined && params.expectedRevision !== this.active.permissions.revision) throw new Error("Permissions changed.");
+        this.active.permissions.grant(this.active.scopeId, origin, params.grant);
+        this.allowOrigin(this.active, origin);
+        this.active.blockedOrigins.delete(origin);
+        this.active.turnActive = true;
+        this.active.lastActivityAt = Date.now();
+        this.broadcastState(this.active);
+        return snapshotOfScope(this.active);
+      }
+      throw new Error("Another hosted browser session is already active. Stop it before starting a new one.");
+    }
+    if (this.starting) throw new Error("Hosted browser VM is already starting.");
+    if (!this.hasCustomLauncher) this.installer.requireReady();
+    const savedOrigins = new Set((params.savedOrigins ?? []).slice(0, 256).filter(site => {
+      try { return normalizeOrigin(site) === site && this.webPolicy.evaluateBrowserPolicy(site + "/", "GET").decision !== "deny"; }
+      catch { return false; }
+    }));
+    const permissions = new BrowserPermissions(params.savedResources);
+    permissions.grant(null, origin, params.grant);
+    this.startingPermissions = permissions;
+    this.startingOrigins = savedOrigins;
+    this.starting = true;
+    const startedAt = Date.now();
+    try {
+      const cookies = new BrowserCookieSession(this.vault);
+      const { proxyWorker, guest, readyInfo } = await bootBrowserVmSession({
+        dataDir: this.dataDir,
+        signal: params.signal,
+        spawnProxyWorkerImpl: this.spawnProxyWorkerImpl,
+        launchGuestImpl: this.launchGuestImpl,
+        onPostBootGuestLine: (g, line) => {
+          if (this.active && this.active.guest === g) {
+            const current = this.active;
+            try {
+              handleGuestFrame(current, JSON.parse(line) as Record<string, unknown>, this.maxBandwidthBps,
+                () => this.broadcastState(current), () => void this.stop(current.scopeId));
+            } catch {
+              void this.stop(current.scopeId);
+            }
+          }
+        },
+      });
+      const now = Date.now();
+      const scope: ActiveScope = {
+        cookies, permissions,
+        scopeId: randomUUID(),
+        chatId: params.chatId,
+        controllerSessionId: params.controllerSessionId ?? null,
+        mode: "agent",
+        modeEpoch: 1,
+        docEpoch: readyInfo.docEpoch,
+        pauseReason: null,
+        turnActive: true,
+        supervisorVisible: true,
+        presenceExpiresAt: now + this.presenceTtlMs,
+        lastActivityAt: now,
+        lastAckedFrameSeq: 0,
+        lastAckedAt: now,
+        lastInputSeq: 0,
+        reloading: false,
+        stepsThisTurn: 0,
+        currentUrl: "about:blank",
+        currentTitle: "",
+        viewport: readyInfo.viewport,
+        savedOrigins,
+        approvedOrigins: new Set([origin, ...savedOrigins]),
+        blockedOrigins: new Map(),
+        refs: new Map(),
+        abort: new AbortController(),
+        agentAbort: null,
+        inFlightAgent: null,
+        stopped: false,
+        closing: false,
+        guest,
+        proxyWorker,
+        nextCmdId: 1,
+        pendingCommands: new Map(),
+        latestFrame: null,
+        frameSeq: 0,
+        subscribers: new Set(),
+        bandwidthSamples: [],
+        qualityLowSince: null,
+        currentQuality: 60,
+        metrics: initialBrowserMetrics(now - startedAt, readyInfo),
+        watchdog: setInterval(() => this.tickWatchdog(scope), 2_500),
+      };
+      scope.watchdog.unref();
+
+      attachJsonLineReader(
+        proxyWorker.stdout!,
+        (line) => {
+          try {
+            const parsed = JSON.parse(line) as { op?: unknown };
+            if (parsed.op === "http_request") {
+              void dispatchBrowserProxyRequest(
+                {
+                  dataDir: this.dataDir,
+                  webPolicy: this.webPolicy,
+                  dispatchBrowserImpl: this.dispatchBrowserImpl,
+                  proxyWorker: scope.proxyWorker,
+                  abortSignal: scope.abort.signal,
+                  isStopped: () => scope.stopped,
+                  page: scope,
+                  metrics: scope.metrics,
+                  assertLiveSendGrant: (u, m, dest, resource) => this.assertLiveSendGrant(scope, u, m, dest, resource),
+                  recordBlockedOrigin: (o, r, hd, dest) => this.recordBlockedOrigin(scope, o, r, hd, dest),
+                },
+                parsed,
+              );
+            }
+          } catch {
+            void this.stop(scope.scopeId);
+          }
+        },
+        { maxFrameBytes: 18 * 1024 * 1024, onOverflow: () => void this.stop(scope.scopeId) },
+      );
+
+      proxyWorker.once("close", () => { if (!scope.stopped) void this.stop(scope.scopeId); });
+      guest.child.once("close", () => { if (!scope.stopped) void this.stop(scope.scopeId); });
+
+      this.active = scope;
+      try {
+        await cookies.include(scope);
+        if (scope.stopped || params.signal?.aborted) throw new Error();
+      } catch {
+        await this.stop(scope.scopeId);
+        throw new Error("Could not start Hosted Browser with saved cookies.");
+      }
+      return snapshotOfScope(scope);
+    } finally {
+      this.startingOrigins = undefined;
+      this.startingPermissions = undefined;
+      this.starting = false;
+    }
+  }
+
+  private async saveCookies(scope: ActiveScope) {
+    const failed = await scope.cookies.checkpoint(scope).then(() => false, () => true);
+    if (scope.stopped || !!scope.cookieSyncFailed === failed) return;
+    scope.cookieSyncFailed = failed;
+    this.broadcastState(scope);
+  }
+
+  private tickWatchdog(scope: ActiveScope) {
+    if (scope.stopped) return;
+    const now = Date.now();
+    if (now - scope.lastActivityAt > BROWSER_IDLE_TIMEOUT_MS) {
+      void this.stop(scope.scopeId);
+      return;
+    }
+    void this.saveCookies(scope);
+    if (scope.mode !== "paused") {
+      if (!scope.supervisorVisible) this.pauseScope(scope, "visibility-lost");
+      else if (now > scope.presenceExpiresAt) this.pauseScope(scope, "presence-expired");
+      else if (scope.frameSeq > scope.lastAckedFrameSeq + 15 && now - scope.lastAckedAt > BROWSER_STALE_FRAME_MS) {
+        this.pauseScope(scope, "stale-frames");
+      }
+    }
+  }
+
+  setTurnActive(chatId: string, active: boolean): void {
+    if (!this.active || this.active.stopped || this.active.chatId !== chatId) return;
+    this.active.turnActive = active;
+    if (active) this.active.stepsThisTurn = 0;
+    else if (this.active.mode === "agent") this.active.agentAbort?.abort();
+    this.broadcastState(this.active);
+  }
+
+  heartbeat(params: {
+    scopeId: string;
+    controllerSessionId: string;
+    visible: boolean;
+    lastFrameSeq?: number;
+  }): BrowserSessionSnapshot {
+    const scope = this.assertScope(params.scopeId);
+    this.assertController(scope, params.controllerSessionId);
+    const now = Date.now();
+    scope.supervisorVisible = params.visible === true;
+    scope.lastActivityAt = now;
+    if (Number.isInteger(params.lastFrameSeq) && (params.lastFrameSeq as number) >= scope.lastAckedFrameSeq) {
+      scope.lastAckedFrameSeq = params.lastFrameSeq as number;
+      scope.lastAckedAt = now;
+    }
+    if (scope.supervisorVisible) scope.presenceExpiresAt = now + this.presenceTtlMs;
+    else this.pauseScope(scope, "visibility-lost");
+    return snapshotOfScope(scope);
+  }
+
+  approveOrigin(params: {
+    scopeId: string;
+    origin: string;
+    controllerSessionId?: string | null;
+  }): BrowserSessionSnapshot {
+    const scope = this.assertScope(params.scopeId);
+    if (params.controllerSessionId !== undefined && params.controllerSessionId !== null) {
+      this.assertController(scope, params.controllerSessionId);
+    }
+    const origin = normalizeOrigin(params.origin);
+    const policy = this.webPolicy.evaluateBrowserPolicy(origin + "/", "GET");
+    if (policy.decision === "deny") {
+      this.recordBlockedOrigin(scope, origin, policy.reason, true);
+      throw new Error(policy.reason);
+    }
+    if (!scope.approvedOrigins.has(origin) && scope.approvedOrigins.size - scope.savedOrigins.size >= BROWSER_MAX_APPROVED_ORIGINS) {
+      throw new Error("Maximum approved origins reached for this browser session.");
+    }
+    this.allowOrigin(scope, origin);
+    scope.blockedOrigins.delete(origin);
+    scope.lastActivityAt = Date.now();
+    this.broadcastState(scope);
+    return snapshotOfScope(scope);
+  }
+
+  async setMode(params: {
+    scopeId: string;
+    controllerSessionId: string;
+    mode: BrowserMode;
+    reason?: BrowserPauseReason;
+  }): Promise<BrowserSessionSnapshot> {
+    const scope = this.assertScope(params.scopeId);
+    this.assertController(scope, params.controllerSessionId);
+    const next = params.mode;
+    if (next !== "agent" && next !== "takeover" && next !== "paused") {
+      throw new Error("Invalid browser supervision mode.");
+    }
+    const prev = scope.mode;
+    if (prev !== "paused") scope.resumeTakeover = prev === "takeover";
+    scope.modeEpoch++;
+    scope.lastInputSeq = 0;
+    scope.refs.clear();
+    scope.latestFrame = null;
+    scope.lastActivityAt = Date.now();
+
+    if (next === "takeover" || next === "paused") {
+      scope.agentAbort?.abort();
+      if (scope.inFlightAgent) {
+        await Promise.race([scope.inFlightAgent.catch(() => {}), new Promise<void>((r) => setTimeout(r, 2_000))]);
+      }
+      scope.mode = next;
+      scope.pauseReason = next === "paused" ? (params.reason ?? "user-paused") : null;
+      if (next === "takeover") {
+        scope.supervisorVisible = true;
+        scope.presenceExpiresAt = Date.now() + this.presenceTtlMs;
+      }
+    } else {
+      scope.supervisorVisible = true;
+      scope.presenceExpiresAt = Date.now() + this.presenceTtlMs;
+      scope.mode = "agent";
+      scope.pauseReason = null;
+    }
+    this.broadcastState(scope);
+    if (prev === "takeover") void this.saveCookies(scope);
+    // Mode changes intentionally invalidate cached frames. Static pages won't emit a new one on their own.
+    if (next !== "paused" && !scope.stopped) {
+      await sendGuestCommand(scope, { op: "capture_frame" }, { timeoutMs: 5_000 }).catch(() => {});
+    }
+    return snapshotOfScope(scope);
+  }
+
+  async navigatePage(params: {
+    scopeId: string; controllerSessionId: string; modeEpoch: number; docEpoch: number;
+    navigation: BrowserNavigation;
+  }) {
+    const scope = this.assertScope(params.scopeId);
+    this.assertController(scope, params.controllerSessionId);
+    if (scope.mode !== "takeover" || scope.modeEpoch !== params.modeEpoch || scope.docEpoch !== params.docEpoch || scope.reloading) {
+      throw new Error("Take control of the current page before navigating.");
+    }
+    this.assertLiveScope(scope);
+    const nav = params.navigation;
+    let command: Record<string, unknown>;
+    if (nav.direction === "back" || nav.direction === "forward") {
+      command = { op: "navigate", direction: nav.direction };
+    } else if (nav.direction === "open" || nav.direction === "reload") {
+      // Reopen the broker's current URL as a GET. Chromium reload can resubmit a sign-in POST.
+      const target = browserAddress(nav.direction === "open" ? nav.url : scope.currentUrl);
+      if (!target) throw new Error("Invalid browser address.");
+      normalizeOrigin(target.href);
+      if (nav.direction === "open" && nav.approvedOrigin === target.origin && !scope.approvedOrigins.has(target.origin)) {
+        const policy = this.webPolicy.evaluateBrowserPolicy(target.href, "GET");
+        if (policy.decision === "deny") throw new Error(policy.reason);
+        this.approveOrigin({ scopeId: scope.scopeId, controllerSessionId: params.controllerSessionId, origin: target.origin });
+      }
+      this.assertLiveSendGrant(scope, target, "GET");
+      command = { op: "open", url: target.href };
+    } else {
+      throw new Error("Invalid browser navigation.");
+    }
+    scope.refs.clear();
+    scope.blockedOrigins.clear();
+    scope.lastActivityAt = Date.now();
+    scope.reloading = true;
+    try {
+      const result = await sendGuestCommand(scope, command);
+      applyPageResult(scope, result);
+      this.broadcastState(scope);
+      return snapshotOfScope(scope);
+    } finally {
+      scope.reloading = false;
+    }
+  }
+
+  async sendTakeoverInput(params: {
+    scopeId: string;
+    controllerSessionId: string;
+    modeEpoch: number;
+    docEpoch?: number;
+    seq: number;
+    events: unknown[];
+  }): Promise<{ accepted: boolean; droppedReason?: string; modeEpoch: number }> {
+    const scope = this.assertScope(params.scopeId);
+    this.assertController(scope, params.controllerSessionId);
+    if (scope.mode !== "takeover") return { accepted: false, droppedReason: "not-in-takeover", modeEpoch: scope.modeEpoch };
+    if (!Number.isInteger(params.modeEpoch) || params.modeEpoch !== scope.modeEpoch) {
+      return { accepted: false, droppedReason: "stale-mode-epoch", modeEpoch: scope.modeEpoch };
+    }
+    if (scope.reloading || (params.docEpoch !== undefined && params.docEpoch !== scope.docEpoch)) {
+      return { accepted: false, droppedReason: "page-changed", modeEpoch: scope.modeEpoch };
+    }
+    if (!Number.isInteger(params.seq) || params.seq <= scope.lastInputSeq) {
+      return { accepted: false, droppedReason: "out-of-order-seq", modeEpoch: scope.modeEpoch };
+    }
+    if (!Array.isArray(params.events) || params.events.length === 0 || params.events.length > 64) {
+      throw new Error("Invalid browser input batch.");
+    }
+    scope.lastInputSeq = params.seq;
+    scope.lastActivityAt = Date.now();
+    scope.presenceExpiresAt = Date.now() + this.presenceTtlMs;
+    const t0 = Date.now();
+    await sendGuestCommand(scope, { op: "takeover_input", events: params.events }, { timeoutMs: 10_000 });
+    scope.metrics.lastInputLatencyMs = Math.max(0, Date.now() - t0);
+    return { accepted: true, modeEpoch: scope.modeEpoch };
+  }
+
+  async sendPrivateInput(params: {
+    scopeId: string; controllerSessionId: string; modeEpoch: number; docEpoch: number; origin: string;
+  } & ({ field: "username" | "password"; value: string } | { pickerId: number; files: BrowserUpload["files"] })) {
+    const scope = this.assertScope(params.scopeId);
+    this.assertController(scope, params.controllerSessionId);
+    if (scope.mode !== "takeover" || scope.modeEpoch !== params.modeEpoch || scope.docEpoch !== params.docEpoch ||
+        scope.reloading || normalizeOrigin(scope.currentUrl) !== params.origin) throw new Error("Take control of this page first.");
+    this.assertLiveSendGrant(scope, new URL(scope.currentUrl), "GET");
+    scope.lastActivityAt = Date.now();
+    const cmd = "field" in params
+      ? { op: "fill_login", expectedDocEpoch: scope.docEpoch, origin: params.origin, field: params.field, value: params.value }
+      : uploadCommand(scope, params);
+    await sendGuestCommand(scope, cmd);
+    return { ok: true };
+  }
+
+  getRef(scopeId: string, ref: string): BrowserElementRef | undefined {
+    return this.assertScope(scopeId).refs.get(ref);
+  }
+
+  async runAgentAction(params: {
+    scopeId: string;
+    grant?: BrowserSessionGrant;
+    sessionRevision?: number;
+    action:
+      | { op: "open"; url: string }
+      | { op: "navigate"; direction: "back" | "forward" | "reload" }
+      | { op: "snapshot"; includeScreenshot?: boolean }
+      | { op: "click"; ref: string; origin?: string; docEpoch?: number }
+      | ({ op: "upload" } & BrowserUpload)
+      | { op: "type"; ref: string; text: string; clear?: boolean; pressEnter?: boolean; origin?: string; docEpoch?: number }
+      | { op: "select"; ref: string; values: string[] }
+      | { op: "press"; key: string; origin?: string; docEpoch?: number }
+      | { op: "scroll"; dx: number; dy: number };
+    signal?: AbortSignal;
+  }): Promise<Record<string, unknown>> {
+    const scope = this.assertScope(params.scopeId);
+    if (scope.mode !== "agent") {
+      throw new Error(
+        scope.mode === "takeover"
+          ? "The user is currently controlling the browser. Wait until control is handed back."
+          : `Hosted browser is paused (${scope.pauseReason ?? "inactive"}).`,
+      );
+    }
+    if (scope.inFlightAgent) throw new Error("Another browser action is already running.");
+    if (++scope.stepsThisTurn > BROWSER_MAX_STEPS_PER_TURN) {
+      throw new Error("Hosted browser reached its step limit for this turn.");
+    }
+    scope.lastActivityAt = Date.now();
+    scope.turnActive = true;
+
+    const action = params.action;
+    if (!["open", "navigate", "snapshot", "click", "type", "upload", "select", "press", "scroll"].includes(action.op)) {
+      throw new Error("Unknown browser action.");
+    }
+    if (action.op === "upload" || ("origin" in action && action.origin)) {
+      if (action.origin !== normalizeOrigin(scope.currentUrl) || scope.docEpoch !== action.docEpoch) throw new Error("The page changed before this action.");
+      this.assertLiveSendGrant(scope, new URL(scope.currentUrl), "GET");
+    }
+    if (action.op === "open") {
+      const origin = normalizeOrigin(action.url);
+      const policy = this.webPolicy.evaluateBrowserPolicy(action.url, "GET");
+      if (policy.decision === "deny") {
+        this.recordBlockedOrigin(scope, origin, policy.reason, true);
+        throw new Error(policy.reason);
+      }
+      if (!scope.approvedOrigins.has(origin)) throw new Error(`Destination origin ${origin} has not been approved.`);
+      scope.refs.clear();
+    } else if (action.op === "click" || action.op === "type" || action.op === "select") {
+      const meta = scope.refs.get(action.ref);
+      if (!meta) throw new Error("Element reference is missing or invalidated. Take a fresh browser_snapshot first.");
+      if (action.op === "type") {
+        if (meta.isPassword) throw new Error("Typing into password fields is disabled. Ask the user to take control instead.");
+        if (meta.readonly || meta.disabled) throw new Error("Target field is read-only or disabled.");
+      }
+    }
+
+    if (params.sessionRevision !== undefined && (!scope.permissions.actions || scope.permissions.revision !== params.sessionRevision)) {
+      throw new Error("Session permission changed. Review the action again.");
+    }
+    if (params.grant) {
+      const origin = normalizeOrigin(scope.currentUrl);
+      if (params.grant.choice.resources || !["click", "type", "press"].includes(action.op) || !scope.approvedOrigins.has(origin)) throw new Error("Page changed.");
+      scope.permissions.grant(scope.scopeId, origin, params.grant);
+      this.broadcastState(scope);
+    }
+    const agentAbort = new AbortController();
+    scope.agentAbort = agentAbort;
+    const combinedSignal = params.signal
+      ? AbortSignal.any([scope.abort.signal, agentAbort.signal, params.signal])
+      : AbortSignal.any([scope.abort.signal, agentAbort.signal]);
+    const expectedDocEpoch = scope.docEpoch;
+
+    const work = (async () => {
+      const payload = action.op === "upload" ? uploadCommand(scope, action) :
+        action.op === "click" || action.op === "type" || action.op === "select" || action.op === "press"
+          ? { ...action, expectedDocEpoch }
+          : action;
+      const result = await sendGuestCommand<Record<string, unknown>>(scope, payload, {
+        timeoutMs: 30_000,
+        isAgent: true,
+        signal: combinedSignal,
+      });
+      applyPageResult(scope, result);
+      if (action.op === "snapshot") {
+        scope.refs.clear();
+        const safeElements = sanitizeSnapshotElements(result.elements);
+        for (const clean of safeElements) scope.refs.set(clean.ref, clean);
+        return {
+          url: scope.currentUrl,
+          title: scope.currentTitle,
+          docEpoch: scope.docEpoch,
+          readyState: String(result.readyState ?? "complete"),
+          hasPasswordField: result.hasPasswordField === true,
+          hasCaptchaSignal: result.hasCaptchaSignal === true,
+          elements: safeElements,
+          filePicker: scope.filePicker,
+          text: scrubText(result.text, 16_000),
+          ...(typeof result.screenshotBase64 === "string" ? { screenshotBase64: result.screenshotBase64 } : {}),
+        };
+      }
+      this.broadcastState(scope);
+      return { ...result, url: scope.currentUrl, title: scope.currentTitle, docEpoch: scope.docEpoch };
+    })();
+
+    scope.inFlightAgent = work.then(() => undefined, () => undefined);
+    try {
+      return await work;
+    } finally {
+      if (scope.agentAbort === agentAbort) scope.agentAbort = null;
+      scope.inFlightAgent = null;
+    }
+  }
+
+  subscribe(params: {
+    scopeId: string;
+    controllerSessionId: string;
+    signal: AbortSignal;
+    send: (event: Record<string, unknown>) => void;
+  }): Promise<void> {
+    const scope = this.assertScope(params.scopeId);
+    this.assertController(scope, params.controllerSessionId);
+    scope.supervisorVisible = true;
+    scope.presenceExpiresAt = Date.now() + this.presenceTtlMs;
+
+    return subscribeToFrames(scope, params, () => this.pauseScope(scope, "disconnected"));
+  }
+
+  async stop(scopeId?: string): Promise<{ stopped: boolean; stopDurationMs: number | null }> {
+    const scope = this.active;
+    if (!scope || (scopeId && scope.scopeId !== scopeId)) {
+      return { stopped: false, stopDurationMs: this.lastStopDurationMs };
+    }
+    if (scope.stopped) return { stopped: true, stopDurationMs: scope.metrics.stopDurationMs };
+    const t0 = Date.now();
+    revokeBrowserScope(scope);
+    await scope.cookies.checkpoint(scope, true).catch(() => { /* Keep the last good snapshot on VM failure. */ });
+    try { scope.proxyWorker.kill("SIGKILL"); } catch { /* Already exited. */ }
+    try { scope.guest.kill(); } catch { /* Already exited. */ }
+    if (this.active === scope) this.active = null;
+
+    await Promise.race([scope.guest.shutdownComplete.catch(() => {}), new Promise<void>((r) => setTimeout(r, 5_000))]);
+    const duration = Math.max(0, Date.now() - t0);
+    scope.metrics.stopDurationMs = duration;
+    this.lastStopDurationMs = duration;
+    return { stopped: true, stopDurationMs: duration };
+  }
+
+  async stopForChat(chatId: string): Promise<void> {
+    if (this.active && this.active.chatId === chatId) await this.stop(this.active.scopeId);
+  }
+
+  async stopAll(): Promise<void> {
+    await this.stop();
+  }
+
+  async shutdown(): Promise<void> {
+    this.installer.cancel();
+    await this.stop();
+  }
+}

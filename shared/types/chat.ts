@@ -213,6 +213,8 @@ export interface ApprovalPreview {
 }
 
 export interface ApprovalPart {
+  /** Optional controls for the current Hosted Browser VM, independent of saved site permissions. */
+  browserSession?: import("../browser-navigation.ts").BrowserSessionOffer;
   sensitiveScopes?: SensitiveScope[];
   /** All verified effects on this card, including individually reviewed effects. */
   actionScopes?: SensitiveScope[];
@@ -347,6 +349,7 @@ export interface SendMessageBody {
 }
 
 export interface DecisionBody {
+  browserSession?: import("../browser-navigation.ts").BrowserSessionChoice;
   displayedHash?: string;
   partId: string;
   decision: "approve" | "deny" | "connected" | "dismiss";

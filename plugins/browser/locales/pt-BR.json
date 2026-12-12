@@ -1,0 +1,19 @@
+{
+  "name": "Navegador Isolado",
+  "description": "Navegue em sites em uma VM Linux descartável com visualização ao vivo, controle manual e Políticas da Web.",
+  "category": "Web",
+  "about": "O navegador salva cookies no cofre criptografado para manter logins em sites aprovados. Gerencie em Configurações → Navegador.",
+  "does": [
+    "Executa o Chromium com sandbox Linux próprio dentro de uma VM Gondolin descartável e somente leitura.",
+    "Transmite a tela ao vivo no computador e no celular com Assumir controle, pausa por ausência e Parar imediato.",
+    "Permite aprovar ações comuns por sessão e autorizar uma página aprovada a carregar recursos de outros sites.",
+    "Aplica as proteções dos conectores e os bloqueios das Políticas da Web a cada solicitação.",
+    "Anexe arquivos com aprovação e preencha logins salvos ao assumir o controle."
+  ],
+  "examples": [
+    "Abra https://example.com no navegador isolado e inspecione a tabela interativa",
+    "Navegue em uma calculadora pública em JavaScript e resuma os resultados",
+    "Abra uma busca pública e passe o controle para mim se aparecer uma verificação de robô"
+  ],
+  "adds": "Adiciona ferramentas browser_* supervisionadas para sites interativos sem API ou MCP."
+}

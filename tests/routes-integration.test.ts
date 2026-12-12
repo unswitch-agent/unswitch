@@ -62,7 +62,7 @@ const reqJson = (method: string, path: string, body?: unknown) =>
   });
 
 describe("end-to-end API routes integration", () => {
-  it("returns clean bootstrap state with 60 built-in skills, 5 built-in plugins (podcast, visuals, fastforward, garmin & oura), and no prototype prepare step", async () => {
+  it("returns clean bootstrap state with 60 built-in skills, 6 built-in plugins (podcast, visuals, fastforward, garmin, oura & browser), and no prototype prepare step", async () => {
     const unauth = await app.request(`${origin}/api/bootstrap`, { headers: { host } });
     assert.equal(unauth.status, 401);
 
@@ -81,12 +81,13 @@ describe("end-to-end API routes integration", () => {
     const plugins = boot.plugins.filter((p) => p.kind === "plugin");
     assert.equal(skills.length, 60);
     assert.ok(skills.every((s) => s.source === "built-in"));
-    assert.equal(plugins.length, 5);
+    assert.equal(plugins.length, 6);
     const podcast = plugins.find((p) => p.id === "podcast")!;
     const visuals = plugins.find((p) => p.id === "visuals")!;
     const fastforward = plugins.find((p) => p.id === "fastforward")!;
     const garmin = plugins.find((p) => p.id === "garmin")!;
     const oura = plugins.find((p) => p.id === "oura")!;
+    const browser = plugins.find((p) => p.id === "browser")!;
     assert.ok(podcast);
     assert.equal(podcast.hasSettings, true);
     assert.equal(podcast.state, "ready");
@@ -102,6 +103,9 @@ describe("end-to-end API routes integration", () => {
     assert.ok(oura);
     assert.equal(oura.hasSettings, true);
     assert.equal(oura.state, "available");
+    assert.ok(browser);
+    assert.equal(browser.hasSettings, true);
+    assert.equal(browser.state, "available");
     assert.deepEqual(boot.mcpServers, []);
   });
 

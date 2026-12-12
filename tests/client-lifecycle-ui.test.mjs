@@ -120,6 +120,66 @@ it("resyncs on first stream open and ignores stale streams", async t => {
   assert.equal(syncs, 1);
 });
 
+it("reserves room for the live browser and control requests when several chat windows are open", async t => {
+  const ticket = t.mock.method(api, "eventsTicket", async () => ({ ticket: "ticket_fixture" }));
+  let focused = false;
+  let closed = false;
+  let stolen;
+  let syncs = 0;
+  const calls = [];
+  t.mock.method(document, "hasFocus", () => focused);
+  Object.defineProperty(window.navigator, "locks", { configurable: true, value: {
+    request(name, options, enter) {
+      calls.push([name, !!options.steal]);
+      if (!options.steal) return enter(null);
+      stolen = Promise.withResolvers();
+      return Promise.race([stolen.promise, enter({ name })]);
+    },
+  } });
+  t.after(() => { disconnectEvents(); delete window.navigator.locks; });
+  let source;
+  globalThis.EventSource = class {
+    constructor() { source = this; }
+    close() { closed = true; }
+  };
+  connectEvents({ set, get: app, onResync: async () => { syncs++; }, onLocked: () => assert.fail() });
+  await Promise.resolve();
+  assert.equal(calls.length, 4);
+  assert.equal(ticket.mock.callCount(), 0, "a waiting window cannot consume another connection");
+  focused = true;
+  window.dispatchEvent(new window.Event("focus"));
+  await Promise.resolve();
+  assert.deepEqual(calls.at(-1), ["unswitch-events:4", true]);
+  assert.equal(ticket.mock.callCount(), 1);
+  source.onopen();
+  assert.equal(syncs, 1);
+  focused = false;
+  stolen.reject(new DOMException("Preview moved", "AbortError"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(closed, true);
+  source.onopen();
+  assert.equal(syncs, 1, "the displaced source cannot update this window");
+  disconnectEvents();
+  window.dispatchEvent(new window.Event("focus"));
+  assert.equal(ticket.mock.callCount(), 1);
+});
+
+it("reconciles a missed browser approval event without posting the decision twice", async t => {
+  const { sendApproval } = await import("../src/lib/disclosureDecision.ts");
+  const card = { type: "approval", app: "browser", id: "card_fixture", status: "pending" };
+  const messages = state => [{ id: "test_message", parts: [{ ...card, status: state }] }];
+  set({ loaded: { [chat.id]: true }, messages: { [chat.id]: messages("pending") } });
+  const post = t.mock.method(api, "decide", async (_chatId, _request, signal) => {
+    assert.ok(signal && !signal.aborted);
+    return { ok: true };
+  });
+  const read = t.mock.method(api, "getChat", async () => ({ chat, messages: messages("approved") }));
+  await sendApproval(chat.id, card, { decision: "approve", via: "click" });
+  assert.equal(post.mock.callCount(), 1);
+  assert.equal(read.mock.callCount(), 1);
+  assert.equal(app().messages[chat.id][0].parts[0].status, "approved");
+});
+
 it("validates every picked file before creating a chat or uploading", async t => {
   const create = t.mock.method(api, "createChat", async () => chat);
   const upload = t.mock.method(globalThis, "fetch", async () => Response.json({ id: "art_fixture" }));

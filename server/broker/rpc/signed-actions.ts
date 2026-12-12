@@ -10,6 +10,8 @@ import { isCanonicalApiPath } from "../../security/gate-helpers.ts";
 import { checkedMcpUrl } from "../../security/mcp-url.ts";
 import type { WebPolicyCommit } from "../../security/web-policy-ops.ts";
 import type { EncryptedVaultStore } from "../../store/credentials.ts";
+import type { BrowserAuthority } from "../browser-authority.ts";
+import { applyBrowserLogin } from "../browser-logins.ts";
 import type { BrowserSessions } from "../browser-sessions.ts";
 import type { DirectAccounts } from "../direct-accounts.ts";
 import { sameSecret } from "../protocol.ts";
@@ -29,6 +31,7 @@ type DeferredActionResult = {
 
 export interface SignedActionDeps {
   vault: EncryptedVaultStore;
+  browser: BrowserAuthority;
   sessions: BrowserSessions;
   direct: DirectAccounts;
   reviewer: DisclosureReviewer;
@@ -46,7 +49,7 @@ export class BrokerSignedActionGate {
       sessionId?: string;
       resetGen: number;
       channel: Duplex;
-      run: () => DeferredActionResult;
+      run: () => DeferredActionResult | Promise<DeferredActionResult>;
     }
   >();
   private pendingDriveUninstalls = new Map<string, number>();
@@ -137,7 +140,11 @@ export class BrokerSignedActionGate {
     if (!verified.valid) {
       return { valid: false, extended: false, ...(verified.reason ? { reason: verified.reason } : {}) };
     }
-    const verifiedPublic = { valid: verified.valid, extended: verified.extended };
+    const verifiedPublic = {
+      valid: verified.valid,
+      extended: verified.extended,
+      ...(verified.sessionId ? { sessionId: verified.sessionId } : {}),
+    };
     let pathname = "";
     try {
       pathname = new URL(target, "http://localhost").pathname;
@@ -153,7 +160,7 @@ export class BrokerSignedActionGate {
       Buffer.byteLength(params.signedBody) <= maxSignedBytes &&
       createHash("sha256").update(params.signedBody).digest("hex") === params.digest;
 
-    let deferredAction: (() => DeferredActionResult) | undefined;
+    let deferredAction: (() => DeferredActionResult | Promise<DeferredActionResult>) | undefined;
 
     if (hasVerifiedBody && isMcpEnroll) {
       try {
@@ -199,7 +206,25 @@ export class BrokerSignedActionGate {
       const rawBody = hasVerifiedBody ? String(params.signedBody) : "";
       deferredAction = () => this.deps.webPolicy.editWebPolicy(methodStr, pathname, rawBody) ?? {};
     } else if (hasVerifiedBody && params.method === "POST") {
-      if (pathname === "/api/reset") {
+      if (pathname === "/api/settings/browser-cookies") {
+        if (!verified.sessionId || params.deferCommit !== true) return { valid: false, extended: false };
+        const raw = params.signedBody as string;
+        deferredAction = async () => {
+          const { action, site } = JSON.parse(raw);
+          if (action !== "clear" || !(site === null || typeof site === "string")) throw new Error("Invalid cookie removal.");
+          this.deps.browser.clearCookies(site);
+          return {};
+        };
+      } else if (pathname === "/api/settings/browser-logins" || pathname === "/api/plugins/browser/fill-login") {
+        const sessionId = verified.sessionId;
+        if (!sessionId || params.deferCommit !== true) return { valid: false, extended: false };
+        const raw = params.signedBody as string;
+        deferredAction = async () => {
+          await applyBrowserLogin(this.deps.vault, this.deps.browser, sessionId,
+            pathname === "/api/plugins/browser/fill-login", JSON.parse(raw));
+          return {};
+        };
+      } else if (pathname === "/api/reset") {
         const raw = params.signedBody as string;
         let okResetBody = raw.trim() === "";
         if (!okResetBody) {
@@ -332,7 +357,7 @@ export class BrokerSignedActionGate {
     return { ...verifiedPublic, ...deferredAction() };
   }
 
-  commitSignedAction(token: string, channel: Duplex) {
+  async commitSignedAction(token: string, channel: Duplex) {
     const entry = token ? this.signedCommits.get(token) : undefined;
     if (!entry || entry.channel !== channel) return { committed: false };
     this.signedCommits.delete(token);
@@ -340,7 +365,7 @@ export class BrokerSignedActionGate {
       return { committed: false };
     }
     if (entry.sessionId && !this.deps.sessions.hasLiveSession(entry.sessionId)) return { committed: false };
-    return { ...entry.run(), committed: true };
+    return { ...await entry.run(), committed: true };
   }
 
   discardSignedAction(token: string, channel: Duplex): boolean {

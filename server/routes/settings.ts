@@ -1,3 +1,4 @@
+import { isScheduledCapabilityLocked } from "../../shared/capabilities.ts";
 import { commitPermission } from "../store/permission-commit.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
 import { clearPairingTokens, commitSignedBrokerAction, discardSignedBrokerAction, hasPendingSignedBrokerAction, revokeOtherSessionsAsync, SignedActionExpired, verifiedBody } from "../security/gate.ts";
@@ -6,6 +7,7 @@ import { scheduledComposioDisclosurePolicy, setComposioDisclosurePolicies } from
 import { scheduledHealthReadPolicy, setHealthReadPolicies } from "../connectors/health-consent.ts";
 import { refreshAccountLabels } from "../connectors/composio/account-labels.ts";
 import { removeChatFiles } from "../store/chat-files.ts";
+import { browserSiteGrants, changeBrowserSite } from "../store/browser-sites.ts";
 import { applyWebCommit } from "../store/web-permissions.ts";
 import type { WebPolicyState } from "../security/web-policy-ops.ts";
 import { installedWebConnectors } from "../../shared/web-policy.ts";
@@ -46,6 +48,46 @@ const transferBusy = "Another import or export is already in progress. Try again
 
 export const settingsRoutes = new Hono();
 
+settingsRoutes.patch("/settings/browser-sites", async c => {
+  const body = await parseJsonObject(c);
+  if (!body || typeof body.origin !== "string" || typeof body.enabled !== "boolean" ||
+      (body.permission !== "access" && body.permission !== "typing" && body.permission !== "resources")) return c.json({ error: "Invalid site permission." }, 400);
+  try {
+    await changeBrowserSite(uid, { origin: body.origin, permission: body.permission }, body.enabled);
+    return c.json({ sites: browserSiteGrants(uid) });
+  } catch {
+    return c.json({ error: "Could not change this site permission. Check the address and Web Policies." }, 400);
+  }
+});
+
+settingsRoutes.get("/settings/browser-cookies", async c => {
+  c.header("Cache-Control", "no-store");
+  return c.json(await getBrokerClient().call("browser.cookieSettings"));
+});
+
+settingsRoutes.post("/settings/browser-cookies", async c => {
+  try {
+    await commitSignedBrokerAction(c, true);
+    return c.json({ ok: true });
+  } catch {
+    return c.json({ error: "Refresh browser settings and try again." }, 400);
+  }
+});
+
+settingsRoutes.get("/settings/browser-logins", async c => {
+  c.header("Cache-Control", "no-store");
+  return c.json({ logins: await getBrokerClient().call("browser.logins") });
+});
+
+settingsRoutes.post("/settings/browser-logins", async c => {
+  try {
+    await commitSignedBrokerAction(c, true);
+    return c.json({ ok: true });
+  } catch {
+    return c.json({ error: "Could not update the saved login." }, 400);
+  }
+});
+
 // The broker consumes the signed, single-use POST before beginning a download.
 settingsRoutes.on(["GET", "POST"], "/settings/disclosure-model", async c => {
   if (c.req.method === "POST" && (await c.req.text()).length > 0) {
@@ -75,7 +117,7 @@ settingsRoutes.patch("/settings/scheduled-connectors", async c => {
   if (!input) return c.json({ error: "Expected a JSON object body." }, 400);
   const { id, enabled } = input;
   const state = user(uid);
-  if (typeof id !== "string" || typeof enabled !== "boolean" || !validScheduledConnector(state, id) || id === "desktop") {
+  if (typeof id !== "string" || typeof enabled !== "boolean" || !validScheduledConnector(state, id) || isScheduledCapabilityLocked(id)) {
     return c.json({ error: "This scheduled connector setting cannot be changed." }, 400);
   }
   setScheduledAccess(state, id, enabled);

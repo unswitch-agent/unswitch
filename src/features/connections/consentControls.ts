@@ -70,6 +70,10 @@ export const CONSENT_UI_OWNERS = {
     controlId: CONSENT_REGISTRY["composio-disclosure-scheduled"].settingsUiControlId,
     component: "ScheduledAccessCard",
   },
+  "browser-site": {
+    controlId: CONSENT_REGISTRY["browser-site"].settingsUiControlId,
+    component: "BrowserSection",
+  },
   "web-scope": {
     controlId: CONSENT_REGISTRY["web-scope"].settingsUiControlId,
     component: "WebPermissionSettings",

@@ -22,7 +22,7 @@ describe("Frontend consent UI owners and localized approval presentation parity"
     }
   });
 
-  it("renders all 7 RememberOffer variants via resolveApprovalPresentation across en and pt-BR", () => {
+  it("renders all provided RememberOffer variants via resolveApprovalPresentation across en and pt-BR", () => {
     const samples = {
       standing: {
         type: "approval",
@@ -64,6 +64,11 @@ describe("Frontend consent UI owners and localized approval presentation parity"
           kind: "disclosure-trust",
           target: { kind: "connection", app: "gmail", label: "Gmail" },
         },
+      },
+      "browser-site": {
+        type: "approval", id: "p-site", app: "browser", kind: "send", title: "Enter text",
+        fields: [], canAlways: true, status: "pending",
+        remember: { kind: "browser-site", site: { origin: "https://portal.example.test", permission: "typing" } },
       },
       "web-scope": {
         type: "approval",

@@ -51,7 +51,7 @@ describe("Server & shared consent registry, voice reply details, Desktop Full Co
     }
   });
 
-  it("derives all 8 RememberOffer variants accurately from ApprovalPart payloads", () => {
+  it("derives all 9 RememberOffer variants accurately from ApprovalPart payloads", () => {
     const samples: Record<RememberOffer["kind"], ApprovalPart> = {
       standing: {
         type: "approval",
@@ -93,6 +93,11 @@ describe("Server & shared consent registry, voice reply details, Desktop Full Co
           kind: "disclosure-trust",
           target: { kind: "connection", app: "gmail", label: "Gmail" },
         },
+      },
+      "browser-site": {
+        type: "approval", id: "p-site", app: "browser", kind: "send", title: "Enter text",
+        fields: [], canAlways: true, status: "pending",
+        remember: { kind: "browser-site", site: { origin: "https://portal.example.test", permission: "typing" } },
       },
       "web-scope": {
         type: "approval",

@@ -165,6 +165,46 @@ export class BrokerWebPolicyOwner {
     ).decision;
   }
 
+  /**
+   * Full connector-aware Web Policy check for the hosted browser egress proxy.
+   * Explicitly distinguishes `"deny"`, `"review"`, and `"allow"` alongside the current policy revision.
+   */
+  evaluateBrowserPolicy(
+    rawUrl: string,
+    method: string,
+  ):
+    | { decision: "allow" | "review"; revision: number }
+    | { decision: "deny"; reason: string; source: "connector" | "user-rule" | "unavailable"; revision: number } {
+    if (!this.webPolicyReady || this.vault.locked) {
+      return {
+        decision: "deny",
+        reason: "Web policy is unavailable.",
+        source: "unavailable",
+        revision: this.webRevision,
+      };
+    }
+    const evaluated = evaluateWebRules(
+      rawUrl,
+      method,
+      this.vault.readBlob<WebRule[]>(webRulesKey) ?? [],
+      this.webServices(),
+      this.vault.readBlob<string[]>(webConnectorExceptionsKey) ?? [],
+    );
+    if (evaluated.decision === "deny") {
+      return {
+        decision: "deny",
+        reason: evaluated.reason,
+        source: evaluated.source,
+        revision: this.webRevision,
+      };
+    }
+    return { decision: evaluated.decision, revision: this.webRevision };
+  }
+
+  currentRevision(): number {
+    return this.webRevision;
+  }
+
   isWebPolicyReady(): boolean {
     return this.webPolicyReady && !this.vault.locked;
   }

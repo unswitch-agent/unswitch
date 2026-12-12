@@ -30,6 +30,8 @@ export interface ToolContext {
   readonly userRequestText?: string;
   /** Server-observed operation target captured before approval. */
   readonly reviewedTarget?: string;
+  /** Granted by the signed approval for this exact call only. */
+  readonly browserGrant?: import("../../shared/browser-navigation.ts").BrowserSessionGrant;
   /** True when the run is executing under scheduled-task connector eligibility rules. */
   readonly scheduled?: boolean;
   /** Records a dynamic private source (e.g. user-authored custom skill instructions under "personalization"). */
@@ -39,6 +41,8 @@ export interface ToolContext {
 export interface ApprovalRequest {
   actionScopes?: SensitiveScope[];
   /** Default grant for clients that send only the original "always" flag. */
+  browserSession?: import("../../shared/browser-navigation.ts").BrowserSessionOffer;
+  browserSite?: import("../../shared/browser-navigation.ts").BrowserSitePermission;
   webPermission?: WebPermission;
   webPermissionAlternatives?: WebPermission[];
   /** Reviewed display text for the exact page or query, kept only when that scope is explicitly saved. */
@@ -89,7 +93,7 @@ export interface ConnectorTransfer {
 }
 
 export type Review = (
-  | { outcome: "allow"; readOnly?: boolean; localOnly?: boolean; disclosureTarget?: () => { app: SourceId; name: string; account?: string; details: unknown } }
+  | { outcome: "allow"; browserTypingGranted?: boolean; browserSessionGranted?: boolean; readOnly?: boolean; localOnly?: boolean; disclosureTarget?: () => { app: SourceId; name: string; account?: string; details: unknown } }
   | { outcome: "refuse"; reason: string; retryable?: boolean }
   | {
       outcome: "ask";
