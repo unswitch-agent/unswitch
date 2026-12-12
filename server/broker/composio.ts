@@ -2,6 +2,10 @@ import { withCredentialCheck, authorizeProviderSend } from "./provider-authority
 import { createAsyncQueue } from "../core/async-lock.ts";
 import { isCatalogRead, isComposioControlSlug, unsupportedDelivery } from "../connectors/composio/operations.ts";
 import { needsOffloadResolution, resolveBrokerOffload } from "./composio-offload.ts";
+import { attachmentTransport, downloadListedFile, fileRoute } from "./attachment-download.ts";
+import { ListedFiles } from "../connectors/composio/listed-files.ts";
+import { batchResults } from "../connectors/composio/batch-result.ts";
+import { DATA_DIR } from "../store/data-dir.ts";
 import { FileTransfers } from "./file-transfers.ts";
 import { exposedComposioTools, extractComposioError, plannedCalls } from "../connectors/composio/dispatch.ts";
 import { CONNECT_URL, createComposioFetch, startComposioSignIn, finishComposioSignIn } from "../connectors/composio/transport.ts";
@@ -44,14 +48,20 @@ function isStructuredBatchError(structured: unknown): boolean {
   return root.successful === false || hasRealError(root.error) || hasRealError(data?.error) || hasErrorCount || hasFailingRow;
 }
 
+const containsStorageLink = (value: string) =>
+  /(?:x-amz-(?:credential|signature)=|\.r2\.cloudflarestorage\.com\/|["']s3url["']\s*:)/i.test(value);
+
 const COMPOSIO_VAULT_KEY = "composio:oauth";
 
 const COMPOSIO_SETTINGS: McpOAuthSettings = { clientRegistration: "dcr" };
 
 export class BrokerComposio {
   private readonly send: typeof fetch;
+  private readonly files = new ListedFiles();
+  private readonly sendAttachment: typeof fetch;
   constructor(private readonly vault: EncryptedVaultStore, dataDir?: string) {
     this.send = createComposioFetch(dataDir);
+    this.sendAttachment = attachmentTransport(dataDir ?? DATA_DIR);
   }
   // Composio MCP client (inside broker)
   private composioClient: McpClient | null = null;
@@ -60,6 +70,7 @@ export class BrokerComposio {
   private readonly runComposioRefresh = createAsyncQueue();
 
   async close() {
+    this.files.clear();
     this.remoteToolsCache = null;
     const previous = this.composioClient;
     this.composioClient = null;
@@ -149,6 +160,13 @@ export class BrokerComposio {
     }
   }
 
+  async readAttachment(params: Record<string, unknown>, signal: AbortSignal) {
+    const check = this.vault.bindBlobEnrollment(COMPOSIO_VAULT_KEY);
+    return withCredentialCheck(check, () => downloadListedFile({
+      files: this.files, send: this.sendAttachment, call: this.callProvider.bind(this),
+    }, params, signal));
+  }
+
   async composioCallTool(name: string, args: Record<string, unknown>, signal: AbortSignal) {
     if (!exposedComposioTools.has(name)) throw new Error("Unsupported Composio tool.");
     let batchCalls: ReturnType<typeof plannedCalls> | undefined;
@@ -172,7 +190,7 @@ export class BrokerComposio {
         tools: normalizedTools,
       };
     }
-    const res = await this.callProvider(name, args, signal);
+    let res = await this.callProvider(name, args, signal);
     if (
       name === "COMPOSIO_MULTI_EXECUTE_TOOL" &&
       batchCalls &&
@@ -181,7 +199,7 @@ export class BrokerComposio {
       batchCalls.every((c) => isCatalogRead(c.slug)) &&
       needsOffloadResolution(res.structured)
     ) {
-      return resolveBrokerOffload(
+      res = await resolveBrokerOffload(
         batchCalls,
         normalizedTools,
         res,
@@ -192,6 +210,18 @@ export class BrokerComposio {
         signal,
       );
     }
+    // Only the dedicated file reader may consume presigned storage responses, including
+    // unexpected file fields on failed, mixed or newly introduced provider operations.
+    if (batchCalls && (containsStorageLink(res.text) || containsStorageLink(JSON.stringify(res.structured) ?? "")))
+      throw new Error("The provider returned a private file link. Use the built-in file reader instead.");
+    if (batchCalls && normalizedTools) {
+      const steps = batchResults(batchCalls, res.structured);
+      for (const [i, call] of batchCalls.entries()) {
+        const data = steps[i]?.data;
+        if (data && call.account) this.files.observe(fileRoute(call.account,
+          normalizedTools[i]?.connected_account_id === undefined ? "account" : "connected_account_id"), call, data);
+      }
+    }
     return res;
   }
 
@@ -201,7 +231,10 @@ export class BrokerComposio {
     const check = this.vault.bindBlobEnrollment(COMPOSIO_VAULT_KEY);
     const client = await this.getComposioClient();
     await authorizeProviderSend();
-    const result = await withCredentialCheck(check, () => client.callTool(name, args, { signal }));
+    const result = await withCredentialCheck(check, () => client.callTool(name, args, { signal })).catch(err => {
+      if (containsStorageLink(err instanceof Error ? err.message : String(err))) throw new Error("The provider could not retrieve the file.");
+      throw err;
+    });
     const text = toLlmContent(result)
       .map((c) => (c.type === "text" ? c.text : "[image]"))
       .join("\n");
@@ -210,6 +243,8 @@ export class BrokerComposio {
       if (name === "COMPOSIO_MULTI_EXECUTE_TOOL" && isStructuredBatchError(structured)) {
         return { text: text || JSON.stringify(structured), structured };
       }
+      if (containsStorageLink(text) || containsStorageLink(JSON.stringify(structured) ?? ""))
+        throw new Error("The provider could not retrieve the file.");
       const summary = extractComposioError(text || (structured ? JSON.stringify(structured) : ""), 400);
       throw new Error(summary || "Composio could not do that.");
     }

@@ -1,3 +1,4 @@
+import { directAttachmentReader } from "./read-attachments.ts";
 import type { submitMail } from "../../broker/direct-accounts.ts";
 import type { downloadMailPart } from "../../broker/direct-mail-transport.ts";
 import { formatRecipients, parseSafeRecipients, type Mailbox } from "../../../shared/mail-address.ts";
@@ -77,6 +78,7 @@ async function brokerMailOp<T>(
   secret: DirectAccountSecret,
   op: string,
   args: Record<string, unknown> = {},
+  signal?: AbortSignal,
 ): Promise<T> {
   try {
     return await getBrokerClient().call<T>("direct.mailOp", {
@@ -85,7 +87,7 @@ async function brokerMailOp<T>(
       connectedAt: secret.connectedAt,
       op,
       args,
-    });
+    }, { signal });
   } catch (err) {
     throw explainMailError(app, err, secret);
   }
@@ -115,6 +117,11 @@ const stripHtml = (html: string) => htmlText(html).text;
 export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
   const profile = MAIL_PROFILES[app];
   const p = profile.prefix;
+  const reader = directAttachmentReader(app, async (account, { folder, uid, uid_validity, part }, signal) => {
+    const result = await brokerMailOp<Awaited<ReturnType<typeof downloadMailPart>>>(app, account, "attachment",
+      { folder, uid, uid_validity, part }, signal);
+    return Buffer.from(result.data, "base64");
+  });
 
   const accountParam = opt(
     str({
@@ -337,6 +344,7 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
           uidValidity?: string;
           attachments: { part?: string; filename?: string; contentType?: string; size?: number }[];
         }) => {
+          reader.observe(ctx, acct, folder, uid, parsed);
           const plainPart = parsed.text.trim();
           const htmlPart = parsed.html ? stripHtml(parsed.html) : "";
           const bodyRaw = pickRicherEmailBody(plainPart, htmlPart) || "(empty message body)";
@@ -376,9 +384,10 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
         return { text: wrapUntrusted("mail", text, profile.name), summary: `Read message in ${profile.name}` };
       },
     },
+    reader.tool,
     {
       name: `${p}_download_attachment`, label: `Download ${profile.name} attachment`, app, live: true,
-      description: "Make one attachment from a previously read message downloadable in this chat (up to 20 MiB).",
+      description: "Only on an explicit request to keep a file, save one attachment to Files (20 MiB). For analysis use the temporary read tool.",
       parameters: obj({ account: accountParam, folder: opt(str()), uid: int(), uid_validity: str(), part: str() }),
       running: () => "Downloading mail attachment",
       sources: (args) => directSources(app, args.account, "single"),

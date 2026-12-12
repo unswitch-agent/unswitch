@@ -250,7 +250,9 @@ it("requires a verified operation before any hosted connector can use read-only 
     Object.assign(conn, { state: "ready", access: "read", readPolicy: "allow" });
     const read = (tool_slug: string) => ({ tool_slug, arguments: {} });
     for (const slug of readTools[app]!) {
-      assert.equal(reviewFor(LOCAL_USER, { tools: [read(slug)] }, { privateSources: ["notes"] }).outcome, "allow", slug);
+      // Hosted download tools are reserved for the broker's verified file reader.
+      const reserved = slug === "GMAIL_GET_ATTACHMENT" || slug === "GOOGLEDRIVE_DOWNLOAD_FILE";
+      assert.equal(reviewFor(LOCAL_USER, { tools: [read(slug)] }, { privateSources: ["notes"] }).outcome, reserved ? "refuse" : "allow", slug);
     }
     for (const names of Object.values(actions[app]!)) {
       for (const slug of names) assert.equal(reviewFor(LOCAL_USER, { tools: [read(slug)] }).outcome, "refuse", slug);
@@ -822,7 +824,8 @@ for (const app of ["icloud-mail", "proton-mail", "yahoo-mail"] as const) {
     const message = { folder: "INBOX", uid: 1, uid_validity: "9" };
     const examples: [string, string, Record<string, unknown>, ActionKind | null][] = [
       ["list_folders", "listFolders", {}, null], ["search", "search", { unread_only: true }, null],
-      ["read", "read", message, null], ["download_attachment", "attachment", { ...message, part: "2" }, null],
+      ["read", "read", message, null], ["read_attachments", "attachment", { files: [{ ...message, part: "2" }] }, null],
+      ["download_attachment", "attachment", { ...message, part: "2" }, null],
       ["send", "send", mailArgs, "send"], ["draft", "draft", mailArgs, "write"],
       ["update_message", "update", { ...message, action: "mark_read" }, "write"],
       ["delete_message", "delete", message, "delete"],
@@ -839,7 +842,9 @@ for (const app of ["icloud-mail", "proton-mail", "yahoo-mail"] as const) {
       seen.push(params);
       switch (params.op) {
         case "listFolders": case "search": return [];
-        case "read": return { text: "Minutes", attachments: [] };
+        case "read": return { text: "Minutes", uidValidity: "9", attachments: [
+          { part: "2", filename: "minutes.txt", contentType: "text/plain", size: 7 },
+        ] };
         case "attachment": return { filename: "minutes.txt", mime: "text/plain", data: Buffer.from("Minutes").toString("base64") };
         case "placement": return params.args.action === "draft" ? { folder: "Drafts", kind: "share" } : { folder: "Trash", kind: "delete" };
         case "draft": return { folder: "Drafts" };
@@ -855,6 +860,10 @@ for (const app of ["icloud-mail", "proton-mail", "yahoo-mail"] as const) {
       user(LOCAL_USER).chats.push(record);
       const run = new RunSession(LOCAL_USER, record, model, tools);
       try {
+        if (suffix === "read_attachments") {
+          const listed = await run.callTool("list", prefix + "read", { ...message, account: account.id });
+          assert.equal(listed.isError, false, listed.text);
+        }
         const before = seen.length;
         const result = run.callTool(suffix, prefix + suffix, { ...args, account: account.id }, AbortSignal.timeout(2000));
         if (kind && access === "ask") {

@@ -19,7 +19,7 @@ export const readTools: Partial<Record<AppId, string[]>> = {
   gmail: ["GMAIL_FETCH_EMAILS", "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", "GMAIL_GET_ATTACHMENT", "GMAIL_FETCH_MESSAGE_BY_THREAD_ID",
     "GMAIL_LIST_THREADS", "GMAIL_GET_DRAFT", "GMAIL_LIST_DRAFTS", "GMAIL_LIST_LABELS", "GMAIL_GET_LABEL",
     "GMAIL_LIST_MESSAGES", "GMAIL_LIST_FILTERS", "GMAIL_GET_FILTER", "GMAIL_LIST_SEND_AS", "GMAIL_GET_PROFILE", "GMAIL_GET_CONTACTS"],
-  outlook: ["OUTLOOK_LIST_MESSAGES", "OUTLOOK_GET_MESSAGE", "OUTLOOK_SEARCH_MESSAGES", "OUTLOOK_SEARCH_EVENTS",
+  outlook: ["OUTLOOK_LIST_OUTLOOK_ATTACHMENTS", "OUTLOOK_LIST_MESSAGES", "OUTLOOK_GET_MESSAGE", "OUTLOOK_SEARCH_MESSAGES", "OUTLOOK_SEARCH_EVENTS",
     "OUTLOOK_OUTLOOK_LIST_MESSAGES", "OUTLOOK_LIST_EVENTS", "OUTLOOK_LIST_CALENDARS", "OUTLOOK_LIST_MAIL_FOLDERS",
     "OUTLOOK_LIST_MAIL_FOLDER_MESSAGES", "OUTLOOK_GET_USER_CALENDAR_EVENT", "OUTLOOK_GET_SCHEDULE"],
   slack: ["SLACK_FETCH_CONVERSATION_HISTORY", "SLACK_LIST_CONVERSATIONS", "SLACK_SEARCH_MESSAGES", "SLACK_LIST_UNREAD_CHANNEL_MESSAGES",
@@ -245,6 +245,17 @@ export function publicCalendarAudience(slug: string, args: Record<string, unknow
 
 export function unsupportedDeliveryDetail(slug: string, args: Record<string, unknown>, locale = "en"): DeliveryRefusal | undefined {
   const pt = locale === "pt-BR";
+  if (slug === "GMAIL_GET_ATTACHMENT" || slug === "GOOGLEDRIVE_DOWNLOAD_FILE" ||
+      /^OUTLOOK_(?:GET|LIST|DOWNLOAD)_.*ATTACHMENT/.test(slug) && slug !== "OUTLOOK_LIST_OUTLOOK_ATTACHMENTS") {
+    const tool = slug.startsWith("GMAIL_") ? "gmail_read_attachments" : slug.startsWith("OUTLOOK_") ? "outlook_read_attachments" : "google_drive_read_files";
+    return { reason: pt ? `Use ${tool} com os arquivos listados pela conta. Não use links externos.`
+      : `Use ${tool} with files listed by the account. Do not fetch links or install packages.` };
+  }
+  if (slug === "OUTLOOK_LIST_OUTLOOK_ATTACHMENTS" && (args.response_detail !== "minimal" ||
+      Object.keys(args).some(k => !["response_detail", "message_id", "user_id", "top"].includes(k))))
+    return { reason: pt ? "Liste apenas metadados de anexos com response_detail=minimal." : "List attachment metadata only with response_detail=minimal." };
+  if (/^GMAIL_(?:FETCH_|GET_DRAFT)/.test(slug) && typeof args.format === "string" && args.format.trim().toLowerCase() === "raw")
+    return { reason: pt ? "Use o formato full para ver os anexos." : "Use format=full for attachment metadata." };
   // A parent change can grant access to people absent from the request. The hosted tool
   // cannot condition the change on the destination's reviewed access list.
   const folderProvider = /^(ONE_DRIVE|OUTLOOK|GOOGLEDRIVE|GOOGLESHEETS|NOTION)_/.exec(slug)?.[1];
@@ -472,14 +483,15 @@ const controls: Record<string, Record<string, Control>> = {
   GMAIL_FETCH_EMAILS: { user_id: primaryMailbox, verbose: "boolean", ids_only: "boolean", include_payload: "boolean", label_ids: "gmailLabels" },
   GMAIL_LIST_MESSAGES: { user_id: primaryMailbox, label_ids: "gmailLabels" },
   GMAIL_LIST_THREADS: { user_id: primaryMailbox, verbose: "boolean" },
-  GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID: { user_id: primaryMailbox, format: ["minimal", "full", "metadata", "raw"] },
-  GMAIL_FETCH_MESSAGE_BY_THREAD_ID: { user_id: primaryMailbox, format: ["minimal", "full", "metadata", "raw"] },
+  GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID: { user_id: primaryMailbox, format: ["minimal", "full", "metadata"] },
+  GMAIL_FETCH_MESSAGE_BY_THREAD_ID: { user_id: primaryMailbox, format: ["minimal", "full", "metadata"] },
   GMAIL_GET_ATTACHMENT: { user_id: primaryMailbox },
   GOOGLECALENDAR_EVENTS_LIST: calendarControls,
   GOOGLECALENDAR_LIST_CALENDARS: { showHidden: "boolean", showDeleted: "boolean", show_hidden: "boolean", show_deleted: "boolean" },
   GOOGLECALENDAR_FREE_BUSY_QUERY: { ...calendarControls, groupExpansionMax: "count", calendarExpansionMax: "count" },
   GOOGLECALENDAR_FIND_FREE_SLOTS: { ...calendarControls, group_expansion_max: "count", calendar_expansion_max: "count" },
   GOOGLECALENDAR_FIND_EVENT: calendarControls, GOOGLECALENDAR_EVENTS_LIST_ALL_CALENDARS: calendarControls,
+  OUTLOOK_LIST_OUTLOOK_ATTACHMENTS: { user_id: primaryMailbox, top: "count", response_detail: ["minimal"] },
   OUTLOOK_LIST_MESSAGES: outlookControls, OUTLOOK_OUTLOOK_LIST_MESSAGES: outlookControls,
   OUTLOOK_SEARCH_MESSAGES: outlookControls, OUTLOOK_SEARCH_EVENTS: outlookControls, OUTLOOK_GET_MESSAGE: outlookControls,
   GOOGLEDOCS_GET_DOCUMENT_BY_ID: { include_tabs_content: "boolean", includeTabsContent: "boolean" },

@@ -225,6 +225,7 @@ export interface ApprovalPart {
   app: SourceId;
   kind: ActionKind | "read";
   readDuration?: "chat" | "once";
+  temporaryStorage?: boolean;
   /** Default grant for clients that send only the original "always" flag. */
   webPermission?: WebPermission;
   webPermissionAlternatives?: WebPermission[];

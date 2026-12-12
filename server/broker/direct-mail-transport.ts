@@ -184,12 +184,20 @@ export async function downloadMailPart(client: ImapFlow, uid: number, partId: st
   if (!content) throw new Error("Attachment unavailable.");
   const chunks: Buffer[] = [];
   let total = 0;
-  for await (const chunk of content) {
-    total += chunk.length;
-    if (total > MAX_MAIL_ATTACHMENT) throw new Error("Attachment exceeds 20 MiB.");
-    chunks.push(Buffer.from(chunk));
+  try {
+    for await (const chunk of content) {
+      total += chunk.length;
+      if (total > MAX_MAIL_ATTACHMENT) throw new Error("Attachment exceeds 20 MiB.");
+      chunks.push(Buffer.from(chunk));
+    }
+    await authorizeProviderSend();
+    const bytes = Buffer.concat(chunks);
+    try {
+      return { filename: match.filename || "attachment", mime: match.contentType, data: bytes.toString("base64") };
+    } finally { bytes.fill(0); }
+  } finally {
+    for (const chunk of chunks) chunk.fill(0);
   }
-  return { filename: match.filename || "attachment", mime: match.contentType, data: Buffer.concat(chunks).toString("base64") };
 }
 
 /** Fetches only bounded inline text and attachment metadata. Attachment bodies stay on the mail server. */

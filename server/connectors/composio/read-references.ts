@@ -1,3 +1,4 @@
+import { ListedFiles } from "./listed-files.ts";
 import { batchResults, record as object } from "./batch-result.ts";
 import { compactPayloadValue } from "./payload.ts";
 import { isCatalogRead } from "./operations.ts";
@@ -13,6 +14,7 @@ function pageScope(account: string, call: PlannedCall): string {
 
 /** Values that a provider returned to this run on a known, account-bound read. */
 export class ReadReferences {
+  readonly files = new ListedFiles();
   private readonly issued = new Map<string, Set<string>>();
 
   private record(scope: string, value: unknown) {
@@ -37,7 +39,10 @@ export class ReadReferences {
   observeBatch(scopes: (string | undefined)[], calls: PlannedCall[], envelope: unknown) {
     const steps = batchResults(calls, envelope);
     steps.forEach((step, index) => {
-      if (scopes[index] && step.status === "confirmed" && step.data) this.observe(scopes[index]!, calls[index], step.data);
+      if (scopes[index] && step.status === "confirmed" && step.data) {
+        this.files.observe(scopes[index]!, calls[index], step.data);
+        this.observe(scopes[index]!, calls[index], step.data);
+      }
     });
     if (calls.length === 1 && scopes[0] && steps[0]?.status === "confirmed" && !steps[0].data) {
       const root = object(envelope);
@@ -152,32 +157,11 @@ export class ReadReferences {
       case "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID":
       case "GMAIL_FETCH_MESSAGE_BY_THREAD_ID": {
         const msgs = Array.isArray(data.messages) ? data.messages : [data];
-        const walkParts = (part: unknown, msgId: unknown, depth = 0) => {
-          if (depth > 8 || !part || typeof part !== "object") return;
-          const p = object(part);
-          if (!p) return;
-          const attId = object(p.body)?.attachmentId ?? object(p.body)?.attachment_id;
-          if (attId !== undefined) {
-            recordValues([attId], ["GMAIL_GET_ATTACHMENT"], ["attachment_id"]);
-            recordValues([msgId], ["GMAIL_GET_ATTACHMENT"], ["message_id"]);
-          }
-          if (Array.isArray(p.parts)) {
-            for (const child of p.parts) walkParts(child, msgId, depth + 1);
-          }
-        };
         for (const msgRaw of msgs.slice(0, 200)) {
           const msg = object(msgRaw);
           if (!msg) continue;
           const msgId = msg.messageId ?? msg.message_id ?? msg.id;
           recordValues([msgId], ["GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID"], ["id", "message_id"]);
-          if (Array.isArray(msg.attachments)) {
-            for (const att of msg.attachments) {
-              const aRec = object(att);
-              recordValues([aRec?.attachmentId ?? aRec?.attachment_id ?? aRec?.id], ["GMAIL_GET_ATTACHMENT"], ["attachment_id"]);
-              recordValues([msgId], ["GMAIL_GET_ATTACHMENT"], ["message_id"]);
-            }
-          }
-          walkParts(msg.payload, msgId);
         }
         break;
       }
@@ -191,7 +175,7 @@ export class ReadReferences {
         break;
       case "GOOGLEDRIVE_FIND_FILE":
       case "GOOGLEDRIVE_LIST_FILES":
-        linkItems(data.files, ["GOOGLEDRIVE_GET_FILE_METADATA", "GOOGLEDRIVE_DOWNLOAD_FILE"], ["file_id", "fileid"]);
+        linkItems(data.files, ["GOOGLEDRIVE_GET_FILE_METADATA"], ["file_id", "fileid"]);
         break;
       case "GOOGLEDRIVE_FIND_FOLDER":
         linkItems(data.folders ?? data.files, ["GOOGLEDRIVE_LIST_FILES", "GOOGLEDRIVE_FIND_FILE", "GOOGLEDRIVE_GET_FILE_METADATA"], ["folder_id", "folderid", "file_id", "fileid"]);
@@ -233,6 +217,8 @@ export class ReadReferences {
     const tool = gmail ? "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID" : "OUTLOOK_GET_MESSAGE";
     for (const row of rows.slice(0, 500)) {
       const message = object(row);
+      if (!gmail) recordValues([message?.hitId ?? object(message?.resource)?.id ?? message?.message_id ?? message?.id],
+        ["OUTLOOK_LIST_OUTLOOK_ATTACHMENTS"], ["message_id"]);
       if (gmail && typeof message?.sender === "string") {
         // Only the structured sender mailbox, never the display name, subject or message body.
         const address = (/<([^<>]+)>$/.exec(message.sender)?.[1] ?? message.sender).trim().toLowerCase();

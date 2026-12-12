@@ -1,4 +1,5 @@
 import { invalidatePendingSends } from "../security/permission-revision.ts";
+import { liveAttachmentStorage } from "../../shared/attachment-storage.ts";
 import { liveStandingGrants } from "../../shared/standing-grants.ts";
 import { refreshAccountLabels } from "../connectors/composio/account-labels.ts";
 import { TOOLKIT } from "../connectors/composio/toolkits.ts";
@@ -429,6 +430,7 @@ function migrate(state: UserState): void {
       connectedAt: saved.connectedAt,
       lastUsedAt: saved.lastUsedAt,
       // A disabled account keeps its saved choices visible for revocation. Execution still checks its live state.
+      ...(saved.attachmentStorage ? { attachmentStorage: liveAttachmentStorage(saved, saved.attachmentStorage) } : {}),
       standing: liveStandingGrants({ ...app, ...saved, state: saved.state === "disabled" ? "ready" : saved.state }, saved.standing),
       notes: saved.notes ?? [],
       live: true,

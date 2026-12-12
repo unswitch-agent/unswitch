@@ -1,4 +1,5 @@
 import { MAX_EMAIL_ATTACHMENT_BYTES } from "../../shared/connector-files.ts";
+import { wrapUntrusted } from "../security/untrusted-text.ts";
 import { runDocumentWorker } from "./client.ts";
 import { extractPdfText, hasPdfMagic, isPdfAttachment } from "./pdf.ts";
 
@@ -42,4 +43,39 @@ export async function attachmentText(info: FileInfo, bytes: Buffer, range: PageR
       ? { ok: true, value: msg.text + (msg.truncated ? "\n[Partial document text.]" : "") }
       : { ok: false, error: failure },
   });
+}
+
+/** Keep raw attachments out of the Files library. Fetch sequentially so a batch cannot
+ * allocate ten workers or ten full attachments at once. Never surface transport errors. */
+export async function readTemporaryFiles<T extends FileInfo>(files: T[], fetchFile: (file: T) => Promise<Buffer>,
+  range: PageRange, signal?: AbortSignal) {
+  const results: string[] = [];
+  let completed = 0;
+  const cap = Math.floor(180_000 / files.length);
+  for (const file of files) {
+    signal?.throwIfAborted();
+    if (!attachmentFormat(file) || (file.bytes ?? 0) > MAX_EMAIL_ATTACHMENT_BYTES) {
+      results.push(file.name + ": Unsupported format or over 20 MiB. Skipped.");
+      continue;
+    }
+    let bytes: Buffer | undefined;
+    try {
+      bytes = await fetchFile(file);
+      signal?.throwIfAborted();
+      const text = await attachmentText(file, bytes, range, signal);
+      results.push(file.name + "\n" + (text.length > cap ? text.slice(0, cap) + "\n[Partial text.]" : text));
+      completed++;
+    } catch {
+      signal?.throwIfAborted();
+      results.push(file.name + (bytes ? ": Could not extract text offline. Check the file in the original app."
+        : ": Download could not be verified. Check the original app."));
+    } finally { bytes?.fill(0); }
+  }
+  signal?.throwIfAborted();
+  return {
+    isError: completed === 0,
+    summary: `Read ${completed} of ${files.length} files`,
+    text: wrapUntrusted("attachment", results.join("\n\n"), "files from a connected account") +
+      (completed < files.length ? "\nSome files were skipped or could not be read. Report the missing files. Do not install packages or try web downloads." : ""),
+  };
 }
