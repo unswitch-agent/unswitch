@@ -1,3 +1,4 @@
+import { message } from "../../../shared/messages.ts";
 import { isRecord } from "../../../shared/record.ts";
 import type { Connection } from "../../../shared/types.ts";
 import { COMPOSIO_ACCOUNT_ID_RE } from "../../../shared/attachment-storage.ts";
@@ -159,12 +160,7 @@ export function accountSelectorRefusal(
 }
 
 function routingError(locale: string): Error {
-  const pt = locale === "pt-BR";
-  return new Error(
-    pt
-      ? "Esta conexão não pode selecionar a conta indicada. Use uma conexão que permita selecionar a conta ou abra o aplicativo do provedor."
-      : "This connection cannot route the request to the named account. Use a connection with account selection or open the provider app.",
-  );
+  return new Error(message(locale, "connector.account.notRoutable"));
 }
 
 /** Only the provider can bind delivery. A cached account count is never a routing capability. */
@@ -195,9 +191,7 @@ export function providerAccountRoute(
   }
 
   const matches = activeAccounts(conn, requested);
-  const pt = locale === "pt-BR";
-  if (matches.length > 1) throw new Error(pt ? "Há várias contas. Escolha uma conta conectada específica."
-    : "Multiple accounts match. Choose a specific connected account.");
+  if (matches.length > 1) throw new Error(message(locale, "connector.account.multiple"));
   const account = matches[0];
   const id = account?.composioId;
   if (id && selector) return { selector, id, account };

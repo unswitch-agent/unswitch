@@ -18,7 +18,7 @@ import { ProviderSetup } from "@/features/models/ProviderSetup";
 import { NotesPreference } from "@/features/notes/NotesPreference";
 import { prepareVoice, voiceStatus } from "@/features/voice/voiceApi";
 import { api } from "@/lib/api";
-import { type MessageKey, useLocale, useT } from "@/lib/i18n";
+import { type MessageKey, useT } from "@/lib/i18n";
 import { PERSONALITY_PRESETS } from "@/lib/personality";
 import { useApp } from "@/lib/store";
 
@@ -376,7 +376,7 @@ function NotesStep() {
 
 export function Setup() {
   const t = useT();
-  const locale = useLocale();
+  const locale = useApp(state => state.settings.locale);
   const setup = useApp((s) => s.setup);
   const defaultModel = useApp((s) => s.settings.defaultModel);
   const navigate = useNavigate();

@@ -1,3 +1,4 @@
+import { translator } from "../../shared/messages.ts";
 import { createHash } from "node:crypto";
 import { arr, obj, opt, str } from "@earendil-works/pi-schema";
 import { MAX_BROWSER_FILES, MAX_BROWSER_UPLOAD } from "../../shared/browser-navigation.ts";
@@ -40,17 +41,16 @@ export const browserUpload: ToolSpec = {
   review: (args, ctx) => {
     try {
       const { files, target, field } = uploadPlan(args, ctx);
-      const pt = user(ctx.userId).settings.locale === "pt-BR";
+      const t = translator(user(ctx.userId).settings.locale);
       return { outcome: "ask", sendsContent: true, opaqueContent: true, request: {
         kind: "send", app: "browser", noAlways: true, oneTimeReason: "browser-upload",
-        title: pt ? "Enviar arquivos ao site?" : "Upload files to this site?",
+        title: t("plugin.browser.upload"),
         fields: [
-          { label: pt ? "Site" : "Website", value: target.origin, source: "server" },
+          { label: t("plugin.browser.website"), value: target.origin, source: "server" },
           ...(field?.formActionOrigin && field.formActionOrigin !== target.origin ?
-            [{ label: pt ? "Formulário" : "Form destination", value: field.formActionOrigin, source: "server" as const }] : []),
+            [{ label: t("plugin.browser.uploadForm"), value: field.formActionOrigin, source: "server" as const }] : []),
           ...files.map(file => ({ label: file.sourceLabel, value: showInvisible(file.name) + " (" + file.bytes + " bytes)", source: "server" as const })),
-          { label: pt ? "Atenção" : "File access", value: pt ? "O site poderá ler os arquivos imediatamente." :
-            "The page can read these files immediately, before you submit the form.", source: "server" },
+          { label: t("plugin.browser.fileAccess"), value: t("plugin.browser.immediateAccess"), source: "server" },
         ],
       } };
     } catch (error) {

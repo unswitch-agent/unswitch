@@ -1,3 +1,4 @@
+import { translator } from "../../shared/messages.ts";
 // Automatic and manual runs each get a dedicated chat, a time limit and a concurrency slot.
 
 import {
@@ -40,71 +41,49 @@ export function buildScheduleTimeoutError(
   locale: string,
   now = Date.now(),
 ): NonNullable<ChatMessage["error"]> {
-  const pt = locale === "pt-BR";
+  const t = translator(locale);
   const limitLabel =
     effectiveTimeoutMs < 60_000
       ? `${Math.max(1, Math.round(effectiveTimeoutMs / 1000))} s`
       : `${Math.round(effectiveTimeoutMs / 60_000)} min`;
-  const title = pt ? "A tarefa agendada atingiu o tempo limite" : "Scheduled task timed out";
+  const title = t("timeout.title");
   const stepLabel = phase.activeToolLabel || (phase.kind === "running-tool" ? phase.label : undefined);
   const stepMin = Math.round(Math.max(0, now - phase.startedAt) / 60_000);
 
   if (phase.stepsCompleted === 0 && !stepLabel && (phase.kind === "starting" || phase.kind === "loading-tools")) {
     return {
       title,
-      stage: pt
-        ? "Retida na inicialização · 0 etapas executadas"
-        : "Held during startup · 0 steps ran",
-      detail: pt
-        ? `Esta execução automática parou ao atingir o tempo limite de ${limitLabel} antes de acessar seus aplicativos ou o modelo. Isso geralmente acontece quando o macOS aguarda uma janela de permissão (como Google Drive ou pastas), o computador dormiu ou um auxiliar não respondeu.`
-        : `This automatic run stopped after reaching its ${limitLabel} time limit before contacting your apps or model. This usually means macOS was waiting on a permission popup (such as Google Drive or folder access), the computer was asleep, or a background helper stopped responding.`,
-      hint: pt
-        ? "Execute esta tarefa manualmente uma vez enquanto estiver no computador para ver e aprovar qualquer aviso do macOS ou de aplicativo."
-        : "Run this task manually once while you’re at your computer so you can see and approve any macOS or app prompts.",
+      stage: t("timeout.startStage"),
+      detail: t("timeout.startDetail", { limitLabel }),
+      hint: t("timeout.startHint"),
       action: "retry",
       secondaryAction: "schedules",
     };
   }
 
-  const stepsNote = pt
-    ? `${phase.stepsCompleted} etapa${phase.stepsCompleted === 1 ? "" : "s"} concluída${phase.stepsCompleted === 1 ? "" : "s"}`
-    : `${phase.stepsCompleted} step${phase.stepsCompleted === 1 ? "" : "s"} completed`;
+  const stepsNote = t("timeout.steps", { count: phase.stepsCompleted });
 
   if (stepLabel) {
     const durationNote =
       stepMin >= 1
-        ? pt
-          ? ` (${stepMin} min nesta etapa)`
-          : ` (${stepMin} min on this step)`
+        ? t("timeout.duration", { stepMin })
         : "";
     return {
       title,
-      stage: pt
-        ? `Retida em: ${stepLabel}${durationNote} · ${stepsNote}`
-        : `Held on: ${stepLabel}${durationNote} · ${stepsNote}`,
-      detail: pt
-        ? `Esta execução automática parou após atingir o tempo limite de ${limitLabel} enquanto “${stepLabel}” estava em andamento. Aumente o tempo limite em Tarefas agendadas se precisar de mais tempo.`
-        : `This automatic run stopped after reaching its ${limitLabel} time limit while “${stepLabel}” was still running. Increase the task's timeout in Scheduled tasks if it needs more time.`,
-      hint: pt
-        ? "Execute manualmente uma vez para verificar se algum aviso apareceu, ou aumente o tempo limite em Tarefas agendadas."
-        : "Run it manually once to watch for prompts, or increase the timeout in Scheduled tasks if this step normally takes longer.",
+      stage: t("timeout.stepStage", { stepLabel, durationNote, stepsNote }),
+      detail: t("timeout.stepDetail", { limitLabel, stepLabel }),
+      hint: t("timeout.stepHint"),
       action: "retry",
       secondaryAction: "schedules",
     };
   }
 
-  const modelName = phase.label || (pt ? "o modelo" : "the model");
+  const modelName = phase.label || t("timeout.model");
   return {
     title,
-    stage: pt
-      ? `Aguardando ${modelName} · ${stepsNote}`
-      : `Waiting on ${phase.label || "model"} · ${stepsNote}`,
-    detail: pt
-      ? `Esta execução automática parou após atingir o tempo limite de ${limitLabel} enquanto aguardava ${modelName}. Aumente o tempo limite em Tarefas agendadas se precisar de mais tempo.`
-      : `This automatic run stopped after reaching its ${limitLabel} time limit while waiting on ${modelName}. Increase the task's timeout in Scheduled tasks if it needs more time.`,
-    hint: pt
-      ? "Execute manualmente uma vez para conferir se há um pedido de aprovação ou reconexão, ou aumente o tempo limite em Tarefas agendadas."
-      : "Run it manually once to check whether an approval or reconnect prompt appears, or increase the timeout in Scheduled tasks.",
+    stage: t("timeout.modelStage", { modelName, stepsNote }),
+    detail: t("timeout.modelDetail", { limitLabel, modelName }),
+    hint: t("timeout.modelHint"),
     action: "retry",
     secondaryAction: "schedules",
   };

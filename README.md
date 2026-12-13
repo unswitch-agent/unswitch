@@ -19,7 +19,7 @@ Learn more and see demos at www.unswitch.com
 - **Offline voice, search, and chat models:** Whisper transcription, Kokoro-82M speech playback (`Apache-2.0`, GPL-free), `multilingual-e5-small` semantic search, optional `Qwen3.5-4B` **Local privacy check**, and optional local offline chat models (`llama-server`) verify pinned SHA-256 checksums on download and run offline in network-denied sandboxes.
 - **Encrypted secret vault.** The broker stores managed credentials in an AES-256-GCM vault. It uses macOS Keychain, Linux Secret Service, Windows DPAPI or a headless Linux master key. Hardware protection depends on the host.
 - **OS-enforced sandboxing:** Code execution runs inside a Gondolin Linux VM, while local file workers, document renderers, web/mail relays, local LLMs (`llama-server`), and local ML workers run as sibling OS-sandboxed processes (macOS Seatbelt / Linux Bubblewrap).
-- **Multilingual & extensible:** Ships in **English (`en`)** and **Português (Brasil) (`pt-BR`)**, with zero-code Markdown **Skills**, code-backed **Plugins**, and custom HTTP/stdio **MCP servers**.
+- **Multilingual & extensible:** Ships in **English (`en`)**, **Português (Brasil) (`pt-BR`)** and **Български (`bg`)**, with zero-code Markdown **Skills**, code-backed **Plugins**, and custom HTTP/stdio **MCP servers**.
 
 ## Quickstart
 
@@ -36,7 +36,7 @@ The commands check the installer against its pinned SHA-256 digest before runnin
 ```sh
 (
   set -eu
-  tag=v0.1.2
+  tag=v0.1.3
   expected_sh=41ab2e60e79bcc8ac64d43c83d37eb61e00e530356b9f90ae7dd90fb18dbf9ba
   dir=$(mktemp -d)
   trap 'rm -f "$dir/install.sh"; rmdir "$dir"' EXIT
@@ -61,7 +61,7 @@ The commands check the installer against its pinned SHA-256 digest before runnin
 ```powershell
 & {
   $ErrorActionPreference = 'Stop'
-  $tag = 'v0.1.2'
+  $tag = 'v0.1.3'
   $expectedPs1 = 'e6a5baabee3c0273c9dd92fe40f9aeabb4c83cb8a7cb557c3e938409a59aa3fc'
   $file = Join-Path ([IO.Path]::GetTempPath()) ("unswitch-" + [guid]::NewGuid().ToString('N') + '.ps1')
   try {

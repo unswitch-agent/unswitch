@@ -3,7 +3,7 @@
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { envName, normalizeLocale } from "../../shared/brand.ts";
-import type { VoiceInfo, VoiceStage, VoiceStatus } from "../../shared/voice.ts";
+import { KOKORO_DEFAULT_VOICES, type VoiceInfo, type VoiceStage, type VoiceStatus } from "../../shared/voice.ts";
 import { DATA_DIR } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
 import { plainWorkerError, WorkerHost } from "../workers/host.ts";
@@ -52,8 +52,8 @@ export const VOICES: VoiceInfo[] = [
   { id: "pm_alex", name: "Alex (PT-BR)", locale: "pt-BR" },
   { id: "pm_santa", name: "Santa (PT-BR)", locale: "pt-BR" },
 ];
-export const DEFAULT_VOICE = "af_heart";
-export const DEFAULT_VOICE_PT_BR = "pf_dora";
+export const DEFAULT_VOICE = KOKORO_DEFAULT_VOICES.en;
+export const DEFAULT_VOICE_PT_BR = KOKORO_DEFAULT_VOICES["pt-BR"];
 
 /** Standard two-host Kokoro voice pairs per language, using the highest-quality pinned voices. */
 export const PODCAST_VOICES_BY_LOCALE = {
@@ -61,21 +61,27 @@ export const PODCAST_VOICES_BY_LOCALE = {
   "pt-BR": { Alex: "pm_alex", Sam: DEFAULT_VOICE_PT_BR },
 } as const;
 
+/** The set of installed voices is independent of the interface languages. */
+export function localVoiceLocale(locale?: string | null): keyof typeof PODCAST_VOICES_BY_LOCALE {
+  const code = normalizeLocale(locale);
+  return Object.hasOwn(PODCAST_VOICES_BY_LOCALE, code) ? code as keyof typeof PODCAST_VOICES_BY_LOCALE : "en";
+}
+
 /** Default Kokoro voice matching the active UI locale. */
 export function defaultVoiceForLocale(locale?: string | null): string {
-  return normalizeLocale(locale) === "pt-BR" ? DEFAULT_VOICE_PT_BR : DEFAULT_VOICE;
+  return PODCAST_VOICES_BY_LOCALE[localVoiceLocale(locale)].Sam;
 }
 
 /** Lists Kokoro voices with the active locale's voices first. */
 export function voicesForLocale(locale?: string | null): VoiceInfo[] {
-  const active = normalizeLocale(locale);
+  const active = localVoiceLocale(locale);
   return [...VOICES].sort((a, b) => Number(b.locale === active) - Number(a.locale === active));
 }
 
 /** Whisper language code for the active locale (honors UNSWITCH_VOICE_LANGUAGE when explicitly set). */
 export function whisperLanguageForLocale(locale?: string | null): string {
   if (LANGUAGE_OVERRIDE) return LANGUAGE_OVERRIDE;
-  return normalizeLocale(locale) === "pt-BR" ? "pt" : "en";
+  return new Intl.Locale(normalizeLocale(locale)).language;
 }
 
 let stage: VoiceStage = "not-downloaded";
@@ -253,7 +259,7 @@ const HALLUCINATIONS = new Set([
 ]);
 
 /** Turns a clip (mono, 16 kHz) into text. Returns an empty string for silence and noise. */
-export function transcribe(samples: Float32Array, signal?: AbortSignal, locale?: string | null, spokenLanguage?: "en" | "pt" | "auto"): Promise<{ text: string; language?: string }> {
+export function transcribe(samples: Float32Array, signal?: AbortSignal, locale?: string | null, spokenLanguage?: string): Promise<{ text: string; language?: string }> {
   return inOrder(async () => {
     if (signal?.aborted) return { text: "" };
     if (stage !== "ready" && !whisperLoaded) throw new Error("Voice is not ready yet.");
@@ -295,7 +301,7 @@ export function speak(
     try {
       const out = await host.call<{ samples: Float32Array; sampleRate: number }>(
         "speak",
-        { text, voice: chosen, locale: normalizeLocale(locale) },
+        { text, voice: chosen, locale: localVoiceLocale(locale) },
         120_000,
         signal,
       );

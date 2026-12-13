@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as ts from "typescript/unstable/ast";
 import { API } from "typescript/unstable/sync";
+import { SUPPORTED_LOCALES } from "../shared/brand.ts";
 import { CONSENT_REGISTRY, DISCLOSURE_TRUST_OWNERS } from "../shared/consent-registry.ts";
 import { checkPermissionOwnershipInProgram } from "./permission-ownership-check.ts";
 import { runOpenSourceInvariants } from "./open-source-invariants.ts";
@@ -140,6 +141,13 @@ const NETWORK_MODULES = new Set([
 
 const SECRET_ENV_NAME_RE =
   /^(?:.*_(?:API_?KEY|TOKEN|SECRET|PASS(?:WORD)?|PRIVATE_KEY|MASTER_KEY|ACCESS_KEY_ID|CREDENTIALS(?:_FILE)?)|(?:OPENAI|ANTHROPIC|GEMINI|GOOGLE_API|OPENROUTER|ELEVENLABS|COMPOSIO|UNSWITCH_MASTER)_.*)$/i;
+
+// Each UI translation repeats the full English key set. Measure the size of implementation
+// files independently of catalog count. All other checks still scan every catalog.
+const uiCatalogs = new Set(SUPPORTED_LOCALES.map(({ code }) => `src/locales/${code}.ts`));
+function exceedsModuleSize(file: string, text: string): boolean {
+  return !uiCatalogs.has(file) && text.split("\n").length > 800;
+}
 
 const PROD_ROOTS = ["shared", "server", "plugins", "src", "cli"] as const;
 const SOURCE_EXTS = new Set([".ts", ".tsx", ".mjs", ".mts", ".js"]);
@@ -504,7 +512,7 @@ export function runStaticInvariants(options: StaticInvariantOptions = {}): Stati
             relPath.endsWith(".tsx") &&
             !relPath.startsWith("src/app/");
 
-          if (text.split("\n").length > 800) {
+          if (exceedsModuleSize(relPath, text)) {
             metrics.filesOver800Lines++;
           }
 
@@ -851,7 +859,7 @@ export function runStaticInvariants(options: StaticInvariantOptions = {}): Stati
     const text = fs.readFileSync(absPath, "utf8");
     const code = stripCommentsForScan(text);
 
-    if (text.split("\n").length > 800) metrics.filesOver800Lines++;
+    if (exceedsModuleSize(relPath, text)) metrics.filesOver800Lines++;
     inspectMjsSecurityRules(code, relPath, violations);
 
     scanRealComments(text, (commentText, line) => {

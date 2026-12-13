@@ -1,3 +1,4 @@
+import { translator } from "../../../shared/messages.ts";
 import { parseBatchFailureBanner } from "./dispatch.ts";
 
 // Match acknowledgements to submitted steps before compacting or truncating provider output.
@@ -100,13 +101,13 @@ export function batchResults(calls: readonly { slug: string }[], envelope: unkno
   return steps;
 }
 
-export function batchProblem(calls: readonly { slug: string }[], steps: Step[], pt: boolean): string | undefined {
+export function batchProblem(calls: readonly { slug: string }[], steps: Step[], locale: string): string | undefined {
   if (steps.every(step => step.status === "confirmed")) return;
-  const labels = pt ? { confirmed: "confirmada", failed: "falhou", unconfirmed: "sem confirmação" }
-    : { confirmed: "confirmed", failed: "failed", unconfirmed: "unconfirmed" };
-  const details = calls.map((call, i) => (i + 1) + ". " + call.slug + " — " + labels[steps[i]?.status ?? "unconfirmed"]);
+  const t = translator(locale);
+  const details = calls.map((call, i) => (i + 1) + ". " + call.slug + " — " + t(`connector.batch.${steps[i]?.status ?? "unconfirmed"}`));
   const count = (status: Step["status"]) => steps.filter(step => step.status === status).length;
-  const summary = pt ? `Lote incompleto. Confirmadas: ${count("confirmed")}. Falhas: ${count("failed")}. Sem confirmação: ${count("unconfirmed")}.`
-    : `Batch incomplete. ${count("confirmed")} confirmed, ${count("failed")} failed, ${count("unconfirmed")} unconfirmed.`;
-  return [summary, ...details, pt ? "Confira cada etapa antes de tentar novamente." : "Check each step before retrying."].join("\n");
+  const summary = t("connector.batch.incomplete", {
+    confirmed: count("confirmed"), failed: count("failed"), unconfirmed: count("unconfirmed"),
+  });
+  return [summary, ...details, t("connector.batch.checkSteps")].join("\n");
 }

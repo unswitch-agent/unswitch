@@ -59,7 +59,11 @@ export interface HarnessPlugin {
 }
 ```
 
-Use the shared `loadPluginLocale(import.meta.url, locale)` helper from `server/core/plugins.ts` in `manifest.ts` to load optional locale overlays under `locales/<locale>.json`. Every tool returned by `tools(ctx)` is automatically tagged with `pluginId` so disabling the plugin takes effect immediately even mid-run.
+Set `locales: loadPluginLocales(import.meta.url)` in `manifest.ts` using the helper from `server/core/plugin-locales.ts`. It discovers each `locales/<locale>.json` file when the manifest loads. Use canonical BCP 47 tags such as `bg` or `zh-Hant`. Adding a translation requires no manifest edit. Each missing field falls back to the English manifest. Run `npm run check-locales` to check the overlays for every supported language.
+
+Keep tool approval messages in `shared/locales/plugins/` and call `translator(ctx.locale)` from `shared/messages.ts` to render them. See [Adding a language](../docs/extending.md) for the full checklist.
+
+Every tool returned by `tools(ctx)` is automatically tagged with `pluginId` so disabling the plugin takes effect immediately even mid-run.
 
 ### How Hooks Work
 - **`manifest`** — Static metadata (plus optional `locales` map keyed by locale code, e.g. `"pt-BR"`) and `hasSettings: true` if the plugin registers a frontend settings panel.

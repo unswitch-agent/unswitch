@@ -1,3 +1,4 @@
+import { message } from "../../shared/messages.ts";
 import { displayOtherAppName, formatOtherAppName } from "../../shared/format.ts";
 import { commitPermission } from "../store/permission-commit.ts";
 import { clearScheduledAccess } from "../schedules/connectors.ts";
@@ -658,7 +659,7 @@ export function judge(userId: string, calls: PlannedCall[], opts: JudgeOptions =
     if (restrictive) return { ...call, other: restrictive.id, appName: restrictive.name, kind, lasting, verdict: "refuse",
       reason: restrictive.access === "off"
         ? `${restrictive.name} is turned off in ${appTitle}.`
-        : "Read-only access requires a verified operation. Switch this app from Read only to Ask first under Connections → Other apps to approve calls individually." };
+        : message(state.settings.locale, "connector.refusal.readOnly") };
     if (!toolkit) return { ...call, kind, lasting, appName: "Composio", unverified: true, ...(webCheck.mentionWarning ? { outbound: true } : {}), verdict: "ask" };
     // Keep judge() pure: never mutate or persist state.otherApps while evaluating a batch that may be refused.
     const savedOther = state.otherApps.find((a) => a.id === toolkit.id);

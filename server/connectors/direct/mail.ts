@@ -1,3 +1,4 @@
+import { translator } from "../../../shared/messages.ts";
 import { directAttachmentReader } from "./read-attachments.ts";
 import type { submitMail } from "../../broker/direct-accounts.ts";
 import type { downloadMailPart } from "../../broker/direct-mail-transport.ts";
@@ -160,8 +161,9 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
 
   function placementCard(ctx: ToolContext, options: Parameters<typeof buildSingleActionCard>[0]) {
     const placement = reviewedPlacement(ctx);
-    const card = buildSingleActionCard(placement ? { ...options, args: { ...options.args, destination_folder: placement.folder } } : options);
-    if (placement) card.fields.push(folderAudienceField(placement.folder, user(ctx.userId).settings.locale));
+    const locale = user(ctx.userId).settings.locale;
+    const card = buildSingleActionCard(placement ? { ...options, args: { ...options.args, destination_folder: placement.folder } } : options, locale);
+    if (placement) card.fields.push(folderAudienceField(placement.folder, locale));
     return card;
   }
 
@@ -530,7 +532,7 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
               account: accountHint(args),
               args: summaryArgs,
               details: fullDetails,
-            });
+            }, user(ctx.userId).settings.locale);
           },
           {
             ...ctx,
@@ -580,28 +582,22 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
           in_reply_to: inReplyTo,
           ...(attachments.length ? { attachments } : {}),
         });
-        const pt = user(ctx.userId).settings.locale === "pt-BR";
+        const t = translator(user(ctx.userId).settings.locale);
         if ("failure" in info) {
-          if (info.failure === "recipients") throw new Error(pt ? "O servidor recusou todos os destinatários." : "The mail server rejected all recipients.");
-          throw new Error(pt ? "O envio não foi confirmado. Confira o estado dos destinatários antes de tentar novamente."
-            : "Mail submission could not be confirmed. Check recipient status before retrying.");
+          if (info.failure === "recipients") throw new Error(t("connector.mail.noneAccepted"));
+          throw new Error(t("connector.mail.notConfirmed"));
         }
         touchDirectUsed(ctx.userId, app);
         const partial = info.visible.rejected.length + info.visible.unconfirmed.length + info.blind.rejected + info.blind.unconfirmed > 0;
-        const summary = partial
-          ? (pt ? "O servidor não confirmou todos os destinatários" : "The mail server did not confirm all recipients")
-          : (pt ? "O servidor aceitou a mensagem para todos os destinatários" : "The mail server accepted the message for all recipients");
-        const labels = pt ? { accepted: "Aceitos", rejected: "Recusados", unconfirmed: "Sem confirmação" }
-          : { accepted: "Accepted", rejected: "Rejected", unconfirmed: "Unconfirmed" };
+        const summary = t(partial ? "connector.mail.partial" : "connector.mail.allAccepted");
         const lines = [summary];
         for (const status of ["accepted", "rejected", "unconfirmed"] as const) {
           const entries = [...info.visible[status]];
-          if (info.blind[status]) entries.push(`${pt ? "Cco" : "Bcc"} (${info.blind[status]})`);
-          if (entries.length) lines.push(`${labels[status]}: ${entries.join(", ")}`);
+          if (info.blind[status]) entries.push(`${t("connector.mail.bcc")} (${info.blind[status]})`);
+          if (entries.length) lines.push(`${t(`connector.mail.${status}`)}: ${entries.join(", ")}`);
         }
         lines.push(`Message-ID: ${info.messageId}`);
-        if (partial) lines.push(pt ? "Confira os destinatários antes de tentar novamente. Não reenvie a quem já foi aceito."
-          : "Check the recipient results before retrying. Do not resend to accepted recipients.");
+        if (partial) lines.push(t("connector.mail.checkRecipients"));
         return { text: lines.join("\n"), summary };
       },
     },

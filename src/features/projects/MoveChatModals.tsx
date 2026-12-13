@@ -277,9 +277,7 @@ export function AddExistingChatsModal({ project, onClose }: { project: Project; 
             {t("common.cancel")}
           </Button>
           <Button variant="primary" loading={busy} disabled={activeSelected.length === 0} onClick={() => void submit()}>
-            {activeSelected.length <= 1
-              ? t("projects.addExistingConfirmOne")
-              : t("projects.addExistingConfirmMany", { count: activeSelected.length })}
+            {t("projects.addExistingConfirm", { count: activeSelected.length })}
           </Button>
         </>
       }

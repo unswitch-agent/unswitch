@@ -1,3 +1,4 @@
+import { translator } from "../../shared/messages.ts";
 import { formatBytes } from "../../shared/format.ts";
 import { connectionIsOff } from "./connection-permissions.ts";
 import { scopedProviderAccount } from "./composio/operations.ts";
@@ -27,6 +28,7 @@ export function changeNeedsReadReview(conn: Pick<Connection, "readPolicy"> | und
 
 /** A single card covers all reads from one account in this call. Separate accounts get separate decisions. */
 export function planAccountReads(reads: AccountRead[], connections: Connection[], chat: Chat, locale = "en") {
+  const t = translator(locale);
   const groups = new Map<string, AccountRead[]>();
   const reviews: ReadReview[] = [];
   const bindings = [];
@@ -38,7 +40,7 @@ export function planAccountReads(reads: AccountRead[], connections: Connection[]
     const storage = read.temporaryStorage ? conn.attachmentStorage?.find(rule =>
       rule.accountId === read.accountId && rule.connectedAt === read.connectedAt)?.policy ?? "ask" : undefined;
     if (read.temporaryStorage && (!read.files?.length || !grantAccount(conn, read.accountId, read.connectedAt, read.providerScope) || storage === "block"))
-      throw new Error(locale === "pt-BR" ? "Download temporário bloqueado. Confira a conta em Conexões." : "Temporary download blocked. Check the account in Connections.");
+      throw new Error(t("connector.read.downloadBlocked"));
     bindings.push([key, chat.readGrantRevisions?.[key] ?? 0, read.operation, read.args, read.files, storage]);
     if (policy === "allow" && storage !== "ask") continue;
     const group = groups.get(key);
@@ -56,30 +58,23 @@ export function planAccountReads(reads: AccountRead[], connections: Connection[]
       g.accountId === first.accountId && g.connectedAt === first.connectedAt && g.policy === "allow");
     if (held && !askStorage) continue;
     const duration = chatGrant && !held ? "chat" : "once";
-    const pt = locale === "pt-BR";
     const scope = chatGrant && !held
-      ? pt ? "Leituras desta conta durante esta conversa." : "Reads from this account for this chat."
+      ? t("connector.read.chatScope")
       : conn.readPolicy === "chat" && !held
-        ? pt ? "Somente esta solicitação. O escopo da conta não pôde ser confirmado." : "This request only. The provider has not supplied a stable account ID or scope."
-        : pt ? "Somente as leituras listadas nesta solicitação." : "Only the reads listed in this request.";
-    const title = pt
-      ? `Permitir leituras de ${conn.name} ${chatGrant ? "nesta conversa" : "nesta solicitação"}?`
-      : `Allow ${conn.name} reads${chatGrant ? " in this chat" : " for this request"}?`;
+        ? t("connector.read.scopeNotConfirmed")
+        : t("connector.read.onceScope");
+    const title = t(chatGrant ? "connector.read.allowChat" : "connector.read.allowOnce", { app: conn.name });
     const files = group.flatMap(read => read.files ?? []);
-    const fileTitle = pt ? `Ler arquivos de ${conn.name} (${files.length})?` : `Read ${files.length} ${files.length === 1 ? "file" : "files"} from ${conn.name}?`;
+    const fileTitle = t("connector.read.files", { count: files.length, app: conn.name });
     reviews.push({ outcome: "ask", chatGrant: held ? undefined : chatGrant, chatGrantRevision: chat.readGrantRevisions?.[key] ?? 0, request: {
       app: first.app, kind: "read", account: showInvisible(accountScopeLabel(first.label, first.providerScope)!), readDuration: duration, title: files.length ? fileTitle : title,
       ...(staged ? { temporaryStorage: true } : {}),
       noAlways: true, oneTimeReason: "account-read-policy",
       fields: [
-        ...files.map(file => ({ label: pt ? "Arquivo" : "File", value: showInvisible(file.name) + (file.bytes === undefined ? "" : " · " + formatBytes(file.bytes)), source: "server" as const })),
-        ...(staged ? [{ label: pt ? "Cópia temporária" : "Temporary copy", value: pt
-          ? "O Composio armazena estes arquivos no Cloudflare R2 por 24 horas. A leitura local não salva cópias em Arquivos."
-          : "Composio stores these files in Cloudflare R2 for 24 hours. Local reading leaves no copy in Files." }] : []),
-        { label: pt ? "Permissão" : "Permission", value: scope },
-        ...(askStorage && duration === "chat" ? [{ label: pt ? "Armazenamento" : "Storage", value: pt
-          ? "Só estes arquivos. Leituras futuras ainda pedem permissão para cópias temporárias."
-          : "Only these files. Future temporary copies still need your approval." }] : []),
+        ...files.map(file => ({ label: t("connector.read.file"), value: showInvisible(file.name) + (file.bytes === undefined ? "" : " · " + formatBytes(file.bytes)), source: "server" as const })),
+        ...(staged ? [{ label: t("connector.read.temporaryCopy"), value: t("connector.read.staged") }] : []),
+        { label: t("connector.read.permission"), value: scope },
+        ...(askStorage && duration === "chat" ? [{ label: t("connector.read.storage"), value: t("connector.read.onceStorage") }] : []),
       ],
       ...jsonDetails(group.map(r => ({ operation: r.operation, arguments: r.args }))),
     } });

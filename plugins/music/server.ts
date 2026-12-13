@@ -1,6 +1,7 @@
 // Music Generator plugin entrypoint: registers the `create_music` tool, `/api/plugins/music/*`
 // settings/disclosure routes, dynamic instructions, and shared ElevenLabs lifecycle hooks.
 
+import { translator } from "../../shared/messages.ts";
 import { bool, int, obj, opt, str } from "@earendil-works/pi-schema";
 import { Hono } from "hono";
 import { MAX_EMAIL_ATTACHMENT_BYTES } from "../../shared/connector-files.ts";
@@ -50,13 +51,13 @@ function validateArgs(args: Record<string, unknown>) {
 
 function buildElevenLabsCard(args: Record<string, unknown>, defaultLocale: string) {
   const { title, prepared } = validateArgs(args);
-  const pt = defaultLocale === "pt-BR";
-  const kindMeta = prepared.instrumental
-    ? (pt ? "Instrumental" : "Instrumental")
-    : (pt ? "Com vocal" : "With vocals");
-  const lengthMeta = prepared.durationSeconds
-    ? `${kindMeta} · ${formatDuration(prepared.durationSeconds)} · ${prepared.prompt.length.toLocaleString(pt ? "pt-BR" : undefined)} ${pt ? "caracteres" : "characters"}`
-    : `${kindMeta} · ${prepared.prompt.length.toLocaleString(pt ? "pt-BR" : undefined)} ${pt ? "caracteres" : "characters"}`;
+  const t = translator(defaultLocale);
+  const kindMeta = t(prepared.instrumental ? "plugin.music.instrumental" : "plugin.music.vocals");
+  const lengthMeta = [
+    kindMeta,
+    prepared.durationSeconds && formatDuration(prepared.durationSeconds),
+    t("plugin.audio.characters", { count: prepared.prompt.length, formatted: prepared.prompt.length.toLocaleString(defaultLocale) }),
+  ].filter(Boolean).join(" · ");
 
   return {
     title,
@@ -64,20 +65,13 @@ function buildElevenLabsCard(args: Record<string, unknown>, defaultLocale: strin
     card: {
       kind: "share" as const,
       app: "web" as const,
-      title: pt ? "Enviar a letra e o estilo desta música para a ElevenLabs?" : "Send this song prompt and lyrics to ElevenLabs?",
-      fields: pt
-        ? [
-            { label: "Destino", value: "ElevenLabs (api.elevenlabs.io)" },
-            { label: "Música", value: title },
-            { label: "Detalhes", value: lengthMeta },
-            { label: "Motivo", value: "A geração de música envia o estilo e a letra para a ElevenLabs e usa créditos de um plano pago da ElevenLabs." },
-          ]
-        : [
-            { label: "Destination", value: "ElevenLabs (api.elevenlabs.io)" },
-            { label: "Song", value: title },
-            { label: "Details", value: lengthMeta },
-            { label: "Why asking", value: "Music generation sends the style and lyrics to ElevenLabs and uses your paid ElevenLabs API credits." },
-          ],
+      title: t("plugin.music.send"),
+      fields: [
+        { label: t("plugin.audio.destination"), value: "ElevenLabs (api.elevenlabs.io)" },
+        { label: t("plugin.music.title"), value: title },
+        { label: t("plugin.music.details"), value: lengthMeta },
+        { label: t("plugin.audio.why"), value: t("plugin.music.why") },
+      ],
       body: cut(prepared.prompt, BODY_CHARS),
       details: prepared.prompt,
       partial: prepared.prompt.length > BODY_CHARS,

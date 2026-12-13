@@ -40,7 +40,7 @@ import * as guardrails from "../server/desktop/guardrails.ts";
 import { INTENT_SYSTEM_PROMPT, parseIntentGuess, verifyIntentGrounding } from "../plugins/fastforward/core/intent.ts";
 import { buildPreparedPrompt, createFastForwardProposal } from "../plugins/fastforward/core/prompt-builder.ts";
 import { FASTFORWARD_MANIFEST, fastForwardInstructions } from "../plugins/fastforward/manifest.ts";
-import { formatActionOutcome } from "../plugins/fastforward/desktop-review.ts";
+import { formatActionOutcome, inferActionKind, typedTextCard } from "../plugins/fastforward/desktop-review.ts";
 import { DEFAULT_FASTFORWARD_SETTINGS } from "../plugins/fastforward/settings.ts";
 
 const tempDir = mkdtempSync(join(tmpdir(), "unswitch-fastforward-test-"));
@@ -118,6 +118,15 @@ describe("Fast-Forward core guardrails", () => {
     assert.equal(matchRiskyTypedText("Elena Morales"), null);
   });
 
+  it("pluralizes the desktop typing summary without touching the reviewed text", () => {
+    const text = "first\nsecond\nthird\u200b";
+    const pt = typedTextCard(text, "pt-BR");
+    assert.equal(pt.body, text);
+    assert.match(pt.fields[0].value, /2 quebras de linha, 1 caractere invisível ou de controle/);
+    const en = typedTextCard("first\nsecond\u200b\u200b", "en");
+    assert.match(en.fields[0].value, /1 line break, 2 invisible or control characters/);
+  });
+
   it("matches all 29 destructive phrases with word boundaries and curly apostrophes", () => {
     assert.equal(DESTRUCTIVE_PHRASES.length, 29);
     assert.equal(matchDestructivePhrase("Send Message"), "send");
@@ -145,6 +154,52 @@ describe("Fast-Forward core guardrails", () => {
     assert.equal(matchConsentPhrase("Bookmarks"), null);
     assert.equal(matchConsentPhrase("Next"), null);
     assert.equal(matchConsentPhrase("Opening hours"), null);
+  });
+
+  it("classifies Bulgarian action labels and typed commands independently of the interface language", () => {
+    for (const label of [
+      "Изтриване на чата", "ИЗТРИЙ!", "Премахни файла", "Изпразване на кошчето", "Премести  в кошчето",
+      "Не запазвай", "Деинсталиране", "Презапиши", "Нулиране", "Отнемане на достъпа", "Принудителен изход",
+      "Discard changes", "Não salvar",
+    ]) {
+      assert.equal(inferActionKind(matchDestructivePhrase(label)), "delete", label);
+    }
+    for (const label of [
+      "Изпрати съобщението", "ИЗПРАЩАНЕ", "Плати сега", "Купи", "Потвърди поръчката", "Публикуване",
+      "Сливане", "Изтегляне", "Отговори", "Подписване", "Прекратяване на абонамента", "Изход", "Transfer", "Enviar",
+    ]) {
+      assert.equal(inferActionKind(matchDestructivePhrase(label)), "send", label);
+    }
+    assert.deepEqual(matchRiskyTypedText("Моля, изтрий файла."), ["plugin.desktop.typedPhrase", { phrase: "изтрий" }]);
+    assert.equal(matchDestructivePhrase("преподай"), null);
+    assert.equal(matchDestructivePhrase("Изтрий2"), null);
+    assert.equal(matchDestructivePhrase("купища"), null);
+  });
+
+  it("recognizes Bulgarian consent labels and preserves Unicode word boundaries", () => {
+    for (const label of [
+      "Да", "ОК", "Добре", "Разрешаване", "Разреши достъп", "ОДОБРИ", "Приемам", "Съгласна съм", "Потвърди",
+      "Продължи", "Изпълнение", "Отвори", "Инсталиране", "Активирай", "Включи", "Предостави достъп", "Запазване", "Сподели",
+    ]) {
+      assert.ok(matchConsentPhrase(label), label);
+    }
+    for (const label of ["Добавяне", "Неделя", "задача", "Споделих", "ОК2", "Отворите"]) {
+      assert.equal(matchConsentPhrase(label), null, label);
+    }
+  });
+
+  it("blocks Bulgarian system actions and distinguishes menu items from account and app controls", () => {
+    const { matchBlockedMenuPhrase } = guardrails;
+    for (const label of ["Принудително затваряне", "Заключване на екрана", "РЕСТАРТИРАЙ сега", "Изключи компютъра", "Заспиване"]) {
+      assert.ok(matchBlockedMenuPhrase(label, "AXButton"), label);
+    }
+    assert.equal(matchBlockedMenuPhrase("Излизане от акаунта", "AXMenuItem"), "излизане");
+    assert.equal(matchBlockedMenuPhrase("Излизане от акаунта", "AXButton"), null);
+    assert.equal(matchBlockedMenuPhrase("Таймер за заспиване", "AXButton"), null);
+    assert.equal(matchBlockedMenuPhrase("Изключване на звука", "AXButton"), null);
+    assert.equal(matchBlockedMenuPhrase("Quit Editor", "AXButton"), "quit");
+    assert.equal(matchBlockedMenuPhrase("Repousar", "AXButton"), "repousar");
+    assert.equal(matchBlockedMenuPhrase("Sleep timer", "AXButton"), null);
   });
 
   it("rejects reserved system key combinations and flags cmd+return and return-in-text-area as risky", () => {

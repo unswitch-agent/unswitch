@@ -1,3 +1,4 @@
+import { message, translator } from "../../shared/messages.ts";
 import { eraseDesktopState, refreshDesktopLocation, setDesktopWindowOpacity, setWinOverlayState } from "./core/agent-desktop-cli.ts";
 import { detectHostPlatform } from "../../shared/host-platform.ts";
 import type { HostCapabilities, DesktopSettings, ObserverPermissions } from "../../server/broker/host-permissions.ts";
@@ -102,7 +103,7 @@ function restoreComputerUseWindow(opts: { force?: boolean; bringToFront?: boolea
 }
 
 function escHintForLocale(locale: string | undefined): string {
-  return locale?.toLowerCase().startsWith("pt") ? "Esc para parar" : "Esc to stop";
+  return message(locale, "plugin.fastforward.stop");
 }
 
 function publishObservationOverlay(observing: boolean, bufferedScreens: number): void {
@@ -117,17 +118,13 @@ function publishObservationOverlay(observing: boolean, bufferedScreens: number):
     payload: { observing, bufferedScreens, ...(isWinBroker ? { nativeOverlay: observing ? prevNative : false } : {}) },
   });
   if (!isWinBroker) return;
-  const pt = user(LOCAL_USER).settings.locale?.toLowerCase().startsWith("pt");
+  const t = translator(user(LOCAL_USER).settings.locale);
   const label = observing
-    ? pt
-      ? bufferedScreens > 0
-        ? `Observando tela (${bufferedScreens})`
-        : "Observando tela"
-      : bufferedScreens > 0
-        ? `Observing screen (${bufferedScreens})`
-        : "Observing screen"
+    ? bufferedScreens > 0
+      ? t("plugin.fastforward.observingCount", { count: bufferedScreens })
+      : t("plugin.fastforward.observing")
     : "";
-  const hintText = pt ? "para gerar · Esc cancela" : "to finish · Esc cancels";
+  const hintText = t("plugin.fastforward.toFinish");
   void setWinOverlayState({
     active: observing,
     style: "observation",
@@ -301,7 +298,8 @@ function reviewDesktopText(
   signal: AbortSignal,
 ): Promise<CompleteImageBlock[]> {
   signal.throwIfAborted();
-  const pt = user(userId).settings.locale === "pt-BR";
+  const locale = user(userId).settings.locale;
+  const t = translator(locale);
   const hasKeyframes = keyframes.length > 0;
   const reviewedPayload = hasKeyframes
     ? {
@@ -321,29 +319,19 @@ function reviewDesktopText(
     : outgoing;
   const details = reviewJson(reviewedPayload);
   const title = hasKeyframes
-    ? pt
-      ? keyframes.length === 1
-        ? "Enviar este texto da tela e 1 captura com senhas ocultas para preparar um prompt?"
-        : `Enviar este texto da tela e ${keyframes.length} capturas com senhas ocultas para preparar um prompt?`
-      : keyframes.length === 1
-        ? "Send this screen text and 1 redacted snapshot to prepare a prompt?"
-        : `Send this screen text and ${keyframes.length} redacted snapshots to prepare a prompt?`
-    : pt
-      ? "Enviar este texto da tela para preparar um prompt?"
-      : "Send this screen text to prepare a prompt?";
+    ? t("plugin.fastforward.sendSnapshots", { count: keyframes.length })
+    : t("plugin.fastforward.sendText");
   const fields: ApprovalPart["fields"] = [
-    { label: pt ? "Modelo do Fast-Forward" : "Fast-Forward model", value: destination },
+    { label: t("plugin.fastforward.model"), value: destination },
     ...(hasKeyframes
       ? [{
-          label: pt ? "Capturas visuais" : "Redacted snapshots",
-          value: pt
-            ? `${keyframes.length} captura(s) com senhas ocultas (outro conteúdo visível pode aparecer)`
-            : `${keyframes.length} keyframe(s) (password fields masked; other visible content may appear)`,
+          label: t("plugin.fastforward.snapshots"),
+          value: t("plugin.fastforward.snapshotDetails", { count: keyframes.length }),
         }]
       : []),
   ];
   const request = { kind: "send" as const, app: "desktop" as const, noAlways: true, oneTimeReason: "desktop-action" as const, account: destination, details, title, fields };
-  const review = applyDisclosureReview({ outcome: "ask", request }, { card: request, destination, outgoing: reviewedPayload }, risk, pt);
+  const review = applyDisclosureReview({ outcome: "ask", request }, { card: request, destination, outgoing: reviewedPayload }, risk, locale);
   const previews: ApprovalPreview[] | undefined = hasKeyframes
     ? keyframes.map((kf) => ({ id: kf.id, label: kf.label, mimeType: kf.mimeType, data: kf.data }))
     : undefined;
@@ -770,15 +758,11 @@ function wireBridgeHandlers(ctxProvider: () => PluginContext): void {
     },
     onHotkeyBlocked: ({ reason, app }) => {
       const ctx = ctxProvider();
-      const pt = user(ctx.userId).settings.locale === "pt-BR";
+      const t = translator(user(ctx.userId).settings.locale);
       const message =
         reason === "secure-input"
-          ? pt
-            ? "Um campo de senha ou Entrada Segura do macOS bloqueou o atalho global no momento."
-            : "A password field or macOS Secure Input is blocking global hotkeys right now."
-          : pt
-            ? `O aplicativo em foco (${app || "protegido"}) fica oculto por segurança. Mude para uma janela comum antes de usar o atalho.`
-            : `The frontmost app (${app || "protected app"}) stays blocked for privacy. Switch to a regular app window before pressing the hotkey.`;
+          ? t("plugin.fastforward.hotkeyBlocked")
+          : t("plugin.fastforward.protected", { app: app || t("plugin.fastforward.protectedApp") });
       recordError(ctx.userId, message);
     },
     onObservationState: (observing) => {
@@ -811,10 +795,8 @@ function wireBridgeHandlers(ctxProvider: () => PluginContext): void {
     },
     onPermissionRequired: (_permission, responsibleAppName) => {
       const ctx = ctxProvider();
-      const pt = user(ctx.userId).settings.locale === "pt-BR";
-      const message = pt
-        ? `A permissão de Gravação de Tela é necessária para ${responsibleAppName}. Ative nos Ajustes do Sistema do macOS → Privacidade e Segurança (se já estiver marcado após atualizar, remova com “−” e adicione de novo) e tente novamente.`
-        : `Screen Recording permission is required for ${responsibleAppName}. Enable it in macOS System Settings → Privacy & Security (if already checked after an update, remove it with “−” and re-add it), then retry.`;
+      const t = translator(user(ctx.userId).settings.locale);
+      const message = t("plugin.fastforward.recordingPermission", { app: responsibleAppName });
       recordError(ctx.userId, message);
     },
   });

@@ -24,7 +24,7 @@ Your ElevenLabs API key is verified before saving, stored in the broker's encryp
 
 ## Files in This Plugin
 
-- `manifest.ts` — Metadata, localized overlay loader (`locales/pt-BR.json`), and `hasSettings: true`.
+- `manifest.ts` — Metadata, localized overlay loader (`locales/*.json`), and `hasSettings: true`.
 - `server.ts` — `HarnessPlugin` definition: registers the `create_podcast` tool, `/api/plugins/podcast/voice` (`GET`/`POST`), `/api/plugins/podcast/voice/disclosure` (`DELETE`), and `/api/plugins/podcast/voice/key` (`DELETE`) routes, dynamic instructions based on voice mode, and `onReset` cleanup.
 - `local.ts` — Synthesizes dialogue turns via the local voice worker and encodes PCM audio into a compact `.mp3` file.
 - `elevenlabs.ts` — Verifies API keys and records dialogue turns with ElevenLabs v4 Turbo.

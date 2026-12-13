@@ -1,7 +1,7 @@
 {
   "name": "unswitch",
   "private": true,
-  "version": "0.1.2",
+  "version": "0.1.3",
   "license": "MIT",
   "author": "Mat Velloso",
   "homepage": "https://github.com/unswitch-agent/unswitch",
@@ -45,6 +45,7 @@
     "test": "tsx --no-cache --import ./tests/setup-env.mjs --test tests/*.test.ts tests/*.test.mjs",
     "reset-data": "tsx --no-cache scripts/reset-data.ts",
     "doctor": "tsx --no-cache scripts/doctor.ts",
+    "test:locales": "npm run check-locales && node --import tsx --test tests/brand-i18n.test.ts tests/plugin-locales.test.ts tests/voice-approval.test.ts",
     "check-locales": "node --import tsx scripts/check-locales.ts",
     "prefetch-voice-models": "node scripts/prefetch-voice-models.mjs",
     "new-skill": "tsx --no-cache scripts/new-skill.ts",

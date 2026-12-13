@@ -30,7 +30,7 @@ export function buildDesktopReadTools(rt: DesktopToolRuntime): ToolSpec[] {
     sessions,
     deps,
     getSettings,
-    isPt,
+    t,
     computerUseOffReason,
     selfTabSwitchHint,
     targetFields,
@@ -289,22 +289,17 @@ export function buildDesktopReadTools(rt: DesktopToolRuntime): ToolSpec[] {
         // Note: in `full-control` mode, applyComputerUseGuard shows ONE upfront Full Control card
         // and then skips subsequent per-app and per-screenshot cards in that chat.
         if (plan.mode === "unredacted") {
-          const pt = isPt();
           return {
             outcome: "ask",
             request: {
               kind: "share",
               app: "desktop",
-              title: pt
-                ? `Capturar tela sem ocultação de ${cleanText(plan.target.app, 50)}`
-                : `Capture an unredacted screenshot of ${cleanText(plan.target.app, 50)}`,
+              title: t("plugin.desktop.capture", { app: cleanText(plan.target.app, 50) }),
               fields: [
                 ...targetFields(plan.target),
                 {
-                  label: pt ? "Aviso de privacidade" : "Privacy note",
-                  value: pt
-                    ? "Esta captura NÃO tem ocultação: campos de senha e tudo o que estiver visível serão incluídos e enviados ao provedor do modelo de IA. Confirme que não há senhas ou segretos na tela."
-                    : "This capture is NOT redacted: password fields and everything else visible are included, and the image is sent to your AI model provider. Confirm no passwords or secrets are on screen.",
+                  label: t("plugin.desktop.privacyNote"),
+                  value: t("plugin.desktop.captureDetails"),
                 },
               ],
               noAlways: true,

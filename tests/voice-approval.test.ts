@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ApprovalPart, ArtifactKind, ChatMessage } from "../shared/types.ts";
-import { SUPPORTED_LOCALES, type Locale } from "../shared/brand.ts";
-import { interpolate } from "../shared/i18n.ts";
+import { SUPPORTED_LOCALES } from "../shared/brand.ts";
+import { translate as translateUI, uiCatalog } from "../src/locales/index.ts";
 import { approvalPrompt, pendingReview, spokenDecision } from "../src/features/voice/voiceApproval.ts";
 import { voiceReplyDetails } from "../src/features/voice/voiceReply.ts";
 import { en } from "../src/locales/en.ts";
-import { ptBR } from "../src/locales/pt-BR.ts";
 
 const card = (id: string, status: ApprovalPart["status"]): ApprovalPart =>
   ({ type: "approval", id, status, kind: "read", title: id, app: "notes", fields: [] });
@@ -33,19 +32,24 @@ const cases: [Partial<ApprovalPart>, keyof typeof en][] = [
   [{ webPermission: { kind: "page", value: "private" } }, "voice.approval.open"],
 ];
 
-const languageCases = {
-  en: { strings: en, yes: "Yes", no: "No", commands: "Say “Yes” or “No”.", send: "Send." },
-  "pt-BR": { strings: ptBR, yes: "Sim", no: "Não", commands: "Diga “Sim” ou “Não”.", send: "Enviar." },
-} satisfies Record<Locale, { strings: Record<keyof typeof en, string>; yes: string; no: string; commands: string; send: string }>;
+const languageCases: Record<string, { yes: string; no: string; commands: string; send: string }> = {
+  en: { yes: "Yes", no: "No", commands: "Say “Yes” or “No”.", send: "Send." },
+  "pt-BR": { yes: "Sim", no: "Não", commands: "Diga “Sim” ou “Não”.", send: "Enviar." },
+};
 
 for (const { code: locale } of SUPPORTED_LOCALES) {
-  const { strings, yes, no, commands, send } = languageCases[locale];
+  const strings = uiCatalog(locale);
+  const translate = (key: keyof typeof en, vars?: Record<string, string | number>) => translateUI(locale, key, vars);
+  const { yes, no, commands, send } = languageCases[locale] ?? {
+    yes: strings["common.yes"], no: strings["common.no"],
+    commands: translate("voice.approval.commands", { approve: strings["common.yes"], deny: strings["common.no"] }),
+    send: strings["parts.approval.sendYes"],
+  };
   test(`every ${locale} approval offers and accepts the same two single-word choices`, () => {
-    const translate = (key: keyof typeof en, vars?: Record<string, string | number>) => interpolate(strings[key], vars);
     for (const [variant, expectedQuestion] of cases) {
       const part = { ...card("review", "pending"), ...variant, title: "private title", account: "private account",
         fields: [{ label: "private label", value: "private value" }], body: "private body", details: "private ".repeat(2000), partial: true };
-      const prompt = approvalPrompt(part, translate);
+      const prompt = approvalPrompt(part, translate, locale);
       assert.equal(prompt.question, translate(expectedQuestion, { count: variant.actionCount ?? 1 }));
       assert.deepEqual([prompt.approve, prompt.deny], [yes, no]);
       assert.equal(prompt.commands, commands);
@@ -90,7 +94,11 @@ for (const { code: locale } of SUPPORTED_LOCALES) {
         assert.equal(spokenDecision(send, prompt), "approve");
       }
       if (variant.kind === "delete") assert.equal(spokenDecision("send", prompt), undefined);
-      if (variant.readDuration === "chat") assert.match(prompt.question, /chat|conversa/);
+      if (variant.readDuration === "chat") {
+        const once = variant.temporaryStorage ? "voice.approval.filesOnce" : "voice.approval.readOnce";
+        assert.notEqual(prompt.question, translate(once), "A chat-wide request must be distinct from one-time access");
+        if (locale === "en" || locale === "pt-BR") assert.match(prompt.question, /chat|conversa/);
+      }
       if (variant.actionCount) assert.match(prompt.question, /3/);
     }
   });

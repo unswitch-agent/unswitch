@@ -26,9 +26,7 @@ export function MeaningSearch() {
     const covered =
       count === null
         ? ""
-        : count === 1
-          ? t("memory.meaning.coveredOne")
-          : t("memory.meaning.coveredMany", { count });
+        : t("memory.meaning.covered", { count });
     detail = t("memory.meaning.ready", { about, covered });
   } else {
     const modelNote = status.downloaded

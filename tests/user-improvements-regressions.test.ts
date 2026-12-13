@@ -34,8 +34,8 @@ import { PINNED } from "../server/models/pinned.mjs";
 import { wrapLocalLlmCommand } from "../server/security/process-sandbox.ts";
 import { LOCAL_USER, subscribe, user } from "../server/store/db.ts";
 import { approvalPrompt, spokenDecision } from "../src/features/voice/voiceApproval.ts";
-import { en } from "../src/locales/en.ts";
-import { ptBR } from "../src/locales/pt-BR.ts";
+import { SUPPORTED_LOCALES } from "../shared/brand.ts";
+import { uiCatalog, translate } from "../src/locales/index.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
 
 describe("User improvements regression suite", () => {
@@ -504,7 +504,7 @@ esac
         seenCardIds.push(card.id);
         seenCardTitles.push(`${card.app}:${card.title}`);
         setImmediate(() => {
-          const decision = scenario.viaVoice ? spokenDecision("Yes", approvalPrompt(card, (k) => en[k])) : "approve";
+          const decision = scenario.viaVoice ? spokenDecision("Yes", approvalPrompt(card, (key, vars) => translate("en", key, vars))) : "approve";
           assert.equal(decision, "approve");
           assert.ok(decide(chatId, {
             partId: card.id,
@@ -571,8 +571,7 @@ esac
     assert.equal("scrubPii" in DEFAULT_FASTFORWARD_SETTINGS, false);
     assert.equal(Object.hasOwn(guardrails, "scrubPii"), false);
     assert.equal(guardrails.scrubCardNumbers("4111-2222-3333-4444"), "[number]");
-    assert.equal("ff.settings.scrubPii" in en, false);
-    assert.equal("ff.settings.scrubPii" in ptBR, false);
+    for (const { code } of SUPPORTED_LOCALES) assert.equal("ff.settings.scrubPii" in uiCatalog(code), false);
 
     assert.equal(DEFAULT_FASTFORWARD_SETTINGS.ghostTextEnabled, false);
     assert.equal(DEFAULT_FASTFORWARD_SETTINGS.onDeviceCompletions, false);
@@ -1111,10 +1110,13 @@ esac
       "skills.",
       "connectDialog.",
     ];
-    for (const [lang, dict] of [["en", en], ["pt-BR", ptBR]] as const) {
+    for (const { code: lang } of SUPPORTED_LOCALES) {
+      const dict = uiCatalog(lang);
       for (const [key, value] of Object.entries(dict)) {
         if (!prefixes.some((p) => key.startsWith(p))) continue;
-        assert.ok(value.length <= 155, `${lang} key ${key} exceeded 155 chars (${value.length}): ${value}`);
+        for (const form of typeof value === "string" ? [value] : Object.values(value)) {
+          assert.ok(form.length <= 155, `${lang} key ${key} exceeded 155 chars (${form.length}): ${form}`);
+        }
       }
     }
 

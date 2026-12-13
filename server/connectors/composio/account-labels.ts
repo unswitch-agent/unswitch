@@ -1,3 +1,4 @@
+import { message } from "../../../shared/messages.ts";
 import type { ConnectedAccount, Connection } from "../../../shared/types.ts";
 import { formatAccountLabel } from "../../../shared/format.ts";
 import { isBuiltInToolkitHandle } from "./toolkits.ts";
@@ -34,7 +35,7 @@ export function refreshAccountLabels(conn: Connection, locale: string): void {
     if (!account.fallbackNumber && !opaqueAccountLabel(account.label, account.composioId)) continue;
     const number = account.fallbackNumber ??= ++highest;
     const suffix = number === 1 ? "" : ` ${number}`;
-    account.label = locale === "pt-BR" ? `Conta ${conn.name}${suffix}` : `${conn.name} account${suffix}`;
+    account.label = message(locale, "connector.account.fallback", { app: conn.name, suffix });
   }
   conn.account = summarizeAccounts(conn.accounts) ||
     conn.accounts.filter(a => a.status === "needs-attention").map(formatAccountLabel).join(", ") || undefined;

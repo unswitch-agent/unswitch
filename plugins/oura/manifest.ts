@@ -1,9 +1,8 @@
 import { BRAND, brandCopy } from "../../shared/brand.ts";
 import { PLUGIN_CAPABILITY_META } from "../../shared/capabilities.ts";
-import { loadPluginLocale, type BuiltInPluginManifest } from "../../server/core/plugins.ts";
+import { loadPluginLocales } from "../../server/core/plugin-locales.ts";
+import type { BuiltInPluginManifest } from "../../server/core/plugins.ts";
 import { OURA_DEVELOPER_PORTAL_URL } from "./api.ts";
-
-const ptBR = loadPluginLocale(import.meta.url);
 
 export const OURA_MANIFEST: BuiltInPluginManifest = {
   id: "oura",
@@ -32,7 +31,7 @@ export const OURA_MANIFEST: BuiltInPluginManifest = {
     "Plot my Readiness, daytime stress, and resilience trends for the last 30 days",
   ],
   adds: "Adds six read-only Oura Ring health tools.",
-  locales: ptBR ? { "pt-BR": ptBR } : undefined,
+  locales: loadPluginLocales(import.meta.url),
 };
 
 const CONNECTED_INSTRUCTIONS = [

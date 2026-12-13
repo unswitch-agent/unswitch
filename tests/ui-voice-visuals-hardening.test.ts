@@ -5,24 +5,18 @@ import { describe, it } from "node:test";
 import { DesktopSessionManager } from "../plugins/fastforward/core/agent-desktop.ts";
 import { buildVisualExportBundle } from "../plugins/visuals/exportBundle.ts";
 import { validateVisualSpec } from "../plugins/visuals/validate.ts";
-import { SUPPORTED_LOCALES, type Locale } from "../shared/brand.ts";
-import { interpolate } from "../shared/i18n.ts";
+import { SUPPORTED_LOCALES } from "../shared/brand.ts";
+import { translate as translateUI, uiCatalog } from "../src/locales/index.ts";
 import type { ApprovalPart } from "../shared/types.ts";
 import { Markdown } from "../src/features/chat/Markdown.tsx";
 import { approvalPrompt, approvalSpec, spokenDecision } from "../src/features/voice/voiceApproval.ts";
 import { isOutsideLink } from "../src/lib/outside-link.ts";
 import { safeExternalUrl } from "../src/lib/safeUrl.ts";
 import { en } from "../src/locales/en.ts";
-import { ptBR } from "../src/locales/pt-BR.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
 
-const LOCALES: Record<Locale, Record<keyof typeof en, string>> = {
-  en,
-  "pt-BR": ptBR,
-};
-
 describe("Harness 5: Approval vocabulary, link/Markdown XSS, Visuals export escaping & Desktop brokerVerifiesTargets", () => {
-  it("F291: exhaustive approvalSpec branch matrix covers memory, desktop, model-provider, web trust-target & scoped cards in en and pt-BR", () => {
+  it("F291: exhaustive approvalSpec branch matrix covers memory, desktop, model-provider, web trust-target & scoped cards in every locale", () => {
     const longTarget = "/Users/private/Documents/very-long-sensitive-folder-name-with-personal-secrets-and-ids-1234567890";
     const matrix: [string, Partial<ApprovalPart>][] = [
       ["desktop-receiver", { reason: "desktop-receiver", app: "desktop", kind: "read" }],
@@ -77,8 +71,8 @@ describe("Harness 5: Approval vocabulary, link/Markdown XSS, Visuals export esca
     ];
 
     for (const { code: locale } of SUPPORTED_LOCALES) {
-      const strings = LOCALES[locale];
-      const tr = (key: keyof typeof en, vars?: Record<string, string | number>) => interpolate(strings[key], vars);
+      const strings = uiCatalog(locale);
+      const tr = (key: keyof typeof en, vars?: Record<string, string | number>) => translateUI(locale, key, vars);
 
       for (const [label, variant] of matrix) {
         const part: ApprovalPart = {

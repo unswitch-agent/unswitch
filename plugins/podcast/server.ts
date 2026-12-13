@@ -1,6 +1,7 @@
 // Podcast plugin entrypoint: registers the `create_podcast` tool, `/api/plugins/podcast/voice*`
 // routes, dynamic instructions, and audio cleanup hooks through the HarnessPlugin SDK.
 
+import { translator } from "../../shared/messages.ts";
 import { arr, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { Hono } from "hono";
 import { MAX_EMAIL_ATTACHMENT_BYTES } from "../../shared/connector-files.ts";
@@ -59,27 +60,24 @@ function buildElevenLabsCard(args: Record<string, unknown>, defaultLocale: strin
   const lines = pieces(reviewedScript(args, defaultLocale, "hyper").script).map(t => `${t.speaker}: ${t.text}`);
   const fullScript = lines.join("\n\n");
   const title = String(args.title ?? "").trim() || "Podcast";
-  const pt = defaultLocale === "pt-BR";
+  const t = translator(defaultLocale);
+  const lengthMeta = [
+    t("plugin.podcast.turns", { count: lines.length }),
+    t("plugin.audio.characters", { count: fullScript.length, formatted: fullScript.length.toLocaleString(defaultLocale) }),
+  ].join(" · ");
   return {
     title,
     fullScript,
     card: {
       kind: "share" as const,
       app: "web" as const,
-      title: pt ? "Enviar este roteiro de podcast para a ElevenLabs?" : "Send this podcast script to ElevenLabs?",
-      fields: pt
-        ? [
-            { label: "Destino", value: "ElevenLabs (api.elevenlabs.io)" },
-            { label: "Episódio", value: title },
-            { label: "Tamanho", value: `${lines.length} falas · ${fullScript.length.toLocaleString("pt-BR")} caracteres` },
-            { label: "Motivo", value: "A gravação hiper-realista envia o roteiro completo para a ElevenLabs e usa seus créditos da API ElevenLabs." },
-          ]
-        : [
-            { label: "Destination", value: "ElevenLabs (api.elevenlabs.io)" },
-            { label: "Episode", value: title },
-            { label: "Length", value: `${lines.length} turns · ${fullScript.length.toLocaleString()} characters` },
-            { label: "Why asking", value: "Hyper-realistic podcast recording sends the full script to ElevenLabs and uses your ElevenLabs API credits." },
-          ],
+      title: t("plugin.podcast.send"),
+      fields: [
+        { label: t("plugin.audio.destination"), value: "ElevenLabs (api.elevenlabs.io)" },
+        { label: t("plugin.podcast.title"), value: title },
+        { label: t("plugin.audio.length"), value: lengthMeta },
+        { label: t("plugin.audio.why"), value: t("plugin.podcast.why") },
+      ],
       body: cut(fullScript, BODY_CHARS),
       details: fullScript,
       partial: fullScript.length > BODY_CHARS,

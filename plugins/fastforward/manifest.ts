@@ -1,9 +1,8 @@
 import { BRAND } from "../../shared/brand.ts";
 import { PLUGIN_CAPABILITY_META } from "../../shared/capabilities.ts";
-import { loadPluginLocale, type BuiltInPluginManifest } from "../../server/core/plugins.ts";
+import { loadPluginLocales } from "../../server/core/plugin-locales.ts";
+import type { BuiltInPluginManifest } from "../../server/core/plugins.ts";
 import type { FastForwardSettings } from "./settings.ts";
-
-const ptBR = loadPluginLocale(import.meta.url);
 
 export const FASTFORWARD_MANIFEST: BuiltInPluginManifest = {
   id: "fastforward",
@@ -35,7 +34,7 @@ export const FASTFORWARD_MANIFEST: BuiltInPluginManifest = {
   ],
   adds:
     "Adds desktop control tools, Fast-Forward screen-to-prompt capture, and optional macOS typing suggestions.",
-  locales: ptBR ? { "pt-BR": ptBR } : undefined,
+  locales: loadPluginLocales(import.meta.url),
 };
 
 export function fastForwardInstructions(settings: FastForwardSettings): string {

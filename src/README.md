@@ -7,7 +7,7 @@ The frontend is a React 19 + Vite + Tailwind CSS v4 single-page application desi
 | Folder | Responsibility |
 |---|---|
 | `design/` | Design tokens (`tokens.css`), reusable UI primitives (`ui.tsx`), error boundaries (`ErrorBoundary.tsx`), and iconography (`icons.tsx`) |
-| `locales/` | Typed translation catalogs (`en.ts` canonical registry + `pt-BR.ts` Brazilian Portuguese) |
+| `locales/` | Typed UI catalogs for English (`en.ts`, the key registry), Brazilian Portuguese (`pt-BR.ts`) and Bulgarian (`bg.ts`) |
 | `lib/` | API client (`api.ts`), Zustand app store (`store.ts`), SSE event stream (`events.ts`), i18n hooks (`i18n.ts`), locale-aware formatting (`format.ts`), namespaced storage (`storage.ts`), web/disclosure approval helpers (`webApproval.ts`, `disclosureDecision.ts`), and plugin UI slot registry (`pluginUi.tsx`) |
 | `app/` | Top-level router (`App.tsx`), sidebar shell (`Shell.tsx`), command palette (`CommandPalette.tsx`), chat menu (`ChatMenu.tsx`), toasts (`Toasts.tsx`), and plugin client registration (`plugins.ts`) |
 | `features/setup/` | First-run onboarding wizard with language switcher |
@@ -26,7 +26,7 @@ The frontend is a React 19 + Vite + Tailwind CSS v4 single-page application desi
 
 ## Key Conventions
 
-- **Internationalization (`src/lib/i18n.ts`):** Use `useT()` in React components and `t(key, vars)` in non-React helpers. Every key in `src/locales/en.ts` is checked by TypeScript against all other locale files (`Record<MessageKey, string>`).
+- **Internationalization (`src/lib/i18n.ts`):** Use `useT()` in React components and `t(key, vars)` in non-React helpers. The `Messages` type tracks keys and plural forms in `src/locales/en.ts`. Register lazy translations in `src/locales/index.ts`. See the [translation checklist](../docs/extending.md#2-adding-a-new-language-locale).
 - **Plugin UI decoupling (`src/lib/pluginUi.tsx`):** Core pages never import plugin components directly. Plugins self-register via `registerPluginSettings(id, Component)` and are rendered inside `<PluginSettingsSlot pluginId={id} />`.
 - **Single source of state (`src/lib/store.ts`):** All server state arrives via `GET /api/bootstrap` and stays synchronized over Server-Sent Events (`/api/events`).
 

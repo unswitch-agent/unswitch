@@ -1,9 +1,8 @@
 import { BRAND } from "../../shared/brand.ts";
 import { PLUGIN_CAPABILITY_META } from "../../shared/capabilities.ts";
-import { loadPluginLocale, type BuiltInPluginManifest } from "../../server/core/plugins.ts";
+import { loadPluginLocales } from "../../server/core/plugin-locales.ts";
+import type { BuiltInPluginManifest } from "../../server/core/plugins.ts";
 import type { PodcastQuality } from "./types.ts";
-
-const ptBR = loadPluginLocale(import.meta.url);
 
 export const PODCAST_MANIFEST: BuiltInPluginManifest = {
   id: "podcast",
@@ -33,7 +32,7 @@ export const PODCAST_MANIFEST: BuiltInPluginManifest = {
     "Explain this report as a ten-minute conversation for a general audience",
   ],
   adds: "Lets the assistant record podcast episodes locally with Kokoro or via your ElevenLabs key.",
-  locales: ptBR ? { "pt-BR": ptBR } : undefined,
+  locales: loadPluginLocales(import.meta.url),
 };
 
 const VOICE_NOTES: Record<PodcastQuality, { voice: string; length: string }> = {

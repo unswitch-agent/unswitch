@@ -1,6 +1,25 @@
-# Unswitch UI & Settings Map (EN / pt-BR)
+# Unswitch UI & Settings Map (en / pt-BR / bg)
 
 Use these exact screen, section, and button names when guiding the user. Always reply in the user's interface language unless they ask in another language.
+
+## Bulgarian navigation and Settings
+
+Use **Настройки → Облик → Език → Български** to select Bulgarian. The language also sets the assistant’s default reply language.
+
+| Sidebar | Bulgarian | Settings | Bulgarian |
+| --- | --- | --- | --- |
+| New chat | Нов чат | Model | Модел |
+| Search | Търсене | Personality | Личност |
+| Projects | Проекти | Notes & To-Dos | Бележки и задачи |
+| Scheduled tasks | Планирани задачи | Voice | Глас |
+| Memory | Памет | Appearance | Облик |
+| Files | Файлове | Startup | Стартиране |
+| Notes | Бележки | Privacy and security | Поверителност и сигурност |
+| Connections | Връзки | Help | Помощ |
+| Skills & Plugins | Умения и плъгини | Advanced | Разширени |
+| Settings | Настройки | | |
+
+In **Връзки**, distinguish **Първо питане** (Ask first) from **Винаги с доверие** (Always trust). A spoken **Да** or **Не** decides only the current request. Local Bulgarian playback needs a Bulgarian voice installed on the device. Without one, read the prompt and the full review on screen.
 
 ## Sidebar Navigation
 
@@ -23,6 +42,7 @@ Use these exact screen, section, and button names when guiding the user. Always 
   - **Built-in connectors** (`Conectores integrados`): **Web search** (`Busca na web`), **Website reading** (`Leitura de sites`).
   - **Chat model permissions** (`Permissões do modelo de conversa`): **Saved memory & instructions**, **Connected apps & MCP tools**, **Local files & notes**, and **Sensitive data check** (`Verificação de dados sensíveis`).
   - **Chats with access to health data** (`Conversas com acesso a dados de saúde`) & **Per-chat read access** (`Acesso de leitura por conversa`): Inspect and revoke active per-chat connector read, desktop read, **Full desktop control** (`Controle total da área de trabalho`), and Other-app conversation grants.
+    - **Full desktop control** applies to the approved model across tasks in the same chat. Press Esc to stop the current task. Revoke access here to withdraw the grant.
   - **Scheduled task access** (`Acesso das tarefas agendadas`): Modal listing **Tools** (`Ferramentas`, including scheduled lookup trust for **Connected app discovery** / `Busca de aplicativos conectados` [**Same as chat** / **Ask first** / **Always trust**] and per-provider scheduled read permissions for **Garmin** and **Oura** [**Same as chat** / **Ask before reading** / **Allow reads without asking**] when enabled), **Shared folders** (`Pastas compartilhadas`, per-folder scheduled permissions independent of chat), and **Apps** (`Aplicativos`) controls for background runs.
   - **Connections → Gmail, Outlook or Google Drive → Details → Temporary downloads** (*Downloads temporários*) controls Composio’s 24-hour Cloudflare R2 copy for each verified account. Choose **Ask first** (*Perguntar antes*, default), **Allow** (*Permitir*) or **Block** (*Bloquear*). Removing access prevents future downloads. Existing remote copies expire on Composio’s schedule.
   - **Composio connections** (`Conexões do Composio`), **Other apps** (`Outros aplicativos`), and **Direct connections** (`Conexões diretas`): Manage Composio sign-in and **Tool discovery & sensitive data** (`Busca de ferramentas e dados sensíveis`: **Ask first** / **Always trust**), connect/reconnect built-in accounts and open **Details** (`Detalhes`) for access level, read policy, **Sensitive data check**, and **Sensitive changes** (including per-recipient **Send emails and chat attachments** / *Enviar e-mails e anexos da conversa* under **Limit to a destination** / *Limitar a um destino*). Under **Other apps**, search Composio, click **Connect & permissions** (`Conectar e permissões`) to inspect status, **Sensitive data check** (`Verificação de dados sensíveis`: **Ask first** / **Always trust**), duplicate-connection cleanup links (`connect.composio.dev`), or active conversation grants, use the row's inline permission dropdown (**Ask first** / **Off**; legacy **Read only** entries show **Switch to Ask first**), click **Remove** (`Remover`) on the row or **Remove connection** (`Remover conexão`) inside **Connect & permissions**, and **Refresh status** (`Atualizar status`).
@@ -46,8 +66,9 @@ Use these exact screen, section, and button names when guiding the user. Always 
    - Switch notes workspace between Unswitch built-in Notes, an Obsidian vault folder, or Notion (choosing Notion disables the local **Notes** tab until you switch back to Built-in Notes or Obsidian).
 4. **Voice** (`Voz`)
    - Choose local **Kokoro** voices or **ElevenLabs** streaming voices, set voice ID/API key (automatically shared with **Podcast**, **Standup Comedy**, and **Music Generator**), preview voice, and configure ElevenLabs **Sensitive data check**.
+   - **Spoken language** follows the interface by default. The local Kokoro voices and standard podcast voices support English and Brazilian Portuguese. For other languages, local playback uses a matching offline device voice when available. Otherwise read the text on screen.
 5. **Appearance** (`Aparência`)
-   - **Theme** (System / Light / Dark), **Text size** (Small / Default / Large), **Language** (English / Português (Brasil)), and display name.
+   - **Theme** (System / Light / Dark), **Text size** (Small / Default / Large), **Language** (`Idioma`), and display name. Choose the interface language here or during Setup. It also sets the default language for replies, skills and plugins.
 6. **Startup** (`Inicialização`)
    - **Start Unswitch when you log in** (macOS app).
 7. **Browser** (`Navegador`)

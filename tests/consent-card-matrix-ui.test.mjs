@@ -13,6 +13,7 @@ import { composioSpecs } from "../server/connectors/composio/index.ts";
 import { RunSession } from "../server/engine/session.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 import { confirmedBatch } from "./helpers/batch-receipt.ts";
+import { translate } from "../src/locales/index.ts";
 import { en } from "../src/locales/en.ts";
 import { ptBR } from "../src/locales/pt-BR.ts";
 
@@ -36,14 +37,6 @@ async function waitForCard(session) {
     await setImmediate();
   }
   throw new Error("Timed out waiting for approval card");
-}
-
-function makeT(dict) {
-  return (key, vars) => {
-    let out = dict[key] ?? key;
-    if (vars) for (const [k, v] of Object.entries(vars)) out = out.replaceAll(`{${k}}`, String(v));
-    return out;
-  };
 }
 
 it("renders interactive remember controls on every RememberOffer kind (including live 7-step Gmail batch) and hides them on one-time cards in Text & Voice UI", async (t) => {
@@ -251,7 +244,7 @@ it("renders interactive remember controls on every RememberOffer kind (including
   }
 
   for (const [locale, dict] of [["en", en], ["pt-BR", ptBR]]) {
-    const tFn = makeT(dict);
+    const tFn = translate.bind(null, locale);
     await act(async () => {
       useApp.getState().set({
         settings: { ...state.settings, locale },

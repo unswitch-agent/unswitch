@@ -1,10 +1,9 @@
 import { BRAND } from "../../shared/brand.ts";
 import { PLUGIN_CAPABILITY_META } from "../../shared/capabilities.ts";
-import { loadPluginLocale, type BuiltInPluginManifest } from "../../server/core/plugins.ts";
+import { loadPluginLocales } from "../../server/core/plugin-locales.ts";
+import type { BuiltInPluginManifest } from "../../server/core/plugins.ts";
 import { visualCatalog } from "./catalog.ts";
 import type { VisualMode } from "./settings.ts";
-
-const ptBR = loadPluginLocale(import.meta.url);
 
 export const VISUALS_MANIFEST: BuiltInPluginManifest = {
   id: "visuals",
@@ -34,7 +33,7 @@ export const VISUALS_MANIFEST: BuiltInPluginManifest = {
     "Draw a flowchart of our release approval process",
   ],
   adds: "Adds interactive charts, timelines, and diagrams with PDF and ZIP export.",
-  locales: ptBR ? { "pt-BR": ptBR } : undefined,
+  locales: loadPluginLocales(import.meta.url),
 };
 
 function catalogLines(): string[] {

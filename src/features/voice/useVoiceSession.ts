@@ -13,7 +13,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useNavigate } from "react-router";
 import { MicCapture, MicError, type MicProblem } from "./capture";
 import { SpeechPlayer } from "./player";
-import { type Locale } from "@shared/brand";
+import { normalizeLocale, type Locale } from "@shared/brand";
 import { detailsNotice, SpeechSegmenter, toSpokenSentences } from "@shared/voice-speech";
 import { prepareVoice, saveVoiceSettings, transcribe, voiceStatus } from "./voiceApi";
 import { approvalPrompt, pendingReview, spokenDecision, type VoiceDecision } from "./voiceApproval";
@@ -26,9 +26,7 @@ const voiceKeyFor = (locale: string, provider = "kokoro") =>
   provider === "kokoro" ? `${STORAGE_KEYS.voice}.${locale}` : `${STORAGE_KEYS.voice}.${provider}`;
 
 function resolveVoiceLocale(speechLanguage: string, uiLocale: Locale): Locale {
-  if (speechLanguage === "pt") return "pt-BR";
-  if (speechLanguage === "en") return "en";
-  return uiLocale;
+  return speechLanguage === "default" || speechLanguage === "auto" ? uiLocale : normalizeLocale(speechLanguage);
 }
 
 function compatibleVoicesFor(status: VoiceStatus | null, voiceLocale: Locale) {
@@ -305,7 +303,7 @@ export function useVoiceSession(voiceFor: string) {
     pending.current = abort;
     let text = "";
     try {
-      ({ text } = await transcribe(audio, abort.signal, partId ? (locale === "pt-BR" ? "pt" : "en") : speechLanguage === "default" ? undefined : speechLanguage));
+      ({ text } = await transcribe(audio, abort.signal, partId ? new Intl.Locale(locale).language : speechLanguage === "default" ? undefined : speechLanguage));
     } catch (err) {
       if (!abort.signal.aborted && alive.current) setNote(err instanceof Error ? err.message : t("voice.transcribeError"));
       if (alive.current) setTranscribing(false);
@@ -363,7 +361,7 @@ export function useVoiceSession(voiceFor: string) {
         if (!signal.aborted && stillDisplayed(undefined)) {
           turn.current = null;
           setFailedMessage(text);
-          if (engine?.provider !== "none") playerRef.current?.enqueue(t("voice.sendError"));
+          if (engine?.provider !== "none") playerRef.current?.enqueue(t("voice.sendError"), locale);
         }
         return;
       }
@@ -412,7 +410,7 @@ export function useVoiceSession(voiceFor: string) {
       const targetLocale = language ?? voiceLocaleRef.current;
       const current = voiceRef.current;
       if (current && currentEngine.voices.some((v) => v.id === current && v.locale === targetLocale)) return current;
-      return currentEngine.voices.find((v) => v.locale === targetLocale)?.id ?? current;
+      return currentEngine.voices.find((v) => v.locale === targetLocale)?.id ?? "";
     };
     const player = new SpeechPlayer(ctx, voiceForSpeech, {
       onBusy: () => {
@@ -429,7 +427,7 @@ export function useVoiceSession(voiceFor: string) {
         echoTail = window.setTimeout(() => setSpeaking(false), latency + (approvalId.current ? 80 : 350));
       },
       onProblem: () => setNote(t("voice.speakProblem")),
-    }, engine?.provider, () => localeRef.current);
+    }, engine?.provider, () => voiceLocaleRef.current);
     playerRef.current = player;
 
     let shown = 0;
@@ -593,17 +591,17 @@ export function useVoiceSession(voiceFor: string) {
       for (const part of list) {
         if (part.type === "link" && !connect && part.id === link?.id && !current.announced.has(part.id)) {
           current.announced.add(part.id);
-          player.enqueue(t(part.otherApp ? "voice.spoken.setupApp" : "voice.spoken.link", { title: part.title }));
+          player.enqueue(t(part.otherApp ? "voice.spoken.setupApp" : "voice.spoken.link", { title: part.title }), localeRef.current);
         }
       }
       if (message.status === "error" && !current.announced.has(message.id)) {
         current.announced.add(message.id);
-        player.enqueue(t("voice.spoken.error"));
+        player.enqueue(t("voice.spoken.error"), localeRef.current);
       }
     }
     if (connect && !approval && engine?.provider !== "none" && !current.announced.has(connect.id)) {
       current.announced.add(connect.id);
-      player.enqueue(t("voice.spoken.connect", { reason: connect.reason }));
+      player.enqueue(t("voice.spoken.connect", { reason: connect.reason }), localeRef.current);
     }
   }, [chatId, messages, review, lastAssistant, approval, connect, link, running, ready, engine?.provider]);
 

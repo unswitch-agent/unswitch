@@ -4,12 +4,18 @@
 // (envPrefix, storagePrefix, cookieName, bundleId) are locale-invariant; user-facing brand copy
 // is keyed by locale so the harness works cleanly in multiple languages.
 
-export type Locale = "en" | "pt-BR";
+export const SUPPORTED_LOCALES = [
+  { code: "en", label: "English", languageName: "English" },
+  { code: "pt-BR", label: "Português (Brasil)", languageName: "Portuguese (Brazil)" },
+  { code: "bg", label: "Български", languageName: "Bulgarian" },
+] as const;
+
+export type Locale = (typeof SUPPORTED_LOCALES)[number]["code"];
 
 export interface LocaleOption {
   code: Locale;
   label: string;
-  /** BCP 47 tag for Intl formatting and assistant language instructions. */
+  /** Language name for assistant instructions. */
   languageName: string;
 }
 
@@ -19,11 +25,6 @@ export interface BrandCopy {
   description: string;
   assistantRole: string;
 }
-
-export const SUPPORTED_LOCALES: readonly LocaleOption[] = [
-  { code: "en", label: "English", languageName: "English" },
-  { code: "pt-BR", label: "Português (Brasil)", languageName: "Portuguese (Brazil)" },
-];
 
 export const BRAND = {
   /** Machine-readable identifier (used in user agents, MCP server name, export filenames, default publisher). */
@@ -59,14 +60,33 @@ export const BRAND = {
       description: "Assistente pessoal local com memória, habilidades, plugins, voz e aprovações sob seu controle.",
       assistantRole: "um assistente pessoal",
     },
-  } as Record<Locale, BrandCopy>,
+    bg: {
+      name: "Unswitch",
+      tagline: "Персонален асистент с отворен код за хора, които работят със знания.",
+      description: "Локален персонален асистент с памет, умения, плъгини, глас и одобрения под ваш контрол.",
+      assistantRole: "персонален асистент",
+    },
+  } satisfies Record<Locale, BrandCopy>,
 } as const;
 
+/** Exact tag, then successively less specific parents. Also used by optional metadata overlays. */
+export function* localeParents(tag: string): Generator<string> {
+  for (let part = tag; part; part = part.slice(0, Math.max(0, part.lastIndexOf("-")))) {
+    yield part;
+  }
+}
+
 export function normalizeLocale(input?: string | null): Locale {
-  if (!input) return BRAND.defaultLocale;
-  const lower = input.trim().toLowerCase();
-  if (lower === "pt" || lower.startsWith("pt-")) return "pt-BR";
-  return "en";
+  if (typeof input !== "string" || !input) return BRAND.defaultLocale;
+  const tag = input.trim().replaceAll("_", "-").toLowerCase();
+  // Prefer exact or more specific parent tags (e.g. zh-Hant-TW → zh-Hant).
+  for (const part of localeParents(tag)) {
+    const match = SUPPORTED_LOCALES.find(({ code }) => code.toLowerCase() === part);
+    if (match) return match.code;
+  }
+  // Where only regional variants ship, use the first one registered for that language.
+  const language = tag.split("-")[0];
+  return SUPPORTED_LOCALES.find(({ code }) => code.toLowerCase().split("-")[0] === language)?.code ?? BRAND.defaultLocale;
 }
 
 export function brandCopy(locale?: string | null): BrandCopy {

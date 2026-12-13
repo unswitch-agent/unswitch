@@ -1,3 +1,4 @@
+import { message, translator } from "../../../shared/messages.ts";
 import type { AppId, ComposioAppCandidate, ComposioAppLookupResult, OtherApp } from "../../../shared/types.ts";
 import { asRecord } from "../../../shared/record.ts";
 import type { ToolSpec } from "../../core/tools.ts";
@@ -504,11 +505,11 @@ function builtInStatusLine(userId: string, app: AppId): string {
   return "built-in connector, not connected yet in Connections";
 }
 
-function otherAppStatusLine(otherApps: readonly OtherApp[], id: string): string {
+function otherAppStatusLine(otherApps: readonly OtherApp[], id: string, locale: string): string {
   const entry = otherApps.find((a) => a.id === id);
   if (!entry) return "not added yet in Connections → Other apps";
-  const accessText = entry.access === "off" ? "Off" : entry.access === "read" ? "Read only" : "Ask first";
-  const trust = entry.disclosurePolicy === "trust" ? ", Always trust sensitive data" : "";
+  const accessText = entry.access === "read" ? "Read only" : message(locale, entry.access === "off" ? "label.off" : "label.askFirst");
+  const trust = entry.disclosurePolicy === "trust" ? `, ${message(locale, "label.alwaysTrust")} sensitive data` : "";
   return `already in Other apps (${accessText}${trust})`;
 }
 
@@ -588,7 +589,7 @@ export function composioFindApp(call: typeof callComposioTool = callComposioTool
             {
               app: "composio",
               targetName: "Composio",
-              actionLabel: locale === "pt-BR" ? "Verificar aplicativos no Composio" : "Check Composio apps",
+              actionLabel: message(locale, "connector.lookup.check"),
               args: { query: clean },
             },
             locale,
@@ -608,7 +609,7 @@ export function composioFindApp(call: typeof callComposioTool = callComposioTool
         throw new Error(`${off.name} is turned off in Connections. The user can turn it back on under Connections → Other apps.`);
       }
       const state = user(ctx.userId);
-      const pt = state.settings.locale === "pt-BR";
+      const t = translator(state.settings.locale);
       const builtIn = matchBuiltInConnectors(ctx.userId, clean);
       if (hasExactBuiltInMatch(clean, builtIn)) {
         const lines = builtIn.map((b) => `- ${b.name} (${b.builtInApp}): ${builtInStatusLine(ctx.userId, b.builtInApp!)}`);
@@ -630,7 +631,7 @@ export function composioFindApp(call: typeof callComposioTool = callComposioTool
             ...lines,
             guide,
           ].join("\n"),
-          summary: pt ? `${builtIn[0].name} já está em Conexões` : `${builtIn[0].name} is in Connections`,
+          summary: t("connector.lookup.builtIn", { app: builtIn[0].name }),
         };
       }
 
@@ -647,17 +648,11 @@ export function composioFindApp(call: typeof callComposioTool = callComposioTool
         const connected = Boolean(m.connected);
         return {
           app: "composio" as const,
-          title: connected
-            ? (pt ? `Configurar permissões de ${m.name}` : `Configure ${m.name} permissions`)
-            : (pt ? `Configurar e conectar ${m.name}` : `Set up and connect ${m.name}`),
-          note: pt
-            ? "Escolha o nível de acesso (Perguntar antes ou Desativado), dados sensíveis e conecte pelo Composio."
-            : "Choose access permissions, sensitive-data checks, and connect through Composio.",
+          title: t(connected ? "connector.lookup.configureTitle" : "connector.lookup.connectTitle", { app: m.name }),
+          note: t("connector.lookup.note"),
           url: `/connections?otherApp=${encodeURIComponent(m.id)}`,
           otherApp: { id: m.id, name: m.name, ...(connected ? { connected: true } : {}) },
-          actionLabel: connected
-            ? (pt ? "Configurar permissões" : "Configure permissions")
-            : (pt ? "Configurar e conectar" : "Set up & connect"),
+          actionLabel: t(connected ? "connector.lookup.configure" : "connector.lookup.connect"),
         };
       });
 
@@ -669,10 +664,10 @@ export function composioFindApp(call: typeof callComposioTool = callComposioTool
           const status = m.connected ? "connected in Composio" : "not connected yet in Composio";
           const samples = m.sampleTools?.length ? ` · tools include ${m.sampleTools.slice(0, 3).join(", ")}` : "";
           const count = m.toolCount ? ` · ${m.toolCount} tools returned` : "";
-          return `- ${m.name} (toolkit slug: \`${m.id}\`) — ${status}${count}${samples} · Unswitch: ${otherAppStatusLine(state.otherApps, m.id)}`;
+          return `- ${m.name} (toolkit slug: \`${m.id}\`) — ${status}${count}${samples} · Unswitch: ${otherAppStatusLine(state.otherApps, m.id, state.settings.locale)}`;
         });
         const instructions = links.length
-          ? "The user has been shown an interactive setup card where they can choose permissions (Ask first or Off, Sensitive data check, Scheduled task access) and connect their account through Composio. Guide them to tap that card or open Connections → Other apps and search for the app. Do not suggest manual API scripts or paste raw links."
+          ? `The user has been shown an interactive setup card where they can choose permissions (${t("label.askFirst")} or ${t("label.off")}, Sensitive data check, Scheduled task access) and connect their account through Composio. Guide them to tap that card or open Connections → Other apps and search for the app. Do not suggest manual API scripts or paste raw links.`
           : "Guide the user to open Connections to manage or connect this built-in connector.";
         return {
           text: wrapUntrusted(
@@ -680,7 +675,7 @@ export function composioFindApp(call: typeof callComposioTool = callComposioTool
             capComposioText([`Matching Composio integrations for "${clean}":`, ...lines, "", instructions].join("\n")),
             "Composio catalog",
           ),
-          summary: pt ? `Encontrado no Composio: ${visibleMatches[0].name}` : `Found ${visibleMatches[0].name} in Composio`,
+          summary: t("connector.lookup.found", { app: visibleMatches[0].name }),
           ...(links.length ? { links } : {}),
         };
       }
@@ -696,7 +691,7 @@ export function composioFindApp(call: typeof callComposioTool = callComposioTool
           ),
           "Composio catalog",
         ),
-        summary: pt ? `Nenhuma integração exata para ${clean}` : `No exact Composio match for ${clean}`,
+        summary: t("connector.lookup.none", { query: clean }),
       };
     },
   };

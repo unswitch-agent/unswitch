@@ -1,3 +1,4 @@
+import { message, translator } from "../../shared/messages.ts";
 import { commitPermission, withdrawCredentialOwner } from "../store/permission-commit.ts";
 import { clearScheduledAccess } from "../schedules/connectors.ts";
 import { wrapUntrusted } from "../security/untrusted-text.ts";
@@ -29,7 +30,7 @@ import {
   type Tool,
   toLlmContent,
 } from "@earendil-works/pi-mcp";
-import { BRAND, brandCopy } from "../../shared/brand.ts";
+import { BRAND } from "../../shared/brand.ts";
 import { UNVERIFIED_CONNECTOR_ACCESS, type ActionKind, type CustomMcpServer, type CustomMcpServerInput, type DisclosurePolicy, type McpTestResult, type UnverifiedAccessLevel } from "../../shared/types.ts";
 import { type BrokerChildHandle, getBrokerClient, withProviderDispatch } from "../broker/client.ts";
 import { registerToolProvider, type Review, type ToolSpec } from "../core/tools.ts";
@@ -414,12 +415,16 @@ export function reviewMcpCall(
 ): Review {
   const webCheck = inspectWebPolicyAddresses(opts.userId ?? LOCAL_USER, args, ["GET", "POST"]);
   if (webCheck.hardDeny) return { outcome: "refuse", reason: webCheck.hardDeny };
-  const appTitle = brandCopy().name;
+  const locale = opts.userId ? user(opts.userId).settings.locale : BRAND.defaultLocale;
+  const t = translator(locale);
   const kind = classifyMcpToolAction(tool, args);
   const trustedDisclosure = isMcpDisclosureTrusted(server, opts.credentialEnrollment);
+  const mentionField = webCheck.mentionWarning
+    ? [{ label: t("connector.mcp.reference"), value: t("connector.mcp.review", { warning: webCheck.mentionWarning }) }]
+    : [];
   if (!kind) {
-    if (server.access === "read") return { outcome: "refuse", reason: `${appTitle} cannot verify that this custom server enforces read-only operations. Choose Ask first to review individual calls.` };
-    const card = buildSingleActionCard({ kind: "send", app: "mcp", targetName: server.name, actionLabel: humanise(tool.name), args });
+    if (server.access === "read") return { outcome: "refuse", reason: t("connector.mcp.unverified") };
+    const card = buildSingleActionCard({ kind: "send", app: "mcp", targetName: server.name, actionLabel: humanise(tool.name), args }, locale);
     const discloses = !trustedDisclosure && [...(opts.privateSources ?? [])].some((source) => source !== mcpSource(server.id));
     const unprompted = !trustedDisclosure && addressesNeedReview(args, opts);
     return {
@@ -427,11 +432,11 @@ export function reviewMcpCall(
       request: {
         ...card,
         reason: "unverified-tool",
-        title: `Allow this call to ${server.name}?`,
+        title: t("connector.review.allowCall", { app: server.name }),
         fields: [
           ...card.fields,
-          ...(webCheck.mentionWarning ? [{ label: "Connected app reference", value: `${webCheck.mentionWarning} Review the text before sending.` }] : []),
-          { label: "Why asking", value: "Only this server controls what its tool does. It will receive the displayed arguments. Approval covers this call once." },
+          ...mentionField,
+          { label: t("connector.review.why"), value: t("connector.mcp.warning") },
         ],
         ...(discloses || unprompted
           ? { noAlways: false, disclosureTrustTarget: { kind: "mcp" as const, serverId: server.id, label: server.name } }
@@ -442,7 +447,7 @@ export function reviewMcpCall(
   if (server.access === "read") {
     return {
       outcome: "refuse",
-      reason: `${server.name} is set to read only in ${appTitle}, so nothing was changed there. The user can change that under Settings → Advanced.`,
+      reason: t("connector.mcp.readOnly", { server: server.name }),
     };
   }
   const lasting = isLasting(tool.name);
@@ -455,20 +460,15 @@ export function reviewMcpCall(
     actionLabel: humanise(tool.name),
     args,
     lasting,
-  });
-  const mentionField = webCheck.mentionWarning
-    ? [{ label: "Connected app reference", value: `${webCheck.mentionWarning} Review the text before sending.` }]
-    : [];
+  }, locale);
   if (discloses || unprompted) {
-    const why = unprompted
-      ? `This call includes an address you did not type and sends arguments to ${server.name}.`
-      : `This chat holds private data from another source. Review what is sent to ${server.name}.`;
+    const why = t(unprompted ? "connector.mcp.address" : "connector.mcp.private", { server: server.name });
     return {
       outcome: "ask",
       request: {
         ...card,
         reason: "unverified-tool",
-        fields: [...card.fields, ...mentionField, { label: "Why asking", value: why }],
+        fields: [...card.fields, ...mentionField, { label: t("connector.review.why"), value: why }],
         noAlways: false,
         disclosureTrustTarget: { kind: "mcp" as const, serverId: server.id, label: server.name },
       },
@@ -1129,8 +1129,8 @@ export async function customMcpToolSpecs(userId: string, connectorAllowed?: (id:
             });
             if (review.outcome !== "ask") return review;
             const dest = current.transport === "http" ? current.url! : JSON.stringify([current.command, ...(current.args ?? [])]);
-            const pt = user(ctx.userId).settings.locale === "pt-BR";
-            return { ...review, request: { ...review.request, fields: [...review.request.fields, { label: pt ? "Destino" : "Destination", value: dest }] } };
+            const locale = user(ctx.userId).settings.locale;
+            return { ...review, request: { ...review.request, fields: [...review.request.fields, { label: message(locale, "connector.review.destination"), value: dest }] } };
           },
           sources: () => [mcpSource(server.id)],
           run: async (args, _ctx, signal) => {

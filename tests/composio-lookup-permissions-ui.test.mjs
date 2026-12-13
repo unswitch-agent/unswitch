@@ -3,6 +3,7 @@
 // and Scheduled task access Composio discovery controls.
 
 import assert from "node:assert/strict";
+import { translate } from "../src/locales/index.ts";
 import { describe, it } from "node:test";
 import { JSDOM } from "jsdom";
 import { act, createElement as el } from "react";
@@ -142,7 +143,7 @@ describe("Composio lookup & health on-card consent UI across text chat, voice mo
               remember: { kind: "disclosure-trust", target: { kind: "composio", label: "Composio" } },
               status: "pending",
             },
-            expectedLabel: copy["disclosure.trustServiceAlways"].replace("{name}", "Composio"),
+            expectedLabel: translate(locale, "disclosure.trustServiceAlways", { name: "Composio" }),
           },
           {
             part: {
@@ -158,7 +159,7 @@ describe("Composio lookup & health on-card consent UI across text chat, voice mo
               remember: { kind: "disclosure-trust", target: { kind: "composio", label: "Composio", scheduled: true } },
               status: "pending",
             },
-            expectedLabel: copy["disclosure.trustServiceScheduledAlways"].replace("{name}", "Composio"),
+            expectedLabel: translate(locale, "disclosure.trustServiceScheduledAlways", { name: "Composio" }),
           },
           {
             part: {
@@ -177,11 +178,7 @@ describe("Composio lookup & health on-card consent UI across text chat, voice mo
           },
         ];
 
-        const tFn = (k, vars) => {
-          let s = copy[k] ?? k;
-          if (vars) for (const [vk, vv] of Object.entries(vars)) s = s.replaceAll(`{${vk}}`, String(vv));
-          return s;
-        };
+        const tFn = (key, vars) => translate(locale, key, vars);
 
         for (const { part, expectedLabel } of cards) {
           // Text chat card

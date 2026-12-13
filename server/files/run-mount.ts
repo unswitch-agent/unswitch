@@ -1,3 +1,4 @@
+import { translator } from "../../shared/messages.ts";
 import { permissionRevision } from "../security/permission-revision.ts";
 import { scheduledAccessSignal } from "../schedules/connectors.ts";
 import { jsonDetails } from "../../shared/review-json.ts";
@@ -54,10 +55,8 @@ export class RunMount {
     const base64 = bytes?.toString("base64");
     const preview = bytes?.toString("utf8");
     const printable = bytes !== undefined && preview !== undefined && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(preview) && Buffer.from(preview).equals(bytes);
-    const pt = this.session.state.settings.locale === "pt-BR";
-    const names = pt ? { write: "Salvar arquivo", mkdir: "Criar pasta", rename: "Renomear", unlink: "Excluir arquivo", rmdir: "Excluir pasta" }
-      : { write: "Save file", mkdir: "Create folder", rename: "Rename", unlink: "Delete file", rmdir: "Delete folder" };
-    const title = names[op];
+    const t = translator(this.session.state.settings.locale);
+    const title = t(`files.${op}`);
     const snapshot = async () => {
       checkGrants();
       if ((await this.stat(name)).stamp !== original.stamp || (dest && (await this.stat(dest)).stamp !== destination?.stamp)) return invalid(116);
@@ -85,10 +84,10 @@ export class RunMount {
         if (decisions.every(d => d.outcome === "allow")) return { outcome: "allow" };
         const rawBody = printable ? preview : base64;
         const cut = Boolean(rawBody && rawBody.length > CARD_CHARS);
-        const body = rawBody && cut ? `${rawBody.slice(0, CARD_CHARS)}\n… (${(rawBody.length - CARD_CHARS).toLocaleString()} more characters)` : rawBody;
+        const body = rawBody && cut ? `${rawBody.slice(0, CARD_CHARS)}\n… (${t("files.remaining", { count: rawBody.length - CARD_CHARS })})` : rawBody;
         return { outcome: "ask", request: {
           kind: op === "unlink" || op === "rmdir" ? "delete" : "write", app: "local-files", noAlways: true, oneTimeReason: "guest-host-write", title,
-          fields: [{ label: pt ? "Caminho" : "Path", value: file.path }, ...(target ? [{ label: pt ? "Destino" : "Destination", value: target.path }] : []),
+          fields: [{ label: t("files.path"), value: file.path }, ...(target ? [{ label: t("label.destination"), value: target.path }] : []),
             ...(bytes ? [{ label: "SHA-256", value: createHash("sha256").update(bytes).digest("hex") }] : [])],
           body,
           partial: cut || undefined,

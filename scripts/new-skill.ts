@@ -1,6 +1,6 @@
 #!/usr/bin/env -S npx tsx
 /**
- * Scaffolds a new declarative, zero-code skill (SKILL.md + pt-BR locale overlay).
+ * Scaffolds a new declarative, zero-code skill and a starter overlay for each translation.
  *
  * Usage:
  *   npm run new-skill -- release-notes           Creates skills/release-notes/
@@ -10,12 +10,15 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import "../server/env.ts";
+import { BRAND, SUPPORTED_LOCALES, type Locale } from "../shared/brand.ts";
+import { labelsForLocale } from "../shared/messages.ts";
+import { parseFrontmatter } from "../server/core/frontmatter.ts";
 import { USER_SKILLS_DIR } from "../server/core/skills.ts";
 
 function usage(): void {
   console.log(`Usage: npm run new-skill -- <skill-id> [--user]
 
-Scaffolds a zero-code Markdown skill with frontmatter and a pt-BR locale overlay.
+Scaffolds a zero-code Markdown skill with frontmatter and starter locale overlays.
 
 Arguments:
   <skill-id>   Lowercase slug (letters, digits, hyphens, e.g. release-notes)
@@ -77,18 +80,23 @@ When the user asks for help with ${title.toLowerCase()}:
 `;
 
 const ptBrJson = {
-  name: title,
   description: `Resumo em uma linha do que ${title} faz.`,
-  category: "Geral",
   about: "Descrição em linguagem simples exibida nos detalhes desta habilidade.",
   does: ["Primeiro passo concreto desta habilidade", "Segundo passo concreto desta habilidade"],
   examples: ["Exemplo de pedido para iniciar uma conversa"],
 };
+const templates: Partial<Record<Locale, typeof ptBrJson>> = { "pt-BR": ptBrJson };
 
 mkdirSync(join(targetDir, "locales"), { recursive: true });
 writeFileSync(join(targetDir, "SKILL.md"), skillMd, "utf8");
-writeFileSync(join(targetDir, "locales", "pt-BR.json"), `${JSON.stringify(ptBrJson, null, 2)}\n`, "utf8");
 
 console.log(`Created skill at ${targetDir}:`);
 console.log(`  - ${join(targetDir, "SKILL.md")}`);
-console.log(`  - ${join(targetDir, "locales", "pt-BR.json")}`);
+const { name, description, tags, about, does, examples } = parseFrontmatter(skillMd).data;
+for (const { code } of SUPPORTED_LOCALES) {
+  if (code === BRAND.defaultLocale) continue;
+  const overlay = { name, description, category: labelsForLocale(code)["category.general"], tags, about, does, examples, ...templates[code] };
+  const file = join(targetDir, "locales", `${code}.json`);
+  writeFileSync(file, `${JSON.stringify(overlay, null, 2)}\n`, "utf8");
+  console.log(`  - ${file} (translate the starter text)`);
+}

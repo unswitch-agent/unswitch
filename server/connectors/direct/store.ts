@@ -1,3 +1,4 @@
+import { message } from "../../../shared/messages.ts";
 import { commitConnectionWithdrawal, reportConnectionHealth, reconcileAccountGrants, saveConnectionDiscoveryPermissions } from "../connection-permissions.ts";
 import { publishesSensitiveChange, sensitiveLabel, type SensitiveScope } from "../../../shared/sensitive-changes.ts";
 import { changeAllowedWithoutReview, sensitiveDecision, standingGrant } from "../../../shared/standing-grants.ts";
@@ -415,7 +416,7 @@ export function reviewDirectAction(
   if (opts.sensitive?.length) request.actionScopes = opts.sensitive;
   const locale = user(userId).settings.locale;
   for (const scope of opts.sensitive ?? []) request.fields.push({
-    label: locale === "pt-BR" ? "Alteração sensível" : "Sensitive change", value: sensitiveLabel(scope, locale),
+    label: message(locale, "connector.review.sensitive"), value: sensitiveLabel(scope, locale),
   });
   if (disclosure) {
     const grantableAction = sensitive ? sensitive.allowed || sensitive.missing.length > 0 : Boolean(actionAllowed || grant);
@@ -428,7 +429,7 @@ export function reviewDirectAction(
         ...(canTrustDisclosure
           ? { disclosureTrustTarget: { kind: "connection", app, label: appName } }
           : { oneTimeReason: "ungrantable-action" }),
-        fields: [...request.fields, { label: "Why asking", value: "This action can share information from the chat with its destination." }],
+        fields: [...request.fields, { label: message(locale, "connector.review.why"), value: message(locale, "connector.review.shareChat") }],
       },
     };
   }

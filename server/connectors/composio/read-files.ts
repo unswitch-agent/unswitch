@@ -1,3 +1,4 @@
+import { message } from "../../../shared/messages.ts";
 import { arr, int, obj, opt, str } from "@earendil-works/pi-schema";
 import { verifiedStorageAccount } from "../../../shared/attachment-storage.ts";
 import { MAX_EMAIL_ATTACHMENT_BYTES } from "../../../shared/connector-files.ts";
@@ -36,8 +37,7 @@ function hostedFileReader(app: FileApp, selector: AccountSelector,
     const route = providerAccountRoute(conn, args.account, selector, state.settings.locale);
     if (!route?.account?.connectedAt || !verifiedStorageAccount(route.id, route.account.connectedAt)) throw new Error("Refresh Connections to verify a specific account before reading files.");
     const storage = conn.attachmentStorage?.find(g => g.accountId === route.id && g.connectedAt === route.account?.connectedAt)?.policy ?? "ask";
-    if (storage === "block") throw new Error(state.settings.locale === "pt-BR" ? "Os downloads temporários estão bloqueados para esta conta."
-      : "Temporary file downloads are blocked for this account in Connections.");
+    if (storage === "block") throw new Error(message(state.settings.locale, "connector.read.blocked"));
     const account = scope({ slug: downloadOperations[app], account: route.id, args: {} });
     if (!account || !Array.isArray(args.files) || args.files.length < 1 || args.files.length > 10)
       throw new Error("Choose between one and ten files listed on a verified account.");

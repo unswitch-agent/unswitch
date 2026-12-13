@@ -1,5 +1,6 @@
 import { withWebPolicyOwner } from "./helpers/web-policy-owner.ts";
 import assert from "node:assert/strict";
+import { translate } from "../src/locales/index.ts";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import { act, createElement } from "react";
@@ -154,7 +155,7 @@ test("Chat model permissions in Connections displays 4 clear provider-agnostic r
   assert.deepEqual(user(LOCAL_USER).settings.modelDisclosure, { tools: "allow", memory: "allow", sensitive: "trust" });
 
   // Clicking Reset clears all saved rules back to Ask first.
-  const resetBtn = [...document.querySelectorAll("button")].find(b => b.textContent === en["disclosure.resetAll"]);
+  const resetBtn = [...document.querySelectorAll("button")].find(b => b.textContent === translate("en", "disclosure.resetAll"));
   assert.ok(resetBtn, "expected a Reset to Ask first button when any rule is Always allow");
   await act(async () => resetBtn.click());
   await act(async () => new Promise(r => setTimeout(r, 20)));
@@ -339,6 +340,73 @@ test("StartupSection is read-only (no dead switch) and AdvancedSection reset mod
   assert.ok(confirmBtn);
   await act(async () => confirmBtn.click());
   assert.deepEqual(resetCalls, [true]);
+});
+
+test("SpeechPlayer uses only matching offline voices or captions for languages outside Kokoro", async t => {
+  const { SpeechPlayer } = await import("../src/features/voice/player.ts");
+  const spoken = [], requests = [], captions = [], problems = [], fallbacks = [];
+  const local = { lang: "bg-BG", localService: true };
+  const voices = [{ lang: "bg", localService: false }, { lang: "en-US", localService: true }, local];
+  const speechSynthesis = {
+    getVoices: () => voices,
+    speak(utterance) {
+      spoken.push([utterance.voice, utterance.text]);
+      utterance.onend();
+    },
+  };
+  for (const [key, value] of Object.entries({
+    window: { location: { origin: "http://localhost" }, speechSynthesis },
+    SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } },
+  })) {
+    const old = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    t.after(() => {
+      if (old) Object.defineProperty(globalThis, key, old);
+      else delete globalThis[key];
+    });
+  }
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    const body = JSON.parse(init.body);
+    requests.push(body);
+    if (body.provider === "elevenlabs") return new Response(null, {
+      status: 204, headers: { "X-Voice-Provider": "device", "X-Voice-Fallback-Reason": "privacy" },
+    });
+    return new Response(new Uint8Array(4));
+  });
+  const ctx = {
+    currentTime: 0,
+    decodeAudioData: async () => ({ duration: 1 }),
+    createBufferSource: () => ({ connect() {}, start() { this.onended(); } }),
+  };
+  const play = (provider, replyLocale, ...queue) => new Promise(resolve => {
+    const player = new SpeechPlayer(ctx, () => "af_heart", {
+      onSentence: text => captions.push(text), onIdle: resolve, onProblem: msg => problems.push(msg),
+      onLocalFallback: reason => fallbacks.push(reason),
+    }, provider, () => replyLocale);
+    for (const args of queue) player.enqueue(...args);
+  });
+
+  const source = { chatId: "chat_fixture", messageId: "msg_fixture_0001" };
+  await play("kokoro", "bg", ["Да.", undefined, source]);
+  await play("kokoro", "en", ["Разрешавате ли?", "bg"], ["Ready.", undefined, source]);
+  assert.deepEqual(spoken, [[local, "Да."], [local, "Разрешавате ли?"]]);
+  assert.deepEqual(requests, [{ text: "Ready.", voice: "af_heart", ...source, provider: "kokoro" }]);
+
+  await play("elevenlabs", "bg", ["Едно.", undefined, source], ["Две.", undefined, source]);
+  assert.deepEqual(spoken.slice(2), [[local, "Едно."], [local, "Две."]]);
+  assert.deepEqual(fallbacks, ["privacy", "privacy"]);
+  assert.deepEqual(requests.slice(1).map(body => body.text), ["Едно."]);
+
+  voices.pop();
+  await play("kokoro", "bg", ["Да?", "bg"]);
+  await play("elevenlabs", "en", ["Не?", "bg"]);
+  assert.deepEqual(captions.slice(-2), ["Да?", "Не?"]);
+  assert.equal(requests.length, 2);
+  assert.equal(spoken.length, 4);
+
+  await play("elevenlabs", "pt-BR", ["Olá.", undefined, source]);
+  assert.deepEqual(requests.at(-1), { text: "Olá.", voice: "pf_dora", localFallback: true, provider: "kokoro" });
+  assert.deepEqual(problems, []);
 });
 
 test("SpeechPlayer.stopDeviceVoice detaches handlers before cancel() so canceled/interrupted never emits onProblem", async t => {

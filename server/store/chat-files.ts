@@ -1,3 +1,4 @@
+import { translator } from "../../shared/messages.ts";
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -193,7 +194,7 @@ export function resolveAttachableArtifact(
   }
   const artifact = user(userId).artifacts.find(a => a.chatId === chatId && a.id === id);
   if (!artifact) throw new Error("Choose a file or recording created or uploaded in this chat.");
-  const pt = locale === "pt-BR";
+  const t = translator(locale);
 
   if (artifact.file) {
     const src = artifact.file.source;
@@ -219,8 +220,8 @@ export function resolveAttachableArtifact(
       sha256,
       source: src === "upload" ? "upload" : "generated-file",
       sourceLabel: src === "upload"
-        ? (pt ? "Enviado por você" : "Uploaded by you")
-        : (pt ? "Gerado nesta conversa" : "Generated in this chat"),
+        ? t("files.uploaded")
+        : t("files.generated"),
       inspectableText,
       opaque: src === "generated" ? !inspectableText : false,
       readBytes,
@@ -263,7 +264,7 @@ export function resolveAttachableArtifact(
       bytes: data.length,
       sha256,
       source: "generated-audio",
-      sourceLabel: pt ? "Podcast gerado nesta conversa" : "Generated podcast in this chat",
+      sourceLabel: t("files.generatedPodcast"),
       inspectableText,
       opaque: !inspectableText,
       readBytes,

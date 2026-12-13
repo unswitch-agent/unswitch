@@ -1,36 +1,30 @@
 // Local podcast recording using the on-device Kokoro voice (see server/voice/).
 
-import { type Locale, normalizeLocale } from "../../shared/brand.ts";
 import { writeAudioFile } from "../../server/store/audio.ts";
-import { hasSynthesisReady, PODCAST_VOICES_BY_LOCALE, prepareVoice, speak, voiceStatus } from "../../server/voice/engine.ts";
+import { hasSynthesisReady, localVoiceLocale, PODCAST_VOICES_BY_LOCALE, prepareVoice, speak, voiceStatus } from "../../server/voice/engine.ts";
 import { encodeMp3Async } from "../../server/voice/mp3.ts";
 import { cleanSpokenText } from "./sanitize.ts";
 import type { Recording, Turn } from "./types.ts";
 
-export const HOSTS: Record<string, { voice: string; role: string }> = {
-  Alex: { voice: PODCAST_VOICES_BY_LOCALE.en.Alex, role: "the guide" },
-  Sam: { voice: PODCAST_VOICES_BY_LOCALE.en.Sam, role: "the curious one" },
-};
-
-const HOSTS_BY_LOCALE: Record<Locale, Record<string, { voice: string; role: string }>> = {
-  en: HOSTS,
-  "pt-BR": {
-    Alex: { voice: PODCAST_VOICES_BY_LOCALE["pt-BR"].Alex, role: "the guide" },
-    Sam: { voice: PODCAST_VOICES_BY_LOCALE["pt-BR"].Sam, role: "the curious one" },
-  },
-};
+type PodcastLocale = keyof typeof PODCAST_VOICES_BY_LOCALE;
 
 export function hostsForLocale(locale?: string | null): Record<string, { voice: string; role: string }> {
-  return HOSTS_BY_LOCALE[normalizeLocale(locale)];
+  const voices = PODCAST_VOICES_BY_LOCALE[localVoiceLocale(locale)];
+  return {
+    Alex: { voice: voices.Alex, role: "the guide" },
+    Sam: { voice: voices.Sam, role: "the curious one" },
+  };
 }
+
+export const HOSTS = hostsForLocale("en");
 
 const PT_WORDS = /\b(?:você|vocês|não|para|isso|também|então|porque|muito|aqui|sobre|como|mais|agora|esse|essa|está|são|pode|fazer|tudo|gente|ainda|mesmo|nossa|olha|vamos|pelo|pela)\b/gi;
 const PT_DIACRITICS = /[ãõçáéíóúâêôà]/gi;
 const EN_WORDS = /\b(?:the|and|that|with|this|about|what|they|from|have|your|really|just|like|into|would|there|their|which|when|how|here|yeah|right|wait)\b/gi;
 
 /** Picks the best local Kokoro locale for a podcast script, honoring an explicit choice first. */
-export function detectPodcastLocale(turns: Turn[], fallbackLocale?: string | null, explicitLanguage?: string): Locale {
-  if (explicitLanguage && explicitLanguage.trim()) return normalizeLocale(explicitLanguage);
+export function detectPodcastLocale(turns: Turn[], fallbackLocale?: string | null, explicitLanguage?: string): PodcastLocale {
+  if (explicitLanguage && explicitLanguage.trim()) return localVoiceLocale(explicitLanguage);
   const sample = turns.map((t) => t.text).join(" ");
   const ptWords = sample.match(PT_WORDS)?.length ?? 0;
   const ptChars = sample.match(PT_DIACRITICS)?.length ?? 0;
@@ -38,7 +32,7 @@ export function detectPodcastLocale(turns: Turn[], fallbackLocale?: string | nul
   const ptScore = ptWords + ptChars * 0.5;
   if (ptScore >= 3 && ptScore > enWords * 1.2) return "pt-BR";
   if (enWords >= 3 && enWords > ptScore * 1.2) return "en";
-  return normalizeLocale(fallbackLocale);
+  return localVoiceLocale(fallbackLocale);
 }
 
 const MAX_CHARS = 14_000;

@@ -10,7 +10,7 @@ The **Standup Comedy** plugin (`plugins/standup/`) turns articles, documents, me
 
 ## Files in This Plugin
 
-- `manifest.ts` — Metadata, comedian writing/performance guidelines, and `locales/pt-BR.json` loader.
+- `manifest.ts` — Metadata, comedian writing/performance guidelines, and `locales/*.json` loader.
 - `script.ts` — Line sanitizer, speaker-prefix cleanup, oversized-input splitting, dialogue chunking, brisk-cadence cue injection, and request batching.
 - `elevenlabs.ts` — Voice resolution and ElevenLabs `POST /v1/text-to-dialogue` synthesis with retry and ID3 tag stripping.
 - `settings.ts` — Per-plugin disclosure trust and optional comedian voice preference backed by the shared ElevenLabs vault enrollment.

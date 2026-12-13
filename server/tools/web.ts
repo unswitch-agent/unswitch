@@ -1,3 +1,4 @@
+import { translator } from "../../shared/messages.ts";
 import { jsonDetails } from "../../shared/review-json.ts";
 import { getBrokerClient } from "../broker/client.ts";
 import type { WebReply } from "../egress/dispatch.ts";
@@ -164,55 +165,53 @@ function evaluateRuntimeWebAction(userId: string, action: WebAction) {
 }
 
 function searchCard(query: string, ctx: ToolContext): ApprovalRequest {
-  const pt = user(ctx.userId).settings.locale === "pt-BR";
+  const t = translator(user(ctx.userId).settings.locale);
   const shown = showInvisible(query);
-  const destination = pt ? "DuckDuckGo e, como alternativa, Wikipédia" : "DuckDuckGo, with Wikipedia as a fallback";
+  const destination = t("web.searchProvider");
   return {
     kind: "send",
     app: "web",
     webPermission: exactWebPermission("query", query),
     exactWebTargetLabel: shown,
     webPermissionAlternatives: [{ kind: "searches" }],
-    title: pt ? "Pesquisar na web" : "Search the web",
+    title: t("web.searchTitle"),
     fields: [
-      { label: pt ? "Busca" : "Query", value: shown },
-      { label: pt ? "Destino" : "Destination", value: destination },
+      { label: t("web.query"), value: shown },
+      { label: t("label.destination"), value: destination },
       ...(ctx.privateDataRead ? [{
-        label: pt ? "Motivo" : "Why asking",
-        value: pt
-          ? "Esta conversa tem dados privados. Confira o texto que será enviado ao serviço de busca."
-          : "This chat has private context. Review the words sent to the search provider.",
+        label: t("label.why"),
+        value: t("web.privateSearch"),
       }] : []),
     ],
   };
 }
 
 function fetchCard(url: URL, ctx: ToolContext): ApprovalRequest {
-  const pt = user(ctx.userId).settings.locale === "pt-BR";
+  const t = translator(user(ctx.userId).settings.locale);
   const domain: WebPermission = { kind: "domain", value: url.origin };
   const userSupplied = isUserProvidedUrl(url.href, ctx.userPromptUrls);
   const reason = ctx.privateDataRead
-    ? (pt ? "Esta conversa tem dados privados. Confira o endereço completo que será enviado." : "This chat has private context. Review the full address being sent.")
+    ? t("web.privateAddress")
     : userSupplied
-      ? (pt ? "Você pediu para abrir este endereço." : "You asked to open this address.")
-      : (pt ? "O assistente escolheu este endereço." : "This address was chosen by the assistant.");
+      ? t("web.userAddress")
+      : t("web.chosenAddress");
   return {
     kind: "send",
     app: "web",
     webPermission: exactWebPermission("page", url.href),
     exactWebTargetLabel: url.href,
     webPermissionAlternatives: [domain],
-    title: pt ? `Abrir ${url.hostname}` : `Read ${url.hostname}`,
+    title: t("web.readTitle", { hostname: url.hostname }),
     fields: [
       { label: "URL", value: url.href, source: "server" },
-      { label: pt ? "Motivo" : "Why asking", value: reason, source: "server" },
+      { label: t("label.why"), value: reason, source: "server" },
     ],
     details: url.href,
   };
 }
 
 function requestCard(req: CheckedWebRequest, ctx: ToolContext): ApprovalRequest {
-  const pt = user(ctx.userId).settings.locale === "pt-BR";
+  const t = translator(user(ctx.userId).settings.locale);
   const bodyTooLong = typeof req.body === "string" && req.body.length > 12_000;
   const bodyPreview = bodyTooLong ? `${req.body!.slice(0, 12_000)}\n…` : req.body;
   let headerTruncated = false;
@@ -221,7 +220,7 @@ function requestCard(req: CheckedWebRequest, ctx: ToolContext): ApprovalRequest 
     .map(([name, value]) => {
       if (value.length > 600) headerTruncated = true;
       return {
-        label: pt ? `Cabeçalho (${name})` : `Header (${name})`,
+        label: t("web.header", { name }),
         value: value.length > 600 ? `${value.slice(0, 600)}…` : value,
         source: "argument" as const,
       };
@@ -231,12 +230,12 @@ function requestCard(req: CheckedWebRequest, ctx: ToolContext): ApprovalRequest 
     app: "web",
     noAlways: true,
     oneTimeReason: "custom-http-request",
-    title: pt ? "Enviar solicitação HTTP" : "Send HTTP request",
+    title: t("web.request"),
     fields: [
-      { label: pt ? "Método" : "Method", value: req.method, source: "server" },
-      { label: pt ? "Destino" : "Destination", value: req.url, source: "server" },
+      { label: t("web.method"), value: req.method, source: "server" },
+      { label: t("label.destination"), value: req.url, source: "server" },
       ...headerFields,
-      ...(req.bodyBase64 === undefined ? [] : [{ label: pt ? "Corpo binário" : "Binary body", value: Buffer.from(req.bodyBase64, "base64").length + " bytes", source: "server" as const }]),
+      ...(req.bodyBase64 === undefined ? [] : [{ label: t("web.binary"), value: Buffer.from(req.bodyBase64, "base64").length + " bytes", source: "server" as const }]),
     ],
     body: bodyPreview,
     ...(bodyTooLong || headerTruncated ? { partial: true } : {}),

@@ -1,8 +1,7 @@
 import { BRAND } from "../../shared/brand.ts";
 import { PLUGIN_CAPABILITY_META } from "../../shared/capabilities.ts";
-import { loadPluginLocale, type BuiltInPluginManifest } from "../../server/core/plugins.ts";
-
-const ptBR = loadPluginLocale(import.meta.url);
+import { loadPluginLocales } from "../../server/core/plugin-locales.ts";
+import type { BuiltInPluginManifest } from "../../server/core/plugins.ts";
 
 export const STANDUP_MANIFEST: BuiltInPluginManifest = {
   id: "standup",
@@ -33,7 +32,7 @@ export const STANDUP_MANIFEST: BuiltInPluginManifest = {
     "Roast these project update notes as a clean 3-minute comedy set",
   ],
   adds: "Lets the assistant record performed standup comedy acts using your shared ElevenLabs key.",
-  locales: ptBR ? { "pt-BR": ptBR } : undefined,
+  locales: loadPluginLocales(import.meta.url),
 };
 
 const CONNECTED_INSTRUCTIONS = [

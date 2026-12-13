@@ -1052,7 +1052,7 @@ test("Windows and Linux PromptPrepCard show Alt+Shift+F + Esc hints, receiver st
   });
   await flushUi();
   assert.match(container.textContent ?? "", /Observing screen in memory/);
-  assert.match(container.textContent ?? "", /2 screen\(s\) in memory/);
+  assert.match(container.textContent ?? "", /2 screens in memory/);
   assert.match(container.textContent ?? "", /Press Alt\+Shift\+F again to generate prompt/);
   const stopBtn = buttonByText(container, /^Stop$/);
   assert.ok(stopBtn, "Expected Stop button on floating observing pill");

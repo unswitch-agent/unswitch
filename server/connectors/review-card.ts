@@ -1,3 +1,5 @@
+import { SUPPORTED_LOCALES } from "../../shared/brand.ts";
+import { message, translator } from "../../shared/messages.ts";
 import { jsonDetails } from "../../shared/review-json.ts";
 import { domainToASCII, domainToUnicode } from "node:url";
 // Shared approval review-card builders for external tool connectors (Composio, direct mail, and custom MCP).
@@ -195,10 +197,22 @@ export function reviewLabel(text: string): string {
   return visible.length > 80 ? visible.slice(0, 79) + "…" : visible;
 }
 
+// Keep provider-supplied argument names distinct from trusted labels in every shipped locale.
+const reviewLabels = new Set(SUPPORTED_LOCALES.flatMap(({ code }) => {
+  const t = translator(code);
+  return [
+    t("disclosure.check"), t("schedule.privacy"), t("schedule.address"), t("label.includes"), t("label.tool"),
+    t("connector.review.action"), t("connector.review.account"), t("connector.review.why"),
+    t("connector.review.note"), t("connector.review.more"), t("connector.review.audience"),
+    t("connector.review.sensitive"), t("connector.review.destination"), t("connector.mcp.reference"),
+    t("connector.batch.also"), t("connector.batch.allowed"), t("connector.batch.unverified"),
+  ].map(label => label.toLowerCase());
+}));
+
 function argumentLabel(key: string) {
   const visible = reviewLabel(humanise(key));
   const reserved = /^(?:action|account|why asking|note|more|step(?: \d+)?|also|already allowed|unverified operation|privacy check|privacy|destination|tool|includes|who can see this|approved address|address in task instructions|ação|conta|motivo|nota|mais|etapa(?: \d+)?|verificação de privacidade|privacidade|destino|ferramenta|inclui|quem pode ver|endereço aprovado|endereço nas instruções da tarefa)$/iu;
-  const label = reserved.test(visible.trim()) ? `Argument · ${visible}` : visible;
+  const label = reserved.test(visible.trim()) || reviewLabels.has(visible.trim().toLowerCase()) ? `Argument · ${visible}` : visible;
   return label.length > 80 ? label.slice(0, 79) + "…" : label;
 }
 
@@ -254,14 +268,6 @@ const BODY_KEYS = new Set([
   "mime_content",
 ]);
 
-const VERB: Record<ActionKind, string> = {
-  send: "Send this",
-  share: "Share this",
-  invite: "Send these invitations",
-  delete: "Go ahead with this",
-  write: "Make this change",
-};
-
 const FIELD_CHARS = 600;
 const MAX_VISIBLE_FIELDS = 16;
 export const BODY_CHARS = 20_000;
@@ -286,8 +292,8 @@ const plainValue = (v: unknown): string =>
       ? v.join(", ")
       : JSON.stringify(v) ?? String(v);
 
-export const cut = (text: string, max: number): string =>
-  text.length > max ? `${text.slice(0, max)} … (${(text.length - max).toLocaleString()} more characters; see everything below)` : text;
+export const cut = (text: string, max: number, locale?: string): string =>
+  text.length > max ? text.slice(0, max) + " … " + message(locale, "connector.review.moreText", { count: text.length - max }) : text;
 
 /**
  * Recursively surfaces critical fields nested inside sub-objects or arrays (for example
@@ -336,7 +342,7 @@ function extractNestedCritical(
  * whole, ALL body-like fields (`text`, `html`, `body`, etc.) are surfaced so content cannot hide
  * in an alternate body field, and `partial` warns the user to open the full request and alerts voice mode.
  */
-export function fieldsFor(args: Record<string, unknown>, allFields = false): {
+export function fieldsFor(args: Record<string, unknown>, allFields = false, locale?: string): {
   fields: { label: string; value: string; source?: "server" | "argument" }[];
   body?: string;
   partial: boolean;
@@ -361,15 +367,15 @@ export function fieldsFor(args: Record<string, unknown>, allFields = false): {
   const fields: { label: string; value: string; source?: "server" | "argument" }[] = [
     ...critical.map(([k, v]) => ({ label: argumentLabel(k), value: plainValue(v), source: "argument" as const })),
     ...nestedCritical,
-    ...shownOther.map(([k, v]) => ({ label: argumentLabel(k), value: allFields ? plainValue(v) : cut(plainValue(v), FIELD_CHARS), source: "argument" as const })),
+    ...shownOther.map(([k, v]) => ({ label: argumentLabel(k), value: allFields ? plainValue(v) : cut(plainValue(v), FIELD_CHARS, locale), source: "argument" as const })),
   ];
 
   const hidden = other.length - shownOther.length;
   if (hidden > 0) {
-    fields.push({ label: "More", value: `${hidden} more ${hidden === 1 ? "setting" : "settings"} not shown here; see everything below.`, source: "server" });
+    fields.push({ label: message(locale, "connector.review.more"), value: message(locale, "connector.review.moreSettings", { count: hidden }), source: "server" });
   }
   if (nestedState.truncated) {
-    fields.push({ label: "Note", value: "Some deeply nested fields were truncated; review the complete details below.", source: "server" });
+    fields.push({ label: message(locale, "connector.review.note"), value: message(locale, "connector.review.truncated"), source: "server" });
   }
 
   let body: string | undefined;
@@ -388,7 +394,7 @@ export function fieldsFor(args: Record<string, unknown>, allFields = false): {
 
   return {
     fields: fields.map((f) => ({ label: f.label, value: showInvisible(f.value) })),
-    body: body === undefined ? undefined : showInvisible(cut(body, BODY_CHARS)),
+    body: body === undefined ? undefined : showInvisible(cut(body, BODY_CHARS, locale)),
     partial,
   };
 }
@@ -399,7 +405,7 @@ export function fieldsFor(args: Record<string, unknown>, allFields = false): {
  * Never shortened. Used where several actions share one card and there is no room for every
  * setting of each, so that who receives something is still on the card and not only in the raw text below.
  */
-export function criticalFieldsFor(args: Record<string, unknown>): { label: string; value: string }[] {
+export function criticalFieldsFor(args: Record<string, unknown>, locale?: string): { label: string; value: string }[] {
   const entries = Object.entries(args).filter(([, v]) => v !== null && v !== undefined && v !== "");
   const out: { label: string; value: string }[] = [];
   const nestedState = { truncated: false };
@@ -408,7 +414,7 @@ export function criticalFieldsFor(args: Record<string, unknown>): { label: strin
     else if (v && typeof v === "object" && !(isBodyKey(k) && typeof v === "string")) extractNestedCritical(v, k, out, nestedState);
   }
   if (nestedState.truncated) {
-    out.push({ label: "Note", value: "Some deeply nested fields were truncated; review the complete details below." });
+    out.push({ label: message(locale, "connector.review.note"), value: message(locale, "connector.review.truncated") });
   }
   return out.map((f) => ({ label: f.label, value: showInvisible(f.value) }));
 }
@@ -424,17 +430,18 @@ export interface SingleActionCardOptions {
   details?: unknown;
 }
 
-function actionDetails(opts: Omit<SingleActionCardOptions, "kind"> & { kind?: ActionKind }) {
-  const { fields, body, partial } = fieldsFor(opts.args, opts.kind === "send" || opts.kind === "share" || opts.kind === "delete");
+function actionDetails(opts: Omit<SingleActionCardOptions, "kind"> & { kind?: ActionKind }, locale?: string) {
+  const t = translator(locale);
+  const { fields, body, partial } = fieldsFor(opts.args, opts.kind === "send" || opts.kind === "share" || opts.kind === "delete", locale);
   const note = opts.lasting
-    ? [{ label: "Note", value: "This rule continues to run after this chat." }]
+    ? [{ label: t("connector.review.note"), value: t("connector.review.lasting") }]
     : [];
   return {
     app: opts.app,
     account: opts.account,
     fields: [
-      { label: "Action", value: opts.actionLabel },
-      ...(opts.account ? [{ label: "Account", value: opts.account }] : []),
+      { label: t("connector.review.action"), value: opts.actionLabel },
+      ...(opts.account ? [{ label: t("connector.review.account"), value: opts.account }] : []),
       ...fields,
       ...note,
     ],
@@ -444,24 +451,21 @@ function actionDetails(opts: Omit<SingleActionCardOptions, "kind"> & { kind?: Ac
   };
 }
 
-export function buildSingleActionCard(opts: SingleActionCardOptions): ApprovalRequest {
-  return { ...actionDetails(opts), kind: opts.kind, title: `${VERB[opts.kind]} with ${opts.targetName}?` };
+export function buildSingleActionCard(opts: SingleActionCardOptions, locale?: string): ApprovalRequest {
+  return { ...actionDetails(opts, locale), kind: opts.kind, title: message(locale, `connector.review.${opts.kind}`, { app: opts.targetName }) };
 }
 
 /** The provider operation reads. Consent is for the exact data sent to that destination. */
 export function buildReadDisclosure(opts: Omit<SingleActionCardOptions, "kind">, locale: string): ReadDisclosureRequest {
-  const card = actionDetails(opts);
-  const pt = locale === "pt-BR";
+  const card = actionDetails(opts, locale);
+  const t = translator(locale);
   return { ...card, kind: "read", reason: "read-disclosure", noAlways: true, oneTimeReason: "read-disclosure",
-    title: pt ? `Permitir que esta consulta envie estes dados para ${opts.targetName}?` : `Allow this lookup to send these details to ${opts.targetName}?`,
-    fields: [...card.fields, { label: pt ? "Motivo" : "Why asking", value: pt
-      ? "Os dados da consulta podem incluir informações de outra fonte."
-      : "The lookup arguments may include information from another source." }] };
+    title: t("connector.review.sendLookup", { app: opts.targetName }),
+    fields: [...card.fields, { label: t("connector.review.why"), value: t("connector.review.lookupWarning") }] };
 }
 
 /** Placement creates visibility for the entire destination folder's audience. */
 export function folderAudienceField(folder: string, locale: string) {
-  return locale === "pt-BR"
-    ? { label: "Quem poderá ver", value: `Qualquer pessoa com acesso de leitura à pasta “${folder}” poderá ler todo o conteúdo, inclusive anexos.` }
-    : { label: "Who can see this", value: `Anyone with read access to the folder “${folder}” can read the entire contents, including attachments.` };
+  const t = translator(locale);
+  return { label: t("connector.review.audience"), value: t("connector.review.folderAudience", { folder }) };
 }

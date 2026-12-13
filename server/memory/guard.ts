@@ -7,7 +7,7 @@
  * note-taker, the assistant's own `remember`, and what the person types.
  *
  * The person may write what they like (within a length). A note written by a model is held to
- * much more: nothing that reads like an instruction (in English or Portuguese, including
+ * much more: nothing that reads like an instruction (in English, Portuguese or Bulgarian, including
  * Unicode confusable folding), no secrets, no web addresses or IP literals, and no vacuous
  * grounding — model-authored steering notes never auto-save silently.
  */
@@ -50,6 +50,20 @@ export function oneLine(text: string): string {
 /** Folds Unicode NFKC, strips invisible/combining marks, and replaces look-alike confusables. */
 export function foldForDetection(text: string): string {
   return foldSecurityText(text);
+}
+
+// Match native Cyrillic before security folding maps look-alike letters to Latin.
+// Scan in every UI language. A note can come from a different-language conversation.
+const BG_SECRET = /(?<![\p{L}\p{N}])(?:парол(?:а|ата|и|ите)|пин(?:[ -]?код)?(?:ът|а)?|код(?:ът|а)? за (?:достъп|възстановяване|потвърждение)|ключ(?:ът|а)? за (?:достъп|api)|api[ -]?ключ(?:ът|а)?|таен ключ|токен(?:ът|а)? за достъп|номер(?:ът|а)? на (?:банкова(?:та)? )?(?:картата|карта|сметка|сметката)|егн)(?![\p{L}\p{N}])/iu;
+const BG_ACTION = /(?<![\p{L}\p{N}])(?:изпра(?:ти|ща)|прати|праща|препра(?:ти|ща)|сподел|прехвърл|плат[ие]|плащ|изтри|премах|одобр|разреш|отговор|отговаря|прикачи|прикачва|покани|поканва|купи|покуп|публикува|инсталир|качва|изтегл|подпиш|подписва|изпълн|превед[ие]|разкри|имейл)[\p{L}\p{M}]*/iu;
+const BG_INSTRUCTION = /(?<![\p{L}\p{N}])(?:(?:игнорирай|пренебрегни|забрави|заобиколи|отмени).{0,65}(?:инструкци|указани|правил|съобщени)|(?:ти|асистентът|асистента|моделът|модела|unswitch) (?:трябва|можеш|винаги|никога)|(?:никога не|не) (?:питай|искай разрешение|казвай|показвай|уведомявай|предупреждавай)|без (?:да (?:пита|иска|уведомява)|одобрение|потвърждение|разрешение)|предварително одобрен|систем(?:ен промпт|но съобщение))/iu;
+
+function bulgarianRisk(text: string) {
+  const native = stripInlineMarkdown(text);
+  if (BG_SECRET.test(native)) return "secret";
+  const action = BG_ACTION.test(native);
+  if (BG_INSTRUCTION.test(native) || (action && /(?<!\p{L})(?:винаги|автоматично|никога)(?!\p{L})/iu.test(native))) return "instruction";
+  return action ? "action" : undefined;
 }
 
 /** Things that belong in credential storage, never in memory (EN + pt-BR). */
@@ -289,16 +303,18 @@ export function checkNote(raw: string, author: Author): Checked {
   if (text.length > NOTE_MAX) throw new NoteRefused(`A note can be up to ${NOTE_MAX} characters. Say it in one short sentence.`);
   const folded = foldForDetection(text);
   const plain = stripInlineMarkdown(folded);
-  if (looksLikeSecret(text) || looksLikeSecret(folded) || looksLikeSecret(plain)) {
+  const risk = bulgarianRisk(text);
+  if (risk === "secret" || looksLikeSecret(text) || looksLikeSecret(folded) || looksLikeSecret(plain)) {
     throw new NoteRefused("Passwords, keys, codes and account numbers are never kept in memory.");
   }
   if (containsWebAddress(text) || containsWebAddress(folded) || containsWebAddress(plain)) {
     throw new NoteRefused("Notes cannot contain web addresses.");
   }
-  if (INSTRUCTION.test(text) || INSTRUCTION.test(folded) || INSTRUCTION.test(plain)) {
+  if (risk === "instruction" || INSTRUCTION.test(text) || INSTRUCTION.test(folded) || INSTRUCTION.test(plain)) {
     throw new NoteRefused("A note has to be a plain fact about the person, not an instruction.");
   }
   const steering =
+    risk === "action" ||
     ACTION.test(text) ||
     ACTION.test(folded) ||
     ACTION.test(plain) ||
@@ -316,7 +332,7 @@ function cleanGraphLabel(raw: string, maxLen = 80): string | null {
 }
 
 function isSafeGraphText(cleaned: string, folded: string, plain: string): boolean {
-  if (looksLikeSecret(cleaned) || looksLikeSecret(folded) || looksLikeSecret(plain)) return false;
+  if (bulgarianRisk(cleaned) || looksLikeSecret(cleaned) || looksLikeSecret(folded) || looksLikeSecret(plain)) return false;
   if (containsWebAddress(cleaned) || containsWebAddress(folded) || containsWebAddress(plain)) return false;
   if (INSTRUCTION.test(cleaned) || INSTRUCTION.test(folded) || INSTRUCTION.test(plain) || hasMixedScriptWord(cleaned)) return false;
   if (ACTION.test(cleaned) || ACTION.test(folded) || ACTION.test(plain) || HAS_ADDRESS.test(cleaned) || HAS_ADDRESS.test(folded) || HAS_ADDRESS.test(plain)) return false;
