@@ -17,6 +17,7 @@ describe("brand configuration and multilingual catalogs", () => {
     assert.equal(normalizeLocale("pt"), "pt-BR");
     assert.equal(normalizeLocale(" PT_br "), "pt-BR");
     assert.equal(normalizeLocale("pt-BR-x-test"), "pt-BR");
+    assert.equal(normalizeLocale("bg_BG"), "bg");
     assert.equal(normalizeLocale("und"), BRAND.defaultLocale);
 
     for (const { code } of SUPPORTED_LOCALES) {
@@ -39,6 +40,10 @@ describe("brand configuration and multilingual catalogs", () => {
     assert.equal(interpolate("Hello {name}, {unknown}", { name: "{unknown}", count: 3 }), "Hello {unknown}, {unknown}");
     assert.equal(translate("en", "projects.memoryCount", { count: 1 }), "1 memory");
     assert.equal(translate("pt-BR", "projects.memoryCount", { count: 2 }), "2 memórias");
+    assert.equal(translate("bg", "projects.chatCount", { count: 1 }), "1 чат");
+    assert.equal(translate("bg", "projects.chatCount", { count: 2 }), "2 чата");
+    assert.equal(message("bg", "timeout.steps", { count: 2 }), "Завършени са 2 стъпки");
+    assert.equal(resolveSkillCategory("Бележки и знания", "bg").categoryId, "notes");
     assert.equal(message("pt-BR", "connector.read.files", { count: 2, app: "Gmail" }), "Ler 2 arquivos de Gmail?");
     assert.equal(message("en", "timeout.steps", { count: 1 }), "1 step completed");
     assert.equal(resolveSkillCategory("Проектни бележки").categoryId, "custom:проектни-бележки");

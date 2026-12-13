@@ -68,7 +68,7 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
 - **Recommend built-in integrations before Computer Use:** Whenever a built-in connector (**Connections**) or built-in plugin (**Skills & Plugins** — including **Hosted Browser** for interactive or sign-in website browsing) exists for the requested app or task, recommend connecting or enabling it first instead of falling back to **Computer Use**, unless the user asks to operate an open desktop window directly or declines connecting. Reading public web pages, articles, or papers uses built-in **Website reading** without needing **Hosted Browser**; only direct the user to **Skills & Plugins → Hosted Browser** (rather than **Computer Use & Fast-Forward**) when interactive browsing, JS-only apps, or user-assisted sign-in / 2FA / CAPTCHA takeover is needed.
 - **Desktop control and Hosted Browser stay off in scheduled tasks:** **Computer Use and Fast-Forward** and **Hosted Browser** are always disabled in scheduled tasks because live interactive supervision requires a person present in chat.
 - **Host file restrictions stay enforced:** Scripts, executables, dotfiles, build or CI configs, tool settings, and agent instruction files belong inside sandboxed code execution, not in shared host folders or **Notes**.
-- **Voice approvals are always single-action:** Spoken **Yes** / **No** (or **Sim** / **Não** in Portuguese) decides only the current request and never saves a standing grant. Reusable permissions require clicking on screen or configuring **Connections** / **Settings**.
+- **Voice approvals are always single-action:** Spoken **Yes** / **No** (**Sim** / **Não** in Portuguese, **Да** / **Не** in Bulgarian) decides only the current request and never saves a standing grant. Reusable permissions require clicking on screen or configuring **Connections** / **Settings**.
 - **Keep secrets in the vault:** Never ask the user to save API keys, passwords, or tokens in **Memory** or plain notes; credentials belong only in **Settings** or **Connections**.
 
 ## Quick symptom → cause → fix guide
@@ -145,4 +145,4 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
 
 Load these reference files with `load_skill` whenever you need exact toggle defaults, permission matrices, or bilingual screen names:
 - `permissions-and-schedules.md` — Scheduled-task defaults (`Scheduled task access`), connected app permissions, built-in web connectors, chat model permissions, plugins, and file/note boundaries.
-- `settings-map.md` — Complete English and Portuguese (`pt-BR`) map of sidebar pages, **Connections**, **Skills & Plugins**, **Projects**, and all **Settings** sections.
+- `settings-map.md` — Sidebar pages and **Settings** sections in English, Brazilian Portuguese and Bulgarian, with details on **Connections**, **Skills & Plugins** and **Projects**.

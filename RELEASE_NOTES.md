@@ -1,5 +1,13 @@
 # Release Notes
 
+## v0.1.3
+
+- Choose **Български** in Setup or **Settings → Appearance → Language**. Bulgarian covers the interface, approval messages, all 60 built-in skills and all eight plugin listings. Thanks to the contributor of [PR #33](https://github.com/unswitch-agent/unswitch/pull/33).
+- Use **Да** or **Не** to answer a Bulgarian voice approval. Local playback uses an installed Bulgarian device voice when available. Otherwise the words stay on screen. Standard local podcasts still support English and Brazilian Portuguese.
+- Search skills and group custom categories in Cyrillic. Computer Use and memory checks now recognize common Bulgarian action and permission phrases.
+- Additional languages load on demand. Messages can use language-specific plural forms and shared setting labels. Plugin manifests discover translations automatically.
+- Contributors can [add a language](docs/extending.md#2-adding-a-new-language-locale) and run `npm run test:locales` without building the guest VM.
+
 ## v0.1.2
 
 - Install and update prebuilt releases without Git, the GitHub CLI, or a GitHub account. Unswitch verifies the release signature and the downloaded files locally.

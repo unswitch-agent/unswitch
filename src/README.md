@@ -7,7 +7,7 @@ The frontend is a React 19 + Vite + Tailwind CSS v4 single-page application desi
 | Folder | Responsibility |
 |---|---|
 | `design/` | Design tokens (`tokens.css`), reusable UI primitives (`ui.tsx`), error boundaries (`ErrorBoundary.tsx`), and iconography (`icons.tsx`) |
-| `locales/` | Typed translation catalogs (`en.ts` canonical registry + `pt-BR.ts` Brazilian Portuguese) |
+| `locales/` | Typed UI catalogs for English (`en.ts`, the key registry), Brazilian Portuguese (`pt-BR.ts`) and Bulgarian (`bg.ts`) |
 | `lib/` | API client (`api.ts`), Zustand app store (`store.ts`), SSE event stream (`events.ts`), i18n hooks (`i18n.ts`), locale-aware formatting (`format.ts`), namespaced storage (`storage.ts`), web/disclosure approval helpers (`webApproval.ts`, `disclosureDecision.ts`), and plugin UI slot registry (`pluginUi.tsx`) |
 | `app/` | Top-level router (`App.tsx`), sidebar shell (`Shell.tsx`), command palette (`CommandPalette.tsx`), chat menu (`ChatMenu.tsx`), toasts (`Toasts.tsx`), and plugin client registration (`plugins.ts`) |
 | `features/setup/` | First-run onboarding wizard with language switcher |

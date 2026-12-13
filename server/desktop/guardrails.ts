@@ -6,6 +6,16 @@ import desktopGuardrails from "../../shared/desktop-guardrails.json" with { type
 import { detectHostPlatform, type HostPlatform } from "../../shared/host-platform.ts";
 import { isLoopbackHost } from "../../shared/http-target.ts";
 import type { RuntimeMessage, RuntimeMessageKey } from "../../shared/messages.ts";
+import {
+  BLOCKED_MENU_PHRASES,
+  COMMITTING_CLICK_PHRASES,
+  CONSENT_PHRASES,
+  DESTRUCTIVE_PHRASES,
+  LOCALIZED_DESTRUCTIVE_PHRASES,
+  MENU_ACTIONS,
+} from "./action-phrases.ts";
+
+export { BLOCKED_MENU_PHRASES, COMMITTING_CLICK_PHRASES, CONSENT_PHRASES, DESTRUCTIVE_PHRASES, LOCALIZED_DESTRUCTIVE_PHRASES };
 
 /** Own app brand tokens derived dynamically from BRAND so renamed forks keep the own-window guard. */
 const BRAND_APP_NAMES: readonly string[] = [
@@ -38,180 +48,6 @@ export const DEFAULT_BLOCKED_APP_NAMES: readonly string[] = [
 ];
 
 const CROSS_PLATFORM_BLOCKED_APP_NAMES: readonly string[] = desktopGuardrails.crossPlatformBlockedAppNames;
-
-/** Exact 29 destructive phrases that ALWAYS trigger mandatory user confirmation (word-boundary matched). */
-export const DESTRUCTIVE_PHRASES: readonly string[] = [
-  "delete",
-  "remove",
-  "erase",
-  "send",
-  "pay",
-  "purchase",
-  "buy",
-  "empty trash",
-  "don't save",
-  "dont save",
-  "discard",
-  "uninstall",
-  "log out",
-  "sign out",
-  "shut down",
-  "restart",
-  "transfer",
-  "place order",
-  "move to trash",
-  "overwrite",
-  "reset",
-  "revoke",
-  "unsubscribe",
-  "wipe",
-  "force quit",
-  "submit",
-  "publish",
-  "deploy",
-  "merge",
-];
-
-/** Additional localized (pt-BR) destructive phrases matched alongside the core English set. */
-export const LOCALIZED_DESTRUCTIVE_PHRASES: readonly string[] = [
-  "excluir",
-  "apagar",
-  "remover",
-  "enviar",
-  "pagar",
-  "comprar",
-  "esvaziar lixeira",
-  "não salvar",
-  "descartar",
-  "desinstalar",
-  "sair",
-  "encerrar sessão",
-  "desligar",
-  "reiniciar",
-  "transferir",
-  "fazer pedido",
-  "mover para lixeira",
-  "sobrescrever",
-  "redefinir",
-  "revogar",
-  "cancelar assinatura",
-  "forçar encerramento",
-  "publicar",
-  "implantar",
-  "mesclar",
-];
-
-/** Additional committing-click phrases (EN + pt-BR) that also trigger mandatory confirmation. */
-export const COMMITTING_CLICK_PHRASES: readonly string[] = [
-  "post",
-  "reply",
-  "checkout",
-  "check out",
-  "order now",
-  "confirm order",
-  "complete order",
-  "complete purchase",
-  "download",
-  "wire",
-  "sign",
-  "tweet",
-  "comment",
-  "quit",
-  "sleep",
-  "lock screen",
-  // pt-BR equivalents
-  "postar",
-  "responder",
-  "finalizar compra",
-  "fechar pedido",
-  "pedir agora",
-  "confirmar pedido",
-  "concluir compra",
-  "concluir pedido",
-  "baixar",
-  "assinar",
-  "comentar",
-  "encerrar",
-  "repousar",
-  "bloquear tela",
-];
-
-/**
- * Menu-item equivalents of unconditionally blocked shortcuts (quit, sleep, lock screen, log out, shut down, restart).
- * Clicking these on a menu item (or invoking system-terminating actions) is blocked for safety.
- */
-export const BLOCKED_MENU_PHRASES: readonly string[] = [
-  "quit",
-  "force quit",
-  "sleep",
-  "lock screen",
-  "log out",
-  "sign out",
-  "shut down",
-  "restart",
-  "encerrar",
-  "forçar encerramento",
-  "repousar",
-  "bloquear tela",
-  "finalizar sessão",
-  "encerrar sessão",
-  "desligar",
-  "reiniciar",
-];
-
-const SYSTEM_BLOCKED_CLICK_PHRASES = new Set([
-  "force quit",
-  "lock screen",
-  "shut down",
-  "restart",
-  "forçar encerramento",
-  "bloquear tela",
-  "desligar",
-  "reiniciar",
-]);
-
-/**
- * Consent-style labels (word-boundary matched). A click or control change on one of these always
- * shows a card, because it is how a dialog, permission prompt or installer gets accepted.
- */
-export const CONSENT_PHRASES: readonly string[] = [
-  "yes",
-  "ok",
-  "allow",
-  "approve",
-  "accept",
-  "agree",
-  "confirm",
-  "continue",
-  "run",
-  "open",
-  "install",
-  "enable",
-  "turn on",
-  "grant",
-  "authorize",
-  "save",
-  "share",
-  "go ahead",
-  // pt-BR equivalents
-  "sim",
-  "permitir",
-  "aprovar",
-  "aceitar",
-  "concordar",
-  "confirmar",
-  "continuar",
-  "executar",
-  "abrir",
-  "instalar",
-  "ativar",
-  "ligar",
-  "conceder",
-  "autorizar",
-  "salvar",
-  "compartilhar",
-  "prosseguir",
-];
 
 /** Unconditionally rejected key combinations across all platforms that quit, lock, launch, or leave the approved window. */
 export const BLOCKED_KEY_COMBOS = new Set<string>([
@@ -365,7 +201,7 @@ export function cleanText(raw: string, maxChars = 2000): string {
     .slice(0, maxChars);
 }
 
-/** Checks if a UI label or action description matches one of the 29 destructive phrases. */
+/** Checks a UI label or action description for destructive and committing phrases across languages. */
 export function matchDestructivePhrase(label: string | undefined): string | null {
   if (!label) return null;
   const normalized = label.replace(/[\u2018\u2019]/g, "'");
@@ -398,9 +234,10 @@ export function matchBlockedMenuPhrase(label: string | undefined, role?: string)
   const isMenu = typeof role === "string" && /menu/i.test(role);
   for (const { phrase, re } of BLOCKED_MENU_REGEXES) {
     if (!re.test(normalized)) continue;
-    if (isMenu || SYSTEM_BLOCKED_CLICK_PHRASES.has(phrase)) return phrase;
-    if ((phrase === "quit" || phrase === "encerrar") && (lower === phrase || lower.startsWith(`${phrase} `))) return phrase;
-    if ((phrase === "sleep" || phrase === "repousar") && lower === phrase) return phrase;
+    const action = MENU_ACTIONS[phrase];
+    if (isMenu || action === "system") return phrase;
+    if (action === "quit" && (lower === phrase || lower.startsWith(`${phrase} `))) return phrase;
+    if (action === "exact" && lower === phrase) return phrase;
   }
   return null;
 }

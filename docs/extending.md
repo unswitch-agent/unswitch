@@ -10,6 +10,7 @@ All brand identity lives in one file: [`shared/brand.ts`](../shared/brand.ts).
 export const SUPPORTED_LOCALES = [
   { code: "en", label: "English", languageName: "English" },
   { code: "pt-BR", label: "Português (Brasil)", languageName: "Portuguese (Brazil)" },
+  { code: "bg", label: "Български", languageName: "Bulgarian" },
 ] as const;
 
 export const BRAND = {
@@ -28,6 +29,7 @@ export const BRAND = {
   copy: {
     en: { name: "Unswitch", tagline: "...", description: "...", assistantRole: "..." },
     "pt-BR": { name: "Unswitch", tagline: "...", description: "...", assistantRole: "..." },
+    bg: { name: "Unswitch", tagline: "...", description: "...", assistantRole: "..." },
   },
 } as const;
 ```
@@ -40,7 +42,7 @@ To fork and rebrand the harness:
 
 ## 2. Adding a New Language (Locale)
 
-Use the English `en.ts` files as the key lists and the corresponding `pt-BR.ts` files as complete translation examples. The steps below use Bulgarian (`bg`) as an example. Run these commands from the repository root after installing dependencies with `npm ci`.
+Use the English `en.ts` files as the key lists and the corresponding `pt-BR.ts` files as complete translation examples. Bulgarian (`bg`) also shows Cyrillic copy and local voice fallback. The steps below use French (`fr`) as an example. Run these commands from the repository root after installing dependencies with `npm ci`.
 
 | Command | What it checks |
 | --- | --- |
@@ -52,12 +54,12 @@ All three work without a guest build, reviewer binary, running app or connected 
 
 ### Translation checklist
 
-1. **Choose a canonical BCP 47 tag.** In [shared/brand.ts](../shared/brand.ts), add `{ code: "bg", label: "Български", languageName: "Bulgarian" }` to `SUPPORTED_LOCALES` and provide all four fields of `BRAND.copy.bg`. Use the language's own name for the menu and its English name for assistant instructions. The `Locale` type, settings, Setup and normalization follow this list. Exact tags win, then parent tags, then the first registered variant of the same language, then English.
-2. **Translate runtime messages.** Copy the Portuguese files to `shared/locales/connectors/bg.ts`, `shared/locales/plugins/bg.ts` and `shared/locales/bg.ts`. Rename the exported `ptBR` constants to `bg` and update imports to use the new files. Keep the type checks against English. The top-level file includes shared labels, skill categories, model descriptions, speech text and starter notes. Keep the two starter filenames distinct, with a single filename ending in `.md` for each.
-3. **Register the runtime and shared labels.** In [shared/messages.ts](../shared/messages.ts), import `{ bg, labels as bgLabels }` from `./locales/bg.ts`. Add `bg` to `RUNTIME_CATALOGS` and `bg: bgLabels` to `LABELS`. The browser only needs the shared labels from this file.
-4. **Translate the interface.** Copy [src/locales/pt-BR.ts](../src/locales/pt-BR.ts) to `src/locales/bg.ts`. Import `labels as runtime` from `../../shared/locales/bg.ts`, export `bg` and retain `satisfies Messages`. Keep the existing `runtime[...]` references. Register `bg: async () => (await import("./bg.ts")).bg` in [src/locales/index.ts](../src/locales/index.ts). The browser fetches this catalog when selected.
-5. **Translate the built-in skill and plugin listings.** Add `locales/bg.json` alongside every `skills/<id>/SKILL.md` and `plugins/<id>/manifest.ts`, including `skills/unswitch-guide`. Start with the Portuguese overlays. Translate names, descriptions, categories, tags, details, examples and other display fields. Keep IDs and tool names stable. Use the same category labels as `category.*` in the runtime catalog. All built-in manifests discover JSON files at startup. Restart the server to pick up new files. See the [skill](../skills/README.md) and [plugin](../plugins/README.md) formats.
-6. **Check voice and help.** Keep Yes, No and each voice action distinct where they represent different decisions, and use one word for each. Test a spoken approval and rejection, the full on-screen review, sample playback and resuming after sign-in. Update [the guide](../skills/unswitch-guide/references/settings-map.md) with the translated navigation and Settings labels. Review language-specific memory and desktop safety vocabulary separately in `server/memory/guard.ts`, `server/desktop/guardrails.ts` and `plugins/fastforward/desktop-review.ts`. Translations alone do not extend those rules.
+1. **Choose a canonical BCP 47 tag.** In [shared/brand.ts](../shared/brand.ts), add `{ code: "fr", label: "Français", languageName: "French" }` to `SUPPORTED_LOCALES` and provide all four fields of `BRAND.copy.fr`. Use the language's own name for the menu and its English name for assistant instructions. The `Locale` type, settings, Setup and normalization follow this list. Exact tags win, then parent tags, then the first registered variant of the same language, then English.
+2. **Translate runtime messages.** Copy the Portuguese files to `shared/locales/connectors/fr.ts`, `shared/locales/plugins/fr.ts` and `shared/locales/fr.ts`. Rename the exported `ptBR` constants to `fr` and update imports to use the new files. Keep the type checks against English. The top-level file includes shared labels, skill categories, model descriptions, speech text and starter notes. Keep the two starter filenames distinct, with a single filename ending in `.md` for each.
+3. **Register the runtime and shared labels.** In [shared/messages.ts](../shared/messages.ts), import `{ fr, labels as frLabels }` from `./locales/fr.ts`. Add `fr` to `RUNTIME_CATALOGS` and `fr: frLabels` to `LABELS`. The browser only needs the shared labels from this file.
+4. **Translate the interface.** Copy [src/locales/pt-BR.ts](../src/locales/pt-BR.ts) to `src/locales/fr.ts`. Import `labels as runtime` from `../../shared/locales/fr.ts`, export `fr` and retain `satisfies Messages`. Keep the existing `runtime[...]` references. Register `fr: async () => (await import("./fr.ts")).fr` in [src/locales/index.ts](../src/locales/index.ts). The browser fetches this catalog when selected.
+5. **Translate the built-in skill and plugin listings.** Add `locales/fr.json` alongside every `skills/<id>/SKILL.md` and `plugins/<id>/manifest.ts`, including `skills/unswitch-guide`. Start with the Portuguese overlays. Translate names, descriptions, categories, tags, details, examples and other display fields. Keep IDs and tool names stable. Use the same category labels as `category.*` in the runtime catalog. All built-in manifests discover JSON files at startup. Restart the server to pick up new files. See the [skill](../skills/README.md) and [plugin](../plugins/README.md) formats.
+6. **Check voice and help.** Keep Yes, No and each voice action distinct where they represent different decisions, and use one word for each. Test a spoken approval and rejection, the full on-screen review, sample playback and resuming after sign-in. Update [the guide](../skills/unswitch-guide/references/settings-map.md) with the translated navigation and Settings labels. Review language-specific memory and desktop safety vocabulary in `server/memory/guard.ts`, `server/desktop/action-phrases.ts` and `server/desktop/guardrails.ts`. Exercise the phrases in `tests/memory-guard.test.ts` and `tests/fastforward-plugin.test.ts`. Translations alone do not extend those rules.
 7. **Validate and preview.** Run the three commands above. Switch languages in Setup and Settings → Appearance, reload, and check a short and long approval, skill search, plugins, schedules and count messages on desktop and a narrow phone with the keyboard open. Run the [full contributor checks](../CONTRIBUTING.md) before merging.
 
 The catalog and voice tests iterate over the registry. Adding interface copy requires no edits to `shared/skill-categories.ts`, `shared/voice.ts`, `server/voice/engine.ts`, `plugins/podcast/local.ts`, plugin manifests, the audit or test dictionaries. Verify the selected language with Whisper before relying on speech input. Bundled Kokoro and standard podcast voices currently support English and Brazilian Portuguese. For other languages, local reply and approval playback uses a matching offline device voice when available or keeps the text on screen. Adding a bundled voice separately requires the engine's pinned voice assets, pronunciation support, podcast language validation and voice tests.
@@ -80,7 +82,7 @@ Use `{askFirst}`, `{alwaysTrust}`, `{alwaysInMind}`, `{off}` and `{brand}` for s
 
 ### Main website
 
-The separate `unswitch-web` checkout has its own language list. Follow **Adding a language** in its README. Copy `public/index.html` to `public/bg/index.html`, set `lang` and `og:locale`, translate the page and its `site-text`, and add video copy in `public/assets/js/videos.js`. Run `npm run sync-locales` there to refresh menus, alternate links, metadata, 404 links and the sitemap. Run `npm run check` and preview the site with `npm run dev`.
+The separate `unswitch-web` checkout has its own language list. Follow **Adding a language** in its README. Copy `public/index.html` to `public/fr/index.html`, set `lang` and `og:locale`, translate the page and its `site-text`, and add video copy in `public/assets/js/videos.js`. Run `npm run sync-locales` there to refresh menus, alternate links, metadata, 404 links and the sitemap. Run `npm run check` and preview the site with `npm run dev`.
 
 ## 3. Adding a Declarative Skill (Zero Code)
 

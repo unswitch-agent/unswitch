@@ -5,6 +5,7 @@ import type { ActionKind } from "../../shared/types.ts";
 import { INVISIBLE } from "../../server/connectors/review-card.ts";
 import { abortableDelay } from "../../server/core/delay.ts";
 import type { Review, ToolImageBlock } from "../../server/core/tools.ts";
+import { DELETE_PHRASES } from "../../server/desktop/action-phrases.ts";
 import { type ADResult, confirmResultTarget, DesktopSessionManager, type DesktopTarget, type WindowBounds } from "./core/agent-desktop.ts";
 import {
   cleanText,
@@ -17,36 +18,6 @@ import { observerBridge, type RedactedCapture } from "./observer-bridge.ts";
 import { type FastForwardSettings } from "./settings.ts";
 
 export const OWN_PORTS: readonly number[] = ownPorts();
-
-const DELETE_PHRASES = new Set([
-  "delete",
-  "remove",
-  "erase",
-  "empty trash",
-  "don't save",
-  "dont save",
-  "discard",
-  "uninstall",
-  "move to trash",
-  "overwrite",
-  "reset",
-  "revoke",
-  "wipe",
-  "force quit",
-  // Localized (pt-BR) destructive delete-class phrases
-  "excluir",
-  "apagar",
-  "remover",
-  "esvaziar lixeira",
-  "não salvar",
-  "descartar",
-  "desinstalar",
-  "mover para lixeira",
-  "sobrescrever",
-  "redefinir",
-  "revogar",
-  "forçar encerramento",
-]);
 
 export function inferActionKind(destructivePhrase: string | null | undefined, fallback: ActionKind = "write"): ActionKind {
   if (!destructivePhrase) return fallback;

@@ -78,10 +78,10 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
   const { useApp } = await import("../src/lib/store.ts");
   const { api } = await import("../src/lib/api.ts");
 
-  let capture, transcript, transcriptions = 0;
-  const deviceSpoken = [], played = [];
+  let capture, transcript;
+  const transcriptions = [], deviceSpoken = [], played = [];
   window.speechSynthesis = Object.assign(new EventTarget(), {
-    getVoices: () => ["en-US", "pt-BR"].map(lang => ({ lang, localService: true })),
+    getVoices: () => ["en-US", "pt-BR", "bg-BG"].map(lang => ({ lang, localService: true })),
     speak(utterance) { deviceSpoken.push([utterance.lang, utterance.text]); setTimeout(() => utterance.onend?.(), 20); },
     cancel() {},
   });
@@ -146,7 +146,7 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
     }
     if (url.startsWith("/api/voice/transcribe")) {
       const text = transcript;
-      transcriptions++;
+      transcriptions.push({ method: options.method, language: new URL(url, window.location.href).searchParams.get("language") });
       if (recognitionGate) await recognitionGate;
       return Response.json({ text });
     }
@@ -249,7 +249,7 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
   let release;
   recognitionGate = new Promise(resolve => { release = resolve; });
   await say("Sim!");
-  await waitFor(() => transcriptions === 4);
+  await waitFor(() => transcriptions.length === 4);
   const third = { ...second, id: "third" };
   await act(async () => { display(third); });
   await act(async () => { recognitionGate = undefined; release(); });
@@ -264,9 +264,9 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
   audioGate = new Promise(resolve => { releaseAudio = resolve; });
   const fourth = { ...second, id: "fourth" };
   await act(async () => display(fourth));
-  const beforeEcho = transcriptions;
+  const beforeEcho = transcriptions.length;
   await say("Sim");
-  assert.equal(transcriptions, beforeEcho);
+  assert.equal(transcriptions.length, beforeEcho);
   failDecision = true;
   await act(async () => button("Não").click());
   assert.deepEqual(decisions[2], { id: chatId, partId: "fourth", decision: "deny", via: "click" });
@@ -431,6 +431,54 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
     await waitFor(() => spoken.at(-1) === final);
     assert.equal(deviceSpoken.length, 0, "no browser SpeechSynthesis fallback should fire when Kokoro is active");
   }
+  await t.test("Bulgarian approvals use the local device voice, recognize Да and Не, and resume the same chat", async () => {
+    const { translate } = await import("../src/locales/index.ts");
+    const yourTurn = () => dialog().textContent.includes(translate("bg", "voice.yourTurn"));
+    const question = "Създаване на тази планирана задача?";
+    const commands = "Кажете „Да“ или „Не“.";
+    const remoteSpeech = spoken.length;
+    await act(async () => state.set({ settings: { ...useApp.getState().settings, locale: "bg" } }));
+    await waitFor(yourTurn);
+    for (const [request, answer, decision, final] of [
+      ["Напомняй ми да чета сутрин.", "Да!", "approve", "Създадох задачата."],
+      ["Напомняй ми да чета вечер.", "Не.", "deny", "Отказах създаването на задачата."],
+    ]) {
+      const part = { ...card, id: "bg-" + decision, app: "schedules", kind: "write", title: request };
+      await act(async () => state.set({ send: async (id, text) => {
+        assert.deepEqual([id, text], [chatId, request]);
+        display(part);
+        return chatId;
+      } }));
+      const local = deviceSpoken.length;
+      await say(request, 700);
+      await waitFor(() => dialog().textContent.includes(translate("bg", "voice.approval.listening")));
+      assert.ok(button("Да") && button("Не"));
+      for (const text of [question, commands, part.fields[0].value, part.body.trim(), part.details]) {
+        assert.ok(dialog().textContent.includes(text));
+      }
+      const prompt = ["bg-BG", question + " " + commands];
+      assert.deepEqual(deviceSpoken.slice(local), [prompt], "only the approval prompt is spoken, never the private payload");
+      const expectedSpeech = [prompt];
+      if (decision === "deny") {
+        const beforeRetry = decisions.length;
+        await say("Най."); // A possible Whisper mishearing of a short Не.
+        await waitFor(() => deviceSpoken.length === local + 2 && dialog().textContent.includes(translate("bg", "voice.approval.listening")));
+        assert.equal(decisions.length, beforeRetry);
+        expectedSpeech.push(["bg-BG", commands]);
+        assert.deepEqual(deviceSpoken.slice(local), expectedSpeech);
+      }
+      const beforeAnswer = transcriptions.length;
+      await say(answer);
+      await waitFor(() => decisions.at(-1)?.partId === part.id);
+      assert.deepEqual(transcriptions.slice(beforeAnswer), [{ method: "POST", language: "bg" }]);
+      assert.deepEqual(decisions.at(-1), { id: chatId, partId: part.id, decision, via: "voice" });
+      await act(async () => display(part, final));
+      await waitFor(yourTurn);
+      assert.deepEqual(deviceSpoken.slice(local), [...expectedSpeech, ["bg-BG", final]]);
+      assert.equal(spoken.length, remoteSpeech, "Bulgarian playback stays on device when Kokoro has no matching voice");
+      assert.equal(useApp.getState().voiceFor, chatId);
+    }
+  });
   await import("../plugins/fastforward/client.tsx");
   const { useFastForward } = await import("../plugins/fastforward/client-state.tsx");
   const { dispatchPluginEvent } = await import("../src/lib/pluginEvents.ts");
