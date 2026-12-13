@@ -1,4 +1,5 @@
 // Structured Playwright tools for Gate 1 Hosted Browser.
+import { translator } from "../../shared/messages.ts";
 import { arr, bool, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { httpTarget } from "../../shared/http-target.ts";
 import type { BrowserElementRef, BrowserSessionSnapshot } from "../../server/broker/browser-authority.ts";
@@ -103,7 +104,7 @@ export function browserTools(): ToolSpec[] {
       outboundDisclosure: (args, ctx) => {
         const checked = validateBrowserOpenUrl(args.url);
         const url = checked.ok ? checked.url : new URL("https://invalid.example");
-        const pt = user(ctx.userId).settings.locale === "pt-BR";
+        const t = translator(user(ctx.userId).settings.locale);
         return {
           destination: url.origin,
           outgoing: { url: url.href },
@@ -113,7 +114,7 @@ export function browserTools(): ToolSpec[] {
             noAlways: true,
             oneTimeReason: "browser-origin-navigation",
             browserSession: checked.ok ? sessionOffer(ctx, url.origin, browserBridge.getSnapshotForChat(ctx.chatId), true) : undefined,
-            title: pt ? `Abrir ${url.hostname} no navegador isolado` : `Open ${url.hostname} in Hosted Browser`,
+            title: t("plugin.browser.open", { host: url.hostname }),
             fields: [{ label: "URL", value: showInvisible(url.href), source: "server" }],
             details: url.href,
           },
@@ -263,7 +264,7 @@ export function browserTools(): ToolSpec[] {
         let origin = "hosted-browser";
         try { origin = new URL(currentUrl).origin; } catch { /* Blank page. */ }
         const text = typeof args.text === "string" ? args.text : "";
-        const pt = user(ctx.userId).settings.locale === "pt-BR";
+        const t = translator(user(ctx.userId).settings.locale);
         return {
           destination: origin,
           outgoing: { url: currentUrl, text },
@@ -273,8 +274,8 @@ export function browserTools(): ToolSpec[] {
             noAlways: true,
             oneTimeReason: "browser-committing-action",
             browserSession: sessionOffer(ctx, origin, snap),
-            title: pt ? `Digitar texto em ${hostLabel(currentUrl)}` : `Type text on ${hostLabel(currentUrl)}`,
-            fields: [{ label: pt ? "Página" : "Page", value: currentUrl, source: "server" }],
+            title: t("plugin.browser.typeOn", { host: hostLabel(currentUrl) }),
+            fields: [{ label: t("plugin.browser.page"), value: currentUrl, source: "server" }],
             body: showInvisible(text),
           },
         };
@@ -436,7 +437,7 @@ export function browserTools(): ToolSpec[] {
       dispatchPolicyKey: permissionKey,
       running: () => "Waiting for user control in hosted browser",
       review: (args, ctx) => {
-        const pt = user(ctx.userId).settings.locale === "pt-BR";
+        const t = translator(user(ctx.userId).settings.locale);
         const snap = browserBridge.getSnapshotForChat(ctx.chatId);
         if (snap && allowedForSession(ctx, snap, httpTarget(snap.currentUrl)?.origin ?? "")) return { outcome: "allow" };
         const reason = typeof args.reason === "string" && args.reason.trim() ? args.reason.trim().slice(0, 200) : "";
@@ -447,14 +448,12 @@ export function browserTools(): ToolSpec[] {
             app: "browser",
             noAlways: true,
             oneTimeReason: "browser-takeover",
-            title: pt ? "Assumir controle do navegador isolado" : "Take control of Hosted Browser",
+            title: t("plugin.browser.takeOver"),
             fields: [
-              ...(reason ? [{ label: pt ? "Motivo" : "Reason", value: showInvisible(reason), source: "server" as const }] : []),
+              ...(reason ? [{ label: t("plugin.browser.reason"), value: showInvisible(reason), source: "server" as const }] : []),
               {
-                label: pt ? "Privacidade" : "Privacy note",
-                value: pt
-                  ? "O assistente pausa enquanto você controla a página. Seus dados manuais vão para a VM descartável."
-                  : "The assistant pauses while you control the page. Manual input goes to the disposable VM.",
+                label: t("plugin.browser.privacyNote"),
+                value: t("plugin.browser.privacyDetails"),
                 source: "server",
               },
             ],

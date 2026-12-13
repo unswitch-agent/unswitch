@@ -1,6 +1,6 @@
+import { message as runtimeMessage, translator, type RuntimeMessageKey } from "../../shared/messages.ts";
 import { browserSessionChoice, type BrowserSessionGrant } from "../../shared/browser-navigation.ts";
 import { changeBrowserSite } from "../store/browser-sites.ts";
-import { brandCopy } from "../../shared/brand.ts";
 import { isLocalOnlyProvider } from "../core/providers.ts";
 import { desktopModelConsent, setHealthReadPolicies } from "../connectors/health-consent.ts";
 import { composioDisclosureBinding, isComposioDisclosureTrusted, setComposioDisclosurePolicies } from "../connectors/composio/policy.ts";
@@ -64,40 +64,36 @@ function withReviewedTarget(ctx: ToolContext, target: string): ToolContext {
   return Object.defineProperties({ reviewedTarget: target }, Object.getOwnPropertyDescriptors(ctx)) as ToolContext;
 }
 
-function formatDisclosureCategories(categories: readonly ModelDisclosureCategory[], pt: boolean): string {
-  const labels: Record<ModelDisclosureCategory, [string, string]> = {
-    memory: ["saved memory & instructions", "memória salva e instruções"],
-    tools: ["connected apps & MCP tools", "aplicativos conectados e ferramentas MCP"],
-    files: ["local files & notes", "arquivos locais e notas"],
-  };
-  return categories.map((c) => labels[c][pt ? 1 : 0]).join(pt ? " e " : " and ");
+function formatDisclosureCategories(categories: readonly ModelDisclosureCategory[], locale: string): string {
+  const t = translator(locale);
+  return new Intl.ListFormat(locale).format(categories.map(c => t(`disclosure.category.${c}`)));
 }
 
-function formatPrivateSources(sources: ReadonlySet<string>, pt: boolean): string {
-  const names: Record<string, [string, string]> = {
-    memory: ["Saved memory", "Memória salva"],
-    personalization: ["Personal instructions", "Instruções pessoais"],
-    "local-files": ["Local files", "Arquivos locais"],
-    notes: ["Notes", "Notas"],
-    attachment: ["Attachments", "Anexos"],
-    read_chat_file: ["Attachments", "Anexos"],
-    search_tool_output: ["Earlier tool outputs", "Saídas anteriores de ferramentas"],
-    search_chats: ["Earlier chats", "Conversas anteriores"],
-    composio: ["Connected apps", "Aplicativos conectados"],
-    connector_catalog: ["Connected apps", "Aplicativos conectados"],
-    "older-chat": ["Earlier messages in this chat", "Mensagens anteriores desta conversa"],
-    "scheduled-task": ["Scheduled task context", "Contexto da tarefa agendada"],
-    project: ["Project instructions", "Instruções do projeto"],
-    "connected-tools": ["Connected apps and tools", "Aplicativos e ferramentas"],
-    desktop: ["Desktop windows", "Janelas do computador"],
-    browser: ["Hosted browser", "Navegador isolado"],
+function formatPrivateSources(sources: ReadonlySet<string>, locale: string): string {
+  const names: Record<string, RuntimeMessageKey> = {
+    memory: "disclosure.source.memory",
+    personalization: "disclosure.source.personalization",
+    "local-files": "disclosure.source.local-files",
+    notes: "disclosure.source.notes",
+    attachment: "disclosure.source.attachment",
+    read_chat_file: "disclosure.source.attachment",
+    search_tool_output: "disclosure.source.search_tool_output",
+    search_chats: "disclosure.source.search_chats",
+    composio: "disclosure.source.composio",
+    connector_catalog: "disclosure.source.composio",
+    "older-chat": "disclosure.source.older-chat",
+    "scheduled-task": "disclosure.source.scheduled-task",
+    project: "disclosure.source.project",
+    "connected-tools": "disclosure.source.connected-tools",
+    desktop: "disclosure.source.desktop",
+    browser: "disclosure.source.browser",
   };
   const labels: string[] = [];
   for (const raw of sources) {
     const key = raw.trim();
     if (!key) continue;
-    const mapped = names[key];
-    const label = mapped ? mapped[pt ? 1 : 0] : key.startsWith("mcp:") ? key.slice(4) : key;
+    const mapped = Object.hasOwn(names, key) ? names[key] : undefined;
+    const label = mapped ? runtimeMessage(locale, mapped) : key.startsWith("mcp:") ? key.slice(4) : key;
     if (!labels.includes(label)) labels.push(label);
   }
   return labels.join(", ");
@@ -446,7 +442,7 @@ export class RunSession {
 
   assertHistoryCurrent(): void {
     if (!this.historyCurrent()) {
-      throw new Error(this.state.settings.locale === "pt-BR" ? "O contexto mudou. Tente novamente." : "The chat context changed. Please retry.");
+      throw new Error(runtimeMessage(this.state.settings.locale, "chat.changed"));
     }
   }
 
@@ -999,20 +995,20 @@ export class RunSession {
       return `${reason} Do not retry. Tell the user what you could not do.`;
     }
     if (conn && conn.state !== "ready") {
-      const pt = this.state.settings.locale === "pt-BR";
+      const t = translator(this.state.settings.locale);
       if (this.unattended) {
-        const title = pt ? `Conectar ${conn.name}` : `Connect ${conn.name}`;
+        const title = t("chat.connect", { name: conn.name });
         return this.stopForApproval(callId, { title, app: conn.app, account: conn.account, fields: [] });
       }
       if (++this.cardsShown > MAX_CARDS_PER_TURN) {
-        this.setStep(callId, { status: "blocked", summary: pt ? "Muitos pedidos de revisão" : "Too many review requests" });
+        this.setStep(callId, { status: "blocked", summary: t("chat.tooManyReviews") });
         return "This turn has shown too many approval or connection requests. Stop and let the user decide how to continue.";
       }
       const connName = conn.name;
       const reason =
         conn.state === "needs-setup"
-          ? (pt ? `Para fazer isso, preciso de acesso a ${connName}. Ele ainda não está conectado.` : `To do this I need access to ${connName}. It is not connected yet.`)
-          : (pt ? `${connName} precisa ser reconectado antes de continuar.` : `${connName} needs to be reconnected before I can continue.`);
+          ? t("chat.access", { connName })
+          : t("chat.reconnect", { connName });
       const card: ConnectPart = { type: "connect", id: newId("part"), app: conn.app, reason, status: "pending" };
       this.addPart(this.current, card);
       this.setStep(callId, { status: "waiting" });
@@ -1183,8 +1179,8 @@ export class RunSession {
         : {
             app, account, kind: "send",
             ...(trustTarget ? { noAlways: false, disclosureTrustTarget: trustTarget } : {}),
-            title: this.state.settings.locale === "pt-BR" ? `Enviar dados sensíveis para ${targetName}?` : `Send sensitive data to ${targetName}?`,
-            fields: [{ label: this.state.settings.locale === "pt-BR" ? "Ferramenta" : "Tool", value: spec.label }], ...jsonDetails(details),
+            title: runtimeMessage(this.state.settings.locale, "disclosure.sendSensitive", { targetName }),
+            fields: [{ label: runtimeMessage(this.state.settings.locale, "label.tool"), value: spec.label }], ...jsonDetails(details),
           };
     }
     const card = connectorReview ?? sensitiveCard;
@@ -1195,7 +1191,7 @@ export class RunSession {
     const provenance = effect ? this.disclosureProvenance() : undefined;
     let staged: { id: string; details: string; automatic: boolean; risk: Exposure; expires?: number } | undefined;
     if (effect) {
-      const pt = this.state.settings.locale === "pt-BR";
+      const t = translator(this.state.settings.locale);
       const wasAllowedByScope = review.outcome === "allow";
       const input = { operation: spec.name, destination: effect.destination, outgoing: effect.outgoing,
         intent: this.userText, sources: [...this.privateSources], recentPrivateResult: this.recentPrivateResult };
@@ -1238,8 +1234,8 @@ export class RunSession {
                 kind: "web" as const,
                 connector: spec.name as "web_search" | "web_fetch",
                 label: spec.name === "web_search"
-                  ? (pt ? "Pesquisa na web" : "Web search")
-                  : (pt ? "Ler página da web" : "Read web page"),
+                  ? t("web.search")
+                  : t("web.read"),
               },
             },
           }
@@ -1304,9 +1300,9 @@ export class RunSession {
       }
       review = restrictDisclosureTrust(review, flagged);
       if (staged && !staged.automatic && review.outcome === "allow") review = { outcome: "ask", request: effectiveEffect.card };
-      review = applyDisclosureReview(review, effectiveEffect, risk, pt);
+      review = applyDisclosureReview(review, effectiveEffect, risk, this.state.settings.locale);
       if (transfers.length > 1 && flagged.size && review.outcome === "ask") {
-        review.request.fields.push({ label: pt ? "Destino dos dados" : "Data destination", value: [...flagged].join(", ") });
+        review.request.fields.push({ label: t("label.dataDestination"), value: [...flagged].join(", ") });
       }
     }
     if (scheduledAccessChanged() || policyAtReview !== this.providerPolicyBinding(spec, args, context)) {
@@ -1602,8 +1598,8 @@ export class RunSession {
     standaloneId?: string,
   ): Promise<string | null> {
     const revision = this.disclosureProvenance();
-    const pt = this.state.settings.locale === "pt-BR";
-    const changedMessage = pt ? "O contexto mudou. O envio ao modelo foi interrompido." : "The context changed. The transfer to the model was stopped.";
+    const t = translator(this.state.settings.locale);
+    const changedMessage = t("disclosure.stopped");
     const contextChanged = () =>
       this.stopped || signal?.aborted || !this.isLive() || !this.promptCurrent() || this.initialModelSelection !== this.selectedModelKey() || revision !== this.disclosureProvenance();
     // Strictly offline local models never leave the device; check live context/selection only
@@ -1634,7 +1630,7 @@ export class RunSession {
     if (decision.changed || policyChanged() || this.initialModelSelection !== this.selectedModelKey()) return changedMessage;
     const { risk, missing } = decision;
     if (decision.needsReview) {
-      const sourceLabels = formatPrivateSources(new Set(effectiveSources), pt);
+      const sourceLabels = formatPrivateSources(new Set(effectiveSources), this.state.settings.locale);
       // Each button changes exactly one kind of permission. A category grant never
       // changes the independent sensitive-data preference.
       const remember: ModelDisclosureCategory[] | "sensitive" | undefined =
@@ -1645,31 +1641,24 @@ export class RunSession {
         noAlways: true,
         oneTimeReason: "high-risk-disclosure",
         account: destination,
-        title: pt ? "Enviar este contexto privado ao modelo selecionado?" : "Send this private context to the selected model?",
+        title: t("disclosure.sendPrivate"),
         fields: [
-          { label: pt ? "Destino" : "Destination", value: destination },
-          ...(toolName ? [{ label: pt ? "Ferramenta" : "Tool", value: toolName }] : []),
-          ...(sourceLabels ? [{ label: pt ? "Inclui" : "Includes", value: sourceLabels }] : []),
+          { label: t("label.destination"), value: destination },
+          ...(toolName ? [{ label: t("label.tool"), value: toolName }] : []),
+          ...(sourceLabels ? [{ label: t("label.includes"), value: sourceLabels }] : []),
         ],
         details: reviewJson(outgoing),
       };
-      const review = applyDisclosureReview({ outcome: "ask", request: card }, { card, destination, outgoing }, risk, pt);
+      const review = applyDisclosureReview({ outcome: "ask", request: card }, { card, destination, outgoing }, risk, this.state.settings.locale);
       if (review.outcome !== "ask") return "Could not review the model input.";
-      const rememberLabel = pt ? "Não perguntar novamente" : "Don’t ask again";
+      const rememberLabel = t("disclosure.remember");
       if (remember === "sensitive") {
-        review.request.fields.push({ label: rememberLabel, value: pt
-          ? "Sempre confiar no modelo de conversa escolhido e pular verificações de dados sensíveis para categorias já permitidas."
-          : "Always trust your chosen chat model and skip sensitive-data checks for data categories you already allow." });
+        review.request.fields.push({ label: rememberLabel, value: t("disclosure.rememberTrust") });
       } else if (remember) {
-        const scope = formatDisclosureCategories(remember, pt);
-        review.request.fields.push({ label: rememberLabel, value: pt
-          ? `Sempre permitir enviar ${scope} para o modelo de conversa escolhido. Dados sensíveis continuam exigindo revisão.`
-          : `Always allow sending ${scope} to your chosen chat model. Sensitive data still requires review.` });
+        const scope = formatDisclosureCategories(remember, this.state.settings.locale);
+        review.request.fields.push({ label: rememberLabel, value: t("disclosure.rememberAllow", { scope }) });
       } else if (decision.unknown) {
-        const appName = brandCopy(pt ? "pt-BR" : "en").name;
-        review.request.fields.push({ label: pt ? "Aprovação única" : "One-time approval", value: pt
-          ? `O ${appName} não conseguiu identificar a categoria de todos os dados. Revise este envio individualmente.`
-          : `${appName} could not identify a category for all of this data. Review this transfer individually.` });
+        review.request.fields.push({ label: t("disclosure.once"), value: t("disclosure.noCategory") });
       }
       const blocked = await this.ask(newId("model"), { name: "model_input", app: "model-provider",
         onAlways: () => {
@@ -1687,9 +1676,7 @@ export class RunSession {
   }
 
   private stopForApproval(callId: string, approval: ScheduleApproval): string {
-    const message = this.state.settings.locale === "pt-BR"
-      ? `A tarefa parou porque “${approval.title}” precisa da sua aprovação.`
-      : `This task stopped because “${approval.title}” needs your approval.`;
+    const message = runtimeMessage(this.state.settings.locale, "schedule.stopped", { title: approval.title });
     this.stoppedFor = approval;
     this.current.stoppedFor = approval;
     this.setStep(callId, { status: "blocked", summary: message });
@@ -1795,23 +1782,23 @@ export class RunSession {
       status: "pending",
     };
     if (this.unattended) {
-      const pt = this.state.settings.locale === "pt-BR";
+      const t = translator(this.state.settings.locale);
       const stopReason =
         card.reason === "read-disclosure"
-          ? (pt ? "Esta leitura envia dados a outro destino e exige sua revisão." : "This lookup sends data to another destination and requires your review.")
+          ? t("approval.lookup")
           : card.reason === "unverified-tool"
-            ? (pt ? "Esta ferramenta não verificada exige aprovação individual." : "This unverified tool requires individual approval.")
+            ? t("approval.unverified")
             : card.app === "model-provider"
-              ? (pt ? "Enviar este contexto privado ao modelo selecionado exige sua aprovação." : "Sending this private context to the selected model requires your approval.")
+              ? t("approval.model")
               : card.kind === "read"
-                ? (pt ? "A política de leitura desta conta exige aprovação antes de continuar." : "This account's read policy requires approval before continuing.")
+                ? t("approval.read")
                 : card.kind === "send" || card.kind === "invite"
-                  ? (pt ? "Enviar informações para fora da conversa exige aprovação humana." : "Sending information outside the chat requires human approval.")
+                  ? t("approval.send")
                   : card.kind === "share"
-                    ? (pt ? "Compartilhar ou alterar visibilidade exige aprovação humana." : "Sharing or changing visibility requires human approval.")
+                    ? t("approval.share")
                     : card.kind === "delete"
-                      ? (pt ? "Excluir dados exige aprovação humana." : "Deleting data requires human approval.")
-                      : (pt ? "Esta alteração exige sua aprovação antes de ser executada." : "This change requires your approval before it can run.");
+                      ? t("approval.delete")
+                      : t("approval.write");
       return this.stopForApproval(callId, {
         title: card.title,
         app: card.app,
@@ -1943,9 +1930,7 @@ export class RunSession {
         card.status = "expired";
         this.updatePart(this.current, card);
         if (error instanceof PermissionSaveError) {
-          const message = this.state.settings.locale === "pt-BR"
-            ? "Não foi possível salvar a permissão. A ação foi interrompida. Tente novamente."
-            : "The permission could not be saved. The action stopped. Try again.";
+          const message = runtimeMessage(this.state.settings.locale, "approval.saveFailed");
           this.setStep(callId, { status: "blocked", summary: message });
           return message;
         }
@@ -1960,10 +1945,10 @@ export class RunSession {
       card.status = decision ? "denied" : "expired";
       this.updatePart(this.current, card);
       if (!decision) {
-        const pt = this.state.settings.locale === "pt-BR";
+        const t = translator(this.state.settings.locale);
         const message = this.stopped
-          ? (pt ? "A conversa foi interrompida antes da decisão." : "The run stopped before an approval decision was received.")
-          : (pt ? "A solicitação de aprovação expirou sem uma decisão." : "The approval request expired before a decision was received.");
+          ? t("approval.stopped")
+          : t("approval.expired");
         this.setStep(callId, { status: "blocked", summary: message });
         return message;
       }

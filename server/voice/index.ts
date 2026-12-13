@@ -1,3 +1,4 @@
+import { message } from "../../shared/messages.ts";
 import { commitPermission } from "../store/permission-commit.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
 import { chatDisclosureEvidence } from "../disclosure/model-transfer.ts";
@@ -12,6 +13,7 @@ import {
   VOICE_MAX_SPEAK_CHARS,
   VOICE_SAMPLE_RATE,
   VOICE_PREVIEW_TEXT,
+  SPEECH_LANGUAGES,
   type VoiceLocalFallbackReason,
   type VoiceSettingsStatus,
   type VoiceStatus,
@@ -157,7 +159,7 @@ voiceRoutes.put("/settings", async (c) => {
   let requestedDisclosure: DisclosurePolicy | undefined;
   if (body.disclosurePolicy !== undefined) {
     if (typeof body.disclosurePolicy !== "string" || !DISCLOSURE_POLICIES.includes(body.disclosurePolicy as DisclosurePolicy)) {
-      return c.json({ error: "Choose Ask first or Always trust for sensitive data checks." }, 400);
+      return c.json({ error: message(state.settings.locale, "approval.voiceCheck") }, 400);
     }
     requestedDisclosure = body.disclosurePolicy as DisclosurePolicy;
   }
@@ -266,7 +268,7 @@ voiceRoutes.post("/transcribe", async (c) => {
 
   try {
     const language = c.req.query("language");
-    if (language !== undefined && language !== "en" && language !== "pt" && language !== "auto") return c.json({ error: "Unsupported speech language." }, 400);
+    if (language !== undefined && language !== "auto" && !SPEECH_LANGUAGES.includes(language)) return c.json({ error: "Unsupported speech language." }, 400);
     const result = await transcribe(resample(audio.samples, audio.sampleRate, VOICE_SAMPLE_RATE), c.req.raw.signal, activeLocale(), language);
     return c.json(result);
   } catch (err) {

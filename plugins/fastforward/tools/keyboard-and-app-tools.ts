@@ -52,7 +52,7 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
     pluginCtx,
     sessions,
     getSettings,
-    isPt,
+    t,
     selfTabSwitchHint,
     targetFields,
     verifyOpts,
@@ -96,7 +96,6 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
         if (meta?.readonly) {
           return { outcome: "refuse", reason: `Field ${ref} (${meta.label || meta.role}) is read-only.` };
         }
-        const pt = isPt();
         const phrase = matchDestructivePhrase(meta?.label);
         const textRisk = mode !== "clear" ? matchRiskyTypedText(text) : null;
         // The card shows exactly what will be typed: no scrubbing, no shortening.
@@ -104,17 +103,17 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
         return judgeDesktopAction(s, {
           locale: pluginCtx.locale,
           title: mode === "clear"
-            ? (pt ? `Limpar "${cleanText(meta?.label || ref, 60)}"` : `Clear "${cleanText(meta?.label || ref, 60)}"`)
-            : (pt ? `Digitar texto em "${cleanText(meta?.label || ref, 60)}"` : `Enter text into "${cleanText(meta?.label || ref, 60)}"`),
+            ? t("plugin.desktop.clear", { label: cleanText(meta?.label || ref, 60) })
+            : t("plugin.desktop.type", { label: cleanText(meta?.label || ref, 60) }),
           actionKind: "write",
           destructivePhrase: phrase,
-          riskyReason: textRisk,
+          riskyReason: textRisk ? t(...textRisk) : null,
           // Typing is not navigation: it asks in every mode that allows it at all.
           alwaysAsk: true,
           fields: [
-            { label: pt ? "Modo" : "Mode", value: mode },
+            { label: t("plugin.desktop.mode"), value: mode },
             ...(target ? targetFields(target) : []),
-            { label: pt ? "Campo" : "Field", value: meta?.label ? `${meta.label} (${ref})` : ref },
+            { label: t("plugin.desktop.field"), value: meta?.label ? `${meta.label} (${ref})` : ref },
             ...shown.fields,
           ],
           body: shown.body,
@@ -185,7 +184,7 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
           return { outcome: "refuse", reason: err instanceof Error ? err.message : "Invalid key combination." };
         }
         if (parsed.blocked) {
-          return { outcome: "refuse", reason: parsed.reason ?? `Shortcut "${parsed.normalized}" is blocked for safety.` };
+          return { outcome: "refuse", reason: t(parsed.reason, { key: parsed.normalized }) };
         }
         // Keys go to the window the harness resolved, never to a model-supplied id or to whatever is frontmost.
         const resolved = sessions.resolveTarget(
@@ -194,19 +193,18 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
           targetPolicy(s),
         );
         if (!resolved.ok) return { outcome: "refuse", reason: resolved.reason };
-        const pt = isPt();
         return judgeDesktopAction(s, {
           locale: pluginCtx.locale,
-          title: pt ? `Pressionar ${parsed.normalized}` : `Press ${parsed.normalized}`,
+          title: t("plugin.desktop.press", { key: parsed.normalized }),
           actionKind: parsed.submits ? "send" : "write",
-          riskyReason: parsed.risky ? parsed.reason : null,
-          fields: [{ label: pt ? "Teclas" : "Keys", value: parsed.normalized }, ...targetFields(resolved.target)],
+          riskyReason: parsed.risky ? t(parsed.reason) : null,
+          fields: [{ label: t("plugin.desktop.keys"), value: parsed.normalized }, ...targetFields(resolved.target)],
         });
       },
       run: async (args, ctx, signal) => {
         const s = getSettings();
         const parsed = parseKeyCombo(String(args.keys ?? ""));
-        if (parsed.blocked) throw new Error(parsed.reason ?? `Shortcut "${parsed.normalized}" is blocked.`);
+        if (parsed.blocked) throw new Error(t(parsed.reason, { key: parsed.normalized }));
         const resolved = sessions.resolveTarget(
           ctx.chatId,
           { app: textArg(args.app), windowId: textArg(args.window_id), allowLast: true, press: true },
@@ -265,8 +263,7 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
         if (!resolved.ok) return { outcome: "refuse", reason: resolved.reason };
         const target = resolved.target;
         if (target.selfTabActive) return { outcome: "refuse", reason: selfTabSwitchHint(target) };
-        const pt = isPt();
-        const action = args.action === "open_app" ? (pt ? "Abrir" : "Open") : (pt ? "Alternar para" : "Switch to");
+        const action = t(args.action === "open_app" ? "plugin.desktop.open" : "plugin.desktop.switchTo");
         const title = textArg(args.title);
         return judgeDesktopAction(s, {
           locale: pluginCtx.locale,
@@ -274,9 +271,9 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
           actionKind: "write",
           alwaysAsk: args.action === "open_app",
           fields: [
-            { label: pt ? "Ação" : "Action", value: action },
+            { label: t("plugin.desktop.action"), value: action },
             ...targetFields(target),
-            ...(title && !target.windowId ? [{ label: pt ? "Título da janela contém" : "Window title contains", value: cleanText(title, 80) }] : []),
+            ...(title && !target.windowId ? [{ label: t("plugin.desktop.windowTitle"), value: cleanText(title, 80) }] : []),
           ],
         });
       },

@@ -1,3 +1,4 @@
+import { message } from "../../shared/messages.ts";
 // Protected routes for viewing, updating, and revoking Composio discovery lookup trust policies.
 
 import { Hono } from "hono";
@@ -51,7 +52,7 @@ composioPolicyRoutes.patch("/policy", async (c) => {
   }
   const connected = connectSignedIn();
   if (isComposioDisclosureIncrease(LOCAL_USER, patch) && !connected) {
-    return c.json({ error: "Sign in to Composio first before setting Always trust." }, 409);
+    return c.json({ error: message(user(LOCAL_USER).settings.locale, "approval.signIn") }, 409);
   }
   if (patch.scheduledPolicy === "trust" && !canScheduleConnector(user(LOCAL_USER), "composio")) {
     return c.json({ error: "Allow Connected app discovery in scheduled tasks first." }, 409);

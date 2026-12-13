@@ -139,9 +139,7 @@ export function DeleteProjectModal({ project, chatCount, onClose }: { project: P
   const chatsNote =
     chatCount === 0
       ? t("projects.deleteChatsNone")
-      : chatCount === 1
-        ? t("projects.deleteChatsOne")
-        : t("projects.deleteChatsMany", { count: chatCount });
+      : t("projects.deleteChats", { count: chatCount });
 
   return (
     <Modal

@@ -126,7 +126,7 @@ export function buildDesktopPointerTools(rt: DesktopToolRuntime): ToolSpec[] {
     pluginCtx,
     sessions,
     getSettings,
-    isPt,
+    t,
     selfTabSwitchHint,
     targetFields,
     verifyOpts,
@@ -220,19 +220,18 @@ export function buildDesktopPointerTools(rt: DesktopToolRuntime): ToolSpec[] {
           }
         }
 
-        const pt = isPt();
         const baseActionLabel =
           action === "double_click"
-            ? (pt ? "Duplo clique em" : "Double-click")
+            ? t("plugin.desktop.doubleClick")
             : action === "triple_click"
-              ? (pt ? "Triplo clique em" : "Triple-click")
+              ? t("plugin.desktop.tripleClick")
               : action === "right_click"
-                ? (pt ? "Clique com o botão direito em" : "Right-click")
+                ? t("plugin.desktop.rightClick")
                 : action === "drag"
-                  ? (pt ? "Arrastar em" : "Drag in")
+                  ? t("plugin.desktop.drag")
                   : action === "hover"
-                    ? (pt ? "Passar ponteiro em" : "Hover over")
-                    : (pt ? "Clicar em" : "Click");
+                    ? t("plugin.desktop.hover")
+                    : t("plugin.desktop.click");
         const modPrefix = modifiers.length ? `${modifiers.join("+")}+` : "";
         const actionLabel = modifiers.length ? `${modPrefix}${baseActionLabel}` : baseActionLabel;
 
@@ -240,18 +239,16 @@ export function buildDesktopPointerTools(rt: DesktopToolRuntime): ToolSpec[] {
         if (blockedMenu) {
           return {
             outcome: "refuse",
-            reason: pt
-              ? `Ação "${blockedMenu}" está bloqueada por segurança (equivalente a atalho bloqueado do sistema).`
-              : `Action "${blockedMenu}" is blocked for safety (equivalent to a blocked system shortcut).`,
+            reason: t("plugin.desktop.blockedMenu", { action: blockedMenu }),
           };
         }
         const phrase = meta ? matchDestructivePhrase(meta.label) : null;
         const consent = phrase || !meta ? null : matchConsentPhrase(meta.label);
         const unlabeledReason =
           meta && !meta.label?.trim()
-            ? (pt ? "O controle de destino não tem texto visível" : "Target control has no visible text label")
+            ? t("plugin.desktop.unlabeled")
             : !meta && fromXY
-              ? (pt ? "Clique/arraste por coordenada visual na janela" : "Visual coordinate pointer action inside window")
+              ? t("plugin.desktop.coordinatesAction")
               : null;
         const coordDesc = fromXY ? `x=${formatNorm(fromXY.x)}, y=${formatNorm(fromXY.y)}` : "";
         const toCoordDesc = toXY ? `x=${formatNorm(toXY.x)}, y=${formatNorm(toXY.y)}` : "";
@@ -269,21 +266,19 @@ export function buildDesktopPointerTools(rt: DesktopToolRuntime): ToolSpec[] {
           actionKind: phrase ? inferActionKind(phrase) : "write",
           destructivePhrase: phrase,
           riskyReason: consent
-            ? (pt
-                ? `Correspondeu a "${consent}" — aceitar, abrir ou ativar algo sempre pede confirmação`
-                : `Matched "${consent}" — accepting, opening or enabling something always asks first`)
+            ? t("plugin.desktop.matchedConsent", { phrase: consent })
             : unlabeledReason,
           alwaysAsk: action === "double_click" || action === "triple_click" || action === "drag",
           fields: [
-            { label: pt ? "Ação" : "Action", value: actionLabel },
+            { label: t("plugin.desktop.action"), value: actionLabel },
             ...(target ? targetFields(target) : []),
             {
-              label: pt ? "Destino" : "Target",
+              label: t("plugin.desktop.target"),
               value: meta
                 ? (meta.label ? `${meta.label} (${meta.role}, ${ref})` : ref!)
                 : targetLabel,
             },
-            ...(modifiers.length ? [{ label: pt ? "Modificadores" : "Modifiers", value: modifiers.join(" + ") }] : []),
+            ...(modifiers.length ? [{ label: t("plugin.desktop.modifiers"), value: modifiers.join(" + ") }] : []),
           ],
         });
       },
@@ -460,16 +455,15 @@ export function buildDesktopPointerTools(rt: DesktopToolRuntime): ToolSpec[] {
             return { outcome: "refuse", reason: "Choose a listed window (window_id) before scrolling by coordinates." };
           }
           if (target.selfTabActive) return { outcome: "refuse", reason: selfTabSwitchHint(target) };
-          const pt = isPt();
           const dir = typeof args.direction === "string" ? args.direction : "down";
           return judgeDesktopAction(s, {
             locale: pluginCtx.locale,
-            title: pt ? `Rolar ${cleanText(target.app, 50)}` : `Scroll ${cleanText(target.app, 50)}`,
+            title: t("plugin.desktop.scroll", { app: cleanText(target.app, 50) }),
             actionKind: "write",
             fields: [
-              { label: pt ? "Ação" : "Action", value: `scroll (${dir})` },
+              { label: t("plugin.desktop.action"), value: `scroll (${dir})` },
               ...targetFields(target),
-              ...(coord ? [{ label: pt ? "Coordenadas" : "Coordinates", value: `x=${formatNorm(coord.x)}, y=${formatNorm(coord.y)}` }] : []),
+              ...(coord ? [{ label: t("plugin.desktop.coordinates"), value: `x=${formatNorm(coord.x)}, y=${formatNorm(coord.y)}` }] : []),
             ],
           });
         }
@@ -479,21 +473,18 @@ export function buildDesktopPointerTools(rt: DesktopToolRuntime): ToolSpec[] {
         if (target?.selfTabActive) {
           return { outcome: "refuse", reason: selfTabSwitchHint(target) };
         }
-        const pt = isPt();
         const blockedMenu = matchBlockedMenuPhrase(meta?.label, meta?.role) ?? (action === "select" ? matchBlockedMenuPhrase(option, "menuitem") : null);
         if (blockedMenu) {
           return {
             outcome: "refuse",
-            reason: pt
-              ? `Ação "${blockedMenu}" está bloqueada por segurança (equivalente a atalho bloqueado do sistema).`
-              : `Action "${blockedMenu}" is blocked for safety (equivalent to a blocked system shortcut).`,
+            reason: t("plugin.desktop.blockedMenu", { action: blockedMenu }),
           };
         }
         const phrase = matchDestructivePhrase(meta?.label) ?? matchDestructivePhrase(option);
         const consent = phrase ? null : (matchConsentPhrase(meta?.label) ?? matchConsentPhrase(option));
         const unlabeledReason =
           !meta?.label?.trim() && action !== "scroll" && action !== "scroll_to" && action !== "focus"
-            ? (pt ? "O controle de destino não tem texto visível" : "Target control has no visible text label")
+            ? t("plugin.desktop.unlabeled")
             : null;
         return judgeDesktopAction(s, {
           locale: pluginCtx.locale,
@@ -501,16 +492,14 @@ export function buildDesktopPointerTools(rt: DesktopToolRuntime): ToolSpec[] {
           actionKind: phrase ? inferActionKind(phrase) : "write",
           destructivePhrase: phrase,
           riskyReason: consent
-            ? (pt
-                ? `Correspondeu a "${consent}" — aceitar, abrir ou ativar algo sempre pede confirmação`
-                : `Matched "${consent}" — accepting, opening or enabling something always asks first`)
+            ? t("plugin.desktop.matchedConsent", { phrase: consent })
             : unlabeledReason,
           fields: [
-            { label: pt ? "Ação" : "Action", value: action },
+            { label: t("plugin.desktop.action"), value: action },
             ...(target ? targetFields(target) : []),
-            { label: pt ? "Destino" : "Target", value: meta?.label ? `${meta.label} (${ref})` : ref },
-            ...(option ? [{ label: pt ? "Opção" : "Option", value: cleanText(option, 80) }] : []),
-            ...(args.direction ? [{ label: pt ? "Direção" : "Direction", value: String(args.direction) }] : []),
+            { label: t("plugin.desktop.target"), value: meta?.label ? `${meta.label} (${ref})` : ref },
+            ...(option ? [{ label: t("plugin.desktop.option"), value: cleanText(option, 80) }] : []),
+            ...(args.direction ? [{ label: t("plugin.desktop.direction"), value: String(args.direction) }] : []),
           ],
         });
       },

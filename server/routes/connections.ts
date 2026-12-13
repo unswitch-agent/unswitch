@@ -1,3 +1,4 @@
+import { message } from "../../shared/messages.ts";
 import {
   canWidenConnectionPolicy,
   commitConnectionPolicy,
@@ -476,7 +477,7 @@ connectionRoutes.patch("/connections/:app", async (c) => {
     return c.json({ error: "Unknown sensitive data policy." }, 400);
   }
   if (Array.isArray(body.standing) && body.standing.some(g => !g?.sensitive) && nextAccess !== "ask") {
-    return c.json({ error: "Standing action permissions require Ask first." }, 409);
+    return c.json({ error: message(user(uid).settings.locale, "approval.standing") }, 409);
   }
   let resolvedDecision: { grant: ReturnType<typeof liveStandingGrants>[number]; allow: boolean } | undefined;
   let standingRevokeKey: string | undefined;

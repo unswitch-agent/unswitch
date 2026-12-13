@@ -1,3 +1,4 @@
+import { translator } from "../../shared/messages.ts";
 import { randomUUID } from "node:crypto";
 import type {
   HealthPermissionPolicy,
@@ -108,29 +109,6 @@ export function setHealthReadPolicies(
   return healthPermissionPolicy(userId, provider);
 }
 
-const HEALTH_COPY: Record<HealthProvider, { en: { title: string; allows: string }; pt: { title: string; allows: string } }> = {
-  garmin: {
-    en: {
-      title: "Share your Garmin health data in this chat?",
-      allows: "Reading any of your Garmin health and fitness data for the rest of this chat, without asking again",
-    },
-    pt: {
-      title: "Compartilhar seus dados de saúde da Garmin nesta conversa?",
-      allows: "Ler qualquer um dos seus dados de saúde e treino da Garmin pelo restante desta conversa, sem perguntar novamente",
-    },
-  },
-  oura: {
-    en: {
-      title: "Share your Oura health data in this chat?",
-      allows: "Reading any of your Oura health and profile data for the rest of this chat, without asking again",
-    },
-    pt: {
-      title: "Compartilhar seus dados de saúde da Oura nesta conversa?",
-      allows: "Ler qualquer um dos seus dados de saúde e perfil da Oura pelo restante desta conversa, sem perguntar novamente",
-    },
-  },
-};
-
 export function reviewHealthRead(provider: HealthProvider, label: string, ctx: ToolContext): Review {
   if (effectiveHealthReadPolicy(ctx.userId, provider, { scheduled: ctx.scheduled }) === "allow") {
     return { outcome: "allow", readOnly: true };
@@ -140,8 +118,7 @@ export function reviewHealthRead(provider: HealthProvider, label: string, ctx: T
   if (state.chats.find((chat) => chat.id === ctx.chatId)?.readGrants?.includes(scope)) {
     return { outcome: "allow", readOnly: true };
   }
-  const pt = state.settings.locale === "pt-BR";
-  const copy = HEALTH_COPY[provider][pt ? "pt" : "en"];
+  const t = translator(state.settings.locale);
   const providerLabel = provider === "garmin" ? "Garmin Connect" : "Oura Ring";
   return {
     outcome: "ask",
@@ -149,20 +126,13 @@ export function reviewHealthRead(provider: HealthProvider, label: string, ctx: T
     request: {
       kind: "share",
       app: provider,
-      title: copy.title,
-      fields: pt
-        ? [
-            { label: "Permite", value: copy.allows },
-            { label: "Pedido agora", value: label },
-            { label: "Enviado para", value: "Seu provedor de modelo de IA escolhido, como parte desta conversa" },
-            { label: "Salvo em", value: "Histórico local desta conversa neste computador (state.json)" },
-          ]
-        : [
-            { label: "Allows", value: copy.allows },
-            { label: "Asked for now", value: label },
-            { label: "Sent to", value: "Your chosen AI model provider, as part of this conversation" },
-            { label: "Saved in", value: "This chat's local history on this computer (state.json)" },
-          ],
+      title: t(`connector.health.${provider}.title`),
+      fields: [
+        { label: t("connector.health.allows"), value: t(`connector.health.${provider}.allows`) },
+        { label: t("connector.health.asked"), value: label },
+        { label: t("connector.health.sentTo"), value: t("connector.health.provider") },
+        { label: t("connector.health.savedIn"), value: t("connector.health.history") },
+      ],
       noAlways: false,
       healthReadTarget: { provider, label: providerLabel },
     },

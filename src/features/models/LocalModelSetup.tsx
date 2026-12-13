@@ -1,3 +1,4 @@
+import { labelsForLocale } from "@shared/messages";
 import {
   assessLocalHardwareRecommendation,
   type LocalHardwareTier,
@@ -219,7 +220,7 @@ export function LocalModelSetup({ onDone }: { onDone: (model: ModelInfo) => void
           const blockedByHardware = !downloaded && (fit.compatibility === "too-large" || fit.compatibility === "insufficient-disk");
           const isBusy = busyModel === spec.id;
           const isVerifying = verifyingModel === spec.id;
-          const summary = locale === "pt-BR" ? spec.summaryPtBR : spec.summary;
+          const summary = labelsForLocale(locale)[spec.summaryKey];
           const modelError = (verifyError?.modelId === spec.id ? verifyError.problem : undefined) ?? entry.error;
 
           return (

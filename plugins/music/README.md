@@ -11,7 +11,7 @@ The **Music Generator** plugin (`plugins/music/`) turns prompts, study notes, do
 
 ## Files in This Plugin
 
-- `manifest.ts` — Metadata, songwriting & copyright guardrails, and `locales/pt-BR.json` loader.
+- `manifest.ts` — Metadata, songwriting & copyright guardrails, and `locales/*.json` loader.
 - `prompt.ts` — Style/lyrics validation (4,100-char limit), transcript section parser, and multi-shape ElevenLabs Music error parser.
 - `elevenlabs.ts` — ElevenLabs `POST /v1/music` client with single-attempt `bad_prompt` recovery and bounded MP3 storage.
 - `settings.ts` — Per-plugin disclosure trust backed by the shared ElevenLabs vault enrollment.

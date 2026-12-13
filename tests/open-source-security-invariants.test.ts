@@ -453,7 +453,7 @@ describe("Open-source security invariants & Wave 1-3 regressions", () => {
           },
         },
         "high",
-        false,
+        "en",
       );
       assert.equal(review.outcome, "ask");
       assert.equal(review.request.noAlways, true, "high-risk disclosure must set noAlways: true");

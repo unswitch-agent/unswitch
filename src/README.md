@@ -26,7 +26,7 @@ The frontend is a React 19 + Vite + Tailwind CSS v4 single-page application desi
 
 ## Key Conventions
 
-- **Internationalization (`src/lib/i18n.ts`):** Use `useT()` in React components and `t(key, vars)` in non-React helpers. Every key in `src/locales/en.ts` is checked by TypeScript against all other locale files (`Record<MessageKey, string>`).
+- **Internationalization (`src/lib/i18n.ts`):** Use `useT()` in React components and `t(key, vars)` in non-React helpers. The `Messages` type tracks keys and plural forms in `src/locales/en.ts`. Register lazy translations in `src/locales/index.ts`. See the [translation checklist](../docs/extending.md#2-adding-a-new-language-locale).
 - **Plugin UI decoupling (`src/lib/pluginUi.tsx`):** Core pages never import plugin components directly. Plugins self-register via `registerPluginSettings(id, Component)` and are rendered inside `<PluginSettingsSlot pluginId={id} />`.
 - **Single source of state (`src/lib/store.ts`):** All server state arrives via `GET /api/bootstrap` and stays synchronized over Server-Sent Events (`/api/events`).
 

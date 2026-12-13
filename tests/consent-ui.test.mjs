@@ -4,6 +4,7 @@
 // - Disclosure-trust approval cards in both Text chat (Parts.tsx) and Voice mode (VoiceCards.tsx)
 
 import assert from "node:assert/strict";
+import { translate } from "../src/locales/index.ts";
 import { it } from "node:test";
 import { JSDOM } from "jsdom";
 import { act, createElement as el } from "react";
@@ -139,11 +140,7 @@ it("renders and toggles Sensitive data check in Connections, Web, Notes, Text ch
 
   for (const [locale, width] of [["en", 1280], ["en", 375], ["pt-BR", 1280], ["pt-BR", 375]]) {
     const dict = locale === "pt-BR" ? ptBR : en;
-    const tFn = (key, vars) => {
-      let s = dict[key] ?? key;
-      for (const [k, v] of Object.entries(vars ?? {})) s = s.replaceAll(`{${k}}`, String(v));
-      return s;
-    };
+    const tFn = (key, vars) => translate(locale, key, vars);
     Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
 
     // 1. ConnectionsPage -> Gmail details -> Sensitive data check toggles and updates backend reviewFor() immediately!
@@ -250,7 +247,7 @@ it("renders and toggles Sensitive data check in Connections, Web, Notes, Text ch
     // 2. WebPermissionSettings renders Sensitive data check for both web_search and web_fetch and persists changes!
     await act(async () => render(el(ModelContextPermissions)));
     const allowMemory = () => document.querySelector('[role="radio"][value="allow"]');
-    const resetButton = () => [...document.querySelectorAll("button")].find(b => b.textContent === dict["disclosure.resetAll"]);
+    const resetButton = () => [...document.querySelectorAll("button")].find(b => b.textContent === translate(locale, "disclosure.resetAll"));
     await act(async () => allowMemory().click());
     assert.equal(state.settings.modelDisclosure.memory, "allow");
     interruptReset = true;
@@ -581,11 +578,7 @@ it("renders Voice ElevenLabs Sensitive data check, MCP/Podcast partial cards, an
 
   for (const [locale, width] of [["en", 1280], ["en", 375], ["pt-BR", 1280], ["pt-BR", 375]]) {
     const dict = locale === "pt-BR" ? ptBR : en;
-    const tFn = (key, vars = {}) => {
-      let s = dict[key] ?? key;
-      for (const [k, v] of Object.entries(vars)) s = s.replace(`{${k}}`, String(v));
-      return s;
-    };
+    const tFn = (key, vars) => translate(locale, key, vars);
     Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
 
     // 1. Copy stays short, scannable (<140 chars), and contains no stale claim that secrets still prompt under trust.

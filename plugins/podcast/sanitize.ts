@@ -2,10 +2,12 @@
 // Neither voice acts out bracketed cues such as [laughs] or (pause), so cues and Markdown
 // markup are removed cleanly before synthesis.
 
+import { message } from "../../shared/messages.ts";
+
 const MAX_SANITIZE_CHARS = 100_000;
 
 export function cleanSpokenText(text: string, locale = "en"): string {
-  const link = locale.toLowerCase().startsWith("pt") ? " um link " : " a link ";
+  const link = ` ${message(locale, "speech.link")} `;
   const bounded = text.length > MAX_SANITIZE_CHARS ? text.slice(0, MAX_SANITIZE_CHARS) : text;
   return bounded
     .replace(/\[[^[\]]{0,40}\]/g, " ")

@@ -1,4 +1,4 @@
-import { sensitiveChanges } from "../../../shared/sensitive-changes.ts";
+import { sensitiveEffectLabel } from "../../../shared/sensitive-changes.ts";
 import type { ApprovalPart, ChatMessage } from "../../../shared/types.ts";
 import type { MessageKey } from "../../locales/en.ts";
 
@@ -103,17 +103,16 @@ export function approvalPrompt(part: ApprovalPart, t: Translate, locale = "en") 
   const approve = t("common.yes");
   const deny = t("common.no");
   const scopes = part.actionScopes ?? part.sensitiveScopes ?? [];
-  const pt = locale === "pt-BR";
   let question = t(questionKey, { count: part.actionCount ?? 1 });
   if (scopes.length) {
-    const effects = [...new Set(scopes.map(scope => sensitiveChanges[scope.effect][pt ? "pt" : "en"]))];
+    const effects = [...new Set(scopes.map(scope => sensitiveEffectLabel(scope.effect, locale)))];
     // Never read opaque/model-supplied `scope.target` IDs aloud (`F261`); only trusted `spokenTarget` may be spoken.
     const spokenTargets = [...new Set(scopes.map(s => s.spokenTarget).filter((v): v is string => typeof v === "string" && v.length > 0))];
     const target = spokenTargets.length === 1 ? spokenTargets[0] : undefined;
     // Long paths, URLs and untrusted prose stay on the scrollable card.
     const label = target && /^[\p{L}\p{N} _.-]{1,56}$/u.test(target) ? target : undefined;
-    const where = label ? (pt ? " em " : " in ") + label : pt ? " no destino mostrado" : " at the displayed destination";
-    const action = effects.join(pt ? " e " : " and ") + where;
+    const effect = new Intl.ListFormat(locale).format(effects);
+    const action = label ? t("voice.approval.atTarget", { effect, label }) : t("voice.approval.atShownTarget", { effect });
     question = part.actionCount && part.actionCount > 1
       ? t("voice.approval.sensitiveBatch", { count: part.actionCount, action: action[0].toLocaleLowerCase(locale) + action.slice(1) })
       : action + "?";

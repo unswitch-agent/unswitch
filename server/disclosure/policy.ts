@@ -1,4 +1,4 @@
-import { brandCopy } from "../../shared/brand.ts";
+import { translator } from "../../shared/messages.ts";
 import { jsonDetails } from "../../shared/review-json.ts";
 import type { DisclosureInput, Exposure } from "../../shared/disclosure.ts";
 import { getBrokerClient } from "../broker/client.ts";
@@ -36,21 +36,6 @@ export async function assessDisclosure(
   } catch { return "uncertain"; }
 }
 
-const explanations = {
-  en: {
-    medium: "Personal context — this includes personal details or context beyond your latest message.",
-    high: "Sensitive data — this may include sensitive information. Review before sending, or set this destination to Always trust.",
-    highNoAlways: "Sensitive data — this may include sensitive information. Review carefully before sending.",
-    uncertain: `Unverified — ${brandCopy("en").name} couldn’t automatically confirm this is safe to share, so it’s asking you first.`,
-  },
-  pt: {
-    medium: "Contexto pessoal — inclui dados pessoais ou contexto além da sua última mensagem.",
-    high: "Dados sensíveis — pode incluir informações sensíveis. Revise antes de enviar ou defina este destino como Sempre confiar.",
-    highNoAlways: "Dados sensíveis — pode incluir informações sensíveis. Revise com atenção antes de enviar.",
-    uncertain: `Não verificado — o ${brandCopy("pt-BR").name} não conseguiu confirmar automaticamente se é seguro compartilhar, por isso está perguntando.`,
-  },
-};
-
 function buildDisclosedRequest(
   request: ApprovalRequest | ReadDisclosureRequest,
   fields: ApprovalRequest["fields"],
@@ -83,7 +68,7 @@ function buildDisclosedRequest(
   };
 }
 
-export function applyDisclosureReview(base: Review, effect: OutboundDisclosure, risk: Exposure, pt: boolean): Review {
+export function applyDisclosureReview(base: Review, effect: OutboundDisclosure, risk: Exposure, locale: string): Review {
   if (base.outcome === "refuse" || risk === "low") return base;
   // Ordinary field contents can include private chat context. Confirmed sensitive data still needs review.
   if (base.outcome === "allow" && (base.browserTypingGranted || base.browserSessionGranted) && risk !== "high") return base;
@@ -103,11 +88,11 @@ export function applyDisclosureReview(base: Review, effect: OutboundDisclosure, 
   const allowWebPerm = Boolean(request.webPermission) && !stripWebPermission;
   const allowSite = Boolean(request.browserSite) && risk !== "high";
   const forbidAlways = !allowSite && !allowWebPerm && !request.disclosureTrustTarget && !preserveActionGrant;
-  const copy = explanations[pt ? "pt" : "en"];
-  const explanation = risk === "high" && forbidAlways ? copy.highNoAlways : copy[risk];
+  const t = translator(locale);
+  const explanation = t(risk === "high" && forbidAlways ? "disclosure.highNoAlways" : `disclosure.${risk}`);
   const nextFields = [
     ...request.fields,
-    { label: pt ? "Verificação de privacidade" : "Privacy check", value: explanation },
+    { label: t("disclosure.check"), value: explanation },
   ];
   const detailsPatch = request.details === undefined ? jsonDetails(effect.outgoing) : {};
   return {

@@ -1,3 +1,4 @@
+import { translator } from "../../../shared/messages.ts";
 import { ALLOWED_POINTER_MODIFIERS, ALLOWED_SURFACES, type PointerModifier } from "../../../server/broker/desktop-command.ts";
 import { type PluginContext } from "../../../server/core/plugins.ts";
 import type { Review, ToolSpec } from "../../../server/core/tools.ts";
@@ -88,15 +89,15 @@ export function createDesktopToolRuntime(
   deps: DesktopToolDeps,
 ) {
   const getSettings = () => currentSettings(pluginCtx);
-  const isPt = () => pluginCtx.locale === "pt-BR";
+  const t = translator(pluginCtx.locale);
   const computerUseOffReason = "Computer Use is paused or turned off in Settings, so desktop tools cannot run.";
 
   const selfTabSwitchHint = (target: DesktopTarget) =>
     `${cleanText(target.app, 60)}${target.windowId ? ` window ${target.windowId}` : ""} is currently showing the ${brandCopy().name} tab, which is protected. Call desktop_snapshot with window_id "${target.windowId ?? ""}" and click one of the other open tabs first.`;
 
   const targetFields = (target: DesktopTarget): { label: string; value: string }[] => [
-    { label: isPt() ? "Aplicativo" : "App", value: cleanText(target.app, 80) },
-    ...(target.windowTitle ? [{ label: isPt() ? "Janela" : "Window", value: cleanText(target.windowTitle, 100) }] : []),
+    { label: t("plugin.desktop.app"), value: cleanText(target.app, 80) },
+    ...(target.windowTitle ? [{ label: t("plugin.desktop.window"), value: cleanText(target.windowTitle, 100) }] : []),
   ];
 
   const verifyOpts = (s: FastForwardSettings, signal?: AbortSignal) => ({
@@ -252,22 +253,17 @@ export function createDesktopToolRuntime(
     ) {
       return { outcome: "allow" };
     }
-    const pt = isPt();
     return {
       outcome: "ask",
       request: {
         kind: "share",
         app: "desktop",
-        title: pt
-          ? `Permitir que o assistente leia janelas de ${cleanText(target.app, 50)} nesta conversa?`
-          : `Let the assistant read ${cleanText(target.app, 50)} windows in this chat?`,
+        title: t("plugin.desktop.readWindows", { app: cleanText(target.app, 50) }),
         fields: [
           ...targetFields(target),
           {
-            label: pt ? "Aviso de privacidade" : "Privacy note",
-            value: pt
-              ? "Textos e controles das janelas deste aplicativo (e capturas de tela, quando solicitadas) são enviados ao provedor do modelo de IA e salvos no histórico desta conversa. Você confirma uma vez por aplicativo em cada conversa."
-              : "Text and controls from this app's windows (and screenshots of it, when requested) are sent to your AI model provider and kept in this chat's history. You are asked once per app in each chat.",
+            label: t("plugin.desktop.privacyNote"),
+            value: t("plugin.desktop.readPrivacy"),
           },
         ],
         noAlways: true,
@@ -300,7 +296,7 @@ export function createDesktopToolRuntime(
     sessions,
     deps,
     getSettings,
-    isPt,
+    t,
     computerUseOffReason,
     selfTabSwitchHint,
     targetFields,
@@ -326,34 +322,26 @@ const MUTATING_DESKTOP_TOOLS = new Set([
 ]);
 
 export function applyComputerUseGuard(rt: DesktopToolRuntime, specs: ToolSpec[]): ToolSpec[] {
-  const { sessions, getSettings, isPt, computerUseOffReason } = rt;
+  const { sessions, getSettings, t, computerUseOffReason } = rt;
 
   const reviewFullControlStart = (ctx: Parameters<NonNullable<ToolSpec["review"]>>[1], s: FastForwardSettings): Review | null => {
     if (s.computerUseAccess !== "full-control" || (sessions.hasFullControlConsent?.(ctx.chatId) &&
         (!ctx.model || sessions.fullControlGrant(ctx.chatId)?.destination === modelSelectionKey(ctx.model)))) return null;
-    const pt = isPt();
-    const brandName = brandCopy().name;
     return {
       outcome: "ask",
       request: {
         kind: "share",
         app: "desktop",
-        title: pt
-          ? "Permitir controle total do Uso do Computador nesta conversa?"
-          : "Allow Computer Use full control for this chat?",
+        title: t("plugin.desktop.fullControl"),
         fields: [
-          ...(ctx.model ? [{ label: pt ? "Modelo que receberá os resultados de tela" : "Model receiving desktop results", value: ctx.model.provider + " / " + ctx.model.id }] : []),
+          ...(ctx.model ? [{ label: t("plugin.desktop.model"), value: ctx.model.provider + " / " + ctx.model.id }] : []),
           {
-            label: pt ? "Escopo" : "Scope",
-            value: pt
-              ? `Inspecionar janelas, clicar, digitar, usar atalhos, capturar telas e alternar entre aplicativos abertos nesta conversa (aplicativos bloqueados, campos de senha, atalhos perigosos e o próprio ${brandName} continuam protegidos).`
-              : `Inspect windows, click, type, press shortcuts, capture screenshots, and switch open apps in this chat (blocked apps, password fields, dangerous shortcuts, and ${brandName} itself remain protected).`,
+            label: t("plugin.desktop.scope"),
+            value: t("plugin.desktop.scopeDetails"),
           },
           {
-            label: pt ? "Modo" : "Mode",
-            value: pt
-              ? "Controle total — não haverá mais solicitações de permissão durante esta tarefa. Acompanhe sua tela e pressione Esc a qualquer momento para parar."
-              : "Full control — there will be no further permission prompts from here. Watch your screen and press Esc anytime to stop.",
+            label: t("plugin.desktop.mode"),
+            value: t("plugin.desktop.fullControlDetails"),
           },
         ],
         noAlways: true,

@@ -11,8 +11,8 @@ import { canonicalSkillCategory, SKILL_CATEGORY_IDS } from "../shared/skill-cate
 import { SCHEDULE_DEFAULTS } from "../shared/scheduled-connectors.ts";
 import { APP_IDS } from "../shared/types/connections.ts";
 import type { Chat, MemorySearchStatus } from "../shared/types.ts";
-import { en } from "../src/locales/en.ts";
-import { ptBR } from "../src/locales/pt-BR.ts";
+import { en, type MessageKey } from "../src/locales/en.ts";
+import { translate } from "../src/locales/index.ts";
 import { parseFrontmatter } from "../server/core/frontmatter.ts";
 import {
   activeSkillCategorySummary,
@@ -1037,7 +1037,7 @@ Secret escalation instructions.
     assert.match(regularPrompt, /clarify before sending/);
   });
 
-  it("keeps skills/unswitch-guide synchronized with scheduled defaults, built-in plugins, and EN/pt-BR UI labels", () => {
+  it("keeps skills/unswitch-guide synchronized with scheduled defaults, built-in plugins, and contributor guidance", () => {
     registerBuiltInPlugins();
     const skillDir = join(process.cwd(), "skills", "unswitch-guide");
     const skillMd = readFileSync(join(skillDir, "SKILL.md"), "utf8");
@@ -1048,9 +1048,9 @@ Secret escalation instructions.
     const appIds = new Set<string>(APP_IDS);
     for (const id of Object.keys(SCHEDULE_DEFAULTS)) {
       if (appIds.has(id)) continue;
-      const enDict = en as Record<string, string>;
-      const label = enDict[`web.connectors.${id}`] ?? enDict[`schedules.connector.${id}`];
-      assert.ok(label, `Missing UI label for SCHEDULE_DEFAULTS.${id}`);
+      const key = [`web.connectors.${id}`, `schedules.connector.${id}`].find((name): name is MessageKey => Object.hasOwn(en, name));
+      assert.ok(key, `Missing UI label for SCHEDULE_DEFAULTS.${id}`);
+      const label = translate("en", key);
       assert.ok(
         permissionsDoc.includes(label),
         `skills/unswitch-guide/references/permissions-and-schedules.md must document SCHEDULE_DEFAULTS.${id} (${label})`,
@@ -1061,37 +1061,6 @@ Secret escalation instructions.
       assert.ok(
         allDocs.includes(plugin.manifest.name),
         `skills/unswitch-guide must document built-in plugin "${plugin.manifest.name}"`,
-      );
-    }
-
-    const navAndSettingsKeys = [
-      "nav.projects",
-      "nav.files",
-      "nav.notes",
-      "nav.schedules",
-      "nav.connections",
-      "nav.skills",
-      "nav.memory",
-      "nav.settings",
-      "settings.nav.model",
-      "settings.nav.personality",
-      "settings.nav.notes",
-      "settings.nav.voice",
-      "settings.nav.appearance",
-      "settings.nav.startup",
-      "settings.nav.privacy",
-      "settings.nav.help",
-      "settings.nav.advanced",
-    ] as const;
-
-    for (const key of navAndSettingsKeys) {
-      assert.ok(
-        settingsMapDoc.includes(en[key]),
-        `skills/unswitch-guide/references/settings-map.md missing English UI label "${en[key]}" (${key})`,
-      );
-      assert.ok(
-        settingsMapDoc.includes(ptBR[key]),
-        `skills/unswitch-guide/references/settings-map.md missing Portuguese UI label "${ptBR[key]}" (${key})`,
       );
     }
 

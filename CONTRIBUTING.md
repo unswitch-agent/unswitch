@@ -26,6 +26,7 @@ See [Building and testing the agent guest](#building-and-testing-the-agent-guest
 Run all verification commands and ensure they pass cleanly:
 
 ```bash
+npm run test:locales  # Fast translation audit and focused tests, no guest build required
 npm run check         # Runs oxlint, AST/security/PII/permission invariants, check-locales, typecheck, strict-core, and knip
 npm run check:pii     # Scans all tracked files for PII, local home paths, real tailnets, and forbidden binaries/env files
 npm test              # Runs the full unit, integration, and OS-sandbox test suite under tests/
@@ -39,14 +40,14 @@ Running `npm ci` / `npm install` automatically activates the repo's `.githooks/p
 1. **Keep core generic.** Domain-specific capabilities belong in `skills/` (zero-code workflows) or `plugins/` (code-backed `HarnessPlugin` modules), not hardcoded inside `server/` or `src/`.
 2. **Keep files focused and acyclic.** Prefer small, single-responsibility modules without circular imports.
 3. **Never bypass security gates.** Every model-callable tool — built-in, plugin, or custom MCP — must execute through `RunSession.gate()` so access levels, approval cards, and activity logs stay consistent.
-4. **Keep UI strings localized.** Add any new user-facing frontend string to `src/locales/en.ts` **and** every other shipped locale (currently `src/locales/pt-BR.ts`). TypeScript enforces key parity via `Record<MessageKey, string>`.
+4. **Keep UI strings localized.** Add UI keys to `src/locales/en.ts` and runtime keys to the appropriate `shared/locales/**/en.ts` catalog. Translate each key in every shipped locale.
 5. **Centralize branding.** Read product names and defaults from `shared/brand.ts` rather than hardcoding brand strings.
 
 ## Common Contributions
 
-- **Add a Skill:** Create `skills/<id>/SKILL.md` and `skills/<id>/locales/pt-BR.json`. See [skills/README.md](skills/README.md).
+- **Add a Skill:** Create `skills/<id>/SKILL.md` and a `skills/<id>/locales/<tag>.json` overlay for each translation. See [skills/README.md](skills/README.md).
 - **Add a Plugin:** Create `plugins/<id>/` and register it in `plugins/index.ts` (and `src/app/plugins.ts` if it has a settings UI). See [plugins/README.md](plugins/README.md).
-- **Add a Language:** Add the locale to `shared/brand.ts`, create `src/locales/<locale>.ts`, register it in `src/lib/i18n.ts`, and add overlays under `skills/*/locales/` and `plugins/*/locales/`. See [docs/extending.md](docs/extending.md).
+- **Add a language** by following the [translation checklist](docs/extending.md#2-adding-a-new-language-locale). Run `npm run test:locales` without building the guest VM.
 
 ## License & Community
 

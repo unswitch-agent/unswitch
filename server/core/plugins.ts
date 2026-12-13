@@ -7,7 +7,6 @@ import { invalidatePendingSends, permissionRevision } from "../security/permissi
 // dynamic instructions, persistent settings, and optional UI panels—all without leaking
 // plugin-specific logic into core runtime files.
 
-import { readFileSync } from "node:fs";
 import type { Hono } from "hono";
 import { canonicalSkillCategory, foldSearchText, skillCategoryOrder } from "../../shared/skill-categories.ts";
 import type { PluginId } from "../../shared/capabilities.ts";
@@ -16,29 +15,9 @@ import { semanticCatalogSearch, type CatalogItem } from "../memory/search.ts";
 import { canScheduleConnector } from "../schedules/connectors.ts";
 import { emit, generation, LOCAL_USER, user, type UserState } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
+import { pluginLocale, type PluginLocaleOverlay } from "./plugin-locales.ts";
 import { discoverSkills, readAllSkillReferences, readSkillReference, type LoadedSkill } from "./skills.ts";
 import { registerToolProvider, type ToolSpec } from "./tools.ts";
-
-export interface PluginLocaleOverlay {
-  name?: string;
-  description?: string;
-  category?: string;
-  tags?: string[];
-  about?: string;
-  does?: string[];
-  examples?: string[];
-  adds?: string;
-}
-
-/** Loads a plugin's localized manifest overlay JSON relative to the plugin module URL. */
-export function loadPluginLocale(moduleUrl: string, locale = "pt-BR"): PluginLocaleOverlay | undefined {
-  if (!/^[a-z]{2}(?:-[A-Z]{2})?$/.test(locale)) return undefined;
-  try {
-    return JSON.parse(readFileSync(new URL(`./locales/${locale}.json`, moduleUrl), "utf8")) as PluginLocaleOverlay;
-  } catch {
-    return undefined;
-  }
-}
 
 export interface PluginManifest {
   id: string;
@@ -251,8 +230,7 @@ function skillToPlugin(userId: string, s: LoadedSkill, includeDetails: boolean):
 function harnessPluginToPlugin(userId: string, plugin: HarnessPlugin, locale: string): Plugin {
   const m = plugin.manifest;
   const ctx = pluginContextFor(userId, m.id);
-  const localeLang = locale.split("-")[0] ?? "";
-  const loc = m.locales?.[locale] ?? m.locales?.[localeLang];
+  const loc = pluginLocale(m.locales, locale);
   const state = extensionState(userId, m.id, Boolean(m.defaultEnabled), m.requires);
   const tags = [...new Set([...(m.tags ?? []), ...(loc?.tags ?? [])])];
   return {
@@ -540,7 +518,7 @@ const SEARCH_STOP_WORDS = new Set([
 ]);
 
 function searchTokens(query: string): string[] {
-  return [...new Set(foldSearchText(query).split(/[^a-z0-9]+/).filter((w) => w.length >= 2 && !SEARCH_STOP_WORDS.has(w)))].slice(0, 16);
+  return [...new Set(foldSearchText(query).split(/[^\p{L}\p{M}\p{N}]+/u).filter((w) => w.length >= 2 && !SEARCH_STOP_WORDS.has(w)))].slice(0, 16);
 }
 
 type ExtensionSearchParams = {
@@ -633,10 +611,9 @@ function buildBuiltinCatalogItems(locale: string): CatalogItem[] {
     if (s.source !== "built-in") continue;
     items.push({ id: s.id, text: skillSemanticText(s, englishSkills?.get(s.id)) });
   }
-  const localeLang = locale.split("-")[0] ?? "";
   for (const plugin of allPlugins()) {
     const m = plugin.manifest;
-    const loc = m.locales?.[locale] ?? m.locales?.[localeLang];
+    const loc = pluginLocale(m.locales, locale);
     items.push({ id: m.id, text: pluginSemanticText(m, loc) });
   }
   return items;
@@ -698,7 +675,7 @@ function buildReadyCandidates(
       const m = plugin.manifest;
       if (extensionState(userId, m.id, Boolean(m.defaultEnabled), m.requires) !== "ready") continue;
       if (params.scheduled && !isScheduleEligible(userId, "plugin", m.id, m.requires)) continue;
-      const loc = m.locales?.[locale] ?? m.locales?.[locale.split("-")[0] ?? ""];
+      const loc = pluginLocale(m.locales, locale);
       const name = loc?.name ?? m.name;
       const description = loc?.description ?? m.description;
       const category = loc?.category ?? m.category;
@@ -1021,7 +998,7 @@ export function readReadyExtension(
     if (reference) {
       return { ok: false, reason: "Plugins do not include separate reference files." };
     }
-    const loc = m.locales?.[locale] ?? m.locales?.[locale.split("-")[0] ?? ""];
+    const loc = pluginLocale(m.locales, locale);
     const ctx = pluginContextFor(userId, m.id);
     return {
       ok: true,

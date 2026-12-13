@@ -2,7 +2,7 @@
 
 import { mergeProviderModels, providerHasFullCatalog } from "@/features/models/modelCatalog";
 import { acceptedDraftModel } from "./pluginEvents";
-import { BRAND, normalizeLocale } from "@shared/brand";
+import { normalizeLocale } from "@shared/brand";
 import {
   DEFAULT_THINKING_EFFORT,
   type AppId,
@@ -40,7 +40,7 @@ import { checkAttachmentSizes, clearAttachmentCache, sendDraft } from "./attachm
 import { ConversationCache } from "./conversationCache";
 import { connectEvents, disconnectEvents, getChatEventSeq } from "./events";
 import { bindLocaleSource, t } from "./i18n";
-import { forgetLocal, readDrafts, readFlag, startedOver, STORAGE_KEYS } from "./storage";
+import { forgetLocal, readDrafts, readFlag, readString, startedOver, STORAGE_KEYS } from "./storage";
 
 export interface Toast {
   id: number;
@@ -191,7 +191,7 @@ export function createFreshSensitiveState(): Pick<
       defaultThinkingEffort: DEFAULT_THINKING_EFFORT,
       theme: "system",
       textSize: "default",
-      locale: BRAND.defaultLocale,
+      locale: normalizeLocale(readString(STORAGE_KEYS.locale)),
       memoryEnabled: true,
       memorySearch: false,
       showTechnicalDetails: false,

@@ -1,3 +1,5 @@
+import type { Locale } from "../../shared/brand.ts";
+import { translator } from "../../shared/messages.ts";
 // Pure, zero-dependency schedule validation, human description, and local-time next-run math.
 
 import type { ScheduleKind, ScheduleSpec } from "../../shared/types.ts";
@@ -261,37 +263,29 @@ export function computeNextRun(spec: ScheduleSpec, fromMs = Date.now()): number 
   }
 }
 
-const DAY_NAMES_EN = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
-const DAY_NAMES_PT = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"] as const;
-
-export function describeSchedule(spec: ScheduleSpec, locale: "en" | "pt-BR" = "en"): string {
-  const pt = locale === "pt-BR";
+export function describeSchedule(spec: ScheduleSpec, locale: Locale = "en"): string {
+  const t = translator(locale);
+  const time = spec.time ?? "08:00";
   switch (spec.kind) {
     case "daily":
-      return pt ? `Todos os dias às ${spec.time ?? "08:00"}` : `Every day at ${spec.time ?? "08:00"}`;
+      return t("schedule.daily", { time });
     case "weekdays":
-      return pt ? `Dias úteis (Seg–Sex) às ${spec.time ?? "08:00"}` : `Weekdays (Mon–Fri) at ${spec.time ?? "08:00"}`;
+      return t("schedule.weekdays", { time });
     case "weekly": {
-      const names = pt ? DAY_NAMES_PT : DAY_NAMES_EN;
-      const days = (spec.daysOfWeek ?? [1]).map((d) => names[d] ?? "").filter(Boolean).join(", ");
-      return pt ? `Semanalmente (${days}) às ${spec.time ?? "08:00"}` : `Weekly on ${days} at ${spec.time ?? "08:00"}`;
+      const day = new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" });
+      const days = (spec.daysOfWeek ?? [1]).map(d => day.format(Date.UTC(2023, 0, 1 + d))).join(", ");
+      return t("schedule.weekly", { days, time });
     }
     case "monthly":
-      return pt ? `Mensalmente no dia ${spec.dayOfMonth ?? 1} às ${spec.time ?? "08:00"}` : `Monthly on day ${spec.dayOfMonth ?? 1} at ${spec.time ?? "08:00"}`;
+      return t("schedule.monthly", { day: spec.dayOfMonth ?? 1, time });
     case "interval": {
       const mins = spec.intervalMinutes ?? 60;
-      if (mins % 60 === 0) {
-        const hrs = mins / 60;
-        if (pt) return hrs === 1 ? "A cada hora" : `A cada ${hrs} horas`;
-        return hrs === 1 ? "Every hour" : `Every ${hrs} hours`;
-      }
-      return pt ? `A cada ${mins} minutos` : `Every ${mins} minutes`;
+      if (mins === 60) return t("schedule.hourly");
+      return mins % 60 === 0 ? t("schedule.hours", { count: mins / 60 }) : t("schedule.minutes", { count: mins });
     }
     case "once":
-      return spec.runAt
-        ? (pt ? `Uma vez em ${new Date(spec.runAt).toLocaleString("pt-BR")}` : `Once on ${new Date(spec.runAt).toLocaleString()}`)
-        : (pt ? "Uma vez" : "One time");
+      return spec.runAt ? t("schedule.onceAt", { date: new Date(spec.runAt).toLocaleString(locale) }) : t("schedule.once");
     case "cron":
-      return `Cron: ${spec.cron ?? ""}`;
+      return t("schedule.cron", { expression: spec.cron ?? "" });
   }
 }

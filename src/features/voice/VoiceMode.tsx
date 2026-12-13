@@ -1,3 +1,4 @@
+import { SPEECH_LANGUAGES } from "@shared/voice";
 import { ArtifactPanel } from "@/features/chat/ArtifactPanel";
 import { AssistantMessage } from "@/features/chat/MessageView";
 import { ArtifactIcon } from "@/design/icons";
@@ -182,7 +183,9 @@ function VoiceSession({
               onChange={e => s.chooseSpeechLanguage(e.target.value)} className="h-10 max-w-28 rounded-lg border border-line bg-surface px-1 text-xs text-ink">
               <option value="default">{t("voice.inputDefault")}</option>
               <option value="auto">{t("voice.inputAuto")}</option>
-              <option value="en">English</option><option value="pt">Português</option>
+              {SPEECH_LANGUAGES.map(code => (
+                <option key={code} value={code}>{new Intl.DisplayNames([code], { type: "language" }).of(code)}</option>
+              ))}
             </select>
           )}
           {s.ready && s.engine && s.compatibleVoices.length > 1 && (

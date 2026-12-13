@@ -1,3 +1,4 @@
+import { translator } from "../../shared/messages.ts";
 import { copiedEvidence } from "../disclosure/model-transfer.ts";
 import { wrapUntrusted } from "../security/untrusted-text.ts";
 import { user } from "../store/db.ts";
@@ -83,8 +84,8 @@ export function buildScheduleTools(userId: string): ToolSpec[] {
       }),
       running: (a) => `Scheduling “${String(a?.name ?? "task").slice(0, 40)}”`,
       review: (args, ctx) => {
-        const locale = user(userId).settings.locale === "pt-BR" ? "pt-BR" : "en";
-        const pt = locale === "pt-BR";
+        const locale = user(userId).settings.locale;
+        const t = translator(locale);
         const preparedName = prepareScheduleName(args.name);
         const preparedPrompt = prepareSchedulePrompt(args.prompt);
         let sched = String(args.kind ?? "daily");
@@ -98,17 +99,17 @@ export function buildScheduleTools(userId: string): ToolSpec[] {
           request: {
             kind: "write",
             app: "schedules",
-            title: pt ? `Criar tarefa agendada “${preparedName.name}”` : `Create scheduled task “${preparedName.name}”`,
+            title: t("schedule.create", { name: preparedName.name }),
             fields: [
-              { label: pt ? "Projeto" : "Project", value: user(userId).projects.find(p => p.id === ctx.projectId)?.name ?? (pt ? "Lista principal" : "Main chat list"), source: "server" },
-              { label: pt ? "Agendamento" : "Schedule", value: sched, source: "server" },
-              ...preparedPrompt.approvedUrls.map(value => ({ label: pt ? "Endereço nas instruções da tarefa" : "Address in task instructions", value, source: "server" as const })),
-              ...(ctx.privateDataRead ? [{ label: pt ? "Privacidade" : "Privacy", value: pt ? "Esta tarefa foi criada em uma conversa com dados privados." : "This task was created in a chat containing private data.", source: "server" as const }] : []),
+              { label: t("schedule.project"), value: user(userId).projects.find(p => p.id === ctx.projectId)?.name ?? t("schedule.main"), source: "server" },
+              { label: t("schedule.schedule"), value: sched, source: "server" },
+              ...preparedPrompt.approvedUrls.map(value => ({ label: t("schedule.address"), value, source: "server" as const })),
+              ...(ctx.privateDataRead ? [{ label: t("schedule.privacy"), value: t("schedule.private"), source: "server" as const }] : []),
               ...(args.model_provider && args.model_id
-                ? [{ label: pt ? "Modelo" : "Model", value: `${String(args.model_provider)} / ${String(args.model_id)}`, source: "server" as const }]
-                : [{ label: pt ? "Modelo" : "Model", value: pt ? "Modelo padrão" : "Default model", source: "server" as const }]),
+                ? [{ label: t("schedule.model"), value: `${String(args.model_provider)} / ${String(args.model_id)}`, source: "server" as const }]
+                : [{ label: t("schedule.model"), value: t("schedule.defaultModel"), source: "server" as const }]),
               ...(args.timeout_minutes !== undefined
-                ? [{ label: pt ? "Tempo limite" : "Timeout", value: `${String(args.timeout_minutes)} min`, source: "server" as const }]
+                ? [{ label: t("schedule.timeout"), value: `${String(args.timeout_minutes)} min`, source: "server" as const }]
                 : []),
             ],
             body: preparedPrompt.prompt,
@@ -153,8 +154,8 @@ export function buildScheduleTools(userId: string): ToolSpec[] {
       }),
       running: () => "Deleting scheduled task",
       review: (args) => {
-        const locale = user(userId).settings.locale === "pt-BR" ? "pt-BR" : "en";
-        const pt = locale === "pt-BR";
+        const locale = user(userId).settings.locale;
+        const t = translator(locale);
         const task = listSchedules(userId).find((t) => t.id === String(args.id ?? ""));
         const taskLabel = task?.name ?? String(args.id ?? "");
         return {
@@ -162,13 +163,11 @@ export function buildScheduleTools(userId: string): ToolSpec[] {
           request: {
             kind: "delete",
             app: "schedules",
-            title: pt ? `Excluir tarefa agendada “${taskLabel}”` : `Delete scheduled task “${taskLabel}”`,
+            title: t("schedule.delete", { taskLabel }),
             fields: [
-              { label: pt ? "Tarefa" : "Task", value: taskLabel, source: "server" },
-              ...(task ? [{ label: pt ? "Agendamento" : "Schedule", value: describeSchedule(task.schedule, locale), source: "server" as const }] : []),
-              ...(task?.lastRunStatus === "running" ? [pt
-                ? { label: "Execução atual", value: "A execução em andamento será concluída.", source: "server" as const }
-                : { label: "Current run", value: "The run in progress will finish.", source: "server" as const }] : []),
+              { label: t("schedule.task"), value: taskLabel, source: "server" },
+              ...(task ? [{ label: t("schedule.schedule"), value: describeSchedule(task.schedule, locale), source: "server" as const }] : []),
+              ...(task?.lastRunStatus === "running" ? [{ label: t("schedule.currentRun"), value: t("schedule.finish"), source: "server" as const }] : []),
             ],
             noAlways: true,
             oneTimeReason: "schedule-mutation",

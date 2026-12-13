@@ -374,7 +374,7 @@ test("deterministic disclosure precheck catches only structural secrets and cont
       },
     },
     "high",
-    false,
+    "en",
   );
   assert.equal(reviewed.outcome, "ask");
   if (reviewed.outcome === "ask") {
@@ -399,7 +399,7 @@ test("deterministic disclosure precheck catches only structural secrets and cont
       },
     },
     "high",
-    false,
+    "en",
   );
   assert.equal(highUnapproved.outcome, "ask");
   if (highUnapproved.outcome === "ask") {

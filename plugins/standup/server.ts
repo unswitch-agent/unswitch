@@ -1,6 +1,7 @@
 // Standup Comedy plugin entrypoint: registers the `create_standup` tool, `/api/plugins/standup/*`
 // settings/disclosure routes, dynamic instructions, and shared ElevenLabs lifecycle hooks.
 
+import { translator } from "../../shared/messages.ts";
 import { obj, opt, str } from "@earendil-works/pi-schema";
 import { Hono } from "hono";
 import { MAX_EMAIL_ATTACHMENT_BYTES } from "../../shared/connector-files.ts";
@@ -52,28 +53,25 @@ function validateArgs(args: Record<string, unknown>) {
 
 function buildElevenLabsCard(args: Record<string, unknown>, defaultLocale: string) {
   const { title, prepared } = validateArgs(args);
-  const pt = defaultLocale === "pt-BR";
+  const t = translator(defaultLocale);
   const fullScript = prepared.fullScript;
+  const lengthMeta = [
+    t("plugin.standup.lines", { count: prepared.lines.length }),
+    t("plugin.audio.characters", { count: fullScript.length, formatted: fullScript.length.toLocaleString(defaultLocale) }),
+  ].join(" · ");
   return {
     title,
     fullScript,
     card: {
       kind: "share" as const,
       app: "web" as const,
-      title: pt ? "Enviar este roteiro de stand-up para a ElevenLabs?" : "Send this standup comedy script to ElevenLabs?",
-      fields: pt
-        ? [
-            { label: "Destino", value: "ElevenLabs (api.elevenlabs.io)" },
-            { label: "Show", value: title },
-            { label: "Tamanho", value: `${prepared.lines.length} falas · ${fullScript.length.toLocaleString("pt-BR")} caracteres` },
-            { label: "Motivo", value: "A gravação de stand-up envia o roteiro completo para a ElevenLabs e usa seus créditos da API ElevenLabs." },
-          ]
-        : [
-            { label: "Destination", value: "ElevenLabs (api.elevenlabs.io)" },
-            { label: "Set", value: title },
-            { label: "Length", value: `${prepared.lines.length} lines · ${fullScript.length.toLocaleString()} characters` },
-            { label: "Why asking", value: "Standup comedy recording sends the full script to ElevenLabs and uses your ElevenLabs API credits." },
-          ],
+      title: t("plugin.standup.send"),
+      fields: [
+        { label: t("plugin.audio.destination"), value: "ElevenLabs (api.elevenlabs.io)" },
+        { label: t("plugin.standup.title"), value: title },
+        { label: t("plugin.audio.length"), value: lengthMeta },
+        { label: t("plugin.audio.why"), value: t("plugin.standup.why") },
+      ],
       body: cut(fullScript, BODY_CHARS),
       details: fullScript,
       partial: fullScript.length > BODY_CHARS,

@@ -1,3 +1,4 @@
+import { message } from "../../shared/messages.ts";
 import { DataTransferError } from "../store/data-transfer-limits.ts";
 import { todayIsoDate } from "../../shared/health-dates.ts";
 import {
@@ -26,7 +27,7 @@ const STOP = new Set(
 function tokens(text: string): string[] {
   return text
     .toLowerCase()
-    .split(/[^a-z0-9À-ɏ]+/)
+    .split(/[^\p{L}\p{M}\p{N}]+/u)
     .filter((w) => w.length > 2 && !STOP.has(w));
 }
 
@@ -1464,7 +1465,7 @@ export function planMemoryImport(
 
   if (addedMemories.length > 0) {
     if (alwaysSize(state) > ALWAYS_BUDGET) {
-      throw new DataTransferError("Restoring these memories would exceed the Always in mind limit.", 413);
+      throw new DataTransferError(message(state.settings.locale, "memory.restoreLimit"), 413);
     }
     prune(state);
     state.memories.sort((a, b) => b.createdAt - a.createdAt);

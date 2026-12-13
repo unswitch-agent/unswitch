@@ -1,3 +1,4 @@
+import { translator } from "../../../shared/messages.ts";
 import { notionPropertyEffect } from "./parameters.ts";
 import { documentBatchPolicy } from "./document-contract.ts";
 import { inspectSheetValues, type SheetCellIssue } from "./sheets-formula.ts";
@@ -112,40 +113,32 @@ export interface DeliveryRefusal {
   retryable?: boolean;
 }
 
-function formatSheetRefusal(issue: SheetCellIssue, pt: boolean): string {
-  const pos = pt ? `linha ${issue.row}, coluna ${issue.col}` : `row ${issue.row}, col ${issue.col}`;
+function formatSheetRefusal(issue: SheetCellIssue, locale: string): string {
+  const t = translator(locale);
+  const pos = t("connector.sheet.position", { row: issue.row, column: issue.col });
   const named = issue.name ? ` (${issue.name})` : "";
   switch (issue.kind) {
     case "function":
-      return pt
-        ? `A célula em (${pos})${named} usa uma função não verificada em USER_ENTERED, então o provedor pode buscar conteúdo externo ou executar scripts personalizados depois da revisão. Tente novamente com value_input_option: "RAW" para texto literal, use uma fórmula local verificada ou conclua no aplicativo do provedor.`
-        : `Cell at (${pos})${named} uses an unverified function under USER_ENTERED, so the provider could fetch external content or run custom scripts after review. Retry with value_input_option: "RAW" for literal text, replace it with a verified local formula, or finish in the provider app.`;
+      return t("connector.sheet.function", { pos, named });
     case "dynamic-hyperlink":
-      return pt
-        ? `A célula em (${pos}) usa um link HYPERLINK dinâmico ou fora de HTTP(S) em USER_ENTERED, o que o provedor pode usar para buscar conteúdo externo ou abrir links inseguros depois da revisão. Tente novamente com value_input_option: "RAW" para texto literal, use HYPERLINK("https://...", "rótulo") estático ou conclua no aplicativo do provedor.`
-        : `Cell at (${pos}) uses a dynamic or non-HTTP(S) HYPERLINK URL under USER_ENTERED, which the provider could use to fetch external content or run unsafe links after review. Retry with value_input_option: "RAW" for literal text, use a static HYPERLINK("https://...", "label"), or finish in the provider app.`;
+      return t("connector.sheet.dynamicHyperlink", { pos });
     case "external-ref":
-      return pt
-        ? `A célula em (${pos}) faz referência a outra planilha ou URL em USER_ENTERED, então o provedor pode buscar conteúdo externo depois da revisão. Tente novamente com value_input_option: "RAW" para texto literal, use apenas referências desta planilha ou conclua no aplicativo do provedor.`
-        : `Cell at (${pos}) references an external workbook or URL under USER_ENTERED, so the provider could fetch external content after review. Retry with value_input_option: "RAW" for literal text, use only references within this spreadsheet, or finish in the provider app.`;
+      return t("connector.sheet.externalReference", { pos });
     default:
-      return pt
-        ? `A célula em (${pos})${named} contém uma expressão de fórmula não verificada em USER_ENTERED em que o provedor pode buscar conteúdo externo depois da revisão. Tente novamente com value_input_option: "RAW" para texto literal, use referências de célula A1 explícitas com uma fórmula local verificada ou conclua no aplicativo do provedor.`
-        : `Cell at (${pos})${named} contains an unverified formula expression under USER_ENTERED where the provider could fetch external content after review. Retry with value_input_option: "RAW" for literal text, use explicit A1 cell references with a verified local formula, or finish in the provider app.`;
+      return t("connector.sheet.expression", { pos, named });
   }
 }
 
 /** These provider-side fetches cannot enforce the local policy on subsequent redirects. */
-function providerFetchRefusal(slug: string, args: Record<string, unknown>, pt: boolean): DeliveryRefusal | undefined {
+function providerFetchRefusal(slug: string, args: Record<string, unknown>, locale: string): DeliveryRefusal | undefined {
+  const t = translator(locale);
   switch (slug) {
     case "GOOGLEDOCS_UPDATE_EXISTING_DOCUMENT":
     case "GOOGLESLIDES_PRESENTATIONS_BATCH_UPDATE": {
       if ((typeof args.markdown_text === "string" && /!\[|<img\b/i.test(args.markdown_text)) ||
           documentBatchPolicy(slug, args)?.remote === true) {
         return {
-          reason: pt
-            ? "URLs remotas de imagem ou mídia no Google Docs ou Google Slides não podem ser incluídas porque o provedor pode buscar conteúdo externo depois da revisão. Remova as imagens remotas ou adicione-as no aplicativo do provedor."
-            : "Remote image or media URLs in Google Docs or Google Slides cannot be included because the provider could fetch external content after review. Remove the remote images, or add them in the provider app.",
+          reason: t("connector.refusal.googleMedia"),
         };
       }
       return undefined;
@@ -154,15 +147,13 @@ function providerFetchRefusal(slug: string, args: Record<string, unknown>, pt: b
       if ((args.image_assets !== undefined && (!Array.isArray(args.image_assets) || args.image_assets.length > 0)) ||
           (typeof args.markdown_text === "string" && /!\[|<img\b/i.test(args.markdown_text))) {
         return {
-          reason: pt
-            ? "URLs remotas de imagem ou mídia no Google Docs ou Google Slides não podem ser incluídas porque o provedor pode buscar conteúdo externo depois da revisão. Remova as imagens remotas ou adicione-as no aplicativo do provedor."
-            : "Remote image or media URLs in Google Docs or Google Slides cannot be included because the provider could fetch external content after review. Remove the remote images, or add them in the provider app.",
+          reason: t("connector.refusal.googleMedia"),
         };
       }
       return undefined;
     case "GOOGLESHEETS_VALUES_UPDATE": {
       const issue = inspectSheetValues(args);
-      return issue ? { reason: formatSheetRefusal(issue, pt), retryable: true } : undefined;
+      return issue ? { reason: formatSheetRefusal(issue, locale), retryable: true } : undefined;
     }
     case "SLACK_SEND_MESSAGE":
     case "SLACK_POST_MESSAGE":
@@ -170,25 +161,19 @@ function providerFetchRefusal(slug: string, args: Record<string, unknown>, pt: b
       if (typeof args.blocks === "string" || typeof args.attachments === "string") {
         return {
           retryable: true,
-          reason: pt
-            ? "O Slack não aceita blocks ou attachments em string porque o provedor pode buscar conteúdo externo em URLs incorporadas depois da revisão. Envie texto simples ou blocos estruturados sem URLs de imagem remotas e tente novamente, ou conclua no aplicativo do provedor."
-            : "Slack cannot accept stringified blocks or attachments because the provider could fetch external content from embedded URLs after review. Pass plain text or structured blocks without remote image URLs and retry, or finish in the provider app.",
+          reason: t("connector.refusal.slackStringified"),
         };
       }
       if ([args.unfurl_links, args.unfurl_media].some(v => v !== undefined && v !== false)) {
         return {
           retryable: true,
-          reason: pt
-            ? "As pré-visualizações de links ou mídia do Slack estão ativadas, então o provedor pode buscar conteúdo externo depois da revisão. Tente novamente com unfurl_links: false e unfurl_media: false (ou omita esses campos), ou conclua no aplicativo do provedor."
-            : "Slack link or media previews are enabled, so the provider could fetch external content after review. Retry with unfurl_links: false and unfurl_media: false (or omit them), or finish in the provider app.",
+          reason: t("connector.refusal.slackPreviews"),
         };
       }
       if (/"(?:image_url|thumb_url|video_url|author_icon|footer_icon)"\s*:/.test(JSON.stringify([args.blocks, args.attachments]))) {
         return {
           retryable: true,
-          reason: pt
-            ? "Os blocos ou anexos do Slack incluem uma URL remota de imagem ou mídia, então o provedor pode buscar conteúdo externo depois da revisão. Remova a URL de mídia remota e tente novamente, ou conclua no aplicativo do provedor."
-            : "Slack blocks or attachments include a remote image or media URL, so the provider could fetch external content after review. Remove the remote media URL and retry, or finish in the provider app.",
+          reason: t("connector.refusal.slackMedia"),
         };
       }
       return undefined;
@@ -198,18 +183,14 @@ function providerFetchRefusal(slug: string, args: Record<string, unknown>, pt: b
           (Array.isArray(args.properties) && args.properties.some(p => p?.type === "files")) ||
           /"external"\s*:/.test(JSON.stringify(args.properties))) {
         return {
-          reason: pt
-            ? "URLs remotas de capa, ícone ou arquivo no Notion não podem ser salvas porque o provedor pode buscar conteúdo externo depois da revisão. Omita esses campos ou adicione-os no aplicativo do provedor."
-            : "Remote cover, icon, or file URLs in Notion cannot be saved because the provider could fetch external content after review. Omit those fields, or add them in the provider app.",
+          reason: t("connector.refusal.notionMedia"),
         };
       }
       return undefined;
     case "NOTION_UPDATE_PAGE":
       if (/"external"\s*:/.test(JSON.stringify([args.icon, args.cover, args.properties]))) {
         return {
-          reason: pt
-            ? "URLs remotas de capa, ícone ou arquivo no Notion não podem ser salvas porque o provedor pode buscar conteúdo externo depois da revisão. Omita esses campos ou adicione-os no aplicativo do provedor."
-            : "Remote cover, icon, or file URLs in Notion cannot be saved because the provider could fetch external content after review. Omit those fields, or add them in the provider app.",
+          reason: t("connector.refusal.notionMedia"),
         };
       }
       return undefined;
@@ -238,24 +219,22 @@ function hasStagedFile(value: unknown): boolean {
 
 export function publicCalendarAudience(slug: string, args: Record<string, unknown>, locale: string) {
   if (slug !== "GOOGLECALENDAR_CREATE_EVENT" || args.visibility !== "public") return [];
-  return locale === "pt-BR"
-    ? [{ label: "Quem poderá ver", value: "Todas as pessoas com acesso à agenda, inclusive quem normalmente vê apenas os horários livres e ocupados, poderão ver os detalhes do evento." }]
-    : [{ label: "Who can see this", value: "Everyone with access to this calendar can see the event details, including people who normally see only free or busy times." }];
+  const t = translator(locale);
+  return [{ label: t("connector.review.audience"), value: t("connector.review.calendarAudience") }];
 }
 
 export function unsupportedDeliveryDetail(slug: string, args: Record<string, unknown>, locale = "en"): DeliveryRefusal | undefined {
-  const pt = locale === "pt-BR";
+  const t = translator(locale);
   if (slug === "GMAIL_GET_ATTACHMENT" || slug === "GOOGLEDRIVE_DOWNLOAD_FILE" ||
       /^OUTLOOK_(?:GET|LIST|DOWNLOAD)_.*ATTACHMENT/.test(slug) && slug !== "OUTLOOK_LIST_OUTLOOK_ATTACHMENTS") {
     const tool = slug.startsWith("GMAIL_") ? "gmail_read_attachments" : slug.startsWith("OUTLOOK_") ? "outlook_read_attachments" : "google_drive_read_files";
-    return { reason: pt ? `Use ${tool} com os arquivos listados pela conta. Não use links externos.`
-      : `Use ${tool} with files listed by the account. Do not fetch links or install packages.` };
+    return { reason: t("connector.refusal.useTool", { tool }) };
   }
   if (slug === "OUTLOOK_LIST_OUTLOOK_ATTACHMENTS" && (args.response_detail !== "minimal" ||
       Object.keys(args).some(k => !["response_detail", "message_id", "user_id", "top"].includes(k))))
-    return { reason: pt ? "Liste apenas metadados de anexos com response_detail=minimal." : "List attachment metadata only with response_detail=minimal." };
+    return { reason: t("connector.refusal.outlookMetadata") };
   if (/^GMAIL_(?:FETCH_|GET_DRAFT)/.test(slug) && typeof args.format === "string" && args.format.trim().toLowerCase() === "raw")
-    return { reason: pt ? "Use o formato full para ver os anexos." : "Use format=full for attachment metadata." };
+    return { reason: t("connector.refusal.gmailMetadata") };
   // A parent change can grant access to people absent from the request. The hosted tool
   // cannot condition the change on the destination's reviewed access list.
   const folderProvider = /^(ONE_DRIVE|OUTLOOK|GOOGLEDRIVE|GOOGLESHEETS|NOTION)_/.exec(slug)?.[1];
@@ -265,79 +244,68 @@ export function unsupportedDeliveryDetail(slug: string, args: Record<string, unk
          .some(field => Object.hasOwn(args, field)))) {
     const provider = { ONE_DRIVE: "OneDrive", OUTLOOK: "Outlook", GOOGLEDRIVE: "Google Drive", GOOGLESHEETS: "Google Drive", NOTION: "Notion" }[folderProvider];
     return {
-      reason: pt ? `A pasta de destino pode dar acesso a outras pessoas. Confira as permissões da pasta em ${provider}.`
-        : `The destination folder can give other people access. Review the destination folder’s permissions in ${provider}.`,
+      reason: t("connector.refusal.destinationFolder", { provider: provider ?? folderProvider }),
     };
   }
   if (slug === "GOOGLECALENDAR_CREATE_EVENT" && args.visibility !== undefined &&
       (typeof args.visibility !== "string" || !["default", "private", "confidential", "public"].includes(args.visibility)))
-    return { reason: pt ? "Confira esta opção de visibilidade no Google Agenda." : "Review this visibility setting in Google Calendar." };
+    return { reason: t("connector.refusal.calendarVisibility") };
   if (slug === "GOOGLECALENDAR_CREATE_EVENT" && args.eventType === "focusTime") {
     const status = (args.focusTimeProperties as { chatStatus?: unknown } | undefined)?.chatStatus;
     if (status !== undefined && status !== "available" && status !== "doNotDisturb")
-      return { reason: pt ? "Revise esta disponibilidade no Google Agenda." : "Review this availability setting in Google Calendar." };
+      return { reason: t("connector.refusal.calendarStatus") };
   }
   if (slug === "NOTION_UPDATE_PAGE" || slug === "NOTION_UPDATE_ROW_DATABASE") {
     const effect = notionPropertyEffect(args.properties);
     if (effect === "relation") return {
-      reason: pt ? "Uma relação pode alterar linhas em dois bancos de dados. Revise os dois lados no Notion."
-        : "A relation can change rows in two databases. Review both sides in Notion.",
+      reason: t("connector.refusal.notionRelation"),
     };
     if (effect === "options") return {
-      reason: pt ? "Uma nova opção altera a fonte de dados inteira. Use o ID de uma opção existente ou faça a alteração no Notion."
-        : "A new option changes the entire data source. Use an existing option ID or make this change in Notion.",
+      reason: t("connector.refusal.notionOption"),
     };
   }
   if (slug === "GOOGLECALENDAR_CREATE_EVENT" && !calendarRepliesAreDisabled(args)) {
     return {
-      reason: pt ? "Este evento pode recusar reuniões automaticamente. Configure as respostas e revise os convites afetados no Google Agenda."
-        : "This event may decline meetings automatically. Configure the replies and review the affected invitations in Google Calendar.",
+      reason: t("connector.refusal.calendarDecline"),
     };
   }
   if (slug === "ONE_DRIVE_ONEDRIVE_UPLOAD_FILE" || hasStagedFile(args) || /^(GMAIL|OUTLOOK)_/.test(slug) &&
       (Object.hasOwn(args, "attachment") || Object.hasOwn(args, "attachments"))) {
     return {
-      reason: pt ? "Use a ferramenta de anexos da conversa para enviar um arquivo ao Gmail ou OneDrive, ou revise o arquivo no aplicativo do provedor."
-        : "Use the chat attachment tool for Gmail or OneDrive, or review the file in the provider app.",
+      reason: t("connector.refusal.useAttachments"),
     };
   }
   if (["GMAIL_REPLY_TO_THREAD", "GMAIL_FORWARD_MESSAGE", "OUTLOOK_REPLY_EMAIL", "OUTLOOK_FORWARD_MESSAGE", "OUTLOOK_FORWARD_EMAIL", "OUTLOOK_FORWARD_USER_CALENDAR_EVENT", "OUTLOOK_REPLY_ALL"].includes(slug)) {
     return {
-      reason: pt ? "O provedor completa a mensagem depois da revisão. Abra-a no aplicativo de e-mail ou leia a mensagem e revise um novo envio com destinatários, texto e anexos explícitos."
-        : "The provider completes this message after review. Open it in the mail app, or read it and review a new message with explicit recipients, body and attachments.",
+      reason: t("connector.refusal.mailCompletion"),
     };
   }
   if ((slug === "GMAIL_SEND_EMAIL" || slug === "GMAIL_UPDATE_DRAFT") && args.include_signature !== undefined && args.include_signature !== false) {
     return {
       retryable: true,
-      reason: pt ? "O Gmail adiciona a assinatura da conta depois da revisão quando include_signature está ativado. Tente novamente com include_signature: false (ou omita include_signature), ou conclua no aplicativo de e-mail."
-        : "Gmail appends the account signature after review when include_signature is enabled. Retry with include_signature: false (or omit include_signature), or finish in the mail app.",
+      reason: t("connector.refusal.gmailSignature"),
     };
   }
-  const fetchRefusal = providerFetchRefusal(slug, args, pt);
+  const fetchRefusal = providerFetchRefusal(slug, args, locale);
   if (fetchRefusal) return fetchRefusal;
   if (slug === "GMAIL_SEND_DRAFT" || slug === "OUTLOOK_SEND_DRAFT") {
     return {
-      reason: pt ? "Este provedor não verifica a versão do rascunho ao enviar. Abra-o no aplicativo de e-mail ou revise uma nova mensagem com os destinatários, o corpo e os anexos completos."
-        : "This provider cannot verify the draft version at delivery. Send it in the mail app, or read the draft and review a new message with its full recipients, body and attachments.",
+      reason: t("connector.refusal.mailDraftVersion"),
     };
   }
   const sharedMutation = slug === "GOOGLECALENDAR_UPDATE_EVENT" || slug === "GOOGLECALENDAR_EVENTS_MOVE" || slug === "GOOGLECALENDAR_DELETE_EVENT";
   if (slug === "GOOGLECALENDAR_BATCH_EVENTS" && Array.isArray(args.operations) && args.operations.every(op => op?.method === "POST"))
     return {
       retryable: true,
-      reason: pt ? "Envie cada novo evento como uma etapa de criação de evento para revisar as configurações de cada um."
-        : "Submit each new event as a create-event step so its settings can be reviewed.",
+      reason: t("connector.refusal.calendarBatch"),
     };
   if (slug === "GOOGLECALENDAR_PATCH_EVENT" && Object.hasOwn(args, "transparency"))
     return {
-      reason: pt ? "Alterar a disponibilidade muda o que as pessoas com acesso aos horários livres e ocupados podem ver. Faça esta edição no Google Agenda."
-        : "Changing availability affects what free/busy readers can see. Make this edit in Google Calendar.",
+      reason: t("connector.refusal.calendarTransparency"),
     };
   if (sharedMutation || slug === "GOOGLECALENDAR_BATCH_EVENTS" || (slug === "GOOGLECALENDAR_PATCH_EVENT" && !privateCalendarPatch(args))) {
     return {
-      reason: pt ? "A alteração pode chegar aos convidados atuais. Esta conexão não verifica a versão do evento e sua lista de convidados ao salvar. Faça esta edição no Google Agenda."
-        : "This change can reach existing guests. This connection cannot verify the event version and guest list when saving. Make this edit in Google Calendar.",
+      reason: t("connector.refusal.calendarVersion"),
     };
   }
   return undefined;

@@ -40,7 +40,7 @@ See [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) for upstream Apache 2.0 a
 
 ## Adding Your Own Skill (Zero Code)
 
-You do not need to edit source code or rebuild the app to add a personal skill. Create a folder inside your runtime's data directory (or scaffold one with `npm run new-skill -- <id>`):
+You do not need to edit source code or rebuild the app to add a personal skill. Use `npm run new-skill -- <id> --user` for a personal skill or omit `--user` for a built-in skill. Translate the starter text in the generated locale files. For a personal skill, you can omit translations and use the defaults in `SKILL.md`.
 
 ```text
 <DATA_DIR>/skills/my-skill/

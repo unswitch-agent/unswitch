@@ -1,3 +1,4 @@
+import { message } from "../../../shared/messages.ts";
 import { wrapUntrusted } from "../../security/untrusted-text.ts";
 // Direct HTTPS CalDAV connector for Apple iCloud Calendar (https://caldav.icloud.com/).
 // Live CalDAV network transport runs exclusively inside the outside Vault Broker
@@ -303,16 +304,14 @@ function schedulingAudience(components: ICAL.Component[], account?: string): Sch
   return guests.has(owner) ? { role: "attendee", recipients: [...serverOrganizers].sort() } : { role: "unknown" };
 }
 
-function unknownAudience(pt: boolean) {
-  return pt
-    ? "Não foi possível confirmar quem pode receber uma notificação. Revise esta alteração no Calendário do iCloud."
-    : "The notification recipients could not be verified. Review this change in iCloud Calendar.";
+function unknownAudience(locale: string) {
+  return message(locale, "connector.calendar.unknownAudience");
 }
 
-function notificationFields(audience: Exclude<SchedulingAudience, { role: "unknown" }>, deletion: boolean, pt: boolean) {
+function notificationFields(audience: Exclude<SchedulingAudience, { role: "unknown" }>, deletion: boolean, locale: string) {
   if (!audience.recipients.length) return {};
-  const label = audience.role === "attendee" ? (pt ? "Quem pode receber uma resposta" : "May receive a reply")
-    : deletion ? (pt ? "Quem pode receber um cancelamento" : "May receive a cancellation") : (pt ? "Quem pode receber uma atualização" : "May receive an update");
+  const label = message(locale, audience.role === "attendee" ? "connector.calendar.reply"
+    : deletion ? "connector.calendar.cancellation" : "connector.calendar.update");
   return { [label]: audience.recipients };
 }
 
@@ -699,7 +698,7 @@ export function buildICloudCalendarTools(): ToolSpec[] {
               ...(attendees.length ? { attendees } : {}),
               ...(args.description ? { description: args.description } : {}),
             },
-          }),
+          }, user(ctx.userId).settings.locale),
           { ...ctx, sendsContent: true, accountId: acct.id, sensitive: attendees.length
             ? [{ effect: "calendarPublish", target: cal.url }, { effect: "calendarInvite", target: cal.url }]
             : [{ effect: "calendarPublish", target: cal.url }] },
@@ -765,13 +764,13 @@ export function buildICloudCalendarTools(): ToolSpec[] {
         }
         const { acct, target, changes } = req;
         const event = target.event;
-        const pt = user(ctx.userId).settings.locale === "pt-BR";
-        if (target.audience.role === "unknown") return { outcome: "refuse", reason: unknownAudience(pt) };
-        const notifications = notificationFields(target.audience, false, pt);
+        const locale = user(ctx.userId).settings.locale;
+        if (target.audience.role === "unknown") return { outcome: "refuse", reason: unknownAudience(locale) };
+        const notifications = notificationFields(target.audience, false, locale);
         const kind = Object.keys(notifications).length ? "invite" : "write";
         return reviewDirectAction(ctx.userId, app, kind, () => ({
           ...buildSingleActionCard({ app, kind, targetName: appName, actionLabel: event.expanded ? "Edit this occurrence" : event.recurrence ? "Edit the entire series" : "Edit event",
-            account: secretDisplayLabel(acct), args: { event: event.summary, when: event.start, calendar: event.calendarName, attendees: event.attendees, ...notifications, changes, version: target.etag } }),
+            account: secretDisplayLabel(acct), args: { event: event.summary, when: event.start, calendar: event.calendarName, attendees: event.attendees, ...notifications, changes, version: target.etag } }, locale),
         }), { ...ctx, sendsContent: true, sensitive: [{ effect: "calendarUpdate", target: event.href }], accountId: acct.id });
       },
       run: async (args, ctx) => {
@@ -788,8 +787,8 @@ export function buildICloudCalendarTools(): ToolSpec[] {
           throw new Error("Could not verify the event attendees before saving. Refresh the event and try again.");
         }
         const fullAudience = schedulingAudience(fullComponents, acct.email);
-        const pt = user(ctx.userId).settings.locale === "pt-BR";
-        if (fullAudience.role === "unknown") throw new Error(unknownAudience(pt));
+        const locale = user(ctx.userId).settings.locale;
+        if (fullAudience.role === "unknown") throw new Error(unknownAudience(locale));
         if (JSON.stringify(fullAudience) !== JSON.stringify(target.audience)) {
           throw new Error("The event attendees or organizer differ from what was reviewed. List the event again before editing.");
         }
@@ -830,9 +829,9 @@ export function buildICloudCalendarTools(): ToolSpec[] {
         } catch (err) {
           return { outcome: "refuse", reason: err instanceof Error ? err.message : "Invalid iCloud Calendar event address." };
         }
-        const pt = user(ctx.userId).settings.locale === "pt-BR";
-        if (event.audience.role === "unknown") return { outcome: "refuse", reason: unknownAudience(pt) };
-        const notifications = notificationFields(event.audience, true, pt);
+        const locale = user(ctx.userId).settings.locale;
+        if (event.audience.role === "unknown") return { outcome: "refuse", reason: unknownAudience(locale) };
+        const notifications = notificationFields(event.audience, true, locale);
         return reviewDirectAction(ctx.userId, app, "delete", () => ({
           ...buildSingleActionCard({
             kind: "delete",
@@ -850,7 +849,7 @@ export function buildICloudCalendarTools(): ToolSpec[] {
               ...notifications,
               ...(event.recurrence ? { scope: "Entire recurring series", recurrence: event.recurrence } : {}),
             },
-          }),
+          }, locale),
         }), { ...ctx, sensitive: [{ effect: "calendarDelete", target: event.href }], accountId: acct.id });
       },
       run: async (args, ctx) => {

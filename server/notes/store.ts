@@ -1,3 +1,4 @@
+import { translator } from "../../shared/messages.ts";
 // Unified hierarchical Markdown notes & to-do store, plus Obsidian/Notion preference & memory sync.
 // Both built-in Notes (<DATA_DIR>/notes) and Obsidian vaults route exclusively through the
 // OS-sandboxed file-worker (`notesFileRequest` / `fileRequest`) and share the single host-write
@@ -279,16 +280,13 @@ export async function ensureBuiltInStarterNotesAsync(root: string, locale = "en"
     return;
   }
 
-  const isPt = locale.toLowerCase().startsWith("pt");
-  const todoFile = isPt ? "Tarefas.md" : "To-Do.md";
-  const todoBody = isPt
-    ? "# Tarefas\n\n- [ ] Revisar prioridades de hoje\n- [ ] Atualizar tarefas a partir dos meus e-mails não lidos\n"
-    : "# To-Do\n\n- [ ] Review priorities for today\n- [ ] Update action items from my unread emails\n";
-
-  const welcomeFile = isPt ? "Boas-vindas.md" : "Welcome.md";
-  const welcomeBody = isPt
-    ? `# Boas-vindas às Notas\n\nSuas notas e tarefas ficam salvas como arquivos Markdown (\`.md\`) organizados em pastas neste computador.\n\n- Crie pastas para organizar projetos, trabalho e vida pessoal\n- Peça ao assistente para ler, criar ou atualizar notas e tarefas a qualquer momento\n- Tudo fica salvo localmente em \`${root}\`\n`
-    : `# Welcome to Notes\n\nYour notes and to-do items are saved as plain Markdown (\`.md\`) files in folders right on this computer.\n\n- Create folders to organize projects, work, and personal notes\n- Ask your assistant to read, create, or update your notes and to-dos anytime\n- Everything lives locally at \`${root}\`\n`;
+  const t = translator(locale);
+  const todoFile = t("notes.todoFile");
+  const welcomeFile = t("notes.welcomeFile");
+  // Translated starter titles must remain single Markdown filenames inside this folder.
+  if (![todoFile, welcomeFile].every(name => /^[^./\\\p{Cc}][^/\\\p{Cc}]*\.md$/u.test(name))) return;
+  const todoBody = t("notes.todo");
+  const welcomeBody = t("notes.welcome", { root });
 
   try {
     await notesFileRequest(root, "write", { path: join(root, todoFile), content: todoBody, maxBytes: MAX_NOTE_BYTES });

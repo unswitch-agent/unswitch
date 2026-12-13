@@ -1,3 +1,4 @@
+import { translator } from "../../shared/messages.ts";
 import type { FileTarget } from "./target.mjs";
 import path from "node:path";
 import { arr, int, obj, opt, str } from "@earendil-works/pi-schema";
@@ -613,17 +614,17 @@ const SAVE_ARTIFACT_TOOL: ToolSpec = {
     try {
       const { state, target, file, decision } = officeDestination(a, ctx);
       if (decision.outcome === "allow") return decision;
-      const pt = state.settings.locale === "pt-BR";
+      const t = translator(state.settings.locale);
       return {
         outcome: "ask",
         request: {
           kind: "write",
           app: "local-files",
-          title: pt ? "Salvar este novo arquivo?" : "Save this new file?",
+          title: t("files.new"),
           fields: [
-            { label: pt ? "Arquivo" : "File", value: file.title },
-            { label: pt ? "Destino" : "Destination", value: target.path },
-            { label: pt ? "Tamanho" : "Size", value: formatBytes(file.file!.bytes) },
+            { label: t("files.file"), value: file.title },
+            { label: t("label.destination"), value: target.path },
+            { label: t("files.size"), value: formatBytes(file.file!.bytes) },
           ],
           details: file.id,
           ...folderWriteOffer(target.grant, target.path),

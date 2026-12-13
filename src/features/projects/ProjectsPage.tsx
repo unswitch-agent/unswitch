@@ -65,9 +65,9 @@ export function ProjectsPage() {
                   </div>
                   <p className="mt-3 line-clamp-2 flex-1 text-sm text-ink-2">{project.description || t("projects.noDescription")}</p>
                   <p className="mt-4 text-[0.8125rem] text-ink-3">
-                    {t(chatCount === 1 ? "projects.chatCountOne" : "projects.chatCountMany", { count: chatCount })} ·{" "}
-                    {t(artCount === 1 ? "projects.artifactCountOne" : "projects.artifactCountMany", { count: artCount })} ·{" "}
-                    {t(memCount === 1 ? "projects.memoryCountOne" : "projects.memoryCountMany", { count: memCount })}
+                    {t("projects.chatCount", { count: chatCount })} ·{" "}
+                    {t("projects.artifactCount", { count: artCount })} ·{" "}
+                    {t("projects.memoryCount", { count: memCount })}
                   </p>
                   <p className="mt-0.5 text-[0.8125rem] text-ink-3">{t("projects.updated", { when: relativeTimeMidSentence(project.updatedAt, locale) })}</p>
                 </Link>

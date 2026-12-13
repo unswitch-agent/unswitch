@@ -1,3 +1,4 @@
+import { translator } from "../../shared/messages.ts";
 import { observerChildEnv } from "../../server/desktop/observer-binary.ts";
 import { promisify } from "node:util";
 import type { EventEmitter } from "node:events";
@@ -247,12 +248,10 @@ export class NativeObserverBridge {
           return;
         }
       }
-      const isPt = (user(LOCAL_USER).settings.locale ?? "").toLowerCase().startsWith("pt");
-      const obsKeyText = settings.hotkey === "alt-shift-f" ? "⌥⇧F" : isPt ? "Option dir." : "Right ⌥";
-      const obsLabel = isPt
-        ? "Observando a tela neste Mac"
-        : "Observing screen on this Mac";
-      const obsHint = isPt ? "para revisar" : "to review";
+      const t = translator(user(LOCAL_USER).settings.locale);
+      const obsKeyText = settings.hotkey === "alt-shift-f" ? "⌥⇧F" : t("plugin.fastforward.rightOption");
+      const obsLabel = t("plugin.fastforward.observingMac");
+      const obsHint = t("plugin.fastforward.toReview");
       await this.call("configure", {
         config: {
           computerUseEnabled: settings.computerUseEnabled,

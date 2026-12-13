@@ -11,7 +11,7 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BRAND, normalizeLocale } from "../../shared/brand.ts";
+import { BRAND, localeParents, normalizeLocale } from "../../shared/brand.ts";
 import { resolveSkillCategory } from "../../shared/skill-categories.ts";
 import { APP_IDS } from "../../shared/types/connections.ts";
 import type { AppId, ExtensionSource, SkillReferenceDoc } from "../../shared/types.ts";
@@ -138,8 +138,8 @@ export function readAllSkillReferences(skillDir: string): SkillReferenceDoc[] {
 function readLocaleOverlay(dir: string, locale?: string): SkillLocaleOverlay | null {
   const code = normalizeLocale(locale);
   if (code === BRAND.defaultLocale) return null;
-  const candidates = [join(dir, "locales", `${code}.json`), join(dir, "locales", `${code.split("-")[0]}.json`)];
-  for (const file of candidates) {
+  for (const tag of localeParents(code)) {
+    const file = join(dir, "locales", `${tag}.json`);
     const raw = readRegularFileUtf8(file);
     if (raw === null) continue;
     try {

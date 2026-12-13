@@ -1,16 +1,25 @@
 // Types shared by the voice endpoints of the local runtime (server/voice) and the voice screen
 // (src/features/voice). Whisper transcribes locally. The selected playback provider reads replies.
 
-import type { Locale } from "./brand.ts";
+import { SUPPORTED_LOCALES, type Locale } from "./brand.ts";
+import { labelsForLocale } from "./messages.ts";
 import type { DisclosurePolicy, VoiceTtsProvider } from "./types/policy-primitives.ts";
 
 export type { VoiceTtsProvider };
 
 /** Public, fixed Settings sample. It contains no conversation or user-supplied content. */
-export const VOICE_PREVIEW_TEXT = {
-  en: "Hello! Your assistant is ready with streaming ElevenLabs voice.",
-  "pt-BR": "Olá! Seu assistente está pronto com voz em streaming do ElevenLabs.",
-} as const;
+export const VOICE_PREVIEW_TEXT = Object.fromEntries(
+  SUPPORTED_LOCALES.map(({ code }) => [code, labelsForLocale(code)["speech.preview"]]),
+);
+
+// Whisper accepts language codes, independently of the smaller set of bundled Kokoro voices.
+export const SPEECH_LANGUAGES = [...new Set(SUPPORTED_LOCALES.map(({ code }) => new Intl.Locale(code).language))];
+
+/** Only these locales have both a bundled Kokoro voice and a matching phonemizer. */
+export const KOKORO_DEFAULT_VOICES = {
+  en: "af_heart",
+  "pt-BR": "pf_dora",
+} as const satisfies Partial<Record<Locale, string>>;
 
 export type VoicePlaybackSource = { chatId: string; messageId: string } | { preview: true };
 

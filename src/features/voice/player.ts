@@ -3,8 +3,10 @@
 // S16LE PCM streaming (ElevenLabs v4 Turbo) so speech starts before a sentence finishes synthesizing.
 
 import { t } from "@/lib/i18n";
-import type { VoiceLocalFallbackReason, VoicePlaybackSource, VoiceTtsProvider } from "@shared/voice";
+import { KOKORO_DEFAULT_VOICES, type VoiceLocalFallbackReason, type VoicePlaybackSource, type VoiceTtsProvider } from "@shared/voice";
 import { speak } from "./voiceApi";
+
+const kokoroDefaults = new Map(Object.entries(KOKORO_DEFAULT_VOICES));
 
 function localDeviceVoice(locale: string): SpeechSynthesisVoice | undefined {
   const voices = window.speechSynthesis?.getVoices().filter(v => v.localService) ?? [];
@@ -136,20 +138,27 @@ export class SpeechPlayer {
   private async localPlayback(text: string, locale: string, signal: AbortSignal): Promise<PreparedAudio> {
     const voice = localDeviceVoice(locale);
     if (voice) return { kind: "device", voice };
-    if (this.provider !== "elevenlabs") return null;
-    const audio = await speak(text, "", signal, "kokoro", undefined, true);
+    const localVoice = kokoroDefaults.get(locale);
+    if (this.provider !== "elevenlabs" || !localVoice) return null;
+    const audio = await speak(text, localVoice, signal, "kokoro", undefined, true);
     return audio?.kind === "buffer" ? { kind: "buffer", buffer: await this.ctx.decodeAudioData(audio.data) } : null;
   }
 
   private async prepare(text: string, promptLocale: string | undefined, signal: AbortSignal, source?: VoicePlaybackSource): Promise<PreparedEntry> {
-    const selected = this.voice(promptLocale);
-    if ((promptLocale && this.provider === "none") || (this.provider === "elevenlabs" && !source))
-      return { audio: await this.localPlayback(text, promptLocale ?? this.locale(), signal) };
+    const locale = promptLocale ?? this.locale();
+    if (
+      (promptLocale && this.provider === "none") ||
+      (this.provider === "elevenlabs" && !source) ||
+      (this.provider === "kokoro" && !kokoroDefaults.has(locale))
+    ) {
+      return { audio: await this.localPlayback(text, locale, signal) };
+    }
     const msgId = sourceMessageId(source);
     if (this.provider === "elevenlabs" && msgId && this.privateMessageId === msgId) {
-      return { audio: await this.localPlayback(text, this.locale(), signal), localFallback: "privacy" };
+      return { audio: await this.localPlayback(text, locale, signal), localFallback: "privacy" };
     }
-    // Cache only the app's short review questions, for the lifetime of this voice session.
+    const selected = this.voice(promptLocale);
+    // Cache only app prompts for the lifetime of this voice session.
     const key = promptLocale && this.provider === "kokoro" ? JSON.stringify([promptLocale, selected, text]) : undefined;
     const cached = key && this.promptAudio.get(key);
     if (cached) return { audio: { kind: "buffer", buffer: cached } };
@@ -157,7 +166,7 @@ export class SpeechPlayer {
     if (result?.kind === "device") {
       const localFallback = this.provider === "elevenlabs" && source && result.fallbackReason ? result.fallbackReason : undefined;
       if (localFallback === "privacy" && msgId) this.privateMessageId = msgId;
-      return { audio: await this.localPlayback(text, this.locale(), signal), localFallback };
+      return { audio: await this.localPlayback(text, locale, signal), localFallback };
     }
     if (!result) return { audio: null };
     const cloudFallbackReset = this.provider === "elevenlabs" && source ? null : undefined;

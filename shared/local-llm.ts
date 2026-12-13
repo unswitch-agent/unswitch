@@ -1,3 +1,4 @@
+import type { RuntimeMessageKey } from "./messages.ts";
 import localModelPins from "./local-model-pins.json" with { type: "json" };
 
 // Shared catalog, hardware capability types, and fit assessment for bundled local GGUF models.
@@ -20,8 +21,7 @@ export interface LocalLlmSpec {
   readonly runtimeOverheadBytes: number;
   readonly supportsToolCalls: boolean;
   readonly supportsThinking: boolean;
-  readonly summary: string;
-  readonly summaryPtBR: string;
+  readonly summaryKey: Extract<RuntimeMessageKey, `model.${string}`>;
   readonly recommended?: boolean;
 }
 
@@ -43,8 +43,7 @@ export const LOCAL_LLM_CATALOG: readonly LocalLlmSpec[] = [
     supportsToolCalls: true,
     supportsThinking: true,
     recommended: true,
-    summary: "Fast 4B model (~2.6 GB) for offline chat & notes on 8 GB+ laptops. Limited on complex multi-step tools.",
-    summaryPtBR: "Modelo rápido de 4B (~2,6 GB) para chat offline e notas em 8 GB+. Limitado em tarefas longas com ferramentas.",
+    summaryKey: "model.qwen3.5-4b",
   },
   {
     id: "qwen3-8b",
@@ -58,8 +57,7 @@ export const LOCAL_LLM_CATALOG: readonly LocalLlmSpec[] = [
     runtimeOverheadBytes: 2 * GiB,
     supportsToolCalls: true,
     supportsThinking: true,
-    summary: "Stronger 8B model (~4.7 GB) for everyday tool use, reasoning & coding on 12–16 GB machines.",
-    summaryPtBR: "Modelo de 8B (~4,7 GB) mais forte para ferramentas, raciocínio e código em máquinas de 12–16 GB.",
+    summaryKey: "model.qwen3-8b",
   },
   {
     id: "qwen3-30b-a3b",
@@ -73,8 +71,7 @@ export const LOCAL_LLM_CATALOG: readonly LocalLlmSpec[] = [
     runtimeOverheadBytes: 3.5 * GiB,
     supportsToolCalls: true,
     supportsThinking: true,
-    summary: "Best local model for multi-step tools (~17.3 GB, ~3B active/token). Fast on 32 GB+ machines.",
-    summaryPtBR: "Melhor modelo local para várias ferramentas (~17,3 GB, ~3B ativos/token). Rápido em 32 GB+.",
+    summaryKey: "model.qwen3-30b-a3b",
   },
 ];
 

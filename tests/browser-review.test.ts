@@ -204,6 +204,27 @@ describe("Hosted Browser review policy & scheduled lockout", () => {
     assert.equal(enterRes.outcome, "ask");
   });
 
+  it("translates browser warnings independently of the control and text being reviewed", () => {
+    const settings = user(LOCAL_USER).settings;
+    const original = settings.locale;
+    try {
+      settings.locale = "pt-BR";
+      const card = reviewBrowserType(
+        { ref: "@e1", text: "delete {brand}" },
+        fakeCtx(),
+        makeRef({ tag: "input", role: "textbox", name: "Search {brand}" }),
+        "https://portal.example.test/",
+      );
+      assert.equal(card.outcome, "ask");
+      assert.equal(card.request.title, "Digitar em “Search {brand}”");
+      assert.equal(card.request.body, "delete {brand}");
+      assert.ok(card.request.fields.some(field => field.label === "Aviso" && field.value.includes('expressão de risco "delete"')));
+      assert.equal(card.request.noAlways, true);
+    } finally {
+      settings.locale = original;
+    }
+  });
+
   it("scopes saved AI typing to ordinary fields on one origin and keeps sensitive disclosures one-time", async () => {
     const { changeBrowserSite } = await import("../server/store/browser-sites.ts");
     const { applyDisclosureReview } = await import("../server/disclosure/policy.ts");
@@ -217,19 +238,19 @@ describe("Hosted Browser review policy & scheduled lockout", () => {
     if (first.outcome !== "ask") return;
     assert.deepEqual(first.request.browserSite, grant);
     const effect = { destination: origin, outgoing: args, card: first.request };
-    const high = applyDisclosureReview(first, effect, "high", false);
+    const high = applyDisclosureReview(first, effect, "high", "en");
     assert.ok(high.outcome === "ask" && high.request.noAlways);
     const allowed = { outcome: "allow" as const, browserSessionGranted: true };
     const withSession = { ...effect, card: { ...first.request, browserSession: { origin, revision: 0, scopeId: "demo", actions: true as const } } };
-    assert.equal(applyDisclosureReview(allowed, withSession, "uncertain", false).outcome, "allow");
-    const sensitive = applyDisclosureReview(allowed, withSession, "high", false);
+    assert.equal(applyDisclosureReview(allowed, withSession, "uncertain", "en").outcome, "allow");
+    const sensitive = applyDisclosureReview(allowed, withSession, "high", "en");
     assert.ok(sensitive.outcome === "ask" && sensitive.request.noAlways && !sensitive.request.browserSession);
     await changeBrowserSite(LOCAL_USER, grant, true);
     try {
       const next = reviewBrowserType(args, ctx, field, origin + "/another-page");
       assert.equal(next.outcome, "allow");
-      assert.equal(applyDisclosureReview(next, effect, "uncertain", false).outcome, "allow");
-      assert.equal(applyDisclosureReview(next, effect, "high", false).outcome, "ask");
+      assert.equal(applyDisclosureReview(next, effect, "uncertain", "en").outcome, "allow");
+      assert.equal(applyDisclosureReview(next, effect, "high", "en").outcome, "ask");
       assert.equal(reviewBrowserOpen({ url: origin }, ctx, undefined).outcome, "ask");
       for (const other of ["http://portal.example.test", "https://other.portal.example.test"]) {
         assert.equal(reviewBrowserType(args, ctx, field, other).outcome, "ask");

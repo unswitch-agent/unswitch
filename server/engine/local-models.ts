@@ -1,3 +1,4 @@
+import { labelsForLocale } from "../../shared/messages.ts";
 // Local on-device GGUF model provider backed by the broker's sandboxed `llama-server` daemon.
 
 import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
@@ -23,7 +24,7 @@ function toModelInfo(spec: LocalLlmSpec, recommendedOverride?: boolean): ModelIn
     id: spec.id,
     provider: "local",
     name: spec.name,
-    note: spec.summary,
+    note: labelsForLocale("en")[spec.summaryKey],
     recommended: recommendedOverride ?? spec.recommended,
     thinkingLevels: spec.supportsThinking ? ["off", "low", "medium", "high"] : undefined,
   };

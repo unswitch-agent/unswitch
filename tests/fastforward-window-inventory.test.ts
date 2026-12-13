@@ -18,7 +18,7 @@ import { decide, onRunCompleted, sendMessage, type RunCompletedInfo } from "../s
 import type { RunSession } from "../server/engine/session.ts";
 import { LOCAL_USER, subscribe, user } from "../server/store/db.ts";
 import { approvalPrompt, spokenDecision } from "../src/features/voice/voiceApproval.ts";
-import { en } from "../src/locales/en.ts";
+import { translate } from "../src/locales/index.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
 
 test("Computer Use requires a live global Escape listener and stops upon listener loss", async t => {
@@ -154,7 +154,7 @@ esac
       if (card.type !== "approval" || card.status !== "pending" || approvals.has(card.id)) return;
       approvals.add(card.id);
       setImmediate(() => {
-        const decision = viaVoice ? spokenDecision("Yes", approvalPrompt(card, key => en[key])) : "approve";
+        const decision = viaVoice ? spokenDecision("Yes", approvalPrompt(card, (key, vars) => translate("en", key, vars))) : "approve";
         assert.equal(decision, "approve");
         assert.ok(decide(id, { partId: card.id, decision, via: viaVoice ? "voice" : "click",
           ...(card.verifyDisplayedRequest ? { displayedHash: createHash("sha256").update(card.details!).digest("hex") } : {}) }));

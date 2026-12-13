@@ -4,6 +4,7 @@
 import { chatExcerpt, copiedEvidence } from "../disclosure/model-transfer.ts";
 import { wrapUntrusted } from "../security/untrusted-text.ts";
 import { arr, bool, int, num, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
+import { translator } from "../../shared/messages.ts";
 import { messagePlainText } from "../../shared/chat.ts";
 import { CHART_TYPES, PRESENTATION_THEME_IDS, SLIDE_LAYOUTS } from "../../shared/presentation.mjs";
 import { SKILL_CATEGORY_IDS } from "../../shared/skill-categories.ts";
@@ -626,41 +627,42 @@ export const TOOLS: ToolSpec[] = [
       if (!always && !checked.steering && !behavioral && checked.grounded && !a.inferred && !outsideContent && !hasUngroundedGraph) {
         return { outcome: "allow" };
       }
+      const t = translator(user(ctx.userId).settings.locale);
       const why = always
-        ? "It would be kept in mind in every chat."
+        ? t("memory.always")
         : checked.steering || behavioral
-          ? "It could change what the assistant sends or does in future chats."
+          ? t("memory.behavior")
           : outsideContent
-            ? "This chat has read content from outside (a web page, a file or a connected app), so confirm before saving to long-term memory."
-            : "It is not something you said in this chat in so many words.";
+            ? t("memory.outside")
+            : t("memory.inferred");
       const expiresAt = always ? undefined : parseExpiresAt(a.expires_at);
       const fitPreview = always ? previewFitAlways(ctx.userId, checked.text) : undefined;
       const usedLabel = always
         ? fitPreview && !fitPreview.fits
-          ? "When it is relevant (Always in mind is full with pinned notes)"
-          : "In every chat"
-        : "When it is relevant";
+          ? t("memory.full")
+          : t("memory.every")
+        : t("memory.relevant");
       const mapSummary = formatMapSummary(entities, relations);
       return {
         outcome: "ask",
         request: {
           kind: "write",
           app: "memory",
-          title: "Remember this?",
+          title: t("memory.confirm"),
           fields: [
-            { label: "Note", value: checked.text },
-            { label: "Used", value: usedLabel },
-            ...(mapSummary ? [{ label: "Map", value: mapSummary }] : []),
+            { label: t("memory.note"), value: checked.text },
+            { label: t("memory.used"), value: usedLabel },
+            ...(mapSummary ? [{ label: t("memory.map"), value: mapSummary }] : []),
             ...(fitPreview?.demoted.length
               ? [
                   {
-                    label: "Would move to ordinary notes",
+                    label: t("memory.demote"),
                     value: fitPreview.demoted.map((m) => `• ${m.text}`).join("\n"),
                   },
                 ]
               : []),
-            ...(expiresAt ? [{ label: "Expires", value: localDateIso(expiresAt) }] : []),
-            { label: "Why ask", value: why },
+            ...(expiresAt ? [{ label: t("memory.expires"), value: localDateIso(expiresAt) }] : []),
+            { label: t("memory.why"), value: why },
           ],
           noAlways: true,
           oneTimeReason: "memory-mutation",

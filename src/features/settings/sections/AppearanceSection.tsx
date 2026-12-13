@@ -2,13 +2,13 @@ import { SUPPORTED_LOCALES, type Locale } from "@shared/brand";
 import type { TextSize, ThemeChoice } from "@shared/types";
 import { useEffect, useState } from "react";
 import { Card, Segmented, Select, SettingRow, TextInput } from "@/design/ui";
-import { useLocale, useT } from "@/lib/i18n";
+import { useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
 import { Section } from "./SectionFrame";
 
 export function AppearanceSection() {
   const t = useT();
-  const locale = useLocale();
+  const locale = useApp(state => state.settings.locale);
   const theme = useApp((s) => s.settings.theme);
   const textSize = useApp((s) => s.settings.textSize);
   const profileName = useApp((s) => s.settings.profileName);

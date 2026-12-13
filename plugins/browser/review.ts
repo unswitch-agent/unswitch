@@ -1,5 +1,6 @@
 // Pure action policy and supervised approval card builders for Gate 1 Hosted Browser.
 // Reuses Unswitch's canonical Web Policy (`evaluateWebRules`) and desktop guardrails (`guardrails.ts`).
+import { translator } from "../../shared/messages.ts";
 import { httpTarget } from "../../shared/http-target.ts";
 import { installedWebTargets } from "../../shared/web-policy.ts";
 import type { BrowserElementRef, BrowserSessionSnapshot } from "../../server/broker/browser-authority.ts";
@@ -69,30 +70,26 @@ export function reviewBrowserOpen(
   if (activeSnapshot?.approvedOrigins.includes(url.origin) || browserSiteGranted(ctx.userId, url.origin, "access")) {
     return allowedForSession(ctx, activeSnapshot, url.origin) ? { outcome: "allow", browserSessionGranted: true } : { outcome: "allow" };
   }
-  const pt = settings.locale === "pt-BR";
+  const t = translator(settings.locale);
   const request: ApprovalRequest = {
     kind: "send",
     app: "browser",
     browserSite: { origin: url.origin, permission: "access" },
     browserSession: sessionOffer(ctx, url.origin, activeSnapshot, true),
-    title: pt ? `Abrir ${url.hostname} no navegador isolado` : `Open ${url.hostname} in Hosted Browser`,
+    title: t("plugin.browser.open", { host: url.hostname }),
     fields: [
       { label: "URL", value: showInvisible(url.href), source: "server" },
-      { label: pt ? "Origem" : "Origin", value: url.origin, source: "server" },
+      { label: t("plugin.browser.origin"), value: url.origin, source: "server" },
       {
-        label: pt ? "Sessão" : "Session",
-        value: pt
-          ? "Os cookies são salvos no cofre criptografado. O assistente pode acessar sua conta conectada neste site."
-          : "Cookies are saved in your encrypted vault. The assistant may see your signed-in account on this site.",
+        label: t("plugin.browser.session"),
+        value: t("plugin.browser.cookies"),
         source: "server",
       },
       ...(ctx.privateDataRead
         ? [
             {
-              label: pt ? "Motivo" : "Why asking",
-              value: pt
-                ? "Esta conversa tem dados privados. Confira o endereço completo antes de abrir."
-                : "This chat has private context. Review the full URL before opening.",
+              label: t("plugin.browser.why"),
+              value: t("plugin.browser.privateChat"),
               source: "server" as const,
             },
           ]
@@ -156,22 +153,14 @@ export function reviewBrowserClick(
     return { outcome: "allow" };
   }
 
-  const pt = user(ctx.userId).settings.locale === "pt-BR";
+  const t = translator(user(ctx.userId).settings.locale);
   const reasonText = destructive
-    ? pt
-      ? `Controle sensível detectado (“${destructive}”). Cliques em navegador são supervisionados e não travam a operação no servidor do site.`
-      : `Sensitive control detected (“${destructive}”). Browser clicks are supervised and do not pin the remote site's backend transaction.`
+    ? t("plugin.browser.sensitiveControl", { phrase: destructive })
     : consent
-      ? pt
-        ? `Controle de confirmação (“${consent}”). Revise a página ao vivo antes de continuar.`
-        : `Confirmation control (“${consent}”). Review the live page before continuing.`
+      ? t("plugin.browser.confirmControl", { phrase: consent })
       : crossOriginHref || crossOriginForm
-        ? pt
-          ? "Este controle aponta para outra origem. Confirme antes de prosseguir."
-          : "This control targets another origin. Confirm before continuing."
-        : pt
-          ? "Este controle envia um formulário na página."
-          : "This control submits a form on the page.";
+        ? t("plugin.browser.anotherOrigin")
+        : t("plugin.browser.submitsForm");
 
   return {
     outcome: "ask",
@@ -181,13 +170,13 @@ export function reviewBrowserClick(
       noAlways: true,
       oneTimeReason: "browser-committing-action",
       browserSession: sessionEligible ? sessionOffer(ctx, currentOrigin, snap) : undefined,
-      title: pt ? `Clicar em “${showInvisible(label).slice(0, 60)}”` : `Click “${showInvisible(label).slice(0, 60)}”`,
+      title: t("plugin.browser.click", { label: showInvisible(label).slice(0, 60) }),
       fields: [
-        { label: pt ? "Elemento" : "Control", value: `${refMeta.role || refMeta.tag} · ${showInvisible(label)}`, source: "server" },
-        { label: pt ? "Página atual" : "Current page", value: currentUrl || "about:blank", source: "server" },
-        ...(crossOriginHref ? [{ label: pt ? "Link de destino" : "Target link", value: showInvisible(crossOriginHref), source: "server" as const }] : []),
-        ...(crossOriginForm ? [{ label: pt ? "Destino do formulário" : "Form destination", value: refMeta.formActionOrigin, source: "server" as const }] : []),
-        { label: pt ? "Supervisão" : "Supervision", value: reasonText, source: "server" },
+        { label: t("plugin.browser.control"), value: `${refMeta.role || refMeta.tag} · ${showInvisible(label)}`, source: "server" },
+        { label: t("plugin.browser.currentPage"), value: currentUrl || "about:blank", source: "server" },
+        ...(crossOriginHref ? [{ label: t("plugin.browser.targetLink"), value: showInvisible(crossOriginHref), source: "server" as const }] : []),
+        ...(crossOriginForm ? [{ label: t("plugin.browser.formDestination"), value: refMeta.formActionOrigin, source: "server" as const }] : []),
+        { label: t("plugin.browser.supervision"), value: reasonText, source: "server" },
       ],
     },
   };
@@ -236,7 +225,7 @@ export function reviewBrowserType(
     return { outcome: "allow" };
   }
 
-  const pt = user(ctx.userId).settings.locale === "pt-BR";
+  const t = translator(user(ctx.userId).settings.locale);
   const label = refMeta.name || refMeta.role || refMeta.tag;
   return {
     outcome: "ask",
@@ -246,18 +235,12 @@ export function reviewBrowserType(
       browserSession: sessionEligible ? sessionOffer(ctx, origin, snap) : undefined,
       ...(canRemember ? { browserSite: { origin, permission: "typing" as const } } :
         { noAlways: true, oneTimeReason: "browser-committing-action" as const }),
-      title: pt
-        ? pressEnter
-          ? `Digitar e enviar em “${showInvisible(label).slice(0, 50)}”`
-          : `Digitar em “${showInvisible(label).slice(0, 50)}”`
-        : pressEnter
-          ? `Type and submit in “${showInvisible(label).slice(0, 50)}”`
-          : `Type into “${showInvisible(label).slice(0, 50)}”`,
+      title: t(pressEnter ? "plugin.browser.typeSubmit" : "plugin.browser.type", { label: showInvisible(label).slice(0, 50) }),
       fields: [
-        { label: pt ? "Campo" : "Field", value: `${refMeta.role || refMeta.tag} · ${showInvisible(label)}`, source: "server" },
-        { label: pt ? "Página" : "Page", value: currentUrl || "about:blank", source: "server" },
-        ...(pressEnter ? [{ label: pt ? "Envio" : "Submit", value: pt ? "Pressionará Enter após digitar" : "Will press Enter after typing", source: "server" as const }] : []),
-        ...(risky ? [{ label: pt ? "Aviso" : "Notice", value: risky, source: "server" as const }] : []),
+        { label: t("plugin.browser.field"), value: `${refMeta.role || refMeta.tag} · ${showInvisible(label)}`, source: "server" },
+        { label: t("plugin.browser.page"), value: currentUrl || "about:blank", source: "server" },
+        ...(pressEnter ? [{ label: t("plugin.browser.submit"), value: t("plugin.browser.pressEnter"), source: "server" as const }] : []),
+        ...(risky ? [{ label: t("plugin.browser.notice"), value: t(...risky), source: "server" as const }] : []),
       ],
       body: showInvisible(text),
     },
@@ -278,15 +261,15 @@ export function reviewBrowserPress(
   } catch (err) {
     return { outcome: "refuse", reason: err instanceof Error ? err.message : "Invalid key." };
   }
+  const t = translator(user(ctx.userId).settings.locale);
   if (parsed.blocked) {
-    return { outcome: "refuse", reason: parsed.reason ?? "Shortcut is blocked for safety." };
+    return { outcome: "refuse", reason: t(parsed.reason, { key: parsed.normalized }) };
   }
   const origin = httpTarget(currentUrl)?.origin ?? "";
   if (allowedForSession(ctx, snap, origin)) return { outcome: "allow", browserSessionGranted: true };
   if (!parsed.risky && !parsed.submits) {
     return { outcome: "allow" };
   }
-  const pt = user(ctx.userId).settings.locale === "pt-BR";
   return {
     outcome: "ask",
     request: {
@@ -295,10 +278,10 @@ export function reviewBrowserPress(
       noAlways: true,
       oneTimeReason: "browser-committing-action",
       browserSession: sessionOffer(ctx, origin, snap),
-      title: pt ? `Pressionar ${parsed.normalized} no navegador` : `Press ${parsed.normalized} in Hosted Browser`,
+      title: t("plugin.browser.pressKey", { key: parsed.normalized }),
       fields: [
-        { label: pt ? "Tecla" : "Key", value: parsed.normalized, source: "server" },
-        { label: pt ? "Página" : "Page", value: currentUrl || "about:blank", source: "server" },
+        { label: t("plugin.browser.key"), value: parsed.normalized, source: "server" },
+        { label: t("plugin.browser.page"), value: currentUrl || "about:blank", source: "server" },
       ],
     },
   };

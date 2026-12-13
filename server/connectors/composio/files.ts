@@ -1,3 +1,4 @@
+import { message } from "../../../shared/messages.ts";
 import { batchResults } from "./batch-result.ts";
 import { providerAccountRoute, type AccountSelector } from "./account-routing.ts";
 import { getBrokerClient } from "../../broker/client.ts";
@@ -149,7 +150,7 @@ export function fileTransfer(app: "gmail" | "onedrive", call: Transport, selecto
             };
           }),
         };
-        const card = buildSingleActionCard({ app, kind, targetName: conn.name, actionLabel: label, account: account.label, args: cardArgs, details: fullDetails });
+        const card = buildSingleActionCard({ app, kind, targetName: conn.name, actionLabel: label, account: account.label, args: cardArgs, details: fullDetails }, locale);
         if (!gmail) {
           card.fields.push(folderAudienceField(String(plan.fields.folder), locale));
           return { outcome: "ask", sendsContent: true, opaqueContent, request: { ...card, noAlways: true, oneTimeReason: "one-time-upload" } };
@@ -161,7 +162,7 @@ export function fileTransfer(app: "gmail" | "onedrive", call: Transport, selecto
         const outbound = !trustedDisclosure && hasPrivate;
         if (scopes.length) {
           card.actionScopes = scopes;
-          const scopeLabel = locale === "pt-BR" ? "Alteração sensível" : "Sensitive change";
+          const scopeLabel = message(locale, "connector.review.sensitive");
           card.fields.push(...scopes.map(scope => ({ label: scopeLabel, value: sensitiveLabel(scope, locale) })));
         }
         if (decision.allowed && !outbound) {
@@ -183,10 +184,8 @@ export function fileTransfer(app: "gmail" | "onedrive", call: Transport, selecto
             request: {
               ...card,
               fields: [...card.fields, {
-                label: locale === "pt-BR" ? "Motivo" : "Why asking",
-                value: locale === "pt-BR"
-                  ? `Verifique os dados enviados antes de compartilhar informações com ${conn.name}.`
-                  : `Check the outgoing arguments before sharing information with ${conn.name}.`,
+                label: message(locale, "connector.review.why"),
+                value: message(locale, "connector.review.outgoing", { app: conn.name }),
               }],
               noAlways: !disclosureTrustTarget,
               ...(disclosureTrustTarget ? { disclosureTrustTarget } : { oneTimeReason: "ungrantable-action" as const }),

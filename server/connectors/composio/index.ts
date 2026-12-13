@@ -1,3 +1,4 @@
+import { message, translator } from "../../../shared/messages.ts";
 import { connectionIsOff } from "../connection-permissions.ts";
 import { accountReadRevision } from "../read-policy.ts";
 import { batchProblem, batchResults } from "./batch-result.ts";
@@ -150,13 +151,14 @@ export function reviewComposioMetadata(name: string, args: Record<string, unknow
     allKnownToolkits = requested.length > 0 && requested.every((t) => typeof t === "string" && knownToolkits.has(t.trim().toLowerCase()));
     if (allKnownToolkits && (!tainted || trusted)) return { outcome: "allow" };
   }
-  const card = buildSingleActionCard({ ...fields, kind: "send" });
+  const t = translator(ctx.locale);
+  const card = buildSingleActionCard({ ...fields, kind: "send" }, ctx.locale);
   return {
     outcome: "ask",
     request: {
       ...card,
-      title: "Send these lookup details to Composio?",
-      fields: [...card.fields, { label: "Why asking", value: "This lookup sends model-written arguments to Composio. They can include text from your chat." }],
+      title: t("connector.review.sendMetadata"),
+      fields: [...card.fields, { label: t("connector.review.why"), value: t("connector.review.metadataWarning") }],
       ...(allKnownToolkits && tainted ? trustOffer : { noAlways: true, oneTimeReason: "unverified-tool" as const }),
     },
   };
@@ -201,12 +203,6 @@ function hostedRow(userId: string, call: PlannedCall, selector: AccountSelector 
   const route = providerAccountRoute(conn, call.account, selector, state.settings.locale, otherAccountMap);
   return { tool_slug: call.slug, arguments: call.args, ...(route ? { [route.selector]: route.id } : {}) };
 }
-
-/** Shown on a card for a read that asks because the request itself could carry private data out. */
-const outboundNote = (appName: string) => ({
-  label: "Why asking",
-  value: `Check the outgoing arguments before sharing information with ${appName}.`,
-});
 
 function hostedPayload(userId: string, call: PlannedCall, selector: AccountSelector | null = null) {
   try { return hostedRow(userId, call, selector); }
@@ -328,13 +324,17 @@ function hostedActionReview(userId: string, judged: Judged[], opts: JudgeOptions
     app: c.app, unverified: c.unverified, outbound: c.outbound, alternateAccount: Boolean(c.app && hasAlternateAccount(c.app, c.args)), missing: c.sensitive?.missing,
   })));
   const locale = user(userId).settings.locale;
+  const t = translator(locale);
+  const outboundNote = (app: string) => ({
+    label: t("connector.review.why"),
+    value: t("connector.review.outgoing", { app }),
+  });
   const sensitiveFields = (c: typeof only) => {
     if (!c.sensitive) return [];
-    const label = locale === "pt-BR" ? "Alteração sensível" : "Sensitive change";
+    const label = t("connector.review.sensitive");
     if (c.sensitive.scopes.length) return c.sensitive.scopes.map(scope => ({ label, value: sensitiveLabel(scope, locale) }));
     if (c.kind === "send") return [];
-    return [{ label, value: locale === "pt-BR" ? "Esta combinação de opções exige aprovação individual."
-      : "This combination of options requires individual approval." }];
+    return [{ label, value: t("connector.review.individualApproval") }];
   };
   const firstGrant = grants[0];
   const grant = firstGrant && only.app && pairs.size === 1 && grants.every(g => g && sameStandingGrant(g, firstGrant))
@@ -395,7 +395,7 @@ function hostedActionReview(userId: string, judged: Judged[], opts: JudgeOptions
       details: everything(userId, judged),
     };
     if (!only.kind) {
-      const readCard = buildReadDisclosure(fields, user(userId).settings.locale);
+      const readCard = buildReadDisclosure(fields, locale);
       const disclosureTrustTarget = !only.unverified || only.outbound
         ? resolveOutboundDisclosureTrust([trustCall(only)], trustOpts)
         : undefined;
@@ -407,12 +407,11 @@ function hostedActionReview(userId: string, judged: Judged[], opts: JudgeOptions
       }
       return { outcome: "ask", request: readCard };
     }
-    const card = buildSingleActionCard({ ...fields, kind: only.kind });
+    const card = buildSingleActionCard({ ...fields, kind: only.kind }, locale);
     if (only.sensitive?.scopes.length) card.actionScopes = only.sensitive.scopes;
-    card.fields.push(...publicCalendarAudience(only.slug, only.args, user(userId).settings.locale));
+    card.fields.push(...publicCalendarAudience(only.slug, only.args, locale));
     card.fields.push(...sensitiveFields(only));
     if (only.unverified) {
-      const pt = user(userId).settings.locale === "pt-BR";
       const otherTrust = only.outbound ? resolveOutboundDisclosureTrust([trustCall(only)], trustOpts) : undefined;
       const useChatGrant = !otherTrust && Boolean(chatGrantTarget && optionalChatGrant);
       return {
@@ -423,19 +422,13 @@ function hostedActionReview(userId: string, judged: Judged[], opts: JudgeOptions
           reason: "unverified-tool",
           noAlways: !otherTrust && !useChatGrant,
           ...(otherTrust ? { disclosureTrustTarget: otherTrust } : useChatGrant && chatGrantTarget ? { chatGrantTarget } : { oneTimeReason: "unverified-tool" as const }),
-          title: pt ? `Permitir esta chamada a ${only.appName}?` : `Allow this call to ${only.appName}?`,
+          title: t("connector.review.allowCall", { app: only.appName }),
           fields: [
             ...card.fields,
             ...(only.outbound ? [outboundNote(only.appName)] : []),
             {
-              label: pt ? "Motivo" : "Why asking",
-              value: useChatGrant
-                ? pt
-                  ? "O efeito desta operação ainda não foi verificado. A aprovação vale só para esta chamada, a menos que você libere para esta conversa."
-                  : "This operation has no verified effect in the connector catalog. Approval covers this call once unless you allow it for this conversation."
-                : pt
-                  ? "O efeito desta operação ainda não foi verificado. A aprovação vale somente para esta chamada."
-                  : "This operation has no verified effect in the connector catalog. Approval covers this call once.",
+              label: t("connector.review.why"),
+              value: t(useChatGrant ? "connector.review.unverifiedChat" : "connector.review.unverifiedOnce"),
             },
           ],
         },
@@ -471,7 +464,7 @@ function hostedActionReview(userId: string, judged: Judged[], opts: JudgeOptions
   const resolvedAccounts = new Set(asking.map((c) => accountScopeLabel(resolveAccountLabel(userId, c.app, c.account), effectiveAccountScope(c.app, c.args))).filter(Boolean));
   const singleAccount = resolvedAccounts.size === 1 ? [...resolvedAccounts][0] : undefined;
   const note = asking.some((c) => c.lasting)
-    ? [{ label: "Note", value: "This rule continues to run after this chat." }]
+    ? [{ label: t("connector.review.note"), value: t("connector.review.lasting") }]
     : [];
   const batchDisclosureTrustTarget = !grant && !offered && asking.some((c) => c.outbound === true)
     ? resolveOutboundDisclosureTrust(asking.map(trustCall), trustOpts)
@@ -494,24 +487,26 @@ function hostedActionReview(userId: string, judged: Judged[], opts: JudgeOptions
       actionScopes: asking.flatMap(call => call.sensitive?.scopes ?? []),
       app: pairs.size === 1 && only.app ? only.app : "composio",
       account: singleAccount,
-      title: !worst ? (user(userId).settings.locale === "pt-BR" ? "Permitir o envio dos dados destas consultas?" : "Allow these lookups to send the displayed details?") : `Go ahead with ${asking.length === 1 ? "this action" : `these ${asking.length} actions`}?`,
+      title: !worst ? t("connector.review.sendLookups") : asking.length === 1
+        ? t("connector.batch.oneAction")
+        : t("connector.batch.actions", { count: asking.length }),
       fields: [
         // Each action, followed by who or what it reaches. Recipients, attachments and
         // permissions are lifted out of every step's arguments in a fixed order, so they are on
         // the card itself and cannot be buried by the order the arguments were written in.
         ...asking.flatMap((c, i) => {
           const acct = accountScopeLabel(resolveAccountLabel(userId, c.app, c.account), effectiveAccountScope(c.app, c.args));
-          const step = asking.length > 1 ? `Step ${i + 1}: ` : "";
+          const step = asking.length > 1 ? t("connector.batch.step", { step: i + 1 }) : "";
           return [
             { label: acct ? `${c.appName} (${acct})` : c.appName, value: `${step}${humanise(c.slug)}` },
             ...sensitiveFields(c),
-            ...publicCalendarAudience(c.slug, c.args, user(userId).settings.locale),
-            ...(c.kind === "send" || c.kind === "share" || c.kind === "delete" ? fieldsFor(c.args, true).fields : criticalFieldsFor(c.args)).map((f) => ({ label: `${step}${f.label}`, value: f.value })),
+            ...publicCalendarAudience(c.slug, c.args, locale),
+            ...(c.kind === "send" || c.kind === "share" || c.kind === "delete" ? fieldsFor(c.args, true, locale).fields : criticalFieldsFor(c.args, locale)).map((f) => ({ label: `${step}${f.label}`, value: f.value })),
           ];
         }),
-        ...(reads ? [{ label: "Also", value: `${reads} ${reads === 1 ? "action that only reads" : "actions that only read"}, listed in full below.` }] : []),
-        ...(allowed ? [{ label: "Already allowed", value: `${allowed} ${allowed === 1 ? "change" : "changes"} you already allow without asking, listed in full below.` }] : []),
-        ...asking.filter(c => c.unverified).map(c => ({ label: "Unverified operation", value: humanise(c.slug) })),
+        ...(reads ? [{ label: t("connector.batch.also"), value: t("connector.batch.reads", { count: reads }) }] : []),
+        ...(allowed ? [{ label: t("connector.batch.allowed"), value: t("connector.batch.changes", { count: allowed }) }] : []),
+        ...asking.filter(c => c.unverified).map(c => ({ label: t("connector.batch.unverified"), value: humanise(c.slug) })),
         ...(outbound.length ? [outboundNote([...new Set(outbound.map((c) => c.appName))].join(", "))] : []),
         ...note,
       ],
@@ -523,7 +518,7 @@ function hostedActionReview(userId: string, judged: Judged[], opts: JudgeOptions
             return `${c.appName}${acct ? ` (${acct})` : ""}: ${humanise(c.slug)}\n${JSON.stringify(c.args, null, 2)}`;
           })
           .join("\n\n"),
-        BODY_CHARS,
+        BODY_CHARS, locale,
         ),
       ),
       ...jsonDetails(everything(userId, judged)),
@@ -679,7 +674,7 @@ export function composioSpecs(userId: string, offered: Awaited<ReturnType<typeof
                 const slugScopes = toolkitPermissionScopes(slug, current.knownComposioToolkits, current.otherApps);
                 const isReadOnlyOther = slugScopes.some(scope => current.otherApps.some(a => scope === "other:" + a.id && a.access === "read"));
                 if (isReadOnlyOther && !VERIFIED_SEARCH_READS.has(upper)) {
-                  return { outcome: "refuse", reason: "Read-only access requires a verified operation. Switch this app from Read only to Ask first under Connections → Other apps to approve calls individually." };
+                  return { outcome: "refuse", reason: message(current.settings.locale, "connector.refusal.readOnly") };
                 }
                 const isReadOnlyListed = Boolean(app && current.connections.some(c => c.app === app && c.access === "read"));
                 if (isReadOnlyListed && catalogEffect(upper, {}) !== null) {
@@ -728,7 +723,7 @@ export function composioSpecs(userId: string, offered: Awaited<ReturnType<typeof
       }
       const steps = scopes.some(Boolean) ? references(ctx).observeBatch(scopes, batchCalls, rawResult.structured)
         : batchResults(batchCalls, rawResult.structured);
-      const problem = batchProblem(batchCalls, steps, user(ctx.userId).settings.locale === "pt-BR");
+      const problem = batchProblem(batchCalls, steps, user(ctx.userId).settings.locale);
       const preview = inlineReadPreview(batchCalls, rawResult.structured);
       const { text, structured } = preview ??
         (tool.name === "COMPOSIO_MULTI_EXECUTE_TOOL"

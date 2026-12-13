@@ -1,18 +1,12 @@
 // Frontend i18n runtime: typed translation lookup, interpolation, and React hooks.
 
 import { useCallback, useSyncExternalStore } from "react";
-import { BRAND, brandCopy, type Locale } from "@shared/brand";
-import { interpolate } from "@shared/i18n";
-import { en, type MessageKey, type Messages } from "@/locales/en";
-import { ptBR } from "@/locales/pt-BR";
+import { BRAND, type Locale } from "@shared/brand";
+import type { MessageKey } from "@/locales/en";
+import { hasCatalog, loadCatalog, translate } from "@/locales";
 import { setApiErrorTranslator } from "./api";
 
 export type { MessageKey };
-
-export const CATALOGS: Record<Locale, Messages> = {
-  en,
-  "pt-BR": ptBR,
-};
 
 let readLocale: () => Locale = () => BRAND.defaultLocale;
 let subscribeLocale: (listener: () => void) => () => void = () => () => {};
@@ -22,16 +16,33 @@ export function bindLocaleSource(
   getLocale: () => Locale | undefined,
   subscribe: (listener: () => void) => () => void,
 ): void {
-  readLocale = () => getLocale() ?? BRAND.defaultLocale;
-  subscribeLocale = subscribe;
+  const listeners = new Set<() => void>();
+  let requested: Locale | undefined;
+  let active = BRAND.defaultLocale;
+  const sync = () => {
+    const locale = getLocale() ?? BRAND.defaultLocale;
+    if (requested === locale) return;
+    requested = locale;
+    const publish = (next: Locale) => {
+      if (requested !== locale || next === active) return;
+      active = next;
+      for (const listener of listeners) listener();
+    };
+    if (hasCatalog(locale)) publish(locale);
+    else void loadCatalog(locale).then(() => publish(locale), () => publish(BRAND.defaultLocale));
+  };
+  readLocale = () => active;
+  subscribeLocale = listener => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+  subscribe(sync);
+  sync();
 }
 
 /** Translates a key for the given (or active store) locale, automatically injecting `{brand}`. */
 export function t(key: MessageKey, vars?: Record<string, string | number>, locale?: Locale): string {
-  const active = locale ?? readLocale();
-  const template = CATALOGS[active]?.[key] ?? en[key];
-  const merged = { brand: brandCopy(active).name, ...vars };
-  return interpolate(template, merged);
+  return translate(locale ?? readLocale(), key, vars);
 }
 
 /** Returns the active locale from store. */

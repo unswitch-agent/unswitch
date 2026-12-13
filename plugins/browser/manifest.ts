@@ -1,8 +1,7 @@
 import { BRAND } from "../../shared/brand.ts";
 import { PLUGIN_CAPABILITY_META } from "../../shared/capabilities.ts";
-import { loadPluginLocale, type BuiltInPluginManifest } from "../../server/core/plugins.ts";
-
-const ptBR = loadPluginLocale(import.meta.url);
+import { loadPluginLocales } from "../../server/core/plugin-locales.ts";
+import type { BuiltInPluginManifest } from "../../server/core/plugins.ts";
 
 export const BROWSER_MANIFEST: BuiltInPluginManifest = {
   id: "browser",
@@ -34,7 +33,7 @@ export const BROWSER_MANIFEST: BuiltInPluginManifest = {
     "Open a public booking search page and hand me control if a bot check appears",
   ],
   adds: "Adds supervised browser_* tools for interactive web apps and sites requiring sign-in or live takeover.",
-  locales: ptBR ? { "pt-BR": ptBR } : undefined,
+  locales: loadPluginLocales(import.meta.url),
 };
 
 export function browserInstructions(): string {

@@ -1,3 +1,4 @@
+import { translator } from "../../shared/messages.ts";
 import { randomUUID } from "node:crypto";
 import { ownPorts } from "../../shared/brand.ts";
 import type { ActionKind } from "../../shared/types.ts";
@@ -79,13 +80,11 @@ export function judgeDesktopAction(
   input: DesktopActionJudgmentInput,
   opts?: { fullControlApproved?: boolean },
 ): Review {
-  const pt = input.locale === "pt-BR";
+  const t = translator(input.locale);
   if (settings.computerUseAccess === "read-only") {
     return {
       outcome: "refuse",
-      reason: pt
-        ? "O Uso do Computador está definido como Somente leitura em Habilidades e Plugins → Uso do Computador e Fast-Forward, então nada foi alterado."
-        : "Computer Use is set to Read only in Skills & Plugins → Computer Use & Fast-Forward, so nothing was changed on your desktop.",
+      reason: t("plugin.desktop.readOnly"),
     };
   }
 
@@ -96,13 +95,11 @@ export function judgeDesktopAction(
   const isRisky = Boolean(input.destructivePhrase || input.riskyReason);
   if (isRisky || input.alwaysAsk || settings.computerUseAccess === "ask-every" || settings.computerUseAccess === "full-control") {
     const fields = [...input.fields];
-    const safetyLabel = pt ? "Verificação de segurança" : "Safety check";
+    const safetyLabel = t("plugin.desktop.safetyCheck");
     if (input.destructivePhrase) {
       fields.push({
         label: safetyLabel,
-        value: pt
-          ? `Correspondeu a "${input.destructivePhrase}" — confirmação obrigatória`
-          : `Matched "${input.destructivePhrase}" — confirmation required`,
+        value: t("plugin.desktop.matched", { phrase: input.destructivePhrase }),
       });
     } else if (input.riskyReason) {
       fields.push({ label: safetyLabel, value: input.riskyReason });
@@ -142,42 +139,30 @@ export function typedTextCard(
   text: string,
   locale?: string,
 ): { fields: { label: string; value: string }[]; body?: string; details?: string; partial?: boolean } {
-  const pt = locale === "pt-BR";
-  const fieldLabel = pt ? "Texto" : "Text";
+  const t = translator(locale);
+  const fieldLabel = t("plugin.desktop.text");
   const lineBreaks = (text.match(/\r\n|\r|\n/g) ?? []).length;
   const invisible = (text.match(INVISIBLE) ?? []).length;
   // A field collapses runs of whitespace, so it is exact only for short single-spaced text.
   if (text.length <= 140 && invisible === 0 && !/[^\S ]|^ | $| {2}/.test(text)) {
     return { fields: [{ label: fieldLabel, value: text }] };
   }
-  const summary = pt
-    ? [
-        `${text.length} caracteres`,
-        lineBreaks ? `${lineBreaks} quebra${lineBreaks === 1 ? "" : "s"} de linha` : "",
-        invisible ? `${invisible} caractere${invisible === 1 ? "" : "s"} invisíve${invisible === 1 ? "l" : "is"} ou de controle` : "",
-      ]
-        .filter(Boolean)
-        .join(", ")
-    : [
-        `${text.length} characters`,
-        lineBreaks ? `${lineBreaks} line break${lineBreaks === 1 ? "" : "s"}` : "",
-        invisible ? `${invisible} invisible or control character${invisible === 1 ? "" : "s"}` : "",
-      ]
-        .filter(Boolean)
-        .join(", ");
+  const summary = [
+    t("plugin.desktop.characters", { count: text.length }),
+    lineBreaks ? t("plugin.desktop.lineBreaks", { count: lineBreaks }) : "",
+    invisible ? t("plugin.desktop.invisible", { count: invisible }) : "",
+  ].filter(Boolean).join(", ");
   return {
     fields: [
       {
         label: fieldLabel,
-        value: pt
-          ? `${summary} — mostrado por completo abaixo, exatamente como será digitado`
-          : `${summary} — shown in full below, exactly as it will be typed`,
+        value: t("plugin.desktop.shownInFull", { summary }),
       },
     ],
     body: text,
     partial: true,
     details: invisible
-      ? `${pt ? "Cópia escapada (mostra os caracteres que não podem ser vistos)" : "Escaped copy (shows the characters that cannot be seen)"}:\n${escapeInvisible(text)}`
+      ? `${t("plugin.desktop.escapedCopy")}:\n${escapeInvisible(text)}`
       : undefined,
   };
 }

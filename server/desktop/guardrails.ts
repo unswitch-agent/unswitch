@@ -5,6 +5,7 @@ import { BRAND, brandCopy, ownPorts } from "../../shared/brand.ts";
 import desktopGuardrails from "../../shared/desktop-guardrails.json" with { type: "json" };
 import { detectHostPlatform, type HostPlatform } from "../../shared/host-platform.ts";
 import { isLoopbackHost } from "../../shared/http-target.ts";
+import type { RuntimeMessage, RuntimeMessageKey } from "../../shared/messages.ts";
 
 /** Own app brand tokens derived dynamically from BRAND so renamed forks keep the own-window guard. */
 const BRAND_APP_NAMES: readonly string[] = [
@@ -589,12 +590,12 @@ const RISKY_SHELL_TEXT_RE =
   /(?:^|[\s;&|`$])(?:sudo|bash|zsh|sh\s+-c|osascript|powershell(?:\.exe)?|pwsh(?:\.exe)?|cmd(?:\.exe)?\s+\/c|curl\s+.*\|\s*(?:ba)?sh|wget\s+.*\|\s*(?:ba)?sh|rm\s+-[a-z]*r[a-z]*f|chmod\s+\+x|python3?\s+-c|node\s+-e|perl\s+-e|ruby\s+-e|eval\s)/i;
 
 /** Inspects text typed by Computer Use for newlines (which submit forms/commands) or shell/destructive patterns. */
-export function matchRiskyTypedText(text: string): string | null {
+export function matchRiskyTypedText(text: string): RuntimeMessage | null {
   if (!text) return null;
-  if (/[\r\n]/.test(text)) return "Typed text contains a newline/Return that may submit a form or command.";
-  if (RISKY_SHELL_TEXT_RE.test(text)) return "Typed text looks like a shell or script command.";
+  if (/[\r\n]/.test(text)) return ["plugin.desktop.typedNewline"];
+  if (RISKY_SHELL_TEXT_RE.test(text)) return ["plugin.desktop.typedCommand"];
   const phrase = matchDestructivePhrase(text);
-  if (phrase) return `Typed text matched destructive phrase "${phrase}".`;
+  if (phrase) return ["plugin.desktop.typedPhrase", { phrase }];
   return null;
 }
 
@@ -632,15 +633,14 @@ const KEY_ALIAS: Record<string, string> = {
 const MODIFIER_ORDER = ["cmd", "ctrl", "alt", "shift"];
 const ALLOWED_KEY_RE = /^([a-z0-9]|f[1-9]|f1[0-2]|return|tab|space|escape|delete|forwarddelete|left|right|up|down|home|end|pageup|pagedown|minus|equal|comma|period|slash|backslash|semicolon|quote|bracketleft|bracketright|grave)$/;
 
-export interface ParsedKeyCombo {
+export type ParsedKeyCombo = {
   normalized: string;
-  blocked: boolean;
-  /** True for everything outside NAVIGATION_KEY_COMBOS: it needs a card in "ask before risky actions" mode. */
-  risky: boolean;
   /** True for Return with or without modifiers (submits forms and commands). */
   submits: boolean;
-  reason?: string;
-}
+} & (
+  | { blocked: false; risky: false; reason?: undefined }
+  | { blocked: boolean; risky: true; reason: RuntimeMessageKey }
+);
 
 const CMD_SUPERSET_BLOCKED_KEYS = new Set([
   "q",
@@ -750,7 +750,7 @@ export function parseKeyCombo(raw: string, hostPlatform: HostPlatform = detectHo
   const normalized = [...orderedMods, key].join("+");
   const submits = key === "return";
   if (isBlockedChordSuperset(mods, key, normalized, hostPlatform)) {
-    return { normalized, blocked: true, risky: true, submits, reason: `Shortcut "${normalized}" is blocked for safety.` };
+    return { normalized, blocked: true, risky: true, submits, reason: "plugin.desktop.shortcutBlocked" };
   }
   // Only the navigation allowlist passes without a card — never rely on a model-declared flag.
   const risky = !NAVIGATION_KEY_COMBOS.has(normalized);
@@ -760,7 +760,7 @@ export function parseKeyCombo(raw: string, hostPlatform: HostPlatform = detectHo
     blocked: false,
     risky,
     submits,
-    reason: submits ? "Submitting with Return/Cmd+Return always asks first." : "Only plain navigation keys run without asking; every other key or shortcut asks first.",
+    reason: submits ? "plugin.desktop.submit" : "plugin.desktop.shortcut",
   };
 }
 

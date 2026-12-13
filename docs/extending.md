@@ -7,10 +7,10 @@ Unswitch is built as a reusable personal assistant harness. Here is how to custo
 All brand identity lives in one file: [`shared/brand.ts`](../shared/brand.ts).
 
 ```ts
-export const SUPPORTED_LOCALES: readonly LocaleOption[] = [
+export const SUPPORTED_LOCALES = [
   { code: "en", label: "English", languageName: "English" },
   { code: "pt-BR", label: "Português (Brasil)", languageName: "Portuguese (Brazil)" },
-];
+] as const;
 
 export const BRAND = {
   id: "unswitch",
@@ -40,24 +40,47 @@ To fork and rebrand the harness:
 
 ## 2. Adding a New Language (Locale)
 
-Unswitch ships with **English (`en`)** and **Brazilian Portuguese (`pt-BR`)**. To add another language (for example Spanish `es`):
+Use the English `en.ts` files as the key lists and the corresponding `pt-BR.ts` files as complete translation examples. The steps below use Bulgarian (`bg`) as an example. Run these commands from the repository root after installing dependencies with `npm ci`.
 
-1. **Register the locale** in [`shared/brand.ts`](../shared/brand.ts):
-   - Add `"es"` to the `Locale` union type.
-   - Add `{ code: "es", label: "Español", languageName: "Spanish" }` to `SUPPORTED_LOCALES`.
-   - Update `normalizeLocale()` to map matching browser language tags (e.g. `es-*`) to `"es"`.
-   - Add an `es` entry to `BRAND.copy`.
-2. **Create the frontend translation catalog** at `src/locales/es.ts`:
-   ```ts
-   import type { Messages } from "./en";
-   export const es: Messages = { /* translate all keys */ };
-   ```
-   TypeScript (`Messages = Record<MessageKey, string>`) guarantees you do not miss any key.
-3. **Register the catalog** in [`src/lib/i18n.ts`](../src/lib/i18n.ts) under `CATALOGS` and in [`scripts/check-locales.ts`](../scripts/check-locales.ts) under `CATALOGS`.
-4. **Add skill & plugin locale overlays:**
-   - `skills/<id>/locales/es.json`
-   - `plugins/<id>/locales/es.json`, registered in the manifest with `loadPluginLocale(import.meta.url, "es")`.
-5. **Run verification:** `npm run typecheck && npm test` (the `brand-i18n` test verifies key parity and `{placeholder}` integrity across every locale automatically).
+| Command | What it checks |
+| --- | --- |
+| `npm run check-locales` | Brand copy, UI and runtime catalogs, plural forms, placeholders, UI length, skill files and plugin discovery |
+| `npm run test:locales` | The same audit plus focused tests for formatting, labels, voice approvals and plugin loading |
+| `npm run typecheck` | TypeScript coverage of registered locales and message keys across the app, runtime and tests |
+
+All three work without a guest build, reviewer binary, running app or connected accounts.
+
+### Translation checklist
+
+1. **Choose a canonical BCP 47 tag.** In [shared/brand.ts](../shared/brand.ts), add `{ code: "bg", label: "Български", languageName: "Bulgarian" }` to `SUPPORTED_LOCALES` and provide all four fields of `BRAND.copy.bg`. Use the language's own name for the menu and its English name for assistant instructions. The `Locale` type, settings, Setup and normalization follow this list. Exact tags win, then parent tags, then the first registered variant of the same language, then English.
+2. **Translate runtime messages.** Copy the Portuguese files to `shared/locales/connectors/bg.ts`, `shared/locales/plugins/bg.ts` and `shared/locales/bg.ts`. Rename the exported `ptBR` constants to `bg` and update imports to use the new files. Keep the type checks against English. The top-level file includes shared labels, skill categories, model descriptions, speech text and starter notes. Keep the two starter filenames distinct, with a single filename ending in `.md` for each.
+3. **Register the runtime and shared labels.** In [shared/messages.ts](../shared/messages.ts), import `{ bg, labels as bgLabels }` from `./locales/bg.ts`. Add `bg` to `RUNTIME_CATALOGS` and `bg: bgLabels` to `LABELS`. The browser only needs the shared labels from this file.
+4. **Translate the interface.** Copy [src/locales/pt-BR.ts](../src/locales/pt-BR.ts) to `src/locales/bg.ts`. Import `labels as runtime` from `../../shared/locales/bg.ts`, export `bg` and retain `satisfies Messages`. Keep the existing `runtime[...]` references. Register `bg: async () => (await import("./bg.ts")).bg` in [src/locales/index.ts](../src/locales/index.ts). The browser fetches this catalog when selected.
+5. **Translate the built-in skill and plugin listings.** Add `locales/bg.json` alongside every `skills/<id>/SKILL.md` and `plugins/<id>/manifest.ts`, including `skills/unswitch-guide`. Start with the Portuguese overlays. Translate names, descriptions, categories, tags, details, examples and other display fields. Keep IDs and tool names stable. Use the same category labels as `category.*` in the runtime catalog. All built-in manifests discover JSON files at startup. Restart the server to pick up new files. See the [skill](../skills/README.md) and [plugin](../plugins/README.md) formats.
+6. **Check voice and help.** Keep Yes, No and each voice action distinct where they represent different decisions, and use one word for each. Test a spoken approval and rejection, the full on-screen review, sample playback and resuming after sign-in. Update [the guide](../skills/unswitch-guide/references/settings-map.md) with the translated navigation and Settings labels. Review language-specific memory and desktop safety vocabulary separately in `server/memory/guard.ts`, `server/desktop/guardrails.ts` and `plugins/fastforward/desktop-review.ts`. Translations alone do not extend those rules.
+7. **Validate and preview.** Run the three commands above. Switch languages in Setup and Settings → Appearance, reload, and check a short and long approval, skill search, plugins, schedules and count messages on desktop and a narrow phone with the keyboard open. Run the [full contributor checks](../CONTRIBUTING.md) before merging.
+
+The catalog and voice tests iterate over the registry. Adding interface copy requires no edits to `shared/skill-categories.ts`, `shared/voice.ts`, `server/voice/engine.ts`, `plugins/podcast/local.ts`, plugin manifests, the audit or test dictionaries. Verify the selected language with Whisper before relying on speech input. Bundled Kokoro and standard podcast voices currently support English and Brazilian Portuguese. For other languages, local reply and approval playback uses a matching offline device voice when available or keeps the text on screen. Adding a bundled voice separately requires the engine's pinned voice assets, pronunciation support, podcast language validation and voice tests.
+
+### Writing a message
+
+Use `t(key, vars)` in the UI and `translator(locale)` from `shared/messages.ts` on the server. Keep the whole sentence together so the translation can reorder placeholders. Use a numeric `count` for plurals.
+
+```ts
+// In the English catalog
+"projects.chatCount": { one: "{count} chat", other: "{count} chats" },
+
+// At the call site
+t("projects.chatCount", { count: chatCount })
+```
+
+`Intl.PluralRules` selects the locale's cardinal category. Supply `other` and any applicable `zero`, `one`, `two`, `few` or `many` forms. A missing category uses `other`. A language can add forms to an English string containing `{count}`. Keep all placeholders in `other`. Specialized forms can omit `{count}` when the words already express the number. Keep all other placeholders in every form.
+
+Use `{askFirst}`, `{alwaysTrust}`, `{alwaysInMind}`, `{off}` and `{brand}` for shared names inside sentences. The UI also supplies `{alwaysKeep}` and `{onlyRelevant}`. For example, `"Reset to {askFirst}"` automatically follows the setting's label. Each UI form and plugin description must fit 140 characters, including expanded labels.
+
+### Main website
+
+The separate `unswitch-web` checkout has its own language list. Follow **Adding a language** in its README. Copy `public/index.html` to `public/bg/index.html`, set `lang` and `og:locale`, translate the page and its `site-text`, and add video copy in `public/assets/js/videos.js`. Run `npm run sync-locales` there to refresh menus, alternate links, metadata, 404 links and the sitemap. Run `npm run check` and preview the site with `npm run dev`.
 
 ## 3. Adding a Declarative Skill (Zero Code)
 

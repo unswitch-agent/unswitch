@@ -4,6 +4,7 @@
 // - VoiceMode persistence and setup flow over an open voice session
 
 import assert from "node:assert/strict";
+import { translate } from "../src/locales/index.ts";
 import { it } from "node:test";
 import { JSDOM } from "jsdom";
 import { act, createElement as el } from "react";
@@ -193,7 +194,7 @@ it("searches Composio in Connections, configures Other app permissions upfront, 
     await waitFor(() => useApp.getState().setupOtherApp === null);
 
     // 3b. Both search match card and saved Other apps row reflect live "Connected (2 accounts)" status without re-searching.
-    const twoAccountsBadge = dict["connections.otherApps.composioConnectedAccounts"].replace("{count}", "2");
+    const twoAccountsBadge = translate(locale, "connections.otherApps.composioConnectedAccounts", { count: 2 });
     await waitFor(() => document.body.textContent.includes(twoAccountsBadge));
     assert.equal(useApp.getState().otherAppStatuses.mercury_mcp?.status, "active");
     assert.equal(useApp.getState().otherAppStatuses.mercury_mcp?.accountCount, 2);
@@ -467,11 +468,11 @@ it("shows Status unconfirmed / Connected (2 accounts) on saved legacy Read only 
     const refreshBtn = [...document.querySelectorAll("button")].find((b) => b.textContent.includes(dict["connections.otherApps.refreshStatus"]));
     assert.ok(refreshBtn);
     await act(async () => refreshBtn.click());
-    const twoAccountsBadge = dict["connections.otherApps.composioConnectedAccounts"].replace("{count}", "2");
+    const twoAccountsBadge = translate(locale, "connections.otherApps.composioConnectedAccounts", { count: 2 });
     await waitFor(() => document.body.textContent.includes(twoAccountsBadge));
 
     // Legacy Read only notice appears with 1-click Switch to Ask first button.
-    const readOnlyWarning = dict["connections.otherApps.readOnlyBlocksHint"].replace("{name}", "Mercury MCP");
+    const readOnlyWarning = translate(locale, "connections.otherApps.readOnlyBlocksHint", { name: "Mercury MCP" });
     assert.ok(document.body.textContent.includes(readOnlyWarning), "Read only warning must explain unverified tools are blocked");
 
     // composio_search keeps Read only in its permission menu.
@@ -482,7 +483,7 @@ it("shows Status unconfirmed / Connected (2 accounts) on saved legacy Read only 
     await act(async () => searchMenuBtn.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
 
     // Click Switch to Ask first -> updates access to "ask" and clears warning.
-    const switchBtn = [...document.querySelectorAll("button")].find((b) => b.textContent.includes(dict["connections.otherApps.switchToAsk"]));
+    const switchBtn = [...document.querySelectorAll("button")].find((b) => b.textContent.includes(translate(locale, "connections.otherApps.switchToAsk")));
     assert.ok(switchBtn);
     await act(async () => switchBtn.click());
     await waitFor(() => !document.body.textContent.includes(readOnlyWarning));

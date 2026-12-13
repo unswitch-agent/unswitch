@@ -5,15 +5,12 @@
 // What is not: tables, code, addresses of links, and long lists. When something was left out, one
 // closing sentence says the details are on screen.
 
-import { normalizeLocale } from "./brand.ts";
+import { labelsForLocale } from "./messages.ts";
 
-export const DETAILS_NOTICE = "I have put the details on screen.";
-export const DETAILS_NOTICE_PT_BR = "Coloquei os detalhes na tela.";
-
-const isPtBr = (locale?: string | null) => normalizeLocale(locale) === "pt-BR";
+export const DETAILS_NOTICE = labelsForLocale("en")["speech.details"];
 
 export function detailsNotice(locale?: string | null): string {
-  return isPtBr(locale) ? DETAILS_NOTICE_PT_BR : DETAILS_NOTICE;
+  return labelsForLocale(locale)["speech.details"];
 }
 
 const MAX_LIST_ITEMS = 3;
@@ -56,10 +53,10 @@ const TERMINAL = /[.!?…]["'”’)\]]*$/;
 
 /** Removes inline Markdown so a line reads the way it would be said. */
 export function spokenLine(text: string, locale = "en"): string {
-  const pt = isPtBr(locale);
-  const link = pt ? "um link" : "a link";
-  const arrow = pt ? " para " : " to ";
-  const amp = pt ? " e " : " and ";
+  const labels = labelsForLocale(locale);
+  const link = labels["speech.link"];
+  const arrow = ` ${labels["speech.to"]} `;
+  const amp = ` ${labels["speech.and"]} `;
   const replaceBareUrl = (match: string) => `${link}${/[.,;:!?]+$/.exec(match)?.[0] ?? ""}`;
   return (
     text
