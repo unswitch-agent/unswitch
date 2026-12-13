@@ -62,11 +62,17 @@ The commands check the installer against its pinned SHA-256 digest before runnin
 & {
   $ErrorActionPreference = 'Stop'
   $tag = 'v0.1.2'
-  $expectedPs1 = '9246bffd22a36c16f321dd0efd5ae9b656db3f26258c4fdf95dc0c1797d00aa5'
+  $expectedPs1 = 'e6a5baabee3c0273c9dd92fe40f9aeabb4c83cb8a7cb557c3e938409a59aa3fc'
   $file = Join-Path ([IO.Path]::GetTempPath()) ("unswitch-" + [guid]::NewGuid().ToString('N') + '.ps1')
   try {
     Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/unswitch-agent/unswitch/releases/download/$tag/install.ps1" -OutFile $file
-    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expectedPs1) { throw 'Installer verification failed.' }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+      $actual = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($file))).Replace('-', '')
+    } finally {
+      $sha.Dispose()
+    }
+    if ($actual -ne $expectedPs1) { throw 'Installer verification failed.' }
     & $file -Version $tag
   } finally {
     Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue

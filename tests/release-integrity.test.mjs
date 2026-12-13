@@ -190,6 +190,7 @@ test("website commands verify the pinned installer before starting it", t => {
     const pinned = fs.readFileSync(wrapper, "utf8");
     const expected = createHash("sha256").update(probe).digest("hex");
     const run = () => execFileSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", `
+      function Get-FileHash { throw 'Get-FileHash unavailable' }
       function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing) {
         [IO.File]::WriteAllText($OutFile, '${probe}')
       }
@@ -220,6 +221,7 @@ test("PowerShell verifies the signed manifest and downloaded installer before ex
     $ErrorActionPreference = 'Stop'
     $env:LOCALAPPDATA = $PWD.Path
     if (!$env:SystemRoot) { $env:SystemRoot = $PWD.Path }
+    function Get-FileHash { throw 'Get-FileHash unavailable' }
     function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing) {
       $name = ([Uri]$Uri).Segments[-1]
       Copy-Item -LiteralPath (Join-Path $PWD $name) -Destination $OutFile

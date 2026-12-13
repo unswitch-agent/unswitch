@@ -89,7 +89,19 @@ function Assert-Sha256([string] $FilePath, [string] $ExpectedHex) {
     if ($ExpectedHex -notmatch '^[A-Fa-f0-9]{64}$') {
         throw "Invalid expected SHA-256 digest: $ExpectedHex"
     }
-    $actual = (Get-FileHash -LiteralPath $FilePath -Algorithm SHA256).Hash.ToLowerInvariant()
+    # PowerShell 5.1 may not load Get-FileHash when launched from another shell.
+    # Stream the WSL image so verification does not require a second copy in memory.
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead((Get-Item -LiteralPath $FilePath).FullName)
+        try {
+            $actual = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+        } finally {
+            $stream.Dispose()
+        }
+    } finally {
+        $sha.Dispose()
+    }
     if ($actual -ne $ExpectedHex.ToLowerInvariant()) {
         throw "SHA-256 verification failed for $(Split-Path -Leaf $FilePath): expected $ExpectedHex, got $actual"
     }
