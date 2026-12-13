@@ -112,7 +112,7 @@ git ls-files --error-unmatch server/boot.mjs server/start.ts server/index.ts \
   plugins/fastforward/core/desktop-observer.ts scripts/win-bridge-contract-check.ts \
   server/broker/linux-desktop.ts server/broker/linux-window-opacity.ts server/broker/win-host-bridge.ts \
   shared/host-platform.ts tests/cross-platform-computer-use.test.ts \
-  shared/release-policy.mjs shared/release-policy.d.mts \
+  shared/release-policy.mjs shared/release-policy.d.mts shared/release-signature.mjs shared/release-signature.d.mts \
   server/files/note-inspectors.mjs server/files/binary-inspectors.mjs \
   server/broker/web-policy-owner.ts \
   server/broker/rpc/desktop.ts server/broker/rpc/llm.ts \
@@ -132,6 +132,7 @@ git ls-files --error-unmatch server/boot.mjs server/start.ts server/index.ts \
   server/store/data-transfer-limits.ts server/store/data-transfer-notes.ts server/store/transcript-privacy.ts \
   server/security/sandbox-evidence.ts server/disclosure/targets.ts \
   cli/release-install.mjs shared/node-support.mjs shared/node-support.d.mts \
+  packaging/release-key.pub tests/helpers/release-signing.mjs \
   scripts/sync-installers.mjs scripts/guest-cache-key.mjs scripts/prepare-guest-toolchains.sh \
   scripts/smoke-session.mjs scripts/smoke-wsl-release.mjs scripts/frontend-budget.ts \
   tests/restore-safety.test.ts tests/transcript-privacy.test.ts tests/sandbox-evidence.test.ts \

@@ -61,6 +61,7 @@ Use these exact screen, section, and button names when guiding the user. Always 
    - **Web permissions**: Quick links to **Web search** / **Website reading** and forget saved permissions.
    - **Browser sessions**: Generate one-time Tailscale HTTPS pairing links and QR codes (for phones and other computers on your tailnet; paired devices stay signed in across restarts and updates without expiring until you sign out or revoke them), sign out other browsers, or sign out this browser.
 9. **Help** (`Ajuda`)
+   - **Check for updates** verifies the signed release information and respects Web Policies. Prebuilt releases use public downloads. Run `unswitch update` to upgrade. Users on v0.1.1 can rerun the verified installer once to update without a GitHub login.
    - Keyboard shortcuts (including Search `Cmd/Ctrl + K`, New chat `Cmd/Ctrl + Shift + O`), setup walkthrough, and runtime info.
 10. **Advanced** (`Avançado`)
    - **Custom MCP servers** (`Servidores MCP personalizados`): Add, test, enable/disable, and set access/disclosure policy for stdio or HTTP MCP servers.

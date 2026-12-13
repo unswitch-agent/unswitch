@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -89,23 +90,30 @@ describe("Cross-OS install, WSL vault handoff, and update-check server support",
     const tmp = mkdtempSync(path.join(os.tmpdir(), "unswitch-broker-upd-"));
     t.after(() => rmSync(tmp, { recursive: true, force: true }));
 
+    const { publicKey, privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 3072 });
+    const original = crypto.createPublicKey;
+    t.mock.method(crypto, "createPublicKey", (key: Parameters<typeof original>[0]) =>
+      typeof key === "object" && "format" in key && key.format === "jwk" ? publicKey : original(key));
     let scenario = "newer";
     const vault = new EncryptedVaultStore(tmp, { backendOverride: "file", requireOsKeyring: false });
     const broker = new BrokerServer({
       dataDir: tmp,
       vault,
       isolation: { engine: "macos-seatbelt", state: "enforced", detail: "test" },
-      updateFetch: async () => {
+      updateFetch: async (url) => {
         if (scenario === "evil-redirect") {
           return new Response(null, { status: 302, headers: { location: "https://evil.example.com/payload.json" } });
         }
-        return new Response(
-          JSON.stringify({
-            version: scenario === "newer" ? "99.0.0" : "0.0.1",
-            releaseUrl: "https://github.com/unswitch-agent/unswitch/releases/tag/v99.0.0",
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
+        const version = scenario === "older" ? "0.0.1" : "99.0.0";
+        const bytes = JSON.stringify({
+          repository: "unswitch-agent/unswitch", tag: "v" + version, version, releaseUrl: "https://example.org/",
+        });
+        if (String(url).endsWith(".sig")) {
+          if (scenario === "unsigned") return new Response(null, { status: 404 });
+          const signed = Buffer.from(scenario === "tamper" ? bytes + " " : bytes);
+          return new Response(new Uint8Array(crypto.sign("sha256", signed, privateKey)));
+        }
+        return new Response(bytes);
       },
     });
     t.after(() => broker.stop());
@@ -117,9 +125,15 @@ describe("Cross-OS install, WSL vault handoff, and update-check server support",
 
     await client.call("web.initialize", { apps: [] });
 
-    const newer = await client.call<{ updateAvailable: boolean; latestVersion: string }>("system.checkUpdate");
+    const newer = await client.call<{ updateAvailable: boolean; latestVersion: string; releaseUrl: string }>("system.checkUpdate");
     assert.equal(newer.updateAvailable, true);
     assert.equal(newer.latestVersion, "99.0.0");
+
+    assert.equal(newer.releaseUrl, "https://github.com/unswitch-agent/unswitch/releases/tag/v99.0.0");
+    scenario = "tamper";
+    await assert.rejects(() => client.call("system.checkUpdate"), /manifest signature/);
+    scenario = "unsigned";
+    await assert.rejects(() => client.call("system.checkUpdate"), /HTTP 404/);
 
     scenario = "older";
     const older = await client.call<{ updateAvailable: boolean }>("system.checkUpdate");

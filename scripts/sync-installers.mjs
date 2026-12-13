@@ -1,6 +1,8 @@
 // Standalone bootstrap files cannot import the project until release verification succeeds.
 // Generate the embedded helpers from the same modules the installed CLI uses.
+import { createHash, createPublicKey } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { supportsNode } from "../shared/node-support.mjs";
 
@@ -59,16 +61,37 @@ function replaceBlock(source, startMarker, endMarker, body) {
   return source.slice(0, first) + startMarker + "\n" + body + "\n" + source.slice(last);
 }
 
-export function syncInstallers(checkOnly) {
+const publicKeyPath = new URL("packaging/release-key.pub", root);
+
+function releaseModulus() {
+  const pem = readFileSync(publicKeyPath, "utf8");
+  if (!/^-----BEGIN PUBLIC KEY-----\n[A-Za-z0-9+/=\n]+\n-----END PUBLIC KEY-----\n?$/.test(pem.replaceAll("\r\n", "\n"))) {
+    throw new Error("Expected a single public key in SPKI PEM format.");
+  }
+  const key = createPublicKey(pem);
+  const jwk = key.export({ format: "jwk" });
+  if (key.asymmetricKeyType !== "rsa" || key.asymmetricKeyDetails.modulusLength !== 3072 || jwk.e !== "AQAB") {
+    throw new Error("Expected an RSA-3072 release key with exponent 65537.");
+  }
+  return Buffer.from(jwk.n, "base64url").toString("base64");
+}
+
+export function syncInstallers(checkOnly, website) {
   const pins = generateNodePins();
+  const modulus = releaseModulus();
   const policy = read("shared/release-policy.mjs");
+  const signer = replaceBlock(read("shared/release-signature.mjs"), "// BEGIN generated release key", "// END generated release key",
+    `const RELEASE_RSA_MODULUS = "${modulus}";`);
+  const windows = replaceBlock(read("packaging/windows/common.ps1"), "    # BEGIN generated release key", "    # END generated release key",
+    `    $modulus = '${modulus}'`);
+  const verifier = signer.replace(/^import .* from "\.\/release-policy\.mjs";\n/m, "");
   const helper = read("cli/release-install.mjs").replace(/^import .* from "\.\.\/shared\/release-policy\.mjs";\n/m, "");
-  const common = read("packaging/windows/common.ps1").split("function Get-WslLauncherAssets")[0];
+  const common = windows.split("function Get-WslLauncherAssets")[0];
   const blocks = {
     "install.ps1": common.trimEnd(),
     "install.sh": [
       'cat > "$SCRATCH/tar-safety.mjs" <<\'JS\'', read("shared/tar-safety.mjs").trimEnd(), "JS",
-      'cat > "$RELEASE_HELPER" <<\'JS\'', policy.trimEnd(), helper.trimEnd(), "JS",
+      'cat > "$RELEASE_HELPER" <<\'JS\'', policy.trimEnd(), verifier.trimEnd(), helper.trimEnd(), "JS",
     ].join("\n"),
   };
   function sync(name, generated) {
@@ -76,11 +99,43 @@ export function syncInstallers(checkOnly) {
     if (checkOnly) throw new Error(name + " is out of sync. Run node scripts/sync-installers.mjs.");
     writeFileSync(new URL(name, root), generated);
   }
+  sync("shared/release-signature.mjs", signer);
+  sync("packaging/windows/common.ps1", windows);
   sync("packaging/mac/node-pin.json", pins.mac);
   for (const [name, body] of Object.entries(blocks)) {
     const source = replaceBlock(read(name), start, end, body);
     sync(name, replaceBlock(source, "# BEGIN generated Node pins", "# END generated Node pins", pins[name]));
   }
+  const version = JSON.parse(read("package.json")).version;
+  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version)) {
+    throw new Error("Invalid package version for installer commands.");
+  }
+  let readme = read("README.md");
+  for (const name of ["install.sh", "install.ps1"]) {
+    const digest = createHash("sha256").update(read(name)).digest("hex");
+    const startBlock = "<!-- BEGIN verified " + name + " -->";
+    const endBlock = "<!-- END verified " + name + " -->";
+    const block = readme.split(startBlock)[1]?.split(endBlock)[0].trim();
+    if (!block) throw new Error("Missing verified installer block for " + name);
+    const updated = block.replace(/(tag=v|\$tag = 'v)[0-9A-Za-z.+-]+/, "$1" + version)
+      .replace(/(expected_sh=|\$expectedPs1 = ')[0-9a-f]{64}/, "$1" + digest);
+    if (!updated.includes(digest) || !updated.includes("v" + version)) throw new Error("Missing installer digest or tag.");
+    readme = replaceBlock(readme, startBlock, endBlock, updated);
+    if (website) {
+      const script = updated.split("\n").slice(1, -1).join("\n") + "\n";
+      const target = join(website, "public", name);
+      if (checkOnly) {
+        if (readFileSync(target, "utf8") !== script) throw new Error("Stale website installer: " + name);
+      } else {
+        writeFileSync(target, script);
+      }
+    }
+  }
+  sync("README.md", readme);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) syncInstallers(process.argv.includes("--check"));
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const index = process.argv.indexOf("--website");
+  if (index >= 0 && !process.argv[index + 1]) throw new Error("Expected a website directory.");
+  syncInstallers(process.argv.includes("--check"), index < 0 ? undefined : process.argv[index + 1]);
+}

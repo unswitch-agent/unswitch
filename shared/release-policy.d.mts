@@ -1,6 +1,5 @@
 export const RELEASE_REPO: string;
 export const DEFAULT_MANIFEST_URL: string;
-export const UPDATE_API_LATEST_URL: string;
 export const RELEASES_PAGE_URL: string;
 export const ALLOWED_RELEASE_HOSTS: ReadonlySet<string>;
 export const ALLOWED_RELEASE_ORIGINS: ReadonlySet<string>;

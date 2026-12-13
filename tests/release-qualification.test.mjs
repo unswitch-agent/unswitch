@@ -77,11 +77,18 @@ test("publication requires same-ref CI, verified helper components and installer
   assert.equal(jobs.publish.permissions.contents, "write");
   const steps = jobs.publish.steps;
   assert.ok(steps.some(step => /^actions\/download-artifact@[a-f0-9]{40}$/.test(step.uses)));
+  const signing = steps.find(step => step.run?.includes("gcloud kms asymmetric-sign"));
+  assert.ok(steps.some(step => step.with?.workload_identity_provider === "${{ vars.RELEASE_WIF_PROVIDER }}"));
+  assert.equal(jobs.publish.permissions["id-token"], "write");
+  assert.match(signing.run, /--input-file=release-manifest.json[\s\S]*openssl dgst -sha256 -verify .*release-key.pub[\s\S]*-signature release-manifest.json.sig release-manifest.json/);
+  assert.ok(steps.find(step => step.run?.includes("const installers")).run.includes('["install.sh", "install.ps1"]'));
   const subjects = steps.find(step => step.uses?.startsWith("actions/attest-build-provenance@")).with["subject-path"];
-  for (const file of ["install.sh", "install.ps1", "release-manifest.json"]) {
+  for (const file of ["install.sh", "install.ps1", "release-manifest.json", "release-manifest.json.sig"]) {
     assert.ok(subjects.split("\n").some(line => line.endsWith("/" + file)));
   }
   const publish = steps.find(step => step.run?.includes("gh release create"));
+  assert.ok(steps.indexOf(signing) < steps.indexOf(publish));
+  assert.match(publish.run, /release-manifest\.json\.sig/);
   assert.match(publish.run, /commits\/\$tag.*\$GITHUB_SHA[\s\S]*gh release create[\s\S]*--verify-tag/);
   const builds = jobs["build-platform"].steps;
   for (const [project, component] of [["disclosure", "reviewer"], ["local-llm", "local-llm"]]) {

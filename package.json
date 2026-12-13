@@ -1,7 +1,7 @@
 {
   "name": "unswitch",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.1.2",
   "license": "MIT",
   "author": "Mat Velloso",
   "homepage": "https://github.com/unswitch-agent/unswitch",

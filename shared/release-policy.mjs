@@ -3,7 +3,6 @@
 
 export const RELEASE_REPO = "unswitch-agent/unswitch";
 export const DEFAULT_MANIFEST_URL = `https://github.com/${RELEASE_REPO}/releases/latest/download/release-manifest.json`;
-export const UPDATE_API_LATEST_URL = `https://api.github.com/repos/${RELEASE_REPO}/releases/latest`;
 export const RELEASES_PAGE_URL = `https://github.com/${RELEASE_REPO}/releases`;
 
 export const ALLOWED_RELEASE_HOSTS = new Set([

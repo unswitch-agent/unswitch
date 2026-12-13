@@ -1228,7 +1228,6 @@ cat > "$RELEASE_HELPER" <<'JS'
 
 export const RELEASE_REPO = "unswitch-agent/unswitch";
 export const DEFAULT_MANIFEST_URL = `https://github.com/${RELEASE_REPO}/releases/latest/download/release-manifest.json`;
-export const UPDATE_API_LATEST_URL = `https://api.github.com/repos/${RELEASE_REPO}/releases/latest`;
 export const RELEASES_PAGE_URL = `https://github.com/${RELEASE_REPO}/releases`;
 
 export const ALLOWED_RELEASE_HOSTS = new Set([
@@ -1354,33 +1353,43 @@ export function platformReleaseAssets(platform = process.platform, arch = proces
   }
   throw new Error(`Unsupported platform: ${platform}-${arch}`);
 }
+// Verification is shared by the broker, installed CLI and generated Unix installer.
+import crypto from "node:crypto";
+
+// BEGIN generated release key
+const RELEASE_RSA_MODULUS = "uphFq7Ag5ri0WyXZuR2F9ZRCEo/RWP7Wj2zyjqka3SxnS09hgKEVnhRdJQNmagffRtwZ326ruAjk0Ymmx/bTAdi4B2baBHpkxd5FJPqvCH+OG9PDkWyqSGwgWcI3D05J6X6Qt48oBrR5qUfDsxcdsYhvwLbNiNSrSdtjdC108JTDFfQLmEPBd0WEPwdVUCafWmi6qpnfk8WlK3FlkGRiiPxiFhnDLwpPKF3wjhR3wfig2i2e5T3N+4pBHw9Cuwj0wz5lwyZFa/MjF5WTgP266jAQ3LVLptBG2mbAkQhw88XrPiqq4rykUYKGDfCNSiC3eMwGSH7PbFUJQG82F1E41fx56icGTDBtQX6NJGTpAJbZgTopf+d2FpucJSPMd5qb1faDqJ1ELaN4J+h27OI57IrTvhk+eFUuH1Cggxdk38ICiww1tfB1u0/vnKNdXvtWdQef5Saw+Lhwbj2Spxa7EjIKOgJN7vM1WBMqvz2tpAkaWbtsC4hfmds9rHg8CkBH";
+// END generated release key
+
+// The only trust anchor is embedded at build time. Never accept a key from a
+// download, an environment variable or a command-line argument.
+export function verifyReleaseManifest(bytes, signature, requestedVersion) {
+  if (!RELEASE_RSA_MODULUS) throw new Error("Missing pinned Unswitch release key.");
+  const key = crypto.createPublicKey({
+    format: "jwk",
+    key: { kty: "RSA", n: Buffer.from(RELEASE_RSA_MODULUS, "base64").toString("base64url"), e: "AQAB" },
+  });
+  if (signature.length !== 384 || !crypto.verify("sha256", bytes, key, signature)) {
+    throw new Error("Invalid Unswitch release manifest signature.");
+  }
+  const manifest = JSON.parse(bytes.toString("utf8"));
+  const version = manifest?.version;
+  if (manifest?.repository !== RELEASE_REPO || typeof version !== "string" || version.trim() !== version ||
+      version.startsWith("v") || !isValidReleaseVersion(version)) {
+    throw new Error("Release manifest contained an invalid repository or version.");
+  }
+  if (manifest.tag !== "v" + version || (requestedVersion && requestedVersion.replace(/^v/, "") !== version)) {
+    throw new Error("Release manifest does not match the requested tag.");
+  }
+  return manifest;
+}
 // Used by both the CLI and the standalone shell installer. Regenerate the latter with
 // node scripts/sync-installers.mjs after changing this module or shared/release-policy.mjs.
 import fs from "node:fs";
 import path from "node:path";
 
-/** Authenticate the exact manifest bytes, then bind each download to that manifest.
- * The separately downloaded checksum list is a consistency check, never a trust root. */
-export function verifiedRelease(execFileSync, manifestFile, sumsText, requestedVersion, platform, arch, managedWsl) {
-  const manifest = JSON.parse(fs.readFileSync(manifestFile, "utf8"));
-  const version = manifest?.version;
-  if (typeof version !== "string" || version.trim() !== version || version.startsWith("v") || !isValidReleaseVersion(version)) {
-    throw new Error("Release manifest contained an invalid version.");
-  }
-  const tag = "v" + version;
-  if (manifest.tag !== tag || (requestedVersion && requestedVersion.replace(/^v/, "") !== version)) {
-    throw new Error("Release manifest does not match the requested tag.");
-  }
-  try {
-    execFileSync("gh", [
-      "attestation", "verify", manifestFile, "--hostname", "github.com", "--repo", RELEASE_REPO,
-      "--signer-workflow", RELEASE_REPO + "/.github/workflows/release.yml",
-      "--source-ref", "refs/tags/" + tag, "--deny-self-hosted-runners",
-    ], { timeout: 90_000, stdio: ["ignore", "ignore", "inherit"] });
-  } catch (cause) {
-    throw new Error("Could not verify release provenance. Install a current GitHub CLI, sign in with gh auth login and retry.", { cause });
-  }
-
+/** Select only assets named and hashed in the authenticated manifest. */
+export function releaseAssets(manifest, sumsText, platform, arch, managedWsl) {
+  const { tag } = manifest;
   const checksums = parseSha256Sums(sumsText);
   const assets = [];
   for (const key of platformReleaseAssets(platform, arch)) {
@@ -1400,7 +1409,7 @@ export function verifiedRelease(execFileSync, manifestFile, sumsText, requestedV
     }
     assets.push({ key, file, sha256: entry.sha256.toLowerCase() });
   }
-  return { version, assets };
+  return assets;
 }
 
 /** Resolve only a tag for a pinned build. A previous pin leaves HEAD detached. */
@@ -1525,8 +1534,9 @@ const [action, ...args] = process.argv.slice(2);
 switch (action) {
   case "verify": {
     const [manifest, sums, target, platform, arch, assetList] = args;
-    const release = verifiedRelease(execFileSync, manifest, fs.readFileSync(sums, "utf8"), target, platform, arch);
-    fs.writeFileSync(assetList, release.assets.map(a => [a.key, a.file, a.sha256].join("\t") + "\n").join(""));
+    const release = verifyReleaseManifest(fs.readFileSync(manifest), fs.readFileSync(manifest + ".sig"), target);
+    const assets = releaseAssets(release, fs.readFileSync(sums, "utf8"), platform, arch);
+    fs.writeFileSync(assetList, assets.map(a => [a.key, a.file, a.sha256].join("\t") + "\n").join(""));
     console.log(release.version);
     break;
   }
@@ -1826,6 +1836,7 @@ else
   MANIFEST_FILE="$SCRATCH/release-manifest.json"
   SUMS_FILE="$SCRATCH/SHA256SUMS.txt"
   fetch_file "$RELEASE_BASE/release-manifest.json" "$MANIFEST_FILE"
+  fetch_file "$RELEASE_BASE/release-manifest.json.sig" "$MANIFEST_FILE.sig"
   fetch_file "$RELEASE_BASE/SHA256SUMS.txt" "$SUMS_FILE"
 
   ASSET_LIST="$SCRATCH/release-assets"

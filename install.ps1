@@ -94,16 +94,6 @@ New-Item -ItemType Directory -Path $binDir, $wslDir, $stageBase -Force | Out-Nul
 $scratch = Join-Path ([System.IO.Path]::GetTempPath()) ("unswitch-win-install-" + [System.Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $scratch -Force | Out-Null
 
-function Get-RemoteFile([string] $Url, [string] $Dest) {
-    if ($Url -match '^(file://|[A-Za-z]:\\|\\\\)') {
-        $srcPath = if ($Url.StartsWith('file://')) { ([Uri]$Url).LocalPath } else { $Url }
-        Copy-Item -Path $srcPath -Destination $Dest -Force
-        return
-    }
-    if ($Url -notmatch '^https://') { throw "Refusing non-HTTPS download URL: $Url" }
-    Invoke-WebRequest -Uri $Url -OutFile $Dest -UseBasicParsing
-}
-
 # BEGIN generated verification helpers (node scripts/sync-installers.mjs)
 # Shared Windows PowerShell verification & safe tar helpers for `install.ps1` and `unswitch.ps1`.
 
@@ -114,14 +104,82 @@ function Assert-ReleaseVersion([string] $RawVer) {
     return $RawVer.TrimStart('v')
 }
 
-function Assert-ReleaseAttestation([string] $FilePath, [string] $Tag) {
-    $repo = 'unswitch-agent/unswitch'
-    $gh = Get-Command gh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $gh) {
-        throw 'Install the GitHub CLI and sign in with gh auth login to verify this release.'
+function Get-RemoteFile([string] $Url, [string] $Dest) {
+    if ($Url -match '^(file://|[A-Za-z]:\\|\\\\)') {
+        $srcPath = if ($Url.StartsWith('file://')) { ([Uri]$Url).LocalPath } else { $Url }
+        Copy-Item -Path $srcPath -Destination $Dest -Force
+        return
     }
-    & $gh.Source attestation verify $FilePath --hostname github.com --repo $repo --signer-workflow "$repo/.github/workflows/release.yml" --source-ref "refs/tags/$Tag" --deny-self-hosted-runners | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw "Cannot authenticate the Unswitch release for $Tag." }
+    if ($Url -notmatch '^https://') { throw "Refusing non-HTTPS download URL: $Url" }
+    Invoke-WebRequest -Uri $Url -OutFile $Dest -UseBasicParsing
+}
+
+function Read-SignedManifest([string] $ManifestPath) {
+    # BEGIN generated release key
+    $modulus = 'uphFq7Ag5ri0WyXZuR2F9ZRCEo/RWP7Wj2zyjqka3SxnS09hgKEVnhRdJQNmagffRtwZ326ruAjk0Ymmx/bTAdi4B2baBHpkxd5FJPqvCH+OG9PDkWyqSGwgWcI3D05J6X6Qt48oBrR5qUfDsxcdsYhvwLbNiNSrSdtjdC108JTDFfQLmEPBd0WEPwdVUCafWmi6qpnfk8WlK3FlkGRiiPxiFhnDLwpPKF3wjhR3wfig2i2e5T3N+4pBHw9Cuwj0wz5lwyZFa/MjF5WTgP266jAQ3LVLptBG2mbAkQhw88XrPiqq4rykUYKGDfCNSiC3eMwGSH7PbFUJQG82F1E41fx56icGTDBtQX6NJGTpAJbZgTopf+d2FpucJSPMd5qb1faDqJ1ELaN4J+h27OI57IrTvhk+eFUuH1Cggxdk38ICiww1tfB1u0/vnKNdXvtWdQef5Saw+Lhwbj2Spxa7EjIKOgJN7vM1WBMqvz2tpAkaWbtsC4hfmds9rHg8CkBH'
+    # END generated release key
+    if (!$modulus) { throw 'Missing pinned Unswitch release key.' }
+    $bytes = [IO.File]::ReadAllBytes($ManifestPath)
+    $signature = [IO.File]::ReadAllBytes("$ManifestPath.sig")
+    $key = New-Object System.Security.Cryptography.RSAParameters
+    $key.Modulus = [Convert]::FromBase64String($modulus)
+    $key.Exponent = [byte[]](1, 0, 1)
+    $rsa = [Security.Cryptography.RSA]::Create()
+    try {
+        $rsa.ImportParameters($key)
+        if ($signature.Length -ne 384 -or !$rsa.VerifyData($bytes, $signature,
+            [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)) {
+            throw 'Invalid Unswitch release manifest signature.'
+        }
+    } finally {
+        $rsa.Dispose()
+    }
+    return [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
+}
+
+function Get-ReleaseMetadata([string] $BaseUrl, [string] $WorkDir, [string] $RequestedVersion) {
+    Write-Host '==> Fetching Unswitch release metadata'
+    $manifestPath = Join-Path $WorkDir 'release-manifest.json'
+    $sumsPath = Join-Path $WorkDir 'SHA256SUMS.txt'
+    try {
+        Get-RemoteFile "$BaseUrl/release-manifest.json" $manifestPath
+        Get-RemoteFile "$BaseUrl/release-manifest.json.sig" "$manifestPath.sig"
+        Get-RemoteFile "$BaseUrl/SHA256SUMS.txt" $sumsPath
+    } catch {
+        $statusCode = $null
+        if ($_.Exception -and $_.Exception.Response) {
+            try { $statusCode = [int]$_.Exception.Response.StatusCode } catch {}
+        }
+        if ($statusCode -eq 404 -or $_.Exception.Message -match '\b404\b|Not Found') {
+            throw "Release metadata not found at $BaseUrl (HTTP 404). No published release may exist there yet; pass -LocalRepo <path> to install from a local checkout or -FromSource to build from source."
+        }
+        throw
+    }
+
+    $manifest = Read-SignedManifest $manifestPath
+    if ($manifest.repository -cne 'unswitch-agent/unswitch' -or $manifest.version -isnot [string] -or $manifest.version.StartsWith('v')) {
+        throw 'Invalid release repository or version.'
+    }
+    $relVer = Assert-ReleaseVersion ([string]$manifest.version)
+    if ($manifest.tag -cne "v$relVer" -or ($RequestedVersion -and (Assert-ReleaseVersion $RequestedVersion) -cne $relVer)) {
+        throw 'Release manifest does not match the requested tag.'
+    }
+
+    $sums = @{}
+    foreach ($line in Get-Content $sumsPath) {
+        if ($line -match '^([A-Fa-f0-9]{64})\s+\*?(.+)$') {
+            $digest = $Matches[1].ToLowerInvariant()
+            $name = $Matches[2].Trim() -replace '^\./', ''
+            if ($sums.ContainsKey($name)) { throw 'Duplicate release checksum.' }
+            $sums[$name] = $digest
+        }
+    }
+
+    return @{
+        Version  = $relVer
+        Manifest = $manifest
+        Sums     = $sums
+    }
 }
 
 function Assert-Sha256([string] $FilePath, [string] $ExpectedHex) {
@@ -340,48 +398,6 @@ function Test-SafeTarArchive([string] $ArchivePath, [long] $MaxBytes = 107374182
     }
 }
 # END generated verification helpers
-
-function Get-ReleaseMetadata([string] $BaseUrl, [string] $WorkDir) {
-    Write-Host '==> Fetching Unswitch release metadata'
-    $manifestPath = Join-Path $WorkDir 'release-manifest.json'
-    $sumsPath = Join-Path $WorkDir 'SHA256SUMS.txt'
-    try {
-        Get-RemoteFile "$BaseUrl/release-manifest.json" $manifestPath
-        Get-RemoteFile "$BaseUrl/SHA256SUMS.txt" $sumsPath
-    } catch {
-        $statusCode = $null
-        if ($_.Exception -and $_.Exception.Response) {
-            try { $statusCode = [int]$_.Exception.Response.StatusCode } catch {}
-        }
-        if ($statusCode -eq 404 -or $_.Exception.Message -match '\b404\b|Not Found') {
-            throw "Release metadata not found at $BaseUrl (HTTP 404). No published release may exist there yet; pass -LocalRepo <path> to install from a local checkout or -FromSource to build from source."
-        }
-        throw
-    }
-
-    $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
-    $relVer = Assert-ReleaseVersion ([string]$manifest.version)
-    if ($manifest.tag -cne "v$relVer" -or ($Version -and (Assert-ReleaseVersion $Version) -cne $relVer)) {
-        throw 'Release manifest does not match the requested tag.'
-    }
-    Assert-ReleaseAttestation $manifestPath "v$relVer"
-
-    $sums = @{}
-    foreach ($line in Get-Content $sumsPath) {
-        if ($line -match '^([A-Fa-f0-9]{64})\s+\*?(.+)$') {
-            $digest = $Matches[1].ToLowerInvariant()
-            $name = $Matches[2].Trim() -replace '^\./', ''
-            if ($sums.ContainsKey($name)) { throw 'Duplicate release checksum.' }
-            $sums[$name] = $digest
-        }
-    }
-
-    return @{
-        Version  = $relVer
-        Manifest = $manifest
-        Sums     = $sums
-    }
-}
 
 function Get-VerifiedWslAsset($Meta, [string] $BaseUrl, [string] $WorkDir, [string] $WslKey, [string] $Notice) {
     $wslEntry = $Meta.Manifest.assets.$WslKey
@@ -744,7 +760,7 @@ try {
                 Write-Host "==> Using local WSL 2 runtime archive: $localWslArchive"
                 $wslArchive = $localWslArchive
             } elseif ($explicitReleaseBase) {
-                $releaseMeta = Get-ReleaseMetadata $ReleaseBase $scratch
+                $releaseMeta = Get-ReleaseMetadata $ReleaseBase $scratch $Version
                 $wslArchive = Get-VerifiedWslAsset $releaseMeta $ReleaseBase $scratch $wslKey '==> Downloading {file} (one-time WSL 2 runtime setup; app code comes from local repository)'
             } else {
                 Write-Host '==> No prebuilt WSL 2 runtime archive found locally; bootstrapping Unswitch WSL 2 from verified Ubuntu 24.04.5 + local repo'
@@ -762,11 +778,11 @@ try {
             if ($WslRootfs) {
                 $wslArchive = $WslRootfs
             } elseif ($explicitReleaseBase) {
-                $releaseMeta = Get-ReleaseMetadata $ReleaseBase $scratch
+                $releaseMeta = Get-ReleaseMetadata $ReleaseBase $scratch $Version
                 $wslArchive = Get-VerifiedWslAsset $releaseMeta $ReleaseBase $scratch $wslKey '==> Downloading {file} (one-time WSL 2 runtime setup)'
             } else {
                 try {
-                    $releaseMeta = Get-ReleaseMetadata $ReleaseBase $scratch
+                    $releaseMeta = Get-ReleaseMetadata $ReleaseBase $scratch $Version
                     $wslArchive = Get-VerifiedWslAsset $releaseMeta $ReleaseBase $scratch $wslKey '==> Downloading {file} (one-time WSL 2 runtime setup)'
                 } catch {
                     Write-Host '==> Prebuilt WSL 2 release archive not available; bootstrapping Unswitch WSL 2 from verified Ubuntu 24.04.5 + source'
@@ -777,7 +793,7 @@ try {
             }
         }
     } else {
-        $releaseMeta = Get-ReleaseMetadata $ReleaseBase $scratch
+        $releaseMeta = Get-ReleaseMetadata $ReleaseBase $scratch $Version
         $relVer = $releaseMeta.Version
         $appEntry = $releaseMeta.Manifest.assets.app
         $wslEntry = $releaseMeta.Manifest.assets.$wslKey

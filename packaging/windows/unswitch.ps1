@@ -55,8 +55,7 @@ switch ($Command.ToLowerInvariant()) {
             throw "Missing required helper $commonScript. Re-run install.ps1 to repair the Windows CLI."
         }
         $wasRunning = (Get-Process -Name 'Unswitch' -ErrorAction SilentlyContinue) -ne $null
-        # Keep GitHub authentication on Windows. The isolated distro has neither gh
-        # nor host credentials. Authenticate a versioned installer before invoking it.
+        # Verify the release and the Windows installer before executing any downloaded code.
         if ($Rest -notcontains '--from-source') {
             $repo = 'unswitch-agent/unswitch'
             $version = ''
@@ -70,25 +69,24 @@ switch ($Command.ToLowerInvariant()) {
                     throw "Unknown update option: $($Rest[$i])"
                 }
             }
-            if (-not $version) {
-                $latest = & gh release view --repo $repo --json tagName --jq '.tagName'
-                if ($LASTEXITCODE -ne 0) { throw 'Could not determine the latest Unswitch release.' }
-                $version = Assert-ReleaseVersion $latest
-                if ($Rest -notcontains '--force') {
-                    $compare = "import {compareSemver} from '/opt/unswitch/app/current/shared/release-policy.mjs'; import fs from 'node:fs'; const current = JSON.parse(fs.readFileSync('/opt/unswitch/app/current/package.json','utf8')); console.log(compareSemver(current.version,process.argv[1]));"
-                    $result = & $wslExe -d Unswitch -u unswitch --exec /usr/bin/node --input-type=module -e $compare $version
-                    if ($LASTEXITCODE -ne 0) { throw 'Unable to check the installed version.' }
-                    if ([int]$result -ge 0) { Write-Host 'Unswitch is up to date.'; break }
-                }
-            }
-            $tag = "v$version"
             $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("unswitch-update-" + [guid]::NewGuid().ToString('N'))
             New-Item -ItemType Directory -Path $tmp -ErrorAction Stop | Out-Null
             try {
+                $base = "https://github.com/$repo/releases"
+                $feed = if ($version) { "$base/download/v$version" } else { "$base/latest/download" }
+                $meta = Get-ReleaseMetadata $feed $tmp $version
+                if (-not $version) {
+                    $version = $meta.Version
+                    $compare = "import {compareSemver} from '/opt/unswitch/app/current/shared/release-policy.mjs'; import fs from 'node:fs'; const current = JSON.parse(fs.readFileSync('/opt/unswitch/app/current/package.json','utf8')); console.log(compareSemver(current.version,process.argv[1]));"
+                    $result = & $wslExe -d Unswitch -u unswitch --exec /usr/bin/node --input-type=module -e $compare $version
+                    if ($LASTEXITCODE -ne 0) { throw 'Unable to check the installed version.' }
+                    if ([int]$result -gt 0) { throw 'Refusing to downgrade from the latest feed. Specify a version explicitly.' }
+                    if ([int]$result -eq 0 -and $Rest -notcontains '--force') { Write-Host 'Unswitch is up to date.'; break }
+                }
+                $tag = "v$version"
                 $installer = Join-Path $tmp 'install.ps1'
-                & gh release download $tag --repo $repo --pattern install.ps1 --dir $tmp
-                if ($LASTEXITCODE -ne 0) { throw 'Could not download the Windows installer.' }
-                Assert-ReleaseAttestation $installer $tag
+                Get-RemoteFile "$base/download/$tag/install.ps1" $installer
+                Assert-Sha256 $installer $meta.Manifest.installers.'install.ps1'
                 & $installer -Version $tag
             } finally {
                 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue

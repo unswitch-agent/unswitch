@@ -14,6 +14,10 @@ Protect exported archives as sensitive data. Imports reject over-limit collectio
 
 Forgetting a memory or deleting an attachment clears affected model context and generated excerpts. User messages, earlier answers, independent tool outputs, exported backups and provider records can still contain copies. Review those separately. If a reset reports incomplete cleanup, check each named location before handing the computer to anyone else.
 
+## Release verification
+
+The first install trusts the source of the installation instructions. The website and README pin the installer digest. The installer and subsequent updates verify the release manifest with an embedded RSA public key before using its version, archive names or SHA-256 digests. Settings verifies that same signature and respects Web Policies when checking for updates. The latest feed cannot force a downgrade through the updater. An explicitly selected version must also be signed. See [release signing and key management](docs/release-signing.md).
+
 ## Security Architecture
 
 ### 0. Process Isolation & Vault Broker Architecture (`server/start.ts`, `server/broker/`, `server/security/process-sandbox.ts`)

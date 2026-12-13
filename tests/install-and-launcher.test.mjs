@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import childProcess, { execFileSync } from "node:child_process";
+import { signedCheckout, signManifest } from "./helpers/release-signing.mjs";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -339,24 +340,25 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     const guestSha = sha(guestTgz);
     assert.equal(verifyFileSha256(appTgz, appSha), appSha);
 
-    t.mock.method(childProcess, "execFileSync", (cmd, args, options) => {
-      if (cmd !== "gh") return execFileSync(cmd, args, options);
-      assert.equal(args.at(-2), "refs/tags/v0.2.0");
-      assert.equal(JSON.parse(fs.readFileSync(args[2], "utf8")).assets.app.sha256, appSha);
+    const { performUpdate: updateSignedRelease } = await signedCheckout(dir).updater();
+    const manifestBytes = JSON.stringify({
+      repository: "unswitch-agent/unswitch",
+      version: "0.2.0",
+      tag: "v0.2.0",
+      assets: {
+        app: { file: "unswitch-app-v0.2.0.tar.gz", sha256: appSha },
+        "guest-linux-x64": { file: "unswitch-guest-linux-x64.tar.gz", sha256: guestSha },
+      },
     });
     let corruptMode = false;
     const srv = http.createServer((req, res) => {
       if (req.url === "/release-manifest.json") {
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({
-          version: "0.2.0",
-          tag: "v0.2.0",
-          releaseUrl: "https://github.com/unswitch-agent/unswitch/releases/tag/v0.2.0",
-          assets: {
-            app: { file: "unswitch-app-v0.2.0.tar.gz", sha256: appSha },
-            "guest-linux-x64": { file: "unswitch-guest-linux-x64.tar.gz", sha256: guestSha },
-          },
-        }));
+        res.end(manifestBytes);
+        return;
+      }
+      if (req.url === "/release-manifest.json.sig") {
+        res.end(signManifest(manifestBytes));
         return;
       }
       if (req.url === "/SHA256SUMS.txt") {
@@ -395,7 +397,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     // 1. Corrupt download fails closed before modifying `current`.
     corruptMode = true;
     await assert.rejects(
-      () => performUpdate({
+      () => updateSignedRelease({
         installRoot,
         currentVersion: "0.1.0",
         manifestBaseUrl: baseUrl,
@@ -411,7 +413,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
 
     // 2. Valid download atomically swaps `current` to 0.2.0 and preserves 0.1.0 for rollback.
     corruptMode = false;
-    const out = await performUpdate({
+    const out = await updateSignedRelease({
       installRoot,
       currentVersion: "0.1.0",
       manifestBaseUrl: baseUrl,
@@ -428,7 +430,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     assert.equal(fs.existsSync(path.join(installRoot, "current/server/guest/build/linux-x64/release.json")), true);
     // 3. Managed WSL mode skips extracting `guest-linux-*` into user-writable `releases/`.
     const wslInstallRoot = path.join(dir, "wsl-install");
-    const wslOut = await performUpdate({
+    const wslOut = await updateSignedRelease({
       installRoot: wslInstallRoot,
       currentVersion: "0.1.0",
       manifestBaseUrl: baseUrl,
@@ -697,6 +699,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       t.after(() => fs.rmSync(shTmp, { recursive: true, force: true }));
       const plat = process.platform;
       const arch = process.arch;
+      const { shell } = signedCheckout(shTmp);
       const mkRel = (ver) => {
         const relBase = path.join(shTmp, `rel-${ver}`);
         const appSrc = path.join(shTmp, `src-app-${ver}`);
@@ -719,6 +722,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
         fs.writeFileSync(
           path.join(relBase, "release-manifest.json"),
           JSON.stringify({
+            repository: "unswitch-agent/unswitch",
             version: ver,
             tag: "v" + ver,
             assets: {
@@ -727,31 +731,32 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
             },
           }),
         );
+        const manifestPath = path.join(relBase, "release-manifest.json");
+        fs.writeFileSync(manifestPath + ".sig", signManifest(fs.readFileSync(manifestPath)));
         return relBase;
       };
       const base1 = mkRel("0.1.0");
       const base2 = mkRel("0.2.0");
       const instRoot = path.join(shTmp, "home/.local/lib/unswitch");
       fixtureNode(shTmp);
-      fs.writeFileSync(path.join(shTmp, "gh"), '#!/bin/sh\nset -eu\ntest "$1" = attestation && test "$2" = verify && test -s "$3"\n', { mode: 0o755 });
       const shEnv = {
         ...process.env,
         HOME: path.join(shTmp, "home"),
         PATH: `${shTmp}:${path.dirname(process.execPath)}:${process.env.PATH ?? "/usr/bin:/bin"}`,
       };
-      execFileSync("sh", [path.join(REPO_ROOT, "install.sh"), "--no-icon", "--dir", instRoot, "--release-base", base1], { env: shEnv });
+      execFileSync("sh", [shell, "--no-icon", "--dir", instRoot, "--release-base", base1], { env: shEnv });
       assert.equal(fs.realpathSync(path.join(instRoot, "current")), fs.realpathSync(path.join(instRoot, "releases/0.1.0")));
-      execFileSync("sh", [path.join(REPO_ROOT, "install.sh"), "--no-icon", "--dir", instRoot, "--release-base", base2], { env: shEnv });
+      execFileSync("sh", [shell, "--no-icon", "--dir", instRoot, "--release-base", base2], { env: shEnv });
       assert.equal(fs.realpathSync(path.join(instRoot, "current")), fs.realpathSync(path.join(instRoot, "releases/0.2.0")));
       assert.equal(JSON.parse(fs.readFileSync(path.join(instRoot, "release.json"), "utf8")).version, "0.2.0");
       // Same-version rerun keeps valid target and updates link atomically
-      execFileSync("sh", [path.join(REPO_ROOT, "install.sh"), "--no-icon", "--dir", instRoot, "--release-base", base2], { env: shEnv });
+      execFileSync("sh", [shell, "--no-icon", "--dir", instRoot, "--release-base", base2], { env: shEnv });
       assert.equal(JSON.parse(fs.readFileSync(path.join(instRoot, "current/package.json"), "utf8")).version, "0.2.0");
 
       // Piped execution via stdin (matching curl ... | sh from GitHub) installs cleanly
       const pipedInstRoot = path.join(shTmp, "home-piped/.local/lib/unswitch");
       execFileSync("sh", ["-s", "--", "--no-icon", "--dir", pipedInstRoot, "--release-base", base1], {
-        input: fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8"),
+        input: fs.readFileSync(shell, "utf8"),
         env: { ...shEnv, HOME: path.join(shTmp, "home-piped") },
       });
       assert.equal(fs.realpathSync(path.join(pipedInstRoot, "current")), fs.realpathSync(path.join(pipedInstRoot, "releases/0.1.0")));

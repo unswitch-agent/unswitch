@@ -1,5 +1,6 @@
 // Automated doc-invariant checks preventing security & architecture docs from drifting behind code (Phase 9).
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -129,12 +130,17 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       /broker-committed web policy.*web-permissions\.ts/i.test(serverReadme),
       "server/README.md must document web-permissions.ts accurately",
     );
+    const version = JSON.parse(read("package.json")).version;
     for (const script of ["install.sh", "install.ps1"]) {
-      const verification = readme.indexOf(`gh attestation verify ${script}`);
-      const execution = readme.indexOf(script === "install.sh" ? "sh ./install.sh --version" : ".\\install.ps1 -Version");
+      const block = readme.split(`<!-- BEGIN verified ${script} -->`)[1].split(`<!-- END verified ${script} -->`)[0];
+      const hash = createHash("sha256").update(read(script)).digest("hex");
+      const unix = script === "install.sh";
+      assert.ok(block.includes("v" + version) && block.includes(hash), "pin the tagged installer and its digest");
+      assert.ok(block.includes("https://github.com/unswitch-agent/unswitch/releases/download/$tag/" + script));
+      const verification = block.indexOf(unix ? '= "$expected_sh"' : "-ne $expectedPs1");
+      const execution = block.indexOf(unix ? 'sh "$dir/install.sh" --version' : "& $file -Version");
       assert.ok(verification >= 0 && execution > verification, `verify ${script} before running it`);
-      const policy = readme.slice(verification, execution);
-      for (const flag of ["--signer-workflow", "--source-ref", "--deny-self-hosted-runners"]) assert.ok(policy.includes(flag));
+      assert.doesNotMatch(block, /\bgh\b|GH_TOKEN|GITHUB_TOKEN/);
     }
     assert.doesNotMatch(readme, /raw\.githubusercontent\.com\/unswitch-agent\/unswitch\/main\/install\.(sh|ps1)/);
     assert.ok(

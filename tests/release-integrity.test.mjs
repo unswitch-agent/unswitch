@@ -5,8 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { updateSourceCheckout, publishRelease, verifiedRelease } from "../cli/release-install.mjs";
-import { performUpdate } from "../cli/updater.mjs";
+import { updateSourceCheckout, publishRelease, releaseAssets } from "../cli/release-install.mjs";
+import { signedCheckout, signManifest } from "./helpers/release-signing.mjs";
 import { syncInstallers } from "../scripts/sync-installers.mjs";
 
 function fixture(t) {
@@ -17,6 +17,7 @@ function fixture(t) {
 
 const file = "unswitch-app-v0.2.0.tar.gz";
 const manifest = sha256 => ({
+  repository: "unswitch-agent/unswitch",
   version: "0.2.0",
   tag: "v0.2.0",
   assets: { app: { file, sha256 } },
@@ -26,19 +27,22 @@ test("standalone helpers match the CLI and PowerShell sources", () => {
   syncInstallers(true);
   if (process.platform !== "win32") execFileSync("sh", ["-n", "install.sh"]);
   const installer = fs.readFileSync("install.ps1", "utf8");
-  assert.match(installer, /--signer-workflow .*release\.yml[\s\S]*--source-ref .*refs\/tags\/[\s\S]*--deny-self-hosted-runners/);
+  assert.match(installer, /VerifyData[\s\S]*UTF8.GetString[\s\S]*ConvertFrom-Json/);
   assert.match(installer, /verify-bundle\.mjs \/opt\/unswitch\/guest \|\| \{[\s\S]*mv "\$stage" "\$publish"/);
   const wrapper = fs.readFileSync("packaging/windows/unswitch.ps1", "utf8");
-  assert.match(wrapper, /Assert-ReleaseAttestation \$installer \$tag\s+& \$installer -Version \$tag/);
+  assert.match(wrapper, /Get-ReleaseMetadata [\s\S]*Assert-Sha256 \$installer \$meta.Manifest.installers.'install.ps1'\s+& \$installer -Version \$tag/);
+  for (const script of [wrapper, installer, fs.readFileSync("install.sh", "utf8")]) {
+    assert.doesNotMatch(script, /\bgh\b|GH_TOKEN|GITHUB_TOKEN/);
+  }
 });
 
-test("generated Unix bootstrap runs without a checkout and refuses failed attestations", { skip: process.platform === "win32" }, t => {
+test("generated Unix bootstrap runs without a checkout and refuses unsigned and altered manifests", { skip: process.platform === "win32" }, t => {
   const root = fixture(t);
-  const source = fs.readFileSync("install.sh", "utf8");
+  const source = fs.readFileSync(signedCheckout(root).shell, "utf8");
   const embedded = source.slice(source.indexOf("RELEASE_HELPER="), source.indexOf("verify_qemu_staged()"));
   const env = { SCRATCH: root, PATH: root + ":/usr/bin:/bin" };
   execFileSync("sh", ["-s"], { input: embedded, env });
-  const gh = path.join(root, "gh");
+
   const helper = path.join(root, "release-install.mjs");
   const manifestFile = path.join(root, "release-manifest.json");
   const sums = path.join(root, "SHA256SUMS.txt");
@@ -51,41 +55,58 @@ test("generated Unix bootstrap runs without a checkout and refuses failed attest
   fs.writeFileSync(sums, [file, guest].map(name => digest + "  " + name).join("\n"));
   const run = () => execFileSync(process.execPath, [helper, "verify", manifestFile, sums, "v0.2.0", "linux", "x64", assets],
     { env, encoding: "utf8", stdio: "pipe" });
-  fs.writeFileSync(gh, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-  assert.throws(run, /verify release provenance/);
+  assert.throws(run, /ENOENT/);
   assert.equal(fs.existsSync(assets), false);
-  fs.writeFileSync(gh, '#!/bin/sh\ntest "$1" = attestation && test "$2" = verify && test -s "$3"\n');
+  fs.writeFileSync(manifestFile + ".sig", signManifest(JSON.stringify(doc)));
+  fs.appendFileSync(manifestFile, " ");
+  assert.throws(run, /Invalid Unswitch release manifest signature/);
+  assert.equal(fs.existsSync(assets), false);
+  fs.writeFileSync(manifestFile, JSON.stringify(doc));
   assert.equal(run().trim(), "0.2.0");
   assert.equal(fs.readFileSync(assets, "utf8"), "app\t" + file + "\t" + digest + "\nguest-linux-x64\t" + guest + "\t" + digest + "\n");
 });
 
-test("provenance is bound to exact manifest bytes, workflow, tag, filenames and digests", t => {
-  const filename = path.join(fixture(t), "release-manifest.json");
+test("release signatures bind the exact bytes, repository, version, filenames and digests", async t => {
+  const { verifyReleaseManifest } = await signedCheckout(fixture(t)).verifier();
   const digest = "a".repeat(64);
   const doc = manifest(digest);
-  const bytes = JSON.stringify(doc, null, 2) + "\n";
-  fs.writeFileSync(filename, bytes);
+  const bytes = Buffer.from(JSON.stringify(doc, null, 2) + "\n");
+  const signature = signManifest(bytes);
   const sums = digest + "  " + file;
-  const verify = (run, text = sums, tag = "v0.2.0") => verifiedRelease(run, filename, text, tag, "linux", "x64", true);
-  const attest = (cmd, args) => {
-    assert.equal(cmd, "gh");
-    assert.deepEqual(args, [
-      "attestation", "verify", filename, "--hostname", "github.com", "--repo", "unswitch-agent/unswitch",
-      "--signer-workflow", "unswitch-agent/unswitch/.github/workflows/release.yml",
-      "--source-ref", "refs/tags/v0.2.0", "--deny-self-hosted-runners",
-    ]);
-    assert.equal(fs.readFileSync(args[2], "utf8"), bytes);
+  const verified = verifyReleaseManifest(bytes, signature, "v0.2.0");
+  const select = text => releaseAssets(verified, text, "linux", "x64", true);
+  assert.deepEqual(select(sums), [{ key: "app", file, sha256: digest }]);
+  assert.throws(() => verifyReleaseManifest(bytes, signature, "v0.1.0"), /requested tag/);
+  assert.throws(() => verifyReleaseManifest(bytes.subarray(0, -1), signature), /signature/);
+  assert.throws(() => verifyReleaseManifest(bytes, Buffer.alloc(384)), /signature/);
+  assert.throws(() => select(sums.replace(digest, "b".repeat(64))), /checksum/);
+  assert.throws(() => select(""), /checksum/);
+  const verify = () => {
+    const data = Buffer.from(JSON.stringify(doc));
+    return verifyReleaseManifest(data, signManifest(data));
   };
-  assert.deepEqual(verify(attest).assets, [{ key: "app", file, sha256: digest }]);
-  assert.throws(() => verify(attest, sums, "v0.1.0"), /requested tag/);
-  assert.throws(() => verify(attest, sums.replace(digest, "b".repeat(64))), /checksum/);
-  assert.throws(() => verify(attest, ""), /checksum/);
   doc.assets.app.file = "different.tar.gz";
-  fs.writeFileSync(filename, JSON.stringify(doc));
-  assert.throws(() => verify(() => true), /filename/);
+  assert.throws(() => releaseAssets(verify(), sums, "linux", "x64", true), /filename/);
   doc.tag = "v0.1.0";
-  fs.writeFileSync(filename, JSON.stringify(doc));
-  assert.throws(() => verify(() => true), /requested tag/);
+  assert.throws(verify, /requested tag/);
+  doc.repository = "example/other";
+  assert.throws(verify, /repository/);
+});
+
+test("checking for updates verifies the signature before trusting availability or URLs", async t => {
+  const { checkForUpdate, performUpdate } = await signedCheckout(fixture(t)).updater();
+  const bytes = JSON.stringify({ ...manifest("b".repeat(64)), releaseUrl: "https://example.test/" });
+  let signature = signManifest(bytes);
+  const options = {
+    currentVersion: "0.3.0",
+    fetchImpl: url => new Response(url.endsWith(".sig") ? signature : bytes),
+  };
+  const check = await checkForUpdate(options);
+  assert.equal(check.updateAvailable, false);
+  assert.equal(check.releaseUrl, "https://github.com/unswitch-agent/unswitch/releases/tag/v0.2.0");
+  await assert.rejects(performUpdate({ ...options, installRoot: fixture(t), force: true }), /downgrade/);
+  signature = signManifest(bytes + " ");
+  await assert.rejects(checkForUpdate(options), /signature/);
 });
 
 test("unverified manifests and incompatible managed guests stop updates before publication", async t => {
@@ -98,21 +119,24 @@ test("unverified manifests and incompatible managed guests stop updates before p
   fs.writeFileSync(path.join(src, "server/guest/verify-bundle.mjs"), 'if (process.argv[2] === "/opt/unswitch/guest") process.exit(1);');
   const archive = execFileSync("tar", ["-czf", "-", "-C", src, "."]);
   const digest = createHash("sha256").update(archive).digest("hex");
+  const { performUpdate } = await signedCheckout(root).updater();
+  const bytes = JSON.stringify(manifest(digest));
   let trusted = false;
   let obsoleteNode = true;
   let downloaded = false;
   let stopped = false;
   t.mock.method(childProcess, "execFileSync", (cmd, args, options) => {
     if (obsoleteNode && args[0] === "--version") return "v0.0.0";
-    if (cmd !== "gh") return execFileSync(cmd, args, options);
-    if (!trusted) throw new Error("No provenance");
+    assert.notEqual(cmd, "gh");
+    return execFileSync(cmd, args, options);
   });
   const options = {
     installRoot: root,
     version: "0.2.0",
     platform: "linux", arch: "x64", managedWsl: true, skipNpmInstall: true, skipIconRefresh: true,
     fetchImpl(url) {
-      if (String(url).endsWith("/release-manifest.json")) return Response.json(manifest(digest));
+      if (String(url).endsWith("/release-manifest.json")) return new Response(bytes);
+      if (String(url).endsWith("/release-manifest.json.sig")) return new Response(trusted ? signManifest(bytes) : Buffer.alloc(0));
       if (String(url).endsWith("/SHA256SUMS.txt")) return new Response(digest + "  " + file);
       assert.ok(String(url).endsWith("/" + file));
       downloaded = true;
@@ -120,7 +144,7 @@ test("unverified manifests and incompatible managed guests stop updates before p
     },
     onBeforePublish() { stopped = true; },
   };
-  await assert.rejects(performUpdate(options), /verify release provenance/);
+  await assert.rejects(performUpdate(options), /manifest signature/);
   assert.equal(downloaded, false);
   trusted = true;
   await assert.rejects(performUpdate(options), /verified installer to upgrade the runtime/);
@@ -130,6 +154,84 @@ test("unverified manifests and incompatible managed guests stop updates before p
   assert.equal(stopped, false);
   assert.deepEqual(fs.readdirSync(path.join(root, "releases")), []);
   assert.equal(fs.existsSync(path.join(root, "current")), false);
+});
+
+const powershell = process.platform === "win32" ? "powershell.exe" : "pwsh";
+const hasPowerShell = process.platform === "win32" ||
+  childProcess.spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", "exit 0"]).status === 0;
+
+test("website commands verify the pinned installer before starting it", t => {
+  const root = fixture(t);
+  const dest = path.join(root, "public");
+  fs.mkdirSync(dest);
+  const generate = () => execFileSync(process.execPath, ["scripts/sync-installers.mjs", "--website", root], { cwd: path.join(root, "checkout") });
+  signedCheckout(root);
+  generate();
+  const check = () => execFileSync(process.execPath, ["scripts/sync-installers.mjs", "--website", root, "--check"], { cwd: path.join(root, "checkout"), stdio: "pipe" });
+  check();
+  const version = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
+  if (process.platform !== "win32") {
+    const stub = path.join(root, "curl");
+    fs.writeFileSync(stub, [
+      "#!/bin/sh",
+      'while [ "$1" != "-o" ]; do shift; done',
+      'cp "$SOURCE" "$2"',
+    ].join("\n"), { mode: 0o755 });
+    fs.writeFileSync(path.join(root, "sh"), '#!/bin/sh\nprintf "Verified %s" "$3"\n', { mode: 0o755 });
+    const run = source => execFileSync("/bin/sh", [path.join(dest, "install.sh")], {
+      env: { SOURCE: source, PATH: root + ":/usr/bin:/bin" }, encoding: "utf8", stdio: "pipe",
+    });
+    assert.equal(run(path.join(root, "checkout/install.sh")), "Verified v" + version);
+    assert.throws(() => run("install.ps1"), /Installer verification failed/);
+  }
+  if (hasPowerShell) {
+    const probe = 'param([string] $Version) Write-Output "Verified $Version"';
+    const wrapper = path.join(dest, "install.ps1");
+    const pinned = fs.readFileSync(wrapper, "utf8");
+    const expected = createHash("sha256").update(probe).digest("hex");
+    const run = () => execFileSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", `
+      function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing) {
+        [IO.File]::WriteAllText($OutFile, '${probe}')
+      }
+      & ./public/install.ps1
+    `], { cwd: root, encoding: "utf8", stdio: "pipe" });
+    assert.throws(run, /Installer verification failed/);
+    fs.writeFileSync(wrapper, pinned.replace(/[a-f0-9]{64}/, expected));
+    assert.equal(run().trim(), "Verified v" + version);
+    fs.writeFileSync(wrapper, pinned);
+  }
+  fs.appendFileSync(path.join(dest, "install.sh"), "# stale");
+  assert.throws(check, /Stale website installer/);
+});
+
+test("PowerShell verifies the signed manifest and downloaded installer before execution", { skip: !hasPowerShell }, t => {
+  const root = fixture(t);
+  const { windows } = signedCheckout(root);
+  const installer = "param([string] $Version)\nWrite-Output \"Ran fixture $Version\"\n";
+  const digest = createHash("sha256").update(installer).digest("hex");
+  const bytes = JSON.stringify({ ...manifest(digest), installers: { "install.ps1": digest } });
+  const dir = path.dirname(windows);
+  fs.copyFileSync("packaging/windows/unswitch.ps1", path.join(dir, "unswitch.ps1"));
+  fs.writeFileSync(path.join(root, "release-manifest.json"), bytes);
+  fs.writeFileSync(path.join(root, "SHA256SUMS.txt"), digest + "  " + file);
+  fs.writeFileSync(path.join(root, "install.ps1"), installer);
+  const sigPath = path.join(root, "release-manifest.json.sig");
+  const run = () => execFileSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", `
+    $ErrorActionPreference = 'Stop'
+    $env:LOCALAPPDATA = $PWD.Path
+    if (!$env:SystemRoot) { $env:SystemRoot = $PWD.Path }
+    function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing) {
+      $name = ([Uri]$Uri).Segments[-1]
+      Copy-Item -LiteralPath (Join-Path $PWD $name) -Destination $OutFile
+    }
+    & ./checkout/packaging/windows/unswitch.ps1 update --version v0.2.0
+  `], { cwd: root, encoding: "utf8", stdio: "pipe" });
+  fs.writeFileSync(sigPath, signManifest(bytes + " "));
+  assert.throws(run, /manifest signature/);
+  fs.writeFileSync(sigPath, signManifest(bytes));
+  assert.match(run(), /Ran fixture v0.2.0/);
+  fs.appendFileSync(path.join(root, "install.ps1"), "# changed");
+  assert.throws(run, /SHA-256 verification failed/);
 });
 
 test("failed metadata publication restores both the active app and QEMU", t => {

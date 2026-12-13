@@ -1,5 +1,10 @@
 # Release Notes
 
+## v0.1.2
+
+- Install and update prebuilt releases without Git, the GitHub CLI, or a GitHub account. Unswitch verifies the release signature and the downloaded files locally.
+- Upgrading from v0.1.1? Run the [new installer](https://www.unswitch.com/#start) once. You can then use `unswitch update` without signing in to GitHub.
+
 ## v0.1.1
 
 ### Highlights

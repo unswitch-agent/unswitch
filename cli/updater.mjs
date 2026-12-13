@@ -5,7 +5,8 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { updateSourceCheckout, verifiedRelease, publishRelease } from "./release-install.mjs";
+import { verifyReleaseManifest } from "../shared/release-signature.mjs";
+import { updateSourceCheckout, releaseAssets, publishRelease } from "./release-install.mjs";
 import { verifyQemuBundle } from "../server/guest/verify-qemu.mjs";
 import {
   DEFAULT_MANIFEST_URL,
@@ -119,12 +120,13 @@ async function downloadCheckedToFile(url, destPath, fetchImpl, allowLoopbackForT
 }
 
 export async function checkForUpdate(options) {
-  return (await fetchManifest(options)).check;
+  return fetchManifest(options);
 }
 
 async function fetchManifest({
   currentVersion,
   manifestUrl = DEFAULT_MANIFEST_URL,
+  requestedVersion,
   fetchImpl = globalThis.fetch,
   allowLoopbackForTest = false,
 } = {}) {
@@ -133,11 +135,12 @@ async function fetchManifest({
     throw new Error(`Release check failed with HTTP ${res.status}`);
   }
   const bytes = Buffer.from(await res.arrayBuffer());
-  const manifest = JSON.parse(bytes.toString("utf8"));
-  const latestVersion = String(manifest?.version ?? "").replace(/^v/, "").trim();
-  if (!isValidReleaseVersion(latestVersion)) {
-    throw new Error("Release manifest contained an invalid version string.");
-  }
+  const signatureUrl = new URL(manifestUrl);
+  signatureUrl.pathname += ".sig";
+  const sig = await fetchChecked(signatureUrl.href, fetchImpl, allowLoopbackForTest);
+  if (!sig.ok) throw new Error(`Failed to fetch release manifest signature (HTTP ${sig.status})`);
+  const manifest = verifyReleaseManifest(bytes, Buffer.from(await sig.arrayBuffer()), requestedVersion);
+  const latestVersion = manifest.version;
   const normalizedCurrent = String(currentVersion ?? "0.0.0").replace(/^v/, "").trim();
   const updateAvailable = compareSemver(normalizedCurrent, latestVersion) < 0;
   const check = {
@@ -145,9 +148,9 @@ async function fetchManifest({
     latestVersion,
     updateAvailable,
     manifest,
-    releaseUrl: typeof manifest?.releaseUrl === "string" ? manifest.releaseUrl : RELEASES_PAGE_URL,
+    releaseUrl: `${RELEASES_PAGE_URL}/tag/${manifest.tag}`,
   };
-  return { bytes, check };
+  return check;
 }
 
 function listAndExtractTar(archivePath, destDir) {
@@ -227,18 +230,23 @@ export async function performUpdate({
       ? `https://github.com/${RELEASE_REPO}/releases/download/${tag}`
       : `https://github.com/${RELEASE_REPO}/releases/latest/download`;
 
-  const { bytes, check } = await fetchManifest({
+  const check = await fetchManifest({
+    requestedVersion: tag,
     currentVersion,
     manifestUrl: `${baseUrl}/release-manifest.json`,
     fetchImpl,
     allowLoopbackForTest,
   });
 
+  if (!tag && compareSemver(check.latestVersion, check.currentVersion) < 0) {
+    throw new Error("Refusing to downgrade Unswitch from the latest feed. Specify a version explicitly.");
+  }
   if (!force && !tag && !check.updateAvailable) {
     return { ok: true, updated: false, currentVersion: check.currentVersion, latestVersion: check.latestVersion };
   }
 
-  const sumsRes = await fetchChecked(`${baseUrl}/SHA256SUMS.txt`, fetchImpl, allowLoopbackForTest);
+  const assetBase = manifestBaseUrl ? baseUrl : `${RELEASES_PAGE_URL}/download/${check.manifest.tag}`;
+  const sumsRes = await fetchChecked(`${assetBase}/SHA256SUMS.txt`, fetchImpl, allowLoopbackForTest);
   if (!sumsRes.ok) throw new Error(`Failed to fetch SHA256SUMS.txt (HTTP ${sumsRes.status})`);
   const sumsText = await sumsRes.text();
 
@@ -247,13 +255,11 @@ export async function performUpdate({
   const stageDownloadDir = fs.mkdtempSync(path.join(releasesDir, ".download-"));
   const stageDir = path.join(releasesDir, `${check.latestVersion}.staging.${process.pid}`);
   try {
-    const manifestFile = path.join(stageDownloadDir, "release-manifest.json");
-    fs.writeFileSync(manifestFile, bytes, { mode: 0o600, flag: "wx" });
-    const { assets } = verifiedRelease(childProcess.execFileSync, manifestFile, sumsText, tag, platform, arch, isManagedWslRuntime);
+    const assets = releaseAssets(check.manifest, sumsText, platform, arch, isManagedWslRuntime);
     const downloaded = new Map();
     for (const { key, file, sha256: expected } of assets) {
       const archivePath = path.join(stageDownloadDir, file);
-      await downloadCheckedToFile(`${baseUrl}/${encodeURIComponent(file)}`, archivePath, fetchImpl, allowLoopbackForTest);
+      await downloadCheckedToFile(`${assetBase}/${encodeURIComponent(file)}`, archivePath, fetchImpl, allowLoopbackForTest);
       verifyFileSha256(archivePath, expected);
       downloaded.set(key, archivePath);
     }

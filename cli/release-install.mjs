@@ -2,30 +2,11 @@
 // node scripts/sync-installers.mjs after changing this module or shared/release-policy.mjs.
 import fs from "node:fs";
 import path from "node:path";
-import { RELEASE_REPO, isValidReleaseVersion, parseSha256Sums, platformReleaseAssets } from "../shared/release-policy.mjs";
+import { isValidReleaseVersion, parseSha256Sums, platformReleaseAssets } from "../shared/release-policy.mjs";
 
-/** Authenticate the exact manifest bytes, then bind each download to that manifest.
- * The separately downloaded checksum list is a consistency check, never a trust root. */
-export function verifiedRelease(execFileSync, manifestFile, sumsText, requestedVersion, platform, arch, managedWsl) {
-  const manifest = JSON.parse(fs.readFileSync(manifestFile, "utf8"));
-  const version = manifest?.version;
-  if (typeof version !== "string" || version.trim() !== version || version.startsWith("v") || !isValidReleaseVersion(version)) {
-    throw new Error("Release manifest contained an invalid version.");
-  }
-  const tag = "v" + version;
-  if (manifest.tag !== tag || (requestedVersion && requestedVersion.replace(/^v/, "") !== version)) {
-    throw new Error("Release manifest does not match the requested tag.");
-  }
-  try {
-    execFileSync("gh", [
-      "attestation", "verify", manifestFile, "--hostname", "github.com", "--repo", RELEASE_REPO,
-      "--signer-workflow", RELEASE_REPO + "/.github/workflows/release.yml",
-      "--source-ref", "refs/tags/" + tag, "--deny-self-hosted-runners",
-    ], { timeout: 90_000, stdio: ["ignore", "ignore", "inherit"] });
-  } catch (cause) {
-    throw new Error("Could not verify release provenance. Install a current GitHub CLI, sign in with gh auth login and retry.", { cause });
-  }
-
+/** Select only assets named and hashed in the authenticated manifest. */
+export function releaseAssets(manifest, sumsText, platform, arch, managedWsl) {
+  const { tag } = manifest;
   const checksums = parseSha256Sums(sumsText);
   const assets = [];
   for (const key of platformReleaseAssets(platform, arch)) {
@@ -45,7 +26,7 @@ export function verifiedRelease(execFileSync, manifestFile, sumsText, requestedV
     }
     assets.push({ key, file, sha256: entry.sha256.toLowerCase() });
   }
-  return { version, assets };
+  return assets;
 }
 
 /** Resolve only a tag for a pinned build. A previous pin leaves HEAD detached. */

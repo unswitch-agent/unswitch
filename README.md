@@ -25,42 +25,59 @@ Learn more and see demos at www.unswitch.com
 
 ### Install, Update, and Uninstall (Recommended)
 
-Use a recent [GitHub CLI](https://cli.github.com/) with attestation support and sign in with `gh auth login` on github.com. Start in an empty directory. These commands download and verify the installer against the selected release tag and publishing workflow before running it. The installer checks the release manifest and archive digests. Updates also need GitHub CLI access.
+Prebuilt installs and updates use public downloads. You don't need Git, the GitHub CLI, or a GitHub account. Copy the command for your platform from [Get started](https://www.unswitch.com/#start) or run one of the blocks below from a trusted copy of the released version of this README.
 
-**macOS (Apple Silicon) and Linux (x64)**
+The commands check the installer against its pinned SHA-256 digest before running it. The installer checks the release signature with its embedded public key, then verifies each archive. If a check fails, stop and retry from a trusted copy of these instructions.
 
+<details>
+<summary>macOS (Apple Silicon) and Linux (x64)</summary>
+
+<!-- BEGIN verified install.sh -->
 ```sh
 (
   set -eu
-  repo=unswitch-agent/unswitch
-  tag=$(gh release view --repo "$repo" --json tagName --jq '.tagName')
-  gh release download "$tag" --repo "$repo" --pattern install.sh
-  gh attestation verify install.sh --hostname github.com --repo "$repo" \
-    --signer-workflow "$repo/.github/workflows/release.yml" \
-    --source-ref "refs/tags/$tag" --deny-self-hosted-runners
-  sh ./install.sh --version "$tag"
+  tag=v0.1.2
+  expected_sh=41ab2e60e79bcc8ac64d43c83d37eb61e00e530356b9f90ae7dd90fb18dbf9ba
+  dir=$(mktemp -d)
+  trap 'rm -f "$dir/install.sh"; rmdir "$dir"' EXIT
+  curl --proto '=https' --proto-redir '=https' -fsSL -o "$dir/install.sh" "https://github.com/unswitch-agent/unswitch/releases/download/$tag/install.sh"
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual=$(sha256sum "$dir/install.sh")
+  else
+    actual=$(shasum -a 256 "$dir/install.sh")
+  fi
+  [ "${actual%% *}" = "$expected_sh" ] || { echo "Installer verification failed." >&2; exit 1; }
+  sh "$dir/install.sh" --version "$tag"
 )
 ```
+<!-- END verified install.sh -->
 
-**Windows (PowerShell, x64, WSL 2)**
+</details>
 
+<details>
+<summary>Windows (PowerShell, x64, WSL 2)</summary>
+
+<!-- BEGIN verified install.ps1 -->
 ```powershell
 & {
   $ErrorActionPreference = 'Stop'
-  $repo = 'unswitch-agent/unswitch'
-  $tag = gh release view --repo $repo --json tagName --jq '.tagName'
-  if ($LASTEXITCODE -ne 0 -or !$tag) { throw 'Could not resolve a release' }
-  gh release download $tag --repo $repo --pattern install.ps1
-  if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
-  gh attestation verify install.ps1 --hostname github.com --repo $repo --signer-workflow "$repo/.github/workflows/release.yml" --source-ref "refs/tags/$tag" --deny-self-hosted-runners
-  if ($LASTEXITCODE -ne 0) { throw 'Installer verification failed' }
-  .\install.ps1 -Version $tag
+  $tag = 'v0.1.2'
+  $expectedPs1 = '9246bffd22a36c16f321dd0efd5ae9b656db3f26258c4fdf95dc0c1797d00aa5'
+  $file = Join-Path ([IO.Path]::GetTempPath()) ("unswitch-" + [guid]::NewGuid().ToString('N') + '.ps1')
+  try {
+    Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/unswitch-agent/unswitch/releases/download/$tag/install.ps1" -OutFile $file
+    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expectedPs1) { throw 'Installer verification failed.' }
+    & $file -Version $tag
+  } finally {
+    Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+  }
 }
 ```
+<!-- END verified install.ps1 -->
 
-Windows updates stop before switching versions if the managed WSL guest is incompatible. Use the verified Windows installer with `-FromSource -Version $tag` to rebuild it for the same release.
+</details>
 
-If a release predates attested installers, use a newer attested release or build from a trusted checkout. Source builds rely on your checkout and local toolchain.
+If you're upgrading from v0.1.1, run the new installer once to switch to account-free updates. Earlier updaters still use GitHub CLI verification. Windows stops before switching versions if the managed WSL guest is incompatible. Use the verified Windows installer with `-FromSource -Version $tag` to rebuild it for the same release. Source builds require a local toolchain.
 
 To install directly from a local clone on your machine:
 - **macOS & Linux** (prebuilt releases cover `darwin-arm64`, `linux-x64`, and Windows `wsl-x64`; pass `--from-source` on `darwin-x64` or `linux-arm64`): `sh ./install.sh --local-repo /path/to/unswitch`

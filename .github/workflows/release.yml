@@ -18,6 +18,9 @@ jobs:
         with:
           node-version: '22.24.0'
           cache: npm
+      - name: Require a pinned release key and synchronized installers
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: node scripts/sync-installers.mjs --check
       - run: npm ci --ignore-scripts
       - run: npm run check
       - run: npm run build
@@ -286,6 +289,9 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: release-*
@@ -299,6 +305,8 @@ jobs:
           set -euo pipefail
           test -s install.sh
           test -s install.ps1
+          cmp install.sh "$GITHUB_WORKSPACE/install.sh"
+          cmp install.ps1 "$GITHUB_WORKSPACE/install.ps1"
           for part in "app-$GITHUB_REF_NAME" guest-{darwin-arm64,linux-x64} helpers-{darwin-arm64,linux-x64} qemu-darwin-arm64 wsl-x64; do
             test -s "unswitch-$part.tar.gz"
           done
@@ -324,16 +332,44 @@ jobs:
                 : file.replace(/^unswitch-/, "").replace(/\.tar\.gz$/, "");
               assets[key] = { file, sha256 };
             }
+            const installers = {};
+            for (const file of ["install.sh", "install.ps1"]) {
+              installers[file] = require("node:crypto").createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+            }
             const manifest = {
+              repository: repoSlug,
               version,
               tag: "v" + version,
               releaseUrl: "https://github.com/" + repoSlug + "/releases/tag/v" + version,
+              installers,
               assets,
             };
             fs.writeFileSync("release-manifest.json", JSON.stringify(manifest, null, 2) + "\n");
           '
           cat SHA256SUMS.txt
           cat release-manifest.json
+      - name: Authenticate the release workflow with Google Cloud
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.RELEASE_WIF_PROVIDER }}
+          project_id: ${{ vars.RELEASE_KMS_PROJECT }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+      - name: Sign the exact manifest and check the signature with the pinned public key
+        working-directory: ${{ runner.temp }}/artifacts
+        env:
+          PROJECT: ${{ vars.RELEASE_KMS_PROJECT }}
+          LOCATION: ${{ vars.RELEASE_KMS_LOCATION }}
+          KEYRING: ${{ vars.RELEASE_KMS_KEYRING }}
+          KEY_NAME: ${{ vars.RELEASE_KMS_KEY }}
+          KEY_VERSION: ${{ vars.RELEASE_KMS_VERSION }}
+        run: |
+          set -euo pipefail
+          gcloud kms asymmetric-sign --project="$PROJECT" --location="$LOCATION" \
+            --keyring="$KEYRING" --key="$KEY_NAME" --version="$KEY_VERSION" \
+            --digest-algorithm=sha256 --input-file=release-manifest.json \
+            --signature-file=release-manifest.json.sig
+          openssl dgst -sha256 -verify "$GITHUB_WORKSPACE/packaging/release-key.pub" \
+            -signature release-manifest.json.sig release-manifest.json
       - name: Attest build provenance for release archives
         if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -344,6 +380,7 @@ jobs:
             ${{ runner.temp }}/artifacts/*.tar.gz
             ${{ runner.temp }}/artifacts/SHA256SUMS.txt
             ${{ runner.temp }}/artifacts/release-manifest.json
+            ${{ runner.temp }}/artifacts/release-manifest.json.sig
       - name: Create GitHub Release (fail closed if tag already published)
         if: startsWith(github.ref, 'refs/tags/v')
         working-directory: ${{ runner.temp }}/artifacts
@@ -352,5 +389,5 @@ jobs:
         run: |
           tag="${GITHUB_REF_NAME}"
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
-          gh release create "$tag" *.tar.gz SHA256SUMS.txt release-manifest.json install.sh install.ps1 \
+          gh release create "$tag" *.tar.gz SHA256SUMS.txt release-manifest.json release-manifest.json.sig install.sh install.ps1 \
             --repo "$GITHUB_REPOSITORY" --verify-tag --title "Unswitch $tag" --generate-notes
