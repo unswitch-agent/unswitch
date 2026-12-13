@@ -6,6 +6,7 @@ import { en, type MessageKey, type Messages } from "./en.ts";
 
 const loaders = {
   en: async () => en,
+  bg: async () => (await import("./bg.ts")).bg,
   "pt-BR": async () => (await import("./pt-BR.ts")).ptBR,
 } satisfies Record<Locale, () => Promise<Messages>>;
 

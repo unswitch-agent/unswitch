@@ -1,6 +1,25 @@
-# Unswitch UI & Settings Map (EN / pt-BR)
+# Unswitch UI & Settings Map (en / pt-BR / bg)
 
 Use these exact screen, section, and button names when guiding the user. Always reply in the user's interface language unless they ask in another language.
+
+## Bulgarian navigation and Settings
+
+Use **Настройки → Облик → Език → Български** to select Bulgarian. The language also sets the assistant’s default reply language.
+
+| Sidebar | Bulgarian | Settings | Bulgarian |
+| --- | --- | --- | --- |
+| New chat | Нов чат | Model | Модел |
+| Search | Търсене | Personality | Личност |
+| Projects | Проекти | Notes & To-Dos | Бележки и задачи |
+| Scheduled tasks | Планирани задачи | Voice | Глас |
+| Memory | Памет | Appearance | Облик |
+| Files | Файлове | Startup | Стартиране |
+| Notes | Бележки | Privacy and security | Поверителност и сигурност |
+| Connections | Връзки | Help | Помощ |
+| Skills & Plugins | Умения и плъгини | Advanced | Разширени |
+| Settings | Настройки | | |
+
+In **Връзки**, distinguish **Първо питане** (Ask first) from **Винаги с доверие** (Always trust). A spoken **Да** or **Не** decides only the current request. Local Bulgarian playback needs a Bulgarian voice installed on the device. Without one, read the prompt and the full review on screen.
 
 ## Sidebar Navigation
 

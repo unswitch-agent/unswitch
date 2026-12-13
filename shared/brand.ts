@@ -7,6 +7,7 @@
 export const SUPPORTED_LOCALES = [
   { code: "en", label: "English", languageName: "English" },
   { code: "pt-BR", label: "Português (Brasil)", languageName: "Portuguese (Brazil)" },
+  { code: "bg", label: "Български", languageName: "Bulgarian" },
 ] as const;
 
 export type Locale = (typeof SUPPORTED_LOCALES)[number]["code"];
@@ -58,6 +59,12 @@ export const BRAND = {
       tagline: "Um assistente pessoal de código aberto para trabalhadores do conhecimento.",
       description: "Assistente pessoal local com memória, habilidades, plugins, voz e aprovações sob seu controle.",
       assistantRole: "um assistente pessoal",
+    },
+    bg: {
+      name: "Unswitch",
+      tagline: "Персонален асистент с отворен код за хора, които работят със знания.",
+      description: "Локален персонален асистент с памет, умения, плъгини, глас и одобрения под ваш контрол.",
+      assistantRole: "персонален асистент",
     },
   } satisfies Record<Locale, BrandCopy>,
 } as const;

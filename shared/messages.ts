@@ -2,6 +2,7 @@
 import { BRAND, normalizeLocale, type Locale } from "./brand.ts";
 import { interpolate, type Message, type Variables } from "./i18n.ts";
 import { en, labels as enLabels } from "./locales/en.ts";
+import { bg, labels as bgLabels } from "./locales/bg.ts";
 import { ptBR, labels as ptBRLabels } from "./locales/pt-BR.ts";
 
 export type RuntimeMessageKey = keyof typeof en;
@@ -9,12 +10,14 @@ export type RuntimeMessage = [key: RuntimeMessageKey, vars?: Variables];
 export const RUNTIME_CATALOGS = {
   en,
   "pt-BR": ptBR,
+  bg,
 } satisfies Record<Locale, Record<RuntimeMessageKey, Message>>;
 
 // Keep the server-only catalog out of the initial web bundle.
 const LABELS = {
   en: enLabels,
   "pt-BR": ptBRLabels,
+  bg: bgLabels,
 } satisfies Record<Locale, Record<keyof typeof enLabels, string>>;
 
 export function labelsForLocale(locale?: string | null) {
