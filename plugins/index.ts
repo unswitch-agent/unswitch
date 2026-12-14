@@ -8,6 +8,9 @@ import { fastForwardPlugin } from "./fastforward/server.ts";
 import { garminPlugin } from "./garmin/server.ts";
 import { musicPlugin } from "./music/server.ts";
 import { ouraPlugin } from "./oura/server.ts";
+import { telegramPlugin } from "./telegram/server.ts";
+import { signalPlugin } from "./signal/server.ts";
+import { openBudgetPlugin } from "./openbudget/server.ts";
 import { podcastPlugin } from "./podcast/server.ts";
 import { standupPlugin } from "./standup/server.ts";
 import { visualsPlugin } from "./visuals/server.ts";
@@ -21,6 +24,9 @@ export const SERVER_PLUGINS = {
   browser: browserPlugin,
   garmin: garminPlugin,
   oura: ouraPlugin,
+  telegram: telegramPlugin,
+  signal: signalPlugin,
+  openbudget: openBudgetPlugin,
 } as const satisfies Record<PluginId, BuiltInHarnessPlugin>;
 
 let registered = false;

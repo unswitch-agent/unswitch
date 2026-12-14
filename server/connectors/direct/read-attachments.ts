@@ -70,7 +70,7 @@ export function directAttachmentReader(app: DirectMailAppId, fetchPart: (account
       const { account, parts } = plan(args, ctx);
       if (identity(args, ctx) !== ctx.reviewedTarget) throw new Error("The attachment or account changed.");
       const result = await readTemporaryFiles(parts, part => fetchPart(account, part, signal),
-        { startPage: args.start_page, endPage: args.end_page }, signal);
+        { startPage: args.start_page, endPage: args.end_page }, signal, ctx.scheduled ? part => key(account, part) : undefined);
       touchDirectUsed(ctx.userId, app);
       return result;
     },

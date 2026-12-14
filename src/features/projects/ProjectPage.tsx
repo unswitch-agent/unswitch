@@ -57,7 +57,7 @@ function ProjectView({ project }: { project: Project }) {
   const chats = useMemo(
     () =>
       allChats
-        .filter((c) => c.projectId === project.id)
+        .filter((c) => !c.todayRunId && c.projectId === project.id)
         .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.updatedAt - a.updatedAt),
     [allChats, project.id],
   );

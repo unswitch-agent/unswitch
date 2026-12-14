@@ -91,7 +91,7 @@ function hostedFileReader(app: FileApp, selector: AccountSelector,
           { app, account: p.accountId, selector, id: file.id, message: file.message,
             name: file.name, mime: file.mime, bytes: file.bytes }, { signal });
         return Buffer.from(encoded, "base64");
-      }, p.range, signal);
+      }, p.range, signal, ctx.scheduled ? file => JSON.stringify([file.message, file.id]) : undefined);
     },
   };
 }

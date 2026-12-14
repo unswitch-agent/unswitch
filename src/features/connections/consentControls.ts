@@ -102,6 +102,10 @@ export const CONSENT_UI_OWNERS = {
     controlId: CONSENT_REGISTRY["health-read-auto"].settingsUiControlId,
     component: "HealthPermissionsControl",
   },
+  "plugin-read-auto": {
+    controlId: CONSENT_REGISTRY["plugin-read-auto"].settingsUiControlId,
+    component: "PluginReadPermissionsControl",
+  },
   "health-read-scheduled": {
     controlId: CONSENT_REGISTRY["health-read-scheduled"].settingsUiControlId,
     component: "ScheduledAccessCard",

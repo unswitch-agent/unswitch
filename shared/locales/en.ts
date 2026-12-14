@@ -1,5 +1,6 @@
 import { en as connectors } from "./connectors/en.ts";
 import { en as plugins } from "./plugins/en.ts";
+import { en as today } from "./today/en.ts";
 
 // These plain labels are also needed by the browser.
 export const labels = {
@@ -59,7 +60,7 @@ export const labels = {
 } as const;
 
 // Keep the larger server-only translations out of bundles that only use labels.
-export const en = /* @__PURE__ */ Object.assign({ ...labels }, connectors, plugins, {
+export const en = /* @__PURE__ */ Object.assign({ ...labels, ...today }, connectors, plugins, {
   "approval.signIn": "Sign in to Composio first before setting {alwaysTrust}.",
   "approval.standing": "Standing action permissions require {askFirst}.",
   "approval.voiceCheck": "Choose {askFirst} or {alwaysTrust} for sensitive data checks.",
@@ -75,6 +76,8 @@ export const en = /* @__PURE__ */ Object.assign({ ...labels }, connectors, plugi
   "approval.stopped": "The run stopped before an approval decision was received.",
   "approval.expired": "The approval request expired before a decision was received.",
   "chat.changed": "The chat context changed. Please retry.",
+  "today.review": "Open Today to discuss this result or review the next step.",
+  "today.scope": "This request is outside the sources or action selected for Today.",
   "chat.connect": "Connect {name}",
   "chat.tooManyReviews": "Too many review requests",
   "chat.access": "To do this I need access to {connName}. It is not connected yet.",
@@ -154,6 +157,20 @@ export const en = /* @__PURE__ */ Object.assign({ ...labels }, connectors, plugi
   "schedule.stopped": "This task stopped because “{title}” needs your approval.",
   "schedule.currentRun": "Current run",
   "schedule.finish": "The run in progress will finish.",
+  "today.brief": "Morning briefing",
+  "today.check": "Today check-in",
+  "today.goal": "Background goal",
+  "today.attention": "Review needed",
+  "today.blocked": "Open the run to review the next step.",
+  "today.failed": "Couldn’t finish this check. Open the run for details.",
+  "today.missing": "A source is unavailable. Review your selections and scheduled access.",
+  "today.partial": "Some sources could not be checked. This update may be incomplete.",
+  "today.uncertain": "Check the destination before taking further action. The result could not be confirmed.",
+  "today.expired": "The deadline passed. Open the goal to see the latest progress.",
+  "today.interrupted": "The computer stopped during this run. Review progress before resuming.",
+  "today.podcast": "Create a podcast from this briefing only. Use the podcast tool.",
+  "today.discuss": "Let’s discuss this update. Summarize the decision and wait for my instructions.",
+  "today.invalid": "Check the selection and try again. Refresh Today if the data changed.",
   "schedule.create": "Create scheduled task “{name}”",
   "schedule.project": "Project",
   "schedule.main": "Main chat list",

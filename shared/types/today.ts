@@ -1,0 +1,149 @@
+import type { AppId } from "./connections.ts";
+import type { ModelRef } from "./models.ts";
+
+export interface TodayAccount {
+  app: AppId;
+  /** Local account identity and enrollment, never an alias or ordinal. */
+  accountId: string;
+  connectedAt?: number;
+  /** Optional Slack conversation ids. Empty selects all conversations accessible to the account. */
+  channels?: string[];
+}
+
+export interface TodaySettings {
+  enabled: boolean;
+  paused: boolean;
+  accounts: TodayAccount[];
+  projectIds: string[];
+  notes: boolean;
+  memory: boolean;
+  days: number[];
+  briefTime: string;
+  startTime: string;
+  endTime: string;
+  intervalMinutes: number;
+  reminderMinutes: number;
+  notifications: boolean;
+  model: ModelRef | null;
+}
+
+export interface TodayAction {
+  kind: "send" | "write";
+  app: AppId | "notes";
+  accountId?: string;
+  target: string;
+}
+
+export interface TodayScope {
+  accounts: TodayAccount[];
+  notes: boolean;
+  memory: boolean;
+  projectId: string | null;
+  action?: TodayAction;
+}
+
+export interface GmailMessageCitation {
+  messageId: string;
+  rfc822MessageId?: string;
+  subject?: string;
+}
+
+export interface TodaySource {
+  id: string;
+  label: string;
+  chatId: string;
+  gmail?: GmailMessageCitation & { accountId: string };
+}
+
+export type TodayItemKind = "brief" | "decision" | "meeting" | "follow-up" | "completed" | "attention";
+export interface TodayItem {
+  id: string;
+  kind: TodayItemKind;
+  title: string;
+  detail: string;
+  draft?: string;
+  dueAt?: number;
+  projectId: string | null;
+  chatId: string;
+  goalId?: string;
+  sources: TodaySource[];
+  createdAt: number;
+  updatedAt: number;
+  read: boolean;
+  status: "open" | "dismissed" | "done";
+  snoozedUntil?: number;
+  remindedAt?: number;
+}
+
+export interface TodayGoalInput {
+  objective: string;
+  projectId: string | null;
+  deadline?: number;
+  steps: string[];
+  action?: TodayAction;
+}
+
+export interface BackgroundGoal extends TodayGoalInput {
+  id: string;
+  status: "queued" | "working" | "waiting" | "needs-input" | "review" | "completed" | "paused" | "cancelled" | "failed" | "overdue";
+  createdAt: number;
+  updatedAt: number;
+  progress: string;
+  completedSteps: number;
+  lastChatId?: string;
+  nextRunAt?: number;
+  actionStatus?: "pending" | "confirmed" | "uncertain";
+}
+
+export type TodayGoalCommand = "pause" | "resume" | "cancel" | "complete" | "steer" | "review";
+export type TodayItemCommand = "read" | "done" | "dismiss" | "snooze" | "restore" | "discuss" | "podcast" | "review";
+
+export interface TodayRun {
+  id: string;
+  kind: "brief" | "check" | "goal";
+  chatId: string;
+  projectId: string | null;
+  goalId?: string;
+  startedAt: number;
+  finishedAt?: number;
+  status: "running" | "done" | "error" | "needs-approval" | "stopped";
+  error?: string;
+  tokens?: number;
+  cost?: number;
+}
+
+export interface TodaySummary {
+  enabled: boolean;
+  paused: boolean;
+  unread: number;
+  running: boolean;
+  nextCheckAt?: number;
+  lastCheckAt?: number;
+  /** Changes only when there is a new reason to notify. */
+  notificationId?: string;
+  revision: number;
+}
+
+export interface TodayView {
+  summary: TodaySummary;
+  settings: TodaySettings;
+  items: TodayItem[];
+  goals: BackgroundGoal[];
+  runs: TodayRun[];
+  /** Set on an attended handoff or retry. */
+  chatId?: string;
+}
+
+export interface TodayReport {
+  items: {
+    kind: Exclude<TodayItemKind, "attention">;
+    title: string;
+    detail: string;
+    draft?: string;
+    dueAt?: number;
+    sourceIds: string[];
+  }[];
+  progress?: string;
+  completedSteps?: number;
+  outcome?: "waiting" | "needs-input" | "review" | "completed";
+}

@@ -40,6 +40,7 @@ import {
 import { processIsolation } from "../security/isolation.ts";
 import { credentials, keyringStatus } from "../store/credentials.ts";
 import { DATA_DIR, LOCAL_USER, subscribe, user } from "../store/db.ts";
+import { todaySummary } from "../today/store.ts";
 import { APP_VERSION } from "../version.ts";
 import { optionalJsonObject } from "./validation.ts";
 
@@ -93,6 +94,7 @@ export async function bootstrap(): Promise<Bootstrap> {
     artifacts: state.artifacts,
     folders: state.folders,
     schedules: state.schedules,
+    today: todaySummary(state),
     runtime: runtimeStatus(),
   };
 }

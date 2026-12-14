@@ -14,7 +14,12 @@
 - **[`plugins/visuals/`](visuals/README.md)** — Renders validated interactive charts, diagrams, KPI cards, timelines, and progress meters in both chat and live Voice Mode, with vector PDF and Markdown + SVG `.zip` export.
 - **[`plugins/fastforward/`](fastforward/README.md)** — Experimental cross-platform (macOS, Windows, and Linux) Fast-Forward prompt preparation, on-device Ghost Text completions (macOS), and opt-in Computer Use desktop controls (off by default).
 - **[`plugins/garmin/`](garmin/README.md)** — Optional read-only Garmin Connect health metrics via your Personal API Key with per-chat consent (off by default).
+- **[`plugins/openbudget/`](openbudget/README.md)** — Read balances and bank transactions. With Investor, review positions, trades and dividends. Choose permissions separately for account and investment reads.
 - **[`plugins/oura/`](oura/README.md)** — Optional read-only Oura Ring Cloud API v2 health metrics via OAuth 2.0 (PKCE) with per-chat consent (off by default).
+- **[Signal](signal/)** reads recent messages from one linked signal-cli account.
+- **[Telegram](telegram/)** pairs a dedicated bot to one private chat and optionally collects new messages. Both messaging plugins ask before each read by default and support per-chat or automatic access.
+
+See [Messaging on this computer](../docs/connecting-apps.md#messaging-on-this-computer) for setup and limits.
 
 ## Plugin Structure
 
@@ -64,6 +69,16 @@ Set `locales: loadPluginLocales(import.meta.url)` in `manifest.ts` using the hel
 Keep tool approval messages in `shared/locales/plugins/` and call `translator(ctx.locale)` from `shared/messages.ts` to render them. See [Adding a language](../docs/extending.md) for the full checklist.
 
 Every tool returned by `tools(ctx)` is automatically tagged with `pluginId` so disabling the plugin takes effect immediately even mid-run.
+
+### Private reads
+
+Classify each plugin in [the read consent audit](../scripts/read-consent-check.ts). For a plugin with its own account read permissions, follow these steps.
+
+1. Register each independently revocable scope in [`PLUGIN_READ_POLICIES`](../shared/consent-registry.ts). Bind grants to the verified account. Reset them on account replacement or removal.
+2. Mark private tools with `readsPrivateData: true`, bind `targetIdentity`, validate the operation and return [`reviewPluginRead`](../server/connectors/plugin-consent.ts) from the review. The shared engine handles chat grants and the click-only permanent option.
+3. Expose each scope and its `readVersion` in status. Check `matchesReadVersion` before granting access in `PATCH /permissions` so a stale panel cannot authorize a replacement account. Render [`PluginReadPermissionsControl`](../src/features/connections/PluginReadPermissionsControl.tsx) in Details. Test revoking while a review is open, switching accounts, spoken approval, and reuse of only the selected scope.
+
+Health plugins use `withHealthGate` for their separate scheduled policy. Built-in account connectors use `accountReads`. Run `npm run check` to check the wiring and include negative fixtures in `tests/static-invariants.test.ts` when adding a new permission pattern.
 
 ### How Hooks Work
 - **`manifest`** — Static metadata (plus optional `locales` map keyed by locale code, e.g. `"pt-BR"`) and `hasSettings: true` if the plugin registers a frontend settings panel.

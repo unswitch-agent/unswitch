@@ -23,13 +23,17 @@ export function safeExternalUrl(value: string | undefined | null, allowLocalHttp
   return null;
 }
 
-/** Opens an empty tab during a click (so it is not blocked) that cannot reach back into this page. */
-export function openBlankTab(): Window | null {
-  const tab = window.open("", "_blank");
+/**
+ * Call only once the requested provider has returned a validated sign-in URL.
+ * In Chrome app mode, even a temporary blank tab brings a different window
+ * forward. Never take ownership of that window. Keep the link available in
+ * the UI because browsers can block an async popup or return null for noopener.
+ */
+export function openSignInTab(url: string): void {
+  if (!url || document.visibilityState === "hidden") return;
   try {
-    if (tab) tab.opener = null;
+    window.open(url, "_blank", "noopener,noreferrer");
   } catch {
-    // Not every browser allows clearing this; the page still opens.
+    // The manual link in the sign-in panel still works with popups disabled.
   }
-  return tab;
 }

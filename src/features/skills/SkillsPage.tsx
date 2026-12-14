@@ -25,6 +25,7 @@ import {
   X,
 } from "lucide-react";
 import { useMemo, useState } from "react";
+import { CategoryPill } from "@/design/CategoryPill";
 import { AppIcon } from "@/design/icons";
 import {
   Button,
@@ -491,34 +492,6 @@ export function SkillsPage() {
   );
 }
 
-function CategoryPill({
-  active,
-  label,
-  count,
-  onClick,
-}: {
-  active: boolean;
-  label: string;
-  count: number;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      onClick={onClick}
-      className={
-        active
-          ? "inline-flex min-h-8 items-center gap-1.5 rounded-full border border-accent/35 bg-accent-soft px-3 py-1 text-xs font-medium text-accent transition-colors"
-          : "inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-xs font-medium text-ink-2 transition-colors hover:border-line-strong hover:bg-hover hover:text-ink"
-      }
-    >
-      <span>{label}</span>
-      <span className={active ? "text-[0.6875rem] text-accent/80" : "text-[0.6875rem] text-ink-3"}>{count}</span>
-    </button>
-  );
-}
-
 function ExtensionCard({
   item,
   connections,
@@ -587,7 +560,7 @@ function ExtensionCard({
           <p className="mt-1 line-clamp-2 text-[0.8125rem] leading-relaxed text-ink-2">{item.description}</p>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={onDetails}

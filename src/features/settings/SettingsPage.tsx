@@ -1,8 +1,9 @@
-import { CircleHelp, Cpu, Globe, NotebookPen, Palette, Power, ShieldCheck, SlidersHorizontal, Sparkles, Volume2 } from "lucide-react";
+import { CircleHelp, Cpu, Globe, NotebookPen, Palette, Power, ShieldCheck, SlidersHorizontal, Sparkles, Sun, Volume2 } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { Link, useSearchParams } from "react-router";
 import { cn, Page } from "@/design/ui";
 import { type MessageKey, useT } from "@/lib/i18n";
+import { TodaySettingsSection } from "@/features/today/TodaySettings";
 import { AdvancedSection } from "./sections/AdvancedSection";
 import { AppearanceSection } from "./sections/AppearanceSection";
 import { BrowserSection } from "./sections/BrowserSection";
@@ -14,11 +15,12 @@ import { PrivacySection } from "./sections/PrivacySection";
 import { StartupSection } from "./sections/StartupSection";
 import { VoiceSection } from "./sections/VoiceSection";
 
-type SectionId = "model" | "personality" | "notes" | "voice" | "appearance" | "startup" | "privacy" | "browser" | "help" | "advanced";
+type SectionId = "model" | "personality" | "today" | "notes" | "voice" | "appearance" | "startup" | "privacy" | "browser" | "help" | "advanced";
 
 const SECTIONS: { id: SectionId; labelKey: MessageKey; icon: typeof Cpu }[] = [
   { id: "model", labelKey: "settings.nav.model", icon: Cpu },
   { id: "personality", labelKey: "settings.nav.personality", icon: Sparkles },
+  { id: "today", labelKey: "nav.today", icon: Sun },
   { id: "notes", labelKey: "settings.nav.notes", icon: NotebookPen },
   { id: "voice", labelKey: "settings.nav.voice", icon: Volume2 },
   { id: "appearance", labelKey: "settings.nav.appearance", icon: Palette },
@@ -76,6 +78,7 @@ export function SettingsPage() {
         <div className="min-w-0">
           {section === "model" && <ModelSection />}
           {section === "personality" && <PersonalitySection />}
+          {section === "today" && <TodaySettingsSection />}
           {section === "notes" && <NotesSection />}
           {section === "voice" && <VoiceSection />}
           {section === "appearance" && <AppearanceSection />}

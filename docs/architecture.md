@@ -95,6 +95,8 @@ Four integrations authenticate via OAuth/sign-in rather than static API keys: Ch
 
 ## Data Storage (`server/store/`)
 
+The [local data encryption plan](local-data-encryption-plan.md) describes a proposed upgrade and recovery process. The following describes current behavior.
+
 Application state stays under the private `DATA_DIR` directory. Newly written notes use mode 0644 on POSIX. Renaming an existing non-executable note within its vault preserves its permissions.
 - `state.json` — Chats, messages, artifacts metadata, memory notes, projects, display metadata and per-folder review choices for shared folders, Composio app rules, custom MCP configs (without secrets), and settings.
 - `broker-private/permissions.json` — The authoritative, vault-HMAC-authenticated and machine-bound store of host grants (shared-folder paths/modes/identities, Computer Use, iCloud Drive, Fast-Forward observer capabilities, and blocked apps). Only the broker reads or writes this file.

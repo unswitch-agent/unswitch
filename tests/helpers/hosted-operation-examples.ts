@@ -9,6 +9,12 @@ const message = { subject: "Minutes", body: "Meeting notes" };
 const start = "2026-12-02T10:00:00Z", end = "2026-12-02T11:00:00Z";
 const channel = "C12345678";
 const slackPost = { channel, markdown_text: "Minutes" };
+const team = { team_id: "00000000-0000-4000-8000-000000000001" };
+const teamsChannel = { ...team, channel_id: "19:fixture@thread.tacv2" };
+const teamsChat = { chat_id: "19:fixture@thread.v2" };
+const teamsPost = { content: "Minutes", content_type: "text" };
+const meetRecord = { parent: "conferenceRecords/fixture_meeting_001" };
+const zoomMeeting = { meeting_id: "00000000001" };
 const page = { page_id: "page-1" }, database = { database_id: "db-1" };
 const sheet = { spreadsheet_id: "sheet-1" };
 const slide = { presentationId: "deck" }, slidePage = { ...slide, pageObjectId: "page-1" };
@@ -17,6 +23,41 @@ const properties = { Name: { title: [{ text: { content: "Minutes" } }] } };
 // 'automatic' indicates a read with read-only access. 'write' is an edit. The
 // default reviews for draft changes and lasting changes are spelled out separately below.
 export const hostedExamples = {
+  "google-meet": [
+    ["GOOGLEMEET_GET_MEET", "automatic", { space_name: "fixture_space" }],
+    ["GOOGLEMEET_LIST_CONFERENCE_RECORDS", "automatic", { page_size: 20 }],
+    ["GOOGLEMEET_GET_CONFERENCE_RECORD_BY_NAME", "automatic", { name: meetRecord.parent }],
+    ["GOOGLEMEET_LIST_PARTICIPANTS", "automatic", meetRecord],
+    ["GOOGLEMEET_LIST_RECORDINGS", "automatic", meetRecord],
+    ["GOOGLEMEET_GET_TRANSCRIPTS_BY_CONFERENCE_RECORD_ID", "automatic", { conference_record_id: "fixture_meeting_001" }],
+    ["GOOGLEMEET_LIST_TRANSCRIPT_ENTRIES", "automatic", { conference_record_id: "fixture_meeting_001", transcript_id: "transcript_001" }],
+    ["GOOGLEMEET_CREATE_MEET", "write", { config: { accessType: "RESTRICTED", entryPointAccess: "ALL" } }],
+  ],
+  "microsoft-teams": [
+    ["MICROSOFT_TEAMS_SEARCH_MESSAGES", "automatic", { query: "Minutes" }],
+    ["MICROSOFT_TEAMS_CHATS_GET_ALL_CHATS", "automatic", { user_id: "me", top: 10 }],
+    ["MICROSOFT_TEAMS_LIST_USER_CHAT_MESSAGES", "automatic", { ...teamsChat, user_id: "me" }],
+    ["MICROSOFT_TEAMS_GET_CHAT_MESSAGE", "automatic", { ...teamsChat, message_id: "1796200000001" }],
+    ["MICROSOFT_TEAMS_LIST_USER_JOINED_TEAMS", "automatic", { user_id: "me" }],
+    ["MICROSOFT_TEAMS_TEAMS_LIST_CHANNELS", "automatic", team],
+    ["MICROSOFT_TEAMS_TEAMS_LIST_CHANNEL_MESSAGES", "automatic", { ...teamsChannel, top: 20 }],
+    ["MICROSOFT_TEAMS_GET_CHANNEL_MESSAGE", "automatic", { ...teamsChannel, message_id: "1796200000002" }],
+    ["MICROSOFT_TEAMS_LIST_MESSAGE_REPLIES", "automatic", { ...teamsChannel, message_id: "1796200000002" }],
+    ["MICROSOFT_TEAMS_GET_ONLINE_MEETING", "automatic", { meeting_id: "fixture_meeting" }],
+    ["MICROSOFT_TEAMS_LIST_ONLINE_MEETINGS", "automatic", { filter: "joinMeetingIdSettings/joinMeetingId eq '00000000000'" }],
+    ["MICROSOFT_TEAMS_TEAMS_POST_CHAT_MESSAGE", "send", { ...teamsChat, ...teamsPost }],
+    ["MICROSOFT_TEAMS_TEAMS_POST_CHANNEL_MESSAGE", "send", { ...teamsChannel, ...teamsPost }],
+    ["MICROSOFT_TEAMS_POST_MESSAGE_REPLY", "send", { ...teamsChannel, ...teamsPost, message_id: "1796200000002" }],
+    ["MICROSOFT_TEAMS_CREATE_MEETING", "write", { subject: "Review", start_date_time: start, end_date_time: end, record_automatically: false }],
+  ],
+  zoom: [
+    ["ZOOM_LIST_MEETINGS", "automatic", { user_id: "me", type: "upcoming" }],
+    ["ZOOM_GET_A_MEETING", "automatic", zoomMeeting],
+    ["ZOOM_GET_PAST_MEETING_PARTICIPANTS", "automatic", zoomMeeting],
+    ["ZOOM_LIST_ALL_RECORDINGS", "automatic", { user_id: "me", from: "2026-12-01", to: "2026-12-10" }],
+    ["ZOOM_CREATE_A_MEETING", "write", { type: 2, user_id: "me", topic: "Review", start_time: start, duration: 60,
+      settings__waiting__room: true, settings__join__before__host: false, settings__use__pmi: false, settings__auto__recording: "none" }],
+  ],
   gmail: [
     ["GMAIL_FETCH_EMAILS", "automatic", { query: "is:unread" }],
     ["GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", "automatic", { message_id: "msg-1" }],
@@ -115,5 +156,6 @@ export const hostedExamples = {
 } satisfies Record<Exclude<AppId, DirectAppId>, Example[]>;
 
 export const individuallyReviewedEdits = new Set([
+  "GOOGLEMEET_CREATE_MEET", "MICROSOFT_TEAMS_CREATE_MEETING", "ZOOM_CREATE_A_MEETING",
   "GMAIL_CREATE_EMAIL_DRAFT", "GMAIL_UPDATE_DRAFT", "GMAIL_CREATE_FILTER", "OUTLOOK_CREATE_DRAFT", "OUTLOOK_UPDATE_DRAFT",
 ]);

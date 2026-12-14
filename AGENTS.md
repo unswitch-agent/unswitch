@@ -22,6 +22,7 @@ Never commit real personal email addresses, personal domains, real OAuth/Composi
 |---|---|
 | Security & permission settings | `server/store/permission-commit.ts`, `scripts/permission-ownership-check.ts` |
 | Reusable consents & approval UI | `shared/consent-registry.ts`, `src/features/connections/consentControls.ts`, `src/features/chat/approvalPresentation.ts` |
+| Private reads & revocation | `scripts/read-consent-check.ts`, `server/connectors/read-policy.ts`, `server/connectors/plugin-consent.ts`, `src/features/connections/PluginReadPermissionsControl.tsx` |
 | Built-in apps & connectors | `shared/types/policy-primitives.ts`, `server/store/seed.ts`, `server/connectors/composio/toolkits.ts`, `server/connectors/direct/index.ts` |
 | Built-in plugins & scheduled defaults | `shared/capabilities.ts`, `shared/scheduled-connectors.ts`, `plugins/index.ts`, `src/app/plugins.ts` |
 | Host-writable file & Note types | `server/files/rules.mjs` (refuse scripts, dotfiles, build/agent configs on host; keep inside guest) |
@@ -30,6 +31,7 @@ Never commit real personal email addresses, personal domains, real OAuth/Composi
 
 ## Human-Judgment Rules
 
+- **Read permissions**: Classify each new plugin and direct connector in the read consent audit. Route account reads through `accountReads`. For plugin-owned read scopes, register `PLUGIN_READ_POLICIES` and use `reviewPluginRead` with a verified target and matching Settings control. Test default approval, explicit opt-in, voice, revocation and account replacement for each scope.
 - **Desktop and mobile UI**: Verify every screen, dialog, and card at desktop and narrow phone widths (including reduced height from an on-screen keyboard, wrapping/scrolling, longest content, and loading/error/review states).
 - **Voice/text parity**: Exercise changed conversational workflows from spoken prompt through final reply. Keep full payloads on screen out of speech, suspend mic capture during playback, accept single-word **Yes / No** (**Sim / Não**) confirmations (or localized action verb), and resume voice after external sign-ins.
 - **Provider contracts and fixtures**: Classify every connector operation against published provider contracts and test with independent provider-valid fixtures (unrelated controls, partial failures, redirects, provider defaults, version checks, mixed batches, and disposable-account live verification).

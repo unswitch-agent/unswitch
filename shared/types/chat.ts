@@ -158,6 +158,7 @@ export interface Attachment {
 
 export interface Chat {
   scheduledTaskId?: string;
+  todayRunId?: string;
   id: string;
   title: string;
   projectId: string | null;
@@ -171,6 +172,8 @@ export interface Chat {
   memoryPaused: boolean;
   /** Where private data read in this chat came from ("gmail", "local-files", "mcp:<id>", ...). Kept so outbound requests stay reviewed for the rest of the chat. */
   privateSources?: string[];
+  /** Chat-scoped digests of confirmed workbook/account pairs. Never grants access. */
+  sheetAccounts?: Record<string, string>;
   /** Server-issued consent for identified connector accounts in this chat. */
   readGrants?: string[];
   /** Private prompt metadata already included in this chat (kept distinct from tool reads). */

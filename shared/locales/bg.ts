@@ -1,5 +1,6 @@
 import { bg as connectors } from "./connectors/bg.ts";
 import { bg as plugins } from "./plugins/bg.ts";
+import { bg as today } from "./today/bg.ts";
 import type { Message } from "../i18n.ts";
 import type { en, labels as englishLabels } from "./en.ts";
 
@@ -61,7 +62,7 @@ export const labels = {
 } satisfies Record<keyof typeof englishLabels, string>;
 
 // Keep the larger server-only translations out of bundles that only use labels.
-export const bg = /* @__PURE__ */ Object.assign({ ...labels }, connectors, plugins, {
+export const bg = /* @__PURE__ */ Object.assign({ ...labels, ...today }, connectors, plugins, {
   "approval.signIn": "Влезте в Composio, преди да изберете „{alwaysTrust}“.",
   "approval.standing": "За постоянни разрешения за действия трябва да изберете „{askFirst}“.",
   "approval.voiceCheck": "Изберете „{askFirst}“ или „{alwaysTrust}“ за проверката за чувствителни данни.",
@@ -77,6 +78,8 @@ export const bg = /* @__PURE__ */ Object.assign({ ...labels }, connectors, plugi
   "approval.stopped": "Изпълнението спря, преди да получим решение по заявката за одобрение.",
   "approval.expired": "Срокът на заявката за одобрение изтече, преди да получим решение.",
   "chat.changed": "Контекстът на чата се промени. Опитайте отново.",
+  "today.review": "Отворете „Днес“, за да обсъдите резултата или да прегледате следващата стъпка.",
+  "today.scope": "Тази заявка е извън избраните за „Днес“ източници или действие.",
   "chat.connect": "Свързване с {name}",
   "chat.tooManyReviews": "Твърде много заявки за преглед",
   "chat.access": "За целта ми е нужен достъп до {connName}. Връзката все още не е установена.",
@@ -156,6 +159,20 @@ export const bg = /* @__PURE__ */ Object.assign({ ...labels }, connectors, plugi
   "schedule.stopped": "Задачата спря, защото „{title}“ изисква вашето одобрение.",
   "schedule.currentRun": "Текущо изпълнение",
   "schedule.finish": "Текущото изпълнение ще завърши.",
+  "today.brief": "Сутрешен обзор",
+  "today.check": "Преглед за днес",
+  "today.goal": "Цел във фонов режим",
+  "today.attention": "Нужен е преглед",
+  "today.blocked": "Отворете изпълнението, за да прегледате следващата стъпка.",
+  "today.failed": "Проверката не завърши. Отворете изпълнението за подробности.",
+  "today.missing": "Някой източник е недостъпен. Проверете избора и достъпа за планирани задачи.",
+  "today.partial": "Някои източници не бяха проверени. Обзорът може да е непълен.",
+  "today.uncertain": "Проверете получателя, преди да продължите. Резултатът не е потвърден.",
+  "today.expired": "Срокът изтече. Отворете целта за подробности.",
+  "today.interrupted": "Изпълнението беше прекъснато. Проверете напредъка, преди да продължите.",
+  "today.podcast": "Създай подкаст само от този обзор с инструмента за подкасти.",
+  "today.discuss": "Нека обсъдим тази новина. Обобщи решението и изчакай указанията ми.",
+  "today.invalid": "Проверете избора и опитайте отново. Обновете Днес при промени.",
   "schedule.create": "Създаване на планирана задача „{name}“",
   "schedule.project": "Проект",
   "schedule.main": "Основен списък с чатове",

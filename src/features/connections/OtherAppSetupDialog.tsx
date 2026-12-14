@@ -1,4 +1,5 @@
 import { SignInProgress } from "./SignInProgress";
+import { isComposioSignInUrl } from "@shared/composio-signin";
 import { displayOtherAppName } from "@shared/format";
 import { scheduledConnectorEnabled } from "@shared/scheduled-connectors";
 import type { DisclosurePolicy, OtherApp, OtherAppStatusResult } from "@shared/types";
@@ -7,7 +8,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Button, Choices, LinkButton, Modal, Notice, Spinner, StatusPill, Switch } from "@/design/ui";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
-import { openBlankTab, safeExternalUrl } from "@/lib/safeUrl";
+import { openSignInTab, safeExternalUrl } from "@/lib/safeUrl";
 import { attempt, useApp } from "@/lib/store";
 import { ComposioAccount } from "./ComposioAccount";
 import { disclosureTrustControlId } from "./consentControls";
@@ -59,7 +60,6 @@ function OtherAppSetupFlow({ setup }: { setup: { id: string; name?: string; conn
   const [error, setError] = useState<string | null>(null);
   const [signInUrl, setSignInUrl] = useState<string | null>(null);
   const [viaDashboard, setViaDashboard] = useState(false);
-  const [tabBlocked, setTabBlocked] = useState(false);
   const [checkFailed, setCheckFailed] = useState(false);
   const [notActiveYet, setNotActiveYet] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -173,21 +173,16 @@ function OtherAppSetupFlow({ setup }: { setup: { id: string; name?: string; conn
 
   const saveAndConnect = async (forceConnect = false) => {
     const shouldConnect = forceConnect || (access !== "off" && id !== "composio_search" && !connected);
-    const tab = shouldConnect ? openBlankTab() : null;
     setBusy(true);
     setError(null);
     setSignInUrl(null);
     setViaDashboard(false);
-    setTabBlocked(false);
     setCheckFailed(false);
     setNotActiveYet(false);
     if (shouldConnect) setStep("checking");
     try {
       const ok = await persistPermissions();
-      if (!ok) {
-        tab?.close();
-        return;
-      }
+      if (!ok) return;
       if (!shouldConnect) {
         if (access === "off") {
           close();
@@ -197,12 +192,9 @@ function OtherAppSetupFlow({ setup }: { setup: { id: string; name?: string; conn
         return;
       }
       const reply = await api.connectOtherApp(id, forceConnect ? { reinitiate: true } : undefined);
-      if (!alive.current) {
-        tab?.close();
-        return;
-      }
-      if (reply.connected || !reply.redirectUrl) {
-        tab?.close();
+      if (!alive.current || useApp.getState().setupOtherApp?.id !== setup.id) return;
+      if (reply.id !== id) throw new Error(t("connectDialog.badUrl"));
+      if (reply.connected) {
         const nextCount = reply.accountCount ?? accountCount;
         const nextAccts = reply.accounts?.length ? reply.accounts : accounts;
         setStatusValue("active");
@@ -220,17 +212,16 @@ function OtherAppSetupFlow({ setup }: { setup: { id: string; name?: string; conn
         return;
       }
       const target = safeExternalUrl(reply.redirectUrl);
-      if (!target) {
-        tab?.close();
+      if (!target || (reply.viaDashboard
+        ? target !== "https://connect.composio.dev/"
+        : !isComposioSignInUrl(new URL(target), true, id))) {
         throw new Error(t("connectDialog.badUrl"));
       }
       setSignInUrl(target);
       setViaDashboard(Boolean(reply.viaDashboard));
-      if (tab && !tab.closed) tab.location.href = target;
-      else setTabBlocked(true);
       setStep("waiting");
+      if (!reply.viaDashboard) openSignInTab(target);
     } catch (err) {
-      tab?.close();
       if (!alive.current) return;
       setError(err instanceof Error ? err.message : t("connectDialog.openError"));
       setStep("error");
@@ -584,8 +575,6 @@ function OtherAppSetupFlow({ setup }: { setup: { id: string; name?: string; conn
           <SignInProgress
             signInUrl={signInUrl}
             viaDashboard={viaDashboard}
-            tabBlocked={tabBlocked}
-            onOpened={() => setTabBlocked(false)}
             checkFailed={checkFailed}
             vendor={displayName}
           />

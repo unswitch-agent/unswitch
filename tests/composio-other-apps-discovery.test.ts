@@ -44,6 +44,24 @@ _setBrokerClientForTest(broker.client);
 
 const app = new Hono();
 app.route("/api", connectionRoutes);
+const searchTool = { name: "COMPOSIO_SEARCH_TOOLS", inputSchema: { type: "object" } };
+const manageTool = {
+  name: "COMPOSIO_MANAGE_CONNECTIONS",
+  inputSchema: { type: "object", properties: { toolkits: { type: "array" }, reinitiate_all: { type: "boolean" } } },
+};
+const toolkitActions = {
+  name: manageTool.name,
+  inputSchema: { type: "object", properties: {
+    toolkits: { type: "array", items: {
+      type: "object", properties: {
+        name: { type: "string" },
+        action: { type: "string", enum: ["add", "rename", "list", "remove"], default: "add" },
+        alias: { type: "string" }, account_id: { type: "string" },
+      }, required: ["name"], additionalProperties: false,
+    } },
+    session_id: { type: "string" },
+  } },
+};
 
 after(async () => {
   _setBrokerClientForTest(null);
@@ -398,12 +416,14 @@ describe("composio_find_app & lookupComposioApp", () => {
 
     // Direct helper check on startConnectOtherApp & checkOtherAppStatus with explicit deps
     const direct = await startConnectOtherApp(LOCAL_USER, "linear", {
-      listTools: async () => [{ name: "COMPOSIO_MANAGE_CONNECTIONS", inputSchema: { type: "object", properties: { toolkits: { type: "array" } } } }],
-      callTool: async () => ({ text: "", structured: { toolkit: "linear", redirect_url: "https://connect.composio.dev/oauth/linear" } }),
+      listTools: async () => [searchTool, manageTool],
+      callTool: async name => name === searchTool.name
+        ? { text: "", structured: { toolkit: "linear", has_active_connection: false } }
+        : { text: "", structured: { toolkit: "linear", redirect_url: "https://connect.composio.dev/oauth/linear" } },
     });
     assert.equal(direct.redirectUrl, "https://connect.composio.dev/oauth/linear");
     const statusDirect = await checkOtherAppStatus(LOCAL_USER, "linear", {
-      listTools: async () => [{ name: "COMPOSIO_MANAGE_CONNECTIONS", inputSchema: { type: "object", properties: { toolkits: { type: "array" } } } }],
+      listTools: async () => [searchTool, manageTool],
       callTool: async () => ({ text: "", structured: { toolkit: "linear", status: "ACTIVE" } }),
     });
     assert.equal(statusDirect.connected, true);
@@ -450,14 +470,12 @@ describe("composio_find_app & lookupComposioApp", () => {
       "unknown",
     );
 
-    // 2. startConnectOtherApp prioritizes active status over stale connect links unless reinitiate=true.
+    // 2. The account may become active between the preflight and sign-in.
     const manageCalls: Record<string, unknown>[] = [];
     const activeWithLink = await startConnectOtherApp(LOCAL_USER, "mercury_mcp", {
-      listTools: async () => [{
-        name: "COMPOSIO_MANAGE_CONNECTIONS",
-        inputSchema: { type: "object", properties: { toolkits: { type: "array" }, reinitiate_all: { type: "boolean" } } },
-      }],
-      callTool: async (_name, args) => {
+      listTools: async () => [searchTool, manageTool],
+      callTool: async (name, args) => {
+        if (name === searchTool.name) return { text: "", structured: { toolkit: "mercury_mcp", status: "INACTIVE" } };
         manageCalls.push(args);
         return {
           text: "Manage at https://connect.composio.dev/link/ln_old",
@@ -476,18 +494,17 @@ describe("composio_find_app & lookupComposioApp", () => {
     });
     assert.equal(manageCalls[0].reinitiate_all, undefined);
 
-    await startConnectOtherApp(LOCAL_USER, "mercury_mcp", {
+    const expired = await startConnectOtherApp(LOCAL_USER, "mercury_mcp", {
       reinitiate: true,
-      listTools: async () => [{
-        name: "COMPOSIO_MANAGE_CONNECTIONS",
-        inputSchema: { type: "object", properties: { toolkits: { type: "array" }, reinitiate_all: { type: "boolean" } } },
-      }],
-      callTool: async (_name, args) => {
+      listTools: async () => [searchTool, manageTool],
+      callTool: async (name, args) => {
+        if (name === searchTool.name) return { text: "", structured: { toolkit: "mercury_mcp", status: "EXPIRED" } };
         manageCalls.push(args);
         return { text: "", structured: { toolkit: "mercury_mcp", status: "INITIATED", redirect_url: "https://connect.composio.dev/link/ln_new" } };
       },
     });
-    assert.equal(manageCalls[1].reinitiate_all, true);
+    assert.equal(expired.viaDashboard, true);
+    assert.equal(manageCalls.length, 1);
 
     // 3. checkOtherAppStatus with readOnly=true uses COMPOSIO_SEARCH_TOOLS and NEVER invokes COMPOSIO_MANAGE_CONNECTIONS when manage lacks list action.
     const calledTools: string[] = [];
@@ -524,10 +541,10 @@ describe("composio_find_app & lookupComposioApp", () => {
 
     searchActive = false;
     const manualRes = await checkOtherAppStatus(LOCAL_USER, "mercury_mcp", { ...deps, readOnly: false });
-    assert.deepEqual(manualRes, { id: "mercury_mcp", connected: true, status: "active" });
-    assert.equal(calledTools.includes("COMPOSIO_MANAGE_CONNECTIONS"), true, "manual non-readOnly check falls back to COMPOSIO_MANAGE_CONNECTIONS");
+    assert.deepEqual(manualRes, { id: "mercury_mcp", connected: false, status: "inactive" });
+    assert.equal(calledTools.includes("COMPOSIO_MANAGE_CONNECTIONS"), false, "a manual check cannot start another sign-in");
 
-    // 4. HTTP routes forward readOnly / reinitiate and never leak secrets/tokens.
+    // 4. Legacy requests remain read-only during repair and never leak secrets/tokens.
     await signInComposio();
     let routeSearchActive = true;
     const seenBrokerArgs: Record<string, unknown>[] = [];
@@ -581,7 +598,7 @@ describe("composio_find_app & lookupComposioApp", () => {
     assert.deepEqual(await routeSkipReinit.json(), { id: "mercury_mcp", connected: true, redirectUrl: "" });
     assert.equal(seenBrokerArgs.some((c) => c.name === "COMPOSIO_MANAGE_CONNECTIONS"), false);
 
-    // Once status needs re-authentication, reinitiate_all=true is forwarded to Composio.
+    // Repair an existing enrollment on the dashboard without forcing OAuth.
     routeSearchActive = false;
     const routeReinit = await app.request("/api/other-apps/mercury_mcp/connect", {
       method: "POST",
@@ -592,10 +609,10 @@ describe("composio_find_app & lookupComposioApp", () => {
     assert.deepEqual(await routeReinit.json(), {
       id: "mercury_mcp",
       connected: false,
-      redirectUrl: "https://connect.composio.dev/link/ln_reauth",
+      redirectUrl: "https://connect.composio.dev",
+      viaDashboard: true,
     });
-    const manageCall = seenBrokerArgs.find((c) => c.name === "COMPOSIO_MANAGE_CONNECTIONS");
-    assert.equal((manageCall?.args as Record<string, unknown>)?.reinitiate_all, true);
+    assert.equal(seenBrokerArgs.some((c) => c.name === "COMPOSIO_MANAGE_CONNECTIONS"), false);
   });
 
   it("supports multi-account Mercury routing with $ref schemas, read-only guidance, server status cache/SSE, and strict security bounds", async () => {
@@ -805,7 +822,7 @@ describe("composio_find_app & lookupComposioApp", () => {
     }
   });
 
-  it("parses multi-account statuses/messages/empty-errors, enforces strictly readOnly status polling, and keeps reinitiate single-account", async () => {
+  it("parses multi-account statuses and starts only unforced sign-in for a confirmed empty toolkit", async () => {
     await signInComposio();
     setOtherApp(LOCAL_USER, "mercury_mcp", "ask", undefined, "Mercury mcp");
 
@@ -858,19 +875,18 @@ describe("composio_find_app & lookupComposioApp", () => {
     assert.equal(fromText.connected, true);
     assert.deepEqual(fromText.accounts, ["Primary"]);
 
-    // startConnectOtherApp with reinitiate: true sends ONLY reinitiate_all (not allow_multiple/add_account).
+    // A stale Reconnect request for a now empty toolkit must not force enrollment.
     const manageArgsSeen: Record<string, unknown>[] = [];
     await startConnectOtherApp(LOCAL_USER, "mercury_mcp", {
       reinitiate: true,
       listTools: strictDeps.listTools,
       callTool: async (name, args) => {
+        if (name === searchTool.name) return { text: "", structured: { toolkit: "mercury_mcp", has_active_connection: false, accounts: [] } };
         if (name === "COMPOSIO_MANAGE_CONNECTIONS") manageArgsSeen.push(args);
         return { text: "", structured: { toolkit: "mercury_mcp", status: "INITIATED", redirect_url: "https://connect.composio.dev/link/ln_reinit" } };
       },
     });
-    assert.equal(manageArgsSeen[0].reinitiate_all, true);
-    assert.equal(manageArgsSeen[0].allow_multiple, undefined);
-    assert.equal(manageArgsSeen[0].add_account, undefined);
+    assert.deepEqual(manageArgsSeen, [{ toolkits: ["mercury_mcp"] }]);
   });
 });
 
@@ -963,8 +979,10 @@ describe("composio Other apps multi-app generalization", () => {
     assert.equal(shortLinks[0]?.url, "https://connect.composio.dev/s/abc_123");
 
     const connectShort = await startConnectOtherApp(LOCAL_USER, "hubspot", {
-      listTools: async () => [{ name: "COMPOSIO_MANAGE_CONNECTIONS", inputSchema: { type: "object", properties: { toolkits: { type: "array" } } } }],
-      callTool: async () => ({ text: "Open https://connect.composio.dev/s/hub_99", structured: {} }),
+      listTools: async () => [searchTool, manageTool],
+      callTool: async name => name === searchTool.name
+        ? { text: "", structured: { toolkit: "hubspot", has_active_connection: false } }
+        : { text: JSON.stringify({ toolkit: "hubspot", redirect_url: "https://connect.composio.dev/s/hub_99" }), structured: {} },
     });
     assert.equal(connectShort.connected, false);
     assert.equal(connectShort.redirectUrl, "https://connect.composio.dev/s/hub_99");
@@ -1291,7 +1309,7 @@ describe("composio Other apps multi-app generalization", () => {
       },
     });
     const pendingConnect = startConnectOtherApp(LOCAL_USER, "linear", {
-      listTools: async () => [{ name: "COMPOSIO_MANAGE_CONNECTIONS", inputSchema: { type: "object", properties: { toolkits: { type: "array" } } } }],
+      listTools: async () => [searchTool, manageTool],
       callTool: async () => {
         connectCalled.resolve();
         await connectGate.promise;
@@ -1357,6 +1375,149 @@ describe("composio Other apps multi-app generalization", () => {
     const askRetry = await app.request("/api/other-apps/asana", { method: "DELETE" });
     assert.equal(askRetry.status, 200);
     assert.equal(user(LOCAL_USER).otherApps.some((a) => a.id === "asana"), false);
+  });
+
+  it("reuses provider accounts on a fresh install and does not initiate OAuth on an inconclusive check", async () => {
+    const id = "linear";
+    assert.equal(user(LOCAL_USER).otherApps.length, 0);
+    const calls: string[] = [];
+    const active = await startConnectOtherApp(LOCAL_USER, id, {
+      listTools: async () => [searchTool, manageTool],
+      callTool: async name => {
+        calls.push(name);
+        return { text: "", structured: { data: { toolkit_connection_statuses: [
+          { toolkit: "hubspot", has_active_connection: false },
+          { toolkit: id, accounts: [{ id: "ca_linear_fixture", status: "ACTIVE" }] },
+        ] } } };
+      },
+    });
+    assert.deepEqual(active, { id, connected: true, redirectUrl: "", accounts: ["ca_linear_fixture"], accountCount: 1 });
+    assert.deepEqual(calls, [searchTool.name]);
+    for (const response of [
+      null, {}, { status: "INACTIVE" }, { toolkit: "hubspot", status: "INACTIVE" }, { successful: false, error: "fixture" },
+      { toolkit: id, status: "INITIATED", has_active_connection: false },
+      { toolkit: id, status: "ACTIVE", has_active_connection: false },
+      { toolkit: id, has_active_connection: false, accounts: [{ id: "ca_linear_pending", status: "PENDING" }] },
+      { toolkit: id, has_active_connection: false, accounts: [{ id: "ca_linear_inactive", status: "INACTIVE" }] },
+      { toolkit: id, has_active_connection: false, connected_account_id: "ca_linear_paused" },
+      { toolkit: id, accounts: [], next_cursor: "fixture_more" },
+      { toolkit: id, has_active_connection: false, accounts: [{ id: "ca_linear_failed", error: "fixture" }] },
+      { toolkit: id, has_active_connection: false, active_connection_count: 1 },
+      new Error("Offline"),
+    ]) {
+      resetUser(LOCAL_USER);
+      calls.length = 0;
+      const result = await startConnectOtherApp(LOCAL_USER, id, {
+        reinitiate: true,
+        listTools: async () => response === null ? [manageTool] : [searchTool, manageTool],
+        callTool: async name => {
+          calls.push(name);
+          if (response instanceof Error) throw response;
+          return { text: "", structured: response };
+        },
+      });
+      assert.deepEqual(result, { id, connected: false, redirectUrl: "https://connect.composio.dev", viaDashboard: true });
+      assert.deepEqual(calls, response === null ? [] : [searchTool.name]);
+    }
+  });
+
+  it("uses per-toolkit actions for Other apps from the first Connect click through polling and account reuse", async (t) => {
+    const url = "https://connect.composio.dev/link/ln_linear_fixture";
+    const linear = { toolkit: "linear", status: "initiated", accounts: [] };
+    const hubspot = { toolkit: "hubspot", status: "initiated", accounts: [] };
+    const connected = { toolkit: "linear", status: "active", accounts: [{
+      id: "linear_fixture_primary", status: "active", is_default: true,
+      user_info: { email: "primary@example.test" }, account_type: "PRIVATE",
+    }] };
+    const list = { name: "linear", action: "list" };
+    const responses = [
+      { linear },
+      { hubspot: { ...hubspot, redirect_url: "https://connect.composio.dev/link/ln_unrelated" }, linear: { ...linear, redirect_url: url } },
+      { linear },
+      { linear: connected, hubspot },
+      { linear: connected },
+    ];
+    const seen: unknown[] = [];
+    const actualCall = broker.client.call.bind(broker.client);
+    t.mock.method(broker.client, "call", async (...args: Parameters<typeof actualCall>) => {
+      if (args[0] === "composio.listTools") return [searchTool, toolkitActions];
+      if (args[0] !== "composio.callTool") return actualCall(...args);
+      const request = args[1] as { name: string; args: Record<string, unknown> };
+      seen.push({ name: request.name, args: request.args });
+      const response = { successful: true, data: { message: "Checked.", results: responses.shift(), summary: {} }, error: null };
+      return seen.length === 4 ? { text: JSON.stringify(response), structured: null } : { text: "", structured: response };
+    });
+    const post = async (path: string, body: object = {}) => {
+      const response = await app.request("/api/other-apps/" + path, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    assert.deepEqual(await post("linear/connect"), { id: "linear", connected: false, redirectUrl: url });
+    assert.deepEqual(await post("linear/status", { readOnly: true }), { id: "linear", connected: false, status: "inactive" });
+    const active = { id: "linear", connected: true, accounts: ["linear_fixture_primary"], accountCount: 1 };
+    assert.deepEqual(await post("status", { ids: ["linear", "hubspot", "linear"] }), {
+      linear: { ...active, status: "active" }, hubspot: { id: "hubspot", connected: false, status: "inactive" },
+    });
+    assert.deepEqual(await post("linear/connect", { reinitiate: true }), { ...active, redirectUrl: "" });
+    assert.deepEqual(seen, [
+      [list], [{ name: "linear", action: "add" }], [list], [list, { name: "hubspot", action: "list" }], [list],
+    ].map(toolkits => ({ name: manageTool.name, args: { toolkits } })));
+  });
+
+  it("does not start Other app sign-in when a per-toolkit list is missing, conflicting, partial or still contains an account", async () => {
+    const empty = { toolkit: "linear", status: "initiated", accounts: [] };
+    for (const linear of [
+      undefined, { ...empty, toolkit: "hubspot" }, { ...empty, error: "fixture" },
+      { ...empty, has_more: true }, { ...empty, has_active_connection: true }, { ...empty, active_connection_count: 1 },
+      { ...empty, accounts: [{ id: "linear_fixture_pending", status: "pending" }] },
+      { ...empty, status: "expired", accounts: [{ id: "linear_fixture_expired", status: "expired" }] },
+    ]) {
+      const calls: unknown[] = [];
+      const result = await startConnectOtherApp(LOCAL_USER, "linear", {
+        listTools: async () => [toolkitActions, searchTool],
+        callTool: async (name, args) => {
+          calls.push({ name, args });
+          const results = { linear, hubspot: { toolkit: "hubspot", status: "active" } };
+          return { text: "", structured: { successful: true, data: { results }, error: null } };
+        },
+      });
+      assert.deepEqual(result, { id: "linear", connected: false, redirectUrl: "https://connect.composio.dev", viaDashboard: true });
+      assert.deepEqual(calls, [{ name: manageTool.name, args: { toolkits: [{ name: "linear", action: "list" }] } }]);
+    }
+  });
+
+  it("keeps a public toolkit usable when other rows in a per-toolkit status batch are incomplete or failed", async () => {
+    const results = await checkOtherAppStatuses(LOCAL_USER, ["arxiv", "hubspot", "linear"], {
+      listTools: async () => [toolkitActions],
+      callTool: async () => ({ text: "", structured: { successful: true, data: { results: {
+        arxiv: { toolkit: "arxiv", auth_scheme: "NO_AUTH", accounts: [] },
+        hubspot: { toolkit: "hubspot", error: "fixture", status: "initiated", accounts: [] },
+        linear: { toolkit: "linear", status: "initiated", accounts: [], next_cursor: "fixture" },
+        github: { toolkit: "github", status: "active", accounts: [{ id: "github_fixture", status: "active" }] },
+      } } } }),
+    });
+    assert.deepEqual(results, {
+      arxiv: { id: "arxiv", status: "active", connected: true },
+      hubspot: { id: "hubspot", status: "unknown", connected: false },
+      linear: { id: "linear", status: "unknown", connected: false },
+    });
+    assert.deepEqual(Object.keys(getObservedOtherAppStatuses(LOCAL_USER)), ["arxiv"]);
+  });
+
+  it("never starts sign-in from a status endpoint with only a mutating Manage tool", async () => {
+    const calls: string[] = [];
+    const deps = {
+      listTools: async () => [manageTool],
+      callTool: async (name: string) => {
+        calls.push(name);
+        return { text: "", structured: {} };
+      },
+    };
+    assert.equal((await checkOtherAppStatus(LOCAL_USER, "linear", deps)).status, "unknown");
+    assert.equal((await checkOtherAppStatuses(LOCAL_USER, ["linear", "hubspot"], deps)).linear?.status, "unknown");
+    assert.deepEqual(calls, []);
   });
 
   it("prevents duplicate OAuth initiation when an Other app is already active and returns observed duplicate accounts", async (t) => {
@@ -1425,7 +1586,7 @@ describe("composio Other apps multi-app generalization", () => {
     });
     assert.equal(seenCalls.some((c) => c.name === "COMPOSIO_MANAGE_CONNECTIONS"), false);
 
-    // When backend status actually needs re-authentication ("EXPIRED" -> "needs-attention"), reinitiate IS allowed.
+    // Repair of confirmed expired accounts goes through the Composio dashboard.
     backendStatus = "EXPIRED";
     const resExpired = await app.request("/api/other-apps/mercury_mcp/connect", {
       method: "POST",
@@ -1436,9 +1597,10 @@ describe("composio Other apps multi-app generalization", () => {
     assert.deepEqual(await resExpired.json(), {
       id: "mercury_mcp",
       connected: false,
-      redirectUrl: "https://connect.composio.dev/link/ln_reauth",
+      redirectUrl: "https://connect.composio.dev",
+      viaDashboard: true,
     });
-    assert.equal(seenCalls.some((c) => c.name === "COMPOSIO_MANAGE_CONNECTIONS" && c.args.reinitiate_all === true), true);
+    assert.equal(seenCalls.some((c) => c.name === "COMPOSIO_MANAGE_CONNECTIONS"), false);
   });
 
   it("supports opt-in per-conversation consent for unverified Other apps with strict voice, risk, account, cross-source, schedule, and revocation limits", async (t) => {

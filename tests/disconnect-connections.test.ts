@@ -3,7 +3,7 @@ import { deferred } from "./helpers/deferred.ts";
 import { rejectReplacement } from "./helpers/storage-failure.ts";
 // End-to-end verification of Disconnect, Uninstall, Account Removal, Sign-out, and Reconnect
 // across every connector category:
-// 1. All 10 Composio-backed apps (even while signed in to Composio, across syncs and restarts)
+// 1. All Composio-backed apps (even while signed in to Composio, across syncs and restarts)
 // 2. All 5 Direct apps (iCloud Mail, iCloud Calendar, iCloud Drive, Proton Mail, Yahoo Mail)
 // 3. Built-in connectors (web_search, web_fetch remain always-available 409)
 // 4. Other Composio apps, Custom MCP servers, and health plugins (Garmin & Oura)
@@ -42,6 +42,9 @@ const COMPOSIO_APPS: { app: AppId; toolkit: string; readSlug: string; writeSlug:
   { app: "onedrive", toolkit: "one_drive", readSlug: "ONE_DRIVE_ONEDRIVE_LIST_ITEMS", writeSlug: "ONE_DRIVE_MOVE_ITEM" },
   { app: "slack", toolkit: "slack", readSlug: "SLACK_LIST_CONVERSATIONS", writeSlug: "SLACK_SEND_MESSAGE" },
   { app: "notion", toolkit: "notion", readSlug: "NOTION_SEARCH_NOTION_PAGE", writeSlug: "NOTION_UPDATE_PAGE" },
+  { app: "google-meet", toolkit: "googlemeet", readSlug: "GOOGLEMEET_LIST_CONFERENCE_RECORDS", writeSlug: "GOOGLEMEET_CREATE_MEET" },
+  { app: "microsoft-teams", toolkit: "microsoft_teams", readSlug: "MICROSOFT_TEAMS_CHATS_GET_ALL_CHATS", writeSlug: "MICROSOFT_TEAMS_TEAMS_POST_CHAT_MESSAGE" },
+  { app: "zoom", toolkit: "zoom", readSlug: "ZOOM_LIST_MEETINGS", writeSlug: "ZOOM_CREATE_A_MEETING" },
 ];
 
 const DIRECT_APPS: DirectAppId[] = ["icloud-mail", "icloud-calendar", "icloud-drive", "proton-mail", "yahoo-mail"];
@@ -141,7 +144,7 @@ describe("Disconnect, uninstall, and account removal across all connectors", () 
       const connectedAt = conn.accounts![0].connectedAt!;
       conn.standing = [{ kind: "write", accountId: acctId, connectedAt }];
       const revBefore = conn.readPolicyRevision ?? 0;
-      const grantKey = JSON.stringify([item.app, acctId, connectedAt, revBefore, "chat", ...(["gmail", "outlook", "slack", "onedrive"].includes(item.app) ? ["me"] : [])]);
+      const grantKey = JSON.stringify([item.app, acctId, connectedAt, revBefore, "chat", ...(["gmail", "outlook", "slack", "onedrive", "microsoft-teams", "zoom"].includes(item.app) ? ["me"] : [])]);
       state.chats[0].readGrants!.push(grantKey);
       assert.ok(listChatReadGrants(LOCAL_USER).some((g) => g.app === item.app));
 
@@ -240,7 +243,7 @@ describe("Disconnect, uninstall, and account removal across all connectors", () 
     const receipt = { toolkit: "gmail", accounts: [{ id: "ca_fixture", status: "ACTIVE" }] };
     const actualCall = broker.client.call.bind(broker.client);
     t.mock.method(broker.client, "call", async (...args: Parameters<typeof actualCall>) => {
-      if (args[0] === "composio.listTools") return [{ name: "COMPOSIO_MANAGE_CONNECTIONS", inputSchema: { type: "object" } }];
+      if (args[0] === "composio.listTools") return [{ name: "COMPOSIO_MANAGE_CONNECTIONS", inputSchema: { type: "object", properties: { action: { enum: ["list"] } } } }];
       if (args[0] === "composio.callTool") { started.resolve(); await finish.promise; return { structured: receipt, text: "" }; }
       return actualCall(...args);
     });

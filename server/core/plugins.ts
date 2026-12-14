@@ -370,11 +370,11 @@ export function notifyPluginsRunEnd(chatId: string): void {
 }
 
 /** Instructions for eager (`!discoverable`) ready code-backed plugins (injected inline into the system prompt). */
-export function activePluginInstructions(userId: string, opts: { scheduled?: boolean } = {}): string[] {
+export function activePluginInstructions(userId: string, opts: { scheduled?: boolean; externalChat?: boolean } = {}): string[] {
   const out: string[] = [];
   for (const plugin of allPlugins()) {
     const m = plugin.manifest;
-    if (m.discoverable) continue;
+    if (m.discoverable || (opts.externalChat && m.desktopModelGrant)) continue;
     if (extensionState(userId, m.id, Boolean(m.defaultEnabled), m.requires) !== "ready") continue;
     if (opts.scheduled && !isScheduleEligible(userId, "plugin", m.id, m.requires)) continue;
     const text = plugin.instructions(pluginContextFor(userId, m.id)).trim();

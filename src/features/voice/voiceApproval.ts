@@ -35,6 +35,9 @@ export function approvalSpec(part: ApprovalPart): ApprovalSpec {
       chatYesKey: "parts.approval.sendYes",
     };
   }
+  if (part.app === "today" && part.kind === "write") {
+    return { questionKey: "voice.approval.goal", voiceActionKey: "voice.approval.approve", chatYesKey: "voice.approval.approve" };
+  }
   if (part.app === "schedules" && part.kind === "write") {
     return { questionKey: "voice.approval.createSchedule", voiceActionKey: "common.create", chatYesKey: "common.create" };
   }

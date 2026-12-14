@@ -6,8 +6,10 @@ import { randomBytes } from "node:crypto";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { messagePlainText } from "../../shared/chat.ts";
+import { message } from "../../shared/messages.ts";
+import { liveTodayScope } from "../today/store.ts";
 import type { Attachment, Chat, ChatMessage, DecisionBody, SendMessageBody, SourceId } from "../../shared/types.ts";
-import { notifyPluginsConnectionReady, notifyPluginsRunEnd } from "../core/plugins.ts";
+import { getPlugin, notifyPluginsConnectionReady, notifyPluginsRunEnd } from "../core/plugins.ts";
 import { effectiveChatModel } from "../disclosure/model-transfer.ts";
 import { firstConnectedModel, getModelProvider, isLocalOnlyProvider, modelInfoFor, type TurnRequest } from "../core/providers.ts";
 import { extractPdfText, isPdfAttachment, pdfPaginationHint } from "../documents/pdf.ts";
@@ -274,6 +276,9 @@ export function sendMessage(
   const state = user(userId);
   const chat = findChat(state, chatId);
   if (!chat) return { ok: false, status: 404, error: "That chat no longer exists." };
+  if (chat.todayRunId && (!opts.todayStart || !liveTodayScope(state, chat) || runs.has(chat.id))) {
+    return { ok: false, status: 409, error: message(state.settings.locale, "today.review") };
+  }
   if (body === null || typeof body !== "object") return { ok: false, status: 400, error: "Type a message first." };
   const text = (typeof body.text === "string" ? body.text : "").trim();
   if (text.length > MAX_MESSAGE_CHARS) return { ok: false, status: 413, error: "That message is too long to send at once. Shorten it, or attach the text as a file." };
@@ -283,7 +288,7 @@ export function sendMessage(
   const list = (state.messages[chatId] ??= []);
   ensureTranscript(state.transcripts, chatId, list);
   const active = runs.get(chatId);
-  if (active && !active.steer) return { ok: false, status: 409, error: "Wait for this answer to finish, or stop it first." };
+  if (active && (!active.steer || opts.deliverReply)) return { ok: false, status: 409, error: "Wait for this answer to finish, or stop it first." };
 
   const userMessage: ChatMessage = {
     id: newId("msg"),
@@ -355,6 +360,7 @@ export function retry(userId: string, chatId: string): StartResult {
   const state = user(userId);
   const chat = findChat(state, chatId);
   if (!chat) return { ok: false, status: 404, error: "That chat no longer exists." };
+  if (chat.todayRunId) return { ok: false, status: 409, error: message(state.settings.locale, "today.review") };
   if (runs.has(chatId)) return { ok: false, status: 409, error: "This chat is already working." };
   const list = state.messages[chatId] ?? [];
   const lastUser = [...list].reverse().find((m) => m.role === "user");
@@ -458,14 +464,18 @@ async function execute(
     ref ??= await raceWithStop(session, firstConnectedModel());
     if (ref) Object.assign(info, modelInfoFor(ref));
     if (session.stopped) throw new Error("Stopped.");
-    workspace = await raceWithStop(session, codeSession(session)).catch(() => undefined);
+    if (!session.externalChat && !chat.todayRunId) workspace = await raceWithStop(session, codeSession(session)).catch(() => undefined);
     if (session.stopped) throw new Error("Stopped.");
     session.setPhase("loading-tools");
     const refreshTools = async () => {
       const next = await toolsFor(userId, chat, { unattended: session.unattended });
       if (workspace && (!session.scheduled || canScheduleTool(state, workspace.tool))) next.push(workspace.tool);
       session.specs.clear();
-      for (const spec of next) session.specs.set(spec.name, spec);
+      for (const spec of next) {
+        // A message from outside the app must not drive the host desktop.
+        if (session.externalChat && (spec.app === "desktop" || (spec.pluginId && getPlugin(spec.pluginId)?.manifest.desktopModelGrant))) continue;
+        session.specs.set(spec.name, spec);
+      }
     };
     await raceWithStop(session, refreshTools());
     if (session.stopped) throw new Error("Stopped.");
@@ -478,13 +488,16 @@ async function execute(
       session.setPhase("waiting-for-model", info.name);
       enteredTurn = true;
       const result = await adapter.runTurn(
-        { session, setSteer: (fn) => (run.steer = fn), refreshTools },
+        { session, setSteer: (fn) => (run.steer = session.externalChat ? undefined : fn), refreshTools },
         mode,
         ref.id,
       );
       failure = result.failure;
       failureDiagnostics = result.diagnostics;
       noModel = Boolean(result.noModel);
+      if (opts.deliverReply && !failure && !noModel && !session.stopped) {
+        await raceWithStop(session, opts.deliverReply(session));
+      }
     }
   } catch (err) {
     if (err instanceof SignInError) signIn = err;
@@ -535,7 +548,7 @@ async function execute(
   } else if (ref) {
     session.finish("done");
     notifyRunCompleted({ userId, chatId, status: "done" });
-    if (session.scheduled) return;
+    if (session.scheduled || session.externalChat) return;
     void reviewExchange(
       userId,
       chat,

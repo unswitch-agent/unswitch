@@ -1,7 +1,8 @@
 import { type AppId, type Connection } from "@shared/types";
-import { ChevronRight, Plus, RefreshCw, ShieldCheck, TriangleAlert } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { ArrowUp, ChevronRight, Plus, RefreshCw, ShieldCheck, TriangleAlert } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
+import { useShallow } from "zustand/react/shallow";
 import { AppIcon } from "@/design/icons";
 import { Button, Card, Notice, Page, SectionTitle, Switch } from "@/design/ui";
 import { api, apiRequest, type ReadGrantsResponse } from "@/lib/api";
@@ -14,12 +15,14 @@ import { BuiltInConnectors } from "./BuiltInConnectors";
 import { ComposioAccount } from "./ComposioAccount";
 import { consentControlId } from "./consentControls";
 import { applyConnection, ConnectionDetailsModal, openConnect } from "./ConnectionDetailsModal";
+import { DirectoryFilters, isConnectionEnabled, useConnectionDirectory } from "./ConnectionDirectory";
+import { MessengerRow } from "./MessengerRow";
 import { ModelContextPermissions } from "./ModelContextPermissions";
 import { isOtherAppEnabled, OtherAppsSection, sortOtherAppsForDisplay } from "./OtherAppsSection";
 import { ScheduledAccessCard } from "./ScheduledAccessCard";
-import { accessLabel, activeAccountsOf, ConnectionPill, displayAccount } from "./shared";
+import { accessLabel, activeAccountsOf, ConnectionPill, displayAccount, UnavailableAccounts, unavailableHostedAccounts } from "./shared";
 
-export { isOtherAppEnabled, sortOtherAppsForDisplay };
+export { isConnectionEnabled, isOtherAppEnabled, sortOtherAppsForDisplay };
 
 export function ConnectionsPage() {
   const t = useT();
@@ -61,12 +64,14 @@ export function ConnectionsPage() {
       );
     // Gate `?connected=` forced sync on a single-use nonce recorded when this tab started sign-in (`F260`).
     let expectedReturn = false;
+    let repairing = false;
     try {
       const raw = sessionStorage.getItem(STORAGE_KEYS.connectPending);
       if (raw) {
-        const parsed = JSON.parse(raw) as { app?: unknown; at?: unknown };
+        const parsed = JSON.parse(raw) as { app?: unknown; at?: unknown; repair?: unknown };
         if (parsed.app === returnedFrom && typeof parsed.at === "number" && Date.now() - parsed.at < 15 * 60_000) {
           expectedReturn = true;
+          repairing = parsed.repair === true;
           sessionStorage.removeItem(STORAGE_KEYS.connectPending);
         }
       }
@@ -78,13 +83,17 @@ export function ConnectionsPage() {
       return;
     }
     void (async () => {
-      const synced = await attempt(() => api.syncConnections({ force: true, app: returnedFrom as AppId }), t("connections.checkError"));
+      const synced = await attempt(() => api.syncConnections({
+        force: true, app: returnedFrom as AppId, ...(repairing ? { repair: true } : {}),
+      }), t("connections.checkError"));
       if (cancelled) return;
       if (synced) {
         useApp.getState().set({ connections: synced.connections });
         const conn = synced.connections.find((c) => c.app === returnedFrom);
-        if (conn?.state === "ready") useApp.getState().toast(t("connections.connectedToast", { name: conn.name }), "ok");
-        else if (returnedStatus === "failed") useApp.getState().toast(t("connections.signInIncomplete"), "bad");
+        if (returnedStatus === "failed") useApp.getState().toast(t("connections.signInIncomplete"), "bad");
+        else if (conn?.state === "ready" && !unavailableHostedAccounts(conn).length) {
+          useApp.getState().toast(t("connections.connectedToast", { name: conn.name }), "ok");
+        }
       }
       clearParams();
     })();
@@ -93,11 +102,7 @@ export function ConnectionsPage() {
     };
   }, [returnedFrom, returnedStatus, setParams, t]);
 
-  return (
-    <Page title={t("connections.title")} description={t("connections.description")}>
-      <ConnectionList connections={connections} />
-    </Page>
-  );
+  return <ConnectionList connections={connections} />;
 }
 
 function HealthChatPermissions() {
@@ -149,10 +154,8 @@ function HealthChatPermissions() {
 
 function ChatReadPermissions() {
   const t = useT();
-  const connections = useApp((s) => s.connections);
-  const otherApps = useApp((s) => s.otherApps);
-  const setupOtherApp = useApp((s) => s.setupOtherApp);
-  const chats = useApp((s) => s.chats);
+  // A permission edit, plugin disconnect or new chat approval can change these grants.
+  const grantSources = useApp(useShallow(s => [s.connections, s.plugins, s.otherApps, s.setupOtherApp, s.chats, s.settings]));
   const [grants, setGrants] = useState<ReadGrantsResponse>();
   const [busy, setBusy] = useState(false);
   useFocusReload((isActive) => {
@@ -160,7 +163,7 @@ function ChatReadPermissions() {
       .then((result) => {
         if (isActive() && result) setGrants(result);
       });
-  }, [t, connections, otherApps, setupOtherApp, chats]);
+  }, [t, grantSources]);
   if (!grants || !(grants.connectorReads.length || grants.desktopReads.length || grants.desktopFullControl?.length || grants.otherAppGrants?.length)) return null;
   const removeConnector = async (chatId: string, grantKey: string) => {
     setBusy(true);
@@ -274,10 +277,6 @@ function ChatReadPermissions() {
   );
 }
 
-export function isConnectionEnabled(conn: Connection): boolean {
-  return conn.state === "ready" && !conn.userDisabled;
-}
-
 export function sortConnectionsForDisplay(list: readonly Connection[]): Connection[] {
   return list
     .map((conn, index) => ({ conn, index }))
@@ -294,56 +293,90 @@ function ConnectionList({ connections }: { connections: Connection[] }) {
   const [detailsApp, setDetailsApp] = useState<AppId | null>(null);
   const details = detailsApp ? connections.find((c) => c.app === detailsApp) : undefined;
   const live = useApp((s) => Boolean(s.runtime?.composioConnected));
-  const directConnections = sortConnectionsForDisplay(connections.filter((c) => c.connector !== "composio"));
-  const composioConnections = sortConnectionsForDisplay(connections.filter((c) => c.connector === "composio"));
+  const { apps, saved, networks, messengers, web, discovery, filters } = useConnectionDirectory(connections);
+  const directConnections = sortConnectionsForDisplay(apps.filter((c) => c.connector !== "composio"));
+  const composioConnections = sortConnectionsForDisplay(apps.filter((c) => c.connector === "composio"));
+  const permissions = useRef<HTMLHeadingElement>(null);
+  const top = useRef<HTMLButtonElement>(null);
 
   return (
-    <div className="space-y-5">
-      <BuiltInConnectors />
-      <ModelContextPermissions />
-      <HealthChatPermissions />
-      <ChatReadPermissions />
-      <ScheduledAccessCard />
-      <Notice icon={<ShieldCheck className="size-4.5" aria-hidden />} title={t("connections.howTitle")}>
-        {live ? t("connections.howLive") : t("connections.howSignedOut")}
-      </Notice>
+    <Page
+      title={t("connections.title")}
+      description={<span className="sr-only lg:not-sr-only">{t("connections.description")}</span>}
+      width="max-w-4xl"
+      actions={
+        <Button size="sm" ref={top} icon={<ShieldCheck className="size-4" aria-hidden />} onClick={() => permissions.current?.focus()}>
+          {t("connections.directory.permissions")}
+        </Button>
+      }
+    >
+      <div className="space-y-6">
+        <DirectoryFilters {...filters} />
 
-      <section className="space-y-4 rounded-2xl border border-line bg-sunken/35 p-4 sm:p-5">
-        <SectionTitle hint={t("connections.composioGroupHint")}>{t("connections.composioGroupTitle")}</SectionTitle>
-        <ComposioAccount />
-        {composioConnections.length > 0 && (
-          <Card className="divide-y divide-line">
-            {composioConnections.map((conn) => (
-              <ConnectionRow key={conn.app} conn={conn} onDetails={() => setDetailsApp(conn.app)} />
-            ))}
-          </Card>
+        {networks.length > 0 && (
+          <section>
+            <SectionTitle hint={t("connections.directory.messengersHint")}>{t("connections.directory.messengers")}</SectionTitle>
+            <Card className="divide-y divide-line">
+              {networks.map((network) => <MessengerRow key={network} network={network} status={messengers[network]} />)}
+            </Card>
+          </section>
         )}
-        <OtherAppsSection />
-      </section>
 
-      {directConnections.length > 0 && (
-        <section className="space-y-2.5">
-          <SectionTitle hint={t("connections.directGroupHint")}>{t("connections.directGroupTitle")}</SectionTitle>
-          <Card className="divide-y divide-line">
-            {directConnections.map((conn) => (
-              <ConnectionRow key={conn.app} conn={conn} onDetails={() => setDetailsApp(conn.app)} />
-            ))}
-          </Card>
+        <section hidden={!discovery && !composioConnections.length && !saved.length}
+          className="space-y-4 rounded-2xl border border-line bg-sunken/35 p-3 sm:p-5">
+          <SectionTitle hint={t("connections.composioGroupHint")}>{t("connections.composioGroupTitle")}</SectionTitle>
+          <div hidden={!discovery}><ComposioAccount /></div>
+          {composioConnections.length > 0 && (
+            <Card className="divide-y divide-line">
+              {composioConnections.map((conn) => (
+                <ConnectionRow key={conn.app} conn={conn} onDetails={() => setDetailsApp(conn.app)} />
+              ))}
+            </Card>
+          )}
+          <OtherAppsSection visibleApps={saved} discovery={discovery} />
         </section>
-      )}
 
-      <p className="text-[0.8125rem] text-ink-3">{t("connections.detailsNote")}</p>
+        {directConnections.length > 0 && (
+          <section className="space-y-2.5">
+            <SectionTitle hint={t("connections.directGroupHint")}>{t("connections.directGroupTitle")}</SectionTitle>
+            <Card className="divide-y divide-line">
+              {directConnections.map((conn) => (
+                <ConnectionRow key={conn.app} conn={conn} onDetails={() => setDetailsApp(conn.app)} />
+              ))}
+            </Card>
+          </section>
+        )}
 
-      <p className="border-t border-line pt-4 text-[0.8125rem] text-ink-3">
-        {t("connections.advancedMcpNote")}{" "}
-        <Link to="/settings?section=advanced" className="font-medium text-accent underline underline-offset-2 hover:text-ink">
-          {t("connections.advancedMcpLink")}
-        </Link>
-        .
-      </p>
+        <BuiltInConnectors ids={web} />
 
-      {details && <ConnectionDetailsModal conn={details} onClose={() => setDetailsApp(null)} />}
-    </div>
+        {discovery && (
+          <Notice icon={<ShieldCheck className="size-4.5" aria-hidden />} title={t("connections.howTitle")}>
+            {live ? t("connections.howLive") : t("connections.howSignedOut")} {t("connections.detailsNote")}
+          </Notice>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-5">
+          <h2 ref={permissions} tabIndex={-1} className="font-display text-xl">{t("connections.directory.permissions")}</h2>
+          <Button variant="ghost" size="sm" icon={<ArrowUp className="size-4" aria-hidden />} onClick={() => top.current?.focus()}>
+            {t("connections.directory.back")}
+          </Button>
+        </div>
+        <ScheduledAccessCard />
+        <ModelContextPermissions />
+        <HealthChatPermissions />
+        <ChatReadPermissions />
+
+        <p className="border-t border-line pt-4 text-[0.8125rem] text-ink-3">
+          {t("connections.advancedMcpNote")}{" "}
+          <Link to="/settings?section=advanced" className="font-medium text-accent underline underline-offset-2 hover:text-ink">
+            {t("connections.advancedMcpLink")}
+          </Link>
+          .
+        </p>
+
+        {details && <ConnectionDetailsModal conn={details} onClose={() => setDetailsApp(null)} />}
+      </div>
+    </Page>
   );
 }
 
@@ -354,6 +387,7 @@ function ConnectionRow({ conn, onDetails }: { conn: Connection; onDetails: () =>
   const connected = conn.state === "ready" || conn.state === "disabled";
   const linked = conn.state !== "needs-setup";
   const activeAccounts = activeAccountsOf(conn);
+  const unavailable = unavailableHostedAccounts(conn);
   const accountSummary = activeAccounts.length > 0 ? activeAccounts.map(displayAccount).join(", ") : conn.account;
   const meta = [
     linked ? accessLabel(conn.access ?? "ask") : null,
@@ -366,25 +400,25 @@ function ConnectionRow({ conn, onDetails }: { conn: Connection; onDetails: () =>
 
   return (
     <div className="px-4 py-4 sm:px-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
-        <div className="flex min-w-0 flex-1 items-start gap-3.5">
+      <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+        <div className="flex min-w-0 flex-1 basis-64 items-start gap-3">
           <AppIcon app={conn.app} />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-              <h3 className="text-[0.9375rem] font-semibold text-ink">{conn.name}</h3>
-              <ConnectionPill state={conn.state} />
+              <h3 className="text-[0.9375rem] font-semibold text-ink [overflow-wrap:anywhere]">{conn.name}</h3>
+              <ConnectionPill conn={conn} />
               {conn.connector === "direct" && (
                 <span className="rounded-full bg-sunken px-2 py-0.5 text-[0.6875rem] font-medium text-ink-3">{t("connections.directBadge")}</span>
               )}
             </div>
             <p className="mt-1 text-sm text-ink-2">{t(`connections.description.${conn.app}`)}</p>
-            {meta.length > 0 && <p className="mt-1 text-[0.8125rem] break-words text-ink-3">{meta.join(" · ")}</p>}
+            {meta.length > 0 && <p className="mt-1 text-[0.8125rem] text-ink-3 [overflow-wrap:anywhere]">{meta.join(" · ")}</p>}
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-1 pl-[3.375rem] sm:pl-0">
+        <div className="flex max-w-full flex-wrap items-center gap-1">
           {conn.state === "needs-setup" && (
-            <Button variant="primary" onClick={() => openConnect(conn.app)}>
+            <Button variant="primary" aria-label={t("parts.connect.connect", { name: conn.name })} onClick={() => openConnect(conn.app)}>
               {t("connections.connect")}
             </Button>
           )}
@@ -401,7 +435,7 @@ function ConnectionRow({ conn, onDetails }: { conn: Connection; onDetails: () =>
                 checked={conn.state === "ready"}
                 onChange={(on) => void attempt(() => api.setEnabled(conn.app, on)).then((updated) => updated && applyConnection(updated))}
               />
-              <span className="w-7">{conn.state === "ready" ? t("common.on") : t("common.off")}</span>
+              <span className="min-w-7">{conn.state === "ready" ? t("common.on") : t("common.off")}</span>
             </label>
           )}
           <Button variant="ghost" onClick={onDetails} aria-label={t("connections.detailsAria", { name: conn.name })}>
@@ -411,17 +445,21 @@ function ConnectionRow({ conn, onDetails }: { conn: Connection; onDetails: () =>
         </div>
       </div>
 
-      {conn.state === "needs-attention" && (
-        <div className="mt-3.5 flex flex-col gap-3 rounded-xl bg-warn-soft px-3.5 py-3 sm:ml-[3.375rem] sm:flex-row sm:items-center">
+      {(conn.state === "needs-attention" || unavailable.length > 0) && (
+        <div role="status" className="mt-3.5 flex flex-col gap-3 rounded-xl bg-warn-soft px-3.5 py-3 sm:ml-[3.375rem] sm:flex-row sm:items-center">
           <div className="flex min-w-0 flex-1 items-start gap-2.5">
             <TriangleAlert className="mt-0.5 size-4.5 shrink-0 text-warn" aria-hidden />
-            <p className="text-sm text-ink-2">{conn.attention ?? t("connections.needsReconnect", { name: conn.name })}</p>
+            {unavailable.length > 0 ? (
+              <UnavailableAccounts accounts={unavailable} />
+            ) : (
+              <p className="text-sm text-ink-2 [overflow-wrap:anywhere]">{conn.attention ?? t("connections.needsReconnect", { name: conn.name })}</p>
+            )}
           </div>
           <Button
             variant="secondary"
             icon={<RefreshCw className="size-4" aria-hidden />}
             onClick={() => openConnect(conn.app)}
-            className="self-start sm:self-auto"
+            className="h-auto! min-h-10 max-w-full self-start py-2 whitespace-normal! sm:self-auto"
           >
             {t("connections.reconnect")}
           </Button>

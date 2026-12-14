@@ -2,6 +2,44 @@
 
 Unswitch separates everyday app connections (built for non-technical users) from direct Custom MCP servers (built for developers and power users).
 
+Use **Connections** to search by app, account or purpose. Search stays on this computer. **Connected** shows enabled connections, and **Messaging** and **Meetings** both include Microsoft Teams. Clear your search to discover more services under **Other apps**.
+
+### Messaging on this computer
+
+Choose **Connections → Messaging** and add Signal or Telegram. Both are optional. In **Details**, choose **Ask every time** (default), **Ask once per chat** or **Always allow**. For Telegram, turn on **Collect new messages** first. Turning it off resets the read permission. Approved content can go to your chosen model and remain in chat history. Neither plugin can run on a schedule.
+
+#### Signal
+
+1. Go to **Connections → Messaging → Add Signal** and choose **Install and link Signal**. Unswitch downloads and verifies a private copy of the unofficial signal-cli 0.14.11 and its Java runtime. Setup runs inside Unswitch.
+2. On your phone, open **Signal → Settings → [Linked devices](https://support.signal.org/hc/en-us/articles/360007320551-Linked-Devices)**. Choose the option to link a device, scan the QR code shown in Unswitch and confirm on your phone. Keep the code private.
+3. Once linked, try “Which Signal chats have recent messages?” Review the account and filters in Unswitch before approving each read.
+
+The linked client connects directly to Signal and receives events while it runs. It keeps up to 1,000 recent events or 8 MiB in memory, whichever comes first. Restarting the client clears this buffer. Unswitch can read recent text only. It skips edits, disappearing messages and view-once content. It cannot send Signal messages or import your full history.
+
+**Use a trusted computer.** The client keeps its device keys and configuration in an unencrypted local profile. Protect the computer and its backups. **Disconnect** stops the private client and deletes its local device profile. Also remove Unswitch under **Linked devices** on your phone. Approved results already saved in chat remain there.
+
+**Already running signal-cli?** Choose **Use an existing signal-cli service → Find linked accounts**, select an account and choose **Connect**. This optional route uses an existing signal-cli 0.14.11 or later service. Its recent event buffer spans all accounts since the service started. Local software can use the service without a password, including to send messages. Keep it on the loopback address shown below.
+
+```sh
+signal-cli daemon --http=127.0.0.1:8080 --sse-keepalive-interval=1 --no-receive-stdout --ignore-attachments
+```
+
+Disconnecting this kind of connection leaves the separate service and its linked device intact.
+
+#### Telegram
+
+1. Send `/newbot` to [@BotFather](https://t.me/BotFather). Use a dedicated bot without a webhook or another polling client. Enter its token only in the Telegram connection panel. Unswitch saves it in the encrypted local vault after pairing.
+2. Choose **Get pairing link**. Keep it private. Whoever uses it can control Unswitch as the paired user. Open the link with your own Telegram account and tap **Start** within five minutes. Return to Unswitch, select **Finish pairing**, and verify the paired user. If anything looks wrong, disconnect and revoke the token with BotFather.
+3. Keep Unswitch running and text the bot privately. Only direct, unforwarded texts from that account received within five minutes can start requests. Use `/new` to start a new conversation. Prompts go to your configured model. Saved chat permissions apply, including actions you previously allowed. Computer Use and the code workspace are unavailable. Reviews, including sensitive replies, happen inside Unswitch. If the local sensitive data reviewer is unavailable, even a routine reply needs approval. Requests time out after ten minutes. A text sent during a review starts a separate turn if it is still fresh. It cannot approve the pending action. Bot chats lack end-to-end encryption.
+
+**Collect new messages** is off by default. Enable it only with permission from the participants. Add the bot to a group or channel or enable [Secretary Mode](https://core.telegram.org/bots/features#business-bots) in BotFather and select private chats in Telegram. What arrives depends on Telegram permissions and bot privacy settings. Ask “Which Telegram chats have new messages?” Unswitch keeps at most 100 new texts across these chats in memory for up to 24 hours. Turning collection off clears this buffer. It leaves existing Unswitch conversations intact. The bot cannot import your personal inbox history.
+
+### Bank accounts and investments
+
+Add **OpenBudget** under **Skills & Plugins** and open **Details**. Choose **Link or manage accounts** to connect US banks, cards, brokerages or retirement accounts in OpenBudget. Then select **Sign in to OpenBudget** on the computer running Unswitch. Use the same OpenBudget profile. OpenBudget requires a subscription after its trial. Holdings and investment activity require the [Investor plan](https://www.openbudget.sh/pricing).
+
+Choose **Ask every time** (default) or **Always allow** separately for account and investment reads. Each choice applies across the profile, including future accounts. Try “Which accounts have I linked?” or “What trades and dividends did I have last month?” See the [OpenBudget guide](../plugins/openbudget/README.md) for scheduling, missing data and disconnection.
+
 ### Built-in web search, page reading and Web Policies
 
 Page and search approvals start with **Allow just this once**. In chat or on the voice screen, select a different scope and press the approval button to save it. A spoken **Yes** approves just the current request.
@@ -19,12 +57,16 @@ Turning a scheduled connector off cancels its pending permission. Turning it on 
 
 ## 1. Everyday Apps via Composio Connect (Primary)
 
-Gmail, Google Calendar, Google Drive, Docs, Sheets, Slides, Outlook, OneDrive, Slack, and Notion connect through **your own Composio account** using browser OAuth sign-in — no manual API key copying and no shared project key held by the app.
+Gmail, Google Calendar, Google Drive, Docs, Sheets, Slides, Google Meet, Outlook, OneDrive, Microsoft Teams, Zoom, Slack and Notion connect through **your own Composio account** using browser OAuth sign-in. Unswitch uses no shared project key, and you can sign in without copying an API key.
 
 ### How to Connect
 1. Open **Connections** in the sidebar.
 2. Click **Sign in to Composio** and finish signing in (or creating a free account) on Composio's page.
-3. Click **Connect** beside any app (e.g. Gmail or Google Calendar). You sign in directly on Google's, Microsoft's, Slack's, or Notion's own OAuth page.
+3. On a new computer, sign in to the same Composio account. Unswitch checks for existing accounts and reuses them. Permissions you granted in Unswitch on another computer stay on that computer.
+4. For an app that still needs setup, click **Connect**. Unswitch checks for existing accounts before opening a sign-in page. If no tab opens, use **Open the sign-in page** or **Open Composio Connect** when offered. Choose **Add account** only to link a different account.
+5. Complete sign-in and return to Unswitch. If the app was off, choose **Turn on** to enable it. If your sign-in link expired before you finished, choose **Connect** again for a fresh link.
+
+If one account shows **Needs attention**, open **Details → Refresh**. **Reconnect** rechecks your existing accounts. If prompted, use **Open Composio Connect** to repair the affected account and return to Unswitch. You can keep using other healthy accounts by selecting them explicitly. Unswitch never deletes duplicate entries from Composio.
 
 Connections shows an email address or name when the provider supplies one. Otherwise it uses a name such as **Google Calendar account**, followed by **Google Calendar account 2** for another unnamed account. Choose **Label** in the app’s details to give an account a name such as **Work**.
 
@@ -53,6 +95,14 @@ With **Allow**, summarizing unread Gmail can look up tools, follow pages, and na
 - **Lasting rules** need individual review unless a listed permission explicitly covers the rule. Gmail offers a permission for filters that star matching mail. It does not cover automatic forwarding.
 - Multi-action batches are inspected action by action; one disallowed action blocks the entire batch. Homogeneous verified batches on one account (such as Gmail label/batch-modify actions) keep the same click-only **Don't ask again** / **Always allow these changes** option as single-action cards (and reuse saved grants in scheduled tasks once enabled under **Scheduled task access**), while adding `TRASH` or `SPAM` labels in Gmail requires **Delete messages** (`deleteMail`) permission.
 - Apps connected in your Composio account that aren't listed on the main page appear automatically under **Other apps** (defaulting to *Ask first*). You can set a toolkit to **Off** there before first use. **Composio Search** has its own entry for access and sensitive-data preferences. Changing it also applies to requests waiting to be sent. The list accepts up to 100 entries.
+
+### Meetings and Teams chats
+
+Connect each service separately under **Connections**. Check the account and audience on the review card before creating a meeting or sending a message. When sharing a link, confirm the destination separately.
+
+- **[Google Meet](https://docs.composio.dev/toolkits/googlemeet)** creates a meeting link with restricted access by default. Use Google Calendar to schedule an event and invite guests. For past meetings, ask for participants, recording details or transcript text. Transcripts and recordings depend on what was captured, whether processing has finished and your account permissions.
+- **[Microsoft Teams](https://docs.composio.dev/toolkits/microsoft_teams)** uses a work or school account. Search messages, read chats and channels, and send plain text. Use Teams for attachments, mentions and rich formatting. A standalone Teams link sends no invitations and creates no calendar entry. Use Outlook to invite guests.
+- **[Zoom](https://docs.composio.dev/toolkits/zoom)** lists and schedules meetings. The meeting list excludes instant meetings. Unswitch returns the attendee link and removes the private host link. Cloud recording listings require a plan with cloud recording enabled. Open Zoom to download a recording.
 
 ### Working with files, calendars and databases
 
@@ -100,4 +150,24 @@ Unswitch can change supported documents, images and media. Scripts, executables,
 
 Open **Connections → Scheduled task access** and turn on the apps and tools your tasks may use. Web search and Website reading have separate switches. Account permissions, private-data reviews, approved web addresses and folder access still apply. A request needing your approval stops the run and records the action and reason in its history. When the assistant saves a task, the privacy rules for identifiers copied into its title or instructions follow it into later runs. Older assistant-created tasks with missing privacy history require review. You can recreate the task from reviewed instructions to use it unattended.
 
-Supported hosted and direct accounts, local files, Notes, documents, memory, built-in web search and website reading (DuckDuckGo and Wikipedia fallback for web search; direct public HTTP(S) for website reading), and code execution start enabled for schedules. Custom HTTP requests (`web_request`), health connectors (Garmin and Oura — which also support per-provider **Same as chat**, **Ask before reading**, or **Allow reads without asking** scheduled read policies once enabled and connected), custom MCP servers, unrecognized connectors, visual, podcast, standup comedy, and music generator plugins, and schedule management start off by default. Computer Use is always off.
+Supported hosted and direct accounts, local files, Notes, documents, memory, built-in web search and website reading (DuckDuckGo and Wikipedia fallback for web search; direct public HTTP(S) for website reading), and code execution start enabled for schedules. OpenBudget, Custom HTTP requests (`web_request`), health connectors (Garmin and Oura — which also support per-provider **Same as chat**, **Ask before reading**, or **Allow reads without asking** scheduled read policies once enabled and connected), custom MCP servers, unrecognized connectors, visual, podcast, standup comedy, and music generator plugins, and schedule management start off by default. Computer Use is always off.
+
+## Today and background goals
+
+Each briefing card covers one topic. For a cited Gmail message, **Open in Gmail** opens the original conversation. If Gmail cannot locate it, use **Search Gmail** and check the account shown on the card. **View activity** opens the Unswitch run, including the report for older cards that lack message links.
+
+Open **Today** in the sidebar to set up your first briefing. You can also use **Settings → Today**. Select specific connected accounts, Notes, saved memory or projects. To limit Slack to certain conversations, enter the channel IDs. Each selected project is checked separately. New accounts are never added automatically.
+
+By default the morning brief is at 8 AM on weekdays. Checks continue every two hours until 6 PM using the host computer’s clock. Choose any interval from 15 minutes to 12 hours. Set reminder minutes to zero to turn off reminders. **Check now** starts a fresh background check. **Pause** stops Today independently of Scheduled tasks.
+
+The local service must be running on an awake computer. After a break, Today combines missed checks into one update during active hours. A browser can be closed while work runs. Optional desktop notifications need a supported browser with an open tab and permission on that device. They omit private details. Paired devices share Today and its read, snooze and dismissal state.
+
+Each background run may use your model and connected services. Project checks and waiting goals can require additional calls. Choose a model override in Today or use the background model. **Activity and model usage** shows runs and usage reported by the provider. Read the brief aloud locally, or use **Create podcast** if the Podcast plugin is enabled. Its usual voice provider permissions apply.
+
+### Give Unswitch an assignment
+
+Choose **New goal**, or ask in chat or voice, for example “Prepare slides for Friday’s project review and wait for the final figures.” Review the objective, optional steps, deadline and destination. A goal starts immediately when a slot is free. It can return a draft, wait for information, or ask for a decision. **Give direction** adds instructions. Use **Scheduled tasks** for recurring assignments.
+
+Checks can prepare private drafts. For an assigned goal, you can also select one email recipient and sending account, or a Markdown note path. Unswitch still checks scheduled access, read permissions, model disclosure, and the destination’s change permissions. Choosing a source grants no new access. Computer Use and Hosted Browser stay unavailable. Today does not automatically monitor health or financial plugins.
+
+When a review is needed, **Review in chat** starts a new attempt under current permissions. Check the exact action on screen. If delivery could not be confirmed, check the destination before assigning anything again. Removed or reconnected accounts may need to be selected again. Pause or cancel stale goals and create a new goal to use a different destination.

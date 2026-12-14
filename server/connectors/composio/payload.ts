@@ -9,6 +9,24 @@ import { parseJson } from "../review-card.ts";
 /** Local character ceiling for Composio tool responses after HTML/MIME cleanup. */
 export const MAX_COMPOSIO_RESULT_CHARS = 60_000;
 
+// Creating or looking up a Zoom meeting can return a host login alongside
+// the ordinary attendee link. Strip host credentials before any preview,
+// mixed-batch evidence, transcript or model response is derived.
+export function withoutZoomCredentials(result: { text: string; structured: unknown }) {
+  const privateField = /^(?:start_?url|host_?key|zak|download_?access_?token)$/i;
+  const clean = (key: string, value: unknown): unknown => {
+    if (privateField.test(key)) return undefined;
+    if (typeof value !== "string" || !/(?:[?&]zak=|\b(?:start_?url|host_?key|zak|download_?access_?token)\b)/i.test(value)) return value;
+    // Some Composio versions send the action's data as a JSON string.
+    const nested = parseJson(value);
+    return nested && typeof nested === "object" ? JSON.stringify(nested, clean) : "[redacted]";
+  };
+  const data = result.structured ?? parseJson(result.text);
+  if (data == null) return { text: String(clean("", result.text)), structured: undefined };
+  const text = JSON.stringify(data, clean);
+  return { text, structured: JSON.parse(text) as unknown };
+}
+
 const KEEP_EMAIL_HEADERS = new Set([
   "from",
   "to",

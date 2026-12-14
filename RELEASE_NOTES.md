@@ -1,5 +1,13 @@
 # Release Notes
 
+## v0.1.4
+
+- **Today** brings your morning briefing, upcoming meetings, requests and completed work together. Choose sources and hours in **Settings → Today**. Weekday checks start at 8 AM and repeat every two hours by default while your computer is awake and Unswitch is running.
+- Assign a goal by voice, in chat or from **Today → New goal**. Follow progress, review drafts, give direction or pause work. A goal can send to one specified email address or update a specific note when your existing permissions allow it.
+- Choose private desktop alerts on each supported browser. Paired devices share the same read, snooze and dismissal state. Today is available in English, Brazilian Portuguese and Bulgarian.
+- **OpenBudget** adds optional, read-only access to balances and transactions across linked US bank and card accounts. Review its [setup and permissions](plugins/openbudget/README.md) before connecting.
+- **Connections** finds existing Composio accounts before starting sign-in. Refresh an app to check account status, select a healthy account while another needs attention, and distinguish spreadsheet access errors from a disconnected account.
+
 ## v0.1.3
 
 - Choose **Български** in Setup or **Settings → Appearance → Language**. Bulgarian covers the interface, approval messages, all 60 built-in skills and all eight plugin listings. Thanks to the contributor of [PR #33](https://github.com/unswitch-agent/unswitch/pull/33).

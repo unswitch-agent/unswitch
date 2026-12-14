@@ -318,7 +318,8 @@ export function buildFolderTools(adapter: FolderToolsAdapter): ToolSpec[] {
           sched,
         );
         adapter.afterRun?.(ctx.userId);
-        return formatFileSearch(out, adapter.emptySearchText);
+        const result = formatFileSearch(out, adapter.emptySearchText);
+        return ctx.scheduled ? { ...result, citationKeys: out.hits.map(hit => hit.path) } : result;
       },
     },
     {
@@ -342,6 +343,10 @@ export function buildFolderTools(adapter: FolderToolsAdapter): ToolSpec[] {
       run: async (a, ctx, signal) => {
         const sched = { scheduled: ctx.scheduled };
         const { path: targetPath, grants } = adapter.resolveRead(ctx.userId, a.path, a, "read", sched);
+        const read = (file: Parameters<typeof formatFileRead>[0]) => {
+          const result = formatFileRead(file, adapter.showTruncatedInSummary);
+          return ctx.scheduled ? { ...result, citationKeys: [file.path] } : result;
+        };
         if (targetPath && /\.(pdf|docx|xlsx|pptx|png|jpe?g)$/i.test(targetPath)) {
           const CHUNK_BYTES = 4 * 1024 * 1024;
           const chunks: Buffer[] = [];
@@ -371,7 +376,7 @@ export function buildFolderTools(adapter: FolderToolsAdapter): ToolSpec[] {
           if (path.extname(targetPath).toLowerCase() !== ".pdf") {
             const text = await attachmentText({ name: canonicalPath }, documentBytes, {}, signal);
             adapter.afterRun?.(ctx.userId);
-            return formatFileRead({ path: canonicalPath, text, size: totalSize, truncated: false }, adapter.showTruncatedInSummary);
+            return read({ path: canonicalPath, text, size: totalSize, truncated: false });
           }
           const startPage = typeof a.start_page === "number" ? a.start_page : undefined;
           const endPage = typeof a.end_page === "number" ? a.end_page : undefined;
@@ -398,12 +403,12 @@ export function buildFolderTools(adapter: FolderToolsAdapter): ToolSpec[] {
           }
           const readToolName = `${adapter.prefix}_read` === "icloud_drive_read" ? "icloud_drive_read" : "files_read";
           const hint = pdfPaginationHint(extracted, { tool: readToolName, path: canonicalPath });
-          return formatFileRead({
+          return read({
             path: canonicalPath,
             text: `${extracted.text}${hint}`,
             size: totalSize,
             truncated: extracted.truncated,
-          }, adapter.showTruncatedInSummary);
+          });
         }
         const out = await fileRequest<{ path: string; text: string; size: number; truncated: boolean }>(
           grants,
@@ -417,7 +422,7 @@ export function buildFolderTools(adapter: FolderToolsAdapter): ToolSpec[] {
           sched,
         );
         adapter.afterRun?.(ctx.userId);
-        return formatFileRead(out, adapter.showTruncatedInSummary);
+        return read(out);
       },
     },
     {

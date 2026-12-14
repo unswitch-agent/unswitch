@@ -3,6 +3,9 @@ import { canScheduleTool, canScheduleConnector, isScheduledRun, scheduledAccessS
 
 import { collectTools, type ToolSpec } from "../core/tools.ts";
 import { user } from "../store/db.ts";
+import { liveTodayScope } from "../today/store.ts";
+import { todayConnector, todayTool, todayToolAvailable } from "../today/access.ts";
+import { todayReportTool } from "../today/tools.ts";
 // Ensure core built-in, web, and local-file providers are registered.
 import "./index.ts";
 import "./web.ts";
@@ -13,14 +16,23 @@ import "../schedules/tools.ts";
 /** The tools available to a run right now: connected apps, custom MCP, plugins, built-ins, web, and shared folders. */
 export async function toolsFor(
   userId: string,
-  chat?: { memoryPaused?: boolean; scheduledTaskId?: string },
+  chat?: { id?: string; memoryPaused?: boolean; scheduledTaskId?: string; todayRunId?: string },
   opts?: { unattended?: boolean },
 ): Promise<ToolSpec[]> {
   const state = user(userId);
   const scheduled = isScheduledRun(chat, opts?.unattended);
-  const connectorAllowed = scheduled ? (id: string) => canScheduleConnector(state, id) : undefined;
+  const runChat = chat?.todayRunId ? state.chats.find(c => c.id === chat.id && c.todayRunId === chat.todayRunId) : undefined;
+  const scope = runChat && liveTodayScope(state, runChat);
+  if (chat?.todayRunId && !scope) return [];
+  const connectorAllowed = scheduled ? (id: string) =>
+    canScheduleConnector(state, id) && (!scope || todayConnector(scope, id)) : undefined;
   const connectorSignal = scheduled ? (id: string) => scheduledAccessSignal(state, { scheduledConnector: id }, undefined) : undefined;
   const memoryOn = state.settings.memoryEnabled && !chat?.memoryPaused && connectorAllowed?.("memory") !== false;
   const specs = await collectTools({ userId, memoryOn, scheduled, connectorAllowed, connectorSignal });
-  return connectorAllowed ? specs.filter(spec => canScheduleTool(state, spec)) : specs;
+  if (!scheduled) return specs;
+  if (!runChat) return specs.filter(spec => canScheduleTool(state, spec));
+  const active = liveTodayScope(state, runChat);
+  if (!active) return [];
+  specs.push(todayReportTool(userId));
+  return specs.filter(spec => todayToolAvailable(state, active, spec)).map(spec => todayTool(active, spec));
 }

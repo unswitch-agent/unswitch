@@ -19,6 +19,7 @@ import { memoryRoutes } from "./routes/memory.ts";
 import { notesRoutes } from "./routes/notes.ts";
 import { projectRoutes } from "./routes/projects.ts";
 import { providerRoutes } from "./routes/providers.ts";
+import { todayRoutes } from "./routes/today.ts";
 import { scheduleRoutes } from "./routes/schedules.ts";
 import { launcherRoutes, sessionRoutes } from "./routes/session.ts";
 import { settingsRoutes } from "./routes/settings.ts";
@@ -130,6 +131,7 @@ export function createRuntimeApp(): Hono {
   app.route("/api", memoryRoutes);
   app.route("/api", notesRoutes);
   app.route("/api", scheduleRoutes);
+  app.route("/api", todayRoutes);
   app.route("/api", projectRoutes);
   app.route("/api", artifactRoutes);
   app.route("/api", systemRoutes);

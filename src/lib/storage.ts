@@ -157,6 +157,8 @@ export function writeString(key: string, value: string): void {
 }
 
 export const STORAGE_KEYS = {
+  todayAlerts: storageKey("today.alerts"),
+  todayAlertId: storageKey("today.alertId"),
   theme: THEME_KEY,
   text: TEXT_KEY,
   locale: LOCALE_KEY,

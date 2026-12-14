@@ -1,6 +1,6 @@
-// Exhaustive DOM parity test rendering real RunSession-emitted ApprovalParts across ALL 8 RememberOffer
+// Exhaustive DOM parity test rendering real RunSession-emitted ApprovalParts across all RememberOffer
 // kinds (including a live 7-step partial:true GMAIL_BATCH_MODIFY_MESSAGES card) AND canonical one-time cards
-// in both Text chat (<ApprovalCard>) and Voice mode (<VoiceApprovalCard>) for en and pt-BR.
+// in both Text chat (<ApprovalCard>) and Voice mode (<VoiceApprovalCard>) for all supported locales.
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
@@ -16,6 +16,7 @@ import { confirmedBatch } from "./helpers/batch-receipt.ts";
 import { translate } from "../src/locales/index.ts";
 import { en } from "../src/locales/en.ts";
 import { ptBR } from "../src/locales/pt-BR.ts";
+import { bg } from "../src/locales/bg.ts";
 
 function setupDom() {
   const { window } = new JSDOM('<div id="root"></div>', { url: "http://localhost", pretendToBeVisual: true });
@@ -49,7 +50,7 @@ it("renders interactive remember controls on every RememberOffer kind (including
   const { ApprovalCard } = await import("../src/features/chat/Parts.tsx");
   const { VoiceApprovalCard } = await import("../src/features/voice/VoiceCards.tsx");
   const { resolveApprovalPresentation } = await import("../src/features/chat/approvalPresentation.ts");
-  const { approvalPrompt } = await import("../src/features/voice/voiceApproval.ts");
+  const { approvalPrompt, spokenDecision } = await import("../src/features/voice/voiceApproval.ts");
 
   const root = createRoot(document.querySelector("#root"));
   t.after(async () => {
@@ -137,7 +138,7 @@ it("renders interactive remember controls on every RememberOffer kind (including
     label: "Mercury MCP",
   });
 
-  // Cover EVERY single one of the 9 RememberOffer kinds + canonical one-time cards!
+  // Include every RememberOffer kind plus canonical one-time cards.
   const rememberCases = [
     { label: "live 7-step Gmail batch (standing)", part: liveStandingBatchCard, expectedKind: "standing" },
     { label: "live 7-step Gmail batch (disclosure-trust)", part: liveDisclosureBatchCard, expectedKind: "disclosure-trust" },
@@ -195,6 +196,20 @@ it("renders interactive remember controls on every RememberOffer kind (including
         remember: { kind: "health-read-auto", target: { provider: "garmin", label: "Garmin", scheduled: true } },
       },
     },
+    ...[
+      ["telegram", "Telegram", "readPolicy", "once", "messaging.remember"],
+      ["signal", "Signal", "readPolicy", "chat", "messaging.remember"],
+      ["openbudget", "OpenBudget", "readPolicy", "once", "openbudget.rememberBank"],
+      ["openbudget", "OpenBudget", "investmentReadPolicy", "once", "openbudget.rememberInvestments"],
+    ].map(([app, name, policyKey, readDuration, rememberLabel]) => ({
+      label: app + " " + policyKey, expectedKind: "plugin-read-auto", rememberLabel,
+      part: {
+        type: "approval", id: "card-" + app + "-" + policyKey, app, kind: "read", readDuration,
+        title: "Read " + name + " data?", fields: [{ label: "Source", value: "Private fixture" }],
+        canAlways: true, status: "pending",
+        remember: { kind: "plugin-read-auto", target: { pluginId: app, policyKey, label: name } },
+      },
+    })),
     {
       label: "model-disclosure",
       expectedKind: "model-disclosure",
@@ -207,7 +222,7 @@ it("renders interactive remember controls on every RememberOffer kind (including
     },
   ];
 
-  // Assert ALL 8 RememberOffer kinds are covered!
+  // Keep coverage in sync with the canonical registry.
   assert.deepEqual(
     [...new Set(rememberCases.map((c) => c.expectedKind))].sort(),
     Object.keys(REMEMBER_OFFER_UI).sort(),
@@ -243,7 +258,7 @@ it("renders interactive remember controls on every RememberOffer kind (including
     await act(async () => new Promise((r) => setTimeout(r, 10)));
   }
 
-  for (const [locale, dict] of [["en", en], ["pt-BR", ptBR]]) {
+  for (const [locale, dict] of [["en", en], ["pt-BR", ptBR], ["bg", bg]]) {
     const tFn = translate.bind(null, locale);
     await act(async () => {
       useApp.getState().set({
@@ -252,11 +267,15 @@ it("renders interactive remember controls on every RememberOffer kind (including
       });
     });
 
-    for (const { label, part, expectedKind } of rememberCases) {
+    for (const { label, part, expectedKind, rememberLabel } of rememberCases) {
       const conn = state.connections.find((c) => c.app === part.app);
       assert.equal(deriveRememberOffer(part)?.kind, expectedKind, `${locale} ${label}`);
       const pres = resolveApprovalPresentation(part, conn, tFn);
       assert.equal(pres.hasRememberOption, true, `${locale} ${label}: expected hasRememberOption:true`);
+      if (rememberLabel) {
+        assert.equal(pres.alwaysChoiceLabel, tFn(rememberLabel, { name: part.remember.target.label }));
+        assert.equal(pres.yesLabel, dict[part.readDuration === "chat" ? "parts.approval.readChat" : "parts.approval.readOnce"]);
+      }
 
       // Verified Gmail batch cards must NEVER render "Allow this call"!
       if (part.app === "gmail" && part.reason !== "unverified-tool") {
@@ -270,6 +289,7 @@ it("renders interactive remember controls on every RememberOffer kind (including
       if (controlSpec.control === "checkbox") {
         const box = document.querySelector('input[type="checkbox"]');
         assert.ok(box, `${locale} ${label}: expected checkbox in ApprovalCard`);
+        assert.equal(box.checked, false);
         assert.ok(document.body.textContent.includes(pres.alwaysChoiceLabel), `${locale} ${label}: missing label "${pres.alwaysChoiceLabel}"`);
         await act(async () => box.click());
         const approveBtn = [...document.querySelectorAll("button")].find((b) => b.textContent === pres.yesLabel);
@@ -295,6 +315,12 @@ it("renders interactive remember controls on every RememberOffer kind (including
       // Render Voice mode <VoiceApprovalCard>
       const voiceDecisions = [];
       const prompt = approvalPrompt(part, tFn, locale);
+      if (rememberLabel) {
+        assert.equal(spokenDecision(prompt.approve, prompt), "approve");
+        assert.equal(spokenDecision(prompt.deny, prompt), "deny");
+        assert.equal(spokenDecision(pres.alwaysChoiceLabel, prompt), undefined);
+        assert.ok(!prompt.speech.includes("Private fixture"));
+      }
       await renderAndSettle(
         el("div", { key: `v-${locale}-${part.id}`, "data-decision-view": `v-${locale}-${part.id}` }, el(VoiceApprovalCard, {
           approval: part,
@@ -307,6 +333,8 @@ it("renders interactive remember controls on every RememberOffer kind (including
       if (controlSpec.control === "checkbox") {
         const vBox = document.querySelector('input[type="checkbox"]');
         assert.ok(vBox, `${locale} ${label}: expected checkbox in VoiceApprovalCard`);
+        assert.equal(vBox.checked, false);
+        if (rememberLabel) assert.ok(document.body.textContent.includes(pres.alwaysChoiceLabel));
         await act(async () => vBox.click());
         const yesBtn = [...document.querySelectorAll("button")].find((b) => b.textContent === prompt.approve);
         assert.ok(yesBtn);

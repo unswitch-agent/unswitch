@@ -1,12 +1,15 @@
 import { Button, LinkButton, Notice, Spinner, TextInput } from "@/design/ui";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
-import { openBlankTab, safeExternalUrl } from "@/lib/safeUrl";
+import { openSignInTab, safeExternalUrl } from "@/lib/safeUrl";
 import { attempt, useApp } from "@/lib/store";
 import type { SignInState } from "@shared/types";
 import { CircleAlert, ExternalLink, LogIn } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
+// The full page and a compact dialog can observe the same provider. Only
+// the most recent click can open a tab, and only in the view that owns it.
+const pendingSignIns = new Map<string, symbol>();
 const ACTIVE: SignInState["status"][] = ["starting", "waiting", "finishing"];
 
 /**
@@ -16,45 +19,57 @@ const ACTIVE: SignInState["status"][] = ["starting", "waiting", "finishing"];
 export function SignInFlow({ id, label, viaApp = false }: { id: string; label: string; viaApp?: boolean }) {
   const t = useT();
   const state = useApp((s) => s.signIns[id]) ?? { providerId: id, status: "idle" as const };
-  const popup = useRef<Window | null>(null);
-  const opened = useRef<string | null>(null);
+  const pending = useRef<symbol | null>(null);
+  const [started, setStarted] = useState<symbol>();
   const [answer, setAnswer] = useState("");
   const active = ACTIVE.includes(state.status);
+  const address = state.providerId === id && state.status === "waiting" ? safeExternalUrl(state.url, id !== "composio") : null;
+  // The Composio broker only initiates account sign-in on its own Connect origin.
+  const target = address && (id !== "composio" || new URL(address).origin === "https://connect.composio.dev")
+    ? address : null;
+  const invalidAddress = state.status === "waiting" && !!state.url && !target;
 
-  const put = (next: SignInState) => useApp.setState((s) => ({ signIns: { ...s.signIns, [id]: next } }));
+  const put = useCallback((next: SignInState) => useApp.setState((s) => ({ signIns: { ...s.signIns, [id]: next } })), [id]);
 
-  useEffect(() => {
-    if (!active) return;
-    const timer = window.setInterval(
-      () =>
-        void api.signInStatus(id).then(
-          (next) => useApp.setState((s) => ({ signIns: { ...s.signIns, [id]: next } })),
-          () => undefined,
-        ),
-      2500,
-    );
-    return () => window.clearInterval(timer);
-  }, [active, id]);
+  useEffect(() => () => {
+    if (pendingSignIns.get(id) === pending.current) pendingSignIns.delete(id);
+  }, [id]);
 
   useEffect(() => {
-    const target = safeExternalUrl(state.url, true);
-    if (target && opened.current !== target && popup.current && !popup.current.closed) {
-      opened.current = target;
-      popup.current.location.href = target;
+    if (started && pendingSignIns.get(id) === started && state.status !== "starting") {
+      pendingSignIns.delete(id);
+      if (target) openSignInTab(target);
     }
-  }, [state.url]);
+    if (!active) return;
+    const timer = window.setInterval(() => {
+      const before = useApp.getState().signIns[id];
+      void api.signInStatus(id).then((next) => {
+        if (next.providerId === id && useApp.getState().signIns[id] === before) put(next);
+      }, () => undefined);
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [active, id, put, started, state.status, target]);
 
   const start = async () => {
-    opened.current = null;
+    if (pending.current === pendingSignIns.get(id)) return;
+    const request = pending.current = Symbol();
+    pendingSignIns.set(id, request);
     setAnswer("");
-    popup.current = openBlankTab();
+    const before = useApp.getState().signIns[id];
     const next = await attempt(() => api.signInStart(id));
-    if (next) put(next);
-    else popup.current?.close();
+    if (pendingSignIns.get(id) !== request) return;
+    if (!next || next.providerId !== id) {
+      pendingSignIns.delete(id);
+      return;
+    }
+    // A newer sign-in event can arrive before the POST's initial snapshot.
+    const latest = useApp.getState().signIns[id];
+    if (latest === before || latest?.status === "starting") put(next);
+    setStarted(request);
   };
 
   const cancel = () => {
-    popup.current?.close();
+    pendingSignIns.delete(id);
     void attempt(() => api.signInCancel(id)).then((next) => next && put(next));
   };
 
@@ -66,11 +81,11 @@ export function SignInFlow({ id, label, viaApp = false }: { id: string; label: s
     );
   }
 
-  if (state.status === "error") {
+  if (state.status === "error" || invalidAddress) {
     return (
       <div>
         <Notice tone="bad" icon={<CircleAlert className="size-4" />} title={t("models.signInFailed")} className="mb-3">
-          {state.error}
+          {invalidAddress ? t("connectDialog.badUrl") : state.error}
         </Notice>
         <Button variant="primary" size="lg" block onClick={start}>
           {t("common.tryAgain")}
@@ -139,15 +154,12 @@ export function SignInFlow({ id, label, viaApp = false }: { id: string; label: s
       )}
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
-        {(() => {
-          const safeUrl = safeExternalUrl(state.url, true);
-          return safeUrl ? (
-            <LinkButton size="sm" href={safeUrl} target="_blank" rel="noreferrer noopener" className="h-9">
-              <ExternalLink className="size-3.5" aria-hidden />
-              {t("models.openSignInPage")}
-            </LinkButton>
-          ) : null;
-        })()}
+        {target && (
+          <LinkButton size="sm" href={target} target="_blank" rel="noreferrer noopener" className="h-9">
+            <ExternalLink className="size-3.5" aria-hidden />
+            {t("models.openSignInPage")}
+          </LinkButton>
+        )}
         <Button size="sm" variant="ghost" onClick={cancel}>
           {t("common.cancel")}
         </Button>

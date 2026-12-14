@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isRecord } from "../../shared/record.ts";
 import { MAX_BROKER_FRAME_BYTES } from "./protocol.ts";
 
 /** Provider operations. Connection setup and credential management have their own typed routes. */
@@ -6,6 +7,9 @@ export function isConnectorRequest(method: string, params: Record<string, unknow
   switch (method) {
     case "composio.readAttachment": case "composio.callTool": case "composio.transferBegin": case "composio.transferStep": case "direct.mailOp": return true;
     case "direct.caldavOp": return true;
+    case "telegram.poll": case "telegram.reply": return true;
+    case "openbudget.callTool": return true;
+    case "http.signalRead": return true;
     case "mcpHttp.op": return params.action === "callTool";
     case "http.garmin": return params.action !== "status" && params.action !== "disconnect";
     case "http.oura": return !["status", "disconnect", "clearCredentials", "reset", "saveToken", "test", "startOAuth", "checkState", "completeOAuth"].includes(String(params.action));
@@ -19,7 +23,8 @@ export class PreparedConnectorRequests {
   private requests = new Map<string, { method: string; params: Record<string, unknown>; expires: number; bytes: number; timer: NodeJS.Timeout }>();
   private bytes = 0;
 
-  stage(method: string, params: Record<string, unknown>) {
+  stage(method: unknown, params: unknown) {
+    if (typeof method !== "string" || !isRecord(params)) throw new Error("Invalid connector request.");
     if (!isConnectorRequest(method, params)) throw new Error("Unsupported connector operation.");
     const now = Date.now();
     for (const [id, request] of this.requests) if (request.expires <= now) this.discard(id);

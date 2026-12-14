@@ -1009,6 +1009,7 @@ export const TOOLS: ToolSpec[] = [
               .join("\n"), "saved memories")
           : "Nothing is saved yet.",
         summary: found.length ? `Found ${plural(found.length, "memory", "memories")}` : "Nothing saved yet",
+        citationKeys: found.map(memory => memory.id),
       };
     },
   },
@@ -1029,8 +1030,20 @@ export const TOOLS: ToolSpec[] = [
       if (!ctx.memoryAllowed) return { text: "Memory is off or paused for this conversation, so earlier chats are not searched.", summary: "Not searched: memory is paused" };
       const state = user(ctx.userId);
       const currentProject = ctx.projectId ?? null;
-      const chats = state.chats.filter((c) => c.id !== ctx.chatId && !c.memoryPaused && (c.projectId ?? null) === currentProject);
+      const chats = state.chats.filter((c) => c.id !== ctx.chatId && !c.todayRunId && !c.memoryPaused && (c.projectId ?? null) === currentProject);
       const day = (at: number) => new Date(at).toISOString().slice(0, 10);
+
+      if (currentProject && !a.chat_id && !a.query && state.chats.some(c => c.id === ctx.chatId && c.todayRunId && c.projectId === currentProject)) {
+        const recent = chats.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 10);
+        const excerpts = recent.map(chat => chatExcerpt(state, chat,
+          `Chat "${chat.title}" (id ${chat.id}, last active ${day(chat.updatedAt)}): ${chat.preview.slice(0, 360)}`));
+        return {
+          copiedEvidence: copiedEvidence(excerpts),
+          citationKeys: recent.map(chat => chat.id),
+          text: wrapUntrusted("chat-history", excerpts.map(e => e.text).join("\n\n") || "No recent conversations.", "project chats"),
+          summary: `Found ${plural(recent.length, "earlier chat")}`,
+        };
+      }
 
       if (a.chat_id) {
         const chat = chats.find((c) => c.id === a.chat_id);
@@ -1042,6 +1055,7 @@ export const TOOLS: ToolSpec[] = [
         const excerpt = `Chat "${chat.title}":\n\n${whole.length > 7000 ? `${whole.slice(0, 7000)}\n[The rest was left out because it is long.]` : whole}`;
         return {
           copiedEvidence: copiedEvidence([chatExcerpt(state, chat, excerpt)]),
+          citationKeys: [chat.id],
           text: wrapUntrusted("chat-history", excerpt, "an earlier chat"),
           summary: `Read "${chat.title}"`,
         };
@@ -1073,11 +1087,12 @@ export const TOOLS: ToolSpec[] = [
         .filter((r) => r.score > 0)
         .sort((x, y) => y.score - x.score || y.chat.updatedAt - x.chat.updatedAt)
         .slice(0, 5);
-      if (!found.length) return { text: "No earlier chat mentions that.", summary: "Nothing found in earlier chats" };
+      if (!found.length) return { text: "No earlier chat mentions that.", summary: "Nothing found in earlier chats", citationKeys: [] };
       const excerpts = found.map(r => chatExcerpt(state, r.chat,
         `Chat "${r.chat.title}" (id ${r.chat.id}, last active ${day(r.chat.updatedAt)}):\n${r.passages.map(p => `  ${p.text}`).join("\n")}`));
       return {
         copiedEvidence: copiedEvidence(excerpts),
+        citationKeys: found.map(result => result.chat.id),
         text: wrapUntrusted("chat-history", excerpts.map(e => e.text).join("\n\n"), "earlier chats"),
         summary: `Found ${plural(found.length, "earlier chat")}`,
       };

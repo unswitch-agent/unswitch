@@ -1,6 +1,5 @@
 import { verifiedStorageAccount } from "../../../shared/attachment-storage.ts";
 import { hasStandingGrant, isStandingGrantKind, sameStandingGrant, standingGrant } from "../../../shared/standing-grants.ts";
-import { READ_POLICIES, type ReadPolicy } from "@shared/types";
 import type { AccessLevel, ActionKind, AppId, ConnectedAccount, Connection } from "@shared/types";
 import { Check, ExternalLink, Pencil, Plus, RefreshCw, Trash2, TriangleAlert, Unplug, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -11,8 +10,9 @@ import { useLocale, useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
 import { disclosureTrustControlId } from "./consentControls";
 import { DisclosurePolicyControl } from "./DisclosurePolicyControl";
+import { ReadPolicyChoices } from "./PluginReadPermissionsControl";
 import { SensitiveChanges } from "./SensitiveChanges";
-import { accessOptions, allAccountsOf, ConnectionPill, displayAccount, reviewCopy } from "./shared";
+import { accessOptions, allAccountsOf, ConnectionPill, displayAccount, reviewCopy, unavailableHostedAccounts } from "./shared";
 
 export const openConnect = (app: AppId, addAnother = false) =>
   useApp.getState().set({ connectApp: app, connectAddAnother: addAnother });
@@ -32,7 +32,7 @@ function DetailRow({ label, children }: { label: string; children: ReactNode }) 
   );
 }
 
-function AccountListRow({ conn, account }: { conn: Connection; account: ConnectedAccount }) {
+function AccountListRow({ conn, account, mixed }: { conn: Connection; account: ConnectedAccount; mixed: boolean }) {
   const t = useT();
   const locale = useLocale();
   const [editing, setEditing] = useState(false);
@@ -108,6 +108,7 @@ function AccountListRow({ conn, account }: { conn: Connection; account: Connecte
       <div className="min-w-0 flex-1 basis-44">
         <div className="flex flex-wrap items-center gap-2">
           <span className="min-w-0 text-sm font-medium text-ink [overflow-wrap:anywhere]">{account.alias || account.label}</span>
+          {mixed && account.status === "active" && <StatusPill tone="ok">{t("connections.connected")}</StatusPill>}
           {account.status === "needs-attention" && <StatusPill tone="warn">{t("connections.accountNeedsAttention")}</StatusPill>}
           {account.status === "inactive" && <StatusPill tone="neutral">{t("connections.accountInactive")}</StatusPill>}
         </div>
@@ -151,6 +152,7 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
   const isDirect = conn.connector === "direct";
   const linked = conn.state !== "needs-setup";
   const accounts = allAccountsOf(conn);
+  const mixed = unavailableHostedAccounts(conn).length > 0;
 
   const access: AccessLevel = conn.access ?? "ask";
   const setAccess = (level: AccessLevel) => {
@@ -206,13 +208,14 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
       onOpenChange={(open) => !open && onClose()}
       title={conn.name}
       description={t(`connections.description.${conn.app}`)}
+      scrollDescription
       footer={
         conn.state === "needs-setup" ? (
-          <Button variant="primary" onClick={() => startConnect(false)}>
+          <Button variant="primary" className="h-auto! min-h-10 max-w-full py-2 whitespace-normal!" onClick={() => startConnect(false)}>
             {t("parts.connect.connect", { name: conn.name })}
           </Button>
-        ) : conn.state === "needs-attention" ? (
-          <Button variant="primary" icon={<RefreshCw className="size-4" aria-hidden />} onClick={() => startConnect(false)}>
+        ) : conn.state === "needs-attention" || mixed ? (
+          <Button variant="primary" disabled={syncing} icon={<RefreshCw className="size-4" aria-hidden />} onClick={() => startConnect(false)}>
             {t("connections.reconnect")}
           </Button>
         ) : undefined
@@ -233,12 +236,12 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
           </SectionTitle>
           <Card className="divide-y divide-line">
             <DetailRow label={t("common.status")}>
-              <ConnectionPill state={conn.state} />
+              <ConnectionPill conn={conn} />
             </DetailRow>
             {linked ? (
               <>
                 {accounts.map((acct) => (
-                  <AccountListRow key={acct.id} conn={conn} account={acct} />
+                  <AccountListRow key={acct.id} conn={conn} account={acct} mixed={mixed} />
                 ))}
                 {conn.accountType && <DetailRow label={t("connections.accountType")}>{conn.accountType}</DetailRow>}
                 <DetailRow label={t("connections.lastUsedLabel")}>{relativeTime(conn.lastUsedAt, locale)}</DetailRow>
@@ -290,10 +293,10 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
 
         <section>
           <SectionTitle hint={t("connections.readPolicy.hint")}>{t("connections.readPolicy.title")}</SectionTitle>
-          <Choices<ReadPolicy>
+          <ReadPolicyChoices
+            perChat
             label={t("connections.readPolicy.title")}
             value={conn.readPolicy ?? "allow"}
-            options={READ_POLICIES.map((value) => ({ value, label: t(`connections.readPolicy.${value}`) }))}
             onChange={(value) => void attempt(() => api.setReadPolicy(conn.app, value)).then((updated) => updated && applyConnection(updated))}
             disabled={!linked}
           />

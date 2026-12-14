@@ -25,6 +25,14 @@ export const readTools: Partial<Record<AppId, string[]>> = {
     "OUTLOOK_LIST_MAIL_FOLDER_MESSAGES", "OUTLOOK_GET_USER_CALENDAR_EVENT", "OUTLOOK_GET_SCHEDULE"],
   slack: ["SLACK_FETCH_CONVERSATION_HISTORY", "SLACK_LIST_CONVERSATIONS", "SLACK_SEARCH_MESSAGES", "SLACK_LIST_UNREAD_CHANNEL_MESSAGES",
     "SLACK_LIST_ALL_CHANNELS", "SLACK_LIST_ALL_SLACK_TEAM_CHANNELS_WITH_VARIOUS_FILTERS"],
+  "google-meet": ["GOOGLEMEET_GET_MEET", "GOOGLEMEET_LIST_CONFERENCE_RECORDS", "GOOGLEMEET_GET_CONFERENCE_RECORD_BY_NAME",
+    "GOOGLEMEET_LIST_PARTICIPANTS", "GOOGLEMEET_LIST_RECORDINGS", "GOOGLEMEET_GET_TRANSCRIPTS_BY_CONFERENCE_RECORD_ID",
+    "GOOGLEMEET_LIST_TRANSCRIPT_ENTRIES"],
+  "microsoft-teams": ["MICROSOFT_TEAMS_SEARCH_MESSAGES", "MICROSOFT_TEAMS_CHATS_GET_ALL_CHATS", "MICROSOFT_TEAMS_LIST_USER_CHAT_MESSAGES",
+    "MICROSOFT_TEAMS_GET_CHAT_MESSAGE", "MICROSOFT_TEAMS_LIST_USER_JOINED_TEAMS", "MICROSOFT_TEAMS_TEAMS_LIST_CHANNELS",
+    "MICROSOFT_TEAMS_TEAMS_LIST_CHANNEL_MESSAGES", "MICROSOFT_TEAMS_GET_CHANNEL_MESSAGE", "MICROSOFT_TEAMS_LIST_MESSAGE_REPLIES",
+    "MICROSOFT_TEAMS_GET_ONLINE_MEETING", "MICROSOFT_TEAMS_LIST_ONLINE_MEETINGS"],
+  zoom: ["ZOOM_LIST_MEETINGS", "ZOOM_GET_A_MEETING", "ZOOM_GET_PAST_MEETING_PARTICIPANTS", "ZOOM_LIST_ALL_RECORDINGS"],
   notion: ["NOTION_QUERY_DATABASE", "NOTION_FETCH_BLOCK_CONTENTS", "NOTION_SEARCH_NOTION_PAGE", "NOTION_RETRIEVE_PAGE",
     "NOTION_GET_PAGE_MARKDOWN", "NOTION_FETCH_DATABASE", "NOTION_QUERY_DATA_SOURCE"],
   "google-calendar": ["GOOGLECALENDAR_EVENTS_LIST", "GOOGLECALENDAR_LIST_CALENDARS", "GOOGLECALENDAR_FREE_BUSY_QUERY",
@@ -57,6 +65,12 @@ export const actions: Partial<Record<AppId, Record<string, string[]>>> = {
     ],
   },
   slack: { send: ["SLACK_SEND_MESSAGE", "SLACK_POST_MESSAGE", "SLACK_SCHEDULE_MESSAGE"], change: ["SLACK_SET_READ_CURSOR_IN_A_CONVERSATION"] },
+  "google-meet": { change: ["GOOGLEMEET_CREATE_MEET"] },
+  "microsoft-teams": {
+    send: ["MICROSOFT_TEAMS_TEAMS_POST_CHAT_MESSAGE", "MICROSOFT_TEAMS_TEAMS_POST_CHANNEL_MESSAGE", "MICROSOFT_TEAMS_POST_MESSAGE_REPLY"],
+    change: ["MICROSOFT_TEAMS_CREATE_MEETING"],
+  },
+  zoom: { change: ["ZOOM_CREATE_A_MEETING"] },
   outlook: { send: ["OUTLOOK_SEND_EMAIL"], change: ["OUTLOOK_UPDATE_EMAIL", "OUTLOOK_MOVE_MESSAGE", "OUTLOOK_CREATE_DRAFT", "OUTLOOK_UPDATE_DRAFT"], delete: ["OUTLOOK_PERMANENT_DELETE_MESSAGE"] },
   "google-drive": { share: ["GOOGLEDRIVE_CREATE_PERMISSION"] },
   notion: { change: ["NOTION_UPDATE_PAGE", "NOTION_UPDATE_ROW_DATABASE"] },
@@ -93,6 +107,7 @@ export function shadowsCatalogOperation(toolkitId: string): boolean {
 const submissionOnly = new Set([
   "GMAIL_SEND_EMAIL", "OUTLOOK_SEND_EMAIL", "SLACK_POST_MESSAGE", "SLACK_SEND_MESSAGE", "SLACK_SCHEDULE_MESSAGE",
   "GMAIL_CREATE_EMAIL_DRAFT", "OUTLOOK_CREATE_DRAFT", "GOOGLECALENDAR_CREATE_EVENT",
+  "MICROSOFT_TEAMS_TEAMS_POST_CHAT_MESSAGE", "MICROSOFT_TEAMS_TEAMS_POST_CHANNEL_MESSAGE",
 ]);
 export function needsAccountRead(slug: string, args: Record<string, unknown>): boolean {
   if (slug === "GMAIL_CREATE_EMAIL_DRAFT" && args.thread_id !== undefined) return true;
@@ -133,6 +148,17 @@ function formatSheetRefusal(issue: SheetCellIssue, locale: string): string {
 function providerFetchRefusal(slug: string, args: Record<string, unknown>, locale: string): DeliveryRefusal | undefined {
   const t = translator(locale);
   switch (slug) {
+    case "MICROSOFT_TEAMS_TEAMS_POST_CHAT_MESSAGE":
+    case "MICROSOFT_TEAMS_TEAMS_POST_CHANNEL_MESSAGE":
+    case "MICROSOFT_TEAMS_POST_MESSAGE_REPLY":
+    case "MICROSOFT_TEAMS_TEAMS_POST_MESSAGE_REPLY":
+    case "MICROSOFT_TEAMS_SEND_MESSAGE_TO_SELF":
+      // Mentions cause Graph to promote even a plain text request to HTML.
+      if ((args.content_type !== undefined && args.content_type !== "text") ||
+          Object.keys(args).some(key => /^(?:contentType|mentions|attachments|hosted_?contents)$/i.test(key))) {
+        return { reason: t("connector.refusal.teamsMedia"), retryable: true };
+      }
+      return undefined;
     case "GOOGLEDOCS_UPDATE_EXISTING_DOCUMENT":
     case "GOOGLESLIDES_PRESENTATIONS_BATCH_UPDATE": {
       if ((typeof args.markdown_text === "string" && /!\[|<img\b/i.test(args.markdown_text)) ||
@@ -225,6 +251,9 @@ export function publicCalendarAudience(slug: string, args: Record<string, unknow
 
 export function unsupportedDeliveryDetail(slug: string, args: Record<string, unknown>, locale = "en"): DeliveryRefusal | undefined {
   const t = translator(locale);
+  if (slug === "ZOOM_GET_MEETING_RECORDINGS" && (Object.hasOwn(args, "include_fields") || Object.hasOwn(args, "ttl"))) {
+    return { reason: t("connector.refusal.zoomToken") };
+  }
   if (slug === "GMAIL_GET_ATTACHMENT" || slug === "GOOGLEDRIVE_DOWNLOAD_FILE" ||
       /^OUTLOOK_(?:GET|LIST|DOWNLOAD)_.*ATTACHMENT/.test(slug) && slug !== "OUTLOOK_LIST_OUTLOOK_ATTACHMENTS") {
     const tool = slug.startsWith("GMAIL_") ? "gmail_read_attachments" : slug.startsWith("OUTLOOK_") ? "outlook_read_attachments" : "google_drive_read_files";
@@ -364,6 +393,10 @@ export function catalogEffect(slug: string, args: Record<string, unknown>): Acti
   if (GMAIL_LABEL_MODIFY_SLUGS.has(slug)) return gmailLabelModifyEffect(args);
   const nested = documentBatchPolicy(slug, args);
   if (nested) return nested.verified ? nested.kind : undefined;
+  if (slug === "ZOOM_CREATE_A_MEETING" && (args.settings__meeting__invitees || args.settings__alternative__hosts)) return "invite";
+  if (slug === "MICROSOFT_TEAMS_CREATE_MEETING" && (args.participants || args.chat_info)) return "share";
+  if (slug === "GOOGLEMEET_CREATE_MEET" && args.config && typeof args.config === "object" &&
+      "accessType" in args.config && args.config.accessType === "OPEN") return "share";
   if (slug === "GOOGLESHEETS_CREATE_GOOGLE_SHEET1" && (Object.hasOwn(args, "folder_id") || Object.hasOwn(args, "folder_name"))) return "share";
   if (slug === "NOTION_UPDATE_PAGE" || slug === "NOTION_UPDATE_ROW_DATABASE") {
     const containers = [args, args.body, args.payload].filter((x): x is Record<string, unknown> => Boolean(x && typeof x === "object"));
@@ -394,7 +427,8 @@ export function catalogEffect(slug: string, args: Record<string, unknown>): Acti
 
 /** One identity for reference lookup, data provenance, read grants and display. */
 export function scopedProviderAccount(app: AppId | undefined) {
-  return app === "gmail" || app === "outlook" || app === "onedrive" || app === "slack";
+  return app === "gmail" || app === "outlook" || app === "onedrive" || app === "slack" ||
+    app === "microsoft-teams" || app === "zoom";
 }
 
 export function effectiveAccountScope(app: AppId | undefined, args: Record<string, unknown>): string | undefined {
@@ -448,6 +482,19 @@ const outlookControls = { user_id: primaryMailbox, folder: ["inbox", "Inbox", "I
   select: "mailFields", "$select": "mailFields", orderby: "mailOrder", "$orderby": "mailOrder",
   skip: "count", "$skip": "count", start_datetime: "timestamp", end_datetime: "timestamp" } as const;
 const controls: Record<string, Record<string, Control>> = {
+  MICROSOFT_TEAMS_SEARCH_MESSAGES: { size: "count", from_index: "count", enable_top_results: "boolean" },
+  MICROSOFT_TEAMS_CHATS_GET_ALL_CHATS: { user_id: primaryMailbox, top: "count", limit: "count" },
+  MICROSOFT_TEAMS_LIST_USER_CHAT_MESSAGES: { user_id: primaryMailbox, top: "count", limit: "count" },
+  MICROSOFT_TEAMS_LIST_USER_JOINED_TEAMS: { user_id: primaryMailbox },
+  MICROSOFT_TEAMS_TEAMS_LIST_CHANNELS: { include_shared_channels: "boolean" },
+  MICROSOFT_TEAMS_TEAMS_LIST_CHANNEL_MESSAGES: { top: "count", expand: ["replies"] },
+  MICROSOFT_TEAMS_LIST_MESSAGE_REPLIES: { top: "count", skip: "count", count: "boolean" },
+  MICROSOFT_TEAMS_GET_ONLINE_MEETING: { user_id: primaryMailbox },
+  MICROSOFT_TEAMS_LIST_ONLINE_MEETINGS: { user_id: primaryMailbox, top: "count", skip: "count", count: "boolean" },
+  ZOOM_LIST_MEETINGS: { user_id: primaryMailbox, from: "timestamp", to: "timestamp", timezone: "timezone", page_number: "count",
+    type: ["scheduled", "live", "upcoming", "upcoming_meetings", "previous_meetings"] },
+  ZOOM_GET_A_MEETING: { show_previous_occurrences: "boolean" },
+  ZOOM_LIST_ALL_RECORDINGS: { user_id: primaryMailbox, from: "timestamp", to: "timestamp", trash: "boolean" },
   GMAIL_FETCH_EMAILS: { user_id: primaryMailbox, verbose: "boolean", ids_only: "boolean", include_payload: "boolean", label_ids: "gmailLabels" },
   GMAIL_LIST_MESSAGES: { user_id: primaryMailbox, label_ids: "gmailLabels" },
   GMAIL_LIST_THREADS: { user_id: primaryMailbox, verbose: "boolean" },
@@ -483,7 +530,7 @@ const controls: Record<string, Record<string, Control>> = {
 const timestamp = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2}))?$/;
 const identifierKeys = new Set(["id", "user_id", "calendar_id", "calendarid", "document_id", "documentid", "spreadsheet_id",
   "spreadsheetid", "presentation_id", "presentationid", "database_id", "data_source_id", "block_id", "folder_id", "item_id", "message_id",
-  "thread_id", "threadid", "draft_id", "draftid",
+  "thread_id", "threadid", "draft_id", "draftid", "chat_id", "team_id", "meeting_id", "space_name", "transcript_id", "conference_record_id", "parent",
   "attachment_id", "page_id", "event_id", "object_id", "channel", "channel_id", "drive_id", "file_id"]);
 
 /** Provider controls with a bounded value, and resource selectors explicitly supplied by the person. */

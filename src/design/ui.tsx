@@ -401,6 +401,7 @@ export function Modal({
   trigger,
   title,
   description,
+  scrollDescription,
   children,
   footer,
   size = "md",
@@ -411,6 +412,8 @@ export function Modal({
   trigger?: ReactNode;
   title: string;
   description?: ReactNode;
+  /** Keep longer descriptions in the scroll area when the keyboard reduces dialog height. */
+  scrollDescription?: boolean;
   children?: ReactNode;
   footer?: ReactNode;
   size?: "sm" | "md" | "lg";
@@ -436,7 +439,7 @@ export function Modal({
           <div className={cn("flex items-start gap-4 px-6 pt-6 pr-14", hideTitle && "sr-only")}>
             <div className="min-w-0 flex-1">
               <Dialog.Title className="font-display text-[1.3125rem] leading-tight text-ink">{title}</Dialog.Title>
-              {description && <Dialog.Description className="mt-1.5 text-sm text-ink-2">{description}</Dialog.Description>}
+              {description && !scrollDescription && <Dialog.Description className="mt-1.5 text-sm text-ink-2">{description}</Dialog.Description>}
             </div>
           </div>
           <Dialog.Close asChild>
@@ -444,7 +447,12 @@ export function Modal({
               <X className="size-4.5" />
             </IconButton>
           </Dialog.Close>
-          {children !== undefined && <div className="relative min-h-0 flex-1 overflow-y-auto px-6 py-5">{children}</div>}
+          {(children !== undefined || scrollDescription) && (
+            <div className="relative min-h-0 flex-1 overflow-y-auto px-6 py-5">
+              {scrollDescription && description && <Dialog.Description className="mb-4 text-sm text-ink-2">{description}</Dialog.Description>}
+              {children}
+            </div>
+          )}
           {footer && <div className="safe-b flex flex-wrap items-center justify-end gap-2 border-t border-line px-6 py-4">{footer}</div>}
         </Dialog.Content>
       </Dialog.Portal>

@@ -48,11 +48,12 @@ export async function attachmentText(info: FileInfo, bytes: Buffer, range: PageR
 /** Keep raw attachments out of the Files library. Fetch sequentially so a batch cannot
  * allocate ten workers or ten full attachments at once. Never surface transport errors. */
 export async function readTemporaryFiles<T extends FileInfo>(files: T[], fetchFile: (file: T) => Promise<Buffer>,
-  range: PageRange, signal?: AbortSignal) {
+  range: PageRange, signal?: AbortSignal, citationKey?: (file: T) => string) {
   const results: string[] = [];
+  const citationKeys = files.map(() => "");
   let completed = 0;
   const cap = Math.floor(180_000 / files.length);
-  for (const file of files) {
+  for (const [index, file] of files.entries()) {
     signal?.throwIfAborted();
     if (!attachmentFormat(file) || (file.bytes ?? 0) > MAX_EMAIL_ATTACHMENT_BYTES) {
       results.push(file.name + ": Unsupported format or over 20 MiB. Skipped.");
@@ -63,6 +64,7 @@ export async function readTemporaryFiles<T extends FileInfo>(files: T[], fetchFi
       bytes = await fetchFile(file);
       signal?.throwIfAborted();
       const text = await attachmentText(file, bytes, range, signal);
+      if (citationKey) citationKeys[index] = citationKey(file);
       results.push(file.name + "\n" + (text.length > cap ? text.slice(0, cap) + "\n[Partial text.]" : text));
       completed++;
     } catch {
@@ -74,6 +76,7 @@ export async function readTemporaryFiles<T extends FileInfo>(files: T[], fetchFi
   signal?.throwIfAborted();
   return {
     isError: completed === 0,
+    ...(citationKey ? { citationKeys } : {}),
     summary: `Read ${completed} of ${files.length} files`,
     text: wrapUntrusted("attachment", results.join("\n\n"), "files from a connected account") +
       (completed < files.length ? "\nSome files were skipped or could not be read. Report the missing files. Do not install packages or try web downloads." : ""),

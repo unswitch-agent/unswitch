@@ -73,6 +73,7 @@ interface State {
   artifacts: Artifact[];
   folders: FolderGrant[];
   schedules: ScheduledTask[];
+  today: Bootstrap["today"];
   notesVersion: number;
   runtime: RuntimeStatus | null;
   signIns: Record<string, SignInState>;
@@ -163,6 +164,7 @@ export function createFreshSensitiveState(): Pick<
   | "artifacts"
   | "folders"
   | "schedules"
+  | "today"
   | "notesVersion"
   | "runtime"
   | "signIns"
@@ -221,6 +223,7 @@ export function createFreshSensitiveState(): Pick<
     artifacts: [],
     folders: [],
     schedules: [],
+    today: undefined,
     notesVersion: 0,
     runtime: null,
     signIns: {},
@@ -430,6 +433,7 @@ export const useApp = create<State>((set, get) => {
           artifacts: b.artifacts,
           folders: b.folders ?? [],
           schedules: b.schedules ?? [],
+          today: b.today,
           runtime: b.runtime,
         };
       });

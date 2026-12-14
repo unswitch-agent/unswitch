@@ -9,6 +9,7 @@ import { CONNECT_DASHBOARD, connectSignedIn } from "./oauth.ts";
 import { isBuiltInToolkit, validToolkit } from "./toolkits.ts";
 import {
   cleanString,
+  connectionFlags,
   consentLinks,
   extractJsonPayload,
   extractResponseError,
@@ -19,11 +20,12 @@ import {
   PROFILE_KEYS,
   propsOf,
   STATUS_WORDS,
+  supportsToolkitAction,
 } from "./tool-response.ts";
 
 const OTHER_APP_ACTIVE_RE = /^(active|connected|enabled|success|already_active|already_connected|authorized|authenticated|ready|completed|no_?auth(_?required)?|not_?required)$/i;
 const OTHER_APP_ATTENTION_RE = /^(expired|revoked|needs?_?reauth|attention|invalid)$/i;
-const OTHER_APP_INACTIVE_RE = /^(inactive|disconnected|not_connected|disabled|pending|initiated|failed|error)$/i;
+const OTHER_APP_INACTIVE_RE = /^(inactive|disconnected|not_connected|disabled)$/i;
 const STATUS_MSG_NEGATIVE_RE = /\b(?:no active connection|not connected|no connection|disconnected|call composio_manage_connections)\b/i;
 const STATUS_MSG_ATTENTION_RE = /\b(?:expired|revoked|needs?[-_\s]*reauth|re-?authenticate)\b/i;
 const STATUS_MSG_POSITIVE_RE = /\b(?:active connection|already connected|already active|is connected|has active connection|\d+\s+active connections?|no auth(?:entication)? (?:is )?required|does not require auth(?:entication)?)\b/i;
@@ -136,17 +138,24 @@ function extractRecordAccountRef(
   return { display: alias ?? caId ?? fallbackId, caId, alias };
 }
 
+// A pending sign-in or a failed lookup is neither a verified account nor a reason to start OAuth.
+function unresolvedAccount(record: Record<string, unknown>): boolean {
+  const flags = connectionFlags(record);
+  return record.successful === false || hasRealError(record.error) || (flags.includes(false) && flags.includes(true)) ||
+    [record.status, record.connection_status, record.connectionStatus, record.state]
+      .some(v => typeof v === "string" && (/^(pending|initiated|failed|error)$/i.test(v.trim()) ||
+        (flags.includes(false) && OTHER_APP_ACTIVE_RE.test(v.trim()))));
+}
+
+function requiresNoAuth(record: Record<string, unknown>): boolean {
+  return record.no_auth === true || record.noAuth === true || record.requires_auth === false || record.requiresAuth === false ||
+    /^no_?auth$/i.test(cleanString(record.auth_scheme ?? record.authScheme) ?? "") ||
+    /^(?:no_?auth(?:_?required)?|not_?required)$/i.test(cleanString(record.status) ?? "");
+}
+
 export function parseOtherAppRecordStatus(record: Record<string, unknown>): ConnectedAccount["status"] | undefined {
-  const flag = [
-    record.has_active_connection,
-    record.hasActiveConnection,
-    record.is_active,
-    record.isActive,
-    record.active,
-    record.connected,
-    record.is_connected,
-    record.isConnected,
-  ].find((v): v is boolean => typeof v === "boolean");
+  if (unresolvedAccount(record)) return undefined;
+  const [flag] = connectionFlags(record);
   const rawStatus = [record.status, record.connection_status, record.connectionStatus, record.state].find(
     (v): v is string => typeof v === "string",
   );
@@ -161,16 +170,7 @@ export function parseOtherAppRecordStatus(record: Record<string, unknown>): Conn
     if (OTHER_APP_ATTENTION_RE.test(trimmed)) return "needs-attention";
     if (OTHER_APP_INACTIVE_RE.test(trimmed)) return "inactive";
   }
-  const authScheme = cleanString(record.auth_scheme ?? record.authScheme);
-  if (
-    record.no_auth === true ||
-    record.noAuth === true ||
-    record.requires_auth === false ||
-    record.requiresAuth === false ||
-    (authScheme && /^no_?auth$/i.test(authScheme))
-  ) {
-    return "active";
-  }
+  if (requiresNoAuth(record)) return "active";
   const countInfo = parseActiveCount(record);
   if (countInfo.status !== undefined) return countInfo.status;
   const msgStatus = parseStatusMessage(record.status_message) ?? parseStatusMessage(record.statusMessage) ?? parseStatusMessage(record.message);
@@ -207,7 +207,7 @@ export function parseOtherAppRecordStatus(record: Record<string, unknown>): Conn
         continue;
       }
       const itemRec = asRecord(item);
-      if (!itemRec) continue;
+      if (!itemRec || unresolvedAccount(itemRec)) continue;
       let itemStatus = parseOtherAppRecordStatus(itemRec);
       const itemHasRedirect = Boolean(cleanString(itemRec.redirect_url) ?? cleanString(itemRec.redirectUrl));
       if (!itemStatus && !itemHasRedirect) {
@@ -242,7 +242,7 @@ function mergeParsedDetails(a: ParsedOtherAppDetails, b: ParsedOtherAppDetails):
 }
 
 /** Extracts connection status, non-secret account labels/IDs, and alias->ca_* mappings for a non-built-in toolkit. */
-export function parseOtherAppConnectionDetails(value: unknown, toolkitId: string): ParsedOtherAppDetails {
+export function parseOtherAppConnectionDetails(value: unknown, toolkitId: string, requireToolkit = false): ParsedOtherAppDetails {
   const target = normalizeToolkitKey(toolkitId);
   const empty: ParsedOtherAppDetails = { status: "unknown", accounts: [], aliasToId: new Map() };
   const parsedRoot = extractJsonPayload(value);
@@ -301,9 +301,10 @@ export function parseOtherAppConnectionDetails(value: unknown, toolkitId: string
     }
   };
   collectToolkits(parsedRoot);
-  const singleUnknownToolkit = explicitToolkits.size === 0;
+  const singleUnknownToolkit = !requireToolkit && explicitToolkits.size === 0;
 
   let best: OtherAppStatusResult["status"] = "unknown";
+  let incomplete = false;
   const accounts = new Set<string>();
   const aliasToId = new Map<string, string>();
   let observedCount: number | undefined;
@@ -333,7 +334,6 @@ export function parseOtherAppConnectionDetails(value: unknown, toolkitId: string
     }
     const rec = asRecord(node);
     if (!rec) return;
-    if (rec.successful === false || hasRealError(rec.error)) return;
     const toolkitObj = asRecord(rec.toolkit);
     const primarySlugs = [rec.toolkit, toolkitObj?.slug, rec.toolkit_slug, rec.toolkitSlug]
       .map(cleanString)
@@ -353,7 +353,18 @@ export function parseOtherAppConnectionDetails(value: unknown, toolkitId: string
       matchesHere = secondarySlugs.includes(target) || (secondarySlugs.length === 0 && singleUnknownToolkit);
     }
 
+    if (unresolvedAccount(rec)) {
+      if (matchesHere) incomplete = true;
+      return;
+    }
     if (matchesHere) {
+      incomplete ||= rec.has_more === true || Boolean(cleanString(rec.next_cursor) ?? cleanString(rec.nextCursor));
+      // A paused account is an existing enrollment. A zero active count alone
+      // must not turn its repair into a new sign-in.
+      if ([...OTHER_APP_CONNECTION_ARRAY_KEYS].some(k => Array.isArray(rec[k]) && rec[k].length) ||
+          [...OTHER_APP_CONNECTION_SINGLE_KEYS].some(k => asRecord(rec[k]))) {
+        upgrade("needs-attention");
+      }
       const parsed = parseOtherAppRecordStatus(rec);
       if (parsed) upgrade(parsed);
       const countInfo = parseActiveCount(rec);
@@ -364,6 +375,7 @@ export function parseOtherAppConnectionDetails(value: unknown, toolkitId: string
       const inActiveArray = Boolean(arrayKey && OTHER_APP_CONNECTION_ARRAY_KEYS.has(arrayKey) && arrayKey.toLowerCase().includes("active"));
       const isSingleConn = Boolean(arrayKey && OTHER_APP_CONNECTION_SINGLE_KEYS.has(arrayKey));
       const ref = extractRecordAccountRef(rec, target);
+      if (parsed === "inactive" && ref.display) upgrade("needs-attention");
       const hasRedirect = Boolean(cleanString(rec.redirect_url) ?? cleanString(rec.redirectUrl));
       const activeItem = parsed === "active" || (!parsed && !hasRedirect && Boolean(ref.display) && (inActiveArray || (inConnArray && Boolean(ref.caId)) || isSingleConn));
       if (activeItem && ref.display) {
@@ -395,6 +407,7 @@ export function parseOtherAppConnectionDetails(value: unknown, toolkitId: string
   };
 
   visit(parsedRoot);
+  if (incomplete && OTHER_STATUS_PRIORITY[best] < OTHER_STATUS_PRIORITY.active) return empty;
   const accountList = [...accounts];
   const accountCount = accountList.length
     ? Math.max(observedCount ?? 0, accountList.length)
@@ -410,6 +423,47 @@ export function parseOtherAppConnectionDetails(value: unknown, toolkitId: string
 /** Reads the connection status of a non-built-in Composio toolkit out of a Composio response. */
 export function parseOtherAppConnectionStatus(value: unknown, toolkitId: string): OtherAppStatusResult["status"] {
   return parseOtherAppConnectionDetails(value, toolkitId).status;
+}
+
+/** LIST reports "initiated" even before the first ADD. This means no account
+ * only for a complete, empty inventory belonging to the requested toolkit. */
+function listedOtherApps(ids: string[], structured: unknown, text: string): Map<string, ParsedOtherAppDetails> {
+  const found = new Map<string, ParsedOtherAppDetails>();
+  const payload = asRecord(structured);
+  const root = asRecord(extractJsonPayload((payload && Object.keys(payload).length) || typeof structured === "string" ? structured : text));
+  const data = asRecord(root?.data) ?? root;
+  const results = asRecord(data?.results);
+  const incomplete = (record: Record<string, unknown>) => record.successful === false || hasRealError(record.error) ||
+    record.has_more === true || cleanString(record.next_cursor) || cleanString(record.nextCursor);
+  if (!root || !data || !results || incomplete(root) || incomplete(data)) return found;
+  for (const id of ids) {
+    const row = asRecord(results[id]);
+    if (!row || (row.toolkit !== id && asRecord(row.toolkit)?.slug !== id) || incomplete(row)) continue;
+    if (requiresNoAuth(row) && (row.accounts === undefined || (Array.isArray(row.accounts) && !row.accounts.length))) {
+      if (parseOtherAppRecordStatus(row) === "active") found.set(id, { status: "active", accounts: [], aliasToId: new Map() });
+      continue;
+    }
+    if (!Array.isArray(row.accounts)) continue;
+    if (!row.accounts.length) {
+      const status = cleanString(row.status)?.toLowerCase();
+      if (status !== "initiated" && status !== "inactive" && status !== "not_connected") continue;
+      const details = asRecord(row.connection_details);
+      if (connectionFlags(row).includes(true) || parseActiveCount(row).count || row.redirect_url || row.redirectUrl ||
+          extractRecordAccountRef(row, id).display || (row.connection_details && (!details || Object.keys(details).length)) ||
+          [...OTHER_APP_CONNECTION_SINGLE_KEYS, ...OTHER_APP_CONNECTION_ARRAY_KEYS].some(key =>
+            row[key] && (!Array.isArray(row[key]) || row[key].length))) continue;
+      found.set(id, { status: "inactive", accounts: [], aliasToId: new Map() });
+      continue;
+    }
+    if (row.accounts.some(item => {
+      const account = asRecord(item);
+      return !account || incomplete(account) || (account.toolkit && account.toolkit !== id && asRecord(account.toolkit)?.slug !== id);
+    })) continue;
+    const details = parseOtherAppConnectionDetails(row, id, true);
+    if (details.status === "active" && !details.accounts.length) continue;
+    found.set(id, details);
+  }
+  return found;
 }
 
 interface ObservedOtherAppEntry {
@@ -668,8 +722,11 @@ export function observeOtherAppConnections(
 export interface ComposioOtherAppDeps {
   listTools?: typeof listComposioTools;
   callTool?: typeof callComposioTool;
+  /** Legacy callers may send these flags. Status is always read-only, and Connect never forces enrollment. */
   reinitiate?: boolean;
   readOnly?: boolean;
+  /** A chat connection check only discloses the requested toolkit slugs. */
+  toolkitIdsOnly?: boolean;
 }
 
 /** Starts connecting an unlisted Composio app and returns the Composio consent page URL (or connected state). */
@@ -679,7 +736,6 @@ export async function startConnectOtherApp(
   deps?: ComposioOtherAppDeps,
 ): Promise<OtherAppConnectResult> {
   const id = validateOtherToolkitId(rawToolkit);
-  const reinitiate = Boolean(deps?.reinitiate);
   const startGen = generation(userId);
   const startEpoch = otherAppEpoch(userId, id);
   const isStaleOrOff = () =>
@@ -688,12 +744,11 @@ export async function startConnectOtherApp(
     otherAppEpoch(userId, id) !== startEpoch ||
     user(userId).otherApps.some((a) => a.id === id && a.access === "off");
 
-  // Always check live status read-only first so already-active connections never stack duplicate OAuth entries.
-  const live = await checkOtherAppStatus(userId, id, {
-    readOnly: true,
-    listTools: deps?.listTools,
-    callTool: deps?.callTool,
-  }).catch(() => null);
+  // Reuse the same tool schema for discovery and sign-in. Do not allow a second
+  // asynchronous catalog lookup to invalidate the preflight.
+  const tools = await (deps?.listTools ?? listComposioTools)();
+  if (isStaleOrOff()) throw new Error("This app was removed or Composio sign-in changed. Try again.");
+  const live = await checkOtherAppStatus(userId, id, { listTools: async () => tools, callTool: deps?.callTool }).catch(() => null);
   if (isStaleOrOff()) throw new Error("This app was removed or Composio sign-in changed. Try again.");
   if (live?.status === "active") {
     return {
@@ -704,28 +759,34 @@ export async function startConnectOtherApp(
       ...(live.accounts?.length ? { accounts: live.accounts } : {}),
     };
   }
+  // Use Composio to repair existing accounts or resolve inconclusive discovery.
+  // Only an explicit report of no accounts can start the first sign-in.
+  if (live?.status !== "inactive" || (live.accountCount ?? 0) > 0) {
+    return { id, connected: false, redirectUrl: CONNECT_DASHBOARD, viaDashboard: true };
+  }
 
-  const tools = await (deps?.listTools ?? listComposioTools)();
-  if (isStaleOrOff()) throw new Error("This app was removed or Composio sign-in changed. Try again.");
   const manage = tools.find((t) => t.name === "COMPOSIO_MANAGE_CONNECTIONS");
   if (!manage) throw new Error("Composio did not offer a way to connect apps. Try again in a moment.");
+  const args = manageArgs(manage, [id]);
+  if (!args.toolkits && !args.toolkit && !args.apps) return { id, connected: false, redirectUrl: CONNECT_DASHBOARD, viaDashboard: true };
   const { structured, text } = await (deps?.callTool ?? callComposioTool)(
     manage.name,
-    manageArgs(manage, [id], reinitiate ? { reinitiate: true } : undefined),
+    args,
   );
   if (isStaleOrOff()) throw new Error("This app was removed or Composio sign-in changed. Try again.");
   const appNames = new Map<AppId, string>();
-  const links = consentLinks([structured, text], appNames);
+  const links = consentLinks([structured, text], appNames, [id]);
+  const requireToolkit = supportsToolkitAction(manage, "add");
   const details = mergeParsedDetails(
-    parseOtherAppConnectionDetails(structured, id),
-    text ? parseOtherAppConnectionDetails(text, id) : { status: "unknown", accounts: [], aliasToId: new Map() },
+    parseOtherAppConnectionDetails(structured, id, requireToolkit),
+    text ? parseOtherAppConnectionDetails(text, id, requireToolkit) : { status: "unknown", accounts: [], aliasToId: new Map() },
   );
   const err = extractResponseError(structured) ?? (text ? extractResponseError(text) : undefined);
   if (err && !links.length && details.status !== "active") {
     throw new Error(err);
   }
   recordVerifiedToolkit(userId, id);
-  if ((!reinitiate || !links.length) && details.status === "active") {
+  if (details.status === "active") {
     recordObservedOtherAppStatus(
       userId,
       {
@@ -745,7 +806,7 @@ export async function startConnectOtherApp(
       ...(details.accounts.length ? { accounts: details.accounts } : {}),
     };
   }
-  if (links[0]) {
+  if (links[0] && details.status !== "needs-attention") {
     return { id, connected: false, redirectUrl: links[0].url };
   }
   return { id, connected: false, redirectUrl: CONNECT_DASHBOARD, viaDashboard: true };
@@ -765,7 +826,7 @@ function humanSearchLabel(userId: string, id: string): string {
   return fromId || id;
 }
 
-/** Queries Composio for whether an unlisted Other app currently has an active connection. */
+/** Both polling and the manual check must be read-only. Only Connect can initiate sign-in. */
 export async function checkOtherAppStatus(
   userId: string,
   rawToolkit: string,
@@ -782,7 +843,6 @@ export async function checkOtherAppStatus(
   if (isStaleOrOff()) return { id, connected: false, status: "unknown" };
   const listTools = deps?.listTools ?? listComposioTools;
   const callTool = deps?.callTool ?? callComposioTool;
-  const readOnly = Boolean(deps?.readOnly);
   const tools = await listTools();
   if (isStaleOrOff()) return { id, connected: false, status: "unknown" };
   const manage = tools.find((t) => t.name === "COMPOSIO_MANAGE_CONNECTIONS");
@@ -794,8 +854,9 @@ export async function checkOtherAppStatus(
   let bestDetails: ParsedOtherAppDetails = { status: "unknown", accounts: [], aliasToId: new Map() };
   let lastErr: string | undefined;
   const observeResult = (structured: unknown, text?: string): ParsedOtherAppDetails => {
-    const sDetails = parseOtherAppConnectionDetails(structured, id);
-    const tDetails = text ? parseOtherAppConnectionDetails(text, id) : { status: "unknown" as const, accounts: [], aliasToId: new Map<string, string>() };
+    // A generic status from a discovery response may describe the search itself.
+    const sDetails = parseOtherAppConnectionDetails(structured, id, true);
+    const tDetails = text ? parseOtherAppConnectionDetails(text, id, true) : { status: "unknown" as const, accounts: [], aliasToId: new Map<string, string>() };
     bestDetails = mergeParsedDetails(bestDetails, mergeParsedDetails(sDetails, tDetails));
     const err = extractResponseError(structured) ?? (text ? extractResponseError(text) : undefined);
     if (err) lastErr ??= err;
@@ -815,19 +876,21 @@ export async function checkOtherAppStatus(
   };
 
   const explicitListArgs = manage ? listArgsFor(manage, [id]) : null;
+  const toolkitList = manage && supportsToolkitAction(manage, "list");
   if (manage && explicitListArgs) {
     const { structured, text } = await callTool(manage.name, explicitListArgs);
     if (isStaleOrOff()) return { id, connected: false, status: "unknown" };
-    const observed = observeResult(structured, text);
-    if (observed.status === "active") {
-      recordVerifiedToolkit(userId, id);
-      const res = buildResult(observed);
-      recordObservedOtherAppStatus(userId, res, observed.aliasToId);
-      return res;
+    if (toolkitList) {
+      bestDetails = listedOtherApps([id], structured, text).get(id) ?? bestDetails;
+      lastErr = extractResponseError(structured) ?? extractResponseError(text);
+    } else {
+      observeResult(structured, text);
     }
   }
 
-  if (search) {
+  // Tool search can describe recommendations or stale accounts. It must not
+  // override an authoritative inventory or turn a failed LIST into an ADD.
+  if (search && !toolkitList && bestDetails.status !== "active") {
     const searchProps = propsOf(search);
     const labels = [humanSearchLabel(userId, id), id];
     const queries: { use_case: string }[] = [];
@@ -853,19 +916,13 @@ export async function checkOtherAppStatus(
     }
   }
 
-  if (manage && !explicitListArgs && !readOnly) {
-    const { structured, text } = await callTool(manage.name, manageArgs(manage, [id]));
-    if (isStaleOrOff()) return { id, connected: false, status: "unknown" };
-    observeResult(structured, text);
-  }
-
   if (isStaleOrOff()) return { id, connected: false, status: "unknown" };
   if (bestDetails.status === "unknown" && lastErr) {
     throw new Error(lastErr);
   }
-  recordVerifiedToolkit(userId, id);
   const finalResult = buildResult(bestDetails);
   if (bestDetails.status !== "unknown") {
+    recordVerifiedToolkit(userId, id);
     recordObservedOtherAppStatus(userId, finalResult, bestDetails.aliasToId);
   }
   return finalResult;
@@ -925,7 +982,6 @@ export async function checkOtherAppStatuses(
 
   const listTools = deps?.listTools ?? listComposioTools;
   const callTool = deps?.callTool ?? callComposioTool;
-  const readOnly = Boolean(deps?.readOnly);
   const tools = await listTools();
   const manage = tools.find((t) => t.name === "COMPOSIO_MANAGE_CONNECTIONS");
   const search = tools.find((t) => t.name === "COMPOSIO_SEARCH_TOOLS");
@@ -967,13 +1023,19 @@ export async function checkOtherAppStatuses(
 
   const initialActive = validIds.filter((id) => !isStaleOrOff(id));
   const explicitListArgs = manage && initialActive.length ? listArgsFor(manage, initialActive) : null;
+  const toolkitList = manage && supportsToolkitAction(manage, "list");
   if (manage && explicitListArgs) {
     const { structured, text } = await callTool(manage.name, explicitListArgs);
-    observeResponse(initialActive, structured, text);
+    if (toolkitList) {
+      for (const [id, details] of listedOtherApps(initialActive, structured, text)) bestById.set(id, details);
+      firstError = extractResponseError(structured) ?? extractResponseError(text);
+    } else {
+      observeResponse(initialActive, structured, text);
+    }
   }
 
   const remainingForSearch = validIds.filter((id) => !isStaleOrOff(id) && bestById.get(id)!.status !== "active");
-  if (search && remainingForSearch.length) {
+  if (search && !toolkitList && remainingForSearch.length) {
     const searchProps = propsOf(search);
     const chunks: string[][] = [];
     for (let i = 0; i < remainingForSearch.length; i += 4) {
@@ -987,7 +1049,7 @@ export async function checkOtherAppStatuses(
           const queries: { use_case: string }[] = [];
           const seenTerms = new Set<string>();
           for (const id of liveChunk) {
-            for (const label of [humanSearchLabel(userId, id), id]) {
+            for (const label of deps?.toolkitIdsOnly ? [id] : [humanSearchLabel(userId, id), id]) {
               const key = label.trim().toLowerCase();
               if (!key || seenTerms.has(key)) continue;
               seenTerms.add(key);
@@ -1002,25 +1064,6 @@ export async function checkOtherAppStatuses(
           observeResponse(liveChunk, structured, text);
         }),
       );
-    }
-  }
-
-  const remainingForManage = validIds.filter((id) => !isStaleOrOff(id) && bestById.get(id)!.status !== "active");
-  if (manage && !explicitListArgs && !readOnly && remainingForManage.length) {
-    const manageProps = propsOf(manage);
-    if ("toolkits" in manageProps || "apps" in manageProps) {
-      for (let i = 0; i < remainingForManage.length; i += 4) {
-        const chunk = remainingForManage.slice(i, i + 4).filter((id) => !isStaleOrOff(id));
-        if (!chunk.length) continue;
-        const { structured, text } = await callTool(manage.name, manageArgs(manage, chunk));
-        observeResponse(chunk, structured, text);
-      }
-    } else {
-      for (const id of remainingForManage) {
-        if (isStaleOrOff(id)) continue;
-        const { structured, text } = await callTool(manage.name, manageArgs(manage, [id]));
-        observeResponse([id], structured, text);
-      }
     }
   }
 

@@ -10,7 +10,7 @@ import { useNavigate } from "react-router";
 import { AppIcon, Logo, Wordmark } from "@/design/icons";
 import { Button, cn, Field, Spinner, StatusPill, Switch, TextInput } from "@/design/ui";
 import { ComposioAccount } from "@/features/connections/ComposioAccount";
-import { activeAccountsOf, displayAccount } from "@/features/connections/shared";
+import { activeAccountsOf, ConnectionPill, displayAccount, UnavailableAccounts, unavailableHostedAccounts } from "@/features/connections/shared";
 import { FolderShare } from "@/features/folders/FolderShare";
 import { MeaningSearch } from "@/features/memory/MeaningSearch";
 import { ProviderList } from "@/features/models/ProviderList";
@@ -301,24 +301,32 @@ function ConnectStep({ title, lead, apps, note }: { title: string; lead: string;
         {list.map((c) => {
           const ready = c.state === "ready";
           const active = activeAccountsOf(c);
+          const unavailable = unavailableHostedAccounts(c);
+          const needsRepair = c.state === "needs-attention" || unavailable.length > 0;
           const subtitle = ready
             ? active.length > 0
               ? active.map(displayAccount).join(", ")
               : (c.account ?? c.description)
             : c.description;
           return (
-            <li key={c.app} className={cn("flex flex-wrap items-center gap-x-4 gap-y-3 rounded-2xl border bg-surface p-4", ready ? "border-accent-line" : "border-line-strong")}>
+            <li key={c.app} className={cn("flex min-w-0 flex-wrap items-center gap-x-4 gap-y-3 rounded-2xl border bg-surface p-4", ready && !needsRepair ? "border-accent-line" : "border-line-strong")}>
               <AppIcon app={c.app} size="lg" />
               <div className="min-w-0 flex-1 basis-48">
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="font-semibold text-ink">{c.name}</p>
+                  {needsRepair && <ConnectionPill conn={c} />}
                   {c.connector === "direct" && (
                     <span className="rounded-full bg-sunken px-2 py-0.5 text-[0.6875rem] font-medium text-ink-3">{t("connections.directBadge")}</span>
                   )}
                 </div>
-                <p className="mt-0.5 text-[0.8125rem] break-words text-ink-3">{subtitle}</p>
+                <p className="mt-0.5 text-[0.8125rem] text-ink-3 [overflow-wrap:anywhere]">{subtitle}</p>
+                {unavailable.length > 0 && (
+                  <div role="status" className="mt-2 rounded-xl bg-warn-soft px-3 py-2 text-ink-2">
+                    <UnavailableAccounts accounts={unavailable} />
+                  </div>
+                )}
               </div>
-              {ready ? (
+              {ready && !needsRepair ? (
                 <div className="flex flex-wrap items-center gap-2">
                   <StatusPill tone="ok">
                     {active.length > 1 ? t("connections.connectedCount", { count: active.length }) : t("connections.connected")}
@@ -334,7 +342,7 @@ function ConnectStep({ title, lead, apps, note }: { title: string; lead: string;
                 </div>
               ) : (
                 <Button variant={c.state === "needs-setup" ? "secondary" : "soft"} onClick={() => useApp.getState().set({ connectApp: c.app, connectAddAnother: false })}>
-                  {c.state === "disabled" ? t("common.turnOn") : c.state === "needs-attention" ? t("connections.reconnect") : t("connections.connect")}
+                  {c.state === "disabled" ? t("common.turnOn") : needsRepair ? t("connections.reconnect") : t("connections.connect")}
                 </Button>
               )}
             </li>
@@ -507,7 +515,7 @@ export function Setup() {
         </main>
 
         {phase === "guide" && (
-          <footer className="safe-b sticky bottom-0 -mx-5 flex items-center gap-2 border-t border-line bg-surface/90 px-5 py-3 backdrop-blur sm:-mx-8 sm:px-8">
+          <footer className="safe-b sticky bottom-0 -mx-5 flex flex-wrap items-center justify-end gap-2 border-t border-line bg-surface/90 px-5 py-3 backdrop-blur sm:-mx-8 sm:px-8">
             <Button variant="ghost" icon={<ArrowLeft className="size-4" />} onClick={() => go(-1)}>
               {t("common.back")}
             </Button>

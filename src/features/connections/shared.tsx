@@ -29,6 +29,27 @@ export function allAccountsOf(conn: Connection): ConnectedAccount[] {
 
 export const displayAccount = formatAccountLabel;
 
+/** Both fully expired and partially usable hosted connectors can have accounts to repair. */
+export function unavailableHostedAccounts(conn: Connection): ConnectedAccount[] {
+  return conn.connector === "composio" && (conn.state === "ready" || conn.state === "needs-attention")
+    ? conn.accounts?.filter(a => a.status !== "active") ?? []
+    : [];
+}
+
+export function UnavailableAccounts({ accounts }: { accounts: ConnectedAccount[] }) {
+  const tr = useT();
+  return (
+    <ul className="min-w-0 space-y-1 text-sm [overflow-wrap:anywhere]">
+      {accounts.map(account => (
+        <li key={account.id}>
+          <span className="font-medium">{displayAccount(account)}</span>
+          {" · "}{tr(account.status === "inactive" ? "connections.accountInactive" : "connections.accountNeedsAttention")}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function ConnectedAccountsSummary({
   conn,
   accounts,
@@ -49,7 +70,7 @@ export function ConnectedAccountsSummary({
         </div>
         <ul className="mt-2 space-y-1 pl-1 text-sm text-ink-2">
           {accounts.map((a) => (
-            <li key={a.id} className="truncate">
+            <li key={a.id} className="[overflow-wrap:anywhere]">
               • {displayAccount(a)}
             </li>
           ))}
@@ -63,7 +84,7 @@ export function ConnectedAccountsSummary({
         <p className="text-xs font-semibold text-ink-3">{tr("connectDialog.connectedAccounts")}</p>
         <ul className="mt-1.5 space-y-1 text-sm text-ink">
           {accounts.map((a) => (
-            <li key={a.id} className="truncate">
+            <li key={a.id} className="[overflow-wrap:anywhere]">
               • {displayAccount(a)}
             </li>
           ))}
@@ -71,10 +92,11 @@ export function ConnectedAccountsSummary({
       </div>
     );
   }
-  if (!conn.account) return null;
+  const connectedAs = accounts[0] ? displayAccount(accounts[0]) : conn.account;
+  if (!connectedAs) return null;
   return (
-    <p className="mt-1 text-sm text-ink-2">
-      {tr("connectDialog.connectedAs")} <span className="font-medium text-ink">{conn.account}</span>
+    <p className="mt-1 text-sm text-ink-2 [overflow-wrap:anywhere]">
+      {tr("connectDialog.connectedAs")} <span className="font-medium text-ink">{connectedAs}</span>
       {conn.accountType ? ` · ${conn.accountType}` : ""}
     </p>
   );
@@ -87,9 +109,9 @@ const STATE_PILL: Record<ConnectionState, { tone: Tone; labelKey: MessageKey }> 
   "needs-attention": { tone: "warn", labelKey: "connections.state.needsAttention" },
 };
 
-export function ConnectionPill({ state }: { state: ConnectionState }) {
+export function ConnectionPill({ conn }: { conn: Connection }) {
   const tr = useT();
-  const { tone, labelKey } = STATE_PILL[state];
+  const { tone, labelKey } = STATE_PILL[unavailableHostedAccounts(conn).length ? "needs-attention" : conn.state];
   return <StatusPill tone={tone}>{tr(labelKey)}</StatusPill>;
 }
 

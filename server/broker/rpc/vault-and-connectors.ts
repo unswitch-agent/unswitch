@@ -11,6 +11,10 @@ import type { EncryptedVaultStore } from "../../store/credentials.ts";
 import { clearRuntimeLogs } from "../../store/private.ts";
 import { VAULT_PRIVATE_FILES } from "../../store/vault-paths.ts";
 import type { BrokerComposio } from "../composio.ts";
+import type { BrokerTelegram } from "../telegram.ts";
+import type { SignalDevice } from "../signal-device.ts";
+import { SignalCli } from "../signal-cli.ts";
+import type { BrokerOpenBudget } from "../openbudget.ts";
 import { hasExplicitVerifyCredentials, type DirectAccounts } from "../direct-accounts.ts";
 import { isDirectMailApp } from "../direct-mail-transport.ts";
 import type { HostPermissions } from "../host-permissions.ts";
@@ -31,6 +35,9 @@ export interface VaultAndConnectorRpcDeps {
   httpMcp: BrokerHttpMcpPool;
   proxies: ProviderProxies;
   composio: BrokerComposio;
+  telegram: BrokerTelegram;
+  signalDevice: SignalDevice;
+  openBudget: BrokerOpenBudget;
   direct: DirectAccounts;
   hostPermissions: HostPermissions;
   webPolicy: BrokerWebPolicyOwner;
@@ -149,7 +156,9 @@ export async function dispatchVaultAndConnectorsRpc(
     case "vault.clearAll": {
       const evicted = deps.httpMcp.detach();
       deps.proxies.clear();
+      deps.telegram.close();
       try {
+        await deps.signalDevice.disconnect();
         await deps.vault.forgetCredentials();
         for (const name of VAULT_PRIVATE_FILES) {
           try {
@@ -161,6 +170,7 @@ export async function dispatchVaultAndConnectorsRpc(
       } finally {
         await Promise.all([
           deps.composio.close().catch(() => undefined),
+          deps.openBudget.close().catch(() => undefined),
           ...evicted.map((client) => client.close().catch(() => undefined)),
         ]);
       }
@@ -217,6 +227,47 @@ export async function dispatchVaultAndConnectorsRpc(
       return { handled: true, result: await deps.composio.composioStartSignIn(ctx.emitEvent, ctx.abort.signal) };
     case "composio.signOut":
       return { handled: true, result: await deps.composio.composioSignOut() };
+
+    case "signal.status":
+      return { handled: true, result: deps.signalDevice.status() };
+    case "signal.link":
+      return { handled: true, result: await deps.signalDevice.link(ctx.emitEvent, ctx.abort.signal) };
+    case "signal.resume":
+      return { handled: true, result: await deps.signalDevice.resume(params.enrollment, params.accountId, ctx.abort.signal) };
+    case "signal.disconnect":
+      return { handled: true, result: await deps.signalDevice.disconnect() };
+    case "http.signalAccounts":
+      return { handled: true, result: await new SignalCli(deps.dataDir).discover(ctx.abort.signal) };
+    case "http.signalRead":
+      return { handled: true, result: params.enrollment === undefined
+        ? await new SignalCli(deps.dataDir).read(params, ctx.abort.signal)
+        : await deps.signalDevice.read(params, ctx.abort.signal) };
+
+    case "telegram.status":
+      return { handled: true, result: deps.telegram.status() };
+    case "telegram.start":
+      return { handled: true, result: await deps.telegram.start(params.token, ctx.abort.signal) };
+    case "telegram.pair":
+      return { handled: true, result: await deps.telegram.pair(params.attempt, ctx.abort.signal) };
+    case "telegram.poll":
+      return { handled: true, result: await deps.telegram.poll(params.enrollment, params.readSince, ctx.abort.signal) };
+    case "telegram.reply":
+      return { handled: true, result: await deps.telegram.reply(params.enrollment, params.ticket, params.text, ctx.abort.signal, params.notice, params.locale) };
+    case "telegram.disconnect":
+      return { handled: true, result: deps.telegram.disconnect() };
+
+    case "openbudget.status":
+      return { handled: true, result: deps.openBudget.status() };
+    case "openbudget.start":
+      return { handled: true, result: await deps.openBudget.start(ctx.emitEvent, ctx.abort.signal) };
+    case "openbudget.disconnect":
+      return { handled: true, result: await deps.openBudget.disconnect() };
+    case "openbudget.callTool":
+      if (typeof params.name !== "string" || typeof params.enrollment !== "string" ||
+          !params.args || typeof params.args !== "object" || Array.isArray(params.args)) throw new Error("Invalid OpenBudget request.");
+      return { handled: true, result: await deps.openBudget.callTool(
+        params.name, params.args as Record<string, unknown>, ctx.abort.signal, params.enrollment,
+      ) };
 
     case "direct.listAccounts": {
       if (deps.vault.locked) throw new Error("The credential vault is locked.");

@@ -23,7 +23,7 @@ function setupFixtureRepo(files: Record<string, string>, opts?: { gitInit?: bool
     }),
     "tsconfig.json": JSON.stringify({
       compilerOptions: { target: "ES2022", module: "ESNext", moduleResolution: "Bundler", jsx: "react-jsx", strict: true, noEmit: true, allowImportingTsExtensions: true },
-      include: ["src/**/*.ts", "src/**/*.tsx"],
+      include: ["src/**/*.ts", "src/**/*.tsx", "plugins/**/*.tsx"],
     }),
     "scripts/quality-ratchet.json": JSON.stringify({
       asAny: 0,
@@ -361,6 +361,101 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
 
     const partialViolations = report.violations.filter((v) => v.rule === "no-partial-remember-suppression" && v.file === "server/engine/session.ts");
     assert.equal(partialViolations.length, 1, `Expected 1 no-partial-remember-suppression violation, got: ${JSON.stringify(partialViolations)}`);
+  });
+
+  it("rejects private read cards and bypasses in every plugin family, even when a planner import or a sibling tool is valid", t => {
+    const tool = (fields: string) => `{ name: "fixture", parameters: {}, running: () => "", run() {}, ${fields} }`;
+    const dir = setupFixtureRepo({
+      "shared/capabilities.ts": 'export const PLUGIN_IDS = ["signal", "telegram", "openbudget", "garmin", "music", "browser", "fastforward", "future"] as const;',
+      "shared/consent-registry.ts": 'export const PLUGIN_READ_POLICIES = { telegram: ["readPolicy"], openbudget: ["readPolicy", "investmentReadPolicy"] } as const;',
+      "plugins/signal/server.ts": [
+        'import { reviewPluginRead as plan } from "../../server/connectors/plugin-consent.ts";',
+        'const validReview = () => plan(ctx, "signal", request);',
+        'export const tools = [',
+        tool('readsPrivateData: true, targetIdentity: identity, review: () => validReview(), app: "signal"') + ',',
+        tool('readsPrivateData: true, targetIdentity: identity, review: () => { plan(ctx, "signal", request); return { outcome: "allow" }; }') + ',',
+        tool('readsPrivateData: true, targetIdentity: identity, review: () => plan(ctx, "telegram", request)') + ',',
+        tool('readsPrivateData: false, review: () => plan(ctx, "signal", request)') + ',',
+        '];',
+      ].join("\n"),
+      "plugins/telegram/server.ts": [
+        'const card = { ["readDuration"]: "once", noAlways: true, oneTimeReason: "account-read-policy", pluginReadTarget: {} };',
+        'export const tools = [...[' + tool('readsPrivateData: true, targetIdentity: identity, review: () => ({ outcome: "ask", request: card })') + ']];',
+        'router.patch("/permissions", () => "ok");',
+      ].join("\n"),
+      "plugins/telegram/client.tsx": [
+        'import { PluginReadPermissionsControl } from "@/features/connections/PluginReadPermissionsControl";',
+        'export const Settings = () => <PluginReadPermissionsControl value={status.readPolicy} onChange={change} />;',
+      ].join("\n"),
+      "plugins/openbudget/server.ts": [
+        'import { reviewPluginRead } from "../../server/connectors/plugin-consent.ts";',
+        'export const spec = ' + tool('app: "openbudget", readsPrivateData: true, targetIdentity: identity, review: () => reviewPluginRead(ctx, "openbudget", request)'),
+      ].join("\n"),
+      "plugins/openbudget/client.tsx": [
+        'import { PluginReadPermissionsControl } from "@/features/connections/PluginReadPermissionsControl";',
+        'export const Settings = () => <PluginReadPermissionsControl value={status.readPolicy} onChange={change} />;',
+      ].join("\n"),
+      "src/features/connections/PluginReadPermissionsControl.tsx": [
+        'export const PluginReadPermissionsControl = () => <Choices data-consent-control={consentControlId("plugin-read-auto")}',
+        '  options={[{ value: "each" }]} />;',
+      ].join("\n"),
+      "plugins/garmin/server.ts": 'export const tools = withHealthGate("oura", [' + tool("") + ']);',
+      "plugins/music/server.ts": 'export const spec = ' + tool("readsPrivateData: true"),
+      "plugins/browser/tools.ts": 'export const spec = ' + tool('readsPrivateData: true, review: () => ({ outcome: "allow" })'),
+      "plugins/fastforward/tools/read-tools.ts": 'export const spec = ' + tool('review: () => ({ outcome: "allow" })'),
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const { violations } = runStaticInvariants({ rootDir: dir, requireGitTracked: false });
+    const hits = violations.filter(v => v.rule === "read-consent-contract");
+    const has = (file: string, reason: string) => hits.some(v => v.file === file && v.message.includes(reason));
+    assert.ok(has("shared/capabilities.ts", "future"));
+    assert.ok(has("shared/consent-registry.ts", "signal"));
+    assert.deepEqual(hits.filter(v => v.file === "plugins/signal/server.ts" && v.message.includes("return reviewPluginRead")).map(v => v.line), [5, 6]);
+    assert.ok(has("plugins/signal/server.ts", "targetIdentity"));
+    assert.ok(has("plugins/telegram/server.ts", "one-off account read"));
+    assert.ok(has("plugins/telegram/server.ts", "PATCH /permissions"));
+    assert.ok(has("plugins/telegram/server.ts", "readVersion"));
+    assert.ok(has("plugins/telegram/client.tsx", "readVersion"));
+    assert.ok(has("plugins/telegram/server.ts", "return reviewPluginRead"));
+    assert.ok(violations.some(v => v.rule === "approval-onetime-reason" && v.message.includes("pluginReadTarget")));
+    assert.ok(has("plugins/telegram/client.tsx", "Render PluginReadPermissionsControl"));
+    assert.ok(has("plugins/openbudget/server.ts", "return reviewPluginRead"));
+    assert.ok(has("plugins/openbudget/client.tsx", "Render PluginReadPermissionsControl"));
+    assert.ok(has("src/features/connections/PluginReadPermissionsControl.tsx", "each, chat and allow"));
+    assert.ok(has("server/engine/session.ts", "setPluginReadPolicy"));
+    assert.ok(has("plugins/garmin/server.ts", "withHealthGate"));
+    assert.ok(has("plugins/music/server.ts", "readsPrivateData"));
+    assert.ok(has("plugins/browser/tools.ts", "unclassified private read"));
+    assert.ok(has("plugins/fastforward/tools/read-tools.ts", "reviewRead"));
+  });
+
+  it("requires direct, hosted, MCP and web tools to use their own review and Settings paths", t => {
+    const tool = 'export const spec = { name: "fixture", app: "mcp", parameters: {}, running: () => "", run() {}, accountReads: () => [], review: () => ({ outcome: "allow" }) };';
+    const dir = setupFixtureRepo({
+      "shared/types/policy-primitives.ts": 'export const DIRECT_APP_IDS = ["new-direct"] as const; export const APP_IDS = ["new-direct", "new-hosted"] as const;',
+      "shared/types/settings.ts": 'export const BUILT_IN_CONNECTORS = { new_web: ["page"] } as const;',
+      "server/connectors/direct/index.ts": 'const DIRECT_TOOL_PROVIDERS = { "new-direct": () => [] };',
+      "server/connectors/composio/toolkits.ts": 'const TOOLKIT_BY_COMPOSIO_APP = { "new-hosted": "hosted" };',
+      "server/connectors/composio/index.ts": tool,
+      "server/connectors/direct/mail.ts": tool,
+      "server/connectors/mcp.ts": tool,
+      "server/tools/rogue.ts": tool.replace('"mcp"', '"gmail"'),
+      "server/tools/web.ts": tool,
+      "server/engine/session.ts": "export const plan = () => planAccountReads([]);",
+      "src/features/connections/ConnectionDetailsModal.tsx": [
+        'import { ReadPolicyChoices } from "./PluginReadPermissionsControl";',
+        'export const Settings = () => <ReadPolicyChoices value={conn.readPolicy} onChange={v => api.setReadPolicy(conn.app, v)} />;',
+      ].join("\n"),
+      "src/features/connections/ConnectionsPage.tsx": 'export const page = () => consentControlId("account-read-chat");',
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const hits = runStaticInvariants({ rootDir: dir, requireGitTracked: false }).violations.filter(v => v.rule === "read-consent-contract");
+    for (const expected of ["new-direct", "new-hosted", "new_web", "reviewMcpCall", "missing connector read planner", "planAccountReads", "account-read-chat", "account read policy in Settings"]) {
+      assert.ok(hits.some(v => v.message.toLowerCase().includes(expected.toLowerCase())), expected);
+    }
+    assert.ok(hits.some(v => v.file === "server/connectors/direct/mail.ts"));
+    assert.ok(hits.some(v => v.file === "server/tools/rogue.ts"));
+    assert.ok(hits.some(v => v.file === "server/tools/web.ts"));
   });
 
   it("enforces no-raw-other-source-equality so account-qualified Other-app destinations cannot break trust resolution", (t) => {

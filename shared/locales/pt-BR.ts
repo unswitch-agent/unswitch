@@ -1,5 +1,6 @@
 import { ptBR as connectors } from "./connectors/pt-BR.ts";
 import { ptBR as plugins } from "./plugins/pt-BR.ts";
+import { ptBR as today } from "./today/pt-BR.ts";
 import type { Message } from "../i18n.ts";
 import type { en, labels as englishLabels } from "./en.ts";
 
@@ -61,7 +62,7 @@ export const labels = {
 } satisfies Record<keyof typeof englishLabels, string>;
 
 // Keep the larger server-only translations out of bundles that only use labels.
-export const ptBR = /* @__PURE__ */ Object.assign({ ...labels }, connectors, plugins, {
+export const ptBR = /* @__PURE__ */ Object.assign({ ...labels, ...today }, connectors, plugins, {
   "approval.signIn": "Entre no Composio antes de selecionar {alwaysTrust}.",
   "approval.standing": "Permissões permanentes de ação exigem {askFirst}.",
   "approval.voiceCheck": "Escolha {askFirst} ou {alwaysTrust} para a verificação de dados sensíveis.",
@@ -77,6 +78,8 @@ export const ptBR = /* @__PURE__ */ Object.assign({ ...labels }, connectors, plu
   "approval.stopped": "A conversa foi interrompida antes da decisão.",
   "approval.expired": "A solicitação de aprovação expirou sem uma decisão.",
   "chat.changed": "O contexto mudou. Tente novamente.",
+  "today.review": "Abra Hoje para conversar sobre o resultado ou revisar o próximo passo.",
+  "today.scope": "Este pedido está fora das fontes ou da ação selecionadas para Hoje.",
   "chat.connect": "Conectar {name}",
   "chat.tooManyReviews": "Muitos pedidos de revisão",
   "chat.access": "Para fazer isso, preciso de acesso a {connName}. Ele ainda não está conectado.",
@@ -156,6 +159,20 @@ export const ptBR = /* @__PURE__ */ Object.assign({ ...labels }, connectors, plu
   "schedule.stopped": "A tarefa parou porque “{title}” precisa da sua aprovação.",
   "schedule.currentRun": "Execução atual",
   "schedule.finish": "A execução em andamento será concluída.",
+  "today.brief": "Resumo da manhã",
+  "today.check": "Atualização de Hoje",
+  "today.goal": "Objetivo em segundo plano",
+  "today.attention": "Revisão necessária",
+  "today.blocked": "Abra a execução para revisar a próxima etapa.",
+  "today.failed": "Não foi possível concluir a verificação. Abra a execução para ver detalhes.",
+  "today.missing": "Uma fonte está indisponível. Revise as seleções e o acesso das tarefas agendadas.",
+  "today.partial": "Não foi possível verificar algumas fontes. A atualização pode estar incompleta.",
+  "today.uncertain": "Confira o destino antes de continuar. Não foi possível confirmar o resultado.",
+  "today.expired": "O prazo passou. Abra o objetivo para ver o progresso.",
+  "today.interrupted": "A execução foi interrompida. Revise o progresso antes de retomar.",
+  "today.podcast": "Crie um podcast apenas com este resumo usando a ferramenta de podcast.",
+  "today.discuss": "Vamos conversar sobre esta atualização. Resuma a decisão e aguarde minhas instruções.",
+  "today.invalid": "Confira a seleção e tente novamente. Atualize Hoje se os dados mudaram.",
   "schedule.create": "Criar tarefa agendada “{name}”",
   "schedule.project": "Projeto",
   "schedule.main": "Lista principal",

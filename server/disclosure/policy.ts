@@ -52,7 +52,7 @@ function buildDisclosedRequest(
       noAlways: forbidAlways ? true : request.noAlways,
       ...oneTimePatch,
       ...webPermPatch,
-      ...(stripIncompatible ? { chatGrantTarget: undefined, healthReadTarget: undefined, folderScope: undefined, folderPermission: undefined } : {}),
+      ...(stripIncompatible ? { chatGrantTarget: undefined, healthReadTarget: undefined, pluginReadTarget: undefined, folderScope: undefined, folderPermission: undefined } : {}),
       fields,
       ...detailsPatch,
     };
@@ -62,7 +62,7 @@ function buildDisclosedRequest(
     noAlways: forbidAlways ? true : request.noAlways,
     ...oneTimePatch,
     ...webPermPatch,
-    ...(stripIncompatible ? { chatGrantTarget: undefined, healthReadTarget: undefined, folderScope: undefined, folderPermission: undefined, actionScopes: undefined } : {}),
+    ...(stripIncompatible ? { chatGrantTarget: undefined, healthReadTarget: undefined, pluginReadTarget: undefined, folderScope: undefined, folderPermission: undefined, actionScopes: undefined } : {}),
     fields,
     ...detailsPatch,
   };

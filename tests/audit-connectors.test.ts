@@ -118,14 +118,14 @@ it("sends only schema and toolkit identifiers and keeps payload paths out of off
   resetUser(LOCAL_USER);
   const sent: unknown[] = [];
   const specs = composioSpecs(LOCAL_USER, ["COMPOSIO_MANAGE_CONNECTIONS", "COMPOSIO_GET_TOOL_SCHEMAS"].map(name =>
-    ({ name, inputSchema: { type: "object", properties: { toolkits: { type: "array" } } } })), async (_, args) => { sent.push(args); return { text: "", structured: {} }; });
+    ({ name, inputSchema: { type: "object", properties: { toolkits: { type: "array" }, action: { enum: ["list"] } } } })), async (_, args) => { sent.push(args); return { text: "", structured: {} }; });
   const ctx = { userId: LOCAL_USER, chatId: "c", chatTitle: "", projectId: null, memoryAllowed: false };
   const manage = specs.find(s => s.name === "COMPOSIO_MANAGE_CONNECTIONS")!;
   await manage.run({ toolkits: ["gmail"], note: "fixture" }, ctx);
   await manage.run({ toolkits: ["GOOGLECONTACTS"], note: "fixture" }, ctx);
   await manage.run({ app: "Slack" }, ctx);
   await specs.find(s => s.name === "COMPOSIO_GET_TOOL_SCHEMAS")!.run({ tool_slugs: ["GMAIL_GET_DRAFT"], note: "fixture" }, ctx);
-  assert.deepEqual(sent, [{ toolkits: ["gmail"] }, { toolkits: ["googlecontacts"] }, { toolkits: ["slack"] }, { tool_slugs: ["GMAIL_GET_DRAFT"] }]);
+  assert.deepEqual(sent, [{ action: "list", toolkits: ["gmail"] }, { action: "list", toolkits: ["googlecontacts"] }, { action: "list", toolkits: ["slack"] }, { tool_slugs: ["GMAIL_GET_DRAFT"] }]);
   // F13: unlisted toolkits ask for review until discovered/known; known built-in and discovered toolkits auto-allow in a clean chat.
   assert.equal(manage.review!({ toolkits: ["GOOGLECONTACTS"] }, ctx).outcome, "ask");
   user(LOCAL_USER).knownComposioToolkits = ["googlecontacts"];

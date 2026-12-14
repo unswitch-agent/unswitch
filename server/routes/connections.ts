@@ -286,9 +286,19 @@ connectionRoutes.post("/connections/sync", async (c) => {
     if (await syncDirectAccountsFromBroker()) {
       syncDirectConnections(uid);
     }
+    if (app && !isDirectApp(app) && !connectSignedIn()) {
+      return c.json({ error: "Sign in to Composio to refresh this connection." }, 409);
+    }
     if (connectSignedIn()) {
       try {
-        await syncConnect(uid, { force: body.force === true, app });
+        const repair = body.repair === true && !!app && !isDirectApp(app);
+        await syncConnect(uid, { force: repair || body.force === true, app });
+        if (repair && app) {
+          const current = connection(app);
+          if (current?.state === "ready" && current.accounts?.length && current.accounts.every(a => a.status === "active")) {
+            connectionChanged(uid, app);
+          }
+        }
       } catch (err) {
         return c.json({ error: plainError(err) }, 502);
       }
@@ -374,6 +384,7 @@ connectionRoutes.post("/connections/:app/connect", async (c) => {
   try {
     const started = await startConnectApp(uid, conn.app, {
       addAnother: body.addAnother === true,
+      repair: body.repair === true,
       reinitiate: body.reinitiate === true,
       alias: typeof body.alias === "string" ? body.alias : undefined,
     });
