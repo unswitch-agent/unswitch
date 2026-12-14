@@ -141,7 +141,8 @@ export function ApprovalCard({ part, chatId }: { part: ApprovalPart; chatId: str
           <ApprovalPermissionChoice part={part} label={presentation.alwaysChoiceLabel} value={remember} onChange={setRemember} disabled={busy !== null} />
         )}
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="primary" loading={busy === "approve"} disabled={busy !== null} onClick={e => decide(e.currentTarget, "approve")}>
+          <Button variant="primary" className="h-auto! min-h-10 max-w-full py-2 whitespace-normal!"
+            loading={busy === "approve"} disabled={busy !== null} onClick={e => decide(e.currentTarget, "approve")}>
             {presentation.yesLabel}
           </Button>
           {presentation.secondaryAlwaysButtonLabel ? (

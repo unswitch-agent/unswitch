@@ -216,6 +216,74 @@ test("recovery never retries uncertain writes, and expired assignments stop", as
   assert.equal(activeRunCount(uid), 0);
 });
 
+test("same-day topics keep their own sources and refresh the entire card without resetting reader choices", () => {
+  const data = emptyToday();
+  const run = { id: "run", chatId: "chat", projectId: null, startedAt: fixed, status: "done" as const, kind: "brief" as const };
+  const sources = ["first", "second", "third"].map(id => ({ id, label: "Gmail", chatId: run.chatId }));
+  const first = { kind: "brief" as const, title: "Review proposal", detail: "Changes requested", draft: "I will review", sourceIds: ["first", "third"] };
+  const second = { kind: "brief" as const, title: "Travel", detail: "Route changed", sourceIds: ["second"] };
+  assert.ok(acceptReport(data, run, { items: [first, second], sources }, fixed));
+  assert.deepEqual(data.items.map(i => [i.title, i.detail, i.draft, i.sources.map(s => s.id)]), [
+    [first.title, first.detail, first.draft, first.sourceIds], [second.title, second.detail, undefined, second.sourceIds],
+  ]);
+  data.items[0].read = true;
+  data.items[0].status = "dismissed";
+  const original = { ...data.items[0] };
+  const next = { ...run, id: "again", chatId: "later" };
+  const updated = { ...first, sourceIds: ["third", "first"], title: "New proposal", detail: "Approved", draft: undefined };
+  const report = { items: [updated], sources: sources.map(s => ({ ...s, chatId: next.chatId })) };
+  assert.equal(acceptReport(data, next, report, fixed + minute), false);
+  assert.equal(data.items.length, 2);
+  assert.deepEqual(data.items[0], {
+    ...original, title: updated.title, detail: updated.detail, draft: undefined, chatId: next.chatId,
+    sources: [report.sources[2], report.sources[0]], status: "dismissed", read: true, updatedAt: fixed + minute,
+  });
+  assert.equal(data.items[1].chatId, run.chatId);
+  assert.ok(acceptReport(data, next, report, fixed + 86_400_000));
+  assert.equal(data.items[0].read, false);
+  assert.equal(data.items.length, 3);
+});
+
+test("recovery separates a previously collapsed report without inventing citations or reviving a dismissal", async () => {
+  const state = user(uid);
+  for (const id of ["one", "two"]) state.memories.push({ id, sourceLabel: "Fixture", text: "Example task " + id,
+    kind: "task", origin: "stated", scope: "personal", createdAt: 1, updatedAt: 1 });
+  fakeModel(async ({ session }) => {
+    assert.ok(session instanceof RunSession);
+    const read = await session.callTool("read", "recall", {});
+    const tags = [...read.text.matchAll(/\[source: (s_\w+)\]/g)].map(match => match[1]);
+    assert.equal(tags.length, 2);
+    const result = await session.callTool("report", "today_report", { items: [
+      { kind: "brief", title: "First", detail: "First summary", draft: "First draft", sourceIds: [tags[0]] },
+      { kind: "brief", title: "Second", detail: "Second summary", sourceIds: [tags[1]] },
+    ] });
+    assert.equal(result.isError, false);
+    return { failure: null };
+  });
+  setTodaySettings(uid, settings(), 0, fixed);
+  const complete = completion();
+  tickToday(uid, fixed);
+  await complete;
+  const data = state.today!;
+  assert.equal(data.items.length, 2);
+  const [first, last] = data.items;
+  // A title alone cannot identify a missing row. An unmatched detail must be left alone.
+  const unmatched = { ...first, detail: "An update from a different report", sources: last.sources };
+  data.items = [unmatched];
+  delete data.separateBriefTopics;
+  recoverToday(uid);
+  assert.deepEqual(data.items, [unmatched]);
+  delete data.separateBriefTopics;
+  data.items = [{ ...first, detail: last.detail, sources: last.sources, status: "dismissed", read: true }];
+  recoverToday(uid);
+  recoverToday(uid);
+  assert.deepEqual(data.items.map(i => [i.title, i.detail, i.draft, i.sources]), [
+    [first.title, first.detail, first.draft, []], [last.title, last.detail, undefined, last.sources],
+  ]);
+  assert.ok(data.items.every(i => i.status === "dismissed" && i.read && i.chatId === first.chatId));
+  assert.equal(new Set(data.items.map(i => i.id)).size, 2);
+});
+
 test("local reminders fire once, skip stale events and respect snooze and dismissal", () => {
   const data = { ...emptyToday(), settings: settings() };
   const run = { id: "scan", chatId: "run", projectId: null, startedAt: fixed, status: "done" as const, kind: "check" as const };

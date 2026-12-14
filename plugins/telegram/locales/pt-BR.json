@@ -1,0 +1,9 @@
+{
+  "name": "Telegram",
+  "category": "Mensagens",
+  "description": "Vincule um bot privado para conversar por texto. Se quiser, leia novas mensagens recebidas pelo bot.",
+  "about": "Use um token exclusivo do BotFather. Só o chat privado vinculado pode iniciar pedidos. Aprove as ações no aplicativo.",
+  "does": ["Responde a mensagens de texto da conta vinculada enquanto o computador está ligado.", "Com a coleta ativa, pede permissão por padrão para ler mensagens recentes de grupos, canais ou do modo Secretário."],
+  "examples": ["Quais conversas do Telegram têm mensagens novas?", "Resuma as últimas publicações no canal do projeto."],
+  "adds": "Sem histórico da caixa de entrada pessoal. O bot só vê mensagens entregues a ele pelo Telegram."
+}

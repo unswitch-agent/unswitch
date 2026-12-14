@@ -4,6 +4,11 @@ import { useFocusReload } from "@/lib/useFocusReload";
 import { RefreshCw } from "lucide-react";
 import { type SetStateAction, useCallback, useRef, useState } from "react";
 
+/** Keep new errors and pairing codes in view even in a short, scrollable settings panel. */
+export function revealPluginStatus(element: Element | null) {
+  element?.scrollIntoView?.({ block: "nearest" });
+}
+
 /** Reload a settings panel on focus or retry without letting an old read replace a newer edit. */
 export function usePluginStatus<T>(
   load: () => Promise<T>,
@@ -15,6 +20,7 @@ export function usePluginStatus<T>(
   const [status, apply] = useState<T | null>(null);
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
+  const reload = () => setRetry(n => n + 1);
   const version = useRef(0);
   const setStatus = useCallback((next: SetStateAction<T | null>) => {
     version.current++;
@@ -37,7 +43,7 @@ export function usePluginStatus<T>(
   const fallback = status ? null : failed ? (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-sunken/50 px-3.5 py-2.5 text-xs text-ink-2">
       <span>{errorMessage ?? t("skills.details.loadFailed")}</span>
-      <Button size="sm" icon={<RefreshCw className="size-3.5" aria-hidden />} onClick={() => setRetry(n => n + 1)}>
+      <Button size="sm" icon={<RefreshCw className="size-3.5" aria-hidden />} onClick={reload}>
         {t("skills.details.retry")}
       </Button>
     </div>
@@ -47,5 +53,5 @@ export function usePluginStatus<T>(
       <span>{t("common.loading")}</span>
     </div>
   );
-  return { status, setStatus, fallback };
+  return { status, setStatus, fallback, reload };
 }

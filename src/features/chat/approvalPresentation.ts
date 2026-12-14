@@ -73,6 +73,7 @@ export function resolveApprovalPresentation(
       };
     case "disclosure-trust":
     case "health-read-auto":
+    case "plugin-read-auto":
     case "browser-site":
     case "web-scope":
     case "folder-write":

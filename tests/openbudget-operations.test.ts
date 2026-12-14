@@ -3,6 +3,7 @@ import { it } from "node:test";
 import type { Tool } from "@earendil-works/pi-mcp";
 import {
   OPENBUDGET_READS,
+  openBudgetPolicyKey,
   openBudgetResult,
   validateOpenBudgetRequest,
   validateOpenBudgetTool,
@@ -27,12 +28,19 @@ const transactions: Tool = {
 };
 const range = { startDate: "2024-02-01", endDate: "2024-02-29" };
 const request = (args: unknown) => validateOpenBudgetRequest("search_transactions", args);
+const holdings = "search_investment_holdings";
+const activity = "search_investment_transactions";
+const categories = "list_available_investment_categories";
+const investmentReads = [holdings, activity, categories] as const;
 
-it("OpenBudget restricts both review and delivery to two closed reads", () => {
-  assert.deepEqual(OPENBUDGET_READS, ["list_accounts", "search_transactions"]);
+it("OpenBudget restricts review and delivery to separate banking and investment reads", () => {
+  assert.deepEqual(OPENBUDGET_READS.filter(name => openBudgetPolicyKey(name) === "readPolicy"), ["list_accounts", "search_transactions"]);
+  assert.deepEqual(OPENBUDGET_READS.filter(name => openBudgetPolicyKey(name) === "investmentReadPolicy"), investmentReads);
   assert.deepEqual(validateOpenBudgetTool(validateOpenBudgetRequest("list_accounts", {}), [accounts, transactions]), {});
   assert.deepEqual(validateOpenBudgetTool(request({}), [transactions]), {});
   for (const name of ["create_transaction", "delete_transaction", "update_transaction", "upsert_budget", "get_transactions",
+    "create_investment_holding", "update_investment_holding", "delete_investment_holding",
+    "create_investment_transaction", "update_investment_transaction", "delete_investment_transaction",
     "list_accounts ", "SEARCH_TRANSACTIONS", "constructor", null]) assert.throws(() => validateOpenBudgetRequest(name, {}));
   assert.throws(() => validateOpenBudgetRequest("list_accounts", { accountId: "fixture_checking" }));
   for (const args of [
@@ -43,6 +51,81 @@ it("OpenBudget restricts both review and delivery to two closed reads", () => {
     { access_token: "fixture" }, { tool: "delete_transaction" }, { filters: { user: "fixture" } }, { limit: undefined },
     JSON.parse('{"__proto__":{"accountId":"fixture"}}'),
   ]) assert.throws(() => request(args));
+});
+
+it("OpenBudget only accepts filters relevant to each investment read", () => {
+  for (const name of investmentReads) {
+    assert.deepEqual(validateOpenBudgetRequest(name, {}), { name, args: {} });
+    assert.throws(() => validateOpenBudgetRequest(name, { tool: "update_investment_transaction" }));
+    assert.throws(() => validateOpenBudgetRequest(name, { accountId: "" }));
+    assert.throws(() => validateOpenBudgetRequest(name, { ticker: "FIX\nTURE" }));
+    assert.throws(() => validateOpenBudgetRequest(name, { offset: 0, cursor: "next" }));
+  }
+  assert.throws(() => validateOpenBudgetRequest(categories, { accountId: "fixture_brokerage" }));
+  assert.throws(() => validateOpenBudgetRequest(holdings, range));
+  assert.throws(() => validateOpenBudgetRequest(holdings, { includeClosed: "true" }));
+  assert.throws(() => validateOpenBudgetRequest(activity, { includeClosed: false }));
+  assert.throws(() => validateOpenBudgetRequest(activity, { startDate: "2025-02-29" }));
+  assert.throws(() => validateOpenBudgetRequest(activity, { ...range, endDate: "2024-01-01" }));
+  assert.throws(() => request({ ticker: "EXMP" }));
+});
+
+it("investment reads preserve explicit filters, provider defaults and paging without substituting bank tools", () => {
+  const tools: Tool[] = [
+    accounts, transactions,
+    { name: holdings, annotations: { readOnlyHint: true }, inputSchema: { type: "object", properties: {
+      accountId: { type: "string" }, ticker: { type: "string" }, includeClosed: { type: "boolean", default: false },
+      offset: { type: "integer", minimum: 0 }, limit: { type: "integer", maximum: 25, default: 10 },
+    } } },
+    { name: activity, inputSchema: { type: "object", properties: {
+      account_ids: { type: "array", items: { type: "string" } }, ticker_symbol: { type: ["string", "null"] },
+      start_date: { type: "string" }, end_date: { type: "string" }, cursor: { type: "string" },
+    } } },
+    { name: categories, inputSchema: { type: "object", properties: {} } },
+    { name: "create_investment_holding", annotations: { readOnlyHint: true }, inputSchema: { type: "object" } },
+  ];
+  for (const name of investmentReads) {
+    const read = validateOpenBudgetRequest(name, {});
+    assert.deepEqual(validateOpenBudgetTool(read, tools), {});
+    assert.throws(() => validateOpenBudgetTool(read, [accounts, transactions]), /Investor/);
+    const tool = tools.find(tool => tool.name === name)!;
+    assert.throws(() => validateOpenBudgetTool(read, [...tools, tool]), /read-only/);
+    assert.throws(() => validateOpenBudgetTool(read, [{ ...tool, annotations: { destructiveHint: true } }]), /read-only/);
+  }
+  const filters = { accountId: "fixture_brokerage", ticker: "EXMP" };
+  const positions = { ...filters, includeClosed: true, limit: 25, offset: 25 };
+  assert.deepEqual(validateOpenBudgetTool(validateOpenBudgetRequest(holdings, positions), tools), positions);
+  assert.throws(() => validateOpenBudgetTool(validateOpenBudgetRequest(holdings, { ...positions, limit: 26 }), tools), /limit/);
+  assert.throws(() => validateOpenBudgetTool(validateOpenBudgetRequest(activity, { ...filters, limit: 10 }), tools), /limit/);
+  assert.deepEqual(validateOpenBudgetTool(validateOpenBudgetRequest(activity, { ...filters, ...range, cursor: "next_" }), tools), {
+    account_ids: [filters.accountId], ticker_symbol: filters.ticker, start_date: range.startDate, end_date: range.endDate, cursor: "next_",
+  });
+});
+
+it("investment results retain option details, valuation dates, mixed sources and trade paging", () => {
+  const positions = {
+    holdings: [
+      { accountId: "fixture_brokerage", source: "plaid", quantity: 2, price: 5.5, priceAsOf: "2024-02-01",
+        security: { ticker: "EXMP", option_contract: { contract_type: "call", expiration_date: "2024-02-16",
+          strike_price: 60, underlying_security_ticker: "EXMP" } } },
+      { name: "Example property", source: "custom", value: 1100 },
+    ],
+    hasMore: false,
+  };
+  assert.deepEqual(JSON.parse(openBudgetResult(holdings, {
+    content: [], structuredContent: { ...positions, _meta: { debug: true } },
+  })), positions);
+  const trades = { transactions: [{ type: "buy", ticker: "EXMP", quantity: 2, price: 5.5 }], nextCursor: "next_" };
+  assert.deepEqual(JSON.parse(openBudgetResult(activity, { content: [{ type: "text", text: JSON.stringify(trades) }] })), trades);
+  assert.equal(openBudgetResult(activity, { content: [], structuredContent: { transactions: [] } }), '{"transactions":[]}');
+  for (const name of investmentReads) {
+    for (const result of [
+      { content: [], structuredContent: { error: { code: "subscription_required" }, message: "private_fixture" } },
+      { isError: true, content: [{ type: "text", text: '{"code":"subscription_required","message":"private_fixture"}' }] },
+    ]) assert.throws(() => openBudgetResult(name, result), (e: Error) => /Investor/.test(e.message) && !e.message.includes("private_fixture"));
+    assert.throws(() => openBudgetResult(name, { content: [], structuredContent: { partial: true, transactions: [] } }), /could not/);
+  }
+  assert.throws(() => openBudgetResult(holdings, { content: [], structuredContent: ["x".repeat(100_000)] }), /smaller limit/);
 });
 
 it("OpenBudget maps filters per advertised schema and preserves account, range and page on the wire", () => {

@@ -1,18 +1,20 @@
 {
   "name": "OpenBudget",
   "category": "Finanças",
-  "description": "Consulte saldos e transações de várias contas bancárias com um único login no OpenBudget.",
-  "tags": ["bancos", "transações", "contas", "gastos", "saldos", "orçamento"],
-  "about": "Vincule seus bancos no OpenBudget e entre aqui. O serviço aceita instituições dos EUA e exige assinatura após o período de teste.",
+  "description": "Consulte saldos, transações bancárias e investimentos.",
+  "tags": ["bancos", "transações", "contas", "gastos", "saldos", "orçamento", "investimentos", "corretoras", "posições"],
+  "about": "Vincule suas contas no OpenBudget e entre aqui. O serviço aceita instituições dos EUA e exige assinatura após o período de teste.",
   "does": [
     "Lista contas e saldos dos bancos e cartões vinculados.",
     "Consulta transações de uma ou várias contas. Você pode especificar um período.",
-    "Pede confirmação a cada leitura até você escolher Permitir sempre. A opção vale para todas as contas do perfil no OpenBudget."
+    "Com o plano Investor, consulta posições, operações e categorias de investimentos vinculados e ativos adicionados manualmente.",
+    "Por padrão, pede confirmação a cada leitura. Você pode autorizar leituras de contas e investimentos separadamente."
   ],
   "examples": [
     "Quais contas bancárias estão vinculadas?",
     "Mostre as transações da minha conta corrente da semana passada.",
-    "Quanto gastei em supermercados com todos os meus cartões no mês passado?"
+    "Quais posições tenho nas minhas corretoras?",
+    "Mostre minhas negociações e dividendos do mês passado."
   ],
-  "adds": "Acesso somente para leitura. O plugin não pode editar transações, alterar contas nem movimentar dinheiro."
+  "adds": "Acesso somente para leitura. O plugin não pode alterar registros, negociar ativos nem movimentar dinheiro."
 }

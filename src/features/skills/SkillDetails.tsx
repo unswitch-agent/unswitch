@@ -88,7 +88,7 @@ export function SkillDetails({ plugin, connections, onClose }: { plugin: Plugin;
   );
 
   return (
-    <Modal open onOpenChange={(open) => !open && onClose()} title={plugin.name} description={plugin.description} footer={footer}>
+    <Modal open onOpenChange={(open) => !open && onClose()} title={plugin.name} description={plugin.description} scrollDescription footer={footer}>
       <div className="space-y-6">
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2 text-[0.8125rem] text-ink-3">
           {plugin.state === "ready" && plugin.needsSetup ? (

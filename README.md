@@ -117,8 +117,9 @@ npm start
 | Capability | How it works |
 |---|---|
 | **AI Models** | Connect **OpenRouter** (Zero Data Retention routing by default), **ChatGPT**, **Claude** (API key or local Claude Code CLI), **Google Gemini**, or **Local offline models** (`llama-server` with hardware fit guidance). |
-| **Connected Apps** | Connect Gmail, Outlook, Google Calendar/Docs/Sheets/Slides/Drive, OneDrive, Slack, Notion, or **Other apps** via **your own Composio account**, or connect **iCloud Mail/Calendar/Drive**, **Proton Mail Bridge**, and **Yahoo Mail** directly from this computer. |
-| **[OpenBudget](plugins/openbudget/README.md)** | Link US bank accounts and cards in OpenBudget. Sign in once to read balances and transactions across accounts. |
+| **Connected Apps** | Search Connections by app, account or purpose. Connect Gmail, Outlook, Google Calendar/Docs/Sheets/Slides/Drive, OneDrive, Slack, Notion, [Google Meet, Microsoft Teams and Zoom](docs/connecting-apps.md#meetings-and-teams-chats) or **Other apps** through Composio. Connect **iCloud Mail/Calendar/Drive**, **Proton Mail Bridge** and **Yahoo Mail** directly from this computer. |
+| **[Messaging](docs/connecting-apps.md#messaging-on-this-computer)** | Chat with Unswitch through a dedicated Telegram bot. Choose when to approve reads of recent messages visible to your bot or a locally linked Signal account. |
+| **[OpenBudget](plugins/openbudget/README.md)** | Read balances and bank transactions across US accounts. With Investor, review holdings, trades and dividends. |
 | **Local Folders & Files** | Share specific host folders as **Read only**, **Ask me before each change** *(default)*, or **Allow changes without asking**. Unswitch also creates Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), PDF, and charts right inside chats (**Files** library). |
 | **Notes & Scheduled Tasks** | Use built-in Markdown **Notes**, connect an Obsidian vault or Notion, and turn any workflow into a recurring **Scheduled task** (Computer Use always stays off in schedules; actions needing approval pause with **Needs approval**). |
 | **Custom MCP (Advanced)** | Attach remote `https://`/loopback Streamable HTTP or offline guest stdio MCP servers under **Settings → Advanced → Custom MCP servers**. |

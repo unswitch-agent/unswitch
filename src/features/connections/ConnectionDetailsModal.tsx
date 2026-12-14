@@ -1,6 +1,5 @@
 import { verifiedStorageAccount } from "../../../shared/attachment-storage.ts";
 import { hasStandingGrant, isStandingGrantKind, sameStandingGrant, standingGrant } from "../../../shared/standing-grants.ts";
-import { READ_POLICIES, type ReadPolicy } from "@shared/types";
 import type { AccessLevel, ActionKind, AppId, ConnectedAccount, Connection } from "@shared/types";
 import { Check, ExternalLink, Pencil, Plus, RefreshCw, Trash2, TriangleAlert, Unplug, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -11,6 +10,7 @@ import { useLocale, useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
 import { disclosureTrustControlId } from "./consentControls";
 import { DisclosurePolicyControl } from "./DisclosurePolicyControl";
+import { ReadPolicyChoices } from "./PluginReadPermissionsControl";
 import { SensitiveChanges } from "./SensitiveChanges";
 import { accessOptions, allAccountsOf, ConnectionPill, displayAccount, reviewCopy, unavailableHostedAccounts } from "./shared";
 
@@ -208,9 +208,10 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
       onOpenChange={(open) => !open && onClose()}
       title={conn.name}
       description={t(`connections.description.${conn.app}`)}
+      scrollDescription
       footer={
         conn.state === "needs-setup" ? (
-          <Button variant="primary" onClick={() => startConnect(false)}>
+          <Button variant="primary" className="h-auto! min-h-10 max-w-full py-2 whitespace-normal!" onClick={() => startConnect(false)}>
             {t("parts.connect.connect", { name: conn.name })}
           </Button>
         ) : conn.state === "needs-attention" || mixed ? (
@@ -292,10 +293,10 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
 
         <section>
           <SectionTitle hint={t("connections.readPolicy.hint")}>{t("connections.readPolicy.title")}</SectionTitle>
-          <Choices<ReadPolicy>
+          <ReadPolicyChoices
+            perChat
             label={t("connections.readPolicy.title")}
             value={conn.readPolicy ?? "allow"}
-            options={READ_POLICIES.map((value) => ({ value, label: t(`connections.readPolicy.${value}`) }))}
             onChange={(value) => void attempt(() => api.setReadPolicy(conn.app, value)).then((updated) => updated && applyConnection(updated))}
             disabled={!linked}
           />

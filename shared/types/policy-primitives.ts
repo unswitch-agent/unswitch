@@ -13,7 +13,7 @@ export function isDirectApp(app: string): app is DirectAppId {
 export const APP_IDS = [
   "gmail", "google-calendar", "google-drive", "google-docs", "google-sheets", "google-slides",
   "outlook", "onedrive", "icloud-mail", "icloud-calendar", "icloud-drive", "proton-mail",
-  "yahoo-mail", "slack", "notion",
+  "yahoo-mail", "slack", "notion", "google-meet", "microsoft-teams", "zoom",
 ] as const;
 export type AppId = (typeof APP_IDS)[number];
 

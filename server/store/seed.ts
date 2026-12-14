@@ -144,6 +144,27 @@ const APP_SEEDS: Record<AppId, Omit<AppTemplate, "app">> = {
     description: "Find and edit pages and database relations. Notion calculates rollups automatically.",
     reviewActions: ["send", "share", "invite", "delete", "write"],
   },
+  "google-meet": {
+    name: "Google Meet",
+    vendor: "Google",
+    connector: "composio",
+    description: "Create meeting links and find conference records, participants and transcripts.",
+    reviewActions: ["send", "share", "invite", "delete", "write"],
+  },
+  "microsoft-teams": {
+    name: "Microsoft Teams",
+    vendor: "Microsoft",
+    connector: "composio",
+    description: "Read chats and channels, send messages and find online meetings.",
+    reviewActions: ["send", "share", "invite", "delete", "write"],
+  },
+  zoom: {
+    name: "Zoom",
+    vendor: "Zoom",
+    connector: "composio",
+    description: "Find and schedule meetings and list cloud recordings.",
+    reviewActions: ["send", "share", "invite", "delete", "write"],
+  },
 };
 
 const APPS: AppTemplate[] = (Object.keys(APP_SEEDS) as AppId[]).map((app) => ({ app, ...APP_SEEDS[app] }));

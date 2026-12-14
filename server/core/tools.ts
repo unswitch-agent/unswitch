@@ -2,8 +2,9 @@
 // Every tool—built-in, plugin-provided, local-file, Composio, or custom MCP—uses ToolSpec
 // so every call flows through RunSession.gate().
 
-import type { OneTimeOnlyReason } from "../../shared/consent-registry.ts";
+import type { OneTimeOnlyReason, PluginReadTarget } from "../../shared/consent-registry.ts";
 import type { SensitiveScope } from "../../shared/sensitive-changes.ts";
+import type { GmailMessageCitation } from "../../shared/types.ts";
 import type { ActionKind, AppId, Artifact, ChatGrantTarget, DisclosureTrustTarget, HealthReadTarget, SensitiveGrant, StandingGrant, SourceId, WebPermission } from "../../shared/types.ts";
 import { emit, newId, save, user } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
@@ -74,13 +75,14 @@ export interface ApprovalRequest {
   chatGrantTarget?: ChatGrantTarget;
   /** Server-supplied target for an opt-in permanent health read grant on Garmin/Oura consent cards. */
   healthReadTarget?: HealthReadTarget;
+  pluginReadTarget?: PluginReadTarget;
   folderScope?: string;
   folderPermission?: { id: string; path: string; revision: number; targets: string[] };
 }
 
 export type ReadDisclosureRequest = Omit<ApprovalRequest, "kind" | "reason"> & (
   | { kind: "read"; reason: "read-disclosure" }
-  | { kind: "read"; reason?: undefined; readDuration: "once" }
+  | { kind: "read"; reason?: undefined; readDuration: "once" | "chat" }
 );
 
 export interface ConnectorTransfer {
@@ -121,6 +123,8 @@ export interface InspectedResponse {
 export interface ToolOutcome {
   /** Stable record keys from structured, successful reads. Internal to this run and never exposed as model-supplied links. */
   citationKeys?: string[];
+  /** Gmail metadata keyed by the original row index, including holes in citationKeys. */
+  gmailCitations?: ReadonlyMap<number, GmailMessageCitation>;
   /** Set only by adapters that positively verified the requested side effect. */
   confirmedAction?: boolean;
   isError?: boolean;

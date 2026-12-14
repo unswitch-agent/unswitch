@@ -123,7 +123,14 @@ export function extractComposioError(raw: string, maxChars = 400): string {
 
 // Pin provider defaults that determine the reviewed destination, audience or outgoing content.
 const quietPost = { unfurl_links: false, unfurl_media: false };
+const meetConfig = { accessType: "RESTRICTED", entryPointAccess: "ALL" };
 const requestDefaults: Record<string, Record<string, unknown>> = {
+  MICROSOFT_TEAMS_TEAMS_POST_CHAT_MESSAGE: { content_type: "text" },
+  MICROSOFT_TEAMS_TEAMS_POST_CHANNEL_MESSAGE: { content_type: "text" },
+  MICROSOFT_TEAMS_POST_MESSAGE_REPLY: { content_type: "text" },
+  MICROSOFT_TEAMS_CREATE_MEETING: { record_automatically: false },
+  ZOOM_CREATE_A_MEETING: { user_id: "me", type: 2, settings__waiting__room: true, settings__join__before__host: false,
+    settings__use__pmi: false, settings__auto__recording: "none" },
   OUTLOOK_LIST_OUTLOOK_ATTACHMENTS: { response_detail: "minimal" },
   GOOGLECALENDAR_CREATE_EVENT: { calendar_id: "primary" },
   GMAIL_SEND_EMAIL: { include_signature: false },
@@ -160,6 +167,9 @@ export function plannedCalls(input: unknown): PlannedCall[] {
     // read) while Composio could still run it as a reply.
     const slug = it.tool_slug.toUpperCase();
     const fields = args as Record<string, unknown>;
+    if (slug === "GOOGLEMEET_CREATE_MEET" && (fields.config === undefined || asRecord(fields.config))) {
+      return { slug, args: { ...fields, config: { ...meetConfig, ...asRecord(fields.config) } }, account };
+    }
     return { slug, args: { ...requestDefaults[slug], ...fields }, account };
   });
 }

@@ -10,6 +10,9 @@ import { actions, readTools } from "./operations.ts";
 
 const schemaIds = new Set([...Object.values(readTools).flat(), ...Object.values(actions).flatMap(group => Object.values(group).flat())]);
 const notes: Partial<Record<AppId, string>> = {
+  "google-meet": "CREATE_MEET returns a meeting link with restricted access by default. Use Google Calendar for scheduling or invitations. Match conference records by date and time. Pass conferenceRecords/{id} for parent or name and only the ID for conference_record_id. List transcript entries for actual text. Recordings and transcripts depend on recording settings, processing and account permissions.",
+  "microsoft-teams": "For work or school accounts. Use user_id=me on reads that require it. Get chat IDs from CHATS_GET_ALL_CHATS and team IDs from LIST_USER_JOINED_TEAMS. Use TEAMS_LIST_CHANNELS for channel IDs. Use plain text with content_type=text for posts and POST_MESSAGE_REPLY for replies. LIST_ONLINE_MEETINGS requires a JoinWebUrl or joinMeetingIdSettings/joinMeetingId filter. CREATE_MEETING creates a link only. Use Outlook for scheduled events and invitations.",
+  zoom: "Use user_id=me. LIST_MEETINGS excludes instant meetings. Filter by topic locally. Schedule with CREATE_A_MEETING using type=2, duration in minutes and start_time in UTC with Z or a local time with explicit timezone. Share only the attendee join_url after review. Cloud recordings require an eligible plan with recording enabled.",
   gmail: "For GMAIL_SEND_EMAIL and GMAIL_UPDATE_DRAFT, omit include_signature (or set include_signature=false). For replies, forwards or an existing draft, read the message and submit a new message with the complete contents and attachments for review. For uploaded files or chat-generated podcast audio and documents (up to 20 MiB), use gmail_send_chat_attachment with the file_id. For downloaded connector attachments or other files, open the mail app.",
   "google-drive": "Use google_drive_read_files with the file IDs from GOOGLEDRIVE_LIST_FILES or GOOGLEDRIVE_FIND_FILE for local reading.",
   onedrive: "Use onedrive_upload_chat_file for a file uploaded or generated in this chat (including podcasts and Office/PDF files) when available. Use ONE_DRIVE_UPDATE_DRIVE_ITEM_METADATA with item_id and name for an in-place rename. Complete folder moves and copies in OneDrive to check the destination’s permissions. Finish other uploads there.",
@@ -30,6 +33,17 @@ function readGuide(app: AppId): string | undefined {
 }
 const operations = ["read", "find-more-reads", "send", "share", "invite", "change", "delete"] as const;
 
+function namedToolkits(text: string): AppId[] {
+  const compact = text.toLowerCase().replace(/[ _-]/g, "");
+  return (Object.keys(TOOLKIT) as AppId[]).filter(app => {
+    // Zoom Chat, Zoom Phone, Zoom Contact Center and ZoomInfo are distinct services.
+    if (app === "zoom") return /\bzoom(?=\b|_)(?![ _-]+(?:chat|phone|contact[ _-]+center)(?:\b|_))/i.test(text);
+    if (compact.includes(TOOLKIT[app]!.replaceAll("_", ""))) return true;
+    if (app === "microsoft-teams") return /\bTeams\b/.test(text) || /\b(?:ms\s*teams|teams\s+(?:chats?|messages?|meetings?|channels?))\b/i.test(text);
+    return app === "google-meet" && /\bgmeet\b/i.test(text);
+  });
+}
+
 /** Identifies explicitly named built-in apps or Other apps inside free-text search queries. */
 export function searchQueryScopes(args: Record<string, unknown>, otherApps: readonly { id: string }[] = []): string[] {
   if (!Array.isArray(args.queries)) return [];
@@ -39,9 +53,7 @@ export function searchQueryScopes(args: Record<string, unknown>, otherApps: read
     if (typeof text !== "string") continue;
     const lower = text.toLowerCase();
     const compact = lower.replace(/[ _-]/g, "");
-    for (const [app, toolkit] of Object.entries(TOOLKIT)) {
-      if (compact.includes(toolkit.replace(/_/g, ""))) scopes.add(app);
-    }
+    for (const app of namedToolkits(text)) scopes.add(app);
     for (const other of otherApps) {
       const escaped = other.id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const base = other.id.replace(/_mcp$/i, "");
@@ -71,11 +83,7 @@ export function localReadLookup(args: Record<string, unknown>, userId?: string):
   for (const query of args.queries) {
     const text = query?.use_case;
     if (typeof text !== "string") return;
-    const apps: AppId[] = [];
-    const compact = text.toLowerCase().replace(/[ _-]/g, "");
-    for (const [app, toolkit] of Object.entries(TOOLKIT)) {
-      if (compact.includes(toolkit.replace(/_/g, ""))) apps.push(app as AppId);
-    }
+    const apps = namedToolkits(text);
     if (!apps.length && /\b(email|emails|inbox|mailbox)\b/i.test(text)) apps.push("gmail", "outlook");
     const offloadedRead = /\b(remote|offloaded|workbench)\b/i.test(text) && /\b(responses?|results?)\b/i.test(text)
       && /\b(parse|extract|python|process)\b/i.test(text);

@@ -1,0 +1,17 @@
+{
+  "name": "Signal",
+  "category": "Comunicação",
+  "description": "Encontre conversas e leia mensagens de texto recentes de uma conta do Signal vinculada ao signal-cli neste computador.",
+  "tags": ["Signal", "mensagens", "conversas", "caixa de entrada", "signal-cli"],
+  "about": "Instale o cliente não oficial signal-cli e o Java pelo Unswitch. Leia o código QR com o celular para vincular este computador.",
+  "does": [
+    "Lista conversas recentes e lê textos da conta que você escolher.",
+    "Ignora mensagens temporárias e de visualização única. O serviço não recupera todo o histórico.",
+    "Por padrão, pede permissão a cada leitura. Os resultados podem ser enviados ao modelo escolhido e salvos nesta conversa."
+  ],
+  "examples": [
+    "Quais conversas do Signal têm mensagens recentes?",
+    "Procure planos de almoço nas minhas mensagens recentes do Signal."
+  ],
+  "adds": "Somente leitura em conversas comuns. O Unswitch não envia mensagens no Signal nem as lê em tarefas agendadas."
+}

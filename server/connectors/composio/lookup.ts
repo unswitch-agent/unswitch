@@ -33,6 +33,9 @@ const BUILT_IN_EXACT_ALIASES: Partial<Record<AppId, string[]>> = {
   "proton-mail": ["proton-mail", "proton mail", "protonmail", "proton"],
   "yahoo-mail": ["yahoo-mail", "yahoo mail", "yahoo"],
   slack: ["slack"],
+  "google-meet": ["meet", "gmeet"],
+  "microsoft-teams": ["teams", "ms teams"],
+  zoom: ["zoom meetings"],
   notion: ["notion"],
 };
 

@@ -10,6 +10,7 @@ import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { canReviewGoal, useToday, type TodayActions } from "./useToday";
 import { TodaySetup } from "./TodaySettings";
 import { GoalCard, NewGoal } from "./Goals";
+import { ItemSources } from "./ItemSources";
 import { useBriefPlayer } from "./useBriefPlayer";
 
 const time = (ts: number, locale: string) =>
@@ -89,18 +90,7 @@ function ItemCard({ item, actions, listen, reviewable }: {
           }}>{copied ? t("common.copied") : t("common.copy")}</Button>
         </div>
       </details>}
-      {item.sources.length > 0 && (
-        <details className="text-xs text-ink-3">
-          <summary className="cursor-pointer hover:text-ink">{t("today.sources")} ({item.sources.length})</summary>
-          <ul className="mt-1 divide-y divide-line">
-            {item.sources.map(source => <li key={source.id}>
-              <Link className="inline-flex max-w-full items-center gap-1 py-2 font-medium text-accent hover:underline" to={`/chat/${source.chatId}`}>
-                {source.label}<ArrowUpRight className="size-3 shrink-0" />
-              </Link>
-            </li>)}
-          </ul>
-        </details>
-      )}
+      {item.sources.length > 0 && <ItemSources item={item} />}
       {attention && !closed && reviewable && <p className="text-xs text-ink-3">{t("today.reviewHint")}</p>}
       <div className="flex flex-wrap items-center gap-2">
         {closed ? <Button size="sm" disabled={actions.busy} onClick={() => send("restore")}>{t("today.restore")}</Button> : <>
@@ -115,7 +105,7 @@ function ItemCard({ item, actions, listen, reviewable }: {
           </>}
           <Button size="sm" variant="ghost" disabled={actions.busy} onClick={() => send("dismiss")}>{t("common.dismiss")}</Button>
         </>}
-        {(closed || attention || !item.sources.length) && <Link to={`/chat/${item.chatId}`} className="px-1 py-1 text-xs font-medium text-accent hover:underline">{t("today.history")}</Link>}
+        <Link to={`/chat/${item.chatId}`} className="px-1 py-1 text-xs font-medium text-accent hover:underline">{t("today.history")}</Link>
       </div>
     </Card>
   );

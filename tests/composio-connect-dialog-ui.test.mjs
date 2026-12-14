@@ -41,18 +41,7 @@ function setupDom() {
     Object.defineProperty(globalThis, key, { configurable: true, value: window[key] });
   }
   const openedTabs = [];
-  window.open = () => {
-    const tab = {
-      opener: window,
-      closed: false,
-      location: { href: "" },
-      close() {
-        this.closed = true;
-      },
-    };
-    openedTabs.push(tab);
-    return tab;
-  };
+  window.open = (...args) => { openedTabs.push(args); return null; };
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   return { window, openedTabs };
 }
@@ -138,9 +127,10 @@ test("ConnectDialog forwards reinitiate on reconnect, shows connect-specific Com
 
   await waitFor(() => document.querySelector("[role=dialog]")?.textContent?.includes("Connect Notion in Composio"));
   const waitingDialog = document.querySelector("[role=dialog]");
-  assert.ok(waitingDialog.textContent.includes("Connect Notion in the Composio tab."));
+  assert.ok(waitingDialog.textContent.includes("Open Composio Connect to connect Notion."));
   assert.equal(waitingDialog.textContent.includes("add another"), false);
-  assert.equal(openedTabs[0]?.location.href, "https://connect.composio.dev/");
+  assert.deepEqual(openedTabs, []);
+  assert.equal(waitingDialog.querySelector("a")?.href, "https://connect.composio.dev/");
   assert.equal(connectCalls[0]?.opts?.reinitiate, false);
 
   // Clicking "I have finished" syncs and marks Notion ready.
@@ -200,6 +190,116 @@ test("ConnectDialog forwards reinitiate on reconnect, shows connect-specific Com
   await act(async () => poll());
   assert.deepEqual(sync.mock.calls.at(-1).arguments[0], { force: true, app: "notion", repair: true });
   assert.ok(dialog().textContent.includes("Notion is ready"));
+});
+
+test("Calendar and Meet require the live Composio session even if a cached connector still says live", async t => {
+  const { window, openedTabs } = setupDom();
+  const { createRoot } = await import("react-dom/client");
+  const { ConnectDialog } = await import("../src/features/connections/ConnectDialog.tsx");
+  const { useApp } = await import("../src/lib/store.ts");
+  const { api } = await import("../src/lib/api.ts");
+  const root = createRoot(document.getElementById("root"));
+  t.after(async () => {
+    await act(async () => root.unmount());
+    window.close();
+  });
+  const update = patch => act(async () => useApp.getState().set(patch));
+  const button = text => [...document.querySelectorAll("[role=dialog] button")].find(b => b.textContent.trim() === text);
+  const signIn = () => button(en["composio.signInButton"]);
+  const proceed = () => button(en["connectDialog.continueTo"].replace("{vendor}", "Google"));
+  const accountUrl = "https://connect.composio.dev/authorize?state=fixture";
+  const signInStart = t.mock.method(api, "signInStart", async providerId => ({ providerId, status: "waiting", url: accountUrl }));
+  const active = { composioConnected: true };
+  const lost = { composioConnected: false };
+  let next;
+  const connect = t.mock.method(api, "connect", async () => next.promise);
+  for (const [app, name, runtime, width, height] of [
+    ["google-calendar", "Google Calendar", lost, 1280, 800],
+    ["google-meet", "Google Meet", { ...active, composioAttention: "Session expired." }, 320, 310],
+  ]) {
+    window.innerWidth = width;
+    window.innerHeight = height;
+    const fresh = { app, name, vendor: "Google", connector: "composio", state: "needs-setup", live: true, access: "read" };
+    await update({ settings: { ...useApp.getState().settings, locale: "en" }, runtime, signIns: {},
+      connections: [fresh], connectApp: app, connectAddAnother: false });
+    await act(async () => root.render(createElement(ConnectDialog)));
+    const before = connect.mock.callCount();
+    assert.ok(signIn(), "A stale live flag must not hide account sign-in");
+    assert.equal(proceed().disabled, true);
+    await act(async () => proceed().click());
+    assert.equal(connect.mock.callCount(), before);
+    await act(async () => signIn().click());
+    assert.deepEqual(signInStart.mock.calls.at(-1).arguments, ["composio"]);
+    assert.deepEqual(openedTabs.splice(0), [[accountUrl, "_blank", "noopener,noreferrer"]]);
+    await update({ runtime: active, signIns: { composio: { providerId: "composio", status: "done" } } });
+    assert.equal(signIn(), undefined);
+    assert.equal(proceed().disabled, false);
+    next = Promise.withResolvers();
+    await act(async () => proceed().click());
+    assert.equal(connect.mock.calls.at(-1).arguments[0], app);
+    await update({ runtime: lost });
+    await act(async () => next.resolve({ redirectUrl: "https://connect.composio.dev/link/obsolete" }));
+    assert.deepEqual(openedTabs, []);
+    assert.ok(signIn());
+    assert.equal(proceed().disabled, true);
+    await update({ connectApp: null });
+    // Older runtime snapshots can omit the flag. Keep the verified ready account and its policy.
+    const ready = { ...fresh, state: "ready", accounts: [{ id: "ca_fixture_active", label: "Work", status: "active" }] };
+    await update({ connectApp: app, runtime: {}, connections: [ready] });
+    assert.ok(button(en["connections.addAnotherAccount"]));
+    assert.equal(signIn(), undefined);
+    assert.equal(useApp.getState().connections[0].access, "read");
+    await update({ connectApp: null });
+  }
+});
+
+test("returning to Calendar shares a slow account check with polling and manual confirmation, then completes", async t => {
+  const { window } = setupDom();
+  const { createRoot } = await import("react-dom/client");
+  const { ConnectDialog } = await import("../src/features/connections/ConnectDialog.tsx");
+  const { useApp } = await import("../src/lib/store.ts");
+  const { api } = await import("../src/lib/api.ts");
+  const root = createRoot(document.getElementById("root"));
+  t.after(async () => {
+    await act(async () => root.unmount());
+    window.close();
+  });
+  const fresh = { app: "google-calendar", name: "Google Calendar", vendor: "Google", connector: "composio", state: "needs-setup" };
+  const ready = { ...fresh, state: "ready", accounts: [{ id: "ca_fixture_active", label: "Work", status: "active" }] };
+  const button = text => [...document.querySelectorAll("[role=dialog] button")].find(b => b.textContent.trim() === text);
+  let poll;
+  t.mock.method(window, "setInterval", callback => { poll = callback; return 1; });
+  t.mock.method(api, "connect", async () => ({ redirectUrl: "https://connect.composio.dev/link/calendar" }));
+  const delayed = Promise.withResolvers();
+  const sync = t.mock.method(api, "syncConnections", async () => delayed.promise);
+  await act(async () => {
+    useApp.getState().set({ settings: { ...useApp.getState().settings, locale: "en" },
+      connections: [fresh], runtime: { composioConnected: true }, connectApp: fresh.app, connectAddAnother: false });
+    root.render(createElement(ConnectDialog));
+  });
+  await act(async () => button(en["connectDialog.continueTo"].replace("{vendor}", "Google")).click());
+  const refocus = () => window.dispatchEvent(new window.Event("focus"));
+  await act(async () => { refocus(); });
+  assert.equal(sync.mock.callCount(), 1);
+  await act(async () => {
+    document.dispatchEvent(new window.Event("visibilitychange"));
+    poll();
+    poll();
+    button(en["connectDialog.finished"]).click();
+  });
+  assert.equal(sync.mock.callCount(), 1, "one outstanding request per attempt");
+  assert.deepEqual(sync.mock.calls[0].arguments, [{ app: fresh.app, force: true }]);
+  await act(async () => delayed.resolve({ connections: [fresh] }));
+  assert.ok(document.body.textContent.includes(en["otherAppDialog.notConnectedYet"].replace("{name}", fresh.name)));
+  sync.mock.mockImplementation(async () => { throw new Error("Service unavailable"); });
+  await act(async () => { refocus(); });
+  assert.ok(document.body.textContent.includes(en["connectDialog.stillWaitingError"]));
+  assert.ok(!document.body.textContent.includes(en["otherAppDialog.notConnectedYet"].replace("{name}", fresh.name)));
+  sync.mock.mockImplementation(async () => ({ connections: [ready] }));
+  await act(async () => { refocus(); });
+  assert.ok(document.body.textContent.includes(en["connectDialog.titleReady"].replace("{name}", fresh.name)));
+  await act(async () => { refocus(); });
+  assert.equal(sync.mock.callCount(), 3, "stop polling when connected");
 });
 
 test("Connections repairs unavailable Sheets accounts without creating a new one and keeps Add account separate", async t => {
@@ -414,8 +514,7 @@ test("first-run setup adopts existing Composio accounts and offers repair for un
     } else {
       await click(button(dialog(), text("connectDialog.continueTo", { vendor: fresh.vendor })));
       assert.equal(connect.mock.callCount(), before + 1);
-      assert.equal(openedTabs.at(-1).closed, true);
-      assert.equal(openedTabs.at(-1).location.href, "");
+      assert.deepEqual(openedTabs, []);
       assert.equal(connect.mock.calls.at(-1).arguments[1].addAnother, false);
     }
     assert.ok(dialog().textContent.includes(primary.label));

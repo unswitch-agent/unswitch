@@ -105,7 +105,7 @@ test("A scoped mail read reaches the selected provider account and produces a gr
   const result = await session.callTool("fetch", batch, { tools: [read] });
   assert.equal(result.isError, false, result.text);
   assert.match(JSON.stringify(dispatched), /"connected_account_id":"ca_gmail_primary"/);
-  const id = /^\[source: (s_[a-f0-9]+)\]/.exec(result.text)?.[1];
+  const id = /^\[source: (s_[a-f0-9]+)\] "Recap requested"$/m.exec(result.text)?.[1];
   assert.ok(id, result.text);
   const reported = await session.callTool("report", "today_report", {
     items: [{ kind: "follow-up", title: "Recap", detail: "A recap was requested.", sourceIds: [id] }],
@@ -114,6 +114,7 @@ test("A scoped mail read reaches the selected provider account and produces a gr
   assert.equal(reported.isError, false, reported.text);
   const report = takeTodayReport(chat.id);
   assert.equal(report?.sources[0].label, "Gmail");
+  assert.deepEqual(report?.sources[0].gmail, { accountId: "primary", messageId: "msg_fixture_0001", subject: "Recap requested" });
   assert.deepEqual(report?.covered, ["gmail:primary"]);
 });
 

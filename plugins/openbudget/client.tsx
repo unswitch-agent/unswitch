@@ -1,9 +1,11 @@
 import { CircleCheck, ExternalLink, Landmark } from "lucide-react";
 import { useState } from "react";
-import { Button, Choices, Notice, Spinner } from "@/design/ui";
+import { PLUGIN_READ_POLICIES } from "@shared/consent-registry";
+import { Button, Notice, Spinner } from "@/design/ui";
+import { PluginReadPermissionsControl } from "@/features/connections/PluginReadPermissionsControl";
 import { useOAuthPolling } from "@/features/connections/useOAuthPolling";
 import { usePluginSignIn } from "@/features/skills/usePluginSignIn";
-import { usePluginStatus } from "@/features/skills/usePluginStatus";
+import { revealPluginStatus, usePluginStatus } from "@/features/skills/usePluginStatus";
 import { apiRequest } from "@/lib/api";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { registerPluginSettings } from "@/lib/pluginUi";
@@ -12,12 +14,14 @@ import type { OpenBudgetStatus } from "./types";
 
 const base = "/plugins/openbudget";
 const loadStatus = () => apiRequest<OpenBudgetStatus>("GET", base + "/status");
+const readPolicies = PLUGIN_READ_POLICIES.openbudget;
+type Update = "cancel" | "disconnect" | (typeof readPolicies)[number];
 
 function OpenBudgetSettings() {
   const t = useT();
   const plugin = useApp((s) => s.plugins.find((p) => p.id === "openbudget"));
   const enabled = plugin?.state === "ready";
-  const [busy, setBusy] = useState<"start" | "cancel" | "disconnect" | "permissions" | null>(null);
+  const [busy, setBusy] = useState<"start" | Update | null>(null);
   const [problem, setProblem] = useState<MessageKey | null>(null);
   const [authUrl, setAuthUrl] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
@@ -63,13 +67,14 @@ function OpenBudgetSettings() {
     }
   };
 
-  const update = async (action: "cancel" | "disconnect" | "permissions", readPolicy?: OpenBudgetStatus["readPolicy"]) => {
-    if (busy || (action === "permissions" && (!canRead || !readPolicy || readPolicy === status.readPolicy))) return;
+  const update = async (action: Update, policy?: OpenBudgetStatus["readPolicy"]) => {
+    const permission = action === "readPolicy" || action === "investmentReadPolicy";
+    if (busy || (permission && (!canRead || !policy || policy === status[action]))) return;
     setBusy(action);
     setProblem(null);
     try {
-      const next = action === "permissions"
-        ? await apiRequest<OpenBudgetStatus>("PATCH", base + "/permissions", { readPolicy })
+      const next = permission
+        ? await apiRequest<OpenBudgetStatus>("PATCH", base + "/permissions", { [action]: policy, readVersion: status.readVersion })
         : await apiRequest<OpenBudgetStatus>("DELETE", base + (action === "cancel" ? "/oauth/pending" : "/connection"));
       setAuthUrl(null);
       setStatus(next);
@@ -102,6 +107,7 @@ function OpenBudgetSettings() {
         <div className="space-y-1 text-[0.8125rem] leading-relaxed text-ink-2">
           <p>{t(connected ? "openbudget.manageHint" : "openbudget.setup")}</p>
           <p>{t("openbudget.limits")}</p>
+          <p>{t("openbudget.investor")}</p>
           <p>{t(connected ? "openbudget.disconnectHint" : "openbudget.trial")}</p>
           <div className="flex flex-wrap gap-x-4">
             <a className={external} href="https://www.openbudget.sh/accounts" target="_blank" rel="noopener noreferrer">
@@ -142,21 +148,20 @@ function OpenBudgetSettings() {
           </div>
         )}
       </section>
-      {error && <Notice tone="bad">{t(error)}</Notice>}
+      {error && <div ref={revealPluginStatus}><Notice tone="bad">{t(error)}</Notice></div>}
       <section className="space-y-2">
         <h3 className="text-sm font-semibold text-ink">{t("openbudget.reads")}</h3>
         <p className="text-[0.8125rem] leading-relaxed text-ink-2">{t("openbudget.readHint")}</p>
-        <Choices<OpenBudgetStatus["readPolicy"]>
-          compact
-          label={t("openbudget.reads")}
-          disabled={!!busy || !canRead}
-          value={status.readPolicy === "allow" ? "allow" : "each"}
-          options={[
-            { value: "each", label: t("connections.readPolicy.each") },
-            { value: "allow", label: t("openbudget.alwaysAllow") },
-          ]}
-          onChange={(next) => void update("permissions", next)}
-        />
+        <p className="text-[0.8125rem] leading-relaxed text-ink-2">{t("openbudget.scheduleHint")}</p>
+        {readPolicies.map((key) => (
+          <PluginReadPermissionsControl
+            key={key}
+            label={t(key === "readPolicy" ? "openbudget.bankReads" : "openbudget.investmentReads")}
+            disabled={!!busy || !canRead}
+            value={status[key]}
+            onChange={(next) => void update(key, next)}
+          />
+        ))}
       </section>
     </div>
   );

@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { CONSENT_REGISTRY, DISCLOSURE_TRUST_OWNERS } from "../shared/consent-registry.ts";
+import { CONSENT_REGISTRY, DISCLOSURE_TRUST_OWNERS, PLUGIN_READ_POLICIES } from "../shared/consent-registry.ts";
 import { checkNoPiiInRepo } from "./pii-guard.mjs";
 
 export { checkNoPiiInRepo };
@@ -85,8 +85,14 @@ export function checkConsentRegistryRevokeEndpoints(rootDir: string): OpenSource
     ...Object.entries(DISCLOSURE_TRUST_OWNERS).map(([k, v]): [string, string] => [`DISCLOSURE_TRUST_OWNERS.${k}`, v.revokeEndpoint]),
   ];
 
-  for (const [label, endpoint] of entries) {
-    if (!declared.has(endpoint)) {
+  for (const [label, template] of entries) {
+    // Plugins mount independent routers. Every participating plugin needs
+    // its own concrete revoke route, even if another plugin exposes the same path.
+    const endpoints = label === "CONSENT_REGISTRY.plugin-read-auto"
+      ? Object.keys(PLUGIN_READ_POLICIES).map(id => template.replace("/plugins/:id/", "/plugins/" + id + "/"))
+      : [template];
+    for (const endpoint of endpoints) {
+      if (declared.has(endpoint)) continue;
       violations.push({
         rule: "consent-registry-coherence",
         file: "shared/consent-registry.ts",

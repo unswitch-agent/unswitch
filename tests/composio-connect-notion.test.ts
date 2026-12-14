@@ -347,11 +347,11 @@ describe("Composio built-in app connection (Notion)", () => {
         body: JSON.stringify(payload),
       });
 
-    // 1. Structured is {} while link lives in text (previously dropped by structured ?? text).
+    // 1. A link in prose has no verified toolkit binding.
     mode = "text-only-link";
     const r1 = await connectNotion();
     assert.equal(r1.status, 200);
-    assert.deepEqual(await r1.json(), { redirectUrl: "https://connect.composio.dev/s/notion_123" });
+    assert.deepEqual(await r1.json(), { redirectUrl: "https://connect.composio.dev", viaDashboard: true });
 
     // 2. Direct Notion OAuth authorize URL calling back to Composio.
     mode = "direct-notion-oauth";

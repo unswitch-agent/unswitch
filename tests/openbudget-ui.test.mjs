@@ -5,7 +5,7 @@ import { act, createElement as el } from "react";
 import { OPENBUDGET_MANIFEST } from "../plugins/openbudget/manifest.ts";
 import { translate } from "../src/locales/index.ts";
 
-const disconnected = { connected: false, signIn: "idle", readPolicy: "each" };
+const disconnected = { connected: false, signIn: "idle", readPolicy: "each", investmentReadPolicy: "each" };
 
 async function setupUI(t) {
   const { window } = new JSDOM('<div id="root"></div>', { url: "https://fixture.example.test/skills", pretendToBeVisual: true });
@@ -52,9 +52,14 @@ test("OpenBudget Needs setup dialog exposes the registered sign-in and read cont
   assert.equal(manage?.textContent.trim(), tr("openbudget.manage"));
   const signIn = [...dialog.querySelectorAll("button")].find((b) => b.textContent.trim() === tr("openbudget.signIn"));
   assert.equal(signIn?.disabled, false);
-  const choices = [...dialog.querySelectorAll('[role="radio"]')];
-  assert.deepEqual(choices.map((x) => x.textContent.trim()), [tr("connections.readPolicy.each"), tr("openbudget.alwaysAllow")]);
-  assert.equal(choices[0].getAttribute("aria-checked"), "true");
+  const groups = [...dialog.querySelectorAll('[role="radiogroup"]')];
+  assert.deepEqual(groups.map((g) => g.getAttribute("aria-label")), [tr("openbudget.bankReads"), tr("openbudget.investmentReads")]);
+  for (const group of groups) {
+    const choices = [...group.querySelectorAll('[role="radio"]')];
+    assert.deepEqual(choices.map((x) => x.textContent.trim()), [tr("connections.readPolicy.each"), tr("connections.readPolicy.always")]);
+    assert.equal(choices[0].getAttribute("aria-checked"), "true");
+    assert.ok(choices.every((x) => x.disabled));
+  }
 });
 
 test("a newer plugin in an older tab offers to reload instead of silently dropping its settings", async (t) => {
@@ -86,11 +91,13 @@ test("OpenBudget plugin setup, browser sign-in, read policy, voice and disconnec
   const { approvalServiceName, approvalWords } = await import("../src/features/chat/approvalCopy.ts");
   const { approvalPrompt, spokenDecision } = await import("../src/features/voice/voiceApproval.ts");
   const login = "https://api.openbudget.sh/oauth/authorize?state=fixture";
-  let status, tab, authorizeUrl, pending;
-  let failLoad = false, failSave = false, blockPopup = false;
+  let status, authorizeUrl, pending;
+  let failLoad = false, failStart = false, blockPopup = false;
   const changes = [];
-  t.mock.method(window, "open", () => {
-    tab = { location: { href: "" }, close() { this.closed = true; } };
+  const opened = [];
+  const tab = { location: { href: "https://previous.example.test/" }, close() { this.closed = true; } };
+  t.mock.method(window, "open", (...args) => {
+    opened.push(args);
     return blockPopup ? null : tab;
   });
   t.mock.method(globalThis, "fetch", async (path, init) => {
@@ -100,6 +107,7 @@ test("OpenBudget plugin setup, browser sign-in, read policy, voice and disconnec
         if (failLoad) return Response.json({}, { status: 503 });
         break;
       case "POST /api/plugins/openbudget/oauth/start":
+        if (failStart) return Response.json({}, { status: 503 });
         status = { ...disconnected, signIn: "waiting" };
         if (pending) await pending.promise;
         return Response.json({ authorizeUrl });
@@ -109,8 +117,8 @@ test("OpenBudget plugin setup, browser sign-in, read policy, voice and disconnec
         status = disconnected;
         break;
       case "PATCH /api/plugins/openbudget/permissions":
-        if (failSave) return Response.json({}, { status: 409 });
         changes.push(JSON.parse(init.body));
+        if (changes.at(-1).readVersion !== status.readVersion) return Response.json({}, { status: 409 });
         status = { ...status, ...JSON.parse(init.body) };
         break;
       default:
@@ -133,7 +141,9 @@ test("OpenBudget plugin setup, browser sign-in, read policy, voice and disconnec
       button.click();
     });
     const focus = () => act(async () => { window.dispatchEvent(new window.Event("focus")); });
-    const radio = (value) => document.querySelector('[role=radio][value="' + value + '"]');
+    const radio = (group, value) => document.querySelector(`[role=radiogroup][aria-label="${tr(group)}"] [role=radio][value="${value}"]`);
+    const accounts = (value) => radio("openbudget.bankReads", value);
+    const investments = (value) => radio("openbudget.investmentReads", value);
     status = disconnected;
     failLoad = true;
     await render("available");
@@ -141,24 +151,36 @@ test("OpenBudget plugin setup, browser sign-in, read policy, voice and disconnec
     failLoad = false;
     await click("skills.details.retry");
     assert.ok(document.body.textContent.includes(tr("openbudget.addFirst")));
-    assert.equal(radio("allow").disabled, true);
+    assert.equal(accounts("allow").disabled, true);
+    assert.equal(investments("allow").disabled, true);
     await render("ready");
     assert.ok(document.body.textContent.includes(tr("openbudget.trial")));
     assert.ok(document.body.textContent.includes(tr("openbudget.limits")));
+    assert.ok(document.body.textContent.includes(tr("openbudget.investor")));
+    assert.match(tr("openbudget.investor"), /Investor/);
+    assert.ok(document.body.textContent.includes(tr("openbudget.scheduleHint")));
     assert.ok(document.querySelector('a[href="https://www.openbudget.sh/accounts"]'));
     assert.ok(document.querySelector('a[href="https://www.openbudget.sh/pricing"]'));
     assert.equal(document.querySelector("input"), null, "no API key, URL, or banking credentials in Unswitch");
 
-    authorizeUrl = "https://unrelated.example.test/authorize";
+    opened.length = 0;
+    failStart = true;
     await click("openbudget.signIn");
-    assert.equal(tab.closed, true);
-    assert.equal(tab.location.href, "");
-    assert.ok(document.body.textContent.includes(tr("connectDialog.badUrl")));
-    assert.equal(changes.at(-1), "DELETE /api/plugins/openbudget/oauth/pending");
+    assert.ok(document.body.textContent.includes(tr("connections.signInIncomplete")));
+    assert.equal(useApp.getState().voiceSuspendedByPlugin, false);
+    assert.deepEqual(opened, []);
+    failStart = false;
+    for (authorizeUrl of [undefined, "", "https://unrelated.example.test/authorize"]) {
+      await click("openbudget.signIn");
+      assert.deepEqual(opened, [], "failed or missing destinations must not open a blank tab");
+      assert.ok(document.body.textContent.includes(tr("connectDialog.badUrl")));
+      assert.equal(changes.at(-1), "DELETE /api/plugins/openbudget/oauth/pending");
+    }
 
     authorizeUrl = login;
     blockPopup = true;
     await click("openbudget.signIn");
+    assert.deepEqual(opened, [[login, "_blank", "noopener,noreferrer"]]);
     assert.equal(document.querySelector('a[href="' + login + '"]').rel, "noopener noreferrer");
     assert.equal(useApp.getState().voiceSuspendedByPlugin, true);
     await click("common.cancel");
@@ -166,28 +188,36 @@ test("OpenBudget plugin setup, browser sign-in, read policy, voice and disconnec
     assert.equal(useApp.getState().voiceSuspendedByPlugin, false);
     blockPopup = false;
     await click("openbudget.signIn");
-    assert.equal(tab.location.href, login);
-    assert.equal(tab.opener, null);
+    assert.equal(opened.length, 2);
+    assert.deepEqual(opened.at(-1), [login, "_blank", "noopener,noreferrer"]);
     status = { ...disconnected, signIn: "failed" };
     await focus();
     assert.ok(document.body.textContent.includes(tr("connections.signInIncomplete")));
     await click("openbudget.signIn");
-    status = { ...disconnected, connected: true };
+    status = { ...disconnected, connected: true, readVersion: "budget_v1" };
     await focus();
     assert.equal(useApp.getState().voiceSuspendedByPlugin, false);
     assert.ok(document.body.textContent.includes(tr("openbudget.connected")));
     assert.equal(document.querySelector('a[href="' + login + '"]'), null);
-    assert.deepEqual([...document.querySelectorAll("[role=radio]")].map((x) => x.value), ["each", "allow"]);
-    assert.equal(radio("each").getAttribute("aria-checked"), "true");
-    failSave = true;
-    await click("openbudget.alwaysAllow");
-    assert.equal(radio("each").getAttribute("aria-checked"), "true");
+    assert.equal(accounts("each").getAttribute("aria-checked"), "true");
+    assert.equal(investments("each").getAttribute("aria-checked"), "true");
+    status = { ...status, readVersion: "budget_v2" };
+    await act(async () => investments("allow").click());
+    assert.deepEqual(changes.at(-1), { investmentReadPolicy: "allow", readVersion: "budget_v1" });
+    assert.equal(investments("each").getAttribute("aria-checked"), "true");
     assert.ok(document.body.textContent.includes(tr("common.actionFailed")));
-    failSave = false;
-    await click("openbudget.alwaysAllow");
-    assert.equal(radio("allow").getAttribute("aria-checked"), "true");
-    await click("connections.readPolicy.each");
-    assert.deepEqual(changes.slice(-2), [{ readPolicy: "allow" }, { readPolicy: "each" }]);
+    await act(async () => accounts("allow").click());
+    assert.equal(accounts("allow").getAttribute("aria-checked"), "true");
+    assert.equal(investments("each").getAttribute("aria-checked"), "true");
+    await act(async () => investments("allow").click());
+    assert.equal(investments("allow").getAttribute("aria-checked"), "true");
+    await act(async () => accounts("each").click());
+    assert.equal(investments("allow").getAttribute("aria-checked"), "true");
+    await act(async () => investments("each").click());
+    assert.deepEqual(changes.slice(-4), [
+      { readPolicy: "allow", readVersion: "budget_v2" }, { investmentReadPolicy: "allow", readVersion: "budget_v2" },
+      { readPolicy: "each", readVersion: "budget_v2" }, { investmentReadPolicy: "each", readVersion: "budget_v2" },
+    ]);
 
     const part = { app: "openbudget", kind: "read", readDuration: "once", account: "Fixture account", status: "pending" };
     assert.equal(approvalServiceName(part, undefined, tr), "OpenBudget");
@@ -199,16 +229,20 @@ test("OpenBudget plugin setup, browser sign-in, read policy, voice and disconnec
 
     await click("connections.disconnect");
     assert.equal(changes.at(-1), "DELETE /api/plugins/openbudget/connection");
-    assert.equal(radio("allow").disabled, true);
+    assert.equal(accounts("allow").disabled, true);
+    assert.equal(investments("allow").disabled, true);
 
     pending = Promise.withResolvers();
+    const previousCount = opened.length;
     await click("openbudget.signIn");
+    assert.equal(opened.length, previousCount, "a pending request must not open a tab");
     assert.equal(useApp.getState().voiceSuspendedByPlugin, true);
     await act(async () => root.render(null));
     await act(async () => pending.resolve());
     pending = undefined;
-    assert.equal(tab.closed, true);
-    assert.equal(tab.location.href, "", "closed settings must not navigate a stale popup");
+    assert.equal(opened.length, previousCount, "closed settings must not open a stale sign-in page");
+    assert.equal(tab.closed, undefined);
+    assert.equal(tab.location.href, "https://previous.example.test/");
     assert.equal(useApp.getState().voiceSuspendedByPlugin, false);
   }
 });

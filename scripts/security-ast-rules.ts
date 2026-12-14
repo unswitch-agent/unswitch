@@ -65,7 +65,7 @@ const DISCLOSURE_PRECHECK_ALLOWED_IMPORTS = new Set([
 ]);
 
 const DIRECT_ERASE_HELPER_NAMES = new Set(["eraseCredentials", "eraseBlobs", "eraseDirectAccounts"]);
-const RESTRICTED_BROKER_VAULT_DELETE_RPCS = new Set(["vault.deleteSecret", "composio.signOut", "openbudget.disconnect"]);
+const RESTRICTED_BROKER_VAULT_DELETE_RPCS = new Set(["vault.deleteSecret", "composio.signOut", "openbudget.disconnect", "telegram.disconnect", "signal.disconnect"]);
 const ALLOWED_RAW_VAULT_DELETE_FILES = new Set(["server/index.ts"]);
 
 const PROTECTED_REVIEW_CAST_TYPES: Readonly<Record<string, string>> = {
@@ -79,6 +79,7 @@ const PROTECTED_APPROVAL_RAW_FIELDS = new Set([
   "disclosureTrustTarget",
   "chatGrantTarget",
   "healthReadTarget",
+  "pluginReadTarget",
   "modelDisclosureCategories",
   "modelDisclosureSensitive",
   "folderScope",
@@ -92,6 +93,7 @@ const VALID_ONE_TIME_REASONS = new Set<string>(Object.keys(ONE_TIME_ONLY_REASONS
 const REUSABLE_CONSENT_CARD_FIELDS = new Set([
   "disclosureTrustTarget",
   "healthReadTarget",
+  "pluginReadTarget",
   "chatGrantTarget",
   "webPermission",
   "folderPermission",

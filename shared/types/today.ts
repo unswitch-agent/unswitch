@@ -42,10 +42,17 @@ export interface TodayScope {
   action?: TodayAction;
 }
 
+export interface GmailMessageCitation {
+  messageId: string;
+  rfc822MessageId?: string;
+  subject?: string;
+}
+
 export interface TodaySource {
   id: string;
   label: string;
   chatId: string;
+  gmail?: GmailMessageCitation & { accountId: string };
 }
 
 export type TodayItemKind = "brief" | "decision" | "meeting" | "follow-up" | "completed" | "attention";

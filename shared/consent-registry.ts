@@ -26,6 +26,21 @@ export interface ChatGrantTarget {
   account?: string;
 }
 
+/** Private read scopes owned by plugin settings. Each scope needs a matching revocation control. */
+export const PLUGIN_READ_POLICIES = {
+  signal: ["readPolicy"],
+  telegram: ["readPolicy"],
+  openbudget: ["readPolicy", "investmentReadPolicy"],
+} as const;
+
+export type ReadPolicyPlugin = keyof typeof PLUGIN_READ_POLICIES;
+export type PluginReadPolicyKey = (typeof PLUGIN_READ_POLICIES)[ReadPolicyPlugin][number];
+export interface PluginReadTarget {
+  pluginId: ReadPolicyPlugin;
+  policyKey: PluginReadPolicyKey;
+  label: string;
+}
+
 /**
  * Discriminated union of the at-most-one reusable permission offer presented on an `ApprovalPart`.
  * Makes competing remember mechanisms unrepresentable simultaneously across server, text, and voice UI.
@@ -38,6 +53,7 @@ export type RememberOffer =
   | { kind: "web-scope"; primary: WebPermission; alternatives: WebPermission[] }
   | { kind: "folder-write"; path: string; scheduled: boolean }
   | { kind: "other-app-chat"; target: ChatGrantTarget }
+  | { kind: "plugin-read-auto"; target: PluginReadTarget }
   | { kind: "health-read-auto"; target: HealthReadTarget }
   | { kind: "model-disclosure"; scope: "sensitive" | ModelDisclosureCategory[] };
 
@@ -55,6 +71,7 @@ export const REMEMBER_OFFER_UI = {
   "web-scope": { control: "radios", voiceClickAllowed: true, voiceSpeechAllowed: false },
   "folder-write": { control: "checkbox", voiceClickAllowed: true, voiceSpeechAllowed: false },
   "other-app-chat": { control: "checkbox", voiceClickAllowed: true, voiceSpeechAllowed: false },
+  "plugin-read-auto": { control: "checkbox", voiceClickAllowed: true, voiceSpeechAllowed: false },
   "health-read-auto": { control: "checkbox", voiceClickAllowed: true, voiceSpeechAllowed: false },
   "model-disclosure": { control: "secondary-button", voiceClickAllowed: true, voiceSpeechAllowed: false },
 } as const satisfies Record<RememberOffer["kind"], RememberOfferUiSpec>;
@@ -221,6 +238,15 @@ export const CONSENT_REGISTRY = {
     settingsOwnerFile: "server/connectors/health-consent.ts",
     settingsUiControlId: "connections.health.chatPermissions",
     revokeEndpoint: "DELETE /api/connections/health/:provider/permissions/:chatId",
+  },
+  "plugin-read-auto": {
+    scope: "permanent",
+    voiceSpeechCanGrant: false,
+    scheduledBehavior: "reuses-grant",
+    scheduledNote: "Messaging plugins cannot run on a schedule. OpenBudget still requires separate scheduled access.",
+    settingsOwnerFile: "server/connectors/plugin-consent.ts",
+    settingsUiControlId: "plugins.readPolicy",
+    revokeEndpoint: "PATCH /api/plugins/:id/permissions",
   },
   "health-read-auto": {
     scope: "permanent",

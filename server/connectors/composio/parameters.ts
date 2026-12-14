@@ -4,6 +4,37 @@ import { matchesType, type Shapes } from "./field-shapes.ts";
 
 type FieldType = "strings" | "string" | "boolean" | "integer" | "array" | "object";
 export const hostedParameterContracts: Record<string, Partial<Record<FieldType, string>>> = {
+  // Composio toolkits googlemeet 20261125_00, microsoft_teams 20261211_00 and zoom 20261210_00.
+  // Only the fields below carry a verified effect. Expanded permissions and settings require separate review.
+  GOOGLEMEET_GET_MEET: { string: "space_name" },
+  GOOGLEMEET_LIST_CONFERENCE_RECORDS: { string: "filter page_token", integer: "page_size" },
+  GOOGLEMEET_GET_CONFERENCE_RECORD_BY_NAME: { string: "name" },
+  GOOGLEMEET_LIST_PARTICIPANTS: { string: "parent filter page_token", integer: "page_size" },
+  GOOGLEMEET_LIST_RECORDINGS: { string: "parent page_token", integer: "page_size" },
+  GOOGLEMEET_GET_TRANSCRIPTS_BY_CONFERENCE_RECORD_ID: { string: "conference_record_id page_token", integer: "page_size" },
+  GOOGLEMEET_LIST_TRANSCRIPT_ENTRIES: { string: "conference_record_id transcript_id page_token", integer: "page_size" },
+  GOOGLEMEET_CREATE_MEET: { object: "config" },
+  MICROSOFT_TEAMS_SEARCH_MESSAGES: { string: "query region", integer: "size from_index", boolean: "enable_top_results" },
+  MICROSOFT_TEAMS_CHATS_GET_ALL_CHATS: { string: "user_id filter page_token", integer: "top limit", strings: "select" },
+  MICROSOFT_TEAMS_LIST_USER_CHAT_MESSAGES: { string: "user_id chat_id filter orderby page_token", integer: "top limit" },
+  MICROSOFT_TEAMS_GET_CHAT_MESSAGE: { string: "chat_id message_id" },
+  MICROSOFT_TEAMS_LIST_USER_JOINED_TEAMS: { string: "user_id page_token" },
+  MICROSOFT_TEAMS_TEAMS_LIST_CHANNELS: { string: "team_id filter select page_token", boolean: "include_shared_channels" },
+  MICROSOFT_TEAMS_TEAMS_LIST_CHANNEL_MESSAGES: { string: "team_id channel_id expand page_token", integer: "top" },
+  MICROSOFT_TEAMS_GET_CHANNEL_MESSAGE: { string: "team_id channel_id message_id" },
+  MICROSOFT_TEAMS_LIST_MESSAGE_REPLIES: { string: "team_id channel_id message_id expand filter search select orderby page_token", integer: "top skip", boolean: "count" },
+  MICROSOFT_TEAMS_GET_ONLINE_MEETING: { string: "user_id meeting_id", strings: "expand select" },
+  MICROSOFT_TEAMS_LIST_ONLINE_MEETINGS: { string: "user_id filter expand search select orderby page_token", integer: "top skip", boolean: "count" },
+  MICROSOFT_TEAMS_TEAMS_POST_CHAT_MESSAGE: { string: "chat_id content content_type subject locale importance" },
+  MICROSOFT_TEAMS_TEAMS_POST_CHANNEL_MESSAGE: { string: "team_id channel_id content content_type subject summary locale importance" },
+  MICROSOFT_TEAMS_POST_MESSAGE_REPLY: { string: "team_id channel_id message_id content content_type subject summary locale importance" },
+  MICROSOFT_TEAMS_CREATE_MEETING: { string: "user_id subject start_date_time end_date_time", boolean: "record_automatically" },
+  ZOOM_LIST_MEETINGS: { string: "user_id from to type timezone next_page_token", integer: "page_size page_number" },
+  ZOOM_GET_A_MEETING: { string: "meeting_id occurrence_id", boolean: "show_previous_occurrences" },
+  ZOOM_GET_PAST_MEETING_PARTICIPANTS: { string: "meeting_id next_page_token", integer: "page_size" },
+  ZOOM_LIST_ALL_RECORDINGS: { string: "user_id from to mc trash_type next_page_token", integer: "page_size meeting_id", boolean: "trash" },
+  ZOOM_CREATE_A_MEETING: { string: "user_id topic agenda start_time timezone settings__auto__recording", integer: "type duration",
+    boolean: "settings__waiting__room settings__join__before__host settings__use__pmi" },
   GMAIL_FETCH_EMAILS: { string: "query user_id page_token q", boolean: "verbose ids_only include_payload include_spam_trash", strings: "label_ids", integer: "max_results" },
   GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID: { string: "format user_id message_id" },
   GMAIL_GET_ATTACHMENT: { string: "user_id file_name message_id attachment_id" },
@@ -143,6 +174,7 @@ export function notionPropertyEffect(properties: unknown) {
 }
 
 const shapes: Shapes = {
+  MeetConfig: { accessType: "string", entryPointAccess: "string" },
   NotionFilter: { property: "string", timestamp: "string", and: "NotionFilter[]", or: "NotionFilter[]",
     checkbox: "Checkbox", date: "DateFilter", created_time: "DateFilter", last_edited_time: "DateFilter",
     number: "NumberFilter", unique_id: "NumberFilter", title: "TextFilter", rich_text: "TextFilter",
@@ -186,6 +218,7 @@ const shapes: Shapes = {
   WriteControl: { requiredRevisionId: "string" },
 };
 const compound: Shapes = {
+  GOOGLEMEET_CREATE_MEET: { config: "MeetConfig" },
   OUTLOOK_GET_SCHEDULE: { startTime: "Time", endTime: "Time" },
   GOOGLECALENDAR_FREE_BUSY_QUERY: { items: "(string|CalendarId)[]" }, GOOGLECALENDAR_FIND_FREE_SLOTS: { items: "(string|CalendarId)[]" },
   GOOGLECALENDAR_CREATE_EVENT: { attendees: "(string|Guest)[]", extended_properties: "Extended",

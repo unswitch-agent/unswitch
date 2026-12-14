@@ -59,7 +59,7 @@ export function todayReportTool(userId: string): ToolSpec {
     name: "today_report", scheduledConnector: "today",
     label: t("todayTool.report"), running: () => t("todayTool.report"),
     readsPrivateData: false, readsUntrustedExternal: false,
-    description: "Call exactly once at the end. Report only verified updates in the user's language. Cite the source tags for each item. Meetings need dueAt. Use items: [] if there are no new sourced items. Only for a goal, also include progress, completedSteps and outcome. Report completed only if every step and assigned action succeeded.",
+    description: "Call exactly once at the end. Report verified updates in the user's language, most important first. One topic per item. Its title, detail and optional draft must refer to the same cited records. Separate unrelated emails. Meetings need dueAt. Use items: [] if there are no new sourced items. Only for a goal, also include progress, completedSteps and outcome. Report completed only if every step and assigned action succeeded.",
     parameters: reportParameters,
     run: (raw: unknown, ctx) => {
       const state = user(userId);

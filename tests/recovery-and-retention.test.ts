@@ -3,7 +3,7 @@ import { linkSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { registerBuiltInPlugins } from "../plugins/index.ts";
-import { CONSENT_REGISTRY, DISCLOSURE_TRUST_OWNERS } from "../shared/consent-registry.ts";
+import { CONSENT_REGISTRY, DISCLOSURE_TRUST_OWNERS, PLUGIN_READ_POLICIES } from "../shared/consent-registry.ts";
 import { onRunCompleted, retry, stopRun } from "../server/engine/run.ts";
 import { clearRuntimeLogs } from "../server/store/private.ts";
 import { allPlugins } from "../server/core/plugins.ts";
@@ -19,7 +19,14 @@ test("consent route test checks revocation against the composed production route
   const registered = new Set(createRuntimeApp().routes.map(r => `${r.method} ${r.path}`));
   const entries = [...Object.values(CONSENT_REGISTRY), ...Object.values(DISCLOSURE_TRUST_OWNERS)];
   assert.ok(entries.length && registered.size);
-  for (const entry of entries) assert.ok(registered.has(entry.revokeEndpoint), entry.revokeEndpoint);
+  for (const entry of entries) {
+    if (entry === CONSENT_REGISTRY["plugin-read-auto"]) {
+      assert.equal(entry.revokeEndpoint, "PATCH /api/plugins/:id/permissions");
+      for (const id of Object.keys(PLUGIN_READ_POLICIES)) {
+        assert.ok(registered.has(`PATCH /api/plugins/${id}/permissions`), id);
+      }
+    } else assert.ok(registered.has(entry.revokeEndpoint), entry.revokeEndpoint);
+  }
 });
 
 test("cron advances on the actual timeline across both DST transitions", () => {

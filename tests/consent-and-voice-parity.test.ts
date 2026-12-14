@@ -10,6 +10,7 @@ import {
 } from "../shared/consent-registry.ts";
 import type { ApprovalPart, Chat, ChatMessage } from "../shared/types.ts";
 import { _setBrokerClientForTest } from "../server/broker/client.ts";
+import { pluginReadPolicy, reviewPluginRead, setPluginReadPolicy } from "../server/connectors/plugin-consent.ts";
 import { registerDesktopReadConsentHooks } from "../server/connectors/health-consent.ts";
 import { connectionRoutes } from "../server/routes/connections.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
@@ -51,7 +52,7 @@ describe("Server & shared consent registry, voice reply details, Desktop Full Co
     }
   });
 
-  it("derives all 9 RememberOffer variants accurately from ApprovalPart payloads", () => {
+  it("derives all RememberOffer variants accurately from ApprovalPart payloads", () => {
     const samples: Record<RememberOffer["kind"], ApprovalPart> = {
       standing: {
         type: "approval",
@@ -151,6 +152,20 @@ describe("Server & shared consent registry, voice reply details, Desktop Full Co
         remember: {
           kind: "health-read-auto",
           target: { provider: "garmin", label: "Garmin Connect" },
+        },
+      },
+      "plugin-read-auto": {
+        type: "approval",
+        id: "p-plugin",
+        app: "telegram",
+        kind: "read",
+        title: "Read Telegram messages?",
+        fields: [],
+        canAlways: true,
+        status: "pending",
+        remember: {
+          kind: "plugin-read-auto",
+          target: { pluginId: "telegram", policyKey: "readPolicy", label: "Telegram" },
         },
       },
       "model-disclosure": {
@@ -306,6 +321,48 @@ describe("Server & shared consent registry, voice reply details, Desktop Full Co
     assert.equal(promptRes.status, 204);
     assert.equal(promptRes.headers.get("X-Voice-Provider"), "device");
     assert.equal(promptRes.headers.get("X-Voice-Fallback-Reason"), null);
+  });
+
+  it("lists and revokes each messaging grant separately without disclosing enrollment or account identifiers", async (t) => {
+    const uid = LOCAL_USER;
+    resetUser(uid);
+    t.after(() => resetUser(uid));
+    const state = user(uid);
+    const chat = makeChat("messaging");
+    state.chats.push(chat);
+    const ctx = { userId: uid, chatId: chat.id, chatTitle: chat.title, memoryAllowed: false, projectId: null };
+    const read = (id: "signal" | "telegram") => reviewPluginRead(ctx, id, { title: "Read messages", fields: [] });
+    state.pluginSettings.signal = { accountId: "fixture-account" };
+    state.pluginSettings.telegram = { enrollment: "fixture-bot", readSince: 123 };
+    for (const id of ["signal", "telegram"] as const) {
+      setPluginReadPolicy(uid, id, "chat");
+      const review = read(id);
+      assert.ok(review.outcome === "ask" && review.chatGrant);
+      (chat.readGrants ??= []).push(review.chatGrant);
+      assert.equal(read(id).outcome, "allow");
+    }
+    const path = "/connections/chat-reads";
+    const list = async () => (await (await connectionRoutes.request(path)).json()).connectorReads;
+    const grants = await list();
+    assert.equal(grants.length, 2);
+    assert.doesNotMatch(JSON.stringify(grants), /fixture-account|fixture-bot/);
+    const revoke = async (grantKey: string) => (await connectionRoutes.request(path, {
+      method: "DELETE", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ kind: "connector", chatId: chat.id, grantKey }),
+    })).json();
+    assert.deepEqual(await revoke(grants[1].grantKey), { ok: true });
+    assert.equal(read("telegram").outcome, "ask");
+    assert.equal(read("signal").outcome, "allow");
+    assert.deepEqual(await list(), [grants[0]]);
+    state.pluginSettings.signal.accountId = "replacement-account";
+    assert.equal(pluginReadPolicy(uid, "signal"), "each");
+    assert.equal(read("signal").outcome, "ask");
+    assert.deepEqual(await list(), []);
+    setPluginReadPolicy(uid, "telegram", "allow");
+    state.pluginSettings.telegram.readSince = 456;
+    assert.equal(pluginReadPolicy(uid, "telegram"), "each");
+    assert.equal(read("telegram").outcome, "ask");
+    assert.throws(() => setPluginReadPolicy(uid, "telegram", "allow", "investmentReadPolicy"));
   });
 
   it("lists and revokes Desktop Full Control grants via /connections/chat-reads", async (t) => {

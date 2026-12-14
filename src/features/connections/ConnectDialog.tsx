@@ -1,13 +1,14 @@
 import { SignInProgress } from "./SignInProgress";
 import { EnableConnectionDialog } from "./EnableConnectionDialog";
-import type { Connection } from "@shared/types";
+import { isComposioSignInUrl, matchDirectProviderOAuth } from "@shared/composio-signin";
+import { isDirectApp, type Connection } from "@shared/types";
 import { ArrowRight, CircleCheck, ExternalLink, Plus, RefreshCw, ShieldCheck, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { AppIcon } from "@/design/icons";
 import { Button, Field, LinkButton, Modal, Notice, Spinner, TextInput } from "@/design/ui";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
-import { openBlankTab, safeExternalUrl } from "@/lib/safeUrl";
+import { openSignInTab, safeExternalUrl } from "@/lib/safeUrl";
 import { STORAGE_KEYS } from "@/lib/storage";
 import { useApp } from "@/lib/store";
 import { ComposioAccount } from "./ComposioAccount";
@@ -21,7 +22,7 @@ export function ConnectDialog() {
   const connections = useApp((s) => s.connections);
   const conn = app ? connections.find((c) => c.app === app) : undefined;
   if (!app || !conn) return null;
-  if (conn.connector === "direct") {
+  if (isDirectApp(conn.app)) {
     return <DirectConnectFlow key={`${app}:${addAnother ? "add" : "base"}`} conn={conn} addAnother={addAnother} />;
   }
   return <ConnectFlow key={`${app}:${addAnother ? "add" : "base"}`} conn={conn} addAnother={addAnother} />;
@@ -44,41 +45,42 @@ function initialMode(conn: Connection, addAnother: boolean): Mode {
 function ConnectFlow({ conn, addAnother }: { conn: Connection; addAnother: boolean }) {
   const t = useT();
   const aliasId = useId();
-  const composioConnected = useApp((s) => Boolean(s.runtime?.composioConnected));
+  // Runtime auth can expire while a previously verified connector is still cached.
+  const signedIn = useApp((s) => !s.runtime?.composioAttention && (s.runtime?.composioConnected ?? (conn.live === true)));
   const [mode, setMode] = useState<Mode>(() => initialMode(conn, addAnother));
   const [step, setStep] = useState<Step>(() => (mode === "already" ? "done" : "intro"));
   const repairing = mode === "repair";
   const pendingAccountMessage = repairing
     ? t("connectDialog.repairPending")
-    : t("connectDialog.noNewAccountYet", { name: conn.name });
+    : mode === "add-another"
+      ? t("connectDialog.noNewAccountYet", { name: conn.name })
+      : t("otherAppDialog.notConnectedYet", { name: conn.name });
   const [alias, setAlias] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [resumes, setResumes] = useState(false);
   const [signInUrl, setSignInUrl] = useState<string | null>(null);
   const [viaDashboard, setViaDashboard] = useState(false);
-  const [tabBlocked, setTabBlocked] = useState(false);
   const [checkFailed, setCheckFailed] = useState(false);
   const [accountPending, setAccountPending] = useState(false);
   const [checking, setChecking] = useState(false);
-  const alive = useRef(true);
+  const attempt = useRef<{ check?: Promise<Connection | undefined> } | null>(null);
 
   const initialActive = activeAccountsOf(conn);
   const initialActiveCount = useRef(initialActive.length);
   const initialAccountKeys = useRef(new Set(initialActive.map((a) => a.composioId ?? a.id)));
 
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
+  useEffect(() => () => { attempt.current = null; }, []);
 
-  const close = () => useApp.getState().set({ connectApp: null, connectAddAnother: false });
+  const close = () => {
+    attempt.current = null;
+    useApp.getState().set({ connectApp: null, connectAddAnother: false });
+  };
   const chatIsWaiting = () => useApp.getState().chats.some((c) => c.waiting === "connection");
 
   const activeAccounts = activeAccountsOf(conn);
   const unavailable = unavailableHostedAccounts(conn);
   const signInComplete = useCallback((c: Connection) => {
+    if (c.state === "disabled") return activeAccountsOf(c).length > 0;
     if (c.state !== "ready") return false;
     // Repair can restore the original identity or clear a stale inactive row.
     // Only an explicit Add account request requires a new active identity.
@@ -98,37 +100,54 @@ function ConnectFlow({ conn, addAnother }: { conn: Connection; addAnother: boole
     setError(null);
     setSignInUrl(null);
     setViaDashboard(false);
-    setTabBlocked(false);
     setCheckFailed(false);
     setAccountPending(false);
   };
 
-  const check = async (force = false): Promise<Connection | undefined> => {
-    try {
-      const { connections } = await api.syncConnections({ force, app: conn.app, ...(repairing ? { repair: true } : {}) });
-      if (!alive.current) return undefined;
-      useApp.getState().set({ connections });
-      setCheckFailed(false);
-      return connections.find((c) => c.app === conn.app);
-    } catch {
-      if (alive.current) setCheckFailed(true);
-      return undefined;
-    }
+  // Browser focus, the timer and manual confirmation can all fire together.
+  // The server serializes these checks, so join the current one instead of queuing more.
+  const check = () => {
+    const current = attempt.current;
+    if (!current) return;
+    current.check ??= api.syncConnections({ force: true, app: conn.app, ...(repairing ? { repair: true } : {}) })
+      .then(({ connections }) => {
+        if (attempt.current !== current) return;
+        useApp.getState().set({ connections });
+        setCheckFailed(false);
+        return connections.find((c) => c.app === conn.app);
+      })
+      .catch(() => {
+        if (attempt.current === current) {
+          setAccountPending(false);
+          setCheckFailed(true);
+        }
+        return undefined;
+      })
+      .finally(() => { current.check = undefined; });
+    return current.check;
   };
 
   useOAuthPolling({
-    active: step === "waiting",
+    active: signedIn && step === "waiting",
     intervalMs: POLL_MS,
     timeoutMs: GIVE_UP_MS,
-    onPoll: () => check(true),
+    pollOnFocus: true,
+    onPoll: check,
     onTimeout: () => {
+      attempt.current = null;
       setError(t("connectDialog.timeout"));
       setStep("error");
     },
   });
 
   useEffect(() => {
-    if (step === "intro" && mode === "connect" && conn.state !== "needs-setup") {
+    if (!signedIn) {
+      attempt.current = null;
+      setStep("intro");
+      setSignInUrl(null);
+      return;
+    }
+    if (step === "intro" && (mode === "connect" || mode === "already")) {
       // Discovery can finish while the initial Connect dialog is already open.
       if (conn.state === "ready") {
         setMode("already");
@@ -137,20 +156,24 @@ function ConnectFlow({ conn, addAnother }: { conn: Connection; addAnother: boole
         setMode(initialMode(conn, false));
       }
     } else if (step === "waiting" && signInComplete(conn)) {
+      attempt.current = null;
       setAccountPending(false);
+      if (conn.state === "disabled") setMode("enable");
       setStep("done");
     }
-  }, [step, mode, conn, signInComplete]);
+  }, [step, mode, conn, signInComplete, signedIn]);
 
   const startSignIn = () => {
+    if (!signedIn) return;
+    const current = {};
+    attempt.current = current;
+    setChecking(false);
     setResumes(chatIsWaiting());
     setError(null);
     setSignInUrl(null);
     setViaDashboard(false);
-    setTabBlocked(false);
     setCheckFailed(false);
     setAccountPending(false);
-    const tab = openBlankTab();
     setStep("checking");
     void api
       .connect(conn.app, {
@@ -160,30 +183,31 @@ function ConnectFlow({ conn, addAnother }: { conn: Connection; addAnother: boole
         alias: alias.trim() || undefined,
       })
       .then((reply) => {
-        if (!alive.current) {
-          tab?.close();
-          return;
-        }
-        if (!reply.redirectUrl || (repairing && reply.connection && signInComplete(reply.connection))) {
-          tab?.close();
-          if (reply.connection) {
-            useApp.getState().set({
-              connections: useApp.getState().connections.map((c) => (c.app === reply.connection!.app ? reply.connection! : c)),
-            });
-          }
-          if ((repairing || mode === "add-another") && (!reply.connection || !signInComplete(reply.connection))) {
-            setError(pendingAccountMessage);
+        if (attempt.current !== current || useApp.getState().connectApp !== conn.app) return;
+        const connected = reply.connection;
+        if (connected && connected.app !== conn.app) throw new Error(t("connectDialog.badUrl"));
+        if (!reply.redirectUrl || (repairing && connected && signInComplete(connected))) {
+          if (!connected) throw new Error(t("connectDialog.openError"));
+          useApp.getState().set({
+            connections: useApp.getState().connections.map((c) => (c.app === conn.app ? connected : c)),
+          });
+          if (!signInComplete(connected)) {
+            setError(repairing || mode === "add-another" ? pendingAccountMessage : t("connectDialog.openError"));
             setStep("error");
             return;
           }
+          if (connected.state === "disabled") setMode("enable");
           setStep("done");
           return;
         }
         const target = safeExternalUrl(reply.redirectUrl);
-        if (!target) {
-          tab?.close();
-          throw new Error(t("connectDialog.badUrl"));
-        }
+        if (!target) throw new Error(t("connectDialog.badUrl"));
+        // Validate the same destination for the popup and the manual fallback link.
+        const url = new URL(target);
+        const allowed = reply.viaDashboard
+          ? url.href === "https://connect.composio.dev/"
+          : isComposioSignInUrl(url, true, conn.app) || matchDirectProviderOAuth(url, conn.app);
+        if (!allowed) throw new Error(t("connectDialog.badUrl"));
         setSignInUrl(target);
         setViaDashboard(Boolean(reply.viaDashboard));
         try {
@@ -191,25 +215,25 @@ function ConnectFlow({ conn, addAnother }: { conn: Connection; addAnother: boole
         } catch {
           // Ignore storage unavailability in restricted contexts.
         }
-        if (tab && !tab.closed) tab.location.href = target;
-        else setTabBlocked(true);
         setStep("waiting");
+        if (!reply.viaDashboard) openSignInTab(target);
       })
       .catch((err: unknown) => {
-        tab?.close();
-        if (!alive.current) return;
+        if (attempt.current !== current) return;
         setError(err instanceof Error ? err.message : t("connectDialog.openError"));
         setStep("error");
       });
   };
 
   const checkNow = async () => {
+    const current = attempt.current;
+    if (!current) return;
     setChecking(true);
     setAccountPending(false);
-    const latest = await check(true);
-    if (!alive.current) return;
+    const latest = await check();
+    if (attempt.current !== current) return;
     setChecking(false);
-    if ((repairing || mode === "add-another") && latest && !signInComplete(latest)) {
+    if (latest && !signInComplete(latest)) {
       setAccountPending(true);
     }
   };
@@ -223,7 +247,6 @@ function ConnectFlow({ conn, addAnother }: { conn: Connection; addAnother: boole
   }
 
   const verb = mode === "reconnect" || repairing ? t("connections.reconnect") : t("connections.connect");
-  const signedIn = composioConnected || conn.live === true;
   const dashboardTitle = repairing
     ? t("otherAppDialog.reconnect")
     : mode === "add-another"
@@ -232,8 +255,8 @@ function ConnectFlow({ conn, addAnother }: { conn: Connection; addAnother: boole
   const dashboardPrompt = repairing
     ? pendingAccountMessage
     : mode === "add-another"
-      ? t(tabBlocked ? "connectDialog.dashboardPrompt" : "connectDialog.dashboardFinishInTab", { name: conn.name })
-      : t(tabBlocked ? "connectDialog.dashboardConnectPrompt" : "connectDialog.dashboardConnectFinishInTab", { name: conn.name });
+      ? t("connectDialog.dashboardPrompt", { name: conn.name })
+      : t("connectDialog.dashboardConnectPrompt", { name: conn.name });
 
   const title =
     step === "intro"
@@ -300,7 +323,7 @@ function ConnectFlow({ conn, addAnother }: { conn: Connection; addAnother: boole
     ) : undefined;
 
   return (
-    <Modal open onOpenChange={onOpenChange} title={title} description={step === "intro" ? t(`connections.description.${conn.app}`) : undefined} footer={footer}>
+    <Modal open onOpenChange={onOpenChange} title={title} description={step === "intro" ? t(`connections.description.${conn.app}`) : undefined} scrollDescription footer={footer}>
       {step === "intro" && (
         <div className="space-y-5">
           {!signedIn && <ComposioAccount compact />}
@@ -350,11 +373,7 @@ function ConnectFlow({ conn, addAnother }: { conn: Connection; addAnother: boole
         <div className="flex flex-col items-center py-6 text-center" role="status" aria-live="polite">
           <AppIcon app={conn.app} size="lg" />
           <p className="mt-4 font-medium text-ink">
-            {viaDashboard
-              ? dashboardPrompt
-              : tabBlocked
-                ? t("connectDialog.openPagePrompt", { vendor: conn.vendor })
-                : t("connectDialog.finishInTab")}
+            {viaDashboard ? dashboardPrompt : t("connectDialog.openPagePrompt", { vendor: conn.vendor })}
           </p>
           <p className="mt-1 max-w-sm text-sm text-ink-2">
             {viaDashboard && !repairing
@@ -366,8 +385,6 @@ function ConnectFlow({ conn, addAnother }: { conn: Connection; addAnother: boole
           <SignInProgress
             signInUrl={signInUrl}
             viaDashboard={viaDashboard}
-            tabBlocked={tabBlocked}
-            onOpened={() => setTabBlocked(false)}
             checkFailed={checkFailed}
             vendor={conn.vendor}
           />

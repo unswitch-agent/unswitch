@@ -1,8 +1,8 @@
 import { useEffect, useRef } from "react";
-import { openBlankTab, safeExternalUrl } from "@/lib/safeUrl";
+import { openSignInTab, safeExternalUrl } from "@/lib/safeUrl";
 import { useApp } from "@/lib/store";
 
-/** Suspend voice during external sign-in and never navigate a popup for a stale plugin. */
+/** Suspend voice during sign-in and open only a verified destination for the current attempt. */
 export function usePluginSignIn(enabled: boolean, authorizing: boolean) {
   const attempt = useRef(0);
   useEffect(() => () => { attempt.current++; }, [enabled]);
@@ -15,23 +15,11 @@ export function usePluginSignIn(enabled: boolean, authorizing: boolean) {
   return async (origin: string, start: () => Promise<{ authorizeUrl: string }>) => {
     if (!enabled) return;
     const request = ++attempt.current;
-    const tab = openBlankTab();
-    try {
-      const { authorizeUrl } = await start();
-      if (request !== attempt.current) {
-        tab?.close();
-        return;
-      }
-      const url = safeExternalUrl(authorizeUrl);
-      if (!url || new URL(url).origin !== origin) {
-        tab?.close();
-        return { invalid: true } as const;
-      }
-      if (tab && !tab.closed) tab.location.href = url;
-      return { url } as const;
-    } catch (error) {
-      tab?.close();
-      throw error;
-    }
+    const { authorizeUrl } = await start();
+    if (request !== attempt.current) return;
+    const url = safeExternalUrl(authorizeUrl);
+    if (!url || new URL(url).origin !== origin) return { invalid: true } as const;
+    openSignInTab(url);
+    return { url } as const;
   };
 }

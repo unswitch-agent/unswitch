@@ -1,6 +1,6 @@
 import { BRAND, brandCopy, type Locale } from "@shared/brand";
 import type { ArtifactKind, SourceId } from "@shared/types";
-import { Activity, AudioLines, BarChart3, Brain, Calendar, CalendarClock, Cloud, FileText, FolderOpen, Globe, HardDrive, Hash, HeartPulse, Inbox, Landmark, Mail, Mic, Monitor, Music, NotebookPen, NotebookText, Plug, Presentation, Server, Shield, Sun, Table } from "lucide-react";
+import { Activity, AudioLines, BarChart3, Brain, Calendar, CalendarClock, Cloud, FileText, FolderOpen, Globe, HardDrive, Hash, HeartPulse, Inbox, Landmark, Mail, MessageCircle, Mic, Monitor, Music, NotebookPen, NotebookText, Plug, Presentation, Send, Server, Shield, Sun, Table, UsersRound, Video } from "lucide-react";
 import type { CSSProperties } from "react";
 import { type MessageKey, t, useLocale } from "@/lib/i18n";
 import { cn } from "./ui";
@@ -20,6 +20,11 @@ const APP: Record<SourceId, { icon: typeof Mail; hue: string }> = {
   "google-sheets": { icon: Table, hue: "#2a7a4c" },
   "google-slides": { icon: Presentation, hue: "#b06a12" },
   "google-drive": { icon: HardDrive, hue: "#2a7a4c" },
+  "google-meet": { icon: Video, hue: "#18885b" },
+  "microsoft-teams": { icon: UsersRound, hue: "#5956bc" },
+  zoom: { icon: Video, hue: "#2868ec" },
+  signal: { icon: MessageCircle, hue: "#2c62e2" },
+  telegram: { icon: Send, hue: "#168cc9" },
   slack: { icon: Hash, hue: "#7b3f86" },
   notion: { icon: NotebookText, hue: "#5d574e" },
   outlook: { icon: Inbox, hue: "#1c7396" },

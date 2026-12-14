@@ -176,7 +176,7 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
   function display(part, final) {
     const parts = final ? [{ ...part, status: decisions.at(-1)?.decision === "deny" ? "denied" : "approved" }, { type: "text", id: "done", text: final }] : [part];
     state.set({ chats: [{ ...chat, running: !final }], messages: { [chatId]: [
-      { id: ["web", "schedules", "model-provider", "google-calendar"].includes(part.app) ? "reply-" + part.id : part.id === "first" ? "reply-en" : "reply-pt", chatId, role: "assistant", status: final ? "done" : "streaming", parts },
+      { id: ["web", "schedules", "model-provider", "google-calendar", "telegram", "signal"].includes(part.app) ? "reply-" + part.id : part.id === "first" ? "reply-en" : "reply-pt", chatId, role: "assistant", status: final ? "done" : "streaming", parts },
     ] } });
   }
   const card = { type: "approval", id: "first", kind: "send", status: "pending", app: "gmail", title: "Send the draft",
@@ -350,6 +350,34 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
     await waitFor(() => decisions.at(-1)?.partId === task.id);
     assert.deepEqual(decisions.at(-1), { id: chatId, partId: task.id, decision: "approve", via: "voice" });
     await act(async () => display(task, final));
+    await waitFor(() => spoken.includes(final));
+    assert.equal(useApp.getState().voiceFor, chatId);
+  }
+  // Spoken replies resolve the visible read request only, even with the permanent option checked.
+  for (const [locale, name, readDuration, request, answer, decision, final] of [
+    ["en", "Telegram", "once", "Check the project channel", "Yes", "approve", "There are no new posts."],
+    ["pt-BR", "Signal", "chat", "Verifique as mensagens de hoje", "Não", "deny", "Não li as mensagens."],
+  ]) {
+    const app = name.toLowerCase();
+    const part = { ...card, app, id: "read-" + app, kind: "read", title: request, readDuration,
+      partial: false, canAlways: true, remember: { kind: "plugin-read-auto", target: { pluginId: app, policyKey: "readPolicy", label: name } } };
+    await act(async () => state.set({ settings: { ...useApp.getState().settings, locale }, send: async (id, text) => {
+      assert.deepEqual([id, text], [chatId, request]);
+      display(part);
+      return id;
+    } }));
+    await act(async () => delay(430));
+    await say(request, 700);
+    await waitFor(listening);
+    assert.ok(dialog().textContent.includes(part.details));
+    assert.ok(!spoken.at(-1).includes("private"));
+    const checkbox = dialog().querySelector("input[type=checkbox]");
+    assert.equal(checkbox.checked, false);
+    await act(async () => checkbox.click());
+    await say(answer);
+    await waitFor(() => decisions.at(-1)?.partId === part.id);
+    assert.deepEqual(decisions.at(-1), { id: chatId, partId: part.id, decision, via: "voice" });
+    await act(async () => display(part, final));
     await waitFor(() => spoken.includes(final));
     assert.equal(useApp.getState().voiceFor, chatId);
   }

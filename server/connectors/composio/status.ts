@@ -21,6 +21,7 @@ import { DEFAULT_ACCOUNT_LABEL, opaqueAccountLabel, refreshAccountLabels } from 
 import {
   cleanAlias,
   cleanString,
+  connectionFlags,
   consentLinks,
   extractJsonPayload,
   extractResponseError,
@@ -30,6 +31,7 @@ import {
   manageArgs,
   PROFILE_KEYS,
   propsOf,
+  supportsToolkitAction,
   STATUS_WORDS,
 } from "./tool-response.ts";
 import { checkOtherAppStatuses, resetObservedOtherAppsForUser } from "./other-apps-status.ts";
@@ -130,6 +132,7 @@ interface ParsedAccount extends ConnectedAccount {
 }
 
 interface SeenApp {
+  sessionId?: string;
   accounts: ParsedAccount[];
   hasExplicitList: boolean;
   activeCount?: number;
@@ -157,19 +160,6 @@ function parseActiveCount(record: Record<string, unknown>): number | undefined {
     record.active_account_count,
     record.activeAccountCount,
   ].find((v): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0);
-}
-
-function connectionFlags(record: Record<string, unknown>): boolean[] {
-  return [
-    record.has_active_connection,
-    record.hasActiveConnection,
-    record.is_active,
-    record.isActive,
-    record.active,
-    record.connected,
-    record.is_connected,
-    record.isConnected,
-  ].filter((v): v is boolean => typeof v === "boolean");
 }
 
 function isPendingInitiationRecord(record: Record<string, unknown>): boolean {
@@ -479,8 +469,8 @@ function mergeAccounts(
 }
 
 /** Reads per-app and per-account status out of a Composio result and updates both Connections and dependent Skills. */
-export function applyConnectionStates(userId: string, value: unknown, text?: string): string[] {
-  return reconcileConnectionStates(userId, value, text ? { text } : undefined);
+export function applyConnectionStates(userId: string, value: unknown, text?: string, requestedToolkits?: readonly string[]): string[] {
+  return reconcileConnectionStates(userId, value, { text, requestedToolkits });
 }
 
 function payloadHasExplicitToolkit(roots: readonly unknown[], knownToolkits?: readonly string[]): boolean {
@@ -532,9 +522,16 @@ function payloadHasExplicitToolkit(roots: readonly unknown[], knownToolkits?: re
 function reconcileConnectionStates(
   userId: string,
   value: unknown,
-  options?: { text?: string; enrollingApp?: AppId; fallbackApp?: AppId },
+  options?: { text?: string; enrollingApp?: AppId; fallbackApp?: AppId; requestedToolkits?: readonly string[] },
 ): string[] {
   const { seen, roots, newToolkits } = parseConnectionStates(userId, value, options);
+  if (options?.fallbackApp) {
+    // A single-app authorization can include unrelated account summaries.
+    for (const app of seen.keys()) if (app !== options.fallbackApp) seen.delete(app);
+  }
+  if (options?.requestedToolkits) {
+    for (const app of seen.keys()) if (!options.requestedToolkits.includes(TOOLKIT[app] ?? "")) seen.delete(app);
+  }
   return applySeenAccounts(userId, seen, roots, options?.enrollingApp, newToolkits);
 }
 
@@ -758,7 +755,13 @@ function applySeenAccounts(userId: string, seen: Map<AppId, SeenApp>, roots: unk
       conn.accounts = accounts;
       conn.accountType = "Your Composio account";
     } else {
-      resolveRetainedHostedConnector(state, conn, false);
+      // An inactive account can become active again. Only a confirmed empty
+      // inventory may release a missing row's temporary recovery restriction.
+      if (aligned.seen.accounts.some(account => !account.unfinished)) {
+        resolveRetainedHostedConnector(state, conn, true);
+      } else if (aligned.seen.explicitInactive && !aligned.seen.incomplete && !aligned.seen.activeCount) {
+        resolveRetainedHostedConnector(state, conn, false);
+      }
       reportConnectionHealth(conn, "needs-setup");
       conn.accounts = undefined;
       conn.account = undefined;
@@ -1127,14 +1130,17 @@ function hostedEnrollment(userId: string) {
 
 // Only the dedicated status lookup can refresh enrollments. Ignore all tool
 // recommendations and every toolkit except the one being checked.
-function accountSnapshot(conn: Connection, payload: unknown, revoked: Set<string>): SeenApp | undefined {
+function accountSnapshot(conn: Connection, payload: unknown, revoked: Set<string>, listed: boolean): SeenApp | undefined {
   const root = asRecord(extractJsonPayload(payload));
   if (!root || root.successful === false || hasRealError(root.error)) return;
   const data = asRecord(root.data) ?? root;
   if (data.successful === false || hasRealError(data.error)) return;
-  const statuses = data.toolkit_connection_statuses;
-  if (!Array.isArray(statuses)) return;
   const toolkit = TOOLKIT[conn.app];
+  if (!toolkit) return;
+  // The action-based API returns a map. Only the matching result is an
+  // inventory. Search instead returns candidates and can omit the requested app.
+  const statuses = listed ? [asRecord(data.results)?.[toolkit]] : data.toolkit_connection_statuses;
+  if (!Array.isArray(statuses)) return;
   const matches = statuses.map(asRecord).filter(row => row?.toolkit === toolkit || asRecord(row?.toolkit)?.slug === toolkit);
   const row = matches[0];
   if (matches.length !== 1 || !row || row.successful === false || hasRealError(row.error)) return;
@@ -1143,16 +1149,33 @@ function accountSnapshot(conn: Connection, payload: unknown, revoked: Set<string
   const known = conn.accounts ?? [];
   const flags = connectionFlags(row);
   if (flags.includes(true) && flags.includes(false)) return;
-  if (row.has_active_connection === false && (row.accounts === undefined || (Array.isArray(row.accounts) && !row.accounts.length)) &&
-      !row.redirect_url && !row.redirectUrl && !row.status && !parseActiveCount(row) &&
+  const listStatus = cleanString(row.status)?.toLowerCase();
+  const emptyList = listed && Array.isArray(row.accounts) && !row.accounts.length && !flags.includes(true) &&
+    (listStatus === "initiated" || listStatus === "inactive" || listStatus === "not_connected");
+  const details = asRecord(row.connection_details);
+  if ((emptyList || (row.has_active_connection === false && (row.accounts === undefined || (Array.isArray(row.accounts) && !row.accounts.length)))) &&
+      !row.redirect_url && !row.redirectUrl && (emptyList || !row.status) && !parseActiveCount(row) &&
+      (!row.connection_details || (details && !Object.keys(details).length)) &&
       !extractAccount(row, conn.app, "inactive").hasIdentity &&
       ![...SINGLE_CONNECTION_KEYS, ...NESTED_LIST_KEYS].some(k => row[k] && (!Array.isArray(row[k]) || row[k].length))) {
     return { accounts: [], hasExplicitList: true, explicitInactive: true, fallbackActive: false };
   }
-  if (!Array.isArray(row.accounts)) return;
+  let records = row.accounts;
+  // Some Search versions return a single connected account. A boolean,
+  // suggested toolkit, profile or generic "id" cannot identify an enrollment.
+  if (!listed && records === undefined && row.has_active_connection === true) {
+    if (row.connection_details != null && !details) return;
+    const id = details?.connected_account_id ?? row.connected_account_id;
+    if (typeof id !== "string" || !id || (row.connected_account_id !== undefined && row.connected_account_id !== id) ||
+        (details?.status !== undefined && cleanString(details.status)?.toLowerCase() !== "active") ||
+        row.redirect_url || row.redirectUrl || details?.redirect_url || details?.redirectUrl ||
+        [...SINGLE_CONNECTION_KEYS, ...NESTED_LIST_KEYS].some(key => row[key] || details?.[key])) return;
+    records = [{ ...details, connected_account_id: id, status: "active", current_user_info: row.current_user_info }];
+  }
+  if (!Array.isArray(records)) return;
   const ids = new Set<string>();
   const accounts: ParsedAccount[] = [];
-  for (const item of row.accounts) {
+  for (const item of records) {
     const record = asRecord(item);
     if (!record || record.successful === false || hasRealError(record.error)) return;
     const status = cleanString(record.status)?.toUpperCase();
@@ -1249,15 +1272,22 @@ async function readAccountStatus(
     if (!response) continue;
     const { structured, text } = response;
     if (isResetting() || !isCurrent()) return new Map();
-    if (extractResponseError(structured) || extractResponseError(text)) continue;
-    const parsed = list ? parseConnectionStates(userId, structured, { text, fallbackApp: group.length === 1 ? group[0]?.app : undefined }) : undefined;
+    const itemList = !!(list && manage && supportsToolkitAction(manage, "list"));
+    // For a keyed inventory, accountSnapshot checks the envelope and each
+    // requested result separately. A sibling's error cannot invalidate them all.
+    if (!itemList && (extractResponseError(structured) || extractResponseError(text))) continue;
+    const parsed = list && !itemList ? parseConnectionStates(userId, structured, { text, fallbackApp: group.length === 1 ? group[0]?.app : undefined }) : undefined;
     const payload = asRecord(structured);
     const result = (payload && Object.keys(payload).length) || typeof structured === "string" ? structured : text;
     for (const conn of group) {
       const conflicts = new Set<string>();
-      const entry = parsed ? parsed.seen.get(conn.app) : accountSnapshot(conn, result, conflicts);
+      const entry = parsed ? parsed.seen.get(conn.app) : accountSnapshot(conn, result, conflicts, itemList);
       if (conflicts.size) revoked.set(conn, conflicts);
       if (!entry) continue;
+      if (!list && enrollingApp === conn.app) {
+        const root = asRecord(extractJsonPayload(result));
+        entry.sessionId = cleanString(asRecord((asRecord(root?.data) ?? root)?.session)?.id);
+      }
       checked.set(conn.app, entry);
     }
   }
@@ -1380,7 +1410,7 @@ interface WatchTarget {
   beforeKeys: Set<string>;
 }
 
-async function watchConnection(userId: string, app: AppId, target?: WatchTarget): Promise<void> {
+async function watchConnection(userId: string, app: AppId, target?: WatchTarget, sessionId?: string): Promise<void> {
   const toolkit = TOOLKIT[app];
   if (!toolkit) return;
   const isCurrent = hostedEnrollment(userId);
@@ -1388,6 +1418,7 @@ async function watchConnection(userId: string, app: AppId, target?: WatchTarget)
   const tools = await listComposioTools();
   if (stale()) return;
   const wait = tools.find((t) => t.name === "COMPOSIO_WAIT_FOR_CONNECTIONS");
+  const manage = tools.find(t => t.name === "COMPOSIO_MANAGE_CONNECTIONS");
   const isDone = () => {
     if (stale()) return false;
     const conn = user(userId).connections.find((c) => c.app === app);
@@ -1398,9 +1429,13 @@ async function watchConnection(userId: string, app: AppId, target?: WatchTarget)
   };
   if (wait) {
     try {
-      const { structured, text } = await callComposioTool(wait.name, manageArgs(wait, [toolkit]));
+      const { structured, text } = await callComposioTool(wait.name, manageArgs(wait, [toolkit], { sessionId }));
       if (stale()) return;
-      reconcileConnectionStates(userId, structured, { text, fallbackApp: app });
+      // Wait may name the same authorization by a different selector. On
+      // servers with an exact list operation, use it for the full roster below.
+      if (!manage || !supportsToolkitAction(manage, "list")) {
+        reconcileConnectionStates(userId, structured, { text, fallbackApp: app });
+      }
     } catch {
       // Fall through to one direct check.
     }
@@ -1428,18 +1463,24 @@ export async function startConnectApp(
   const dashboard = { redirectUrl: CONNECT_DASHBOARD, viaDashboard: true };
   const repair = options?.repair || options?.reinitiate;
   const adding = options?.addAnother && !repair && conn.state === "ready" && conn.accounts?.some(a => a.status === "active");
+  let sessionId: string | undefined;
   if (!adding) {
     const previouslyLinked = Boolean(conn.accounts?.length || conn.state === "ready" || conn.state === "needs-attention");
     const checked = await readAccountStatus(userId, [conn], tools, callComposioTool, repair ? undefined : app);
     if (isResetting() || !isCurrent()) throw new Error("Composio sign-in changed. Try again.");
     const entry = checked.get(app);
     if (!entry) throw new Error("Composio could not verify your accounts. No sign-in was started. Try again.");
-    if (conn.state === "ready" && conn.accounts?.length && (!repair || conn.accounts.every(a => a.status === "active"))) {
+    sessionId = entry.sessionId;
+    if ((conn.state === "ready" || conn.state === "disabled") && conn.accounts?.some(a => a.status === "active") && (!repair || conn.accounts.every(a => a.status === "active"))) {
       return { redirectUrl: "" };
     }
     // Never request a second enrollment to repair one. The Connect dashboard
     // can act on a specific account, whereas the MCP flags are toolkit-wide.
-    if (repair || previouslyLinked || !confirmedEmpty(entry)) return dashboard;
+    // An abandoned prompt is not a linked account. Permit a fresh manual
+    // attempt only when the entire verified roster consists of unfinished rows.
+    const abandoned = entry.hasExplicitList && !entry.incomplete && !entry.needsAttention && !entry.fallbackActive &&
+      !entry.activeCount && entry.accounts.length > 0 && entry.accounts.every(a => a.unfinished);
+    if (repair || previouslyLinked || (!confirmedEmpty(entry) && !abandoned)) return dashboard;
   }
   const manage = tools.find(t => t.name === "COMPOSIO_MANAGE_CONNECTIONS");
   if (!manage) throw new Error("Composio did not offer a way to connect apps. Try again in a moment.");
@@ -1449,22 +1490,32 @@ export async function startConnectApp(
 
   const alias = cleanAlias(options?.alias);
   const appNames = new Map(state.connections.map((c) => [c.app, c.name]));
+  const args = manageArgs(manage, [toolkit], { addAnother: adding, alias, sessionId });
+  if (!args.toolkits && !args.toolkit && !args.apps) return dashboard;
+  if (adding && !supportsToolkitAction(manage, "add") && !args.allow_multiple && !args.allow_multiple_connections && !args.add_account && !args.force_new) return dashboard;
   try {
-    const { structured, text } = await callComposioTool(manage.name, manageArgs(manage, [toolkit], { addAnother: adding, alias }));
+    const { structured, text } = await callComposioTool(manage.name, args);
     if (isResetting() || !isCurrent()) throw new Error("Composio sign-in changed. Try again.");
-    const links = consentLinks([structured, text], appNames);
-    const link = links.find(l => l.app === app) ?? links[0];
+    const [link] = consentLinks([structured, text], appNames, [toolkit]);
     const responseErr = extractResponseError(structured) ?? extractResponseError(text);
     if (alias) pendingAliases.set(`${userId}:${app}`, { alias, at: Date.now() });
-    reconcileConnectionStates(userId, structured, { text, enrollingApp: app, fallbackApp: app });
+    // An add result describes the new prompt only. It is not an inventory of
+    // the user's other accounts, even when it includes an empty accounts array.
+    if (!supportsToolkitAction(manage, "list")) {
+      reconcileConnectionStates(userId, structured, { text, enrollingApp: app, fallbackApp: app });
+    }
     const active = conn.accounts?.filter(a => a.status === "active") ?? [];
     if (conn.state === "ready" && (!adding || active.length > beforeCount || active.some(a => !beforeKeys.has(a.composioId ?? a.id)))) {
       return { redirectUrl: "" };
     }
-    if (responseErr && !link) throw new Error(responseErr);
+    if (!link) {
+      pendingAliases.delete(`${userId}:${app}`);
+      if (responseErr) throw new Error(responseErr);
+      return dashboard;
+    }
     installConnection(conn, state);
-    void watchConnection(userId, app, adding ? { addAnother: true, beforeCount, beforeKeys } : undefined).catch(() => undefined);
-    return link ? { redirectUrl: link.url } : dashboard;
+    void watchConnection(userId, app, adding ? { addAnother: true, beforeCount, beforeKeys } : undefined, sessionId).catch(() => undefined);
+    return { redirectUrl: link.url };
   } catch (err) {
     pendingAliases.delete(`${userId}:${app}`);
     throw err;

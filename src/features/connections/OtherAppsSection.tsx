@@ -24,7 +24,7 @@ export function sortOtherAppsForDisplay(list: readonly OtherApp[]): OtherApp[] {
   });
 }
 
-export function OtherAppsSection() {
+export function OtherAppsSection({ visibleApps, discovery }: { visibleApps: OtherApp[]; discovery: boolean }) {
   const t = useT();
   const locale = useLocale();
   const apps = useApp((s) => s.otherApps);
@@ -47,9 +47,10 @@ export function OtherAppsSection() {
   const inputId = useId();
   const accessId = useId();
   const searchId = useId();
-  const sorted = sortOtherAppsForDisplay(apps);
+  const sorted = sortOtherAppsForDisplay(visibleApps);
+  // Filtering the local list must not initiate more provider status requests.
   const checkableOtherAppIds = live
-    ? sorted.filter((a) => a.access !== "off" && a.id !== "composio_search").map((a) => a.id)
+    ? apps.filter((a) => a.access !== "off" && a.id !== "composio_search").map((a) => a.id)
     : [];
   const checkableKey = checkableOtherAppIds.join(",");
 
@@ -212,11 +213,12 @@ export function OtherAppsSection() {
     </form>
   );
 
+  if (!discovery && !sorted.length) return null;
   return (
     <section>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <SectionTitle hint={t("connections.otherApps.hint")}>{t("connections.otherApps.title")}</SectionTitle>
+        <div className="min-w-0 flex-1 basis-52">
+          <SectionTitle hint={discovery ? t("connections.otherApps.hint") : undefined}>{t("connections.otherApps.title")}</SectionTitle>
         </div>
         {checkableOtherAppIds.length > 0 && (
           <Button
@@ -272,7 +274,7 @@ export function OtherAppsSection() {
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="truncate text-[0.9375rem] font-medium text-ink">{rowName}</p>
                     {rowName.toLowerCase() !== app.id && (
-                      <span className="rounded-md bg-sunken px-1.5 py-0.5 font-mono text-[0.6875rem] text-ink-3">{app.id}</span>
+                      <span className="rounded-md bg-sunken px-1.5 py-0.5 font-mono text-[0.6875rem] text-ink-3 [overflow-wrap:anywhere]">{app.id}</span>
                     )}
                     {statusPill}
                   </div>
@@ -376,7 +378,7 @@ export function OtherAppsSection() {
             </div>
           );
         })}
-        {live ? (
+        {discovery && (live ? (
           <div className="space-y-3 px-4 py-3.5 sm:px-5">
             <form
               className="flex flex-wrap items-end gap-2"
@@ -447,7 +449,7 @@ export function OtherAppsSection() {
                             <Button
                               size="sm"
                               variant={builtInConn.state === "ready" ? "secondary" : "primary"}
-                              onClick={() => openConnect(builtInConn.app)}
+                              onClick={() => openConnect(builtInConn.app, builtInConn.state === "ready")}
                             >
                               {builtInConn.state === "ready" ? t("connections.addAccount") : t("connections.connect")}
                             </Button>
@@ -515,7 +517,7 @@ export function OtherAppsSection() {
           </div>
         ) : (
           manualForm
-        )}
+        ))}
       </Card>
 
       <Modal

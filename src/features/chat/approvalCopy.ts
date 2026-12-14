@@ -26,6 +26,8 @@ const NON_CONNECTION_SERVICE_KEYS = {
   memory: "nav.memory",
   garmin: "schedules.connector.garmin",
   openbudget: "schedules.connector.openbudget",
+  signal: "schedules.connector.signal",
+  telegram: "schedules.connector.telegram",
   oura: "schedules.connector.oura",
   podcast: "schedules.connector.podcast",
   standup: "schedules.connector.standup",
@@ -115,6 +117,15 @@ export function approvalWords(
       yes,
       no,
       always: t(scheduledTrust ? "disclosure.trustServiceScheduledAlways" : "disclosure.trustServiceAlways", { name: target.label }),
+    };
+  }
+  if (offer?.kind === "plugin-read-auto") {
+    const { pluginId, policyKey } = offer.target;
+    return {
+      yes, no: t("parts.approval.readNo"),
+      always: pluginId === "openbudget"
+        ? t(policyKey === "investmentReadPolicy" ? "openbudget.rememberInvestments" : "openbudget.rememberBank")
+        : t("messaging.remember", { name }),
     };
   }
   if (offer?.kind === "health-read-auto" || part.healthReadTarget) {

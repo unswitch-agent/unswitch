@@ -397,7 +397,7 @@ export interface HealthPermissionsResponse {
 }
 
 export interface ReadGrantsResponse {
-  connectorReads: { chatId: string; chatTitle: string; app: AppId; appName: string; accountLabel?: string; grantKey: string }[];
+  connectorReads: { chatId: string; chatTitle: string; app: AppId | "telegram" | "signal"; appName: string; accountLabel?: string; grantKey: string }[];
   desktopReads: { chatId: string; chatTitle: string; target: string; label?: string }[];
   desktopFullControl?: { chatId: string; chatTitle: string; destination?: string }[];
   otherAppGrants?: { chatId: string; chatTitle: string; appId: string; appName: string; accountLabel?: string; grantKey: string }[];

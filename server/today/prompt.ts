@@ -25,17 +25,18 @@ export function todayPrompt(run: TodayRun, scope: TodayScope, cursor: number | u
   } else {
     checks.push(
       run.kind === "brief" ?
-        "Prepare today's concise morning brief, up to three priorities, relevant meeting prep and outstanding decisions. Use a single brief item plus separate actionable items." :
+        "Prepare today's concise morning brief. Give up to three priorities in order, one brief item per topic. Include relevant meeting prep and separate actionable items." :
         "Check for important changes only. Stay quiet if nothing material changed.",
       "Check all selected sources for updates since " + first.toISOString() + ". Also check upcoming meetings for the next 24 hours, including rescheduled meetings and conflicts.",
       scope.projectId ? "Use search_chats to check this project's recent chats and relevant work." : "",
       scope.notes ? "Use notes_list or notes_search to check relevant notes and open to-dos." : "",
       scope.memory ? "Use recall for saved preferences and commitments." : "",
-      "Identify explicit commitments, unanswered messages, new blockers and deadlines. Note uncertainty. Suppress routine mail and repeated news.",
+      "Identify explicit commitments, unanswered messages, new blockers and deadlines. Note uncertainty. Skip routine or mass notices unless there is evidence they matter to the user.",
       "Propose a concise reply in the draft field where useful. Never send, save externally, or change anything. Give meeting items the scheduled start time as dueAt.",
     );
   }
   checks.push(
+    "Keep each item's title, detail, draft and citations about the same topic. Cite only the exact records supporting it. For shared materials, say who sent them, where to find them and why they matter. Distinguish a message about a document from having read that document.",
     "Call today_report exactly once at the end. Cite only [source: ...] ids issued by the tools in this run. Use [] for items if nothing is new or no source ids were issued.",
     "Do not invent results. Mention unavailable sources and incomplete coverage. End with a short plain-language summary.",
   );

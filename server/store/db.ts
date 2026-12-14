@@ -2,7 +2,8 @@ import { invalidatePendingSends } from "../security/permission-revision.ts";
 import { liveAttachmentStorage } from "../../shared/attachment-storage.ts";
 import { liveStandingGrants } from "../../shared/standing-grants.ts";
 import { refreshAccountLabels } from "../connectors/composio/account-labels.ts";
-import { TOOLKIT } from "../connectors/composio/toolkits.ts";
+import { builtInToolkitApp } from "../connectors/composio/toolkits.ts";
+import { parseOtherAppChatGrant } from "../connectors/composio/chat-grant.ts";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -206,9 +207,8 @@ function ensureLoaded(): void {
   }
   // Work that was running when the runtime last stopped cannot be resumed; mark it clearly instead.
   for (const state of Object.values(db.users)) {
-    migrate(state);
+    migrate(state, (db.version ?? 1) < 2);
     if ((db.version ?? 1) < 2) {
-      state.settings.scheduledConnectors = {};
       for (const folder of state.folders) {
         folder.writePolicy = "ask";
         delete (folder as FolderGrant & { askBeforeWrite?: boolean }).askBeforeWrite;
@@ -343,8 +343,56 @@ export function user(userId: string = LOCAL_USER): UserState {
   return state;
 }
 
+/** Take over all spellings of a newly listed toolkit without carrying over unverified grants. */
+function migrateOtherApps(state: UserState, legacy: boolean, missing: Set<AppId>) {
+  const oldSchedule = state.settings.scheduledConnectors ?? {};
+  state.settings.scheduledConnectors = legacy ? {} : oldSchedule;
+  const promoted = new Map<AppId, OtherApp[]>();
+  state.otherApps = state.otherApps.filter(other => {
+    const app = builtInToolkitApp(other.id);
+    if (!app) return true;
+    promoted.set(app, [...(promoted.get(app) ?? []), other]);
+    return false;
+  });
+  for (const key of Object.keys(oldSchedule)) {
+    const app = key.startsWith("other:") && builtInToolkitApp(key.slice(6));
+    if (!app) continue;
+    delete state.settings.scheduledConnectors[key];
+    // A missing policy row may have left only its schedule switch behind.
+    if (missing.has(app) && !promoted.has(app)) promoted.set(app, []);
+    scrubbedOnLoad = true;
+  }
+  if (!promoted.size) return;
+  scrubbedOnLoad = true;
+  for (const conn of state.connections) {
+    const prior = promoted.get(conn.app);
+    if (!prior) continue;
+    state.settings.scheduledConnectors[conn.app] = false;
+    // A saved installation may coexist with an older alias. Keep the most
+    // restrictive choices, including an explicit Off across recovery retries.
+    if (prior.some(other => other.access === "off")) {
+      missing.delete(conn.app);
+      delete conn.recoveryHold;
+      conn.userDisabled = true;
+      if (!conn.uninstalled && !conn.disconnected) conn.state = "disabled";
+    }
+    conn.access = conn.access === "read" || prior.some(other => other.access === "read") ? "read" : "ask";
+    conn.readPolicy = "each";
+    conn.readPolicyRevision = (conn.readPolicyRevision ?? 0) + 1;
+    conn.standing = [];
+    delete conn.disclosurePolicy;
+  }
+  if (state.knownComposioToolkits) state.knownComposioToolkits = state.knownComposioToolkits.filter(id => !builtInToolkitApp(id));
+  for (const chat of state.chats) {
+    if (chat.readGrants?.length) chat.readGrants = chat.readGrants.filter(key => {
+      const grant = parseOtherAppChatGrant(key);
+      return !grant || !builtInToolkitApp(grant.id);
+    });
+  }
+}
+
 /** Ensures newly introduced required collections exist on a loaded user state. */
-function migrate(state: UserState): void {
+function migrate(state: UserState, legacy: boolean): void {
   state.folders ??= [];
   state.artifacts ??= [];
   state.memories ??= [];
@@ -362,7 +410,6 @@ function migrate(state: UserState): void {
   state.enabledExtensions ??= {};
   state.pluginSettings ??= {};
 
-  state.settings.scheduledConnectors ??= {};
   state.settings.memorySearch ??= false;
   state.settings.locale = normalizeLocale(state.settings.locale);
 
@@ -382,23 +429,8 @@ function migrate(state: UserState): void {
   state.connections = catalog.map((app) => {
     const saved = state.connections.find((c) => c.app === app.app);
     if (!saved) {
-      const toolkitId = app.connector === "composio" ? TOOLKIT[app.app] : undefined;
-      const candidateIds = new Set(
-        [toolkitId, toolkitId?.replaceAll("_", ""), app.app.replaceAll("-", "")].filter((x): x is string => Boolean(x)),
-      );
-      const prior = app.connector === "composio"
-        ? state.otherApps.find(other => candidateIds.has(other.id))
-        : undefined;
-      if (!prior) {
-        missingConnectors.add(app.app);
-        return app;
-      }
-      // Promoting a toolkit to a built-in connector must preserve prior restrictions and reconcile retained accounts.
-      state.otherApps = state.otherApps.filter(other => other !== prior);
-      if (prior.access !== "off") missingConnectors.add(app.app);
-      return { ...app, live: true, state: prior.access === "off" ? "disabled" : "needs-setup", userDisabled: prior.access === "off",
-        access: prior.access === "read" ? "read" : "ask",
-        ...(prior.disclosurePolicy === "trust" ? { disclosurePolicy: "trust" as const } : {}) };
+      missingConnectors.add(app.app);
+      return app;
     }
     // Keep the local activation clock across a sign-out, uninstall or catalog refresh.
     app.lastAccountActivation = (saved.accounts ?? []).reduce((last, account) =>
@@ -437,6 +469,7 @@ function migrate(state: UserState): void {
       live: true,
     };
   });
+  migrateOtherApps(state, legacy, missingConnectors);
   if (missingConnectors.size) state.checkRetainedConnectors = [...missingConnectors];
   else delete state.checkRetainedConnectors;
   for (const conn of state.connections) refreshAccountLabels(conn, state.settings.locale);

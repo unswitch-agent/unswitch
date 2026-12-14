@@ -10,6 +10,7 @@ import { invalidatePendingSends } from "../security/permission-revision.ts";
 import { commitPermission } from "../store/permission-commit.ts";
 import { emit, flush, newId, save, user, type UserState } from "../store/db.ts";
 import { briefSlot, nextCheck, withinHours } from "./clock.ts";
+import { recoverBriefTopics } from "./brief-history.ts";
 import { recoverTodayAssignments, recoverTodayHistory, settingsSchema, selectedAccount, selectedScope, validateGoal, validateSettings } from "./policy.ts";
 
 interface ContextEvidence {
@@ -26,6 +27,7 @@ export interface TodaySourceState {
 }
 
 export interface TodayData {
+  separateBriefTopics?: boolean;
   settings: TodaySettings;
   revision: number;
   lastCheckAt?: number;
@@ -50,7 +52,7 @@ export function emptyToday(): TodayData {
       days: [1, 2, 3, 4, 5], startTime: "08:00", endTime: "18:00", briefTime: "08:00",
       intervalMinutes: 120, reminderMinutes: 15, notifications: false, model: null,
     },
-    revision: 0, items: [], runs: [], goals: [], sources: {}, assignments: {}, pending: [], active: {},
+    separateBriefTopics: true, revision: 0, items: [], runs: [], goals: [], sources: {}, assignments: {}, pending: [], active: {},
   };
 }
 
@@ -294,6 +296,10 @@ export function recoverToday(uid: string, now = Date.now()) {
   data.pending = [];
   recoverTodayAssignments(data);
   recoverTodayHistory(data);
+  if (!data.separateBriefTopics) {
+    data.items = recoverBriefTopics(state, data);
+    data.separateBriefTopics = true;
+  }
   const t = translator(state.settings.locale);
   for (const r of data.runs) if (r.status === "running") {
     r.status = "stopped";

@@ -117,6 +117,7 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
     assert.ok(resetScript.includes("clearKeepKeysState()"), "scripts/reset-data.ts must use EncryptedVaultStore.clearKeepKeysState()");
     assert.ok(KEEP_KEYS_RESET_BLOBS.includes("composio:oauth"));
     assert.ok(KEEP_KEYS_RESET_BLOBS.includes("openbudget:oauth"));
+    assert.ok(KEEP_KEYS_RESET_BLOBS.includes("telegram:bot"));
     assert.ok(KEEP_KEYS_RESET_BLOBS.includes("direct:accounts"));
     assert.ok(KEEP_KEYS_CLEAR_CREDENTIAL_PREFIXES.includes("mcp:"));
     assert.ok(KEEP_KEYS_CLEAR_CREDENTIAL_PREFIXES.includes("mcp_endpoint:"));
@@ -203,6 +204,8 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       garmin: /Garmin Connect/,
       oura: /Oura Ring/,
       openbudget: /OpenBudget/,
+      signal: /Signal/,
+      telegram: /Telegram/,
     };
     for (const pluginId of PLUGIN_IDS) {
       assert.match(
@@ -232,6 +235,8 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       garmin: /Garmin/,
       oura: /Oura/,
       openbudget: /OpenBudget/,
+      signal: /Signal/,
+      telegram: /Telegram/,
       podcast: /Podcast/i,
       standup: /Standup Comedy/i,
       music: /Music Generator/i,

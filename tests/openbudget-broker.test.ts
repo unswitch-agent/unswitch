@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
+import type { Tool } from "@earendil-works/pi-mcp";
 import { BrokerOpenBudget } from "../server/broker/openbudget.ts";
 import { withProviderAuthority } from "../server/broker/provider-authority.ts";
 import { EncryptedVaultStore } from "../server/store/credentials.ts";
@@ -156,9 +157,21 @@ test("close cancels a waiting callback and disconnect prevents late OAuth comple
 
 interface RpcMessage { method: string; id: number; params: Record<string, unknown> }
 const reply = (message: RpcMessage, result: unknown) => Response.json({ jsonrpc: "2.0", id: message.id, result });
-const readTools = [
+const readTools: Tool[] = [
   { name: "list_accounts", inputSchema: { type: "object", properties: {} } },
   { name: "search_transactions", inputSchema: { type: "object", properties: { account_id: { type: "string" } } } },
+];
+const investorTools: Tool[] = [
+  ...readTools,
+  { name: "search_investment_holdings", annotations: { readOnlyHint: true, destructiveHint: false },
+    inputSchema: { type: "object", properties: { accountId: { type: "string" }, includeClosed: { type: "boolean" } } } },
+  { name: "search_investment_transactions", annotations: { readOnlyHint: true, destructiveHint: false },
+    inputSchema: { type: "object", properties: {
+      accountId: { type: "string" }, startDate: { type: "string" }, endDate: { type: "string" },
+    } } },
+  { name: "list_available_investment_categories", annotations: { readOnlyHint: true, destructiveHint: false },
+    inputSchema: { type: "object", properties: {} } },
+  { name: "update_investment_holding", annotations: { readOnlyHint: false }, inputSchema: { type: "object" } },
 ];
 
 async function mcp(request: Request, onCall: (message: RpcMessage) => Response, tools = readTools): Promise<Response> {
@@ -192,6 +205,7 @@ test("reads need current authority and enrollment, reject writes and never silen
   await assert.rejects(read(), /permission/);
   await assert.rejects(allow(() => read("former-enrollment")), /Reconnect/);
   await assert.rejects(allow(() => f.broker.callTool("create_transaction", {}, signal(), enrollment)), /Unsupported/);
+  await assert.rejects(allow(() => f.broker.callTool("update_investment_holding", {}, signal(), enrollment)), /Unsupported/);
   assert.equal(sends, 0);
   let checks = 0;
   await assert.rejects(withProviderAuthority(async () => {
@@ -205,6 +219,25 @@ test("reads need current authority and enrollment, reject writes and never silen
     { name: "search_transactions", inputSchema: { type: "object", properties: {} } },
   ]));
   await assert.rejects(allow(() => read()), /filter/);
+});
+
+test("a missing Investor tool, unsupported account filter or subscription error never becomes an empty bank search", async t => {
+  const f = fixture(t);
+  const enrollment = f.enroll();
+  const read = () => allow(() => f.broker.callTool("search_investment_transactions", { accountId: "fixture_brokerage" }, signal(), enrollment));
+  let advertised = readTools;
+  const calls: RpcMessage[] = [];
+  f.stub(request => mcp(request, message => {
+    calls.push(message);
+    return reply(message, { isError: true, content: [{ type: "text", text: '{"error":"subscription_required","detail":"private_fixture"}' }] });
+  }, advertised));
+  await assert.rejects(read(), /Investor/);
+  advertised = [...readTools, { name: "search_investment_transactions", inputSchema: { type: "object", properties: {} } }];
+  await assert.rejects(read(), /accountId/);
+  assert.equal(calls.length, 0);
+  advertised = investorTools;
+  await assert.rejects(read(), (error: Error) => /Investor/.test(error.message) && !error.message.includes("private_fixture"));
+  assert.deepEqual(calls.map(call => call.params.name), ["search_investment_transactions"]);
 });
 
 test("concurrent 401s share one refresh, pin the token endpoint and preserve enrollment", async t => {
@@ -297,7 +330,7 @@ test("permission revocation before delivery withholds an already requested read"
   assert.deepEqual(f.broker.status(), { signedIn: true, enrollment });
 });
 
-test("OpenBudget signs in, reads from the selected bank through broker IPC and disconnects", { timeout: 25_000 }, async t => {
+test("OpenBudget reads bank and Investor data separately through broker IPC using one read-only sign-in", { timeout: 25_000 }, async t => {
   const { Hono } = await import("hono");
   const { startTestBroker } = await import("./helpers/broker-harness.ts");
   const { openBudgetPlugin } = await import("../plugins/openbudget/server.ts");
@@ -315,13 +348,24 @@ test("OpenBudget signs in, reads from the selected bank through broker IPC and d
   mountPluginRoutes(app);
   await setExtensionEnabledAsync(uid, "openbudget", true);
   const calls: RpcMessage[] = [];
+  const accounts = Array.from({ length: 5 }, (_, index) => ({ id: "fixture_brokerage_" + index, type: "investment" }));
+  const accountId = accounts[4].id;
+  const range = { startDate: "2026-01-01", endDate: "2026-01-31" };
   f.stub(async request => {
     if (request.url === AUTH + "/register") return Response.json({ ...await request.json(), client_id: "fixture-client" }, { status: 201 });
     if (request.url === AUTH + "/token") return Response.json(tokens);
     return mcp(request, message => {
       calls.push(message);
-      return reply(message, { content: [{ type: "text", text: '{"transactions":[{"merchant":"Example Bakery"}]}' }] });
-    });
+      const data = (structuredContent: object) => reply(message, { content: [], structuredContent });
+      switch (message.params.name) {
+        case "list_accounts": return data({ accounts });
+        case "search_transactions": return data({ transactions: [] });
+        case "search_investment_holdings": return data({ holdings: [{ accountId, ticker: "EXMP", quantity: 2 }] });
+        case "search_investment_transactions": return data({ transactions: [{ accountId, ticker: "EXMP", type: "buy", date: "2026-01-20" }] });
+        case "list_available_investment_categories": return data({ holdings: ["Equity"], activity: ["Buy"] });
+        default: throw new Error("Unexpected OpenBudget tool");
+      }
+    }, investorTools);
   });
   const base = "/api/plugins/openbudget/";
   const response = await app.request(base + "oauth/start", { method: "POST" });
@@ -339,18 +383,38 @@ test("OpenBudget signs in, reads from the selected bank through broker IPC and d
     deadline.throwIfAborted();
     status = await (await app.request(base + "status")).json();
   } while (status.signIn === "waiting");
-  assert.deepEqual(status, { connected: true, signIn: "idle", readPolicy: "each" });
-  assert.equal((await app.request(base + "permissions", { method: "PATCH", body: '{"readPolicy":"allow"}' })).status, 200);
+  assert.ok(status.readVersion);
+  assert.deepEqual(status, { connected: true, readVersion: status.readVersion, signIn: "idle", readPolicy: "each", investmentReadPolicy: "each" });
+  for (const key of ["readPolicy", "investmentReadPolicy"]) {
+    const result = await app.request(base + "permissions", {
+      method: "PATCH", body: JSON.stringify({ [key]: "allow", readVersion: status.readVersion }),
+    });
+    assert.equal(result.status, 200);
+    status = await result.json();
+  }
   const tools = await collectTools({ userId: uid, memoryOn: false });
   const run = new RunSession(uid, {
     id: "openbudget-bridge", title: "Bank", createdAt: 1, updatedAt: 1, projectId: null, model: null,
     pinned: false, memoryPaused: true, privateSources: [], running: false, waiting: null, preview: "",
   }, { id: "fixture", name: "Test", provider: "fixture" }, tools);
   t.after(() => run.stop());
-  const result = await run.callTool("history", "openbudget_search_transactions", { accountId: "fixture-checking" }, signal());
-  assert.equal(result.isError, false, result.text);
-  assert.match(result.text, /Example Bakery/);
-  assert.deepEqual(calls.map(c => c.params.arguments), [{ account_id: "fixture-checking" }]);
+  const check = async (name: string, args: Record<string, unknown>, pattern: RegExp) => {
+    const result = await run.callTool(name, "openbudget_" + name, args, signal());
+    assert.equal(result.isError, false, result.text);
+    assert.match(result.text, pattern);
+  };
+  await check("list_accounts", {}, /fixture_brokerage_0.*fixture_brokerage_4/);
+  await check("search_transactions", { accountId }, /"transactions":\[\]/);
+  await check("search_investment_holdings", { accountId, includeClosed: false }, /EXMP.*"quantity":2/);
+  await check("search_investment_transactions", { accountId, ...range }, /EXMP.*"buy"/);
+  await check("list_available_investment_categories", {}, /Equity.*Buy/);
+  assert.deepEqual(calls.map(c => [c.params.name, c.params.arguments]), [
+    ["list_accounts", {}],
+    ["search_transactions", { account_id: accountId }],
+    ["search_investment_holdings", { accountId, includeClosed: false }],
+    ["search_investment_transactions", { accountId, ...range }],
+    ["list_available_investment_categories", {}],
+  ]);
   assert.equal((await app.request(base + "connection", { method: "DELETE" })).status, 200);
   assert.equal(f.vault.readBlob(OPENBUDGET_VAULT_KEY), undefined);
 });

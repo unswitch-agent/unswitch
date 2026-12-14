@@ -6,21 +6,26 @@ import type { TodayData } from "./store.ts";
 
 export type VerifiedReport = TodayReport & { sources: TodaySource[] };
 
-/** Rewording a summary of the same evidence must not resurrect a dismissed item. */
+/** A briefing can cover multiple topics per day. Only the same evidence identifies a repeat. */
 function key(i: TodayItem) {
   const records = i.sources.map(s => s.id).sort();
   return JSON.stringify([i.projectId, i.goalId, i.kind,
-    i.kind === "brief" ? localDay(i.createdAt) :
-      i.kind === "attention" ? i.title : records.length ? records : i.title]);
+    i.kind === "brief" ? localDay(i.createdAt) : null, records.length ? records : i.title]);
 }
 
 function insert(data: TodayData, item: TodayItem) {
   const identity = key(item);
   const old = data.items.find(i => key(i) === identity);
   if (old) {
+    if (item.kind === "brief") {
+      // Replace all reported fields as a unit, including a removed draft. Retain the reader's choices.
+      const { title, detail, draft, dueAt, sources, chatId, updatedAt } = item;
+      Object.assign(old, { title, detail, draft, dueAt, sources, chatId, updatedAt });
+      return false;
+    }
     const changed = old.dueAt !== item.dueAt || (item.kind === "attention" && (old.detail !== item.detail || old.status === "done"));
     if (!changed) {
-      if (item.kind === "attention" || item.kind === "brief") {
+      if (item.kind === "attention") {
         Object.assign(old, { chatId: item.chatId, detail: item.detail, sources: item.sources, updatedAt: item.updatedAt });
       }
       return false;
@@ -44,7 +49,8 @@ export function addAttention(state: UserState, run: TodayRun, detail: string, no
 export function acceptReport(data: TodayData, run: TodayRun, report: VerifiedReport, now: number) {
   const sources = new Map(report.sources.filter(s => s.chatId === run.chatId).map(s => [s.id, s]));
   let notify = false;
-  for (const row of report.items) {
+  // New cards are prepended. Keep the first priority at the top of its section.
+  for (const row of report.items.toReversed()) {
     if (!row.sourceIds.length || row.sourceIds.some(id => !sources.has(id))) continue;
     if (row.kind === "meeting" && (!row.dueAt || row.dueAt <= now)) continue;
     const item: TodayItem = {

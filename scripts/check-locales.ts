@@ -20,7 +20,9 @@ import { FASTFORWARD_MANIFEST } from "../plugins/fastforward/manifest.ts";
 import { GARMIN_MANIFEST } from "../plugins/garmin/manifest.ts";
 import { MUSIC_MANIFEST } from "../plugins/music/manifest.ts";
 import { OURA_MANIFEST } from "../plugins/oura/manifest.ts";
+import { TELEGRAM_MANIFEST } from "../plugins/telegram/manifest.ts";
 import { OPENBUDGET_MANIFEST } from "../plugins/openbudget/manifest.ts";
+import { SIGNAL_MANIFEST } from "../plugins/signal/manifest.ts";
 import { PODCAST_MANIFEST } from "../plugins/podcast/manifest.ts";
 import { STANDUP_MANIFEST } from "../plugins/standup/manifest.ts";
 import { VISUALS_MANIFEST } from "../plugins/visuals/manifest.ts";
@@ -40,7 +42,9 @@ const PLUGIN_MANIFESTS: Record<PluginId, BuiltInPluginManifest> = {
   browser: BROWSER_MANIFEST,
   garmin: GARMIN_MANIFEST,
   oura: OURA_MANIFEST,
+  telegram: TELEGRAM_MANIFEST,
   openbudget: OPENBUDGET_MANIFEST,
+  signal: SIGNAL_MANIFEST,
 };
 
 function isNonEmptyStringArray(value: unknown): value is string[] {

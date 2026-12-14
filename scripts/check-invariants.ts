@@ -7,6 +7,7 @@ import { API } from "typescript/unstable/sync";
 import { SUPPORTED_LOCALES } from "../shared/brand.ts";
 import { CONSENT_REGISTRY, DISCLOSURE_TRUST_OWNERS } from "../shared/consent-registry.ts";
 import { checkPermissionOwnershipInProgram } from "./permission-ownership-check.ts";
+import { createReadConsentAudit } from "./read-consent-check.ts";
 import { runOpenSourceInvariants } from "./open-source-invariants.ts";
 import { checkWinBridgeContract } from "./win-bridge-contract-check.ts";
 import {
@@ -432,6 +433,7 @@ export function runStaticInvariants(options: StaticInvariantOptions = {}): Stati
   const allProdFiles = collectAllSourceFiles(rootDir);
   const allProdSet = new Set(allProdFiles);
   const violations: InvariantViolation[] = [];
+  const readConsent = createReadConsentAudit(violations);
 
   const metrics: QualityRatchet = {
     asAny: 0,
@@ -505,6 +507,7 @@ export function runStaticInvariants(options: StaticInvariantOptions = {}): Stati
           const sf = program.getSourceFile(filename);
           if (!sf) continue;
           seenTsFiles.add(relPath);
+          readConsent.files.set(relPath, sf);
 
           const text = sf.text;
           const isLeafTsx =
@@ -568,7 +571,7 @@ export function runStaticInvariants(options: StaticInvariantOptions = {}): Stati
           collectLocalFns(sf);
 
           const checkToolSpec = (obj: ts.ObjectLiteralExpression) => {
-            if (isInsideSpread(obj)) return;
+            readConsent.inspectCard(relPath, obj);
             const contextual = checker.getContextualType(obj);
             const contextualName = contextual?.getSymbol()?.name;
             let hasName = false;
@@ -594,6 +597,8 @@ export function runStaticInvariants(options: StaticInvariantOptions = {}): Stati
             const isToolSpec =
               contextualName === "ToolSpec" || (hasName && hasParameters && hasRunning && hasRun);
             if (!isToolSpec) return;
+            if (hasRun || hasName) readConsent.inspectTool(relPath, obj, localFns);
+            if (isInsideSpread(obj)) return;
 
             const line = sf.getLineAndCharacterOfPosition(obj.getStart()).line + 1;
             if (relPath.startsWith("server/") && !hasSpread && !hasScheduleOwner) {
@@ -847,6 +852,7 @@ export function runStaticInvariants(options: StaticInvariantOptions = {}): Stati
           importGraph.set(relPath, [...deps]);
         }
       }
+      readConsent.finish();
     }
   } finally {
     api?.close();

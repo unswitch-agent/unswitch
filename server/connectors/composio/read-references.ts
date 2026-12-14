@@ -3,10 +3,19 @@ import { batchResults, record as object } from "./batch-result.ts";
 import { compactPayloadValue } from "./payload.ts";
 import { isCatalogRead } from "./operations.ts";
 import type { PlannedCall } from "../access.ts";
+import { gmailSubject, validGmailId, validRfc822MessageId } from "../../../shared/today-source.ts";
+import type { GmailMessageCitation } from "../../../shared/types.ts";
 
 // List, search and single-record views of the same object share an identity within one account.
 function recordKind(slug: string) {
   switch (slug) {
+    case "GOOGLEMEET_LIST_CONFERENCE_RECORDS": case "GOOGLEMEET_GET_CONFERENCE_RECORD_BY_NAME":
+    case "ZOOM_LIST_MEETINGS": case "ZOOM_GET_A_MEETING":
+    case "MICROSOFT_TEAMS_LIST_ONLINE_MEETINGS": case "MICROSOFT_TEAMS_GET_ONLINE_MEETING":
+      return "meeting";
+    case "MICROSOFT_TEAMS_LIST_USER_CHAT_MESSAGES": case "MICROSOFT_TEAMS_GET_CHAT_MESSAGE":
+    case "MICROSOFT_TEAMS_TEAMS_LIST_CHANNEL_MESSAGES": case "MICROSOFT_TEAMS_GET_CHANNEL_MESSAGE":
+    case "MICROSOFT_TEAMS_LIST_MESSAGE_REPLIES":
     case "GMAIL_LIST_MESSAGES": case "GMAIL_FETCH_EMAILS": case "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID":
     case "OUTLOOK_LIST_MESSAGES": case "OUTLOOK_SEARCH_MESSAGES": case "OUTLOOK_LIST_MAIL_FOLDER_MESSAGES":
     case "OUTLOOK_OUTLOOK_LIST_MESSAGES": case "OUTLOOK_GET_MESSAGE":
@@ -30,28 +39,65 @@ function recordKind(slug: string) {
   }
 }
 
+function gmailMessage(row: Record<string, unknown>, messageId: string): GmailMessageCitation {
+  const headers = object(row.payload)?.headers ?? row.headers;
+  const readHeader = (name: string) => {
+    if (!Array.isArray(headers)) return;
+    const matches = headers.slice(0, 256).map(object).filter(header =>
+      typeof header?.name === "string" && header.name.toLowerCase() === name);
+    const value = matches.length === 1 ? matches[0]?.value : undefined;
+    return typeof value === "string" ? value.trim() : undefined;
+  };
+  const subject = gmailSubject(row.subject) ?? gmailSubject(readHeader("subject"));
+  const raw = readHeader("message-id");
+  const rfc822MessageId = raw?.startsWith("<") && raw.endsWith(">") ? raw.slice(1, -1) : raw;
+  return {
+    messageId,
+    ...(subject && { subject }),
+    ...(validRfc822MessageId(rfc822MessageId) && { rfc822MessageId }),
+  };
+}
+
+export function readCitations(call: PlannedCall, data: Record<string, unknown>) {
+  const gmailCitations = new Map<number, GmailMessageCitation>();
+  const keys = citationKeys(call, data, gmailCitations);
+  return { citationKeys: keys, ...(gmailCitations.size > 0 && { gmailCitations }) };
+}
+
 /**
  * Indexes in the structured provider result, never ids found in message text or a search query.
  * Keep empty slots so a row missing its identity cannot shift subsequent citations onto another item.
  */
-export function citationKeys(call: PlannedCall, data: Record<string, unknown>): string[] {
+export function citationKeys(call: PlannedCall, data: Record<string, unknown>, gmailCitations?: Map<number, GmailMessageCitation>): string[] {
   if (!isCatalogRead(call.slug)) return [];
   const slack = call.slug.startsWith("SLACK_");
+  const meet = call.slug.startsWith("GOOGLEMEET_");
+  const zoom = call.slug.startsWith("ZOOM_");
   const kind = recordKind(call.slug);
-  const rows = data.items ?? data.events ?? data.value ?? data.results ?? data.threads ??
-    (slack ? object(data.messages)?.matches : undefined) ?? data.messages ?? data.files ?? data.documents ?? [data];
+  const gmailMessageRead = call.slug.startsWith("GMAIL_") && kind === "message";
+  const teamsMessage = kind === "message" && call.slug.startsWith("MICROSOFT_TEAMS_");
+  // Only the message collection (or the explicit detail response) may identify Gmail sources.
+  const rows = gmailMessageRead ? data.messages ?? (call.slug === "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID" ? [data] : []) :
+    data.items ?? data.events ?? data.value ?? data.results ?? data.threads ??
+    (slack ? object(data.messages)?.matches : undefined) ?? data.messages ?? data.files ?? data.documents ??
+    (meet ? data.conferenceRecords ?? data.transcripts ?? data.transcriptEntries ?? data.recordings ?? data.participants : undefined) ??
+    (zoom ? data.meetings ?? data.participants : undefined) ?? [data];
   if (!Array.isArray(rows)) return [];
-  return rows.slice(0, 100).map(raw => {
+  return rows.slice(0, 100).map((raw, index) => {
     const row = object(raw);
     if (!row) return "";
-    const id = slack ? row.ts : kind === "thread" ? row.threadId ?? row.thread_id ?? data.threadId ?? data.thread_id ?? data.id ?? row.id :
+    const id = gmailMessageRead ? row.messageId ?? row.message_id ?? row.id :
+      meet ? row.name : zoom && Number.isSafeInteger(row.id) ? String(row.id) :
+      slack ? row.ts : kind === "thread" ? row.threadId ?? row.thread_id ?? data.threadId ?? data.thread_id ?? data.id ?? row.id :
       row.messageId ?? row.message_id ?? object(row.resource)?.id ?? row.id ?? row.hitId ??
       row.documentId ?? row.spreadsheetId ?? row.presentationId;
     if (typeof id !== "string" || !id || id.length > 4096) return "";
-    const group = slack ? object(row.channel)?.id ?? row.channel ?? call.args.channel :
+    const group = teamsMessage ? call.args.chat_id ?? call.args.channel_id :
+      slack ? object(row.channel)?.id ?? row.channel ?? call.args.channel :
       call.slug.startsWith("GOOGLECALENDAR_") ? row.calendar_id ?? row.calendarId ?? call.args.calendar_id ?? "primary" : undefined;
     if (group !== undefined && typeof group !== "string") return "";
-    if (slack && !group) return "";
+    if ((slack || teamsMessage) && !group) return "";
+    if (gmailMessageRead && validGmailId(id)) gmailCitations?.set(index, gmailMessage(row, id));
     return JSON.stringify([kind, group, id]);
   });
 }
@@ -126,6 +172,52 @@ export class ReadReferences {
     };
     if (call.slug.startsWith("SLACK_")) this.record(page, object(data.response_metadata)?.next_cursor);
     switch (call.slug) {
+      case "GOOGLEMEET_LIST_CONFERENCE_RECORDS": {
+        const rows = data.conferenceRecords;
+        if (!Array.isArray(rows)) break;
+        const ids = rows.slice(0, 500).map(row => object(row)?.name)
+          .filter((name): name is string => typeof name === "string" && /^conferenceRecords\/[\w-]+$/.test(name));
+        recordValues(ids, ["GOOGLEMEET_GET_CONFERENCE_RECORD_BY_NAME"], ["name"]);
+        recordValues(ids, ["GOOGLEMEET_LIST_PARTICIPANTS", "GOOGLEMEET_LIST_RECORDINGS"], ["parent"]);
+        recordValues(ids.map(id => id.split("/")[1]),
+          ["GOOGLEMEET_GET_TRANSCRIPTS_BY_CONFERENCE_RECORD_ID", "GOOGLEMEET_LIST_TRANSCRIPT_ENTRIES"], ["conference_record_id"]);
+        break;
+      }
+      case "GOOGLEMEET_GET_TRANSCRIPTS_BY_CONFERENCE_RECORD_ID": {
+        if (!Array.isArray(data.transcripts)) break;
+        const ids = data.transcripts.slice(0, 500).map(row => object(row)?.name)
+          .filter((name): name is string => typeof name === "string" &&
+            /^conferenceRecords\/[\w-]+\/transcripts\/[\w-]+$/.test(name) && name.split("/")[1] === call.args.conference_record_id);
+        recordValues(ids.map(id => id.split("/")[3]), ["GOOGLEMEET_LIST_TRANSCRIPT_ENTRIES"], ["transcript_id"]);
+        break;
+      }
+      case "MICROSOFT_TEAMS_CHATS_GET_ALL_CHATS":
+        linkItems(data.value ?? data.chats, ["MICROSOFT_TEAMS_LIST_USER_CHAT_MESSAGES", "MICROSOFT_TEAMS_GET_CHAT_MESSAGE"], ["chat_id"]);
+        break;
+      case "MICROSOFT_TEAMS_LIST_USER_CHAT_MESSAGES":
+        linkItems(data.value ?? data.messages, ["MICROSOFT_TEAMS_GET_CHAT_MESSAGE"], ["message_id"]);
+        break;
+      case "MICROSOFT_TEAMS_LIST_USER_JOINED_TEAMS":
+        linkItems(data.value ?? data.teams, ["MICROSOFT_TEAMS_TEAMS_LIST_CHANNELS", "MICROSOFT_TEAMS_TEAMS_LIST_CHANNEL_MESSAGES",
+          "MICROSOFT_TEAMS_GET_CHANNEL_MESSAGE", "MICROSOFT_TEAMS_LIST_MESSAGE_REPLIES"], ["team_id"]);
+        break;
+      case "MICROSOFT_TEAMS_TEAMS_LIST_CHANNELS":
+        linkItems(data.value ?? data.channels, ["MICROSOFT_TEAMS_TEAMS_LIST_CHANNEL_MESSAGES",
+          "MICROSOFT_TEAMS_GET_CHANNEL_MESSAGE", "MICROSOFT_TEAMS_LIST_MESSAGE_REPLIES"], ["channel_id"]);
+        break;
+      case "MICROSOFT_TEAMS_TEAMS_LIST_CHANNEL_MESSAGES":
+        linkItems(data.value ?? data.messages, ["MICROSOFT_TEAMS_GET_CHANNEL_MESSAGE", "MICROSOFT_TEAMS_LIST_MESSAGE_REPLIES"], ["message_id"]);
+        break;
+      case "MICROSOFT_TEAMS_LIST_ONLINE_MEETINGS":
+        linkItems(data.value, ["MICROSOFT_TEAMS_GET_ONLINE_MEETING"], ["meeting_id"]);
+        break;
+      case "ZOOM_LIST_MEETINGS":
+        if (Array.isArray(data.meetings)) {
+          const ids = data.meetings.slice(0, 500).map(row => object(row)?.id);
+          recordValues(ids.map(id => Number.isSafeInteger(id) ? String(id) : id),
+            ["ZOOM_GET_A_MEETING", "ZOOM_GET_PAST_MEETING_PARTICIPANTS"], ["meeting_id"]);
+        }
+        break;
       case "SLACK_LIST_ALL_CHANNELS":
       case "SLACK_LIST_CONVERSATIONS":
         linkItems(data.channels, ["SLACK_FETCH_CONVERSATION_HISTORY"], ["channel"]);

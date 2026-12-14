@@ -29,6 +29,9 @@ import { startTestBroker } from "./helpers/broker-harness.ts";
 
 type Example = [read: string, args: Record<string, unknown>, change: string, kind: ActionKind];
 const hosted = {
+  "google-meet": ["GOOGLEMEET_LIST_CONFERENCE_RECORDS", { page_size: 20 }, "GOOGLEMEET_CREATE_MEET", "write"],
+  "microsoft-teams": ["MICROSOFT_TEAMS_CHATS_GET_ALL_CHATS", { user_id: "me", top: 10 }, "MICROSOFT_TEAMS_TEAMS_POST_CHAT_MESSAGE", "send"],
+  zoom: ["ZOOM_LIST_MEETINGS", { user_id: "me", type: "upcoming", page_size: 10 }, "ZOOM_CREATE_A_MEETING", "write"],
   gmail: ["GMAIL_FETCH_EMAILS", { query: "is:unread", verbose: true, include_payload: false, ids_only: false, user_id: "me", max_results: 100, label_ids: ["INBOX"] }, "GMAIL_SEND_EMAIL", "send"],
   outlook: ["OUTLOOK_SEARCH_EVENTS", { user_id: "me", start_datetime: "2026-11-01T08:00:00Z", end_datetime: "2026-11-30T17:00:00-08:00" }, "OUTLOOK_SEND_EMAIL", "send"],
   "google-calendar": ["GOOGLECALENDAR_EVENTS_LIST", { calendar_id: "primary", single_events: true, order_by: "startTime", time_min: "2026-11-26T00:00:00Z" }, "GOOGLECALENDAR_CREATE_EVENT", "write"],
@@ -42,6 +45,9 @@ const hosted = {
 } satisfies Record<Exclude<AppId, DirectAppId>, Example>;
 const mailArgs = { to: "recipient@example.test", subject: "Fixture", body: "Fixture" };
 const outwardArgs: Partial<Record<AppId, Record<string, unknown>>> = {
+  "google-meet": {},
+  "microsoft-teams": { chat_id: "19:fixture@thread.v2", content: "Fixture", content_type: "text" },
+  zoom: { topic: "Meeting", duration: 30, start_time: "2026-12-01T09:00:00Z" },
   "google-calendar": { calendar_id: "primary", summary: "Meeting", start_datetime: "2026-12-01T09:00:00Z", end_datetime: "2026-12-01T10:00:00Z" },
   gmail: { include_signature: false, recipient_email: "recipient@example.test", subject: "Fixture", body: "Fixture" },
   "google-slides": { presentationId: "fixture-deck", requests: [{ insertText: { objectId: "title", text: "Meeting", insertionIndex: 0 } }] },
@@ -202,6 +208,16 @@ for (const app of [...Object.keys(hosted), ...Object.keys(direct)] as AppId[]) {
       const card = await decide(session, "write", true);
       assert.equal(card.sensitiveScopes?.[0].effect, "calendarPublish");
       assert.equal((await publication).isError, false);
+    } else if (app === "google-meet" || app === "zoom") {
+      const create = call("new-meeting", changeTool, changeArgs);
+      const card = await decide(session, "write", true);
+      assert.equal(card.canAlways, false);
+      assert.equal((await create).isError, false);
+      const expected = app === "google-meet" ? { config: { accessType: "RESTRICTED", entryPointAccess: "ALL" } }
+        : { ...outwardArgs.zoom, type: 2, user_id: "me", settings__waiting__room: true, settings__use__pmi: false,
+          settings__join__before__host: false, settings__auto__recording: "none" };
+      assert.deepEqual(outgoingChanges, [expected]);
+      assert.deepEqual(JSON.parse(card.details!)[0].with, expected);
     } else if (kind === "write") {
       const previousCards = cards(session).length;
       const ordinaryEdit = await call("ordinary-write", changeTool, changeArgs);
@@ -210,14 +226,14 @@ for (const app of [...Object.keys(hosted), ...Object.keys(direct)] as AppId[]) {
       assert.equal(outgoingChanges.length, 1);
     } else {
       const expected = Object.hasOwn(hosted, app) ? outwardArgs[app] : mailArgs;
-      const destination = app === "slack" ? "fixture-channel" : "recipient@example.test";
+      const destination = app === "slack" ? "fixture-channel" : app === "microsoft-teams" ? "19:fixture@thread.v2" : "recipient@example.test";
       for (const allow of [false, true]) {
         const count: number = dispatched.length;
         const outward = call("write-" + allow, changeTool, changeArgs);
         const card = await decide(session, kind, allow);
         assert.ok(card.details?.includes(destination), "the card identifies the destination");
-        assert.equal(card.canAlways, app !== "slack");
-        if (app !== "google-drive" && app !== "slack") {
+        assert.equal(card.canAlways, app !== "slack" && app !== "microsoft-teams");
+        if (app !== "google-drive" && app !== "slack" && app !== "microsoft-teams") {
           assert.deepEqual(card.sensitiveScopes, [{ effect: "sendMail", target: destination }]);
         }
         assert.equal((await outward).isError, !allow);
@@ -1478,6 +1494,8 @@ it("honors ordinary Notion sort controls under every read setting for both hoste
 it("checks private metadata in every hosted connector's ordinary reads without scanning local account selection", async () => {
   const identifier = "fixture-owner@example.test";
   const queries: Record<keyof typeof hosted, [string, string]> = {
+    "google-meet": ["GOOGLEMEET_GET_MEET", "space_name"], "microsoft-teams": ["MICROSOFT_TEAMS_SEARCH_MESSAGES", "query"],
+    zoom: ["ZOOM_GET_A_MEETING", "meeting_id"],
     gmail: ["GMAIL_FETCH_EMAILS", "query"], outlook: ["OUTLOOK_SEARCH_MESSAGES", "query"],
     "google-drive": ["GOOGLEDRIVE_FIND_FILE", "q"], "google-sheets": ["GOOGLESHEETS_LOOKUP_SPREADSHEET_ROW", "query"],
     "google-docs": ["GOOGLEDOCS_SEARCH_DOCUMENTS", "query"], "google-slides": ["GOOGLESLIDES_PRESENTATIONS_GET", "presentationId"],

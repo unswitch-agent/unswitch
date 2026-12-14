@@ -236,6 +236,68 @@ describe("Today", () => {
     assert.equal(document.body.textContent.match(/Review in chat/g)?.length, 1, "only the current goal can start a new review");
   });
 
+  it("shows distinct same-day briefs with their own Gmail links, subjects, and activity", async t => {
+    const when = new Date(2030, 0, 2, 10).getTime();
+    const brief = (name, subject, rfc822MessageId, createdAt = when) => ({
+      id: name, title: "Update " + name, detail: "Review " + name, kind: "brief", status: "open", createdAt,
+      chatId: "run-" + name, sources: [{ id: "source-" + name, chatId: "run-" + name, label: "Gmail",
+        gmail: { messageId: "msg_fixture_" + name, accountId: account.accountId, subject, rfc822MessageId } }],
+    });
+    const items = [
+      brief("design", "Prototype review", "msg_design@example.test"),
+      brief("travel", "Rail tickets #12 & #13", undefined, when - 60000),
+      brief("earlier", "Earlier review", undefined, when - 86400000),
+    ];
+    t.mock.method(api, "today", async () => ({ ...enabled, items }));
+    await mount(t, enabled);
+    const visible = label => [...document.querySelectorAll("a")].filter(a => a.textContent === label && !a.closest("details:not([open])"));
+    const direct = visible("Open in Gmail");
+    assert.equal(direct.length, 2);
+    for (const [i, link] of direct.entries()) {
+      const message = items[i].sources[0].gmail;
+      assert.ok(link.closest("li").textContent.includes(message.subject));
+      const url = new URL(link.href);
+      assert.equal(url.origin, "https://mail.google.com");
+      assert.equal(url.searchParams.get("authuser"), "sender@example.test");
+      assert.equal(url.hash, "#all/" + message.messageId);
+      assert.equal(link.target, "_blank");
+      assert.ok(link.relList.contains("noreferrer") && link.relList.contains("noopener"));
+    }
+    assert.deepEqual(visible("View activity").map(a => a.getAttribute("href")), ["/chat/run-design", "/chat/run-travel"]);
+    const queries = visible("Search Gmail").map(a => decodeURIComponent(new URL(a.href).hash));
+    assert.deepEqual(queries, ["#search/rfc822msgid:msg_design@example.test", '#search/subject:"Rail tickets #12 & #13"']);
+  });
+
+  it("does not convert a legacy title or malformed source into an external URL", async t => {
+    const sources = [
+      { id: "legacy", chatId: "run", label: "Gmail" },
+      { id: "invalid", chatId: "run", label: "Gmail", gmail: { messageId: "../compose?to=other", subject: "Private", accountId: "mail-primary" } },
+      { id: "note", chatId: "run", label: "Notes" },
+    ];
+    const item = { id: "item", title: "Confidential", detail: "Reminder", kind: "brief", status: "open", createdAt: 1, chatId: "run", sources };
+    t.mock.method(api, "today", async () => ({ ...enabled, items: [item] }));
+    await mount(t, enabled);
+    assert.equal(select('a[href="/chat/run"]').textContent, "View activity");
+    assert.equal(document.querySelector('a[target="_blank"]'), null);
+    assert.ok(document.body.textContent.includes("Gmail · Notes"));
+  });
+
+  it("does not substitute a sibling account or let an untrusted subject choose the link destination", async t => {
+    const message = { messageId: "msg_fixture_unknown", accountId: "other", subject: 'Budget " /#compose <script>\ud800', rfc822MessageId: "invalid#url" };
+    const item = { id: "brief", title: "Private title", kind: "brief", status: "open", createdAt: 1, chatId: "run",
+      sources: [{ id: "mail", chatId: "run", label: "Gmail", gmail: message }] };
+    t.mock.method(api, "today", async () => ({ ...enabled, items: [item] }));
+    await mount(t, enabled);
+    assert.equal(document.querySelector("script"), null);
+    const links = [...document.querySelectorAll('a[target="_blank"]')];
+    assert.equal(links.length, 2);
+    for (const link of links) {
+      assert.ok(link.href.startsWith("https://mail.google.com/mail/#"));
+      assert.doesNotMatch(link.href, /authuser|invalid|Private|other/);
+    }
+    assert.ok(links[1].href.includes("#search/subject%3A"));
+  });
+
   it("reads only the brief summary locally and stops playback before the voice conversation", async t => {
     const brief = {
       id: "brief", kind: "brief", status: "open", createdAt: 1, chatId: "source", sources: [],

@@ -172,7 +172,13 @@ describe("Approval card & scheduled-task consent consistency invariants", () => 
         `consentControls.ts must bind UI control for disclosure trust kind "${kind}"`,
       );
     }
-    assert.equal(Object.keys(REMEMBER_OFFER_UI).length, 9);
+    const expectedControls = {
+      standing: "checkbox", sensitive: "secondary-button", "disclosure-trust": "checkbox",
+      "browser-site": "checkbox", "web-scope": "radios", "folder-write": "checkbox",
+      "other-app-chat": "checkbox", "health-read-auto": "checkbox", "plugin-read-auto": "checkbox",
+      "model-disclosure": "secondary-button",
+    } satisfies Record<RememberOffer["kind"], string>;
+    assert.deepEqual(Object.fromEntries(Object.entries(REMEMBER_OFFER_UI).map(([kind, spec]) => [kind, spec.control])), expectedControls);
   });
 
   it("exhaustively validates EVERY catalog action across access × disclosurePolicy × privateSources × single/batch with zero silent dead-ends", () => {

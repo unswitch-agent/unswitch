@@ -5,6 +5,7 @@ import type { Chat, TodayReport, TodayScope, TodaySource } from "../../shared/ty
 import { sourceForAccount } from "../connectors/access.ts";
 import { plannedCalls } from "../connectors/composio/dispatch.ts";
 import type { ToolContext, ToolOutcome, ToolSpec } from "../core/tools.ts";
+import { wrapUntrusted } from "../security/untrusted-text.ts";
 import { newId, type UserState } from "../store/db.ts";
 
 interface RunEvidence {
@@ -42,8 +43,9 @@ export function recordTodaySource(session: { state: UserState; chat: Chat; ctx: 
   if (origins.length !== 1 || !origins[0]) return;
   const origin = origins[0];
   const conn = state.connections.find(c => origin === c.app || origin.startsWith(c.app + ":"));
-  const account = conn?.accounts?.find(a => origin === sourceForAccount(conn.app, a.id) ||
+  const accounts = conn?.accounts?.filter(a => origin === sourceForAccount(conn.app, a.id) ||
     (a.composioId && origin === sourceForAccount(conn.app, a.composioId)));
+  const account = accounts?.length === 1 ? accounts[0] : undefined;
   // A confirmed empty result counts. A provider preview, missing proof, or invalid local search does not.
   if (!result.citationKeys && ["COMPOSIO_MULTI_EXECUTE_TOOL", "recall", "search_chats"].includes(spec.name)) return;
   const inspected = conn && account ? sourceForAccount(conn.app, account.id) :
@@ -66,6 +68,7 @@ export function recordTodaySource(session: { state: UserState; chat: Chat; ctx: 
   // Direct mail, files and notes use the same record key for search and detail reads.
   const family = /_(?:search|read)$/.test(spec.name) ? "record" : spec.name;
   const lines: string[] = [];
+  let withSubjects = false;
   for (const [index, key] of result.citationKeys.slice(0, 100).entries()) {
     if (run.issued.size >= 500) break;
     if (!key) continue;
@@ -74,11 +77,18 @@ export function recordTodaySource(session: { state: UserState; chat: Chat; ctx: 
       state.installId, chat.projectId, inspected, enrollment, family, key,
     ])).digest("hex").slice(0, 32);
     const token = newId("s");
-    run.issued.set(token, { id, label, chatId: chat.id });
+    const message = conn?.app === "gmail" && spec.name === "COMPOSIO_MULTI_EXECUTE_TOOL" ? result.gmailCitations?.get(index) : undefined;
+    const gmail = account && message && key === JSON.stringify(["message", null, message.messageId])
+      ? { ...message, accountId: account.id } : undefined;
+    run.issued.set(token, { id, label, chatId: chat.id, ...(gmail && { gmail }) });
     const number = result.citationKeys.length === 1 ? "" : `${index + 1}. `;
-    lines.push(`${number}[source: ${token}]`);
+    // The subject is external text. A forged source tag in it must never look like an issued token.
+    const subject = gmail?.subject && JSON.stringify(gmail.subject).replaceAll("[", "\\u005b").replaceAll("]", "\\u005d");
+    if (subject) withSubjects = true;
+    lines.push(`${number}[source: ${token}]${subject ? ` ${subject}` : ""}`);
   }
-  return lines.join("\n") || undefined;
+  const text = lines.join("\n");
+  return withSubjects ? wrapUntrusted("gmail-subjects", text, "Gmail") : text || undefined;
 }
 
 /** Staging cannot commit, send, advance a goal or change a permission. The coordinator owns completion. */

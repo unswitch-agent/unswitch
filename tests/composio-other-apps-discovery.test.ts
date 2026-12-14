@@ -49,6 +49,19 @@ const manageTool = {
   name: "COMPOSIO_MANAGE_CONNECTIONS",
   inputSchema: { type: "object", properties: { toolkits: { type: "array" }, reinitiate_all: { type: "boolean" } } },
 };
+const toolkitActions = {
+  name: manageTool.name,
+  inputSchema: { type: "object", properties: {
+    toolkits: { type: "array", items: {
+      type: "object", properties: {
+        name: { type: "string" },
+        action: { type: "string", enum: ["add", "rename", "list", "remove"], default: "add" },
+        alias: { type: "string" }, account_id: { type: "string" },
+      }, required: ["name"], additionalProperties: false,
+    } },
+    session_id: { type: "string" },
+  } },
+};
 
 after(async () => {
   _setBrokerClientForTest(null);
@@ -969,7 +982,7 @@ describe("composio Other apps multi-app generalization", () => {
       listTools: async () => [searchTool, manageTool],
       callTool: async name => name === searchTool.name
         ? { text: "", structured: { toolkit: "hubspot", has_active_connection: false } }
-        : { text: "Open https://connect.composio.dev/s/hub_99", structured: {} },
+        : { text: JSON.stringify({ toolkit: "hubspot", redirect_url: "https://connect.composio.dev/s/hub_99" }), structured: {} },
     });
     assert.equal(connectShort.connected, false);
     assert.equal(connectShort.redirectUrl, "https://connect.composio.dev/s/hub_99");
@@ -1406,6 +1419,91 @@ describe("composio Other apps multi-app generalization", () => {
       assert.deepEqual(result, { id, connected: false, redirectUrl: "https://connect.composio.dev", viaDashboard: true });
       assert.deepEqual(calls, response === null ? [] : [searchTool.name]);
     }
+  });
+
+  it("uses per-toolkit actions for Other apps from the first Connect click through polling and account reuse", async (t) => {
+    const url = "https://connect.composio.dev/link/ln_linear_fixture";
+    const linear = { toolkit: "linear", status: "initiated", accounts: [] };
+    const hubspot = { toolkit: "hubspot", status: "initiated", accounts: [] };
+    const connected = { toolkit: "linear", status: "active", accounts: [{
+      id: "linear_fixture_primary", status: "active", is_default: true,
+      user_info: { email: "primary@example.test" }, account_type: "PRIVATE",
+    }] };
+    const list = { name: "linear", action: "list" };
+    const responses = [
+      { linear },
+      { hubspot: { ...hubspot, redirect_url: "https://connect.composio.dev/link/ln_unrelated" }, linear: { ...linear, redirect_url: url } },
+      { linear },
+      { linear: connected, hubspot },
+      { linear: connected },
+    ];
+    const seen: unknown[] = [];
+    const actualCall = broker.client.call.bind(broker.client);
+    t.mock.method(broker.client, "call", async (...args: Parameters<typeof actualCall>) => {
+      if (args[0] === "composio.listTools") return [searchTool, toolkitActions];
+      if (args[0] !== "composio.callTool") return actualCall(...args);
+      const request = args[1] as { name: string; args: Record<string, unknown> };
+      seen.push({ name: request.name, args: request.args });
+      const response = { successful: true, data: { message: "Checked.", results: responses.shift(), summary: {} }, error: null };
+      return seen.length === 4 ? { text: JSON.stringify(response), structured: null } : { text: "", structured: response };
+    });
+    const post = async (path: string, body: object = {}) => {
+      const response = await app.request("/api/other-apps/" + path, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    assert.deepEqual(await post("linear/connect"), { id: "linear", connected: false, redirectUrl: url });
+    assert.deepEqual(await post("linear/status", { readOnly: true }), { id: "linear", connected: false, status: "inactive" });
+    const active = { id: "linear", connected: true, accounts: ["linear_fixture_primary"], accountCount: 1 };
+    assert.deepEqual(await post("status", { ids: ["linear", "hubspot", "linear"] }), {
+      linear: { ...active, status: "active" }, hubspot: { id: "hubspot", connected: false, status: "inactive" },
+    });
+    assert.deepEqual(await post("linear/connect", { reinitiate: true }), { ...active, redirectUrl: "" });
+    assert.deepEqual(seen, [
+      [list], [{ name: "linear", action: "add" }], [list], [list, { name: "hubspot", action: "list" }], [list],
+    ].map(toolkits => ({ name: manageTool.name, args: { toolkits } })));
+  });
+
+  it("does not start Other app sign-in when a per-toolkit list is missing, conflicting, partial or still contains an account", async () => {
+    const empty = { toolkit: "linear", status: "initiated", accounts: [] };
+    for (const linear of [
+      undefined, { ...empty, toolkit: "hubspot" }, { ...empty, error: "fixture" },
+      { ...empty, has_more: true }, { ...empty, has_active_connection: true }, { ...empty, active_connection_count: 1 },
+      { ...empty, accounts: [{ id: "linear_fixture_pending", status: "pending" }] },
+      { ...empty, status: "expired", accounts: [{ id: "linear_fixture_expired", status: "expired" }] },
+    ]) {
+      const calls: unknown[] = [];
+      const result = await startConnectOtherApp(LOCAL_USER, "linear", {
+        listTools: async () => [toolkitActions, searchTool],
+        callTool: async (name, args) => {
+          calls.push({ name, args });
+          const results = { linear, hubspot: { toolkit: "hubspot", status: "active" } };
+          return { text: "", structured: { successful: true, data: { results }, error: null } };
+        },
+      });
+      assert.deepEqual(result, { id: "linear", connected: false, redirectUrl: "https://connect.composio.dev", viaDashboard: true });
+      assert.deepEqual(calls, [{ name: manageTool.name, args: { toolkits: [{ name: "linear", action: "list" }] } }]);
+    }
+  });
+
+  it("keeps a public toolkit usable when other rows in a per-toolkit status batch are incomplete or failed", async () => {
+    const results = await checkOtherAppStatuses(LOCAL_USER, ["arxiv", "hubspot", "linear"], {
+      listTools: async () => [toolkitActions],
+      callTool: async () => ({ text: "", structured: { successful: true, data: { results: {
+        arxiv: { toolkit: "arxiv", auth_scheme: "NO_AUTH", accounts: [] },
+        hubspot: { toolkit: "hubspot", error: "fixture", status: "initiated", accounts: [] },
+        linear: { toolkit: "linear", status: "initiated", accounts: [], next_cursor: "fixture" },
+        github: { toolkit: "github", status: "active", accounts: [{ id: "github_fixture", status: "active" }] },
+      } } } }),
+    });
+    assert.deepEqual(results, {
+      arxiv: { id: "arxiv", status: "active", connected: true },
+      hubspot: { id: "hubspot", status: "unknown", connected: false },
+      linear: { id: "linear", status: "unknown", connected: false },
+    });
+    assert.deepEqual(Object.keys(getObservedOtherAppStatuses(LOCAL_USER)), ["arxiv"]);
   });
 
   it("never starts sign-in from a status endpoint with only a mutating Manage tool", async () => {

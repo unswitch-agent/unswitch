@@ -81,7 +81,7 @@ export const PERMISSION_OWNERS: Readonly<Record<string, Readonly<Record<string, 
     always: ["server/memory/store.ts"],
   },
   Chat: {
-    readGrants: ["server/connectors/health-consent.ts", "server/connectors/read-policy.ts", "server/engine/session.ts"],
+    readGrants: ["server/connectors/plugin-consent.ts", "server/connectors/health-consent.ts", "server/connectors/read-policy.ts", "server/engine/session.ts"],
     readGrantRevisions: ["server/connectors/health-consent.ts", "server/connectors/read-policy.ts"],
     privateSources: ["server/engine/session.ts"],
     modelMetadataSources: ["server/engine/session.ts"],

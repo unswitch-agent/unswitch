@@ -26,7 +26,7 @@ it("shows the subscription notice and edits standing permissions for the selecte
   const root = createRoot(document.querySelector("#root"));
   t.after(async () => { await act(async () => root.unmount()); window.close(); });
   let openedTab;
-  t.mock.method(window, "open", () => openedTab = { location: { href: "" }, close() {} });
+  t.mock.method(window, "open", (...args) => { openedTab = args; return null; });
   const signin = async (id, path = "", body) => {
     const reply = await providerRoutes.request("/providers/" + id + "/signin" + path, {
       method: "POST", ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}),
@@ -134,7 +134,7 @@ it("shows the subscription notice and edits standing permissions for the selecte
     } });
     await act(async () => render(el(SignInFlow, { id: login, label: "Start login", viaApp: true })));
     await act(async () => [...document.querySelectorAll("button")].find(b => b.textContent.includes("Start login")).click());
-    assert.equal(openedTab.location.href, url);
+    assert.deepEqual(openedTab, [url, "_blank", "noopener,noreferrer"]);
     const input = document.querySelector('input[type="password"]');
     assert.ok(input?.closest("label").textContent.includes(locale === "en" ? "Claude’s sign-in page" : "login do Claude"));
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;

@@ -2,6 +2,7 @@ import { message as runtimeMessage, translator, type RuntimeMessageKey } from ".
 import { browserSessionChoice, type BrowserSessionGrant } from "../../shared/browser-navigation.ts";
 import { changeBrowserSite } from "../store/browser-sites.ts";
 import { isLocalOnlyProvider } from "../core/providers.ts";
+import { setPluginReadPolicy } from "../connectors/plugin-consent.ts";
 import { desktopModelConsent, setHealthReadPolicies } from "../connectors/health-consent.ts";
 import { composioDisclosureBinding, isComposioDisclosureTrusted, setComposioDisclosurePolicies } from "../connectors/composio/policy.ts";
 import { commitConnectionPolicy, connectionIsOff } from "../connectors/connection-permissions.ts";
@@ -195,6 +196,8 @@ export interface RunPhaseSnapshot {
 }
 
 export interface RunSessionOptions {
+  /** Optional server-owned reply adapter, never accepted from the browser or model. */
+  deliverReply?: (session: RunSession) => Promise<void>;
   /** Only the local coordinator may start an isolated Today run. */
   todayStart?: boolean;
   approvedUrls?: string[];
@@ -218,6 +221,7 @@ export class RunSession {
   readonly specs: Map<string, ToolSpec>;
   private readonly adapterCalls = new Map<string, ToolSpec>();
   readonly unattended: boolean;
+  readonly externalChat: boolean;
   readonly scheduled: boolean;
   stoppedFor?: ScheduleApproval;
   current: ChatMessage;
@@ -293,6 +297,7 @@ export class RunSession {
     this.list = this.state.messages[chat.id] ??= [];
     this.historyRevision = permissionRevision(this.list);
     this.specs = new Map(specs.map((s) => [s.name, s]));
+    this.externalChat = Boolean(options.deliverReply);
     this.unattended = options.unattended === true;
     this.scheduled = isScheduledRun(chat, this.unattended);
     this.privateSources = new Set(chat.privateSources ?? []);
@@ -1723,7 +1728,7 @@ export class RunSession {
     return message;
   }
 
-  private async ask(callId: string, spec: Pick<ToolSpec, "app" | "name" | "onAlways" | "onApprove" | "targetIdentity">, args: unknown, review: Extract<Review, { outcome: "ask" }> | ReadReview, signal?: AbortSignal, context = this.ctx, staged?: { id: string; details: string; expires?: number }, modelGrant?: ModelDisclosureCategory[] | "sensitive", approvedReads?: string, checkDisclosure?: () => void, acceptBrowserGrant?: (grant: BrowserSessionGrant) => void): Promise<string | null> {
+  private async ask(callId: string, spec: Pick<ToolSpec, "app" | "name" | "pluginId" | "onAlways" | "onApprove" | "targetIdentity">, args: unknown, review: Extract<Review, { outcome: "ask" }> | ReadReview, signal?: AbortSignal, context = this.ctx, staged?: { id: string; details: string; expires?: number }, modelGrant?: ModelDisclosureCategory[] | "sensitive", approvedReads?: string, checkDisclosure?: () => void, acceptBrowserGrant?: (grant: BrowserSessionGrant) => void): Promise<string | null> {
     if (this.stopped || signal?.aborted) return "Stopped.";
     const { userId, chat } = this;
     const { request } = review;
@@ -1759,6 +1764,11 @@ export class RunSession {
         return { kind: "web-scope", primary: webPermission, alternatives: alternatives ?? [] };
       }
       if (chatGrantTarget) return { kind: "other-app-chat", target: chatGrantTarget };
+      if (request.kind === "read" && "pluginReadTarget" in request && request.pluginReadTarget &&
+          !this.scheduled && spec.targetIdentity && context.reviewedTarget &&
+          spec.pluginId === request.pluginReadTarget.pluginId && spec.app === spec.pluginId && resolvedApp === spec.app) {
+        return { kind: "plugin-read-auto", target: request.pluginReadTarget };
+      }
       if (healthReadTarget) {
         const target = this.scheduled ? { ...healthReadTarget, scheduled: true } : healthReadTarget;
         return { kind: "health-read-auto", target };
@@ -1860,6 +1870,19 @@ export class RunSession {
       const remember = decision.always && canAlways && decision.via === "click";
       try {
         checkDisclosure?.();
+        if (rememberOffer?.kind === "plugin-read-auto") {
+          const tool = this.adapterCalls.get(callId) ?? this.specs.get(spec.name);
+          const { pluginId } = rememberOffer.target;
+          if (!tool?.targetIdentity || tool.pluginId !== pluginId ||
+              (await this.resolveToolTarget(tool, args, signal, approvedReads)) !== context.reviewedTarget ||
+              !hasActiveExtension(userId, pluginId)) throw new Error("The linked account changed.");
+          const current = tool.review?.(args ?? {}, context);
+          if (current?.outcome !== "ask" || current.request.kind !== "read" ||
+              JSON.stringify(current.request.pluginReadTarget) !== JSON.stringify(rememberOffer.target) ||
+              current.chatGrant !== ("chatGrant" in review ? review.chatGrant : undefined)) {
+            throw new Error("The read permission changed.");
+          }
+        }
         if (request.folderPermission) {
           const tool = this.adapterCalls.get(callId) ?? this.specs.get(spec.name);
           if (!tool || (tool.targetIdentity && (await this.resolveToolTarget(tool, args, signal, approvedReads)) !== context.reviewedTarget)) {
@@ -1871,7 +1894,8 @@ export class RunSession {
           }
         }
         if (!this.isLive() || this.stopped || signal?.aborted || cardPolicy !== this.providerPolicyBinding(spec, args, context)) throw new Error("Connector permission changed.");
-        if ("chatGrant" in review && review.chatGrant && (!("chatGrantRevision" in review) || (chat.readGrantRevisions?.[review.chatGrant] ?? 0) === review.chatGrantRevision)) {
+        const upgradingRead = remember && rememberOffer?.kind === "plugin-read-auto";
+        if (!upgradingRead && "chatGrant" in review && review.chatGrant && (!("chatGrantRevision" in review) || (chat.readGrantRevisions?.[review.chatGrant] ?? 0) === review.chatGrantRevision)) {
           const grants = chat.readGrants ?? [];
           if (!grants.includes(review.chatGrant)) commitPermission(chat, { readGrants: [...grants, review.chatGrant] });
         }
@@ -1908,6 +1932,9 @@ export class RunSession {
               break;
             case "disclosure-trust":
               if (displayedOk) await this.applyDisclosureTrust(rememberOffer.target);
+              break;
+            case "plugin-read-auto":
+              setPluginReadPolicy(userId, rememberOffer.target.pluginId, "allow", rememberOffer.target.policyKey);
               break;
             case "health-read-auto":
               if (hasActiveExtension(userId, rememberOffer.target.provider)) {

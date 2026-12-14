@@ -1,15 +1,15 @@
-import { BUILT_IN_CONNECTOR_IDS, isBuiltInConnector } from "@shared/types";
+import { BUILT_IN_CONNECTOR_IDS, type BuiltInConnectorId, isBuiltInConnector } from "@shared/types";
 import { ChevronRight, Globe, Search } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { Card, Modal, SectionTitle } from "@/design/ui";
 import { useT } from "@/lib/i18n";
 import { WebPermissionSettings } from "./WebPermissionSettings";
 
-export function BuiltInConnectorLinks() {
+export function BuiltInConnectorLinks({ ids = BUILT_IN_CONNECTOR_IDS }: { ids?: BuiltInConnectorId[] }) {
   const t = useT();
   return (
     <Card className="divide-y divide-line">
-      {BUILT_IN_CONNECTOR_IDS.map(id => {
+      {ids.map(id => {
         const Icon = id === "web_search" ? Search : Globe;
         return (
           <Link key={id} to={`/connections?builtin=${id}`} className="flex min-h-12 items-center gap-3 rounded-xl px-4 py-4 hover:bg-sunken sm:px-5">
@@ -26,7 +26,7 @@ export function BuiltInConnectorLinks() {
   );
 }
 
-export function BuiltInConnectors() {
+export function BuiltInConnectors({ ids = BUILT_IN_CONNECTOR_IDS }: { ids?: BuiltInConnectorId[] }) {
   const t = useT();
   const [params, setParams] = useSearchParams();
   const id = params.get("builtin") ?? "";
@@ -38,8 +38,10 @@ export function BuiltInConnectors() {
 
   return (
     <section>
-      <SectionTitle hint={t("web.connectors.hint")}>{t("web.connectors.title")}</SectionTitle>
-      <BuiltInConnectorLinks />
+      {ids.length > 0 && <>
+        <SectionTitle hint={t("web.connectors.hint")}>{t("web.connectors.title")}</SectionTitle>
+        <BuiltInConnectorLinks ids={ids} />
+      </>}
       {isBuiltInConnector(id) && (
         <Modal open onOpenChange={open => { if (!open) close(); }} title={t(`web.connectors.${id}`)} description={t(`web.connectors.${id}Desc`)}>
           <WebPermissionSettings key={id} id={id} />

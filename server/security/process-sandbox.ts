@@ -1439,5 +1439,5 @@ export function wrapBrowserBuildCommand(
   return withoutEngine("browser-build", "The Hosted Browser image installer");
 }
 
-export const ALL_MAC_PROFILES = ["guest", "runtime", "files", "egress", "claude", "desktop", "ml", "browser-build"] as const;
+export const ALL_MAC_PROFILES = ["signal", "guest", "runtime", "files", "egress", "claude", "desktop", "ml", "browser-build"] as const;
 export type MacProfileName = (typeof ALL_MAC_PROFILES)[number];

@@ -1,7 +1,9 @@
+import { pluginChatGrant } from "./plugin-consent.ts";
 import { translator } from "../../shared/messages.ts";
 import { formatBytes } from "../../shared/format.ts";
 import { connectionIsOff } from "./connection-permissions.ts";
 import { scopedProviderAccount } from "./composio/operations.ts";
+import { otherAppChatGrantKey, parseOtherAppChatGrant } from "./composio/chat-grant.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
 import { jsonDetails } from "../../shared/review-json.ts";
 import { flushIfDirty, user } from "../store/db.ts";
@@ -118,7 +120,7 @@ export function accountScopeLabel(account: string | undefined, mailbox?: string)
 export interface ChatConnectorReadGrant {
   chatId: string;
   chatTitle: string;
-  app: AppId;
+  app: AppId | "signal" | "telegram";
   appName: string;
   accountLabel?: string;
   grantKey: string;
@@ -131,6 +133,11 @@ export function listChatReadGrants(userId: string): ChatConnectorReadGrant[] {
   const out: ChatConnectorReadGrant[] = [];
   for (const chat of state.chats) {
     for (const grantKey of chat.readGrants ?? []) {
+      const plugin = pluginChatGrant(userId, grantKey);
+      if (plugin) {
+        out.push({ chatId: chat.id, chatTitle: chat.title, ...plugin, grantKey });
+        continue;
+      }
       const identity = parseChatGrant(grantKey);
       if (!identity) continue;
       const [app, accountId, connectedAt, revision, , mailbox] = identity;
@@ -156,11 +163,14 @@ export function revokeChatReadGrant(userId: string, chatId: string, grantKey: st
   const parsed = parseChatGrant(grantKey);
   const state = user(userId);
   const chat = state.chats.find((c) => c.id === chatId);
-  if (!parsed || !chat) return false;
+  const plugin = pluginChatGrant(userId, grantKey);
+  if ((!parsed && !plugin) || !chat) return false;
   if (!chat.readGrants?.includes(grantKey)) {
     flushIfDirty();
     return Boolean(chat.readGrantRevisions?.[grantKey]);
   }
+  const owner = plugin && state.pluginSettings[plugin.app];
+  if (owner) invalidatePendingSends(owner);
   const nextRevs = { ...chat.readGrantRevisions, [grantKey]: (chat.readGrantRevisions?.[grantKey] ?? 0) + 1 };
   const nextGrants = chat.readGrants.filter((g) => g !== grantKey);
   commitPermission(chat, { readGrants: nextGrants, readGrantRevisions: nextRevs }, { readGrants: nextGrants, readGrantRevisions: nextRevs });
@@ -176,34 +186,7 @@ export interface OtherAppChatGrant {
   grantKey: string;
 }
 
-/** Builds a chat-scoped grant key bound to the Other app's current enrollment (`seenAt`) and optional account selector. */
-export function otherAppChatGrantKey(other: Pick<OtherApp, "id" | "access" | "seenAt">, account?: string): string | undefined {
-  if (other.access !== "ask" || !(other.seenAt > 0) || other.id === "composio_search") return undefined;
-  const acct = account?.trim().toLowerCase() || null;
-  return JSON.stringify(["other-app", other.id, acct, other.seenAt]);
-}
-
-export function parseOtherAppChatGrant(key: string): { id: string; account: string | null; seenAt: number } | undefined {
-  try {
-    const value = JSON.parse(key);
-    if (
-      Array.isArray(value) &&
-      value.length === 4 &&
-      value[0] === "other-app" &&
-      typeof value[1] === "string" &&
-      value[1].length > 0 &&
-      (value[2] === null || typeof value[2] === "string") &&
-      typeof value[3] === "number" &&
-      Number.isFinite(value[3]) &&
-      value[3] > 0
-    ) {
-      return { id: value[1], account: value[2], seenAt: value[3] };
-    }
-  } catch {
-    // Ignore unrelated grant formats in chat.readGrants.
-  }
-  return undefined;
-}
+export { otherAppChatGrantKey, parseOtherAppChatGrant };
 
 export function hasOtherAppChatGrant(
   state: { chats: readonly Pick<Chat, "id" | "readGrants">[] },

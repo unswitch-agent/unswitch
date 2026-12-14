@@ -33,8 +33,7 @@
   ],
   "ignore": ["**/*.d.mts"],
   "ignoreDependencies": [
-    "@earendil-works/gondolin",
-    "playwright-core"
+    "@earendil-works/gondolin"
   ],
   "ignoreBinaries": ["cmake", "bwrap", "swiftc", "icacls", "pwsh"],
   "ignoreUnresolved": ["./framing.mjs", "./sdk.mjs"],

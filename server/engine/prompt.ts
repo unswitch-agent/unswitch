@@ -107,6 +107,7 @@ export function buildSystemPrompt(
   memories: NotesInMind,
   options: {
     voice?: boolean;
+    externalChat?: boolean;
     unattended?: boolean;
     recordPrivate?: (source: string, evidence?: string) => void;
     recordMetadata?: (text: string, owner?: string) => void;
@@ -275,7 +276,9 @@ export function buildSystemPrompt(
               : "- An app can have multiple connected accounts (such as separate work and personal accounts). Pass the matching `account` value on each COMPOSIO_MULTI_EXECUTE_TOOL call when targeting a specific account. For broad read requests on an app with multiple accounts, check all relevant accounts and label results by account; before sending, inviting, sharing, writing, or deleting when it is ambiguous which account the user intends, clarify first.",
           ]
         : []),
-      `- Always prefer structured tools, connectors, and active plugins over desktop_* Computer Use: (1) When an app is already connected and ready, use its API tools${composioOn ? " (via connector_catalog, and COMPOSIO_SEARCH_TOOLS if an extra action is needed)" : ""} unless the user explicitly asks to operate an open window on screen. (2) For reading a public web page, article, blog post, paper, or URL, ALWAYS use \`web_fetch\` first—never require Hosted Browser just to read public content. Reserve Hosted Browser (such as browser_open, with browser_request_takeover for sign-in/2FA/CAPTCHA) strictly for interactive website tasks (clicking, forms, JS-only web apps), sites needing user assistance or login, or explicit requests to "use the web browser" (when no connected app API or MCP covers it)—or recommend enabling Hosted Browser under Skills & Plugins if listed as available and interactive/login browsing is actually needed, instead of jumping to desktop_* Computer Use—unless the user explicitly asks to operate an already-open tab on their desktop. (3) When a task involves a built-in connector listed under Connected apps that is not connected yet or needs reconnection (such as Google Sheets, Google Docs, Gmail, Calendar, Outlook, Slack, Notion, or iCloud), or an available built-in plugin under Skills & Plugins${composioOn ? ", or an unlisted app supported by Composio (check via composio_find_app)" : ""}, DO NOT jump straight to desktop_* Computer Use—recommend connecting or enabling it first (${composioOn ? "offer a one-click sign-in via COMPOSIO_MANAGE_CONNECTIONS for Composio-backed apps—never paste the link yourself and call COMPOSIO_WAIT_FOR_CONNECTIONS if waiting—or direct the user to Connections / Skills & Plugins" : "direct the user to Connections or Skills & Plugins"}). (4) Only use desktop_* Computer Use (starting with desktop_list_windows) when the user explicitly asks to inspect or operate an open window on screen, when no built-in tool, plugin, or connector integration exists for that app/task (for example native local desktop apps), or when the user declines connecting and asks you to work via the desktop UI instead. Never use desktop_* to bypass a connected app that is disabled, read-only, or where an action was refused.`,
+      options.externalChat
+        ? "- This request comes from a paired external chat. Respond in concise plain text. Neither Computer Use nor a code workspace is available. Handle approvals only in the app. Never ask for credentials or approval codes here."
+        : `- Always prefer structured tools, connectors, and active plugins over desktop_* Computer Use: (1) When an app is already connected and ready, use its API tools${composioOn ? " (via connector_catalog, and COMPOSIO_SEARCH_TOOLS if an extra action is needed)" : ""} unless the user explicitly asks to operate an open window on screen. (2) For reading a public web page, article, blog post, paper, or URL, ALWAYS use \`web_fetch\` first—never require Hosted Browser just to read public content. Reserve Hosted Browser (such as browser_open, with browser_request_takeover for sign-in/2FA/CAPTCHA) strictly for interactive website tasks (clicking, forms, JS-only web apps), sites needing user assistance or login, or explicit requests to "use the web browser" (when no connected app API or MCP covers it)—or recommend enabling Hosted Browser under Skills & Plugins if listed as available and interactive/login browsing is actually needed, instead of jumping to desktop_* Computer Use—unless the user explicitly asks to operate an already-open tab on their desktop. (3) When a task involves a built-in connector listed under Connected apps that is not connected yet or needs reconnection (such as Google Sheets, Google Docs, Gmail, Calendar, Outlook, Slack, Notion, or iCloud), or an available built-in plugin under Skills & Plugins${composioOn ? ", or an unlisted app supported by Composio (check via composio_find_app)" : ""}, DO NOT jump straight to desktop_* Computer Use—recommend connecting or enabling it first (${composioOn ? "offer a one-click sign-in via COMPOSIO_MANAGE_CONNECTIONS for Composio-backed apps—never paste the link yourself and call COMPOSIO_WAIT_FOR_CONNECTIONS if waiting—or direct the user to Connections / Skills & Plugins" : "direct the user to Connections or Skills & Plugins"}). (4) Only use desktop_* Computer Use (starting with desktop_list_windows) when the user explicitly asks to inspect or operate an open window on screen, when no built-in tool, plugin, or connector integration exists for that app/task (for example native local desktop apps), or when the user declines connecting and asks you to work via the desktop UI instead. Never use desktop_* to bypass a connected app that is disabled, read-only, or where an action was refused.`,
       ...(directReady.length
         ? [
             options.unattended
@@ -341,7 +344,7 @@ export function buildSystemPrompt(
       : "# Folders on this computer\nNo folders are shared, so you cannot open local files. If the user asks for one, tell them they can share a folder under Settings.",
   );
 
-  const pluginInstructions = activePluginInstructions(userId, { scheduled });
+  const pluginInstructions = activePluginInstructions(userId, { scheduled, externalChat: options.externalChat });
   const availablePlugins = availablePluginSummary(userId, { scheduled });
   const skillSummary = activeSkillCategorySummary(userId, { scheduled });
   if (pluginInstructions.length || availablePlugins.length || skillSummary.lines.length) {
@@ -535,6 +538,7 @@ export async function turnPrompt(session: RunSession, request: string, voice?: b
   const recordPrivate = (source: string, evidence?: string) => session.recordPromptSource(source, false, evidence);
   const systemPrompt = buildSystemPrompt(state, userId, chat, { always: notes.always, relevant: [] }, {
     voice,
+    externalChat: session.externalChat,
     unattended: session.unattended,
     recordPrivate,
     recordMetadata: (text, owner) => session.recordPromptMetadata(text, owner),
