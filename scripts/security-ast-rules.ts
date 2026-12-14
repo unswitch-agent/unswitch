@@ -1,7 +1,7 @@
 import * as ts from "typescript/unstable/ast";
-import type { Project } from "typescript/unstable/sync";
+import { SymbolFlags, TypeFlags, type Project } from "typescript/unstable/sync";
 import { PLUGIN_IDS } from "../shared/capabilities.ts";
-import { ONE_TIME_ONLY_REASONS } from "../shared/consent-registry.ts";
+import { ONE_TIME_ONLY_REASONS, type OneTimeOnlyReason } from "../shared/consent-registry.ts";
 
 export interface SecurityRuleViolation {
   rule: string;
@@ -65,7 +65,7 @@ const DISCLOSURE_PRECHECK_ALLOWED_IMPORTS = new Set([
 ]);
 
 const DIRECT_ERASE_HELPER_NAMES = new Set(["eraseCredentials", "eraseBlobs", "eraseDirectAccounts"]);
-const RESTRICTED_BROKER_VAULT_DELETE_RPCS = new Set(["vault.deleteSecret", "composio.signOut", "openbudget.disconnect", "telegram.disconnect", "signal.disconnect"]);
+const RESTRICTED_BROKER_VAULT_DELETE_RPCS = new Set(["vault.deleteSecret", "composio.signOut", "openbudget.disconnect", "uber.disconnect", "telegram.disconnect", "signal.disconnect"]);
 const ALLOWED_RAW_VAULT_DELETE_FILES = new Set(["server/index.ts"]);
 
 const PROTECTED_REVIEW_CAST_TYPES: Readonly<Record<string, string>> = {
@@ -75,6 +75,9 @@ const PROTECTED_REVIEW_CAST_TYPES: Readonly<Record<string, string>> = {
 };
 
 const PROTECTED_APPROVAL_RAW_FIELDS = new Set([
+  "canAlways",
+  "remember",
+  "oneTimeReason",
   "sensitiveScopes",
   "disclosureTrustTarget",
   "chatGrantTarget",
@@ -90,7 +93,22 @@ const PROTECTED_APPROVAL_RAW_FIELDS = new Set([
 const APPROVAL_UI_SURFACE_FILES = new Set(["src/features/chat/Parts.tsx", "src/features/voice/VoiceCards.tsx"]);
 const PLUGIN_ID_LITERALS = new Set<string>(PLUGIN_IDS);
 const VALID_ONE_TIME_REASONS = new Set<string>(Object.keys(ONE_TIME_ONLY_REASONS));
+// Source-specific exceptions cannot be borrowed by unrelated connectors.
+const REASON_SOURCES: Partial<Record<OneTimeOnlyReason, string>> = {
+  "desktop-action": "desktop",
+  "memory-mutation": "memory",
+  "schedule-mutation": "schedules",
+  "today-goal": "today",
+  "custom-http-request": "web",
+  "guest-host-write": "local-files",
+  "unknown-model-source": "model-provider",
+  "browser-origin-navigation": "browser",
+  "browser-upload": "browser",
+  "browser-committing-action": "browser",
+  "browser-takeover": "browser",
+};
 const REUSABLE_CONSENT_CARD_FIELDS = new Set([
+  "browserSite",
   "disclosureTrustTarget",
   "healthReadTarget",
   "pluginReadTarget",
@@ -109,7 +127,68 @@ function unwrapExpr(expr: ts.Expression): ts.Expression {
 
 function propNameText(name: ts.PropertyName): string | undefined {
   if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)) return name.text;
+  if (ts.isComputedPropertyName(name)) return literalText(name.expression);
   return undefined;
+}
+
+function literalText(expr?: ts.Expression, checker?: Project["checker"]): string | undefined {
+  const value = expr && unwrapExpr(expr);
+  if (!value) return;
+  if (ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value)) return value.text;
+  const type = ts.isIdentifier(value) && checker?.getTypeAtLocation(value);
+  return type && type.isStringLiteralType() ? type.value : undefined;
+}
+
+function field(obj: ts.ObjectLiteralExpression, name: string): ts.Expression | undefined {
+  for (const p of obj.properties) {
+    if (ts.isSpreadAssignment(p) || propNameText(p.name) !== name) continue;
+    if (ts.isPropertyAssignment(p)) return unwrapExpr(p.initializer);
+    if (ts.isShorthandPropertyAssignment(p) && ts.isIdentifier(p.name)) return p.name;
+  }
+}
+
+// Review factories can return a literal, an alias, a conditional, or a helper result.
+// Check the inferred variants separately. Optional properties inherited from ApprovalRequest
+// are not evidence that a producer actually supplied an offer.
+function classifiedRequest(checker: Project["checker"], expr: ts.Expression, depth = 0): boolean {
+  const type = checker.getTypeAtLocation(expr);
+  if (!type || depth > 5) return false;
+  const classified = (type.isUnionType() ? type.getTypes() : [type]).every(variant => {
+    const provided = new Set<string>();
+    for (const prop of checker.getPropertiesOfType(variant)) {
+      if (!REUSABLE_CONSENT_CARD_FIELDS.has(prop.name) && prop.name !== "noAlways" && prop.name !== "oneTimeReason") continue;
+      if ((prop.flags & SymbolFlags.Optional) && !prop.declarations.some(d =>
+        d.kind === ts.SyntaxKind.PropertyAssignment || d.kind === ts.SyntaxKind.ShorthandPropertyAssignment)) continue;
+      const value = checker.getTypeOfSymbolAtLocation(prop, expr);
+      if (!(value.flags & (TypeFlags.Undefined | TypeFlags.Null | TypeFlags.Never))) provided.add(prop.name);
+    }
+    return (provided.has("noAlways") && provided.has("oneTimeReason")) ||
+      [...provided].some(key => REUSABLE_CONSENT_CARD_FIELDS.has(key));
+  });
+  if (classified) return true;
+  // An explicit ApprovalRequest annotation erases which properties are present.
+  // Follow that declaration rather than accepting the broad return type itself.
+  const inspect = (value: ts.Expression) => classifiedRequest(checker, unwrapExpr(value), depth + 1);
+  if (ts.isIdentifier(expr)) {
+    const sym = ts.isShorthandPropertyAssignment(expr.parent) ?
+      checker.getShorthandAssignmentValueSymbol(expr.parent) : checker.getSymbolAtLocation(expr);
+    const variable = sym?.valueDeclaration?.resolve();
+    return !!variable && ts.isVariableDeclaration(variable) && !!variable.initializer && inspect(variable.initializer);
+  }
+  if (ts.isCallExpression(expr)) {
+    const fn = checker.getResolvedSignature(expr)?.declaration?.resolve();
+    if (!fn || !ts.isFunctionLikeDeclaration(fn) || !fn.body) return false;
+    if (!ts.isBlock(fn.body)) return inspect(fn.body);
+    const returns: ts.Expression[] = [];
+    const visit = (child: ts.Node) => {
+      if (ts.isFunctionLikeDeclaration(child)) return;
+      if (ts.isReturnStatement(child) && child.expression) returns.push(child.expression);
+      else child.forEachChild(visit);
+    };
+    visit(fn.body);
+    return returns.length > 0 && returns.every(inspect);
+  }
+  return false;
 }
 
 function extractOneTimeReasons(expr: ts.Expression): string[] | null {
@@ -387,7 +466,7 @@ export function inspectTsSecurityNode(
   // 7. Approval UI surfaces must consume resolveApprovalPresentation instead of raw ApprovalPart remember fields
   if (APPROVAL_UI_SURFACE_FILES.has(relPath) && ts.isPropertyAccessExpression(node)) {
     const field = node.name.text;
-    if (PROTECTED_APPROVAL_RAW_FIELDS.has(field)) {
+    if (PROTECTED_APPROVAL_RAW_FIELDS.has(field) && checker?.getTypeAtLocation(node.expression)?.getSymbol()?.name !== "ScheduleApproval") {
       violations.push({
         rule: "approval-ui-single-source",
         file: relPath,
@@ -407,9 +486,52 @@ export function inspectTsSecurityNode(
     });
   }
 
+  // Producers submit a Review, never their own pending ApprovalPart. The two desktop
+  // prompts are rendered outside a chat. Imported receipts cannot become pending.
+  if (ts.isObjectLiteralExpression(node) && literalText(field(node, "type"), checker) === "approval" &&
+      relPath !== "server/engine/session.ts" && relPath !== "server/store/data-transfer-sanitize.ts") {
+    const reason = literalText(field(node, "reason"));
+    const desktop = (relPath === "plugins/fastforward/server.ts" && reason === "desktop-inference") ||
+      (relPath === "plugins/fastforward/client-state.tsx" && reason === "desktop-receiver");
+    const type = desktop && checker?.getTypeAtLocation(node);
+    const prop = type && checker?.getPropertyOfType(type, "oneTimeReason");
+    const oneTime = prop && checker?.getTypeOfSymbolAtLocation(prop, node);
+    if (!oneTime || !oneTime.isStringLiteralType() || oneTime.value !== "desktop-action" || field(node, "canAlways")?.kind !== ts.SyntaxKind.FalseKeyword) {
+      violations.push({ rule: "approval-single-producer", file: relPath, line,
+        message: "Route approvals through RunSession using a classified Review instead of building an ApprovalPart directly." });
+    }
+  }
+
   // 9. Every `noAlways` approval card (literal `true` or dynamic expression) must declare a canonical `oneTimeReason`
   //    and literal `noAlways: true` must never contradict a reusable consent target.
   if (/^(?:server|plugins)\//.test(relPath) && ts.isObjectLiteralExpression(node)) {
+    const asking = literalText(field(node, "outcome"), checker) === "ask";
+    const request = asking ? field(node, "request") :
+      field(node, "destination") && field(node, "outgoing") && field(node, "card");
+    // The engine forwards already-reviewed effects through a second disclosure check.
+    // The folder adapter invokes a callback supplied by its edit or write tool.
+    const forwarded = request && (
+      (relPath === "server/engine/session.ts" && (asking
+        ? ts.isPropertyAccessExpression(request) && request.name.text === "card"
+        : ts.isIdentifier(request) && request.text === "card")) ||
+      (relPath === "server/files/tools.ts" && ts.isCallExpression(request) && ts.isIdentifier(request.expression) && request.expression.text === "buildCard")
+    );
+    if (checker && (asking || request) && !forwarded) {
+      const literal = request && ts.isObjectLiteralExpression(request) ? request : undefined;
+      const kind = literal && literalText(field(literal, "kind"));
+      const grant = asking && ["grant", "sensitiveGrants", "accountConsent"].some(key => {
+        if (key === "accountConsent" && relPath !== "server/connectors/read-policy.ts") return false;
+        if (key === "grant" && kind && kind !== "write" && kind !== "invite") return false;
+        const value = field(node, key);
+        return value && value.kind !== ts.SyntaxKind.NullKeyword && !(ts.isIdentifier(value) && value.text === "undefined") &&
+          !(ts.isArrayLiteralExpression(value) && !value.elements.length);
+      });
+      if (!request || (!grant && !classifiedRequest(checker, request)) ||
+          (grant && literal && field(literal, "noAlways")?.kind === ts.SyntaxKind.TrueKeyword)) {
+        violations.push({ rule: "approval-classification", file: relPath, line,
+          message: "An approval must supply a reusable grant or target, or explicitly set noAlways with a registered oneTimeReason." });
+      }
+    }
     let hasLiteralNoAlwaysTrue = false;
     let hasDynamicNoAlways = false;
     let oneTimeReasonExpr: ts.Expression | undefined;
@@ -419,7 +541,7 @@ export function inspectTsSecurityNode(
     for (const prop of node.properties) {
       if (ts.isSpreadAssignment(prop)) {
         const inner = unwrapExpr(prop.expression);
-        if (ts.isIdentifier(inner) && inner.text === "oneTimePatch") {
+        if (relPath === "server/disclosure/policy.ts" && ts.isIdentifier(inner) && inner.text === "oneTimePatch") {
           hasSpreadOneTimePatch = true;
         } else {
           const found = extractReasonsFromSpread(inner);
@@ -427,17 +549,32 @@ export function inspectTsSecurityNode(
         }
         continue;
       }
-      if (!ts.isPropertyAssignment(prop)) continue;
+      const value = ts.isPropertyAssignment(prop) ? prop.initializer :
+        ts.isShorthandPropertyAssignment(prop) && ts.isIdentifier(prop.name) ? prop.name : undefined;
+      if (!value) continue;
       const name = propNameText(prop.name);
       if (!name) continue;
       if (name === "noAlways") {
-        const init = unwrapExpr(prop.initializer);
+        const init = unwrapExpr(value);
         if (init.kind === ts.SyntaxKind.TrueKeyword) hasLiteralNoAlwaysTrue = true;
         else if (init.kind !== ts.SyntaxKind.FalseKeyword) hasDynamicNoAlways = true;
       } else if (name === "oneTimeReason") {
-        oneTimeReasonExpr = prop.initializer;
+        oneTimeReasonExpr = value;
       } else if (REUSABLE_CONSENT_CARD_FIELDS.has(name)) {
         conflictingTargets.push(name);
+      }
+    }
+    if (oneTimeReasonExpr) {
+      const app = literalText(field(node, "app"));
+      const kind = literalText(field(node, "kind"));
+      for (const reason of extractOneTimeReasons(oneTimeReasonExpr) ?? []) {
+        const owner = REASON_SOURCES[reason as OneTimeOnlyReason];
+        if ((app && owner && app !== owner) || (kind && reason === "destructive-delete" && kind !== "delete") ||
+            (kind && (reason === "account-read-policy" || reason === "read-disclosure") && kind !== "read") ||
+            field(node, "noAlways")?.kind === ts.SyntaxKind.FalseKeyword) {
+          violations.push({ rule: "approval-reason-scope", file: relPath, line,
+            message: `The one-time reason "${reason}" does not match this approval's source, action or reusable status.` });
+        }
       }
     }
     if (oneTimeReasonExpr && !hasLiteralNoAlwaysTrue && !hasDynamicNoAlways && relPath !== "server/engine/session.ts") {

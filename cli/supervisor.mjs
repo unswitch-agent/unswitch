@@ -210,7 +210,18 @@ export function sendControlCommand(socketPath, commandObj, timeoutMs = 5_000) {
 
 function createRotatingLogger(logFile) {
   ensurePrivateDir(path.dirname(logFile));
-  let fd = fs.openSync(logFile, fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT, 0o600);
+  const open = () => {
+    const flags = fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT | (fs.constants.O_NOFOLLOW ?? 0);
+    const handle = fs.openSync(logFile, flags, 0o600);
+    const stat = fs.fstatSync(handle);
+    if (!stat.isFile() || stat.nlink !== 1 || (process.getuid && stat.uid !== process.getuid())) {
+      fs.closeSync(handle);
+      throw new Error("Unsafe runtime log.");
+    }
+    if (process.platform !== "win32") fs.fchmodSync(handle, 0o600);
+    return handle;
+  };
+  let fd = open();
   let size = fs.fstatSync(fd).size;
   let closed = false;
   const writeBuf = (buf) => {
@@ -226,7 +237,7 @@ function createRotatingLogger(logFile) {
       } catch {
         // Ignore rotation failure if previous log file is locked or missing.
       }
-      fd = fs.openSync(logFile, fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT, 0o600);
+      fd = open();
       size = 0;
     }
     try {
@@ -239,9 +250,6 @@ function createRotatingLogger(logFile) {
   return {
     note(text) {
       writeBuf(Buffer.from(`[launcher] ${text}\n`, "utf8"));
-    },
-    write(chunk) {
-      writeBuf(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8"));
     },
     close() {
       if (closed) return;
@@ -332,8 +340,9 @@ export async function runSupervisor(opts = {}) {
   const background = opts.background === true;
   const prefsPath = opts.prefsPath ?? launcherPrefsPath();
   const browserMode = opts.browserMode ?? readBrowserPreference(prefsPath);
-  const openBrowser = opts.openBrowser ?? ((url, mode) => openBrowserWindow(url, { mode: mode ?? browserMode, handoffDir: pairDir }));
-  const readinessTimeoutMs = opts.readinessTimeoutMs ?? 60_000;
+  const openBrowser = opts.openBrowser ?? ((url, mode) => openBrowserWindow(url, { mode: mode ?? browserMode }));
+  // The first launch can include recovery confirmation and an offline migration.
+  const readinessTimeoutMs = opts.readinessTimeoutMs ?? 30 * 60_000;
 
   ensurePrivateDir(dataRoot);
   ensurePrivateDir(privDir);
@@ -393,7 +402,8 @@ export async function runSupervisor(opts = {}) {
     cwd: appRoot,
     env: childEnv,
     detached: process.platform !== "win32",
-    stdio: ["pipe", "pipe", "pipe"],
+    // Diagnostics can contain private data. Only launcher status belongs on disk.
+    stdio: ["pipe", "ignore", "ignore"],
   });
 
   if (!child.pid) {
@@ -413,8 +423,6 @@ export async function runSupervisor(opts = {}) {
   child.stdin?.write?.(`${secret}\n${stdinMasterKeyHex ? `${stdinMasterKeyHex}\n` : ""}`);
   child.stdin?.end?.();
 
-  child.stdout?.on?.("data", (chunk) => logger.write(chunk));
-  child.stderr?.on?.("data", (chunk) => logger.write(chunk));
   writePrivateFile(pFile, `${port} ${child.pid}\n`);
 
   const shutdown = async (reason = "shutdown") => {
@@ -462,7 +470,11 @@ export async function runSupervisor(opts = {}) {
 
   child.once("exit", (code, sig) => {
     if (!stopping) {
-      logger.note(`runtime exited unexpectedly (${sig || `code ${code}`})`);
+      if (state === "starting" && code === 78) {
+        logger.note("Storage locked. Unlock the key store or use unswitch storage recover.");
+      } else {
+        logger.note(`runtime exited unexpectedly (${sig || `code ${code}`})`);
+      }
       void shutdown("runtime-exit");
     }
   });
@@ -525,7 +537,14 @@ export async function runSupervisor(opts = {}) {
         }
         const url = `http://localhost:${port}/#k=${token}`;
         const requestedMode = msg.browserMode === "default" || msg.browserMode === "app" ? msg.browserMode : readBrowserPreference(prefsPath);
-        if (msg.openBrowser !== false) openBrowser(url, requestedMode);
+        if (msg.openBrowser !== false) {
+          try {
+            openBrowser(url, requestedMode);
+          } catch {
+            conn.end(JSON.stringify({ ok: false, error: "No secure browser handoff available. Use unswitch pair --print." }) + "\n");
+            return;
+          }
+        }
         conn.end(JSON.stringify({ ok: true, url }) + "\n");
         return;
       }
@@ -583,7 +602,11 @@ export async function runSupervisor(opts = {}) {
         const token = await callLauncherPair(port, secret, true);
         if (token) {
           const url = `http://localhost:${port}/#k=${token}`;
-          openBrowser(url, browserMode);
+          try {
+            openBrowser(url, browserMode);
+          } catch {
+            logger.note("No secure browser handoff available. Use unswitch pair --print.");
+          }
         } else {
           logger.note("could not mint initial pairing token");
         }

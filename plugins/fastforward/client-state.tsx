@@ -352,7 +352,7 @@ async function syncScreenReview(claim?: string): Promise<void> {
     if (choose && choose !== dismissedClaim) {
       useFastForward.getState().setReviewPending(true);
       useApp.getState().set({ featureReview: { card: { type: "approval", id: "choose-" + choose, kind: "read", app: "desktop",
-        reason: "desktop-receiver", title: translate("fastforward.chooseChat"), fields: [], canAlways: false, status: "pending" },
+        reason: "desktop-receiver", title: translate("fastforward.chooseChat"), fields: [], canAlways: false, oneTimeReason: "desktop-action", status: "pending" },
         async decide(choice) {
           if (!stillHere() || useApp.getState().featureReview?.card.id !== "choose-" + choose) return;
           if (choice === "approve") await syncScreenReview(choose);

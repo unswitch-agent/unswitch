@@ -185,8 +185,8 @@ test("Signal broker fails closed on lost runtime state and removes orphan profil
   resetUser(uid);
   const dataDir = mkdtempSync(join(DATA_DIR, "signal-broker-"));
   const root = vaultDir(dataDir);
-  const device = join(root, "signal-device");
-  mkdirSync(device);
+  const device = join(root, "signal-mount", "device");
+  mkdirSync(device, { recursive: true });
   const unrelated = join(root, "unrelated");
   writeFileSync(unrelated, "fixture");
   const h = startTestBroker({ dataDir });

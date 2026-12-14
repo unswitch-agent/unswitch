@@ -2,6 +2,7 @@ import {
   CONSENT_REGISTRY,
   DISCLOSURE_TRUST_OWNERS,
   type DisclosureTrustTarget,
+  type RememberOffer,
   type ReusableConsentKind,
 } from "@shared/consent-registry";
 
@@ -70,6 +71,10 @@ export const CONSENT_UI_OWNERS = {
     controlId: CONSENT_REGISTRY["composio-disclosure-scheduled"].settingsUiControlId,
     component: "ScheduledAccessCard",
   },
+  "browser-typing-chat": {
+    controlId: CONSENT_REGISTRY["browser-typing-chat"].settingsUiControlId,
+    component: "BrowserSection",
+  },
   "browser-site": {
     controlId: CONSENT_REGISTRY["browser-site"].settingsUiControlId,
     component: "BrowserSection",
@@ -93,6 +98,14 @@ export const CONSENT_UI_OWNERS = {
   "account-read-chat": {
     controlId: CONSENT_REGISTRY["account-read-chat"].settingsUiControlId,
     component: "ConnectionsPage",
+  },
+  "account-read-auto": {
+    controlId: CONSENT_REGISTRY["account-read-auto"].settingsUiControlId,
+    component: "ConnectionDetailsModal",
+  },
+  "attachment-storage": {
+    controlId: CONSENT_REGISTRY["attachment-storage"].settingsUiControlId,
+    component: "ConnectionDetailsModal",
   },
   "health-chat": {
     controlId: CONSENT_REGISTRY["health-chat"].settingsUiControlId,
@@ -126,4 +139,14 @@ export const CONSENT_UI_OWNERS = {
 
 export function consentControlId(kind: ReusableConsentKind): string {
   return CONSENT_UI_OWNERS[kind].controlId;
+}
+
+/** The same offer may have a separate policy for unattended runs. */
+export function offerControlId(offer: RememberOffer): string {
+  if (offer.kind === "health-read-auto" && offer.target.scheduled) return consentControlId("health-read-scheduled");
+  if (offer.kind === "disclosure-trust") {
+    if (offer.target.kind === "composio" && offer.target.scheduled) return consentControlId("composio-disclosure-scheduled");
+    return disclosureTrustControlId(offer.target.kind);
+  }
+  return consentControlId(offer.kind);
 }

@@ -1,4 +1,5 @@
 import { Tokenizer } from "htmlparser2";
+import { assertPublicHostLiteral } from "./security/ssrf.ts";
 
 const hiddenTags = new Set(["head", "script", "style", "noscript", "svg", "iframe", "template", "title"]);
 const blockTags = new Set(["p", "div", "section", "article", "header", "footer", "aside", "main", "li", "tr", "table", "blockquote", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6"]);
@@ -12,6 +13,65 @@ interface OpenFrame {
   hides: boolean;
 }
 
+const MAX_EMAIL_HREF = 8192;
+const MAX_LABEL = 160;
+const BUTTON_CLASS = /(?:^|[-_\s])(?:button|btn|cta)(?:[-_\s]|$)/i;
+const BUTTON_STYLE = /(?:^|;)\s*(?:background(?:-color)?|border-radius|padding)\s*:/i;
+
+// Collect visible anchor destinations separately. A richer plain-text alternative or
+// another copy of the same HTML must not erase the destinations of labelled buttons.
+export class EmailLinks {
+  private readonly entries: { href: string; label: string; priority: number }[] = [];
+  private omitted = false;
+
+  constructor(readonly reference?: (href: string) => string | undefined) {}
+
+  noteOmission() { this.omitted = true; }
+
+  add(raw: string, text: string, button = false) {
+    const href = raw.trim();
+    const label = text.slice(0, MAX_LABEL).replace(/\p{Cf}/gu, "").replace(/\s+/g, " ").trim();
+    if (!label || raw.length > MAX_EMAIL_HREF || !/^https?:\/\/[^/]/i.test(href) ||
+        /[\p{C}<>"\\]/u.test(raw) || /\s/.test(href)) return;
+    try {
+      // A literal check only. Reading a message never contacts its links.
+      assertPublicHostLiteral(new URL(href));
+    } catch {
+      return;
+    }
+    // Put buttons first, then descriptive labels ahead of short menu links.
+    // Only sort a bounded list, even for a large tracking-heavy newsletter.
+    const priority = button ? 2 : label.includes(" ") ? 1 : 0;
+    const match = this.entries.findIndex(link => link.href === href);
+    if (match >= 0) {
+      if (this.entries[match]!.priority >= priority) return;
+      this.entries.splice(match, 1);
+    }
+    this.entries.push({ href, label, priority });
+    this.entries.sort((a, b) => b.priority - a.priority);
+    if (this.entries.length > 24) {
+      this.entries.pop();
+      this.omitted = true;
+    }
+  }
+
+  withBody(body: string) {
+    let lines = "";
+    for (const { href, label, priority } of this.entries) {
+      const line = `${label} — ${href}\n`;
+      // Keep long signed links intact. Limit ordinary navigation in newsletters.
+      const budget = priority || this.entries.length < 24 ? 10_000 : 1600;
+      if (lines && lines.length + line.length > budget) this.omitted = true;
+      else {
+        const ref = this.reference?.(href);
+        lines += ref ? `[${ref}] ${line}` : line;
+      }
+    }
+    if (!lines && !this.omitted) return body;
+    return `Links in this message\n${lines}${this.omitted ? "[More links omitted]\n" : ""}\n${body}`;
+  }
+}
+
 /**
  * Single-pass O(N) HTML text extractor with bounded depth and spec-safe hidden-tag isolation.
  * - Ignores trailing `/` on non-void HTML tags (so `<script/>` and `<template/>` remain hidden).
@@ -20,7 +80,7 @@ interface OpenFrame {
  *   cannot leak invisible content.
  * - Suppresses text inside elements carrying `hidden`, `aria-hidden="true"`, or CSS `display:none`/`visibility:hidden`.
  */
-export function htmlText(html: string): { title: string; text: string } {
+export function htmlText(html: string, links?: EmailLinks): { title: string; text: string } {
   const content: string[] = [];
   const title: string[] = [];
   const openStack: OpenFrame[] = [];
@@ -33,19 +93,39 @@ export function htmlText(html: string): { title: string; text: string } {
   let currentAttr = "";
   let currentAttrVal = "";
   let currentHidesByAttr = false;
+  let attrLimit = 0;
+  let href: string | undefined;
+  let button = false;
+  let imageAlt = "";
+  let anchor: { depth: number; href: string; label: string; button: boolean } | undefined;
+
+  const finishAnchor = () => {
+    if (anchor) links?.add(anchor.href, anchor.label, anchor.button);
+    anchor = undefined;
+  };
 
   const finishAttr = () => {
     if (!currentAttr) return;
-    if (currentAttr === "hidden") {
+    if (currentAttr === "hidden" || (currentAttr === "aria-hidden" && currentAttrVal.trim().toLowerCase() === "true")) {
       currentHidesByAttr = true;
     } else if (currentAttr === "style" && CSS_HIDDEN_RE.test(currentAttrVal)) {
       currentHidesByAttr = true;
+    } else if (currentAttr === "href" && href === undefined) {
+      href = currentAttrVal;
+    } else if (currentAttr === "alt") {
+      imageAlt = currentAttrVal;
+    } else if ((currentAttr === "role" && currentAttrVal.toLowerCase() === "button") ||
+        (currentAttr === "class" && BUTTON_CLASS.test(currentAttrVal)) ||
+        (currentAttr === "style" && BUTTON_STYLE.test(currentAttrVal))) {
+      button = true;
     }
     currentAttr = "";
     currentAttrVal = "";
+    attrLimit = 0;
   };
 
   const closeFrame = (frame: OpenFrame) => {
+    if (anchor?.depth === depth) finishAnchor();
     depth = Math.max(0, depth - 1);
     if (frame.name === "tr" && rowCells.length) rowCells.pop();
     if (frame.name === "title") inTitle = false;
@@ -64,6 +144,10 @@ export function htmlText(html: string): { title: string; text: string } {
     const effectiveSelfClosing = voidTags.has(name) || (selfClosing && name === "svg");
     if (effectiveSelfClosing) {
       if (depth <= MAX_DEPTH && !hidden && blockTags.has(name)) content.push("\n");
+      if (anchor && depth <= MAX_DEPTH && !hidden && !hidesByAttr) {
+        if (name === "img") anchor.label += imageAlt.slice(0, MAX_LABEL - anchor.label.length);
+        if (name === "br" && anchor.label.length < MAX_LABEL) anchor.label += " ";
+      }
       return;
     }
     if (depth > 0 && depth <= MAX_DEPTH && autoClosePeers.has(name) && openStack[openStack.length - 1]?.name === name) {
@@ -81,6 +165,10 @@ export function htmlText(html: string): { title: string; text: string } {
     }
     openStack.push({ name, hides });
     if (hides) hidden++;
+    if (links && !hidden && name === "a") {
+      finishAnchor();
+      if (href) anchor = { depth, href, label: "", button };
+    }
     if (name === "title") inTitle = true;
     if (name === "tr") rowCells.push(0);
     if (!hidden && (name === "td" || name === "th") && rowCells.length) {
@@ -95,6 +183,7 @@ export function htmlText(html: string): { title: string; text: string } {
     if (depth > MAX_DEPTH || !value) return;
     if (inTitle) title.push(value);
     if (!hidden) content.push(value);
+    if (!hidden && anchor) anchor.label += value.slice(0, MAX_LABEL - anchor.label.length);
   };
 
   const noop = () => {};
@@ -106,19 +195,27 @@ export function htmlText(html: string): { title: string; text: string } {
         currentAttr = "";
         currentAttrVal = "";
         currentHidesByAttr = false;
+        href = undefined;
+        button = false;
+        imageAlt = "";
       },
       onattribname(start, end) {
         finishAttr();
         currentAttr = html.slice(start, end).toLowerCase();
         currentAttrVal = "";
+        if (currentAttr === "style") attrLimit = 8192;
+        if (currentAttr === "aria-hidden") attrLimit = 32;
+        if (links && currentTag === "a" && currentAttr === "href") attrLimit = MAX_EMAIL_HREF + 1;
+        if (links && currentTag === "a" && (currentAttr === "role" || currentAttr === "class")) attrLimit = 256;
+        if (links && currentTag === "img" && currentAttr === "alt") attrLimit = MAX_LABEL;
       },
       onattribdata(start, end) {
-        if (currentAttr === "style" && currentAttrVal.length < 256) {
-          currentAttrVal += html.slice(start, end);
+        if (currentAttrVal.length < attrLimit) {
+          currentAttrVal += html.slice(start, Math.min(end, start + attrLimit - currentAttrVal.length));
         }
       },
       onattribentity(codepoint) {
-        if (currentAttr === "style" && currentAttrVal.length < 256) {
+        if (currentAttrVal.length < attrLimit) {
           try {
             currentAttrVal += String.fromCodePoint(codepoint);
           } catch {
@@ -186,7 +283,7 @@ export function htmlText(html: string): { title: string; text: string } {
       oncdata: noop,
       onprocessinginstruction: noop,
       ondeclaration: noop,
-      onend: noop,
+      onend: finishAnchor,
     },
   );
   tokenizer.write(html);
@@ -205,6 +302,12 @@ export function htmlText(html: string): { title: string; text: string } {
     .replace(/[\s\u00a0]+/g, " ")
     .trim();
   return { title: cleanTitle, text };
+}
+
+export function emailBody(plain: string, html: string, reference?: EmailLinks["reference"]) {
+  const links = new EmailLinks(reference);
+  const richText = html ? htmlText(html, links).text : "";
+  return links.withBody(pickRicherEmailBody(plain, richText));
 }
 
 /** Picks whichever extracted body carries the fuller email content (prefers rich HTML tables over short plain-text stubs). */

@@ -34,6 +34,7 @@ export type BrowserPauseReason =
 
 export interface BrowserElementRef {
   ref: string;
+  inDialog?: true;
   tag: string;
   role: string;
   name: string;
@@ -50,37 +51,12 @@ export interface BrowserElementRef {
 
 export interface BrowserBlockedOrigin {
   origin: string;
+  resourceParent?: string;
   reason: string;
   hardDenied: boolean;
   resources: Array<"style" | "script" | "font" | "image">;
   count: number;
   lastSeenAt: number;
-}
-
-// Fetch metadata is an untrusted display hint. It must never grant access to an origin.
-export function noteBlockedOrigin(
-  blocked: Map<string, BrowserBlockedOrigin>,
-  origin: string,
-  reason: string,
-  hardDenied: boolean,
-  destination?: string,
-) {
-  const previous = blocked.get(origin);
-  if (!previous && blocked.size >= BROWSER_MAX_BLOCKED_ORIGINS) {
-    const oldest = blocked.keys().next().value;
-    if (oldest !== undefined) blocked.delete(oldest);
-  }
-  const resources = [...(previous?.resources ?? [])];
-  if (destination === "style" || destination === "script" || destination === "font" || destination === "image") {
-    if (!resources.includes(destination)) resources.push(destination);
-  }
-  blocked.set(origin, {
-    origin, resources,
-    reason: previous?.hardDenied && !hardDenied ? previous.reason : reason,
-    hardDenied: previous?.hardDenied || hardDenied,
-    count: (previous?.count ?? 0) + 1,
-    lastSeenAt: Date.now(),
-  });
 }
 
 export interface BrowserFramePayload {
@@ -189,11 +165,7 @@ export function validateParsedProxyRequest(raw: unknown): ProxyParsedRequest | n
   if (typeof r.authorityHost !== "string" || !DNS_HOST_RE.test(r.authorityHost)) return null;
   const expectedPort = r.scheme === "https" ? 443 : 80;
   if (r.tunnelPort !== expectedPort) return null;
-  if (r.scheme === "https") {
-    if (typeof r.tlsServerName !== "string" || r.tlsServerName !== r.tunnelHost) return null;
-  } else if (r.tlsServerName !== null) {
-    return null;
-  }
+  if (r.tlsServerName !== (r.scheme === "https" ? r.tunnelHost : null)) return null;
   if (r.authorityHost !== r.tunnelHost) return null;
   if (typeof r.method !== "string" || !["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].includes(r.method)) {
     return null;
@@ -221,7 +193,10 @@ export function validateParsedProxyRequest(raw: unknown): ProxyParsedRequest | n
       const lower = k.toLowerCase();
       if (typeof v !== "string" || /[\r\n\0]/.test(lower) || /[\r\n\0]/.test(v)) continue;
       if (lower === "upgrade" || lower === "connection" || lower === "proxy-authorization") continue;
-      headers[lower] = v.slice(0, 8192);
+      // A Cookie header combines multiple accepted cookies. Never send a
+      // truncated session or credential, even if it spans several chunks.
+      if (v.length > (lower === "cookie" || lower === "authorization" ? 16_384 : 8192)) return null;
+      headers[lower] = v;
     }
   }
   const bodyBase64 = typeof r.bodyBase64 === "string" ? r.bodyBase64 : undefined;
@@ -252,6 +227,39 @@ export interface ProxyDispatchContext {
   recordBlockedOrigin: (origin: string, reason: string, hardDenied: boolean, destination?: string) => void;
 }
 
+// The proxy serves this response at the requested origin. Keep errors, URL
+// paths and tokens out of the page, including responses readable by scripts.
+function browserFailureResponse(req: ProxyParsedRequest, url: URL) {
+  const dest = req.headers["sec-fetch-dest"];
+  const mode = req.headers["sec-fetch-mode"];
+  // Plain HTTP navigations can lack Fetch Metadata. A fetch that explicitly
+  // identifies itself as a subresource still gets text, even if it wants HTML.
+  const isDocument = dest === "document" || (!dest && mode === "navigate") ||
+    (!dest && !mode && /\btext\/html\b/i.test(req.headers.accept ?? ""));
+  const headers = [
+    "content-type", isDocument ? "text/html; charset=utf-8" : "text/plain; charset=utf-8",
+    "cache-control", "no-store", "referrer-policy", "no-referrer", "x-content-type-options", "nosniff",
+    "content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
+  ];
+  const guidance = req.method === "GET" && !req.bodyBase64
+    ? "<p>To try again, select <strong>Take control</strong>, then <strong>Reload page</strong> in the toolbar.</p>" +
+      "<p>If this was a one-time link, you may need a new one.</p>"
+    : "<p>The site may have received your request. Check whether it went through before submitting it again.</p>";
+  // Only the scheme and validated DNS authority can appear in url.origin.
+  const body = isDocument
+    ? `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">` +
+      `<title>Could not load page</title><style>body{margin:0;background:#f8fafc;color:#172033;font:clamp(1rem,3vw,2.5rem)/1.35 system-ui,sans-serif}` +
+      `main{width:88%;max-width:70rem;margin:6vh auto;overflow-wrap:anywhere}h1{font-size:1.4em;margin:0}p{margin:.75em 0}` +
+      `bdi{font-size:.85em;color:#475569}</style></head><body><main><h1>Could not load this page</h1>` +
+      `<bdi>${url.origin}</bdi>${guidance}</main></body></html>`
+    : "The browser could not load this resource.";
+  return { op: "http_response", id: req.id, status: 502, headers, bodyBase64: Buffer.from(body).toString("base64") };
+}
+
+// A grant can also be revoked during DNS, TCP or TLS setup. Treat that as
+// the same policy denial as the initial check, without suggesting a retry.
+class BrowserSendDenied extends Error {}
+
 export async function dispatchBrowserProxyRequest(ctx: ProxyDispatchContext, raw: unknown): Promise<void> {
   const req = validateParsedProxyRequest(raw);
   const rawId = raw && typeof raw === "object" ? (raw as { id?: unknown }).id : undefined;
@@ -279,29 +287,18 @@ export async function dispatchBrowserProxyRequest(ctx: ProxyDispatchContext, raw
 
   const url = new URL(req.url);
   const destination = req.headers["sec-fetch-dest"];
+  const epoch = ctx.page.permissions.requestEpoch;
   const resource = await ctx.page.permissions.match(ctx.page, req);
   const authorize = () => {
-    const dependency = resource?.() && ctx.webPolicy.evaluateBrowserPolicy(ctx.page.currentUrl, "GET").decision !== "deny";
-    ctx.assertLiveSendGrant(url, req.method, destination, dependency);
+    try {
+      if (destination !== "document" && epoch !== ctx.page.permissions.requestEpoch && !ctx.page.approvedOrigins.has(url.origin))
+        throw new Error("Browser page changed.");
+      const dependency = resource?.live() && ctx.webPolicy.evaluateBrowserPolicy(ctx.page.currentUrl, "GET").decision !== "deny";
+      ctx.assertLiveSendGrant(url, req.method, destination, dependency);
+    } catch (err) {
+      throw new BrowserSendDenied(err instanceof Error ? err.message : "Request blocked by browser policy.");
+    }
   };
-  try {
-    authorize();
-  } catch (err) {
-    ctx.metrics.requestsDenied++;
-    const msg = err instanceof Error ? err.message : "Request blocked by browser policy.";
-    reply({
-      op: "http_response",
-      id: req.id,
-      status: 403,
-      headers: ["content-type", "text/plain; charset=utf-8", "x-unswitch-blocked", "1", "cache-control", "no-store"],
-      bodyBase64: Buffer.from(msg).toString("base64"),
-    });
-    return;
-  }
-
-  const poolStatsBefore = browserEgressPoolStats();
-  ctx.metrics.peakActiveWorkers = Math.max(ctx.metrics.peakActiveWorkers, poolStatsBefore.active + 1);
-
   const checked: CheckedWebRequest = {
     url: req.url,
     method: req.method,
@@ -310,22 +307,15 @@ export async function dispatchBrowserProxyRequest(ctx: ProxyDispatchContext, raw
   };
 
   try {
-    const response = await ctx.dispatchBrowserImpl(
-      ctx.dataDir,
-      checked,
-      ctx.abortSignal,
-      authorize,
-    );
+    authorize();
+    const poolStatsBefore = browserEgressPoolStats();
+    ctx.metrics.peakActiveWorkers = Math.max(ctx.metrics.peakActiveWorkers, poolStatsBefore.active + 1);
+    const response = await ctx.dispatchBrowserImpl(ctx.dataDir, checked, ctx.abortSignal, authorize);
     if (ctx.isStopped()) return;
 
     if (response.status >= 300 && response.status < 400) {
-      let loc: string | null = null;
-      for (let i = 0; i < response.headers.length; i += 2) {
-        if (response.headers[i]?.toLowerCase() === "location") {
-          loc = response.headers[i + 1] ?? null;
-          break;
-        }
-      }
+      const location = response.headers.findIndex((header, i) => i % 2 === 0 && header.toLowerCase() === "location");
+      const loc = location >= 0 ? response.headers[location + 1] : undefined;
       if (loc) {
         let resolved: URL | null = null;
         try {
@@ -359,14 +349,21 @@ export async function dispatchBrowserProxyRequest(ctx: ProxyDispatchContext, raw
           });
           return;
         }
-        if (!ctx.page.approvedOrigins.has(resolved.origin) && !resource?.()) {
+        if (!ctx.page.approvedOrigins.has(resolved.origin) && !resource?.live()) {
+          // The approved site may already have exchanged a one-use link for
+          // a session. Keep its cookies, without following the unapproved hop.
+          authorize();
+          const headers = ["content-type", "text/plain; charset=utf-8", "x-unswitch-blocked", "redirect-unapproved", "cache-control", "no-store"];
+          for (let i = 0; i + 1 < response.headers.length; i += 2) {
+            if (response.headers[i]?.toLowerCase() === "set-cookie") headers.push("set-cookie", response.headers[i + 1]!);
+          }
           ctx.metrics.requestsDenied++;
           ctx.recordBlockedOrigin(resolved.origin, "Redirect requires explicit approval.", false, destination);
           reply({
             op: "http_response",
             id: req.id,
             status: 403,
-            headers: ["content-type", "text/plain; charset=utf-8", "x-unswitch-blocked", "redirect-unapproved", "cache-control", "no-store"],
+            headers,
             bodyBase64: Buffer.from(`Redirect to unapproved origin ${resolved.origin} blocked.`).toString("base64"),
           });
           return;
@@ -375,6 +372,7 @@ export async function dispatchBrowserProxyRequest(ctx: ProxyDispatchContext, raw
     }
 
     ctx.metrics.requestsAllowed++;
+    if (response.status >= 200 && response.status < 300) resource?.preflightSucceeded?.();
     reply({
       op: "http_response",
       id: req.id,
@@ -383,39 +381,19 @@ export async function dispatchBrowserProxyRequest(ctx: ProxyDispatchContext, raw
       bodyBase64: response.bodyBase64,
     });
   } catch (err) {
-    ctx.metrics.requestsFailed++;
-    const msg = (err instanceof Error ? err.message : "Upstream browser request failed.").slice(0, 240);
-    const isDocument =
-      req.headers["sec-fetch-mode"] === "navigate" ||
-      req.headers["sec-fetch-dest"] === "document" ||
-      /\btext\/html\b/i.test(req.headers.accept ?? "");
-    if (isDocument) {
-      const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-      const html =
-        `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Could not load page</title>` +
-        `<style>body{font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;margin:0;padding:48px 24px}` +
-        `main{max-width:560px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:28px}` +
-        `h1{font-size:18px;margin:0 0 8px}p{font-size:14px;line-height:1.5;color:#475569;margin:8px 0}` +
-        `code{display:block;margin-top:12px;padding:10px 12px;border-radius:8px;background:#f1f5f9;font-size:12px;color:#334155;word-break:break-word}</style>` +
-        `</head><body><main><h1>Could not load ${esc(url.hostname)}</h1>` +
-        `<p>The isolated network gateway could not complete this request. Try reloading the page or approving any required origin above.</p>` +
-        `<code>${esc(msg)}</code></main></body></html>`;
+    if (err instanceof BrowserSendDenied) {
+      ctx.metrics.requestsDenied++;
       reply({
         op: "http_response",
         id: req.id,
-        status: 502,
-        headers: ["content-type", "text/html; charset=utf-8"],
-        bodyBase64: Buffer.from(html, "utf8").toString("base64"),
+        status: 403,
+        headers: ["content-type", "text/plain; charset=utf-8", "x-unswitch-blocked", "1", "cache-control", "no-store"],
+        bodyBase64: Buffer.from(err.message).toString("base64"),
       });
       return;
     }
-    reply({
-      op: "http_response",
-      id: req.id,
-      status: 502,
-      headers: ["content-type", "text/plain; charset=utf-8"],
-      bodyBase64: Buffer.from(msg).toString("base64"),
-    });
+    ctx.metrics.requestsFailed++;
+    reply(browserFailureResponse(req, url));
   }
 }
 
@@ -471,6 +449,7 @@ export interface ActiveScope {
   nextCmdId: number;
   pendingCommands: Map<number, PendingGuestCommand>;
   latestFrame: BrowserFramePayload | null;
+  capturingFrame?: boolean;
   frameSeq: number;
   frameRetry?: NodeJS.Timeout;
   subscribers: Set<FrameSubscriber>;
@@ -482,10 +461,7 @@ export interface ActiveScope {
 }
 
 export function applyPageResult(scope: ActiveScope, result: Record<string, unknown>) {
-  if (typeof result.url === "string" && result.url !== scope.currentUrl) {
-    scope.permissions.resetRequests();
-    scope.currentUrl = result.url;
-  }
+  if (typeof result.url === "string") scope.permissions.updateUrl(scope, result.url);
   if (typeof result.title === "string") scope.currentTitle = scrubText(result.title, 300);
   if (Number.isInteger(result.docEpoch) && result.docEpoch !== scope.docEpoch) {
     scope.docEpoch = Number(result.docEpoch);
@@ -525,16 +501,20 @@ export function snapshotOfScope(scope: ActiveScope): BrowserSessionSnapshot {
 export function sanitizeSnapshotElements(rawEls: unknown): BrowserElementRef[] {
   if (!Array.isArray(rawEls)) return [];
   const safeElements: BrowserElementRef[] = [];
-  for (const item of rawEls.slice(0, 512)) {
+  const seen = new Set<string>();
+  for (const item of rawEls.slice(0, 120)) {
     if (!item || typeof item !== "object") continue;
     const e = item as Record<string, unknown>;
-    if (typeof e.ref !== "string" || !/^@e\d{1,4}$/.test(e.ref)) continue;
+    if (typeof e.ref !== "string" || !/^@e[1-9]\d{0,8}$/.test(e.ref)) continue;
+    if (seen.has(e.ref)) throw new Error("Ambiguous control reference. Take a fresh browser_snapshot.");
+    seen.add(e.ref);
     safeElements.push({
       ref: e.ref,
-      tag: String(e.tag ?? "").slice(0, 32),
-      role: String(e.role ?? "").slice(0, 32),
+      ...(e.inDialog === true ? { inDialog: true } : {}),
+      tag: scrubText(e.tag, 32),
+      role: scrubText(e.role, 32),
       name: scrubText(e.name, 140),
-      inputType: String(e.inputType ?? "").slice(0, 32),
+      inputType: scrubText(e.inputType, 32),
       isPassword: e.isPassword === true,
       isSubmit: e.isSubmit === true,
       isFileInput: e.isFileInput === true,
@@ -620,7 +600,7 @@ export function deliverBrowserFrame(scope: ActiveScope, msg: Record<string, unkn
     if (jpegBase64.length <= maxBandwidthBps) {
       const epoch = scope.modeEpoch;
       scope.frameRetry = setTimeout(() => {
-        if (!scope.stopped && scope.mode !== "paused" && scope.modeEpoch === epoch) {
+        if (!scope.stopped && scope.modeEpoch === epoch && (scope.mode !== "paused" || scope.subscribers.size > 0)) {
           try { scope.guest.child.stdin.write(encodeJsonLine({ op: "capture_frame" })); } catch { /* Closing. */ }
         }
       }, 1050);

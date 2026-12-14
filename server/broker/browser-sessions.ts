@@ -1,8 +1,8 @@
 import { LauncherNonces } from "../security/launcher-nonce.ts";
 import { parseTailscaleHttpsOrigin } from "../security/lan-address.ts";
 import { sameSecret } from "./protocol.ts";
-import { brandCopy, browserRequestText, listenerProofText, ownPorts } from "../../shared/brand.ts";
-import { createHash, createHmac, randomBytes, randomInt } from "node:crypto";
+import { brandCopy, browserRequestText, browserWrapText, listenerProofText, ownPorts } from "../../shared/brand.ts";
+import { createCipheriv, createHash, createHmac, randomBytes, randomInt } from "node:crypto";
 import { BROWSER_SESSIONS_KEY, EncryptedVaultStore } from "../store/credentials.ts";
 import { confirmOnHostPrompt, HostPromptError } from "./host-permissions.ts";
 
@@ -211,6 +211,21 @@ export class BrowserSessions {
   /** True while the given session id is still live (not expired or revoked). */
   hasLiveSession(sessionId: string): boolean {
     return this.loadSessions().some((s) => s.id === sessionId);
+  }
+
+  /** Browser data survives re-pairing. The transport key belongs to just this proof and challenge. */
+  wrapBrowserStorageKey({ sessionId, install, device, nonce }: Record<string, unknown>) {
+    const session = this.loadSessions().find(s => s.id === sessionId);
+    if (!session?.keyHash || !session.origin || typeof install !== "string" || !/^[\w-]{1,128}$/.test(install) ||
+        typeof device !== "string" || !HEX_TOKEN.test(device) || typeof nonce !== "string" || !HEX_TOKEN.test(nonce)) return null;
+    const material = this.vault.hmacForPurpose("browser-local-v1", JSON.stringify([session.origin, install, device]));
+    if (!material) return null;
+    const binding = browserWrapText(session.origin, install, device, nonce);
+    const wrapping = createHmac("sha256", session.keyHash).update(binding).digest();
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", wrapping, iv);
+    cipher.setAAD(Buffer.from(binding));
+    return Buffer.concat([iv, cipher.update(Buffer.from(material, "hex")), cipher.final(), cipher.getAuthTag()]).toString("base64");
   }
 
   mintPairingToken(ttlMs = DEFAULT_PAIR_TTL_MS, mintedBySessionId?: string): string {

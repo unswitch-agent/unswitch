@@ -474,6 +474,25 @@ connectionRoutes.patch("/connections/:app", async (c) => {
   if (!conn) return c.json({ error: "Unknown app." }, 404);
   const raw = await parseJsonObject(c);
   if (!raw) return c.json({ error: "Expected a JSON object body." }, 400);
+  if (raw.revokeAccountRead !== undefined) {
+    const scope = raw.revokeAccountRead;
+    if (!scope || typeof scope !== "object" || !("accountId" in scope) || !("connectedAt" in scope) ||
+        typeof scope.accountId !== "string" || typeof scope.connectedAt !== "number" ||
+        ("providerScope" in scope && typeof scope.providerScope !== "string")) {
+      return c.json({ error: "Unknown read permission." }, 400);
+    }
+    const mailbox = "providerScope" in scope ? scope.providerScope : undefined;
+    const retained = (conn.accountReadGrants ?? []).filter(g => g.accountId !== scope.accountId ||
+      g.connectedAt !== scope.connectedAt || g.providerScope !== mailbox);
+    const key = JSON.stringify(["account-read", scope.accountId, scope.connectedAt, mailbox]);
+    if (retained.length < (conn.accountReadGrants?.length ?? 0)) {
+      commitPolicyWithRevokeTracking(conn, { accountReadGrants: retained }, key);
+    } else if (!retryPendingRevocation(conn, key)) {
+      return c.json({ error: "The account or its permissions changed. Refresh Connections." }, 409);
+    }
+    notifyConnections();
+    return c.json(conn);
+  }
   const body = raw as { attachmentStorageDecision?: unknown; standingDecision?: unknown; standing?: unknown; access?: unknown; readPolicy?: ReadPolicy; disclosurePolicy?: DisclosurePolicy };
 
   // Validate EVERY requested field against the effective access level before mutating `conn`.

@@ -1,5 +1,5 @@
 import { Checkbox, Choices } from "@/design/ui";
-import { deriveRememberOffer } from "@shared/consent-registry";
+import { canRememberBrowserResources, deriveRememberOffer } from "@shared/consent-registry";
 import { sensitiveLabel } from "../../../shared/sensitive-changes.ts";
 import { useLocale, useT } from "@/lib/i18n";
 import { webApprovalWords, type RememberChoice } from "@/lib/webApproval";
@@ -18,20 +18,33 @@ export function ApprovalPermissionChoice({ part, label, value, onChange, disable
   const t = useT();
   const locale = useLocale();
   const offer = deriveRememberOffer(part);
-  if (part.app === "browser" && part.browserSession) {
+  const chatTyping = part.browserChatTyping === true && !part.scheduled;
+  if (part.app === "browser" && (part.browserSession || chatTyping)) {
     const selected = typeof value === "object" ? value : { always: value === true };
-    const { actions, resources, origin } = part.browserSession;
+    const session = part.browserSession;
     return (
-      <div className="min-w-0 space-y-2 [overflow-wrap:anywhere]">
-        {actions && (
+      <div className="flex min-w-0 flex-col gap-2 [overflow-wrap:anywhere] [&_label]:items-start">
+        {chatTyping && (
+          <Checkbox checked={!!selected.chatTyping} disabled={disabled} onChange={next => onChange({ ...selected, chatTyping: next })}>
+            <span>{t("browser.chatTyping.label")}<span className="block text-xs text-ink-2">{t("browser.chatTyping.hint")}</span></span>
+          </Checkbox>
+        )}
+        {session?.actions && (
           <Checkbox checked={!!selected.actions} disabled={disabled} onChange={next => onChange({ ...selected, actions: next })}>
             <span>{t("browser.session.actions")}<span className="block text-xs text-ink-2">{t("browser.session.actionsHint")}</span></span>
           </Checkbox>
         )}
-        {resources && (
-          <Checkbox checked={!!selected.resources} disabled={disabled} onChange={next => onChange({ ...selected, resources: next })}>
-            <span>{t("browser.session.resources", { site: origin })}<span className="block text-xs text-ink-2">{t("browser.session.resourcesHint")}</span></span>
+        {session?.resources && (
+          <Checkbox checked={!!selected.resources} disabled={disabled} onChange={next => onChange({ ...selected, resources: next, rememberResources: false })}>
+            <span>{t("browser.session.resources", { site: session.origin })}<span className="block text-xs text-ink-2">{t("browser.session.resourcesHint")}</span></span>
           </Checkbox>
+        )}
+        {selected.resources && canRememberBrowserResources(part) && (
+          <div className="pl-5">
+            <Checkbox disabled={disabled} checked={!!selected.rememberResources} onChange={next => onChange({ ...selected, rememberResources: next })}>
+              {t("browser.site.alwaysResources")}
+            </Checkbox>
+          </div>
         )}
         {offer?.kind === "browser-site" && label && (
           <Checkbox disabled={disabled} checked={!!selected.always} onChange={next => onChange({ ...selected, always: next })}>

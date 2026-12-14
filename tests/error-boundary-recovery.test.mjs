@@ -204,7 +204,7 @@ test("recovery helpers detect chunk errors, escalate across manual/auto stages w
   assert.equal(rootNav.calls.reload, 2);
   assert.deepEqual(rootNav.calls.assign, []);
   assert.deepEqual(rootNav.calls.replace, []);
-  assert.equal(rootLocal.getItem("unswitch.drafts"), null);
+  assert.equal(rootLocal.getItem("unswitch.drafts"), '{"chat":"draft"}', "UI recovery cannot erase a pending draft migration");
   assert.equal(rootLocal.getItem(REQUEST_KEY_STORAGE), "keep-request-key");
   assert.equal(rootLocal.getItem("unswitch.install"), "inst-1");
   assert.equal(rootLocal.getItem(STORAGE_KEYS.theme), "dark");
@@ -410,7 +410,7 @@ test("ErrorBoundary auto-escalates after failed reload (sync & async), handles q
   await act(async () => [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("Reload view")).click());
   assert.deepEqual(queryNav.calls.replace, ["/"]);
 
-  // 4. Clean "/" crash: reload #1 -> post-reload crash performs deep UI reset (clearing drafts/session UI keys while keeping auth/prefs) -> reload #2 stops (no infinite loop).
+  // 4. Clean "/" crash: reload #1 -> deep UI reset (retaining drafts, auth and appearance) -> reload #2 stops (no infinite loop).
   const homeStorage = makeMemoryStorage({ "unswitch.connectPending": '{"app":"gmail"}' });
   const homeLocal = makeMemoryStorage({
     "unswitch.drafts": '{"chat":"stale"}',
@@ -448,7 +448,7 @@ test("ErrorBoundary auto-escalates after failed reload (sync & async), handles q
     );
   });
   assert.equal(homeNav2.calls.reload, 1, "Second crash on clean / should trigger manual-reset reload");
-  assert.equal(homeLocal.getItem("unswitch.drafts"), null);
+  assert.equal(homeLocal.getItem("unswitch.drafts"), '{"chat":"stale"}');
   assert.equal(homeLocal.getItem("unswitch.nav.collapsed"), null);
   assert.equal(homeStorage.getItem("unswitch.connectPending"), null);
   assert.equal(homeLocal.getItem(REQUEST_KEY_STORAGE), "auth-secret-key");

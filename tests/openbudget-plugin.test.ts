@@ -380,6 +380,32 @@ test("a spoken brokerage question reaches the account and investment reads and r
   assert.deepEqual(reviewed, ["list_accounts", "search_investment_holdings", "search_investment_transactions"]);
 });
 
+test("Run now can save the exact read permission that stopped an unattended task", async t => {
+  await connect();
+  setScheduledAccess(user(uid), "openbudget", true);
+  const first = await session(t, true);
+  assert.ok((await first.callTool("paused", holdings, position)).isError);
+  const offer = { kind: "plugin-read-auto", target: { pluginId: "openbudget", policyKey: "investmentReadPolicy", label: "OpenBudget" } };
+  assert.deepEqual(first.stoppedFor?.remember, offer);
+  assert.equal(sent.length, 0);
+  const manual = new RunSession(uid, { ...thread(), scheduledTaskId: "fixture" }, model, [...first.specs.values()]);
+  t.after(() => manual.stop());
+  const pending = manual.callTool("manual", holdings, position, AbortSignal.timeout(4000));
+  await tick();
+  const card = manual.current.parts?.find((p): p is ApprovalPart => p.type === "approval");
+  assert.ok(card?.scheduled && card.canAlways);
+  assert.deepEqual(card.remember, offer);
+  assert.equal(manual.decide({ partId: card.id, decision: "approve", via: "voice", always: true }), false);
+  assert.ok(manual.decide({ partId: card.id, decision: "approve", via: "click", always: true }));
+  assert.equal((await pending).isError, false);
+  assert.equal(card.savedConsent, true);
+  assert.equal((await status()).readPolicy, "each");
+  assert.equal((await (await session(t, true)).callTool("automatic", holdings, position)).isError, false);
+  assert.equal((await investmentPolicy("each")).status, 200);
+  assert.ok((await (await session(t, true)).callTool("revoked", holdings, position)).isError);
+  assert.equal(sent.length, 2);
+});
+
 test("remembering a read by click affects only the reviewed OpenBudget scope and can be revoked", async t => {
   await connect();
   const run = await session(t);

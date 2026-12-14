@@ -11,12 +11,15 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { chromium } from "playwright-core";
+import { collectBrowserSnapshot } from "./browser-snapshot.mjs";
+import { browserStorage } from "./browser-storage.mjs";
 
 const CHROMIUM_EXECUTABLE = "/usr/bin/chromium-browser";
 const PROFILE_DIR = "/work/profile";
 const PROXY_SERVER = "http://127.0.0.1:18800";
 const VIEWPORT = { width: 1280, height: 800 };
-const MAX_REFS = 512;
+let nextRefId = 1;
+let mainDocumentResponse;
 const MAX_SNAPSHOT_TEXT = 16_000;
 const MAX_LINE_BYTES = 17 * 1024 * 1024;
 const BLOCKED_SCHEMES = /^(?:file|chrome|chrome-extension|javascript|data|blob|about|view-source|ftp):/i;
@@ -98,136 +101,10 @@ function detectStandardUserAgent() {
   return `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
 }
 
-const COLLECT_SNAPSHOT_FN = (maxRefs) => {
-  const isVisible = (el) => {
-    const rect = el.getBoundingClientRect();
-    if (rect.width < 1 || rect.height < 1) return false;
-    const style = window.getComputedStyle(el);
-    return style.visibility !== "hidden" && style.display !== "none" && Number(style.opacity || "1") > 0;
-  };
-  const isPasswordInput = (el) => {
-    const tag = el.tagName.toLowerCase();
-    if (tag !== "input") return false;
-    const type = (el.getAttribute("type") || "text").toLowerCase();
-    if (type === "password") return true;
-    const ac = (el.getAttribute("autocomplete") || "").toLowerCase();
-    return /\b(current-password|new-password|one-time-code)\b/.test(ac);
-  };
-  const labelFor = (el) => {
-    const aria = el.getAttribute("aria-label");
-    if (aria && aria.trim()) return aria.trim().slice(0, 120);
-    const id = el.getAttribute("id");
-    if (id) {
-      try {
-        const lbl = document.querySelector(`label[for="${CSS.escape(id)}"]`);
-        if (lbl && lbl.textContent && lbl.textContent.trim()) return lbl.textContent.trim().slice(0, 120);
-      } catch {
-        // Ignore invalid CSS escape.
-      }
-    }
-    const text = (el.innerText || el.getAttribute("placeholder") || el.getAttribute("title") || el.getAttribute("value") || "").replace(/\s+/g, " ").trim();
-    return text.slice(0, 120);
-  };
-
-  // Clear previous transient ref markers before stamping fresh ones.
-  for (const prev of document.querySelectorAll("[data-unswitch-ref]")) {
-    prev.removeAttribute("data-unswitch-ref");
-  }
-
-  const selector = [
-    "a[href]",
-    "button",
-    "input",
-    "textarea",
-    "select",
-    "summary",
-    "[role='button']",
-    "[role='link']",
-    "[role='tab']",
-    "[role='menuitem']",
-    "[role='checkbox']",
-    "[role='radio']",
-    "[role='switch']",
-    "[role='combobox']",
-    "[role='textbox']",
-    "[contenteditable='true']",
-  ].join(",");
-
-  const elements = [];
-  let seq = 0;
-  for (const el of document.querySelectorAll(selector)) {
-    if (seq >= maxRefs) break;
-    // Many sites keep the actual file control hidden behind a styled button.
-    if (!isVisible(el) && !el.matches("input[type=file]")) continue;
-    const tag = el.tagName.toLowerCase();
-    const inputType = tag === "input" ? (el.getAttribute("type") || "text").toLowerCase() : "";
-    if (tag === "input" && inputType === "hidden") continue;
-    const ref = `@e${++seq}`;
-    el.setAttribute("data-unswitch-ref", ref);
-    const pwd = isPasswordInput(el);
-    const role = (el.getAttribute("role") || (tag === "a" ? "link" : tag === "button" ? "button" : tag === "select" ? "combobox" : tag === "textarea" ? "textbox" : inputType || tag)).toLowerCase();
-    const form = el.closest("form");
-    let formActionOrigin = "";
-    if (form) {
-      const actionAttr = el.getAttribute("formaction") || form.getAttribute("action") || window.location.href;
-      try {
-        formActionOrigin = new URL(actionAttr, window.location.href).origin;
-      } catch {
-        formActionOrigin = "";
-      }
-    }
-    const isSubmit =
-      (tag === "button" && ((el.getAttribute("type") || "submit").toLowerCase() === "submit")) ||
-      (tag === "input" && (inputType === "submit" || inputType === "image"));
-    const isFileInput = tag === "input" && inputType === "file";
-    const isDownloadLink = tag === "a" && el.hasAttribute("download");
-    const disabled = Boolean(el.disabled || el.getAttribute("aria-disabled") === "true");
-    const readonly = Boolean(el.readOnly || el.getAttribute("aria-readonly") === "true");
-    const name = pwd ? (el.getAttribute("aria-label") || el.getAttribute("placeholder") || "Password") : labelFor(el);
-    const href = tag === "a" ? (() => {
-      try {
-        return new URL(el.getAttribute("href") || "", window.location.href).href.slice(0, 300);
-      } catch {
-        return "";
-      }
-    })() : "";
-    elements.push({
-      ref,
-      tag,
-      role,
-      name,
-      inputType,
-      isPassword: pwd,
-      isSubmit,
-      isFileInput,
-      isDownloadLink,
-      formActionOrigin,
-      disabled,
-      readonly,
-      href,
-    });
-  }
-
-  const bodyText = (document.body?.innerText || "").replace(/\s+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
-  const hasPasswordField = elements.some((e) => e.isPassword);
-  const htmlProbe = document.documentElement?.innerHTML?.slice(0, 40_000) || "";
-  const hasCaptchaSignal =
-    /g-recaptcha|h-captcha|cf-turnstile|arkoselabs|captcha|verify you are human/i.test(htmlProbe) ||
-    Boolean(document.querySelector("iframe[src*='recaptcha'], iframe[src*='hcaptcha'], iframe[src*='turnstile']"));
-  return {
-    url: window.location.href,
-    title: document.title || "",
-    readyState: document.readyState,
-    hasPasswordField,
-    hasCaptchaSignal,
-    elements,
-    text: bodyText,
-  };
-};
-
 let context = null;
 let page = null;
 let cdp = null;
+let storage;
 let picker;
 let pendingPicker;
 let nextPickerId = 1;
@@ -236,9 +113,7 @@ function clearPicker() {
   picker = undefined;
   if (previous) void previous.input.dispose().catch(() => {});
 }
-function pickerInfo() {
-  return picker ? { id: picker.id, multiple: picker.multiple } : null;
-}
+const pickerInfo = () => picker ? { id: picker.id, multiple: picker.multiple } : null;
 let docEpoch = 1;
 let screencastQuality = 60;
 let screencastRunning = false;
@@ -247,14 +122,7 @@ let activeViewport = { ...VIEWPORT };
 
 function emitState(reason) {
   if (!page || shuttingDown) return;
-  send({
-    op: "state",
-    reason,
-    filePicker: pickerInfo(),
-    url: page.url(),
-    docEpoch,
-    viewport: activeViewport,
-  });
+  send({ op: "state", reason, filePicker: pickerInfo(), url: page.url(), docEpoch, viewport: activeViewport });
 }
 
 async function restartScreencast(quality) {
@@ -333,14 +201,36 @@ async function boot() {
   page.on("request", request => {
     try {
       const frame = request.frame();
-      if (frame.page() !== page || (request.isNavigationRequest() && frame === page.mainFrame())) return;
+      if (frame.page() !== page) return;
+      if (request.isNavigationRequest() && frame === page.mainFrame()) {
+        mainDocumentResponse = undefined;
+        // Unlike framenavigated, a document request excludes hash changes
+        // and history.replaceState while the current page redeems a login.
+        send({ op: "page_navigation", origin: new URL(request.url()).origin });
+        return;
+      }
       const parent = new URL(page.mainFrame().url()).origin;
       const url = new URL(request.url());
       if (!/^https?:/.test(parent) || !/^https?:$/.test(url.protocol) || url.href.length > 8192) return;
       url.hash = "";
-      send({ op: "page_resource", parent, url: url.href, method: request.method() });
+      // A CORS preflight uses the requesting frame's origin, which can differ
+      // from the top-level site whose resource permission is being checked.
+      const source = /^https?:/.test(frame.url()) ? new URL(frame.url()).origin : undefined;
+      send({ op: "page_resource", parent, source, url: url.href, method: request.method() });
     } catch {
       // Browser background requests without a frame never inherit a page grant.
+    }
+  });
+
+  // page.goto gives the initial document's response. A subsequent script
+  // or meta refresh can settle on a different page (including a gateway error).
+  page.on("response", response => {
+    const request = response.request();
+    if (!request.isNavigationRequest()) return;
+    try {
+      if (request.frame() === page.mainFrame()) mainDocumentResponse = response;
+    } catch {
+      // Requests without a frame cannot describe the visible document.
     }
   });
 
@@ -380,6 +270,7 @@ async function boot() {
   page.on("domcontentloaded", () => bumpDoc("domcontentloaded"));
 
   cdp = await context.newCDPSession(page);
+  storage = await browserStorage(page, cdp);
   cdp.on("Page.screencastFrame", (evt) => {
     void cdp.send("Page.screencastFrameAck", { sessionId: evt.sessionId }).catch(() => {});
     if (shuttingDown) return;
@@ -407,37 +298,45 @@ async function boot() {
 }
 
 async function resolveRefLocator(ref) {
-  if (typeof ref !== "string" || !/^@e\d{1,4}$/.test(ref)) {
+  if (typeof ref !== "string" || !/^@e[1-9]\d{0,8}$/.test(ref)) {
     throw new Error("Invalid element reference.");
   }
-  const locator = page.locator(`[data-unswitch-ref="${ref}"]`).first();
-  if ((await locator.count()) === 0) {
+  const locator = page.locator(`[data-unswitch-ref="${ref}"]`);
+  if ((await locator.count()) !== 1) {
     throw new Error("Element reference is stale. Take a fresh browser_snapshot first.");
   }
   return locator;
 }
 
-async function settleNavigation(initialUrl) {
-  await page.waitForLoadState("load", { timeout: 2_500 }).catch(() => {});
-  const needsRedirectWait = await page
-    .evaluate(() => {
-      if (document.querySelector('meta[http-equiv="refresh" i]')) return true;
-      const text = (document.body?.innerText || "").slice(0, 800);
-      return /verifying (?:your )?browser|forwarded automatically|redirecting|please wait while we verify/i.test(text);
-    })
-    .catch(() => false);
-  const waitMs = needsRedirectWait ? 4_500 : 250;
-  const beforeUrl = page.url() || initialUrl;
-  const navigated = await page
-    .waitForURL((u) => u.href !== beforeUrl, { timeout: waitMs, waitUntil: "domcontentloaded" })
-    .then(() => true)
-    .catch(() => false);
-  if (navigated) {
-    await page.waitForLoadState("load", { timeout: 2_500 }).catch(() => {});
-  }
+function documentStatus(initialResponse) {
+  const response = mainDocumentResponse ?? initialResponse;
+  if (!response || response.url().split("#")[0] !== page.url().split("#")[0]) return null;
+  return response.status();
 }
 
-async function emitFreshFrame() {
+async function settleNavigation(initialUrl, deadline) {
+  const remaining = ms => Math.max(1, Math.min(ms, deadline - Date.now()));
+  await page.waitForLoadState("load", { timeout: remaining(2_500) }).catch(() => {});
+  const needsRedirectWait = await page.evaluate(() => {
+    if (document.querySelector('meta[http-equiv="refresh" i]')) return true;
+    const text = (document.body?.innerText || "").slice(0, 800);
+    return /verifying (?:your )?browser|forwarded automatically|redirecting|please wait while we verify/i.test(text);
+  }).catch(() => false);
+  const beforeUrl = page.url() || initialUrl;
+  // Detect a redirect separately from waiting for its page. A slow stylesheet
+  // or a redirect during the probe must not leave us reporting "Loading".
+  await page.waitForURL(u => u.href !== beforeUrl, {
+    timeout: remaining(needsRedirectWait ? 4_500 : 250), waitUntil: "commit",
+  }).catch(() => {});
+  if (page.url() !== beforeUrl || page.url() !== initialUrl) {
+    await page.waitForLoadState("load", { timeout: remaining(5_000) }).catch(() => {});
+  }
+  // A sign-in SPA can remove its token before its XHR finishes.
+  if (/[?&#](?:loginToken|access_token|id_token|token|code)=/i.test(initialUrl))
+    await page.waitForLoadState("networkidle", { timeout: remaining(4_000) }).catch(() => {});
+}
+
+async function emitFreshFrame(required = false) {
   try {
     const buf = await page.screenshot({ type: "jpeg", quality: screencastQuality, fullPage: false });
     send({
@@ -449,7 +348,8 @@ async function emitFreshFrame() {
       quality: screencastQuality,
       jpegBase64: buf.toString("base64"),
     });
-  } catch {
+  } catch (error) {
+    if (required) throw error;
     // Screencast remains active if screenshot races a navigation.
   }
 }
@@ -457,15 +357,17 @@ async function emitFreshFrame() {
 async function handleCommand(cmd) {
   if (!page || !cdp) throw new Error("Browser not ready.");
   const op = cmd.op;
+  const deadline = Date.now() + 27_000; // Reserve time for the frame and reply.
 
   // Broker-only control messages. Keep Playwright errors (which may quote values)
-  // out of the control stream, and never mix cookies into a page or action result.
+  // out of the control stream, and never mix site data into an action result.
   if (op === "restore_cookies") {
     try {
-      await context.addCookies(cmd.cookies);
+      if (cmd.cookies.length) await context.addCookies(cmd.cookies);
+      await storage.restore(cmd.storage);
       return true;
     } catch {
-      throw new Error("Could not restore saved browser cookies.");
+      throw new Error("Could not restore saved browser data.");
     }
   }
 
@@ -477,15 +379,18 @@ async function handleCommand(cmd) {
     clearPicker();
     docEpoch++;
     const response = await page.goto(rawUrl, { waitUntil: "domcontentloaded", timeout: 25_000 });
-    await settleNavigation(rawUrl);
+    await settleNavigation(rawUrl, deadline);
     clearPicker();
     docEpoch++;
+    // A pause can cancel the command waiter while Chromium still finishes
+    // navigating. Publish the final document independently of the reply.
+    emitState("settled");
     const title = await page.title().catch(() => "");
     await emitFreshFrame();
     return {
       url: page.url(),
       title,
-      status: response?.status() ?? null,
+      status: documentStatus(response),
       docEpoch,
     };
   }
@@ -494,19 +399,24 @@ async function handleCommand(cmd) {
     const dir = cmd.direction;
     clearPicker();
     docEpoch++;
-    if (dir === "back") await page.goBack({ waitUntil: "domcontentloaded", timeout: 15_000 });
-    else if (dir === "forward") await page.goForward({ waitUntil: "domcontentloaded", timeout: 15_000 });
-    else if (dir === "reload") await page.reload({ waitUntil: "domcontentloaded", timeout: 20_000 });
+    let response;
+    if (dir === "back") response = await page.goBack({ waitUntil: "domcontentloaded", timeout: 15_000 });
+    else if (dir === "forward") response = await page.goForward({ waitUntil: "domcontentloaded", timeout: 15_000 });
     else throw new Error("Unsupported navigation action.");
-    await settleNavigation(page.url());
+    await settleNavigation(page.url(), deadline);
     clearPicker();
     docEpoch++;
+    emitState("settled");
     await emitFreshFrame();
-    return { url: page.url(), title: await page.title().catch(() => ""), docEpoch };
+    return { url: page.url(), title: await page.title().catch(() => ""), status: documentStatus(response), docEpoch };
   }
 
   if (op === "snapshot") {
-    const snap = await page.evaluate(COLLECT_SNAPSHOT_FN, MAX_REFS);
+    // Never reuse a ref for a different control when paging or filtering.
+    const snap = await page.evaluate(collectBrowserSnapshot, {
+      offset: cmd.offset, query: cmd.query, firstRef: nextRefId,
+    });
+    nextRefId += snap.elements.length;
     // A click can finish while Playwright is still checking which frame opened the chooser.
     await pendingPicker;
     const truncatedText = snap.text.length > MAX_SNAPSHOT_TEXT ? snap.text.slice(0, MAX_SNAPSHOT_TEXT) + "\n[Truncated]" : snap.text;
@@ -690,16 +600,9 @@ async function handleCommand(cmd) {
   }
 
   if (op === "capture_frame") {
-    const buf = await page.screenshot({ type: "jpeg", quality: screencastQuality, fullPage: false });
-    send({
-      op: "frame",
-      docEpoch,
-      capturedAt: Date.now(),
-      width: activeViewport.width,
-      height: activeViewport.height,
-      quality: screencastQuality,
-      jpegBase64: buf.toString("base64"),
-    });
+    // A failed navigation can also advance the document without a result.
+    emitState("capture");
+    await emitFreshFrame(true);
     return { ok: true, docEpoch };
   }
 
@@ -728,7 +631,7 @@ async function checkpointCookies(id) {
   try {
     const cookies = await context.cookies();
     if (Buffer.byteLength(JSON.stringify(cookies)) <= 6 * 1024 * 1024) {
-      send({ op: "reply", id, ok: true, result: cookies });
+      send({ op: "reply", id, ok: true, result: { cookies, storage: storage.checkpoint() } });
       return;
     }
   } catch {

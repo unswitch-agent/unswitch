@@ -2,6 +2,7 @@
 // node scripts/sync-installers.mjs after changing this module or shared/release-policy.mjs.
 import fs from "node:fs";
 import path from "node:path";
+import { defaultDataDirForBrand } from "../shared/paths.mjs";
 import { isValidReleaseVersion, parseSha256Sums, platformReleaseAssets } from "../shared/release-policy.mjs";
 
 /** Select only assets named and hashed in the authenticated manifest. */
@@ -29,19 +30,95 @@ export function releaseAssets(manifest, sumsText, platform, arch, managedWsl) {
   return assets;
 }
 
+// BEGIN storage compatibility
+function storageRoots(env) {
+  const fallback = defaultDataDirForBrand(undefined, process.platform, env, env.HOME || undefined);
+  return [...new Set([fallback, env.UNSWITCH_DATA_DIR?.trim()].filter(Boolean).map(p => path.resolve(p)))];
+}
+
+// Resolve existing ancestors even when the installer is about to create the leaf.
+function physicalPath(file) {
+  const absolute = path.resolve(file);
+  let probe = absolute;
+  while (!fs.lstatSync(probe, { throwIfNoEntry: false })) {
+    if (probe === path.dirname(probe)) throw new Error("Unavailable storage volume.");
+    probe = path.dirname(probe);
+  }
+  const full = path.join(fs.realpathSync(probe), path.relative(probe, absolute));
+  return process.platform === "linux" ? full : full.toLowerCase();
+}
+
+export function assertSeparateInstall(installRoot, env = process.env) {
+  const install = physicalPath(installRoot);
+  if (fs.lstatSync(path.join(installRoot, "broker-private"), { throwIfNoEntry: false })) {
+    throw new Error("Installation directory contains private Unswitch data.");
+  }
+  for (const data of storageRoots(env)) {
+    const user = physicalPath(data);
+    if ([path.relative(user, install), path.relative(install, user)].some(p =>
+      !path.isAbsolute(p) && p !== ".." && !p.startsWith(".." + path.sep))) {
+      throw new Error("Unswitch installation and data directories overlap. Choose a separate code directory.");
+    }
+  }
+  for (const child of ["runtime", "releases", "src"]) {
+    if (fs.lstatSync(path.join(installRoot, child), { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw new Error("Refusing a linked installation directory.");
+    }
+  }
+}
+
+/** Read only format markers and the authenticated release's declared readers.
+ * Never execute a staging script to find out whether it can open the profile. */
+export function requireStorageReader(stage, env = process.env, tree) {
+  const formats = new Set();
+  for (const data of storageRoots(env)) {
+    const state = fs.lstatSync(path.join(data, "state.json"), { throwIfNoEntry: false });
+    if (state?.isDirectory() || fs.lstatSync(path.join(data, "state.enc"), { throwIfNoEntry: false })) formats.add("2");
+    const dir = path.join(data, "broker-private");
+    const info = fs.lstatSync(dir, { throwIfNoEntry: false });
+    if (!info) continue;
+    if (!info.isDirectory()) throw new Error("Unsafe storage directory. Update cancelled.");
+    for (const name of fs.readdirSync(dir)) {
+      if (name === "storage.binding" || name.startsWith("storage-v2.setup-")) formats.add("2");
+      const id = /^storage-v(\d+)$/.exec(name)?.[1];
+      if (id) formats.add(id);
+    }
+  }
+  if (!formats.size) return;
+  const regular = file => {
+    if (tree) return /^100(?:644|755) blob /.test(tree.git("ls-tree", tree.commit, "--", file));
+    const target = path.join(stage, file);
+    return fs.lstatSync(target, { throwIfNoEntry: false })?.isFile() &&
+      fs.realpathSync(target) === path.join(fs.realpathSync(stage), file);
+  };
+  const readers = regular("package.json") && JSON.parse(tree
+    ? tree.git("show", tree.commit + ":package.json")
+    : fs.readFileSync(path.join(stage, "package.json"), "utf8")).unswitchStorageReaders;
+  for (const format of formats) {
+    const file = readers?.[format];
+    if (typeof file !== "string" || !/^server\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.(?:ts|mjs)$/.test(file) || !regular(file)) {
+      throw new Error("This release cannot read the encrypted Unswitch profile. The current release was preserved.");
+    }
+  }
+}
+
 /** Resolve only a tag for a pinned build. A previous pin leaves HEAD detached. */
-export function updateSourceCheckout(execFileSync, repo, version) {
+export function updateSourceCheckout(execFileSync, repo, version, env = process.env) {
   if (version && !isValidReleaseVersion(version)) throw new Error("Invalid source tag.");
   const git = (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
-  if (!version && git("rev-parse", "--abbrev-ref", "HEAD") !== "HEAD") {
-    git("pull", "--ff-only");
+  const tracking = !version && git("rev-parse", "--abbrev-ref", "HEAD") !== "HEAD";
+  const ref = version ? "refs/tags/v" + version.replace(/^v/, "") + "^{commit}"
+    : tracking ? "@{upstream}^{commit}" : "refs/remotes/origin/HEAD^{commit}";
+  const commit = git("rev-parse", "--verify", ref);
+  requireStorageReader(repo, env, { git, commit });
+  if (tracking) {
+    git("merge", "--ff-only", commit);
     return;
   }
-  const ref = version ? "refs/tags/v" + version.replace(/^v/, "") + "^{commit}" : "refs/remotes/origin/HEAD^{commit}";
-  const commit = git("rev-parse", "--verify", ref);
   git("checkout", "--detach", commit);
   if (git("rev-parse", "HEAD") !== commit) throw new Error("Source checkout did not match the requested commit.");
 }
+// END storage compatibility
 
 function swapCurrentSymlink(installRoot, targetReleaseDir) {
   const linkPath = path.join(installRoot, "current");
@@ -96,6 +173,8 @@ function swapCurrentSymlink(installRoot, targetReleaseDir) {
 /** Publish a compatible app + QEMU pair. Preserve the previous app on same-version retries.
  * Put the staging directory and metadata on the destination filesystem before switching. */
 export function publishRelease(installRoot, version, stageDir, stagedQemuDir, source) {
+  assertSeparateInstall(installRoot);
+  requireStorageReader(stageDir);
   const root = fs.realpathSync(installRoot);
   const link = path.join(root, "current");
   const previousRelease = fs.existsSync(link) ? fs.realpathSync(link) : null;

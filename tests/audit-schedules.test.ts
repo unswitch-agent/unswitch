@@ -25,6 +25,7 @@ const setting = (id: string, enabled: boolean) => settingsRoutes.request("/setti
 });
 const spec: ToolSpec = { name: "audit_send", app: "notes", label: "Save note", description: "Fixture", parameters: {},
   running: () => "Save note", review: () => ({ outcome: "ask", request: { kind: "write", app: "notes", title: "Save Tuesday note",
+    noAlways: true, oneTimeReason: "sensitive-file-write",
     fields: [{ label: "Notebook", value: "Private notebook" }], account: "Fixture account" } }), run: () => ({ text: "Saved", summary: "Saved" }) };
 function fakeModel(runTurn: ModelProviderAdapter["runTurn"]) {
   const provider: ModelProviderAdapter = {
@@ -82,6 +83,7 @@ test("R4 stops the whole automatic run on the first ask, preserves approved addr
     account: "Fixture account",
     kind: "write",
     reason: "This change requires your approval before it can run.",
+    oneTimeReason: "sensitive-file-write",
     fields: [{ label: "Notebook", value: "Private notebook" }],
   });
   assert.equal(saved, 0);

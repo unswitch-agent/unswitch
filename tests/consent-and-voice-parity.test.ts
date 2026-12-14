@@ -54,6 +54,14 @@ describe("Server & shared consent registry, voice reply details, Desktop Full Co
 
   it("derives all RememberOffer variants accurately from ApprovalPart payloads", () => {
     const samples: Record<RememberOffer["kind"], ApprovalPart> = {
+      "account-read-auto": {
+        type: "approval", id: "p-account", app: "gmail", kind: "read", title: "Read mail?",
+        fields: [], canAlways: true, status: "pending", remember: { kind: "account-read-auto", app: "gmail" },
+      },
+      "attachment-storage": {
+        type: "approval", id: "p-storage", app: "gmail", kind: "read", title: "Download attachment?",
+        fields: [], canAlways: true, status: "pending", remember: { kind: "attachment-storage", app: "gmail" },
+      },
       standing: {
         type: "approval",
         id: "p-standing",
@@ -323,7 +331,7 @@ describe("Server & shared consent registry, voice reply details, Desktop Full Co
     assert.equal(promptRes.headers.get("X-Voice-Fallback-Reason"), null);
   });
 
-  it("lists and revokes each messaging grant separately without disclosing enrollment or account identifiers", async (t) => {
+  it("lists and revokes each plugin read grant separately without disclosing enrollment or account identifiers", async (t) => {
     const uid = LOCAL_USER;
     resetUser(uid);
     t.after(() => resetUser(uid));
@@ -331,10 +339,14 @@ describe("Server & shared consent registry, voice reply details, Desktop Full Co
     const chat = makeChat("messaging");
     state.chats.push(chat);
     const ctx = { userId: uid, chatId: chat.id, chatTitle: chat.title, memoryAllowed: false, projectId: null };
-    const read = (id: "signal" | "telegram") => reviewPluginRead(ctx, id, { title: "Read messages", fields: [] });
+    const read = (id: "signal" | "telegram" | "uber") => reviewPluginRead(ctx, id, { title: "Read data", fields: [] });
     state.pluginSettings.signal = { accountId: "fixture-account" };
     state.pluginSettings.telegram = { enrollment: "fixture-bot", readSince: 123 };
-    for (const id of ["signal", "telegram"] as const) {
+    state.pluginSettings.uber = { accountId: "fixture-rider" };
+    assert.throws(() => setPluginReadPolicy(uid, "uber", "allow"), /connect/i);
+    state.pluginSettings.uber.enrollment = "fixture-enrollment";
+    for (const id of ["signal", "telegram", "uber"] as const) {
+      assert.equal(read(id).outcome, "ask");
       setPluginReadPolicy(uid, id, "chat");
       const review = read(id);
       assert.ok(review.outcome === "ask" && review.chatGrant);
@@ -344,12 +356,22 @@ describe("Server & shared consent registry, voice reply details, Desktop Full Co
     const path = "/connections/chat-reads";
     const list = async () => (await (await connectionRoutes.request(path)).json()).connectorReads;
     const grants = await list();
-    assert.equal(grants.length, 2);
-    assert.doesNotMatch(JSON.stringify(grants), /fixture-account|fixture-bot/);
+    assert.equal(grants.length, 3);
+    assert.doesNotMatch(JSON.stringify(grants), /fixture-account|fixture-bot|fixture-rider|fixture-enrollment/);
     const revoke = async (grantKey: string) => (await connectionRoutes.request(path, {
       method: "DELETE", headers: { "content-type": "application/json" },
       body: JSON.stringify({ kind: "connector", chatId: chat.id, grantKey }),
     })).json();
+    assert.equal(grants[2].appName, "Uber");
+    assert.deepEqual(await revoke(grants[2].grantKey), { ok: true });
+    assert.equal(read("uber").outcome, "ask");
+    setPluginReadPolicy(uid, "uber", "allow");
+    assert.equal(read("uber").outcome, "allow");
+    state.pluginSettings.uber.accountId = "replacement-rider";
+    assert.equal(read("uber").outcome, "ask");
+    setPluginReadPolicy(uid, "uber", "allow");
+    state.pluginSettings.uber.enrollment = "replacement-enrollment";
+    assert.equal(read("uber").outcome, "ask");
     assert.deepEqual(await revoke(grants[1].grantKey), { ok: true });
     assert.equal(read("telegram").outcome, "ask");
     assert.equal(read("signal").outcome, "allow");

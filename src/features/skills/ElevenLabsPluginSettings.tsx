@@ -8,6 +8,7 @@ import { type ReactNode, useId, useState } from "react";
 import { useNavigate } from "react-router";
 import { Button, cn, SecretInput, Spinner } from "@/design/ui";
 import { DisclosurePolicyControl } from "@/features/connections/DisclosurePolicyControl";
+import { disclosureTrustControlId } from "@/features/connections/consentControls";
 import { type MessageKey, useT } from "@/lib/i18n";
 
 const ELEVENLABS_KEYS_URL = "https://elevenlabs.io/app/developers/api-keys";
@@ -64,7 +65,7 @@ export function ElevenLabsPluginSettings({
       </div>
 
       {!connected && status.disclosurePolicy === "trust" && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 py-3.5">
+        <div data-consent-control={disclosureTrustControlId("plugin")} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 py-3.5">
           <div className="min-w-0 flex-1 basis-48">
             <p className="text-sm font-medium text-ink">ElevenLabs · {t("disclosure.sensitiveCheck")}</p>
             <p className="text-xs text-ink-3">{t("disclosure.sensitiveCheckHint")}</p>
@@ -111,7 +112,7 @@ export function ElevenLabsPluginSettings({
 
             {children}
 
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
+            <div data-consent-control={disclosureTrustControlId("plugin")} className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
               <div className="min-w-0 flex-1 basis-48">
                 <p className="text-sm font-medium text-ink">{t("disclosure.sensitiveCheck")}</p>
                 <p className="text-xs text-ink-3">{t("disclosure.sensitiveCheckHint")}</p>

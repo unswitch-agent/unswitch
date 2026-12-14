@@ -6,6 +6,7 @@ import path from "node:path";
 import type { Duplex } from "node:stream";
 import { fileURLToPath } from "node:url";
 import browserGuestPins from "../../shared/browser-guest-pins.json" with { type: "json" };
+import { requireChildVolume } from "../broker/child-volumes.ts";
 import { brokerDirectory, safeRmTree } from "../store/private.ts";
 import { spawnWrapped, wrapGuestCommand } from "../security/process-sandbox.ts";
 import { withoutEngine } from "../security/sandbox-platform.ts";
@@ -281,6 +282,7 @@ export function launchBrowserGuest(dataDir: string): BrowserGuestHandle {
     const qemu = resolveQemuBinary();
     if (!qemu) throw new Error("The trusted QEMU binary is unavailable.");
 
+    requireChildVolume(dataDir, "work");
     const parent = brokerDirectory(path.join(fs.realpathSync(dataDir), "child-work"));
     work = fs.mkdtempSync(path.join(parent, "browser-"));
     const controllerDir = brokerDirectory(path.join(work, "controller"));

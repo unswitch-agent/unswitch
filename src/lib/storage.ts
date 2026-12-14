@@ -2,8 +2,9 @@
 
 import { BRAND, storageKey } from "../../shared/brand.ts";
 
+import { BROWSER_DATA, INSTALL_KEY, browserDataKey, browserValue, lockBrowserData, setBrowserValue } from "./browserData.ts";
+
 const DRAFT_KEY = storageKey("drafts");
-const INSTALL_KEY = storageKey("install");
 const THEME_KEY = storageKey("theme");
 const TEXT_KEY = storageKey("text");
 const LOCALE_KEY = storageKey("locale");
@@ -17,8 +18,8 @@ const CONNECT_PENDING_KEY = storageKey("connectPending");
 export const REQUEST_KEY_STORAGE = storageKey("requestKey");
 
 const PRESERVED_ON_RESET = new Set([THEME_KEY, TEXT_KEY, LOCALE_KEY]);
-export const PRESERVED_AFTER_BOOTSTRAP = new Set([...PRESERVED_ON_RESET, REQUEST_KEY_STORAGE]);
-export const PRESERVED_ON_UI_RECOVERY = new Set([...PRESERVED_AFTER_BOOTSTRAP, INSTALL_KEY]);
+const PRESERVED_AFTER_BOOTSTRAP = new Set([...PRESERVED_ON_RESET, REQUEST_KEY_STORAGE]);
+const PRESERVED_ON_UI_RECOVERY = new Set([...PRESERVED_AFTER_BOOTSTRAP, INSTALL_KEY, DRAFT_KEY]);
 
 export type RemovableStorage = Partial<Pick<Storage, "length" | "key">> & Pick<Storage, "removeItem">;
 
@@ -38,7 +39,8 @@ function clearPrefixedStorage(store: RemovableStorage | null | undefined, preser
   if (!store) return;
   try {
     for (const key of collectStorageKeys(store)) {
-      if (key.startsWith(BRAND.storagePrefix) && (!preserved || !preserved.has(key))) {
+      if (preserved === PRESERVED_ON_UI_RECOVERY && key.startsWith(BROWSER_DATA)) continue;
+      if ((key.startsWith(BRAND.storagePrefix) || key.startsWith(BROWSER_DATA)) && !preserved?.has(key)) {
         store.removeItem(key);
       }
     }
@@ -49,6 +51,8 @@ function clearPrefixedStorage(store: RemovableStorage | null | undefined, preser
 
 /** Drops per-install browser state (unsent drafts, chosen voice, nav toggles) while keeping appearance/language. */
 export function forgetLocal(preserved: ReadonlySet<string> = PRESERVED_ON_RESET): void {
+  lockBrowserData();
+  try { window.sessionStorage.removeItem(CONNECT_PENDING_KEY); } catch { /* Session storage disabled. */ }
   try {
     clearPrefixedStorage(typeof localStorage !== "undefined" ? localStorage : null, preserved);
   } catch {
@@ -85,14 +89,36 @@ export function clearRecoverableUiStorage(
   clearPrefixedStorage(resolvedSession, preserveSessionKeys);
 }
 
-/** True when the runtime was reset since this browser last loaded it. */
+/** Only a confirmed reset can erase other installations' encrypted drafts. A
+ * later reset event in a sibling tab must keep the new installation intact. */
+export function resetBrowserData(installId?: string) {
+  lockBrowserData();
+  try {
+    if (installId && localStorage.getItem(INSTALL_KEY) === installId) {
+      for (const key of collectStorageKeys(localStorage)) {
+        if (key.startsWith(BROWSER_DATA) && key !== browserDataKey(installId)) localStorage.removeItem(key);
+      }
+      return;
+    }
+  } catch { /* Storage unavailable in this tab. */ }
+  forgetLocal(PRESERVED_AFTER_BOOTSTRAP);
+  startedOver(installId);
+}
+
+/** A different authenticated installation may be a restore or an explicit reset. */
 export function startedOver(installId: string | undefined): boolean {
   if (!installId) return false;
   try {
     const seen = localStorage.getItem(INSTALL_KEY);
     if (seen === installId) return false;
-    // This bootstrap already authenticated with the current installation's request key.
-    if (seen) forgetLocal(PRESERVED_AFTER_BOOTSTRAP);
+    if (seen) {
+      lockBrowserData();
+      // Never import a sibling installation's plaintext into this one. Keep the
+      // original marker and drafts until it is reopened or explicitly reset.
+      if (localStorage.getItem(DRAFT_KEY) !== null) return true;
+      const keep = collectStorageKeys(localStorage).filter(k => k.startsWith(BROWSER_DATA));
+      forgetLocal(new Set([...PRESERVED_AFTER_BOOTSTRAP, ...keep]));
+    }
     localStorage.setItem(INSTALL_KEY, installId);
     return Boolean(seen);
   } catch {
@@ -102,7 +128,7 @@ export function startedOver(installId: string | undefined): boolean {
 
 export function readDrafts(): Record<string, string> {
   try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? "{}");
+    const parsed: unknown = JSON.parse(browserValue(DRAFT_KEY) ?? "{}");
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
     const drafts: Record<string, string> = {};
     for (const [key, value] of Object.entries(parsed)) {
@@ -115,45 +141,24 @@ export function readDrafts(): Record<string, string> {
 }
 
 export function writeDrafts(drafts: Record<string, string>): void {
-  try {
-    localStorage.setItem(DRAFT_KEY, JSON.stringify(drafts));
-  } catch {
-    // Drafts are a convenience; the app works without storage.
-  }
+  void setBrowserValue(DRAFT_KEY, JSON.stringify(drafts));
 }
 
 export function readFlag(key: string, defaultValue = false): boolean {
-  try {
-    const raw = localStorage.getItem(key);
-    if (raw === null) return defaultValue;
-    return raw === "1";
-  } catch {
-    return defaultValue;
-  }
+  const raw = browserValue(key);
+  return raw === undefined ? defaultValue : raw === "1";
 }
 
 export function writeFlag(key: string, value: boolean): void {
-  try {
-    localStorage.setItem(key, value ? "1" : "0");
-  } catch {
-    // Not essential.
-  }
+  void setBrowserValue(key, value ? "1" : "0");
 }
 
 export function readString(key: string): string {
-  try {
-    return localStorage.getItem(key) ?? "";
-  } catch {
-    return "";
-  }
+  return browserValue(key) ?? "";
 }
 
 export function writeString(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    // Not essential.
-  }
+  void setBrowserValue(key, value);
 }
 
 export const STORAGE_KEYS = {

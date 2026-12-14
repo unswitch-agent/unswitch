@@ -28,6 +28,7 @@ import {
   registerStream,
   handleLauncherPair,
   hasSessionAsync,
+  verifiedSessionId,
   mintStreamTicket,
   openSession,
   proveSession,
@@ -42,7 +43,7 @@ import { credentials, keyringStatus } from "../store/credentials.ts";
 import { DATA_DIR, LOCAL_USER, subscribe, user } from "../store/db.ts";
 import { todaySummary } from "../today/store.ts";
 import { APP_VERSION } from "../version.ts";
-import { optionalJsonObject } from "./validation.ts";
+import { optionalJsonObject, parseJsonObject } from "./validation.ts";
 
 const uid = LOCAL_USER;
 
@@ -131,6 +132,21 @@ sessionRoutes.post("/session/logout", async (c) => {
 sessionRoutes.post("/session/revoke-others", async (c) => {
   const revoked = await revokeOtherSessionsAsync(c);
   return c.json({ ok: true, revoked });
+});
+sessionRoutes.post("/session/browser-storage", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const sessionId = verifiedSessionId(c);
+  if (!sessionId) return c.json({ error: "A paired session is required." }, 401);
+  const input = await parseJsonObject(c);
+  if (!input || typeof input.device !== "string" || !/^[a-f0-9]{64}$/.test(input.device) ||
+      typeof input.nonce !== "string" || !/^[a-f0-9]{64}$/.test(input.nonce)) {
+    return c.json({ error: "Invalid browser storage request." }, 400);
+  }
+  const wrapped = await getBrokerClient().call<string | null>("sessions.wrapBrowserStorageKey", {
+    sessionId, install: user(uid).installId, device: input.device, nonce: input.nonce,
+  });
+  if (!wrapped) return c.json({ error: "Browser storage is locked." }, 503);
+  return c.json({ wrapped });
 });
 sessionRoutes.get("/session/tailscale", async (c) => {
   return c.json(await getBrokerClient().call<TailscaleStatusSummary>("tailscale.status"));

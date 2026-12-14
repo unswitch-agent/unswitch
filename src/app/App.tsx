@@ -5,10 +5,12 @@ import { Logo } from "@/design/icons";
 import { Button, Spinner } from "@/design/ui";
 import { ChatPage } from "@/features/chat/ChatPage";
 import { VoiceMode } from "@/features/voice/VoiceMode";
-import { useLocale, useT } from "@/lib/i18n";
+import { t, useLocale, useT } from "@/lib/i18n";
 import { api, ApiError } from "@/lib/api";
+import { guardPendingDrafts } from "@/lib/browserData";
+import { proofMarker } from "@/lib/browserProof";
 import { PluginGlobalOverlays } from "@/lib/pluginUi";
-import { STORAGE_KEYS, writeString } from "@/lib/storage";
+import { REQUEST_KEY_STORAGE, STORAGE_KEYS, writeString } from "@/lib/storage";
 import { useApp } from "@/lib/store";
 import { Suspense, useEffect, useState } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router";
@@ -178,8 +180,22 @@ export function App() {
     const onHash = () => {
       if (/(?:^#|&)k=/.test(window.location.hash)) void useApp.getState().init();
     };
+    const onStorageFailure = () => useApp.getState().toast(t("errors.browserStorage"), "bad");
+    const onSignOut = (event: StorageEvent) => {
+      if ((event.key === REQUEST_KEY_STORAGE || event.key === null) && !proofMarker()) {
+        useApp.getState().clearSensitiveState({ keepPairingError: true });
+      }
+    };
+    window.addEventListener("storage", onSignOut);
+    window.addEventListener("beforeunload", guardPendingDrafts);
     window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
+    window.addEventListener("unswitch-storage-error", onStorageFailure);
+    return () => {
+      window.removeEventListener("storage", onSignOut);
+      window.removeEventListener("beforeunload", guardPendingDrafts);
+      window.removeEventListener("hashchange", onHash);
+      window.removeEventListener("unswitch-storage-error", onStorageFailure);
+    };
   }, []);
 
   if (status === "locked") return <Splash locked pairingError={pairingError} />;

@@ -1,6 +1,6 @@
 import { invalidatePendingSends } from "../security/permission-revision.ts";
 import { liveAttachmentStorage } from "../../shared/attachment-storage.ts";
-import { liveStandingGrants } from "../../shared/standing-grants.ts";
+import { liveAccountReadGrants, liveStandingGrants } from "../../shared/standing-grants.ts";
 import { refreshAccountLabels } from "../connectors/composio/account-labels.ts";
 import { builtInToolkitApp } from "../connectors/composio/toolkits.ts";
 import { parseOtherAppChatGrant } from "../connectors/composio/chat-grant.ts";
@@ -35,7 +35,12 @@ import { defaultDataDir, DATA_DIR } from "./data-dir.ts";
 import { retainedTranscript } from "./transcript-privacy.ts";
 export { defaultDataDir, DATA_DIR };
 
-const STATE_FILE = join(DATA_DIR, "state.json");
+import { isSealed, seal, unseal } from "./sealed.ts";
+const stateFile = () => join(DATA_DIR, isSealed() ? "state.enc" : "state.json");
+function stateBytes(): string | Buffer {
+  const raw = stateForDisk();
+  return isSealed() ? seal("state", "main", Buffer.from(raw)) : raw;
+}
 
 /** Single-user local runtime, keyed by user id so the shape scales cleanly to multi-user setups. */
 export const LOCAL_USER = "local";
@@ -185,19 +190,19 @@ let saveTimer: NodeJS.Timeout | null = null;
 
 function ensureLoaded(): void {
   if (loaded) return;
-  recoverPermissionFile(STATE_FILE);
-  loaded = true;
-  if (existsSync(STATE_FILE)) {
+  recoverPermissionFile(stateFile());
+  if (isSealed() || existsSync(stateFile())) {
     try {
-      const parsed = JSON.parse(readFileSync(STATE_FILE, "utf8")) as unknown;
+      const bytes = readFileSync(stateFile());
+      const parsed = JSON.parse((isSealed() ? unseal("state", "main", bytes) : bytes).toString("utf8")) as unknown;
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || typeof (parsed as DbFile).users !== "object" || (parsed as DbFile).users === null || Array.isArray((parsed as DbFile).users)) {
         throw new SyntaxError("Unexpected state file shape");
       }
       db = parsed as DbFile;
     } catch (err) {
-      if (err instanceof SyntaxError) {
-        const backup = `${STATE_FILE}.corrupt-${Date.now()}`;
-        renameSync(STATE_FILE, backup);
+      if (!isSealed() && err instanceof SyntaxError) {
+        const backup = `${stateFile()}.corrupt-${Date.now()}`;
+        renameSync(stateFile(), backup);
         console.warn("[store] state file was unreadable; moved corrupt copy aside:", err.name);
         db = { version: 2, users: {} };
       } else {
@@ -205,6 +210,7 @@ function ensureLoaded(): void {
       }
     }
   }
+  loaded = true;
   // Work that was running when the runtime last stopped cannot be resumed; mark it clearly instead.
   for (const state of Object.values(db.users)) {
     migrate(state, (db.version ?? 1) < 2);
@@ -294,8 +300,8 @@ function writeState(preserveCheckpoint = false): void {
   }
   ensureLoaded();
   privateDir(DATA_DIR);
-  if (!preserveCheckpoint) recoverPermissionFile(STATE_FILE);
-  writePrivate(STATE_FILE, stateForDisk());
+  if (!preserveCheckpoint) recoverPermissionFile(stateFile());
+  writePrivate(stateFile(), stateBytes());
   dirty = false;
 }
 
@@ -308,8 +314,8 @@ export function flushIfDirty(): void {
 export function stagePermissionRecovery(): (commit: boolean) => void {
   dirty = true;
   privateDir(DATA_DIR);
-  recoverPermissionFile(STATE_FILE);
-  return stagePermissionFile(STATE_FILE, stateForDisk());
+  recoverPermissionFile(stateFile());
+  return stagePermissionFile(stateFile(), stateBytes());
 }
 
 /** Publish a permission change only after its authoritative state file has been replaced. */
@@ -320,6 +326,7 @@ export function savePermissions(preserveCheckpoint = false): void {
 
 export function save(): void {
   dirty = true;
+  if (isSealed()) return flush();
   if (saveTimer) return;
   saveTimer = setTimeout(() => {
     saveTimer = null;
@@ -379,6 +386,7 @@ function migrateOtherApps(state: UserState, legacy: boolean, missing: Set<AppId>
     conn.access = conn.access === "read" || prior.some(other => other.access === "read") ? "read" : "ask";
     conn.readPolicy = "each";
     conn.readPolicyRevision = (conn.readPolicyRevision ?? 0) + 1;
+    delete conn.accountReadGrants;
     conn.standing = [];
     delete conn.disclosurePolicy;
   }
@@ -464,6 +472,7 @@ function migrate(state: UserState, legacy: boolean): void {
       lastUsedAt: saved.lastUsedAt,
       // A disabled account keeps its saved choices visible for revocation. Execution still checks its live state.
       ...(saved.attachmentStorage ? { attachmentStorage: liveAttachmentStorage(saved, saved.attachmentStorage) } : {}),
+      ...(saved.accountReadGrants ? { accountReadGrants: liveAccountReadGrants({ ...saved, connector: app.connector }, saved.accountReadGrants) } : {}),
       standing: liveStandingGrants({ ...app, ...saved, state: saved.state === "disabled" ? "ready" : saved.state }, saved.standing),
       notes: saved.notes ?? [],
       live: true,

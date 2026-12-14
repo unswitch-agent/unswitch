@@ -48,7 +48,7 @@ export interface ICloudDriveProbe {
 }
 
 /** Where a step or review comes from: a connected app, shared folders, built-in notes, scheduled tasks, desktop automation, custom MCP, or memory. */
-export type SourceId = AppId | "local-files" | "notes" | "schedules" | "today" | "desktop" | "browser" | "composio" | "mcp" | "memory" | "web" | "model-provider" | "garmin" | "oura" | "openbudget" | "signal" | "telegram" | "podcast" | "standup" | "music";
+export type SourceId = AppId | "local-files" | "notes" | "schedules" | "today" | "desktop" | "browser" | "composio" | "mcp" | "memory" | "web" | "model-provider" | "garmin" | "oura" | "openbudget" | "uber" | "signal" | "telegram" | "podcast" | "standup" | "music";
 
 export type ConnectionState = "needs-setup" | "ready" | "disabled" | "needs-attention";
 
@@ -139,6 +139,12 @@ export interface ConnectedAccount {
   providerIdentity?: string;
 }
 
+export interface AccountReadGrant {
+  accountId: string;
+  connectedAt: number;
+  providerScope?: string;
+}
+
 export interface Connection {
   app: AppId;
   name: string;
@@ -169,6 +175,8 @@ export interface Connection {
   standing: StandingGrant[];
   /** Ordinary account reads are automatic in installations created before this setting existed. */
   readPolicy?: ReadPolicy;
+  /** Exceptions to the connection read policy, limited to the reviewed enrollment and mailbox. */
+  accountReadGrants?: AccountReadGrant[];
   /** Per-enrollment consent for temporary copies made by hosted attachment reads. Absent means ask. */
   attachmentStorage?: { accountId: string; connectedAt: number; policy: "block" | "allow" }[];
   readPolicyRevision?: number;

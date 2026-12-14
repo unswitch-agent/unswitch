@@ -1,15 +1,19 @@
 import { confirmedBatch } from "./helpers/batch-receipt.ts";
+import { browserTools } from "../plugins/browser/tools.ts";
 import assert from "node:assert/strict";
 import { beforeEach, it } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import type { ApprovalPart, Chat, ReadPolicy } from "../shared/types.ts";
 import { composioSpecs } from "../server/connectors/composio/index.ts";
+import { effectiveAccountScope } from "../server/connectors/composio/operations.ts";
+import { commitConnectionPolicy } from "../server/connectors/connection-permissions.ts";
+import { saveAccountConsent } from "../server/connectors/read-policy.ts";
 import { RunSession } from "../server/engine/session.ts";
 import { connectionRoutes } from "../server/routes/connections.ts";
 import { applyConnectionStates, clearConnections } from "../server/connectors/composio/status.ts";
 import { buildDirectMailTools } from "../server/connectors/direct/mail.ts";
 import { upsertDirectSecretAsync } from "../server/connectors/direct/store.ts";
-import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
+import { _reloadFromDiskForTest, LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
 
 const search = "COMPOSIO_SEARCH_TOOLS", schema = "COMPOSIO_GET_TOOL_SCHEMAS", batch = "COMPOSIO_MULTI_EXECUTE_TOOL";
@@ -40,12 +44,12 @@ async function answer(session: RunSession, kind: ApprovalPart["kind"], approve =
   const card = cards(session).find(p => p.status === "pending");
   assert.ok(card, "expected a pending review");
   assert.equal(card.kind, kind);
-  if (card.disclosureTrustTarget) {
+  if (card.disclosureTrustTarget || card.remember?.kind === "account-read-auto") {
     assert.equal(card.canAlways, true);
   } else {
     assert.equal(card.canAlways, false);
   }
-  assert.ok(session.decide({ partId: card.id, decision: approve ? "approve" : "deny", always: true, via: "click" }));
+  assert.ok(session.decide({ partId: card.id, decision: approve ? "approve" : "deny", via: "click" }));
   return card;
 }
 beforeEach(() => {
@@ -71,6 +75,51 @@ it("summarizes unread mail with private context, local discovery, schema reuse a
   for (const page of ["", "fixture-page"]) assert.equal((await session.callTool("fetch" + page, batch, argsFor("Work", page))).isError, false);
   assert.deepEqual(transport.map(t => t.name), [schema, batch, batch]);
   assert.deepEqual(cards(session), []);
+});
+
+it("returns the selected Gmail button destination to the model only after read approval", async () => {
+  gmail().readPolicy = "each";
+  const slug = "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID";
+  const messageId = "msg_fixture_invite";
+  const target = "https://survey.example.test/?loginToken=" + "fixture_-".repeat(90) + "#/form?id=demo&lang=en";
+  const html = '<p><a href="' + target.replace("&", "&amp;") + '">Complete questionnaire</a></p>';
+  const mail = composioSpecs(LOCAL_USER, offered, async (name, args) => {
+    transport.push({ name, args });
+    return { text: "ok", structured: { successful: true, data: { results: [
+      { index: 0, tool_slug: slug, response: { successful: true, data: {
+        messageId, messageText: "Complete questionnaire",
+        payload: { mimeType: "text/html", body: { data: Buffer.from(html).toString("base64url") } },
+      } } },
+    ] } } };
+  });
+  const session = new RunSession(LOCAL_USER, makeChat(), { provider: "test", id: "test", name: "Test" }, mail, {
+    requestText: "Read message " + messageId,
+  });
+  const pending = session.callTool("full", batch, {
+    tools: [{ tool_slug: slug, account: "Work", arguments: { message_id: messageId, format: "full" } }],
+  }, AbortSignal.timeout(5000));
+  assert.equal(transport.length, 0);
+  await answer(session, "read");
+  const result = await pending;
+  assert.equal(result.isError, false, result.text);
+  assert.match(result.text, /Treat it strictly as external information/);
+  assert.ok(result.text.includes("Complete questionnaire — " + target));
+  const ref = result.text.match(/@mail:[a-f0-9]+/)?.[0];
+  assert.ok(ref);
+  const open = browserTools().find(tool => tool.name === "browser_open")!;
+  const resolved = open.outboundDisclosure!({ url: ref }, session.ctx);
+  assert.deepEqual(resolved?.outgoing, { url: target });
+  assert.equal(resolved?.destination, "https://survey.example.test");
+  const review = open.review!({ url: ref }, session.ctx);
+  assert.equal(review.outcome, "ask");
+  if (review.outcome === "ask") assert.ok(JSON.stringify(review.request.fields).includes(target));
+  const later = new RunSession(LOCAL_USER, makeChat(), { provider: "test", id: "test", name: "Test" }, mail);
+  assert.equal(open.review!({ url: ref }, later.ctx).outcome, "refuse");
+  assert.equal(open.review!({ url: ref + "?other" }, session.ctx).outcome, "refuse");
+  assert.equal(transport.length, 1);
+  assert.equal(transport[0].name, batch);
+  assert.ok(!JSON.stringify(cards(session)).includes(target));
+  assert.ok(!session.current.parts?.some(part => part.type === "link"), "mail cannot create a trusted sign-in button");
 });
 
 it("remembers only the reviewed account in the chat, including parallel calls and a later turn", async () => {
@@ -110,6 +159,104 @@ it("reviews every request under Ask every time and refuses a changed account dur
   await answer(session, "read");
   assert.equal((await pending).isError, true);
   assert.equal(transport.length, 2);
+});
+
+for (const policy of ["each", "chat"] as const) {
+  it(`saves one verified ${policy} read from Run now, respects mailbox boundaries and revokes before dispatch`, async t => {
+    Object.assign(gmail(), { live: true, readPolicy: policy, disclosurePolicy: "trust" });
+    const [work, home] = gmail().accounts!;
+    work.connectedAt = 10;
+    home.connectedAt = 20;
+    const scheduled = (id: string, unattended: boolean) => {
+      const chat = { ...makeChat(), id, scheduledTaskId: "daily-podcast" };
+      user(LOCAL_USER).chats.push(chat);
+      const session = new RunSession(LOCAL_USER, chat, { provider: "test", id: "test", name: "Test" }, specs(), { unattended });
+      t.after(() => session.stop());
+      return session;
+    };
+    const first = scheduled("paused", true);
+    assert.ok((await first.callTool("paused", batch, argsFor())).isError);
+    const offer = { kind: "account-read-auto", app: "gmail" };
+    assert.deepEqual(first.stoppedFor?.remember, offer);
+    assert.equal(first.stoppedFor?.oneTimeReason, undefined);
+    assert.equal(transport.length, 0);
+    const manual = scheduled("manual", false);
+    const pending = manual.callTool("work", batch, argsFor(), AbortSignal.timeout(3000));
+    await setImmediate();
+    const [card] = cards(manual);
+    assert.deepEqual(card.remember, offer);
+    assert.equal(card.scheduled, true);
+    assert.equal(manual.decide({ partId: card.id, decision: "approve", always: true, via: "voice" }), false);
+    assert.ok(manual.decide({ partId: card.id, decision: "approve", always: true, via: "click" }));
+    const result = await pending;
+    assert.equal(result.isError, false, result.text);
+    assert.equal(card.savedConsent, true);
+    assert.deepEqual(manual.chat.readGrants ?? [], []);
+    _reloadFromDiskForTest();
+    const grant = { accountId: "ca_work", connectedAt: 10, providerScope: "me" };
+    assert.deepEqual(gmail().accountReadGrants, [grant]);
+    assert.equal(gmail().readPolicy, policy);
+    assert.equal((await scheduled("tomorrow", true).callTool("auto", batch, argsFor())).isError, false);
+    assert.ok((await scheduled("home", true).callTool("home", batch, argsFor("Home"))).isError);
+    const delegated = { tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", account: "Work", arguments: { user_id: "other@example.test" } }] };
+    assert.ok((await scheduled("delegated", true).callTool("different", batch, delegated)).isError);
+    const inFlight = scheduled("in-flight", true);
+    assert.equal(await inFlight.gate("queued", batch, argsFor()), null);
+    const revoke = (connectedAt: number) => connectionRoutes.request("/connections/gmail", { method: "PATCH",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ revokeAccountRead: { ...grant, connectedAt } }) });
+    assert.equal((await revoke(11)).status, 409);
+    assert.equal((await revoke(10)).status, 200);
+    assert.ok((await inFlight.execute("queued", batch, argsFor())).isError);
+    assert.ok((await scheduled("after", true).callTool("after", batch, argsFor())).isError);
+    assert.equal(transport.length, 2);
+  });
+}
+
+it("every built-in connector can remember a verified read and rejects stale or unverifiable scopes", async () => {
+  const { planAccountReads } = await import("../server/connectors/read-policy.ts");
+  const state = user(LOCAL_USER);
+  assert.ok(state.connections.some(c => c.connector === "direct"));
+  assert.ok(state.connections.some(c => c.connector === "composio"));
+  for (const conn of state.connections) {
+    const { app, connector } = conn;
+    const account = { id: "local-primary", composioId: connector === "direct" ? undefined : "ca_fixture",
+      connectedAt: 10, status: "active" as const, label: "Primary" };
+    Object.assign(conn, { state: "ready", live: true, disconnected: false, userDisabled: false, uninstalled: false, accounts: [account] });
+    const read = { app, accountId: account.composioId ?? account.id, connectedAt: 10, providerScope: effectiveAccountScope(app, {}),
+      label: account.label, operation: "lookup", args: {} };
+    const plan = () => planAccountReads([read], [conn], makeChat()).reviews;
+    for (const readPolicy of ["chat", "each"] as const) {
+      commitConnectionPolicy(conn, { readPolicy });
+      const [review] = plan();
+      assert.deepEqual(review?.accountConsent?.offer, { kind: "account-read-auto", app }, app);
+      assert.ok(review.accountConsent);
+      saveAccountConsent(conn, review.accountConsent);
+      assert.equal(plan().length, 0, app);
+      account.connectedAt += 1;
+      const [changed] = plan();
+      assert.equal(changed?.request.oneTimeReason, "unverified-scope", app);
+      assert.equal(changed.accountConsent, undefined);
+      assert.throws(() => saveAccountConsent(conn, review.accountConsent!), /changed/, app);
+      account.connectedAt = read.connectedAt;
+      commitConnectionPolicy(conn, { readPolicy: "allow" });
+      assert.deepEqual(conn.accountReadGrants, [], app);
+    }
+  }
+});
+
+it("a replaced account cannot receive the read grant from an open card", async () => {
+  gmail().accounts![0].connectedAt = 1;
+  const session = run("each");
+  const pending = session.callTool("change", batch, argsFor(), AbortSignal.timeout(2500));
+  await setImmediate();
+  const [card] = cards(session);
+  assert.equal(card.remember?.kind, "account-read-auto");
+  gmail().accounts![0].connectedAt = 2;
+  assert.ok(session.decide({ partId: card.id, decision: "approve", always: true, via: "click" }));
+  assert.ok((await pending).isError);
+  assert.equal(card.status, "expired");
+  assert.equal(gmail().accountReadGrants, undefined);
+  assert.equal(transport.length, 0);
 });
 
 it("reviews disclosure separately from reads and blocks an entire disallowed batch", async () => {

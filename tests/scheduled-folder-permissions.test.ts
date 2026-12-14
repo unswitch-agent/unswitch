@@ -12,6 +12,7 @@ import { onRunCompleted, retry } from "../server/engine/run.ts";
 import { RunSession } from "../server/engine/session.ts";
 import {
   effectiveFolderGrant,
+  folderWriteOffer,
   patchFolder,
   resolveShared,
   scheduledRestrictedRoots,
@@ -89,6 +90,16 @@ function makeChat(id: string, opts: Partial<Chat> = {}): Chat {
 }
 
 beforeEach(() => resetUser(LOCAL_USER));
+
+test("a folder approval without a verifiable enrollment or target explains why it cannot be saved", () => {
+  const path = join(tmpdir(), "fixture-folder");
+  const target = join(path, "report.md");
+  const id = "fld_unverified";
+  const expected = { noAlways: true, oneTimeReason: "unverified-scope" };
+  for (const grant of [null, {}, { id }, { path }]) assert.deepEqual(folderWriteOffer(grant, target), expected);
+  assert.deepEqual(folderWriteOffer({ id, path }), expected);
+  assert.equal(folderWriteOffer({ id, path }, target).folderPermission?.id, id);
+});
 
 test("manual retry immediately clears stoppedFor card and transitions task from needs-approval to running -> ok", async (t) => {
   const state = user(LOCAL_USER);

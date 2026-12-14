@@ -95,6 +95,7 @@ namespace UnswitchLauncher
             private volatile string cachedOverridePath;
             private int eventSeq;
             private volatile bool disposed;
+            private bool storageOnly;
 
             private sealed class ObsInputItem
             {
@@ -381,6 +382,12 @@ namespace UnswitchLauncher
             {
                 if (disposed) return;
                 disposed = true;
+                if (storageOnly)
+                {
+                    overlayManager.Dispose();
+                    obsQueueSignal.Close();
+                    return;
+                }
                 SetUnswitchWindowOpacity(1.0);
                 StopObservationWatch();
                 if (overlayManager != null) overlayManager.Dispose();
@@ -433,9 +440,9 @@ namespace UnswitchLauncher
                     });
                     writeLine(line);
                 }
-                catch (Exception ex)
+                catch (Exception)
                 {
-                    log("reply failed: " + ex.Message);
+                    log("reply failed");
                 }
             }
 
@@ -491,9 +498,29 @@ namespace UnswitchLauncher
                     }
                     Dictionary<string, object> args = json.DeserializeObject(body) as Dictionary<string, object> ?? new Dictionary<string, object>();
 
+                    if (storageOnly && op != "storage_slot" && op != "storage_recovery")
+                    {
+                        SendErrorReply(id, "Only storage operations are available.");
+                        return;
+                    }
                     if (op == "ping")
                     {
                         SendReply(id, true, new Dictionary<string, object> { { "ready", true } });
+                    }
+                    else if (op == "storage_slot")
+                    {
+                        try
+                        {
+                            string key = StorageSlot(args);
+                            SendReply(id, true, new Dictionary<string, object> { { "key", key } });
+                        }
+                        catch (Exception) { SendErrorReply(id, "Could not access the Windows device key."); }
+                    }
+                    else if (op == "storage_recovery")
+                    {
+                        string code = StorageRecovery(args);
+                        if (code == null) SendErrorReply(id, "Windows recovery was cancelled or timed out.");
+                        else SendReply(id, true, new Dictionary<string, object> { { "code", code } });
                     }
                     else if (op == "confirm")
                     {
@@ -608,7 +635,7 @@ namespace UnswitchLauncher
                 catch (Exception ex)
                 {
                     if (!string.IsNullOrEmpty(id)) SendErrorReply(id, ex.Message);
-                    else log("bridge error: " + ex.Message);
+                    else log("bridge error");
                 }
             }
 

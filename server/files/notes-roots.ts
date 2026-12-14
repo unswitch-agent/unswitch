@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { isSealed, unseal } from "../store/sealed.ts";
 import path from "node:path";
 import { realTarget, unsafeNotesRoot } from "./paths.ts";
 import { findObsidianRoot } from "./rules.mjs";
@@ -17,7 +18,9 @@ export function sharedNotesRoot(state: { settings: { notes?: { provider?: string
  */
 export function notesFolderOutsideData(dataDir: string): string[] {
   try {
-    const state = JSON.parse(fs.readFileSync(path.join(dataDir, "state.json"), "utf8")) as {
+    const raw = isSealed() ? unseal("state", "main", fs.readFileSync(path.join(dataDir, "state.enc"))).toString("utf8")
+      : fs.readFileSync(path.join(dataDir, "state.json"), "utf8");
+    const state = JSON.parse(raw) as {
       users?: Record<string, { settings?: { notes?: { provider?: unknown; path?: unknown } } }>;
     };
     const out: string[] = [];
@@ -39,6 +42,7 @@ export function notesFolderOutsideData(dataDir: string): string[] {
     }
     return [...new Set(out)];
   } catch {
+    if (isSealed()) throw new Error("Cannot verify the Notes configuration.");
     return [];
   }
 }

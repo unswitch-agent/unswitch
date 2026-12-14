@@ -1,11 +1,13 @@
 // Podcast plugin client settings panel: registers into the plugin UI slot rendered inside SkillDetails.
 
+import { DISCLOSURE_TRUST_OWNERS } from "@shared/consent-registry";
 import { type DisclosurePolicy } from "@shared/types";
 import { CircleAlert, CircleCheck } from "lucide-react";
 import { RadioGroup } from "radix-ui";
 import { useId, useRef, useState } from "react";
 import { Button, cn, RadioCard, SecretInput, Spinner } from "@/design/ui";
 import { DisclosurePolicyControl } from "@/features/connections/DisclosurePolicyControl";
+import { disclosureTrustControlId } from "@/features/connections/consentControls";
 import { apiRequest } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { registerPluginSettings } from "@/lib/pluginUi";
@@ -18,7 +20,7 @@ const podcastApi = {
   update: (quality: Quality, key?: string) => apiRequest<PodcastVoiceStatus>("POST", "/plugins/podcast/voice", { quality, key }),
   setDisclosurePolicy: (disclosurePolicy: DisclosurePolicy) =>
     disclosurePolicy === "ask"
-      ? apiRequest<PodcastVoiceStatus>("DELETE", "/plugins/podcast/voice/disclosure")
+      ? apiRequest<PodcastVoiceStatus>(...DISCLOSURE_TRUST_OWNERS.plugin.revokeEndpoints.podcast)
       : apiRequest<PodcastVoiceStatus>("POST", "/plugins/podcast/voice", { disclosurePolicy }),
   removeKey: () => apiRequest<PodcastVoiceStatus>("DELETE", "/plugins/podcast/voice/key"),
 };
@@ -127,7 +129,7 @@ function PodcastQualityPanel() {
       </RadioGroup.Root>
 
       {(picked !== "hyper" || !connected) && status.disclosurePolicy === "trust" && (
-        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 py-3.5">
+        <div data-consent-control={disclosureTrustControlId("plugin")} className="mt-2.5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 py-3.5">
           <div className="min-w-0 flex-1 basis-48">
             <p className="text-sm font-medium text-ink">ElevenLabs · {t("disclosure.sensitiveCheck")}</p>
             <p className="text-xs text-ink-3">{t("disclosure.sensitiveCheckHint")}</p>
@@ -162,7 +164,7 @@ function PodcastQualityPanel() {
                   {t("podcast.removeKey")}
                 </Button>
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
+              <div data-consent-control={disclosureTrustControlId("plugin")} className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
                 <div className="min-w-0 flex-1 basis-48">
                   <p className="text-sm font-medium text-ink">{t("disclosure.sensitiveCheck")}</p>
                   <p className="text-xs text-ink-3">{t("disclosure.sensitiveCheckHint")}</p>

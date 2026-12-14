@@ -20,7 +20,8 @@ export {
   validateMessageId,
   validatePort,
 } from "./mail-rules.ts";
-import { htmlText, pickRicherEmailBody } from "../../html-text.ts";
+import { emailBody } from "../../html-text.ts";
+import { mailLinkWriter } from "../mail-links.ts";
 // Direct local IMAP/SMTP connector for iCloud Mail, Proton Mail (via local Proton Mail Bridge),
 // and Yahoo Mail. All live IMAP/SMTP network calls and credential injection run exclusively inside
 // the outside Vault Broker (`server/broker/direct-accounts.ts` and `server/broker/direct-mail-transport.ts`).
@@ -111,8 +112,6 @@ export async function verifyDirectMailAccount(app: DirectMailAppId, secret: Dire
     throw explainMailError(app, err, secret);
   }
 }
-
-const stripHtml = (html: string) => htmlText(html).text;
 
 /** Builds the complete ToolSpec list for one connected direct mail app. */
 export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
@@ -350,9 +349,7 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
           attachments: { part?: string; filename?: string; contentType?: string; size?: number }[];
         }) => {
           reader.observe(ctx, acct, folder, uid, parsed);
-          const plainPart = parsed.text.trim();
-          const htmlPart = parsed.html ? stripHtml(parsed.html) : "";
-          const bodyRaw = pickRicherEmailBody(plainPart, htmlPart) || "(empty message body)";
+          const bodyRaw = emailBody(parsed.text, parsed.html, mailLinkWriter(ctx)) || "(empty message body)";
           const cappedBody = bodyRaw.length > 60_000 ? `${bodyRaw.slice(0, 60_000)}\n\n[Message truncated at 60,000 characters.]` : bodyRaw;
           const attachments = parsed.attachments.map((a) => `${a.filename || "unnamed"} (part ${a.part}, ${a.contentType}, ${a.size} bytes)`);
           return [

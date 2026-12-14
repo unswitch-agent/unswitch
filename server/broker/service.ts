@@ -14,8 +14,7 @@ import { PINNED_ORIGINS, assertPinnedOrigin } from "../security/http-gateway.ts"
 import { buildTailscaleOrigin } from "../security/lan-address.ts";
 import { EncryptedVaultStore } from "../store/credentials.ts";
 import { DATA_DIR } from "../store/data-dir.ts";
-import { brokerDirectory, privateDir, safeRmTree } from "../store/private.ts";
-import { VAULT_PRIVATE_FILES, vaultFile } from "../store/vault-paths.ts";
+import { brokerDirectory, privateDir, sweepStaleChildDirs } from "../store/private.ts";
 import { attachJsonLineReader, encodeJsonLine } from "../workers/framing.mjs";
 import { BrowserAuthority, type BrowserAuthorityTestHooks } from "./browser-authority.ts";
 import { browserLoginList } from "./browser-logins.ts";
@@ -24,6 +23,7 @@ import { CLAUDE_SESSION_UUID_RE } from "./claude-invocation.ts";
 import { BrokerComposio } from "./composio.ts";
 import { SignalDevice } from "./signal-device.ts";
 import { BrokerTelegram } from "./telegram.ts";
+import { BrokerUber } from "./uber.ts";
 import { BrokerOpenBudget } from "./openbudget.ts";
 import { isConnectorRequest, PreparedConnectorRequests } from "./connector-requests.ts";
 import { DesktopAuthority } from "./desktop-authority.ts";
@@ -61,23 +61,12 @@ export { observerFeaturesForAction } from "./spawner.ts";
 
 const MAX_GLOBAL_INFLIGHT_RPCS = 64;
 
-function sweepStaleChildDirs(dataDir: string): void {
-  const parent = path.join(dataDir, "child-work");
-  let entries: fs.Dirent[];
-  try { entries = fs.readdirSync(parent, { withFileTypes: true }); } catch { return; }
-  for (const entry of entries) {
-    if (entry.isSymbolicLink()) continue;
-    const n = entry.name;
-    if (n.startsWith("turn-") || n.startsWith("vm-") || n.startsWith("browser-") || n === "claude-tmp") {
-      safeRmTree(path.join(parent, n));
-    }
-  }
-}
-
 export interface BrokerServerOptions {
   dataDir?: string;
   launcherSecret?: string | null;
   stdinMasterKey?: Buffer | null;
+  profileKey?: import("../store/keyring/index.ts").ResolvedMasterKey;
+  storageReady?: () => void;
   vault?: EncryptedVaultStore;
   /** How the runtime this broker serves was started, as the supervisor checked it. */
   isolation?: ProcessIsolation;
@@ -125,12 +114,14 @@ export class BrokerServer {
   private readonly composio: BrokerComposio;
   private readonly signalDevice: SignalDevice;
   private readonly telegram: BrokerTelegram;
+  private readonly uber: BrokerUber;
   private readonly openBudget: BrokerOpenBudget;
   private readonly proxies: ProviderProxies;
   private readonly vault: EncryptedVaultStore;
   private readonly piModels: ReturnType<typeof createPiModels>;
   private readonly sessions: BrowserSessions;
   private readonly isolation: ProcessIsolation;
+  private storageReady?: () => void;
   private readonly tailscale?: TailscaleHttpsManager;
   private readonly lanProxyConfigOverride?: () => TailscaleProxyConfig | null;
   private readonly spawnPolicy: Partial<SpawnPolicyContext>;
@@ -184,6 +175,7 @@ export class BrokerServer {
         throw new Error("BrokerServer requires a verified ProcessIsolation outside tests.");
       }
     }
+    this.storageReady = opts.storageReady;
     this.tailscale = opts.tailscale;
     this.lanProxyConfigOverride = opts.lanProxyConfig;
     this.winHostBridge = opts.winHostBridge;
@@ -230,7 +222,8 @@ export class BrokerServer {
     sweepStaleChildDirs(this.dataDir);
     this.vault = (opts.vault ?? new EncryptedVaultStore(this.dataDir, {
       stdinKey: opts.stdinMasterKey, stdinSource: this.winHostBridge ? "windows-dpapi" : "headless",
-    })).markBrokerOwned();
+    }, opts.profileKey)).markBrokerOwned();
+    if (opts.profileKey && this.vault.locked) throw new Error("The credential vault could not be authenticated.");
     this.httpMcp = new BrokerHttpMcpPool(this.vault, this.dataDir);
     this.spawner = new BrokerSpawner({
       dataDir: this.dataDir,
@@ -304,15 +297,8 @@ export class BrokerServer {
         ? { pinFolder: opts.hostPinFolder, pinTimeoutMs: opts.hostPinTimeoutMs }
         : undefined,
     );
-    if (fs.existsSync(vaultFile(this.dataDir, "vault.enc"))) {
-      for (const name of VAULT_PRIVATE_FILES) {
-        try {
-          fs.rmSync(path.join(this.dataDir, name), { force: true });
-        } catch {
-          // Best-effort cleanup of stray top-level vault copies.
-        }
-      }
-    }
+    // Never adopt or erase top-level vault copies. Their ownership and
+    // relationship to any encrypted profile cannot be established here.
     this.desktopAuthority = new DesktopAuthority(
       this.hostPermissions,
       this.dataDir,
@@ -355,6 +341,7 @@ export class BrokerServer {
     this.composio = new BrokerComposio(this.vault, this.dataDir);
     this.signalDevice = new SignalDevice(this.dataDir, this.vault);
     this.telegram = new BrokerTelegram(this.vault, this.dataDir, fixtureFetch);
+    this.uber = new BrokerUber(this.vault, this.dataDir);
     this.openBudget = new BrokerOpenBudget(this.vault, this.dataDir);
     this.sessions = new BrowserSessions(
       this.vault, opts.launcherSecret, undefined,
@@ -379,11 +366,13 @@ export class BrokerServer {
     this.piModels = createPiModels(this.vault);
     this.webPolicy = new BrokerWebPolicyOwner(this.dataDir, this.vault, this.direct, this.reviewer, () => {
       this.signedActions.resetAll();
+      this.uber.close();
       this.connectorRequests = new WeakMap();
       void this.browserAuthority?.stopAll();
     });
     this.browserAuthority = new BrowserAuthority(this.dataDir, this.webPolicy, this.vault, opts.browserHooks);
     this.signedActions = new BrokerSignedActionGate({
+      uber: this.uber,
       browser: this.browserAuthority,
       vault: this.vault,
       sessions: this.sessions,
@@ -493,6 +482,7 @@ export class BrokerServer {
     for (const [, abort] of this.inFlightAborts) abort.abort();
     this.inFlightAborts.clear();
     this.telegram.close();
+    this.uber.close();
     await Promise.all([this.signalDevice.close(), this.composio.close(), this.openBudget.close(), this.httpMcp.closeAll()]);
     for (const channel of this.channels) channel.destroy();
     this.channels.clear();
@@ -562,7 +552,7 @@ export class BrokerServer {
               return;
             }
             const reqParams = frame.params && typeof frame.params === "object" && !Array.isArray(frame.params) ? frame.params : {};
-            const providerRequest = frame.method === "connector.dispatch" || /^(direct|http|mcpHttp|composio|openbudget)\./.test(frame.method) ||
+            const providerRequest = frame.method === "connector.dispatch" || /^(direct|http|mcpHttp|composio|openbudget|uber)\./.test(frame.method) ||
               /^(telegram\.(start|pair)|signal\.(link|resume))$/.test(frame.method);
             if (providerRequest && this.activeProviderRequests >= 8) {
               send({ type: "res", id: frame.id, ok: false, error: "Too many active provider requests. Try again after one finishes." });
@@ -664,7 +654,7 @@ export class BrokerServer {
       httpMcp: this.httpMcp,
       proxies: this.proxies,
       composio: this.composio,
-      telegram: this.telegram, signalDevice: this.signalDevice, openBudget: this.openBudget,
+      uber: this.uber, telegram: this.telegram, signalDevice: this.signalDevice, openBudget: this.openBudget,
       direct: this.direct,
       hostPermissions: this.hostPermissions,
       webPolicy: this.webPolicy,
@@ -675,6 +665,10 @@ export class BrokerServer {
     if (vcHandled.handled) return vcHandled.result;
 
     switch (method) {
+      case "runtime.storageReady":
+        this.storageReady?.();
+        this.storageReady = undefined;
+        return true;
       case "runtime.isolation":
         return this.isolation;
       case "runtime.lanProxyConfig":
@@ -713,6 +707,8 @@ export class BrokerServer {
         return this.sessions.issueChallenge(params.tokens, String(params.nonce), String(params.origin));
       case "sessions.verifyRequest":
         return this.signedActions.verifyRequest(params, ctx.channel);
+      case "sessions.wrapBrowserStorageKey":
+        return this.sessions.wrapBrowserStorageKey(params);
       case "sessions.commitSignedAction":
         return this.signedActions.commitSignedAction(typeof params.token === "string" ? params.token : "", ctx.channel);
       case "sessions.discardSignedAction":

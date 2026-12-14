@@ -16,7 +16,7 @@ Choose **Connections → Messaging** and add Signal or Telegram. Both are option
 
 The linked client connects directly to Signal and receives events while it runs. It keeps up to 1,000 recent events or 8 MiB in memory, whichever comes first. Restarting the client clears this buffer. Unswitch can read recent text only. It skips edits, disappearing messages and view-once content. It cannot send Signal messages or import your full history.
 
-**Use a trusted computer.** The client keeps its device keys and configuration in an unencrypted local profile. Protect the computer and its backups. **Disconnect** stops the private client and deletes its local device profile. Also remove Unswitch under **Linked devices** on your phone. Approved results already saved in chat remain there.
+**Use a trusted computer.** The client keeps its device keys and configuration on a private encrypted volume while linked. Protect the computer and its backups. **Disconnect** stops the private client and deletes its local device profile. Also remove Unswitch under **Linked devices** on your phone. Approved results already saved in chat remain there.
 
 **Already running signal-cli?** Choose **Use an existing signal-cli service → Find linked accounts**, select an account and choose **Connect**. This optional route uses an existing signal-cli 0.14.11 or later service. Its recent event buffer spans all accounts since the service started. Local software can use the service without a password, including to send messages. Keep it on the loopback address shown below.
 

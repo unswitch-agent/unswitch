@@ -371,7 +371,7 @@ export class WinHostBridge {
     const id = opts.reqId ?? randomUUID();
     const body = JSON.stringify(payload);
     const mac = signWinHostRequest(this.secret, id, op, body);
-    const timeoutMs = Math.max(500, Math.min(180_000, opts.timeoutMs ?? 15_000));
+    const timeoutMs = Math.max(500, Math.min(op === "storage_recovery" ? 910_000 : 180_000, opts.timeoutMs ?? 15_000));
 
     return new Promise((resolve, reject) => {
       const finishReject = (err: Error) => {
@@ -405,6 +405,31 @@ export class WinHostBridge {
         finishReject(err instanceof Error ? err : new Error("Failed writing to Windows host pipe."));
       }
     });
+  }
+
+  /** Startup-only operations on the broker's authenticated pipe. Never expose these via runtime RPC. */
+  async storageSlot(slot: string, create: boolean): Promise<{
+    key: Buffer;
+    status: { backend: "windows-dpapi"; detail: string };
+  }> {
+    if (!/^[0-9a-f]{32}$/.test(slot) || typeof create !== "boolean") throw new Error("Invalid Windows storage slot.");
+    const { key } = await this.call("storage_slot", { slot, create });
+    if (typeof key !== "string" || !/^[0-9a-f]{64}$/.test(key)) throw new Error("Invalid Windows device key.");
+    return {
+      key: Buffer.from(key, "hex"),
+      status: { backend: "windows-dpapi", detail: "Protected by Windows DPAPI for this user." },
+    };
+  }
+
+  async storageRecovery(offer: string | null, bytes: number): Promise<string> {
+    if ((offer !== null && !/^[0-9a-f]{64}$/.test(offer)) || !Number.isSafeInteger(bytes) || bytes < 0) {
+      throw new Error("Invalid recovery request.");
+    }
+    const { code } = await this.call("storage_recovery", { offer, bytes }, { timeoutMs: 910_000 });
+    if (typeof code !== "string" || !/^[0-9a-f]{64}$/.test(code) || (offer !== null && !sameSecret(code, offer))) {
+      throw new Error("Recovery code confirmation failed.");
+    }
+    return code;
   }
 
   async confirm(message: string, title: string, timeoutMs = 95_000): Promise<boolean> {

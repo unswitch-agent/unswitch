@@ -1,6 +1,6 @@
 // Structured Playwright tools for Gate 1 Hosted Browser.
 import { translator } from "../../shared/messages.ts";
-import { arr, bool, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
+import { arr, bool, compile, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { httpTarget } from "../../shared/http-target.ts";
 import type { BrowserElementRef, BrowserSessionSnapshot } from "../../server/broker/browser-authority.ts";
 import { getBrokerClient } from "../../server/broker/client.ts";
@@ -10,6 +10,7 @@ import { wrapUntrusted } from "../../server/security/untrusted-text.ts";
 import { user } from "../../server/store/db.ts";
 import {
   allowedForSession,
+  browserTypingOptions,
   reviewBrowserClick,
   reviewBrowserOpen,
   reviewBrowserPress,
@@ -17,12 +18,26 @@ import {
   sessionOffer,
   validateBrowserOpenUrl,
 } from "./review.ts";
-import { savedBrowserOrigins } from "../../server/store/browser-sites.ts";
+import { browserChatTyping, changeBrowserSite, savedBrowserOrigins } from "../../server/store/browser-sites.ts";
 import { browserUpload } from "./upload.ts";
 import { browserBridge } from "./session-bridge.ts";
 
 function hostLabel(rawUrl: string): string {
   try { return new URL(rawUrl).hostname.replace(/^www\./, ""); } catch { return "web page"; }
+}
+
+function navigationFailure(status: unknown, url: string, blockedNote = "") {
+  if (typeof status !== "number" || !Number.isInteger(status) || status < 400 || status > 599) return;
+  // A redirect may have consumed a signed invitation before the connection
+  // failed. Keep the URL, query tokens and page title out of the failure.
+  const summary = `Could not load ${hostLabel(url)} (HTTP ${status})`;
+  const guidance = status >= 500
+    ? "The site may have received the request. Check the result before retrying. Do not automatically replay a one-time link or form submission."
+    : "Use browser_snapshot to inspect the page before taking further action.";
+  return {
+    isError: true, summary,
+    text: `${guidance}\n${wrapUntrusted("web-page", summary + (status === 403 ? blockedNote : ""))}`,
+  };
 }
 
 function activeScopeOrThrow(ctx: ToolContext): BrowserSessionSnapshot {
@@ -49,11 +64,27 @@ async function pageAction(ctx: ToolContext, snap: BrowserSessionSnapshot, action
   return result;
 }
 
+const snapshotParameters = obj({
+  offset: opt(int({ minimum: 0, maximum: 100_000, description: "Start at the previous nextOffset, or 0 for a new search." })),
+  query: opt(str({ maxLength: 128, description: "Find controls containing this text in their label, ignoring case. Omit to list all controls." })),
+  includeScreenshot: opt(bool({ description: "Include a bounded JPEG screenshot for visual layout inspection." })),
+});
+const snapshotValidator = compile(snapshotParameters);
+const invalidSnapshot = "Use an integer offset from 0 to 100000, a query up to 128 characters and a boolean includeScreenshot.";
+
+function snapshotOptions(args: Record<string, unknown>) {
+  const values = typeof args?.query === "string" ? { ...args, query: args.query.trim() } : args;
+  // The guest and broker bound JavaScript string length, including Unicode surrogate pairs.
+  if (!snapshotValidator.check(values) || (values.query?.length ?? 0) > 128) return;
+  return { offset: values.offset ?? 0, query: values.query ?? "", includeScreenshot: values.includeScreenshot === true };
+}
+
 function formatSnapshotForModel(result: Record<string, unknown>): string {
   const url = String(result.url ?? "");
   const title = String(result.title ?? "");
   const elements = Array.isArray(result.elements) ? (result.elements as BrowserElementRef[]) : [];
   const lines = [
+    ...(result.dialogText ? ["Dialog text:", String(result.dialogText), ""] : []),
     `URL: ${url}`,
     ...(title ? [`Title: ${title}`] : []),
     ...(result.hasCaptchaSignal ? ["Notice: Possible CAPTCHA or anti-bot challenge detected. Call browser_request_takeover instead of attempting to bypass it."] : []),
@@ -62,7 +93,7 @@ function formatSnapshotForModel(result: Record<string, unknown>): string {
     ...(result.filePicker ? ["File picker open. Call browser_upload with file_ids and omit ref."] : []),
     "Interactive elements:",
     ...(elements.length
-      ? elements.filter((el, index) => index < 120 || el.isFileInput).map((e) => {
+      ? elements.map((e) => {
           const flags = [
             e.isPassword ? "password" : "",
             e.isSubmit ? "submit" : "",
@@ -70,15 +101,21 @@ function formatSnapshotForModel(result: Record<string, unknown>): string {
             e.isDownloadLink ? "download-disabled" : "",
             e.disabled ? "disabled" : "",
             e.readonly ? "readonly" : "",
+            e.inDialog ? "dialog" : "",
           ].filter(Boolean);
           return `${e.ref} [${e.role || e.tag}] ${e.name || "(unlabeled)"}${flags.length ? ` (${flags.join(", ")})` : ""}`;
         })
-      : ["(No visible interactive elements)"]),
+      : ["(No controls matched this page of results)"]),
     "",
     "Visible page text:",
     String(result.text ?? "(No readable text)"),
   ];
-  return wrapUntrusted("web-page", lines.join("\n"));
+  const { nextOffset } = result;
+  const more = typeof nextOffset === "number"
+    ? `More controls (nextOffset: ${nextOffset}). Call browser_snapshot with offset: ${nextOffset} and the same query.\n`
+    : "";
+  return more + "To find a control, call browser_snapshot with query set to part of its label and offset: 0. Only the latest refs work.\n" +
+    wrapUntrusted("web-page", lines.join("\n"));
 }
 
 export function browserTools(): ToolSpec[] {
@@ -98,11 +135,11 @@ export function browserTools(): ToolSpec[] {
       description:
         "Open an external HTTP or HTTPS website in Unswitch's sandboxed Chromium browser (Hosted Browser) ONLY when interactive browsing is needed (clicking, forms, JS-only web apps) or user assistance, sign-in, 2FA, or CAPTCHA takeover is required—or after web_fetch cannot read a JS-rendered or gated page. Do NOT use this just to read a public article, blog post, paper, or static webpage; use web_fetch instead. Prefer this over desktop_* Computer Use for interactive websites.",
       parameters: obj({
-        url: str({ description: "Full external https:// or http:// website URL to open." }),
+        url: str({ description: "Full HTTP(S) URL, @prompt:1 for the first link in this user message (1-based), or an exact @mail reference from this turn. Use references for long or signed links so tokens and hash routes stay intact." }),
       }),
       running: (a) => `Opening ${typeof a?.url === "string" ? hostLabel(a.url) : "website"} in hosted browser`,
       outboundDisclosure: (args, ctx) => {
-        const checked = validateBrowserOpenUrl(args.url);
+        const checked = validateBrowserOpenUrl(args.url, ctx);
         const url = checked.ok ? checked.url : new URL("https://invalid.example");
         const t = translator(user(ctx.userId).settings.locale);
         return {
@@ -122,7 +159,7 @@ export function browserTools(): ToolSpec[] {
       },
       review: (args, ctx) => reviewBrowserOpen(args, ctx, browserBridge.getSnapshotForChat(ctx.chatId)),
       run: async (args, ctx, signal) => {
-        const checked = validateBrowserOpenUrl(args.url);
+        const checked = validateBrowserOpenUrl(args.url, ctx);
         if (!checked.ok) throw new Error(checked.reason);
         const url = checked.url;
         const current = browserBridge.getSnapshotForChat(ctx.chatId);
@@ -135,6 +172,10 @@ export function browserTools(): ToolSpec[] {
         );
         browserBridge.updateSnapshot(snap);
         browserBridge.clearRefs(snap.scopeId);
+        if (ctx.browserGrant?.rememberResources && ctx.browserGrant.choice.resources &&
+            ctx.browserGrant.origin === url.origin && snap.resourceOrigins?.includes(url.origin)) {
+          await changeBrowserSite(ctx.userId, { origin: url.origin, permission: "resources" }, true);
+        }
         const nav = await getBrokerClient().call<Record<string, unknown>>(
           "browser.action",
           { scopeId: snap.scopeId, action: { op: "open", url: url.href },
@@ -145,14 +186,12 @@ export function browserTools(): ToolSpec[] {
         if (refreshed.active) browserBridge.updateSnapshot(refreshed.active);
         const finalUrl = String(nav.url ?? url.href);
         const title = String(nav.title ?? "");
-        const status = typeof nav.status === "number" ? nav.status : null;
-        const statusNote = status !== null && status >= 400 ? `\nHTTP status: ${status}` : "";
         const blocked = refreshed.active?.blockedOrigins ?? [];
         const blockedNote = blocked.length
           ? `\nBlocked unapproved origins (${blocked.length}): ${blocked.slice(0, 6).map((b) => `${b.origin}${b.hardDenied ? " [denied]" : ""}`).join(", ")}`
           : "";
-        return {
-          text: wrapUntrusted("web-page", `Opened ${finalUrl}${title ? `\nTitle: ${title}` : ""}${statusNote}${blockedNote}\nCall browser_snapshot to inspect controls.`),
+        return navigationFailure(nav.status, finalUrl, blockedNote) ?? {
+          text: wrapUntrusted("web-page", `Opened ${finalUrl}${title ? `\nTitle: ${title}` : ""}${blockedNote}\nCall browser_snapshot to inspect controls.`),
           summary: `Opened ${hostLabel(finalUrl)}`,
         };
       },
@@ -166,20 +205,20 @@ export function browserTools(): ToolSpec[] {
       live: true,
       readsPrivateData: false,
       readsUntrustedExternal: true,
-      description:
-        "Inspect the current page in the hosted browser: returns visible text, interactive @eN element refs, and an optional viewport screenshot.",
-      parameters: obj({
-        includeScreenshot: opt(bool({ description: "Include a bounded JPEG screenshot for visual layout inspection." })),
-      }),
+      description: "Inspect dialogs, text and up to 120 controls. Search labels with query or continue at nextOffset. Each call replaces prior @eN refs.",
+      parameters: snapshotParameters,
       running: () => "Inspecting hosted browser page",
-      review: () => ({ outcome: "allow" }),
+      review: (args) => snapshotOptions(args) ? { outcome: "allow" } : { outcome: "refuse", reason: invalidSnapshot },
       run: async (args, ctx, signal) => {
+        const options = snapshotOptions(args);
+        if (!options) throw new Error(invalidSnapshot);
         const snap = activeScopeOrThrow(ctx);
+        browserBridge.clearRefs(snap.scopeId);
         const result = await getBrokerClient().call<Record<string, unknown>>(
           "browser.action",
           {
             scopeId: snap.scopeId,
-            action: { op: "snapshot", includeScreenshot: args.includeScreenshot === true },
+            action: { op: "snapshot", ...options },
           },
           { signal },
         );
@@ -244,7 +283,7 @@ export function browserTools(): ToolSpec[] {
       readsPrivateData: false,
       readsUntrustedExternal: true,
       recheckBeforeRun: true,
-      dispatchPolicyKey: permissionKey,
+      dispatchPolicyKey: ctx => JSON.stringify([permissionKey(ctx), browserChatTyping(ctx.userId, ctx.chatId)]),
       targetIdentity: (args, ctx) => {
         const snap = activeScopeOrThrow(ctx);
         return JSON.stringify([snap.scopeId, snap.modeEpoch, snap.docEpoch, snap.currentUrl,
@@ -264,16 +303,21 @@ export function browserTools(): ToolSpec[] {
         let origin = "hosted-browser";
         try { origin = new URL(currentUrl).origin; } catch { /* Blank page. */ }
         const text = typeof args.text === "string" ? args.text : "";
+        const field = browserBridge.getCachedRef(ctx.chatId, String(args.ref ?? "").trim());
+        const { sessionEligible, canRemember } = browserTypingOptions(args, field, origin);
         const t = translator(user(ctx.userId).settings.locale);
         return {
           destination: origin,
-          outgoing: { url: currentUrl, text },
+          // The page is already open. Including its sign-in token here can
+          // misclassify every keystroke as sending a credential to a new site.
+          // The full URL remains bound to the reviewed field by targetIdentity.
+          outgoing: { text },
           card: {
             kind: "send",
             app: "browser",
-            noAlways: true,
-            oneTimeReason: "browser-committing-action",
-            browserSession: sessionOffer(ctx, origin, snap),
+            ...(canRemember ? { browserSite: { origin, permission: "typing" as const } } :
+              { noAlways: true, oneTimeReason: "browser-committing-action" as const }),
+            browserSession: sessionEligible ? sessionOffer(ctx, origin, snap) : undefined,
             title: t("plugin.browser.typeOn", { host: hostLabel(currentUrl) }),
             fields: [{ label: t("plugin.browser.page"), value: currentUrl, source: "server" }],
             body: showInvisible(text),
@@ -399,7 +443,7 @@ export function browserTools(): ToolSpec[] {
       live: true,
       readsPrivateData: false,
       readsUntrustedExternal: true,
-      description: "Go back, forward, or reload the current page in the hosted browser.",
+      description: "Go back, forward, or reload the current address with GET. Do not automatically retry a one-time link or form submission.",
       parameters: obj({
         direction: oneOf(["back", "forward", "reload"]),
       }),
@@ -407,15 +451,17 @@ export function browserTools(): ToolSpec[] {
       review: () => ({ outcome: "allow" }),
       run: async (args, ctx, signal) => {
         const snap = activeScopeOrThrow(ctx);
-        const direction = String(args.direction ?? "reload") as "back" | "forward" | "reload";
+        const direction = args.direction;
+        if (direction !== "back" && direction !== "forward" && direction !== "reload") throw new Error("Invalid browser navigation.");
         const result = await getBrokerClient().call<Record<string, unknown>>(
           "browser.action",
           { scopeId: snap.scopeId, action: { op: "navigate", direction } },
           { signal },
         );
         browserBridge.clearRefs(snap.scopeId);
-        return {
-          text: wrapUntrusted("web-page", `Navigated ${direction}. Current URL: ${String(result.url ?? snap.currentUrl)}`),
+        const finalUrl = String(result.url ?? snap.currentUrl);
+        return navigationFailure(result.status, finalUrl) ?? {
+          text: wrapUntrusted("web-page", `Navigated ${direction}. Current URL: ${finalUrl}`),
           summary: `Navigated ${direction}`,
         };
       },

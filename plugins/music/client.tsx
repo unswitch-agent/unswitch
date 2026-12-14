@@ -1,5 +1,6 @@
 // Music Generator plugin client settings panel: registers into the plugin UI slot rendered inside SkillDetails.
 
+import { DISCLOSURE_TRUST_OWNERS } from "@shared/consent-registry";
 import type { DisclosurePolicy } from "@shared/types";
 import { useState } from "react";
 import { ElevenLabsPluginSettings } from "@/features/skills/ElevenLabsPluginSettings";
@@ -14,7 +15,7 @@ const musicApi = {
   status: () => apiRequest<MusicStatus>("GET", "/plugins/music/status"),
   update: (body: { key?: string; disclosurePolicy?: DisclosurePolicy }) =>
     apiRequest<MusicStatus>("POST", "/plugins/music/settings", body),
-  revokeDisclosure: () => apiRequest<MusicStatus>("DELETE", "/plugins/music/disclosure"),
+  revokeDisclosure: () => apiRequest<MusicStatus>(...DISCLOSURE_TRUST_OWNERS.plugin.revokeEndpoints.music),
 };
 
 function MusicSettingsPanel() {

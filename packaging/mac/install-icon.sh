@@ -86,6 +86,9 @@ elif ensure_local_mac_signing_identity; then
   SIGN_MODE="local-cert"
   EFFECTIVE_SIGN_KEY="local:$LOCAL_SIGNING_SHA1"
   SIGN_ARGS=(--force --keychain "$LOCAL_SIGNING_KEYCHAIN" --sign "$LOCAL_SIGNING_SHA1")
+elif [ "${LOCAL_SIGNING_REQUIRED:-0}" = 1 ]; then
+  echo "Unlock the login Keychain or recover the existing Unswitch signing identity before updating." >&2
+  exit 1
 fi
 
 hash_file_or_absent() {

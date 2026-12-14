@@ -30,10 +30,13 @@ export interface ChatGrantTarget {
 export const PLUGIN_READ_POLICIES = {
   signal: ["readPolicy"],
   telegram: ["readPolicy"],
+  uber: ["readPolicy"],
   openbudget: ["readPolicy", "investmentReadPolicy"],
 } as const;
 
 export type ReadPolicyPlugin = keyof typeof PLUGIN_READ_POLICIES;
+export const CHAT_READ_PLUGINS = ["signal", "telegram", "uber"] as const satisfies readonly ReadPolicyPlugin[];
+export type ChatReadPlugin = (typeof CHAT_READ_PLUGINS)[number];
 export type PluginReadPolicyKey = (typeof PLUGIN_READ_POLICIES)[ReadPolicyPlugin][number];
 export interface PluginReadTarget {
   pluginId: ReadPolicyPlugin;
@@ -53,6 +56,8 @@ export type RememberOffer =
   | { kind: "web-scope"; primary: WebPermission; alternatives: WebPermission[] }
   | { kind: "folder-write"; path: string; scheduled: boolean }
   | { kind: "other-app-chat"; target: ChatGrantTarget }
+  | { kind: "account-read-auto"; app: AppId }
+  | { kind: "attachment-storage"; app: AppId }
   | { kind: "plugin-read-auto"; target: PluginReadTarget }
   | { kind: "health-read-auto"; target: HealthReadTarget }
   | { kind: "model-disclosure"; scope: "sensitive" | ModelDisclosureCategory[] };
@@ -71,6 +76,8 @@ export const REMEMBER_OFFER_UI = {
   "web-scope": { control: "radios", voiceClickAllowed: true, voiceSpeechAllowed: false },
   "folder-write": { control: "checkbox", voiceClickAllowed: true, voiceSpeechAllowed: false },
   "other-app-chat": { control: "checkbox", voiceClickAllowed: true, voiceSpeechAllowed: false },
+  "account-read-auto": { control: "checkbox", voiceClickAllowed: true, voiceSpeechAllowed: false },
+  "attachment-storage": { control: "checkbox", voiceClickAllowed: true, voiceSpeechAllowed: false },
   "plugin-read-auto": { control: "checkbox", voiceClickAllowed: true, voiceSpeechAllowed: false },
   "health-read-auto": { control: "checkbox", voiceClickAllowed: true, voiceSpeechAllowed: false },
   "model-disclosure": { control: "secondary-button", voiceClickAllowed: true, voiceSpeechAllowed: false },
@@ -78,6 +85,7 @@ export const REMEMBER_OFFER_UI = {
 
 export type ReusableConsentKind =
   | RememberOffer["kind"]
+  | "browser-typing-chat"
   | "account-read-chat"
   | "composio-disclosure-trust"
   | "composio-disclosure-scheduled"
@@ -107,6 +115,8 @@ export const ONE_TIME_ONLY_REASONS = {
   "read-disclosure": "Default one-time read-disclosure fallback when no destination trust target is known.",
   "high-risk-disclosure": "High-risk outbound disclosure without an eligible trust target.",
   "account-read-policy": "Account read approval follows the connector's per-chat or per-request read policy.",
+  "unverified-scope": "The account, enrollment or permission scope could not be verified for future use.",
+  "unknown-model-source": "At least one private source could not be classified for model access.",
   "browser-origin-navigation": "Navigation containing sensitive data requires one-time approval.",
   "browser-upload": "Each batch of browser file uploads requires review of the files and site.",
   "browser-committing-action": "Sensitive browser actions require review. Routine form actions can be approved for the current session.",
@@ -114,6 +124,17 @@ export const ONE_TIME_ONLY_REASONS = {
 } as const;
 
 export type OneTimeOnlyReason = keyof typeof ONE_TIME_ONLY_REASONS;
+
+/** New cards must have exactly one disposition. Legacy cards are read separately below. */
+type ApprovalConsent =
+  | { canAlways: true; remember: RememberOffer; oneTimeReason?: never }
+  | { canAlways: false; oneTimeReason: OneTimeOnlyReason; remember?: never };
+
+export function approvalConsent(offer: RememberOffer | undefined, reason: OneTimeOnlyReason | undefined): ApprovalConsent | undefined {
+  if (offer && !reason && Object.hasOwn(REMEMBER_OFFER_UI, offer.kind)) return { canAlways: true, remember: offer };
+  if (!offer && reason && Object.hasOwn(ONE_TIME_ONLY_REASONS, reason)) return { canAlways: false, oneTimeReason: reason };
+  return undefined;
+}
 
 export type ScheduledConsentBehavior = "reuses-grant" | "dedicated-setting" | "always-stops";
 
@@ -179,6 +200,15 @@ export const CONSENT_REGISTRY = {
     settingsUiControlId: "connections.scheduled.composioDisclosure",
     revokeEndpoint: "DELETE /api/connections/composio/policy",
   },
+  "browser-typing-chat": {
+    scope: "chat",
+    voiceSpeechCanGrant: false,
+    scheduledBehavior: "always-stops",
+    scheduledNote: "Browser typing requires an interactive chat and an approved page.",
+    settingsOwnerFile: "server/store/browser-sites.ts",
+    settingsUiControlId: "settings.browser.chatTyping",
+    revokeEndpoint: "PATCH /api/settings/browser-chat-typing",
+  },
   "browser-site": {
     scope: "permanent",
     voiceSpeechCanGrant: false,
@@ -221,6 +251,22 @@ export const CONSENT_REGISTRY = {
     settingsUiControlId: "connections.modelContext",
     revokeEndpoint: "PUT /api/connections/model-context",
   },
+  "account-read-auto": {
+    scope: "permanent",
+    voiceSpeechCanGrant: false,
+    scheduledBehavior: "reuses-grant",
+    settingsOwnerFile: "server/connectors/connection-permissions.ts",
+    settingsUiControlId: "connections.details.accountReads",
+    revokeEndpoint: "PATCH /api/connections/:app",
+  },
+  "attachment-storage": {
+    scope: "permanent",
+    voiceSpeechCanGrant: false,
+    scheduledBehavior: "reuses-grant",
+    settingsOwnerFile: "server/connectors/connection-permissions.ts",
+    settingsUiControlId: "connections.details.attachmentStorage",
+    revokeEndpoint: "PATCH /api/connections/:app",
+  },
   "account-read-chat": {
     scope: "chat",
     voiceSpeechCanGrant: true,
@@ -243,7 +289,7 @@ export const CONSENT_REGISTRY = {
     scope: "permanent",
     voiceSpeechCanGrant: false,
     scheduledBehavior: "reuses-grant",
-    scheduledNote: "Messaging plugins cannot run on a schedule. OpenBudget still requires separate scheduled access.",
+    scheduledNote: "Messaging plugins and Uber cannot run on a schedule. OpenBudget still requires separate scheduled access.",
     settingsOwnerFile: "server/connectors/plugin-consent.ts",
     settingsUiControlId: "plugins.readPolicy",
     revokeEndpoint: "PATCH /api/plugins/:id/permissions",
@@ -293,6 +339,16 @@ export const CONSENT_REGISTRY = {
   },
 } as const satisfies Record<ReusableConsentKind, ConsentControlSpec>;
 
+type DisclosureTrustOwners = {
+  [Kind in DisclosureTrustTarget["kind"]]: { settingsOwnerFile: string; settingsUiControlId: string } &
+    (Kind extends "plugin" ? {
+      /** Arguments to apiRequest, relative to the /api mount. */
+      revokeEndpoints: {
+        [Id in import("./capabilities.ts").PluginId]?: readonly ["DELETE", `/plugins/${Id}/${string}`];
+      };
+    } : { revokeEndpoint: string });
+};
+
 export const DISCLOSURE_TRUST_OWNERS = {
   connection: {
     settingsOwnerFile: "server/connectors/connection-permissions.ts",
@@ -310,9 +366,13 @@ export const DISCLOSURE_TRUST_OWNERS = {
     revokeEndpoint: "PATCH /api/connections/built-in/:id/permissions",
   },
   plugin: {
-    settingsOwnerFile: "server/core/plugins.ts",
+    settingsOwnerFile: "server/voice/elevenlabs.ts",
     settingsUiControlId: "plugins.disclosure",
-    revokeEndpoint: "DELETE /api/plugins/podcast/voice/disclosure",
+    revokeEndpoints: {
+      podcast: ["DELETE", "/plugins/podcast/voice/disclosure"],
+      standup: ["DELETE", "/plugins/standup/disclosure"],
+      music: ["DELETE", "/plugins/music/disclosure"],
+    },
   },
   mcp: {
     settingsOwnerFile: "server/connectors/mcp.ts",
@@ -324,10 +384,9 @@ export const DISCLOSURE_TRUST_OWNERS = {
     settingsUiControlId: "connections.composio.disclosure",
     revokeEndpoint: "DELETE /api/connections/composio/policy",
   },
-} as const satisfies Record<
-  DisclosureTrustTarget["kind"],
-  { settingsOwnerFile: string; settingsUiControlId: string; revokeEndpoint: string }
->;
+} as const satisfies DisclosureTrustOwners;
+
+export type DisclosurePlugin = keyof typeof DISCLOSURE_TRUST_OWNERS.plugin.revokeEndpoints;
 
 export interface LegacyRememberFields {
   app: SourceId;
@@ -345,6 +404,22 @@ export interface LegacyRememberFields {
   sensitiveScopes?: SensitiveScope[];
   folderScope?: string;
   folderScopeScheduled?: boolean;
+}
+
+/** A chat grant is offered only for ordinary typing on a live, approved page. */
+export function canAllowBrowserChatTyping(app: SourceId, offer: RememberOffer | undefined,
+  session: import("./browser-navigation.ts").BrowserSessionOffer | undefined): boolean {
+  return app === "browser" && offer?.kind === "browser-site" && offer.site.permission === "typing" &&
+    !!session?.scopeId && session.actions === true && session.origin === offer.site.origin;
+}
+
+/** Only a reviewed site opening can offer to keep its third-party resource permission. */
+export function canRememberBrowserResources(card: LegacyRememberFields & {
+  browserSession?: import("./browser-navigation.ts").BrowserSessionOffer;
+}): boolean {
+  return card.app === "browser" && card.canAlways === true && card.remember?.kind === "browser-site" &&
+    card.remember.site.permission === "access" && card.browserSession?.resources === true &&
+    card.remember.site.origin === card.browserSession.origin;
 }
 
 /** Resolves the single authoritative `RememberOffer` from either `part.remember` or legacy `ApprovalPart` fields. */

@@ -2,7 +2,8 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { isValidTailscaleHostname } from "../security/lan-address.ts";
-import { brokerDirectory, privateDir, scrubLogMessage, writePrivate } from "../store/private.ts";
+import { brokerDirectory, privateDir, scrubLogMessage } from "../store/private.ts";
+import { readBrokerRecord, writeBrokerRecord } from "../store/broker-records.ts";
 import { startLanHttpsProxy, type LanHttpsProxy } from "./lan-https.ts";
 import {
   buildTailscaleCliEnv,
@@ -207,7 +208,7 @@ export class TailscaleHttpsManager {
     const filePath = this.cachePath();
     if (!fs.existsSync(filePath)) return null;
     try {
-      const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;
+      const parsed = JSON.parse(readBrokerRecord(filePath)) as unknown;
       return parsed && typeof parsed === "object" && !Array.isArray(parsed)
         ? (parsed as Record<string, unknown>)
         : null;
@@ -250,7 +251,7 @@ export class TailscaleHttpsManager {
     const filePath = this.cachePath();
     if (!fs.existsSync(filePath)) return null;
     try {
-      const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as Record<string, unknown>;
+      const parsed = JSON.parse(readBrokerRecord(filePath)) as Record<string, unknown>;
       if (parsed.hostname !== hostname || typeof parsed.certPem !== "string" || typeof parsed.keyPem !== "string") {
         return null;
       }
@@ -265,7 +266,7 @@ export class TailscaleHttpsManager {
   private saveCachedCert(hostname: string, bundle: TailscaleCertBundle, httpsPort?: number): void {
     const existingPort = httpsPort ?? this.persistedHttpsPort();
     brokerDirectory(path.join(privateDir(this.dataDir), "broker-private"));
-    writePrivate(
+    writeBrokerRecord(
       this.cachePath(),
       JSON.stringify({
         hostname,

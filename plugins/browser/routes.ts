@@ -156,6 +156,7 @@ export function browserRoutes(): Hono {
       scopeId: body.scopeId,
       controllerSessionId: sessionId,
       visible: body.visible,
+      requestFrame: body.requestFrame === true,
       ...(Number.isInteger(body.lastFrameSeq) ? { lastFrameSeq: body.lastFrameSeq } : {}),
     });
     browserBridge.updateSnapshot(snap);

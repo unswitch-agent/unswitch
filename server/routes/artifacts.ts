@@ -1,15 +1,14 @@
 import { cookieOf, mintAudioTicket, resolveRequestOrigin, verifiedBody } from "../security/gate.ts";
 // Audio artifact streaming route with HTTP Range seeking support.
 
-import { createReadStream, existsSync, statSync } from "node:fs";
-import { Readable } from "node:stream";
+import { existsSync } from "node:fs";
 import { Hono } from "hono";
 import { OFFICE_MIME, officeFormat, officeName } from "../../shared/office.ts";
 import { readBoundedStream } from "../connectors/bounded-http.ts";
-import { audioFile } from "../store/audio.ts";
+import { audioFile, openAudioFile } from "../store/audio.ts";
 import { removeArtifact } from "../store/artifacts.ts";
 import { MAX_CONNECTOR_FILE_BYTES } from "../../shared/connector-files.ts";
-import { availableFileBytes, chatFilePath, FileQuotaError, storeChatFile } from "../store/chat-files.ts";
+import { availableFileBytes, chatFilePath, FileQuotaError, openChatFile, storeChatFile } from "../store/chat-files.ts";
 import { emit, flushIfDirty, LOCAL_USER, save, user } from "../store/db.ts";
 
 const uid = LOCAL_USER;
@@ -90,13 +89,12 @@ artifactRoutes.post("/artifacts/:id/download", async (c) => {
     if (file.file && format === native) {
       const storedPath = chatFilePath(file.id);
       if (!existsSync(storedPath)) return c.json({ error: "File unavailable." }, 404);
-      const size = statSync(storedPath).size;
       const mime = native ? OFFICE_MIME[native] : "application/octet-stream";
       if (!user(uid).artifacts.includes(file)) return c.json({ error: "File unavailable." }, 404);
-      const stream = Readable.toWeb(createReadStream(storedPath)) as ReadableStream;
-      return c.body(stream, 200, {
+      const blob = openChatFile(file.id);
+      return c.body(blob.stream(), 200, {
         "Content-Type": mime,
-        "Content-Length": String(size),
+        "Content-Length": String(blob.size),
         "Cache-Control": "no-store",
         "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(file.title)}`,
         "X-Content-Type-Options": "nosniff",
@@ -139,7 +137,8 @@ artifactRoutes.get("/artifacts/:id/audio", (c) => {
     return c.json({ error: "That recording no longer exists." }, 404);
   }
   if (!existsSync(file)) return c.json({ error: "That recording is no longer on this computer." }, 404);
-  const size = statSync(file).size;
+  const blob = openAudioFile(artifact.id, format);
+  const size = blob.size;
   const headers: Record<string, string> = {
     "Content-Type": format === "mp3" ? "audio/mpeg" : "audio/wav",
     "Accept-Ranges": "bytes",
@@ -154,9 +153,11 @@ artifactRoutes.get("/artifacts/:id/audio", (c) => {
   if (range && (range[1] || range[2])) {
     const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
     const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
-    if (start >= size || start > end) return c.body(null, 416, { "Content-Range": `bytes */${size}` });
-    const stream = Readable.toWeb(createReadStream(file, { start, end })) as ReadableStream;
-    return c.body(stream, 206, { ...headers, "Content-Range": `bytes ${start}-${end}/${size}`, "Content-Length": String(end - start + 1) });
+    if (start >= size || start > end) {
+      blob.close();
+      return c.body(null, 416, { "Content-Range": `bytes */${size}` });
+    }
+    return c.body(blob.stream(start, end), 206, { ...headers, "Content-Range": `bytes ${start}-${end}/${size}`, "Content-Length": String(end - start + 1) });
   }
-  return c.body(Readable.toWeb(createReadStream(file)) as ReadableStream, 200, { ...headers, "Content-Length": String(size) });
+  return c.body(blob.stream(), 200, { ...headers, "Content-Length": String(size) });
 });

@@ -8,7 +8,6 @@ using System.IO;
 using System.IO.Pipes;
 using System.Net;
 using System.Net.Sockets;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -171,26 +170,6 @@ namespace UnswitchLauncher
                 pipeThread.Start();
             }
 
-            private static string LoadOrCreateMasterKeyHex()
-            {
-                EnsureOwnerOnlyDir(AppDataDir);
-                if (File.Exists(DpapiKeyFile))
-                {
-                    if (HasReparsePointInPath(DpapiKeyFile)) throw new IOException("Unsafe DPAPI vault key path.");
-                    string b64 = File.ReadAllText(DpapiKeyFile, Encoding.UTF8).Trim();
-                    byte[] enc = Convert.FromBase64String(b64);
-                    byte[] raw = ProtectedData.Unprotect(enc, null, DataProtectionScope.CurrentUser);
-                    string hex = Encoding.UTF8.GetString(raw).Trim().ToLowerInvariant();
-                    if (!Regex.IsMatch(hex, "^[0-9a-f]{64}$")) throw new Exception("Corrupted DPAPI vault key.");
-                    return hex;
-                }
-                string created = RandomHex(32);
-                byte[] protectedBytes = ProtectedData.Protect(Encoding.UTF8.GetBytes(created), null, DataProtectionScope.CurrentUser);
-                byte[] encoded = Encoding.UTF8.GetBytes(Convert.ToBase64String(protectedBytes) + Environment.NewLine);
-                WriteOwnerOnlyFileAtomic(DpapiKeyFile, encoded);
-                return created;
-            }
-
             private static bool IsPortFree(int candidate)
             {
                 try
@@ -245,7 +224,9 @@ namespace UnswitchLauncher
                 string masterKeyHex;
                 try
                 {
-                    masterKeyHex = LoadOrCreateMasterKeyHex();
+                    // A missing legacy key means an empty second pipe line. Only the WSL
+                    // broker can authorize provisioning after classifying the profile.
+                    masterKeyHex = LoadLegacyMasterKeyHex();
                 }
                 catch (Exception ex)
                 {
@@ -307,22 +288,26 @@ namespace UnswitchLauncher
                         ThreadPool.QueueUserWorkItem(delegate { bridge.HandleLine(payload); });
                         return;
                     }
-                    NoteLog(e.Data);
+                    // Discard other output. It may contain credentials or private data.
                 };
-                proc.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) NoteLog(e.Data); };
+                // BeginErrorReadLine drains stderr without persisting it.
                 proc.Exited += delegate { HandleRuntimeExited(bridge); };
                 proc.Start();
                 lock (stdinLock)
                 {
                     wslProcess = proc;
                     byte[] initBytes = Encoding.UTF8.GetBytes(launcherSecret + "\n" + masterKeyHex + "\n");
-                    proc.StandardInput.BaseStream.Write(initBytes, 0, initBytes.Length);
-                    proc.StandardInput.BaseStream.Flush();
+                    try
+                    {
+                        proc.StandardInput.BaseStream.Write(initBytes, 0, initBytes.Length);
+                        proc.StandardInput.BaseStream.Flush();
+                    }
+                    finally { Array.Clear(initBytes, 0, initBytes.Length); }
                 }
                 proc.BeginOutputReadLine();
                 proc.BeginErrorReadLine();
 
-                new Thread(VerifyReadinessLoop) { IsBackground = true }.Start();
+                new Thread(delegate() { VerifyReadinessLoop(proc); }) { IsBackground = true }.Start();
             }
 
             private string CallLauncherPair(bool mint, out bool hasSessions)
@@ -382,10 +367,11 @@ namespace UnswitchLauncher
                 }
             }
 
-            private void VerifyReadinessLoop()
+            private void VerifyReadinessLoop(Process proc)
             {
-                DateTime deadline = DateTime.UtcNow.AddSeconds(60);
-                while (!quitting && DateTime.UtcNow < deadline)
+                // Allow time to save and confirm the recovery code and verify the migration.
+                DateTime deadline = DateTime.UtcNow.AddMinutes(30);
+                while (!quitting && wslProcess == proc && !proc.HasExited)
                 {
                     bool hasSessions;
                     if (CallLauncherPair(false, out hasSessions) != null)
@@ -402,12 +388,8 @@ namespace UnswitchLauncher
                         openPlainWhenUp = false;
                         return;
                     }
-                    Thread.Sleep(400);
-                }
-                if (!quitting)
-                {
-                    NoteLog("runtime did not become ready within 60 seconds");
-                    UpdateStatus("stopped", "Stopped");
+                    // Keep monitoring a large migration. Never start a second writer.
+                    Thread.Sleep(DateTime.UtcNow < deadline ? 400 : 5000);
                 }
             }
 

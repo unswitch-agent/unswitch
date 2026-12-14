@@ -8,7 +8,7 @@ import { Button, Card, Notice, Page, SectionTitle, Switch } from "@/design/ui";
 import { api, apiRequest, type ReadGrantsResponse } from "@/lib/api";
 import { relativeTimeMidSentence } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
-import { STORAGE_KEYS } from "@/lib/storage";
+import { takeSignIn } from "@/lib/browserData";
 import { attempt, useApp } from "@/lib/store";
 import { useFocusReload } from "@/lib/useFocusReload";
 import { BuiltInConnectors } from "./BuiltInConnectors";
@@ -66,13 +66,12 @@ export function ConnectionsPage() {
     let expectedReturn = false;
     let repairing = false;
     try {
-      const raw = sessionStorage.getItem(STORAGE_KEYS.connectPending);
+      const raw = takeSignIn();
       if (raw) {
         const parsed = JSON.parse(raw) as { app?: unknown; at?: unknown; repair?: unknown };
         if (parsed.app === returnedFrom && typeof parsed.at === "number" && Date.now() - parsed.at < 15 * 60_000) {
           expectedReturn = true;
           repairing = parsed.repair === true;
-          sessionStorage.removeItem(STORAGE_KEYS.connectPending);
         }
       }
     } catch {
@@ -105,7 +104,7 @@ export function ConnectionsPage() {
   return <ConnectionList connections={connections} />;
 }
 
-function HealthChatPermissions() {
+function HealthChatPermissions({ focus }: { focus: boolean }) {
   const t = useT();
   const plugins = useApp((s) => s.plugins);
   const chats = useApp((s) => s.chats);
@@ -135,7 +134,7 @@ function HealthChatPermissions() {
   };
   return (
     <Card className="space-y-3 p-4" data-consent-control={consentControlId("health-chat")}>
-      <h2 className="font-semibold">{t("connections.healthChats")}</h2>
+      <h2 tabIndex={-1} ref={focus ? focusPermissions : undefined} className="font-semibold">{t("connections.healthChats")}</h2>
       {(["garmin", "oura"] as const).map((provider) =>
         grants[provider].map((chat) => (
           <div key={provider + chat.id} className="flex flex-wrap items-center justify-between gap-2">
@@ -152,7 +151,7 @@ function HealthChatPermissions() {
   );
 }
 
-function ChatReadPermissions() {
+function ChatReadPermissions({ focus }: { focus: boolean }) {
   const t = useT();
   // A permission edit, plugin disconnect or new chat approval can change these grants.
   const grantSources = useApp(useShallow(s => [s.connections, s.plugins, s.otherApps, s.setupOtherApp, s.chats, s.settings]));
@@ -213,7 +212,7 @@ function ChatReadPermissions() {
   };
   return (
     <Card className="space-y-3 p-4">
-      <h2 className="font-semibold">{t("connections.chatReads")}</h2>
+      <h2 tabIndex={-1} ref={focus ? focusPermissions : undefined} className="font-semibold">{t("connections.chatReads")}</h2>
       {grants.connectorReads.map((g) => (
         <div
           key={`conn:${g.chatId}:${g.grantKey}`}
@@ -288,10 +287,23 @@ export function sortConnectionsForDisplay(list: readonly Connection[]): Connecti
     .map(({ conn }) => conn);
 }
 
+function focusPermissions(section: HTMLElement | null) {
+  section?.focus();
+}
+
 function ConnectionList({ connections }: { connections: Connection[] }) {
   const t = useT();
+  const [params, setParams] = useSearchParams();
   const [detailsApp, setDetailsApp] = useState<AppId | null>(null);
-  const details = detailsApp ? connections.find((c) => c.app === detailsApp) : undefined;
+  const details = connections.find((c) => c.app === (detailsApp ?? params.get("details")));
+  const closeDetails = () => {
+    setDetailsApp(null);
+    if (params.has("details")) {
+      const next = new URLSearchParams(params);
+      next.delete("details");
+      setParams(next, { replace: true });
+    }
+  };
   const live = useApp((s) => Boolean(s.runtime?.composioConnected));
   const { apps, saved, networks, messengers, web, discovery, filters } = useConnectionDirectory(connections);
   const directConnections = sortConnectionsForDisplay(apps.filter((c) => c.connector !== "composio"));
@@ -362,9 +374,9 @@ function ConnectionList({ connections }: { connections: Connection[] }) {
           </Button>
         </div>
         <ScheduledAccessCard />
-        <ModelContextPermissions />
-        <HealthChatPermissions />
-        <ChatReadPermissions />
+        <div tabIndex={-1} ref={params.get("modelPermissions") === "1" ? focusPermissions : undefined}><ModelContextPermissions /></div>
+        <HealthChatPermissions focus={params.get("chatPermissions") === "health"} />
+        <ChatReadPermissions focus={params.get("chatPermissions") === "reads"} />
 
         <p className="border-t border-line pt-4 text-[0.8125rem] text-ink-3">
           {t("connections.advancedMcpNote")}{" "}
@@ -374,7 +386,7 @@ function ConnectionList({ connections }: { connections: Connection[] }) {
           .
         </p>
 
-        {details && <ConnectionDetailsModal conn={details} onClose={() => setDetailsApp(null)} />}
+        {details && <ConnectionDetailsModal conn={details} onClose={closeDetails} />}
       </div>
     </Page>
   );

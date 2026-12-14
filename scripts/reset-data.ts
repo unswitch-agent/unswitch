@@ -228,6 +228,9 @@ export function buildResetPlan(
   opts: Pick<Options, "dataDir" | "keepKeys" | "includeModels"> & { isDefaultTarget?: boolean },
 ): ResetPlan {
   const safeDir = validateResetTarget(opts.dataDir, { isDefaultTarget: opts.isDefaultTarget });
+  if (existsSync(join(safeDir,"broker-private","storage.binding")) || existsSync(join(safeDir,"broker-private","storage-v2")) || existsSync(join(safeDir,"state.enc"))) {
+    throw new Error("Encrypted storage requires Reset in Settings or unswitch storage purge.");
+  }
   const removeEntries: string[] = [];
   const keepEntries: string[] = [];
   const ignoredEntries: string[] = [];

@@ -89,6 +89,20 @@ $appData = Join-Path $env:LOCALAPPDATA 'Unswitch'
 $binDir = Join-Path $appData 'bin'
 $wslDir = Join-Path $appData 'WSL'
 $stageBase = Join-Path $appData 'staging'
+if ($env:UNSWITCH_DATA_DIR) {
+    $privateRoot = [IO.Path]::GetFullPath($env:UNSWITCH_DATA_DIR).TrimEnd('\') + '\'
+    foreach ($code in @($binDir, $stageBase, (Join-Path $appData 'launcher-assets'))) {
+        $codeRoot = [IO.Path]::GetFullPath($code).TrimEnd('\') + '\'
+        if ($privateRoot.StartsWith($codeRoot, [StringComparison]::OrdinalIgnoreCase) -or $codeRoot.StartsWith($privateRoot, [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Installation and user data paths overlap. Choose a separate data directory.'
+        }
+    }
+}
+foreach ($dir in @($appData, $binDir, $wslDir, $stageBase, (Join-Path $appData 'launcher-assets'))) {
+    if ((Test-Path -LiteralPath $dir) -and ((Get-Item -LiteralPath $dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Unsafe Windows installation path. Repair the directory link before installing.'
+    }
+}
 New-Item -ItemType Directory -Path $binDir, $wslDir, $stageBase -Force | Out-Null
 
 $scratch = Join-Path ([System.IO.Path]::GetTempPath()) ("unswitch-win-install-" + [System.Guid]::NewGuid().ToString('N'))
@@ -409,6 +423,280 @@ function Test-SafeTarArchive([string] $ArchivePath, [long] $MaxBytes = 107374182
         }
     }
 }
+
+# Unswitch storage compatibility check v2
+$storageGuard = @'
+check_storage() {
+  /usr/bin/node --disable-sigusr1 --input-type=module - "$@" <<'JS'
+import fs from "node:fs";
+import { execFileSync } from "node:child_process";
+// Canonical OS-native data & runtime-log directory resolution shared across CLI (`cli/paths.mjs`),
+// runtime (`server/store/data-dir.ts`), and reset/log cleanup (`server/store/private.ts`).
+// Keeps installed code (`installHome`) strictly separate from user data (`dataDir`) on all OSes,
+// including Windows (`%LOCALAPPDATA%\Unswitch` vs `%LOCALAPPDATA%\Unswitch\data`).
+import os from "node:os";
+import path from "node:path";
+
+const pathApiFor = (platform) => (platform === "win32" ? path.win32 : path.posix);
+
+export function defaultDataDirForBrand(
+  brand = { id: "unswitch", name: "Unswitch" },
+  platform = process.platform,
+  env = process.env,
+  home = os.homedir(),
+) {
+  const p = pathApiFor(platform);
+  if (platform === "darwin") return p.join(home, "Library", "Application Support", brand.name);
+  if (platform === "win32") {
+    return p.join(env.LOCALAPPDATA || env.APPDATA || p.join(home, "AppData", "Local"), brand.name, "data");
+  }
+  return p.join(env.XDG_DATA_HOME || p.join(home, ".local", "share"), brand.id);
+}
+
+export function defaultRuntimeLogDirForBrand(
+  brand = { id: "unswitch", name: "Unswitch", envPrefix: "UNSWITCH" },
+  platform = process.platform,
+  env = process.env,
+  home = os.homedir(),
+) {
+  // Runtime brand prefixes include a trailing separator. CLI brand prefixes omit it.
+  const prefix = (brand.envPrefix || brand.id.toUpperCase()).replace(/_+$/, "");
+  const override = env[`${prefix}_LOG_DIR`]?.trim();
+  if (override) return path.resolve(override);
+  const p = pathApiFor(platform);
+  if (platform === "darwin") return p.join(home, "Library", "Logs", brand.name);
+  if (platform === "win32") {
+    const installRoot = env[`${prefix}_HOME`]?.trim()
+      ? path.resolve(env[`${prefix}_HOME`].trim())
+      : p.join(env.LOCALAPPDATA || env.APPDATA || p.join(home, "AppData", "Local"), brand.name);
+    return p.join(installRoot, "logs");
+  }
+  return p.join(env.XDG_STATE_HOME || p.join(home, ".local", "state"), brand.id);
+}
+// Shared, dependency-free release URL policy, version comparator, checksum parser, and platform asset rules
+// used by `cli/updater.mjs`, `server/broker/update-check.ts`, and `install.sh`.
+
+export const RELEASE_REPO = "unswitch-agent/unswitch";
+export const DEFAULT_MANIFEST_URL = `https://github.com/${RELEASE_REPO}/releases/latest/download/release-manifest.json`;
+export const RELEASES_PAGE_URL = `https://github.com/${RELEASE_REPO}/releases`;
+
+export const ALLOWED_RELEASE_HOSTS = new Set([
+  "github.com",
+  "api.github.com",
+  "objects.githubusercontent.com",
+  "release-assets.githubusercontent.com",
+]);
+
+export const ALLOWED_RELEASE_ORIGINS = new Set([...ALLOWED_RELEASE_HOSTS].map((host) => `https://${host}`));
+
+export function isAllowedReleaseUrl(rawUrl, allowLoopback = false) {
+  try {
+    const u = rawUrl instanceof URL ? rawUrl : new URL(String(rawUrl));
+    const loopback = u.hostname === "127.0.0.1" || u.hostname === "[::1]" || u.hostname === "localhost";
+    if (allowLoopback && u.protocol === "http:" && loopback) return true;
+    return u.protocol === "https:" && ALLOWED_RELEASE_HOSTS.has(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function assertAllowedReleaseUrl(rawUrl, allowLoopback = false) {
+  const u = rawUrl instanceof URL ? rawUrl : new URL(String(rawUrl));
+  if (!isAllowedReleaseUrl(u, allowLoopback)) {
+    throw new Error(`Disallowed release download origin: ${u.origin}`);
+  }
+  return u;
+}
+
+export const SAFE_VERSION_RE =
+  /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+
+const NUMERIC_ID_RE = /^\d+$/;
+
+/** Parses a SemVer 2.0.0 string (with optional leading `v`), returning `null` if invalid. */
+export function parseSemver(raw) {
+  const m = SAFE_VERSION_RE.exec(String(raw ?? "").trim());
+  if (!m) return null;
+  return {
+    major: BigInt(m[1]),
+    minor: BigInt(m[2]),
+    patch: BigInt(m[3]),
+    pre: m[4] ? m[4].split(".") : [],
+    build: m[5] ? m[5].split(".") : [],
+    version: String(raw).trim().replace(/^v/, ""),
+  };
+}
+
+export function isValidReleaseVersion(raw) {
+  return parseSemver(raw) !== null;
+}
+
+/**
+ * Compares two SemVer 2.0.0 versions per §11 (BigInt numeric core + prerelease identifiers;
+ * ignores build metadata per §10). Returns `-1` when `a < b`, `0` when equal, `1` when `a > b`.
+ */
+export function compareSemver(a, b) {
+  const pa = parseSemver(a);
+  const pb = parseSemver(b);
+  if (!pa || !pb) {
+    const sa = String(a ?? "");
+    const sb = String(b ?? "");
+    return sa === sb ? 0 : sa < sb ? -1 : 1;
+  }
+  for (const k of ["major", "minor", "patch"]) {
+    if (pa[k] !== pb[k]) return pa[k] < pb[k] ? -1 : 1;
+  }
+  if (pa.pre.length === 0 && pb.pre.length === 0) return 0;
+  if (pa.pre.length === 0) return 1;
+  if (pb.pre.length === 0) return -1;
+  const len = Math.min(pa.pre.length, pb.pre.length);
+  for (let i = 0; i < len; i++) {
+    const ai = pa.pre[i];
+    const bi = pb.pre[i];
+    if (ai === bi) continue;
+    const aNum = NUMERIC_ID_RE.test(ai);
+    const bNum = NUMERIC_ID_RE.test(bi);
+    if (aNum && bNum) {
+      const an = BigInt(ai);
+      const bn = BigInt(bi);
+      if (an !== bn) return an < bn ? -1 : 1;
+      continue;
+    }
+    if (aNum !== bNum) return aNum ? -1 : 1;
+    return ai < bi ? -1 : 1;
+  }
+  if (pa.pre.length === pb.pre.length) return 0;
+  return pa.pre.length < pb.pre.length ? -1 : 1;
+}
+
+/** Parses standard `sha256sum` / `shasum -a 256` output into `<filename> -> <lowerHex64>`. */
+export function parseSha256Sums(text) {
+  const map = new Map();
+  for (const rawLine of String(text ?? "").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const m = /^([a-fA-F0-9]{64})\s+[* ]?(.+)$/.exec(line);
+    if (!m) throw new Error(`Malformed SHA256SUMS line: ${line}`);
+    const digest = m[1].toLowerCase();
+    const name = m[2].replace(/^\.\//, "").trim();
+    if (!name || name.includes("/") || name.includes("\\") || name.includes("\0")) {
+      throw new Error(`Unsafe filename in SHA256SUMS: ${name}`);
+    }
+    if (map.has(name) && map.get(name) !== digest) {
+      throw new Error(`Conflicting checksum entries for ${name}`);
+    }
+    map.set(name, digest);
+  }
+  return map;
+}
+
+/** Required/optional release asset keys for `(platform, arch)`. */
+export function platformReleaseAssets(platform = process.platform, arch = process.arch) {
+  if (platform === "darwin") {
+    return ["app", `guest-darwin-${arch}`, `qemu-darwin-${arch}`, `helpers-darwin-${arch}`];
+  }
+  if (platform === "linux") {
+    return ["app", `guest-linux-${arch}`, `helpers-linux-${arch}`];
+  }
+  if (platform === "win32") {
+    return ["app", `wsl-${arch}`];
+  }
+  throw new Error(`Unsupported platform: ${platform}-${arch}`);
+}
+function storageRoots(env) {
+  const fallback = defaultDataDirForBrand(undefined, process.platform, env, env.HOME || undefined);
+  return [...new Set([fallback, env.UNSWITCH_DATA_DIR?.trim()].filter(Boolean).map(p => path.resolve(p)))];
+}
+
+// Resolve existing ancestors even when the installer is about to create the leaf.
+function physicalPath(file) {
+  const absolute = path.resolve(file);
+  let probe = absolute;
+  while (!fs.lstatSync(probe, { throwIfNoEntry: false })) {
+    if (probe === path.dirname(probe)) throw new Error("Unavailable storage volume.");
+    probe = path.dirname(probe);
+  }
+  const full = path.join(fs.realpathSync(probe), path.relative(probe, absolute));
+  return process.platform === "linux" ? full : full.toLowerCase();
+}
+
+export function assertSeparateInstall(installRoot, env = process.env) {
+  const install = physicalPath(installRoot);
+  if (fs.lstatSync(path.join(installRoot, "broker-private"), { throwIfNoEntry: false })) {
+    throw new Error("Installation directory contains private Unswitch data.");
+  }
+  for (const data of storageRoots(env)) {
+    const user = physicalPath(data);
+    if ([path.relative(user, install), path.relative(install, user)].some(p =>
+      !path.isAbsolute(p) && p !== ".." && !p.startsWith(".." + path.sep))) {
+      throw new Error("Unswitch installation and data directories overlap. Choose a separate code directory.");
+    }
+  }
+  for (const child of ["runtime", "releases", "src"]) {
+    if (fs.lstatSync(path.join(installRoot, child), { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw new Error("Refusing a linked installation directory.");
+    }
+  }
+}
+
+/** Read only format markers and the authenticated release's declared readers.
+ * Never execute a staging script to find out whether it can open the profile. */
+export function requireStorageReader(stage, env = process.env, tree) {
+  const formats = new Set();
+  for (const data of storageRoots(env)) {
+    const state = fs.lstatSync(path.join(data, "state.json"), { throwIfNoEntry: false });
+    if (state?.isDirectory() || fs.lstatSync(path.join(data, "state.enc"), { throwIfNoEntry: false })) formats.add("2");
+    const dir = path.join(data, "broker-private");
+    const info = fs.lstatSync(dir, { throwIfNoEntry: false });
+    if (!info) continue;
+    if (!info.isDirectory()) throw new Error("Unsafe storage directory. Update cancelled.");
+    for (const name of fs.readdirSync(dir)) {
+      if (name === "storage.binding" || name.startsWith("storage-v2.setup-")) formats.add("2");
+      const id = /^storage-v(\d+)$/.exec(name)?.[1];
+      if (id) formats.add(id);
+    }
+  }
+  if (!formats.size) return;
+  const regular = file => {
+    if (tree) return /^100(?:644|755) blob /.test(tree.git("ls-tree", tree.commit, "--", file));
+    const target = path.join(stage, file);
+    return fs.lstatSync(target, { throwIfNoEntry: false })?.isFile() &&
+      fs.realpathSync(target) === path.join(fs.realpathSync(stage), file);
+  };
+  const readers = regular("package.json") && JSON.parse(tree
+    ? tree.git("show", tree.commit + ":package.json")
+    : fs.readFileSync(path.join(stage, "package.json"), "utf8")).unswitchStorageReaders;
+  for (const format of formats) {
+    const file = readers?.[format];
+    if (typeof file !== "string" || !/^server\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.(?:ts|mjs)$/.test(file) || !regular(file)) {
+      throw new Error("This release cannot read the encrypted Unswitch profile. The current release was preserved.");
+    }
+  }
+}
+
+/** Resolve only a tag for a pinned build. A previous pin leaves HEAD detached. */
+export function updateSourceCheckout(execFileSync, repo, version, env = process.env) {
+  if (version && !isValidReleaseVersion(version)) throw new Error("Invalid source tag.");
+  const git = (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
+  const tracking = !version && git("rev-parse", "--abbrev-ref", "HEAD") !== "HEAD";
+  const ref = version ? "refs/tags/v" + version.replace(/^v/, "") + "^{commit}"
+    : tracking ? "@{upstream}^{commit}" : "refs/remotes/origin/HEAD^{commit}";
+  const commit = git("rev-parse", "--verify", ref);
+  requireStorageReader(repo, env, { git, commit });
+  if (tracking) {
+    git("merge", "--ff-only", commit);
+    return;
+  }
+  git("checkout", "--detach", commit);
+  if (git("rev-parse", "HEAD") !== commit) throw new Error("Source checkout did not match the requested commit.");
+}
+const [action, dir, version] = process.argv.slice(2);
+assertSeparateInstall("/opt/unswitch/app");
+if (action === "checkout") updateSourceCheckout(execFileSync, dir, version);
+if (action === "reader") requireStorageReader(dir);
+JS
+}
+'@
 # END generated verification helpers
 
 function Get-VerifiedWslAsset($Meta, [string] $BaseUrl, [string] $WorkDir, [string] $WslKey, [string] $Notice) {
@@ -705,10 +993,21 @@ chmod 0644 /etc/wsl.conf
     Invoke-WslScript -User 'root' -Script $guestSyncScript -ScriptArgs @($modeArg) -StdinFile $AppArchivePath -ErrorMessage 'Failed building Unswitch guest runtime inside WSL 2'
 }
 
+function Test-ExistingWindowsKeys {
+    # Include hidden, inaccessible and legacy entries. An unreadable tree must stop setup.
+    return [bool](Get-ChildItem -LiteralPath $appData -Force -ErrorAction Stop | Where-Object {
+        $_.Name -in @('vault.key.dpapi', 'storage-keys')
+    })
+}
+
 $assetStage = ''
 try {
     $existingDistros = ((& $wslExe -l -q 2>$null) -replace '\x00', '') -replace '^\uFEFF', '' | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot verify the registered WSL distributions. No profile was created.' }
     $needWslImport = $existingDistros -notcontains 'Unswitch'
+    if ($needWslImport -and ((Test-ExistingWindowsKeys) -or (Get-ChildItem -LiteralPath $wslDir -Force -ErrorAction Stop))) {
+        throw 'Existing Unswitch keys or WSL files found. Restore the original distribution before installing.'
+    }
     $wslKey = "wsl-$arch"
     $wslArchive = ''
     $appArchive = ''
@@ -750,6 +1049,9 @@ try {
             '--exclude=vault.enc' `
             '--exclude=vault.key' `
             '--exclude=vault.key.dpapi' `
+            '--exclude=*.dpapi' `
+            '--exclude=storage-keys' `
+            '--exclude=*.vhdx' `
             '--exclude=.DS_Store' `
             --exclude=release `
             --exclude=coverage `
@@ -840,9 +1142,8 @@ try {
     }
 
     if ($needWslImport) {
-        $existingVhdx = Join-Path $wslDir 'ext4.vhdx'
-        if (Test-Path -LiteralPath $existingVhdx) {
-            throw "Cannot import 'Unswitch' WSL 2 distribution because an orphaned disk image exists at $existingVhdx. Remove or move it and re-run install.ps1."
+        if ((Test-ExistingWindowsKeys) -or (Get-ChildItem -LiteralPath $wslDir -Force -ErrorAction Stop)) {
+            throw 'Detected an existing Unswitch profile. Restore it before importing a new distribution.'
         }
         Write-Host "==> Importing managed 'Unswitch' WSL 2 distribution"
         & $wslExe --import Unswitch $wslDir $wslArchive --version 2
@@ -899,10 +1200,32 @@ install -d -m 0755 -o root -g root /opt/unswitch/licenses /usr/local/libexec
         Assert-WslGondolinReady 'Unswitch WSL 2 isolation readiness check failed'
     } catch {
         if ($createdNewWslDistro) {
-            try { & $wslExe --unregister Unswitch 2>$null } catch {}
-            Remove-Item -Path (Join-Path $wslDir 'ext4.vhdx') -Force -ErrorAction SilentlyContinue
+            # Only roll back a verified, fresh bootstrap with no local profile.
+            # Never remove an orphaned disk or a user-supplied root filesystem.
+            if (-not $WslRootfs -and -not $LocalRepo -and -not (Test-ExistingWindowsKeys)) {
+                $empty = Invoke-WslCapture @('-d', 'Unswitch', '-u', 'root', '--exec', '/usr/bin/test', '!', '-e', '/home/unswitch/.local/share/unswitch')
+                if ($empty.ExitCode -eq 0) { & $wslExe --unregister Unswitch 2>$null }
+            }
         }
         throw
+    }
+
+    # Upgrade an older managed image or a source bootstrap. Keep ordinary
+    # startup available offline. Sensitive tools refuse to run without FUSE.
+    $privateTools = @'
+set -eu
+export PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+export DEBIAN_FRONTEND=noninteractive
+if [ ! -x /usr/bin/gocryptfs ] || [ ! -x /usr/bin/fusermount3 ]; then
+  apt-get -o Acquire::Retries=1 update
+  apt-get install -y --no-install-recommends --no-remove gocryptfs fuse3
+fi
+test -c /dev/fuse
+'@
+    try {
+        Invoke-WslScript -User 'root' -Script $privateTools -ErrorMessage 'Encrypted tool storage unavailable'
+    } catch {
+        Write-Warning 'Private tools require gocryptfs, fuse3 and /dev/fuse. Repair the WSL installation to enable them.'
     }
 
     Remove-Item -Path $stageBase -Recurse -Force -ErrorAction SilentlyContinue
@@ -915,24 +1238,16 @@ set -eu
 targetRef="${1:-}"
 base="/opt/unswitch/app"
 src="$base/src"
+check_storage separate
 mkdir -p "$base"
 if [ -d "$src/.git" ]; then
   /usr/bin/git -C "$src" fetch --tags
-  if [ -z "$targetRef" ]; then
-    if [ "$(/usr/bin/git -C "$src" rev-parse --abbrev-ref HEAD)" = "HEAD" ]; then
-      /usr/bin/git -C "$src" checkout --detach 'refs/remotes/origin/HEAD^{commit}'
-    else
-      /usr/bin/git -C "$src" pull --ff-only
-    fi
-  fi
+  check_storage checkout "$src" "$targetRef"
 else
   /usr/bin/git clone https://github.com/unswitch-agent/unswitch.git "$src"
+  if [ -n "$targetRef" ]; then check_storage checkout "$src" "$targetRef"; fi
 fi
-if [ -n "$targetRef" ]; then
-  commit="$(/usr/bin/git -C "$src" rev-parse --verify "refs/tags/v${targetRef#v}^{commit}")"
-  /usr/bin/git -C "$src" checkout --detach "$commit"
-  test "$(/usr/bin/git -C "$src" rev-parse HEAD)" = "$commit"
-fi
+check_storage reader "$src"
 cd "$src"
 if [ -f package-lock.json ]; then
   ONNXRUNTIME_NODE_INSTALL_CUDA=skip /usr/bin/npm ci --no-audit --no-fund
@@ -943,6 +1258,7 @@ fi
 if [ -f package-lock.json ]; then
   ONNXRUNTIME_NODE_INSTALL_CUDA=skip /usr/bin/npm prune --omit=dev --no-audit --no-fund
 fi
+check_storage reader "$src"
 /usr/bin/node -e '
   const fs = require("node:fs");
   const target = process.argv[1];
@@ -958,7 +1274,7 @@ fi
 ' "$src" "$base/current"
 '@
         Write-Host '==> Building Unswitch from source inside WSL 2'
-        $escapedSourceScript = ($sourceShellScript -replace "`r`n", "`n")
+        $escapedSourceScript = (($storageGuard + "`n" + $sourceShellScript) -replace "`r`n", "`n")
         $psiSrc = New-Object System.Diagnostics.ProcessStartInfo
         $psiSrc.FileName = $wslExe
         $psiSrc.Arguments = Format-WslArgs @('-d', 'Unswitch', '-u', 'unswitch', '--exec', '/bin/sh', '-c', $escapedSourceScript, '_', $targetRef)
@@ -1004,11 +1320,14 @@ set -eu
 relVer="$1"
 installMode="${2:-archive}"
 base="/opt/unswitch/app"
-stage="$base/releases/${relVer}.staging.$$"
+check_storage separate
+mkdir -p "$base/releases"
+stage="$(mktemp -d "$base/releases/${relVer}.staging.XXXXXX")"
 final="$base/releases/$relVer"
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage"
 tar -xzf - -C "$stage"
+check_storage reader "$stage"
 cd "$stage"
 # A released app uses the root-owned guest. Never publish a user-writable replacement.
 if [ "$installMode" = "archive" ]; then
@@ -1029,6 +1348,7 @@ if [ -e "$final" ]; then
 else
   publish="$final"
 fi
+check_storage reader "$stage"
 mv "$stage" "$publish"
 /usr/bin/node -e '
   const fs = require("node:fs");
@@ -1048,7 +1368,7 @@ mv "$stage" "$publish"
 # Keep a previous same-version installation available for recovery.
 '@
         Write-Host "==> Installing and building Unswitch v$relVer inside WSL 2"
-        Invoke-WslScript -User 'unswitch' -Script $installShellScript -ScriptArgs @($relVer, $installMode) -StdinFile $appArchive -ErrorMessage 'Failed installing Unswitch inside WSL 2'
+        Invoke-WslScript -User 'unswitch' -Script ($storageGuard + "`n" + $installShellScript) -ScriptArgs @($relVer, $installMode) -StdinFile $appArchive -ErrorMessage 'Failed installing Unswitch inside WSL 2'
     }
 
     if (($installMode -eq 'local-repo' -or $FromSource) -and -not $bootstrapWslFromBase) {

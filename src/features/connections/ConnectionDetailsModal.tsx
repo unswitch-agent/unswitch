@@ -8,7 +8,7 @@ import { api } from "@/lib/api";
 import { relativeTime, shortDate } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
-import { disclosureTrustControlId } from "./consentControls";
+import { consentControlId, disclosureTrustControlId } from "./consentControls";
 import { DisclosurePolicyControl } from "./DisclosurePolicyControl";
 import { ReadPolicyChoices } from "./PluginReadPermissionsControl";
 import { SensitiveChanges } from "./SensitiveChanges";
@@ -291,7 +291,7 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
           <Choices label={`${t("connections.whatAssistantMayDo")}: ${conn.name}`} value={access} onChange={setAccess} options={accessOptions()} disabled={!linked} />
         </section>
 
-        <section>
+        <section data-consent-control={consentControlId("account-read-auto")}>
           <SectionTitle hint={t("connections.readPolicy.hint")}>{t("connections.readPolicy.title")}</SectionTitle>
           <ReadPolicyChoices
             perChat
@@ -300,6 +300,18 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
             onChange={(value) => void attempt(() => api.setReadPolicy(conn.app, value)).then((updated) => updated && applyConnection(updated))}
             disabled={!linked}
           />
+          {conn.accountReadGrants?.map(grant => {
+            const account = accounts.find(a => (isDirect ? a.id : a.composioId) === grant.accountId && a.connectedAt === grant.connectedAt);
+            const name = [account?.alias || account?.label || grant.accountId, grant.providerScope !== "me" && grant.providerScope].filter(Boolean).join(" / ");
+            const label = t("connections.readPolicy.savedFor", { name });
+            return <div key={JSON.stringify(grant)} className="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm">
+              <span className="min-w-0 flex-1 basis-36 [overflow-wrap:anywhere]">{label}</span>
+              <Button size="sm" variant="secondary" aria-label={`${t("sensitive.revoke")} · ${label}`}
+                onClick={() => void attempt(() => api.revokeAccountRead(conn.app, grant)).then(updated => updated && applyConnection(updated))}>
+                {t("sensitive.revoke")}
+              </Button>
+            </div>;
+          })}
         </section>
 
         {["gmail", "outlook", "google-drive"].includes(conn.app) && accounts.map(account => {
@@ -307,7 +319,7 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
           if (!accountId || !connectedAt || account.status !== "active" || !verifiedStorageAccount(accountId, connectedAt)) return null;
           const title = t("connections.attachmentStorage.title", { name: account.alias || account.label });
           const rule = conn.attachmentStorage?.find(g => g.accountId === accountId && g.connectedAt === connectedAt);
-          return <section key={accountId} className="min-w-0 [overflow-wrap:anywhere]">
+          return <section key={accountId} data-consent-control={consentControlId("attachment-storage")} className="min-w-0 [overflow-wrap:anywhere]">
             <SectionTitle hint={t("connections.attachmentStorage.hint")}>{title}</SectionTitle>
             <Choices<"allow" | "ask" | "block"> label={title} value={rule?.policy ?? "ask"}
               options={(["ask", "allow", "block"] as const).map(value => ({ value, label: t(`connections.attachmentStorage.${value}`) }))}

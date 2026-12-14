@@ -177,6 +177,8 @@ async function main() {
         { src: path.join(repoRoot, "packaging/browser-guest/browser-launcher.py"), dest: "/opt/unswitch/browser-launcher.py" },
         { src: path.join(repoRoot, "packaging/browser-guest/browser-proxy-bridge.mjs"), dest: "/opt/unswitch/browser-proxy-bridge.mjs" },
         { src: path.join(repoRoot, "packaging/browser-guest/browser-worker.mjs"), dest: "/opt/unswitch/browser-worker.mjs" },
+        { src: path.join(repoRoot, "packaging/browser-guest/browser-storage.mjs"), dest: "/opt/unswitch/browser-storage.mjs" },
+        { src: path.join(repoRoot, "packaging/browser-guest/browser-snapshot.mjs"), dest: "/opt/unswitch/browser-snapshot.mjs" },
         { src: pwStage, dest: "/opt/unswitch/node_modules/playwright-core" },
         ...["/work", "/proxy", "/data", "/dev/shm", "/etc/gondolin"].map((dest) => ({ src: emptyDir, dest })),
       ],
@@ -258,7 +260,7 @@ async function main() {
   }
 
   const release = {
-    version: 5,
+    version: 8,
     platform,
     arch: nodeArch,
     revision,

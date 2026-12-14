@@ -292,7 +292,9 @@ export function removeFolder(userId: string, id: string): FolderGrant[] {
 
 /** Captured alongside the review so later enrollment at the same path cannot inherit the choice. */
 export function folderWriteOffer(grant: { id?: string; path?: string } | null, ...targets: string[]) {
-  if (!grant?.id || !grant.path) return {};
+  if (!grant?.id || !grant.path || !targets.length) {
+    return { noAlways: true, oneTimeReason: "unverified-scope" } as const;
+  }
   return { folderScope: grant.path, folderPermission: { id: grant.id, path: grant.path, revision: permissionRevision(canonicalFolderGrant(grant)), targets } };
 }
 

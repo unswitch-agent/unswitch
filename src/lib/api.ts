@@ -1,12 +1,14 @@
 import type { SensitiveChange } from "../../shared/sensitive-changes.ts";
+import type { ChatReadPlugin } from "../../shared/consent-registry.ts";
 import type { LocalLlmStatus } from "../../shared/local-llm.ts";
 // Typed HTTP client for the local runtime API.
 // Also exports `apiRequest` so frontend plugin panels can call their `/api/plugins/<id>/*` routes.
 
 import type { WebRule } from "../../shared/web-policy.ts";
-import { browserRequestText, listenerProofText, REQUEST_KEY_HEADER } from "../../shared/brand.ts";
+import { browserRequestText, browserWrapText, listenerProofText, REQUEST_KEY_HEADER } from "../../shared/brand.ts";
 import type {
   AccessLevel,
+  AccountReadGrant,
   DisclosurePolicy,
   ReadPolicy,
   StandingGrant,
@@ -66,7 +68,7 @@ import type {
   VerifyResult,
 } from "../../shared/types.ts";
 import { downloadBlob } from "./download.ts";
-import { REQUEST_KEY_STORAGE } from "./storage.ts";
+import { proofKey, proofMarker, removeProof, saveProof, upgradeProof } from "./browserProof.ts";
 
 export type TailscaleSetupCode =
   | "not_installed"
@@ -122,40 +124,11 @@ export function isUnauthorizedError(err: unknown): err is ApiError {
 
 // ---------- The request key: mutual browser-listener authentication ----------
 //
-// The session cookie alone does not open the API. When this page pairs it is handed a request key,
-// which it keeps in localStorage. Before each API request, the browser asks `/api/session/prove`
-// to prove the listener serves this origin, then signs a one-use challenge + method + target +
-// body digest header. Only a page on this exact origin holds the key in localStorage.
-
-// REQUEST_KEY_HEADER comes from @shared/brand (shared with server/security/gate.ts).
-
-let memoryRequestKey: string | null = null;
-let usingMemoryRequestKey = false;
-
-function readRequestKey(): string | null {
-  if (usingMemoryRequestKey) return memoryRequestKey;
-  try {
-    return window.localStorage.getItem(REQUEST_KEY_STORAGE);
-  } catch {
-    return memoryRequestKey;
-  }
-}
-
-function storeRequestKey(key: string | null): void {
-  invalidateListenerProof();
-  memoryRequestKey = key;
-  try {
-    if (key) window.localStorage.setItem(REQUEST_KEY_STORAGE, key);
-    else window.localStorage.removeItem(REQUEST_KEY_STORAGE);
-    usingMemoryRequestKey = false;
-  } catch {
-    // Storage unavailable (private mode or quota blocked): keep the key in memory for this tab.
-    usingMemoryRequestKey = key !== null;
-  }
-}
-
+// A cookie and an origin-specific non-exportable HMAC handle are both required.
+// Verify the listener before sending any signed API body.
 export function clearRequestKey(): void {
-  storeRequestKey(null);
+  invalidateListenerProof();
+  removeProof();
 }
 
 let epoch = 0;
@@ -165,6 +138,7 @@ export function setOnUnauthorized(handler: (() => void) | null) { unauthorizedHa
 function notifyUnauthorized(url: string) {
   if (
     url === "/api/session" ||
+    url === "/api/session/browser-storage" ||
     url === "/api/bootstrap" ||
     url === "/api/session/recover/start" ||
     url === "/api/session/recover/complete"
@@ -207,8 +181,10 @@ async function prove(
       code ?? (result.status === 401 ? "unauthorized" : undefined),
     );
   }
-  const hash = hex(await crypto.subtle.digest("SHA-256", textBytes.encode(key)));
-  const hmac = await crypto.subtle.importKey("raw", textBytes.encode(hash), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  if (generation !== epoch) throw STALE_PROOF_EPOCH;
+  const hmac = await proofKey(key);
+  if (generation !== epoch || proofMarker() !== key) throw STALE_PROOF_EPOCH;
+  if (!hmac) throw new ApiError(apiErrorText("sessionProofShifted"), 401, "missing-proof");
   // Expect a proof for the origin this page was loaded from, so one relayed from another port is refused.
   const reply: unknown = await result.json();
   if (!reply || typeof reply !== "object" || !("challenge" in reply) || typeof reply.challenge !== "string" ||
@@ -238,7 +214,7 @@ export async function apiFetch(url: string, options: RequestInit = {}) {
     throw new TypeError("Expected a local API path.");
   }
   const normalizedTarget = parsedUrl.pathname + parsedUrl.search;
-  const key = readRequestKey();
+  const key = proofMarker();
   const headers = new Headers(options.headers);
   headers.delete(REQUEST_KEY_HEADER);
   try {
@@ -277,20 +253,20 @@ export async function apiFetch(url: string, options: RequestInit = {}) {
           const generation = epoch;
           try {
             const candidate = await prove(key, generation, parsedUrl, method, bodyDigest, options.signal);
-            if (readRequestKey() !== key) throw new ApiError(apiErrorText("sessionChanged"), 0, "session-changed");
+            if (proofMarker() !== key) throw new ApiError(apiErrorText("sessionChanged"), 0, "session-changed");
             if (epoch !== generation) continue;
             proof = candidate;
             break;
           } catch (err) {
             if (err === STALE_PROOF_EPOCH) {
-              if (readRequestKey() === key) continue;
+              if (proofMarker() === key) continue;
               throw new ApiError(apiErrorText("sessionChanged"), 0, "session-changed");
             }
             throw err;
           }
         }
         if (!proof) {
-          if (readRequestKey() !== key) throw new ApiError(apiErrorText("sessionChanged"), 0, "session-changed");
+          if (proofMarker() !== key) throw new ApiError(apiErrorText("sessionChanged"), 0, "session-changed");
           throw new ApiError(apiErrorText("sessionProofShifted"), 0, "proof-stale");
         }
         return proof;
@@ -309,7 +285,8 @@ export async function apiFetch(url: string, options: RequestInit = {}) {
         } catch {
           // Non-JSON 401 falls through to unauthorized handling.
         }
-        if (code === "challenge-expired" && retry < 2 && readRequestKey() === key) {
+        if (proofMarker() !== key) throw new ApiError(apiErrorText("sessionChanged"), 0, "session-changed");
+        if (code === "challenge-expired" && retry < 2) {
           continue;
         }
         if (code !== "body-invalid" && code !== "challenge-expired") {
@@ -321,6 +298,7 @@ export async function apiFetch(url: string, options: RequestInit = {}) {
     }
     const res = await fetch(normalizedTarget, { ...options, method, body: effectiveBody, headers, mode: "same-origin", credentials: "same-origin", redirect: "error" });
     if (res.status === 401) {
+      if (proofMarker() !== key) throw new ApiError(apiErrorText("sessionChanged"), 0, "session-changed");
       invalidateListenerProof();
       notifyUnauthorized(parsedUrl.pathname);
     }
@@ -329,6 +307,7 @@ export async function apiFetch(url: string, options: RequestInit = {}) {
     // Only server-confirmed 401 responses invalidate listener proofs or sign the browser out;
     // client-side aborts, offline retries, and benign epoch shifts must never log out healthy tabs.
     if (isUnauthorizedError(error)) {
+      if (proofMarker() !== key) throw new ApiError(apiErrorText("sessionChanged"), 0, "session-changed");
       invalidateListenerProof();
       notifyUnauthorized(parsedUrl.pathname);
     }
@@ -397,7 +376,7 @@ export interface HealthPermissionsResponse {
 }
 
 export interface ReadGrantsResponse {
-  connectorReads: { chatId: string; chatTitle: string; app: AppId | "telegram" | "signal"; appName: string; accountLabel?: string; grantKey: string }[];
+  connectorReads: { chatId: string; chatTitle: string; app: AppId | ChatReadPlugin; appName: string; accountLabel?: string; grantKey: string }[];
   desktopReads: { chatId: string; chatTitle: string; target: string; label?: string }[];
   desktopFullControl?: { chatId: string; chatTitle: string; destination?: string }[];
   otherAppGrants?: { chatId: string; chatTitle: string; appId: string; appName: string; accountLabel?: string; grantKey: string }[];
@@ -410,17 +389,38 @@ export interface ComposioDisclosurePolicyResponse {
   settings: Settings;
 }
 
+/** Unwrap only after a successful authenticated bootstrap. No AES key goes into browser storage. */
+export async function browserStorageKey(install: string, device: string): Promise<CryptoKey> {
+  const marker = proofMarker();
+  const proof = marker && await proofKey(marker);
+  if (!proof) throw new ApiError(apiErrorText("sessionProofShifted"), 401, "missing-proof");
+  const nonce = hex(crypto.getRandomValues(new Uint8Array(32)));
+  const { wrapped } = await apiRequest<{ wrapped: string }>("POST", "/session/browser-storage", { device, nonce });
+  if (marker !== proofMarker()) throw new ApiError(apiErrorText("sessionChanged"), 0, "session-changed");
+  const binding = textBytes.encode(browserWrapText(window.location.origin, install, device, nonce));
+  const wrapping = await crypto.subtle.importKey("raw", await crypto.subtle.sign("HMAC", proof, binding), "AES-GCM", false, ["unwrapKey"]);
+  const sealed = Uint8Array.from(atob(wrapped), c => c.charCodeAt(0));
+  return crypto.subtle.unwrapKey("raw", sealed.subarray(12), wrapping,
+    { name: "AES-GCM", iv: sealed.subarray(0, 12), additionalData: binding }, "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+
 export const api = {
   openSession: async (k: string) => {
     const reply = await apiRequest<{ ok: boolean; requestKey?: string }>("POST", "/session", { k });
-    if (reply.requestKey) storeRequestKey(reply.requestKey);
+    if (reply.requestKey) {
+      invalidateListenerProof();
+      await saveProof(reply.requestKey);
+    }
     return { ok: reply.ok };
   },
   startSessionRecovery: () =>
     apiRequest<{ ok: boolean; recoveryId: string; code: string; expiresInSeconds: number }>("POST", "/session/recover/start", {}),
   completeSessionRecovery: async (recoveryId: string) => {
     const reply = await apiRequest<{ ok: boolean; requestKey?: string }>("POST", "/session/recover/complete", { recoveryId });
-    if (reply.requestKey) storeRequestKey(reply.requestKey);
+    if (reply.requestKey) {
+      invalidateListenerProof();
+      await saveProof(reply.requestKey);
+    }
     return { ok: reply.ok };
   },
   session: () => apiRequest<{ ok: boolean }>("GET", "/session").catch(error => {
@@ -434,14 +434,22 @@ export const api = {
     try {
       return await apiRequest<{ ok: boolean }>("POST", "/session/logout");
     } finally {
-      storeRequestKey(null);
+      clearRequestKey();
     }
   },
   revokeOtherSessions: () => apiRequest<{ ok: boolean; revoked: number }>("POST", "/session/revoke-others"),
   tailscaleStatus: () => apiRequest<TailscaleStatusSummary>("GET", "/session/tailscale"),
   createPairingLink: (target?: "tailscale" | "local") =>
     apiRequest<PairingLinkResult>("POST", "/session/pair", target ? { target } : {}),
-  bootstrap: () => apiRequest<Bootstrap>("GET", "/bootstrap"),
+  bootstrap: async () => {
+    const marker = proofMarker();
+    const boot = await apiRequest<Bootstrap>("GET", "/bootstrap");
+    if (!marker) throw new ApiError(apiErrorText("sessionProofShifted"), 401, "missing-proof");
+    if (marker !== proofMarker()) throw new ApiError(apiErrorText("sessionChanged"), 0, "session-changed");
+    // Remove legacy raw proof even if a damaged draft later prevents cache migration.
+    await upgradeProof();
+    return boot;
+  },
   patchSetup: (patch: Partial<SetupState>) => apiRequest<SetupState>("PATCH", "/setup", patch),
   webPermissionLabels: (id: BuiltInConnectorId) => apiRequest<Record<string, string>>("GET", `/connections/built-in/${id}/permissions`),
   configureWebPolicy: (rule: (WebRule | { app: AppId; target: string }) & { remove: boolean }) =>
@@ -526,6 +534,8 @@ export const api = {
   setAttachmentStorage: (app: AppId, accountId: string, connectedAt: number, policy: "allow" | "ask" | "block") =>
     apiRequest<Connection>("PATCH", `/connections/${encodeURIComponent(app)}`, { attachmentStorageDecision: { accountId, connectedAt, policy } }),
   setReadPolicy: (app: AppId, readPolicy: ReadPolicy) => apiRequest<Connection>("PATCH", `/connections/${encodeURIComponent(app)}`, { readPolicy }),
+  revokeAccountRead: (app: AppId, revokeAccountRead: AccountReadGrant) =>
+    apiRequest<Connection>("PATCH", `/connections/${encodeURIComponent(app)}`, { revokeAccountRead }),
   setDisclosurePolicy: (app: AppId, disclosurePolicy: DisclosurePolicy) =>
     apiRequest<Connection>("PATCH", `/connections/${encodeURIComponent(app)}`, { disclosurePolicy }),
   setSensitiveChanges: (app: AppId, accountId: string, connectedAt: number, effects: SensitiveChange[], allow: boolean) =>

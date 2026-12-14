@@ -1,10 +1,12 @@
 // Pure action policy and supervised approval card builders for Gate 1 Hosted Browser.
 // Reuses Unswitch's canonical Web Policy (`evaluateWebRules`) and desktop guardrails (`guardrails.ts`).
 import { translator } from "../../shared/messages.ts";
+import { browserAddress } from "../../shared/browser-navigation.ts";
 import { httpTarget } from "../../shared/http-target.ts";
 import { installedWebTargets } from "../../shared/web-policy.ts";
 import type { BrowserElementRef, BrowserSessionSnapshot } from "../../server/broker/browser-authority.ts";
 import { showInvisible } from "../../server/connectors/review-card.ts";
+import { resolveMailLink } from "../../server/connectors/mail-links.ts";
 import type { ApprovalRequest, Review, ToolContext } from "../../server/core/tools.ts";
 import {
   matchConsentPhrase,
@@ -14,17 +16,24 @@ import {
 } from "../../server/desktop/guardrails.ts";
 import { assertPublicHostLiteral } from "../../server/security/ssrf.ts";
 import { evaluateWebRules } from "../../server/security/web-policy-eval.ts";
-import { browserSiteGranted } from "../../server/store/browser-sites.ts";
+import { browserChatTyping, browserSiteGranted } from "../../server/store/browser-sites.ts";
 import { user } from "../../server/store/db.ts";
 
-const REF_RE = /^@e\d{1,4}$/;
+const REF_RE = /^@e[1-9]\d{0,8}$/;
 
-export function validateBrowserOpenUrl(rawUrl: unknown): { ok: true; url: URL } | { ok: false; reason: string } {
+export function validateBrowserOpenUrl(rawUrl: unknown, ctx?: ToolContext): { ok: true; url: URL } | { ok: false; reason: string } {
+  if (ctx && typeof rawUrl === "string" && rawUrl.startsWith("@")) {
+    const prompt = /^@prompt:([1-9]\d{0,3})$/.exec(rawUrl);
+    rawUrl = prompt ? ctx.userPromptUrls?.[Number(prompt[1]) - 1] : resolveMailLink(ctx, rawUrl);
+    if (!rawUrl) return { ok: false, reason: "Link unavailable in this turn. Check the user's message or read the original email again." };
+  }
   if (typeof rawUrl !== "string" || !rawUrl.trim() || rawUrl.length > 8192) {
     return { ok: false, reason: "Provide a valid public HTTP or HTTPS address." };
   }
-  const parsed = httpTarget(rawUrl.trim());
-  if (!parsed || parsed.port) {
+  // An emailed link can route to a specific form via its fragment. Review
+  // the full address Chromium will receive, including that client-side route.
+  const parsed = /^https?:\/\//i.test(rawUrl.trim()) && browserAddress(rawUrl);
+  if (!parsed) {
     return { ok: false, reason: "Provide a public HTTP or HTTPS address without embedded credentials." };
   }
   try {
@@ -53,7 +62,7 @@ export function reviewBrowserOpen(
   ctx: ToolContext,
   activeSnapshot: BrowserSessionSnapshot | undefined,
 ): Review {
-  const checked = validateBrowserOpenUrl(args.url);
+  const checked = validateBrowserOpenUrl(args.url, ctx);
   if (!checked.ok) return { outcome: "refuse", reason: checked.reason };
   const url = checked.url;
   const { settings, connections } = user(ctx.userId);
@@ -67,9 +76,13 @@ export function reviewBrowserOpen(
   if (policy.decision === "deny") {
     return { outcome: "refuse", reason: policy.reason };
   }
-  if (activeSnapshot?.approvedOrigins.includes(url.origin) || browserSiteGranted(ctx.userId, url.origin, "access")) {
-    return allowedForSession(ctx, activeSnapshot, url.origin) ? { outcome: "allow", browserSessionGranted: true } : { outcome: "allow" };
+  if (allowedForSession(ctx, activeSnapshot, url.origin)) return { outcome: "allow", browserSessionGranted: true };
+  if (browserSiteGranted(ctx.userId, url.origin, "access")) {
+    // A bare site visit sends only the origin the user explicitly saved. Paths
+    // and queries can carry private data and still need disclosure review.
+    return url.href === url.origin + "/" ? { outcome: "allow", browserSiteRootGranted: true } : { outcome: "allow" };
   }
+  if (activeSnapshot?.approvedOrigins.includes(url.origin)) return { outcome: "allow" };
   const t = translator(settings.locale);
   const request: ApprovalRequest = {
     kind: "send",
@@ -182,6 +195,21 @@ export function reviewBrowserClick(
   };
 }
 
+// Use the same field classification when a disclosure check adds the
+// approval card to an otherwise routine (e.g. short, non-private) entry.
+export function browserTypingOptions(
+  args: Record<string, unknown>, field: BrowserElementRef | undefined, origin: string,
+) {
+  const text = typeof args.text === "string" ? args.text : "";
+  const pressEnter = args.pressEnter === true;
+  const multiline = field?.tag === "textarea" || (field?.tag !== "input" && field?.role === "textbox");
+  const risky = matchRiskyTypedText(multiline ? text.replace(/[\r\n]+/g, " ") : text);
+  const sessionEligible = !!field && !field.isPassword && !field.isFileInput && !field.readonly && !field.disabled &&
+    !risky && (!field.formActionOrigin || field.formActionOrigin === origin);
+  const canRemember = sessionEligible && !pressEnter && !field.isSubmit;
+  return { risky, sessionEligible, canRemember };
+}
+
 export function reviewBrowserType(
   args: Record<string, unknown>,
   ctx: ToolContext,
@@ -208,16 +236,15 @@ export function reviewBrowserType(
   if (text.length > 4000) return { outcome: "refuse", reason: "Typed text exceeds the 4,000-character limit." };
 
   const pressEnter = args.pressEnter === true;
-  // insertText pastes line breaks into multiline fields. Enter can be authorized for this session.
-  const multiline = refMeta.tag === "textarea" || (refMeta.tag !== "input" && refMeta.role === "textbox");
-  const risky = matchRiskyTypedText(multiline ? text.replace(/[\r\n]+/g, " ") : text);
   const target = validateBrowserOpenUrl(currentUrl);
   if (!target.ok) return { outcome: "refuse", reason: target.reason };
   const origin = target.url.origin;
-  const sessionEligible = !risky && (!refMeta.formActionOrigin || refMeta.formActionOrigin === origin);
+  const { risky, sessionEligible, canRemember } = browserTypingOptions(args, refMeta, origin);
   if (sessionEligible && allowedForSession(ctx, snap, origin)) return { outcome: "allow", browserSessionGranted: true };
-  const canRemember = sessionEligible && !pressEnter && !refMeta.isSubmit;
-  if (canRemember && browserSiteGranted(ctx.userId, origin, "typing")) {
+  const approvedPage = !ctx.scheduled && snap?.chatId === ctx.chatId && snap.mode === "agent" &&
+    snap.currentUrl === currentUrl && snap.approvedOrigins.includes(origin);
+  if (canRemember && !ctx.scheduled && (browserSiteGranted(ctx.userId, origin, "typing") ||
+      (approvedPage && browserChatTyping(ctx.userId, ctx.chatId).allowed))) {
     return { outcome: "allow", browserTypingGranted: true };
   }
   const needsApproval = Boolean(!canRemember || ctx.privateDataRead || text.length > 200);

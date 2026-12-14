@@ -129,6 +129,9 @@ const FORBIDDEN_BASENAMES = new Set([
   "credentials.json",
   "composio-connect.json",
   "state.json",
+  "state.enc",
+  "inventory.enc",
+  "tree.enc",
   "tailscale-tls.json",
 ]);
 

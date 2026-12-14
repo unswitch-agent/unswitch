@@ -9,6 +9,7 @@ import { useT } from "@/lib/i18n";
 import type { ApprovalPart } from "@shared/types";
 import { ChevronRight, X } from "lucide-react";
 import { useId, useState } from "react";
+import { ApprovalConsent } from "./ApprovalConsent";
 
 export interface VerifiedWebRequestSummary {
   query?: string;
@@ -65,6 +66,25 @@ export function extractVerifiedWebRequest(part: ApprovalPart): VerifiedWebReques
   return { query, method, urls, primaryOrigin, headers, binaryBytes };
 }
 
+// The broker signs the complete ride review. Only omit its raw JSON when the
+// visible action, account and fields reproduce every byte the client hashes.
+// Extra disclosure warnings appended by the engine still render below them.
+function displaysCompleteRide(part: ApprovalPart): boolean {
+  if (part.app !== "uber" || !part.verifyDisplayedRequest || !part.details || !part.account ||
+      (part.kind !== "write" && part.kind !== "delete")) return false;
+  let signed: unknown;
+  try {
+    signed = JSON.parse(part.details);
+  } catch {
+    return false;
+  }
+  if (!signed || typeof signed !== "object" || !("fields" in signed) ||
+      !Array.isArray(signed.fields) || !signed.fields.length) return false;
+  const action = part.kind === "write" ? "book" : "cancel";
+  const fields = part.fields.slice(0, signed.fields.length).map(({ label, value }) => ({ label, value }));
+  return JSON.stringify({ action, account: part.account, fields }, null, 2) === part.details;
+}
+
 export function ApprovalCardBody({
   part,
   alwaysExpandDetails = false,
@@ -87,6 +107,7 @@ export function ApprovalCardBody({
   const [inspectedId, setInspectedId] = useState<string | null>(null);
   const detailsId = useId();
   const verified = extractVerifiedWebRequest(part);
+  const verifiedRide = displaysCompleteRide(part);
   const lockedOpen = alwaysExpandDetails || part.verifyDisplayedRequest === true;
   const padX = compact ? "" : "px-4";
   const marginX = compact ? "" : "mx-4";
@@ -101,6 +122,9 @@ export function ApprovalCardBody({
 
   return (
     <>
+      <div className={cn(padX, "mt-2.5")}>
+        <ApprovalConsent approval={part} />
+      </div>
       {verified && (
         <div className={cn(marginX, "mt-3 rounded-xl border border-accent/30 bg-accent-soft/30 px-3 py-2.5 text-sm")}>
           <p className="mb-1.5 text-xs font-semibold tracking-wide text-accent uppercase">
@@ -141,6 +165,12 @@ export function ApprovalCardBody({
             )}
           </dl>
         </div>
+      )}
+
+      {verifiedRide && (
+        <p className={cn(padX, "mt-3 text-xs font-semibold tracking-wide text-accent uppercase")}>
+          {t("parts.approval.verifiedRequestHeading")} · {t(part.kind === "write" ? "parts.approval.uberBook" : "parts.approval.uberCancel")}
+        </p>
       )}
 
       {part.fields.length > 0 && (
@@ -265,7 +295,7 @@ export function ApprovalCardBody({
         </div>
       )}
 
-      {part.details && (
+      {part.details && !verifiedRide && (
         <div className={cn(marginX, "mt-3")}>
           {lockedOpen ? (
             <>

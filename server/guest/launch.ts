@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { type ChildProcessWithoutNullStreams } from "node:child_process";
+import { requireChildVolume } from "../broker/child-volumes.ts";
 import { brokerDirectory, safeRmTree } from "../store/private.ts";
 import { wrapGuestCommand, spawnWrapped, type WrappedSpawn } from "../security/process-sandbox.ts";
 import { withoutEngine } from "../security/sandbox-platform.ts";
@@ -145,6 +146,7 @@ export function launchGuest(dataDir: string) {
     });
     const qemu = resolveQemuBinary();
     if (!qemu) throw new Error("The trusted QEMU binary is unavailable.");
+    requireChildVolume(dataDir, "work");
     const parent = brokerDirectory(path.join(fs.realpathSync(dataDir), "child-work"));
     work = fs.mkdtempSync(path.join(parent, "vm-"));
     const controllerDir = brokerDirectory(path.join(work, "controller"));

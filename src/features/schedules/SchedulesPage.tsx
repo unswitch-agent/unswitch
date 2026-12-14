@@ -9,6 +9,7 @@ import {
   Switch,
 } from "@/design/ui";
 import { api } from "@/lib/api";
+import { ApprovalConsent } from "@/features/chat/ApprovalConsent";
 import { relativeTime } from "@/lib/format";
 import { type MessageKey, useLocale, useT } from "@/lib/i18n";
 import { attempt, findModel, useApp } from "@/lib/store";
@@ -288,23 +289,23 @@ export function SchedulesPage() {
                   <section className="mt-3 max-h-60 overflow-auto rounded-xl bg-warn-soft p-3 text-sm [overflow-wrap:anywhere]" tabIndex={0}>
                     <div className="flex flex-wrap items-center gap-2">
                       <h4 className="font-semibold">{t("schedules.status.needsApproval")}</h4>
-                      {task.stoppedFor.kind && (
+                      {task.stoppedFor.kind && !task.stoppedFor.remember && !task.stoppedFor.oneTimeReason && (
                         <span className="rounded-full bg-surface/70 px-2 py-0.5 text-xs font-medium text-ink-2">
                           {task.stoppedFor.kind}
                         </span>
                       )}
                     </div>
                     <p className="mt-0.5 font-medium">{task.stoppedFor.title}</p>
-                    {task.stoppedFor.reason && (
+                    {task.stoppedFor.remember || task.stoppedFor.oneTimeReason ? <ApprovalConsent approval={task.stoppedFor} /> : task.stoppedFor.reason && (
                       <p className="mt-0.5 text-xs text-ink-2">{task.stoppedFor.reason}</p>
                     )}
-                    <p className="text-xs text-ink-3">{[task.stoppedFor.app, task.stoppedFor.account].filter(Boolean).join(" · ")}</p>
+                    <p className="text-xs text-ink-3">{[task.stoppedFor.remember ? undefined : task.stoppedFor.app, task.stoppedFor.account].filter(Boolean).join(" · ")}</p>
                     <dl className="mt-1">
                       {task.stoppedFor.fields.map((field, index) => <div key={index}>
                         <dt className="font-medium">{field.label}</dt><dd className="whitespace-pre-wrap">{field.value}</dd>
                       </div>)}
                     </dl>
-                    <p className="mt-2 text-xs text-ink-2">{t("schedules.needsApprovalHint")}</p>
+                    <p className="mt-2 text-xs text-ink-2">{t(task.stoppedFor.remember || task.stoppedFor.oneTimeReason ? "parts.permission.rerun" : "schedules.needsApprovalHint")}</p>
                   </section>
                 )}
                 <footer className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line/70 pt-2.5 text-xs text-ink-3">

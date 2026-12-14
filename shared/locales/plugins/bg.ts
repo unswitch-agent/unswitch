@@ -14,7 +14,7 @@ export const bg = {
   "plugin.browser.click": "Щракване върху „{label}“",
   "plugin.browser.confirmControl": "Елемент за потвърждение („{phrase}“). Прегледайте страницата на живо, преди да продължите.",
   "plugin.browser.control": "Елемент за управление",
-  "plugin.browser.cookies": "Бисквитките се пазят в шифрования ви трезор. Асистентът може да види акаунта, с който сте влезли в този сайт.",
+  "plugin.browser.cookies": "Бисквитките и данните на сайта се пазят в шифрования трезор. Асистентът може да види профила, с който сте влезли.",
   "plugin.browser.currentPage": "Текуща страница",
   "plugin.browser.field": "Поле",
   "plugin.browser.fileAccess": "Достъп до файловете",

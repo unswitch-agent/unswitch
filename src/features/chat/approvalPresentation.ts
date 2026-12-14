@@ -45,7 +45,7 @@ export function resolveApprovalPresentation(
     return {
       ...base,
       alwaysChoiceLabel: "",
-      showPermissionChoice: part.app === "browser" && !!part.browserSession,
+      showPermissionChoice: part.app === "browser" && (!!part.browserSession || (part.browserChatTyping === true && !part.scheduled)),
       secondaryAlwaysButtonLabel: null,
       hasRememberOption: false,
       rememberOffer: undefined,
@@ -72,6 +72,8 @@ export function resolveApprovalPresentation(
         rememberOffer,
       };
     case "disclosure-trust":
+    case "account-read-auto":
+    case "attachment-storage":
     case "health-read-auto":
     case "plugin-read-auto":
     case "browser-site":

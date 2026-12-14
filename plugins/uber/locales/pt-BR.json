@@ -1,0 +1,18 @@
+{
+  "name": "Uber",
+  "category": "Viagens",
+  "description": "Compare preços, peça um Uber e acompanhe ou cancele a corrida atual.",
+  "tags": ["Uber", "corridas", "viagens", "preços"],
+  "about": "Entre na sua conta pessoal da Uber. A integração não oficial usa serviços privados da Uber que podem mudar ou bloquear o acesso.",
+  "does": [
+    "Mostra preços e tempos de espera para uma corrida entre dois locais.",
+    "Pede que você confirme o trajeto, a categoria, o preço e a forma de pagamento antes de pedir uma corrida.",
+    "Consulta o andamento da corrida atual. Para cancelar, você precisa aprovar de novo e pode haver uma taxa."
+  ],
+  "examples": [
+    "Compare os preços da Uber do Seattle Center até o Pike Place Market.",
+    "Peça um UberX de casa para o trabalho.",
+    "O motorista do Uber já chegou?"
+  ],
+  "adds": "Somente corridas imediatas. Sem tarefas agendadas, reservas, paradas extras ou perfis empresariais."
+}

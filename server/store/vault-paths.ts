@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { brokerDirectory, privateDir } from "./private.ts";
 
 export const VAULT_DIR_NAME = "broker-private";
+export const UBER_VAULT_KEY = "uber:profile";
 export const SIGNAL_VAULT_KEY = "signal:device";
 export const TELEGRAM_VAULT_KEY = "telegram:bot";
 export const OPENBUDGET_VAULT_KEY = "openbudget:oauth";
@@ -29,10 +30,12 @@ export const KEEP_KEYS_RESET_BLOBS = [
   "runtime:device-id",
   "runtime:sessions",
   "hosted-browser:cookies:v1",
+  "hosted-browser:storage:v1",
   "hosted-browser:logins:v1",
   "claude-code:linked",
   "composio:oauth",
   OPENBUDGET_VAULT_KEY,
+  UBER_VAULT_KEY,
   TELEGRAM_VAULT_KEY,
   SIGNAL_VAULT_KEY,
   "direct:accounts",

@@ -286,11 +286,11 @@ export async function ensureBuiltInStarterNotesAsync(root: string, locale = "en"
   // Translated starter titles must remain single Markdown filenames inside this folder.
   if (![todoFile, welcomeFile].every(name => /^[^./\\\p{Cc}][^/\\\p{Cc}]*\.md$/u.test(name))) return;
   const todoBody = t("notes.todo");
-  const welcomeBody = t("notes.welcome", { root });
+  const welcomeBody = t("notes.welcome");
 
   try {
-    await notesFileRequest(root, "write", { path: join(root, todoFile), content: todoBody, maxBytes: MAX_NOTE_BYTES });
-    await notesFileRequest(root, "write", { path: join(root, welcomeFile), content: welcomeBody, maxBytes: MAX_NOTE_BYTES });
+    await notesFileRequest(root, "write", { path: join(root, todoFile), content: todoBody, maxBytes: MAX_NOTE_BYTES, createOnly: true });
+    await notesFileRequest(root, "write", { path: join(root, welcomeFile), content: welcomeBody, maxBytes: MAX_NOTE_BYTES, createOnly: true });
   } catch {
     // Non-fatal if read-only or racing with another initialization.
   }

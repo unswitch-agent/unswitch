@@ -1,13 +1,51 @@
-// The broker alone owns the encrypted jar. No cookie values, names or paths
+// The broker alone owns encrypted site data. No storage or cookie values, names or paths
 // appear in settings, automation results, telemetry or live browser events.
 import { getDomain } from "tldts";
+import { browserAddress } from "../../shared/browser-navigation.ts";
 import type { EncryptedVaultStore } from "../store/credentials.ts";
 import { sendGuestCommand } from "./browser-actions.ts";
 import type { ActiveScope } from "./browser-egress-gate.ts";
 
 const KEY = "hosted-browser:cookies:v1";
+const STORAGE_KEY = "hosted-browser:storage:v1";
 const MAX_BYTES = 6 * 1024 * 1024;
-const invalid = () => new Error("Hosted Browser cookies unavailable.");
+const invalid = () => new Error("Hosted Browser site data unavailable.");
+
+type StorageArea = [string, string][];
+interface SiteStorage {
+  origin: string;
+  local: StorageArea;
+  session: StorageArea;
+}
+
+function parseArea(raw: unknown): StorageArea {
+  if (!Array.isArray(raw) || raw.length > 4096) throw invalid();
+  const keys = new Set<string>();
+  return raw.map(item => {
+    if (!Array.isArray(item) || item.length !== 2 || typeof item[0] !== "string" ||
+        typeof item[1] !== "string" || keys.has(item[0])) throw invalid();
+    keys.add(item[0]);
+    return [item[0], item[1]];
+  });
+}
+
+function validateStorage(raw: unknown, maxBytes = MAX_BYTES): SiteStorage[] {
+  if (!Array.isArray(raw) || raw.length > 1024 || Buffer.byteLength(JSON.stringify(raw)) > maxBytes) throw invalid();
+  const seen = new Set<string>();
+  return raw.map(row => {
+    const { origin, local, session } = row ?? {};
+    if (typeof origin !== "string" || !origin.startsWith("https://") ||
+        browserAddress(origin)?.origin !== origin || seen.has(origin)) throw invalid();
+    seen.add(origin);
+    return { origin, local: parseArea(local), session: parseArea(session) };
+  });
+}
+
+function readStorage(vault: EncryptedVaultStore) {
+  const raw = vault.readBlob<unknown>(STORAGE_KEY);
+  if (vault.locked) throw invalid();
+  return raw === undefined ? [] : validateStorage(raw);
+}
 
 interface StoredCookie {
   name: string;
@@ -69,22 +107,28 @@ function read(vault: EncryptedVaultStore) {
 }
 
 const siteFor = (row: StoredCookie) => siteOf(row.domain.replace(/^\./, ""));
+const storageSite = (row: SiteStorage) => siteOf(new URL(row.origin).hostname);
 
 export function browserCookieSites(vault: EncryptedVaultStore) {
-  return [...new Set(read(vault).map(siteFor))].sort();
+  return [...new Set([...read(vault).map(siteFor), ...readStorage(vault).map(storageSite)])].sort();
 }
 
 export function clearBrowserCookies(vault: EncryptedVaultStore, site: unknown) {
   if (site === null) {
-    vault.eraseBlobs([KEY]);
+    vault.eraseBlobs([KEY, STORAGE_KEY]);
     return;
   }
   const rows = read(vault);
-  if (typeof site !== "string" || !rows.some(row => siteFor(row) === site)) throw invalid();
+  const storage = readStorage(vault);
+  if (typeof site !== "string" || !(rows.some(row => siteFor(row) === site) ||
+      storage.some(row => storageSite(row) === site))) throw invalid();
   const remaining = rows.filter(row => siteFor(row) !== site &&
     (!row.partitionKey || new URL(row.partitionKey).hostname !== site));
-  if (remaining.length) vault.writeBlob(KEY, remaining);
-  else vault.eraseBlobs([KEY]);
+  const kept = storage.filter(row => storageSite(row) !== site);
+  if (remaining.length !== rows.length && remaining.length) vault.writeBlob(KEY, remaining);
+  if (kept.length !== storage.length && kept.length) vault.writeBlob(STORAGE_KEY, kept);
+  const empty = [...(remaining.length ? [] : [KEY]), ...(kept.length ? [] : [STORAGE_KEY])];
+  if (empty.length) vault.eraseBlobs(empty);
 }
 
 // Keep host-only, Domain, Secure and partition scopes distinct. Chromium
@@ -124,7 +168,10 @@ export class BrowserCookieSession {
 
   constructor(private readonly vault: EncryptedVaultStore) {
     read(vault);
-    this.checkEnrollment = vault.bindBlobEnrollment(KEY);
+    readStorage(vault);
+    const checkCookies = vault.bindBlobEnrollment(KEY);
+    const checkStorage = vault.bindBlobEnrollment(STORAGE_KEY);
+    this.checkEnrollment = () => { checkCookies(); checkStorage(); };
   }
 
   // Push only newly approved cookies, before the next queued page command.
@@ -134,12 +181,15 @@ export class BrowserCookieSession {
     try {
       this.checkEnrollment();
       const previous = this.included;
+      // Web Storage belongs to an exact HTTPS origin. Never include sibling
+      // hosts, resource-only dependencies or a downgrade to HTTP.
+      const storage = readStorage(this.vault).filter(row => scope.approvedOrigins.has(row.origin) && !this.loaded.has(row.origin));
       for (const origin of scope.approvedOrigins) this.loaded.add(origin);
       this.included = cookieFilter(this.loaded);
       this.revision++;
       const cookies = read(this.vault).filter(row => this.included(row) && !previous(row));
-      if (!cookies.length) return;
-      const ok = await sendGuestCommand<boolean>(scope, { op: "restore_cookies", cookies }, { timeoutMs: 10_000 });
+      if (!cookies.length && !storage.length) return;
+      const ok = await sendGuestCommand<boolean>(scope, { op: "restore_cookies", cookies, storage }, { timeoutMs: 10_000 });
       if (ok !== true) throw invalid();
     } catch {
       this.restoreFailed = true;
@@ -154,20 +204,36 @@ export class BrowserCookieSession {
     if (!scope.guest.child.stdin.writable) throw invalid();
     this.reading = true;
     const revision = this.revision;
-    const allowed = cookieFilter(scope.approvedOrigins);
+    const approved = new Set(scope.approvedOrigins);
+    const allowed = cookieFilter(approved);
     try {
-      const raw = await sendGuestCommand<unknown>(scope, { op: "cookie_checkpoint" }, { timeoutMs: final ? 400 : 2000 });
+      const raw = await sendGuestCommand<{ cookies: unknown; storage: unknown }>(scope,
+        { op: "cookie_checkpoint" }, { timeoutMs: final ? 400 : 2000 });
       if ((!final && scope.stopped) || revision !== this.revision) return;
       this.checkEnrollment();
       const current = cookieFilter(scope.approvedOrigins);
       const managed = (row: StoredCookie) => this.included(row) && allowed(row) && current(row);
-      const fresh = validate(raw).filter(row => unexpired(row) && managed(row));
+      const fresh = validate(raw.cookies).filter(row => unexpired(row) && managed(row));
       const rows = read(this.vault);
       // A complete snapshot replaces just this VM's approved subset. This
       // propagates server/JS deletions without dropping unrelated sites.
       if (JSON.stringify(rows.filter(managed)) !== JSON.stringify(fresh)) {
         const next = [...rows.filter(row => !managed(row)), ...fresh];
         this.vault.writeBlob(KEY, validate(next));
+      }
+      // Only replace origins that reported changes. An explicit empty pair
+      // means logout. Missing, failed or oversized reads cannot erase a login.
+      const updates = validateStorage(raw.storage, 1024 * 1024).filter(row =>
+        approved.has(row.origin) && scope.approvedOrigins.has(row.origin) && this.loaded.has(row.origin));
+      if (updates.length) {
+        const stored = readStorage(this.vault);
+        const next = new Map(stored.map(row => [row.origin, row]));
+        for (const row of updates) {
+          if (row.local.length || row.session.length) next.set(row.origin, row);
+          else next.delete(row.origin);
+        }
+        const values = [...next.values()];
+        if (JSON.stringify(values) !== JSON.stringify(stored)) this.vault.writeBlob(STORAGE_KEY, validateStorage(values));
       }
     } finally {
       this.reading = false;

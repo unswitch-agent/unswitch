@@ -499,7 +499,7 @@ describe("Harness 3: VM-free guest protocol, scheduled guest eligibility, card c
       running: () => "Writing",
       review: () => ({
         outcome: "ask",
-        request: { kind: "write", title: "Demo write?", fields: [], noAlways: true },
+        request: { kind: "write", title: "Demo write?", fields: [], noAlways: true, oneTimeReason: "ungrantable-action" },
       }),
       run: async () => ({ text: "ok", summary: "ok" }),
     };

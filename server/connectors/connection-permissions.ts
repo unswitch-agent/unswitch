@@ -1,7 +1,7 @@
 import { savePermissions, type UserState } from "../store/db.ts";
 import type { AppId, ConnectedAccount, Connection, ConnectionState } from "../../shared/types.ts";
 import { liveAttachmentStorage, sameStorage } from "../../shared/attachment-storage.ts";
-import { sameStandingGrant } from "../../shared/standing-grants.ts";
+import { liveAccountReadGrants, sameAccountRead, sameStandingGrant } from "../../shared/standing-grants.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
 import { commitPermission } from "../store/permission-commit.ts";
 
@@ -32,7 +32,7 @@ export function installConnection(conn: Connection, state?: UserState) {
   commitPermission(conn, { uninstalled: false, disconnected: undefined, webProtectionInstalled: true });
 }
 
-type Policy = Pick<Connection, "access" | "readPolicy" | "disclosurePolicy" | "standing" | "attachmentStorage">;
+type Policy = Pick<Connection, "access" | "readPolicy" | "accountReadGrants" | "disclosurePolicy" | "standing" | "attachmentStorage">;
 
 const ACCESS_ORDER = ["read", "ask", "write"] as const;
 const READ_ORDER = ["each", "chat", "allow"] as const;
@@ -46,6 +46,7 @@ export function canWidenConnectionPolicy(conn: Connection): boolean {
 export function isPolicyIncrease(conn: Connection, patch: Partial<Policy>): boolean {
   if (patch.access !== undefined && ACCESS_ORDER.indexOf(patch.access) > ACCESS_ORDER.indexOf(conn.access ?? "ask")) return true;
   if (patch.readPolicy !== undefined && READ_ORDER.indexOf(patch.readPolicy) > READ_ORDER.indexOf(conn.readPolicy ?? "allow")) return true;
+  if (patch.accountReadGrants?.some(g => !conn.accountReadGrants?.some(old => sameAccountRead(old, g)))) return true;
   if (patch.disclosurePolicy === "trust" && conn.disclosurePolicy !== "trust") return true;
   if (patch.attachmentStorage && (
     patch.attachmentStorage.some(g => g.policy === "allow" && !conn.attachmentStorage?.some(old => sameStorage(old, g))) ||
@@ -63,7 +64,16 @@ export function commitConnectionPolicy(conn: Connection, patch: Partial<Policy>)
   if (ACCESS_ORDER.indexOf(next.access ?? "ask") <= ACCESS_ORDER.indexOf(conn.access ?? "ask")) restrictions.access = next.access;
   if (READ_ORDER.indexOf(next.readPolicy ?? "allow") <= READ_ORDER.indexOf(conn.readPolicy ?? "allow")) restrictions.readPolicy = next.readPolicy;
   if (next.disclosurePolicy !== "trust") restrictions.disclosurePolicy = next.disclosurePolicy;
-  if (next.readPolicy !== conn.readPolicy) conn.readPolicyRevision = (conn.readPolicyRevision ?? 0) + 1;
+  if (next.readPolicy !== conn.readPolicy) {
+    conn.readPolicyRevision = (conn.readPolicyRevision ?? 0) + 1;
+    if (conn.accountReadGrants?.length) next.accountReadGrants = [];
+  }
+  if (next.accountReadGrants) {
+    const retained = (conn.accountReadGrants ?? []).filter(g => next.accountReadGrants?.some(n => sameAccountRead(g, n)));
+    restrictions.accountReadGrants = retained;
+    // Invalidate queued calls without erasing separate chat grants on other accounts.
+    if (retained.length < (conn.accountReadGrants?.length ?? 0)) invalidatePendingSends(conn);
+  }
   if (patch.attachmentStorage) {
     const retained = (conn.attachmentStorage ?? []).filter(g => g.policy === "block" || patch.attachmentStorage?.some(n => sameStorage(n, g)));
     restrictions.attachmentStorage = [...retained, ...patch.attachmentStorage.filter(g => g.policy === "block" && !retained.some(r => sameStorage(r, g)))];
@@ -153,6 +163,7 @@ export function reconcileAccountGrants(conn: Connection, accounts: ConnectedAcco
     if (revision) account.readRevision = revision;
   }
   if (conn.attachmentStorage) conn.attachmentStorage = liveAttachmentStorage({ ...conn, accounts }, conn.attachmentStorage);
+  if (conn.accountReadGrants) conn.accountReadGrants = liveAccountReadGrants({ ...conn, accounts }, conn.accountReadGrants);
   conn.standing = conn.standing.filter(g => active.some(a => same(a, g.accountId, g.connectedAt)));
 }
 
@@ -168,6 +179,7 @@ export function withdrawConnection(conn: Connection, reason: "uninstall" | "disc
   if (reason !== "sign-out") conn.readPolicy = "allow";
   conn.standing = [];
   conn.attachmentStorage = undefined;
+  conn.accountReadGrants = undefined;
   conn.disclosurePolicy = undefined;
   conn.accounts = conn.account = conn.accountType = conn.attention = undefined;
   conn.connectedAt = conn.lastUsedAt = undefined;
@@ -191,6 +203,7 @@ export function commitConnectionWithdrawal(conn: Connection, reason: "uninstall"
     readPolicy: draft.readPolicy,
     standing: draft.standing,
     attachmentStorage: draft.attachmentStorage,
+    accountReadGrants: draft.accountReadGrants,
     disclosurePolicy: draft.disclosurePolicy,
     accounts: draft.accounts,
     account: draft.account,

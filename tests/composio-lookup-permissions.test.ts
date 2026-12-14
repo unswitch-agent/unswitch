@@ -406,6 +406,8 @@ describe("Composio lookup always-consent, scheduled parity, unverified outbound 
     // Voice without always approves this chat only.
     assert.equal(vSession.decide({ partId: vCard.id, decision: "approve", via: "voice" }), true);
     assert.equal((await vPending).isError, false);
+    assert.equal(vCard.readDuration, "chat");
+    assert.equal(vCard.savedConsent, false);
     assert.equal(healthPermissionPolicy(LOCAL_USER, "garmin").readPolicy, "chat");
 
     // 2. Same-account Garmin follow-up using activityId returned by garmin_get_activities does NOT falsely trigger sensitiveCard!

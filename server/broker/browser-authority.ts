@@ -13,36 +13,29 @@ import { fileURLToPath } from "node:url";
 import type { EncryptedVaultStore } from "../store/credentials.ts";
 import { BrowserCookieSession, browserCookieSites, clearBrowserCookies } from "./browser-cookies.ts";
 import { BrowserPermissions } from "./browser-permissions.ts";
-import { subscribeToFrames, initialBrowserMetrics, sendGuestCommand, revokeBrowserScope, uploadCommand, type BrowserUpload, handleGuestFrame } from "./browser-actions.ts";
+import {
+  beginBrowserNavigation, clearResourceNotices, noteBlockedOrigin, requestBrowserFrame, subscribeToFrames,
+  initialBrowserMetrics, sendGuestCommand, revokeBrowserScope, uploadCommand, handleGuestFrame,
+  snapshotCommand, snapshotResult, type BrowserSnapshotAction, type BrowserUpload,
+} from "./browser-actions.ts";
 import { browserAddress, type BrowserNavigation, type BrowserSessionGrant } from "../../shared/browser-navigation.ts";
 import { browserEgressPoolStats, dispatchBrowser } from "../egress/dispatch.ts";
-import { launchBrowserGuest, type BrowserGuestHandle } from "../guest/browser-launch.ts";
+import { launchBrowserGuest, type BrowserGuestHandle, type BrowserImageStatus } from "../guest/browser-launch.ts";
 import { spawnWrapped, wrapEgressWorkerCommand } from "../security/process-sandbox.ts";
 import { assertPublicHostLiteral } from "../security/ssrf.ts";
 import { attachJsonLineReader } from "../workers/framing.mjs";
 import {
-  applyPageResult,
-  bootBrowserVmSession,
-  BROWSER_IDLE_TIMEOUT_MS,
-  BROWSER_MAX_APPROVED_ORIGINS,
-  BROWSER_MAX_BANDWIDTH_BPS,
-  BROWSER_MAX_STEPS_PER_TURN,
-  BROWSER_PRESENCE_TTL_MS,
-  BROWSER_STALE_FRAME_MS,
+  applyPageResult, bootBrowserVmSession,
+  BROWSER_IDLE_TIMEOUT_MS, BROWSER_PRESENCE_TTL_MS, BROWSER_STALE_FRAME_MS,
+  BROWSER_MAX_APPROVED_ORIGINS, BROWSER_MAX_BANDWIDTH_BPS, BROWSER_MAX_STEPS_PER_TURN,
   dispatchBrowserProxyRequest,
   MAX_BROWSER_SESSIONS,
-  normalizeOrigin,
-  noteBlockedOrigin,
-  sanitizeSnapshotElements,
-  scrubText,
-  snapshotOfScope,
+  normalizeOrigin, snapshotOfScope,
   type ActiveScope as GuestScope,
   type BrowserAuthorityTestHooks,
   type BrowserDispatchFn,
   type BrowserElementRef,
-  type BrowserMode,
-  type BrowserPauseReason,
-  type BrowserSessionSnapshot,
+  type BrowserMode, type BrowserPauseReason, type BrowserSessionSnapshot,
 } from "./browser-egress-gate.ts";
 import { BrowserGuestInstaller, type BrowserInstallStatus } from "./browser-guest-installer.ts";
 import type { BrokerWebPolicyOwner } from "./web-policy-owner.ts";
@@ -54,18 +47,16 @@ export {
   type BrowserMode, type BrowserPauseReason, type BrowserSessionSnapshot,
 };
 
-const BROWSER_PROXY_WORKER_PATH = fileURLToPath(
-  new URL("../egress/browser-proxy-worker.mjs", import.meta.url),
-);
+const BROWSER_PROXY_WORKER_PATH = fileURLToPath(new URL("../egress/browser-proxy-worker.mjs", import.meta.url));
 const VALID_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
-type ActiveScope = GuestScope & { cookies: BrowserCookieSession };
+type ActiveScope = GuestScope & { cookies: BrowserCookieSession; image: BrowserImageStatus };
 
 export class BrowserAuthority {
   private active: ActiveScope | null = null;
   private startingOrigins?: Set<string>;
   private startingPermissions?: BrowserPermissions;
-  private starting = false;
+  private startingImage?: BrowserImageStatus;
   private lastStopDurationMs: number | null = null;
   private readonly launchGuestImpl: (dataDir: string) => BrowserGuestHandle;
   private readonly hasCustomLauncher: boolean;
@@ -102,9 +93,12 @@ export class BrowserAuthority {
   }
 
   status() {
+    // Display the running VM's verified image. Rehashing it during a focus
+    // refresh can block the broker past its own heartbeat deadline.
+    const image = this.active?.image ?? this.startingImage ?? this.installer.imageStatus();
     return {
-      image: this.installer.imageStatus(),
-      install: this.installer.getStatus(),
+      image,
+      install: this.installer.getStatus(image),
       active: this.active && !this.active.stopped ? snapshotOfScope(this.active) : null,
       egressPool: browserEgressPoolStats(),
       lastStopDurationMs: this.lastStopDurationMs,
@@ -117,7 +111,7 @@ export class BrowserAuthority {
   }
 
   clearCookies(site: unknown) {
-    if (this.active || this.starting) throw new Error("Stop Hosted Browser before clearing cookies.");
+    if (this.active || this.startingImage) throw new Error("Stop Hosted Browser before clearing cookies.");
     clearBrowserCookies(this.vault, site);
   }
 
@@ -172,6 +166,7 @@ export class BrowserAuthority {
     scope.mode = "paused";
     scope.pauseReason = reason;
     scope.modeEpoch++;
+    scope.permissions.resetRequests();
     scope.refs.clear();
     scope.latestFrame = null;
     scope.agentAbort?.abort();
@@ -179,7 +174,7 @@ export class BrowserAuthority {
   }
 
   private recordBlockedOrigin(scope: ActiveScope, origin: string, reason: string, hardDenied: boolean, destination?: string) {
-    noteBlockedOrigin(scope.blockedOrigins, origin, reason, hardDenied, destination);
+    noteBlockedOrigin(scope, origin, reason, hardDenied, destination);
     this.broadcastState(scope);
   }
 
@@ -226,6 +221,7 @@ export class BrowserAuthority {
     if (params.kind === "resources" && (normalizeOrigin(scope.currentUrl) !== params.origin ||
         !scope.approvedOrigins.has(params.origin))) throw new Error("The approved page changed.");
     scope.permissions.update(params.kind, params.origin, params.enabled);
+    if (params.kind === "resources" && params.enabled) clearResourceNotices(scope, params.origin);
     this.broadcastState(scope);
     return snapshotOfScope(scope);
   }
@@ -235,7 +231,9 @@ export class BrowserAuthority {
         (enabled && this.webPolicy.evaluateBrowserPolicy(origin + "/", "GET").decision === "deny")) throw new Error("Invalid resource permission.");
     const scope = this.active;
     const permissions = scope?.permissions ?? this.startingPermissions;
+    if (enabled && permissions?.resources.has(origin)) return;
     permissions?.update("resources", origin, enabled);
+    if (scope && enabled) clearResourceNotices(scope, origin);
     if (scope) this.broadcastState(scope);
   }
 
@@ -293,8 +291,8 @@ export class BrowserAuthority {
       }
       throw new Error("Another hosted browser session is already active. Stop it before starting a new one.");
     }
-    if (this.starting) throw new Error("Hosted browser VM is already starting.");
-    if (!this.hasCustomLauncher) this.installer.requireReady();
+    if (this.startingImage) throw new Error("Hosted browser VM is already starting.");
+    const image = this.hasCustomLauncher ? this.installer.imageStatus() : this.installer.requireReady();
     const savedOrigins = new Set((params.savedOrigins ?? []).slice(0, 256).filter(site => {
       try { return normalizeOrigin(site) === site && this.webPolicy.evaluateBrowserPolicy(site + "/", "GET").decision !== "deny"; }
       catch { return false; }
@@ -303,7 +301,7 @@ export class BrowserAuthority {
     permissions.grant(null, origin, params.grant);
     this.startingPermissions = permissions;
     this.startingOrigins = savedOrigins;
-    this.starting = true;
+    this.startingImage = image;
     const startedAt = Date.now();
     try {
       const cookies = new BrowserCookieSession(this.vault);
@@ -326,9 +324,8 @@ export class BrowserAuthority {
       });
       const now = Date.now();
       const scope: ActiveScope = {
-        cookies, permissions,
-        scopeId: randomUUID(),
-        chatId: params.chatId,
+        cookies, permissions, image,
+        scopeId: randomUUID(), chatId: params.chatId,
         controllerSessionId: params.controllerSessionId ?? null,
         mode: "agent",
         modeEpoch: 1,
@@ -353,10 +350,8 @@ export class BrowserAuthority {
         abort: new AbortController(),
         agentAbort: null,
         inFlightAgent: null,
-        stopped: false,
-        closing: false,
-        guest,
-        proxyWorker,
+        stopped: false, closing: false,
+        guest, proxyWorker,
         nextCmdId: 1,
         pendingCommands: new Map(),
         latestFrame: null,
@@ -414,7 +409,7 @@ export class BrowserAuthority {
     } finally {
       this.startingOrigins = undefined;
       this.startingPermissions = undefined;
-      this.starting = false;
+      this.startingImage = undefined;
     }
   }
 
@@ -451,10 +446,8 @@ export class BrowserAuthority {
   }
 
   heartbeat(params: {
-    scopeId: string;
-    controllerSessionId: string;
-    visible: boolean;
-    lastFrameSeq?: number;
+    scopeId: string; controllerSessionId: string;
+    visible: boolean; lastFrameSeq?: number; requestFrame?: boolean;
   }): BrowserSessionSnapshot {
     const scope = this.assertScope(params.scopeId);
     this.assertController(scope, params.controllerSessionId);
@@ -467,6 +460,7 @@ export class BrowserAuthority {
     }
     if (scope.supervisorVisible) scope.presenceExpiresAt = now + this.presenceTtlMs;
     else this.pauseScope(scope, "visibility-lost");
+    if (params.requestFrame) requestBrowserFrame(scope);
     return snapshotOfScope(scope);
   }
 
@@ -522,6 +516,7 @@ export class BrowserAuthority {
       }
       scope.mode = next;
       scope.pauseReason = next === "paused" ? (params.reason ?? "user-paused") : null;
+      if (next === "paused") scope.permissions.resetRequests();
       if (next === "takeover") {
         scope.supervisorVisible = true;
         scope.presenceExpiresAt = Date.now() + this.presenceTtlMs;
@@ -541,6 +536,17 @@ export class BrowserAuthority {
     return snapshotOfScope(scope);
   }
 
+  private historyCommand(scope: ActiveScope, direction: "back" | "forward" | "reload") {
+    if (direction === "back" || direction === "forward") return { op: "navigate", direction };
+    if (direction !== "reload") throw new Error("Invalid browser navigation.");
+    // A native Chromium reload can resubmit a sign-in POST. Both controllers
+    // may only reopen the broker's current, still-approved address as a GET.
+    const target = browserAddress(scope.currentUrl);
+    if (!target || target.href !== scope.currentUrl) throw new Error("Invalid browser address.");
+    this.assertLiveSendGrant(scope, target, "GET");
+    return { op: "open", url: target.href };
+  }
+
   async navigatePage(params: {
     scopeId: string; controllerSessionId: string; modeEpoch: number; docEpoch: number;
     navigation: BrowserNavigation;
@@ -553,25 +559,21 @@ export class BrowserAuthority {
     this.assertLiveScope(scope);
     const nav = params.navigation;
     let command: Record<string, unknown>;
-    if (nav.direction === "back" || nav.direction === "forward") {
-      command = { op: "navigate", direction: nav.direction };
-    } else if (nav.direction === "open" || nav.direction === "reload") {
-      // Reopen the broker's current URL as a GET. Chromium reload can resubmit a sign-in POST.
-      const target = browserAddress(nav.direction === "open" ? nav.url : scope.currentUrl);
+    if (nav.direction !== "open") {
+      command = this.historyCommand(scope, nav.direction);
+    } else {
+      const target = browserAddress(nav.url);
       if (!target) throw new Error("Invalid browser address.");
       normalizeOrigin(target.href);
-      if (nav.direction === "open" && nav.approvedOrigin === target.origin && !scope.approvedOrigins.has(target.origin)) {
+      if (nav.approvedOrigin === target.origin && !scope.approvedOrigins.has(target.origin)) {
         const policy = this.webPolicy.evaluateBrowserPolicy(target.href, "GET");
         if (policy.decision === "deny") throw new Error(policy.reason);
         this.approveOrigin({ scopeId: scope.scopeId, controllerSessionId: params.controllerSessionId, origin: target.origin });
       }
       this.assertLiveSendGrant(scope, target, "GET");
       command = { op: "open", url: target.href };
-    } else {
-      throw new Error("Invalid browser navigation.");
     }
-    scope.refs.clear();
-    scope.blockedOrigins.clear();
+    beginBrowserNavigation(scope);
     scope.lastActivityAt = Date.now();
     scope.reloading = true;
     try {
@@ -643,7 +645,7 @@ export class BrowserAuthority {
     action:
       | { op: "open"; url: string }
       | { op: "navigate"; direction: "back" | "forward" | "reload" }
-      | { op: "snapshot"; includeScreenshot?: boolean }
+      | BrowserSnapshotAction
       | { op: "click"; ref: string; origin?: string; docEpoch?: number }
       | ({ op: "upload" } & BrowserUpload)
       | { op: "type"; ref: string; text: string; clear?: boolean; pressEnter?: boolean; origin?: string; docEpoch?: number }
@@ -661,13 +663,13 @@ export class BrowserAuthority {
       );
     }
     if (scope.inFlightAgent) throw new Error("Another browser action is already running.");
+    const action = params.action.op === "snapshot" ? snapshotCommand(params.action) : params.action;
     if (++scope.stepsThisTurn > BROWSER_MAX_STEPS_PER_TURN) {
       throw new Error("Hosted browser reached its step limit for this turn.");
     }
     scope.lastActivityAt = Date.now();
     scope.turnActive = true;
 
-    const action = params.action;
     if (!["open", "navigate", "snapshot", "click", "type", "upload", "select", "press", "scroll"].includes(action.op)) {
       throw new Error("Unknown browser action.");
     }
@@ -683,7 +685,6 @@ export class BrowserAuthority {
         throw new Error(policy.reason);
       }
       if (!scope.approvedOrigins.has(origin)) throw new Error(`Destination origin ${origin} has not been approved.`);
-      scope.refs.clear();
     } else if (action.op === "click" || action.op === "type" || action.op === "select") {
       const meta = scope.refs.get(action.ref);
       if (!meta) throw new Error("Element reference is missing or invalidated. Take a fresh browser_snapshot first.");
@@ -702,6 +703,10 @@ export class BrowserAuthority {
       scope.permissions.grant(scope.scopeId, origin, params.grant);
       this.broadcastState(scope);
     }
+    const history = action.op === "navigate" ? this.historyCommand(scope, action.direction) : undefined;
+    if (action.op === "open" || action.op === "navigate") beginBrowserNavigation(scope);
+    // The guest replaces the page's markers even if the snapshot later fails.
+    if (action.op === "snapshot") scope.refs.clear();
     const agentAbort = new AbortController();
     scope.agentAbort = agentAbort;
     const combinedSignal = params.signal
@@ -713,30 +718,14 @@ export class BrowserAuthority {
       const payload = action.op === "upload" ? uploadCommand(scope, action) :
         action.op === "click" || action.op === "type" || action.op === "select" || action.op === "press"
           ? { ...action, expectedDocEpoch }
-          : action;
+          : history ?? action;
       const result = await sendGuestCommand<Record<string, unknown>>(scope, payload, {
         timeoutMs: 30_000,
         isAgent: true,
         signal: combinedSignal,
       });
       applyPageResult(scope, result);
-      if (action.op === "snapshot") {
-        scope.refs.clear();
-        const safeElements = sanitizeSnapshotElements(result.elements);
-        for (const clean of safeElements) scope.refs.set(clean.ref, clean);
-        return {
-          url: scope.currentUrl,
-          title: scope.currentTitle,
-          docEpoch: scope.docEpoch,
-          readyState: String(result.readyState ?? "complete"),
-          hasPasswordField: result.hasPasswordField === true,
-          hasCaptchaSignal: result.hasCaptchaSignal === true,
-          elements: safeElements,
-          filePicker: scope.filePicker,
-          text: scrubText(result.text, 16_000),
-          ...(typeof result.screenshotBase64 === "string" ? { screenshotBase64: result.screenshotBase64 } : {}),
-        };
-      }
+      if (action.op === "snapshot") return snapshotResult(scope, action, result);
       this.broadcastState(scope);
       return { ...result, url: scope.currentUrl, title: scope.currentTitle, docEpoch: scope.docEpoch };
     })();

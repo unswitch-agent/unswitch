@@ -6,6 +6,7 @@ import * as ts from "typescript/unstable/ast";
 import { API } from "typescript/unstable/sync";
 import { SUPPORTED_LOCALES } from "../shared/brand.ts";
 import { CONSENT_REGISTRY, DISCLOSURE_TRUST_OWNERS } from "../shared/consent-registry.ts";
+import { inspectStorageWriter } from "./storage-ownership.ts";
 import { checkPermissionOwnershipInProgram } from "./permission-ownership-check.ts";
 import { createReadConsentAudit } from "./read-consent-check.ts";
 import { runOpenSourceInvariants } from "./open-source-invariants.ts";
@@ -61,10 +62,12 @@ const APPROVED_CHILD_PROCESS_FILES = new Set([
   "server/broker/browser-authority.ts",
   "server/broker/browser-egress-gate.ts",
   "server/broker/browser-guest-installer.ts",
+  "server/broker/child-volumes.ts",
   "server/broker/claude-egress.ts",
   "server/broker/claude-relay.mjs",
   "server/broker/desktop-authority.ts",
   "server/broker/host-permissions.ts",
+  "server/broker/storage-setup.ts",
   "server/broker/linux-window-opacity.ts",
   "server/broker/mac-ui.ts",
   "server/broker/main.ts",
@@ -694,6 +697,13 @@ export function runStaticInvariants(options: StaticInvariantOptions = {}): Stati
           const deps = new Set<string>();
           const secState = createFileSecurityState();
           const visit = (node: ts.Node) => {
+            if (ts.isCallExpression(node)) {
+              const target = ts.isPropertyAccessExpression(node.expression) ? node.expression.name : node.expression;
+              if (ts.isIdentifier(target)) {
+                const message = inspectStorageWriter(relPath,target.text);
+                if (message) violations.push({rule:"storage-ownership",file:relPath,line:sf.getLineAndCharacterOfPosition(node.getStart()).line+1,message});
+              }
+            }
             if (ts.isImportDeclaration(node)) {
               inspectTsSecurityImport(node, relPath, sf, secState, violations);
             }
@@ -867,6 +877,10 @@ export function runStaticInvariants(options: StaticInvariantOptions = {}): Stati
 
     if (exceedsModuleSize(relPath, text)) metrics.filesOver800Lines++;
     inspectMjsSecurityRules(code, relPath, violations);
+    for (const call of code.matchAll(/\b(\w+)\s*\(/g)) {
+      const message = inspectStorageWriter(relPath,call[1]!);
+      if (message) violations.push({rule:"storage-ownership",file:relPath,line:code.slice(0,call.index).split("\n").length,message});
+    }
 
     scanRealComments(text, (commentText, line) => {
       if (/@ts-(ignore|expect-error|nocheck)\b/.test(commentText)) {

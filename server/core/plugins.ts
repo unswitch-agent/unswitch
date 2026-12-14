@@ -62,7 +62,8 @@ export interface BuiltInPluginManifest extends PluginManifest {
 
 export interface PluginDisclosureHooks {
   isTrusted: (state: UserState, reviewedTarget?: string) => boolean;
-  applyTrust: (userId: string) => Promise<void> | void;
+  /** Bind a saved decision to the target shown at review. Reject a stale or missing enrollment. */
+  applyTrust: (userId: string, reviewedTarget: string | undefined) => Promise<void> | void;
 }
 
 export interface PluginContext {

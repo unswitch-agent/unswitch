@@ -3,6 +3,9 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import type { Duplex } from "node:stream";
+import type { BrokerUber } from "../uber.ts";
+import type { UberConnection } from "../../connectors/uber-review.ts";
+import { UberCliError } from "../../connectors/uber-operations.ts";
 import type { AppId } from "../../../shared/types.ts";
 import { connectorWebTargets } from "../../../shared/web-policy.ts";
 import type { DisclosureReviewer } from "../../disclosure/service.ts";
@@ -21,6 +24,8 @@ import type { BrokerWebPolicyOwner } from "../web-policy-owner.ts";
 const EMPTY_BODY_HASH = createHash("sha256").update("").digest("hex");
 
 type DeferredActionResult = {
+  uberConnection?: UberConnection;
+  uberSignIn?: string;
   webCommit?: WebPolicyCommit;
   webError?: string;
   driveUninstallToken?: string;
@@ -30,6 +35,7 @@ type DeferredActionResult = {
 };
 
 export interface SignedActionDeps {
+  uber: BrokerUber;
   vault: EncryptedVaultStore;
   browser: BrowserAuthority;
   sessions: BrowserSessions;
@@ -224,6 +230,24 @@ export class BrokerSignedActionGate {
             pathname === "/api/plugins/browser/fill-login", JSON.parse(raw));
           return {};
         };
+      } else if (pathname === "/api/plugins/uber/connection") {
+        if (params.deferCommit !== true || !verified.sessionId) return { valid: false, extended: false };
+        const raw = params.signedBody as string;
+        deferredAction = async () => {
+          try {
+            const body = JSON.parse(raw);
+            if (!body || typeof body !== "object" || Object.keys(body).length !== 1) throw new UberCliError("invalid");
+            if (body.mode === "signin") {
+              const id = verified.sessionId;
+              const gen = this.signedCommitResetGen;
+              const live = () => !!id && !channel.destroyed && gen === this.signedCommitResetGen && this.deps.sessions.hasLiveSession(id);
+              return { uberSignIn: this.deps.uber.authorizeLogin(channel, live) };
+            }
+            return { uberConnection: await this.deps.uber.connect(body.profile) };
+          } catch (error) {
+            throw error instanceof UberCliError ? error : new UberCliError("failed");
+          }
+        };
       } else if (pathname === "/api/reset") {
         const raw = params.signedBody as string;
         let okResetBody = raw.trim() === "";
@@ -281,6 +305,7 @@ export class BrokerSignedActionGate {
         const digestStr = String(params.digest);
         const rawBody = params.signedBody as string;
         deferredAction = () => {
+          this.deps.uber.decide(pathname, rawBody);
           const observed = this.deps.webPolicy.webApprovals.observeDecisionOutcome(pathname, digestStr, rawBody);
           if (!observed) return {};
           if (observed.scope) {

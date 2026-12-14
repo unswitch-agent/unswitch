@@ -21,6 +21,7 @@ tags:
   - garmin
   - oura
   - openbudget
+  - uber
   - signal
   - telegram
   - privacy
@@ -54,14 +55,17 @@ examples:
   - Where do I enable a plugin or change an app's permissions?
   - How do I set up Computer Use, agent-desktop, and Fast-Forward?
   - How do I check bank transactions and brokerage holdings in OpenBudget?
+  - How do I connect Uber and confirm the fare before requesting a ride?
   - How do I add another Composio app under Other apps?
   - How do I talk to Unswitch through Telegram or read recent messages from Signal?
   - How do I create a link and invite guests with Google Meet, Microsoft Teams or Zoom?
   - Why does Google Sheets need attention when one account still works?
   - How do I upload photos or save a website login in Hosted Browser?
-  - How do I stay signed in or clear saved cookies for a site?
+  - How do I stay signed in or clear cookies and site data?
+  - How can I fill out a form without approving every text field?
   - How do I allow actions and site resources for a browser session?
   - How do scheduled task permissions and approvals work?
+  - Why did my podcast ask again, and where can I review the permission I saved?
 ---
 # Unswitch Guide & Troubleshooting
 
@@ -92,12 +96,18 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
 
 ## Quick symptom → cause → fix guide
 
+- **A scheduled podcast asks again**
+  - Check which step the card names. Enabling Podcasts under **Connections → Scheduled task access** makes the tool available. Reading a mailbox, sharing context with the chat model, sending a script to ElevenLabs and emailing the result have separate permissions.
+  - Open the settings link on **Needs approval** or choose **Run now** to review the current request. An approval receipt shows whether the choice was saved. Use the on-screen option only for the scope you want to keep. If the card requires individual review, explain its reason.
+  - For ElevenLabs scripts, check **Skills & Plugins → Podcast → Details → Sensitive data check**. A new key requires fresh trust. Voice playback, Standup Comedy and Music Generator each have their own setting.
 - **Finding an app or account**
   - Use **Connections → Search apps and accounts**. Choose **Connected**, **Messaging**, **Meetings**, or another category. Teams appears in both Messaging and Meetings. Clear the search and choose **Other apps** to look for more Composio integrations.
+- **Storage and recovery**
+  - Never ask for recovery codes in chat or voice. The owner enters them in the host dialog. Stop Unswitch before using `unswitch storage backup NEW_DIRECTORY`, `verify`, `restore` or `recover`. Preserve existing files on any error. A ZIP export is readable. Obsidian vaults and external files keep their existing formats.
 - **Messaging on this computer**
   - Choose **Connections → Messaging → Add Signal** or **Add Telegram**. For an installed plugin, choose **Set up** or **Details**. In **Details**, choose **Ask every time** (default), **Ask once per chat** or **Always allow**. For Telegram, turn on **Collect new messages** first. Turning it off resets the read permission. Results may reach the model and be saved in chat. Both plugins stay off for scheduled tasks.
   - **Signal** opens from **Connections → Messaging → Add Signal**. Choose **Install and link Signal**. Unswitch installs and verifies the private client and Java runtime. On the phone, open **Signal → Settings → Linked devices**, choose to link a device and scan the QR code displayed in Unswitch. Never ask for the QR code in chat. Use **Find linked accounts** only for an existing local signal-cli service.
-  - Signal reads cover recent buffered text only. Unswitch cannot send Signal messages or retrieve full history. **Disconnect** deletes the private client’s unencrypted local profile. Also remove Unswitch in Signal’s **Linked devices**. A separately managed service stays intact. See `references/settings-map.md` for limits.
+  - Signal reads cover recent buffered text only. Unswitch cannot send Signal messages or retrieve full history. **Disconnect** deletes the private client’s encrypted local profile. Also remove Unswitch in Signal’s **Linked devices**. A separately managed service stays intact. See `references/settings-map.md` for limits.
   - **Telegram** uses a dedicated bot. Guide the user through BotFather and pairing in Connections. Never ask for a token or pairing link in chat. Only the paired private chat can start requests. Approvals stay in Unswitch. Group, channel and Secretary Mode reads require optional collection. See `references/settings-map.md` for the limits.
 - **A meeting link was created but nobody received an invitation**
   - Connect Google Meet, Microsoft Teams or Zoom separately in **Connections** through Composio. Creating a link alone does not send calendar invitations. Use Google Calendar or Outlook to schedule the event with guests, or ask to send the attendee link to a specific destination. Check the time zone, account and recipients before approval.
@@ -123,15 +133,20 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
 - **Emailing a generated podcast or document (including from a scheduled task):**
   - *Why:* Unswitch can attach files you uploaded and artifacts created in the same chat (generated podcasts and Word, PDF, Excel, or PowerPoint files, up to 20 MiB total) via Gmail and direct mail (**iCloud Mail**, **Proton Mail**, **Yahoo Mail**), and upload them to **OneDrive**. Downloaded attachments from other emails/apps still cannot be forwarded automatically. Outgoing emails ask for approval by default. Local podcasts are saved as compact MP3s (~0.72 MB/min, so even a 15-minute episode fits well under 20 MiB), and any oversized legacy WAV podcast is automatically converted to MP3 before emailing.
   - *How to fix:* To let a scheduled task email briefings or podcast audio automatically to your address, open **Connections → \<Mail app\> → Details**, enter the exact recipient email under **Sensitive changes → Limit to a destination**, enable **Send emails and chat attachments** for that recipient (or click **Always allow these changes** on the approval card during a manual **Run now**), and set **Sensitive data check** to **Always trust** if the email summarizes private mail or calendar data. For Outlook attachments, download the file from the chat and attach it in Outlook.
+- **Find the link behind an email button**
+  - Read the full message in the original account. An inbox preview can show just the button label. Check the links in the message for the matching destination. Only open the link if the user requested that step. If the full message lacks a usable URL, say what you could read and avoid guessing why the link is missing.
 - **Navigate in Hosted Browser**
   - Choose **Take control** to see Back, Forward, Reload and the editable address bar. Type a public address and press Enter or **Go**. Check the displayed site before choosing **Allow and open**. Choose **Always allow & open** to remember this exact site in future sessions.
 - **Hosted Browser is paused or the live view has disconnected**
-  - Use **Show Hosted Browser** to move the live view to this window. A hidden window stops sending presence updates.
+  - When you switch away, supervision can pause. Returning to the same live session shows the current page without reloading it. Use **Show Hosted Browser** if another window has the view.
   - While paused, you can allow trusted sites, choose **Take control** or **Take control & reload**, or resume the assistant when available. Reloading may clear unsaved entries.
   - **Reconnect** requests the current view again. Check the page and permissions before retrying an action that timed out.
 - **Reduce prompts in Hosted Browser**
+  - To fill several fields, check **Allow typing for this chat** on a typing approval card and click to approve. You can also turn it on or off under **Session permissions** in the live browser. It covers ordinary text on approved sites in this chat, including after you stop and reopen the browser. Sites can read text as it is entered.
+  - Submitting a form, sharing sensitive text and uploading files have separate checks. Passwords require manual control. To revoke the chat permission after closing the browser, go to **Settings → Browser → Typing permissions by chat** and choose **Remove**. Existing site and session permissions stay separate.
   - On an approval card or under **Session permissions** in the live panel, choose **Allow actions for this session**. The assistant can click, type, press keys and submit forms on approved sites. Uploads, new destinations and detected sensitive actions still ask. A spoken Yes approves only the current action.
-  - Separately, let the approved page load resources such as styles, scripts and images from other sites. Those sites may receive data. This does not approve opening them directly. Turn either permission off in the panel or choose **Stop** to end the session.
+  - To let this page load content from other sites across chats, select the resource option on the opening card and check **Always allow site resources**. You can also choose it under **Session permissions** or when reviewing blocked sites. Other sites may receive data. This does not approve opening them directly.
+  - **Stop** ends session permissions. Remove a saved choice under **Settings → Browser → Site permissions**. Permission to open the site and permission for that site to load third-party content are separate.
 - **A Hosted Browser page is blank, looks unstyled or shows several errors before sign-in**
   - Choose **Allow site resources for session** to allow the current site’s dependencies together. Reload to retry blocked requests.
   - Under **Take control**, blocked scripts and styles appear above the page. **Allow & reload** grants the listed site access for this session and reopens the page. Check the domain first. Unsaved entries may be lost.
@@ -143,15 +158,19 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
 - **Manage permissions and saved logins in Settings → Browser**
   - **Allow site resources** lets an approved site load third-party content and send requests to other sites in future sessions. It does not grant access to the parent site. Web Policies and installed connector blocks remain in effect.
   - **Always allow access** permits pages and resources from an exact site in later supervised sessions. **Allow AI typing** separately permits filling ordinary fields across the site, including text from private chat context. Websites can read changes immediately. Submitting, uploading and sensitive entries have separate checks. Remove a permission to stop reusing it. Permanent choices in chat and voice mode require clicking the on-screen control.
-  - **Saved cookies** keeps site cookies in the encrypted vault across chats and browser restarts, including session cookies. An approved site may open signed in. Only cookies set inside Hosted Browser carry over. A site can expire your login or ask you to verify again.
-  - Sign out on the site or use **Clear cookies** for one site and its subdomains, or **Clear all cookies** for every site. If a browser is open, save your work before choosing **Stop and clear cookies**. Saved passwords and site permissions are managed separately.
+  - **Cookies and site data** keeps cookies, including session cookies, in the encrypted vault. Hosted Browser also saves local and session storage for approved HTTPS pages and restores it only on the same origin. This can keep you signed in across chats. Sites can expire a login or ask for verification.
+  - Sign out on the site or choose **Clear site data** for one site and its subdomains, or **Clear all site data** for every site. Save your work before choosing **Stop and clear site data**. Passwords and permissions are managed separately.
   - Under **Saved logins**, add a username and password for an exact HTTPS site, replace them with **Edit**, or choose **Delete**. Logins live in the encrypted vault. During **Take control**, focus the appropriate field, click the key icon, check the site and select **Fill username** or **Fill password**. You submit the sign-in yourself.
 - **Paste into Hosted Browser during sign-in**
   - Choose **Take control**, check the address, click the site's field and paste with Command+V or Ctrl+V. On a phone, tap the site's field, paste into the masked input below the page and tap **Insert**. The arrow also presses Enter.
   - Paste sends plain text to the focused field in the disposable browser. Never put passwords or codes in chat. If the view pauses while switching to a password manager, choose **Take control** again. Finish sign-in before choosing **Hand back**.
-- **Plugin unavailable in chat (Podcast, Standup Comedy, Music Generator, Visuals, Garmin Connect, Oura Ring, OpenBudget, Signal, Telegram, Computer Use & Fast-Forward, Hosted Browser):**
-  - *Why:* **Podcast** and **Visuals** are on by default, while **Standup Comedy**, **Music Generator**, **Garmin Connect**, **Oura Ring**, **OpenBudget**, **Signal**, **Telegram**, **Computer Use & Fast-Forward**, and **Hosted Browser** start off and require explicit opt-in or setup (for example adding your shared ElevenLabs API key once in **Settings → Voice** for **Standup Comedy** and **Music Generator** — neither uses local Kokoro voices, and **Music Generator** requires a paid ElevenLabs plan — signing in, adding a Garmin key, installing `agent-desktop`, granting macOS permissions, or verifying hardware virtualization and the browser VM image for **Hosted Browser**).
+- **Plugin unavailable in chat (Podcast, Standup Comedy, Music Generator, Visuals, Garmin Connect, Oura Ring, OpenBudget, Uber, Signal, Telegram, Computer Use & Fast-Forward, Hosted Browser):**
+  - *Why:* **Podcast** and **Visuals** are on by default, while **Standup Comedy**, **Music Generator**, **Garmin Connect**, **Oura Ring**, **OpenBudget**, **Uber**, **Signal**, **Telegram**, **Computer Use & Fast-Forward**, and **Hosted Browser** start off and require explicit opt-in or setup (for example adding your shared ElevenLabs API key once in **Settings → Voice** for **Standup Comedy** and **Music Generator** — neither uses local Kokoro voices, and **Music Generator** requires a paid ElevenLabs plan — signing in, adding a Garmin key, installing `agent-desktop`, granting macOS permissions, or verifying hardware virtualization and the browser VM image for **Hosted Browser**).
   - *How to fix:* Open **Skills & Plugins**, turn on the plugin, and open **Details**. For **Hosted Browser**, enabling the plugin automatically downloads verified Alpine/Chromium packages in the broker and assembles the Browser VM image inside an offline OS sandbox (no terminal commands required); open **Details** to view live setup progress, confirm hardware virtualization (`HVF` on Apple Silicon Mac or `/dev/kvm` on Linux/WSL 2), cancel/retry setup, or remove the image. The browser enforces **Web Policies** and installed connector protections. Choose **Take control** or **Stop** at any time. Session replay, WebSockets and downloads remain unavailable. For **Computer Use & Fast-Forward**, adding the plugin opens **Details** and automatically asks once on this computer to enable both **Computer Use** and **Fast-Forward** together (staying off if declined), then walks through the platform **Setup guide** (`agent-desktop` CLI verification across macOS, Windows, and Linux; macOS Accessibility, Input Monitoring, and Screen Recording permissions + **Show Unswitch.app**; Windows/Linux desktop session checks; and live **Test hotkey** verification).
+- **Requesting a ride with Uber**
+  - Add **Uber** under **Skills & Plugins**. Setup is automatic. Open **Details** and select **Sign in with Uber**. Finish within five minutes in the temporary window on the computer running Unswitch, even if you started on a phone. Never ask for passwords, codes, cookies or session keys in chat.
+  - Check the resolved pickup and destination, ride type, fare and payment method before approving an on-demand ride. An estimate or preview never dispatches a car. A request is still waiting for a driver until Uber reports a match.
+  - Cancellation requires separate approval. The fee may be unknown. If a request times out, check ride status in Uber before trying again to avoid a duplicate charge. Reservations, multiple stops, business profiles and scheduled tasks are unavailable.
 - **Connecting accounts or finding missing transactions and holdings with OpenBudget**
   - If **Needs setup** appears without sign-in controls after an update, reload the Unswitch tab and reopen **OpenBudget → Details**. You can keep the plugin installed.
   - Add **OpenBudget** under **Skills & Plugins** and open **Details → Link or manage accounts**. Link US banks, cards, brokerages or retirement accounts in OpenBudget. A subscription is required after the trial. Check [plans](https://www.openbudget.sh/pricing) for limits.

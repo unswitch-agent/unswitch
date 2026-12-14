@@ -40,6 +40,7 @@ import {
 import { DesktopAuthority, DesktopEscapeMonitor } from "./desktop-authority.ts";
 import type { HostPermissions, ObserverPermissions } from "./host-permissions.ts";
 import type { BrokerFrame } from "./protocol.ts";
+import { requireChildVolume } from "./child-volumes.ts";
 import { sanitizeSpawnProfile, type SpawnPolicyContext } from "./spawn-policy.ts";
 
 const ALLOWED_CHILD_SIGNALS = new Set<NodeJS.Signals>(["SIGTERM", "SIGINT", "SIGKILL"]);
@@ -373,16 +374,11 @@ export class BrokerSpawner {
     if (this.deps.winHostBridge?.connected) {
       await this.deps.winHostBridge.killAgentDesktop().catch(() => undefined);
     }
-    await Promise.all(
-      writers.map(
-        (child) =>
-          new Promise<void>((resolve) => {
-            if (child.exitCode !== null || child.signalCode !== null) return resolve();
-            child.once("close", () => resolve());
-            this.killChild(child, "SIGKILL");
-          }),
-      ),
-    );
+    await Promise.all(writers.map((child) => new Promise<void>((resolve) => {
+      if (child.exitCode !== null || child.signalCode !== null) return resolve();
+      child.once("close", () => resolve());
+      this.killChild(child, "SIGKILL");
+    })));
   }
 
   async eraseClaudeData(params: Record<string, unknown>): Promise<void> {
@@ -392,16 +388,12 @@ export class BrokerSpawner {
     }
     // Wait for writers before erasing transcripts or scratch directories. The broker never traverses CLI-controlled paths.
     const writers = [...this.claudeChildren].filter(([, session]) => id === undefined || session === id);
-    await Promise.all(
-      writers.map(
-        ([child]) =>
-          new Promise<void>((resolve) => {
-            if (child.exitCode !== null || child.signalCode !== null) return resolve();
-            child.once("close", () => resolve());
-            this.killChild(child, "SIGKILL");
-          }),
-      ),
-    );
+    await Promise.all(writers.map(([child]) => new Promise<void>((resolve) => {
+      if (child.exitCode !== null || child.signalCode !== null) return resolve();
+      child.once("close", () => resolve());
+      this.killChild(child, "SIGKILL");
+    })));
+    if (!requireChildVolume(this.deps.dataDir, "work", false)) return;
     const config = claudeConfigDir(this.deps.dataDir);
     if (fs.existsSync(config)) {
       brokerDirectory(config);
@@ -614,6 +606,7 @@ export class BrokerSpawner {
       case "claude-code": {
         // Always inside the Claude Code sandbox. A request cannot ask for anything else: the wire
         // type has no such field, and one sent anyway is never read.
+        requireChildVolume(this.deps.dataDir, "work");
         cwd = brokerDirectory(profile.workDir);
         if (profile.env.CLAUDE_CONFIG_DIR) brokerDirectory(profile.env.CLAUDE_CONFIG_DIR);
         const call = profile.invocation;
@@ -679,6 +672,7 @@ export class BrokerSpawner {
           }
           this.observerPromptTimes.push(now);
         }
+        requireChildVolume(this.deps.dataDir, "work");
         const dir = brokerDirectory(path.join(this.deps.dataDir, "child-work", "observer-code"));
         const resolved =
           profile.action === "status" ? { path: await findExistingObserverBinary(dir) } : await resolveObserverBinary(dir);
@@ -732,6 +726,7 @@ export class BrokerSpawner {
         break;
       }
       case "computer-use": {
+        if (!this.deps.winHostBridge?.connected) requireChildVolume(this.deps.dataDir, "work");
         desktop = await desktopAuthority.prepare(profile, signal);
         if (desktop.immediateResult !== undefined) {
           const childId = `ch_${randomBytes(8).toString("hex")}`;

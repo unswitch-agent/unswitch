@@ -1,6 +1,7 @@
 import { browserAddress } from "@shared/browser-navigation";
 import { Button, cn, IconButton, StatusPill, Switch } from "@/design/ui";
 import { useT } from "@/lib/i18n";
+import { useApp } from "@/lib/store";
 import type { SidePanelSlotProps } from "@/lib/pluginUi";
 import {
   ChevronDown,
@@ -43,6 +44,7 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
   const t = useT();
   const b = useBrowserPanel();
   const active = b.active;
+  const sites = useApp(s => s.settings.browserSitePermissions);
   if (!active) return null;
 
   if (b.minimized) {
@@ -70,7 +72,9 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
   const parent = browserAddress(active.currentUrl)?.origin;
   const canAllowResources = parent && active.approvedOrigins.includes(parent);
   const resourcesAllowed = !!parent && !!active.resourceOrigins?.includes(parent);
+  const resourcesSaved = !!sites?.some(site => site.origin === parent && site.permission === "resources");
   const savingPermission = b.pending.includes("permission");
+  const savingChatTyping = b.pending.includes("chatTyping");
   const pageAssetsBlocked = blocked.some((item) => item.resources.length > 0);
   const critical = blocked.some((item) => resourcePriority(item) < 2 && !item.hardDenied);
   const expanded = b.blockedOpen ?? ((isTakeover || isPaused) && critical);
@@ -219,7 +223,7 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
         />
       )}
 
-      <div ref={b.noticesRef} className="max-h-[32%] shrink-0 overflow-y-auto overscroll-contain [overflow-anchor:none] peer-data-[review=true]:hidden">
+      <div ref={b.noticesRef} className="min-h-0 max-h-[32%] overflow-y-auto overscroll-contain [overflow-anchor:none] peer-data-[review=true]:hidden">
         {(isPaused || b.reloadSuggested) && canReload && (
           <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-sunken/70 px-3 py-2 text-xs">
             <span className="min-w-32 flex-1 text-ink-2">{t(b.reloadSuggested ? "browser.blocked.retry" : "browser.panel.pauseHint")}</span>
@@ -232,9 +236,21 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
         <details key={active.scopeId} className="border-b border-line px-3 py-1.5 text-xs text-ink-2">
           <summary className="cursor-pointer font-medium text-ink">
             {t("browser.session.title")}
+            {b.chatTyping && <span className="ml-2 text-accent">{t("browser.chatTyping.on")}</span>}
             {active.sessionActions && <span className="ml-2 text-accent">{t("browser.session.actionsOn")}</span>}
             {resourcesAllowed && <span className="ml-2 text-accent">{t("browser.session.resourcesOn")}</span>}
           </summary>
+          {b.chatTyping !== undefined && (
+            <div className="mt-2 flex items-start justify-between gap-3">
+              <div className="min-w-0 [overflow-wrap:anywhere]">
+                <p className="font-medium text-ink">{t("browser.chatTyping.label")}</p>
+                <p>{t("browser.chatTyping.hint")}</p>
+                {savingChatTyping && <p role="status">{t("browser.chatTyping.saving")}</p>}
+              </div>
+              <Switch label={t("browser.chatTyping.label")} checked={b.chatTyping} disabled={savingChatTyping}
+                onChange={enabled => void b.setChatTyping(enabled)} />
+            </div>
+          )}
           <div className="mt-2 flex items-start justify-between gap-3">
             <div className="min-w-0">
               <p className="font-medium text-ink">{t("browser.session.actions")}</p>
@@ -251,6 +267,16 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
               </div>
               <Switch label={t("browser.session.resources", { site: parent })} checked={resourcesAllowed} disabled={savingPermission}
                 onChange={enabled => void b.setPermission("resources", enabled)} />
+            </div>
+          )}
+          {canAllowResources && (
+            <div className="mt-2 flex items-start justify-between gap-3 pb-1">
+              <div className="min-w-0 [overflow-wrap:anywhere]">
+                <p className="font-medium text-ink">{t("browser.site.alwaysResources")}</p>
+                <p>{t("browser.site.resourcesHint", { site: parent })}</p>
+              </div>
+              <Switch label={t("browser.site.alwaysResources")} checked={resourcesSaved} disabled={savingPermission}
+                onChange={enabled => void b.setPermission("savedResources", enabled)} />
             </div>
           )}
         </details>
@@ -289,9 +315,16 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
             </button>
             {canAllowResources && !resourcesAllowed && blocked.some(row => !row.hardDenied) && (
               <div className="mt-2 flex flex-wrap items-center gap-2">
-                <Button size="sm" disabled={savingPermission} onClick={() => void b.setPermission("resources", true)}>
+                <Button size="sm" className="h-auto! min-h-8 max-w-full py-1 whitespace-normal!" disabled={savingPermission}
+                  onClick={() => void b.setPermission("resources", true)}>
                   {t("browser.session.allowResources")}
                 </Button>
+                {!resourcesSaved && (
+                  <Button size="sm" className="h-auto! min-h-8 max-w-full py-1 whitespace-normal!" disabled={savingPermission}
+                    onClick={() => void b.setPermission("savedResources", true)}>
+                    {t("browser.site.alwaysResources")}
+                  </Button>
+                )}
                 <span className="min-w-32 flex-1 text-ink-2 [overflow-wrap:anywhere]">
                   <bdi>{parent}</bdi> · {t("browser.session.resourcesHint")}
                 </span>
@@ -338,7 +371,7 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
         )}
       </div>
 
-      <div className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden bg-bg p-2">
+      <div className="relative flex min-h-[20%] min-w-0 flex-1 items-center justify-center overflow-hidden bg-bg p-2 peer-data-[review=true]:min-h-0">
         <canvas
           ref={b.canvasRef}
           tabIndex={isTakeover ? 0 : -1}

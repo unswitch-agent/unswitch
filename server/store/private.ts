@@ -4,10 +4,10 @@ import {
   chmodSync,
   closeSync,
   constants,
-  existsSync,
   fchmodSync,
   fstatSync,
   fsyncSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -85,7 +85,7 @@ export function brokerDirectory(dir: string): string {
   return dir;
 }
 
-function syncPrivateDirectory(dir: string): void {
+export function syncPrivateDirectory(dir: string): void {
   if (process.platform === "win32") return;
   let fd: number | undefined;
   try {
@@ -112,7 +112,7 @@ export function recoverPermissionFile(file: string): void {
 }
 
 /** A crash at any point before the widened file is durable leaves the restrictive copy authoritative. */
-export function stagePermissionFile(file: string, restricted: string): (commit: boolean) => void {
+export function stagePermissionFile(file: string, restricted: string | Uint8Array): (commit: boolean) => void {
   const rollback = file + ".rollback";
   try { writePrivate(rollback, restricted); }
   catch (error) { recoverPermissionFile(file); throw error; }
@@ -136,17 +136,28 @@ export function stagePermissionFile(file: string, restricted: string): (commit: 
  * symlinks can never corrupt or hijack the target.
  */
 export function writePrivate(file: string, data: string | Uint8Array): void {
-  const payload = typeof data === "string" ? Buffer.from(data, "utf8") : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+  writePrivateChunks(file, [typeof data === "string" ? Buffer.from(data, "utf8") : data]);
+}
+
+/** Publish a completely written file only if its name is still unused, even under concurrent creation. */
+export function writePrivateExclusive(file: string, data: string | Uint8Array): void {
+  writePrivateChunks(file, [typeof data === "string" ? Buffer.from(data, "utf8") : data], true);
+}
+
+/** Encrypt large payloads incrementally without creating an unencrypted staging file. */
+export function writePrivateChunks(file: string, chunks: Iterable<Uint8Array>, exclusive = false): void {
   const tmp = `${file}.tmp-${process.pid}-${randomBytes(6).toString("hex")}`;
   const fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | O_NOFOLLOW, 0o600);
   let closed = false;
   let renamed = false;
   try {
-    let written = 0;
-    while (written < payload.byteLength) {
-      const n = writeSync(fd, payload, written, payload.byteLength - written, written);
-      if (n <= 0) throw new Error("Could not finish writing private file.");
-      written += n;
+    for (const payload of chunks) {
+      let written = 0;
+      while (written < payload.byteLength) {
+        const n = writeSync(fd, payload, written, payload.byteLength - written, null);
+        if (n <= 0) throw new Error("Could not finish writing private file.");
+        written += n;
+      }
     }
     try {
       fchmodSync(fd, 0o600);
@@ -163,7 +174,10 @@ export function writePrivate(file: string, data: string | Uint8Array): void {
     }
     closeSync(fd);
     closed = true;
-    renameSync(tmp, file);
+    if (exclusive) {
+      linkSync(tmp, file);
+      unlinkSync(tmp);
+    } else renameSync(tmp, file);
     renamed = true;
     syncPrivateDirectory(dirname(file));
   } finally {
@@ -182,41 +196,6 @@ export function writePrivate(file: string, data: string | Uint8Array): void {
       }
     }
   }
-}
-
-/**
- * Tightens what is already there. Folders made by an earlier version, or by a tool that used the
- * system default, are brought to 0700 and their files to 0600. Model files can be large and are
- * not secret, but they sit inside the private folder all the same.
- */
-export function tighten(root: string, depth = 4, skip?: string): void {
-  if (!existsSync(root)) return;
-  const visit = (dir: string, left: number) => {
-    try {
-      chmodSync(dir, 0o700);
-    } catch {
-      return;
-    }
-    if (left <= 0) return;
-    let names: string[] = [];
-    try {
-      names = readdirSync(dir);
-    } catch {
-      return;
-    }
-    for (const name of names) {
-      const path = join(dir, name);
-      if (path === skip) continue;
-      try {
-        const info = lstatSync(path);
-        if (info.isDirectory()) visit(path, left - 1);
-        else if (info.isFile() && (info.mode & 0o077) !== 0) chmodSync(path, 0o600);
-      } catch {
-        // A file that vanished or is not ours: skip it.
-      }
-    }
-  };
-  visit(root, depth);
 }
 
 /**
@@ -263,7 +242,7 @@ export function safeRmTree(target: string): void {
   try { rmSync(target, { recursive: true, force: true }); } catch { /* Best-effort cleanup. */ }
 }
 
-/** Lists non-symlink `runtime.log` and rotated `runtime.log.<n>` files for this installation. */
+/** Lists non-symlink status logs and legacy runtime logs, including rotations. */
 export function listRuntimeLogs(
   platform: NodeJS.Platform = process.platform,
   env: NodeJS.ProcessEnv = process.env,
@@ -285,10 +264,10 @@ export function listRuntimeLogs(
   const out: string[] = [];
   for (const entry of entries) {
     if (entry.isSymbolicLink() || !entry.isFile()) continue;
-    if (!/^runtime\.log(?:\.\d+)?$/.test(entry.name)) continue;
+    if (!/^(?:runtime|launcher)\.log(?:\.\d+)?$/.test(entry.name)) continue;
     const file = join(logDir, entry.name);
     // Skip already-empty runtime.log so reset doesn't report phantom pending cleanup.
-    if (entry.name === "runtime.log") {
+    if (entry.name.endsWith(".log")) {
       if (lstatSync(file).size === 0) continue;
     }
     out.push(file);
@@ -296,13 +275,13 @@ export function listRuntimeLogs(
   return out;
 }
 
-/** Truncates `runtime.log` and removes rotated `runtime.log.<n>` files without following symlinks. */
+/** Truncates current logs and removes rotated logs without following symlinks. */
 export function clearRuntimeLogs(): number {
   let cleared = 0;
   const files = listRuntimeLogs();
   for (const file of files) {
     try {
-      if (file.endsWith("/runtime.log") || file.endsWith("\\runtime.log")) {
+      if (file.endsWith(".log")) {
         const fd = openSync(file, constants.O_WRONLY | O_NOFOLLOW | (constants.O_NONBLOCK ?? 0));
         try {
           const stat = fstatSync(fd);
@@ -338,4 +317,17 @@ export function scrubLogMessage(err: unknown): string {
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 240);
+}
+
+export function sweepStaleChildDirs(dataDir: string): void {
+  const parent = join(dataDir, "child-work");
+  let entries: import("node:fs").Dirent[];
+  try { entries = readdirSync(parent, { withFileTypes: true }); } catch { return; }
+  for (const entry of entries) {
+    if (entry.isSymbolicLink()) continue;
+    const n = entry.name;
+    if (n.startsWith("turn-") || n.startsWith("vm-") || n.startsWith("browser-") || n === "claude-tmp") {
+      safeRmTree(join(parent, n));
+    }
+  }
 }

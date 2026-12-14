@@ -7,17 +7,15 @@ import { Hono } from "hono";
 import { MAX_EMAIL_ATTACHMENT_BYTES } from "../../shared/connector-files.ts";
 import { formatBytes, formatDuration } from "../../shared/format.ts";
 import type { BuiltInHarnessPlugin } from "../../server/core/plugins.ts";
-import { commitPluginSettings } from "../../server/core/plugins.ts";
 import { saveArtifact } from "../../server/core/tools.ts";
 import { BODY_CHARS, cut } from "../../server/connectors/review-card.ts";
 import { optionalJsonObject } from "../../server/routes/validation.ts";
 import { removeAllAudio, removeAudio } from "../../server/store/audio.ts";
-import { emit, LOCAL_USER, newId, user } from "../../server/store/db.ts";
+import { LOCAL_USER, newId } from "../../server/store/db.ts";
 import {
   clearElevenLabsCache,
-  elevenLabsEnrollment,
+  elevenLabsPluginDisclosure,
   hasElevenLabsKeyCached,
-  isElevenLabsDisclosureTrusted,
   syncElevenLabsStatusFromBroker,
   withElevenLabsEnrollment,
 } from "../../server/voice/elevenlabs.ts";
@@ -33,6 +31,7 @@ import {
   updateStandupSettings,
 } from "./settings.ts";
 
+const elevenLabs = elevenLabsPluginDisclosure("standup");
 const quote = (s: string | undefined) => (s && s.trim() ? `“${s.trim()}”` : "");
 const BCP47_RE = /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/;
 
@@ -63,8 +62,7 @@ function buildElevenLabsCard(args: Record<string, unknown>, defaultLocale: strin
     title,
     fullScript,
     card: {
-      kind: "share" as const,
-      app: "web" as const,
+      ...elevenLabs.card(),
       title: t("plugin.standup.send"),
       fields: [
         { label: t("plugin.audio.destination"), value: "ElevenLabs (api.elevenlabs.io)" },
@@ -75,8 +73,6 @@ function buildElevenLabsCard(args: Record<string, unknown>, defaultLocale: strin
       body: cut(fullScript, BODY_CHARS),
       details: fullScript,
       partial: fullScript.length > BODY_CHARS,
-      noAlways: false,
-      disclosureTrustTarget: { kind: "plugin" as const, pluginId: "standup", label: "ElevenLabs" },
     },
   };
 }
@@ -93,30 +89,12 @@ export const standupPlugin: BuiltInHarnessPlugin = {
   formattingGuidance: () =>
     '- For a standup comedy act or comedy routine, call load_skill("standup") first for script and delivery guidelines, then call create_standup.',
 
-  disclosure: {
-    isTrusted: (state, reviewedTarget) => {
-      const bucket = state.pluginSettings.standup;
-      const enrollment = reviewedTarget?.startsWith("elevenlabs:")
-        ? reviewedTarget.slice("elevenlabs:".length)
-        : undefined;
-      return isElevenLabsDisclosureTrusted(bucket, enrollment);
-    },
-    applyTrust: async (userId) => {
-      const enrollment = await elevenLabsEnrollment().catch(() => null);
-      if (!enrollment) return;
-      const bucket = user(userId).pluginSettings.standup;
-      if (bucket?.disclosurePolicy === "trust" && bucket.disclosureTrustEnrollment === enrollment) return;
-      commitPluginSettings(userId, "standup", {
-        disclosurePolicy: "trust",
-        disclosureTrustEnrollment: enrollment,
-      });
-      emit(userId, { type: "settings", settings: user(userId).settings });
-    },
-  },
+  disclosure: elevenLabs.hooks,
 
   tools: (pluginCtx) => [
     {
       name: "create_standup",
+      app: "standup",
       label: "Record standup comedy act",
       live: true,
       readsPrivateData: false,
@@ -137,7 +115,7 @@ export const standupPlugin: BuiltInHarnessPlugin = {
       }),
       running: (a) => `Recording ${quote(a.title) || "standup comedy act"}`,
       dispatchPolicyKey: () => standupDispatchPolicy(pluginCtx),
-      targetIdentity: async () => "elevenlabs:" + ((await elevenLabsEnrollment()) ?? "missing"),
+      targetIdentity: elevenLabs.targetIdentity,
       outboundDisclosure: (a) => {
         let built: ReturnType<typeof buildElevenLabsCard>;
         try {
@@ -152,9 +130,7 @@ export const standupPlugin: BuiltInHarnessPlugin = {
         };
       },
       review: (a, ctx) => {
-        const liveEnrollment = ctx.reviewedTarget?.startsWith("elevenlabs:")
-          ? ctx.reviewedTarget.slice("elevenlabs:".length)
-          : undefined;
+        const liveEnrollment = elevenLabs.enrollmentFor(ctx.reviewedTarget);
         if (!liveEnrollment || liveEnrollment === "missing") {
           return { outcome: "refuse", reason: missingKeyMessage() };
         }
@@ -168,9 +144,7 @@ export const standupPlugin: BuiltInHarnessPlugin = {
         }
       },
       run: async (a, ctx, signal) => {
-        const enrollment = ctx.reviewedTarget?.startsWith("elevenlabs:")
-          ? ctx.reviewedTarget.slice("elevenlabs:".length)
-          : undefined;
+        const enrollment = elevenLabs.enrollmentFor(ctx.reviewedTarget);
         if (!enrollment || enrollment === "missing") {
           throw new Error(missingKeyMessage());
         }

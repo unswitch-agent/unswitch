@@ -10,6 +10,8 @@ import {
   reviewBrowserType,
 } from "../plugins/browser/review.ts";
 import { browserInstructions } from "../plugins/browser/manifest.ts";
+import { browserTools } from "../plugins/browser/tools.ts";
+import { browserAddress } from "../shared/browser-navigation.ts";
 import { musicInstructions } from "../plugins/music/manifest.ts";
 import { podcastInstructions } from "../plugins/podcast/manifest.ts";
 import { standupInstructions } from "../plugins/standup/manifest.ts";
@@ -17,7 +19,10 @@ import { registerBuiltInPlugins } from "../plugins/index.ts";
 import type { BrowserElementRef, BrowserSessionSnapshot } from "../server/broker/browser-authority.ts";
 import type { ToolContext } from "../server/core/tools.ts";
 import { buildSystemPrompt } from "../server/engine/prompt.ts";
-import { LOCAL_USER, user } from "../server/store/db.ts";
+import { browserBridge } from "../plugins/browser/session-bridge.ts";
+import { browserChatTyping, changeBrowserChatTyping } from "../server/store/browser-sites.ts";
+import { deterministicDisclosureCheck, extractHighSignalTokens } from "../server/disclosure/precheck.ts";
+import { _reloadFromDiskForTest, LOCAL_USER, user } from "../server/store/db.ts";
 import { toolsFor } from "../server/tools/resolve.ts";
 
 function fakeCtx(overrides: Partial<ToolContext> = {}): ToolContext {
@@ -52,11 +57,60 @@ function makeRef(patch: Partial<BrowserElementRef> = {}): BrowserElementRef {
   };
 }
 
+function activeBrowser(): BrowserSessionSnapshot {
+  return {
+    scopeId: "scope_1",
+    chatId: "chat_browser_review",
+    controllerSessionId: "sess_1",
+    mode: "agent",
+    modeEpoch: 1,
+    docEpoch: 1,
+    pauseReason: null,
+    turnActive: true,
+    currentUrl: "https://portal.example.test/",
+    currentTitle: "Portal",
+    approvedOrigins: ["https://portal.example.test"],
+    blockedOrigins: [],
+    viewport: { width: 1280, height: 800 },
+    metrics: {
+      coldStartMs: 100,
+      sandboxVerified: true,
+      chromiumVersion: "136.0.0.0",
+      requestsAllowed: 0,
+      requestsDenied: 0,
+      requestsFailed: 0,
+      peakActiveWorkers: 0,
+      framesReceived: 0,
+      framesDropped: 0,
+      lastFrameAgeMs: 0,
+      lastInputLatencyMs: 0,
+      stopDurationMs: null,
+    },
+  };
+}
+
 describe("Hosted Browser review policy & scheduled lockout", () => {
   it("locks Hosted Browser off in scheduled tasks", () => {
     assert.equal(isScheduledCapabilityLocked("browser"), true);
     assert.equal(scheduledConnectorEnabled(undefined, "browser"), false);
     assert.equal(scheduledConnectorEnabled({ browser: true }, "browser"), false);
+  });
+
+  it("resolves a signed URL from this prompt before approval and preserves the route and escaped separators", () => {
+    const link = "https://portal.example.test/?loginToken=fixture%2Bopaque%3D#/form?id=demo&messageId=sample";
+    const escaped = link.replace("&", "\\&");
+    const ctx = fakeCtx({ userPromptUrls: ["http://127.0.0.1/", escaped] });
+    const open = browserTools().find(tool => tool.name === "browser_open")!;
+    const args = { url: "@prompt:2" };
+    assert.deepEqual(open.outboundDisclosure!(args, ctx)?.outgoing, { url: link });
+    const review = open.review!(args, ctx);
+    assert.equal(review.outcome, "ask");
+    if (review.outcome === "ask") assert.ok(JSON.stringify(review.request.fields).includes(link));
+    assert.equal(browserAddress(escaped)?.href, link);
+    assert.equal(browserAddress("https://portal.example.test\\&invalid.example/"), undefined);
+    for (const url of ["@prompt:0", "@prompt:1", "@prompt:3", "@prompt:2#different", "@mail:missing"]) {
+      assert.equal(open.review!({ url }, ctx).outcome, "refuse");
+    }
   });
 
   it("enforces Web Policy, connector protection, and SSRF literals on browser_open", () => {
@@ -93,35 +147,7 @@ describe("Hosted Browser review policy & scheduled lockout", () => {
         assert.deepEqual(ask.request.browserSite, { origin: "https://portal.example.test", permission: "access" });
       }
 
-      const active: BrowserSessionSnapshot = {
-        scopeId: "scope_1",
-        chatId: "chat_browser_review",
-        controllerSessionId: "sess_1",
-        mode: "agent",
-        modeEpoch: 1,
-        docEpoch: 1,
-        pauseReason: null,
-        turnActive: true,
-        currentUrl: "https://portal.example.test/",
-        currentTitle: "Portal",
-        approvedOrigins: ["https://portal.example.test"],
-        blockedOrigins: [],
-        viewport: { width: 1280, height: 800 },
-        metrics: {
-          coldStartMs: 100,
-          sandboxVerified: true,
-          chromiumVersion: "136.0.0.0",
-          requestsAllowed: 0,
-          requestsDenied: 0,
-          requestsFailed: 0,
-          peakActiveWorkers: 0,
-          framesReceived: 0,
-          framesDropped: 0,
-          lastFrameAgeMs: 0,
-          lastInputLatencyMs: 0,
-          stopDurationMs: null,
-        },
-      };
+      const active = activeBrowser();
       assert.equal(reviewBrowserOpen({ url: "https://portal.example.test/docs" }, fakeCtx(), active).outcome, "allow");
       const snap = { ...active, sessionActions: true };
       const url = active.currentUrl;
@@ -225,6 +251,56 @@ describe("Hosted Browser review policy & scheduled lockout", () => {
     }
   });
 
+  it("restores exact site grants after restart without repeating disclosure prompts for the approved origin", async () => {
+    const { _setBrokerClientForTest } = await import("../server/broker/client.ts");
+    const { _reloadFromDiskForTest } = await import("../server/store/db.ts");
+    const { changeBrowserSite, savedBrowserOrigins } = await import("../server/store/browser-sites.ts");
+    const { applyDisclosureReview } = await import("../server/disclosure/policy.ts");
+    const origin = "https://portal.example.test";
+    const access = { origin, permission: "access" as const };
+    const resources = { origin, permission: "resources" as const };
+    const ctx = fakeCtx({ privateDataRead: true });
+    const previous = _setBrokerClientForTest({ call: async (method: string) => {
+      assert.ok(["browser.rememberOrigin", "browser.updateResources", "browser.revokeOrigin"].includes(method));
+      return true;
+    } } as import("../server/broker/client.ts").BrokerClient);
+    try {
+      const first = reviewBrowserOpen({ url: origin }, ctx, undefined);
+      assert.equal(first.outcome, "ask");
+      const effect = { destination: origin, outgoing: { url: origin + "/" }, card: first.request };
+      await changeBrowserSite(LOCAL_USER, access, true);
+      _reloadFromDiskForTest();
+      assert.deepEqual(savedBrowserOrigins(LOCAL_USER), [origin]);
+      assert.deepEqual(savedBrowserOrigins(LOCAL_USER, "resources"), []);
+      const saved = reviewBrowserOpen({ url: origin }, ctx, undefined);
+      for (const risk of ["uncertain", "medium"] as const) {
+        assert.equal(applyDisclosureReview(saved, effect, risk, "en").outcome, "allow");
+      }
+      assert.equal(applyDisclosureReview(saved, effect, "high", "en").outcome, "ask");
+      for (const url of [origin + "/private", origin + "/?key=fixture", origin + "/#/questionnaire"]) {
+        const withData = reviewBrowserOpen({ url }, ctx, undefined);
+        assert.equal(withData.outcome, "allow");
+        assert.equal(applyDisclosureReview(withData, { ...effect, outgoing: { url } }, "uncertain", "en").outcome, "ask");
+      }
+      for (const url of ["http://portal.example.test", "https://other.portal.example.test"]) {
+        assert.equal(reviewBrowserOpen({ url }, ctx, undefined).outcome, "ask");
+      }
+      await changeBrowserSite(LOCAL_USER, resources, true);
+      await changeBrowserSite(LOCAL_USER, access, false);
+      _reloadFromDiskForTest();
+      assert.deepEqual(savedBrowserOrigins(LOCAL_USER), []);
+      assert.deepEqual(savedBrowserOrigins(LOCAL_USER, "resources"), [origin]);
+      const savedResourcesOnly = reviewBrowserOpen({ url: origin }, ctx, undefined);
+      assert.equal(savedResourcesOnly.outcome, "ask");
+      assert.equal(savedResourcesOnly.request.browserSession?.resources, undefined);
+      await changeBrowserSite(LOCAL_USER, resources, false);
+      _reloadFromDiskForTest();
+      assert.deepEqual(savedBrowserOrigins(LOCAL_USER, "resources"), []);
+    } finally {
+      _setBrokerClientForTest(previous);
+    }
+  });
+
   it("scopes saved AI typing to ordinary fields on one origin and keeps sensitive disclosures one-time", async () => {
     const { changeBrowserSite } = await import("../server/store/browser-sites.ts");
     const { applyDisclosureReview } = await import("../server/disclosure/policy.ts");
@@ -262,6 +338,118 @@ describe("Hosted Browser review policy & scheduled lockout", () => {
       await changeBrowserSite(LOCAL_USER, grant, false);
     }
     assert.equal(reviewBrowserType(args, ctx, field, origin).outcome, "ask");
+  });
+
+  it("checks typed content independently of private identifiers already in the address", async t => {
+    const snap = activeBrowser();
+    const ctx = fakeCtx();
+    const id = "fixture_246810";
+    snap.currentUrl += "invite?key=" + id + "#/questions";
+    const tokens = extractHighSignalTokens("Private invitation " + id);
+    const field = makeRef({ tag: "input", role: "textbox" });
+    browserBridge.updateSnapshot(snap);
+    browserBridge.cacheRefs(snap.scopeId, [field]);
+    t.after(() => browserBridge.updateSnapshot(null));
+    const type = browserTools().find(tool => tool.name === "browser_type")!;
+    const args = { ref: field.ref, text: "Garden tools" };
+    const effect = type.outboundDisclosure!(args, ctx)!;
+    const assess = (outgoing: unknown) => deterministicDisclosureCheck({ outgoing, intent: "", sources: ["gmail"] }, tokens);
+    assert.equal(assess({ ...args, url: snap.currentUrl }), "high");
+    assert.equal(effect.destination, snap.approvedOrigins[0]);
+    assert.deepEqual(effect.outgoing, { text: args.text });
+    assert.equal(assess(effect.outgoing), null);
+    assert.equal(assess(type.outboundDisclosure!({ ...args, text: id }, ctx)!.outgoing), "high");
+    assert.ok((await type.targetIdentity!(args, ctx)).includes(snap.currentUrl));
+    assert.equal(effect.card.browserSite?.permission, "typing", "disclosure-only reviews should offer ordinary typing");
+  });
+
+  it("persists ordinary typing across browsers on approved sites for only the selected chat", t => {
+    const ctx = fakeCtx({ privateDataRead: true });
+    const snap = activeBrowser();
+    const chat: Chat = { id: ctx.chatId, title: "Test form", projectId: null, createdAt: 1, updatedAt: 1, model: null,
+      pinned: false, memoryPaused: false, running: false, waiting: null, preview: "" };
+    user(LOCAL_USER).chats.push(chat);
+    t.after(() => {
+      const chats = user(LOCAL_USER).chats;
+      chats.splice(chats.findIndex(c => c.id === ctx.chatId), 1);
+    });
+    const field = makeRef({ tag: "textarea", role: "textbox" });
+    const args = { ref: field.ref, text: "First line\nSecond line" };
+    const review = (page: BrowserSessionSnapshot, context = ctx) => reviewBrowserType(args, context, field, page.currentUrl, page);
+    assert.equal(review(snap).outcome, "ask");
+    changeBrowserChatTyping(LOCAL_USER, ctx.chatId, true);
+    _reloadFromDiskForTest();
+    const reopened = { ...snap, scopeId: "scope_reopened", currentUrl: "https://forms.example.test/a",
+      approvedOrigins: ["https://forms.example.test"] };
+    assert.deepEqual(review(reopened), { outcome: "allow", browserTypingGranted: true });
+    assert.equal(review({ ...snap, mode: "paused" }).outcome, "ask");
+    assert.equal(review({ ...snap, approvedOrigins: [] }).outcome, "ask");
+    assert.equal(review({ ...snap, chatId: "elsewhere" }, { ...ctx, chatId: "elsewhere" }).outcome, "ask");
+    assert.equal(review(snap, { ...ctx, scheduled: true }).outcome, "ask");
+    assert.equal(reviewBrowserType(args, ctx, { ...field, isPassword: true }, snap.currentUrl, snap).outcome, "refuse");
+    assert.equal(reviewBrowserType(args, ctx, { ...field, formActionOrigin: "https://other.example.test" }, snap.currentUrl, snap).outcome, "ask");
+    assert.equal(reviewBrowserType({ ...args, pressEnter: true }, ctx, field, snap.currentUrl, snap).outcome, "ask");
+    assert.equal(reviewBrowserPress({ key: "Enter" }, ctx, snap.currentUrl, snap).outcome, "ask");
+    assert.equal(reviewBrowserOpen({ url: "https://new.example.test" }, ctx, snap).outcome, "ask");
+    changeBrowserChatTyping(LOCAL_USER, ctx.chatId, false);
+    _reloadFromDiskForTest();
+    assert.equal(review(reopened).outcome, "ask");
+    assert.throws(() => changeBrowserChatTyping(LOCAL_USER, "deleted", true), /unavailable/);
+  });
+
+  it("invalidates pending reviews and queued typing when the field or chat permission changes", async t => {
+    const { RunSession } = await import("../server/engine/session.ts");
+    const { _setBrokerClientForTest } = await import("../server/broker/client.ts");
+    registerBuiltInPlugins();
+    const snap = activeBrowser();
+    const field = makeRef({ tag: "input", role: "textbox" });
+    const state = user(LOCAL_USER);
+    const previous = state.enabledExtensions.browser;
+    state.enabledExtensions.browser = true;
+    const chat: Chat = { id: snap.chatId, title: "Test typing", projectId: null, createdAt: 1, updatedAt: 1,
+      model: null, pinned: false, memoryPaused: false, running: false, waiting: null, preview: "" };
+    state.chats.push(chat);
+    const before = _setBrokerClientForTest({ call: async (method: string) => {
+      if (method === "disclosure.assess") return "uncertain";
+      throw new Error("Unexpected dispatch " + method);
+    } } as import("../server/broker/client.ts").BrokerClient);
+    const run = new RunSession(LOCAL_USER, chat, { provider: "openai", id: "gpt-5", name: "GPT-5" }, browserTools());
+    t.after(() => {
+      run.stop();
+      browserBridge.updateSnapshot(null);
+      _setBrokerClientForTest(before);
+      state.chats.splice(state.chats.indexOf(chat), 1);
+      if (previous === undefined) delete state.enabledExtensions.browser;
+      else state.enabledExtensions.browser = previous;
+    });
+    browserBridge.updateSnapshot(snap);
+    browserBridge.cacheRefs(snap.scopeId, [field]);
+    const args = { ref: field.ref, text: "Peas" };
+    async function decide(id: string, changeField: boolean) {
+      const result = run.gate(id, "browser_type", args, AbortSignal.timeout(4000));
+      await new Promise(resolve => setImmediate(resolve));
+      const card = run.current.parts?.find(p => p.type === "approval" && p.status === "pending");
+      assert.ok(card?.type === "approval" && card.browserChatTyping);
+      if (changeField) browserBridge.cacheRefs(snap.scopeId, [{ ...field, name: "Replacement field" }]);
+      const decision = { decision: "approve" as const, partId: card.id, browserChatTyping: true as const };
+      assert.equal(run.decide(decision), false, "an omitted source cannot grant chat typing");
+      assert.ok(run.decide({ ...decision, via: "click" }));
+      return { card, outcome: await result };
+    }
+    assert.match((await decide("stale", true)).outcome ?? "", /changed/);
+    assert.equal(browserChatTyping(LOCAL_USER, chat.id).allowed, false);
+    const accepted = await decide("review", false);
+    assert.equal(accepted.outcome, null);
+    assert.equal(accepted.card.savedBrowserChatTyping, true);
+    assert.equal(accepted.card.savedConsent, false);
+    assert.equal(browserChatTyping(LOCAL_USER, chat.id).allowed, true);
+    assert.equal(await run.gate("queued", "browser_type", args, AbortSignal.timeout(4000)), null);
+    changeBrowserChatTyping(LOCAL_USER, chat.id, false);
+    changeBrowserChatTyping(LOCAL_USER, chat.id, true);
+    const blocked = await run.execute("queued", "browser_type", args);
+    assert.ok(blocked.isError);
+    assert.match(blocked.text, /permission or account changed/);
+    changeBrowserChatTyping(LOCAL_USER, chat.id, false);
   });
 
   it("exposes all browser_* tools when enabled and prioritizes Hosted Browser over Computer Use in prompts", async () => {

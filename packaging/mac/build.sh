@@ -123,7 +123,7 @@ guest_inputs="$("$NODE_BIN" --input-type=module -e '
 ')"
 runtime_assets=(
   packaging/browser-guest/browser-launcher.py packaging/browser-guest/browser-proxy-bridge.mjs
-  packaging/browser-guest/browser-worker.mjs packaging/browser-guest/THIRD_PARTY_NOTICES.txt
+  packaging/browser-guest/browser-worker.mjs packaging/browser-guest/browser-storage.mjs packaging/browser-guest/browser-snapshot.mjs packaging/browser-guest/THIRD_PARTY_NOTICES.txt
 )
 while IFS= read -r input; do
   runtime_assets+=("$input")

@@ -4,8 +4,10 @@ import type { BrowserNavigation } from "@shared/browser-navigation";
 import { apiFetch } from "@/lib/api";
 import { t } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
+import { setBrowserChatTyping, setBrowserSitePermission } from "@/lib/useBrowserLogins";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useBrowserView } from "./useBrowserView";
+import { createBrowserRenderer, type PaintedFrame } from "./browser-frames";
 import { createInputQueue, MAX_INSERT_LENGTH, textInputEvents, type InputEventItem } from "./takeover-input";
 
 export interface BrowserBlockedOriginView {
@@ -82,17 +84,6 @@ export interface BrowserStatusPayload {
   lastStopDurationMs: number | null;
   maxSessions: number;
   takeoverPending: { scopeId: string; chatId: string; reason: string } | null;
-}
-
-interface BrowserFrameMessage {
-  seq: number;
-  docEpoch: number;
-  modeEpoch: number;
-  capturedAt: number;
-  width: number;
-  height: number;
-  quality: number;
-  jpegBase64: string;
 }
 
 interface BrowserStoreState {
@@ -308,8 +299,8 @@ export function useBrowserPanel() {
   const busy = reloading || pending.includes("mode");
   const [blockedOpen, setBlockedOpen] = useState<boolean | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const latestFrameRef = useRef<BrowserFrameMessage | null>(null);
-  const lastFrameSeqRef = useRef(0);
+  const paintedFrameRef = useRef<PaintedFrame | null>(null);
+  const rendererRef = useRef<ReturnType<typeof createBrowserRenderer> | null>(null);
   const inputSeqRef = useRef(0);
   const queue = useRef<ReturnType<typeof createInputQueue> | null>(null);
   const textRef = useRef<HTMLInputElement | null>(null);
@@ -328,6 +319,7 @@ export function useBrowserPanel() {
   }, []);
 
   const active = state.active;
+  const chat = useApp(s => s.chats.find(c => c.id === active?.chatId && !c.scheduledTaskId && !c.todayRunId));
   const scopeId = active?.scopeId ?? null;
   const { ownsView, moveHere } = useBrowserView(scopeId);
   const viewId = ownsView ? scopeId : null;
@@ -349,10 +341,15 @@ export function useBrowserPanel() {
     if (pauseEpoch !== null) cancelCommands();
   }, [pauseEpoch, cancelCommands]);
   useLayoutEffect(() => {
-    lastFrameSeqRef.current = 0;
     retryCount.current = 0;
     return cancelCommands;
   }, [viewId, cancelCommands]);
+
+  // A hidden window releases its stream and canvas, but the same session may
+  // reclaim them. Keep at most one frame in memory until the session changes.
+  useLayoutEffect(() => () => {
+    paintedFrameRef.current = null;
+  }, [scopeId]);
 
   useLayoutEffect(() => {
     if (active?.filePicker?.id && noticesRef.current) noticesRef.current.scrollTop = 0;
@@ -397,43 +394,11 @@ export function useBrowserPanel() {
       idle = window.setTimeout(disconnected, ms);
     };
     watch(12_000);
-    let activeDraw = false;
-    let queuedFrame: BrowserFrameMessage | null = null;
-
-    const drawFrame = async (frame: BrowserFrameMessage) => {
-      latestFrameRef.current = frame;
-      lastFrameSeqRef.current = Math.max(lastFrameSeqRef.current, frame.seq);
-      queuedFrame = frame;
-      if (activeDraw) return;
-      activeDraw = true;
-      try {
-        while (queuedFrame && !abort.signal.aborted) {
-          const next = queuedFrame;
-          queuedFrame = null;
-          const canvas = canvasRef.current;
-          if (!canvas) continue;
-          const bin = atob(next.jpegBase64);
-          const bytes = new Uint8Array(bin.length);
-          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-          const blob = new Blob([bytes], { type: "image/jpeg" });
-          const bitmap = await createImageBitmap(blob);
-          try {
-            if (canvas.width !== next.width || canvas.height !== next.height) {
-              canvas.width = next.width;
-              canvas.height = next.height;
-            }
-            const ctx = canvas.getContext("2d");
-            ctx?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-          } finally {
-            bitmap.close();
-          }
-        }
-      } catch {
-        // Ignore transient decode error; next frame replaces it.
-      } finally {
-        activeDraw = false;
-      }
-    };
+    const renderer = createBrowserRenderer(
+      () => current() ? storeState.active : null,
+      () => canvasRef.current,
+      paintedFrameRef,
+    );
 
     const runStream = async () => {
       try {
@@ -464,15 +429,18 @@ export function useBrowserPanel() {
                 active: snap,
                 takeoverPending: (parsed.takeoverPending as BrowserStoreState["takeoverPending"]) ?? null,
               });
+              // Restore local pixels only after the paired stream confirms the session.
+              if (!rendererRef.current) {
+                rendererRef.current = renderer;
+                renderer.restore();
+              }
             } else if (currentEvent === "frame" && typeof parsed.jpegBase64 === "string") {
-              void drawFrame({
+              renderer.receive({
                 seq: Number(parsed.seq) || 0,
                 docEpoch: Number(parsed.docEpoch) || 0,
                 modeEpoch: Number(parsed.modeEpoch) || 0,
-                capturedAt: Number(parsed.capturedAt) || Date.now(),
                 width: Number(parsed.width) || 1280,
                 height: Number(parsed.height) || 800,
-                quality: Number(parsed.quality) || 60,
                 jpegBase64: parsed.jpegBase64,
               });
             } else if (currentEvent === "stopped") {
@@ -515,12 +483,14 @@ export function useBrowserPanel() {
     // Only the window showing this stream may renew presence. Never accumulate
     // outstanding heartbeats behind a stalled stream or another window's requests.
     let sending = false;
-    const heartbeat = async () => {
+    const heartbeat = async (refresh = false) => {
       if (!current() || sending || document.visibilityState === "hidden") return;
       sending = true;
       try {
+        const lastFrameSeq = renderer.lastFrameSeq();
+        const requestFrame = rendererRef.current === renderer && !storeState.minimized && (refresh || !lastFrameSeq);
         const snap = await postBrowserJson<BrowserSessionView>("/heartbeat", {
-          scopeId, visible: true, lastFrameSeq: lastFrameSeqRef.current,
+          scopeId, visible: true, lastFrameSeq, ...(requestFrame ? { requestFrame } : {}),
         }, signal);
         if (current()) setStore({ active: snap });
       } catch {
@@ -529,56 +499,52 @@ export function useBrowserPanel() {
         sending = false;
       }
     };
-    const onHide = () => {
-      if (document.visibilityState === "hidden" && current()) {
-        void postBrowserJson("/heartbeat", { scopeId, visible: false }).catch(() => {});
-      }
+    // A covered window can lose its canvas backing store without changing
+    // visibility or reconnecting. Focus must repaint even on a static site.
+    const onReturn = () => {
+      if (!current() || document.visibilityState === "hidden" || storeState.minimized) return;
+      rendererRef.current?.restore();
+      void heartbeat(true);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState !== "hidden") return onReturn();
+      if (current()) void postBrowserJson("/heartbeat", { scopeId, visible: false }).catch(() => {});
     };
     void runStream();
     void heartbeat();
+    const recovery = window.setTimeout(() => {
+      if (!renderer.lastFrameSeq() && !storeState.minimized) void heartbeat();
+    }, 1_500);
     const timer = window.setInterval(heartbeat, 6_000);
-    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("focus", onReturn);
+    window.addEventListener("pageshow", onReturn);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       abort.abort();
       window.clearTimeout(idle);
       window.clearTimeout(retry);
+      window.clearTimeout(recovery);
       window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onHide);
-      latestFrameRef.current = null;
+      window.removeEventListener("focus", onReturn);
+      window.removeEventListener("pageshow", onReturn);
+      document.removeEventListener("visibilitychange", onVisibility);
+      rendererRef.current = null;
     };
   }, [viewId, connection]);
 
-  // Redraw latest cached frame after restoring from minimized state so the viewport is never blank.
   useEffect(() => {
-    if (state.minimized || !scopeId) return;
-    const frame = latestFrameRef.current;
+    rendererRef.current?.advance();
+  }, [docEpoch, modeEpoch]);
+
+  // Manual minimization keeps the stream but replaces its canvas.
+  useEffect(() => {
     const canvas = canvasRef.current;
-    if (!frame || !canvas) return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const bin = atob(frame.jpegBase64);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
-        try {
-          if (cancelled) return;
-          if (canvas.width !== frame.width || canvas.height !== frame.height) {
-            canvas.width = frame.width;
-            canvas.height = frame.height;
-          }
-          canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-        } finally {
-          bitmap.close();
-        }
-      } catch {
-        // Ignore decode failure; next live frame replaces it.
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [state.minimized, scopeId]);
+    if (!canvas || state.minimized || !viewId) return;
+    const restore = () => rendererRef.current?.restore();
+    restore();
+    canvas.addEventListener("contextrestored", restore);
+    return () => canvas.removeEventListener("contextrestored", restore);
+  }, [state.minimized, viewId]);
 
   // Priority Escape key handler when panel is open and no dialog is focused.
   useEffect(() => {
@@ -625,6 +591,7 @@ export function useBrowserPanel() {
     } catch (error) {
       if (controller.signal.aborted || storeState.active?.scopeId !== viewId) return;
       const message = error instanceof Error && error.name === "TimeoutError" ? t("browser.action.timeout") :
+        key === "chatTyping" ? t("browser.chatTyping.error") :
         key === "navigate" ? t("browser.navigation.failed") : key === "reload" ? t("browser.action.reloadFailed") :
           error instanceof Error ? error.message : t("errors.requestFailed");
       useApp.getState().toast(message, "bad");
@@ -647,14 +614,30 @@ export function useBrowserPanel() {
     apply(signal, await postBrowserJson<BrowserSessionView>("/takeover", { scopeId, mode: nextMode }, signal));
   });
 
-  const setPermission = (kind: "actions" | "resources", enabled: boolean) => runCommand("permission", async signal => {
+  const setChatTyping = (enabled: boolean) => runCommand("chatTyping", async signal => {
+    if (!chat || chat.id !== storeState.active?.chatId) return;
+    await setBrowserChatTyping(chat, enabled, signal);
+  });
+
+  const setPermission = (kind: "actions" | "resources" | "savedResources", enabled: boolean) => runCommand("permission", async signal => {
     if (!active) return;
-    const origin = kind === "resources" ? new URL(active.currentUrl).origin : "";
-    const updated = await postBrowserJson<BrowserSessionView>("/session-permission", {
-      scopeId, origin, revision: active.permissionRevision ?? 0, kind, enabled,
-    }, signal);
-    apply(signal, updated);
-    if (kind === "resources") {
+    const origin = kind === "actions" ? "" : new URL(active.currentUrl).origin;
+    if (kind === "savedResources") {
+      const current = storeState.active;
+      if (!current || current.docEpoch !== docEpoch || current.currentUrl !== active.currentUrl ||
+          !current.approvedOrigins.includes(origin) || current.permissionRevision !== active.permissionRevision) {
+        throw new Error(t("browser.site.error"));
+      }
+      await setBrowserSitePermission({ origin, permission: "resources" }, enabled, AbortSignal.any([signal, AbortSignal.timeout(12_000)]));
+      void fetchBrowserStatus().catch(() => {});
+    } else {
+      const updated = await postBrowserJson<BrowserSessionView>("/session-permission", {
+        scopeId, origin, revision: active.permissionRevision ?? 0, kind, enabled,
+      }, signal);
+      apply(signal, updated);
+    }
+    if (kind !== "actions" && storeState.active?.docEpoch === docEpoch) {
+      if (enabled && active.resourceOrigins?.includes(origin)) return;
       setReloadTarget(enabled ? { scopeId: active.scopeId, docEpoch } : null);
       if (enabled) setBlockedOpen(false);
       if (noticesRef.current) noticesRef.current.scrollTop = 0;
@@ -741,6 +724,8 @@ export function useBrowserPanel() {
     canvasRef,
     queueInput,
     setMode,
+    chatTyping: chat ? chat.browserTypingAllowed === true : undefined,
+    setChatTyping,
     setPermission,
     approveOrigin,
     stop,

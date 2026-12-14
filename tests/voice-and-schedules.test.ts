@@ -1163,6 +1163,7 @@ it("reports contextual timeout stages, maps folder pin waits, survives startup b
                   kind: "write",
                   app: "notes",
                   title: "Save morning digest note",
+                  noAlways: true, oneTimeReason: "sensitive-file-write",
                   account: "Fixture account",
                   fields: [{ label: "Notebook", value: "Morning digest" }],
                 },

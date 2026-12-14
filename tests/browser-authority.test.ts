@@ -8,6 +8,7 @@ import { PassThrough } from "node:stream";
 import { afterEach, describe, it } from "node:test";
 import { dispatchBrowserRpc } from "../server/broker/rpc/browser.ts";
 import { BrowserAuthority } from "../server/broker/browser-authority.ts";
+import { BrowserPermissions } from "../server/broker/browser-permissions.ts";
 import { validateParsedProxyRequest } from "../server/broker/browser-egress-gate.ts";
 import { DirectAccounts } from "../server/broker/direct-accounts.ts";
 import { BrokerWebPolicyOwner } from "../server/broker/web-policy-owner.ts";
@@ -34,6 +35,7 @@ interface FakeBrowserRig {
   proxyIn: PassThrough;
   guestCommands: Record<string, unknown>[];
   cookieSnapshot: unknown;
+  storageSnapshot: unknown;
   rejectRestore?: boolean;
   proxyReplies: Record<string, unknown>[];
   killed: boolean;
@@ -89,6 +91,7 @@ function createFakeRig(opts: { sandboxVerified?: boolean; chromiumMajor?: number
     proxyIn,
     guestCommands: [],
     cookieSnapshot: [],
+    storageSnapshot: [],
     proxyReplies: [],
     killed: false,
     sendGuest: (frame) => guestOut.write(encodeJsonLine(frame)),
@@ -130,7 +133,7 @@ function createFakeRig(opts: { sandboxVerified?: boolean; chromiumMajor?: number
       if (rig.killed) return;
       if (cmd.op === "cookie_checkpoint" || cmd.op === "restore_cookies") {
         rig.sendGuest({ op: "reply", id: cmd.id, ok: cmd.op === "cookie_checkpoint" || !rig.rejectRestore,
-          result: cmd.op === "cookie_checkpoint" ? rig.cookieSnapshot : true });
+          result: cmd.op === "cookie_checkpoint" ? { cookies: rig.cookieSnapshot, storage: rig.storageSnapshot } : true });
       } else if (cmd.op === "open") {
         rig.sendGuest({ op: "reply", id: cmd.id, ok: true, result: { url: cmd.url, title: "Test Portal", docEpoch: 2 } });
       } else if (cmd.op === "snapshot") {
@@ -184,6 +187,7 @@ function createFakeRig(opts: { sandboxVerified?: boolean; chromiumMajor?: number
 
 function makeAuthority(opts: {
   rigOpts?: Parameters<typeof createFakeRig>[0];
+  onImageCheck?: () => void;
   presenceTtlMs?: number;
   maxBandwidthBps?: number;
   dispatch?: (url: string) => Promise<BrowserReply>;
@@ -205,6 +209,11 @@ function makeAuthority(opts: {
   const dispatched: string[] = [];
   const authority = new BrowserAuthority(tmpDir, webPolicy, vault, {
     launchGuest: fake.launchGuest,
+    getImageStatus: () => {
+      opts.onImageCheck?.();
+      return { installed: true, ready: true, disabled: false, imageDir: null,
+        hardwareAccel: { available: true, engine: "hvf" } };
+    },
     spawnProxyWorker: fake.spawnProxyWorker,
     presenceTtlMs: opts.presenceTtlMs ?? 15_000,
     maxBandwidthBps: opts.maxBandwidthBps ?? 1_500_000,
@@ -225,6 +234,7 @@ function makeAuthority(opts: {
 }
 
 const cookieKey = "hosted-browser:cookies:v1";
+const storageKey = "hosted-browser:storage:v1";
 const sessionCookie = {
   name: "demo", value: "synthetic-session-marker", expires: -1, secure: true, path: "/account",
   httpOnly: true, sameSite: "Lax", domain: "portal.example.test",
@@ -232,6 +242,72 @@ const sessionCookie = {
 
 describe("Hosted Browser vault", () => {
   const begin = { chatId: "chat_fixture", initialOrigin: "https://portal.example.test" };
+  const storage = { origin: begin.initialOrigin, local: [["device", "synthetic-device"]], session: [["login", "synthetic-login"]] };
+
+  it("reports the launch image on focus and during startup without repeated disk verification", async () => {
+    let checks = 0;
+    const { authority } = makeAuthority({ onImageCheck: () => { checks++; } });
+    const pending = authority.begin(begin);
+    assert.equal(authority.status().install.state, "ready");
+    await pending;
+    for (let i = 0; i < 10; i++) assert.equal(authority.status().image.ready, true);
+    assert.equal(checks, 1);
+    await authority.stop();
+    assert.equal(authority.status().active, null);
+    assert.equal(checks, 2, "one fresh check for the idle status and installer display together");
+    await authority.begin(begin);
+    assert.equal(checks, 3, "a new launch always rechecks its image");
+  });
+
+  it("saves first-party Web Storage encrypted and lists and clears sites even without cookies", async () => {
+    const { authority, rig, vault, tmpDir } = makeAuthority();
+    const other = { ...storage, origin: "https://outside.example.org" };
+    vault.writeBlob(storageKey, [other]);
+    await authority.begin({ ...begin, savedResources: [begin.initialOrigin] });
+    rig.storageSnapshot = [storage, { ...storage, origin: "https://assets.example.test" }, { ...other, local: [] }];
+    await authority.stop();
+    assert.ok(!fs.readFileSync(path.join(tmpDir, "broker-private", "vault.enc")).includes("synthetic-login"));
+    const reopened = new EncryptedVaultStore(tmpDir, { requireOsKeyring: false }).markBrokerOwned();
+    assert.deepEqual(reopened.readBlob(storageKey), [other, storage]);
+    assert.deepEqual(authority.cookieSettings(), { sites: ["example.org", "example.test"], scopeId: null });
+    authority.clearCookies("example.test");
+    assert.deepEqual(vault.readBlob(storageKey), [other]);
+    authority.clearCookies(null);
+    assert.equal(vault.readBlob(storageKey), undefined);
+  });
+
+  it("restores Web Storage once per approved HTTPS origin and preserves deletion across reapproval", async () => {
+    const { authority, rig, vault } = makeAuthority();
+    const sibling = { ...storage, origin: "https://accounts.example.test" };
+    vault.writeBlob(storageKey, [storage, sibling]);
+    const { scopeId } = await authority.begin({ ...begin, initialOrigin: "http://portal.example.test" });
+    const restored = () => rig.guestCommands.filter(cmd => cmd.op === "restore_cookies").map(cmd => cmd.storage);
+    assert.deepEqual(restored(), []);
+    authority.approveOrigin({ scopeId, origin: storage.origin });
+    await authority.runAgentAction({ scopeId, action: { op: "open", url: storage.origin } });
+    assert.deepEqual(restored(), [[storage]]);
+    assert.ok(!JSON.stringify(authority.status()).includes("synthetic-login"));
+    authority.updateSavedOrigin(storage.origin, false);
+    authority.updateSavedOrigin(storage.origin, true);
+    assert.deepEqual(restored(), [[storage]]);
+    rig.storageSnapshot = [{ origin: storage.origin, local: [], session: [] }];
+    await authority.stop();
+    assert.deepEqual(vault.readBlob(storageKey), [sibling]);
+  });
+
+  it("missing, damaged, oversized or revoked Web Storage cannot erase a login or resurrect one after reset", async () => {
+    for (const snapshot of [[], null, [{ ...storage, session: [[1, "bad"]] }],
+      [{ ...storage, session: [["key", "x".repeat(1024 * 1024)]] }], "revoke", "reset"]) {
+      const { authority, rig, vault } = makeAuthority();
+      vault.writeBlob(storageKey, [storage]);
+      await authority.begin(begin);
+      if (snapshot === "reset") vault.clearKeepKeysState();
+      if (snapshot === "revoke") authority.updateSavedOrigin(storage.origin, false);
+      rig.storageSnapshot = typeof snapshot === "string" ? [{ ...storage, session: [] }] : snapshot;
+      await authority.stop();
+      assert.deepEqual(vault.readBlob(storageKey), snapshot === "reset" ? undefined : [storage]);
+    }
+  });
 
   it("saves accepted session cookies encrypted, filters unrelated origins and survives vault reopen", async () => {
     const { authority, rig, vault, tmpDir } = makeAuthority();
@@ -306,6 +382,15 @@ describe("Hosted Browser vault", () => {
 });
 
 describe("BrowserAuthority security invariants (Gate 1)", () => {
+  it("preserves complete multi-cookie login headers and rejects oversized credentials", () => {
+    const host = "portal.example.test";
+    const request = { id: 1, scheme: "https", tunnelHost: host, tunnelPort: 443, tlsServerName: host, authorityHost: host,
+      method: "GET", url: "https://" + host + "/" };
+    const cookie = [0, 1, 2].map(n => "chunk" + n + "=" + "x".repeat(3000)).join("; ");
+    assert.equal(validateParsedProxyRequest({ ...request, headers: { cookie } })?.headers.cookie, cookie);
+    assert.equal(validateParsedProxyRequest({ ...request, headers: { cookie: cookie.repeat(2) } }), null);
+  });
+
   it("validates strict agreement across tunnelHost, tlsServerName, authorityHost, and URL", () => {
     assert.ok(
       validateParsedProxyRequest({
@@ -391,6 +476,194 @@ describe("BrowserAuthority security invariants (Gate 1)", () => {
     await authority.stop();
   });
 
+  it("remembers resource consent from the opening card across fresh scopes, without granting session actions", async () => {
+    const { registerBuiltInPlugins } = await import("../plugins/index.ts");
+    const { browserTools } = await import("../plugins/browser/tools.ts");
+    const { browserBridge } = await import("../plugins/browser/session-bridge.ts");
+    const { RunSession } = await import("../server/engine/session.ts");
+    const { _setBrokerClientForTest } = await import("../server/broker/client.ts");
+    const { _reloadFromDiskForTest, LOCAL_USER, user } = await import("../server/store/db.ts");
+    registerBuiltInPlugins();
+    let { authority } = makeAuthority();
+    const previous = _setBrokerClientForTest({ call: async (method: string, params: Record<string, unknown>) => {
+      if (method === "disclosure.assess") return "uncertain";
+      const result = await dispatchBrowserRpc(authority, method, params, { abort: new AbortController(), emitEvent: () => {} });
+      if (!result.handled) throw new Error("Unexpected call: " + method);
+      return result.result;
+    } } as import("../server/broker/client.ts").BrokerClient);
+    cleanups.push(() => { browserBridge.updateSnapshot(null); _setBrokerClientForTest(previous); });
+    const origin = "https://portal.example.test";
+    const start = (id: string) => {
+      const state = user(LOCAL_USER);
+      state.enabledExtensions.browser = true;
+      const chat = { id, title: "Review browser", projectId: null, createdAt: 1, updatedAt: 1, model: null, pinned: false,
+        memoryPaused: false, running: false, waiting: null, preview: "" };
+      state.chats.push(chat);
+      return new RunSession(LOCAL_USER, chat, { provider: "openai", id: "gpt-5", name: "GPT-5" }, browserTools());
+    };
+    const session = start("chat_first");
+    const open = session.callTool("first", "browser_open", { url: origin });
+    await new Promise(resolve => setImmediate(resolve));
+    const card = session.current.parts?.find(p => p.type === "approval");
+    assert.ok(card?.type === "approval" && card.browserSession?.resources);
+    const choice = { partId: card.id, decision: "approve" as const, rememberBrowserResources: true as const };
+    assert.equal(session.decide({ ...choice, via: "click" }), false);
+    assert.equal(session.decide({ ...choice, via: "voice", browserSession: { resources: true } }), false);
+    assert.ok(session.decide({ ...choice, via: "click", always: true, browserSession: { resources: true, actions: true } }));
+    const first = await open;
+    assert.equal(first.isError, false, first.text);
+    assert.equal(authority.status().active?.sessionActions, true);
+    session.stop();
+    await browserBridge.stopAll();
+    _reloadFromDiskForTest();
+    authority = makeAuthority().authority;
+    const next = start("chat_next");
+    const second = next.callTool("second", "browser_open", { url: origin });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(!next.current.parts?.some(p => p.type === "approval"), "the saved site should not prompt again");
+    const result = await second;
+    assert.equal(result.isError, false, result.text);
+    assert.deepEqual(authority.status().active?.resourceOrigins, [origin]);
+    assert.equal(authority.status().active?.sessionActions, false);
+    next.stop();
+    await browserBridge.stopAll();
+  });
+
+  it("retries a page with saved resources without stale prompts, session conflicts or earlier page grants", async () => {
+    const origin = "https://portal.example.test";
+    const cdn = "assets.example.test";
+    const assetUrl = "https://" + cdn + "/app.js";
+    const { authority, rig } = makeAuthority();
+    const { scopeId } = await authority.begin({
+      chatId: "chat_saved_page", initialOrigin: origin,
+      grant: { scopeId: null, origin, revision: 0, choice: { resources: true, actions: true } },
+    });
+    const open = () => authority.runAgentAction({ scopeId, action: { op: "open", url: origin + "/sign-in" }, sessionRevision: 2 });
+    const request = () => rig.sendProxyRequest({
+      scheme: "https", tunnelHost: cdn, tunnelPort: 443, tlsServerName: cdn, authorityHost: cdn,
+      method: "GET", url: assetUrl, headers: { "sec-fetch-dest": "script" },
+    });
+    const note = () => rig.sendGuest({ op: "page_resource", parent: origin, method: "GET", url: assetUrl });
+    authority.updateSavedResources(origin, true);
+    await open();
+    assert.equal((await request()).status, 403);
+    assert.equal(authority.status().active?.blockedOrigins.length, 1);
+    note();
+    await open();
+    assert.deepEqual(authority.status().active?.blockedOrigins, []);
+    assert.equal((await request()).status, 403, "a previous document’s resource must not authorize a new request");
+    await open();
+    note();
+    assert.equal((await request()).status, 200);
+    assert.deepEqual(authority.status().active?.blockedOrigins, []);
+    await authority.stop();
+  });
+
+  it("waits for a delayed frame signal without accepting a late or revoked one", async t => {
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+    const parent = "https://portal.example.test";
+    const page = { currentUrl: parent, approvedOrigins: new Set([parent]), stopped: false };
+    const permissions = new BrowserPermissions([parent]);
+    const req = { method: "GET", url: "https://assets.example.test/script.js", headers: { "sec-fetch-dest": "script" } };
+    const pending = permissions.match(page, req);
+    t.mock.timers.tick(600);
+    permissions.note(page, { parent, ...req });
+    const authorized = await pending;
+    assert.equal(authorized?.live(), true);
+    const next = permissions.match(page, req);
+    t.mock.timers.tick(1_100);
+    assert.equal(await next, undefined);
+    permissions.update("resources", parent, false);
+    assert.equal(authorized?.live(), false);
+    permissions.note(page, { parent, ...req });
+    assert.equal(await permissions.match(page, req), undefined);
+  });
+
+  it("keeps an approved SPA's fetch through history edits and nested-frame CORS without trusting those hosts", async () => {
+    const parent = "https://portal.example.test";
+    const frame = "https://signin.example.test";
+    const { authority, rig } = makeAuthority();
+    const { scopeId } = await authority.begin({ chatId: "chat_spa", initialOrigin: parent, savedResources: [parent] });
+    const url = "https://api.example.test/redeem";
+    const resource = (source = parent) => rig.sendGuest({ op: "page_resource", parent, source, method: "POST", url });
+    const request = (origin: string, method: "POST" | "OPTIONS", dest = "empty") => rig.sendProxyRequest({
+      scheme: "https", tunnelHost: "api.example.test", tunnelPort: 443, tlsServerName: "api.example.test", authorityHost: "api.example.test",
+      method, url, headers: { origin, "sec-fetch-dest": dest, ...(method === "OPTIONS" ? { "access-control-request-method": "POST" } : {}) },
+    });
+    rig.sendGuest({ op: "page_navigation", origin: parent });
+    const early = request(parent, "OPTIONS");
+    await new Promise(resolve => setImmediate(resolve));
+    rig.sendGuest({ op: "state", url: parent + "/?fixture=demo#/survey", docEpoch: 2 });
+    resource();
+    assert.equal((await early).status, 200);
+    rig.sendGuest({ op: "state", url: parent + "/welcome#/survey", docEpoch: 3 });
+    assert.equal((await request(parent, "POST")).status, 200);
+    resource(frame);
+    assert.equal((await request(frame, "OPTIONS")).status, 200);
+    // A snapshot also reports the page's latest URL, independent of state events.
+    await authority.runAgentAction({ scopeId, action: { op: "snapshot" } });
+    assert.equal((await request(frame, "POST")).status, 200);
+    assert.deepEqual(authority.status().active?.approvedOrigins, [parent]);
+    assert.deepEqual(authority.status().active?.blockedOrigins, []);
+    resource(frame);
+    assert.equal((await request(frame, "POST", "document")).status, 403);
+    const stale = request(parent, "POST");
+    await new Promise(resolve => setImmediate(resolve));
+    rig.sendGuest({ op: "page_navigation", origin: parent });
+    rig.sendGuest({ op: "state", url: parent + "/new", docEpoch: 4 });
+    assert.equal((await stale).status, 403);
+    assert.deepEqual(authority.status().active?.blockedOrigins, [], "a stale dependency cannot prompt on the next document");
+    resource(frame);
+    const controller = { scopeId, controllerSessionId: "sess_spa" };
+    await authority.setMode({ ...controller, mode: "paused" });
+    resource(frame);
+    await authority.setMode({ ...controller, mode: "agent" });
+    assert.equal((await request(frame, "POST")).status, 403, "resuming needs fresh frame attribution");
+    await authority.stop();
+  });
+
+  it("starts the follow-up window after successful OPTIONS and discards stale signals on document changes", async t => {
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+    const parent = "https://portal.example.test";
+    const source = "https://embed.example.test";
+    const page = { currentUrl: parent, approvedOrigins: new Set([parent]), stopped: false };
+    const permissions = new BrowserPermissions([parent]);
+    const url = "https://api.example.test/submit";
+    const preflight = { method: "OPTIONS", url, headers: { "access-control-request-method": "POST", origin: source } };
+    const post = { method: "POST", url, headers: { origin: source } };
+    const note = () => permissions.note(page, { parent, source, ...post });
+    note();
+    const forged = permissions.match(page, { ...preflight, headers: { ...preflight.headers, origin: parent } });
+    t.mock.timers.tick(1_100);
+    assert.equal(await forged, undefined, "even the top-level origin cannot use a different frame's preflight");
+    const options = await permissions.match(page, preflight);
+    assert.ok(options?.preflightSucceeded);
+    permissions.updateUrl(page, parent + "/next?tab=fixture#results");
+    t.mock.timers.tick(7_500);
+    assert.ok(options.live());
+    options.preflightSucceeded();
+    const grant = await permissions.match(page, post);
+    assert.ok(grant && grant.live());
+    const replay = permissions.match(page, post);
+    t.mock.timers.tick(1_100);
+    assert.equal(await replay, undefined);
+    note();
+    const failed = await permissions.match(page, preflight);
+    assert.ok(failed?.live());
+    const afterFailure = permissions.match(page, post);
+    t.mock.timers.tick(1_100);
+    assert.equal(await afterFailure, undefined, "failed OPTIONS cannot prime a POST");
+    permissions.beginDocument(page, parent);
+    permissions.updateUrl(page, parent + "/next");
+    assert.equal(grant.live(), false, "a fresh same-site document revokes old grants");
+    note();
+    const onSite = await permissions.match(page, post);
+    assert.ok(onSite && onSite.live());
+    permissions.updateUrl(page, "https://other.example.test/");
+    permissions.updateUrl(page, parent);
+    assert.equal(onSite.live(), false, "returning to the parent does not revive an old grant");
+  });
+
   it("limits automatic resources to live, frame-owned requests under an approved parent", async () => {
     const origin = "https://portal.example.test";
     const { authority, rig } = makeAuthority({ denyOrigin: "https://blocked.example.test" });
@@ -408,8 +681,18 @@ describe("BrowserAuthority security invariants (Gate 1)", () => {
     assert.throws(() => authority.setSessionPermission({ ...change, origin: "https://other.example.test" }), /page changed/);
     note();
     assert.equal((await get()).status, 403);
+    assert.equal((await get("api.example.test", "empty")).status, 403);
+    assert.equal((await get("different.example.test", "document")).status, 403);
+    assert.equal((await get("blocked.example.test")).status, 403);
     const enabled = authority.setSessionPermission(change);
     assert.deepEqual(enabled.resourceOrigins, [origin]);
+    assert.deepEqual(enabled.blockedOrigins.map(row => row.origin), ["https://different.example.test", "https://blocked.example.test"]);
+    assert.deepEqual(enabled.approvedOrigins, [origin], "retiring old notices never grants site access");
+    assert.equal((await get("background.example.test", "empty")).status, 403);
+    assert.deepEqual(authority.status().active?.blockedOrigins, enabled.blockedOrigins,
+      "browser background traffic cannot create per-host approval prompts");
+    assert.equal((await get("background.example.test", "document")).status, 403);
+    assert.equal(authority.status().active?.blockedOrigins.at(-1)?.origin, "https://background.example.test");
     assert.throws(() => authority.setSessionPermission(change), /permissions changed/);
     note(cdn, "https://other.example.test");
     assert.equal((await get()).status, 403);
@@ -444,7 +727,9 @@ describe("BrowserAuthority security invariants (Gate 1)", () => {
       denyOrigin: "https://blocked.example.test",
       dispatch: async (url) => {
         if (url.endsWith("/redir-evil")) {
-          return { status: 302, headers: ["location", "https://unapproved.example.test/landing"], bodyBase64: "" };
+          return { status: 302, headers: ["location", "https://unapproved.example.test/landing",
+            "Set-Cookie", "fixture=one; Secure; HttpOnly", "set-cookie", "fixture2=two; Secure",
+            "refresh", "0;url=https://unapproved.example.test/landing"], bodyBase64: "" };
         }
         if (url.endsWith("/redir-connector")) {
           return { status: 302, headers: ["location", "https://mail.google.com/mail/u/0/"], bodyBase64: "" };
@@ -532,6 +817,9 @@ describe("BrowserAuthority security invariants (Gate 1)", () => {
       headers: {},
     });
     assert.equal(redirEvil.status, 403);
+    assert.deepEqual((redirEvil.headers as string[]).slice(-4),
+      ["set-cookie", "fixture=one; Secure; HttpOnly", "set-cookie", "fixture2=two; Secure"]);
+    assert.doesNotMatch(JSON.stringify(redirEvil.headers), /unapproved\.example|refresh|location/i);
 
     const redirConn = await rig.sendProxyRequest({
       scheme: "https",
@@ -719,6 +1007,79 @@ describe("BrowserAuthority security invariants (Gate 1)", () => {
     assert.equal(authority.getActiveForChat("chat_1")?.pauseReason, "presence-expired");
   });
 
+  it("repaints a static page after switching away without resuming control, network access or navigation", async t => {
+    const { authority, rig, dispatched } = makeAuthority({ maxBandwidthBps: 500 });
+    const { scopeId } = await authority.begin({ chatId: "chat_switch", initialOrigin: "https://portal.example.test" });
+    const owner = { scopeId, controllerSessionId: "sess_owner" };
+    const url = "https://portal.example.test/form";
+    rig.sendGuest({ op: "state", url, docEpoch: 3 });
+    const manual = await authority.setMode({ ...owner, mode: "takeover" });
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+    const frame = { op: "frame", docEpoch: 3, jpegBase64: "A".repeat(300) };
+    rig.sendGuest(frame);
+    const paused = authority.heartbeat({ ...owner, visible: false });
+    assert.equal(paused.resumeTakeover, true);
+    const controller = new AbortController();
+    const events: Record<string, unknown>[] = [];
+    const before = rig.guestCommands.length;
+    const subscription = authority.subscribe({ ...owner, signal: controller.signal, send: event => events.push(event) });
+    assert.deepEqual(events.map(e => e.type), ["state"]);
+    assert.deepEqual(rig.guestCommands.slice(before).map(c => c.op), ["capture_frame"]);
+    // The first capture can still be over budget after a quick switch.
+    rig.sendGuest(frame);
+    assert.equal(authority.status().active?.metrics.framesDropped, 1);
+    t.mock.timers.tick(1_100);
+    assert.equal(rig.guestCommands.at(-1)?.op, "capture_frame");
+    assert.equal(rig.guestCommands.slice(before).filter(c => c.op === "capture_frame").length, 2);
+    rig.sendGuest({ ...frame, jpegBase64: "BBBB" });
+    assert.deepEqual(events.map(e => e.type), ["state", "frame"]);
+    assert.partialDeepStrictEqual(events.at(-1), {
+      type: "frame", frame: { docEpoch: 3, modeEpoch: paused.modeEpoch, jpegBase64: "BBBB" },
+    });
+    const restored = authority.heartbeat({ ...owner, visible: true });
+    assert.equal(restored.currentUrl, url);
+    assert.equal(restored.mode, "paused");
+    assert.equal(restored.modeEpoch, paused.modeEpoch);
+    assert.equal(restored.resumeTakeover, true);
+    const result = await authority.sendTakeoverInput({
+      ...owner, modeEpoch: manual.modeEpoch, docEpoch: manual.docEpoch, seq: 1, events: [{ kind: "text", text: "late" }],
+    });
+    assert.equal(result.accepted, false);
+    await assert.rejects(authority.runAgentAction({ scopeId, action: { op: "snapshot" } }), /paused/i);
+    const request = await rig.sendProxyRequest({
+      scheme: "https", tunnelHost: "portal.example.test", tunnelPort: 443, tlsServerName: "portal.example.test",
+      authorityHost: "portal.example.test", method: "GET", url, headers: {},
+    });
+    assert.equal(request.status, 403);
+    assert.deepEqual(dispatched, []);
+    assert.ok(rig.guestCommands.slice(before).every(c => c.op === "capture_frame" || c.op === "set_quality"));
+    controller.abort();
+    await subscription;
+    t.mock.timers.reset();
+  });
+
+  it("retries a missing screenshot only for a visible, paired subscriber and coalesces repeated requests", async () => {
+    const { authority, rig } = makeAuthority();
+    const { scopeId } = await authority.begin({ chatId: "chat_recover", initialOrigin: "https://portal.example.test" });
+    const owner = { scopeId, controllerSessionId: "sess_owner" };
+    const recover = { ...owner, visible: true, requestFrame: true };
+    const captures = () => rig.guestCommands.filter(cmd => cmd.op === "capture_frame").length;
+    authority.heartbeat(recover);
+    assert.equal(captures(), 0);
+    const controller = new AbortController();
+    const subscription = authority.subscribe({ ...owner, signal: controller.signal, send: () => {} });
+    assert.equal(captures(), 1);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.throws(() => authority.heartbeat({ ...recover, controllerSessionId: "sess_other" }), /Another paired/);
+    authority.heartbeat({ ...recover, visible: false });
+    assert.equal(captures(), 1);
+    assert.equal(authority.heartbeat(recover).mode, "paused");
+    authority.heartbeat(recover);
+    assert.equal(captures(), 2);
+    controller.abort();
+    await subscription;
+  });
+
   it("enforces JPEG bandwidth budget and priority Stop under load", async () => {
     const { authority, rig } = makeAuthority({ maxBandwidthBps: 500, rigOpts: { delayCommandsMs: 5_000 } });
     const snap = await authority.begin({
@@ -750,48 +1111,100 @@ describe("BrowserAuthority security invariants (Gate 1)", () => {
     assert.equal(authority.status().active, null);
   });
 
-  it("returns safe HTML-escaped 502 error page for document navigation failures and text/plain for subresource failures", async () => {
-    const { authority, rig } = makeAuthority({
-      dispatch: async () => {
-        throw new Error('Upstream <script>alert("x")</script> reset (34).');
-      },
+  it("keeps a failed HTTP invitation private on the 502 page and retries only from the toolbar with its fragment intact", async () => {
+    const { authority, rig, dispatched } = makeAuthority({
+      dispatch: async () => { throw new Error("The upstream server closed the connection before sending headers (34)."); },
     });
-    await authority.begin({
-      chatId: "chat_err",
-      initialOrigin: "https://portal.example.test",
-      controllerSessionId: "sess_err",
-    });
-
-    const navReply = await rig.sendProxyRequest({
-      scheme: "https",
-      tunnelHost: "portal.example.test",
-      tunnelPort: 443,
-      tlsServerName: "portal.example.test",
-      authorityHost: "portal.example.test",
-      method: "GET",
-      url: "https://portal.example.test/page",
-      headers: { "sec-fetch-mode": "navigate", "sec-fetch-dest": "document", accept: "text/html" },
-    });
+    const host = "links.example.test";
+    const origin = "http://" + host;
+    const url = origin + "/invite?token=fixture_secret";
+    const fullUrl = url + "#/form?project=fixture";
+    const snap = await authority.begin({ chatId: "chat_err", initialOrigin: origin, controllerSessionId: "sess_err" });
+    const owner = { scopeId: snap.scopeId, controllerSessionId: "sess_err" };
+    // Plain HTTP may omit Sec-Fetch headers. The proxy never receives the fragment.
+    const request = { scheme: "http", tunnelHost: host, tunnelPort: 80, tlsServerName: null, authorityHost: host,
+      method: "GET", url, headers: { accept: "text/html,application/xhtml+xml" } };
+    const navReply = await rig.sendProxyRequest(request);
     assert.equal(navReply.status, 502);
     const navHeaders = navReply.headers as string[];
     assert.equal(navHeaders[1], "text/html; charset=utf-8");
+    assert.ok(navHeaders.includes("no-store") && navHeaders.includes("no-referrer"));
+    assert.ok(navHeaders.includes("nosniff") && navHeaders.some(value => value.includes("default-src 'none'")));
+    assert.doesNotMatch(JSON.stringify(navHeaders), /location|refresh|fixture_secret/i);
     const navHtml = Buffer.from(String(navReply.bodyBase64 ?? ""), "base64").toString("utf8");
-    assert.match(navHtml, /Could not load portal\.example\.test/);
-    assert.ok(!navHtml.includes("<script>"), "Error text must be HTML-escaped");
-    assert.match(navHtml, /&lt;script&gt;/);
+    assert.ok(navHtml.includes(origin));
+    assert.match(navHtml, /Take control.*Reload page.*one-time link/);
+    assert.match(navHtml, /width=device-width/);
+    assert.doesNotMatch(navHtml, /invite|token|fixture_secret|https:|upstream|\(34\)|approv|<script|href=|refresh/i);
+    assert.deepEqual(authority.status().active?.blockedOrigins, []);
+    const denied = await rig.sendProxyRequest({ ...request, scheme: "https", tunnelPort: 443, tlsServerName: host,
+      url: url.replace("http:", "https:") });
+    assert.equal(denied.status, 403);
+    assert.ok((denied.headers as string[]).includes("x-unswitch-blocked"));
+    assert.deepEqual(dispatched, [url]);
+    assert.ok(!rig.guestCommands.some(cmd => cmd.op === "open"));
+    rig.sendGuest({ op: "state", url: fullUrl, docEpoch: 3 });
+    const takeover = await authority.setMode({ ...owner, mode: "takeover" });
+    await authority.navigatePage({ ...owner, modeEpoch: takeover.modeEpoch, docEpoch: takeover.docEpoch, navigation: { direction: "reload" } });
+    assert.equal(rig.guestCommands.at(-1)?.op, "open");
+    assert.equal(rig.guestCommands.at(-1)?.url, fullUrl);
+  });
 
-    const subReply = await rig.sendProxyRequest({
-      scheme: "https",
-      tunnelHost: "portal.example.test",
-      tunnelPort: 443,
-      tlsServerName: "portal.example.test",
-      authorityHost: "portal.example.test",
-      method: "GET",
-      url: "https://portal.example.test/api/data.json",
-      headers: { "sec-fetch-mode": "cors", accept: "application/json" },
+  it("keeps 502 details out of HTTPS documents and subresources, with no retry prompt after a submission", async () => {
+    const { authority, rig, dispatched } = makeAuthority({
+      dispatch: async () => { throw new Error('Upstream <script>alert("x")</script> Bearer fixture_private'); },
     });
-    assert.equal(subReply.status, 502);
-    const subHeaders = subReply.headers as string[];
-    assert.equal(subHeaders[1], "text/plain; charset=utf-8");
+    const host = "portal.example.test";
+    const origin = "https://" + host;
+    await authority.begin({ chatId: "chat_err", initialOrigin: origin, controllerSessionId: "sess_err" });
+    const request = { scheme: "https", tunnelHost: host, tunnelPort: 443, tlsServerName: host, authorityHost: host,
+      method: "GET", url: origin + "/private?token=fixture_secret", headers: { "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" } };
+    const page = await rig.sendProxyRequest(request);
+    assert.equal(page.status, 502);
+    assert.ok(Buffer.from(String(page.bodyBase64), "base64").toString().includes(origin));
+    const posted = await rig.sendProxyRequest({ ...request, method: "POST", bodyBase64: Buffer.from("fixture_form").toString("base64") });
+    assert.equal(posted.status, 502);
+    const html = Buffer.from(String(posted.bodyBase64), "base64").toString();
+    assert.match(html, /may have received your request/);
+    assert.doesNotMatch(html, /script|fixture|private|token|Bearer|upstream|reload|retry|refresh|href=/i);
+    assert.deepEqual(dispatched, [request.url, request.url]);
+    assert.ok(!rig.guestCommands.some(cmd => cmd.op === "open"));
+    for (const headers of [
+      { "sec-fetch-mode": "cors", accept: "application/json" },
+      { "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", accept: "text/html" },
+      { "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", accept: "text/html" },
+    ]) {
+      const sub = await rig.sendProxyRequest({ ...request, headers });
+      assert.equal(sub.status, 502);
+      assert.equal((sub.headers as string[])[1], "text/plain; charset=utf-8");
+      assert.ok((sub.headers as string[]).includes("no-store"));
+      assert.doesNotMatch(Buffer.from(String(sub.bodyBase64), "base64").toString(), /script|fixture|private|token|Bearer|upstream|reload|</i);
+    }
+  });
+
+  it("passes through a site's own 502 and reports a lost grant during dispatch as a policy denial", async () => {
+    const upstream = { status: 502, headers: ["content-type", "text/plain"], bodyBase64: Buffer.from("Site maintenance").toString("base64") };
+    const { authority, rig } = makeAuthority({
+      dispatch: async url => {
+        if (url.endsWith("/gateway")) return upstream;
+        authority.setTurnActive("chat_err", false);
+        return { status: 302, headers: ["location", "https://other.example.test/", "set-cookie", "fixture=yes"], bodyBase64: "" };
+      },
+    });
+    const host = "portal.example.test";
+    const origin = "https://" + host;
+    await authority.begin({ chatId: "chat_err", initialOrigin: origin, controllerSessionId: "sess_err" });
+    const request = { scheme: "https", tunnelHost: host, tunnelPort: 443, tlsServerName: host, authorityHost: host,
+      method: "GET", headers: { "sec-fetch-dest": "document" } };
+    const page = await rig.sendProxyRequest({ ...request, url: origin + "/gateway" });
+    assert.equal(page.status, upstream.status);
+    assert.deepEqual(page.headers, upstream.headers);
+    assert.equal(page.bodyBase64, upstream.bodyBase64);
+    const denied = await rig.sendProxyRequest({ ...request, url: origin + "/redirect" });
+    assert.equal(denied.status, 403);
+    assert.ok((denied.headers as string[]).includes("x-unswitch-blocked"));
+    assert.doesNotMatch(JSON.stringify(denied.headers), /location|cookie/i);
+    assert.equal(authority.status().active?.metrics.requestsFailed, 0);
+    assert.equal(authority.status().active?.metrics.requestsDenied, 1);
   });
 });

@@ -87,8 +87,7 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
     assert.throws(
       () =>
         buildBrowserLaunchSpec(`http://localhost:8787/#k=${token}`, {
-          platform: "darwin",
-          existsSync: (p) => p === macChrome,
+          platform: "linux",
           mode: "app",
         }),
       /handoffFileUrl/,
@@ -159,7 +158,7 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
     assert.ok(!launcherPrefsPath("darwin", {}, "/Users/alex").startsWith(macData));
 
     assert.equal(installHome("linux", {}, "/home/alex"), "/home/alex/.local/lib/unswitch");
-    assert.equal(logFilePath("linux", {}, "/home/alex"), "/home/alex/.local/state/unswitch/runtime.log");
+    assert.equal(logFilePath("linux", {}, "/home/alex"), "/home/alex/.local/state/unswitch/launcher.log");
     assert.equal(binDir("win32", { LOCALAPPDATA: "C:\\Users\\alex\\AppData\\Local" }, "C:\\Users\\alex"), path.win32.join("C:\\Users\\alex\\AppData\\Local", "Unswitch", "bin"));
   });
 
@@ -217,6 +216,8 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
 import fs from "node:fs";
 import http from "node:http";
 const secret = fs.readFileSync(0, "utf8").trim().split(/\\r?\\n/)[0];
+console.log("private-runtime-stdout", secret);
+console.error("private-runtime-stderr", secret);
 const port = Number(process.env.UNSWITCH_PORT);
 const srv = http.createServer((req, res) => {
   if (req.method !== "POST" || req.url !== "/internal/launcher-pair") { res.writeHead(404); res.end(); return; }
@@ -259,6 +260,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
 
     assert.equal(openedUrls.length, 1);
     assert.match(openedUrls[0], new RegExp(`^http://localhost:${sup.port}/#k=[a-f0-9]{64}$`));
+    assert.doesNotMatch(fs.readFileSync(path.join(dir, "runtime.log"), "utf8"), /private-runtime-|[a-f0-9]{64}/);
 
     const st = await sendControlCommand(sup.socketPath, { cmd: "status" });
     assert.equal(st.ok, true);
@@ -309,6 +311,18 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
 
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-upd-"));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    // Isolate default OS storage roots so a developer's real encrypted profile never leaks into release fixtures.
+    const isolatedHome = path.join(dir, "empty-home");
+    fs.mkdirSync(isolatedHome, { recursive: true });
+    const envKeys = ["HOME", "XDG_DATA_HOME", "LOCALAPPDATA", "APPDATA"];
+    const prevEnv = Object.fromEntries(envKeys.map((k) => [k, process.env[k]]));
+    for (const k of envKeys) process.env[k] = isolatedHome;
+    t.after(() => {
+      for (const k of envKeys) {
+        if (prevEnv[k] === undefined) delete process.env[k];
+        else process.env[k] = prevEnv[k];
+      }
+    });
 
     // Build real fixture release tarballs.
     const pkgSrc = path.join(dir, "pkg-src");
@@ -556,7 +570,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
   it("S5: keeps pairing credentials out of browser argv across OSes and reads hasSessions on check", async (t) => {
     const token = "b".repeat(64);
     const pairUrl = `http://localhost:8787/#k=${token}`;
-    const tmpHandoff = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-pair-handoff-"));
+    const tmpHandoff = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-pair-handoff-")));
     t.after(() => fs.rmSync(tmpHandoff, { recursive: true, force: true }));
     const handoffDir = path.join(tmpHandoff, "pair");
 
@@ -565,8 +579,8 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     const winEdge = "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
 
     const matrix = [
-      { platform: "darwin", mode: "app", existsSync: (p) => p === macChrome, expectedCmd: macChrome, expectedKind: "chromium-pair" },
-      { platform: "darwin", mode: "default", existsSync: (p) => p === macChrome, expectedCmd: "/usr/bin/open", expectedKind: "default-pair" },
+      { platform: "darwin", mode: "app", existsSync: (p) => p === macChrome, expectedCmd: "/usr/bin/osascript", expectedKind: "chromium-pair" },
+      { platform: "darwin", mode: "default", existsSync: (p) => p === macChrome, expectedCmd: "/usr/bin/osascript", expectedKind: "default-pair" },
       { platform: "linux", mode: "app", whichSync: () => linChrome, expectedCmd: linChrome, expectedKind: "chromium-pair" },
       { platform: "linux", mode: "default", whichSync: () => linChrome, expectedCmd: "xdg-open", expectedKind: "default-pair" },
       {
@@ -587,16 +601,29 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       },
     ];
 
+    if (process.getuid) {
+      assert.throws(() => openBrowserWindow(pairUrl, {
+        platform: "linux", env: { XDG_RUNTIME_DIR: tmpHandoff }, statfsSync: () => ({ type: 0 }),
+        handoffDir, spawnFn: () => assert.fail("persistent handoff must be refused"),
+      }), /private tmpfs/);
+      assert.deepEqual(fs.readdirSync(tmpHandoff), []);
+    }
     for (const entry of matrix) {
+      if (entry.platform === "linux" && !process.getuid) continue;
       const recorded = [];
+      let stdin;
       const res = openBrowserWindow(pairUrl, {
         ...entry,
+        ...(entry.platform === "linux" ? {
+          env: { XDG_RUNTIME_DIR: tmpHandoff },
+          statfsSync: (dir) => ({ type: dir.startsWith(tmpHandoff) ? 0x01021994 : 0 }),
+        } : {}),
         handoffDir,
         applyWinAcl: false,
         handoffTtlMs: 0,
         spawnFn: (command, args) => {
           recorded.push({ command, args });
-          return { on() {}, unref() {} };
+          return { on() {}, unref() {}, stdin: { on() {}, end(input) { stdin = input; } } };
         },
       });
       assert.equal(res.kind, entry.expectedKind);
@@ -604,11 +631,20 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       assert.equal(recorded[0].command, entry.expectedCmd);
       assert.equal(recorded[0].args.some((a) => a.includes(token)), false, "token must never appear in browser argv");
       assert.equal(recorded[0].args.some((a) => a.startsWith("--app=")), false, "never open handoff HTML with --app=file://");
+      if (entry.platform === "darwin") {
+        assert.equal(res.handoffFilePath, undefined);
+        assert.equal(JSON.parse(stdin).url, pairUrl);
+        assert.equal(JSON.parse(stdin).appBundle, entry.mode === "app" ? "/Applications/Google Chrome.app" : undefined);
+        assert.deepEqual(fs.readdirSync(tmpHandoff), []);
+        continue;
+      }
       const fileArg = recorded[0].args.find((a) => a.startsWith("file://"));
       assert.ok(fileArg, "pairing launch must pass file:// handoff path");
       assert.ok(res.handoffFilePath && fs.existsSync(res.handoffFilePath));
       if (process.platform !== "win32") {
-        assert.equal(fs.statSync(handoffDir).mode & 0o777, 0o700);
+        const expectedDir = entry.platform === "linux" ? path.join(tmpHandoff, `unswitch-pair-${process.getuid()}`) : handoffDir;
+        assert.equal(path.dirname(res.handoffFilePath), expectedDir);
+        assert.equal(fs.statSync(expectedDir).mode & 0o777, 0o700);
         assert.equal(fs.statSync(res.handoffFilePath).mode & 0o777, 0o600);
       }
       const html = fs.readFileSync(res.handoffFilePath, "utf8");
@@ -792,6 +828,16 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       const iconEnv = { ...process.env, HOME: iconTmp };
       delete iconEnv.UNSWITCH_DATA_DIR;
       delete iconEnv.UNSWITCH_LOCAL_SIGNING_DIR;
+      // Keep all signing credentials, including the secondary password, away
+      // from the real login keychain of the person running these tests.
+      fs.mkdirSync(path.join(iconTmp, "Library/Keychains"), { recursive: true });
+      const login = path.join(fs.realpathSync(iconTmp), "Library/Keychains/isolated-signing.keychain-db");
+      iconEnv.UNSWITCH_LOCAL_SIGNING_LOGIN_KEYCHAIN = login;
+      execFileSync("security", ["-i"], {
+        input: `create-keychain -p "fixture-only" "${login}"\nunlock-keychain -p "fixture-only" "${login}"\n`,
+        env: iconEnv, stdio: ["pipe", "ignore", "pipe"],
+      });
+      assert.ok(fs.existsSync(login));
 
       execFileSync("bash", [path.join(REPO_ROOT, "packaging/mac/install-icon.sh"), instRoot, appDest], {
         env: iconEnv,
@@ -839,14 +885,25 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       const signingDir = path.join(iconTmp, "Library", "Application Support", "Unswitch", "broker-private", "signing");
       assert.equal(fs.statSync(signingDir).mode & 0o777, 0o700);
       assert.equal(fs.statSync(path.join(signingDir, "unswitch-local-signing.keychain-db")).mode & 0o777, 0o600);
-      assert.equal(fs.statSync(path.join(signingDir, "keychain.pass")).mode & 0o777, 0o600);
+      const legacyPass = path.join(signingDir, "keychain.pass");
+      assert.equal(fs.existsSync(legacyPass), false);
       assert.equal(fs.statSync(path.join(signingDir, "cert.sha1")).mode & 0o777, 0o600);
+      const sha = fs.readFileSync(path.join(signingDir, "cert.sha1"), "utf8").trim();
+      const item = ["-a", sha, "-s", "com.unswitch.local-signing"];
+      const storedPass = () => execFileSync("security", ["find-generic-password", ...item, "-w", login], { encoding: "utf8", env: iconEnv }).trim();
+      // Simulate an upgrade from the prior sidecar-based installation.
+      const initial = storedPass();
+      assert.match(initial, /^[0-9a-f]{64}$/);
+      fs.writeFileSync(legacyPass, initial + "\n", { mode: 0o600 });
+      execFileSync("security", ["delete-generic-password", ...item, login], { env: iconEnv, stdio: "ignore" });
 
       const rerunOut = execFileSync("bash", [path.join(REPO_ROOT, "packaging/mac/install-icon.sh"), instRoot, appDest], {
         env: iconEnv,
         encoding: "utf8",
       });
       assert.match(rerunOut, /preserving macOS permissions/);
+      assert.equal(fs.existsSync(legacyPass), false);
+      assert.equal(storedPass(), initial);
       assert.equal((await readCodesignMeta(appDest)).cdhash, metaBefore.cdhash);
 
       // Upgrading version + modifying Main.swift rebuilds with a new CDHash, while keeping the
@@ -944,6 +1001,8 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     assert.match(installPs1, /mountFsTab=false/);
     assert.match(installPs1, /Ensure-WslConfHardened/);
     assert.match(installPs1, /Assert-WslGondolinReady/);
+    assert.match(installPs1, /--no-remove gocryptfs fuse3/);
+    assert.match(runtimeDockerfile, /apt-get install [^\n]*gocryptfs fuse3/);
     assert.match(runtimeDockerfile, /appendWindowsPath=false/);
     assert.match(runtimeDockerfile, /mountFsTab=false/);
     if (process.platform === "win32") {
@@ -1483,7 +1542,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
         "pacman",
         [
           `echo "pacman $*" >> ${JSON.stringify(pacmanLog)}`,
-          `for b in bwrap qemu-system-x86_64 secret-tool zenity cpio lz4 mke2fs debugfs cc c++ cmake cargo; do`,
+          `for b in bwrap qemu-system-x86_64 gocryptfs fusermount3 secret-tool zenity cpio lz4 mke2fs debugfs cc c++ cmake cargo; do`,
           `  printf "#!/bin/sh\\nexit 0\\n" > "${archBin}/$b"`,
           `  chmod 0755 "${archBin}/$b"`,
           "done",
@@ -1549,7 +1608,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       buildHermeticBin(rustupBin);
       const rustupPacmanLog = path.join(tmp, "rustup-pacman.log");
       const rustupCmdLog = path.join(tmp, "rustup.log");
-      for (const b of ["bwrap", "qemu-system-x86_64", "secret-tool", "zenity", "cpio", "lz4", "mke2fs", "debugfs", "cc", "c++", "cmake"]) {
+      for (const b of ["bwrap", "qemu-system-x86_64", "gocryptfs", "fusermount3", "secret-tool", "zenity", "cpio", "lz4", "mke2fs", "debugfs", "cc", "c++", "cmake"]) {
         writeStub(rustupBin, b, "exit 0");
       }
       writeStub(rustupBin, "zig", "echo 0.17.0");
@@ -1589,7 +1648,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
         [
           `echo "apt-get $*" >> ${JSON.stringify(aptLog)}`,
           'if [ "$1" = "install" ]; then',
-          `  for b in bwrap qemu-system-x86_64 secret-tool zenity cpio lz4 mke2fs debugfs cc c++ cmake; do`,
+          `  for b in bwrap qemu-system-x86_64 gocryptfs fusermount3 secret-tool zenity cpio lz4 mke2fs debugfs cc c++ cmake; do`,
           `    printf "#!/bin/sh\\nexit 0\\n" > "${aptBin}/$b"`,
           `    chmod 0755 "${aptBin}/$b"`,
           "  done",
@@ -1621,7 +1680,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
         buildHermeticBin(ptyBin);
         const ptyPacmanLog = path.join(tmp, "pty-pacman.log");
         const ptyNpmLog = path.join(tmp, "pty-npm.log");
-        for (const b of ["bwrap", "qemu-system-x86_64", "secret-tool", "zenity", "cpio", "lz4", "mke2fs", "debugfs", "cc", "c++", "cmake"]) {
+        for (const b of ["bwrap", "qemu-system-x86_64", "gocryptfs", "fusermount3", "secret-tool", "zenity", "cpio", "lz4", "mke2fs", "debugfs", "cc", "c++", "cmake"]) {
           writeStub(ptyBin, b, "exit 0");
         }
         writeStub(ptyBin, "zig", "echo 0.17.0");

@@ -19,6 +19,7 @@
     "garmin",
     "oura",
     "openbudget",
+    "uber",
     "signal",
     "telegram",
     "privacidade",
@@ -46,14 +47,18 @@
     "Onde ativo um plugin ou mudo as permissões de um aplicativo?",
     "Como configuro o Uso do Computador, o agent-desktop e o Fast-Forward?",
     "Como consulto transações bancárias e posições em corretoras no OpenBudget?",
+    "Como conecto a Uber e confirmo o preço antes de pedir uma corrida?",
     "Como adiciono um aplicativo do Composio em Outros aplicativos?",
     "Como converso com o Unswitch pelo Telegram ou leio mensagens recentes do Signal?",
     "Como crio um link e convido pessoas para uma reunião no Google Meet, Microsoft Teams ou Zoom?",
     "Por que o Google Sheets pede atenção se uma das contas ainda funciona?",
     "Como reutilizo minhas contas do Composio em outro computador sem duplicá-las?",
     "Como envio fotos ou salvo um login no Navegador Isolado?",
-    "Como mantenho meu login ou limpo os cookies salvos de um site?",
+    "Como mantenho meu login ou limpo cookies e dados de sites?",
+    "Como preencho um formulário sem aprovar cada campo de texto?",
     "Como permito ações e recursos do site durante uma sessão do navegador?",
-    "Como funcionam as permissões e aprovações em tarefas agendadas?"
+    "Como crio um backup criptografado e recupero meus dados?",
+    "Como funcionam as permissões e aprovações em tarefas agendadas?",
+    "Por que meu podcast pediu aprovação de novo e onde vejo a permissão que salvei?"
   ]
 }

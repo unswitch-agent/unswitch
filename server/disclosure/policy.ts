@@ -71,7 +71,7 @@ function buildDisclosedRequest(
 export function applyDisclosureReview(base: Review, effect: OutboundDisclosure, risk: Exposure, locale: string): Review {
   if (base.outcome === "refuse" || risk === "low") return base;
   // Ordinary field contents can include private chat context. Confirmed sensitive data still needs review.
-  if (base.outcome === "allow" && (base.browserTypingGranted || base.browserSessionGranted) && risk !== "high") return base;
+  if (base.outcome === "allow" && (base.browserTypingGranted || base.browserSessionGranted || base.browserSiteRootGranted) && risk !== "high") return base;
   const request = base.outcome === "ask" ? base.request : effect.card;
   // When no secret or cross-source leak was detected (`uncertain`, e.g. optional offline Qwen model
   // not downloaded or >8 KiB batch), preserve verified action standing/sensitive grants so users are

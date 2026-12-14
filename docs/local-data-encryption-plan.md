@@ -1,6 +1,6 @@
 # Encrypting Unswitch local data
 
-**Proposed release plan.** The [current storage model](architecture.md#data-storage-serverstore) still allows plaintext. This proposal covers new installations, upgrades and restores.
+**Release design and acceptance criteria.** See the [implemented storage model](architecture.md#data-storage-serverstore) and [operator instructions](storage-recovery.md). The checklist below includes release work beyond the current implementation, including platform rehearsals, a graphical backup manager and independent review.
 
 **An installer must never create, replace or delete a user's encryption key.** Give each store a permanent identity, two independent ways to unlock it and a verified backup. On upgrade, write a separate encrypted copy. Leave the original intact until a fresh process can open the copy and restore the backup.
 

@@ -46,7 +46,7 @@ test("withdrawn and expired signed decisions release the live chat reservation w
     runTurn: async ({ session }) => {
       const result = await (session as RunSession).callAdapter({
         name: "record_choice", label: "Record choice", description: "Record choice", parameters: {},
-        running: () => "Recording", review: () => ({ outcome: "ask", request: { kind: "write", title: "Record choice?", fields: [] } }),
+        running: () => "Recording", review: () => ({ outcome: "ask", request: { kind: "write", title: "Record choice?", fields: [], noAlways: true, oneTimeReason: "ungrantable-action" } }),
         run: () => { deliveries++; return { text: "Recorded", summary: "Recorded" }; },
       }, {}, t.signal);
       assert.equal(result.isError, false, result.text ?? "Expected the tool to run");

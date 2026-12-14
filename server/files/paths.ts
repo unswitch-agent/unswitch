@@ -56,6 +56,7 @@ const CLOSED_IN_HOME = [
   // What was typed in a terminal.
   ".zsh_history", ".bash_history",
   // Browsers, mail and messages.
+  "Library/Application Support/uber", ".local/state/uber", "AppData/Roaming/uber",
   "Library/Application Support/Google/Chrome", "Library/Application Support/Firefox",
   "Library/Safari", "Library/Messages", "Library/Mail",
   "AppData/Local/Google/Chrome", "AppData/Roaming/Mozilla/Firefox",
@@ -88,6 +89,8 @@ export function isAlwaysDenied(target: string, denied: string[] = alwaysDenied()
 
 const DATA_DIR_PRIVATE_SIBLINGS = [
   "state.json",
+  "state.enc",
+  "context-archive",
   ...VAULT_ALL_FILES,
   "device-id",
   "runtime.log",

@@ -1,5 +1,5 @@
 import type { Chat, ChatMessage, ModelRef, Project, ThinkingEffort } from "@shared/types";
-import { readDrafts, writeDrafts } from "./storage";
+import { editDrafts } from "./browserData";
 
 interface ConversationState {
   drafts: Record<string, string>;
@@ -38,12 +38,9 @@ export class ConversationCache {
 
   edit(key: string, text: string, memoryOnly?: boolean) {
     // Only touch this key. Rewriting the entire tab's snapshot can resurrect deleted drafts.
-    const saved = readDrafts();
     if (!text) this.privateDrafts.delete(key);
     else if (memoryOnly) this.privateDrafts.add(key);
-    if (text && !this.isPrivate(key)) saved[key] = text;
-    else delete saved[key];
-    writeDrafts(saved);
+    void editDrafts([key], this.isPrivate(key) ? undefined : text);
   }
 
   remove(state: ConversationState, keys: string[]) {
@@ -53,7 +50,7 @@ export class ConversationCache {
       this.privateDrafts.delete(key);
       this.active.delete(key);
     }
-    writeDrafts(without(readDrafts(), gone));
+    void editDrafts(keys);
     return {
       drafts: without(state.drafts, gone),
       loaded: without(state.loaded, gone),

@@ -169,6 +169,7 @@ function readHeadlessKeyFile(filePath: string, sourceLabel: string): ResolvedMas
 export function resolveMasterKey(
   dataDir: string,
   options: {
+    readOnly?: boolean;
     envKey?: string;
     keyFile?: string;
     stdinKey?: Buffer | null;
@@ -182,7 +183,7 @@ export function resolveMasterKey(
   } = {},
 ): ResolvedMasterKey {
   const platform = process.env.NODE_ENV === "test" && options.platform ? options.platform : process.platform;
-  vaultDir(dataDir);
+  if (!options.readOnly) vaultDir(dataDir);
   if (options.stdinKey !== undefined && options.stdinKey !== null) {
     if (platform !== "linux") {
       throw new Error(
@@ -235,6 +236,8 @@ export function resolveMasterKey(
     };
   }
 
+  if (options.readOnly) throw new Error("No supplied master key available.");
+
   // Legacy file recovery is available only to explicitly injected callers.
   // A launch setting cannot replace a production OS keyring with a disk key.
   const backendOverride = options.backendOverride;
@@ -285,8 +288,13 @@ export function resolveMasterKey(
         );
       }
       // Either migrating an existing vault.key into the OS keyring, or initializing a fresh vault.
+      if (existingFallback && vaultExists && !opensVault(dataDir, Buffer.from(existingFallback, "hex"))) {
+        throw new Error("The original key could not authenticate this vault. Recovery required.");
+      }
       const candidate = existingFallback ?? randomBytes(32).toString("hex");
       if (driver.saveKey(service, account, candidate, dataDir, { overwrite: false })) {
+        const saved = driver.loadKey(service, account, dataDir);
+        if (saved.status !== "ok" || saved.key !== candidate) throw new Error("Could not verify the stored key.");
         if (existingFallback) rmSync(FALLBACK_KEY_FILE(dataDir), { force: true });
         return {
           key: Buffer.from(candidate, "hex"),

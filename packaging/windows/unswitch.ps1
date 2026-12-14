@@ -22,19 +22,50 @@ function Invoke-WslCli([string] $Subcommand, [string[]] $ExtraArgs) {
     return $LASTEXITCODE
 }
 
+function Invoke-StoragePurge {
+    # Use the foreground terminal for the typed confirmation. Keep system
+    # key slots and the distro even when explicitly purging an entire profile.
+    & $wslExe -d Unswitch -u unswitch --exec /usr/bin/env UNSWITCH_HOME=/opt/unswitch/app UNSWITCH_DATA_DIR=/home/unswitch/.local/share/unswitch UNSWITCH_WSL_HOST=1 /usr/bin/node --disable-sigusr1 /opt/unswitch/app/current/cli/unswitch.mjs storage purge
+    if ($LASTEXITCODE -ne 0) { throw 'Storage purge did not complete. The Windows launcher was preserved.' }
+}
+
 switch ($Command.ToLowerInvariant()) {
+    'storage' {
+        if ($Rest.Count -eq 1 -and $Rest[0] -ceq 'purge') {
+            Invoke-StoragePurge
+            break
+        }
+        if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
+            throw 'Repair the Windows launcher to access your storage.'
+        }
+        if ($Rest.Count -lt 1 -or $Rest[0] -cnotin @('backup', 'verify', 'recover', 'restore', 'renew')) {
+            throw 'Use unswitch storage backup, verify, recover, restore, renew or purge.'
+        }
+        $launchArgs = @('--storage', $Rest[0])
+        for ($i = 1; $i -lt $Rest.Count; $i++) {
+            if (-not $Rest[$i].StartsWith('/') -or $Rest[$i] -match '[\p{Cc}"\\]') {
+                throw 'Use absolute paths inside the managed WSL distribution.'
+            }
+            $launchArgs += '"' + $Rest[$i] + '"'
+        }
+        $proc = Start-Process -FilePath $exePath -ArgumentList $launchArgs -PassThru -Wait
+        if ($proc.ExitCode -ne 0) {
+            throw 'Storage operation stopped. Quit Unswitch, check the WSL paths and your recovery code, and preserve all copies.'
+        }
+        Write-Host 'Storage operation completed.'
+    }
     'open' {
         if (Test-Path $exePath) {
             Start-Process -FilePath $exePath
         } else {
-            exit (Invoke-WslCli 'open' $Rest)
+            throw 'Repair the Windows launcher before opening Unswitch. It is required to unlock your storage.'
         }
     }
     'start' {
         if (Test-Path $exePath) {
             Start-Process -FilePath $exePath -ArgumentList '--background'
         } else {
-            exit (Invoke-WslCli 'start' $Rest)
+            throw 'Repair the Windows launcher before starting Unswitch. It is required to unlock your storage.'
         }
     }
     'stop' {
@@ -75,18 +106,24 @@ switch ($Command.ToLowerInvariant()) {
                 $base = "https://github.com/$repo/releases"
                 $feed = if ($version) { "$base/download/v$version" } else { "$base/latest/download" }
                 $meta = Get-ReleaseMetadata $feed $tmp $version
-                if (-not $version) {
-                    $version = $meta.Version
+                $pinned = [bool]$version
+                if (-not $pinned) { $version = $meta.Version }
+                if (-not $pinned) {
                     $compare = "import {compareSemver} from '/opt/unswitch/app/current/shared/release-policy.mjs'; import fs from 'node:fs'; const current = JSON.parse(fs.readFileSync('/opt/unswitch/app/current/package.json','utf8')); console.log(compareSemver(current.version,process.argv[1]));"
                     $result = & $wslExe -d Unswitch -u unswitch --exec /usr/bin/node --input-type=module -e $compare $version
                     if ($LASTEXITCODE -ne 0) { throw 'Unable to check the installed version.' }
-                    if ([int]$result -gt 0) { throw 'Refusing to downgrade from the latest feed. Specify a version explicitly.' }
+                    if ([int]$result -gt 0) { throw 'Refusing a downgrade from the latest release feed.' }
                     if ([int]$result -eq 0 -and $Rest -notcontains '--force') { Write-Host 'Unswitch is up to date.'; break }
                 }
                 $tag = "v$version"
                 $installer = Join-Path $tmp 'install.ps1'
                 Get-RemoteFile "$base/download/$tag/install.ps1" $installer
                 Assert-Sha256 $installer $meta.Manifest.installers.'install.ps1'
+                # Ask only a verified installer that checks profile readers inside
+                # WSL. The encrypted data may survive even if host keys are lost.
+                if ((Get-Content -LiteralPath $installer -Raw) -cnotmatch '(?m)^# Unswitch storage compatibility check v2\r?$') {
+                    throw 'The requested installer cannot verify encrypted profile compatibility.'
+                }
                 & $installer -Version $tag
             } finally {
                 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
@@ -152,8 +189,14 @@ switch ($Command.ToLowerInvariant()) {
     }
     'uninstall' {
         $purge = $Rest -contains '--purge-data'
+        foreach ($dir in @($appData, $binDir, (Join-Path $appData 'launcher-assets'))) {
+            if ((Test-Path -LiteralPath $dir) -and ((Get-Item -LiteralPath $dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw 'Unsafe Windows installation path. No files were removed.'
+            }
+        }
         Stop-Process -Name 'Unswitch' -Force -ErrorAction SilentlyContinue
         & $PSCommandPath stop
+        if ($purge) { Invoke-StoragePurge }
         Remove-Item -Path (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Unswitch.lnk') -Force -ErrorAction SilentlyContinue
         $desktop = [Environment]::GetFolderPath('Desktop')
         if ($desktop) { Remove-Item -Path (Join-Path $desktop 'Unswitch.lnk') -Force -ErrorAction SilentlyContinue }
@@ -167,16 +210,10 @@ switch ($Command.ToLowerInvariant()) {
         } catch {
             # Best-effort PATH cleanup.
         }
-        if ($purge) {
-            & $wslExe --unregister Unswitch 2>$null
-            Remove-Item -Path $appData -Recurse -Force -ErrorAction SilentlyContinue
-            Write-Host 'Removed Unswitch, WSL distro, and DPAPI key.'
-        } else {
-            Remove-Item -Path $binDir -Recurse -Force -ErrorAction SilentlyContinue
-            Remove-Item -Path (Join-Path $appData 'launcher-assets') -Recurse -Force -ErrorAction SilentlyContinue
-            Remove-Item -Path (Join-Path $appData 'install-icon.ps1') -Force -ErrorAction SilentlyContinue
-            Write-Host "Removed Unswitch launcher. Preserved WSL distro 'Unswitch' and DPAPI vault key under $appData (pass --purge-data to remove everything)."
-        }
+        Remove-Item -LiteralPath $binDir -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath (Join-Path $appData 'launcher-assets') -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath (Join-Path $appData 'install-icon.ps1') -Force -ErrorAction SilentlyContinue
+        Write-Host "Removed Unswitch launcher. Preserved the WSL distribution and Windows unlock keys under $appData."
     }
     default {
         exit (Invoke-WslCli $Command $Rest)

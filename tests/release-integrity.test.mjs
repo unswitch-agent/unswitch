@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { updateSourceCheckout, publishRelease, releaseAssets } from "../cli/release-install.mjs";
+import { assertSeparateInstall, requireStorageReader, updateSourceCheckout, publishRelease, releaseAssets } from "../cli/release-install.mjs";
 import { signedCheckout, signManifest } from "./helpers/release-signing.mjs";
 import { syncInstallers } from "../scripts/sync-installers.mjs";
 
@@ -13,6 +13,19 @@ function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-release-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return fs.realpathSync(dir);
+}
+
+function isolateStorageEnv(t) {
+  const emptyHome = fixture(t);
+  const keys = ["HOME", "XDG_DATA_HOME", "LOCALAPPDATA", "APPDATA"];
+  const prev = Object.fromEntries(keys.map(k => [k, process.env[k]]));
+  for (const k of keys) process.env[k] = emptyHome;
+  t.after(() => {
+    for (const k of keys) {
+      if (prev[k] === undefined) delete process.env[k];
+      else process.env[k] = prev[k];
+    }
+  });
 }
 
 const file = "unswitch-app-v0.2.0.tar.gz";
@@ -30,7 +43,8 @@ test("standalone helpers match the CLI and PowerShell sources", () => {
   assert.match(installer, /VerifyData[\s\S]*UTF8.GetString[\s\S]*ConvertFrom-Json/);
   assert.match(installer, /verify-bundle\.mjs \/opt\/unswitch\/guest \|\| \{[\s\S]*mv "\$stage" "\$publish"/);
   const wrapper = fs.readFileSync("packaging/windows/unswitch.ps1", "utf8");
-  assert.match(wrapper, /Get-ReleaseMetadata [\s\S]*Assert-Sha256 \$installer \$meta.Manifest.installers.'install.ps1'\s+& \$installer -Version \$tag/);
+  assert.match(wrapper, /Get-ReleaseMetadata [\s\S]*Assert-Sha256 \$installer \$meta.Manifest.installers.'install.ps1'[\s\S]*Unswitch storage compatibility check v2[\s\S]*& \$installer -Version \$tag/);
+  assert.match(installer, /^# Unswitch storage compatibility check v2$/m);
   for (const script of [wrapper, installer, fs.readFileSync("install.sh", "utf8")]) {
     assert.doesNotMatch(script, /\bgh\b|GH_TOKEN|GITHUB_TOKEN/);
   }
@@ -94,6 +108,7 @@ test("release signatures bind the exact bytes, repository, version, filenames an
 });
 
 test("checking for updates verifies the signature before trusting availability or URLs", async t => {
+  isolateStorageEnv(t);
   const { checkForUpdate, performUpdate } = await signedCheckout(fixture(t)).updater();
   const bytes = JSON.stringify({ ...manifest("b".repeat(64)), releaseUrl: "https://example.test/" });
   let signature = signManifest(bytes);
@@ -111,6 +126,7 @@ test("checking for updates verifies the signature before trusting availability o
 
 test("unverified manifests and incompatible managed guests stop updates before publication", async t => {
   const root = fixture(t);
+  isolateStorageEnv(t);
   const src = path.join(root, "src");
   fs.mkdirSync(path.join(src, "server/guest"), { recursive: true });
   fs.mkdirSync(path.join(src, "packaging"));
@@ -208,7 +224,7 @@ test("website commands verify the pinned installer before starting it", t => {
 test("PowerShell verifies the signed manifest and downloaded installer before execution", { skip: !hasPowerShell }, t => {
   const root = fixture(t);
   const { windows } = signedCheckout(root);
-  const installer = "param([string] $Version)\nWrite-Output \"Ran fixture $Version\"\n";
+  const installer = "# Unswitch storage compatibility check v2\nparam([string] $Version)\nWrite-Output \"Ran fixture $Version\"\n";
   const digest = createHash("sha256").update(installer).digest("hex");
   const bytes = JSON.stringify({ ...manifest(digest), installers: { "install.ps1": digest } });
   const dir = path.dirname(windows);
@@ -238,6 +254,7 @@ test("PowerShell verifies the signed manifest and downloaded installer before ex
 
 test("failed metadata publication restores both the active app and QEMU", t => {
   const root = fixture(t);
+  isolateStorageEnv(t);
   const oldApp = path.join(root, "releases", "0.2.0");
   const current = path.join(root, "current");
   const app = path.join(root, "staged");
@@ -272,9 +289,56 @@ test("versioned source checkout selects the exact tag over a same-named branch",
   git("branch", "v0.2.0");
   const latest = git("rev-parse", "HEAD");
   git("update-ref", "refs/remotes/origin/HEAD", latest);
-  updateSourceCheckout(execFileSync, root, "0.2.0");
-  assert.equal(git("rev-parse", "HEAD"), original);
-  updateSourceCheckout(execFileSync, root);
+  const data = fixture(t);
+  fs.mkdirSync(path.join(data, "broker-private/storage-v2"), { recursive: true });
+  assert.throws(() => updateSourceCheckout(execFileSync, root, "0.2.0", { HOME: data, UNSWITCH_DATA_DIR: data }), /encrypted Unswitch profile/);
   assert.equal(git("rev-parse", "HEAD"), latest);
-  assert.throws(() => updateSourceCheckout(execFileSync, root, "main"), /Invalid source tag/);
+  const empty = fixture(t);
+  const cleanEnv = { HOME: empty, XDG_DATA_HOME: empty, LOCALAPPDATA: empty, APPDATA: empty, UNSWITCH_DATA_DIR: empty };
+  updateSourceCheckout(execFileSync, root, "0.2.0", cleanEnv);
+  assert.equal(git("rev-parse", "HEAD"), original);
+  updateSourceCheckout(execFileSync, root, undefined, cleanEnv);
+  assert.equal(git("rev-parse", "HEAD"), latest);
+  assert.throws(() => updateSourceCheckout(execFileSync, root, "main", cleanEnv), /Invalid source tag/);
+});
+
+test("installers require declared, present readers for each encrypted profile format, independent of release version", t => {
+  const root = fixture(t);
+  const env = { HOME: root, UNSWITCH_DATA_DIR: path.join(root, "data") };
+  const profile = path.join(env.UNSWITCH_DATA_DIR, "broker-private");
+  fs.mkdirSync(profile, { recursive: true });
+  fs.writeFileSync(path.join(profile, "storage.binding"), "fixture");
+  const stage = path.join(root, "stage");
+  fs.mkdirSync(path.join(stage, "server/store"), { recursive: true });
+  const pkg = path.join(stage, "package.json");
+  const reader = "server/store/profile.ts";
+  fs.writeFileSync(pkg, JSON.stringify({ version: "999.0.0" }));
+  assert.throws(() => requireStorageReader(stage, env), /encrypted Unswitch profile/);
+  fs.writeFileSync(pkg, JSON.stringify({ version: "0.0.1", unswitchStorageReaders: { 2: reader } }));
+  assert.throws(() => requireStorageReader(stage, env), /encrypted Unswitch profile/);
+  fs.writeFileSync(path.join(stage, reader), "export function unlockProfile() {}");
+  requireStorageReader(stage, env);
+  fs.mkdirSync(path.join(profile, "storage-v2"));
+  fs.mkdirSync(path.join(profile, "storage-v3"));
+  assert.throws(() => requireStorageReader(stage, env), /encrypted Unswitch profile/);
+  // Exercise the generated WSL policy without importing or touching a distro.
+  const win = fs.readFileSync("install.ps1", "utf8");
+  const embedded = win.split("$storageGuard = @'")[1].split("<<'JS'\n")[1].split("\nJS\n")[0];
+  assert.throws(() => execFileSync(process.execPath, ["--input-type=module", "-", "reader", stage],
+    { input: embedded, env, stdio: "pipe" }), /encrypted Unswitch profile/);
+});
+
+test("installer refuses to mutate overlapping paths and linked storage before setup", { skip: process.platform === "win32" }, t => {
+  const root = fixture(t);
+  const data = path.join(root, "store");
+  fs.mkdirSync(data, { mode: 0o700 });
+  const env = { HOME: root, PATH: process.env.PATH, UNSWITCH_DATA_DIR: data };
+  const alias = path.join(root, "linked");
+  fs.symlinkSync(data, alias);
+  for (const dir of [root, data, path.join(data, "code"), path.join(alias, "code")]) {
+    assert.throws(() => assertSeparateInstall(dir, env), /overlap/);
+    assert.throws(() => execFileSync("sh", ["install.sh", "--dir", dir], { env, stdio: "pipe" }), /overlap/);
+  }
+  assert.deepEqual(fs.readdirSync(data), []);
+  assert.equal(fs.statSync(data).mode & 0o777, 0o700);
 });
