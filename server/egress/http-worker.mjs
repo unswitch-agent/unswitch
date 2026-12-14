@@ -1,6 +1,7 @@
 // fd 3 is a single connected TCP socket. fd 4 signals readiness and returns response metadata. The
 // response body streams on stdout so slow consumers and cancellation apply backpressure.
 import { Socket, isIP } from "node:net";
+import { Duplex } from "node:stream";
 import tls from "node:tls";
 import http from "node:http";
 import { connect as connectHttp2 } from "node:http2";
@@ -28,6 +29,56 @@ async function readHttp2(session, url, method, headers) {
   return { status: fields[":status"], headers: fields, rawHeaders, body: stream };
 }
 
+// Each worker serves one fresh socket and finishes TLS before reading the request on stdin.
+// Node 22.24+ calls socket._handle.hasPendingRead() on pre-connected sockets in http.ClientRequest,
+// peeking raw TCP ciphertext and falsely rejecting legitimate TLS 1.3 NewSessionTicket records.
+// Bridging the verified TLSSocket through a Duplex lets OpenSSL consume TLS control records while
+// explicit early-data checks still reject any decrypted pre-request plaintext.
+function tlsHttp1Transport(tlsSocket) {
+  const transport = new Duplex({
+    read() {
+      tlsSocket.resume();
+    },
+    write(chunk, encoding, callback) {
+      if (tlsSocket.destroyed) {
+        callback(Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }));
+        return;
+      }
+      if (tlsSocket.write(chunk, encoding)) {
+        callback();
+        return;
+      }
+      const done = (err) => {
+        tlsSocket.off("drain", onDrain);
+        tlsSocket.off("error", onErr);
+        tlsSocket.off("close", onClose);
+        callback(err);
+      };
+      const onDrain = () => done();
+      const onErr = (err) => done(err);
+      const onClose = () => done(Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }));
+      tlsSocket.once("drain", onDrain);
+      tlsSocket.once("error", onErr);
+      tlsSocket.once("close", onClose);
+    },
+    destroy(err, callback) {
+      tlsSocket.destroy(err ?? undefined);
+      callback(err);
+    },
+  });
+  transport.setTimeout = (...args) => { tlsSocket.setTimeout(...args); return transport; };
+  transport.destroySoon = () => tlsSocket.destroySoon();
+  tlsSocket.on("data", (chunk) => {
+    if (!transport.push(chunk)) tlsSocket.pause();
+  });
+  tlsSocket.on("end", () => transport.push(null));
+  tlsSocket.on("error", (err) => transport.destroy(err));
+  tlsSocket.on("close", () => {
+    if (!transport.destroyed) transport.destroy();
+  });
+  return transport;
+}
+
 let stage = 0;
 let session;
 let socket;
@@ -53,9 +104,13 @@ try {
     await once(socket, "secureConnect");
   } else if (origin.protocol !== "http:") throw new Error();
   // Guard against early peer resets/TLS alerts arriving while awaiting broker stdin release.
+  const isTlsHttp1 = origin.protocol === "https:" && !(browserRetry && socket.alpnProtocol === "h2");
   let earlySocketError = null;
+  let earlyPlaintext = false;
   const onEarlyError = (err) => { earlySocketError = err; };
+  const onEarlyData = () => { earlyPlaintext = true; };
   socket.on("error", onEarlyError);
+  if (isTlsHttp1) socket.on("data", onEarlyData);
   writeSync(4, Buffer.from([1]));
   const input = [];
   let size = 0;
@@ -90,8 +145,12 @@ try {
     "accept-encoding": browserRetry ? normalizedHeaders["accept-encoding"] || "identity" : "identity" };
   stage = 2;
   socket.off("error", onEarlyError);
+  if (isTlsHttp1) {
+    socket.off("data", onEarlyData);
+    socket.pause();
+  }
   if (earlySocketError) throw earlySocketError;
-  if (socket.destroyed || socket.readableEnded) {
+  if (earlyPlaintext || (isTlsHttp1 && socket.readableLength > 0) || socket.destroyed || socket.readableEnded) {
     const err = new Error("socket hang up");
     err.code = "ECONNRESET";
     throw err;
@@ -103,8 +162,9 @@ try {
     session.on("error", () => session.destroy());
     response = await readHttp2(session, url, request.method, headers);
   } else {
+    const transport = isTlsHttp1 ? tlsHttp1Transport(socket) : socket;
     const req = http.request({ method: request.method, path: url.pathname + url.search,
-      createConnection: () => socket, host: hostname,
+      createConnection: () => transport, host: hostname,
       headers: { host: url.host, ...headers, connection: browserRetry ? "keep-alive" : "close" } });
     const pending = once(req, "response");
     req.end(request.bodyBase64 !== undefined ? Buffer.from(request.bodyBase64, "base64") : request.body);
