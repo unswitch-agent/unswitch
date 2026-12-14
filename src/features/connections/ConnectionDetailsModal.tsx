@@ -12,7 +12,7 @@ import { attempt, useApp } from "@/lib/store";
 import { disclosureTrustControlId } from "./consentControls";
 import { DisclosurePolicyControl } from "./DisclosurePolicyControl";
 import { SensitiveChanges } from "./SensitiveChanges";
-import { accessOptions, allAccountsOf, ConnectionPill, displayAccount, reviewCopy } from "./shared";
+import { accessOptions, allAccountsOf, ConnectionPill, displayAccount, reviewCopy, unavailableHostedAccounts } from "./shared";
 
 export const openConnect = (app: AppId, addAnother = false) =>
   useApp.getState().set({ connectApp: app, connectAddAnother: addAnother });
@@ -32,7 +32,7 @@ function DetailRow({ label, children }: { label: string; children: ReactNode }) 
   );
 }
 
-function AccountListRow({ conn, account }: { conn: Connection; account: ConnectedAccount }) {
+function AccountListRow({ conn, account, mixed }: { conn: Connection; account: ConnectedAccount; mixed: boolean }) {
   const t = useT();
   const locale = useLocale();
   const [editing, setEditing] = useState(false);
@@ -108,6 +108,7 @@ function AccountListRow({ conn, account }: { conn: Connection; account: Connecte
       <div className="min-w-0 flex-1 basis-44">
         <div className="flex flex-wrap items-center gap-2">
           <span className="min-w-0 text-sm font-medium text-ink [overflow-wrap:anywhere]">{account.alias || account.label}</span>
+          {mixed && account.status === "active" && <StatusPill tone="ok">{t("connections.connected")}</StatusPill>}
           {account.status === "needs-attention" && <StatusPill tone="warn">{t("connections.accountNeedsAttention")}</StatusPill>}
           {account.status === "inactive" && <StatusPill tone="neutral">{t("connections.accountInactive")}</StatusPill>}
         </div>
@@ -151,6 +152,7 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
   const isDirect = conn.connector === "direct";
   const linked = conn.state !== "needs-setup";
   const accounts = allAccountsOf(conn);
+  const mixed = unavailableHostedAccounts(conn).length > 0;
 
   const access: AccessLevel = conn.access ?? "ask";
   const setAccess = (level: AccessLevel) => {
@@ -211,8 +213,8 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
           <Button variant="primary" onClick={() => startConnect(false)}>
             {t("parts.connect.connect", { name: conn.name })}
           </Button>
-        ) : conn.state === "needs-attention" ? (
-          <Button variant="primary" icon={<RefreshCw className="size-4" aria-hidden />} onClick={() => startConnect(false)}>
+        ) : conn.state === "needs-attention" || mixed ? (
+          <Button variant="primary" disabled={syncing} icon={<RefreshCw className="size-4" aria-hidden />} onClick={() => startConnect(false)}>
             {t("connections.reconnect")}
           </Button>
         ) : undefined
@@ -233,12 +235,12 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
           </SectionTitle>
           <Card className="divide-y divide-line">
             <DetailRow label={t("common.status")}>
-              <ConnectionPill state={conn.state} />
+              <ConnectionPill conn={conn} />
             </DetailRow>
             {linked ? (
               <>
                 {accounts.map((acct) => (
-                  <AccountListRow key={acct.id} conn={conn} account={acct} />
+                  <AccountListRow key={acct.id} conn={conn} account={acct} mixed={mixed} />
                 ))}
                 {conn.accountType && <DetailRow label={t("connections.accountType")}>{conn.accountType}</DetailRow>}
                 <DetailRow label={t("connections.lastUsedLabel")}>{relativeTime(conn.lastUsedAt, locale)}</DetailRow>

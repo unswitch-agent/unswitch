@@ -3,6 +3,7 @@
 import { Hono } from "hono";
 import type { Project } from "../../shared/types.ts";
 import { removeArtifact } from "../store/artifacts.ts";
+import { forgetTodayProject } from "../today/store.ts";
 import { stopRun } from "../engine/run.ts";
 import { forgetProjectMemories, removeProjectMemorySuggestions } from "../memory/store.ts";
 import { emit, flush, LOCAL_USER, newId, save, touchChat, user } from "../store/db.ts";
@@ -66,6 +67,7 @@ projectRoutes.delete("/projects/:id", (c) => {
   } catch {
     return c.json({ error: "Could not remove all project files. Try again." }, 500);
   }
+  forgetTodayProject(uid, id);
   state.projects = state.projects.filter((p) => p.id !== id);
   for (const chat of chats) touchChat(uid, chat, { projectId: null, pinned: false });
   forgetProjectMemories(uid, id);

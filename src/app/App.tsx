@@ -28,6 +28,7 @@ const ProjectPage = lazyImport(() => import("@/features/projects/ProjectPage"), 
 const MemoryPage = lazyImport(() => import("@/features/memory/MemoryPage"), (m) => m.MemoryPage);
 const NotesPage = lazyImport(() => import("@/features/notes/NotesPage"), (m) => m.NotesPage);
 const SchedulesPage = lazyImport(() => import("@/features/schedules/SchedulesPage"), (m) => m.SchedulesPage);
+const TodayPage = lazyImport(() => import("@/features/today/TodayPage"), (m) => m.TodayPage);
 const SettingsPage = lazyImport(() => import("@/features/settings/SettingsPage"), (m) => m.SettingsPage);
 
 /** Keeps theme, text size, HTML lang, and document title synchronized with settings. */
@@ -193,6 +194,7 @@ export function App() {
           <Route path="/setup" element={<Suspense fallback={<PageFallback />}><Setup /></Suspense>} />
           <Route element={completed ? <Shell /> : <Navigate to="/setup" replace />}>
             <Route index element={<ChatPage />} />
+            <Route path="today" element={<Suspense fallback={<PageFallback />}><TodayPage /></Suspense>} />
             <Route path="chat/:chatId" element={<ChatPage />} />
             <Route path="files" element={<Suspense fallback={<PageFallback />}><FilesPage /></Suspense>} />
             <Route

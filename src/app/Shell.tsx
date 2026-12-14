@@ -4,6 +4,7 @@ import { cn, Dot, IconButton, Kbd, StatusPill, Tip } from "@/design/ui";
 import { ArtifactPanel } from "@/features/chat/ArtifactPanel";
 import { PluginSidePanels } from "@/lib/pluginUi";
 import { ProjectMark } from "@/features/projects/shared";
+import { useTodayAlerts } from "@/features/today/useTodayAlerts";
 import { modKey, sortChats } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { readFlag, STORAGE_KEYS, writeFlag } from "@/lib/storage";
@@ -29,6 +30,7 @@ import {
   Settings,
   ShieldCheck,
   SquarePen,
+  Sun,
   Wand,
   X,
 } from "lucide-react";
@@ -403,7 +405,7 @@ function ProjectsNav() {
       {open && (
         <ul id="nav-projects" className="mt-0.5 ml-[1.3rem] space-y-0.5 border-l border-line pl-2">
           {shown.map((project) => {
-            const projectChats = chats.filter((c) => c.projectId === project.id);
+            const projectChats = chats.filter((c) => !c.todayRunId && c.projectId === project.id);
             const hasWaiting = projectChats.some((c) => Boolean(c.waiting));
             const hasRunning = projectChats.some((c) => c.running);
             return (
@@ -527,10 +529,11 @@ function Sidebar({ drawer }: { drawer?: boolean }) {
   const connections = useApp((s) => s.connections);
   const schedules = useApp((s) => s.schedules);
   const suggestionCount = useApp((s) => (s.memorySuggestions ?? []).length);
+  const unread = useApp((s) => s.today?.unread ?? 0);
   const notesDisabled = useApp((s) => s.settings.notes?.provider === "notion");
   const navigate = useNavigate();
   // Only standalone (non-project) chats appear in the main Conversations list; project chats live inside their project.
-  const visibleChats = sortChats(chats.filter((c) => !c.projectId && (c.title !== "New chat" || c.running)));
+  const visibleChats = sortChats(chats.filter((c) => !c.todayRunId && !c.projectId && (c.title !== "New chat" || c.running)));
   const orderedChats = [...visibleChats.filter((c) => c.pinned), ...visibleChats.filter((c) => !c.pinned)];
   const waitingChats = visibleChats.some((c) => Boolean(c.waiting));
   const runningChats = visibleChats.some((c) => c.running);
@@ -571,6 +574,15 @@ function Sidebar({ drawer }: { drawer?: boolean }) {
           <SquarePen className="size-4 text-ink-2" />
           {t("nav.newChat")}
         </button>
+        <NavItem
+          to="/today"
+          icon={<Sun className="size-4" />}
+          label={t("nav.today")}
+          badge={unread > 0 ? (
+            <span className="rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent tabular-nums"
+              aria-label={t("today.unread", { count: unread })}>{unread}</span>
+          ) : undefined}
+        />
         <button
           type="button"
           onClick={() => {
@@ -705,6 +717,7 @@ function Sidebar({ drawer }: { drawer?: boolean }) {
 }
 
 export function Shell() {
+  useTodayAlerts();
   const t = useT();
   const navOpen = useApp((s) => s.navOpen);
   const collapsed = useApp((s) => s.navCollapsed);

@@ -28,7 +28,7 @@ export function ProjectsPage() {
       }
       return e;
     };
-    for (const chat of chats) if (chat.projectId) entry(chat.projectId).chats++;
+    for (const chat of chats) if (chat.projectId && !chat.todayRunId) entry(chat.projectId).chats++;
     for (const art of artifacts) if (art.projectId) entry(art.projectId).artifacts++;
     for (const memory of memories) if (memory.projectId) entry(memory.projectId).memories++;
     return map;

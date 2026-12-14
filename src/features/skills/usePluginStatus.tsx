@@ -9,6 +9,7 @@ export function usePluginStatus<T>(
   load: () => Promise<T>,
   deps: readonly [unknown, unknown?],
   onLoaded?: (status: T) => void,
+  errorMessage?: string,
 ) {
   const t = useT();
   const [status, apply] = useState<T | null>(null);
@@ -35,7 +36,7 @@ export function usePluginStatus<T>(
 
   const fallback = status ? null : failed ? (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-sunken/50 px-3.5 py-2.5 text-xs text-ink-2">
-      <span>{t("skills.details.loadFailed")}</span>
+      <span>{errorMessage ?? t("skills.details.loadFailed")}</span>
       <Button size="sm" icon={<RefreshCw className="size-3.5" aria-hidden />} onClick={() => setRetry(n => n + 1)}>
         {t("skills.details.retry")}
       </Button>

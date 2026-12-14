@@ -1,6 +1,6 @@
 import { BRAND, brandCopy, type Locale } from "@shared/brand";
 import type { ArtifactKind, SourceId } from "@shared/types";
-import { Activity, AudioLines, BarChart3, Brain, Calendar, CalendarClock, Cloud, FileText, FolderOpen, Globe, HardDrive, Hash, HeartPulse, Inbox, Mail, Mic, Monitor, Music, NotebookPen, NotebookText, Plug, Presentation, Server, Shield, Table } from "lucide-react";
+import { Activity, AudioLines, BarChart3, Brain, Calendar, CalendarClock, Cloud, FileText, FolderOpen, Globe, HardDrive, Hash, HeartPulse, Inbox, Landmark, Mail, Mic, Monitor, Music, NotebookPen, NotebookText, Plug, Presentation, Server, Shield, Sun, Table } from "lucide-react";
 import type { CSSProperties } from "react";
 import { type MessageKey, t, useLocale } from "@/lib/i18n";
 import { cn } from "./ui";
@@ -32,12 +32,14 @@ const APP: Record<SourceId, { icon: typeof Mail; hue: string }> = {
   "local-files": { icon: FolderOpen, hue: "#8a6a1f" },
   notes: { icon: NotebookPen, hue: "#2a7a4c" },
   schedules: { icon: CalendarClock, hue: "#7c3aed" },
+  today: { icon: Sun, hue: "#b06a12" },
   desktop: { icon: Monitor, hue: "#3b6ea5" },
   browser: { icon: Globe, hue: "#0f766e" },
   composio: { icon: Plug, hue: "#4a55a8" },
   mcp: { icon: Server, hue: "#3d7f8f" },
   memory: { icon: Brain, hue: "#6b5aa6" },
   garmin: { icon: Activity, hue: "#007cc3" },
+  openbudget: { icon: Landmark, hue: "#087f72" },
   oura: { icon: HeartPulse, hue: "#5d574e" },
   "model-provider": { icon: Cloud, hue: "#4a55a8" },
   web: { icon: Globe, hue: "#1f6feb" },

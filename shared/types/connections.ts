@@ -48,7 +48,7 @@ export interface ICloudDriveProbe {
 }
 
 /** Where a step or review comes from: a connected app, shared folders, built-in notes, scheduled tasks, desktop automation, custom MCP, or memory. */
-export type SourceId = AppId | "local-files" | "notes" | "schedules" | "desktop" | "browser" | "composio" | "mcp" | "memory" | "web" | "model-provider" | "garmin" | "oura" | "podcast" | "standup" | "music";
+export type SourceId = AppId | "local-files" | "notes" | "schedules" | "today" | "desktop" | "browser" | "composio" | "mcp" | "memory" | "web" | "model-provider" | "garmin" | "oura" | "openbudget" | "podcast" | "standup" | "music";
 
 export type ConnectionState = "needs-setup" | "ready" | "disabled" | "needs-attention";
 
@@ -135,6 +135,8 @@ export interface ConnectedAccount {
   connectedAt?: number;
   /** The last creation time reported by the hosted provider, when available. */
   providerConnectedAt?: number;
+  /** Digest of the provider-confirmed identity. Only used to recognize superseded enrollments within this app. */
+  providerIdentity?: string;
 }
 
 export interface Connection {

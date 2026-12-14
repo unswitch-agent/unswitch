@@ -1,6 +1,6 @@
 import { message } from "../../../shared/messages.ts";
 import { isRecord } from "../../../shared/record.ts";
-import type { Connection } from "../../../shared/types.ts";
+import type { ConnectedAccount, Connection } from "../../../shared/types.ts";
 import { COMPOSIO_ACCOUNT_ID_RE } from "../../../shared/attachment-storage.ts";
 
 export type AccountSelector = "account" | "connected_account_id";
@@ -100,21 +100,28 @@ export function providerAccountSelector(inputSchema: unknown): AccountSelector |
   return undefined;
 }
 
+/** An unavailable sibling must not turn the remaining account into an implicit default. */
+export function hasMixedAccountStatus(conn?: Connection): boolean {
+  return Boolean(conn?.connector !== "direct" && conn?.accounts?.some(a => a.status === "active") &&
+    conn.accounts.some(a => a.status !== "active"));
+}
+
 export function activeAccounts(conn?: Connection, requested?: string) {
   const active = conn?.accounts?.filter(a => a.status === "active") ?? [];
-  const ref = requested?.trim().toLowerCase();
-  return ref
-    ? active.filter(a =>
-        [a.id, a.composioId, a.alias, a.label, ...(a.providerAliases ?? [])].some(v => v?.toLowerCase() === ref),
-      )
-    : active;
+  if (requested === undefined) return active;
+  const ref = requested.trim().toLowerCase();
+  if (!ref) return [];
+  const matches = (a: ConnectedAccount) =>
+    [a.id, a.composioId, a.alias, a.label, ...(a.providerAliases ?? [])].some(v => v?.toLowerCase() === ref);
+  // A shared label or alias can still refer to the unavailable account.
+  if (hasMixedAccountStatus(conn) && conn?.accounts?.some(a => a.status !== "active" && matches(a))) return [];
+  return active.filter(matches);
 }
 
 /** Formats actionable, PII-free account ID guidance when a model omits or mismatches a built-in account selector. */
 export function accountSelectorRefusal(
   kind: "missing" | "unmatched" | "ambiguous",
   conn: Connection | undefined,
-  requested?: string,
   matches?: readonly { composioId?: string }[],
 ): { reason: string; retryable: boolean } {
   const appName = conn?.name ?? "this app";
@@ -124,6 +131,12 @@ export function accountSelectorRefusal(
     .filter((v): v is string => Boolean(v));
   const idList = ids.length ? ids.slice(0, 10).join(", ") : "";
   if (kind === "missing") {
+    if (hasMixedAccountStatus(conn)) {
+      return {
+        retryable: ids.length > 0,
+        reason: `Some ${appName} accounts are unavailable. Specify the intended active account explicitly. If unsure, refresh Connections and confirm the account with the user.${idList ? ` Active account IDs: ${idList}.` : ""}`,
+      };
+    }
     return {
       retryable: true,
       reason: `Multiple ${appName} accounts are connected. Specify which account to use.${idList ? ` Active account IDs: ${idList}.` : ""}`,
@@ -132,30 +145,13 @@ export function accountSelectorRefusal(
   if (kind === "ambiguous") {
     return {
       retryable: true,
-      reason: `Multiple connected accounts matched “${requested ?? ""}”. Specify the exact account ID.${idList ? ` Matching account IDs: ${idList}.` : ""}`,
+      reason: `Multiple connected accounts matched. Specify the exact account ID.${idList ? ` Matching account IDs: ${idList}.` : ""}`,
     };
   }
-  if (active.length === 1 && ids.length === 1) {
-    return {
-      retryable: true,
-      reason: `No active connected account matched “${requested ?? ""}”. Retry with account="${ids[0]}" or omit account, or refresh Connections.`,
-    };
-  }
-  if (active.length === 1 && ids.length === 0 && active[0]?.id.startsWith("default:")) {
-    return {
-      retryable: true,
-      reason: `No active connected account matched “${requested ?? ""}”. Omit the account parameter to use the default connected ${appName} account, or refresh Connections.`,
-    };
-  }
-  if (ids.length > 0) {
-    return {
-      retryable: true,
-      reason: `No active connected account matched “${requested ?? ""}”. Active account IDs: ${idList}. Refresh Connections if another account is missing.`,
-    };
-  }
+  const listChoices = ids.length > 1 && !hasMixedAccountStatus(conn);
   return {
-    retryable: false,
-    reason: `No active connected account matched “${requested ?? ""}”. Refresh Connections to sync your ${appName} account ID.`,
+    retryable: listChoices,
+    reason: `No active connected account matched. Refresh Connections to sync your ${appName} account ID. Do not switch accounts or drop the selector.${listChoices ? ` Active account IDs: ${idList}.` : ""}`,
   };
 }
 
@@ -190,13 +186,15 @@ export function providerAccountRoute(
     throw routingError(locale);
   }
 
+  if (requested !== undefined && !requested.trim()) throw routingError(locale);
+  if (!requested && hasMixedAccountStatus(conn)) throw new Error(message(locale, "connector.account.multiple"));
   const matches = activeAccounts(conn, requested);
   if (matches.length > 1) throw new Error(message(locale, "connector.account.multiple"));
   const account = matches[0];
   const id = account?.composioId;
   if (id && selector) return { selector, id, account };
   const namedAccount = account && !account.id.startsWith("default:");
-  const missingActiveAccount = !account && conn?.accounts?.some(a => a.composioId);
+  const missingActiveAccount = !account && conn.accounts?.length;
   if (id || requested || namedAccount || missingActiveAccount) {
     throw routingError(locale);
   }

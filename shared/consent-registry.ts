@@ -83,6 +83,7 @@ export const ONE_TIME_ONLY_REASONS = {
   "sensitive-file-write": "Destructive or policy-forced host file edits require individual review.",
   "memory-mutation": "Untrusted-chat memory and knowledge-map mutations require per-change confirmation.",
   "schedule-mutation": "Creating, editing, or deleting recurring tasks always requires individual approval.",
+  "today-goal": "Starting or changing a background goal in chat always requires individual approval.",
   "custom-http-request": "Arbitrary HTTP requests always require one-time review.",
   "one-time-upload": "Folder-audience cloud uploads require per-upload review.",
   "ungrantable-action": "Action has no reusable standing or sensitive-change grant (e.g. lasting rule, alternate account, or mixed scope).",

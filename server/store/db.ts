@@ -40,6 +40,7 @@ const STATE_FILE = join(DATA_DIR, "state.json");
 export const LOCAL_USER = "local";
 
 export interface UserState {
+  today?: import("../today/store.ts").TodayData;
   setup: SetupState;
   settings: Settings;
   /** Local labels for explicitly saved exact web permissions, served only by their connector editor. */

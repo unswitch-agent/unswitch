@@ -29,6 +29,9 @@ import { hasStandingGrant, sameStandingGrant, standingGrant } from "../../shared
 import { extractUrlsFromText } from "../security/prompt-urls.ts";
 import { unwrapUntrustedForDisplay } from "../security/untrusted-text.ts";
 import { isScheduledRun, scheduledAccessSignal, scheduledAccessBinding, canScheduleTool, canScheduleConnector } from "../schedules/connectors.ts";
+import { todayAccessBinding, todayCall, todayConnector } from "../today/access.ts";
+import { beginTodayAction, liveTodayScope, settleTodayAction } from "../today/store.ts";
+import { recordTodaySource } from "../today/sources.ts";
 import type { ScheduleApproval } from "../../shared/types/schedules.ts";
 import type { RememberOffer } from "../../shared/consent-registry.ts";
 import { isBuiltInConnector, ownsWebPermission } from "../../shared/types.ts";
@@ -192,6 +195,8 @@ export interface RunPhaseSnapshot {
 }
 
 export interface RunSessionOptions {
+  /** Only the local coordinator may start an isolated Today run. */
+  todayStart?: boolean;
   approvedUrls?: string[];
   requestText?: string;
   unattended?: boolean;
@@ -266,6 +271,8 @@ export class RunSession {
   private readonly startGeneration: number;
   private readonly existedInStore: boolean;
   private readonly historyRevision: number;
+  private readonly todayRunId?: string;
+  private readonly initialTodayAccess?: string;
   private promptMemories: { note: Memory; revision: number }[] = [];
 
   constructor(
@@ -278,6 +285,9 @@ export class RunSession {
     this.projectCurrent = bindChatProject(chat);
     this.startGeneration = generation(userId);
     this.state = user(userId);
+    this.todayRunId = chat.todayRunId;
+    const todayScope = this.todayRunId && liveTodayScope(this.state, chat);
+    if (todayScope) this.initialTodayAccess = todayAccessBinding(this.state, todayScope);
     this.initialModelSelection = this.selectedModelKey();
     this.existedInStore = Boolean(findChat(this.state, chat.id));
     this.list = this.state.messages[chat.id] ??= [];
@@ -452,6 +462,7 @@ export class RunSession {
   }
 
   private promptCurrent(): boolean {
+    if (!this.todayCurrent()) return false;
     return this.historyCurrent() && (!this.promptMemories.length || (
       this.state.settings.memoryEnabled && !this.chat.memoryPaused && this.allowsScheduledConnector("memory") &&
       this.promptMemories.every(({ note, revision }) => revision === permissionRevision(note) &&
@@ -666,8 +677,28 @@ export class RunSession {
     this.userUrls = extractUrlsFromText(text);
   }
 
+  private currentTodayScope() {
+    if (!this.todayRunId || this.chat.todayRunId !== this.todayRunId) return;
+    const scope = liveTodayScope(this.state, this.chat);
+    if (scope && this.initialTodayAccess === todayAccessBinding(this.state, scope)) return scope;
+  }
+
+  private todayCurrent() {
+    return this.todayRunId || this.chat.todayRunId ? !!this.currentTodayScope() : true;
+  }
+
   allowsScheduledConnector(id: string): boolean {
+    if (this.todayRunId || this.chat.todayRunId) {
+      const scope = this.currentTodayScope();
+      return !!scope && todayConnector(scope, id) && canScheduleConnector(this.state, id);
+    }
     return !this.scheduled || canScheduleConnector(this.state, id);
+  }
+
+  private todayOperation(spec: ToolSpec, args: unknown) {
+    if (!this.todayRunId && !this.chat.todayRunId) return spec.scheduledConnector === "today" ? undefined : "local";
+    const scope = this.currentTodayScope();
+    return scope && todayCall(this.state, scope, spec, args);
   }
 
   get chatId(): string {
@@ -967,6 +998,11 @@ export class RunSession {
   private async checkCall(callId: string, toolName: string, args: unknown, signal?: AbortSignal, scheduledPolicy?: string): Promise<string | null> {
     if (signal?.aborted || this.stopped || !this.isLive()) return "Stopped.";
     const spec = this.adapterCalls.get(callId) ?? this.specs.get(toolName);
+    if (spec && !this.todayOperation(spec, args)) {
+      const reason = runtimeMessage(this.state.settings.locale, "today.scope");
+      this.setStep(callId, { status: "blocked", summary: reason });
+      return reason;
+    }
     notifyPluginsToolStart(this.chatId, toolName, spec);
     if (!spec) return `There is no tool called ${toolName}.`;
     const scheduledAccessChanged = () => this.scheduled && scheduledPolicy !== scheduledAccessBinding(this.state, spec, args);
@@ -1384,6 +1420,7 @@ export class RunSession {
       if (resolvingTarget && (!spec.targetReadsAccount || accounts === undefined))
         throw new Error("Provider access during target lookup requires a reviewed account read.");
       if (cancelled.aborted || !this.isLive() || Date.now() >= expires ||
+          !this.todayCurrent() ||
           (spec.pluginId && !hasActiveExtension(this.userId, spec.pluginId)) ||
           (this.scheduled && !canScheduleTool(this.state, spec, args)) || binding() !== original ||
           (spec.accountReads && accounts !== this.accountReadPlan(spec, args).binding))
@@ -2096,6 +2133,7 @@ export class RunSession {
         throw new Error("This plugin was turned off, so the action was stopped.");
       }
       if (this.stopped || signal?.aborted || !this.isLive()) throw new Error("Stopped.");
+      if (!this.todayOperation(spec, args)) throw new Error(runtimeMessage(this.state.settings.locale, "today.scope"));
       if (this.scheduled) {
         if (!canScheduleTool(this.state, spec, args)) throw new Error("This connector is turned off for scheduled tasks.");
         signal = scheduledAccessSignal(this.state, spec, args, signal);
@@ -2141,6 +2179,10 @@ export class RunSession {
         if (this.isLive()) save();
       }
       if (this.stopped || signal?.aborted || !this.isLive()) throw new Error("Stopped.");
+      const operation = this.todayOperation(spec, args);
+      if (!operation) throw new Error(runtimeMessage(this.state.settings.locale, "today.scope"));
+      // Persist before dispatch, including when two model requests passed review in parallel.
+      if (operation === "action") beginTodayAction(this.state, this.chat);
       this.dispatchedIds.add(callId);
       const privateRead = toolReadsPrivateData(spec, toolName);
       const desktopGrant = spec.app === "desktop" && spec.pluginId && getPlugin(spec.pluginId)?.manifest.desktopModelGrant ? this.desktopGrant() : undefined;
@@ -2150,9 +2192,17 @@ export class RunSession {
       let didReadPrivate = privateRead;
       dispatched = true;
       try {
-        out = await this.withProviderPolicy(spec, args, context, signal, reviewed.accounts, reviewed.expires,
-          () => spec.run(args ?? {}, context, signal), false, reviewed.checkDisclosure);
-        if (!this.isLive() || this.stopped) throw new Error("The conversation changed during this action.");
+        try {
+          out = await this.withProviderPolicy(spec, args, context, signal, reviewed.accounts, reviewed.expires,
+            () => spec.run(args ?? {}, context, signal), false, reviewed.checkDisclosure);
+        } finally {
+          if (operation === "action") settleTodayAction(this.state, this.chat, out?.confirmedAction === true && !out.isError);
+        }
+        if (!this.isLive() || this.stopped || !this.todayCurrent()) throw new Error("The conversation changed during this action.");
+        if (operation === "read" && !out.isError) {
+          const source = recordTodaySource(this, spec, args, out);
+          if (source) out = { ...out, text: source + "\n" + out.text };
+        }
         if (out.copiedEvidence) {
           this.retainTokens(out.copiedEvidence.tokens);
           if (out.copiedEvidence.incomplete) {

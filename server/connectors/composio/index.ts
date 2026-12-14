@@ -2,7 +2,9 @@ import { message, translator } from "../../../shared/messages.ts";
 import { connectionIsOff } from "../connection-permissions.ts";
 import { accountReadRevision } from "../read-policy.ts";
 import { batchProblem, batchResults } from "./batch-result.ts";
-import { accountSelectorRefusal, activeAccounts, providerAccountRoute, providerAccountSelector, type AccountSelector } from "./account-routing.ts";
+import { trackSheetAccounts } from "./sheet-account-history.ts";
+import { findConnectedAccount, resolveSourceAccountId, resolveAccountLabel, refuseInvalidAccountSelectors } from "./account-review.ts";
+import { providerAccountRoute, providerAccountSelector, type AccountSelector } from "./account-routing.ts";
 import { exposedComposioTools as ALLOWED, extractBatchStepErrors, plannedCalls } from "./dispatch.ts";
 import { jsonDetails } from "../../../shared/review-json.ts";
 import { toolkitPermissionScopes, validToolkit } from "./toolkits.ts";
@@ -25,7 +27,7 @@ import { appForSlug, ensureOtherAppsRegistered, judge, otherAppId, reviewKind, T
 import { changeNeedsReadReview, accountScopeLabel, otherAppChatGrantKey } from "../read-policy.ts";
 import { BODY_CHARS, buildReadDisclosure, buildSingleActionCard, criticalFieldsFor, fieldsFor, cut, humanise, showInvisible } from "../review-card.ts";
 import { catalogEffect, effectiveAccountScope, hasAlternateAccount, isSameAccountMetadataOp, publishedReadControl, publicCalendarAudience, needsAccountRead, unsupportedDelivery } from "./operations.ts";
-import { ReadReferences, inlineReadPreview } from "./read-references.ts";
+import { ReadReferences, inlineReadPreview, citationKeys } from "./read-references.ts";
 import { catalogSchemas, connectorCatalog, localReadLookup, searchQueryScopes } from "./catalog.ts";
 import { composioFindApp } from "./lookup.ts";
 import { callComposioTool, listComposioTools } from "./client.ts";
@@ -37,6 +39,7 @@ import { collectBatchSensitiveGrants, resolveOutboundDisclosureTrust } from "./s
 import { capComposioText, cleanComposioResponse, compactPayloadValue } from "./payload.ts";
 import {
   applyConnectionStates,
+  checkChatConnections,
   checkOtherAppStatus,
   checkOtherAppStatuses,
   clearConnections,
@@ -73,33 +76,6 @@ export {
 /** Explanation shown when removing an individual account on an app backed by Composio. */
 export function disconnectComposioHint(): string {
   return `To remove an individual account, manage it in your Composio account at ${CONNECT_DASHBOARD.replace("https://", "")}. You can disconnect the whole app from ${brandCopy().name} using Disconnect.`;
-}
-
-function matchingActiveAccounts(userId: string, app: AppId | undefined, rawAccount: string | undefined) {
-  const conn = user(userId).connections.find(c => c.app === app);
-  return { hasAccounts: activeAccounts(conn).length > 0, matches: rawAccount ? activeAccounts(conn, rawAccount) : [] };
-}
-
-function findConnectedAccount(userId: string, app: AppId | undefined, rawAccount: string | undefined) {
-  const { matches } = matchingActiveAccounts(userId, app, rawAccount);
-  return matches.length === 1 ? matches[0] : undefined;
-}
-
-/** Resolves a canonical active account ID for cross-account source scoping (even when only one account is connected). */
-function resolveSourceAccountId(userId: string, app: AppId | undefined, rawAccount: string | undefined): string | undefined {
-  if (!app) return undefined;
-  const conn = user(userId).connections.find((c) => c.app === app);
-  const active = (conn?.accounts ?? []).filter((a) => a.status === "active");
-  if (!active.length) return rawAccount?.trim() || undefined;
-  if (!rawAccount) return active.length === 1 ? active[0].composioId : undefined;
-  const matched = findConnectedAccount(userId, app, rawAccount);
-  return matched ? (matched.composioId || matched.id) : undefined;
-}
-
-/** Formats an account identifier for human review cards and activity rows. */
-function resolveAccountLabel(userId: string, app: AppId | undefined, rawAccount: string | undefined): string | undefined {
-  const matched = findConnectedAccount(userId, app, resolveSourceAccountId(userId, app, rawAccount));
-  return matched?.composioId ? formatAccountLabel(matched) : rawAccount ?? (app ? "Composio default account" : undefined);
 }
 
 // ---------- Reading and reviewing COMPOSIO_MULTI_EXECUTE_TOOL requests ----------
@@ -217,38 +193,6 @@ function everything(userId: string, calls: PlannedCall[]) {
     const identity = resolveSourceAccountId(userId, app, c.account) ?? (!app ? c.account : undefined);
     return { action: c.slug, account: accountScopeLabel(account, effectiveAccountScope(app, c.args)), accountId: identity, with: c.args };
   });
-}
-
-function refuseInvalidAccountSelectors(userId: string, calls: PlannedCall[], opts: JudgeOptions): Review | undefined {
-  const state = user(userId);
-  for (const call of calls) {
-    if (VERIFIED_SEARCH_READS.has(call.slug.toUpperCase()) && call.account) {
-      return { outcome: "refuse", retryable: true, reason: "Search tools do not accept an account selector." };
-    }
-    const app = appForSlug(call.slug, state.knownComposioToolkits);
-    if (app && !call.account) {
-      const conn = state.connections.find((c) => c.app === app);
-      const active = (conn?.accounts ?? []).filter((a) => a.status === "active");
-      if (active.length > 1) {
-        const refusal = accountSelectorRefusal("missing", conn);
-        return { outcome: "refuse", reason: refusal.reason, ...(refusal.retryable ? { retryable: true } : {}) };
-      }
-    }
-    if (app && call.account) {
-      const conn = state.connections.find((c) => c.app === app);
-      const { hasAccounts, matches } = matchingActiveAccounts(userId, app, call.account);
-      if (!hasAccounts && [...(opts.privateSources ?? [])].length) {
-        return { outcome: "refuse", reason: "This account identifier could not be verified. Refresh Connections or use the provider default without an account selector." };
-      }
-      if (hasAccounts && matches.length !== 1) {
-        const refusal = matches.length === 0
-          ? accountSelectorRefusal("unmatched", conn, call.account)
-          : accountSelectorRefusal("ambiguous", conn, call.account, matches);
-        return { outcome: "refuse", reason: refusal.reason, ...(refusal.retryable ? { retryable: true } : {}) };
-      }
-    }
-  }
-  return undefined;
 }
 
 /** Judges a `COMPOSIO_MULTI_EXECUTE_TOOL` payload one action at a time. */
@@ -703,6 +647,11 @@ export function composioSpecs(userId: string, offered: Awaited<ReturnType<typeof
         const local = localReadLookup(outgoing, ctx.userId);
         if (local) return { text: local, summary: "Found tools in the local catalog" };
       }
+      if (tool.name === "COMPOSIO_MANAGE_CONNECTIONS") {
+        const ids = [outgoing.toolkits, outgoing.toolkit, outgoing.apps].flatMap(v => Array.isArray(v) ? v : [v]).filter(validToolkit);
+        const status = await checkChatConnections(ctx.userId, ids, tools, (name, input) => call(name, input, signal));
+        if (status) return { text: status, summary: "Checked connected accounts" };
+      }
       const batchCalls = tool.name === "COMPOSIO_MULTI_EXECUTE_TOOL" ? plannedCalls(args) : [];
       if (batchCalls.length) {
         const refused = judge(ctx.userId, batchCalls, {
@@ -715,6 +664,10 @@ export function composioSpecs(userId: string, offered: Awaited<ReturnType<typeof
       const schema = tool.name === "COMPOSIO_GET_TOOL_SCHEMAS" ? catalogSchemas(outgoing, discovered) : undefined;
       const schemaKey = schema?.join(",");
       if (schema) outgoing = { tool_slugs: schema };
+      // A selector may have been resolved from an alias or a single active
+      // account. Report only the reviewed request, even if the roster changes.
+      const reviewedCalls = batchCalls.length ? plannedCalls(outgoing) : [];
+      const recordSheets = trackSheetAccounts(ctx.userId, ctx.chatId, reviewedCalls);
       const scopes = batchCalls.map(c => reviewKind(c.slug, c.args, trustForSlug(c.slug, user(userId).knownComposioToolkits)) === null ? accountScope(c) : undefined);
       const rawResult = (schemaKey && schemas.get(schemaKey)) || await call(tool.name, outgoing, signal);
       if (schema && schemaKey) {
@@ -723,7 +676,8 @@ export function composioSpecs(userId: string, offered: Awaited<ReturnType<typeof
       }
       const steps = scopes.some(Boolean) ? references(ctx).observeBatch(scopes, batchCalls, rawResult.structured)
         : batchResults(batchCalls, rawResult.structured);
-      const problem = batchProblem(batchCalls, steps, user(ctx.userId).settings.locale);
+      recordSheets?.(steps);
+      const problem = batchProblem(reviewedCalls, steps, user(ctx.userId).settings.locale, rawResult.structured);
       const preview = inlineReadPreview(batchCalls, rawResult.structured);
       const { text, structured } = preview ??
         (tool.name === "COMPOSIO_MULTI_EXECUTE_TOOL"
@@ -769,6 +723,11 @@ export function composioSpecs(userId: string, offered: Awaited<ReturnType<typeof
           : undefined;
       return {
         isError: !!problem,
+        ...(ctx.scheduled && !problem && batchCalls.length === 1 && steps[0]?.status === "confirmed" && steps[0].data
+          ? { citationKeys: citationKeys(batchCalls[0], steps[0].data) }
+          : {}),
+        confirmedAction: !problem && batchCalls.length === 1 && steps[0]?.status === "confirmed" &&
+          catalogEffect(batchCalls[0].slug, batchCalls[0].args) === "send",
         text: problem ? problem + "\n" + wrapped : links.length
           ? `${wrapped}\n\nThe user has been shown a button to open the sign-in page. Do not paste the link and do not start desktop_* Computer Use while waiting. Ask them to use the button to connect (or tell you if they decline and want you to try via the UI instead).`
           : wrapped,

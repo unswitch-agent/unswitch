@@ -50,6 +50,7 @@ import { settleMemorySearch } from "./memory/search.ts";
 import { expireStaleMemories } from "./memory/store.ts";
 import { adoptDefaultModel } from "./routes/providers.ts";
 import { runtimeStatus } from "./routes/session.ts";
+import { recoverToday } from "./today/store.ts";
 import { startScheduler } from "./schedules/runner.ts";
 import {
   configureLanHttpsProxy,
@@ -135,7 +136,7 @@ console.log(`[vault] ${kr.backend}: ${kr.detail}`);
 
 syncDirectConnections(uid);
 if (connectSignedIn()) {
-  syncConnect(uid).catch((err) => console.warn("[connections]", scrubLogMessage(err)));
+  syncConnect(uid, { discover: true }).catch((err) => console.warn("[connections]", scrubLogMessage(err)));
 }
 onConnectReady((userId, appId) => connectionChanged(userId, appId));
 onSignInAttention((id) => {
@@ -145,11 +146,12 @@ onSignInAttention((id) => {
 expireStaleMemories(uid);
 settleMemorySearch(uid);
 notifyPluginsStart(uid);
+recoverToday(uid);
 startScheduler(uid);
 onSignedIn((providerId) => {
   if (providerId !== "composio") return void adoptDefaultModel(providerId);
   emit(uid, { type: "runtime", runtime: runtimeStatus() });
-  syncConnect(uid).catch((err) => console.warn("[connections]", scrubLogMessage(err)));
+  syncConnect(uid, { discover: true, force: true }).catch((err) => console.warn("[connections]", scrubLogMessage(err)));
 });
 
 // Only the supervisor creates network listeners. FDs 4 and 5 can accept browser traffic

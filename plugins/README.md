@@ -14,6 +14,7 @@
 - **[`plugins/visuals/`](visuals/README.md)** — Renders validated interactive charts, diagrams, KPI cards, timelines, and progress meters in both chat and live Voice Mode, with vector PDF and Markdown + SVG `.zip` export.
 - **[`plugins/fastforward/`](fastforward/README.md)** — Experimental cross-platform (macOS, Windows, and Linux) Fast-Forward prompt preparation, on-device Ghost Text completions (macOS), and opt-in Computer Use desktop controls (off by default).
 - **[`plugins/garmin/`](garmin/README.md)** — Optional read-only Garmin Connect health metrics via your Personal API Key with per-chat consent (off by default).
+- **[`plugins/openbudget/`](openbudget/README.md)** — Sign in once to read balances and transactions across linked bank accounts. Choose **Ask every time** or **Always allow**.
 - **[`plugins/oura/`](oura/README.md)** — Optional read-only Oura Ring Cloud API v2 health metrics via OAuth 2.0 (PKCE) with per-chat consent (off by default).
 
 ## Plugin Structure

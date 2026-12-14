@@ -70,6 +70,15 @@ export const bg = {
   "connector.mcp.unverified": "{brand} не може да провери дали този персонализиран сървър допуска само операции за четене. Изберете „{askFirst}“, за да преглеждате всяко извикване поотделно.",
   "connector.mcp.warning": "Само този сървър контролира какво прави инструментът му. Сървърът ще получи показаните аргументи. Одобрението важи еднократно за това извикване.",
 
+  "connector.openbudget.accounts": "Свързани сметки и салда",
+  "connector.openbudget.transactions": "Трансакции",
+  "connector.openbudget.requested": "Заявени данни",
+  "connector.openbudget.all": "Всички свързани сметки",
+  "connector.openbudget.dates": "Период",
+  "connector.openbudget.setup": "Влезте в „Умения и плъгини“ → OpenBudget за достъп до свързаните сметки.",
+  "connector.openbudget.invalid": "Проверете филтрите на OpenBudget. Използвайте идентификатор от списъка със сметки и дати във формат ГГГГ-ММ-ДД.",
+  "connector.openbudget.disclosure": "Резултатите може да се изпратят до избрания от вас модел с ИИ и да се запазят в този чат.",
+
   "connector.read.allowChat": "Разрешавате ли четене от {app} за този чат?",
   "connector.read.allowOnce": "Разрешавате ли четене от {app} за тази заявка?",
   "connector.read.blocked": "Временното изтегляне на файлове е блокирано за този акаунт във „Връзки“.",

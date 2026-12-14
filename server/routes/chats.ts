@@ -1,4 +1,5 @@
 import { browserSessionChoice } from "../../shared/browser-navigation.ts";
+import { translator } from "../../shared/messages.ts";
 // Chat CRUD, streaming message triggers, retries, stops, and approval decisions.
 
 import { Hono } from "hono";
@@ -7,6 +8,7 @@ import { notifyPluginsChatDeleted } from "../core/plugins.ts";
 import { knownModel } from "../core/providers.ts";
 import { reserveDecision, retry, sendMessage, stopRun } from "../engine/run.ts";
 import { deleteArchivedChat } from "../engine/context-archive.ts";
+import { forgetTodayChat } from "../today/store.ts";
 import { draftScheduleFromChat, ScheduleDraftError } from "../schedules/draft.ts";
 import { commitSignedBrokerAction, discardSignedBrokerAction, SignedActionExpired } from "../security/gate.ts";
 import { emit, findChat, flush, LOCAL_USER, newId, save, touchChat, user } from "../store/db.ts";
@@ -59,6 +61,7 @@ chatRoutes.patch("/chats/:id", async (c) => {
   const state = user(uid);
   const chat = findChat(state, c.req.param("id"));
   if (!chat) return c.json({ error: "That chat no longer exists." }, 404);
+  if (chat.todayRunId) return c.json({ error: translator(state.settings.locale)("today.review") }, 409);
   const raw = await parseJsonObject(c);
   if (!raw) return c.json({ error: "Expected a JSON object body." }, 400);
   const body = raw as Partial<Pick<Chat, "title" | "projectId" | "model" | "thinkingEffort" | "pinned" | "memoryPaused">>;
@@ -128,6 +131,7 @@ chatRoutes.delete("/chats/:id", async (c) => {
     if (prior.evidence && disclosureEvidence) disclosureEvidence[id] = prior.evidence;
     return c.json({ error: "Could not finish deleting this chat. Check disk access and try again." }, 500);
   }
+  forgetTodayChat(uid, id);
   emit(uid, { type: "chat.removed", chatId: id });
   const cleaned = await notifyPluginsChatDeleted(id);
   return c.json(cleaned ? { ok: true } : { ok: true, pluginCleanupFailed: true });

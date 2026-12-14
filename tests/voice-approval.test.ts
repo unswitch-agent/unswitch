@@ -23,6 +23,7 @@ const cases: [Partial<ApprovalPart>, keyof typeof en][] = [
   [{ kind: "read", readDuration: "chat" }, "voice.approval.readChat"],
   [{ kind: "read", reason: "read-disclosure", actionCount: 3 }, "voice.approval.lookupBatch"],
   [{ app: "schedules", kind: "write" }, "voice.approval.createSchedule"],
+  [{ app: "today", kind: "write" }, "voice.approval.goal"],
   [{ app: "schedules", kind: "delete" }, "voice.approval.deleteSchedule"],
   [{ kind: "send", reason: "unverified-tool" }, "voice.approval.custom"],
   [{ kind: "send", actionCount: 3 }, "voice.approval.batch"],

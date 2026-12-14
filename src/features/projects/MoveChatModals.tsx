@@ -211,7 +211,7 @@ export function AddExistingChatsModal({ project, onClose }: { project: Project; 
 
   const projectsById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
   const candidates = useMemo(
-    () => sortChats(allChats.filter((c) => c.projectId !== project.id && (c.title !== "New chat" || Boolean(c.preview) || c.running))),
+    () => sortChats(allChats.filter((c) => !c.todayRunId && c.projectId !== project.id && (c.title !== "New chat" || Boolean(c.preview) || c.running))),
     [allChats, project.id],
   );
   const candidateIds = useMemo(() => new Set(candidates.map((c) => c.id)), [candidates]);

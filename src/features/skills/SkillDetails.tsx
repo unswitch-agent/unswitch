@@ -51,6 +51,7 @@ export function SkillDetails({ plugin, connections, onClose }: { plugin: Plugin;
   const resolvedLicense = detail?.license ?? plugin.license;
   const resolvedAttribution = detail?.attribution ?? plugin.attribution;
   const resolvedTags = detail?.tags ?? plugin.tags ?? [];
+  const hasSettings = plugin.hasSettings || detail?.hasSettings;
   const hasInstructionsSection = Boolean(resolvedInstructions) || plugin.kind === "skill" || loadingDetail || detailError;
 
   const install = async () => {
@@ -131,8 +132,8 @@ export function SkillDetails({ plugin, connections, onClose }: { plugin: Plugin;
         )}
 
         <div className="flex flex-col gap-6">
-          {plugin.hasSettings && (
-            <div className={plugin.needsSetup ? "order-1" : "order-4"}>
+          {hasSettings && (
+            <div className={plugin.needsSetup || plugin.id === "openbudget" ? "order-1" : "order-4"}>
               <PluginSettingsSlot key={plugin.id} pluginId={plugin.id} />
             </div>
           )}
@@ -165,7 +166,7 @@ export function SkillDetails({ plugin, connections, onClose }: { plugin: Plugin;
                       >
                         <MessageSquareText className="size-4 shrink-0 text-ink-3" aria-hidden />
                         <span className="min-w-0 flex-1">{example}</span>
-                        <span className="shrink-0 text-xs text-ink-3 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+                        <span className="hidden shrink-0 text-xs text-ink-3 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 sm:inline">
                           {t("skills.details.startChat")}
                         </span>
                       </button>
@@ -181,7 +182,7 @@ export function SkillDetails({ plugin, connections, onClose }: { plugin: Plugin;
             </section>
           )}
 
-          <section className="order-3">
+          {(plugin.requires.length > 0 || !hasSettings) && <section className="order-3">
             <h3 className="mb-2.5 text-sm font-semibold text-ink">{t("skills.details.connections")}</h3>
             {plugin.requires.length === 0 ? (
               <p className="text-sm text-ink-2">{t("skills.details.noConnections")}</p>
@@ -213,7 +214,7 @@ export function SkillDetails({ plugin, connections, onClose }: { plugin: Plugin;
               </ul>
             )}
             {plugin.requires.length > 0 && <p className="mt-2 text-[0.8125rem] text-ink-3">{t("skills.details.connectionsNote")}</p>}
-          </section>
+          </section>}
         </div>
 
         {plugin.adds && (

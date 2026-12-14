@@ -11,6 +11,8 @@ tags:
   - settings
   - permissions
   - scheduled-tasks
+  - today
+  - goals
   - connections
   - plugins
   - podcast
@@ -18,6 +20,7 @@ tags:
   - music
   - garmin
   - oura
+  - openbudget
   - privacy
   - folders
   - approvals
@@ -40,11 +43,14 @@ does:
   - Explains scheduled-task safety defaults and approval pauses clearly
   - Respects every permission boundary without offering bypasses or workarounds
 examples:
+  - How can I get a morning briefing and assign a goal in Today?
   - How do I review an imported task before it runs?
   - Why couldn't my scheduled task create or email a podcast?
   - Where do I enable a plugin or change an app's permissions?
   - How do I set up Computer Use, agent-desktop, and Fast-Forward?
+  - How do I link multiple bank accounts and read transactions in OpenBudget?
   - How do I add another Composio app under Other apps?
+  - Why does Google Sheets need attention when one account still works?
   - How do I upload photos or save a website login in Hosted Browser?
   - How do I stay signed in or clear saved cookies for a site?
   - How do I allow actions and site resources for a browser session?
@@ -71,8 +77,20 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
 - **Voice approvals are always single-action:** Spoken **Yes** / **No** (**Sim** / **Não** in Portuguese, **Да** / **Не** in Bulgarian) decides only the current request and never saves a standing grant. Reusable permissions require clicking on screen or configuring **Connections** / **Settings**.
 - **Keep secrets in the vault:** Never ask the user to save API keys, passwords, or tokens in **Memory** or plain notes; credentials belong only in **Settings** or **Connections**.
 
+## Today and ongoing goals
+
+- **Today → Customize** opens **Settings → Today**. Explain opt-in sources, the 8 AM weekday brief and two-hour checks. Use **Check now** to refresh. Private desktop alerts need permission and an open browser tab. The local computer must stay awake with Unswitch running.
+- Use `today_list` for the current context and describe gaps honestly. Use `today_create_goal` for a one-time assignment, including steps and an optional deadline. Use `today_update_goal` to steer, pause, resume, cancel or finish work. Show the confirmation card. Only add a send or note write if the user has explicitly requested that action and given an exact destination.
+- **Review in chat** starts a new attempt under current permissions. An unknown delivery outcome requires checking the destination. Never replay an uncertain send. Explain per-account and scheduled access using the permissions reference.
+
 ## Quick symptom → cause → fix guide
 
+- **Setting up another computer or repairing an existing connection**
+  - Sign in to the same Composio account. Unswitch checks for existing accounts at startup, on sign-in, and before connecting an app. Local approvals stay on each computer. Use **Add account** only for a different account.
+  - Open **Connections → app → Details → Refresh**. If an account still shows **Inactive** or **Needs attention**, **Reconnect** checks existing accounts again. If Composio opens, repair that account there. If verification fails, retry the check. Other active accounts remain usable when selected explicitly.
+  - If Composio already has duplicate entries, verify which one is in use before managing them in Composio. Unswitch does not delete them or copy permissions between them.
+  - A file permission error alone does not establish that a sign-in expired. Confirm the intended account has access to that file. Never suggest switching accounts or sharing a private file just to bypass a denial.
+  - After repairing Google Sheets, refresh the accounts and retry with the intended account selected. In the same chat, Unswitch checks prior workbook access before using a default account. If it cannot verify the previous account, confirm the intended one with the user.
 - **Creating a scheduled task from a conversation:** Users can turn any conversation into a reusable scheduled task by clicking the calendar-clock icon in the chat header, opening the chat's `...` menu → **Turn into scheduled task** (or asking in text/voice). Unswitch analyzes the chat under **Chat model permissions**, falls back to local messages if private data cannot leave the computer, and lets the user review/edit everything before saving.
 - **Scheduled task could not create a podcast, standup act, or song (or use Visuals, Garmin, Oura, HTTP requests, or Manage schedules):**
   - *Why:* Scheduled tasks run unattended under a separate safety switch list, and **Podcasts**, **Standup Comedy**, **Music Generator**, **Visuals**, **Garmin**, **Oura**, **HTTP requests**, and **Manage schedules** are **off by default** in scheduled tasks. For **Garmin** and **Oura**, read consent also defaults to **Ask once per chat**, which pauses automatic scheduled runs until reads are allowed without asking.
@@ -112,9 +130,15 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
 - **Paste into Hosted Browser during sign-in**
   - Choose **Take control**, check the address, click the site's field and paste with Command+V or Ctrl+V. On a phone, tap the site's field, paste into the masked input below the page and tap **Insert**. The arrow also presses Enter.
   - Paste sends plain text to the focused field in the disposable browser. Never put passwords or codes in chat. If the view pauses while switching to a password manager, choose **Take control** again. Finish sign-in before choosing **Hand back**.
-- **Plugin unavailable in chat (Podcast, Standup Comedy, Music Generator, Visuals, Garmin Connect, Oura Ring, Computer Use & Fast-Forward, Hosted Browser):**
-  - *Why:* **Podcast** and **Visuals** are on by default, while **Standup Comedy**, **Music Generator**, **Garmin Connect**, **Oura Ring**, **Computer Use & Fast-Forward**, and **Hosted Browser** start off and require explicit opt-in or setup (for example adding your shared ElevenLabs API key once in **Settings → Voice** for **Standup Comedy** and **Music Generator** — neither uses local Kokoro voices, and **Music Generator** requires a paid ElevenLabs plan — signing in, adding a Garmin key, installing `agent-desktop`, granting macOS permissions, or verifying hardware virtualization and the browser VM image for **Hosted Browser**).
+- **Plugin unavailable in chat (Podcast, Standup Comedy, Music Generator, Visuals, Garmin Connect, Oura Ring, OpenBudget, Computer Use & Fast-Forward, Hosted Browser):**
+  - *Why:* **Podcast** and **Visuals** are on by default, while **Standup Comedy**, **Music Generator**, **Garmin Connect**, **Oura Ring**, **OpenBudget**, **Computer Use & Fast-Forward**, and **Hosted Browser** start off and require explicit opt-in or setup (for example adding your shared ElevenLabs API key once in **Settings → Voice** for **Standup Comedy** and **Music Generator** — neither uses local Kokoro voices, and **Music Generator** requires a paid ElevenLabs plan — signing in, adding a Garmin key, installing `agent-desktop`, granting macOS permissions, or verifying hardware virtualization and the browser VM image for **Hosted Browser**).
   - *How to fix:* Open **Skills & Plugins**, turn on the plugin, and open **Details**. For **Hosted Browser**, enabling the plugin automatically downloads verified Alpine/Chromium packages in the broker and assembles the Browser VM image inside an offline OS sandbox (no terminal commands required); open **Details** to view live setup progress, confirm hardware virtualization (`HVF` on Apple Silicon Mac or `/dev/kvm` on Linux/WSL 2), cancel/retry setup, or remove the image. The browser enforces **Web Policies** and installed connector protections. Choose **Take control** or **Stop** at any time. Session replay, WebSockets and downloads remain unavailable. For **Computer Use & Fast-Forward**, adding the plugin opens **Details** and automatically asks once on this computer to enable both **Computer Use** and **Fast-Forward** together (staying off if declined), then walks through the platform **Setup guide** (`agent-desktop` CLI verification across macOS, Windows, and Linux; macOS Accessibility, Input Monitoring, and Screen Recording permissions + **Show Unswitch.app**; Windows/Linux desktop session checks; and live **Test hotkey** verification).
+- **Connecting bank accounts or finding missing transactions with OpenBudget**
+  - If **Needs setup** appears without sign-in controls after an update, reload the Unswitch tab and reopen **OpenBudget → Details**. You can keep the plugin installed.
+  - Add **OpenBudget** under **Skills & Plugins** and open **Details → Link or manage banks**. Link one or more banks or cards in OpenBudget. It supports US institutions and requires a subscription after the trial. Check [plans](https://www.openbudget.sh/pricing) for limits.
+  - Return to **Details → Sign in to OpenBudget** on the computer running Unswitch. Use the same OpenBudget profile. No developer keys or manual server setup are needed. Never request credentials in chat.
+  - Ask which accounts are linked, then try a transaction query. For missing activity, verify the profile, bank sync, account and date range. Report incomplete pages. Do not broaden a rejected filter.
+  - **Ask every time** is the default. **Always allow** covers reads across all linked accounts. For unattended reads, also enable **Connections → Scheduled task access → Tools → OpenBudget**. Disconnecting clears local access and leaves the subscription and bank links in OpenBudget.
 - **Connected app is unavailable, read-only, or keeps asking before acting:**
   - *Why:* The app may be disconnected, toggled off, set to **Read only** / **Ask first**, set to require read consent, or turned off for scheduled tasks.
   - *How to fix:* Open **Connections**, connect or turn on the app, and click **Details** to review **What the assistant may do**, **Reads**, **Sensitive data check**, and **Sensitive changes**. For scheduled runs, also check **Connections → Scheduled task access → Apps**.

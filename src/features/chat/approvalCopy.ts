@@ -18,12 +18,14 @@ const NON_CONNECTION_SERVICE_KEYS = {
   "local-files": "parts.approval.thisFolder",
   notes: "nav.notes",
   schedules: "nav.schedules",
+  today: "nav.today",
   desktop: "fastforward.desktopSource",
   browser: "schedules.connector.browser",
   web: "parts.approval.service.web",
   mcp: "parts.approval.service.mcp",
   memory: "nav.memory",
   garmin: "schedules.connector.garmin",
+  openbudget: "schedules.connector.openbudget",
   oura: "schedules.connector.oura",
   podcast: "schedules.connector.podcast",
   standup: "schedules.connector.standup",
@@ -33,7 +35,7 @@ const NON_CONNECTION_SERVICE_KEYS = {
 
 export function isLocalComputerApproval(part: ApprovalPart): boolean {
   if (part.reason === "desktop-inference") return false;
-  return part.app === "local-files" || part.app === "desktop" || part.app === "notes" || part.app === "schedules";
+  return part.app === "local-files" || part.app === "desktop" || part.app === "notes" || part.app === "schedules" || part.app === "today";
 }
 
 export function approvalAccountLabel(part: ApprovalPart, t: Translate): string | undefined {

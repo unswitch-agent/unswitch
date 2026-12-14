@@ -6,6 +6,7 @@ import type { CustomMcpServer } from "./mcp.ts";
 import type { Memory, MemoryGraph, MemorySearchStatus, MemorySuggestion, Project } from "./memory.ts";
 import type { ProviderInfo, SignInState } from "./models.ts";
 import type { Plugin } from "./plugins.ts";
+import type { TodaySummary } from "./today.ts";
 import type { ScheduledTask } from "./schedules.ts";
 import type { Personality, Settings, SetupState } from "./settings.ts";
 
@@ -52,6 +53,7 @@ export interface RuntimeStatus {
 export type ResetWarning = "plugins" | "notes" | "files" | "device" | "logs" | "archive" | "index" | "backups" | "sessions";
 
 export interface Bootstrap {
+  today?: TodaySummary;
   resetWarnings?: ResetWarning[];
   setup: SetupState;
   settings: Settings;
@@ -101,6 +103,7 @@ export interface DataImportResponse {
 }
 
 export type ServerEvent =
+  | { type: "today"; today: TodaySummary }
   | { type: "hello" }
   | { type: "chat.upsert"; chat: Chat }
   | { type: "chat.removed"; chatId: string }

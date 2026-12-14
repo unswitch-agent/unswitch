@@ -1,0 +1,204 @@
+import { useState } from "react";
+import { Link } from "react-router";
+import { Check, Circle, FileText, MessagesSquare, Send } from "lucide-react";
+import type { BackgroundGoal, TodayAction, TodayGoalCommand, TodayGoalInput, TodaySettings } from "@shared/types";
+import { formatAccountLabel } from "@shared/format";
+import { normalizeRecipientEmail } from "@shared/mail-address";
+import { Button, buttonClass, Card, cn, Field, Modal, Notice, Select, StatusPill, TextArea, TextInput } from "@/design/ui";
+import { formatDateTimeLocal } from "@/features/schedules/ScheduleTaskModal";
+import { useLocale, useT } from "@/lib/i18n";
+import { useApp } from "@/lib/store";
+import { api } from "@/lib/api";
+import { canReviewGoal, type TodayActions } from "./useToday";
+
+export function NewGoal({ settings, actions, onClose, projectId }: {
+  settings: TodaySettings; actions: TodayActions; onClose: () => void; projectId: string | null;
+}) {
+  const t = useT();
+  const locale = useLocale();
+  const apps = useApp(s => s.connections);
+  const projects = useApp(s => s.projects).filter(p => settings.projectIds.includes(p.id));
+  const [objective, setObjective] = useState("");
+  const [plan, setPlan] = useState("");
+  const [project, setProject] = useState(projectId ?? "");
+  const [due, setDue] = useState("");
+  const [operation, setOperation] = useState("");
+  const [target, setTarget] = useState("");
+  const [review, setReview] = useState(false);
+  const [sources] = useState(settings);
+  const changed = JSON.stringify(sources) !== JSON.stringify(settings);
+  const accounts = settings.accounts.flatMap(a => {
+    const conn = apps.find(c => c.app === a.app);
+    const account = conn?.accounts?.find(b => b.id === a.accountId && b.connectedAt === a.connectedAt && b.status === "active");
+    if (!conn || !account) return [];
+    return [{ key: JSON.stringify([a.app, a.accountId]), account: a, label: `${conn.name} · ${formatAccountLabel(account)}`, readOnly: conn.access === "read" }];
+  });
+  const mail = accounts.filter(({ account, readOnly }) => !readOnly && ["gmail", "outlook", "icloud-mail", "yahoo-mail", "proton-mail"].includes(account.app));
+  const sender = mail.find(a => a.key === operation);
+  const destination = target.trim();
+  const action: TodayAction | undefined = operation === "notes" && settings.notes
+    ? { kind: "write", app: "notes", target: destination }
+    : sender ? { kind: "send", app: sender.account.app, accountId: sender.account.accountId, target: destination } : undefined;
+  const steps = plan.split("\n").map(s => s.trim()).filter(Boolean);
+  const deadline = due ? new Date(due).getTime() : undefined;
+  const input: TodayGoalInput = { objective: objective.trim(), steps, projectId: project || null, deadline, action };
+  const invalidSteps = steps.length > 12 || steps.some(s => s.length > 300);
+  const invalidTime = deadline !== undefined && !(deadline > actions.now);
+  const invalidDestination = operation && (!action || (sender ? !normalizeRecipientEmail(destination) :
+    !/\.md$/i.test(destination) || /[\\:]/.test(destination) || destination.split("/").some(p => !p.trim() || p.trim().startsWith("."))));
+  const valid = !changed && !!input.objective && !invalidTime && !invalidSteps && !invalidDestination && settings.accounts.length === accounts.length &&
+    (!project || projects.some(p => p.id === project));
+  const submit = async () => {
+    if (!valid) return;
+    if (!review) return setReview(true);
+    if (await actions.change(() => api.createGoal(input, actions.revision))) onClose();
+  };
+  return (
+    <Modal key={review ? "review" : "edit"} open onOpenChange={open => { if (!open && !actions.busy) onClose(); }} title={review ? t("today.confirmGoal") : t("today.newGoal")}
+      footer={<>
+        <Button variant="ghost" disabled={actions.busy} onClick={review ? () => setReview(false) : onClose}>{review ? t("common.back") : t("common.cancel")}</Button>
+        <Button variant="primary" disabled={!valid} loading={actions.busy} onClick={submit}>{review ? t("today.start") : t("today.review")}</Button>
+      </>}>
+      <div className="space-y-4 text-sm [overflow-wrap:anywhere]">
+        {review ? (
+          <>
+            <p className="whitespace-pre-wrap font-medium">{input.objective}</p>
+            {!!steps.length && <ol className="list-decimal space-y-1 pl-5">{steps.map((s, i) => <li key={i}>{s}</li>)}</ol>}
+            {deadline && <p>{t("today.due", { time: new Date(deadline).toLocaleString(locale) })}</p>}
+            <div>
+              <h3 className="mb-1 font-medium">{t("today.sources")}</h3>
+              <ul className="list-disc space-y-1 pl-5 text-ink-2">
+                {project && <li>{projects.find(p => p.id === project)?.name}</li>}
+                {accounts.map(entry => <li key={entry.key}>{entry.label}{entry.account.channels?.length ? " · " + entry.account.channels.join(", ") : ""}</li>)}
+                {settings.notes && <li>{t("nav.notes")}</li>}
+                {settings.memory && <li>{t("nav.memory")}</li>}
+              </ul>
+            </div>
+            {action ? (
+              <Notice tone="warn" icon={sender ? <Send className="size-4" /> : <FileText className="size-4" />}
+                title={sender ? t("today.from", { account: sender.label }) : t("today.write")}>
+                <p className="mb-1 font-medium">{destination}</p>{t("today.actionHint")}
+              </Notice>
+            ) : <Notice>{t("today.draftOnly")}</Notice>}
+          </>
+        ) : (
+          <>
+            <Field label={t("today.objective")} htmlFor="goal-objective">
+              <TextArea id="goal-objective" rows={3} autoFocus maxLength={4000} placeholder={t("today.goalExample")}
+                value={objective} onChange={e => setObjective(e.target.value)} />
+            </Field>
+            <Field label={t("today.steps")} htmlFor="goal-steps" hint={t("today.stepsHint")} error={invalidSteps && t("today.stepsHint")}>
+              <TextArea id="goal-steps" rows={3} value={plan} onChange={e => setPlan(e.target.value)} />
+            </Field>
+            {projects.length > 0 && <Field label={t("schedules.projectLabel")} htmlFor="goal-project" hint={t("today.goalSources")}>
+              <Select id="goal-project" value={project} onChange={setProject}>
+                <option value="">{t("today.general")}</option>
+                {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </Select>
+            </Field>}
+            <Field label={t("today.deadline")} htmlFor="goal-deadline" error={invalidTime && t("today.deadlineError")}>
+              <TextInput id="goal-deadline" type="datetime-local" min={formatDateTimeLocal(actions.now)} value={due} onChange={e => setDue(e.target.value)} />
+            </Field>
+            <Field label={t("today.action")} htmlFor="goal-action" hint={operation ? t("today.actionHint") : t("today.draftOnly")}>
+              <Select id="goal-action" value={operation} onChange={value => { setOperation(value); setTarget(""); }}>
+                <option value="">{t("today.prepare")}</option>
+                {settings.notes && <option value="notes">{t("today.write")}</option>}
+                {mail.map(a => <option key={a.key} value={a.key}>{t("today.from", { account: a.label })}</option>)}
+              </Select>
+            </Field>
+            {operation && (
+              <Field label={sender ? t("today.recipient") : t("today.path")} htmlFor="goal-target"
+                error={destination && invalidDestination && t("today.targetError")}>
+                <TextInput id="goal-target" value={target} autoComplete="off" maxLength={512}
+                  type={sender ? "email" : "text"} onChange={e => setTarget(e.target.value)} />
+              </Field>
+            )}
+          </>
+        )}
+        {(changed || accounts.length !== settings.accounts.length) && <Notice tone="warn">{t("today.goalConflict")}</Notice>}
+      </div>
+    </Modal>
+  );
+}
+
+export function GoalCard({ goal, actions, paused }: { goal: BackgroundGoal; actions: TodayActions; paused: boolean }) {
+  const t = useT();
+  const locale = useLocale();
+  const project = useApp(s => s.projects.find(p => p.id === goal.projectId));
+  const artifacts = useApp(s => s.artifacts);
+  const status = goal.status;
+  const finished = status === "completed" || status === "cancelled";
+  const locked = goal.actionStatus === "pending" || goal.actionStatus === "uncertain";
+  const canContinue = !paused && !locked && status !== "overdue" && (!goal.deadline || goal.deadline > actions.now);
+  const running = status === "working" || status === "queued";
+  const reviewable = !paused && canReviewGoal(goal, actions.now);
+  const [dialog, setDialog] = useState<"steer" | "cancel">();
+  const [instruction, setInstruction] = useState("");
+  const command = async (cmd: TodayGoalCommand) => {
+    if (await actions.change(() => api.updateGoal(goal.id, cmd, actions.revision, cmd === "steer" ? instruction : undefined))) {
+      setDialog(undefined);
+      setInstruction("");
+    }
+  };
+  const remaining = 3999 - goal.objective.length;
+  return (
+    <Card className="min-w-0 space-y-3 p-4 text-sm [overflow-wrap:anywhere] sm:p-5">
+      <div className="flex flex-wrap items-center gap-2 text-xs text-ink-3">
+        <StatusPill tone={running ? "accent" : finished ? "neutral" : status === "waiting" ? "ok" : "warn"}>{t(`today.goal.${status}`)}</StatusPill>
+        {project && <span>{project.name}</span>}
+        {goal.deadline && <span>{t("today.due", { time: new Date(goal.deadline).toLocaleString(locale) })}</span>}
+      </div>
+      <h3 className="font-medium whitespace-pre-wrap text-ink">{goal.objective}</h3>
+      {goal.progress && <p className="whitespace-pre-wrap text-ink-2">{goal.progress}</p>}
+      {!!goal.steps.length && (
+        <details>
+          <summary className="cursor-pointer text-xs font-medium text-ink-2">{t("today.progress", { done: goal.completedSteps, total: goal.steps.length })}</summary>
+          <ol className="mt-2 space-y-1.5">{goal.steps.map((step, i) => (
+            <li key={i} className="flex items-start gap-2 text-ink-2">
+              {i < goal.completedSteps ? <Check className="mt-0.5 size-4 shrink-0 text-ok" aria-hidden /> : <Circle className="mt-0.5 size-4 shrink-0 text-ink-3" aria-hidden />}
+              {step}
+            </li>
+          ))}</ol>
+        </details>
+      )}
+      {goal.action && <p className="flex flex-wrap items-center gap-2 text-xs text-ink-2">
+        {goal.action.kind === "send" ? <Send aria-hidden className="size-3.5" /> : <FileText aria-hidden className="size-3.5" />}
+        {goal.action.target}
+        {goal.actionStatus && <span className={cn("font-medium", locked ? "text-warn" : "text-ok")}>{t(`today.action.${goal.actionStatus}`)}</span>}
+      </p>}
+      {goal.lastChatId && artifacts.filter(a => a.chatId === goal.lastChatId).map(a => (
+        <button type="button" key={a.id} className="block text-left font-medium text-accent hover:underline" onClick={() => useApp.getState().set({ artifactId: a.id })}>
+          {a.title}
+        </button>
+      ))}
+      {reviewable && <p className="text-xs text-ink-3">{t("today.reviewHint")}</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        {goal.lastChatId && <Link className={buttonClass({ size: "sm" })} to={`/chat/${goal.lastChatId}`}><MessagesSquare className="size-3.5" />{t("today.history")}</Link>}
+        {!finished && <>
+          {reviewable && <Button disabled={actions.busy} size="sm" variant="soft" onClick={() => command("review")}>{t("today.reviewChat")}</Button>}
+          {canContinue && remaining > 0 && <Button disabled={actions.busy} size="sm" onClick={() => setDialog("steer")}>{t("today.steer")}</Button>}
+          {(running || status === "waiting") && <Button disabled={actions.busy} size="sm" onClick={() => command("pause")}>{t("today.pause")}</Button>}
+          {canContinue && (status === "paused" || status === "failed") && <Button disabled={actions.busy} size="sm" onClick={() => command("resume")}>{t("today.resume")}</Button>}
+          {!running && <Button disabled={actions.busy} size="sm" variant="ghost" onClick={() => command("complete")}>{t("common.done")}</Button>}
+          <Button disabled={actions.busy} size="sm" variant="ghost" onClick={() => setDialog("cancel")}>{t("today.cancelGoal")}</Button>
+        </>}
+      </div>
+      {dialog && <Modal open onOpenChange={open => { if (!open) setDialog(undefined); }} title={dialog === "cancel" ? t("today.cancelGoal") : t("today.steer")}
+        footer={<>
+          <Button variant="ghost" disabled={actions.busy} onClick={() => setDialog(undefined)}>{t("common.back")}</Button>
+          <Button loading={actions.busy} variant={dialog === "cancel" ? "danger" : "primary"} disabled={dialog === "steer" && (!instruction.trim() || !canContinue)}
+            onClick={() => command(dialog)}>{dialog === "cancel" ? t("today.cancelGoal") : t("today.apply")}</Button>
+        </>}>
+        <p className="text-sm whitespace-pre-wrap text-ink-2 [overflow-wrap:anywhere]">{goal.objective}</p>
+        {dialog === "steer" && <div className="mt-4">
+          {goal.action && <Notice tone="warn" className="mb-3 [overflow-wrap:anywhere]">
+            <p className="font-medium">{goal.action.target}</p>{t("today.actionHint")}
+          </Notice>}
+          <Field htmlFor="goal-instruction" label={t("today.instruction")} hint={t("today.steerHint")}>
+            <TextArea autoFocus id="goal-instruction" rows={4} maxLength={remaining} value={instruction} onChange={e => setInstruction(e.target.value)} />
+          </Field>
+        </div>}
+      </Modal>}
+    </Card>
+  );
+}

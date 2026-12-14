@@ -226,6 +226,7 @@ export function buildNotesTools(userId: string): ToolSpec[] {
         const lines = hits.map((h) => `- ${h.path} (matched ${h.match})`);
         return {
           text: wrapUntrusted("notes", `Matches for "${query}" (${hits.length}):\n${lines.join("\n")}`, "your notes"),
+          citationKeys: hits.map(hit => hit.path),
           summary: `Found ${hits.length} matching note${hits.length === 1 ? "" : "s"}`,
         };
       },
@@ -255,6 +256,7 @@ export function buildNotesTools(userId: string): ToolSpec[] {
         });
         return {
           text: wrapUntrusted("note", `# ${rel}\n\n${out.text}`, "your notes"),
+          citationKeys: [rel],
           summary: `Read ${rel}`,
         };
       },
@@ -377,6 +379,7 @@ export function buildNotesTools(userId: string): ToolSpec[] {
         emit(userId, { type: "notes.changed", path: rel });
         return {
           text: `Saved "${rel}" (${finalContent.length} chars). It is now visible live in the Notes menu.`,
+          confirmedAction: true,
           summary: `Saved ${rel}`,
         };
       },

@@ -54,6 +54,11 @@ import type {
   ScheduledHealthPolicy,
   ScheduledTask,
   ScheduledTaskInput,
+  TodayGoalInput,
+  TodayGoalCommand,
+  TodayItemCommand,
+  TodaySettings,
+  TodayView,
   SendMessageBody,
   Settings,
   SetupState,
@@ -499,9 +504,10 @@ export const api = {
   draftScheduleFromChat: (chatId: string, signal?: AbortSignal) =>
     apiRequest<ScheduleDraftResult>("POST", `/chats/${encodeURIComponent(chatId)}/schedule-draft`, {}, signal),
 
-  connect: (app: AppId, opts?: { addAnother?: boolean; reinitiate?: boolean; alias?: string }) =>
+  connect: (app: AppId, opts?: { addAnother?: boolean; reinitiate?: boolean; repair?: boolean; alias?: string }) =>
     apiRequest<{ connection?: Connection; redirectUrl?: string; viaDashboard?: boolean }>("POST", `/connections/${encodeURIComponent(app)}/connect`, {
       addAnother: opts?.addAnother,
+      repair: opts?.repair,
       reinitiate: opts?.reinitiate,
       alias: opts?.alias,
     }),
@@ -509,7 +515,7 @@ export const api = {
     apiRequest<{ connection: Connection }>("POST", `/connections/${encodeURIComponent(app)}/connect`, input),
   probeICloudDrive: () => apiRequest<ICloudDriveProbe>("GET", "/connections/icloud-drive/probe"),
   composioSignOut: () => apiRequest<{ runtime: RuntimeStatus; connections: Connection[]; settings?: Settings }>("POST", "/connections/composio/signout"),
-  syncConnections: (opts?: { force?: boolean; app?: AppId }) => apiRequest<{ connections: Connection[] }>("POST", "/connections/sync", opts ?? {}),
+  syncConnections: (opts?: { force?: boolean; app?: AppId; repair?: boolean }) => apiRequest<{ connections: Connection[] }>("POST", "/connections/sync", opts ?? {}),
   setAccountAlias: (app: AppId, accountId: string, alias: string) =>
     apiRequest<Connection>("PATCH", `/connections/${encodeURIComponent(app)}/accounts/${encodeURIComponent(accountId)}`, { alias }),
   removeAccount: (app: AppId, accountId: string) =>
@@ -605,6 +611,15 @@ export const api = {
       memories: Memory[];
     }>("PUT", "/notes/config", body),
 
+  today: (signal?: AbortSignal) => apiRequest<TodayView>("GET", "/today", undefined, signal),
+  updateToday: (settings: TodaySettings, expectedRevision: number) =>
+    apiRequest<TodayView>("PATCH", "/today/settings", { ...settings, expectedRevision }),
+  checkToday: () => apiRequest<TodayView>("POST", "/today/check", {}),
+  createGoal: (input: TodayGoalInput, expectedRevision: number) => apiRequest<TodayView>("POST", "/today/goals", { ...input, expectedRevision }),
+  updateGoal: (id: string, command: TodayGoalCommand, expectedRevision: number, instruction?: string) =>
+    apiRequest<TodayView>("POST", `/today/goals/${encodeURIComponent(id)}`, { command, instruction, expectedRevision }),
+  updateTodayItem: (id: string, command: TodayItemCommand, expectedRevision: number, until?: number) =>
+    apiRequest<TodayView>("POST", `/today/items/${encodeURIComponent(id)}`, { command, until, expectedRevision }),
   createSchedule: (body: ScheduledTaskInput) => apiRequest<ScheduledTask>("POST", "/schedules", body),
   updateSchedule: (id: string, patch: Partial<ScheduledTaskInput>) =>
     apiRequest<ScheduledTask>("PATCH", `/schedules/${encodeURIComponent(id)}`, patch),

@@ -14,7 +14,6 @@ export type SchemaProps = Record<string, { enum?: unknown[]; const?: unknown; an
 
 export interface ConnectAppOptions {
   addAnother?: boolean;
-  reinitiate?: boolean;
   alias?: string;
 }
 
@@ -57,17 +56,12 @@ export function manageArgs(tool: Tool, toolkits: string[], options?: ConnectAppO
   }
 
   if (options?.addAnother) {
+    // An app can still have working accounts. If no additive option exists,
+    // let startConnectApp offer the provider dashboard instead of replacing them.
     if ("allow_multiple" in properties) args.allow_multiple = true;
     if ("allow_multiple_connections" in properties) args.allow_multiple_connections = true;
     if ("add_account" in properties) args.add_account = true;
     if ("force_new" in properties) args.force_new = true;
-    if ("reinitiate_all" in properties) args.reinitiate_all = true;
-    else if ("reinitiate" in properties) args.reinitiate = true;
-    else if ("force" in properties) args.force = true;
-  } else if (options?.reinitiate) {
-    if ("reinitiate_all" in properties) args.reinitiate_all = true;
-    else if ("reinitiate" in properties) args.reinitiate = true;
-    else if ("force" in properties) args.force = true;
   }
   return args;
 }
@@ -80,15 +74,12 @@ function choices(prop: SchemaProps[string] | undefined): string[] {
 
 export function listArgsFor(tool: Tool, toolkits: string[]): Record<string, unknown> | null {
   const props = propsOf(tool);
-  const list = choices(props.action ?? props.operation ?? props.mode).find((v) => /^(list|status|get|check)/i.test(v));
+  // Reject actions like get_connect_link, which may initiate a new enrollment.
+  const list = choices(props.action ?? props.operation ?? props.mode).find(v =>
+    /^(?:list|status|get|check)(?:_?(?:connected_?accounts?|accounts?|connections?|connection_?status|status))?$/i.test(v));
   if (!list) return null;
   const key = props.action ? "action" : props.operation ? "operation" : "mode";
-  return { [key]: list, ...("toolkits" in props ? { toolkits } : "toolkit" in props && toolkits.length === 1 ? { toolkit: toolkits[0] } : {}) };
-}
-
-export function supportsReinitiate(tool: Tool): boolean {
-  const properties = propsOf(tool);
-  return "reinitiate_all" in properties || "reinitiate" in properties || "force" in properties;
+  return { [key]: list, ...manageArgs(tool, toolkits) };
 }
 
 const REDIRECT_URL_KEYS = new Set([
@@ -110,7 +101,7 @@ const REDIRECT_URL_KEYS = new Set([
   "loginUrl",
 ]);
 
-const GOOGLE_OAUTH_APPS = new Set<AppId>([
+export const GOOGLE_OAUTH_APPS = new Set<AppId>([
   "gmail",
   "google-calendar",
   "google-docs",

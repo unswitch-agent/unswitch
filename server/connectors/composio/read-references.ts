@@ -4,6 +4,58 @@ import { compactPayloadValue } from "./payload.ts";
 import { isCatalogRead } from "./operations.ts";
 import type { PlannedCall } from "../access.ts";
 
+// List, search and single-record views of the same object share an identity within one account.
+function recordKind(slug: string) {
+  switch (slug) {
+    case "GMAIL_LIST_MESSAGES": case "GMAIL_FETCH_EMAILS": case "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID":
+    case "OUTLOOK_LIST_MESSAGES": case "OUTLOOK_SEARCH_MESSAGES": case "OUTLOOK_LIST_MAIL_FOLDER_MESSAGES":
+    case "OUTLOOK_OUTLOOK_LIST_MESSAGES": case "OUTLOOK_GET_MESSAGE":
+    case "SLACK_FETCH_CONVERSATION_HISTORY": case "SLACK_SEARCH_MESSAGES": case "SLACK_LIST_UNREAD_CHANNEL_MESSAGES":
+      return "message";
+    case "GMAIL_LIST_THREADS": case "GMAIL_FETCH_MESSAGE_BY_THREAD_ID":
+      return "thread";
+    case "GOOGLECALENDAR_EVENTS_LIST": case "GOOGLECALENDAR_EVENTS_GET": case "GOOGLECALENDAR_EVENTS_INSTANCES":
+    case "GOOGLECALENDAR_FIND_EVENT": case "GOOGLECALENDAR_EVENTS_LIST_ALL_CALENDARS":
+    case "OUTLOOK_GET_USER_CALENDAR_EVENT": case "OUTLOOK_SEARCH_EVENTS": case "OUTLOOK_LIST_EVENTS":
+      return "event";
+    case "GOOGLEDRIVE_FIND_FILE": case "GOOGLEDRIVE_LIST_FILES": case "GOOGLEDRIVE_GET_FILE_METADATA":
+    case "ONE_DRIVE_ONEDRIVE_FIND_FILE": case "ONE_DRIVE_ONEDRIVE_LIST_ITEMS": case "ONE_DRIVE_GET_ITEM":
+    case "ONE_DRIVE_LIST_FOLDER_CHILDREN": case "GOOGLEDOCS_SEARCH_DOCUMENTS":
+    case "GOOGLEDOCS_GET_DOCUMENT_BY_ID": case "GOOGLEDOCS_GET_DOCUMENT_PLAINTEXT":
+      return "file";
+    case "NOTION_QUERY_DATABASE": case "NOTION_SEARCH_NOTION_PAGE": case "NOTION_RETRIEVE_PAGE":
+    case "NOTION_GET_PAGE_MARKDOWN": case "NOTION_QUERY_DATA_SOURCE":
+      return "page";
+    default: return slug;
+  }
+}
+
+/**
+ * Indexes in the structured provider result, never ids found in message text or a search query.
+ * Keep empty slots so a row missing its identity cannot shift subsequent citations onto another item.
+ */
+export function citationKeys(call: PlannedCall, data: Record<string, unknown>): string[] {
+  if (!isCatalogRead(call.slug)) return [];
+  const slack = call.slug.startsWith("SLACK_");
+  const kind = recordKind(call.slug);
+  const rows = data.items ?? data.events ?? data.value ?? data.results ?? data.threads ??
+    (slack ? object(data.messages)?.matches : undefined) ?? data.messages ?? data.files ?? data.documents ?? [data];
+  if (!Array.isArray(rows)) return [];
+  return rows.slice(0, 100).map(raw => {
+    const row = object(raw);
+    if (!row) return "";
+    const id = slack ? row.ts : kind === "thread" ? row.threadId ?? row.thread_id ?? data.threadId ?? data.thread_id ?? data.id ?? row.id :
+      row.messageId ?? row.message_id ?? object(row.resource)?.id ?? row.id ?? row.hitId ??
+      row.documentId ?? row.spreadsheetId ?? row.presentationId;
+    if (typeof id !== "string" || !id || id.length > 4096) return "";
+    const group = slack ? object(row.channel)?.id ?? row.channel ?? call.args.channel :
+      call.slug.startsWith("GOOGLECALENDAR_") ? row.calendar_id ?? row.calendarId ?? call.args.calendar_id ?? "primary" : undefined;
+    if (group !== undefined && typeof group !== "string") return "";
+    if (slack && !group) return "";
+    return JSON.stringify([kind, group, id]);
+  });
+}
+
 const pageFields = new Set(["page_token", "pagetoken", "next_page_token", "start_cursor", "cursor"]);
 type RecordValue = Record<string, unknown>;
 function pageScope(account: string, call: PlannedCall): string {

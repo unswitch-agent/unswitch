@@ -1,0 +1,278 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { JSDOM } from "jsdom";
+import { act, createElement as el } from "react";
+
+function setupDom() {
+  const { window } = new JSDOM('<div id="root"></div>', { url: "http://localhost/today", pretendToBeVisual: true });
+  for (const key of [
+    "window", "document", "Element", "DocumentFragment", "HTMLElement", "HTMLInputElement", "HTMLTextAreaElement", "HTMLFormElement", "HTMLButtonElement", "HTMLSelectElement", "Node", "NodeFilter",
+    "MutationObserver", "CustomEvent", "Event", "KeyboardEvent", "MouseEvent", "PointerEvent",
+    "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "localStorage",
+  ]) {
+    if (window[key] !== undefined) {
+      Object.defineProperty(globalThis, key, { configurable: true, value: window[key] });
+    }
+  }
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  Element.prototype.scrollIntoView ??= () => {};
+  Element.prototype.scrollTo ??= () => {};
+  globalThis.PointerEvent ??= window.PointerEvent ?? window.MouseEvent;
+  window.matchMedia ??= () => ({
+    matches: false,
+    media: "",
+    onchange: null,
+    addListener() {},
+    removeListener() {},
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() {
+      return false;
+    },
+  });
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  return window;
+}
+
+function setInputValue(input, value) {
+  const proto = Object.getPrototypeOf(input);
+  const descriptor = Object.getOwnPropertyDescriptor(proto, "value");
+  descriptor.set.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+const window = setupDom();
+const { Tooltip } = await import("radix-ui");
+const { MemoryRouter, Route, Routes } = await import("react-router");
+const { createRoot } = await import("react-dom/client");
+const { api } = await import("../src/lib/api.ts");
+const { useApp } = await import("../src/lib/store.ts");
+const { applyServerEvent } = await import("../src/lib/events.ts");
+const { TodayPage } = await import("../src/features/today/TodayPage.tsx");
+const { TodaySettingsSection } = await import("../src/features/today/TodaySettings.tsx");
+const { SpeechPlayer } = await import("../src/features/voice/player.ts");
+const { useTodayAlerts } = await import("../src/features/today/useTodayAlerts.ts");
+const { STORAGE_KEYS, writeFlag } = await import("../src/lib/storage.ts");
+
+const account = { app: "gmail", accountId: "mail-primary", connectedAt: 10 };
+const gmail = {
+  name: "Gmail", app: "gmail", state: "ready", access: "write", connector: "composio",
+  accounts: [{ id: account.accountId, connectedAt: account.connectedAt, composioId: "ca_gmail_primary", status: "active", label: "sender@example.test" }],
+};
+const setup = {
+  summary: { enabled: false, paused: false, unread: 0, revision: 1, running: false },
+  settings: {
+    enabled: false, paused: false, accounts: [], projectIds: [], notes: false, memory: false, model: null, notifications: false,
+    briefTime: "08:30", days: [1, 2, 3, 4, 5], startTime: "09:00", endTime: "18:00", intervalMinutes: 120, reminderMinutes: 15,
+  },
+  items: [], goals: [], runs: [],
+};
+const enabled = {
+  ...setup,
+  summary: { ...setup.summary, enabled: true, revision: 2 },
+  settings: { ...setup.settings, enabled: true, accounts: [account], notes: true },
+};
+
+const select = query => {
+  const node = document.querySelector(query);
+  assert.ok(node, "Missing control " + query);
+  return node;
+};
+const button = label => {
+  const node = [...document.querySelectorAll("button")].find(b => b.textContent === label);
+  assert.ok(node, "Missing button " + label);
+  return node;
+};
+const click = label => act(async () => button(label).click());
+const fill = (id, value) => act(async () => setInputValue(select(id), value));
+const receive = today => act(async () => applyServerEvent({ type: "today", today }, useApp.setState, useApp.getState));
+
+function Alerts() {
+  useTodayAlerts();
+  return null;
+}
+
+async function mount(t, snapshot, Component = TodayPage) {
+  const previous = useApp.getState();
+  const root = createRoot(select("#root"));
+  useApp.setState({
+    today: snapshot.summary, connections: [gmail], toast() {},
+    settings: { ...previous.settings, locale: "en", scheduledConnectors: { gmail: true, composio: true, notes: true } },
+  });
+  t.after(async () => {
+    await act(async () => root.unmount());
+    useApp.setState(previous);
+    localStorage.clear();
+  });
+  await act(async () => root.render(el(Tooltip.Provider, null,
+    el(MemoryRouter, { initialEntries: ["/today"] },
+      el(Routes, null,
+        el(Route, { path: "/today", element: el(Component) }),
+        el(Route, { path: "/chat/handoff", element: el("p", null, "Chat opened") }),
+      ),
+    ),
+  )));
+}
+
+describe("Today", () => {
+  it("starts disabled, validates the schedule and opts into only selected enrollments", async t => {
+    let snapshot = setup;
+    t.mock.method(api, "today", async () => snapshot);
+    const update = t.mock.method(api, "updateToday", async settings => (snapshot = { ...enabled, settings }));
+    await mount(t, setup);
+    assert.ok(button("Turn on Today").disabled);
+    await act(async () => select('input[type="checkbox"]').click());
+    assert.ok(!button("Turn on Today").disabled);
+    await fill("#today-interval", "14");
+    assert.ok(button("Turn on Today").disabled);
+    await fill("#today-interval", "45");
+    await fill("#today-endTime", "08:00");
+    assert.ok(button("Turn on Today").disabled);
+    await fill("#today-endTime", "18:00");
+    await click("Turn on Today");
+    assert.deepEqual(update.mock.calls[0].arguments, [
+      { ...setup.settings, enabled: true, intervalMinutes: 45, accounts: [account] }, 1,
+    ]);
+    assert.ok(button("Check now"));
+    assert.ok(button("New goal"));
+  });
+
+  it("requires a reviewed goal and an exact recipient, and blocks submission if the sources change", async t => {
+    let snapshot = enabled;
+    t.mock.method(api, "today", async () => snapshot);
+    const create = t.mock.method(api, "createGoal", async () => enabled);
+    await mount(t, enabled);
+    await click("New goal");
+    assert.ok(button("Review").disabled);
+    await fill("#goal-objective", "Prepare the report");
+    await fill("#goal-steps", "Check messages\n\nPlan reply");
+    await fill("#goal-action", "notes");
+    await fill("#goal-target", "../private.md");
+    assert.ok(button("Review").disabled);
+    await fill("#goal-action", JSON.stringify(["gmail", account.accountId]));
+    await fill("#goal-target", "first@example.test, extra@example.test");
+    assert.ok(button("Review").disabled);
+    await fill("#goal-target", "first@example.test");
+    await click("Review");
+    assert.equal(create.mock.callCount(), 0);
+    assert.match(select('[role="dialog"]').textContent, /first@example.test/);
+    await click("Start goal");
+    assert.deepEqual(create.mock.calls[0].arguments, [{
+      objective: "Prepare the report", steps: ["Check messages", "Plan reply"], projectId: null, deadline: undefined,
+      action: { kind: "send", app: "gmail", accountId: account.accountId, target: "first@example.test" },
+    }, 2]);
+    await click("New goal");
+    await fill("#goal-objective", "Check my inbox");
+    await click("Review");
+    snapshot = { ...enabled, summary: { ...enabled.summary, revision: 3 }, settings: { ...enabled.settings, notes: false } };
+    await receive(snapshot.summary);
+    assert.ok(button("Start goal").disabled);
+    assert.match(select('[role="dialog"]').textContent, /sources changed/);
+  });
+
+  it("reloads after errors and paired updates, snoozes, restores and hands an item to a new chat", async t => {
+    let snapshot;
+    const item = { id: "item", title: "Request", detail: "Join the review", kind: "decision", status: "open", createdAt: 1, chatId: "source", sources: [] };
+    t.mock.method(api, "today", async () => {
+      if (!snapshot) throw new Error("offline");
+      return snapshot;
+    });
+    const change = t.mock.method(api, "updateTodayItem", async (_id, command, revision, until) => {
+      snapshot = { ...snapshot, items: [{ ...item, snoozedUntil: until }], summary: { ...enabled.summary, revision: revision + 1 } };
+      return command === "discuss" ? { ...snapshot, chatId: "handoff" } : snapshot;
+    });
+    await mount(t, enabled);
+    snapshot = enabled;
+    await click("Try again");
+    assert.ok(button("Check now"));
+    snapshot = { ...enabled, summary: { ...enabled.summary, revision: 3, unread: 1 }, items: [item] };
+    await receive(snapshot.summary);
+    await receive(enabled.summary);
+    assert.equal(useApp.getState().today.revision, 3, "late events cannot roll back a newer snapshot");
+    const now = Date.now();
+    await click("Snooze 1 h");
+    const args = change.mock.calls[0].arguments;
+    assert.deepEqual(args.slice(0, 3), ["item", "snooze", 3]);
+    assert.ok(args[3] >= now + 3_600_000 && args[3] <= Date.now() + 3_600_000);
+    await click("Restore");
+    await click("Discuss");
+    assert.deepEqual(change.mock.calls.slice(1).map(c => c.arguments.slice(0, 3)), [["item", "restore", 4], ["item", "discuss", 5]]);
+    assert.match(document.body.textContent, /Chat opened/);
+  });
+
+  it("keeps settings edits through a lost connection and asks before replacing changed sources", async t => {
+    let snapshot = enabled;
+    t.mock.method(api, "today", async () => {
+      if (!snapshot) throw new Error("offline");
+      return snapshot;
+    });
+    await mount(t, enabled, TodaySettingsSection);
+    await fill("#today-interval", "42");
+    snapshot = undefined;
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    assert.equal(select("#today-interval").value, "42");
+    snapshot = { ...enabled, summary: { ...enabled.summary, revision: 4 }, settings: { ...enabled.settings, notes: false } };
+    await click("Try again");
+    assert.equal(select("#today-interval").value, "42");
+    assert.ok(button("Save").disabled);
+    await click("Reload");
+    assert.equal(select("#today-interval").value, "120");
+  });
+
+  it("hides retries for uncertain actions and stale goal alerts", async t => {
+    const goal = { id: "goal", objective: "Draft response", status: "needs-input", lastChatId: "current", steps: [] };
+    const item = { id: "attention", goalId: "goal", kind: "attention", title: "Permission needed", status: "open", createdAt: 1, sources: [] };
+    let snapshot = { ...enabled, items: [{ ...item, chatId: "current" }], goals: [{ ...goal, actionStatus: "uncertain" }] };
+    t.mock.method(api, "today", async () => snapshot);
+    await mount(t, snapshot);
+    assert.doesNotMatch(document.body.textContent, /Review in chat|Give direction/);
+    snapshot = { ...enabled, summary: { ...enabled.summary, revision: 3 }, items: [{ ...item, chatId: "older" }], goals: [goal] };
+    await receive(snapshot.summary);
+    assert.equal(document.body.textContent.match(/Review in chat/g)?.length, 1, "only the current goal can start a new review");
+  });
+
+  it("reads only the brief summary locally and stops playback before the voice conversation", async t => {
+    const brief = {
+      id: "brief", kind: "brief", status: "open", createdAt: 1, chatId: "source", sources: [],
+      title: "Morning brief", detail: "You have a meeting today.", draft: "Private message body",
+    };
+    t.mock.method(api, "today", async () => ({ ...enabled, items: [brief] }));
+    const queued = t.mock.method(SpeechPlayer.prototype, "enqueue", () => {});
+    const stopped = t.mock.method(SpeechPlayer.prototype, "close", () => {});
+    globalThis.AudioContext = class { async resume() {} async close() {} };
+    t.after(() => { delete globalThis.AudioContext; });
+    await mount(t, enabled);
+    await click("Read aloud");
+    assert.deepEqual(queued.mock.calls.map(c => c.arguments), [[brief.detail, "en"]]);
+    assert.equal(queued.mock.calls[0].this.provider, "kokoro");
+    await act(async () => useApp.setState({ voiceFor: "chat-voice" }));
+    assert.equal(stopped.mock.callCount(), 1);
+    assert.ok(button("Read aloud").disabled);
+  });
+
+  it("requires device opt-in and shows a single private notification per update", async t => {
+    const alerts = [];
+    window.isSecureContext = true;
+    globalThis.Notification = class {
+      static permission = "granted";
+      constructor(title, options) { alerts.push({ title, ...options }); }
+    };
+    t.after(() => { delete globalThis.Notification; });
+    const set = notificationId => act(async () => useApp.setState({ today: { ...enabled.summary, notificationId } }));
+    await mount(t, enabled, Alerts);
+    await set("private-first");
+    assert.equal(alerts.length, 0);
+    writeFlag(STORAGE_KEYS.todayAlerts, true);
+    await set("private-second");
+    await set("private-second");
+    await set(undefined);
+    await set("private-second");
+    assert.equal(alerts.length, 1);
+    assert.doesNotMatch(JSON.stringify(alerts[0]), /private-second/);
+  });
+});

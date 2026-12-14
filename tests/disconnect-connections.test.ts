@@ -240,7 +240,7 @@ describe("Disconnect, uninstall, and account removal across all connectors", () 
     const receipt = { toolkit: "gmail", accounts: [{ id: "ca_fixture", status: "ACTIVE" }] };
     const actualCall = broker.client.call.bind(broker.client);
     t.mock.method(broker.client, "call", async (...args: Parameters<typeof actualCall>) => {
-      if (args[0] === "composio.listTools") return [{ name: "COMPOSIO_MANAGE_CONNECTIONS", inputSchema: { type: "object" } }];
+      if (args[0] === "composio.listTools") return [{ name: "COMPOSIO_MANAGE_CONNECTIONS", inputSchema: { type: "object", properties: { action: { enum: ["list"] } } } }];
       if (args[0] === "composio.callTool") { started.resolve(); await finish.promise; return { structured: receipt, text: "" }; }
       return actualCall(...args);
     });

@@ -5,6 +5,7 @@ import "@plugins/browser/client";
 import "@plugins/fastforward/client";
 import "@plugins/garmin/client";
 import "@plugins/music/client";
+import "@plugins/openbudget/client";
 import "@plugins/oura/client";
 import "@plugins/podcast/client";
 import "@plugins/standup/client";

@@ -11,6 +11,7 @@ import type { EncryptedVaultStore } from "../../store/credentials.ts";
 import { clearRuntimeLogs } from "../../store/private.ts";
 import { VAULT_PRIVATE_FILES } from "../../store/vault-paths.ts";
 import type { BrokerComposio } from "../composio.ts";
+import type { BrokerOpenBudget } from "../openbudget.ts";
 import { hasExplicitVerifyCredentials, type DirectAccounts } from "../direct-accounts.ts";
 import { isDirectMailApp } from "../direct-mail-transport.ts";
 import type { HostPermissions } from "../host-permissions.ts";
@@ -31,6 +32,7 @@ export interface VaultAndConnectorRpcDeps {
   httpMcp: BrokerHttpMcpPool;
   proxies: ProviderProxies;
   composio: BrokerComposio;
+  openBudget: BrokerOpenBudget;
   direct: DirectAccounts;
   hostPermissions: HostPermissions;
   webPolicy: BrokerWebPolicyOwner;
@@ -161,6 +163,7 @@ export async function dispatchVaultAndConnectorsRpc(
       } finally {
         await Promise.all([
           deps.composio.close().catch(() => undefined),
+          deps.openBudget.close().catch(() => undefined),
           ...evicted.map((client) => client.close().catch(() => undefined)),
         ]);
       }
@@ -217,6 +220,19 @@ export async function dispatchVaultAndConnectorsRpc(
       return { handled: true, result: await deps.composio.composioStartSignIn(ctx.emitEvent, ctx.abort.signal) };
     case "composio.signOut":
       return { handled: true, result: await deps.composio.composioSignOut() };
+
+    case "openbudget.status":
+      return { handled: true, result: deps.openBudget.status() };
+    case "openbudget.start":
+      return { handled: true, result: await deps.openBudget.start(ctx.emitEvent, ctx.abort.signal) };
+    case "openbudget.disconnect":
+      return { handled: true, result: await deps.openBudget.disconnect() };
+    case "openbudget.callTool":
+      if (typeof params.name !== "string" || typeof params.enrollment !== "string" ||
+          !params.args || typeof params.args !== "object" || Array.isArray(params.args)) throw new Error("Invalid OpenBudget request.");
+      return { handled: true, result: await deps.openBudget.callTool(
+        params.name, params.args as Record<string, unknown>, ctx.abort.signal, params.enrollment,
+      ) };
 
     case "direct.listAccounts": {
       if (deps.vault.locked) throw new Error("The credential vault is locked.");

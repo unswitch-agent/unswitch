@@ -12,7 +12,7 @@ const dataDir = mkdtempSync(join(tmpdir(), "unswitch-multi-acct-"));
 process.env.UNSWITCH_DATA_DIR = dataDir;
 
 const { applyConnectionStates, clearConnections, manageArgs, observeBuiltInAccountHandles, setAccountAlias, syncConnect } = await import("../server/connectors/composio/status.ts");
-const { composioSpecs, reviewFor } = await import("../server/connectors/composio/index.ts");
+const { cleanRequest, composioSpecs, reviewFor } = await import("../server/connectors/composio/index.ts");
 const { buildSystemPrompt } = await import("../server/engine/prompt.ts");
 const { RunSession } = await import("../server/engine/session.ts");
 const { flush, LOCAL_USER, resetUser, user } = await import("../server/store/db.ts");
@@ -185,7 +185,6 @@ describe("multi-account connections", () => {
       toolkits: ["gmail"],
       alias: "Work",
       allow_multiple: true,
-      reinitiate_all: true,
     });
   });
 
@@ -485,6 +484,56 @@ describe("multi-account connections", () => {
     } finally {
       session.stop();
     }
+  });
+
+  it("revokes a learned Sheets handle when discovery binds it to a different account", () => {
+    const conn = resetUser(LOCAL_USER).connections.find(c => c.app === "google-sheets")!;
+    const work = "ca_sheets_work", home = "ca_sheets_home";
+    applyConnectionStates(LOCAL_USER, { googlesheets: { connected_accounts: [
+      { id: work, status: "ACTIVE", alias: "Work" }, { id: home, status: "ACTIVE" },
+    ] } });
+    const handle = "googlesheets_fixture_work", other = "googlesheets_fixture_other";
+    const observe = (...pairs: [string, string][]) => observeBuiltInAccountHandles(LOCAL_USER, {
+      data: { toolkit_connection_statuses: [{ toolkit: "googlesheets", accounts: pairs.map(([id, connected_account_id]) =>
+        ({ id, connected_account_id, status: "ACTIVE" })) }] },
+    });
+    const request = (account: string) => cleanRequest(LOCAL_USER, [{ slug: "GOOGLESHEETS_GET_SHEET_NAMES", args: {}, account }]);
+    assert.equal(observe([handle, work], [other, work]), true);
+    assert.deepEqual(request(handle), request(work));
+    const before = conn.accounts!.map(a => [a.id, a.alias, a.connectedAt]);
+    assert.equal(observe(["googlesheets_Fixture_work", home]), true);
+    assert.throws(() => request(handle));
+    assert.deepEqual(request(other), request(work));
+    assert.deepEqual(conn.accounts!.map(a => [a.id, a.alias, a.connectedAt]), before);
+    assert.equal(conn.accounts![1].providerAliases, undefined);
+    for (const [first, second] of [[work, home], [home, work]]) {
+      assert.equal(observe([handle, first], [handle, second]), false);
+      assert.throws(() => request(handle));
+    }
+    assert.equal(observe([other, "ca_sheets_unknown"]), true);
+    assert.throws(() => request(other));
+  });
+
+  it("rejects a different Google identity even on the sole default Sheets handle or a matching email", () => {
+    const conn = resetUser(LOCAL_USER).connections.find(c => c.app === "google-sheets")!;
+    const email = "work@example.test", handle = "googlesheets_fixture_work";
+    applyConnectionStates(LOCAL_USER, { googlesheets: { connected_accounts: [
+      { id: "ca_sheets_work", status: "ACTIVE", user_info: { sub: "fixture-work", email } },
+    ] } });
+    const observe = (sub: string, address?: string) => observeBuiltInAccountHandles(LOCAL_USER, {
+      toolkit_connection_statuses: [{ toolkit: "googlesheets", accounts: [
+        { id: handle, status: "ACTIVE", is_default: true, user_info: { sub, email: address } },
+      ] }],
+    });
+    const request = () => cleanRequest(LOCAL_USER, [{ slug: "GOOGLESHEETS_GET_SHEET_NAMES", args: {}, account: handle }]);
+    assert.equal(observe("fixture-home"), false);
+    assert.equal(observe("fixture-home", email), false);
+    assert.throws(request);
+    assert.equal(observe("fixture-work", email), true);
+    assert.deepEqual(conn.accounts![0].providerAliases, [handle]);
+    assert.equal(observe("fixture-home"), true);
+    assert.equal(conn.accounts![0].providerAliases, undefined);
+    assert.throws(request);
   });
 
   it("clears built-in handles on account replacement or sign-out and isolates multi-account and legacy cases", () => {
@@ -899,13 +948,14 @@ describe("multi-account connections", () => {
         ["ca_gmail_primary", "ca_gmail_primary"],
       );
 
-      // Non-default handles stay fail-closed (zero extra dispatches) and guide the model to ca_gmail_primary.
+      // Non-default handles stay fail-closed without suggesting a different account.
       const refused = await session.callTool("call-alt", "COMPOSIO_MULTI_EXECUTE_TOOL", {
         tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", account: "gmail_alt-handle", arguments: {} }],
       });
       assert.equal(refused.isError, true);
       assert.match(refused.text, /No active connected account matched/);
-      assert.match(refused.text, /account="ca_gmail_primary"/);
+      assert.match(refused.text, /Refresh Connections/);
+      assert.doesNotMatch(refused.text, /ca_gmail_primary|omit account/i);
       assert.equal(dispatched.length, 1);
     } finally {
       session.stop();
@@ -1064,7 +1114,7 @@ describe("multi-account connections", () => {
       multiSession.stop();
     }
 
-    // 2. Placeholder default:gmail account: unmatched handle tells the model to omit account, and omitting succeeds.
+    // 2. A default account supports an unqualified request but is never suggested for a failed selector.
     resetUser(LOCAL_USER);
     applyConnectionStates(LOCAL_USER, { results: { gmail: { has_active_connection: true, status: "ACTIVE" } } });
     user(LOCAL_USER).connections.find((c) => c.app === "gmail")!.disclosurePolicy = "trust";
@@ -1075,7 +1125,8 @@ describe("multi-account connections", () => {
         tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", account: "gmail_demo-handle", arguments: {} }],
       });
       assert.equal(badPlaceholder.isError, true);
-      assert.match(badPlaceholder.text, /Omit the account parameter/);
+      assert.match(badPlaceholder.text, /Refresh Connections/);
+      assert.doesNotMatch(badPlaceholder.text, /Omit the account parameter|use the default/i);
       assert.equal(defaultDispatched.length, 0);
 
       const okDefault = await defaultSession.callTool("def-ok", "COMPOSIO_MULTI_EXECUTE_TOOL", {
@@ -1104,7 +1155,7 @@ describe("multi-account connections", () => {
     assert.doesNotMatch(brokenReview.reason, /Omit the account parameter/);
   });
 
-  it("syncConnect self-heals already-connected built-in apps with toolkit-only manage schemas without probing unconnected apps", async () => {
+  it("syncConnect self-heals already-connected built-in apps with read-only list schemas without initiating OAuth", async () => {
     resetUser(LOCAL_USER);
     const state = user(LOCAL_USER);
     const gmail = state.connections.find((c) => c.app === "gmail")!;
@@ -1130,7 +1181,7 @@ describe("multi-account connections", () => {
       { force: true },
       {
         listTools: async () => [
-          { name: "COMPOSIO_MANAGE_CONNECTIONS", inputSchema: { type: "object", properties: { toolkits: { type: "array" } } } } as unknown as Tool,
+          { name: "COMPOSIO_MANAGE_CONNECTIONS", inputSchema: { type: "object", properties: { action: { enum: ["list"] }, toolkits: { type: "array" } } } } as unknown as Tool,
         ],
         callTool: async (name, args) => {
           calls.push({ name, args });
@@ -1157,7 +1208,7 @@ describe("multi-account connections", () => {
       },
     );
 
-    assert.deepEqual(calls, [{ name: "COMPOSIO_MANAGE_CONNECTIONS", args: { toolkits: ["gmail", "outlook"] } }]);
+    assert.deepEqual(calls, [{ name: "COMPOSIO_MANAGE_CONNECTIONS", args: { action: "list", toolkits: ["gmail", "outlook"] } }]);
     assert.deepEqual(
       gmail.accounts?.map((a) => a.composioId),
       ["gmail_work-handle", "gmail_home-handle"],
@@ -1175,7 +1226,7 @@ describe("multi-account connections", () => {
       { force: true },
       {
         listTools: async () => [
-          { name: "COMPOSIO_MANAGE_CONNECTIONS", inputSchema: { type: "object", properties: { toolkit: { type: "string" } } } } as unknown as Tool,
+          { name: "COMPOSIO_MANAGE_CONNECTIONS", inputSchema: { type: "object", properties: { action: { enum: ["status"] }, toolkit: { type: "string" } } } } as unknown as Tool,
         ],
         callTool: async (_name, args) => {
           singularCalls.push(args);
@@ -1184,6 +1235,6 @@ describe("multi-account connections", () => {
         protectConnectors: async () => undefined,
       },
     );
-    assert.deepEqual(singularCalls, [{ toolkit: "gmail" }, { toolkit: "outlook" }]);
+    assert.deepEqual(singularCalls, [{ action: "status", toolkit: "gmail" }, { action: "status", toolkit: "outlook" }]);
   });
 });

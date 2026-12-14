@@ -5,8 +5,8 @@ import type { UserState } from "../store/db.ts";
 import type { ToolSpec } from "../core/tools.ts";
 
 /** Single predicate for whether a run is governed by scheduled-task connector eligibility (`F205`). */
-export function isScheduledRun(chat?: { scheduledTaskId?: string }, unattended?: boolean): boolean {
-  return Boolean(chat?.scheduledTaskId || unattended);
+export function isScheduledRun(chat?: { scheduledTaskId?: string; todayRunId?: string }, unattended?: boolean): boolean {
+  return Boolean(chat?.scheduledTaskId || chat?.todayRunId || unattended);
 }
 
 export function validScheduledConnector(state: UserState, id: string): boolean {
@@ -16,6 +16,8 @@ export function validScheduledConnector(state: UserState, id: string): boolean {
 }
 
 export function canScheduleConnector(state: UserState, id: string): boolean {
+  // Internal result submission only. Enrollment is owned by Today, not a general connector toggle.
+  if (id === "today") return state.today?.settings.enabled === true && !state.today.settings.paused;
   return validScheduledConnector(state, id) && scheduledConnectorEnabled(state.settings.scheduledConnectors, id);
 }
 
@@ -87,6 +89,7 @@ export function scheduledAccessBinding(state: UserState, spec: ScheduleScope, ar
 }
 
 export function canScheduleTool(state: UserState, spec: ToolSpec, args?: unknown): boolean {
+  if (spec.app === "today" || (spec.scheduledConnector === "today" && spec.name !== "today_report")) return false;
   try {
     const scopes = scheduledScopes(spec, args);
     return scopes.length > 0 && scopes.every(id => canScheduleConnector(state, id));

@@ -9,6 +9,7 @@ Learn more and see demos at www.unswitch.com
 ## Key Capabilities & Privacy Principles
 
 - **Local-first data.** Chats, transcripts, memories, notes and files live in your local data folder. They can contain plaintext. Use full-disk encryption (FileVault, LUKS or BitLocker) and protect exported backups. Cloud models and connected apps can receive conversation context and files according to your permissions.
+- **Today** prepares a morning briefing and tracks decisions, meetings and [background goals](docs/connecting-apps.md#today-and-background-goals). Choose sources and timing, review progress, and enable private alerts on your desktop.
 - **Integrated notes:** Connect your Obsidian, Notion or let Unswitch manage your notes directly, all without leaving the app. Allow your agent to update your to-do lists, notes and anything else that is relevant to you.
 - **Computer use with "fast-forward":** Sometimes it is easier to show than tell. Computer use with fast-forward allows you to demonstrate on screen what task you are trying to complete, and let Unswitch take it from there, using your LLM model of choice (results vary by model).
 - **Cloud retention.** Unswitch requests Zero Data Retention routing and denies data collection for OpenRouter models. Connected services, including Composio and custom MCP servers, have their own policies. Check provider settings, logs and plan terms before sharing sensitive data.
@@ -36,7 +37,7 @@ The commands check the installer against its pinned SHA-256 digest before runnin
 ```sh
 (
   set -eu
-  tag=v0.1.3
+  tag=v0.1.4
   expected_sh=41ab2e60e79bcc8ac64d43c83d37eb61e00e530356b9f90ae7dd90fb18dbf9ba
   dir=$(mktemp -d)
   trap 'rm -f "$dir/install.sh"; rmdir "$dir"' EXIT
@@ -61,7 +62,7 @@ The commands check the installer against its pinned SHA-256 digest before runnin
 ```powershell
 & {
   $ErrorActionPreference = 'Stop'
-  $tag = 'v0.1.3'
+  $tag = 'v0.1.4'
   $expectedPs1 = 'e6a5baabee3c0273c9dd92fe40f9aeabb4c83cb8a7cb557c3e938409a59aa3fc'
   $file = Join-Path ([IO.Path]::GetTempPath()) ("unswitch-" + [guid]::NewGuid().ToString('N') + '.ps1')
   try {
@@ -117,6 +118,7 @@ npm start
 |---|---|
 | **AI Models** | Connect **OpenRouter** (Zero Data Retention routing by default), **ChatGPT**, **Claude** (API key or local Claude Code CLI), **Google Gemini**, or **Local offline models** (`llama-server` with hardware fit guidance). |
 | **Connected Apps** | Connect Gmail, Outlook, Google Calendar/Docs/Sheets/Slides/Drive, OneDrive, Slack, Notion, or **Other apps** via **your own Composio account**, or connect **iCloud Mail/Calendar/Drive**, **Proton Mail Bridge**, and **Yahoo Mail** directly from this computer. |
+| **[OpenBudget](plugins/openbudget/README.md)** | Link US bank accounts and cards in OpenBudget. Sign in once to read balances and transactions across accounts. |
 | **Local Folders & Files** | Share specific host folders as **Read only**, **Ask me before each change** *(default)*, or **Allow changes without asking**. Unswitch also creates Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), PDF, and charts right inside chats (**Files** library). |
 | **Notes & Scheduled Tasks** | Use built-in Markdown **Notes**, connect an Obsidian vault or Notion, and turn any workflow into a recurring **Scheduled task** (Computer Use always stays off in schedules; actions needing approval pause with **Needs approval**). |
 | **Custom MCP (Advanced)** | Attach remote `https://`/loopback Streamable HTTP or offline guest stdio MCP servers under **Settings → Advanced → Custom MCP servers**. |
@@ -129,7 +131,7 @@ See [docs/connecting-apps.md](docs/connecting-apps.md) for app permissions, [doc
 ```text
 cli/            Cross-platform CLI wrapper (`unswitch`, `unswitch update`, `unswitch uninstall`)
 skills/         60 zero-code Markdown skills (+ locales/)
-plugins/        Code-backed plugins: podcast, standup, music, visuals, fastforward, browser, garmin, oura
+plugins/        Code-backed plugins: podcast, standup, music, visuals, fastforward, browser, garmin, oura, openbudget
 shared/         Brand config, i18n, local model catalog, WAV encoder, shared types
 server/         Hono runtime on loopback (127.0.0.1 and ::1, bound by the broker), Vault Broker,
                 Gondolin VM guest, local-llm, voice, memory, disclosure, and egress workers

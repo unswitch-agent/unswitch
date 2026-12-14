@@ -67,6 +67,15 @@ export const en = {
   "connector.mcp.unverified": "{brand} cannot verify that this custom server enforces read-only operations. Choose {askFirst} to review individual calls.",
   "connector.mcp.warning": "Only this server controls what its tool does. It will receive the displayed arguments. Approval covers this call once.",
 
+  "connector.openbudget.accounts": "Linked accounts and balances",
+  "connector.openbudget.transactions": "Transactions",
+  "connector.openbudget.requested": "Requested data",
+  "connector.openbudget.all": "All linked accounts",
+  "connector.openbudget.dates": "Date range",
+  "connector.openbudget.setup": "Sign in under Skills & Plugins → OpenBudget to read linked accounts.",
+  "connector.openbudget.invalid": "Check the OpenBudget filters. Use an account ID from the account list and dates in YYYY-MM-DD format.",
+  "connector.openbudget.disclosure": "Results may be sent to your selected AI model and saved in this chat.",
+
   "connector.read.allowChat": "Allow {app} reads in this chat?",
   "connector.read.allowOnce": "Allow {app} reads for this request?",
   "connector.read.blocked": "Temporary file downloads are blocked for this account in Connections.",

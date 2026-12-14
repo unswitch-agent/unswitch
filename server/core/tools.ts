@@ -78,11 +78,10 @@ export interface ApprovalRequest {
   folderPermission?: { id: string; path: string; revision: number; targets: string[] };
 }
 
-export type ReadDisclosureRequest = Omit<ApprovalRequest, "kind" | "reason"> & {
-  kind: "read";
-  reason: "read-disclosure";
-  noAlways?: boolean;
-};
+export type ReadDisclosureRequest = Omit<ApprovalRequest, "kind" | "reason"> & (
+  | { kind: "read"; reason: "read-disclosure" }
+  | { kind: "read"; reason?: undefined; readDuration: "once" }
+);
 
 export interface ConnectorTransfer {
   destination: string;
@@ -120,6 +119,10 @@ export interface InspectedResponse {
 }
 
 export interface ToolOutcome {
+  /** Stable record keys from structured, successful reads. Internal to this run and never exposed as model-supplied links. */
+  citationKeys?: string[];
+  /** Set only by adapters that positively verified the requested side effect. */
+  confirmedAction?: boolean;
   isError?: boolean;
   /** Inspected HTTP adapter response for the run-local transport. */
   httpResponse?: InspectedResponse;

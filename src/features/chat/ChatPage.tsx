@@ -60,6 +60,7 @@ function NewChat() {
   const t = useT();
   const locale = useLocale();
   const name = useApp((s) => s.settings.profileName);
+  const today = useApp((s) => s.today);
   const projects = useApp((s) => s.projects);
   const [params, setParams] = useSearchParams();
   const project = projects.find((p) => p.id === params.get("project"));
@@ -93,6 +94,13 @@ function NewChat() {
           <div className="mb-7 animate-rise sm:mb-9 sm:text-center">
             <h1 className="font-hero text-[2rem] leading-[1.15] text-ink sm:text-[2.625rem]">{greeting(name, locale)}</h1>
             <p className="mt-2 text-base font-normal text-ink-2/90 sm:text-[1.0625rem]">{t("chat.subtitle")}</p>
+            {!project && today?.enabled && (
+              <Link to="/today" className="mt-3 inline-flex min-h-9 items-center gap-2 rounded-full bg-accent-soft px-3.5 text-sm font-medium text-accent transition-colors hover:bg-pressed">
+                {t("nav.today")}
+                {today.unread > 0 && <span className="text-ink-2">{t("today.unread", { count: today.unread })}</span>}
+                <ArrowRight aria-hidden className="size-3.5" />
+              </Link>
+            )}
           </div>
 
           {project && (
@@ -288,7 +296,7 @@ function Conversation({ chatId }: { chatId: string }) {
             </span>
           )}
         </div>
-        {chat && messages.length > 0 && (
+        {chat && !chat.todayRunId && messages.length > 0 && (
           <IconButton
             label={t("chatMenu.turnIntoSchedule")}
             size="md"
@@ -298,7 +306,7 @@ function Conversation({ chatId }: { chatId: string }) {
             <CalendarClock className="size-4.5" />
           </IconButton>
         )}
-        {chat && (
+        {chat && !chat.todayRunId && (
           <IconButton
             label={project ? t("chatMenu.changeProject") : t("chatMenu.moveToProject")}
             size="md"
@@ -308,7 +316,8 @@ function Conversation({ chatId }: { chatId: string }) {
             <FolderInput className="size-4.5" />
           </IconButton>
         )}
-        {chat && <ChatMenu chat={chat} size="md" />}
+        {chat && !chat.todayRunId && <ChatMenu chat={chat} size="md" />}
+        {chat?.todayRunId && <Link to="/today" className="rounded-lg px-3 py-2 text-sm font-medium text-accent hover:bg-accent-soft">{t("nav.today")}</Link>}
       </header>
 
       <div className="relative min-h-0 flex-1">
@@ -343,7 +352,12 @@ function Conversation({ chatId }: { chatId: string }) {
 
       <div className="safe-b shrink-0">
         <div className="mx-auto w-full max-w-[46rem] px-3 pb-3 sm:px-6 sm:pb-5">
-          <Composer
+          {chat?.todayRunId ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line py-2 text-sm text-ink-2">
+              <p>{t("today.transcript")}</p>
+              {running && <Button onClick={() => void attempt(() => api.stop(chatId))}>{t("common.stop")}</Button>}
+            </div>
+          ) : <Composer
             draftKey={chatId}
             autoFocus
             running={running}
@@ -352,7 +366,7 @@ function Conversation({ chatId }: { chatId: string }) {
             onStop={() => void attempt(() => api.stop(chatId))}
             onVoice={() => useApp.getState().set({ voiceFor: chatId })}
             modelSlot={<ModelPicker chat={chat} />}
-          />
+          />}
         </div>
       </div>
       {chat && movingProject && <MoveChatToProjectModal chat={chat} onClose={() => setMovingProject(false)} />}

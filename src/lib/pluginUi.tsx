@@ -1,4 +1,4 @@
-import { IconButton } from "@/design/ui";
+import { Button, IconButton } from "@/design/ui";
 import { OfficeDownloads, OfficePreview, VoiceOffice } from "@/features/chat/OfficeArtifact";
 import { SavedFilePreview } from "@/features/files/SavedFilePreview";
 import { downloadName } from "@shared/connector-files";
@@ -30,8 +30,17 @@ export function notifyPluginInstalled(pluginId: string): void {
 }
 
 export function PluginSettingsSlot({ pluginId }: { pluginId: string }) {
+  const t = useT();
   const Panel = panels.get(pluginId);
-  return Panel ? <Panel /> : null;
+  if (Panel) return <Panel />;
+
+  // Reconnecting after an update can deliver new plugin metadata to an older tab.
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-sunken px-4 py-3">
+      <p role="alert" className="min-w-0 flex-1 basis-56 text-sm text-ink-2">{t("skills.details.missingPanel")}</p>
+      <Button size="sm" onClick={() => window.location.reload()}>{t("common.reload")}</Button>
+    </div>
+  );
 }
 
 export interface ComposerSlotProps {

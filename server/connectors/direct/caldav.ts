@@ -595,6 +595,7 @@ export function buildICloudCalendarTools(): ToolSpec[] {
         if (Number.isNaN(endDate.getTime())) throw new Error("Invalid `end` date. Use ISO 8601 format.");
 
         const requestedCal = typeof args.calendar === "string" && args.calendar.trim() ? args.calendar.trim() : undefined;
+        const citationKeys: string[] = [];
         const sections: string[] = [];
         const accountEvidence: { source: string; text: string }[] = [];
         let total = 0;
@@ -608,6 +609,9 @@ export function buildICloudCalendarTools(): ToolSpec[] {
             events.push(...items);
           }
           events.sort((a, b) => a.start.localeCompare(b.start));
+          for (const event of events) {
+            citationKeys.push(JSON.stringify([event.href, event.uid, event.occurrence ?? (event.expanded ? event.start : null)]));
+          }
           total += events.length;
           const header = accounts.length > 1 ? `## ${secretDisplayLabel(acct)}\n` : "";
           const body = events.length
@@ -631,6 +635,7 @@ export function buildICloudCalendarTools(): ToolSpec[] {
         touchDirectUsed(ctx.userId, app);
         return {
           text: wrapUntrusted("calendar", sections.join("\n\n"), "iCloud Calendar"),
+          citationKeys,
           summary: total ? `Found ${total} ${total === 1 ? "event" : "events"}` : "No events found",
           ...(accounts.length > 1 ? { accountEvidence } : {}),
         };

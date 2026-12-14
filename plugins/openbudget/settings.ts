@@ -1,0 +1,129 @@
+// Only the broker knows the OAuth credentials. A saved read grant belongs to
+// one completed sign-in and cannot authorize a different vault enrollment.
+import { getBrokerClient } from "../../server/broker/client.ts";
+import { commitPluginSettings, extensionEnrollment, hasActiveExtension, publishExtensions } from "../../server/core/plugins.ts";
+import { clearScheduledAccess } from "../../server/schedules/connectors.ts";
+import { emit, generation, isResetting, LOCAL_USER, user } from "../../server/store/db.ts";
+import { withdrawCredentialOwner } from "../../server/store/permission-commit.ts";
+import { asRecord } from "../../shared/record.ts";
+import type { OpenBudgetStatus } from "./types.ts";
+
+const uid = LOCAL_USER;
+const id = "openbudget";
+let verified: string | undefined;
+let pending: AbortController | undefined;
+let failed = false;
+
+const settings = () => user(uid).pluginSettings[id];
+const enabled = () => !isResetting() && hasActiveExtension(uid, id);
+
+export function currentConnection() {
+  return enabled() && settings()?.enrollment === verified ? verified : undefined;
+}
+
+export function status(): OpenBudgetStatus {
+  const connected = Boolean(currentConnection());
+  return {
+    connected,
+    readPolicy: connected && settings()?.readPolicy === "allow" ? "allow" : "each",
+    signIn: pending ? "waiting" : failed ? "failed" : "idle",
+  };
+}
+
+async function vaultEnrollment(): Promise<string | undefined> {
+  const result = await getBrokerClient().call<{ signedIn: boolean; enrollment?: string }>("openbudget.status");
+  return result.signedIn === true && typeof result.enrollment === "string" && result.enrollment ? result.enrollment : undefined;
+}
+
+export async function verifyConnection() {
+  const saved = settings()?.enrollment;
+  if (!enabled() || !saved) return;
+  const revision = extensionEnrollment(uid, id);
+  const active = await vaultEnrollment().catch(() => undefined);
+  if (!enabled() || extensionEnrollment(uid, id) !== revision || settings()?.enrollment !== saved) return;
+  verified = active === saved ? active : undefined;
+  return verified;
+}
+
+/** Never restore an orphaned sign-in after lost settings or an interrupted removal. */
+export async function restoreConnection() {
+  verified = undefined;
+  const active = await vaultEnrollment().catch(() => undefined);
+  if (active && enabled() && settings()?.enrollment === active) verified = active;
+  else if (active) await disconnect();
+  else if (!enabled() && settings()?.enrollment) revoke();
+}
+
+export async function setPolicy(policy: OpenBudgetStatus["readPolicy"]) {
+  if (policy === "allow" && !await verifyConnection()) return false;
+  if (!enabled()) return false;
+  const next = { readPolicy: policy };
+  commitPluginSettings(uid, id, next, policy === "each" ? next : {});
+  return true;
+}
+
+export function cancelSignIn() {
+  pending?.abort();
+  pending = undefined;
+  failed = false;
+}
+
+function revoke() {
+  verified = undefined;
+  const clear = { enrollment: undefined, readPolicy: undefined };
+  commitPluginSettings(uid, id, clear, clear);
+  if (clearScheduledAccess(user(uid), id)) emit(uid, { type: "settings", settings: user(uid).settings });
+}
+
+export async function disconnect() {
+  cancelSignIn();
+  await withdrawCredentialOwner({
+    revokeRuntime: revoke,
+    eraseVault: () => getBrokerClient().call("openbudget.disconnect"),
+    cleanup: () => { publishExtensions(uid); },
+  });
+}
+
+export function startSignIn(): Promise<string> {
+  if (!enabled() || pending || currentConnection()) throw new Error("OpenBudget cannot start another sign-in.");
+  if (settings()?.enrollment || settings()?.readPolicy) revoke();
+  const owner = pending = new AbortController();
+  failed = false;
+  const start = generation(uid);
+  const current = () => pending === owner && !owner.signal.aborted && generation(uid) === start && enabled();
+  // Return only the authorization address. The broker owns the loopback
+  // callback, verifies state and finishes the token exchange in the background.
+  return new Promise<string>((resolve, reject) => {
+    let issued = false;
+    const finish = async () => {
+      await getBrokerClient().call("openbudget.start", {}, {
+        signal: owner.signal,
+        onEvent: event => {
+          const step = asRecord(event);
+          if (!current() || issued || step?.status !== "waiting" || typeof step.url !== "string") return;
+          const url = URL.parse(step.url);
+          if (url?.origin !== "https://api.openbudget.sh" || url.pathname !== "/api/openbudget/auth/mcp/authorize" || url.username || url.password) {
+            owner.abort();
+            return;
+          }
+          issued = true;
+          resolve(url.href);
+        },
+      });
+      if (!issued || !current()) return;
+      const enrollment = await vaultEnrollment();
+      if (!enrollment || !current()) return;
+      commitPluginSettings(uid, id, { enrollment, readPolicy: "each" });
+      verified = enrollment;
+      publishExtensions(uid);
+    };
+    const done = () => {
+      if (pending === owner) {
+        pending = undefined;
+        failed = !currentConnection();
+      }
+      if (!issued) reject(new Error("OpenBudget sign-in did not finish."));
+    };
+    void finish().then(done, done);
+  });
+}

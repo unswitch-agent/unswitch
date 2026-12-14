@@ -70,6 +70,15 @@ export const ptBR = {
   "connector.mcp.unverified": "{brand} não pode confirmar se este servidor limita as operações à leitura. Selecione {askFirst} para revisar cada chamada.",
   "connector.mcp.warning": "Só este servidor controla o que sua ferramenta faz. Ele receberá os argumentos exibidos. A aprovação vale apenas para esta chamada.",
 
+  "connector.openbudget.accounts": "Contas vinculadas e saldos",
+  "connector.openbudget.transactions": "Transações",
+  "connector.openbudget.requested": "Dados solicitados",
+  "connector.openbudget.all": "Todas as contas vinculadas",
+  "connector.openbudget.dates": "Período",
+  "connector.openbudget.setup": "Entre em Habilidades e plugins → OpenBudget para consultar suas contas.",
+  "connector.openbudget.invalid": "Confira os filtros do OpenBudget. Use um ID da lista de contas e datas no formato AAAA-MM-DD.",
+  "connector.openbudget.disclosure": "Os resultados podem ser enviados ao modelo de IA escolhido e salvos nesta conversa.",
+
   "connector.read.allowChat": "Permitir leituras de {app} nesta conversa?",
   "connector.read.allowOnce": "Permitir leituras de {app} nesta solicitação?",
   "connector.read.blocked": "Os downloads temporários estão bloqueados para esta conta.",

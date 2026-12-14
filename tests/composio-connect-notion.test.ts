@@ -42,6 +42,73 @@ async function signInComposio() {
 }
 
 describe("Composio built-in app connection (Notion)", () => {
+  it("does not return cached accounts as a successful refresh after sign-out", async () => {
+    const res = await app.request("/api/connections/sync", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ app: "notion", force: true }),
+    });
+    assert.equal(res.status, 409);
+  });
+
+  it("reuses remote accounts on a new machine and repairs existing ones without initiating another OAuth", async t => {
+    await signInComposio();
+    const primary = { id: "googlesheets_fixture_one", status: "ACTIVE", user_info: { sub: "fixture-owner", email: "work@example.test" } };
+    const expired = { id: "googlesheets_fixture_two", status: "EXPIRED" };
+    const lookup = (accounts: object[]) => ({ data: { toolkit_connection_statuses: [
+      { toolkit: "googlesheets", has_active_connection: true, accounts },
+    ] } });
+    let reply: object = lookup([primary]);
+    const calls: string[] = [];
+    const actual = broker.client.call.bind(broker.client);
+    t.mock.method(broker.client, "call", async (...args: Parameters<typeof actual>) => {
+      if (args[0] === "composio.listTools") return [
+        { name: "COMPOSIO_SEARCH_TOOLS", inputSchema: { type: "object" } },
+        { name: "COMPOSIO_MANAGE_CONNECTIONS", inputSchema: { type: "object", properties: {
+          toolkits: {}, allow_multiple: {}, add_account: {}, force_new: {}, reinitiate_all: {}, action: { enum: ["get_connect_link"] },
+        } } },
+      ];
+      if (args[0] === "composio.callTool") {
+        const req = args[1] as { name: string; args: Record<string, unknown> };
+        calls.push(req.name);
+        assert.deepEqual(req.args, { queries: [{ use_case: "Find tools for googlesheets" }], session: { generate_id: true } });
+        return { text: "", structured: reply };
+      }
+      return actual(...args);
+    });
+    const post = (body: object, route = "google-sheets/connect") => app.request("/api/connections/" + route, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    for (const incomplete of [
+      { data: {} }, { successful: false }, lookup([]), { ...lookup([primary]), next_cursor: "more" },
+      lookup([{ id: "gmail_fixture_cross", status: "ACTIVE" }]), lookup([primary, primary]),
+      { data: { toolkit_connection_statuses: [{ toolkit: "googlesheets", has_active_connection: false, is_active: true }] } },
+      { data: { toolkit_connection_statuses: [{ toolkit: "googlesheets", has_active_connection: false, active_connections: [primary] }] } },
+    ]) {
+      reply = incomplete;
+      assert.equal((await post({})).status, 502);
+    }
+    reply = lookup([primary]);
+    const initial = await (await post({ alias: "Local label" })).json();
+    assert.equal(initial.redirectUrl, undefined);
+    assert.equal(initial.connection.state, "ready");
+    assert.deepEqual(initial.connection.standing, []);
+    const activated = initial.connection.accounts[0].connectedAt;
+    reply = lookup([primary, expired]);
+    const mixed = await (await post({ repair: true, addAnother: true, reinitiate: true })).json();
+    assert.deepEqual(mixed, { viaDashboard: true, redirectUrl: "https://connect.composio.dev" });
+    reply = lookup([primary, expired, { ...primary, id: "googlesheets_fixture_duplicate" }]);
+    const poll = await post({ repair: true, app: "google-sheets" }, "sync");
+    assert.equal(poll.status, 200);
+    const conn = user().connections.find(c => c.app === "google-sheets")!;
+    assert.equal(conn.accounts?.find(a => a.id === expired.id)?.status, "needs-attention");
+    reply = lookup([primary, { ...expired, status: "ACTIVE" }, { ...primary, id: "googlesheets_fixture_duplicate" }]);
+    const fixed = await (await post({ repair: true })).json();
+    assert.equal(fixed.redirectUrl, undefined);
+    assert.equal(fixed.connection.accounts[0].connectedAt, activated);
+    assert.ok(conn.accounts?.every(a => a.status === "active"));
+    assert.deepEqual(new Set(calls), new Set(["COMPOSIO_SEARCH_TOOLS"]));
+  });
+
   it("extracts versioned short links, explicit Composio redirect fields, JSON-in-text links, and verified Notion OAuth links while rejecting unsafe URLs", () => {
     const names = new Map<AppId, string>([
       ["notion", "Notion"],
@@ -111,7 +178,7 @@ describe("Composio built-in app connection (Notion)", () => {
     assert.deepEqual(unsafe, []);
   });
 
-  it("connects Notion across text-only links, direct Notion OAuth links, ALREADY_CONNECTED payloads, reinitiate retries, real errors, and dashboard fallback", async (t) => {
+  it("connects Notion across text-only links, direct Notion OAuth links, ALREADY_CONNECTED payloads, existing enrollments, real errors, and dashboard fallback", async (t) => {
     await signInComposio();
     const calls: { name: string; args: Record<string, unknown> }[] = [];
     let mode:
@@ -119,7 +186,7 @@ describe("Composio built-in app connection (Notion)", () => {
       | "direct-notion-oauth"
       | "already-connected"
       | "single-toolkit-prose"
-      | "stale-then-retry"
+      | "stale-no-link"
       | "composio-error"
       | "dashboard-fallback"
       | "active-with-stale-link"
@@ -129,6 +196,7 @@ describe("Composio built-in app connection (Notion)", () => {
     t.mock.method(broker.client, "call", async (...args: Parameters<typeof actualCall>) => {
       if (args[0] === "composio.listTools") {
         return [
+          { name: "COMPOSIO_SEARCH_TOOLS", inputSchema: { type: "object" } },
           {
             name: "COMPOSIO_MANAGE_CONNECTIONS",
             inputSchema: {
@@ -145,6 +213,12 @@ describe("Composio built-in app connection (Notion)", () => {
       if (args[0] === "composio.callTool") {
         const req = args[1] as { name: string; args: Record<string, unknown> };
         calls.push(req);
+        if (req.name === "COMPOSIO_SEARCH_TOOLS") {
+          const active = mode === "active-with-stale-link" && user().connections.find(c => c.app === "notion")?.state === "ready";
+          return { structured: { data: { toolkit_connection_statuses: [
+            { toolkit: "notion", has_active_connection: active, accounts: active ? [{ id: "ca_notion_live", status: "ACTIVE" }] : [] },
+          ] } }, text: "" };
+        }
         if (mode === "text-only-link") {
           return {
             structured: {},
@@ -188,22 +262,7 @@ describe("Composio built-in app connection (Notion)", () => {
             text: 'Active connection found:\n{"status":"ALREADY_ACTIVE","connected_account_id":"ca_notion_prose"}',
           };
         }
-        if (mode === "stale-then-retry") {
-          if (req.args.reinitiate_all === true) {
-            return {
-              structured: {
-                data: {
-                  results: {
-                    notion: {
-                      status: "INITIATED",
-                      redirect_url: "https://connect.composio.dev/link/ln_notion_fresh",
-                    },
-                  },
-                },
-              },
-              text: "",
-            };
-          }
+        if (mode === "stale-no-link") {
           return {
             structured: {
               data: {
@@ -320,15 +379,15 @@ describe("Composio built-in app connection (Notion)", () => {
     assert.equal(r4Body.connection.state, "ready");
     assert.equal(r4Body.connection.accounts?.[0]?.composioId, "ca_notion_prose");
 
-    // 5. Stale INITIATED response without redirect_url retries once with reinitiate_all=true.
+    // 5. An ambiguous initiation never triggers a forced second authorization.
     resetUser(LOCAL_USER);
     calls.length = 0;
-    mode = "stale-then-retry";
+    mode = "stale-no-link";
     const r5 = await connectNotion();
     assert.equal(r5.status, 200);
-    assert.deepEqual(await r5.json(), { redirectUrl: "https://connect.composio.dev/link/ln_notion_fresh" });
-    assert.equal(calls.some((c) => c.args.reinitiate_all === undefined), true);
-    assert.equal(calls.some((c) => c.args.reinitiate_all === true), true);
+    assert.deepEqual(await r5.json(), { redirectUrl: "https://connect.composio.dev", viaDashboard: true });
+    assert.deepEqual(calls.map(c => c.name), ["COMPOSIO_SEARCH_TOOLS", "COMPOSIO_MANAGE_CONNECTIONS"]);
+    assert.deepEqual(calls[1].args, { toolkits: ["notion"] });
 
     // 6. Real Composio error in nested results is surfaced and does NOT install a disconnected app.
     resetUser(LOCAL_USER);
@@ -340,7 +399,7 @@ describe("Composio built-in app connection (Notion)", () => {
     assert.deepEqual(await r6.json(), { error: "No auth config found for toolkit notion" });
     assert.equal(notionConn.disconnected, true);
 
-    // 7. When Composio succeeds with no error and no inline link even after retry, fall back to Composio Connect dashboard.
+    // 7. When Composio succeeds with no error and no inline link available, fall back to Composio Connect dashboard.
     resetUser(LOCAL_USER);
     mode = "dashboard-fallback";
     const r7 = await connectNotion();
@@ -350,7 +409,7 @@ describe("Composio built-in app connection (Notion)", () => {
       viaDashboard: true,
     });
 
-    // 8. Active status with stale link completes directly on normal connect, but opens link when reinitiate=true.
+    // 8. Both Connect and legacy Reconnect reuse an active account, even with a stale sign-in link.
     resetUser(LOCAL_USER);
     mode = "active-with-stale-link";
     const r8 = await connectNotion();
@@ -362,13 +421,14 @@ describe("Composio built-in app connection (Notion)", () => {
     calls.length = 0;
     const r8Reinit = await connectNotion({ reinitiate: true });
     assert.equal(r8Reinit.status, 200);
-    assert.deepEqual(await r8Reinit.json(), { redirectUrl: "https://connect.composio.dev/link/ln_stale" });
-    assert.equal(calls[0]?.args.reinitiate_all, true);
+    assert.equal((await r8Reinit.json()).connection?.state, "ready");
+    assert.deepEqual(calls.map(c => c.name), ["COMPOSIO_SEARCH_TOOLS"]);
 
     // 9. addAnother returning INITIATED + redirect_url preserves existing active Notion account.
     mode = "add-another-initiated";
     const r9 = await connectNotion({ addAnother: true });
     assert.equal(r9.status, 200);
+    assert.equal(calls.at(-1)?.args.allow_multiple, true);
     assert.deepEqual(await r9.json(), { redirectUrl: "https://connect.composio.dev/link/ln_second_acct" });
     const notionAfterAdd = user(LOCAL_USER).connections.find((c) => c.app === "notion")!;
     assert.equal(notionAfterAdd.state, "ready");

@@ -45,6 +45,7 @@ export function CommandPalette() {
     const chatsGroup = t("palette.chats");
     const actions: Item[] = [
       { id: "new", label: t("nav.newChat"), icon: <SquarePen className="size-4" />, group: goToGroup, run: go("/") },
+      { id: "today", label: t("nav.today"), icon: <Sun className="size-4" />, group: goToGroup, run: go("/today") },
       { id: "projects", label: t("nav.projects"), icon: <FolderClosed className="size-4" />, group: goToGroup, run: go("/projects") },
       { id: "schedules", label: t("nav.schedules"), icon: <CalendarClock className="size-4" />, group: goToGroup, run: go("/schedules") },
       { id: "memory", label: t("nav.memory"), icon: <Brain className="size-4" />, group: goToGroup, run: go("/memory") },
@@ -65,7 +66,7 @@ export function CommandPalette() {
       },
     ];
     const chatItems: Item[] = sortChats(chats)
-      .filter((c) => c.title !== "New chat")
+      .filter((c) => !c.todayRunId && c.title !== "New chat")
       .map((c) => ({
         id: c.id,
         label: c.title,

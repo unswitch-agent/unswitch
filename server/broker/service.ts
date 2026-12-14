@@ -22,6 +22,7 @@ import { browserLoginList } from "./browser-logins.ts";
 import { BrowserSessions } from "./browser-sessions.ts";
 import { CLAUDE_SESSION_UUID_RE } from "./claude-invocation.ts";
 import { BrokerComposio } from "./composio.ts";
+import { BrokerOpenBudget } from "./openbudget.ts";
 import { isConnectorRequest, PreparedConnectorRequests } from "./connector-requests.ts";
 import { DesktopAuthority } from "./desktop-authority.ts";
 import { DirectAccounts } from "./direct-accounts.ts";
@@ -120,6 +121,7 @@ export class BrokerServer {
   readonly dataDir: string;
   private readonly direct: DirectAccounts;
   private readonly composio: BrokerComposio;
+  private readonly openBudget: BrokerOpenBudget;
   private readonly proxies: ProviderProxies;
   private readonly vault: EncryptedVaultStore;
   private readonly piModels: ReturnType<typeof createPiModels>;
@@ -348,6 +350,7 @@ export class BrokerServer {
       fixtureFetch ?? isolatedFetch(this.dataDir, { authorize: (url) => { assertSafeICloudUrl(url.href); } }),
     );
     this.composio = new BrokerComposio(this.vault, this.dataDir);
+    this.openBudget = new BrokerOpenBudget(this.vault, this.dataDir);
     this.sessions = new BrowserSessions(
       this.vault,
       opts.launcherSecret,
@@ -487,8 +490,7 @@ export class BrokerServer {
     await this.localLlm.shutdown();
     for (const [, abort] of this.inFlightAborts) abort.abort();
     this.inFlightAborts.clear();
-    await this.composio.close();
-    await this.httpMcp.closeAll();
+    await Promise.all([this.composio.close(), this.openBudget.close(), this.httpMcp.closeAll()]);
     for (const channel of this.channels) channel.destroy();
     this.channels.clear();
     await this.spawner.stopAll();
@@ -557,7 +559,7 @@ export class BrokerServer {
               return;
             }
             const reqParams = frame.params && typeof frame.params === "object" && !Array.isArray(frame.params) ? frame.params : {};
-            const providerRequest = frame.method === "connector.dispatch" || /^(direct|http|mcpHttp|composio)\./.test(frame.method);
+            const providerRequest = frame.method === "connector.dispatch" || /^(direct|http|mcpHttp|composio|openbudget)\./.test(frame.method);
             if (providerRequest && this.activeProviderRequests >= 8) {
               send({ type: "res", id: frame.id, ok: false, error: "Too many active provider requests. Try again after one finishes." });
               return;
@@ -621,12 +623,7 @@ export class BrokerServer {
     if (method === "connector.prepare" || method === "connector.dispatch" || method === "connector.discard") {
       let requests = this.connectorRequests.get(ctx.ownedChildren);
       if (!requests) this.connectorRequests.set(ctx.ownedChildren, (requests = new PreparedConnectorRequests()));
-      if (method === "connector.prepare") {
-        if (typeof params.method !== "string" || !params.payload || typeof params.payload !== "object" || Array.isArray(params.payload)) {
-          throw new Error("Invalid connector request.");
-        }
-        return requests.stage(params.method, params.payload as Record<string, unknown>);
-      }
+      if (method === "connector.prepare") return requests.stage(params.method, params.payload);
       if (typeof params.id !== "string" || Object.keys(params).length !== 1) throw new Error("Invalid connector authorization.");
       if (method === "connector.discard") {
         requests.discard(params.id);
@@ -663,6 +660,7 @@ export class BrokerServer {
       httpMcp: this.httpMcp,
       proxies: this.proxies,
       composio: this.composio,
+      openBudget: this.openBudget,
       direct: this.direct,
       hostPermissions: this.hostPermissions,
       webPolicy: this.webPolicy,

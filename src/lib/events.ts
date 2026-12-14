@@ -19,6 +19,7 @@ import type {
   ProviderInfo,
   RuntimeStatus,
   ScheduledTask,
+  TodaySummary,
   ServerEvent,
   Settings,
   SignInState,
@@ -51,6 +52,7 @@ export interface EventSlice {
   artifacts: Artifact[];
   artifactId?: string | null;
   schedules: ScheduledTask[];
+  today?: TodaySummary;
   notesVersion: number;
 }
 
@@ -224,6 +226,9 @@ export function applyServerEvent(event: ServerEvent, set: Setter, get: Getter): 
       return;
     case "schedules":
       set({ schedules: event.schedules });
+      return;
+    case "today":
+      if (event.today.revision >= (get().today?.revision ?? 0)) set({ today: event.today });
       return;
   }
 }

@@ -131,7 +131,7 @@ export function ApprovalCard({ part, chatId }: { part: ApprovalPart; chatId: str
             <p className="text-[0.8125rem] break-words [overflow-wrap:anywhere] text-ink-3">{t("parts.approval.onComputer")}</p>
           )}
         </div>
-        <span className="shrink-0 rounded-full bg-warn-soft px-2.5 py-1 text-xs font-medium text-warn">{t("parts.approval.needsOk")}</span>
+        <span className="max-w-[42%] shrink-0 rounded-full bg-warn-soft px-2.5 py-1 text-center text-xs font-medium text-warn">{t("parts.approval.needsOk")}</span>
       </header>
 
       <ApprovalCardBody part={part} />
@@ -515,6 +515,7 @@ function ErrorNavButton({ to, label }: { to: string; label: string }) {
 
 export function ErrorNote({ message }: { message: ChatMessage }) {
   const t = useT();
+  const today = useApp((s) => s.chats.find(c => c.id === message.chatId)?.todayRunId);
   const isScheduledChat = useApp((s) => Boolean(s.chats.find((c) => c.id === message.chatId)?.scheduledTaskId));
   if (!message.error) return null;
   const { title, detail, stage, hint, action, secondaryAction } = message.error;
@@ -547,15 +548,15 @@ export function ErrorNote({ message }: { message: ChatMessage }) {
             {t("parts.error.checkModel")}
           </Button>
         )}
-        <Button
+        {today ? <ErrorNavButton to="/today" label={t("nav.today")} /> : <Button
           size="sm"
           variant={manualRun ? "primary" : "secondary"}
           icon={manualRun ? <Play className="size-3.5" aria-hidden /> : undefined}
           onClick={() => void attempt(() => api.retry(message.chatId))}
         >
           {manualRun ? t("parts.error.runManually") : t("common.tryAgain")}
-        </Button>
-        {secondaryAction === "schedules" && <ErrorNavButton to="/schedules" label={t("parts.error.openSchedules")} />}
+        </Button>}
+        {!today && secondaryAction === "schedules" && <ErrorNavButton to="/schedules" label={t("parts.error.openSchedules")} />}
         {secondaryAction === "connections" && <ErrorNavButton to="/connections" label={t("parts.error.openConnections")} />}
         {secondaryAction === "folders" && <ErrorNavButton to="/settings?section=privacy" label={t("parts.error.openFolders")} />}
       </div>
@@ -565,6 +566,7 @@ export function ErrorNote({ message }: { message: ChatMessage }) {
 
 export function ScheduleApprovalNote({ message }: { message: ChatMessage }) {
   const t = useT();
+  const today = useApp((s) => s.chats.find(c => c.id === message.chatId)?.todayRunId);
   const [busy, setBusy] = useState(false);
   const approval = message.stoppedFor;
   if (!approval) return null;
@@ -607,18 +609,18 @@ export function ScheduleApprovalNote({ message }: { message: ChatMessage }) {
         </dl>
       )}
       <p className="mt-2.5 rounded-xl bg-surface/75 px-3 py-2 text-xs leading-relaxed text-ink-2">
-        {t(isFolderApproval ? "parts.scheduleApproval.folderHint" : "parts.scheduleApproval.hint")}
+        {t(today ? "today.reviewHint" : isFolderApproval ? "parts.scheduleApproval.folderHint" : "parts.scheduleApproval.hint")}
       </p>
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="primary" loading={busy} disabled={busy} icon={<Play className="size-3.5" aria-hidden />} onClick={() => void runManually()}>
+        {today ? <ErrorNavButton to="/today" label={t("nav.today")} /> : <Button size="sm" variant="primary" loading={busy} disabled={busy} icon={<Play className="size-3.5" aria-hidden />} onClick={() => void runManually()}>
           {t("parts.error.runManually")}
-        </Button>
+        </Button>}
         {isFolderApproval ? (
           <ErrorNavButton to="/connections?scheduledAccess=1" label={t("parts.error.openScheduledPermissions")} />
         ) : (
           <ErrorNavButton to="/connections" label={t("parts.error.openConnections")} />
         )}
-        <ErrorNavButton to="/schedules" label={t("parts.error.openSchedules")} />
+        {!today && <ErrorNavButton to="/schedules" label={t("parts.error.openSchedules")} />}
       </div>
     </section>
   );

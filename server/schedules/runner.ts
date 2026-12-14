@@ -91,7 +91,7 @@ export function buildScheduleTimeoutError(
 
 const activeRuns = new Map<string, { userId: string; timer?: NodeJS.Timeout }>();
 
-function activeRunCount(userId: string): number {
+export function activeRunCount(userId: string): number {
   return [...activeRuns.values()].filter(run => run.userId === userId).length;
 }
 
@@ -101,11 +101,23 @@ function checkCapacity(userId: string): void {
   }
 }
 
-function clearRunTimer(chatId: string): void {
+export function clearRunTimer(chatId: string): void {
   const handle = activeRuns.get(chatId);
   if (!handle) return;
   if (handle.timer) clearTimeout(handle.timer);
   activeRuns.delete(chatId);
+}
+
+/** One shared admission and timeout mechanism for schedules and Today. */
+export function reserveScheduledSlot(userId: string, chatId: string, timeoutMs?: number) {
+  checkCapacity(userId);
+  const locale = user(userId).settings.locale;
+  const timer = timeoutMs === undefined ? undefined : setTimeout(
+    () => stopRun(chatId, phase => buildScheduleTimeoutError(phase, timeoutMs, locale)),
+    timeoutMs,
+  );
+  timer?.unref();
+  activeRuns.set(chatId, { userId, timer });
 }
 
 /** Cancels all active scheduled-run timeout handles (called on app reset). */
@@ -179,16 +191,7 @@ export function runScheduledTaskNow(
   // Manual runs can pause on human approval cards without auto-timeout (`F234`).
   const timeoutMinutes = resolveScheduleTimeoutMinutes(task);
   const effectiveTimeoutMs = opts.timeoutMs ?? timeoutMinutes * 60_000;
-  let runTimer: NodeJS.Timeout | undefined;
-  if (!opts.manual || opts.timeoutMs !== undefined) {
-    const locale = state.settings.locale;
-    runTimer = setTimeout(
-      () => stopRun(chat.id, (phase) => buildScheduleTimeoutError(phase, effectiveTimeoutMs, locale)),
-      effectiveTimeoutMs,
-    );
-    runTimer.unref();
-  }
-  activeRuns.set(chat.id, { userId, timer: runTimer });
+  reserveScheduledSlot(userId, chat.id, !opts.manual || opts.timeoutMs !== undefined ? effectiveTimeoutMs : undefined);
   state.chats.unshift(chat);
   state.messages[chat.id] = [];
   emit(userId, { type: "chat.upsert", chat: { ...chat } });
@@ -289,6 +292,8 @@ onChatRetry(({ userId, chatId }) => {
 });
 
 let timer: NodeJS.Timeout | null = null;
+let checkToday: ((uid: string) => void) | undefined;
+export function onSchedulerTick(listener: (uid: string) => void) { checkToday = listener; }
 
 /** Starts the background local scheduler tick loop (idempotent). */
 export function startScheduler(userId: string): void {
@@ -308,6 +313,7 @@ export function startScheduler(userId: string): void {
 
   timer = setInterval(() => {
     tickSchedules(userId);
+    checkToday?.(userId);
   }, TICK_MS);
   timer.unref();
 }

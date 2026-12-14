@@ -272,11 +272,13 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
         const accounts = resolveDirectAccounts(app, profile.name, args.account);
         const folder = typeof args.folder === "string" && args.folder.trim() ? args.folder.trim() : "INBOX";
         let totalFound = 0;
+        const citationKeys: string[] = [];
         const sections: string[] = [];
         const accountEvidence: { source: string; text: string }[] = [];
 
         for (const acct of accounts) {
           const items = await brokerMailOp<Awaited<ReturnType<typeof searchMessages>>>(app, acct, "search", args);
+          for (const item of items) citationKeys.push(item.uidValidity ? JSON.stringify([folder, item.uidValidity, item.uid]) : "");
           totalFound += items.length;
           const header = accounts.length > 1 ? `## ${secretDisplayLabel(acct)} (${folder})\n` : `Folder: ${folder}\n`;
           const body = items.length
@@ -296,6 +298,7 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
         return {
           text: wrapUntrusted("mail", sections.join("\n\n"), profile.name),
           ...(accounts.length > 1 ? { accountEvidence } : {}),
+          citationKeys,
           summary: totalFound ? `Found ${totalFound} ${totalFound === 1 ? "message" : "messages"}` : "No messages matched",
         };
       },
@@ -367,23 +370,13 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
           ].join("\n");
         };
 
-        const text = formatReadMessage(
-          await brokerMailOp<{
-            from: string;
-            to: string;
-            cc: string;
-            subject: string;
-            date: string;
-            messageId: string;
-            text: string;
-            html: string;
-            uidValidity?: string;
-            attachments: { part?: string; filename?: string; contentType?: string; size?: number }[];
-          }>(app, acct, "read", { folder, uid, uid_validity: args.uid_validity }),
-        );
+        const parsed = await brokerMailOp<Parameters<typeof formatReadMessage>[0]>(
+          app, acct, "read", { folder, uid, uid_validity: args.uid_validity });
+        const text = formatReadMessage(parsed);
 
         touchDirectUsed(ctx.userId, app);
-        return { text: wrapUntrusted("mail", text, profile.name), summary: `Read message in ${profile.name}` };
+        return { text: wrapUntrusted("mail", text, profile.name), summary: `Read message in ${profile.name}`,
+          citationKeys: parsed.uidValidity ? [JSON.stringify([folder, parsed.uidValidity, uid])] : [] };
       },
     },
     reader.tool,
@@ -598,7 +591,7 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
         }
         lines.push(`Message-ID: ${info.messageId}`);
         if (partial) lines.push(t("connector.mail.checkRecipients"));
-        return { text: lines.join("\n"), summary };
+        return { text: lines.join("\n"), summary, confirmedAction: !partial && info.visible.accepted.length > 0 };
       },
     },
     {

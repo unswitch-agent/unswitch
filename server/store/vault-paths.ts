@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { brokerDirectory, privateDir } from "./private.ts";
 
 export const VAULT_DIR_NAME = "broker-private";
+export const OPENBUDGET_VAULT_KEY = "openbudget:oauth";
 export const VAULT_FILES = ["vault.enc", "vault.key", "vault.key.dpapi", "pending-removals.json"] as const;
 export const VAULT_TEMP_FILES = ["vault.key.tmp", "vault.enc.tmp", "vault.enc.rollback", "vault.enc.rollback.retired"] as const;
 export const VAULT_PRIVATE_FILES = [...VAULT_FILES] as const;
@@ -19,7 +20,7 @@ export const VAULT_ALL_FILES = [...VAULT_PRIVATE_FILES, ...VAULT_TEMP_FILES] as 
  * Shared keep-keys reset policy (F282): blobs and credential prefixes ALWAYS removed during a
  * reset (both UI "Start over" without "forget keys" and CLI `reset-data --keep-keys`).
  * Preserves model API keys/OAuth tokens, plugin keys (ElevenLabs/Garmin/Oura), and Claude CLI
- * credentials while wiping connector sign-ins (Composio, direct mail/calendar), MCP tokens/endpoints,
+ * credentials while wiping connector sign-ins (Composio, OpenBudget, direct mail/calendar), MCP tokens/endpoints,
  * browser sessions, Claude link state, device ID, and broker policies.
  */
 export const KEEP_KEYS_RESET_BLOBS = [
@@ -29,6 +30,7 @@ export const KEEP_KEYS_RESET_BLOBS = [
   "hosted-browser:logins:v1",
   "claude-code:linked",
   "composio:oauth",
+  OPENBUDGET_VAULT_KEY,
   "direct:accounts",
   "policy:web-rules:v1",
   "policy:web-scopes:v1",

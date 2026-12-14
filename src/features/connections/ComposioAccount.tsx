@@ -94,7 +94,7 @@ export function ComposioAccount({ compact }: { compact?: boolean }) {
             <p className="font-semibold text-ink">{t("composio.signedInTitle")}</p>
             {!compact && <p className="mt-0.5 text-[0.8125rem] text-ink-2">{t("composio.signedInBody")}</p>}
           </div>
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-1">
             <a
               href="https://connect.composio.dev"
               target="_blank"

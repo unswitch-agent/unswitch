@@ -98,14 +98,14 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       .filter((f) => f.endsWith(".ts"))
       .filter((f) => /\.\s*listen\s*\(|listenForLoopbackSignIn/.test(read(`server/broker/${f}`)))
       .sort();
-    // Known broker listener modules: listeners.ts (runtime HTTP 127.0.0.1 + ::1), claude-egress.ts, composio.ts, lan-https.ts.
     assert.deepEqual(
       listenerFiles,
-      ["claude-egress.ts", "composio.ts", "lan-https.ts", "listeners.ts"],
+      ["claude-egress.ts", "composio.ts", "lan-https.ts", "listeners.ts", "openbudget.ts"],
       `Unexpected broker listener module list (${listenerFiles.join(", ")}) — update SECURITY.md and this invariant test`,
     );
     assert.ok(security.includes("server/broker/claude-egress.ts"), "SECURITY.md must document per-turn Claude gateway listener");
     assert.ok(security.includes("server/broker/composio.ts"), "SECURITY.md must document transient Composio OAuth callback listener");
+    assert.ok(security.includes("server/broker/openbudget.ts"), "SECURITY.md must document transient OpenBudget OAuth callback listener");
     assert.ok(security.includes("server/broker/lan-https.ts"), "SECURITY.md must document broker LAN HTTPS proxy listener");
     assert.ok(security.includes("127.0.0.1:1455"), "SECURITY.md must document transient OpenAI ChatGPT OAuth loopback callback");
     assert.ok(security.includes("127.0.0.1") && security.includes("::1"), "SECURITY.md must document dual-stack loopback listeners");
@@ -116,6 +116,7 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
     const resetScript = read("scripts/reset-data.ts");
     assert.ok(resetScript.includes("clearKeepKeysState()"), "scripts/reset-data.ts must use EncryptedVaultStore.clearKeepKeysState()");
     assert.ok(KEEP_KEYS_RESET_BLOBS.includes("composio:oauth"));
+    assert.ok(KEEP_KEYS_RESET_BLOBS.includes("openbudget:oauth"));
     assert.ok(KEEP_KEYS_RESET_BLOBS.includes("direct:accounts"));
     assert.ok(KEEP_KEYS_CLEAR_CREDENTIAL_PREFIXES.includes("mcp:"));
     assert.ok(KEEP_KEYS_CLEAR_CREDENTIAL_PREFIXES.includes("mcp_endpoint:"));
@@ -174,6 +175,7 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
     const sectionDocs: Record<string, RegExp> = {
       model: /\*\*Model\*\*/,
       personality: /\*\*Personality\*\*/,
+      today: /\*\*Today\*\*/,
       notes: /\*\*Notes & To-Dos\*\*/,
       voice: /\*\*Voice\*\*/,
       appearance: /\*\*Appearance\*\*/,
@@ -200,6 +202,7 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       browser: /Hosted Browser/,
       garmin: /Garmin Connect/,
       oura: /Oura Ring/,
+      openbudget: /OpenBudget/,
     };
     for (const pluginId of PLUGIN_IDS) {
       assert.match(
@@ -228,6 +231,7 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       composio: /Connected app discovery/,
       garmin: /Garmin/,
       oura: /Oura/,
+      openbudget: /OpenBudget/,
       podcast: /Podcast/i,
       standup: /Standup Comedy/i,
       music: /Music Generator/i,

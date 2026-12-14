@@ -2,6 +2,12 @@
 
 Unswitch separates everyday app connections (built for non-technical users) from direct Custom MCP servers (built for developers and power users).
 
+### Bank accounts and transactions
+
+Add **OpenBudget** under **Skills & Plugins** and open **Details**. Choose **Link or manage banks** to connect US bank accounts and cards in OpenBudget. Then select **Sign in to OpenBudget** on the computer running Unswitch. Use the same OpenBudget profile for every bank. OpenBudget requires a paid subscription after its trial. See [plans and institution limits](https://www.openbudget.sh/pricing).
+
+Choose **Ask every time** (default) or **Always allow** for reads across all linked accounts. To check the connection, ask “Which accounts have I linked?” See the [OpenBudget guide](../plugins/openbudget/README.md) for scheduling, missing transactions and disconnection.
+
 ### Built-in web search, page reading and Web Policies
 
 Page and search approvals start with **Allow just this once**. In chat or on the voice screen, select a different scope and press the approval button to save it. A spoken **Yes** approves just the current request.
@@ -24,7 +30,10 @@ Gmail, Google Calendar, Google Drive, Docs, Sheets, Slides, Outlook, OneDrive, S
 ### How to Connect
 1. Open **Connections** in the sidebar.
 2. Click **Sign in to Composio** and finish signing in (or creating a free account) on Composio's page.
-3. Click **Connect** beside any app (e.g. Gmail or Google Calendar). You sign in directly on Google's, Microsoft's, Slack's, or Notion's own OAuth page.
+3. On a new computer, sign in to the same Composio account. Unswitch checks for existing accounts and reuses them. Permissions you granted in Unswitch on another computer stay on that computer.
+4. For an app that still needs setup, click **Connect**. Unswitch checks Composio again before starting a sign-in. Choose **Add account** only to link a different account.
+
+If one account shows **Needs attention**, open **Details → Refresh**. **Reconnect** rechecks your existing accounts. If Composio opens, repair the affected account there and return to Unswitch. You can keep using other healthy accounts by selecting them explicitly. Unswitch never deletes duplicate entries from Composio.
 
 Connections shows an email address or name when the provider supplies one. Otherwise it uses a name such as **Google Calendar account**, followed by **Google Calendar account 2** for another unnamed account. Choose **Label** in the app’s details to give an account a name such as **Work**.
 
@@ -100,4 +109,22 @@ Unswitch can change supported documents, images and media. Scripts, executables,
 
 Open **Connections → Scheduled task access** and turn on the apps and tools your tasks may use. Web search and Website reading have separate switches. Account permissions, private-data reviews, approved web addresses and folder access still apply. A request needing your approval stops the run and records the action and reason in its history. When the assistant saves a task, the privacy rules for identifiers copied into its title or instructions follow it into later runs. Older assistant-created tasks with missing privacy history require review. You can recreate the task from reviewed instructions to use it unattended.
 
-Supported hosted and direct accounts, local files, Notes, documents, memory, built-in web search and website reading (DuckDuckGo and Wikipedia fallback for web search; direct public HTTP(S) for website reading), and code execution start enabled for schedules. Custom HTTP requests (`web_request`), health connectors (Garmin and Oura — which also support per-provider **Same as chat**, **Ask before reading**, or **Allow reads without asking** scheduled read policies once enabled and connected), custom MCP servers, unrecognized connectors, visual, podcast, standup comedy, and music generator plugins, and schedule management start off by default. Computer Use is always off.
+Supported hosted and direct accounts, local files, Notes, documents, memory, built-in web search and website reading (DuckDuckGo and Wikipedia fallback for web search; direct public HTTP(S) for website reading), and code execution start enabled for schedules. OpenBudget, Custom HTTP requests (`web_request`), health connectors (Garmin and Oura — which also support per-provider **Same as chat**, **Ask before reading**, or **Allow reads without asking** scheduled read policies once enabled and connected), custom MCP servers, unrecognized connectors, visual, podcast, standup comedy, and music generator plugins, and schedule management start off by default. Computer Use is always off.
+
+## Today and background goals
+
+Open **Today** in the sidebar to set up your first briefing. You can also use **Settings → Today**. Select specific connected accounts, Notes, saved memory or projects. To limit Slack to certain conversations, enter the channel IDs. Each selected project is checked separately. New accounts are never added automatically.
+
+By default the morning brief is at 8 AM on weekdays. Checks continue every two hours until 6 PM using the host computer’s clock. Choose any interval from 15 minutes to 12 hours. Set reminder minutes to zero to turn off reminders. **Check now** starts a fresh background check. **Pause** stops Today independently of Scheduled tasks.
+
+The local service must be running on an awake computer. After a break, Today combines missed checks into one update during active hours. A browser can be closed while work runs. Optional desktop notifications need a supported browser with an open tab and permission on that device. They omit private details. Paired devices share Today and its read, snooze and dismissal state.
+
+Each background run may use your model and connected services. Project checks and waiting goals can require additional calls. Choose a model override in Today or use the background model. **Activity and model usage** shows runs and usage reported by the provider. Read the brief aloud locally, or use **Create podcast** if the Podcast plugin is enabled. Its usual voice provider permissions apply.
+
+### Give Unswitch an assignment
+
+Choose **New goal**, or ask in chat or voice, for example “Prepare slides for Friday’s project review and wait for the final figures.” Review the objective, optional steps, deadline and destination. A goal starts immediately when a slot is free. It can return a draft, wait for information, or ask for a decision. **Give direction** adds instructions. Use **Scheduled tasks** for recurring assignments.
+
+Checks can prepare private drafts. For an assigned goal, you can also select one email recipient and sending account, or a Markdown note path. Unswitch still checks scheduled access, read permissions, model disclosure, and the destination’s change permissions. Choosing a source grants no new access. Computer Use and Hosted Browser stay unavailable. Today does not automatically monitor health or financial plugins.
+
+When a review is needed, **Review in chat** starts a new attempt under current permissions. Check the exact action on screen. If delivery could not be confirmed, check the destination before assigning anything again. Removed or reconnected accounts may need to be selected again. Pause or cancel stale goals and create a new goal to use a different destination.

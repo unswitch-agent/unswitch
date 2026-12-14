@@ -1,0 +1,164 @@
+import { z } from "zod";
+import { normalizeRecipientEmail } from "../../shared/mail-address.ts";
+import { isRecord } from "../../shared/record.ts";
+import { APP_IDS, type TodayAccount, type TodayGoalInput, type TodayScope, type TodaySettings } from "../../shared/types.ts";
+import { knownModel } from "../core/providers.ts";
+import type { UserState } from "../store/db.ts";
+
+const time = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
+const identifier = z.string().min(1).max(512);
+const account = z.strictObject({
+  app: z.enum(APP_IDS),
+  accountId: identifier,
+  connectedAt: z.number().int().positive().optional(),
+  channels: z.array(z.string().regex(/^[A-Za-z0-9_-]{1,100}$/)).max(50).optional(),
+});
+export const settingsSchema = z.strictObject({
+  enabled: z.boolean(), paused: z.boolean(), notifications: z.boolean(),
+  days: z.array(z.number().int().min(0).max(6)).min(1).max(7),
+  startTime: time, endTime: time, briefTime: time,
+  intervalMinutes: z.number().int().min(15).max(720),
+  reminderMinutes: z.number().int().min(0).max(120),
+  model: z.object({ provider: identifier, id: identifier }).nullable(),
+  accounts: z.array(account).max(100),
+  projectIds: z.array(identifier).max(100),
+  notes: z.boolean(), memory: z.boolean(),
+}).refine(s => s.startTime < s.endTime && (!s.enabled || s.accounts.length + s.projectIds.length > 0 || s.notes || s.memory));
+
+const short = z.string().trim().min(1);
+const goalSchema = z.strictObject({
+  objective: short.max(4000), steps: z.array(short.max(300)).max(12),
+  projectId: identifier.nullable(), deadline: z.number().int().positive().max(8640000000000000).optional(),
+  action: z.strictObject({
+    kind: z.enum(["send", "write"]), app: z.enum([...APP_IDS, "notes"]),
+    target: short.max(512), accountId: identifier.optional(),
+  }).optional(),
+});
+
+export function selectedAccount(state: UserState, selected: TodayAccount) {
+  const conn = state.connections.find(c => c.app === selected.app);
+  if (conn?.state !== "ready" || conn.userDisabled || conn.disconnected || conn.uninstalled || conn.recoveryHold) return;
+  const matches = conn.accounts?.filter(a => a.id === selected.accountId && a.status === "active");
+  const a = matches?.length === 1 ? matches[0] : undefined;
+  if (!a || !a.connectedAt || (conn.connector !== "direct" && !a.composioId)) return;
+  if (selected.connectedAt !== a.connectedAt) return;
+  return a;
+}
+
+export function validateSettings(state: UserState, raw: unknown): TodaySettings {
+  const result = settingsSchema.safeParse(raw);
+  if (!result.success) throw new Error("Check the sources, hours and frequency.");
+  const settings = result.data;
+  if (!settings.enabled || settings.paused) return settings;
+  if (settings.model && !knownModel(settings.model)) throw new Error("Choose an available model.");
+  const seen = new Set<string>();
+  for (const a of settings.accounts) {
+    const key = JSON.stringify([a.app, a.accountId]);
+    if (!selectedAccount(state, a) || seen.has(key) || (a.app !== "slack" && a.channels?.length)) {
+      throw new Error("Review the selected accounts in Today.");
+    }
+    seen.add(key);
+  }
+  if (settings.projectIds.some(id => !state.projects.some(p => p.id === id))) throw new Error("Choose an existing project.");
+  return { ...settings, projectIds: [...new Set(settings.projectIds)], days: [...new Set(settings.days)] };
+}
+
+export function validateGoal(raw: unknown, settings: TodaySettings, now: number): TodayGoalInput {
+  const result = goalSchema.safeParse(raw);
+  if (!result.success) throw new Error("Check the objective, steps and destination.");
+  const goal = result.data;
+  if (goal.deadline !== undefined && goal.deadline <= now) throw new Error("Choose a future deadline.");
+  if (goal.projectId && !settings.projectIds.includes(goal.projectId)) throw new Error("Select this project in Today first.");
+  const problem = destinationProblem(goal.action, settings);
+  if (problem) throw new Error(problem);
+  return goal;
+}
+
+function destinationProblem(action: TodayGoalInput["action"], settings: Pick<TodayScope, "accounts" | "notes">) {
+  if (action?.kind === "send") {
+    if (!["gmail", "outlook", "icloud-mail", "yahoo-mail", "proton-mail"].includes(action.app)
+      || !settings.accounts.some(a => a.app === action.app && a.accountId === action.accountId)
+      || !normalizeRecipientEmail(action.target)) return "Choose a selected mail account and one email address.";
+  } else if (action && (!settings.notes || action.app !== "notes" || action.accountId !== undefined
+    || !/\.md$/i.test(action.target) || /[\\:\x00-\x1f]/.test(action.target)
+    || action.target.split("/").some(p => !p.trim() || p.trim().startsWith(".")))) {
+    return "Choose a Markdown note in the selected workspace.";
+  }
+}
+
+const timestamp = z.number().int().nonnegative().max(8640000000000000);
+const storedRun = z.object({
+  id: identifier, chatId: identifier, projectId: identifier.nullable(), goalId: identifier.optional(),
+  kind: z.enum(["brief", "check", "goal"]), startedAt: timestamp, finishedAt: timestamp.optional(),
+  status: z.enum(["running", "done", "error", "needs-approval", "stopped"]),
+  error: z.string().optional(), cost: z.number().optional(), tokens: z.number().optional(),
+});
+const storedItem = z.object({
+  id: identifier, chatId: identifier, projectId: identifier.nullable(), goalId: identifier.optional(),
+  kind: z.enum(["brief", "decision", "meeting", "follow-up", "completed", "attention"]),
+  title: z.string(), detail: z.string(), draft: z.string().optional(), read: z.boolean(),
+  status: z.enum(["open", "done", "dismissed"]), createdAt: timestamp, updatedAt: timestamp,
+  snoozedUntil: timestamp.optional(), dueAt: timestamp.optional(), remindedAt: timestamp.optional(),
+  sources: z.array(z.object({ id: identifier, chatId: identifier, label: z.string() })),
+});
+
+export function recoverTodayHistory(data: NonNullable<UserState["today"]>) {
+  data.runs = data.runs.filter(r => storedRun.safeParse(r).success);
+  const chats = new Map(data.runs.map(r => [r.chatId, r]));
+  data.items = data.items.filter(i => {
+    if (!storedItem.safeParse(i).success) return false;
+    const run = chats.get(i.chatId);
+    return run && run.projectId === i.projectId && run.goalId === i.goalId && i.sources.every(s => s.chatId === i.chatId);
+  });
+  const cursor = z.object({ lastSuccessAt: timestamp, localRevision: timestamp });
+  data.sources = Object.fromEntries(Object.entries(data.sources).filter(([, value]) => cursor.safeParse(value).success));
+}
+
+const storedGoal = goalSchema.extend({
+  id: identifier.regex(/^goal_[a-zA-Z0-9_-]+$/),
+  status: z.enum(["queued", "working", "waiting", "needs-input", "review", "completed", "paused", "cancelled", "failed", "overdue"]),
+  createdAt: timestamp, updatedAt: timestamp, nextRunAt: timestamp.optional(), lastChatId: identifier.optional(),
+  progress: z.string().max(2000), completedSteps: z.number().int().nonnegative(),
+  actionStatus: z.enum(["pending", "confirmed", "uncertain"]).optional(),
+});
+const storedAssignment = z.strictObject({
+  scope: z.strictObject({
+    projectId: identifier.nullable(), notes: z.boolean(), memory: z.boolean(),
+    accounts: z.array(account.required({ connectedAt: true })).max(100),
+  }),
+  notesWorkspace: z.string().min(1).optional(),
+  evidence: z.strictObject({
+    tokens: z.array(z.string().min(1)).max(512), sources: z.array(z.string().min(1)), metadata: z.array(z.string().min(1)),
+    incomplete: z.boolean(), untrusted: z.boolean(),
+  }).optional(),
+});
+
+/** Corrupt permission records are never repaired from a potentially broader current selection. */
+export function recoverTodayAssignments(data: NonNullable<UserState["today"]>) {
+  const assignments = data.assignments;
+  const retained: typeof assignments = {};
+  const ids = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const goal of data.goals) {
+    if (!goal || typeof goal.id !== "string") continue;
+    if (ids.has(goal.id)) duplicates.add(goal.id);
+    ids.add(goal.id);
+  }
+  data.goals = data.goals.filter(goal => {
+    if (!storedGoal.safeParse(goal).success || duplicates.has(goal.id) || goal.completedSteps > goal.steps.length ||
+        (goal.actionStatus && !goal.action) || !isRecord(assignments) || !Object.hasOwn(assignments, goal.id)) return false;
+    const parsed = storedAssignment.safeParse(assignments[goal.id]);
+    if (!parsed.success) return false;
+    const { scope, notesWorkspace } = parsed.data;
+    if (scope.projectId !== goal.projectId || (scope.notes && !notesWorkspace) || destinationProblem(goal.action, scope)) return false;
+    const keys = scope.accounts.map(a => JSON.stringify([a.app, a.accountId]));
+    if (new Set(keys).size !== keys.length || scope.accounts.some(a => a.app !== "slack" && a.channels?.length)) return false;
+    retained[goal.id] = parsed.data;
+    return true;
+  });
+  data.assignments = retained;
+}
+
+export function selectedScope(settings: TodaySettings, projectId: string | null): TodayScope {
+  return { accounts: settings.accounts, notes: settings.notes, memory: settings.memory, projectId };
+}

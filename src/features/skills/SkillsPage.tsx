@@ -587,7 +587,7 @@ function ExtensionCard({
           <p className="mt-1 line-clamp-2 text-[0.8125rem] leading-relaxed text-ink-2">{item.description}</p>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={onDetails}

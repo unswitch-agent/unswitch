@@ -17,7 +17,7 @@ import { applyConnection, ConnectionDetailsModal, openConnect } from "./Connecti
 import { ModelContextPermissions } from "./ModelContextPermissions";
 import { isOtherAppEnabled, OtherAppsSection, sortOtherAppsForDisplay } from "./OtherAppsSection";
 import { ScheduledAccessCard } from "./ScheduledAccessCard";
-import { accessLabel, activeAccountsOf, ConnectionPill, displayAccount } from "./shared";
+import { accessLabel, activeAccountsOf, ConnectionPill, displayAccount, UnavailableAccounts, unavailableHostedAccounts } from "./shared";
 
 export { isOtherAppEnabled, sortOtherAppsForDisplay };
 
@@ -61,12 +61,14 @@ export function ConnectionsPage() {
       );
     // Gate `?connected=` forced sync on a single-use nonce recorded when this tab started sign-in (`F260`).
     let expectedReturn = false;
+    let repairing = false;
     try {
       const raw = sessionStorage.getItem(STORAGE_KEYS.connectPending);
       if (raw) {
-        const parsed = JSON.parse(raw) as { app?: unknown; at?: unknown };
+        const parsed = JSON.parse(raw) as { app?: unknown; at?: unknown; repair?: unknown };
         if (parsed.app === returnedFrom && typeof parsed.at === "number" && Date.now() - parsed.at < 15 * 60_000) {
           expectedReturn = true;
+          repairing = parsed.repair === true;
           sessionStorage.removeItem(STORAGE_KEYS.connectPending);
         }
       }
@@ -78,13 +80,17 @@ export function ConnectionsPage() {
       return;
     }
     void (async () => {
-      const synced = await attempt(() => api.syncConnections({ force: true, app: returnedFrom as AppId }), t("connections.checkError"));
+      const synced = await attempt(() => api.syncConnections({
+        force: true, app: returnedFrom as AppId, ...(repairing ? { repair: true } : {}),
+      }), t("connections.checkError"));
       if (cancelled) return;
       if (synced) {
         useApp.getState().set({ connections: synced.connections });
         const conn = synced.connections.find((c) => c.app === returnedFrom);
-        if (conn?.state === "ready") useApp.getState().toast(t("connections.connectedToast", { name: conn.name }), "ok");
-        else if (returnedStatus === "failed") useApp.getState().toast(t("connections.signInIncomplete"), "bad");
+        if (returnedStatus === "failed") useApp.getState().toast(t("connections.signInIncomplete"), "bad");
+        else if (conn?.state === "ready" && !unavailableHostedAccounts(conn).length) {
+          useApp.getState().toast(t("connections.connectedToast", { name: conn.name }), "ok");
+        }
       }
       clearParams();
     })();
@@ -354,6 +360,7 @@ function ConnectionRow({ conn, onDetails }: { conn: Connection; onDetails: () =>
   const connected = conn.state === "ready" || conn.state === "disabled";
   const linked = conn.state !== "needs-setup";
   const activeAccounts = activeAccountsOf(conn);
+  const unavailable = unavailableHostedAccounts(conn);
   const accountSummary = activeAccounts.length > 0 ? activeAccounts.map(displayAccount).join(", ") : conn.account;
   const meta = [
     linked ? accessLabel(conn.access ?? "ask") : null,
@@ -372,7 +379,7 @@ function ConnectionRow({ conn, onDetails }: { conn: Connection; onDetails: () =>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
               <h3 className="text-[0.9375rem] font-semibold text-ink">{conn.name}</h3>
-              <ConnectionPill state={conn.state} />
+              <ConnectionPill conn={conn} />
               {conn.connector === "direct" && (
                 <span className="rounded-full bg-sunken px-2 py-0.5 text-[0.6875rem] font-medium text-ink-3">{t("connections.directBadge")}</span>
               )}
@@ -382,7 +389,7 @@ function ConnectionRow({ conn, onDetails }: { conn: Connection; onDetails: () =>
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-1 pl-[3.375rem] sm:pl-0">
+        <div className="flex shrink-0 flex-wrap items-center gap-1">
           {conn.state === "needs-setup" && (
             <Button variant="primary" onClick={() => openConnect(conn.app)}>
               {t("connections.connect")}
@@ -401,7 +408,7 @@ function ConnectionRow({ conn, onDetails }: { conn: Connection; onDetails: () =>
                 checked={conn.state === "ready"}
                 onChange={(on) => void attempt(() => api.setEnabled(conn.app, on)).then((updated) => updated && applyConnection(updated))}
               />
-              <span className="w-7">{conn.state === "ready" ? t("common.on") : t("common.off")}</span>
+              <span className="min-w-7">{conn.state === "ready" ? t("common.on") : t("common.off")}</span>
             </label>
           )}
           <Button variant="ghost" onClick={onDetails} aria-label={t("connections.detailsAria", { name: conn.name })}>
@@ -411,17 +418,21 @@ function ConnectionRow({ conn, onDetails }: { conn: Connection; onDetails: () =>
         </div>
       </div>
 
-      {conn.state === "needs-attention" && (
-        <div className="mt-3.5 flex flex-col gap-3 rounded-xl bg-warn-soft px-3.5 py-3 sm:ml-[3.375rem] sm:flex-row sm:items-center">
+      {(conn.state === "needs-attention" || unavailable.length > 0) && (
+        <div role="status" className="mt-3.5 flex flex-col gap-3 rounded-xl bg-warn-soft px-3.5 py-3 sm:ml-[3.375rem] sm:flex-row sm:items-center">
           <div className="flex min-w-0 flex-1 items-start gap-2.5">
             <TriangleAlert className="mt-0.5 size-4.5 shrink-0 text-warn" aria-hidden />
-            <p className="text-sm text-ink-2">{conn.attention ?? t("connections.needsReconnect", { name: conn.name })}</p>
+            {unavailable.length > 0 ? (
+              <UnavailableAccounts accounts={unavailable} />
+            ) : (
+              <p className="text-sm text-ink-2 [overflow-wrap:anywhere]">{conn.attention ?? t("connections.needsReconnect", { name: conn.name })}</p>
+            )}
           </div>
           <Button
             variant="secondary"
             icon={<RefreshCw className="size-4" aria-hidden />}
             onClick={() => openConnect(conn.app)}
-            className="self-start sm:self-auto"
+            className="h-auto! min-h-10 max-w-full self-start py-2 whitespace-normal! sm:self-auto"
           >
             {t("connections.reconnect")}
           </Button>
