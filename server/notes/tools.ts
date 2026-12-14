@@ -341,9 +341,7 @@ export function buildNotesTools(userId: string): ToolSpec[] {
             body: partial ? `${incoming.slice(0, CARD_PREVIEW_CHARS)}\n…` : incoming,
             details: partial ? incoming : undefined,
             partial,
-            noAlways: !grant,
-            ...(!grant ? { oneTimeReason: "sensitive-file-write" as const } : {}),
-            ...folderWriteOffer(grant, target.full),
+            ...(grant ? folderWriteOffer(grant, target.full) : { noAlways: true, oneTimeReason: "sensitive-file-write" as const }),
           },
         };
       },
@@ -433,9 +431,7 @@ export function buildNotesTools(userId: string): ToolSpec[] {
                   { label: "Folder", value: `${src.rel}/` },
                   { label: "Workspace", value: obsidian ? "Obsidian vault" : "Built-in Notes" },
                 ],
-                noAlways: !grant,
-                ...(!grant ? { oneTimeReason: "sensitive-file-write" as const } : {}),
-                ...folderWriteOffer(grant, src.full),
+                ...(grant ? folderWriteOffer(grant, src.full) : { noAlways: true, oneTimeReason: "sensitive-file-write" as const }),
               },
             };
           }
@@ -460,9 +456,7 @@ export function buildNotesTools(userId: string): ToolSpec[] {
                 { label: "To", value: folder ? `${dst.rel}/` : dst.rel },
                 { label: "Workspace", value: obsidian ? "Obsidian vault" : "Built-in Notes" },
               ],
-              noAlways: !singleGrant,
-              ...(!singleGrant ? { oneTimeReason: "ungrantable-action" as const } : {}),
-              ...folderWriteOffer(singleGrant, src.full, dst.full),
+              ...(singleGrant ? folderWriteOffer(singleGrant, src.full, dst.full) : { noAlways: true, oneTimeReason: "ungrantable-action" as const }),
             },
           };
         } catch (err) {

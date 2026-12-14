@@ -109,6 +109,7 @@ resolve_abs_path() {
   suffix=""
   probe="$target"
   while [ ! -d "$probe" ]; do
+    if [ -L "$probe" ]; then echo "Unresolved link in installation path." >&2; exit 1; fi
     parent="$(dirname "$probe")"
     base="$(basename "$probe")"
     if [ -n "$suffix" ]; then
@@ -121,7 +122,7 @@ resolve_abs_path() {
     fi
     probe="$parent"
   done
-  resolved_base="$(cd "$probe" 2>/dev/null && pwd -P)" || resolved_base="$probe"
+  resolved_base="$(cd "$probe" 2>/dev/null && pwd -P)" || exit 1
   if [ -n "$suffix" ]; then
     printf '%s/%s\n' "${resolved_base%/}" "$suffix"
   else
@@ -159,6 +160,29 @@ case "$ARCH_RAW" in
   x86_64|amd64) ARCH="x64" ;;
   *) echo "Unsupported CPU architecture: $ARCH_RAW" >&2; exit 1 ;;
 esac
+
+# Node may itself need installing. Protect user storage before creating,
+# chmodding or replacing anything under the install path.
+check_install_path() {
+  case "/$1/" in */../*) echo "Choose an unambiguous installation or storage path." >&2; exit 1 ;; esac
+  resolved="$(resolve_abs_path "$1")" || exit 1
+  if [ "$PLAT" = darwin ]; then printf '%s\n' "$resolved" | LC_ALL=C tr '[:upper:]' '[:lower:]'
+  else printf '%s\n' "$resolved"; fi
+}
+install_path="$(check_install_path "$UNSWITCH_HOME")"
+if [ "$PLAT" = darwin ]; then default_data="$HOME/Library/Application Support/Unswitch"
+else default_data="${XDG_DATA_HOME:-$HOME/.local/share}/unswitch"; fi
+for store in "$default_data" "${UNSWITCH_DATA_DIR:-$default_data}"; do
+  data_path="$(check_install_path "$store")"
+  case "$install_path/" in "$data_path/"*) echo "Installation and data directories overlap." >&2; exit 1 ;; esac
+  case "$data_path/" in "$install_path/"*) echo "Installation and data directories overlap." >&2; exit 1 ;; esac
+done
+if [ "$install_path" = / ] || [ -e "$UNSWITCH_HOME/broker-private" ]; then
+  echo "Refusing unsafe installation directory." >&2; exit 1
+fi
+for managed in runtime releases src; do
+  if [ -L "$UNSWITCH_HOME/$managed" ]; then echo "Refusing linked installation directory." >&2; exit 1; fi
+done
 
 sha256_file() {
   if command -v sha256sum >/dev/null 2>&1; then
@@ -425,6 +449,7 @@ join_label() {
 add_dep_pkgs() {
   dep_key="$1"
   case "$PKG_MGR:$dep_key" in
+    pacman:gocryptfs|apt:gocryptfs|dnf:gocryptfs|zypper:gocryptfs) append_unique_pkgs gocryptfs fuse3 ;;
     pacman:bwrap) append_unique_pkgs bubblewrap ;;
     pacman:qemu)
       if [ "$ARCH" = "arm64" ]; then
@@ -434,6 +459,7 @@ add_dep_pkgs() {
       fi
       ;;
     pacman:secret-tool) append_unique_pkgs libsecret ;;
+    pacman:python3) append_unique_pkgs python ;;
     pacman:zenity) append_unique_pkgs zenity ;;
     pacman:git) append_unique_pkgs git ;;
     pacman:tar) append_unique_pkgs tar ;;
@@ -457,6 +483,7 @@ add_dep_pkgs() {
       fi
       ;;
     apt:secret-tool) append_unique_pkgs libsecret-tools ;;
+    apt:python3) append_unique_pkgs python3 ;;
     apt:zenity) append_unique_pkgs zenity ;;
     apt:git) append_unique_pkgs git ;;
     apt:tar) append_unique_pkgs tar ;;
@@ -480,6 +507,7 @@ add_dep_pkgs() {
       fi
       ;;
     dnf:secret-tool) append_unique_pkgs libsecret ;;
+    dnf:python3) append_unique_pkgs python3 ;;
     dnf:zenity) append_unique_pkgs zenity ;;
     dnf:git) append_unique_pkgs git ;;
     dnf:tar) append_unique_pkgs tar ;;
@@ -504,6 +532,7 @@ add_dep_pkgs() {
       fi
       ;;
     zypper:secret-tool) append_unique_pkgs libsecret-tools ;;
+    zypper:python3) append_unique_pkgs python3 ;;
     zypper:zenity) append_unique_pkgs zenity ;;
     zypper:git) append_unique_pkgs git ;;
     zypper:tar) append_unique_pkgs tar ;;
@@ -653,6 +682,10 @@ ensure_dependencies() {
       RUNTIME_MISSING="$(join_label "$RUNTIME_MISSING" "bwrap")"
       add_dep_pkgs bwrap
     fi
+    if ! has_cmd_in_dirs gocryptfs /usr/bin || ! has_cmd_in_dirs fusermount3 /usr/bin; then
+      RUNTIME_MISSING="$(join_label "$RUNTIME_MISSING" "gocryptfs and fuse3 for private tools")"
+      add_dep_pkgs gocryptfs
+    fi
     if [ "$ARCH" = "arm64" ]; then
       linux_qemu_bin="qemu-system-aarch64"
     else
@@ -661,6 +694,13 @@ ensure_dependencies() {
     if ! has_cmd_in_dirs "$linux_qemu_bin" /usr/local/bin /usr/bin; then
       RUNTIME_MISSING="$(join_label "$RUNTIME_MISSING" "$linux_qemu_bin")"
       add_dep_pkgs qemu
+    fi
+    # The desktop keyring helper calls libsecret with replacement disabled.
+    # Headless installations use their operator-provided key directly.
+    linux_desktop="${DISPLAY:-}${WAYLAND_DISPLAY:-}${XDG_CURRENT_DESKTOP:-}${DBUS_SESSION_BUS_ADDRESS:-}"
+    if [ -n "$linux_desktop" ] && [ ! -x /usr/bin/python3 ]; then
+      RUNTIME_MISSING="$(join_label "$RUNTIME_MISSING" "python3")"
+      add_dep_pkgs python3
     fi
     if ! has_cmd_in_dirs secret-tool /usr/bin /bin; then
       RUNTIME_MISSING="$(join_label "$RUNTIME_MISSING" "secret-tool")"
@@ -870,9 +910,9 @@ ensure_dependencies() {
       if [ -n "$pkg_cmd" ]; then
         echo "  Install system packages: $pkg_cmd" >&2
       elif [ "$PLAT" = "linux" ]; then
-        echo "  Arch/Omarchy:  sudo pacman -S --needed base-devel git tar patch cpio lz4 e2fsprogs rust bubblewrap qemu-system-x86 libsecret zenity cmake" >&2
-        echo "  Debian/Ubuntu: sudo apt-get install -y build-essential git tar patch cpio lz4 e2fsprogs rustup bubblewrap qemu-system-x86 libsecret-tools zenity cmake" >&2
-        echo "  Fedora:        sudo dnf install -y gcc gcc-c++ make git tar patch cpio lz4 e2fsprogs rust cargo bubblewrap qemu-system-x86 libsecret zenity cmake" >&2
+        echo "  Arch/Omarchy:  sudo pacman -S --needed base-devel git tar patch cpio lz4 e2fsprogs rust bubblewrap qemu-system-x86 gocryptfs fuse3 libsecret python zenity cmake" >&2
+        echo "  Debian/Ubuntu: sudo apt-get install -y build-essential git tar patch cpio lz4 e2fsprogs rustup bubblewrap qemu-system-x86 gocryptfs fuse3 libsecret-tools python3 zenity cmake" >&2
+        echo "  Fedora:        sudo dnf install -y gcc gcc-c++ make git tar patch cpio lz4 e2fsprogs rust cargo bubblewrap qemu-system-x86 gocryptfs fuse3 libsecret python3 zenity cmake" >&2
       else
         echo "  macOS:         brew install e2fsprogs lz4 rust cmake" >&2
       fi
@@ -890,7 +930,13 @@ ensure_dependencies() {
   if [ "$PLAT" = "linux" ] && [ -n "$RUNTIME_MISSING" ]; then
     STILL_RUNTIME=""
     command -v bwrap >/dev/null 2>&1 || STILL_RUNTIME="$(join_label "$STILL_RUNTIME" "bwrap")"
+    if ! has_cmd_in_dirs gocryptfs /usr/bin || ! has_cmd_in_dirs fusermount3 /usr/bin; then
+      STILL_RUNTIME="$(join_label "$STILL_RUNTIME" "gocryptfs and fuse3 for private tools")"
+    fi
     has_cmd_in_dirs "$linux_qemu_bin" /usr/local/bin /usr/bin || STILL_RUNTIME="$(join_label "$STILL_RUNTIME" "$linux_qemu_bin")"
+    if [ -n "$linux_desktop" ] && [ ! -x /usr/bin/python3 ]; then
+      STILL_RUNTIME="$(join_label "$STILL_RUNTIME" "python3")"
+    fi
     has_cmd_in_dirs secret-tool /usr/bin /bin || STILL_RUNTIME="$(join_label "$STILL_RUNTIME" "secret-tool")"
     if [ ! -x /usr/bin/zenity ] && ! command -v zenity >/dev/null 2>&1; then
       STILL_RUNTIME="$(join_label "$STILL_RUNTIME" "zenity")"
@@ -900,9 +946,9 @@ ensure_dependencies() {
       if [ -n "$pkg_cmd" ]; then
         echo "  $pkg_cmd" >&2
       else
-        echo "  Arch/Omarchy:  sudo pacman -S --needed bubblewrap qemu-system-x86 libsecret zenity" >&2
-        echo "  Debian/Ubuntu: sudo apt install bubblewrap qemu-system-x86 libsecret-tools zenity" >&2
-        echo "  Fedora:        sudo dnf install bubblewrap qemu-system-x86 libsecret zenity" >&2
+        echo "  Arch/Omarchy:  sudo pacman -S --needed bubblewrap qemu-system-x86 gocryptfs fuse3 libsecret python zenity" >&2
+        echo "  Debian/Ubuntu: sudo apt install bubblewrap qemu-system-x86 gocryptfs fuse3 libsecret-tools python3 zenity" >&2
+        echo "  Fedora:        sudo dnf install bubblewrap qemu-system-x86 gocryptfs fuse3 libsecret python3 zenity" >&2
       fi
     fi
   fi
@@ -1222,6 +1268,51 @@ export function assertSafeTarArchive(archivePath, opts = {}) {
   assertSafeTarBuffer(fs.readFileSync(archivePath), opts);
 }
 JS
+cat > "$SCRATCH/paths.mjs" <<'JS'
+// Canonical OS-native data & runtime-log directory resolution shared across CLI (`cli/paths.mjs`),
+// runtime (`server/store/data-dir.ts`), and reset/log cleanup (`server/store/private.ts`).
+// Keeps installed code (`installHome`) strictly separate from user data (`dataDir`) on all OSes,
+// including Windows (`%LOCALAPPDATA%\Unswitch` vs `%LOCALAPPDATA%\Unswitch\data`).
+import os from "node:os";
+import path from "node:path";
+
+const pathApiFor = (platform) => (platform === "win32" ? path.win32 : path.posix);
+
+export function defaultDataDirForBrand(
+  brand = { id: "unswitch", name: "Unswitch" },
+  platform = process.platform,
+  env = process.env,
+  home = os.homedir(),
+) {
+  const p = pathApiFor(platform);
+  if (platform === "darwin") return p.join(home, "Library", "Application Support", brand.name);
+  if (platform === "win32") {
+    return p.join(env.LOCALAPPDATA || env.APPDATA || p.join(home, "AppData", "Local"), brand.name, "data");
+  }
+  return p.join(env.XDG_DATA_HOME || p.join(home, ".local", "share"), brand.id);
+}
+
+export function defaultRuntimeLogDirForBrand(
+  brand = { id: "unswitch", name: "Unswitch", envPrefix: "UNSWITCH" },
+  platform = process.platform,
+  env = process.env,
+  home = os.homedir(),
+) {
+  // Runtime brand prefixes include a trailing separator. CLI brand prefixes omit it.
+  const prefix = (brand.envPrefix || brand.id.toUpperCase()).replace(/_+$/, "");
+  const override = env[`${prefix}_LOG_DIR`]?.trim();
+  if (override) return path.resolve(override);
+  const p = pathApiFor(platform);
+  if (platform === "darwin") return p.join(home, "Library", "Logs", brand.name);
+  if (platform === "win32") {
+    const installRoot = env[`${prefix}_HOME`]?.trim()
+      ? path.resolve(env[`${prefix}_HOME`].trim())
+      : p.join(env.LOCALAPPDATA || env.APPDATA || p.join(home, "AppData", "Local"), brand.name);
+    return p.join(installRoot, "logs");
+  }
+  return p.join(env.XDG_STATE_HOME || p.join(home, ".local", "state"), brand.id);
+}
+JS
 cat > "$RELEASE_HELPER" <<'JS'
 // Shared, dependency-free release URL policy, version comparator, checksum parser, and platform asset rules
 // used by `cli/updater.mjs`, `server/broker/update-check.ts`, and `install.sh`.
@@ -1386,6 +1477,7 @@ export function verifyReleaseManifest(bytes, signature, requestedVersion) {
 // node scripts/sync-installers.mjs after changing this module or shared/release-policy.mjs.
 import fs from "node:fs";
 import path from "node:path";
+import { defaultDataDirForBrand } from "./paths.mjs";
 
 /** Select only assets named and hashed in the authenticated manifest. */
 export function releaseAssets(manifest, sumsText, platform, arch, managedWsl) {
@@ -1412,19 +1504,95 @@ export function releaseAssets(manifest, sumsText, platform, arch, managedWsl) {
   return assets;
 }
 
+// BEGIN storage compatibility
+function storageRoots(env) {
+  const fallback = defaultDataDirForBrand(undefined, process.platform, env, env.HOME || undefined);
+  return [...new Set([fallback, env.UNSWITCH_DATA_DIR?.trim()].filter(Boolean).map(p => path.resolve(p)))];
+}
+
+// Resolve existing ancestors even when the installer is about to create the leaf.
+function physicalPath(file) {
+  const absolute = path.resolve(file);
+  let probe = absolute;
+  while (!fs.lstatSync(probe, { throwIfNoEntry: false })) {
+    if (probe === path.dirname(probe)) throw new Error("Unavailable storage volume.");
+    probe = path.dirname(probe);
+  }
+  const full = path.join(fs.realpathSync(probe), path.relative(probe, absolute));
+  return process.platform === "linux" ? full : full.toLowerCase();
+}
+
+export function assertSeparateInstall(installRoot, env = process.env) {
+  const install = physicalPath(installRoot);
+  if (fs.lstatSync(path.join(installRoot, "broker-private"), { throwIfNoEntry: false })) {
+    throw new Error("Installation directory contains private Unswitch data.");
+  }
+  for (const data of storageRoots(env)) {
+    const user = physicalPath(data);
+    if ([path.relative(user, install), path.relative(install, user)].some(p =>
+      !path.isAbsolute(p) && p !== ".." && !p.startsWith(".." + path.sep))) {
+      throw new Error("Unswitch installation and data directories overlap. Choose a separate code directory.");
+    }
+  }
+  for (const child of ["runtime", "releases", "src"]) {
+    if (fs.lstatSync(path.join(installRoot, child), { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw new Error("Refusing a linked installation directory.");
+    }
+  }
+}
+
+/** Read only format markers and the authenticated release's declared readers.
+ * Never execute a staging script to find out whether it can open the profile. */
+export function requireStorageReader(stage, env = process.env, tree) {
+  const formats = new Set();
+  for (const data of storageRoots(env)) {
+    const state = fs.lstatSync(path.join(data, "state.json"), { throwIfNoEntry: false });
+    if (state?.isDirectory() || fs.lstatSync(path.join(data, "state.enc"), { throwIfNoEntry: false })) formats.add("2");
+    const dir = path.join(data, "broker-private");
+    const info = fs.lstatSync(dir, { throwIfNoEntry: false });
+    if (!info) continue;
+    if (!info.isDirectory()) throw new Error("Unsafe storage directory. Update cancelled.");
+    for (const name of fs.readdirSync(dir)) {
+      if (name === "storage.binding" || name.startsWith("storage-v2.setup-")) formats.add("2");
+      const id = /^storage-v(\d+)$/.exec(name)?.[1];
+      if (id) formats.add(id);
+    }
+  }
+  if (!formats.size) return;
+  const regular = file => {
+    if (tree) return /^100(?:644|755) blob /.test(tree.git("ls-tree", tree.commit, "--", file));
+    const target = path.join(stage, file);
+    return fs.lstatSync(target, { throwIfNoEntry: false })?.isFile() &&
+      fs.realpathSync(target) === path.join(fs.realpathSync(stage), file);
+  };
+  const readers = regular("package.json") && JSON.parse(tree
+    ? tree.git("show", tree.commit + ":package.json")
+    : fs.readFileSync(path.join(stage, "package.json"), "utf8")).unswitchStorageReaders;
+  for (const format of formats) {
+    const file = readers?.[format];
+    if (typeof file !== "string" || !/^server\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.(?:ts|mjs)$/.test(file) || !regular(file)) {
+      throw new Error("This release cannot read the encrypted Unswitch profile. The current release was preserved.");
+    }
+  }
+}
+
 /** Resolve only a tag for a pinned build. A previous pin leaves HEAD detached. */
-export function updateSourceCheckout(execFileSync, repo, version) {
+export function updateSourceCheckout(execFileSync, repo, version, env = process.env) {
   if (version && !isValidReleaseVersion(version)) throw new Error("Invalid source tag.");
   const git = (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
-  if (!version && git("rev-parse", "--abbrev-ref", "HEAD") !== "HEAD") {
-    git("pull", "--ff-only");
+  const tracking = !version && git("rev-parse", "--abbrev-ref", "HEAD") !== "HEAD";
+  const ref = version ? "refs/tags/v" + version.replace(/^v/, "") + "^{commit}"
+    : tracking ? "@{upstream}^{commit}" : "refs/remotes/origin/HEAD^{commit}";
+  const commit = git("rev-parse", "--verify", ref);
+  requireStorageReader(repo, env, { git, commit });
+  if (tracking) {
+    git("merge", "--ff-only", commit);
     return;
   }
-  const ref = version ? "refs/tags/v" + version.replace(/^v/, "") + "^{commit}" : "refs/remotes/origin/HEAD^{commit}";
-  const commit = git("rev-parse", "--verify", ref);
   git("checkout", "--detach", commit);
   if (git("rev-parse", "HEAD") !== commit) throw new Error("Source checkout did not match the requested commit.");
 }
+// END storage compatibility
 
 function swapCurrentSymlink(installRoot, targetReleaseDir) {
   const linkPath = path.join(installRoot, "current");
@@ -1479,6 +1647,8 @@ function swapCurrentSymlink(installRoot, targetReleaseDir) {
 /** Publish a compatible app + QEMU pair. Preserve the previous app on same-version retries.
  * Put the staging directory and metadata on the destination filesystem before switching. */
 export function publishRelease(installRoot, version, stageDir, stagedQemuDir, source) {
+  assertSeparateInstall(installRoot);
+  requireStorageReader(stageDir);
   const root = fs.realpathSync(installRoot);
   const link = path.join(root, "current");
   const previousRelease = fs.existsSync(link) ? fs.realpathSync(link) : null;
@@ -1541,6 +1711,8 @@ switch (action) {
     break;
   }
   case "tar": assertSafeTarArchive(args[0]); break;
+  case "check-reader": requireStorageReader(args[0]); break;
+  case "separate": assertSeparateInstall(args[0]); break;
   case "publish": publishRelease(...args); break;
   case "checkout": updateSourceCheckout(execFileSync, ...args); break;
   case "local-version": {
@@ -1549,7 +1721,7 @@ switch (action) {
     console.log(version.trim().replace(/^v/, ""));
     break;
   }
-  case "link": swapCurrentSymlink(...args); break;
+  case "link": assertSeparateInstall(args[0]); requireStorageReader(args[1]); swapCurrentSymlink(...args); break;
   default: throw new Error("Invalid release operation.");
 }
 JS
@@ -1561,6 +1733,8 @@ verify_qemu_staged() {
     verifyQemuBundle(process.argv[3], { qemuDir: process.argv[4] });
 JS
 }
+
+"$NODE_BIN" "$RELEASE_HELPER" separate "$UNSWITCH_HOME"
 
 publish_staged_release() {
   qemu_dir=""
@@ -1576,12 +1750,12 @@ publish_staged_release() {
 
 if [ -n "$LOCAL_REPO" ]; then
   echo "==> Installing Unswitch from local repository: $LOCAL_REPO"
+  "$NODE_BIN" "$RELEASE_HELPER" check-reader "$LOCAL_REPO"
   REL_VERSION="$("$NODE_BIN" "$RELEASE_HELPER" local-version "$LOCAL_REPO/package.json")"
 
-  STAGE_DIR="$UNSWITCH_HOME/releases/${REL_VERSION}.staging.$$"
+  mkdir -p "$UNSWITCH_HOME/releases"
+  STAGE_DIR="$(mktemp -d "$UNSWITCH_HOME/releases/${REL_VERSION}.staging.XXXXXX")"
   QEMU_STAGE="$SCRATCH/qemu-stage"
-  rm -rf "$STAGE_DIR" "$QEMU_STAGE"
-  mkdir -p "$STAGE_DIR"
 
   "$NODE_BIN" - "$LOCAL_REPO" "$STAGE_DIR" "$UNSWITCH_HOME" <<'JS'
     const fs = require("node:fs");
@@ -1785,6 +1959,7 @@ elif [ "$FROM_SOURCE" -eq 1 ]; then
       "$NODE_BIN" "$RELEASE_HELPER" checkout "$SRC_DIR" "$TARGET_VERSION"
     fi
   fi
+  "$NODE_BIN" "$RELEASE_HELPER" check-reader "$SRC_DIR"
   if [ "$DEFERRED_ZIG_INSTALL" -eq 1 ]; then
     install_zig_017 "$SRC_DIR"
     has_zig_017 || { echo "Zig 0.17.0 installation did not produce a working zig binary." >&2; exit 1; }
@@ -1842,10 +2017,9 @@ else
   ASSET_LIST="$SCRATCH/release-assets"
   REL_VERSION="$("$NODE_BIN" "$RELEASE_HELPER" verify "$MANIFEST_FILE" "$SUMS_FILE" "$TARGET_VERSION" "$PLAT" "$ARCH" "$ASSET_LIST")"
 
-  STAGE_DIR="$UNSWITCH_HOME/releases/${REL_VERSION}.staging.$$"
+  mkdir -p "$UNSWITCH_HOME/releases"
+  STAGE_DIR="$(mktemp -d "$UNSWITCH_HOME/releases/${REL_VERSION}.staging.XXXXXX")"
   QEMU_STAGE="$SCRATCH/qemu-stage"
-  rm -rf "$STAGE_DIR" "$QEMU_STAGE"
-  mkdir -p "$STAGE_DIR"
 
   while IFS="$(printf '\t')" read -r asset_key asset_file expected_sum; do
     echo "==> Fetching $asset_file"
@@ -1873,6 +2047,8 @@ else
         ;;
     esac
   done < "$ASSET_LIST"
+
+  "$NODE_BIN" "$RELEASE_HELPER" check-reader "$STAGE_DIR"
 
   if [ -f "$STAGE_DIR/package-lock.json" ]; then
     echo "==> Installing production Node modules"

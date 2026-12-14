@@ -26,7 +26,7 @@ import type {
 } from "@shared/types";
 import { api, invalidateListenerProof, isUnauthorizedError } from "./api";
 import { dispatchPluginEvent } from "./pluginEvents";
-import { forgetLocal, PRESERVED_AFTER_BOOTSTRAP } from "./storage";
+import { resetBrowserData } from "./storage";
 
 export interface EventSlice {
   status: "loading" | "ready" | "offline" | "locked";
@@ -99,7 +99,10 @@ export function beginLocalReset(): void {
 /** Completes the local reset suppression window, recording the new `installId` so the deferred SSE broadcast is ignored in this tab. */
 export function finishLocalReset(installId?: string): void {
   localResetInFlight = false;
-  if (installId) handledResetInstallId = installId;
+  if (installId) {
+    resetBrowserData(installId);
+    handledResetInstallId = installId;
+  }
 }
 
 function isLocalResetHandled(installId?: string): boolean {
@@ -128,7 +131,7 @@ export function applyServerEvent(event: ServerEvent, set: Setter, get: Getter): 
       if (isLocalResetHandled(event.installId)) return;
       // The server keeps the requesting browser's session alive while revoking all other browsers;
       // preserve this origin's request key so the reload does not lock out the browser that asked.
-      forgetLocal(PRESERVED_AFTER_BOOTSTRAP);
+      resetBrowserData(event.installId);
       window.location.replace("/");
       return;
     case "chat.upsert":

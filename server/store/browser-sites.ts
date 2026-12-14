@@ -7,6 +7,24 @@ import { evaluateWebRules } from "../security/web-policy-eval.ts";
 import { emit, user } from "./db.ts";
 import { commitPermission } from "./permission-commit.ts";
 
+// A chat can outlive many browser VMs. Keep this revision separate from
+// the chat's project binding, so granting permission doesn't cancel the run.
+export function browserChatTyping(userId: string, chatId: string) {
+  const chat = user(userId).chats.find(row => row.id === chatId);
+  return { allowed: chat?.browserTypingAllowed === true, revision: chat?.browserTypingRevision ?? 0 };
+}
+
+export function changeBrowserChatTyping(userId: string, chatId: string, enabled: boolean) {
+  const chat = user(userId).chats.find(row => row.id === chatId);
+  if (!chat) throw new Error("Chat unavailable.");
+  const change = { browserTypingAllowed: enabled, browserTypingRevision: (chat.browserTypingRevision ?? 0) + 1 };
+  try {
+    commitPermission(chat, change, enabled ? {} : change);
+  } finally {
+    emit(userId, { type: "chat.upsert", chat: { ...chat } });
+  }
+}
+
 export function browserSiteGrants(userId: string): BrowserSitePermission[] {
   const rows = user(userId).settings.browserSitePermissions;
   if (!Array.isArray(rows)) return [];

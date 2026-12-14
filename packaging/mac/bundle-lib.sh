@@ -124,6 +124,24 @@ mac_app_is_adhoc() {
   grep -Eq '^Signature=adhoc$' <<< "$info_out"
 }
 
+# Store the password independently in the login Keychain. Never update an
+# existing item, and always read it back before retiring a legacy sidecar.
+_read_signing_password() {
+  /usr/bin/security find-generic-password -a "$1" -s com.unswitch.local-signing -w "$2" 2>/dev/null
+}
+
+_save_signing_password() {
+  local cert="$1" login="$2" password="$3" saved
+  [[ "$cert" =~ ^[A-F0-9]{40}$ && "$password" =~ ^[0-9a-f]{64}$ ]] || return 1
+  saved="$(_read_signing_password "$cert" "$login" || true)"
+  if [ -z "$saved" ]; then
+    printf 'add-generic-password -a "%s" -s com.unswitch.local-signing -w "%s" "%s"\n' \
+      "$cert" "$password" "$(_security_i_escape "$login")" | /usr/bin/security -i >/dev/null 2>&1 || return 1
+    saved="$(_read_signing_password "$cert" "$login" || true)"
+  fi
+  [ "$saved" = "$password" ]
+}
+
 # Creates (once) or reuses a per-user persistent self-signed macOS Code Signing identity inside a
 # dedicated 0700/0600 keychain under `broker-private/signing/`.
 #
@@ -139,6 +157,7 @@ mac_app_is_adhoc() {
 ensure_local_mac_signing_identity() {
   LOCAL_SIGNING_KEYCHAIN=""
   LOCAL_SIGNING_SHA1=""
+  LOCAL_SIGNING_REQUIRED=0
   LOCAL_SIGNING_LIST_MODIFIED=0
   LOCAL_SIGNING_PREV_KEYCHAINS=()
 
@@ -149,10 +168,11 @@ ensure_local_mac_signing_identity() {
     return 1
   fi
 
-  local data_dir signing_dir kc_path pass_path sha_path
+  local data_dir signing_dir kc_path pass_path sha_path login item
   data_dir="${UNSWITCH_DATA_DIR:-$HOME/Library/Application Support/Unswitch}"
   signing_dir="${UNSWITCH_LOCAL_SIGNING_DIR:-$data_dir/broker-private/signing}"
-  if [ -L "$signing_dir" ]; then
+  if [ -L "$signing_dir" ] || [ -L "$(dirname "$signing_dir")" ]; then
+    LOCAL_SIGNING_REQUIRED=1
     echo "bundle-lib.sh: refusing symlinked local signing directory: $signing_dir" >&2
     return 1
   fi
@@ -167,6 +187,19 @@ ensure_local_mac_signing_identity() {
   kc_path="$signing_dir/unswitch-local-signing.keychain-db"
   pass_path="$signing_dir/keychain.pass"
   sha_path="$signing_dir/cert.sha1"
+  for item in "$kc_path" "$sha_path" "$pass_path"; do
+    if [ -L "$item" ] || [ -e "$item" ]; then
+      LOCAL_SIGNING_REQUIRED=1
+      [ ! -L "$item" ] && [ -f "$item" ] && [ -O "$item" ] && [ "$(stat -f %l "$item")" = "1" ] || return 1
+    fi
+  done
+  login="${UNSWITCH_LOCAL_SIGNING_LOGIN_KEYCHAIN:-$HOME/Library/Keychains/login.keychain-db}"
+  if [ -z "${UNSWITCH_LOCAL_SIGNING_LOGIN_KEYCHAIN:-}" ] && [ ! -f "$login" ]; then
+    login="$HOME/Library/Keychains/login.keychain"
+  fi
+  [ -f "$login" ] && [ ! -L "$login" ] && [ -O "$login" ] || return 1
+  login="$(cd "$(dirname "$login")" && pwd -P)/$(basename "$login")"
+  [[ "$login$kc_path" != *$'\n'* && "$login$kc_path" != *$'\r'* ]] || return 1
 
   local esc_kc esc_pass kc_pass existing_sha detected_sha identities_out
   esc_kc="$(_security_i_escape "$kc_path")"
@@ -198,29 +231,34 @@ ensure_local_mac_signing_identity() {
   }
 
   # Fast path: reuse an already-created persistent local signing keychain and identity.
-  if [ -f "$kc_path" ] && [ ! -L "$kc_path" ] && [ -f "$pass_path" ] && [ ! -L "$pass_path" ]; then
-    kc_pass="$(tr -d '\r\n' < "$pass_path" 2>/dev/null || true)"
-    if [ -n "$kc_pass" ]; then
+  if [ "$LOCAL_SIGNING_REQUIRED" = 1 ]; then
+    [ -f "$kc_path" ] || return 1
+    existing_sha=""
+    if [ -f "$sha_path" ]; then
+      existing_sha="$(tr -d '[:space:]' < "$sha_path" 2>/dev/null | tr 'a-f' 'A-F' || true)"
+      [[ "$existing_sha" =~ ^[A-F0-9]{40}$ ]] || return 1
+    fi
+    if [ -f "$pass_path" ]; then
+      kc_pass="$(tr -d '\r\n' < "$pass_path" 2>/dev/null || true)"
+    else
+      [ -n "$existing_sha" ] || return 1
+      kc_pass="$(_read_signing_password "$existing_sha" "$login" || true)"
+    fi
+    if [[ "$kc_pass" =~ ^[0-9a-f]{64}$ ]]; then
       esc_pass="$(_security_i_escape "$kc_pass")"
-      if printf 'unlock-keychain -p "%s" "%s"\n' "$esc_pass" "$esc_kc" | security -i >/dev/null 2>&1; then
-        existing_sha=""
-        if [ -f "$sha_path" ] && [ ! -L "$sha_path" ]; then
-          existing_sha="$(tr -d '[:space:]' < "$sha_path" 2>/dev/null | tr 'a-f' 'A-F' || true)"
-        fi
+      if printf 'unlock-keychain -p "%s" "%s"\n' "$esc_pass" "$esc_kc" | /usr/bin/security -i >/dev/null 2>&1; then
         identities_out="$(security find-identity -p codesigning "$kc_path" 2>/dev/null || true)"
         detected_sha="$(awk '/"Unswitch Local Signing"/ && !found {print toupper($2); found=1}' <<< "$identities_out")"
-        if [ -n "$existing_sha" ] && grep -qi "$existing_sha" <<< "$identities_out"; then
-          _attach_local_signing_keychain "$kc_path"
+        if [[ "$detected_sha" =~ ^[A-F0-9]{40}$ ]] && { [ -z "$existing_sha" ] || [ "$existing_sha" = "$detected_sha" ]; }; then
           LOCAL_SIGNING_KEYCHAIN="$kc_path"
-          LOCAL_SIGNING_SHA1="$existing_sha"
-          return 0
-        elif [ -n "$detected_sha" ]; then
-          umask 077
-          printf '%s\n' "$detected_sha" > "$sha_path.tmp.$$"
-          chmod 0600 "$sha_path.tmp.$$"
-          mv -f "$sha_path.tmp.$$" "$sha_path"
+          if [ -z "$existing_sha" ]; then
+            (umask 077; set -C; printf '%s\n' "$detected_sha" > "$sha_path") || return 1
+          fi
+          if [ -f "$pass_path" ]; then
+            _save_signing_password "$detected_sha" "$login" "$kc_pass" || return 1
+            rm -f "$pass_path" || return 1
+          fi
           _attach_local_signing_keychain "$kc_path"
-          LOCAL_SIGNING_KEYCHAIN="$kc_path"
           LOCAL_SIGNING_SHA1="$detected_sha"
           return 0
         fi
@@ -228,7 +266,7 @@ ensure_local_mac_signing_identity() {
       fi
     fi
     # Existing keychain is damaged or unreadable; do not silently destroy it without warning.
-    echo "Warning: existing local signing keychain at $kc_path could not be unlocked; falling back to ad-hoc signing." >&2
+    echo "Unable to unlock the existing Unswitch signing identity." >&2
     return 1
   fi
 
@@ -274,7 +312,7 @@ extendedKeyUsage = critical, codeSigning
 subjectKeyIdentifier = hash
 CNF
 
-  if ! "$openssl_bin" req -x509 -newkey rsa:2048 -nodes -days 7300 \
+  if ! "$openssl_bin" req -x509 -newkey rsa:2048 -passout fd:3 3< <(printf '%s\n' "$p12_pass") -days 7300 \
     -keyout "$tmp_dir/key.pem" -out "$tmp_dir/cert.pem" \
     -config "$tmp_dir/cert.cnf" >/dev/null 2>&1; then
     rm -rf "$tmp_dir"
@@ -291,9 +329,9 @@ CNF
 
   # Prefer macOS LibreSSL/default PKCS#12 format; fall back to -legacy on OpenSSL 3 if needed.
   if ! "$openssl_bin" pkcs12 -export -inkey "$tmp_dir/key.pem" -in "$tmp_dir/cert.pem" \
-    -out "$tmp_dir/id.p12" -passout fd:3 3<<<"$p12_pass" >/dev/null 2>&1; then
+    -out "$tmp_dir/id.p12" -passin fd:3 -passout fd:4 3< <(printf '%s\n' "$p12_pass") 4< <(printf '%s\n' "$p12_pass") >/dev/null 2>&1; then
     if ! "$openssl_bin" pkcs12 -export -legacy -inkey "$tmp_dir/key.pem" -in "$tmp_dir/cert.pem" \
-      -out "$tmp_dir/id.p12" -passout fd:3 3<<<"$p12_pass" >/dev/null 2>&1; then
+      -out "$tmp_dir/id.p12" -passin fd:3 -passout fd:4 3< <(printf '%s\n' "$p12_pass") 4< <(printf '%s\n' "$p12_pass") >/dev/null 2>&1; then
       rm -rf "$tmp_dir"
       umask "$old_umask"
       return 1
@@ -302,20 +340,28 @@ CNF
 
   # Create directly at its final canonical path (never create-then-mv, which breaks securityd's
   # path/vnode cache on macOS 15 Sequoia and makes `codesign` report "no identity found").
-  rm -f "$kc_path"
+  if ! _save_signing_password "$cert_sha1" "$login" "$kc_pass"; then
+    rm -rf "$tmp_dir"
+    umask "$old_umask"
+    return 1
+  fi
+  LOCAL_SIGNING_REQUIRED=1
+  if ! (set -C; printf '%s\n' "$cert_sha1" > "$sha_path"); then
+    rm -rf "$tmp_dir"
+    umask "$old_umask"
+    return 1
+  fi
   esc_pass="$(_security_i_escape "$kc_pass")"
   esc_p12="$(_security_i_escape "$tmp_dir/id.p12")"
   esc_p12_pass="$(_security_i_escape "$p12_pass")"
 
-  if ! security -i >/dev/null 2>&1 <<EOF
-create-keychain -p "$esc_pass" "$esc_kc"
-set-keychain-settings "$esc_kc"
-unlock-keychain -p "$esc_pass" "$esc_kc"
-import "$esc_p12" -k "$esc_kc" -P "$esc_p12_pass" -T /usr/bin/codesign -T /usr/bin/security
-set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$esc_pass" "$esc_kc"
-EOF
-  then
-    rm -f "$kc_path"
+  if ! {
+    printf 'create-keychain -p "%s" "%s"\n' "$esc_pass" "$esc_kc"
+    printf 'set-keychain-settings "%s"\n' "$esc_kc"
+    printf 'unlock-keychain -p "%s" "%s"\n' "$esc_pass" "$esc_kc"
+    printf 'import "%s" -k "%s" -P "%s" -T /usr/bin/codesign -T /usr/bin/security\n' "$esc_p12" "$esc_kc" "$esc_p12_pass"
+    printf 'set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "%s" "%s"\n' "$esc_pass" "$esc_kc"
+  } | /usr/bin/security -i >/dev/null 2>&1; then
     rm -rf "$tmp_dir"
     umask "$old_umask"
     return 1
@@ -323,12 +369,6 @@ EOF
 
   rm -rf "$tmp_dir"
   chmod 0600 "$kc_path"
-  printf '%s\n' "$kc_pass" > "$pass_path.tmp.$$"
-  chmod 0600 "$pass_path.tmp.$$"
-  mv -f "$pass_path.tmp.$$" "$pass_path"
-  printf '%s\n' "$cert_sha1" > "$sha_path.tmp.$$"
-  chmod 0600 "$sha_path.tmp.$$"
-  mv -f "$sha_path.tmp.$$" "$sha_path"
   umask "$old_umask"
 
   identities_out="$(security find-identity -p codesigning "$kc_path" 2>/dev/null || true)"

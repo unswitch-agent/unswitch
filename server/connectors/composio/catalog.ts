@@ -28,7 +28,7 @@ function readGuide(app: AppId): string | undefined {
   if (!tools) return undefined;
   const guide = `Read tools for ${app}: ${tools.join(", ")}.`;
   return app === "gmail"
-    ? guide + ' For an inbox overview or search, use GMAIL_FETCH_EMAILS with query "is:unread" (or a sender/subject filter), verbose=false, include_payload=false and a small max_results. Follow nextPageToken on complete pages. To read the full body of a message (including tables and HTML content), call GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID with message_id and format="full" (or GMAIL_FETCH_MESSAGE_BY_THREAD_ID with thread_id and format="full")—never stop at a snippet or preview. Call gmail_read_attachments with the returned message_id and attachment_id pairs for local reading.'
+    ? guide + ' For an inbox overview or search, use GMAIL_FETCH_EMAILS with query "is:unread" (or a sender/subject filter), verbose=false, include_payload=false and a small max_results. Follow nextPageToken on complete pages. To read the full body, tables or button destinations, call GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID with message_id and format="full" (or GMAIL_FETCH_MESSAGE_BY_THREAD_ID with thread_id and format="full"). Check "Links in this message" for the exact URL behind each label. If a thread is truncated, fetch the individual message. Call gmail_read_attachments with the returned message_id and attachment_id pairs for local reading.'
     : [guide, notes[app]].filter(Boolean).join(" ");
 }
 const operations = ["read", "find-more-reads", "send", "share", "invite", "change", "delete"] as const;

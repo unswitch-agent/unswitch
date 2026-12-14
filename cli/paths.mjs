@@ -57,7 +57,7 @@ export function logFilePath(
 ) {
   const logDir = defaultRuntimeLogDirForBrand({ id: "unswitch", name: "Unswitch", envPrefix: "UNSWITCH" }, platform, env, home);
   const p = env.UNSWITCH_LOG_DIR?.trim() ? path : pathApiFor(platform);
-  return p.join(logDir, "runtime.log");
+  return p.join(logDir, "launcher.log");
 }
 
 export function brokerPrivateDir(dataRoot) {

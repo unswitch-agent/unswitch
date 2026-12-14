@@ -176,7 +176,7 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
   function display(part, final) {
     const parts = final ? [{ ...part, status: decisions.at(-1)?.decision === "deny" ? "denied" : "approved" }, { type: "text", id: "done", text: final }] : [part];
     state.set({ chats: [{ ...chat, running: !final }], messages: { [chatId]: [
-      { id: ["web", "schedules", "model-provider", "google-calendar", "telegram", "signal"].includes(part.app) ? "reply-" + part.id : part.id === "first" ? "reply-en" : "reply-pt", chatId, role: "assistant", status: final ? "done" : "streaming", parts },
+      { id: ["web", "schedules", "model-provider", "google-calendar", "telegram", "signal", "uber"].includes(part.app) ? "reply-" + part.id : part.id === "first" ? "reply-en" : "reply-pt", chatId, role: "assistant", status: final ? "done" : "streaming", parts },
     ] } });
   }
   const card = { type: "approval", id: "first", kind: "send", status: "pending", app: "gmail", title: "Send the draft",
@@ -357,6 +357,7 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
   for (const [locale, name, readDuration, request, answer, decision, final] of [
     ["en", "Telegram", "once", "Check the project channel", "Yes", "approve", "There are no new posts."],
     ["pt-BR", "Signal", "chat", "Verifique as mensagens de hoje", "Não", "deny", "Não li as mensagens."],
+    ["pt-BR", "Uber", "once", "Confira a minha corrida", "Sim", "approve", "O motorista está a caminho."],
   ]) {
     const app = name.toLowerCase();
     const part = { ...card, app, id: "read-" + app, kind: "read", title: request, readDuration,
@@ -378,6 +379,38 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
     await waitFor(() => decisions.at(-1)?.partId === part.id);
     assert.deepEqual(decisions.at(-1), { id: chatId, partId: part.id, decision, via: "voice" });
     await act(async () => display(part, final));
+    await waitFor(() => spoken.includes(final));
+    assert.equal(useApp.getState().voiceFor, chatId);
+  }
+  for (const [locale, kind, request, question, answer, decision, final] of [
+    ["en", "write", "Book me an Uber", "Book this Uber ride at the price shown?", "Yes", "approve", "Uber is looking for a driver."],
+    ["pt-BR", "delete", "Cancele meu Uber", "Cancelar a viagem da Uber? Pode haver uma taxa.", "Não", "deny", "Mantive a sua viagem."],
+  ]) {
+    const action = kind === "write" ? "book" : "cancel";
+    const account = "private Uber account";
+    const fields = [{ label: "Route", value: "private pickup → private dropoff" }, { label: "Fare", value: "USD 24.50" }];
+    const details = JSON.stringify({ action, account, fields }, null, 2);
+    const ride = { type: "approval", status: "pending", app: "uber", id: "uber-" + kind, kind, title: request,
+      canAlways: false, oneTimeReason: "ungrantable-action", account, fields, details, verifyDisplayedRequest: true };
+    await act(async () => state.set({ settings: { ...useApp.getState().settings, locale }, send: async (id, text) => {
+      assert.deepEqual([id, text], [chatId, request]);
+      display(ride);
+      return id;
+    } }));
+    await act(async () => delay(430));
+    await say(request, 700);
+    await waitFor(listening);
+    assert.ok(spoken.at(-1).startsWith(question));
+    assert.doesNotMatch(spoken.at(-1), /private|24\.50/);
+    assert.equal(dialog().querySelector("input[type=checkbox]"), null);
+    assert.equal(dialog().querySelector("pre"), null);
+    assert.ok(dialog().textContent.includes(account));
+    for (const field of ride.fields) assert.ok(dialog().textContent.includes(field.value));
+    await say(answer);
+    await waitFor(() => decisions.at(-1)?.partId === ride.id);
+    assert.deepEqual(decisions.at(-1), { id: chatId, partId: ride.id, decision, via: "voice",
+      ...(decision === "approve" ? { displayedHash: createHash("sha256").update(details).digest("hex") } : {}) });
+    await act(async () => display(ride, final));
     await waitFor(() => spoken.includes(final));
     assert.equal(useApp.getState().voiceFor, chatId);
   }

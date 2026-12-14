@@ -25,6 +25,7 @@ import {
   X,
 } from "lucide-react";
 import { useMemo, useState } from "react";
+import { useSearchParams } from "react-router";
 import { CategoryPill } from "@/design/CategoryPill";
 import { AppIcon } from "@/design/icons";
 import {
@@ -173,13 +174,22 @@ export function SkillsPage() {
   const t = useT();
   const extensions = useApp((s) => s.plugins);
   const connections = useApp((s) => s.connections);
+  const [params, setParams] = useSearchParams();
   const [detailsId, setDetailsId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<StatusFilter>("all");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 
-  const details = detailsId ? extensions.find((p) => p.id === detailsId) : undefined;
+  const details = extensions.find((p) => p.id === (detailsId ?? params.get("plugin")));
+  const closeDetails = () => {
+    setDetailsId(null);
+    if (params.has("plugin")) {
+      const next = new URLSearchParams(params);
+      next.delete("plugin");
+      setParams(next, { replace: true });
+    }
+  };
 
   const tokens = useMemo(
     () =>
@@ -487,7 +497,7 @@ export function SkillsPage() {
         )}
       </div>
 
-      {details && <SkillDetails plugin={details} connections={connections} onClose={() => setDetailsId(null)} />}
+      {details && <SkillDetails plugin={details} connections={connections} onClose={closeDetails} />}
     </Page>
   );
 }

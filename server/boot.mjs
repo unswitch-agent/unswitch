@@ -26,4 +26,11 @@ else delete process.env.UNSWITCH_ROLE;
 const { register } = await import("tsx/esm/api");
 register();
 
+if (runtime) {
+  const { readSecretLine, isInheritedPipe } = await import("./security/secret-pipe.ts");
+  const { setSealingKey } = await import("./store/sealed.ts");
+  const secret = isInheritedPipe(0) && readSecretLine(0, /^[a-f0-9]{64}$/);
+  if (!secret) throw new Error("Runtime storage key missing.");
+  setSealingKey(Buffer.from(secret, "hex"));
+}
 await import(runtime ? "./index.ts" : "./start.ts");

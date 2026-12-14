@@ -1,5 +1,5 @@
 // Runs only in the disposable, already-imported CI distro. Exercise the actual release
-// archive and Linux entry point with an ephemeral launcher key and a deny-only host peer.
+// archive and Linux entry point with ephemeral keys. Deny all desktop operations.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -38,15 +38,34 @@ try {
   const child = spawn(wsl, [...args, "/usr/bin/env", "UNSWITCH_PORT=" + port, "UNSWITCH_APP_ROOT=" + root,
     "UNSWITCH_DATA_DIR=" + root + "-data", "UNSWITCH_LAUNCHER_SECRET_STDIN=1", "UNSWITCH_MASTER_KEY_STDIN=1",
     "UNSWITCH_WIN_HOST_BRIDGE=1", "/usr/local/libexec/unswitch-wsl-start"], { stdio: ["pipe", "pipe", "inherit"] });
-  child.stdin.write(secret + "\n" + randomBytes(32).toString("hex") + "\n");
+  child.stdin.write(secret + "\n\n"); // No legacy DPAPI key on a fresh installation.
+  const slots = new Map();
+  let recovery;
   const lines = createInterface({ input: child.stdout });
   lines.on("line", line => {
     if (!line.startsWith(WIN_HOST_PREFIX)) return;
     const frame = JSON.parse(line.slice(WIN_HOST_PREFIX.length));
     assert.ok(verifyWinHostRequest(secret, frame));
-    const body = JSON.stringify({ error: "Host operations disabled during CI." });
-    const mac = signWinHostReply(secret, frame.id, false, body);
-    child.stdin.write(JSON.stringify({ type: "reply", id: frame.id, ok: false, body, mac }) + "\n");
+    const request = JSON.parse(frame.body);
+    let response;
+    if (frame.op === "storage_recovery") {
+      if (request.offer) {
+        assert.ok(!recovery && /^[a-f0-9]{64}$/.test(request.offer));
+        recovery = request.offer;
+      }
+      response = { code: recovery };
+    } else if (frame.op === "storage_slot") {
+      assert.match(request.slot, /^[a-f0-9]{32}$/);
+      if (request.create) {
+        assert.ok(recovery && !slots.has(request.slot));
+        slots.set(request.slot, randomBytes(32).toString("hex"));
+      }
+      response = { key: slots.get(request.slot) };
+    }
+    const ok = Boolean(response);
+    const body = JSON.stringify(response ?? { error: "Host operations disabled during CI." });
+    const mac = signWinHostReply(secret, frame.id, ok, body);
+    child.stdin.write(JSON.stringify({ type: "reply", id: frame.id, ok, body, mac }) + "\n");
   });
   try {
     let token;
@@ -56,6 +75,7 @@ try {
       await delay(250);
     }
     assert.ok(token, "Windows launcher pairing failed");
+    assert.equal(slots.size, 1);
     const origin = "http://127.0.0.1:" + port;
     assert.equal((await fetch(origin)).status, 200);
     assert.equal((await fetch(origin + "/api/bootstrap")).status, 401);

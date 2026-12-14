@@ -3,7 +3,8 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { DATA_DIR } from "./db.ts";
-import { privateDir, writePrivate } from "./private.ts";
+import { brokerDirectory } from "./private.ts";
+import { checkBlobDirectory, openBlob, writeBlob } from "./sealed-blobs.ts";
 
 export type AudioFormat = "wav" | "mp3";
 
@@ -12,14 +13,19 @@ export const AUDIO_DIR = join(DATA_DIR, "audio");
 /** Safe path for an audio artifact by app-generated id. */
 export function audioFile(id: string, format: AudioFormat = "wav"): string {
   if (!/^[a-z0-9_]+$/i.test(id)) throw new Error("Unknown audio.");
+  checkBlobDirectory(AUDIO_DIR);
   return join(AUDIO_DIR, `${id}.${format === "mp3" ? "mp3" : "wav"}`);
+}
+
+export function openAudioFile(id: string, format: AudioFormat) {
+  return openBlob(audioFile(id, format), `audio/${id}.${format}`);
 }
 
 /** Saves audio bytes in a 0600 file inside AUDIO_DIR and returns the path. */
 export function writeAudioFile(id: string, format: AudioFormat, data: Uint8Array): string {
-  privateDir(AUDIO_DIR);
   const file = audioFile(id, format);
-  writePrivate(file, data);
+  brokerDirectory(AUDIO_DIR);
+  writeBlob(file, `audio/${id}.${format}`, data);
   return file;
 }
 

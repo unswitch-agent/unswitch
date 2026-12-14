@@ -84,10 +84,19 @@ export function checkProviderPolicy(url: URL, method: string) {
   providerPolicy(url, method);
 }
 const transferFailed = () => new Error("The isolated HTTP transfer did not complete.");
+class PeerClosedBeforeHeaders extends Error {}
+
+interface ConnectionOptions {
+  idleTimeoutMs?: number;
+  connectTimeoutMs?: number;
+  bridgePool?: boolean;
+  browserSlotHeld?: boolean;
+  browserRetry?: boolean;
+}
 
 async function fetchOnConnection(dataDir: string, socket: net.Socket, request: CheckedWebRequest,
   signal: AbortSignal, authorize: () => void | Promise<void>, limit: number, complete: boolean,
-  opts: { idleTimeoutMs?: number; bridgePool?: boolean; browserSlotHeld?: boolean } = {}): Promise<Response> {
+  opts: ConnectionOptions = {}): Promise<Response> {
   signal.throwIfAborted();
   socket.pause();
   const fd = (socket as net.Socket & { _handle?: { fd: number } })._handle?.fd;
@@ -138,8 +147,10 @@ async function fetchOnConnection(dataDir: string, socket: net.Socket, request: C
   });
   child.stdin!.on("error", kill);
   try {
-    // Only the origin is available to the worker during TLS setup.
-    child.stdin!.write(new URL(request.url).origin + "\n");
+    // TLS setup gets only the origin and a fixed transport hint. The path,
+    // credentials, and all request bytes still wait for the live grant.
+    const hint = isBrowser && opts.browserRetry ? "browser-retry " : "";
+    child.stdin!.write(hint + new URL(request.url).origin + "\n");
     const metadata = (child.stdio[4] as Readable)[Symbol.asyncIterator]();
     const ready = await metadata.next();
     if (ready.done || !Buffer.from(ready.value).equals(Buffer.from([1]))) throw transferFailed();
@@ -158,7 +169,7 @@ async function fetchOnConnection(dataDir: string, socket: net.Socket, request: C
       await finished;
       const code = child.exitCode;
       if (code === 34 || code === 35 || code === 37) {
-        throw new Error(`The upstream server closed the connection before sending headers (${code}).`);
+        throw new PeerClosedBeforeHeaders(`The upstream server closed the connection before sending headers (${code}).`);
       }
       throw new Error("The isolated HTTP worker stopped before sending headers (" + (code ?? "signal") + ").");
     }
@@ -193,7 +204,7 @@ async function fetchOnConnection(dataDir: string, socket: net.Socket, request: C
 
 async function connectAndFetch(dataDir: string, request: CheckedWebRequest, address: string,
   signal: AbortSignal, authorize: () => void | Promise<void>, limit: number, complete: boolean,
-  opts: { idleTimeoutMs?: number; connectTimeoutMs?: number; bridgePool?: boolean; browserSlotHeld?: boolean } = {}) {
+  opts: ConnectionOptions = {}) {
   await authorizeProviderSend();
   await authorize();
   signal.throwIfAborted();
@@ -267,8 +278,8 @@ function isRetryableBrowserTransportError(err: unknown): boolean {
   }
   const msg = err instanceof Error ? err.message : "";
   return (
-    /closed the connection before sending headers \((34|35|37)\)/.test(msg) ||
-    /stopped before sending headers \((24|25|27|34|35|37)\)/.test(msg) ||
+    err instanceof PeerClosedBeforeHeaders ||
+    /stopped before sending headers \((24|25|27)\)/.test(msg) ||
     msg === "The isolated HTTP transfer did not complete."
   );
 }
@@ -316,16 +327,22 @@ export async function dispatchBrowser(
       ? [bareHost === "::1" ? "::1" : "127.0.0.1"]
       : orderValidatedAddresses((await assertSafePublicUrlWithPin(request.url)).addresses);
     const method = request.method.toUpperCase();
-    const maxAttempts = IDEMPOTENT_BROWSER_METHODS.has(method) ? 3 : 1;
+    const bodyless = request.body === undefined && request.bodyBase64 === undefined;
+    const maxAttempts = bodyless && IDEMPOTENT_BROWSER_METHODS.has(method) ? 3 : 1;
+    const read = method === "GET" || method === "HEAD";
 
     let lastErr: unknown;
     let response: Response | undefined;
+    let addressIndex = 0;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       timeout.throwIfAborted();
-      const address = candidates[attempt % candidates.length]!;
+      const address = candidates[addressIndex % candidates.length]!;
       try {
         response = await connectAndFetch(dataDir, request, address, timeout, authorize, limit, true, {
           browserSlotHeld: true,
+          // A reset can be specific to HTTP/1.1. Negotiate on a fresh socket
+          // for the second read, leaving the last attempt as a 1.1 fallback.
+          browserRetry: attempt === 1 && read,
           idleTimeoutMs: opts.idleTimeoutMs ?? 15_000,
           connectTimeoutMs: 12_000,
         });
@@ -335,6 +352,9 @@ export async function dispatchBrowser(
         if (timeout.aborted || attempt + 1 >= maxAttempts || !isRetryableBrowserTransportError(err)) {
           throw err;
         }
+        // If the first peer was reachable, negotiate on that same address
+        // before trying a different (possibly unreachable IPv6) route.
+        if (attempt !== 0 || !read || !(err instanceof PeerClosedBeforeHeaders)) addressIndex++;
         await new Promise<void>((resolve) => {
           const onAbort = () => { clearTimeout(t); resolve(); };
           const t = setTimeout(() => { timeout.removeEventListener("abort", onAbort); resolve(); }, 120 * (attempt + 1));

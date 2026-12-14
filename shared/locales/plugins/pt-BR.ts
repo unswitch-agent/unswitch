@@ -14,7 +14,7 @@ export const ptBR = {
   "plugin.browser.click": "Clicar em “{label}”",
   "plugin.browser.confirmControl": "Controle de confirmação (“{phrase}”). Revise a página ao vivo antes de continuar.",
   "plugin.browser.control": "Elemento",
-  "plugin.browser.cookies": "Os cookies são salvos no cofre criptografado. O assistente pode acessar sua conta conectada neste site.",
+  "plugin.browser.cookies": "Cookies e dados do site ficam no cofre criptografado. O assistente pode ver a conta conectada neste site.",
   "plugin.browser.currentPage": "Página atual",
   "plugin.browser.field": "Campo",
   "plugin.browser.fileAccess": "Atenção",

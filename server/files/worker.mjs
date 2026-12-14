@@ -639,7 +639,7 @@ const ops = {
     return { bytes: payload.length };
   },
 
-  write({ path: target, content, expected, maxBytes }) {
+  write({ path: target, content, expected, maxBytes, createOnly }) {
     const file = check(target, "write");
     const text = String(content ?? "");
     const payload = Buffer.from(text, "utf8");
@@ -649,6 +649,7 @@ const ops = {
       throw new Error(limit === 512 * 1024 ? "Note content exceeds the 512 KB limit." : "That file is too large to save this way (the limit is 2 MB).");
     }
     const existing = fileTarget(file);
+    if (existing.exists && createOnly) throw new Error("That note already exists.");
     const snapshot = JSON.stringify(existing);
     if (expected !== undefined && !sameFileTarget(existing, expected)) throw new Error("The file changed. Review the request again.");
     requireChange(file, { content: payload, existingMode: existing.mode });
@@ -770,6 +771,74 @@ const ops = {
   },
 };
 
+// The broker selects this interface only for encrypted built-in Notes. The worker
+// sees no plaintext or key and accepts no caller-supplied filesystem paths. Each
+// new blob is immutable. A crash before the manifest rename leaves the old tree
+// readable and at most one extra encrypted object for a later reset to collect.
+function sealedOperations() {
+  if (!config.builtinNotes || grants.length !== 1 || grants[0].mode !== "write") throw new Error("Invalid Notes worker.");
+  const root = grants[0].path;
+  const invalid = () => new Error("Invalid encrypted Notes record.");
+  const objectPath = id => {
+    if (typeof id !== "string" || !/^[a-f0-9]{32}$/.test(id)) throw invalid();
+    return check(path.join(root, id + ".enc"), "write");
+  };
+  const treePath = () => check(path.join(root, "tree.enc"), "write");
+  const read = id => {
+    const file = id === "tree" ? treePath() : objectPath(id);
+    const fd = openReadNoFollow(file);
+    try {
+      const stat = fs.fstatSync(fd);
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size > 8 * 1024 * 1024) throw invalid();
+      return readExact(fd, stat.size);
+    } finally { fs.closeSync(fd); }
+  };
+  const create = (file, data) => {
+    const bytes = Buffer.from(data, "base64");
+    if (bytes.length < 52 || bytes.length > 8 * 1024 * 1024 || bytes.toString("ascii", 0, 4) !== "USW2" ||
+        bytes.toString("base64") !== data) throw invalid();
+    const fd = fs.openSync(file, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY | O_NOFOLLOW | O_NONBLOCK, 0o600);
+    try { writeAll(fd, bytes); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  };
+  const flush = () => {
+    const fd = fs.openSync(root, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | O_NOFOLLOW);
+    try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  };
+  return {
+    readSealed({ id }) { return read(id).toString("base64"); },
+    commitSealed({ expected, tree, blob, remove, clear }) {
+      if (clear && (blob || remove)) throw invalid();
+      if (remove) objectPath(remove);
+      const verify = () => {
+        if (createHash("sha256").update(read("tree")).digest("hex") !== expected) {
+          throw new Error("The encrypted Notes tree changed. Try again.");
+        }
+      };
+      verify();
+      if (blob) create(objectPath(blob.id), blob.data);
+      const next = check(path.join(root, ".tree-" + randomUUID() + ".enc"), "write");
+      create(next, tree);
+      flush();
+      verify();
+      fs.renameSync(next, treePath());
+      flush();
+      if (remove) fs.unlinkSync(objectPath(remove));
+      let allRemoved = true;
+      if (clear) {
+        for (const name of fs.readdirSync(root)) {
+          if (name === "tree.enc") continue;
+          if (!/^(?:[a-f0-9]{32}|\.tree-[a-f0-9-]{36})\.enc$/.test(name)) { allRemoved = false; continue; }
+          fs.unlinkSync(check(path.join(root, name), "write"));
+        }
+      }
+      if (remove || clear) flush();
+      return { allRemoved };
+    },
+  };
+}
+
+const availableOperations = config.sealedNotes ? sealedOperations() : ops;
+
 // Startup self-test only. These skip this file's own checks on purpose, to prove that the
 // operating system refuses on its own. They exist only in a helper started for the self-test.
 if (config.probe) {
@@ -830,8 +899,8 @@ async function handleLine(line) {
   if (!message || typeof message !== "object") return;
   const { id, op, args } = message;
   try {
-    if (!Object.hasOwn(ops, op)) throw new Error(`Unknown operation: ${op}`);
-    const result = await ops[op](args ?? {});
+    if (!Object.hasOwn(availableOperations, op)) throw new Error(`Unknown operation: ${op}`);
+    const result = await availableOperations[op](args ?? {});
     process.stdout.write(encodeJsonLine({ id, ok: true, result }));
   } catch (err) {
     const deniedErr = err && (err.code === "EPERM" || err.code === "EACCES");

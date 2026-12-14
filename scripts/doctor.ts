@@ -130,6 +130,18 @@ async function main(): Promise<void> {
     console.log(`${badge("ok")} Data directory: ${DATA_DIR} (not created yet — clean state zero)`);
   }
 
+  const meta = join(DATA_DIR,"broker-private","storage-v2");
+  if (existsSync(meta) || existsSync(join(DATA_DIR,"state.enc")) || existsSync(join(DATA_DIR,"broker-private","storage.binding"))) {
+    const header = existsSync(join(meta,"profile.json")) || existsSync(join(meta,"profile.copy"));
+    if (!header || !existsSync(join(meta,"active"))) {
+      console.log(badge("warn") + " Incomplete encrypted profile. Keep all files and resume setup or use recovery.");
+    } else {
+      console.log(badge("ok") + " Encrypted profile metadata present. Verify the backup separately with unswitch storage verify.");
+    }
+  } else if (existsSync(join(DATA_DIR,"state.json"))) {
+    console.log(badge("warn") + " Legacy profile. Keep the original device key and confirm a recovery code at launch.");
+  }
+
   // 5. Optional Claude Code CLI
   const claude = findBinary();
   console.log(`${badge("ok")} Claude Code CLI: ${claude ? `found at ${claude}` : "not installed (optional)"}`);

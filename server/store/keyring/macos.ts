@@ -3,12 +3,13 @@
 // The broker calls the system Keychain tool directly. Keys travel over pipes.
 //
 // Crucially, `loadKey` distinguishes `not-found` (exit status 44 / errSecItemNotFound) from
-// errors (locked keychain, permission denied, timeout), and `saveKey` omits `-U` by default so
+// errors (locked keychain, permission denied, timeout), and `saveKey` only creates new records so
 // an existing master key is never silently overwritten.
 
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
+import { isUberProfile } from "../../../shared/uber.ts";
 import { brandCopy } from "../../../shared/brand.ts";
 import type { KeyLoadResult, KeyringDriver } from "./types.ts";
 
@@ -29,6 +30,38 @@ function sanitizeAttr(value: string): string {
   return value.replace(/[^A-Za-z0-9._-]/g, "");
 }
 
+function readItem(svc: string, acct: string): KeyLoadResult {
+  try {
+    const out = execFileSync(SECURITY_BIN, ["find-generic-password", "-s", svc, "-a", acct, "-w"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 5_000,
+      env: securityEnv(),
+    }).trim();
+    if (!HEX_KEY.test(out)) {
+      return { status: "error", detail: "macOS Keychain returned a malformed vault master key." };
+    }
+    return { status: "ok", key: out.toLowerCase() };
+  } catch (err) {
+    const e = err as { status?: number; stderr?: string | Buffer; message?: string };
+    if (e.status === ERR_SEC_ITEM_NOT_FOUND) {
+      return { status: "not-found" };
+    }
+    const stderr = (typeof e.stderr === "string" ? e.stderr : e.stderr?.toString("utf8") ?? "").trim();
+    return {
+      status: "error",
+      detail: stderr || e.message || `macOS Keychain read failed (exit ${e.status ?? "unknown"}).`,
+    };
+  }
+}
+
+// The CLI owns this item. Its fixed account suffix contains a slash, which
+// the Unswitch master-key driver deliberately strips from its own names.
+export function uberProfileKey(profile: string): KeyLoadResult {
+  if (!isUberProfile(profile)) return { status: "error", detail: "Invalid Uber profile." };
+  return readItem("uber-cli", profile + "/key");
+}
+
 export const macosKeyringDriver: KeyringDriver = {
   backend: "macos-keychain",
   label: "macOS Keychain",
@@ -40,41 +73,18 @@ export const macosKeyringDriver: KeyringDriver = {
   loadKey(service: string, account: string): KeyLoadResult {
     const svc = sanitizeAttr(service);
     const acct = sanitizeAttr(account);
-    try {
-      const out = execFileSync(SECURITY_BIN, ["find-generic-password", "-s", svc, "-a", acct, "-w"], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-        timeout: 5_000,
-        env: securityEnv(),
-      }).trim();
-      if (!HEX_KEY.test(out)) {
-        return { status: "error", detail: "macOS Keychain returned a malformed vault master key." };
-      }
-      return { status: "ok", key: out.toLowerCase() };
-    } catch (err) {
-      const e = err as { status?: number; stderr?: string | Buffer; message?: string };
-      if (e.status === ERR_SEC_ITEM_NOT_FOUND) {
-        return { status: "not-found" };
-      }
-      const stderr = (typeof e.stderr === "string" ? e.stderr : e.stderr?.toString("utf8") ?? "").trim();
-      return {
-        status: "error",
-        detail: stderr || e.message || `macOS Keychain read failed (exit ${e.status ?? "unknown"}).`,
-      };
-    }
+    return readItem(svc, acct);
   },
 
-  saveKey(service: string, account: string, keyHex: string, _dataDir: string, options?: { overwrite?: boolean }): boolean {
+  saveKey(service: string, account: string, keyHex: string): boolean {
     if (!HEX_KEY.test(keyHex)) return false;
     const svc = sanitizeAttr(service);
     const acct = sanitizeAttr(account);
-    const overwrite = options?.overwrite === true;
 
     const label = `${brandCopy().name.replace(/[^A-Za-z0-9 _-]/g, "") || "Assistant"} Vault Key`;
-    // Passed via interactive stdin (`-i`), never on argv. Omit `-U` on initial save so an
+    // Passed via interactive stdin (`-i`), never on argv. Use create-only semantics so an
     // existing Keychain item is never silently overwritten if Keychain was locked/unreadable.
-    const updateFlag = overwrite ? "-U " : "";
-    const cmd = `add-generic-password ${updateFlag}-s "${svc}" -a "${acct}" -l "${label}" -w "${keyHex.toLowerCase()}"\n`;
+    const cmd = `add-generic-password -s "${svc}" -a "${acct}" -l "${label}" -w "${keyHex.toLowerCase()}"\n`;
     try {
       execFileSync(SECURITY_BIN, ["-i"], {
         input: cmd,
@@ -91,6 +101,7 @@ export const macosKeyringDriver: KeyringDriver = {
   },
 
   deleteKey(service: string, account: string): void {
+    if (account.startsWith("device-")) throw new Error("macOS storage slots cannot be removed by reset.");
     const svc = sanitizeAttr(service);
     const acct = sanitizeAttr(account);
     try {

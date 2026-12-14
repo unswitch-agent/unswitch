@@ -37,6 +37,50 @@ function canRunLiveSandbox(): boolean {
 }
 
 describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono routes, SSE & real Gondolin VM)", () => {
+  it("recovers a reset invitation on a fresh HTTP/1.1 connection and rechecks permission before every retry", async t => {
+    if (!canRunLiveSandbox()) return t.skip("Requires an OS sandbox for the HTTP worker");
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-browser-retry-"));
+    const pathAndQuery = "/click?next=survey%2Fform%2B1&key=fixture%3D";
+    const redirect = "https://portal.example.test/?loginToken=fixture#/survey?id=synthetic";
+    const seen: { url?: string; encoding?: string; connection?: string; cookie?: string }[] = [];
+    let revoked = false;
+    const server = http.createServer((req, res) => {
+      seen.push({ url: req.url, encoding: req.headers["accept-encoding"],
+        connection: req.headers.connection, cookie: req.headers.cookie });
+      if (req.url === "/revoke") revoked = true;
+      if (req.url === "/received") {
+        res.writeHead(503).end();
+      } else if (req.headers.connection !== "keep-alive" || req.headers["accept-encoding"] !== "gzip, br") {
+        req.socket.destroy();
+      } else {
+        res.writeHead(302, { location: redirect, "set-cookie": ["session=fixture; HttpOnly", "prefs=fixture"] }).end();
+      }
+    });
+    t.after(async () => {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    const site = "http://127.0.0.1:" + (server.address() as net.AddressInfo).port;
+    const get = (path: string) => dispatchBrowser(tmpDir, {
+      method: "GET", url: site + path, headers: { "accept-encoding": "gzip, br", cookie: "demo=fixture" },
+    }, AbortSignal.timeout(15_000), () => {
+      if (revoked) throw new Error("Origin revoked");
+    }, { loopbackForTest: true });
+    const response = await get(pathAndQuery + "#/local");
+    assert.equal(response.status, 302);
+    assert.deepEqual(seen, [
+      { url: pathAndQuery, encoding: "identity", connection: "close", cookie: "demo=fixture" },
+      { url: pathAndQuery, encoding: "gzip, br", connection: "keep-alive", cookie: "demo=fixture" },
+    ]);
+    assert.equal(response.headers[response.headers.indexOf("location") + 1], redirect);
+    assert.equal(response.headers.filter(key => key === "set-cookie").length, 2);
+    assert.equal((await get("/received")).status, 503);
+    await assert.rejects(get("/revoke"), /Origin revoked/);
+    assert.deepEqual(seen.slice(2).map(request => request.url), ["/received", "/revoke"]);
+    assert.equal(browserEgressPoolStats().active, 0);
+  });
+
   it("recovers transparently from transient ECONNRESET (exit 34) on GET, never retries POST, preserves Set-Cookie, and drains burst concurrency", async (t) => {
     if (!canRunLiveSandbox()) {
       t.skip("Requires live macOS Seatbelt or Linux bubblewrap for http-worker.mjs");
@@ -180,6 +224,12 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
     const received: number[] = [];
     const assetRequests: string[] = [];
     const apiMethods: string[] = [];
+    const loginToken = "fixture." + "abc_-123".repeat(90) + ".end";
+    const surveyRoute = "#/survey?projectId=synthetic&messageId=fixture";
+    let redeemed = "";
+    let signInRequest = "";
+    let submittedResponses = 0;
+    let interruptedReads = 0;
 
     const portalHttp = http.createServer((req, res) => {
       const urlPath = (req.url ?? "/").split("?")[0];
@@ -207,15 +257,29 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
       }
       if (urlPath === "/return") {
         returnCookie = cookie;
+        signInRequest = req.url ?? "";
         res.writeHead(200, {
           "content-type": "text/html; charset=utf-8",
           "set-cookie": ["hop1=; Path=/; HttpOnly; Secure; Max-Age=0", "hop2=; Domain=example.test; Path=/; Max-Age=0; Secure"],
         });
-        res.end(`<title>Returning user</title>
+        res.end(`<title>Sign-in required</title>
+          <script>
+            if (location.hash === ${JSON.stringify(surveyRoute)} &&
+                localStorage.getItem("device") === "fixture-browser" && sessionStorage.getItem("session") === "fixture-rotated")
+              document.title = "Returning user";
+            localStorage.clear();
+            sessionStorage.removeItem("session");
+          </script>
           <link rel="stylesheet" href="https://assets.example.test/sign-in.css">
           <script>
             document.cookie = "js_ok=; Path=/; Max-Age=0";
-            fetch("https://assets.example.test/data", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"});
+            const token = new URL(location.href).searchParams.get("loginToken");
+            const pending = fetch("https://auth.example.org/data", {method: "POST",
+              headers: {"Content-Type": "application/json"}, body: JSON.stringify({ token, route: location.hash })});
+            history.replaceState(null, "", location.pathname + location.hash);
+            pending.then(response => {
+              if (response.ok) document.body.textContent = "Survey ready";
+            });
           </script>`);
         return;
       }
@@ -233,6 +297,9 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
             <script>
               setTimeout(() => {
                 document.cookie = "js_ok=1; path=/";
+                localStorage.setItem("device", "fixture-browser");
+                sessionStorage.setItem("session", "fixture-original");
+                sessionStorage.setItem("session", "fixture-rotated");
                 window.location.replace("/app");
               }, 120);
             </script>
@@ -261,6 +328,8 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
             <h1>Gate 1 Synthetic Orders Portal</h1>
             <button id="inc" onclick="document.getElementById('out').textContent = 'clicked'">Run Action</button>
             <input id="q" aria-label="Filter" />
+            <textarea aria-label="Notes" oninput="document.getElementById('preview').textContent = this.value"></textarea>
+            <output id="preview"></output>
             <input id="pw" type="password" aria-label="Secret Password" />
             <input id="files" type="file" hidden multiple aria-label="Upload photos" />
             <button type="button" onclick="document.getElementById('files').click()">Choose photos</button>
@@ -290,6 +359,38 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
         res.end("<!doctype html><title>Help</title><main>Help portal</main>");
         return;
       }
+      if (urlPath === "/forward") {
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end(`<!doctype html><title>Redirecting</title><p>Redirecting...</p>
+          <script>setTimeout(() => location.replace("/interrupted?key=fixture-private"), 100)</script>`);
+        return;
+      }
+      if (urlPath === "/interrupted") {
+        interruptedReads++;
+        req.socket.destroy();
+        return;
+      }
+      if (urlPath === "/choices") {
+        // The dialog comes after both the old 512-control scan and the 16k text excerpt.
+        const links = Array.from({ length: 630 }, (_, i) =>
+          `<a href="#choice-${i}">Sample project selection number ${i}</a><br>`).join("");
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end(`<!doctype html><title>Sample choices</title>
+          <main>${links}</main>
+          <div hidden role="dialog"><button type="button">Hidden alternative</button></div>
+          <dialog id="review"><form action="/submit-choice" method="post">
+            <p>Send the selected answer to the organizer?</p>
+            <button type="submit">Send response</button>
+            <button type="button" onclick="this.closest('dialog').close()">Back to list</button>
+          </form></dialog>
+          <script>document.getElementById("review").showModal()</script>`);
+        return;
+      }
+      if (urlPath === "/submit-choice") {
+        submittedResponses++;
+        res.writeHead(204).end();
+        return;
+      }
       res.writeHead(404, { "content-type": "text/plain" });
       res.end("not found");
     });
@@ -314,12 +415,16 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
       assetRequests.push(req.url ?? "");
       if (req.url === "/data") {
         apiMethods.push(req.method ?? "");
+        if (req.method === "POST") req.on("data", chunk => { redeemed += chunk.toString(); });
         res.writeHead(204, {
           "access-control-allow-origin": "https://portal.example.test",
           "access-control-allow-headers": "content-type",
           "access-control-allow-methods": "POST",
         });
-        res.end();
+        // A slow authorization service must not expire the frame's request
+        // before Chromium can send the corresponding POST.
+        if (req.method === "OPTIONS") setTimeout(() => res.end(), 2700);
+        else req.on("end", () => res.end());
         return;
       }
       if (req.url === "/sign-in.css") {
@@ -354,14 +459,14 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
       dataDir: tmpDir,
       vault,
       browserHooks: {
-        // Rewrites only our two RFC 2606 synthetic test domains to loopback and delegates to the
+        // Rewrites only our RFC 2606 synthetic test domains to loopback and delegates to the
         // REAL dispatchBrowser -> REAL OS-sandboxed http-worker.mjs (not a fetch stub!).
         dispatchBrowser: async (dir, req, signal, authorize) => {
           const u = new URL(req.url);
           const targetPort =
             u.hostname === "portal.example.test"
               ? portalPort
-              : u.hostname === "assets.example.test"
+              : u.hostname === "assets.example.test" || u.hostname === "auth.example.org"
                 ? assetsPort
                 : null;
           assert.ok(targetPort !== null, `Unexpected upstream host in E2E test: ${u.hostname}`);
@@ -387,7 +492,7 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
     const { mountPluginRoutes } = await import("../server/core/plugins.ts");
     const { sessionRoutes } = await import("../server/routes/session.ts");
     const { skillRoutes } = await import("../server/routes/skills.ts");
-    const { LOCAL_USER, user } = await import("../server/store/db.ts");
+    const { LOCAL_USER, user, subscribe } = await import("../server/store/db.ts");
     const { settingsRoutes } = await import("../server/routes/settings.ts");
     const { storeChatFile } = await import("../server/store/chat-files.ts");
 
@@ -403,6 +508,9 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
 
     const launchKey = harness.broker.mintPairingToken();
     const paired = await pairTestBrowser(app, origin, launchKey);
+    const mutate = (path: string, body: Record<string, unknown>, method = "POST") => paired.request(path, {
+      method, headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
 
     // Enable Hosted Browser through the real plugin install route.
     const enableRes = await paired.request("/api/plugins/browser/install", { method: "POST" });
@@ -483,7 +591,7 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
     assert.ok(streamRes.body, "SSE stream response body must exist");
 
     const receivedStates: Array<{ mode: string; modeEpoch: number }> = [];
-    const receivedFrames: Array<{ seq: number; bytes: Buffer }> = [];
+    const receivedFrames: Array<{ seq: number; docEpoch: number; modeEpoch: number; bytes: Buffer }> = [];
     sseDone = (async () => {
       const reader = streamRes.body!.getReader();
       const decoder = new TextDecoder();
@@ -508,6 +616,8 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
                 } else if (ev === "frame" && typeof parsed.jpegBase64 === "string") {
                   receivedFrames.push({
                     seq: Number(parsed.seq) || 0,
+                    docEpoch: Number(parsed.docEpoch),
+                    modeEpoch: Number(parsed.modeEpoch),
                     bytes: Buffer.from(parsed.jpegBase64, "base64"),
                   });
                 }
@@ -581,9 +691,11 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
     const { changeBrowserSite } = await import("../server/store/browser-sites.ts");
     const chat = state.chats.find(c => c.id === ctx.chatId)!;
     chat.privateSources = ["attachment"];
-    const session = new RunSession(LOCAL_USER, chat, { provider: "openai", id: "gpt-5", name: "GPT-5" }, browserTools());
+    const startTurn = () => new RunSession(LOCAL_USER, chat, { provider: "openai", id: "gpt-5", name: "GPT-5" }, browserTools());
+    let session = startTurn();
     const textRef = /(@e\d+)\s+\[text\]\s+Filter/.exec(snapAfterClick.text)?.[1];
-    assert.ok(textRef);
+    const notesRef = /(@e\d+)\s+\[textbox\]\s+Notes/.exec(snapAfterClick.text)?.[1];
+    assert.ok(textRef && notesRef);
     const waitForCard = async (run = session) => {
       for (let i = 0; i < 100; i++) {
         const card = run.current.parts?.find(p => p.type === "approval" && p.status === "pending");
@@ -613,11 +725,63 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
       await changeBrowserSite(LOCAL_USER, grant, false);
       const revoked = session.callTool("revoked", "browser_type", { ref: textRef, text: "Fourth" });
       const prompt = await waitForCard();
+      assert.equal(prompt.browserChatTyping, true);
+      assert.equal(session.decide({ partId: prompt.id, decision: "deny", via: "click", browserChatTyping: true }), false);
       assert.ok(session.decide({ partId: prompt.id, decision: "deny", via: "click" }));
       assert.ok((await revoked).isError);
+      assert.ok(!chat.browserTypingAllowed);
+
+      const once = session.callTool("type-once", "browser_type", { ref: textRef, text: "One field" });
+      const single = await waitForCard();
+      assert.equal(single.browserChatTyping, true);
+      assert.equal(session.decide({ partId: single.id, decision: "approve", via: "voice", browserChatTyping: true }), false);
+      assert.ok(session.decide({ partId: single.id, decision: "approve", via: "click" }));
+      assert.equal((await once).isError, false);
+      assert.ok(!chat.browserTypingAllowed);
+
+      const allowChat = session.callTool("type-in-chat", "browser_type", { ref: textRef, text: "Garden" });
+      const offer = await waitForCard();
+      assert.equal(offer.browserChatTyping, true);
+      assert.ok(session.decide({ partId: offer.id, decision: "approve", via: "click", browserChatTyping: true }));
+      const allowed = await allowChat;
+      assert.equal(allowed.isError, false, allowed.text);
+      assert.equal(chat.browserTypingAllowed, true);
+      assert.deepEqual([...state.settings.browserSitePermissions ?? []], []);
+      assert.equal(browserBridge.getSnapshotForChat(ctx.chatId)?.sessionActions, false);
+
+      const typeNotes = async (id: string, text: string) => {
+        const result = await session.callTool(id, "browser_type", { ref: notesRef, text, clear: true }, AbortSignal.timeout(8000));
+        assert.equal(result.isError, false, result.text);
+        assert.ok(!session.current.parts?.some(part => part.type === "approval" && part.status === "pending"));
+      };
+      await typeNotes("type-other-field", "First line\nSecond line");
+      session.stop();
+      session = startTurn();
+      await typeNotes("type-next-turn", "Notes from the next turn");
+      for (const args of [{ text: "Routine", pressEnter: true }, { text: "Bearer synthetic-browser-credential-example" }]) {
+        const restricted = session.callTool(args.pressEnter ? "enter" : "sensitive", "browser_type", { ref: textRef, ...args });
+        const review = await waitForCard();
+        assert.ok(!review.browserChatTyping && !review.canAlways);
+        assert.equal(session.decide({ partId: review.id, decision: "approve", via: "click", browserChatTyping: true }), false);
+        assert.ok(session.decide({ partId: review.id, decision: "deny", via: "click" }));
+        assert.ok((await restricted).isError);
+      }
+
+      let revokedInChat = false;
+      const unsubscribe = subscribe(LOCAL_USER, event => {
+        if (event.type === "chat.upsert" && event.chat.id === ctx.chatId && !event.chat.browserTypingAllowed) revokedInChat = true;
+      });
+      try {
+        const response = await mutate("/api/settings/browser-chat-typing", { chatId: ctx.chatId, enabled: false }, "PATCH");
+        assert.equal(response.status, 200);
+        assert.ok(revokedInChat && !chat.browserTypingAllowed);
+      } finally {
+        unsubscribe();
+      }
 
       const temporary = session.callTool("session-typing", "browser_type", { ref: textRef, text: "Temporary" });
       const offered = await waitForCard();
+      assert.equal(offered.browserChatTyping, true, "Revoking typing in the chat must restore ordinary field review");
       assert.deepEqual(offered.browserSession, { scopeId, origin: grant.origin, revision: 0, actions: true });
       const decision = { partId: offered.id, decision: "approve" as const, browserSession: { actions: true as const } };
       assert.equal(session.decide({ ...decision, via: "voice" }), false);
@@ -659,6 +823,7 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
     }
     const attached = await toolMap.get("browser_snapshot")!.run({}, ctx);
     assert.match(attached.text, /first.jpg, second.png/);
+    assert.match(attached.text, /Notes from the next turn/);
     for (let i = 0; i < 100 && !received.length; i++) await new Promise(r => setTimeout(r, 100));
     assert.ok(received[0]! > 5000000, "the multipart POST must reach the server");
     const choose = /(@e\d+)\s+\[button\]\s+Choose photos/.exec(attached.text)?.[1];
@@ -673,7 +838,7 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ scopeId, ...body }),
       });
       assert.equal(response.status, 200);
-      return await response.json() as { docEpoch: number; modeEpoch: number; accepted?: boolean };
+      return await response.json() as { docEpoch: number; modeEpoch: number; mode: string; accepted?: boolean };
     };
     const site = "https://portal.example.test";
     await post("session-permission", { kind: "actions", enabled: false, origin: "", revision: 1 });
@@ -708,9 +873,6 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
     const manual = await post("takeover", { mode: "takeover" });
     const cookiePath = "/api/settings/browser-cookies";
     const loginPath = "/api/settings/browser-logins";
-    const mutate = (path: string, body: Record<string, unknown>, method = "POST") => paired.request(path, {
-      method, headers: { "content-type": "application/json" }, body: JSON.stringify(body),
-    });
     assert.deepEqual(await (await paired.request(cookiePath)).json(), { sites: ["example.test"], scopeId });
     assert.equal((await mutate(cookiePath, { action: "clear", site: null })).status, 400);
     const login = { action: "save", origin: site, username: "test-user", password: "test-login-1" };
@@ -755,7 +917,72 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
     assert.equal(forward.currentUrl, help.currentUrl);
     const refreshed = await go("reload", forward.docEpoch, "https://unapproved.example.test/");
     assert.equal(refreshed.currentUrl, help.currentUrl);
+    // App switches can leave a perfectly live stream with no painted canvas.
+    // A signed heartbeat requests a new screenshot while the page stays paused.
+    const paused = await post("heartbeat", { visible: false });
+    const restored = await post("heartbeat", { visible: true, requestFrame: true });
+    assert.equal(restored.mode, "paused");
+    assert.equal(restored.modeEpoch, paused.modeEpoch);
+    assert.equal(restored.docEpoch, refreshed.docEpoch);
+    const repainted = () => receivedFrames.some(frame => frame.modeEpoch === paused.modeEpoch &&
+      frame.docEpoch === refreshed.docEpoch && frame.bytes[0] === 0xff && frame.bytes[1] === 0xd8);
+    for (let i = 0; i < 100 && !repainted(); i++) await new Promise(r => setTimeout(r, 50));
+    assert.ok(repainted(), "a paused static page needs a JPEG for its current document and mode");
     await post("takeover", { mode: "agent" });
+
+    // Report the final document's failure even if the original navigation
+    // succeeded. Do not expose the private path or replay the entire chain.
+    const interrupted = await toolMap.get("browser_open")!.run({ url: site + "/forward" }, ctx);
+    assert.equal(interrupted.isError, true);
+    assert.match(interrupted.text, /HTTP 502/);
+    assert.doesNotMatch(interrupted.text, /fixture-private|interrupted|Opened/);
+    assert.equal(interruptedReads, 3);
+
+    // A confirmation at the end of a long page must be readable and reviewable
+    // without scrolling, clicking a background link, or submitting the form.
+    await toolMap.get("browser_open")!.run({ url: site + "/choices" }, ctx);
+    const inspect = toolMap.get("browser_snapshot")!;
+    const click = toolMap.get("browser_click")!;
+    const dialog = await inspect.run({ includeScreenshot: true }, ctx);
+    assert.match(dialog.text, /Dialog text:\s*Send the selected answer to the organizer\?/);
+    assert.match(dialog.text, /Interactive elements:\s*@e\d+ \[button\] Send response/);
+    assert.doesNotMatch(dialog.text, /Hidden alternative/);
+    const screenshot = dialog.images?.[0];
+    assert.ok(screenshot && screenshot.mimeType === "image/jpeg");
+    assert.equal(Buffer.from(screenshot.data, "base64").readUInt16BE(), 0xffd8);
+    const send = /(@e\d+) \[button\] Send response.*dialog/i.exec(dialog.text)?.[1];
+    const dismiss = /(@e\d+) \[button\] Back to list.*dialog/i.exec(dialog.text)?.[1];
+    assert.ok(send && dismiss);
+    const reviewRun = new RunSession(LOCAL_USER, chat, { provider: "openai", id: "gpt-5", name: "GPT-5" }, browserTools());
+    try {
+      const pending = reviewRun.callTool("send-choice", "browser_click", { ref: send });
+      const card = await waitForCard(reviewRun);
+      assert.match(JSON.stringify(card.fields), /Send response/);
+      assert.ok(!card.canAlways);
+      assert.ok(reviewRun.decide({ partId: card.id, decision: "deny", via: "click" }));
+      assert.ok((await pending).isError);
+    } finally {
+      reviewRun.stop();
+    }
+    assert.equal(click.review!({ ref: dismiss }, ctx).outcome, "allow");
+    await click.run({ ref: dismiss }, ctx);
+    const firstPage = await inspect.run({}, ctx);
+    assert.doesNotMatch(firstPage.text, /Send the selected answer|Send response|Back to list|Hidden alternative/);
+    assert.match(firstPage.text, /nextOffset: 120\b/);
+    assert.equal(firstPage.text.match(/@e\d+ \[link\]/g)?.length, 120);
+    assert.equal(click.review!({ ref: send }, ctx).outcome, "refuse");
+    const lastPage = await inspect.run({ offset: 600 }, ctx);
+    assert.doesNotMatch(lastPage.text, /nextOffset/);
+    assert.equal(lastPage.text.match(/@e\d+ \[link\]/g)?.length, 30);
+    const previous = /(@e\d+) \[link\] Sample project selection number 600\b/.exec(lastPage.text)?.[1];
+    assert.ok(previous);
+    assert.match(lastPage.text, /\[link\] Sample project selection number 629\b/);
+    const filtered = await inspect.run({ query: "NUMBER 629" }, ctx);
+    assert.equal(filtered.text.match(/@e\d+ \[link\]/g)?.length, 1);
+    assert.match(filtered.text, /\[link\] Sample project selection number 629\b/);
+    assert.equal(click.review!({ ref: previous }, ctx).outcome, "refuse");
+    await assert.rejects(async () => click.run({ ref: previous }, ctx), /invalidated|stale|fresh browser_snapshot/i);
+    assert.equal(submittedResponses, 0);
 
     // 7. Connector redirect must remain hard-denied in broker egress.
     await Promise.resolve(
@@ -849,30 +1076,54 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
     // No trip through /start. The very first request from a new VM needs
     // the old session, persistent and JS cookies, even after deleting the password.
     assert.deepEqual(await (await paired.request(cookiePath)).json(), { sites: ["example.test"], scopeId: null });
+    assert.deepEqual(vault.readBlob("hosted-browser:storage:v1"), [{
+      origin: site, local: [["device", "fixture-browser"]], session: [["session", "fixture-rotated"]],
+    }]);
     assetRequests.length = 0;
     const returning = new RunSession(LOCAL_USER, chat, { provider: "openai", id: "gpt-5", name: "GPT-5" }, browserTools());
-    const open = returning.callTool("return", "browser_open", { url: site + "/return" });
+    const signIn = site + "/return?loginToken=" + loginToken + surveyRoute;
+    returning.recordUserRequest("Open [" + signIn + "](" + signIn.replace("&", "\\&") + ")");
+    const open = returning.callTool("return", "browser_open", { url: "@prompt:1" });
     const consent = await waitForCard(returning);
     assert.deepEqual(consent.browserSession, { scopeId: null, origin: site, revision: 0, actions: true, resources: true });
-    assert.ok(returning.decide({ partId: consent.id, decision: "approve", browserSession: { resources: true }, via: "click" }));
+    const choice = { partId: consent.id, decision: "approve" as const, rememberBrowserResources: true as const };
+    assert.equal(returning.decide({ ...choice, via: "click" }), false);
+    assert.equal(returning.decide({ ...choice, browserSession: { resources: true }, via: "voice" }), false);
+    assert.ok(returning.decide({ ...choice, browserSession: { resources: true }, via: "click" }));
     const returned = await open;
-    returning.stop();
     assert.equal(returned.isError, false, returned.text);
     const reopened = browserBridge.getSnapshotForChat(ctx.chatId)!;
     assert.deepEqual(reopened.resourceOrigins, [site]);
     assert.equal(reopened.sessionActions, false);
     assert.ok(!reopened.approvedOrigins.includes(revoke.origin));
     assert.ok(assetRequests.includes("/sign-in.css"), "Approved parent should load its stylesheet on first navigation");
-    for (let i = 0; i < 50 && apiMethods.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(signInRequest, "/return?loginToken=" + loginToken);
+    assert.equal(reopened.currentUrl, site + "/return" + surveyRoute);
+    assert.ok(!returned.text.includes(loginToken));
+    for (let i = 0; i < 150 && !redeemed; i++) await new Promise(resolve => setTimeout(resolve, 50));
     assert.deepEqual(apiMethods, ["OPTIONS", "POST"]);
-    assert.ok(!reopened.blockedOrigins.some(b => b.origin === revoke.origin));
+    assert.deepEqual(JSON.parse(redeemed), { token: loginToken, route: surveyRoute });
+    // The test server sees the POST before the isolated worker has returned
+    // the response to Chromium. Wait for the site's acknowledgement too.
+    let ready = await returning.callTool("survey", "browser_snapshot", {});
+    for (let i = 0; i < 12 && !ready.text.includes("Survey ready") && !ready.isError; i++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      ready = await returning.callTool("survey-" + i, "browser_snapshot", {});
+    }
+    assert.match(ready.text, /Survey ready/);
+    const afterSignIn = browserBridge.getSnapshotForChat(ctx.chatId)!;
+    assert.deepEqual(afterSignIn.blockedOrigins, []);
+    assert.ok(!afterSignIn.approvedOrigins.includes("https://auth.example.org"));
+    returning.stop();
     const resources = { origin: site, permission: "resources" };
+    assert.deepEqual([...state.settings.browserSitePermissions ?? []], [resources], "Remembering page resources leaves site access separate");
     assert.equal((await mutate("/api/settings/browser-sites", { ...resources, enabled: true }, "PATCH")).status, 200);
     assert.deepEqual([...state.settings.browserSitePermissions ?? []], [resources]);
     assert.equal((await mutate("/api/settings/browser-sites", { ...resources, enabled: false }, "PATCH")).status, 200);
     const disabled = await (await paired.request("/api/plugins/browser/status")).json() as { active: { resourceOrigins: string[] } };
     assert.deepEqual(disabled.active.resourceOrigins, []);
     assert.match(returned.text, /Returning user/);
+    assert.doesNotMatch(returned.text, /fixture-browser|fixture-rotated/);
     for (const proof of ["hop1=ok", "hop2=ok", "js_ok=1"]) {
       assert.ok(returnCookie.includes(proof), "missing restored cookie");
       assert.ok(!JSON.stringify(returned).includes(proof));

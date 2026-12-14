@@ -257,7 +257,7 @@ export class BrowserGuestInstaller {
     return this.getImageStatusImpl(this.dataDir);
   }
 
-  requireReady(): void {
+  requireReady(): BrowserImageStatus {
     if (this.isInstalling()) {
       const inst = this.getStatus();
       throw new Error(`Hosted Browser VM is installing in the background (${inst.percent}% — ${inst.detail}). Try again once ready.`);
@@ -270,6 +270,7 @@ export class BrowserGuestInstaller {
       }
       throw new Error(img.reason || "Hosted Browser VM is not ready.");
     }
+    return img;
   }
 
   isInstalling(): boolean {
@@ -280,9 +281,9 @@ export class BrowserGuestInstaller {
     );
   }
 
-  getStatus(): BrowserInstallStatus {
+  getStatus(image?: BrowserImageStatus): BrowserInstallStatus {
     if (this.isInstalling()) return { ...this.statusState };
-    const img = this.imageStatus();
+    const img = image ?? this.imageStatus();
     if (img.ready) {
       return {
         state: "ready",
@@ -464,8 +465,9 @@ export class BrowserGuestInstaller {
     let workDir: string | null = null;
     try {
       if (process.platform === "win32") withoutEngine("browser-build", "The Hosted Browser image installer");
-      const childWorkRoot = brokerDirectory(path.join(fs.realpathSync(this.dataDir), "child-work"));
-      workDir = fs.mkdtempSync(path.join(childWorkRoot, "browser-install-"));
+      // Public image assets only. Keep them on the destination filesystem for atomic publication.
+      const guestParent = brokerDirectory(path.join(fs.realpathSync(this.dataDir), "browser-guest"));
+      workDir = fs.mkdtempSync(path.join(guestParent, "browser-install-"));
       const outDir = path.join(workDir, "out");
       fs.mkdirSync(outDir, { recursive: true });
 
@@ -487,7 +489,6 @@ export class BrowserGuestInstaller {
       const verified = this.verifyImageBundleImpl(outDir);
 
       // Atomically install into `<DATA_DIR>/browser-guest/<platform>-<arch>`.
-      const guestParent = brokerDirectory(path.join(fs.realpathSync(this.dataDir), "browser-guest"));
       const target = path.join(guestParent, platformKey);
       const previous = path.join(guestParent, `.${platformKey}.previous-${Date.now()}`);
       if (fs.existsSync(target)) fs.renameSync(target, previous);

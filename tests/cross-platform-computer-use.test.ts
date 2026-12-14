@@ -31,6 +31,7 @@ import { DesktopAuthority, DesktopEscapeMonitor } from "../server/broker/desktop
 import { inventoryError } from "../server/broker/desktop-inventory.ts";
 import { HostPermissions, hostPromptCommand } from "../server/broker/host-permissions.ts";
 import { detectLinuxDesktopSession, resolveInstalledLinuxApp } from "../server/broker/linux-desktop.ts";
+import { windowsKeyringDriver } from "../server/store/keyring/windows.ts";
 import { isLinuxBrowserClass, LinuxWindowOpacityController } from "../server/broker/linux-window-opacity.ts";
 import {
   signWinHostEvent,
@@ -198,6 +199,64 @@ test("WinHostBridge authenticates RPCs, delivers hardware_escape and fastforward
   assert.equal(monitor.ready, false);
   await assert.rejects(() => bridge.confirm("after close", "Unswitch"), /not connected/i);
   assert.equal(receivedOps.length, 8);
+});
+
+test("Windows storage RPCs require authenticated, well-formed device keys and full recovery confirmation", async (t) => {
+  const secret = "ab".repeat(32);
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const bridge = new WinHostBridge({ secret, input, output });
+  t.after(() => bridge.close());
+  const slot = "cd".repeat(16);
+  const key = "12".repeat(32);
+  const code = "ef".repeat(32);
+  const requests: WinHostRequestFrame[] = [];
+  let response = { key, code };
+  output.on("data", (data: Buffer) => {
+    const frame = JSON.parse(data.toString().slice(WIN_HOST_PREFIX.length)) as WinHostRequestFrame;
+    assert.ok(verifyWinHostRequest(secret, frame));
+    requests.push(frame);
+    for (const signed of [false, true]) {
+      const body = JSON.stringify(signed ? response : { key: "ff".repeat(32), code: "ff".repeat(32) });
+      const mac = signed ? signWinHostReply(secret, frame.id, true, body) : "00".repeat(32);
+      input.write(JSON.stringify({ type: "reply", id: frame.id, ok: true, body, mac }) + "\n");
+    }
+  });
+  await assert.rejects(bridge.storageSlot("../" + slot, true), /Invalid/);
+  await assert.rejects(bridge.storageSlot(slot.toUpperCase(), true), /Invalid/);
+  await assert.rejects(bridge.storageRecovery(code.slice(2), 0), /Invalid/);
+  await assert.rejects(bridge.storageRecovery(null, -1), /Invalid/);
+  assert.equal(requests.length, 0);
+  const opened = await bridge.storageSlot(slot, false);
+  assert.equal(opened.key.toString("hex"), key);
+  assert.equal(opened.status.backend, "windows-dpapi");
+  assert.equal(await bridge.storageRecovery(code, 1234), code);
+  assert.equal(await bridge.storageRecovery(null, 0), code);
+  assert.deepEqual(requests.map(req => [req.op, JSON.parse(req.body)]), [
+    ["storage_slot", { slot, create: false }],
+    ["storage_recovery", { offer: code, bytes: 1234 }],
+    ["storage_recovery", { offer: null, bytes: 0 }],
+  ]);
+  response = { key: key.slice(1), code: key };
+  await assert.rejects(bridge.storageSlot(slot, true), /Invalid/);
+  await assert.rejects(bridge.storageRecovery(code, 0), /confirmation failed/);
+});
+
+test("Windows launcher and installers preserve device keys and the legacy key", () => {
+  const src = readWindowsLauncherSources(process.cwd())!.combined;
+  assert.doesNotMatch(src, /LoadOrCreateMasterKeyHex|WriteOwnerOnlyFileAtomic\(DpapiKeyFile|NoteLog\(e\.Data\)/);
+  assert.match(src, /LoadLegacyMasterKeyHex\(\)[^}]*ReadProtectedKey\(DpapiKeyFile, null\)/);
+  assert.match(src, /catch \(FileNotFoundException\) \{ return ""; \}/);
+  assert.match(src, /FileMode\.CreateNew,[\s\S]*BuildOwnerOnlyFileSecurity\(owner\)[\s\S]*file\.Flush\(true\)/);
+  assert.match(src, /ConstantTimeEquals\(key, saved\)/);
+  assert.match(src, /ConstantTimeEquals\(offer, code\)/);
+  assert.ok(src.indexOf('op == "storage_slot"') > src.indexOf("ConstantTimeEquals(mac, expected)"));
+  const installer = fs.readFileSync("install.ps1", "utf8");
+  assert.match(installer, /Test-ExistingWindowsKeys[\s\S]*storage-keys[\s\S]*--import Unswitch/);
+  assert.doesNotMatch(installer, /Remove-Item[^\n]*(?:\.vhdx|\.dpapi|storage-keys)/);
+  const wrapper = fs.readFileSync("packaging/windows/unswitch.ps1", "utf8");
+  assert.match(wrapper, /storage purge/);
+  assert.doesNotMatch(wrapper, /--unregister|Remove-Item -\w+ \$appData -Recurse/);
 });
 
 test("hostPromptCommand handles win32 native prompts and WSL missing-launcher guidance", () => {
@@ -496,7 +555,7 @@ test(
   }
 
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "usw-cs-bridge-e2e-"));
-  const appDataDir = path.join(tmpRoot, "appdata");
+  const appDataDir = path.join(tmpRoot, "Unswitch");
   const brokerDir = path.join(tmpRoot, "broker");
   fs.mkdirSync(appDataDir, { recursive: true });
   fs.mkdirSync(brokerDir, { recursive: true });
@@ -615,6 +674,35 @@ public static class BridgeHarness
     });
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   });
+
+  const slot = "cd".repeat(16);
+  const second = "ab".repeat(16);
+  const dir = path.join(appDataDir, "storage-keys");
+  const file = path.join(dir, slot + ".dpapi");
+  await assert.rejects(bridge.storageSlot(slot, false));
+  assert.equal(fs.existsSync(dir), false);
+  const created = await bridge.storageSlot(slot, true);
+  const initial = fs.readFileSync(file);
+  assert.equal(initial.includes(created.key.toString("hex")), false);
+  assert.deepEqual(await bridge.storageSlot(slot, false), created);
+  await assert.rejects(bridge.storageSlot(slot, true));
+  assert.deepEqual(fs.readFileSync(file), initial);
+  const old = process.env.LOCALAPPDATA;
+  try {
+    process.env.LOCALAPPDATA = tmpRoot;
+    const account = "device-" + slot;
+    const other = "device-" + second;
+    assert.deepEqual(windowsKeyringDriver.loadKey("", account, brokerDir), { status: "ok", key: created.key.toString("hex") });
+    assert.equal(windowsKeyringDriver.saveKey("", account, "aa".repeat(32), brokerDir, { overwrite: true }), false);
+    assert.equal(windowsKeyringDriver.saveKey("", other, "bb".repeat(32), brokerDir), true);
+    assert.equal((await bridge.storageSlot(second, false)).key.toString("hex"), "bb".repeat(32));
+    fs.writeFileSync(path.join(dir, second + ".dpapi"), initial);
+    await assert.rejects(bridge.storageSlot(second, false));
+    assert.deepEqual(fs.readFileSync(file), initial);
+  } finally {
+    if (old === undefined) delete process.env.LOCALAPPDATA;
+    else process.env.LOCALAPPDATA = old;
+  }
 
   const located = await bridge.locateAgentDesktop();
   assert.equal(await bridge.focusUnswitch(), true);

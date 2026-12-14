@@ -7,17 +7,15 @@ import { Hono } from "hono";
 import { MAX_EMAIL_ATTACHMENT_BYTES } from "../../shared/connector-files.ts";
 import { formatBytes, formatDuration } from "../../shared/format.ts";
 import type { BuiltInHarnessPlugin } from "../../server/core/plugins.ts";
-import { commitPluginSettings } from "../../server/core/plugins.ts";
 import { saveArtifact } from "../../server/core/tools.ts";
 import { BODY_CHARS, cut } from "../../server/connectors/review-card.ts";
 import { optionalJsonObject } from "../../server/routes/validation.ts";
 import { removeAllAudio, removeAudio } from "../../server/store/audio.ts";
-import { emit, LOCAL_USER, newId, user } from "../../server/store/db.ts";
+import { LOCAL_USER, newId } from "../../server/store/db.ts";
 import {
   clearElevenLabsCache,
-  elevenLabsEnrollment,
+  elevenLabsPluginDisclosure,
   hasElevenLabsKeyCached,
-  isElevenLabsDisclosureTrusted,
   syncElevenLabsStatusFromBroker,
   withElevenLabsEnrollment,
 } from "../../server/voice/elevenlabs.ts";
@@ -32,6 +30,7 @@ import {
   updateMusicSettings,
 } from "./settings.ts";
 
+const elevenLabs = elevenLabsPluginDisclosure("music");
 const quote = (s: string | undefined) => (s && s.trim() ? `“${s.trim()}”` : "");
 
 function missingKeyMessage(): string {
@@ -63,8 +62,7 @@ function buildElevenLabsCard(args: Record<string, unknown>, defaultLocale: strin
     title,
     prepared,
     card: {
-      kind: "share" as const,
-      app: "web" as const,
+      ...elevenLabs.card(),
       title: t("plugin.music.send"),
       fields: [
         { label: t("plugin.audio.destination"), value: "ElevenLabs (api.elevenlabs.io)" },
@@ -75,8 +73,6 @@ function buildElevenLabsCard(args: Record<string, unknown>, defaultLocale: strin
       body: cut(prepared.prompt, BODY_CHARS),
       details: prepared.prompt,
       partial: prepared.prompt.length > BODY_CHARS,
-      noAlways: false,
-      disclosureTrustTarget: { kind: "plugin" as const, pluginId: "music", label: "ElevenLabs" },
     },
   };
 }
@@ -93,30 +89,12 @@ export const musicPlugin: BuiltInHarnessPlugin = {
   formattingGuidance: () =>
     '- For original songs, musical summaries, or instrumental tracks, call load_skill("music") first for songwriting and copyright rules, then call create_music.',
 
-  disclosure: {
-    isTrusted: (state, reviewedTarget) => {
-      const bucket = state.pluginSettings.music;
-      const enrollment = reviewedTarget?.startsWith("elevenlabs:")
-        ? reviewedTarget.slice("elevenlabs:".length)
-        : undefined;
-      return isElevenLabsDisclosureTrusted(bucket, enrollment);
-    },
-    applyTrust: async (userId) => {
-      const enrollment = await elevenLabsEnrollment().catch(() => null);
-      if (!enrollment) return;
-      const bucket = user(userId).pluginSettings.music;
-      if (bucket?.disclosurePolicy === "trust" && bucket.disclosureTrustEnrollment === enrollment) return;
-      commitPluginSettings(userId, "music", {
-        disclosurePolicy: "trust",
-        disclosureTrustEnrollment: enrollment,
-      });
-      emit(userId, { type: "settings", settings: user(userId).settings });
-    },
-  },
+  disclosure: elevenLabs.hooks,
 
   tools: (pluginCtx) => [
     {
       name: "create_music",
+      app: "music",
       label: "Compose music",
       live: true,
       readsPrivateData: false,
@@ -148,7 +126,7 @@ export const musicPlugin: BuiltInHarnessPlugin = {
       }),
       running: (a) => `Composing ${quote(a.title) || "music"}`,
       dispatchPolicyKey: () => musicDispatchPolicy(pluginCtx),
-      targetIdentity: async () => "elevenlabs:" + ((await elevenLabsEnrollment()) ?? "missing"),
+      targetIdentity: elevenLabs.targetIdentity,
       outboundDisclosure: (a) => {
         let built: ReturnType<typeof buildElevenLabsCard>;
         try {
@@ -163,9 +141,7 @@ export const musicPlugin: BuiltInHarnessPlugin = {
         };
       },
       review: (a, ctx) => {
-        const liveEnrollment = ctx.reviewedTarget?.startsWith("elevenlabs:")
-          ? ctx.reviewedTarget.slice("elevenlabs:".length)
-          : undefined;
+        const liveEnrollment = elevenLabs.enrollmentFor(ctx.reviewedTarget);
         if (!liveEnrollment || liveEnrollment === "missing") {
           return { outcome: "refuse", reason: missingKeyMessage() };
         }
@@ -179,9 +155,7 @@ export const musicPlugin: BuiltInHarnessPlugin = {
         }
       },
       run: async (a, ctx, signal) => {
-        const enrollment = ctx.reviewedTarget?.startsWith("elevenlabs:")
-          ? ctx.reviewedTarget.slice("elevenlabs:".length)
-          : undefined;
+        const enrollment = elevenLabs.enrollmentFor(ctx.reviewedTarget);
         if (!enrollment || enrollment === "missing") {
           throw new Error(missingKeyMessage());
         }

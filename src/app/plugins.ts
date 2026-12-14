@@ -11,4 +11,5 @@ import "@plugins/telegram/client";
 import "@plugins/oura/client";
 import "@plugins/podcast/client";
 import "@plugins/standup/client";
+import "@plugins/uber/client";
 import "@plugins/visuals/client";

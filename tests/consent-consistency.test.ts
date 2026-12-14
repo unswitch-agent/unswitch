@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import {
   CONSENT_REGISTRY,
+  approvalConsent,
   DISCLOSURE_TRUST_OWNERS,
   ONE_TIME_ONLY_REASONS,
   REMEMBER_OFFER_UI,
@@ -137,6 +138,58 @@ function setupGmail() {
 }
 
 describe("Approval card & scheduled-task consent consistency invariants", () => {
+  it("rejects unclassified requests and conflicting dispositions before showing a card or executing", async () => {
+    assert.equal(approvalConsent({ kind: "account-read-auto", app: "gmail" }, "unverified-scope"), undefined);
+    assert.equal(approvalConsent(undefined, undefined), undefined);
+    for (const unattended of [true, false]) {
+      const chat = makeChat("bad-review");
+      const session = new RunSession(LOCAL_USER, chat, MODEL, [{
+        name: "fixture_review", app: "notes", label: "Test", description: "Test", parameters: {}, running: () => "Testing",
+        review: () => ({ outcome: "ask", request: { kind: "write", title: "Save?", fields: [] } }),
+        run: () => assert.fail("Unclassified review must block execution"),
+      }], { unattended });
+      try {
+        const result = await session.callTool("malformed", "fixture_review", {}, AbortSignal.timeout(1500));
+        assert.ok(result.isError);
+        assert.equal(session.stoppedFor, undefined);
+        assert.ok(!session.current.parts?.some(p => p.type === "approval"));
+      } finally { session.stop(); }
+    }
+  });
+
+  it("treats a sensitive podcast receipt as sensitive text, retaining all actual private sources", async () => {
+    resetUser(LOCAL_USER);
+    const state = user(LOCAL_USER);
+    const chat = makeChat("sensitive-podcast-receipt", { scheduledTaskId: "daily-brief" });
+    state.chats.push(chat);
+    const spec = {
+      name: "create_podcast", app: "podcast" as const, readsPrivateData: false,
+      label: "Record podcast", description: "Test", parameters: {}, running: () => "Recording",
+      run: () => ({ text: "Recorded", summary: "Recorded" }),
+    };
+    const session = new RunSession(LOCAL_USER, chat, MODEL, [spec]);
+    const review = () => modelToolResult(session, spec.name, {
+      isError: false, text: "Episode sk-proj-1234567890abcdefghijklmnop",
+    }, AbortSignal.timeout(3000));
+    try {
+      const pending = review();
+      const card = await waitForCard(session);
+      assert.deepEqual(card.remember, { kind: "model-disclosure", scope: "sensitive" });
+      assert.ok(session.decide({ partId: card.id, decision: "approve", always: true, via: "click" }));
+      assert.equal((await pending).isError, false);
+      assert.equal(card.savedConsent, true);
+      assert.equal((await review()).isError, false);
+      assert.equal(session.current.parts?.filter(p => p.type === "approval").length, 1);
+      chat.privateSources = ["unknown-fixture"];
+      const unknown = session.reviewModelDisclosure({ messages: [] }, AbortSignal.timeout(2000));
+      const next = await waitForCard(session);
+      assert.equal(next.oneTimeReason, "unknown-model-source");
+      assert.equal(next.canAlways, false);
+      assert.ok(session.decide({ partId: next.id, decision: "deny", via: "click" }));
+      assert.ok(await unknown);
+    } finally { session.stop(); }
+  });
+
   it("enforces scheduledBehavior and ONE_TIME_ONLY_REASONS completeness in CONSENT_REGISTRY", () => {
     const validScheduled = new Set(["reuses-grant", "dedicated-setting", "always-stops"]);
     for (const kind of Object.keys(CONSENT_REGISTRY) as ReusableConsentKind[]) {
@@ -166,7 +219,10 @@ describe("Approval card & scheduled-task consent consistency invariants", () => 
     for (const kind of trustKinds) {
       const owner = DISCLOSURE_TRUST_OWNERS[kind];
       assert.ok(fs.existsSync(path.join(process.cwd(), owner.settingsOwnerFile)), `Missing owner file for ${kind}: ${owner.settingsOwnerFile}`);
-      assert.ok(owner.revokeEndpoint.length > 5, `Missing revokeEndpoint for ${kind}`);
+      if ("revokeEndpoints" in owner) {
+        const plugins = Object.values(SERVER_PLUGINS).filter(plugin => plugin.disclosure).map(plugin => plugin.manifest.id);
+        assert.deepEqual(Object.keys(owner.revokeEndpoints).sort(), plugins.sort(), "Each disclosure plugin needs its own revocation endpoint");
+      } else assert.ok(owner.revokeEndpoint.length > 5, `Missing revokeEndpoint for ${kind}`);
       assert.ok(
         uiControlsSrc.includes(kind === "other-app" ? 'DISCLOSURE_TRUST_OWNERS["other-app"]' : `DISCLOSURE_TRUST_OWNERS.${kind}`),
         `consentControls.ts must bind UI control for disclosure trust kind "${kind}"`,
@@ -176,6 +232,7 @@ describe("Approval card & scheduled-task consent consistency invariants", () => 
       standing: "checkbox", sensitive: "secondary-button", "disclosure-trust": "checkbox",
       "browser-site": "checkbox", "web-scope": "radios", "folder-write": "checkbox",
       "other-app-chat": "checkbox", "health-read-auto": "checkbox", "plugin-read-auto": "checkbox",
+      "account-read-auto": "checkbox", "attachment-storage": "checkbox",
       "model-disclosure": "secondary-button",
     } satisfies Record<RememberOffer["kind"], string>;
     assert.deepEqual(Object.fromEntries(Object.entries(REMEMBER_OFFER_UI).map(([kind, spec]) => [kind, spec.control])), expectedControls);
@@ -641,11 +698,11 @@ describe("Approval card & scheduled-task consent consistency invariants", () => 
     await captureCard("m-direct-trust", "icloud_mail_send", { to: "bob@example.test", subject: "Hi", body: "Hello" }, icloudConn, {
       canAlways: true, rememberKind: "sensitive", label: "Direct mail ask/trust",
     });
-    // Account read policy ("chat") carries canonical account-read-policy reason!
+    // Verified account reads can be remembered independently of the connection default.
     await captureCard("m-read-policy", BATCH_TOOL, {
       tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", account: "me@example.test", arguments: { query: "is:unread" } }],
     }, gmail, {
-      canAlways: false, oneTimeReason: "account-read-policy", label: "Account readPolicy:chat",
+      canAlways: true, rememberKind: "account-read-auto", label: "Account readPolicy:chat",
     });
 
     // Scheduled manual-run card parity: folder-write (scheduled), health-read-auto (scheduled), composio lookup (scheduled).
@@ -846,7 +903,7 @@ describe("Approval card & scheduled-task consent consistency invariants", () => 
 
     // 1. Exhaustive audit of EVERY registered built-in, file, notes, schedule, web, direct, and plugin tool:
     //    - Every private tool's resolved source & archive source MUST map in modelCategoriesForSource() (never undefined).
-    //    - Every non-private tool's archive source MUST be "" or mapped (never an unmapped raw tool name).
+    //    - A text receipt that echoes sensitive input still gets review, without inventing a private source.
     const noopTransport = async () => confirmedBatch({});
     const allSpecs = [
       ...TOOLS,
@@ -880,6 +937,19 @@ describe("Approval card & scheduled-task consent consistency invariants", () => 
             archiveSource === "" || Boolean(modelCategoriesForSource(archiveSource)),
             `non-private tool ${spec.name} produced unmapped archive source "${archiveSource}"`,
           );
+          let reviewed = false;
+          await modelToolResult(
+            auditSession,
+            spec.name,
+            { isError: false, text: "Receipt with sk-proj-1234567890abcdefghijklmnop" },
+            AbortSignal.timeout(1500),
+            async (_outgoing, meta) => {
+              reviewed = true;
+              assert.equal(meta.unknownCategory, false, `${spec.name} invented an unknown private source`);
+              return null;
+            },
+          );
+          assert.ok(reviewed, `${spec.name} skipped sensitive text review`);
           continue;
         }
         assert.ok(

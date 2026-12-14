@@ -6,6 +6,10 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { DATA_DIR, newId } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
+import { isSealed } from "../store/sealed.ts";
+import { archiveCatalog, archivedRecords, removeArchivedChat, storeArchiveEntry, type ArchivedEntrySummary } from "../store/sealed-archive.ts";
+
+export type { ArchivedEntrySummary };
 
 export const ARCHIVE_THRESHOLD_CHARS = 8_000;
 const PREVIEW_HEAD_CHARS = 1_400;
@@ -29,15 +33,6 @@ interface SqliteDatabase {
 }
 
 type SqliteConstructor = new (path: string) => SqliteDatabase;
-
-export interface ArchivedEntrySummary {
-  id: string;
-  toolName: string;
-  source: string;
-  charCount: number;
-  chunkCount: number;
-  createdAt: number;
-}
 
 export interface ArchivedSearchMatch {
   entryId: string;
@@ -104,10 +99,11 @@ function openSqliteHandle(dbPath: string): SqliteDatabase | null {
   return null;
 }
 
-function ensureArchiveDb(): SqliteDatabase | null {
+function ensureArchiveDb(chatId: string): SqliteDatabase | null {
   const dir = archiveDir();
-  const path = dbFilePath();
-  if (dbHandle && dbHandlePath === path && existsSync(path)) return dbHandle;
+  const sealed = isSealed();
+  const path = sealed ? ":memory:" : dbFilePath();
+  if (!sealed && dbHandle && dbHandlePath === path && existsSync(path)) return dbHandle;
   if (dbHandle) {
     try {
       dbHandle.close();
@@ -118,7 +114,7 @@ function ensureArchiveDb(): SqliteDatabase | null {
     dbHandlePath = null;
   }
   try {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (!sealed) mkdirSync(dir, { recursive: true, mode: 0o700 });
   } catch {
     return null;
   }
@@ -126,7 +122,8 @@ function ensureArchiveDb(): SqliteDatabase | null {
   if (!db) return null;
   try {
     db.exec(`
-      PRAGMA journal_mode = WAL;
+      PRAGMA temp_store = MEMORY;
+      PRAGMA journal_mode = ${sealed ? "MEMORY" : "WAL"};
       PRAGMA synchronous = NORMAL;
       CREATE TABLE IF NOT EXISTS entries (
         id TEXT PRIMARY KEY,
@@ -146,6 +143,19 @@ function ensureArchiveDb(): SqliteDatabase | null {
         tokenize='porter unicode61'
       );
     `);
+    if (sealed) {
+      // Load one chat, on demand. There is never a plaintext SQLite main file,
+      // index, journal or WAL. The encrypted entries remain authoritative.
+      withTransaction(db, () => {
+        const insertEntry = db.prepare("INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?, ?)");
+        const insertChunk = db.prepare("INSERT INTO chunks_fts (entry_id, chat_id, chunk_index, content) VALUES (?, ?, ?, ?)");
+        for (const { meta, chunks } of archivedRecords(DATA_DIR, chatId)) {
+          insertEntry.run(meta.id, chatId, meta.toolName, meta.source, meta.charCount, meta.chunkCount, meta.createdAt);
+          chunks.forEach((text, index) => insertChunk.run(meta.id, chatId, index, text));
+        }
+      });
+      return db;
+    }
     lockArchiveFiles(dir, path);
     dbHandle = db;
     dbHandlePath = path;
@@ -217,7 +227,12 @@ export function archiveToolOutput(opts: {
   const chunkCount = chunks.length;
   const preview = buildArchivePreview(id, opts.toolName, opts.text);
 
-  const db = ensureArchiveDb();
+  if (isSealed()) {
+    const meta = { id, toolName: opts.toolName, source, charCount, chunkCount, createdAt };
+    storeArchiveEntry(DATA_DIR, opts.chatId, meta, chunks, MAX_ENTRIES_PER_CHAT);
+    return { id, charCount, chunkCount, preview };
+  }
+  const db = ensureArchiveDb(opts.chatId);
   if (db) {
     try {
       withTransaction(db, () => {
@@ -290,7 +305,7 @@ export function searchArchivedOutputs(opts: {
   const query = typeof opts.query === "string" ? opts.query.trim() : "";
   const id = typeof opts.id === "string" && opts.id.trim() ? opts.id.trim() : undefined;
 
-  const db = ensureArchiveDb();
+  const db = ensureArchiveDb(opts.chatId);
   if (db) {
     try {
       const countRow = db.prepare("SELECT COUNT(*) AS count FROM entries WHERE chat_id = ?").get(opts.chatId);
@@ -377,10 +392,12 @@ export function searchArchivedOutputs(opts: {
       return { matches: capSearchMatches(matches), totalEntries };
     } catch (err) {
       console.warn("[context-archive] FTS5 search failed:", scrubLogMessage(err));
+    } finally {
+      if (isSealed()) db.close();
     }
   }
 
-  const entries = memoryFallback.get(opts.chatId) ?? [];
+  const entries = isSealed() ? [...archivedRecords(DATA_DIR, opts.chatId)] : memoryFallback.get(opts.chatId) ?? [];
   const totalEntries = entries.length;
   const scoped = id ? entries.filter((e) => e.meta.id === id) : entries;
   if (!query && id) {
@@ -426,7 +443,8 @@ export function searchArchivedOutputs(opts: {
 }
 
 export function listArchivedEntries(chatId: string): ArchivedEntrySummary[] {
-  const db = ensureArchiveDb();
+  if (isSealed()) return archiveCatalog(DATA_DIR, chatId).reverse().slice(0, 50);
+  const db = ensureArchiveDb(chatId);
   if (db) {
     try {
       const rows = db
@@ -450,9 +468,10 @@ export function listArchivedEntries(chatId: string): ArchivedEntrySummary[] {
 }
 
 export function deleteArchivedChat(chatId: string): void {
+  if (isSealed()) return removeArchivedChat(DATA_DIR, chatId);
   // Absence is fine. A read error or an existing archive we cannot open is not.
   if (statSync(dbFilePath(), { throwIfNoEntry: false })) {
-    const db = ensureArchiveDb();
+    const db = ensureArchiveDb(chatId);
     if (!db) throw new Error("Could not open archived tool results for deletion.");
     withTransaction(db, () => {
       db.prepare("DELETE FROM chunks_fts WHERE chat_id = ?").run(chatId);

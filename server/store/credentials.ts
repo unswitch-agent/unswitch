@@ -1,4 +1,5 @@
 import { commitPermissionChange } from "../security/permission-change.ts";
+import { readBrokerRecord, writeBrokerRecord } from "./broker-records.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHmac, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
@@ -95,6 +96,7 @@ export class EncryptedVaultStore implements CredentialStore {
   constructor(
     private readonly dataDir = DATA_DIR,
     private readonly keyringOptions?: Parameters<typeof resolveMasterKey>[1],
+    private readonly profileKey?: ReturnType<typeof resolveMasterKey>,
   ) {
     this.removalsFile = vaultFile(dataDir, "pending-removals.json");
     this.vaultFile = vaultFile(dataDir, "vault.enc");
@@ -112,12 +114,13 @@ export class EncryptedVaultStore implements CredentialStore {
       const vaultExists = existsSync(this.vaultFile);
       try {
         recoverPermissionFile(this.vaultFile);
-        const resolved = resolveMasterKey(this.dataDir, this.keyringOptions);
+        const resolved = this.profileKey ?? resolveMasterKey(this.dataDir, this.keyringOptions);
+        if (this.profileKey && !existsSync(this.vaultFile)) throw new Error("The credential vault is missing.");
         this.masterKey = resolved.key;
         this.status = resolved.status;
         this.load(resolved.key);
         if (!this.vaultLocked && existsSync(this.removalsFile)) {
-          const pending = JSON.parse(readFileSync(this.removalsFile, "utf8"));
+          const pending = JSON.parse(readBrokerRecord(this.removalsFile));
           for (const kind of ["credentials", "blobs"] as const) {
             if (!Array.isArray(pending[kind]) || pending[kind].some((id: unknown) => typeof id !== "string"))
               throw new Error("Invalid pending credential removal record.");
@@ -423,7 +426,7 @@ export class EncryptedVaultStore implements CredentialStore {
 
   private commitRemovals(key: Buffer) {
     if (!this.removals.credentials.size && !this.removals.blobs.size && !this.rowRemovals.size && !this.removeOuraTokens) return;
-    writePrivate(this.removalsFile, JSON.stringify({ credentials: [...this.removals.credentials], blobs: [...this.removals.blobs],
+    writeBrokerRecord(this.removalsFile, JSON.stringify({ credentials: [...this.removals.credentials], blobs: [...this.removals.blobs],
       directAccounts: [...this.rowRemovals.get(DIRECT_VAULT_KEY) ?? []], browserSessions: [...this.rowRemovals.get(BROWSER_SESSIONS_KEY) ?? []], ouraTokens: this.removeOuraTokens }));
     this.finishRemovals(key);
   }

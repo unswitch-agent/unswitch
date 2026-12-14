@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { PLUGIN_READ_POLICIES, type PluginReadPolicyKey, type ReadPolicyPlugin } from "../../shared/consent-registry.ts";
+import { CHAT_READ_PLUGINS, PLUGIN_READ_POLICIES, type ChatReadPlugin, type PluginReadPolicyKey, type ReadPolicyPlugin } from "../../shared/consent-registry.ts";
 import { translator } from "../../shared/messages.ts";
 import type { ReadPolicy } from "../../shared/types/connections.ts";
 import { commitPluginSettings, extensionEnrollment, publishExtensions } from "../core/plugins.ts";
@@ -7,9 +7,7 @@ import type { ApprovalRequest, Review, ToolContext } from "../core/tools.ts";
 import { user } from "../store/db.ts";
 import { commitPermission } from "../store/permission-commit.ts";
 
-const labels = { signal: "Signal", telegram: "Telegram", openbudget: "OpenBudget" } as const;
-const messagingPlugins = ["signal", "telegram"] as const;
-type MessagingPlugin = (typeof messagingPlugins)[number];
+const labels = { signal: "Signal", telegram: "Telegram", uber: "Uber", openbudget: "OpenBudget" } as const satisfies Record<ReadPolicyPlugin, string>;
 
 // An open Settings panel can outlive the device or account it displayed. Rotate
 // its opaque version on every permission change, account replacement or restart.
@@ -33,9 +31,10 @@ export function matchesReadVersion(uid: string, id: ReadPolicyPlugin, policy: Re
 
 // A new account, collection period or linked device cannot inherit a saved choice.
 // OpenBudget already binds both scopes to its verified vault enrollment.
-function messagingIdentity(uid: string, id: MessagingPlugin) {
+function chatReadIdentity(uid: string, id: ChatReadPlugin) {
   const s = user(uid).pluginSettings[id];
-  if (id === "signal") {
+  if (id === "uber" && (typeof s?.enrollment !== "string" || !s.enrollment)) return undefined;
+  if (id === "signal" || id === "uber") {
     if (typeof s?.accountId === "string" && s.accountId) return JSON.stringify([id, s.accountId, s.enrollment]);
   } else if (typeof s?.enrollment === "string" && s.enrollment && typeof s.readSince === "number" && Number.isSafeInteger(s.readSince) && s.readSince > 0) {
     return JSON.stringify([id, s.enrollment, s.readSince]);
@@ -51,26 +50,26 @@ export function pluginReadPolicy(uid: string, id: ReadPolicyPlugin, key: PluginR
   const s = user(uid).pluginSettings[id];
   if (!s || !validScope(id, key)) return "each";
   if (id !== "openbudget") {
-    if (!s.readIdentity || s.readIdentity !== messagingIdentity(uid, id)) return "each";
+    if (!s.readIdentity || s.readIdentity !== chatReadIdentity(uid, id)) return "each";
     if (s[key] === "chat" && typeof s.readGrantId === "string" && s.readGrantId) return "chat";
   }
   return s[key] === "allow" ? "allow" : "each";
 }
 
 // The Settings API exposes this key. Keep the account identity and vault enrollment private.
-const grantPrefix = (id: MessagingPlugin) => `plugin-read:${id}:`;
-function grantKey(uid: string, id: MessagingPlugin) {
+const grantPrefix = (id: ChatReadPlugin) => `plugin-read:${id}:`;
+function grantKey(uid: string, id: ChatReadPlugin) {
   if (pluginReadPolicy(uid, id) === "chat") return grantPrefix(id) + user(uid).pluginSettings[id]?.readGrantId;
 }
 
 export function pluginChatGrant(uid: string, key: string) {
-  for (const id of messagingPlugins) {
+  for (const id of CHAT_READ_PLUGINS) {
     if (key.startsWith(grantPrefix(id)) && grantKey(uid, id) === key) return { app: id, appName: labels[id] };
   }
   return undefined;
 }
 
-function clearGrants(uid: string, id: MessagingPlugin) {
+function clearGrants(uid: string, id: ChatReadPlugin) {
   const prefix = grantPrefix(id);
   for (const chat of user(uid).chats) {
     if (!chat.readGrants?.some(k => k.startsWith(prefix))) continue;
@@ -80,7 +79,7 @@ function clearGrants(uid: string, id: MessagingPlugin) {
 }
 
 const reset = { readPolicy: "each", readIdentity: undefined, readGrantId: undefined };
-export function revokePluginReads(uid: string, id: MessagingPlugin) {
+export function revokePluginReads(uid: string, id: ChatReadPlugin) {
   commitPluginSettings(uid, id, reset, reset);
   clearGrants(uid, id);
   publishExtensions(uid);
@@ -94,7 +93,7 @@ export function setPluginReadPolicy(uid: string, id: ReadPolicyPlugin, policy: R
     commitPluginSettings(uid, id, next, policy === "each" ? next : {});
   } else {
     if (policy === "each") return revokePluginReads(uid, id);
-    const readIdentity = messagingIdentity(uid, id);
+    const readIdentity = chatReadIdentity(uid, id);
     if (!readIdentity) throw new Error("Connect the account first.");
     if (pluginReadPolicy(uid, id) === policy) return;
     commitPluginSettings(uid, id, {

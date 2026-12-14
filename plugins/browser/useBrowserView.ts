@@ -49,12 +49,14 @@ export function useBrowserView(scopeId: string | null) {
     move.current = () => { leave(); enter(true); };
     window.addEventListener("pagehide", leave);
     window.addEventListener("pageshow", show);
+    window.addEventListener("focus", show);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       disposed = true;
       leave();
       window.removeEventListener("pagehide", leave);
       window.removeEventListener("pageshow", show);
+      window.removeEventListener("focus", show);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [scopeId]);

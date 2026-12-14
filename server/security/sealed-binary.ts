@@ -150,7 +150,7 @@ export function verifyMacAppSignatureSync(
   if (pinnedTeamId !== null && !/^[A-Z0-9]{10}$/.test(pinnedTeamId)) return { ok: false };
   try {
     const appVerifyArgs = pinnedTeamId
-      ? ["--verify", "--strict", "-R", `anchor apple generic and certificate leaf[subject.OU] = "${pinnedTeamId}"`, bundleReal]
+      ? ["--verify", "--strict", "-R", `=anchor apple generic and certificate leaf[subject.OU] = "${pinnedTeamId}"`, bundleReal]
       : ["--verify", "--strict", bundleReal];
     execFileSync(CODESIGN_BIN, appVerifyArgs, { timeout: CODESIGN_VERIFY_TIMEOUT_MS, env: cleanEnv, stdio: "ignore" });
     const info = spawnSync(CODESIGN_BIN, ["-dv", "--verbose=2", bundleReal], {

@@ -1,3 +1,4 @@
+import type { UberConnection } from "../connectors/uber-review.ts";
 import type { WebPolicyCommit } from "./web-policy-ops.ts";
 import { applyWebCommit } from "../store/web-permissions.ts";
 import { LOCAL_USER } from "../store/db.ts";
@@ -30,6 +31,8 @@ declare module "hono" {
     webPolicyError?: string;
     webPolicyCommitted?: boolean;
     driveUninstallToken?: string;
+    uberConnection?: UberConnection;
+    uberSignIn?: string;
     mcpEnrollToken?: string;
     pairingInvitation?: string;
     pairingOrigin?: string;
@@ -243,6 +246,8 @@ export function verifiedSessionId(c: Context): string | undefined {
 const pendingSignedCommits = new WeakMap<Context, string>();
 
 type SignedActionOutcome = {
+  uberConnection?: UberConnection;
+  uberSignIn?: string;
   webCommit?: WebPolicyCommit;
   webError?: string;
   driveUninstallToken?: string;
@@ -252,6 +257,8 @@ type SignedActionOutcome = {
 };
 
 function applySignedActionOutcome(c: Context, outcome: SignedActionOutcome): void {
+  if (outcome.uberSignIn) c.set("uberSignIn", outcome.uberSignIn);
+  if (outcome.uberConnection) c.set("uberConnection", outcome.uberConnection);
   if (outcome.webCommit) {
     applyWebCommit(LOCAL_USER, outcome.webCommit);
     c.set("webPolicyCommitted", true);
@@ -312,6 +319,7 @@ export function isRouteOwnedSignedCommit(method: string, pathname: string): bool
       pathname === "/api/settings/browser-logins" ||
       pathname === "/api/settings/browser-cookies" ||
       pathname === "/api/plugins/browser/fill-login" ||
+      pathname === "/api/plugins/uber/connection" ||
       pathname === "/api/session/pair" ||
       /^\/api\/chats\/[a-zA-Z0-9_-]+\/decisions$/.test(pathname)
     );

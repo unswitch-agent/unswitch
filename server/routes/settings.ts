@@ -6,8 +6,9 @@ import { setScheduledAccess, validScheduledConnector } from "../schedules/connec
 import { scheduledComposioDisclosurePolicy, setComposioDisclosurePolicies } from "../connectors/composio/policy.ts";
 import { scheduledHealthReadPolicy, setHealthReadPolicies } from "../connectors/health-consent.ts";
 import { refreshAccountLabels } from "../connectors/composio/account-labels.ts";
+import { isSealed } from "../store/sealed.ts";
 import { removeChatFiles } from "../store/chat-files.ts";
-import { browserSiteGrants, changeBrowserSite } from "../store/browser-sites.ts";
+import { browserSiteGrants, changeBrowserChatTyping, changeBrowserSite } from "../store/browser-sites.ts";
 import { applyWebCommit } from "../store/web-permissions.ts";
 import type { WebPolicyState } from "../security/web-policy-ops.ts";
 import { installedWebConnectors } from "../../shared/web-policy.ts";
@@ -47,6 +48,19 @@ let transferInFlight = false;
 const transferBusy = "Another import or export is already in progress. Try again when it finishes.";
 
 export const settingsRoutes = new Hono();
+
+settingsRoutes.patch("/settings/browser-chat-typing", async c => {
+  const body = await parseJsonObject(c);
+  if (!body || typeof body.chatId !== "string" || !body.chatId || typeof body.enabled !== "boolean") {
+    return c.json({ error: "Invalid browser chat permission." }, 400);
+  }
+  try {
+    changeBrowserChatTyping(uid, body.chatId, body.enabled);
+    return c.json({ ok: true });
+  } catch {
+    return c.json({ error: "Could not change typing permission for this chat." }, 400);
+  }
+});
 
 settingsRoutes.patch("/settings/browser-sites", async c => {
   const body = await parseJsonObject(c);
@@ -258,7 +272,7 @@ export async function clearBuiltInNotesDirAsync(dir: string = join(DATA_DIR, "no
       return false;
     }
   }
-  return clearBuiltInNotesDir(dir);
+  return !isSealed() && clearBuiltInNotesDir(dir);
 }
 export function clearBuiltInNotesDir(dir: string = join(DATA_DIR, "notes")): boolean {
   if (!existsSync(dir)) return true;

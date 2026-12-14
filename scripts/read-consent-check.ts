@@ -1,7 +1,7 @@
 import path from "node:path";
 import * as ts from "typescript/unstable/ast";
 import type { PluginId } from "../shared/capabilities.ts";
-import type { ReadPolicyPlugin } from "../shared/consent-registry.ts";
+import { DISCLOSURE_TRUST_OWNERS, type ReadPolicyPlugin } from "../shared/consent-registry.ts";
 import { APP_IDS, type DirectAppId } from "../shared/types/policy-primitives.ts";
 import type { SecurityRuleViolation } from "./security-ast-rules.ts";
 
@@ -10,7 +10,7 @@ import type { SecurityRuleViolation } from "./security-ast-rules.ts";
 type PrivateReader = "chat-policy" | "split-policy";
 type Family = PrivateReader | "health" | "desktop" | "browser" | "generation";
 const pluginFamilies = {
-  telegram: "chat-policy", signal: "chat-policy", openbudget: "split-policy",
+  telegram: "chat-policy", signal: "chat-policy", uber: "chat-policy", openbudget: "split-policy",
   garmin: "health", oura: "health",
   fastforward: "desktop", browser: "browser",
   music: "generation", podcast: "generation", standup: "generation", visuals: "generation",
@@ -115,21 +115,18 @@ function hasSettings(sf: ts.SourceFile, tag: string, id: string, family: Private
 
 // Follow actual return values, including local review helpers. Calling the
 // planner and discarding its decision or allowing a side branch is a bypass.
-function returnsPluginGate(node: ts.Node | undefined, gate: string, locals: Map<string, ts.Node>, sf: ts.SourceFile, id: string, family: PrivateReader): boolean {
+function returnsReview(node: ts.Node | undefined, locals: Map<string, ts.Node>, isGate: (value: ts.Node) => boolean): boolean {
   let gated = false;
   const seen = new Set<ts.Node>();
   function valid(n: ts.Node): boolean {
     const value = unwrap(n);
     if (ts.isConditionalExpression(value)) return valid(value.whenTrue) && valid(value.whenFalse);
+    if (isGate(value)) {
+      gated = true;
+      return true;
+    }
     if (ts.isObjectLiteralExpression(value)) return literal(field(value, "outcome")) === "refuse";
     if (ts.isCallExpression(value) && ts.isIdentifier(value.expression)) {
-      if (value.expression.text === gate) {
-        const owner = value.arguments[1];
-        if (!owner || literal(ts.isIdentifier(owner) ? declaration(sf, owner.text) : owner) !== id) return false;
-        if (family === "split-policy" && !call(value.arguments[3], "openBudgetPolicyKey")) return false;
-        gated = true;
-        return true;
-      }
       const helper = locals.get(value.expression.text);
       return !!helper && valid(helper);
     }
@@ -148,6 +145,30 @@ function returnsPluginGate(node: ts.Node | undefined, gate: string, locals: Map<
     return results.length > 0 && results.every(valid);
   }
   return !!node && valid(node) && gated;
+}
+
+function returnsPluginGate(node: ts.Node | undefined, gate: string, locals: Map<string, ts.Node>, sf: ts.SourceFile, id: string, family: PrivateReader): boolean {
+  return returnsReview(node, locals, value => {
+    if (!ts.isCallExpression(value) || !ts.isIdentifier(value.expression) || value.expression.text !== gate) return false;
+    const owner = value.arguments[1];
+    if (!owner || literal(ts.isIdentifier(owner) ? declaration(sf, owner.text) : owner) !== id) return false;
+    return family !== "split-policy" || call(value.arguments[3], "openBudgetPolicyKey");
+  });
+}
+
+function present(node: ts.Node | undefined) {
+  return !!node && node.kind !== ts.SyntaxKind.NullKeyword && node.getText() !== "undefined";
+}
+
+function asksRideOnce(value: ts.Node): boolean {
+  if (!ts.isObjectLiteralExpression(value) || value.properties.some(ts.isSpreadAssignment) ||
+      literal(field(value, "outcome")) !== "ask") return false;
+  const request = field(value, "request");
+  return !!request && ts.isObjectLiteralExpression(request) && !request.properties.some(ts.isSpreadAssignment) &&
+    field(request, "noAlways")?.kind === ts.SyntaxKind.TrueKeyword &&
+    literal(field(request, "detailsFormat")) === "json" &&
+    present(field(request, "details")) && present(field(request, "signedReview")) &&
+    literal(field(request, "oneTimeReason")) === "ungrantable-action";
 }
 
 export function createReadConsentAudit(violations: SecurityRuleViolation[]) {
@@ -189,12 +210,20 @@ export function createReadConsentAudit(violations: SecurityRuleViolation[]) {
       if (hasPolicy(family)) {
         // The Telegram reply tool only sends a response in an existing owner chat.
         if (file === "plugins/telegram/chat.ts" && tool === "telegram_owner_reply" && isPublic && review) return;
-        const gate = namedImport(sf, file, pluginGate, "reviewPluginRead");
-        if (!gate || !returnsPluginGate(review, gate, locals, sf, id, family)) fail("Private plugin ToolSpec.review must return reviewPluginRead for its own plugin and scope or refuse.");
         const app = field(obj, "app");
         if (!app || literal(ts.isIdentifier(app) ? declaration(sf, app.text) : app) !== id) fail("Bind ToolSpec.app to its own read policy plugin.");
         const identity = field(obj, "targetIdentity");
-        if (field(obj, "readsPrivateData")?.kind !== ts.SyntaxKind.TrueKeyword || !identity || identity.getText() === "undefined") {
+        // Only these two tools spend a previously reviewed preview. Looking up
+        // a ride, a fare or an account still requires the private read gate.
+        if (file === "plugins/uber/actions.ts" && (tool === "uber_book" || tool === "uber_cancel")) {
+          if (!isPublic || reads || !present(identity) || obj.properties.some(ts.isSpreadAssignment) || !returnsReview(review, locals, asksRideOnce)) {
+            fail("Uber booking and cancellation must bind targetIdentity, require signed one-time approval and perform no private lookup.");
+          }
+          return;
+        }
+        const gate = namedImport(sf, file, pluginGate, "reviewPluginRead");
+        if (!gate || !returnsPluginGate(review, gate, locals, sf, id, family)) fail("Private plugin ToolSpec.review must return reviewPluginRead for its own plugin and scope or refuse.");
+        if (field(obj, "readsPrivateData")?.kind !== ts.SyntaxKind.TrueKeyword || !present(identity)) {
           fail("A policy plugin read must declare readsPrivateData: true and targetIdentity.");
         }
         readers.add(id);
@@ -215,7 +244,19 @@ export function createReadConsentAudit(violations: SecurityRuleViolation[]) {
         if (!review || (!isPublic && !(file === "plugins/browser/upload.ts" && tool === "browser_upload" && contains(review, n => literal(n) === "browser-upload")))) {
           fail("Browser tools need a review and may not introduce an unclassified private read.");
         }
-      } else if (!isPublic) fail("Generation plugins must explicitly declare readsPrivateData: false or register a private read policy.");
+      } else {
+        if (!isPublic) fail("Generation plugins must explicitly declare readsPrivateData: false or register a private read policy.");
+        // A generator can send a private script without reading an account.
+        const outbound = field(obj, "outboundDisclosure");
+        if (present(outbound) || field(obj, "live")?.kind === ts.SyntaxKind.TrueKeyword) {
+          if (!Object.hasOwn(DISCLOSURE_TRUST_OWNERS.plugin.revokeEndpoints, id)) {
+            fail("Register a disclosure revocation route for this external generation plugin.");
+          }
+          if (!present(review) || !present(outbound) || !present(field(obj, "targetIdentity")) || !present(field(obj, "dispatchPolicyKey"))) {
+            fail("External generation tools must bind targetIdentity and dispatchPolicyKey and declare review and outboundDisclosure.");
+          }
+        }
+      }
       return;
     }
 

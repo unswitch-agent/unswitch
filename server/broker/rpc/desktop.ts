@@ -8,6 +8,7 @@ import { locateAgentDesktopOnHost } from "../../desktop/agent-desktop-parse.ts";
 import { validateLocalLlmUrl } from "../../desktop/guardrails.ts";
 import { browse, browseRoot, verifyFolder } from "../../files/picker.ts";
 import { guestAvailable } from "../../guest/launch.ts";
+import { requireChildVolume } from "../child-volumes.ts";
 import type { DesktopAuthority } from "../desktop-authority.ts";
 import { desktopEraseFilter, eraseDesktopScopes } from "../desktop-state.ts";
 import type { DesktopSettings, HostPermissions, ObserverPermissions } from "../host-permissions.ts";
@@ -191,7 +192,7 @@ export async function dispatchDesktopAndPermissionsRpc(
       if (reset && deps.linuxWindowOpacity?.hasTrackedDimmedWindows) {
         await deps.linuxWindowOpacity.setOpacity(1.0).catch(() => undefined);
       }
-      eraseDesktopScopes(path.join(deps.dataDir, "child-work"), include);
+      if (requireChildVolume(deps.dataDir, "work", false)) eraseDesktopScopes(path.join(deps.dataDir, "child-work"), include);
       return { handled: true, result: undefined };
     }
     case "claude.erase":

@@ -8,6 +8,8 @@ import type { FolderGrant } from "../../../shared/types.ts";
 import { getBrokerClient } from "../../broker/client.ts";
 import { FileHelperConnection } from "./helper-connection.ts";
 import { user } from "../../store/db.ts";
+import { isSealed } from "../../store/sealed.ts";
+import { sealedNoteRequest } from "../../notes/sealed.ts";
 import { findObsidianRoot, sharedNotesRoot } from "../notes-roots.ts";
 import { icloudRestrictedRoots, scheduledRestrictedRoots } from "../restricted-roots.ts";
 import { alwaysDenied, deniedForBuiltinNotes, realTarget } from "../paths.ts";
@@ -219,7 +221,11 @@ export async function notesFileRequest<T>(notesDir: string, op: string, args: ob
     );
     notesHelperKey = root;
   }
-  return notesHelper.request<T>(op, args, timeoutMs);
+  const helper = notesHelper;
+  if (isSealed()) {
+    return sealedNoteRequest(root, (action, payload) => helper.request(action, payload, timeoutMs), op, args) as Promise<T>;
+  }
+  return helper.request<T>(op, args, timeoutMs);
 }
 
 export function resetFileHelper(): void {

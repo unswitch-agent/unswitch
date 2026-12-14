@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { setImmediate } from "node:timers/promises";
-import { registerBuiltInPlugins } from "../plugins/index.ts";
+import { registerBuiltInPlugins, SERVER_PLUGINS } from "../plugins/index.ts";
 import { MUSIC_MANIFEST, musicInstructions } from "../plugins/music/manifest.ts";
 import {
   buildMusicPrompt,
@@ -11,6 +11,7 @@ import {
 } from "../plugins/music/prompt.ts";
 import { musicPlugin } from "../plugins/music/server.ts";
 import { podcastPlugin } from "../plugins/podcast/server.ts";
+import { setPodcastVoice } from "../plugins/podcast/settings.ts";
 import { STANDUP_MANIFEST, standupInstructions } from "../plugins/standup/manifest.ts";
 import {
   batchDialogueInputs,
@@ -28,15 +29,18 @@ import {
   setExtensionEnabledAsync,
 } from "../server/core/plugins.ts";
 import { RunSession } from "../server/engine/session.ts";
+import { setScheduledAccess } from "../server/schedules/connectors.ts";
 import { removeAudio } from "../server/store/audio.ts";
 import { resolveEmailAttachments } from "../server/store/chat-files.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
+import { toolsFor } from "../server/tools/resolve.ts";
 import {
   clearElevenLabsCache,
   deleteElevenLabsKey,
   ELEVENLABS_DIALOGUE_MODEL,
   ELEVENLABS_MUSIC_MODEL,
   hasElevenLabsKeyCached,
+  saveElevenLabsKey,
 } from "../server/voice/elevenlabs.ts";
 import { voiceRoutes } from "../server/voice/index.ts";
 import { SCHEDULE_DEFAULTS } from "../shared/scheduled-connectors.ts";
@@ -247,6 +251,122 @@ describe("Standup Comedy script chunking and Music prompt reliability", () => {
 });
 
 describe("Shared ElevenLabs key lifecycle, Standup Comedy, and Music Generator plugins", () => {
+  const scheduledAudio = [
+    { id: "podcast", args: { title: "Morning brief", turns: [{ speaker: "Alex", text: "Good morning." }, { speaker: "Sam", text: "Here are the headlines." }] } },
+    { id: "standup", args: { title: "Office hours", script: "This meeting could have been a nap." } },
+    { id: "music", args: { title: "Sunrise", style: "Gentle acoustic guitar.", instrumental: true } },
+  ] as const;
+
+  it("covers every registered plugin offering saved outbound disclosure consent", () => {
+    const owners = Object.values(SERVER_PLUGINS).filter(plugin => plugin.disclosure).map(plugin => plugin.manifest.id);
+    assert.deepEqual(owners.sort(), scheduledAudio.map(test => test.id).sort(), "Add scheduled grant, reuse, revocation and replacement tests for this plugin");
+  });
+
+  for (const { id: pluginId, args } of scheduledAudio) {
+    it(`Run now saves only the reviewed ${pluginId} disclosure for future scheduled chats`, { timeout: 10_000 }, async t => {
+      registerBuiltInPlugins();
+      const state = resetUser(LOCAL_USER);
+      let sends = 0;
+      const harness = startTestBroker({
+        providerFetch: async input => {
+          if (String(input).endsWith("/voices")) return Response.json({ voices: [] });
+          sends++;
+          return new Response(new Uint8Array(fakeMp3Frame(Buffer.alloc(1024))), { headers: { "content-type": "audio/mpeg" } });
+        },
+      });
+      t.after(async () => {
+        for (const artifact of state.artifacts) if (artifact.audio) removeAudio(artifact.id);
+        await deleteElevenLabsKey(LOCAL_USER);
+        harness.close();
+        resetUser(LOCAL_USER);
+      });
+      await setExtensionEnabledAsync(LOCAL_USER, pluginId, true);
+      await saveElevenLabsKey(KEY_ONE);
+      const plugin = SERVER_PLUGINS[pluginId];
+      const tool = "create_" + pluginId;
+      const offer = { kind: "disclosure-trust", target: { kind: "plugin", pluginId, label: "ElevenLabs" } };
+      const session = async (id: string, unattended: boolean) => {
+        const chat = makeChat(id, { scheduledTaskId: "daily-audio" });
+        state.chats.push(chat);
+        const run = new RunSession(LOCAL_USER, chat, MODEL, await toolsFor(LOCAL_USER, chat, { unattended }), { unattended });
+        t.after(() => run.stop());
+        assert.equal(run.scheduled, true);
+        return run;
+      };
+      const disabled = await session("off", true);
+      assert.equal(disabled.specs.has(tool), false);
+      setScheduledAccess(state, pluginId, true);
+      if (pluginId === "podcast") {
+        const local = await session("local", true);
+        assert.equal(await local.gate("local", tool, args), null);
+        assert.equal(local.stoppedFor, undefined);
+        assert.ok((await setPodcastVoice(pluginContextFor(LOCAL_USER, pluginId), "hyper")).ok);
+      }
+      const checkStopped = async (id: string) => {
+        const run = await session(id, true);
+        const before = sends;
+        assert.equal((await run.callTool(id, tool, args, t.signal)).isError, true);
+        assert.equal(run.stoppedFor?.app, pluginId);
+        assert.deepEqual(run.stoppedFor?.remember, offer);
+        assert.equal(run.current.parts?.some(part => part.type === "approval"), false);
+        assert.equal(sends, before);
+      };
+      await checkStopped("before");
+      const manual = await session("manual", false);
+      assert.equal(manual.specs.get(tool)?.app, pluginId);
+      assert.equal(manual.specs.get(tool)?.pluginId, pluginId);
+      const pending = manual.callTool("record", tool, args, t.signal);
+      const card = await waitForCard(manual);
+      assert.equal(card.app, pluginId);
+      assert.equal(card.scheduled, true);
+      assert.equal(card.canAlways, true);
+      assert.deepEqual(card.remember, offer);
+      assert.equal(sends, 0);
+      assert.equal(manual.decide({ partId: card.id, decision: "approve", always: true, via: "voice" }), false);
+      assert.ok(manual.decide({ partId: card.id, decision: "approve", always: true, via: "click" }));
+      const result = await pending;
+      assert.equal(result.isError, false, result.text);
+      assert.equal(card.savedConsent, true);
+      assert.ok(sends > 0);
+      assert.equal(state.pluginSettings[pluginId]?.disclosurePolicy, "trust");
+      for (const { id } of scheduledAudio) {
+        if (id !== pluginId) assert.equal(state.pluginSettings[id]?.disclosurePolicy, undefined);
+      }
+      assert.equal(state.settings.voice?.disclosurePolicy, undefined);
+      const next = await session("tomorrow", true);
+      const replay = await next.callTool("again", tool, args, t.signal);
+      assert.equal(replay.isError, false, replay.text);
+      assert.equal(next.stoppedFor, undefined);
+      assert.ok(state.artifacts.some(a => a.chatId === next.chat.id && a.audio?.voice === "elevenlabs"));
+
+      const router = plugin.routes!({ contextFor: uid => pluginContextFor(uid, pluginId) });
+      assert.equal((await router.request(pluginId === "podcast" ? "/voice/disclosure" : "/disclosure", { method: "DELETE" })).status, 200);
+      await checkStopped("revoked");
+
+      // Simulate a credential replacement independent of the runtime settings.
+      const stale = await session("old-account", false);
+      const before = sends;
+      const oldRequest = stale.callTool("stale", tool, args, t.signal);
+      const oldCard = await waitForCard(stale);
+      await harness.vault.writeSecret("elevenlabs", KEY_TWO);
+      assert.ok(stale.decide({ partId: oldCard.id, decision: "approve", always: true, via: "click" }));
+      assert.equal((await oldRequest).isError, true);
+      assert.equal(oldCard.status, "expired");
+      assert.equal(oldCard.savedConsent, undefined);
+      assert.equal(state.pluginSettings[pluginId]?.disclosurePolicy, undefined);
+      assert.equal(sends, before);
+      await checkStopped("replacement");
+
+      await harness.vault.eraseCredentials(["elevenlabs"]);
+      const missing = await session("missing", true);
+      const refused = await missing.callTool("missing", tool, args, t.signal);
+      assert.equal(refused.isError, true);
+      assert.match(refused.text, /ElevenLabs.*key/i);
+      assert.equal(missing.stoppedFor, undefined, "A missing credential requires setup");
+      assert.equal(sends, before);
+    });
+  }
+
   it("shares the Voice ElevenLabs key across Voice, Podcast, Standup Comedy, and Music Generator without re-entering keys", async (t) => {
     registerBuiltInPlugins();
     resetUser(LOCAL_USER);

@@ -125,7 +125,7 @@ function ScheduledConnectorSetting({
               </span>
             </Tip>
           ) : labelNode}
-          {locked && <p className="mt-1 text-xs text-ink-3">{id === "signal" || id === "telegram" ? description : t("schedules.desktopLocked")}</p>}
+          {locked && <p className="mt-1 text-xs text-ink-3">{id === "desktop" || id === "browser" ? t("schedules.desktopLocked") : description}</p>}
         </div>
         <Switch id={field} checked={checked} disabled={saving || locked}
           label={name + " · " + label} onChange={enabled => void change(enabled)} />

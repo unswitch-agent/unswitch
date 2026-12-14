@@ -63,22 +63,14 @@ function resolveLocalStorage(storage?: RemovableStorage): RemovableStorage | und
   }
 }
 
-const SENSITIVE_QUERY_KEYS = new Set(["k", "key", "token", "ticket", "code", "state", "secret", "auth"]);
-
 function currentRoutePath(loc?: Pick<RecoveryLocation, "pathname" | "search" | "hash">): string {
-  const pathname = loc?.pathname || "/";
-  const rawSearch = loc?.search || "";
-  if (!rawSearch) return pathname;
-  try {
-    const params = new URLSearchParams(rawSearch.startsWith("?") ? rawSearch.slice(1) : rawSearch);
-    for (const key of Array.from(params.keys())) {
-      if (SENSITIVE_QUERY_KEYS.has(key.toLowerCase())) params.delete(key);
-    }
-    const clean = params.toString();
-    return clean ? `${pathname}?${clean}` : pathname;
-  } catch {
-    return pathname;
-  }
+  // Loop detection runs before pairing. Keep only a static route group and a numeric
+  // tab index, never chat IDs, project names, arbitrary query values or fragments.
+  const path = loc?.pathname || "/";
+  const group = path === "/" ? "/" :
+    /^\/(?:setup|today|chat|files|projects|connections|skills|memory|notes|schedules|settings)(?=\/|$)/.exec(path)?.[0] ?? "/other";
+  const tab = new URLSearchParams(loc?.search).get("tab");
+  return tab && /^\d{1,3}$/.test(tab) ? `${group}?tab=${tab}` : group;
 }
 
 /** True when the current URL is cleanly on `/` with no query string or hash fragment. */

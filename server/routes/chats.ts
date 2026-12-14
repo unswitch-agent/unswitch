@@ -215,12 +215,16 @@ chatRoutes.post("/chats/:id/decisions", async (c) => {
   }
   const displayedHash = typeof raw.displayedHash === "string" && /^[a-f0-9]{64}$/i.test(raw.displayedHash) ? raw.displayedHash.toLowerCase() : undefined;
   const browserSession = browserSessionChoice(raw.browserSession);
-  if (raw.browserSession !== undefined && (!browserSession || via !== "click" || decision !== "approve")) {
+  if ((raw.browserChatTyping !== undefined && (raw.browserChatTyping !== true || via !== "click" || decision !== "approve")) ||
+      (raw.browserSession !== undefined && (!browserSession || via !== "click" || decision !== "approve")) ||
+      (raw.rememberBrowserResources !== undefined && (raw.rememberBrowserResources !== true || !browserSession?.resources))) {
     await discardSignedBrokerAction(c);
     return c.json({ error: "Choose session permissions on the approval card." }, 400);
   }
   const body: DecisionBody = {
+    ...(raw.browserChatTyping === true ? { browserChatTyping: true } : {}),
     ...(browserSession ? { browserSession } : {}),
+    ...(raw.rememberBrowserResources === true ? { rememberBrowserResources: true } : {}),
     ...(webPermissionKind ? { webPermissionKind } : {}),
     ...(displayedHash ? { displayedHash } : {}),
     partId,

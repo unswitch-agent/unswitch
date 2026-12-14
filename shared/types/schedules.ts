@@ -2,6 +2,7 @@
 
 import type { ActionKind } from "./connections.ts";
 import type { ModelRef } from "./models.ts";
+import type { OneTimeOnlyReason, RememberOffer } from "../consent-registry.ts";
 
 export const DEFAULT_SCHEDULE_TIMEOUT_MINUTES = 30;
 export const MIN_SCHEDULE_TIMEOUT_MINUTES = 1;
@@ -28,6 +29,11 @@ export interface ScheduleSpec {
 export type ScheduleRunStatus = "idle" | "running" | "ok" | "error" | "needs-approval";
 
 export interface ScheduleApproval {
+  /** Informational only. Rerunning manually always makes a fresh authorization decision. */
+  remember?: RememberOffer;
+  oneTimeReason?: OneTimeOnlyReason;
+  readDuration?: "chat" | "once";
+  temporaryStorage?: boolean;
   title: string;
   app?: string;
   account?: string;

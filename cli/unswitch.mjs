@@ -172,20 +172,19 @@ export function isSafeRemovalPath(targetPath, opts = {}) {
 
 async function startDetachedSupervisor({ background, browserMode, dataRoot, logPath, sockPath, appRoot, nodeBin }) {
   const args = ["--disable-sigusr1", __filename, "_supervise", "--foreground", ...(background ? ["--background"] : []), ...(browserMode ? [`--browser=${browserMode}`] : [])];
-  const logDir = path.dirname(logPath);
-  fs.mkdirSync(logDir, { recursive: true, mode: 0o700 });
-  const outFd = fs.openSync(logPath, "a", 0o600);
   const child = spawn(nodeBin, args, {
     cwd: appRoot,
     detached: true,
-    stdio: ["ignore", outFd, outFd],
+    // Only the supervisor's fixed status messages belong in launcher.log.
+    stdio: "ignore",
     env: { ...process.env, UNSWITCH_DATA_DIR: dataRoot },
   });
-  fs.closeSync(outFd);
+  let failed = false;
+  child.once("error", () => { failed = true; });
   child.unref();
 
-  const deadline = Date.now() + 65_000;
-  while (Date.now() < deadline) {
+  const deadline = Date.now() + 30 * 60_000 + 5_000;
+  while (!failed && child.exitCode === null && child.signalCode === null && Date.now() < deadline) {
     const status = await sendControlCommand(sockPath, { cmd: "status" }, 800).catch(() => null);
     if (status?.ok && status.state === "running") return status;
     await new Promise((r) => setTimeout(r, 250));
@@ -304,12 +303,18 @@ Commands:
   stop                              Stop the running Unswitch runtime
   restart                           Restart the running Unswitch runtime
   status                            Show running state, port, and installed version
-  logs [-f]                         Show runtime log (or follow with -f)
+  logs [-f]                         Show launcher status (or follow with -f)
   pair [--print]                    Mint a single-use pairing URL
   update [--check] [--version TAG] [--from-source]
                                     Check for or install updates
   icon install | remove             Create or remove the native OS application icon
   browser [app|default]             Use standalone app window (app) or OS default browser
+  storage backup NEW_DIR            Create and verify an encrypted backup while stopped
+  storage verify BACKUP             Verify all files with the recovery code
+  storage restore BACKUP NEW_DIR     Recover into a new profile with permissions reset
+  storage recover                   Enroll a device key using the saved recovery code
+  storage renew NEW_BACKUP          Save and verify a new recovery code and backup
+  storage purge                     Remove encrypted profile after typed confirmation
   doctor                            Check sandbox, guest VM, and OS keyring readiness
   uninstall [--purge-data]          Remove Unswitch CLI, code, icon, and macOS privacy permissions`);
 }
@@ -584,6 +589,15 @@ export async function runCli(argv = process.argv.slice(2)) {
       return 0;
     }
 
+    case "storage": {
+      const [action, ...paths] = parsed.args;
+      const args = [action ?? "", ...paths.map(p => path.resolve(p))];
+      const res = spawnSync(nodeBin, ["--disable-sigusr1", "--import", "tsx/esm", path.join(appRoot, "server", "storage-command.ts"), ...args], {
+        cwd: appRoot, stdio: "inherit", env: { ...process.env, TSX_DISABLE_CACHE: "1", UNSWITCH_DATA_DIR: dataRoot },
+      });
+      return res.status ?? 1;
+    }
+
     case "doctor": {
       const doctorScript = path.join(appRoot, "scripts", "doctor.ts");
       const tsx = path.join(appRoot, "node_modules", ".bin", process.platform === "win32" ? "tsx.cmd" : "tsx");
@@ -594,7 +608,15 @@ export async function runCli(argv = process.argv.slice(2)) {
     }
 
     case "uninstall": {
+      const canonical = p => fs.existsSync(p) ? fs.realpathSync.native(p) : path.resolve(p);
+      if (canonical(dataRoot) === canonical(installRoot) || canonical(dataRoot).startsWith(canonical(installRoot) + path.sep)) {
+        throw new Error("Installation overlaps user data. Refusing removal.");
+      }
       await runCli(["stop"]);
+      if (parsed.flags["purge-data"] && fs.existsSync(dataRoot)) {
+        const status = await runCli(["storage","purge"]);
+        if (status !== 0) return status;
+      }
       const tccResult = resetMacPrivacyPermissions();
       await runCli(["icon", "remove"]);
       const shim = path.join(binDir(), process.platform === "win32" ? "unswitch.cmd" : "unswitch");
@@ -606,18 +628,7 @@ export async function runCli(argv = process.argv.slice(2)) {
         fs.rmSync(installRoot, { recursive: true, force: true });
       }
       if (parsed.flags["purge-data"]) {
-        if (fs.existsSync(dataRoot)) {
-          if (!isSafeRemovalPath(dataRoot)) {
-            throw new Error(`Refusing to delete unsafe data directory: ${dataRoot}`);
-          }
-          fs.rmSync(dataRoot, { recursive: true, force: true });
-        }
-        const logDir = path.dirname(logPath);
-        const logBase = path.basename(logDir).toLowerCase();
-        if (logBase === "unswitch" && fs.existsSync(logDir)) {
-          fs.rmSync(logDir, { recursive: true, force: true });
-        }
-        console.log(`Removed Unswitch and user data (${dataRoot}).`);
+        console.log("Removed Unswitch installation. Owner-managed files and keys preserved.");
       } else {
         console.log(`Removed Unswitch installation. User data preserved at ${dataRoot} (pass --purge-data to remove it).`);
       }

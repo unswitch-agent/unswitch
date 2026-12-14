@@ -387,21 +387,38 @@ describe("SchedulesPage timeout configuration and readable error display", () =>
     assert.ok((document.body.textContent ?? "").includes("Turn into scheduled task"));
   });
 
-  it("renders contextual first-run, needs-approval, and error manual-run hints in en and pt-BR across desktop and mobile", async (t) => {
+  it("renders first-run, permission and error hints across desktop and mobile and links to the right podcast settings", async (t) => {
     const window = setupDom();
     const { Tooltip } = await import("radix-ui");
-    const { MemoryRouter } = await import("react-router");
+    const { MemoryRouter, Route, Routes } = await import("react-router");
     const { createRoot } = await import("react-dom/client");
     const { useApp } = await import("../src/lib/store.ts");
     const { SchedulesPage } = await import("../src/features/schedules/SchedulesPage.tsx");
+    const { SkillsPage } = await import("../src/features/skills/SkillsPage.tsx");
+    const { api } = await import("../src/lib/api.ts");
+    await import("../plugins/podcast/client.tsx");
     const { en } = await import("../src/locales/en.ts");
     const { ptBR } = await import("../src/locales/pt-BR.ts");
+    const { bg } = await import("../src/locales/bg.ts");
+    const podcast = {
+      id: "podcast", name: "Podcast", kind: "plugin", category: "General", requires: [],
+      description: "Two voices", state: "ready", hasSettings: true,
+    };
+    t.mock.method(api, "getPluginDetail", async () => podcast);
+    const writes = [];
+    t.mock.method(globalThis, "fetch", async (url, init) => {
+      if (init?.method && init.method !== "GET") writes.push(url);
+      if (url === "/api/plugins/podcast/voice") {
+        return Response.json({ quality: "hyper", disclosurePolicy: "ask", elevenLabs: { connected: true } });
+      }
+      return Response.json({}, { status: 404 });
+    });
 
     const prevState = useApp.getState();
     const root = createRoot(document.querySelector("#root"));
     t.after(async () => {
       await act(async () => root.unmount());
-      useApp.setState({ settings: prevState.settings, schedules: prevState.schedules });
+      useApp.setState({ settings: prevState.settings, schedules: prevState.schedules, plugins: prevState.plugins });
       window.close();
     });
 
@@ -467,9 +484,17 @@ describe("SchedulesPage timeout configuration and readable error display", () =>
       lastError: "Held during startup · 0 steps ran — This automatic run stopped after reaching its 30 min time limit.",
     };
 
+    const podcastTask = {
+      ...approvalTask, id: "sch_podcast", name: "Daily podcast",
+      stoppedFor: {
+        title: "Send script?", kind: "share", app: "podcast", fields: [{ label: "Destination", value: "ElevenLabs" }],
+        remember: { kind: "disclosure-trust", target: { kind: "plugin", pluginId: "podcast", label: "ElevenLabs" } },
+      },
+    };
     for (const width of [1280, 360]) {
       window.innerWidth = width;
-      for (const [locale, dict] of [["en", en], ["pt-BR", ptBR]]) {
+      window.innerHeight = width > 640 ? 800 : 340;
+      for (const [locale, dict] of [["en", en], ["pt-BR", ptBR], ["bg", bg]]) {
         await act(async () => {
           useApp.setState({ settings: { ...prevState.settings, locale, defaultModel: null }, schedules: [doneTask] });
           root.render(el(Tooltip.Provider, null, el(MemoryRouter, null, el(SchedulesPage))));
@@ -479,11 +504,14 @@ describe("SchedulesPage timeout configuration and readable error display", () =>
         await act(async () => {
           useApp.setState({
             settings: { ...prevState.settings, locale, defaultModel: null },
-            schedules: [idleTask, approvalTask, errorTask, {
+            plugins: [podcast],
+            schedules: [idleTask, approvalTask, podcastTask, errorTask, {
               ...idleTask, id: "sch_imported", name: "Imported", enabled: false, needsImportReview: true,
             }],
           });
-          root.render(el(Tooltip.Provider, null, el(MemoryRouter, null, el(SchedulesPage))));
+          root.render(el(Tooltip.Provider, null, el(MemoryRouter, { key: width + locale }, el(Routes, {},
+            el(Route, { path: "/", element: el(SchedulesPage) }),
+            el(Route, { path: "/skills", element: el(SkillsPage) })))));
         });
         const bodyText = document.body.textContent ?? "";
         assert.ok(bodyText.includes(dict["schedules.firstRunHint"]), `missing firstRunHint (${locale}, ${width})`);
@@ -494,6 +522,14 @@ describe("SchedulesPage timeout configuration and readable error display", () =>
         assert.equal([...imported.querySelectorAll("button")].find(button => button.textContent.includes(dict["schedules.runNow"])).disabled, true);
         assert.ok(bodyText.includes(errorTask.lastError), `missing lastError (${locale}, ${width})`);
         assert.ok(bodyText.includes(dict["schedules.errorRunHint"]), `missing errorRunHint (${locale}, ${width})`);
+        const info = document.querySelector('[data-approval-consent="disclosure-trust"]');
+        assert.ok(info.textContent.includes(dict["parts.permission.schedule"]));
+        const link = info.querySelector('a[href="/skills?plugin=podcast"]');
+        assert.equal(link.textContent, [dict["nav.skills"], "Podcast", dict["disclosure.sensitiveCheck"]].join(" → "));
+        await act(async () => link.click());
+        const group = document.querySelector('[role="dialog"] [role="radiogroup"][aria-label="ElevenLabs · ' + dict["disclosure.sensitiveCheck"] + '"]');
+        assert.equal(group.querySelector('[value="ask"]').getAttribute("aria-checked"), "true");
+        assert.deepEqual(writes, [], "Opening an old stop must never change a permission");
       }
     }
   });

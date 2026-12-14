@@ -51,8 +51,10 @@ function hostedFileReader(app: FileApp, selector: AccountSelector,
     if (!supported.length) throw new Error("No supported files up to 20 MiB. Open the originals in the provider app. Do not install packages.");
     const range = { startPage: typeof args.start_page === "number" ? args.start_page : undefined,
       endPage: typeof args.end_page === "number" ? args.end_page : undefined };
+    // The read planner binds and rechecks storage policy separately. Saving it
+    // on this request must not change the identity of the selected files.
     return { account, accountId: route.id, connectedAt: route.account.connectedAt, label: route.account.alias || route.account.label,
-      files, supported, range, storage };
+      files, supported, range };
   }
   const identity = (args: Record<string, unknown>, ctx: ToolContext) => JSON.stringify(plan(args, ctx));
   return {

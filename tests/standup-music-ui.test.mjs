@@ -10,7 +10,8 @@ import { registerBuiltInPlugins } from "../plugins/index.ts";
 import { musicPlugin } from "../plugins/music/server.ts";
 import { standupPlugin } from "../plugins/standup/server.ts";
 import { listExtensions, pluginContextFor, setExtensionEnabledAsync } from "../server/core/plugins.ts";
-import { LOCAL_USER, resetUser } from "../server/store/db.ts";
+import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
+import { DISCLOSURE_TRUST_OWNERS } from "../shared/consent-registry.ts";
 import { clearElevenLabsCache, deleteElevenLabsKey } from "../server/voice/elevenlabs.ts";
 import { voiceRoutes } from "../server/voice/index.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
@@ -161,6 +162,16 @@ describe("Standup Comedy & Music Generator shared ElevenLabs UI and ArtifactPane
     assert.match(container.textContent ?? "", /Voz do comediante/);
     assert.match(container.textContent ?? "", /Gerenciar em Voz/);
     assert.match(container.textContent ?? "", /Requer um plano pago da ElevenLabs/);
+
+    const controls = container.querySelectorAll(`[data-consent-control="${DISCLOSURE_TRUST_OWNERS.plugin.settingsUiControlId}"]`);
+    assert.equal(controls.length, 2);
+    for (const [index, id] of ["standup", "music"].entries()) {
+      const control = controls[index];
+      await act(async () => control.querySelector('[role="radio"][value="trust"]').click());
+      assert.equal(user(LOCAL_USER).pluginSettings[id]?.disclosurePolicy, "trust");
+      await act(async () => control.querySelector('[role="radio"][value="ask"]').click());
+      assert.equal(user(LOCAL_USER).pluginSettings[id]?.disclosurePolicy, undefined);
+    }
 
     // 4. ArtifactPanel renders speakerless standup paragraphs AND section-labeled music lyrics cleanly
     await act(async () => {

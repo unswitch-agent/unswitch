@@ -377,6 +377,7 @@ describe("security audit remediation regressions", () => {
             kind: "write",
             app: "web",
             title: "Run demo",
+            noAlways: true, oneTimeReason: "ungrantable-action",
             fields: [{ label: "Action", value: "demo" }],
           },
         }),
@@ -2336,7 +2337,7 @@ describe("security architecture & policy hardening", () => {
           description: "Asks then stops",
           parameters: { type: "object", properties: {} } as never,
           running: () => "asking",
-          review: () => ({ outcome: "ask", request: { kind: "write", title: "Confirm ghost", fields: [] } }),
+          review: () => ({ outcome: "ask", request: { kind: "write", title: "Confirm ghost", fields: [], noAlways: true, oneTimeReason: "ungrantable-action" } }),
           run: async () => ({ text: "done", summary: "done" }),
         },
       ]);

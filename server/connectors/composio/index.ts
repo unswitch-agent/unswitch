@@ -39,6 +39,7 @@ import { CONNECT_DASHBOARD, connectSignedIn, signOutConnect, startConnectSignIn,
 import { isComposioDisclosureTrusted } from "./policy.ts";
 import { collectBatchSensitiveGrants, resolveOutboundDisclosureTrust } from "./sensitive-changes.ts";
 import { capComposioText, cleanComposioResponse, compactPayloadValue, withoutZoomCredentials } from "./payload.ts";
+import { mailLinkWriter } from "../mail-links.ts";
 import {
   applyConnectionStates,
   checkChatConnections,
@@ -711,7 +712,8 @@ export function composioSpecs(userId: string, offered: Awaited<ReturnType<typeof
       const preview = inlineReadPreview(batchCalls, rawResult.structured);
       const { text, structured } = preview ??
         (tool.name === "COMPOSIO_MULTI_EXECUTE_TOOL"
-          ? cleanComposioResponse(rawResult.text, rawResult.structured)
+          ? cleanComposioResponse(rawResult.text, rawResult.structured,
+            batchCalls.some(c => /^(?:GMAIL|OUTLOOK)_/.test(c.slug)) ? mailLinkWriter(ctx) : undefined)
           : rawResult);
       const links = selection && tool.name === "COMPOSIO_MANAGE_CONNECTIONS" ? consentLinks([structured, text], appNames, selection.toolkits) : [];
       if (selection) applyConnectionStates(ctx.userId, structured, text, selection.toolkits);

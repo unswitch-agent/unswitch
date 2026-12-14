@@ -20,7 +20,11 @@ test("consent route test checks revocation against the composed production route
   const entries = [...Object.values(CONSENT_REGISTRY), ...Object.values(DISCLOSURE_TRUST_OWNERS)];
   assert.ok(entries.length && registered.size);
   for (const entry of entries) {
-    if (entry === CONSENT_REGISTRY["plugin-read-auto"]) {
+    if ("revokeEndpoints" in entry) {
+      for (const [method, path] of Object.values(entry.revokeEndpoints)) {
+        assert.ok(registered.has(`${method} /api${path}`), path);
+      }
+    } else if (entry === CONSENT_REGISTRY["plugin-read-auto"]) {
       assert.equal(entry.revokeEndpoint, "PATCH /api/plugins/:id/permissions");
       for (const id of Object.keys(PLUGIN_READ_POLICIES)) {
         assert.ok(registered.has(`PATCH /api/plugins/${id}/permissions`), id);

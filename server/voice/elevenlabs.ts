@@ -5,11 +5,12 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 import { emit, LOCAL_USER, user } from "../store/db.ts";
 import { commitPermission, withdrawCredentialOwner } from "../store/permission-commit.ts";
-import { commitPluginSettings } from "../core/plugins.ts";
+import { commitPluginSettings, extensionEnrollment, type PluginDisclosureHooks } from "../core/plugins.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
 import { LOCAL_SYNTHESIS } from "./config.mjs";
 import { createHash } from "node:crypto";
 import { normalizeCredential } from "../../shared/format.ts";
+import type { DisclosurePlugin } from "../../shared/consent-registry.ts";
 import type { VoiceInfo } from "../../shared/voice.ts";
 import { getBrokerClient, withProviderDispatch } from "../broker/client.ts";
 import { abortableDelay } from "../core/delay.ts";
@@ -22,7 +23,7 @@ export const ELEVENLABS_DIALOGUE_MODEL = "eleven_v4";
 export const ELEVENLABS_MUSIC_MODEL = "music_v2_5";
 export const ELEVENLABS_PCM_SAMPLE_RATE = 24_000;
 
-const ELEVENLABS_DISCLOSURE_PLUGINS = ["podcast", "standup", "music"] as const;
+const ELEVENLABS_DISCLOSURE_PLUGINS = ["podcast", "standup", "music"] as const satisfies readonly DisclosurePlugin[];
 
 const TIMEOUT_MS = 45_000;
 const VOICE_CACHE_TTL_MS = 10 * 60_000;
@@ -334,6 +335,47 @@ export function explainElevenLabsError(
 const recordingEnrollment = new AsyncLocalStorage<string>();
 
 export const elevenLabsEnrollment = () => getBrokerClient().call<string | null>("voice.credentialIdentity");
+
+/** One shared credential, with a separate disclosure decision for each audio plugin. */
+export function elevenLabsPluginDisclosure(pluginId: (typeof ELEVENLABS_DISCLOSURE_PLUGINS)[number]) {
+  const enrollmentFor = (target?: string) => target?.startsWith("elevenlabs:") ? target.slice("elevenlabs:".length) : undefined;
+  const hooks: PluginDisclosureHooks = {
+    isTrusted: (state, reviewedTarget) => {
+      const bucket = state.pluginSettings[pluginId];
+      return (pluginId !== "podcast" || bucket?.quality === "hyper") &&
+        isElevenLabsDisclosureTrusted(bucket, enrollmentFor(reviewedTarget));
+    },
+    applyTrust: async (userId, reviewedTarget) => {
+      const state = user(userId);
+      const bucket = state.pluginSettings[pluginId];
+      const revision = extensionEnrollment(userId, pluginId);
+      const setup = setupAttempts.get(state);
+      const enrollment = enrollmentFor(reviewedTarget);
+      // A key can change in the vault independently of runtime settings. Never
+      // attach an old card's decision to whichever credential happens to be live.
+      if (!enrollment || enrollment === "missing" || enrollment !== await elevenLabsEnrollment() ||
+          user(userId) !== state || state.pluginSettings[pluginId] !== bucket ||
+          extensionEnrollment(userId, pluginId) !== revision || setupAttempts.get(state) !== setup ||
+          (pluginId === "podcast" && bucket?.quality !== "hyper")) {
+        throw new Error("The ElevenLabs account or recording settings changed.");
+      }
+      if (isElevenLabsDisclosureTrusted(bucket, enrollment)) return;
+      commitPluginSettings(userId, pluginId, { disclosurePolicy: "trust", disclosureTrustEnrollment: enrollment });
+      emit(userId, { type: "settings", settings: state.settings });
+    },
+  };
+  return {
+    hooks,
+    enrollmentFor,
+    targetIdentity: async () => "elevenlabs:" + (await elevenLabsEnrollment() ?? "missing"),
+    card: () => ({
+      kind: "share" as const,
+      app: pluginId,
+      noAlways: false,
+      disclosureTrustTarget: { kind: "plugin" as const, pluginId, label: "ElevenLabs" },
+    }),
+  };
+}
 
 /** True only when `disclosurePolicy: "trust"` is bound to the exact active ElevenLabs vault generation. */
 export function isElevenLabsDisclosureTrusted(

@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { isSafeSandboxPath, parseRemoteEnvelope, REMOTE_READ_PYTHON_CORE } from "../server/broker/composio-offload.ts";
+import { emailBody, htmlText } from "../server/html-text.ts";
+import { isSafeSandboxPath, parseRemoteEnvelope, REMOTE_READ_PYTHON_CORE, resolveBrokerOffload } from "../server/broker/composio-offload.ts";
 import { cleanRequest } from "../server/connectors/composio/index.ts";
 import {
   compactPayloadValue,
@@ -12,6 +13,26 @@ import {
   resolveComposioPayload,
   stripHtmlToText,
 } from "../server/connectors/composio/payload.ts";
+
+const questionnaire = "https://forms.example.test/start?invite=fixture%2B1&lang=en#questions";
+const button = `<a class="button" HREF='${questionnaire.replace("&", "&amp;")}'><b>Complete</b>&nbsp;<span>questionnaire</span></a>`;
+const menu = Array.from({ length: 40 }, (_, i) =>
+  `<a href="https://info.example.test/section/${i}?ref=${"x".repeat(260)}">Item ${i}</a>`).join("");
+const invitation = {
+  messageId: "msg_fixture_invite",
+  messageText: "Please review the details in this invitation. Complete questionnaire before Friday.",
+  payload: {
+    mimeType: "multipart/mixed",
+    parts: [
+      { mimeType: "multipart/alternative", parts: [
+        { mimeType: "text/plain", body: { data: Buffer.from("Complete questionnaire").toString("base64url") } },
+        { mimeType: "text/html", body: { data: Buffer.from(button).toString("base64url") } },
+      ] },
+      { mimeType: "text/html", filename: "example.html", body: { data: Buffer.from(
+        '<a href="https://attachment.example.test">Attached page</a>').toString("base64url") } },
+    ],
+  },
+};
 
 function buildLargeFinancialNewsletterHtml(rows = 45): string {
   const css = Array.from({ length: 120 }, (_, i) => `.m_${i} { font-family: Arial, sans-serif; padding: ${i % 12}px; margin: 0; border-collapse: collapse; }`).join("\n");
@@ -49,6 +70,53 @@ function buildLargeFinancialNewsletterHtml(rows = 45): string {
 }
 
 describe("Composio local HTML & Gmail MIME cleanup", () => {
+  it("keeps exact visible button destinations even when a plain alternative or a longer messageText wins", () => {
+    const plain = invitation.messageText;
+    for (const message of [
+      invitation,
+      { ...invitation, messageHtml: button },
+      { messageText: plain, message_html: button },
+      { messageText: button },
+      { body: { contentType: "HTML", content: button } },
+    ]) {
+      const result = resolveComposioPayload({ text: "", structured: message });
+      assert.ok(result.text.includes("Complete questionnaire — " + questionnaire));
+      assert.equal(result.text.split(questionnaire).length, 2);
+      assert.doesNotMatch(result.text, /attachment\.example|href=|&amp;|__mailAnchors/);
+      if (message.messageText === plain) assert.ok(result.text.includes(plain));
+    }
+    assert.ok(emailBody(plain, button).includes("Complete questionnaire — " + questionnaire));
+    assert.ok(emailBody(plain, button).includes(plain));
+    assert.equal(htmlText(button).text, "Complete questionnaire", "ordinary web text stays unchanged");
+  });
+
+  it("keeps image button labels, ignores hidden and unsafe anchors and preserves long URLs before truncation", () => {
+    const valid = "https://survey.example.test/join?ref=" + "x".repeat(2600) + "#section";
+    const invalid = ["javascript:alert(1)", "data:text/html,example", "https://user:pass@example.test",
+      "https://localhost", "https://0x7f000001", "https://192.168.1.1", "//other.example.test",
+      "https://bad.example.test/&#x202e;hidden", "https://long.example.test/" + "y".repeat(8200)];
+    const hidden = '<a href="https://hidden.example.test">Hidden target</a>';
+    const html = [
+      "<template>" + hidden + "</template>", "<script>" + hidden + "</script>",
+      "<span hidden>" + hidden + "</span>", '<div aria-hidden="true">' + hidden + "</div>",
+      '<div style="display: none !important">' + hidden + "</div>",
+      '<a href="https://empty.example.test"><img src="https://pixel.example.test"></a>',
+      ...invalid.map(url => `<a href="${url}">Ignore this</a>`),
+      `<a href="${valid}"><img src="https://logo.example.test/" alt="Review &amp; submit"></a>`,
+    ].join("");
+    const result = resolveComposioPayload({ text: "", structured: { messageText: "z".repeat(70_000), messageHtml: html } });
+    assert.ok(result.text.includes("Review & submit — " + valid));
+    assert.ok(result.text.includes("cut here"));
+    assert.doesNotMatch(result.text.replace(valid, ""), /https?:|javascript:|data:text|Hidden target|\.example\.test/);
+  });
+
+  it("prioritizes buttons after a long list of navigation links and flags omitted URLs", () => {
+    const result = resolveComposioPayload({ text: "", structured: { messageHtml: menu + button } });
+    assert.ok(result.text.includes("Complete questionnaire — " + questionnaire));
+    assert.ok(result.text.includes("[More links omitted]"));
+    assert.ok(result.text.indexOf(questionnaire) < result.text.indexOf("info.example.test"));
+  });
+
   it("strips 50 KB+ HTML newsletters and redundant Gmail MIME payloads into concise readable text", () => {
     const html = buildLargeFinancialNewsletterHtml(45);
     assert.ok(html.length > 25_000, `Expected large HTML fixture, got ${html.length} bytes`);
@@ -163,7 +231,7 @@ describe("Composio local HTML & Gmail MIME cleanup", () => {
     assert.match(String(outlookBody.content), /MSFT \| 10\.0%/);
   });
 
-  it("keeps REMOTE_READ_PYTHON_CORE read-only with zero single quotes and resolves large HTML tables safely in python3", () => {
+  it("keeps REMOTE_READ_PYTHON_CORE read-only with zero single quotes and resolves large HTML tables safely in python3", async () => {
     assert.equal(REMOTE_READ_PYTHON_CORE.includes("'"), false, "Python script must contain zero single quotes");
     for (const forbidden of ["run_composio_tool", "invoke_llm", "subprocess", "os.system", "urllib", "requests", "socket", "http"]) {
       assert.equal(REMOTE_READ_PYTHON_CORE.includes(forbidden), false, `Must not contain ${forbidden}`);
@@ -206,15 +274,59 @@ describe("Composio local HTML & Gmail MIME cleanup", () => {
         REMOTE_READ_PYTHON_CORE,
         'assert ALLOWED_PREFIXES == ("/mnt/files/",)',
         "ALLOWED_PREFIXES = (os.path.realpath(sys.argv[1]) + os.sep,)",
-        "run_reader(sys.argv[2], 0, 28000)",
+        "run_reader(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), *sys.argv[5:])",
       ].join("\n");
-      const runPy = (file: string) => execFileSync("python3", ["-X", "utf8", "-c", script, allowed, file], { encoding: "utf8", stdio: "pipe" });
+      const runPy = (file: string, offset = 0, limit = 28_000, ...markers: string[]) => execFileSync(
+        "python3", ["-X", "utf8", "-c", script, allowed, file, String(offset), String(limit), ...markers], { encoding: "utf8", stdio: "pipe" });
       const stdout = runPy(emailFile);
       const env = parseRemoteEnvelope(stdout, undefined);
       assert.ok(env && env.ok && env.kind === "json" && env.done);
       assert.ok((env.chunk?.length ?? 0) < 4000);
       assert.ok(env.chunk?.includes("EL | → | 18.41%"));
       assert.ok(env.chunk?.includes("TICK39"));
+
+      writeFileSync(emailFile, JSON.stringify({ messages: [
+        invitation,
+        { messageText: "An independent invitation", messageHtml: '<a href="https://other.example.test/">View details</a>' },
+        { messageText: "Untrusted", messageHtml: '<a href="https://127.0.0.1/">Ignore</a><span hidden>' + button + '</span>' },
+        { messageText: "Navigation", messageHtml: menu + button },
+      ] }));
+      const offloaded = parseRemoteEnvelope(runPy(emailFile), undefined);
+      assert.ok(offloaded?.done && offloaded.kind === "json" && offloaded.chunk);
+      const cleaned = resolveComposioPayload({ text: offloaded.chunk, structured: undefined });
+      const messages = JSON.parse(cleaned.text).messages;
+      assert.ok(messages[0].messageText.includes("Complete questionnaire — " + questionnaire));
+      assert.ok(messages[0].messageText.includes(invitation.messageText));
+      assert.equal(messages[1].messageText.includes(questionnaire), false);
+      assert.ok(messages[1].messageText.includes("View details — https://other.example.test/"));
+      assert.equal(messages[2].messageText, "Untrusted");
+      assert.ok(messages[3].messageText.includes("Complete questionnaire — " + questionnaire));
+      assert.ok(messages[3].messageText.includes("[More links omitted]"));
+      assert.doesNotMatch(cleaned.text, /__mailAnchors|127\.0\.0\.1|attachment\.example/);
+
+      writeFileSync(emailFile, JSON.stringify({ ...invitation, messageText: "🌱" + "x".repeat(100_000) }));
+      const offsets: number[] = [];
+      const slug = "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID";
+      const fromBroker = await resolveBrokerOffload([{ slug }], [{ tool_slug: slug }], {
+        text: "", structured: { successful: true, session_id: "session_fixture", data: {
+          remote_file_info: { file_path: "/mnt/files/sample.json" },
+          results: [{ index: 0, tool_slug: slug, response: { successful: true, data_preview: { snippet: "preview" } } }],
+        } },
+      }, {
+        getRemoteTools: async () => [{ name: "COMPOSIO_REMOTE_WORKBENCH", inputSchema: { type: "object" } }],
+        callProvider: async (name, args) => {
+          assert.equal(name, "COMPOSIO_REMOTE_WORKBENCH");
+          const lastLine = String(args.code_to_execute).split("\n").at(-1)!;
+          const [file, offset, limit, begin, end] = JSON.parse("[" + lastLine.slice("run_reader(".length, -1) + "]");
+          assert.equal(file, "/mnt/files/sample.json");
+          offsets.push(offset);
+          return { text: runPy(emailFile, offset, limit, begin, end), structured: undefined };
+        },
+      }, new AbortController().signal);
+      assert.deepEqual(offsets, [0, 28_000, 56_000]);
+      const long = resolveComposioPayload(fromBroker);
+      assert.ok(long.text.includes("Complete questionnaire — " + questionnaire));
+      assert.doesNotMatch(long.text, /__mailAnchors/);
 
       writeFileSync(join(outside, "secret.json"), "{}");
       const link = join(allowed, "escape");

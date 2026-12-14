@@ -76,19 +76,21 @@ describe("Built-in connector, plugin, schedule default, and ToolSpec uniformity"
     assert.equal(typeof SERVER_PLUGINS.music.disclosure?.applyTrust, "function");
     assert.equal(PLUGIN_CAPABILITY_META.garmin.externalDestination, true);
     assert.equal(PLUGIN_CAPABILITY_META.oura.externalDestination, true);
+    assert.equal(PLUGIN_CAPABILITY_META.uber.externalDestination, true);
+    assert.equal(PLUGIN_CAPABILITY_META.uber.modelDisclosureCategory, "tools");
   });
 
-  it("covers all schedule defaults in SCHEDULE_DEFAULTS and keeps desktop/fastforward locked off", () => {
+  it("covers all schedule defaults and keeps interactive plugins locked off", () => {
     const expectedIds = [...APP_IDS, ...BUILT_IN_CONNECTOR_IDS, ...BUILT_IN_SCHEDULE_IDS];
     assert.deepEqual([...ALL_SCHEDULE_DEFAULT_IDS].sort(), expectedIds.sort());
     for (const id of expectedIds) {
       assert.equal(Object.hasOwn(SCHEDULE_DEFAULTS, id), true, `Missing SCHEDULE_DEFAULTS entry for ${id}`);
     }
 
-    assert.equal(isScheduledCapabilityLocked("desktop"), true);
-    assert.equal(isScheduledCapabilityLocked("fastforward"), true);
-    assert.equal(scheduledConnectorEnabled({ desktop: true, fastforward: true }, "desktop"), false);
-    assert.equal(scheduledConnectorEnabled({ desktop: true, fastforward: true }, "fastforward"), false);
+    for (const id of ["desktop", "fastforward", "browser", "signal", "telegram", "uber"]) {
+      assert.equal(isScheduledCapabilityLocked(id), true);
+      assert.equal(scheduledConnectorEnabled({ [id]: true }, id), false);
+    }
   });
 
   it("enforces retired ToolSpec.approval and explicit taint flags across built-in and plugin tools", () => {
@@ -127,6 +129,7 @@ describe("Built-in connector, plugin, schedule default, and ToolSpec uniformity"
       ...(SERVER_PLUGINS.standup.tools?.(pluginContextFor(LOCAL_USER, "standup")) ?? []),
       ...(SERVER_PLUGINS.music.tools?.(pluginContextFor(LOCAL_USER, "music")) ?? []),
       ...(SERVER_PLUGINS.visuals.tools?.(pluginContextFor(LOCAL_USER, "visuals")) ?? []),
+      ...(SERVER_PLUGINS.uber.tools?.(pluginContextFor(LOCAL_USER, "uber")) ?? []),
     ];
     assert.ok(pluginTools.length > 0);
     for (const spec of pluginTools) {

@@ -1,12 +1,13 @@
 import { browserAddress, type BrowserLoginInfo, type BrowserSitePermission } from "@shared/browser-navigation";
-import { Cookie, Globe, KeyRound, Plus } from "lucide-react";
+import type { Chat } from "@shared/types";
+import { Cookie, Globe, KeyRound, MessageSquare, Plus } from "lucide-react";
 import { useState } from "react";
 import { Button, Card, Modal, Notice, SectionTitle, Select, TextInput } from "@/design/ui";
 import { consentControlId } from "@/features/connections/consentControls";
 import { apiRequest } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
-import { useBrowserCookies, useBrowserLogins } from "@/lib/useBrowserLogins";
+import { setBrowserChatTyping, setBrowserSitePermission, useBrowserCookies, useBrowserLogins } from "@/lib/useBrowserLogins";
 import { Section } from "./SectionFrame";
 
 function SitePermissions() {
@@ -22,8 +23,7 @@ function SitePermissions() {
     setBusy(true);
     setFailed(false);
     try {
-      const result = await apiRequest<{ sites: BrowserSitePermission[] }>("PATCH", "/settings/browser-sites", { ...site, enabled });
-      useApp.getState().set({ settings: { ...useApp.getState().settings, browserSitePermissions: result.sites } });
+      await setBrowserSitePermission(site, enabled);
       if (enabled) setAddress("");
     } catch {
       setFailed(true);
@@ -68,6 +68,56 @@ function SitePermissions() {
           <Button size="sm" disabled={busy} onClick={() => void change(site, false)}>{t("common.remove")}</Button>
         </div>
       ))}
+    </Card>
+  );
+}
+
+function ChatTypingPermissions() {
+  const t = useT();
+  const chats = useApp(s => s.chats);
+  const grants = chats.filter(chat => chat.browserTypingAllowed === true);
+  const [removing, setRemoving] = useState<string>();
+  const [failed, setFailed] = useState<string>();
+  // A failed save can still revoke access in memory. Keep a retry available
+  // without listing that chat as having an active grant.
+  const retry = chats.find(chat => chat.id === failed && !chat.browserTypingAllowed);
+  if (!grants.length && !retry) return null;
+
+  async function revoke(chat: Chat) {
+    setRemoving(chat.id);
+    try {
+      await setBrowserChatTyping(chat, false);
+      setFailed(undefined);
+    } catch {
+      setFailed(chat.id);
+    } finally {
+      setRemoving(undefined);
+    }
+  }
+
+  return (
+    <Card className="space-y-3 p-4 sm:p-5" data-consent-control={consentControlId("browser-typing-chat")}>
+      <SectionTitle hint={!!grants.length && t("browser.chatTyping.info")}>{t("browser.chatTyping.title")}</SectionTitle>
+      {retry && (
+        <Notice tone="bad" title={<bdi className="[overflow-wrap:anywhere]">{retry.title || t("nav.newChat")}</bdi>}>
+          <p className="mb-2">{t("settings.saveFailed")}</p>
+          <Button size="sm" disabled={!!removing} loading={removing === retry.id}
+            onClick={() => void revoke(retry)}>{t("common.tryAgain")}</Button>
+        </Notice>
+      )}
+      <ul className="space-y-3">
+        {grants.map(chat => (
+          <li key={chat.id} className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
+            <div className="flex min-w-0 flex-[1_1_9rem] items-start gap-2 text-sm font-medium">
+              <MessageSquare className="mt-0.5 size-4 shrink-0 text-ink-3" aria-hidden />
+              <bdi id={`browser-typing-${chat.id}`} className="min-w-0 [overflow-wrap:anywhere]">{chat.title || t("nav.newChat")}</bdi>
+            </div>
+            <Button size="sm" aria-describedby={`browser-typing-${chat.id}`} loading={removing === chat.id}
+              disabled={!!removing} onClick={() => void revoke(chat)}>{t("common.remove")}</Button>
+            {failed === chat.id && <Notice tone="bad" className="basis-full">{t("browser.chatTyping.error")}</Notice>}
+          </li>
+        ))}
+      </ul>
     </Card>
   );
 }
@@ -226,6 +276,7 @@ export function BrowserSection() {
   return (
     <Section title={t("browser.site.title")} description={t("browser.site.description")}>
       <SitePermissions />
+      <ChatTypingPermissions />
       <SavedCookies />
       <SavedLogins />
     </Section>

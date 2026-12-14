@@ -11,7 +11,7 @@ import { promisify } from "node:util";
 import { showInvisible } from "../connectors/review-card.ts";
 import { inside } from "../files/paths.ts";
 import { verifyFolder } from "../files/picker.ts";
-import { writePrivate } from "../store/private.ts";
+import { readBrokerRecord, writeBrokerRecord } from "../store/broker-records.ts";
 import { pickEnv } from "./child-env.ts";
 import { sameSecret } from "./protocol.ts";
 
@@ -517,7 +517,7 @@ export class HostPermissions {
   private readTombstone(): { exists: false } | { exists: true; corrupt: true } | { exists: true; corrupt: false; scope: "all" | "desktop" | "restricted"; permissions?: Permissions } {
     let rawText: string;
     try {
-      rawText = readFileSync(this.tombstoneFile, "utf8");
+      rawText = readBrokerRecord(this.tombstoneFile);
     } catch (err) {
       if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return { exists: false };
       return { exists: true, corrupt: true };
@@ -559,11 +559,11 @@ export class HostPermissions {
     const existing = this.readTombstone();
     if (existing.exists && (existing.corrupt || existing.scope === "all")) {
       // Never downgrade an "all" or corrupt fail-closed tombstone.
-      writePrivate(this.tombstoneFile, JSON.stringify({ scope: "all", at: Date.now() }));
+      writeBrokerRecord(this.tombstoneFile, JSON.stringify({ scope: "all", at: Date.now() }));
       return;
     }
     if (scope === "all") {
-      writePrivate(this.tombstoneFile, JSON.stringify({ scope: "all", at: Date.now() }));
+      writeBrokerRecord(this.tombstoneFile, JSON.stringify({ scope: "all", at: Date.now() }));
       return;
     }
     if (scope === "desktop") {
@@ -575,10 +575,10 @@ export class HostPermissions {
           physical: false,
           observer: noObserver(),
         };
-        writePrivate(this.tombstoneFile, JSON.stringify({ scope: "restricted", permissions: merged, at: Date.now() }));
+        writeBrokerRecord(this.tombstoneFile, JSON.stringify({ scope: "restricted", permissions: merged, at: Date.now() }));
         return;
       }
-      writePrivate(this.tombstoneFile, JSON.stringify({ scope: "desktop", at: Date.now() }));
+      writeBrokerRecord(this.tombstoneFile, JSON.stringify({ scope: "desktop", at: Date.now() }));
       return;
     }
     // scope === "restricted"
@@ -588,13 +588,13 @@ export class HostPermissions {
     } else if (existing.exists && existing.scope === "restricted" && existing.permissions) {
       merged = restrictedHostPolicy(existing.permissions, merged);
     }
-    writePrivate(this.tombstoneFile, JSON.stringify({ scope: "restricted", permissions: merged, at: Date.now() }));
+    writeBrokerRecord(this.tombstoneFile, JSON.stringify({ scope: "restricted", permissions: merged, at: Date.now() }));
   }
   private loadState(): Permissions {
     const meta = this.readMeta();
     let raw: unknown;
     try {
-      raw = JSON.parse(readFileSync(this.file, "utf8"));
+      raw = JSON.parse(readBrokerRecord(this.file));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
         // If permissions.json was deleted after prior saves, fail closed while preserving vault-anchored blocked/readOnly.
@@ -634,7 +634,7 @@ export class HostPermissions {
     const nextGen = Math.max(this.generation, meta?.generation ?? 0) + 1;
     const mac = this.signMac(JSON.stringify({ version: 1, machine: this.machine, generation: nextGen, payload: next }));
     if (!mac) throw new Error("Cannot authenticate host permissions while the vault is locked.");
-    writePrivate(this.file, JSON.stringify({ version: 1, machine: this.machine, generation: nextGen, payload: next, mac } satisfies SignedEnvelope));
+    writeBrokerRecord(this.file, JSON.stringify({ version: 1, machine: this.machine, generation: nextGen, payload: next, mac } satisfies SignedEnvelope));
     this.metaStore?.write({ generation: nextGen, blocked: [...(next.blocked ?? [])], readOnly: next.readOnly === true });
     this.generation = nextGen;
     this.recoveryWarning = undefined;

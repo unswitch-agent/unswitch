@@ -54,7 +54,8 @@ it("binds subscription traffic to the approved provider and the run's single too
   assert.ok(new X509Certificate(ca).checkHost("api.anthropic.com"));
   assert.deepEqual(fs.readdirSync(run), ["provider.pem"]);
   assert.doesNotMatch(ca.toString(), /PRIVATE KEY/);
-  assert.deepEqual(fs.readdirSync(path.join(root, "broker-private")), []);
+  assert.equal(fs.existsSync(path.join(root, "broker-private")), false);
+  assert.deepEqual(fs.readdirSync(path.join(root, "child-work")), []);
   const url = new URL(gateway.env.HTTPS_PROXY);
   const auth = "Basic " + Buffer.from(url.username + ":" + url.password).toString("base64");
 

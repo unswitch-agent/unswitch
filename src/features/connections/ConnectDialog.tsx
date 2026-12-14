@@ -9,7 +9,7 @@ import { Button, Field, LinkButton, Modal, Notice, Spinner, TextInput } from "@/
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { openSignInTab, safeExternalUrl } from "@/lib/safeUrl";
-import { STORAGE_KEYS } from "@/lib/storage";
+import { rememberSignIn } from "@/lib/browserData";
 import { useApp } from "@/lib/store";
 import { ComposioAccount } from "./ComposioAccount";
 import { DirectConnectFlow } from "./DirectConnectFlow";
@@ -182,7 +182,7 @@ function ConnectFlow({ conn, addAnother }: { conn: Connection; addAnother: boole
         reinitiate: mode === "reconnect",
         alias: alias.trim() || undefined,
       })
-      .then((reply) => {
+      .then(async (reply) => {
         if (attempt.current !== current || useApp.getState().connectApp !== conn.app) return;
         const connected = reply.connection;
         if (connected && connected.app !== conn.app) throw new Error(t("connectDialog.badUrl"));
@@ -210,11 +210,8 @@ function ConnectFlow({ conn, addAnother }: { conn: Connection; addAnother: boole
         if (!allowed) throw new Error(t("connectDialog.badUrl"));
         setSignInUrl(target);
         setViaDashboard(Boolean(reply.viaDashboard));
-        try {
-          sessionStorage.setItem(STORAGE_KEYS.connectPending, JSON.stringify({ app: conn.app, at: Date.now(), repair: repairing }));
-        } catch {
-          // Ignore storage unavailability in restricted contexts.
-        }
+        await rememberSignIn(JSON.stringify({ app: conn.app, at: Date.now(), repair: repairing }));
+        if (attempt.current !== current || useApp.getState().connectApp !== conn.app) return;
         setStep("waiting");
         if (!reply.viaDashboard) openSignInTab(target);
       })

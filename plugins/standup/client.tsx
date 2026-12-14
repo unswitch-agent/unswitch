@@ -1,5 +1,6 @@
 // Standup Comedy plugin client settings panel: registers into the plugin UI slot rendered inside SkillDetails.
 
+import { DISCLOSURE_TRUST_OWNERS } from "@shared/consent-registry";
 import type { DisclosurePolicy } from "@shared/types";
 import { useId, useState } from "react";
 import { Field, Select } from "@/design/ui";
@@ -15,7 +16,7 @@ const standupApi = {
   status: () => apiRequest<StandupStatus>("GET", "/plugins/standup/status"),
   update: (body: { key?: string; voiceId?: string; disclosurePolicy?: DisclosurePolicy }) =>
     apiRequest<StandupStatus>("POST", "/plugins/standup/settings", body),
-  revokeDisclosure: () => apiRequest<StandupStatus>("DELETE", "/plugins/standup/disclosure"),
+  revokeDisclosure: () => apiRequest<StandupStatus>(...DISCLOSURE_TRUST_OWNERS.plugin.revokeEndpoints.standup),
 };
 
 function StandupSettingsPanel() {

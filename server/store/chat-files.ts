@@ -1,20 +1,22 @@
 import { translator } from "../../shared/messages.ts";
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { downloadName, MAX_CONNECTOR_FILE_BYTES, MAX_EMAIL_ATTACHMENT_BYTES } from "../../shared/connector-files.ts";
 import type { OfficeSource } from "../../shared/office.ts";
 import type { Artifact, ChatFileSource, Slide } from "../../shared/types.ts";
 import { convertWavToMp3 } from "../voice/mp3.ts";
-import { audioFile } from "./audio.ts";
+import { audioFile, openAudioFile } from "./audio.ts";
 import { DATA_DIR, newId, user, type UserState } from "./db.ts";
-import { privateDir, writePrivate } from "./private.ts";
+import { brokerDirectory } from "./private.ts";
+import { checkBlobDirectory, openBlob, writeBlob } from "./sealed-blobs.ts";
 
 const root = join(DATA_DIR, "chat-files");
 export const CHAT_FILES_TOTAL_BYTES = 1024 ** 3;
 
 function filePath(id: string): string {
   if (!/^art_[a-f0-9]{16}$/.test(id)) throw new Error("Unknown file.");
+  checkBlobDirectory(root);
   return join(root, id);
 }
 
@@ -28,9 +30,9 @@ export function totalChatFileBytes(state: UserState): number {
 
 /** Writes restored binary file bytes privately (`0600`) for an imported artifact ID and returns the disk path. */
 export function writeRestoredChatFile(id: string, data: Uint8Array): string {
-  privateDir(root);
   const target = filePath(id);
-  writePrivate(target, data);
+  brokerDirectory(root);
+  writeBlob(target, `chat-files/${id}`, data, true);
   return target;
 }
 
@@ -52,15 +54,8 @@ export function storeChatFile(state: UserState, chatId: string, filename: string
   if (data.length > availableFileBytes(state, chatId)) throw new FileQuotaError("Attachment storage limit reached.");
   const artifact: Artifact = { kind: "file", ...preview, id: newId("art"), chatId, projectId: chat.projectId, title: downloadName(filename),
     createdAt: Date.now(), file: { source, bytes: data.length, sha256: createHash("sha256").update(data).digest("hex"), mime: /^[\w.+-]+\/[\w.+-]+$/.test(mime) ? mime : "application/octet-stream" } };
-  privateDir(root);
-  const path = filePath(artifact.id);
-  const fd = openSync(path, "wx", 0o600);
-  try {
-    try { writeFileSync(fd, data); } finally { closeSync(fd); }
-  } catch (err) {
-    rmSync(path, { force: true });
-    throw err;
-  }
+  brokerDirectory(root);
+  writeBlob(filePath(artifact.id), `chat-files/${artifact.id}`, data, true);
   state.artifacts.unshift(artifact);
   return artifact;
 }
@@ -203,7 +198,7 @@ export function resolveAttachableArtifact(
     }
     const storedPath = filePath(artifact.id);
     if (!existsSync(storedPath)) throw new Error("That file is no longer available on this computer.");
-    const readBytes = () => readFileSync(storedPath);
+    const readBytes = () => readChatFile(artifact.id);
     const data = readBytes();
     if (data.length > MAX_CONNECTOR_FILE_BYTES) throw new Error("Attachment exceeds the maximum file size.");
     const sha256 = createHash("sha256").update(data).digest("hex");
@@ -232,7 +227,7 @@ export function resolveAttachableArtifact(
     const storedFormat = artifact.audio.format === "mp3" ? "mp3" : "wav";
     const storedPath = audioFile(artifact.id, storedFormat);
     if (!existsSync(storedPath)) throw new Error("That recording is no longer on this computer.");
-    const readRaw = () => readFileSync(storedPath);
+    const readRaw = () => openAudioFile(artifact.id, storedFormat).read();
     const rawData = readRaw();
     if (rawData.length > MAX_CONNECTOR_FILE_BYTES) throw new Error("Recording exceeds the maximum file size.");
     const rawSha256 = createHash("sha256").update(rawData).digest("hex");
@@ -297,7 +292,8 @@ export function resolveEmailAttachments(
 }
 
 export const chatFilePath = (id: string) => filePath(id);
-export const readChatFile = (id: string) => readFileSync(filePath(id));
+export const openChatFile = (id: string) => openBlob(filePath(id), `chat-files/${id}`);
+export const readChatFile = (id: string) => openChatFile(id).read();
 export const removeChatFile = (id: string) => rmSync(filePath(id), { force: true });
 export const removeChatFiles = () => {
   lastWavTranscode = null;

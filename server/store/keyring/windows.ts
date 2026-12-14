@@ -1,16 +1,52 @@
 // Windows DPAPI (ProtectedData, CurrentUser scope) master-key driver.
 // Uses built-in .NET cryptography via PowerShell over stdin/stdout (zero external dependencies,
-// zero secrets on CLI argv). Stores the DPAPI-encrypted blob in `<DATA_DIR>/broker-private/vault.key.dpapi`.
+// zero secrets on CLI argv). Legacy keys stay in the vault directory. Device
+// slots use the same per-user paths and DPAPI entropy as the Windows launcher.
 
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { privateDir, writePrivate } from "../private.ts";
-import { vaultFile } from "../vault-paths.ts";
+import { brokerDirectory, writePrivateExclusive } from "../private.ts";
+import { vaultDir, vaultFile } from "../vault-paths.ts";
 import type { KeyLoadResult, KeyringDriver } from "./types.ts";
 
 const HEX_KEY = /^[a-f0-9]{64}$/i;
-const DPAPI_FILE = (dataDir: string) => vaultFile(dataDir, "vault.key.dpapi");
+
+function location(account: string, dataDir: string, create: boolean) {
+  if (!account.startsWith("device-")) {
+    if (create) vaultDir(dataDir);
+    return { file: vaultFile(dataDir, "vault.key.dpapi"), entropy: "$null" };
+  }
+  const slot = account.slice("device-".length);
+  const local = process.env.LOCALAPPDATA;
+  if (!/^[0-9a-f]{32}$/.test(slot) || !local || !path.isAbsolute(local)) {
+    throw new Error("Invalid Windows device slot.");
+  }
+  const root = path.join(local, "Unswitch");
+  const dir = path.join(root, "storage-keys");
+  for (const parent of [root, dir]) {
+    if (create) brokerDirectory(parent);
+    if (!fs.lstatSync(parent).isDirectory()) throw new Error("Unsafe Windows key path.");
+  }
+  if (create) {
+    // POSIX mode bits alone do not set a Windows DACL. Restrict the directory
+    // before creating any temporary file so the published slot inherits it.
+    runPsWithStdin([
+      "$ErrorActionPreference = 'Stop'",
+      "$dir = Join-Path $env:LOCALAPPDATA 'Unswitch\\storage-keys'",
+      "$owner = [System.Security.Principal.WindowsIdentity]::GetCurrent().User",
+      "$acl = New-Object System.Security.AccessControl.DirectorySecurity",
+      "$acl.SetAccessRuleProtection($true, $false)",
+      "$rule = [System.Security.AccessControl.FileSystemAccessRule]::new($owner,'FullControl','ContainerInherit, ObjectInherit','None','Allow')",
+      "$acl.AddAccessRule($rule)",
+      "[System.IO.Directory]::SetAccessControl($dir, $acl)",
+    ].join("\n"));
+  }
+  return {
+    file: path.join(dir, slot + ".dpapi"),
+    entropy: "[System.Text.Encoding]::UTF8.GetBytes('Unswitch/storage/v2/" + slot + "')",
+  };
+}
 
 function powershellBin(): string {
   const sysRoot = process.env.SystemRoot;
@@ -23,7 +59,7 @@ function powershellBin(): string {
 }
 
 function minimalWindowsEnv(): NodeJS.ProcessEnv {
-  const keys = ["SystemRoot", "WINDIR", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "PATHEXT", "ComSpec"] as const;
+  const keys = ["SystemRoot", "SystemDrive", "WINDIR", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "PATHEXT", "ComSpec"] as const;
   const env: NodeJS.ProcessEnv = {};
   for (const key of keys) {
     if (process.env[key]) env[key] = process.env[key];
@@ -38,13 +74,13 @@ function minimalWindowsEnv(): NodeJS.ProcessEnv {
  * Runs a static PowerShell script via `-EncodedCommand` while delivering sensitive data on stdin
  * so neither command-line arguments nor PowerShell Script Block Logging (Event 4104) ever record secrets (`F252`).
  */
-function runPsWithStdin(script: string, stdinData: string): string {
+function runPsWithStdin(script: string, stdinData?: string): string {
   const encoded = Buffer.from(script, "utf16le").toString("base64");
-  return execFileSync(powershellBin(), ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded], {
-    input: `${stdinData}\n`,
+  const args = ["-NoProfile", "-NonInteractive", "-InputFormat", "Text", "-OutputFormat", "Text", "-EncodedCommand", encoded];
+  return execFileSync(powershellBin(), args, {
+    ...(stdinData !== undefined ? { input: `${stdinData}\n`, stdio: ["pipe", "pipe", "pipe"] as const } : { stdio: ["ignore", "pipe", "pipe"] as const }),
     encoding: "utf8",
-    stdio: ["pipe", "pipe", "pipe"],
-    timeout: 10_000,
+    timeout: 30_000,
     env: minimalWindowsEnv(),
   }).trim();
 }
@@ -57,53 +93,68 @@ export const windowsKeyringDriver: KeyringDriver = {
     return process.platform === "win32";
   },
 
-  loadKey(_service: string, _account: string, dataDir: string): KeyLoadResult {
-    const file = DPAPI_FILE(dataDir);
-    if (!fs.existsSync(file)) return { status: "not-found" };
+  loadKey(_service: string, account: string, dataDir: string): KeyLoadResult {
+    let stored;
     try {
-      const b64 = fs.readFileSync(file, "utf8").trim();
+      stored = location(account, dataDir, false);
+      const s = fs.lstatSync(stored.file);
+      if (!s.isFile() || s.nlink !== 1 || s.size > 65536) throw new Error("Unsafe Windows key file.");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return { status: "not-found" };
+      return { status: "error", detail: "Cannot verify the Windows key path." };
+    }
+    try {
+      const b64 = fs.readFileSync(stored.file, "utf8").trim();
       if (!/^[A-Za-z0-9+/=]+$/.test(b64)) {
         return { status: "error", detail: "vault.key.dpapi is corrupted." };
       }
       const script = [
+        "$ErrorActionPreference = 'Stop'",
+        "$b64 = ($input | Out-String).Trim()",
+        "if (-not $b64) { $b64 = [Console]::In.ReadLine() }",
         "Add-Type -AssemblyName System.Security",
-        "$b64 = [Console]::In.ReadLine()",
         "$enc = [Convert]::FromBase64String($b64)",
-        "$raw = [System.Security.Cryptography.ProtectedData]::Unprotect($enc, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)",
+        "$entropy = " + stored.entropy,
+        "$raw = [System.Security.Cryptography.ProtectedData]::Unprotect($enc, $entropy, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)",
         "[System.Text.Encoding]::UTF8.GetString($raw)",
       ].join("\n");
       const out = runPsWithStdin(script, b64);
       if (!HEX_KEY.test(out)) return { status: "error", detail: "Windows DPAPI returned a malformed key." };
       return { status: "ok", key: out.toLowerCase() };
     } catch (err) {
-      return { status: "error", detail: err instanceof Error ? err.message : "Could not unprotect Windows DPAPI key." };
+      const e = err as NodeJS.ErrnoException & { status?: number | null };
+      const reason = e?.code === "ETIMEDOUT" ? " (timed out)" : typeof e?.status === "number" ? ` (exit ${e.status})` : "";
+      return { status: "error", detail: `Could not unprotect Windows DPAPI key${reason}.` };
     }
   },
 
-  saveKey(_service: string, _account: string, keyHex: string, dataDir: string, options?: { overwrite?: boolean }): boolean {
-    if (!HEX_KEY.test(keyHex)) return false;
-    if (options?.overwrite !== true && fs.existsSync(DPAPI_FILE(dataDir))) return false;
+  saveKey(service: string, account: string, keyHex: string, dataDir: string): boolean {
+    if (!HEX_KEY.test(keyHex) || this.loadKey(service, account, dataDir).status !== "not-found") return false;
     try {
+      const stored = location(account, dataDir, true);
       const lower = keyHex.toLowerCase();
       const script = [
+        "$ErrorActionPreference = 'Stop'",
+        "$secret = ($input | Out-String).Trim()",
+        "if (-not $secret) { $secret = [Console]::In.ReadLine() }",
         "Add-Type -AssemblyName System.Security",
-        "$secret = [Console]::In.ReadLine()",
         "$raw = [System.Text.Encoding]::UTF8.GetBytes($secret)",
-        "$enc = [System.Security.Cryptography.ProtectedData]::Protect($raw, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)",
+        "$entropy = " + stored.entropy,
+        "$enc = [System.Security.Cryptography.ProtectedData]::Protect($raw, $entropy, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)",
         "[Convert]::ToBase64String($enc)",
       ].join("\n");
       const b64 = runPsWithStdin(script, lower);
       if (!/^[A-Za-z0-9+/=]+$/.test(b64)) return false;
-      privateDir(dataDir);
-      writePrivate(DPAPI_FILE(dataDir), `${b64}\n`);
-      const check = this.loadKey("", "", dataDir);
+      writePrivateExclusive(stored.file, b64);
+      const check = this.loadKey(service, account, dataDir);
       return check.status === "ok" && check.key === lower;
     } catch {
       return false;
     }
   },
 
-  deleteKey(_service: string, _account: string, dataDir: string): void {
-    fs.rmSync(DPAPI_FILE(dataDir), { force: true });
+  deleteKey(_service: string, account: string, dataDir: string): void {
+    if (account.startsWith("device-")) throw new Error("Windows storage slots cannot be removed by reset.");
+    fs.rmSync(vaultFile(dataDir, "vault.key.dpapi"), { force: true });
   },
 };

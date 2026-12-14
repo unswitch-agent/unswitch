@@ -3,7 +3,7 @@
 // and all built-in note I/O routes strictly through the OS-sandboxed file-worker.
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { MAX_CONNECTOR_FILE_BYTES } from "../../shared/connector-files.ts";
 import {
   MAX_IMPORT_ZIP_BYTES,
@@ -21,12 +21,13 @@ import {
   resolveLexicalNotePath,
 } from "../notes/store.ts";
 import { APP_VERSION } from "../version.ts";
-import { audioFile, writeAudioFile, type AudioFormat } from "./audio.ts";
+import { audioFile, openAudioFile, writeAudioFile, type AudioFormat } from "./audio.ts";
 import {
   CHAT_FILES_TOTAL_BYTES,
   chatFilePath,
   totalChatFileBytes,
   writeRestoredChatFile,
+  readChatFile,
 } from "./chat-files.ts";
 import { emit, newId, user } from "./db.ts";
 import {
@@ -120,7 +121,7 @@ export async function exportUserDataZip(userId: string): Promise<{ zip: Buffer; 
         diskPath = null;
       }
       if (diskPath && existsSync(diskPath)) {
-        const bytes = readFileSync(diskPath);
+        const bytes = readChatFile(artifact.id);
         const sha256 = createHash("sha256").update(bytes).digest("hex");
         artifact.file = { ...artifact.file, bytes: bytes.length, sha256 };
         binaryEntries.push({
@@ -152,7 +153,7 @@ export async function exportUserDataZip(userId: string): Promise<{ zip: Buffer; 
         }
       }
       if (resolvedFormat && resolvedPath) {
-        const bytes = readFileSync(resolvedPath);
+        const bytes = openAudioFile(artifact.id, resolvedFormat).read();
         artifact.audio = { ...artifact.audio, format: resolvedFormat, bytes: bytes.length };
         binaryEntries.push({
           path: `audio/${artifact.id}.${resolvedFormat}`,

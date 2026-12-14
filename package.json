@@ -2,6 +2,9 @@
   "name": "unswitch",
   "private": true,
   "version": "0.1.4",
+  "unswitchStorageReaders": {
+    "2": "server/store/profile.ts"
+  },
   "license": "MIT",
   "author": "Mat Velloso",
   "homepage": "https://github.com/unswitch-agent/unswitch",
@@ -56,6 +59,7 @@
   },
   "dependencies": {
     "@breezystack/lamejs": "^1.2.7",
+    "@crafter/uber-cli": "0.1.0",
     "@earendil-works/gondolin": "0.14.0",
     "@earendil-works/pi-agent-core": "1.8.0",
     "@earendil-works/pi-ai": "1.8.0",

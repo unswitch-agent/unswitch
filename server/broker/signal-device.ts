@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { signalRequest } from "../connectors/signal-operations.ts";
 import { createAsyncQueue } from "../core/async-lock.ts";
 import type { EncryptedVaultStore } from "../store/credentials.ts";
+import { present } from "../store/profile-files.ts";
 import { brokerDirectory, safeRmTree } from "../store/private.ts";
 import { SIGNAL_VAULT_KEY as KEY, VAULT_DIR_NAME } from "../store/vault-paths.ts";
 import { authorizeProviderSend, providerAuthority } from "./provider-authority.ts";
+import { requireChildVolume } from "./child-volumes.ts";
 import { projectSignal } from "./signal-cli.ts";
 import { ensureSignalCli, signalInstalled, signalSupported } from "./signal-install.ts";
 import { SignalProcess } from "./signal-process.ts";
@@ -22,7 +23,7 @@ export class SignalDevice {
   private readonly device: string;
 
   constructor(private dataDir: string, private vault: EncryptedVaultStore) {
-    this.device = join(dataDir, VAULT_DIR_NAME, "signal-device");
+    this.device = join(dataDir, VAULT_DIR_NAME, "signal-mount", "device");
   }
 
   private saved() {
@@ -35,8 +36,14 @@ export class SignalDevice {
 
   status() {
     if (this.vault.locked) return { locked: true };
-    const device = existsSync(this.device);
     const saved = this.saved();
+    let device: boolean;
+    try {
+      device = requireChildVolume(this.dataDir, "signal", false) && present(this.device);
+    } catch { return { locked: true }; }
+    // A missing or unavailable volume must not look like a revoked enrollment
+    // to the plugin's automatic orphan cleanup on startup.
+    if (saved && !device) return { locked: true };
     return { supported: signalSupported(), installed: signalInstalled(this.dataDir), running: this.client?.alive === true,
       enrollment: device ? saved?.enrollment : undefined, accountId: saved?.id, orphan: device !== !!saved };
   }
@@ -55,7 +62,9 @@ export class SignalDevice {
   link(emit: (event: unknown) => void, abort: AbortSignal) {
     const signal = AbortSignal.any([abort, this.lifetime.signal]);
     return this.queue(async () => {
-      if (signal.aborted || this.saved() || existsSync(this.device)) throw failed();
+      if (signal.aborted || this.saved()) throw failed();
+      requireChildVolume(this.dataDir, "signal");
+      if (present(this.device)) throw failed();
       const check = this.vault.bindBlobEnrollment(KEY);
       try {
         const client = await this.open(signal, percent => emit({ phase: "installing", percent }));
@@ -75,8 +84,9 @@ export class SignalDevice {
   }
 
   private check(enrollment: unknown, id: unknown) {
+    if (!requireChildVolume(this.dataDir, "signal", false)) throw failed();
     const saved = this.saved();
-    if (!saved || saved.enrollment !== enrollment || saved.id !== id || !existsSync(this.device)) throw failed();
+    if (!saved || saved.enrollment !== enrollment || saved.id !== id || !present(this.device)) throw failed();
   }
 
   private online(enrollment: unknown, id: unknown, abort: AbortSignal) {
@@ -134,9 +144,10 @@ export class SignalDevice {
     const stopped = this.close();
     return this.queue(async () => {
       await stopped;
+      const available = requireChildVolume(this.dataDir, "signal", false);
       try { this.vault.eraseBlobs([KEY]); }
-      finally { safeRmTree(this.device); }
-      if (existsSync(this.device)) throw failed();
+      finally { if (available) safeRmTree(this.device); }
+      if (available && present(this.device)) throw failed();
       return true;
     });
   }

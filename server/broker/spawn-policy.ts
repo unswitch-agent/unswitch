@@ -1,5 +1,6 @@
 import { desktopCommand } from "./desktop-command.ts";
 import { isDesktopScope } from "./desktop-state.ts";
+import { isSealed } from "../store/sealed.ts";
 import { claudeConfigDir, parseClaudeInvocation, type ClaudeInvocation } from "./claude-invocation.ts";
 // What the broker will start for the runtime, and with what.
 //
@@ -184,7 +185,7 @@ export function sanitizeSpawnProfile(raw: unknown, ctx: SpawnPolicyContext): App
           kind: "file-worker",
           grants,
           workerPath: FILE_WORKER,
-          configJson: JSON.stringify({ grants, denied, notesRoots: [notesDir], builtinNotes: true }),
+          configJson: JSON.stringify({ grants, denied, notesRoots: [notesDir], builtinNotes: true, ...(isSealed() ? { sealedNotes: true } : {}) }),
           denied,
           builtinNotes: true,
         };

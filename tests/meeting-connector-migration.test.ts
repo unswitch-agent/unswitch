@@ -115,7 +115,8 @@ it("keeps migrated scheduling off across the v1 reset and later preserves explic
 it("honors an older alias restriction even if a saved built-in account also exists", () => {
   const old = resetUser(LOCAL_USER);
   Object.assign(connection("microsoft-teams"), { live: true, state: "ready", disclosurePolicy: "trust", access: "write",
-    accounts: [{ id: "ca_teams_work", label: "Fixture", status: "active", connectedAt: 123 }] });
+    readPolicy: "chat", accountReadGrants: [{ accountId: "ca_teams_work", connectedAt: 123, providerScope: "me" }],
+    accounts: [{ id: "ca_teams_work", composioId: "ca_teams_work", label: "Fixture", status: "active", connectedAt: 123 }] });
   old.otherApps = [row("microsoftteams", "off")];
   reload();
   const teams = connection("microsoft-teams");
@@ -125,5 +126,6 @@ it("honors an older alias restriction even if a saved built-in account also exis
   assert.equal(teams.access, "ask");
   assert.equal(teams.disclosurePolicy, undefined);
   assert.equal(teams.readPolicy, "each");
+  assert.equal(teams.accountReadGrants, undefined);
   assert.equal(canScheduleConnector(user(), "microsoft-teams"), false);
 });

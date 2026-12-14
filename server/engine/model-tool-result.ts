@@ -58,10 +58,11 @@ export async function modelToolResult(session: RunSession, name: string, result:
       : (spec?.app ?? specSource ?? (modelCategoriesForSource(name) ? name : undefined));
   const ownCategories = ownSource ? modelCategoriesForSource(ownSource) : undefined;
   const chatScopes = chatModelSources(session.chat).map(modelCategoriesForSource);
-  const unknownCategory =
-    (ownSource !== undefined && !ownCategories) ||
-    chatScopes.includes(undefined) ||
-    (ownSource === undefined && chatScopes.length === 0);
+  // A text-only receipt from a non-reading tool (e.g. create_podcast)
+  // can echo sensitive input. It adds no private source of its own.
+  const needsOwnSource = privateTool || result.didReadPrivate || Boolean(result.images?.length);
+  const unknownCategory = chatScopes.includes(undefined) ||
+    Boolean(needsOwnSource && !ownCategories && (ownSource !== undefined || chatScopes.length === 0));
   const categories = unknownCategory
     ? undefined
     : [...new Set([...(ownCategories ?? []), ...chatScopes.flatMap((scope) => scope ?? [])])];

@@ -2,12 +2,29 @@
 
 import type { MessageKey } from "@/lib/i18n";
 import { webApprovalWords } from "@/lib/webApproval";
-import { deriveRememberOffer } from "@shared/consent-registry";
+import { deriveRememberOffer, type PLUGIN_READ_POLICIES, type PluginReadTarget, type ReadPolicyPlugin } from "@shared/consent-registry";
 import { APP_IDS, type AppId, type ApprovalPart, type Connection, type SourceId } from "@shared/types";
 import { approvalSpec } from "../voice/voiceApproval";
 
 type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string;
 type NonConnectionSourceId = Exclude<SourceId, AppId>;
+
+type ReadLabels = { title: MessageKey; always: MessageKey };
+const messaging = { title: "messaging.reads", always: "messaging.remember" } as const;
+// Every new private read policy needs its own matching settings and approval copy.
+const PLUGIN_READ_LABELS: Record<ReadPolicyPlugin, Record<string, ReadLabels>> = {
+  signal: { readPolicy: messaging },
+  telegram: { readPolicy: messaging },
+  uber: { readPolicy: { title: "uber.reads", always: "uber.remember" } },
+  openbudget: {
+    readPolicy: { title: "openbudget.bankReads", always: "openbudget.rememberBank" },
+    investmentReadPolicy: { title: "openbudget.investmentReads", always: "openbudget.rememberInvestments" },
+  },
+} satisfies { [P in ReadPolicyPlugin]: Record<(typeof PLUGIN_READ_POLICIES)[P][number], ReadLabels> };
+
+export function pluginReadLabels(target: PluginReadTarget): ReadLabels {
+  return PLUGIN_READ_LABELS[target.pluginId][target.policyKey];
+}
 
 function isAppId(app: SourceId): app is AppId {
   return (APP_IDS as readonly string[]).includes(app);
@@ -26,6 +43,7 @@ const NON_CONNECTION_SERVICE_KEYS = {
   memory: "nav.memory",
   garmin: "schedules.connector.garmin",
   openbudget: "schedules.connector.openbudget",
+  uber: "schedules.connector.uber",
   signal: "schedules.connector.signal",
   telegram: "schedules.connector.telegram",
   oura: "schedules.connector.oura",
@@ -119,13 +137,18 @@ export function approvalWords(
       always: t(scheduledTrust ? "disclosure.trustServiceScheduledAlways" : "disclosure.trustServiceAlways", { name: target.label }),
     };
   }
-  if (offer?.kind === "plugin-read-auto") {
-    const { pluginId, policyKey } = offer.target;
+  if (offer?.kind === "account-read-auto" || offer?.kind === "attachment-storage") {
     return {
       yes, no: t("parts.approval.readNo"),
-      always: pluginId === "openbudget"
-        ? t(policyKey === "investmentReadPolicy" ? "openbudget.rememberInvestments" : "openbudget.rememberBank")
-        : t("messaging.remember", { name }),
+      always: t(offer.kind === "attachment-storage" ? "parts.approval.alwaysDownload" : "parts.approval.alwaysRead", {
+        account: part.account || name,
+      }),
+    };
+  }
+  if (offer?.kind === "plugin-read-auto") {
+    return {
+      yes, no: t("parts.approval.readNo"),
+      always: t(pluginReadLabels(offer.target).always, { name }),
     };
   }
   if (offer?.kind === "health-read-auto" || part.healthReadTarget) {
@@ -161,6 +184,9 @@ export function approvalWords(
   }
   if (part.reason === "read-disclosure") return { yes, no: t("common.cancel"), always: "" };
   if (part.reason === "unverified-tool") return { yes, no: t("parts.approval.readNo"), always: "" };
+  if (part.app === "uber" && (part.kind === "write" || part.kind === "delete")) {
+    return { yes, no: t(part.kind === "delete" ? "parts.approval.uberKeep" : "common.no"), always: "" };
+  }
   const always = defaultAlwaysLabel(part, name, t);
   switch (part.kind) {
     case "read":

@@ -1,13 +1,12 @@
 // Finding notes and skill/plugin catalogs by meaning using a local SQLite Float32 vector index + multilingual E5 embeddings.
 
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { envName } from "../../shared/brand.ts";
 import type { MemorySearchStage, MemorySearchStatus } from "../../shared/types.ts";
 import { DATA_DIR, emit, isResetting, save, user } from "../store/db.ts";
-import { privateDir, scrubLogMessage } from "../store/private.ts";
+import { scrubLogMessage } from "../store/private.ts";
 import { plainWorkerError, WorkerHost } from "../workers/host.ts";
 import {
   EMBEDDING_DOWNLOAD_MB,
@@ -19,7 +18,6 @@ import {
 
 const WORKER = fileURLToPath(new URL("./index-worker.mjs", import.meta.url));
 const MODELS_DIR = join(DATA_DIR, "models");
-const INDEX_DIR = join(DATA_DIR, "memory-index");
 const MARKER = join(MODELS_DIR, EMBEDDING_MARKER_FILE);
 const BUNDLED_MODELS_DIR =
   process.env[envName("BUNDLED_MODELS_DIR")]?.trim() || resolve(dirname(WORKER), "../../..", "models");
@@ -50,12 +48,13 @@ const host = new WorkerHost({
   modelsDir: MODELS_DIR,
   modelIds: [MODEL],
   bundledModelsDir: BUNDLED_MODELS_DIR,
-  extraWriteDirs: [INDEX_DIR],
   markerFile: MARKER,
   configKey: CONFIG_KEY,
   downloadMb: DOWNLOAD_MB,
   idleMs: IDLE_MS,
   onStopped: () => {
+    indexed.clear();
+    syncedCatalogDigests.clear();
     if (stage === "ready") stage = "stopped";
   },
 });
@@ -99,11 +98,12 @@ function prepare(mayDownload: boolean): Promise<void> {
   failure = undefined;
   for (const id of watching) announce(id);
 
-  privateDir(INDEX_DIR);
+  indexed.clear();
+  syncedCatalogDigests.clear();
   let lastTold = 0;
   preparing = host
     .prepare(
-      { indexDir: INDEX_DIR, model: MODEL, dtype: DTYPE, pooling: POOLING, threshold: THRESHOLD, engine: ENGINE },
+      { model: MODEL, dtype: DTYPE, pooling: POOLING, threshold: THRESHOLD, engine: ENGINE },
       {
         offline: downloaded,
         timeoutMs: downloaded ? 60_000 : 10 * 60_000,
@@ -185,12 +185,6 @@ export function notesChanged(userId: string): void {
   );
 }
 
-function clearIndexFiles(): void {
-  syncedCatalogDigests.clear();
-  if (!existsSync(INDEX_DIR)) return;
-  for (const name of readdirSync(INDEX_DIR)) rmSync(join(INDEX_DIR, name), { recursive: true, force: true });
-}
-
 function drop(userId: string): Promise<void> {
   const pending = timers.get(userId);
   if (pending) {
@@ -200,13 +194,11 @@ function drop(userId: string): Promise<void> {
   indexed.delete(userId);
   return enqueueUserIndexOp(userId, async () => {
     indexed.delete(userId);
-    const hasNotesDb = existsSync(join(INDEX_DIR, "notes.db")) || existsSync(join(INDEX_DIR, "index.json"));
-    if (!hasNotesDb) return;
+    if (!host.running) return;
     try {
       await prepare(false);
       await host.call("clear", { userId }, 60_000);
     } catch (err) {
-      // Never wipe INDEX_DIR here: it also holds shared `catalog_vectors` used by skill/plugin search.
       host.stop();
       if (stage === "ready") stage = "stopped";
       console.warn("[memory] could not clear per-user search index:", scrubLogMessage(err));
@@ -221,14 +213,15 @@ export async function dropMemoryIndex(userId: string): Promise<void> {
     timers.delete(userId);
   }
   indexed.delete(userId);
-  // Stop any running SQLite worker directly without spawning a fresh ML worker just to clear files we are deleting.
+  // Worker termination discards the entire in-memory database. The broker
+  // alone verifies and retires any pre-migration index still on disk.
   const inflight = preparing;
   host.stop();
   await inflight?.catch(() => undefined);
   stage = "stopped";
   failure = undefined;
   failedAt = 0;
-  clearIndexFiles();
+  syncedCatalogDigests.clear();
   announce(userId);
 }
 
@@ -283,7 +276,10 @@ export async function meaningHits(userId: string, text: string, limit = 24): Pro
   const warm = stage === "ready" && host.running;
   try {
     const hits = await within(
-      prepare(false).then(() => host.call<{ noteId: string; score: number }[]>("search", { userId, query, limit }, 5_000)),
+      prepare(false).then(async () => {
+        if (!indexed.has(userId)) await reconcile(userId);
+        return host.call<{ noteId: string; score: number }[]>("search", { userId, query, limit }, 5_000);
+      }),
       warm ? 1_500 : 4_000,
     );
     host.touch();
@@ -390,8 +386,8 @@ export async function semanticCatalogSearch(options: {
   if (stage === "error" && Date.now() - failedAt < 60_000) return null;
 
   const digest = catalogDigest(options.items);
-  const needsSync = syncedCatalogDigests.get(namespace) !== digest || !existsSync(join(INDEX_DIR, "index.json"));
   const warm = stage === "ready" && host.running;
+  const needsSync = !warm || syncedCatalogDigests.get(namespace) !== digest;
   const budgetMs = needsSync ? 20_000 : warm ? 1_500 : 4_000;
 
   try {

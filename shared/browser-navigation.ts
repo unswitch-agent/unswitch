@@ -7,7 +7,11 @@ export type BrowserNavigation =
 /** Address-bar shorthand is HTTPS. The proxy accepts only default ports.
  * Private network and Web Policy checks still run at the broker. */
 export function browserAddress(input: string): URL | undefined {
-  const raw = input.trim();
+  // Markdown link destinations can escape query separators, including on
+  // hash-routed pages. A backslash in the authority or path stays invalid.
+  const value = input.trim();
+  const start = value.search(/[?#]/);
+  const raw = start < 0 ? value : value.slice(0, start) + value.slice(start).replaceAll("\\&", "&");
   if (!raw || raw.length > 8192 || /[\r\n\t\\]/.test(raw)) return;
   const address = /^[a-z][a-z\d+.-]*:/i.test(raw) ? raw : "https://" + raw;
   if (!/^https?:\/\/[^/]/i.test(address)) return;
@@ -22,7 +26,11 @@ export type BrowserSitePermission = { origin: string; permission: "access" | "ty
 // Options live only in the supervised VM. The approval supplies the scope and origin.
 export type BrowserSessionChoice = { actions?: true; resources?: true };
 export type BrowserSessionOffer = BrowserSessionChoice & { origin: string; scopeId: string | null; revision: number };
-export type BrowserSessionGrant = { scopeId: string | null; revision: number; origin: string; choice: BrowserSessionChoice };
+export type BrowserSessionGrant = {
+  scopeId: string | null; revision: number; origin: string; choice: BrowserSessionChoice;
+  /** Runtime only. Save once the broker has accepted the matching scope and revision. */
+  rememberResources?: true;
+};
 export function browserSessionChoice(value: unknown): BrowserSessionChoice | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return;
   const keys = Object.keys(value);

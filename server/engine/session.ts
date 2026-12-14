@@ -1,13 +1,12 @@
 import { message as runtimeMessage, translator, type RuntimeMessageKey } from "../../shared/messages.ts";
 import { browserSessionChoice, type BrowserSessionGrant } from "../../shared/browser-navigation.ts";
-import { changeBrowserSite } from "../store/browser-sites.ts";
+import { changeBrowserChatTyping, changeBrowserSite } from "../store/browser-sites.ts";
 import { isLocalOnlyProvider } from "../core/providers.ts";
 import { setPluginReadPolicy } from "../connectors/plugin-consent.ts";
 import { desktopModelConsent, setHealthReadPolicies } from "../connectors/health-consent.ts";
 import { composioDisclosureBinding, isComposioDisclosureTrusted, setComposioDisclosurePolicies } from "../connectors/composio/policy.ts";
 import { commitConnectionPolicy, connectionIsOff } from "../connectors/connection-permissions.ts";
 import { commitPermission, PermissionSaveError } from "../store/permission-commit.ts";
-import { commitPluginSettings } from "../core/plugins.ts";
 import { rememberFolderWrite, reviewedFolder } from "../files/grants.ts";
 import { isMemoryExpired } from "../memory/store.ts";
 import { permissionRevision } from "../security/permission-revision.ts";
@@ -34,10 +33,10 @@ import { todayAccessBinding, todayCall, todayConnector } from "../today/access.t
 import { beginTodayAction, liveTodayScope, settleTodayAction } from "../today/store.ts";
 import { recordTodaySource } from "../today/sources.ts";
 import type { ScheduleApproval } from "../../shared/types/schedules.ts";
-import type { RememberOffer } from "../../shared/consent-registry.ts";
+import { approvalConsent, canAllowBrowserChatTyping, canRememberBrowserResources, DISCLOSURE_TRUST_OWNERS, type RememberOffer } from "../../shared/consent-registry.ts";
 import { isBuiltInConnector, ownsWebPermission } from "../../shared/types.ts";
 import { setOtherApp } from "../connectors/access.ts";
-import { planAccountReads, type ReadReview } from "../connectors/read-policy.ts";
+import { planAccountReads, saveAccountConsent, type ReadReview } from "../connectors/read-policy.ts";
 import { jsonDetails, reviewJson } from "../../shared/review-json.ts";
 import { buildReadDisclosure, reviewLabel, showInvisible } from "../connectors/review-card.ts";
 import { formatDuration } from "../../shared/format.ts";
@@ -264,6 +263,7 @@ export class RunSession {
   private incompletePrivateEvidence = false;
   private dispatchedIds = new Set<string>();
   private reviewInProgress = new Set<string>();
+  private readonly signedReviewIds = new Set<string>();
   private callBindings = new Map<string, { browserGrant?: BrowserSessionGrant; digest: string; expires: number; folder?: ApprovalRequest["folderPermission"]; egressPermit?: string; provenance?: string; accounts?: string; action?: string; target?: string; policy: string; localOnly?: boolean; checkDisclosure?: () => void }>();
   private reviewQueue: Promise<unknown> = Promise.resolve();
   private waiters = new Map<string, Waiter>();
@@ -920,53 +920,46 @@ export class RunSession {
       return Boolean(server && isMcpDisclosureTrusted(server, parseMcpTargetCredential(reviewedTarget)));
     }
     if (spec.pluginId) {
-      const plugin = getPlugin(spec.pluginId);
-      if (plugin?.disclosure) return plugin.disclosure.isTrusted(this.state, reviewedTarget);
-      const bucket = this.state.pluginSettings[spec.pluginId];
-      return bucket?.disclosurePolicy === "trust";
+      return getPlugin(spec.pluginId)?.disclosure?.isTrusted(this.state, reviewedTarget) ?? false;
     }
     const targetApp = review.outcome === "ask" ? (review.request.app ?? spec.app) : spec.app;
     const conn = this.connection(targetApp);
     return Boolean(conn && conn.disclosurePolicy === "trust");
   }
 
-  private async applyDisclosureTrust(target: DisclosureTrustTarget): Promise<void> {
+  private async applyDisclosureTrust(target: DisclosureTrustTarget, reviewedTarget: string | undefined): Promise<boolean> {
     if (target.kind === "connection") {
       const conn = this.connection(target.app);
-      if (!conn || conn.disclosurePolicy === "trust") return;
+      if (!conn || conn.disclosurePolicy === "trust") return false;
       commitConnectionPolicy(conn, { disclosurePolicy: "trust" });
       emit(this.userId, { type: "connections", connections: this.state.connections });
-      return;
+      return true;
     }
     if (target.kind === "other-app") {
-      if (this.state.otherApps.some(a => a.id === target.id)) setOtherApp(this.userId, target.id, undefined, "trust");
-      return;
+      if (!this.state.otherApps.some(a => a.id === target.id)) return false;
+      setOtherApp(this.userId, target.id, undefined, "trust");
+      return true;
     }
-    if (target.kind === "web") return; // The broker already processed the signed decision.
+    if (target.kind === "web") return this.state.settings.webDisclosure?.[target.connector] === "trust";
     if (target.kind === "mcp") {
-      await setMcpDisclosureTrust(this.userId, target.serverId);
-      return;
+      return setMcpDisclosureTrust(this.userId, target.serverId);
     }
     if (target.kind === "composio") {
       if (target.scheduled) {
-        if (!canScheduleConnector(this.state, "composio")) return;
+        if (!canScheduleConnector(this.state, "composio")) return false;
         setComposioDisclosurePolicies(this.userId, { scheduledPolicy: "trust" });
       } else {
         setComposioDisclosurePolicies(this.userId, { policy: "trust" });
       }
-      return;
+      return true;
     }
     if (target.kind === "plugin") {
-      const plugin = getPlugin(target.pluginId);
-      if (plugin?.disclosure) {
-        await plugin.disclosure.applyTrust(this.userId);
-        return;
-      }
-      const bucket = this.state.pluginSettings[target.pluginId];
-      if (bucket?.disclosurePolicy === "trust") return;
-      commitPluginSettings(this.userId, target.pluginId, { disclosurePolicy: "trust" });
-      emit(this.userId, { type: "settings", settings: this.state.settings });
+      const hooks = getPlugin(target.pluginId)?.disclosure;
+      if (!hooks) throw new Error("Missing plugin permission owner.");
+      await hooks.applyTrust(this.userId, reviewedTarget);
+      return hooks.isTrusted(this.state, reviewedTarget);
     }
+    return target satisfies never;
   }
 
   /**
@@ -1078,13 +1071,24 @@ export class RunSession {
       if (!spec.accountReads && !spec.recheckBeforeRun) return null;
       try {
         const plan = this.accountReadPlan(spec, args);
+        readBinding = plan.binding;
         for (const read of plan.reviews) {
-          const blocked = await this.ask(callId, spec, args, read, signal);
+          const consent = read.accountConsent;
+          const readSpec = { ...spec, onAlways: () => {
+            const conn = consent && this.connection(consent.offer.app);
+            if (!conn || !consent || this.accountReadPlan(spec, args).binding !== readBinding) {
+              throw new Error("Read permissions or accounts changed.");
+            }
+            saveAccountConsent(conn, consent);
+            // Only the synchronous, verified opt-in can advance this call's binding.
+            readBinding = this.accountReadPlan(spec, args).binding;
+            emit(this.userId, { type: "connections", connections: this.state.connections });
+          } };
+          const blocked = await this.ask(callId, readSpec, args, read, signal);
           if (blocked) return blocked;
         }
-        if (plan.reviews.length && this.accountReadPlan(spec, args).binding !== plan.binding)
+        if (plan.reviews.length && this.accountReadPlan(spec, args).binding !== readBinding)
           throw new Error("Read permissions or accounts changed. Review the request again.");
-        readBinding = plan.binding;
         return null;
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Could not verify the account for this read.";
@@ -1379,9 +1383,7 @@ export class RunSession {
           return Boolean(mcpServer && isMcpDisclosureTrusted(mcpServer, parseMcpTargetCredential(target)));
         })()
       : trustTarget.kind === "composio" ? isComposioDisclosureTrusted(this.state, { scheduled: this.scheduled })
-      : getPlugin(trustTarget.pluginId)?.disclosure
-        ? Boolean(getPlugin(trustTarget.pluginId)?.disclosure?.isTrusted(this.state, target))
-        : this.state.pluginSettings[trustTarget.pluginId]?.disclosurePolicy === "trust"
+      : Boolean(getPlugin(trustTarget.pluginId)?.disclosure?.isTrusted(this.state, target))
       : false;
     if (!trustedDisclosure && trustActive && spec.review) {
       const refreshed = spec.review(args ?? {}, context);
@@ -1411,7 +1413,7 @@ export class RunSession {
       }),
       this.state.connections.filter(c => scopes.has(c.app)).map(c =>
         [c.app, permissionRevision(c), c.state, c.userDisabled, c.access, c.disconnected, c.uninstalled, c.standing, c.attachmentStorage, c.disclosurePolicy, c.readPolicy,
-          c.readPolicyRevision, c.accounts?.map(a => [a.id, a.composioId, a.connectedAt, a.readRevision, a.status, a.alias, a.label])])]);
+          c.readPolicyRevision, c.accountReadGrants, c.accounts?.map(a => [a.id, a.composioId, a.connectedAt, a.readRevision, a.status, a.alias, a.label])])]);
   }
 
   /** Applies the same revocation and cancellation checks to discovery, execution and their child requests. */
@@ -1681,7 +1683,7 @@ export class RunSession {
         kind: "send",
         app: "model-provider",
         noAlways: true,
-        oneTimeReason: "high-risk-disclosure",
+        oneTimeReason: "unknown-model-source",
         account: destination,
         title: t("disclosure.sendPrivate"),
         fields: [
@@ -1746,10 +1748,17 @@ export class RunSession {
     const healthReadTarget = !request.noAlways && "healthReadTarget" in request ? request.healthReadTarget : undefined;
     const canRememberAction = request.kind !== "read" && !highRiskKind && Boolean(grant || spec.onAlways || request.folderPermission);
     const resolvedApp = request.app ?? spec.app ?? "local-files";
-    const rememberOffer: RememberOffer | undefined = (() => {
+    const rememberOffer = ((): RememberOffer | undefined => {
       if (modelGrant) return { kind: "model-disclosure", scope: modelGrant };
       if (request.noAlways) return undefined;
+      if ("accountConsent" in review && review.accountConsent && spec.onAlways && resolvedApp === review.accountConsent.offer.app) {
+        return review.accountConsent.offer;
+      }
       if (disclosureTrustTarget) {
+        if (disclosureTrustTarget.kind === "plugin" && (
+          disclosureTrustTarget.pluginId !== spec.pluginId || resolvedApp !== spec.pluginId ||
+          !getPlugin(spec.pluginId)?.disclosure || !Object.hasOwn(DISCLOSURE_TRUST_OWNERS.plugin.revokeEndpoints, spec.pluginId)
+        )) return undefined;
         const target: DisclosureTrustTarget =
           disclosureTrustTarget.kind === "composio" && this.scheduled
             ? { ...disclosureTrustTarget, scheduled: true }
@@ -1765,7 +1774,7 @@ export class RunSession {
       }
       if (chatGrantTarget) return { kind: "other-app-chat", target: chatGrantTarget };
       if (request.kind === "read" && "pluginReadTarget" in request && request.pluginReadTarget &&
-          !this.scheduled && spec.targetIdentity && context.reviewedTarget &&
+          (!this.scheduled || canScheduleConnector(this.state, request.pluginReadTarget.pluginId)) && spec.targetIdentity && context.reviewedTarget &&
           spec.pluginId === request.pluginReadTarget.pluginId && spec.app === spec.pluginId && resolvedApp === spec.app) {
         return { kind: "plugin-read-auto", target: request.pluginReadTarget };
       }
@@ -1784,14 +1793,35 @@ export class RunSession {
       }
       return undefined;
     })();
-    const canAlways = rememberOffer !== undefined;
+    // Resolve after all disclosure, identity and scheduling restrictions. An
+    // unclassified request must never reach a live card or a schedule receipt.
+    const consent = approvalConsent(rememberOffer, !modelGrant && request.noAlways ? request.oneTimeReason : undefined);
     const browserSession = !this.scheduled && acceptBrowserGrant &&
       ["browser_open", "browser_click", "browser_type", "browser_press"].includes(spec.name) ? request.browserSession : undefined;
+    const offerChatTyping = spec.name === "browser_type" && spec.pluginId === resolvedApp &&
+      canAllowBrowserChatTyping(resolvedApp, rememberOffer, browserSession);
     const rawAccount = request.account ?? shown?.account;
+    const signed = !staged ? request.signedReview : undefined;
+    const stopInvalidConfirmation = () => {
+      const message = runtimeMessage(this.state.settings.locale, "approval.invalidConfirmation");
+      this.setStep(callId, { status: "blocked", summary: message });
+      return message;
+    };
+    if (!consent) return stopInvalidConfirmation();
+    let signedHash: string | undefined;
+    if (signed) {
+      // A broker-issued ID gets one decision, even if the first card was denied.
+      if (!spec.pluginId || spec.pluginId !== resolvedApp || !request.noAlways || request.detailsFormat !== "json" ||
+          !request.details || !signed.id || !(signed.expires > Date.now()) || this.signedReviewIds.has(signed.id)) {
+        return stopInvalidConfirmation();
+      }
+      signedHash = createHash("sha256").update(request.details).digest("hex");
+      this.signedReviewIds.add(signed.id);
+    }
     const card: ApprovalPart = {
       type: "approval",
-      id: staged?.id ?? newId("part"),
-      ...(staged ? { verifyDisplayedRequest: true } : {}),
+      id: staged?.id ?? signed?.id ?? newId("part"),
+      ...(staged || signed ? { verifyDisplayedRequest: true } : {}),
       app: resolvedApp,
       kind: request.kind,
       reason: request.reason,
@@ -1816,9 +1846,9 @@ export class RunSession {
         ? { folderScope: rememberOffer.path, ...(rememberOffer.scheduled ? { folderScopeScheduled: true } : {}) }
         : {}),
       ...(browserSession ? { browserSession } : {}),
-      ...(rememberOffer ? { remember: rememberOffer } : {}),
-      canAlways,
-      ...(!canAlways && request.oneTimeReason ? { oneTimeReason: request.oneTimeReason } : {}),
+      ...(offerChatTyping ? { browserChatTyping: true } : {}),
+      ...(this.scheduled ? { scheduled: true } : {}),
+      ...consent,
       ...(rememberOffer?.kind === "sensitive" ? { sensitiveScopes: rememberOffer.scopes } : {}),
       ...(rememberOffer?.kind === "model-disclosure"
         ? (rememberOffer.scope === "sensitive" ? { modelDisclosureSensitive: true as const } : { modelDisclosureCategories: rememberOffer.scope })
@@ -1852,6 +1882,9 @@ export class RunSession {
         account: card.account,
         kind: card.kind,
         reason: stopReason,
+        ...(card.remember ? { remember: card.remember } : { oneTimeReason: card.oneTimeReason }),
+        ...(card.readDuration ? { readDuration: card.readDuration } : {}),
+        ...(card.temporaryStorage ? { temporaryStorage: true } : {}),
         fields: card.fields.map(({ label, value }) => ({ label, value })),
       });
     }
@@ -1863,13 +1896,31 @@ export class RunSession {
     this.addPart(this.current, card);
     this.setStep(callId, { status: "waiting" });
     if (this.isLive()) touchChat(userId, chat, { waiting: "approval" });
-    const decision = await this.waitFor(card.id, "approval", card.app, signal, staged?.expires);
+    const decision = await this.waitFor(card.id, "approval", card.app, signal, staged?.expires ?? signed?.expires);
     clearReviewPayload(card);
     if (this.isLive()) touchChat(userId, chat, { waiting: null });
     if (decision?.decision === "approve") {
-      const remember = decision.always && canAlways && decision.via === "click";
+      // The broker checks the same commitment independently before dispatch.
+      // Never record a mismatched or stale confirmation as an approved action.
+      if (signed && (!signedHash || decision.displayedHash !== signedHash || signed.expires <= Date.now() ||
+          decision.always || decision.webPermissionKind || decision.browserSession || decision.browserChatTyping)) {
+        card.status = "expired";
+        this.updatePart(this.current, card);
+        return stopInvalidConfirmation();
+      }
+      const remember = decision.always === true && consent.canAlways && decision.via === "click";
+      const rememberTyping = offerChatTyping && decision.browserChatTyping === true && decision.via === "click";
+      let savedConsent = false;
       try {
         checkDisclosure?.();
+        if (rememberOffer?.kind === "browser-site" && rememberOffer.site.permission === "typing" && (remember || rememberTyping)) {
+          const tool = this.specs.get(spec.name);
+          if (!tool?.targetIdentity || !context.reviewedTarget ||
+              await this.resolveToolTarget(tool, args, signal, approvedReads) !== context.reviewedTarget) {
+            throw new Error("The browser field changed.");
+          }
+          checkDisclosure?.();
+        }
         if (rememberOffer?.kind === "plugin-read-auto") {
           const tool = this.adapterCalls.get(callId) ?? this.specs.get(spec.name);
           const { pluginId } = rememberOffer.target;
@@ -1894,19 +1945,22 @@ export class RunSession {
           }
         }
         if (!this.isLive() || this.stopped || signal?.aborted || cardPolicy !== this.providerPolicyBinding(spec, args, context)) throw new Error("Connector permission changed.");
-        const upgradingRead = remember && rememberOffer?.kind === "plugin-read-auto";
+        const upgradingRead = remember && (rememberOffer?.kind === "plugin-read-auto" || rememberOffer?.kind === "account-read-auto");
         if (!upgradingRead && "chatGrant" in review && review.chatGrant && (!("chatGrantRevision" in review) || (chat.readGrantRevisions?.[review.chatGrant] ?? 0) === review.chatGrantRevision)) {
           const grants = chat.readGrants ?? [];
           if (!grants.includes(review.chatGrant)) commitPermission(chat, { readGrants: [...grants, review.chatGrant] });
+          card.readDuration = "chat";
         }
         if (browserSession && decision.browserSession && decision.via === "click") {
           const { scopeId, origin, revision } = browserSession;
-          acceptBrowserGrant?.({ scopeId, origin, revision, choice: decision.browserSession });
+          acceptBrowserGrant?.({ scopeId, origin, revision, choice: decision.browserSession,
+            ...(decision.rememberBrowserResources && decision.browserSession.resources && canRememberBrowserResources(card) ?
+              { rememberResources: true } : {}) });
         }
         spec.onApprove?.(args ?? {}, context);
         // The box is honoured only where it was offered, whatever the browser sent.
         // Permanent grants require an explicit on-screen click (`via: "click"`), never voice or omitted `via`.
-        if (remember && rememberOffer) {
+        if ((remember || rememberTyping) && rememberOffer) {
           const displayedOk =
             !staged ||
             (typeof decision.displayedHash === "string" &&
@@ -1915,6 +1969,7 @@ export class RunSession {
             case "folder-write":
               if (request.folderPermission) {
                 request.folderPermission = rememberFolderWrite(userId, request.folderPermission, this.scheduled);
+                savedConsent = true;
               }
               break;
             case "other-app-chat":
@@ -1928,40 +1983,72 @@ export class RunSession {
                 if (!grants.includes(review.optionalChatGrant.key)) {
                   commitPermission(chat, { readGrants: [...grants, review.optionalChatGrant.key] });
                 }
+                savedConsent = true;
               }
               break;
             case "disclosure-trust":
-              if (displayedOk) await this.applyDisclosureTrust(rememberOffer.target);
+              if (displayedOk) savedConsent = await this.applyDisclosureTrust(rememberOffer.target, context.reviewedTarget);
+              break;
+            case "account-read-auto":
+            case "attachment-storage":
+              if (!spec.onAlways || !("accountConsent" in review)) throw new Error("Missing account consent.");
+              spec.onAlways(args ?? {}, context);
+              savedConsent = true;
               break;
             case "plugin-read-auto":
               setPluginReadPolicy(userId, rememberOffer.target.pluginId, "allow", rememberOffer.target.policyKey);
+              savedConsent = true;
               break;
             case "health-read-auto":
               if (hasActiveExtension(userId, rememberOffer.target.provider)) {
                 if (rememberOffer.target.scheduled) {
                   if (canScheduleConnector(this.state, rememberOffer.target.provider)) {
                     setHealthReadPolicies(userId, rememberOffer.target.provider, { scheduledReadPolicy: "allow" });
+                    savedConsent = true;
                   }
                 } else {
                   setHealthReadPolicies(userId, rememberOffer.target.provider, { readPolicy: "allow" });
+                  savedConsent = true;
                 }
               }
               break;
             case "browser-site": {
               const tool = this.specs.get(spec.name);
               const current = tool?.review?.(args ?? {}, context);
-              if (current?.outcome !== "ask" || current.request.browserSite?.origin !== rememberOffer.site.origin ||
-                  current.request.browserSite.permission !== rememberOffer.site.permission) {
+              // A short field may have needed a card only at disclosure review.
+              const requestNow = current?.outcome === "ask" ? current.request :
+                current?.outcome === "allow" && spec.name === "browser_type" ? tool?.outboundDisclosure?.(args ?? {}, context)?.card : undefined;
+              if (requestNow?.browserSite?.origin !== rememberOffer.site.origin ||
+                  requestNow.browserSite.permission !== rememberOffer.site.permission ||
+                  (rememberTyping && requestNow.browserSession?.scopeId !== browserSession?.scopeId)) {
                 throw new Error("Browser destination changed.");
               }
-              await changeBrowserSite(userId, rememberOffer.site, true);
+              if (rememberTyping) {
+                changeBrowserChatTyping(userId, chat.id, true);
+                card.savedBrowserChatTyping = true;
+              }
+              if (remember) {
+                await changeBrowserSite(userId, rememberOffer.site, true);
+                savedConsent = true;
+              }
               break;
             }
-            case "web-scope":
-              break; // Broker commits web permissions synchronously inside POST /decisions.
-            case "model-disclosure":
-              spec.onAlways?.(args ?? {}, context);
+            case "web-scope": {
+              // The broker commits the signed choice before releasing the waiter.
+              const selected = [rememberOffer.primary, ...rememberOffer.alternatives]
+                .find(p => p.kind === (decision.webPermissionKind ?? rememberOffer.primary.kind));
+              savedConsent = Boolean(displayedOk && selected && this.state.settings.webPermissions?.some(p =>
+                p.kind === selected.kind && (!("value" in selected) || ("value" in p && p.value === selected.value))));
+              if (savedConsent && selected) card.remember = { kind: "web-scope", primary: selected, alternatives: [] };
               break;
+            }
+            case "model-disclosure": {
+              spec.onAlways?.(args ?? {}, context);
+              const rules = modelDisclosureRules(this.state);
+              savedConsent = rememberOffer.scope === "sensitive"
+                ? rules.sensitive === "trust" : rememberOffer.scope.every(c => rules[c] === "allow");
+              break;
+            }
             case "sensitive":
             case "standing": {
               const offered = sensitiveGrants ?? (grant ? [grant] : []);
@@ -1974,12 +2061,14 @@ export class RunSession {
                 const standing = [...target.standing];
                 for (const { app: _app, ...g } of offered) if (!hasStandingGrant({ ...target, standing }, g)) standing.push(g);
                 commitConnectionPolicy(target, { standing });
+                savedConsent = true;
                 emit(userId, { type: "connections", connections: this.state.connections });
               }
               if (spec.onAlways) {
                 const tool = this.adapterCalls.get(callId) ?? this.specs.get(spec.name);
                 if (!spec.targetIdentity || (tool && (await this.resolveToolTarget(tool, args, signal, approvedReads)) === context.reviewedTarget)) {
                   spec.onAlways(args ?? {}, context);
+                  savedConsent = true;
                 }
               }
               break;
@@ -2003,6 +2092,8 @@ export class RunSession {
           ? "The target changed. Review the file again." : "The shared folder permission changed. Review the action again.";
         return "The connector permission or request changed while the review was open. Review the action again.";
       }
+      // Browser resource access is committed separately after the broker confirms the origin.
+      if (savedConsent || !decision.rememberBrowserResources) card.savedConsent = savedConsent;
       card.status = "approved";
       this.updatePart(this.current, card);
     } else {
@@ -2375,6 +2466,10 @@ export class RunSession {
     if (!waiter || waiter.reserved) return false;
     if ((body.always === true || body.webPermissionKind !== undefined) && body.via !== "click") return false;
     const card = this.current.parts?.find(p => p.id === body.partId);
+    if (body.browserChatTyping !== undefined && (body.browserChatTyping !== true || body.decision !== "approve" ||
+        body.via !== "click" || card?.type !== "approval" || !card.browserChatTyping)) return false;
+    if (body.rememberBrowserResources !== undefined && (body.rememberBrowserResources !== true || !body.browserSession?.resources ||
+        card?.type !== "approval" || !canRememberBrowserResources(card))) return false;
     if (body.browserSession !== undefined) {
       const choice = browserSessionChoice(body.browserSession);
       if (body.decision !== "approve" || body.via !== "click" || !choice || card?.type !== "approval" ||

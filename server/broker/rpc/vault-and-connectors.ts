@@ -14,6 +14,8 @@ import type { BrokerComposio } from "../composio.ts";
 import type { BrokerTelegram } from "../telegram.ts";
 import type { SignalDevice } from "../signal-device.ts";
 import { SignalCli } from "../signal-cli.ts";
+import type { BrokerUber } from "../uber.ts";
+import { UberCliError } from "../../connectors/uber-operations.ts";
 import type { BrokerOpenBudget } from "../openbudget.ts";
 import { hasExplicitVerifyCredentials, type DirectAccounts } from "../direct-accounts.ts";
 import { isDirectMailApp } from "../direct-mail-transport.ts";
@@ -38,6 +40,7 @@ export interface VaultAndConnectorRpcDeps {
   telegram: BrokerTelegram;
   signalDevice: SignalDevice;
   openBudget: BrokerOpenBudget;
+  uber: BrokerUber;
   direct: DirectAccounts;
   hostPermissions: HostPermissions;
   webPolicy: BrokerWebPolicyOwner;
@@ -157,6 +160,7 @@ export async function dispatchVaultAndConnectorsRpc(
       const evicted = deps.httpMcp.detach();
       deps.proxies.clear();
       deps.telegram.close();
+      deps.uber.close();
       try {
         await deps.signalDevice.disconnect();
         await deps.vault.forgetCredentials();
@@ -256,6 +260,25 @@ export async function dispatchVaultAndConnectorsRpc(
     case "telegram.disconnect":
       return { handled: true, result: deps.telegram.disconnect() };
 
+    case "uber.status":
+      return { handled: true, result: deps.uber.status() };
+    case "uber.disconnect":
+      return { handled: true, result: deps.uber.disconnect() };
+    case "uber.prepare":
+    case "uber.signIn":
+    case "uber.call":
+      try {
+        if (method === "uber.prepare") {
+          const result = await deps.uber.prepare(ctx.abort.signal, percent => ctx.emitEvent({ percent }));
+          return { handled: true, result };
+        }
+        if (method === "uber.signIn") {
+          return { handled: true, result: await deps.uber.signIn(params.token, ctx.channel, ctx.abort.signal) };
+        }
+        return { handled: true, result: await deps.uber.call(params, ctx.abort.signal) };
+      } catch (error) {
+        throw error instanceof UberCliError ? error : new UberCliError("failed");
+      }
     case "openbudget.status":
       return { handled: true, result: deps.openBudget.status() };
     case "openbudget.start":

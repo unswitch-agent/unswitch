@@ -1,7 +1,7 @@
 // Unswitch for Windows: dependency-free WinForms system tray launcher.
 // Compiled locally on the user's machine with .NET csc.exe (zero SmartScreen prompt).
-// Unprotects the 256-bit vault key via Windows DPAPI, pipes it + per-launch HMAC secret
-// strictly via stdin into the managed `Unswitch` WSL 2 distro, verifies loopback readiness
+// Handles Windows DPAPI and recovery over authenticated inherited pipes into
+// the managed `Unswitch` WSL 2 distro, verifies loopback readiness
 // via `/internal/launcher-pair`, and opens Chromium `--app=` (with default browser fallback).
 using System;
 using System.IO;
@@ -46,6 +46,14 @@ namespace UnswitchLauncher
         private static void Main(string[] args)
         {
             try { SetProcessDPIAware(); } catch { }
+            if (args.Length > 0 && args[0] == "--storage")
+            {
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                try { Environment.ExitCode = WinHostBridgeHandler.RunStorageCommand(args); }
+                catch (Exception) { Environment.ExitCode = 78; }
+                return;
+            }
             bool background = false;
             foreach (string arg in args)
             {

@@ -7,14 +7,13 @@ import { Hono } from "hono";
 import { MAX_EMAIL_ATTACHMENT_BYTES } from "../../shared/connector-files.ts";
 import { formatBytes, formatDuration } from "../../shared/format.ts";
 import type { BuiltInHarnessPlugin } from "../../server/core/plugins.ts";
-import { commitPluginSettings } from "../../server/core/plugins.ts";
 import { saveArtifact } from "../../server/core/tools.ts";
 import { BODY_CHARS, cut } from "../../server/connectors/review-card.ts";
 import { optionalJsonObject } from "../../server/routes/validation.ts";
 import { removeAllAudio, removeAudio } from "../../server/store/audio.ts";
-import { emit, LOCAL_USER, newId, user } from "../../server/store/db.ts";
+import { LOCAL_USER, newId } from "../../server/store/db.ts";
 import { LOCAL_SYNTHESIS } from "../../server/voice/config.mjs";
-import { clearElevenLabsCache, elevenLabsEnrollment, isElevenLabsDisclosureTrusted, syncElevenLabsStatusFromBroker, withElevenLabsEnrollment } from "../../server/voice/elevenlabs.ts";
+import { clearElevenLabsCache, elevenLabsPluginDisclosure, syncElevenLabsStatusFromBroker, withElevenLabsEnrollment } from "../../server/voice/elevenlabs.ts";
 import { pieces, recordWithElevenLabs } from "./elevenlabs.ts";
 import { detectPodcastLocale, prepareScript, recordPodcastLocally } from "./local.ts";
 import { PODCAST_MANIFEST, podcastInstructions } from "./manifest.ts";
@@ -29,6 +28,8 @@ import {
   setPodcastVoice,
 } from "./settings.ts";
 
+const elevenLabs = elevenLabsPluginDisclosure("podcast");
+const missingKeyMessage = "Hyper-realistic podcasts need an ElevenLabs key. Ask the user to add one in Podcast settings or switch to standard quality.";
 const quote = (s: string | undefined) => (s && s.trim() ? `“${s.trim()}”` : "");
 
 const BCP47_RE = /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/;
@@ -69,8 +70,7 @@ function buildElevenLabsCard(args: Record<string, unknown>, defaultLocale: strin
     title,
     fullScript,
     card: {
-      kind: "share" as const,
-      app: "web" as const,
+      ...elevenLabs.card(),
       title: t("plugin.podcast.send"),
       fields: [
         { label: t("plugin.audio.destination"), value: "ElevenLabs (api.elevenlabs.io)" },
@@ -81,8 +81,6 @@ function buildElevenLabsCard(args: Record<string, unknown>, defaultLocale: strin
       body: cut(fullScript, BODY_CHARS),
       details: fullScript,
       partial: fullScript.length > BODY_CHARS,
-      noAlways: false,
-      disclosureTrustTarget: { kind: "plugin" as const, pluginId: "podcast", label: "ElevenLabs" },
     },
   };
 }
@@ -98,27 +96,7 @@ export const podcastPlugin: BuiltInHarnessPlugin = {
   formattingGuidance: () =>
     '- For two-host audio podcasts or spoken briefings, call load_skill("podcast") first for script and voice guidelines, then call create_podcast.',
 
-  disclosure: {
-    isTrusted: (state, reviewedTarget) => {
-      const bucket = state.pluginSettings.podcast;
-      if (bucket?.quality !== "hyper") return false;
-      const enrollment = reviewedTarget?.startsWith("elevenlabs:")
-        ? reviewedTarget.slice("elevenlabs:".length)
-        : undefined;
-      return isElevenLabsDisclosureTrusted(bucket, enrollment);
-    },
-    applyTrust: async (userId) => {
-      const enrollment = await elevenLabsEnrollment().catch(() => null);
-      if (!enrollment) return;
-      const bucket = user(userId).pluginSettings.podcast;
-      if (bucket?.disclosurePolicy === "trust" && bucket.disclosureTrustEnrollment === enrollment) return;
-      commitPluginSettings(userId, "podcast", {
-        disclosurePolicy: "trust",
-        disclosureTrustEnrollment: enrollment,
-      });
-      emit(userId, { type: "settings", settings: user(userId).settings });
-    },
-  },
+  disclosure: elevenLabs.hooks,
 
   tools: (pluginCtx) => {
     const resolveQuality = (ctx: { reviewedTarget?: string }) =>
@@ -126,6 +104,7 @@ export const podcastPlugin: BuiltInHarnessPlugin = {
     return !LOCAL_SYNTHESIS && currentQuality(pluginCtx) !== "hyper" ? [] : [
     {
       name: "create_podcast",
+      app: "podcast",
       label: "Record podcast",
       live: true,
       readsPrivateData: false,
@@ -150,7 +129,7 @@ export const podcastPlugin: BuiltInHarnessPlugin = {
       }),
       running: (a) => `Recording ${quote(a.title) || "the podcast"}`,
       dispatchPolicyKey: () => podcastDispatchPolicy(pluginCtx),
-      targetIdentity: async () => currentQuality(pluginCtx) === "hyper" ? "elevenlabs:" + (await elevenLabsEnrollment() ?? "missing") : "standard",
+      targetIdentity: async () => currentQuality(pluginCtx) === "hyper" ? elevenLabs.targetIdentity() : "standard",
       outboundDisclosure: (a, ctx) => {
         const quality = resolveQuality(ctx);
         if (quality !== "hyper") return undefined;
@@ -168,10 +147,10 @@ export const podcastPlugin: BuiltInHarnessPlugin = {
       },
       review: (a, ctx) => {
         const quality = resolveQuality(ctx);
-        const liveEnrollment = ctx.reviewedTarget?.startsWith("elevenlabs:")
-          ? ctx.reviewedTarget.slice("elevenlabs:".length)
-          : undefined;
-        if (quality !== "hyper" || currentDisclosurePolicy(pluginCtx, liveEnrollment) === "trust") return { outcome: "allow" };
+        if (quality !== "hyper") return { outcome: "allow" };
+        const liveEnrollment = elevenLabs.enrollmentFor(ctx.reviewedTarget);
+        if (liveEnrollment === "missing") return { outcome: "refuse", reason: missingKeyMessage };
+        if (liveEnrollment && currentDisclosurePolicy(pluginCtx, liveEnrollment) === "trust") return { outcome: "allow" };
         try {
           return { outcome: "ask", request: buildElevenLabsCard(a, pluginCtx.locale).card };
         } catch (error) {
@@ -181,12 +160,8 @@ export const podcastPlugin: BuiltInHarnessPlugin = {
       run: async (a, ctx, signal) => {
         const quality = resolveQuality(ctx);
         const hyper = quality === "hyper";
-        const enrollment = ctx.reviewedTarget?.startsWith("elevenlabs:") ? ctx.reviewedTarget.slice("elevenlabs:".length) : undefined;
-        if (hyper && (!enrollment || enrollment === "missing")) {
-          throw new Error(
-            "Hyper-realistic quality is chosen for podcasts, but no ElevenLabs key is saved. Tell the user to add the key under Skills, Podcast, or to switch back to standard quality there.",
-          );
-        }
+        const enrollment = elevenLabs.enrollmentFor(ctx.reviewedTarget);
+        if (hyper && (!enrollment || enrollment === "missing")) throw new Error(missingKeyMessage);
         const { locale, script } = reviewedScript(a, pluginCtx.locale, quality);
         const id = newId("art");
         const recording = hyper && enrollment

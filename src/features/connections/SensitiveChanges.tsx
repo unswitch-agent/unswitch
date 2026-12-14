@@ -62,8 +62,8 @@ function AccountChanges({ conn, account, onChange }: Props & { account: Connecte
         </SettingRow>)}
     </Card>
     {!trimmedTarget && (writable || saved.length > 0) && <div className="flex flex-wrap gap-2">
-      {writable && wholeEffects.length > 0 && <Button disabled={busy || allAllowed} onClick={() => void save(() => api.setSensitiveChanges(conn.app, id!, account.connectedAt!, wholeEffects, true))}>{t("sensitive.all")}</Button>}
-      <Button disabled={busy || !saved.length || !id} onClick={() => void save(() => api.setSensitiveChanges(conn.app, id!, account.connectedAt!, effects, false))}>{t("sensitive.reset")}</Button>
+      {writable && wholeEffects.length > 0 && <Button className="h-auto! min-h-10 max-w-full py-2 whitespace-normal!" disabled={busy || allAllowed} onClick={() => void save(() => api.setSensitiveChanges(conn.app, id!, account.connectedAt!, wholeEffects, true))}>{t("sensitive.all")}</Button>}
+      <Button className="h-auto! min-h-10 max-w-full py-2 whitespace-normal!" disabled={busy || !saved.length || !id} onClick={() => void save(() => api.setSensitiveChanges(conn.app, id!, account.connectedAt!, effects, false))}>{t("sensitive.reset")}</Button>
     </div>}
   </div>;
 }

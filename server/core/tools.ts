@@ -40,6 +40,8 @@ export interface ToolContext {
 }
 
 export interface ApprovalRequest {
+  /** A single broker-issued plugin preview, bound to the signed card contents. */
+  signedReview?: { id: string; expires: number };
   temporaryStorage?: boolean;
   actionScopes?: SensitiveScope[];
   /** Default grant for clients that send only the original "always" flag. */
@@ -95,7 +97,7 @@ export interface ConnectorTransfer {
 }
 
 export type Review = (
-  | { outcome: "allow"; browserTypingGranted?: boolean; browserSessionGranted?: boolean; readOnly?: boolean; localOnly?: boolean; disclosureTarget?: () => { app: SourceId; name: string; account?: string; details: unknown } }
+  | { outcome: "allow"; browserTypingGranted?: boolean; browserSessionGranted?: boolean; browserSiteRootGranted?: boolean; readOnly?: boolean; localOnly?: boolean; disclosureTarget?: () => { app: SourceId; name: string; account?: string; details: unknown } }
   | { outcome: "refuse"; reason: string; retryable?: boolean }
   | {
       outcome: "ask";

@@ -11,7 +11,7 @@ export const en = {
   "plugin.browser.click": "Click “{label}”",
   "plugin.browser.confirmControl": "Confirmation control (“{phrase}”). Review the live page before continuing.",
   "plugin.browser.control": "Control",
-  "plugin.browser.cookies": "Cookies are saved in your encrypted vault. The assistant may see your signed-in account on this site.",
+  "plugin.browser.cookies": "Cookies and site data are saved in your encrypted vault. The assistant may see your signed-in account on this site.",
   "plugin.browser.currentPage": "Current page",
   "plugin.browser.field": "Field",
   "plugin.browser.fileAccess": "File access",

@@ -35,6 +35,13 @@ export function approvalSpec(part: ApprovalPart): ApprovalSpec {
       chatYesKey: "parts.approval.sendYes",
     };
   }
+  if (part.app === "uber" && part.kind === "write") {
+    return { questionKey: "voice.approval.uberBook", voiceActionKey: "voice.approval.uberBookWord", chatYesKey: "parts.approval.uberBook" };
+  }
+  if (part.app === "uber" && part.kind === "delete") {
+    // “Cancel” could also mean dismiss the card. Only accept a clear approval.
+    return { questionKey: "voice.approval.uberCancel", voiceActionKey: "voice.approval.approve", chatYesKey: "parts.approval.uberCancel" };
+  }
   if (part.app === "today" && part.kind === "write") {
     return { questionKey: "voice.approval.goal", voiceActionKey: "voice.approval.approve", chatYesKey: "voice.approval.approve" };
   }
@@ -67,6 +74,13 @@ export function approvalSpec(part: ApprovalPart): ApprovalSpec {
   }
   switch (part.kind) {
     case "read":
+      if (part.remember?.kind === "attachment-storage") {
+        return {
+          questionKey: "voice.approval.download",
+          voiceActionKey: "connections.readPolicy.allow",
+          chatYesKey: "parts.approval.download",
+        };
+      }
       return {
         questionKey: part.temporaryStorage
           ? part.readDuration === "chat" ? "voice.approval.filesChat" : "voice.approval.filesOnce"

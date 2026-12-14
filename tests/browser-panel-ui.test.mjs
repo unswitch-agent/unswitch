@@ -48,13 +48,16 @@ it("reviews blocked assets and sends plain text only in takeover, with no implic
   const { handleBrowserPluginEvent } = await import("../plugins/browser/useBrowserSession.ts");
   const { useApp } = await import("../src/lib/store.ts");
   let active = {
-    scopeId: "demo", currentUrl: "https://portal.example.test/sign-in", mode: "agent", modeEpoch: 1, docEpoch: 3,
+    scopeId: "demo", chatId: "browser-chat", currentUrl: "https://portal.example.test/sign-in", mode: "agent", modeEpoch: 1, docEpoch: 3,
     viewport: { width: 1280, height: 800 }, approvedOrigins: ["https://portal.example.test"],
     blockedOrigins: [
       { origin: "https://blocked.example.test", reason: "Policy", hardDenied: true, resources: ["image"] },
       { origin: "https://assets.example.test", reason: "Review", hardDenied: false, resources: ["style", "script"] },
     ],
   };
+  const chat = { id: active.chatId, title: "Portal" };
+  const other = { id: "other-chat", title: "Another chat", browserTypingAllowed: true };
+  useApp.getState().set({ chats: [other, chat] });
   const requests = [];
   const stalls = new Map();
   const defer = path => {
@@ -67,6 +70,10 @@ it("reviews blocked assets and sends plain text only in takeover, with no implic
     const path = url.split("/").at(-1);
     const body = options.body ? JSON.parse(options.body) : {};
     requests.push({ path, body });
+    if (path === "browser-chat-typing") {
+      assert.equal(options.method, "PATCH");
+      assert.equal(url, "/api/settings/browser-chat-typing");
+    }
     const waiting = stalls.get(path);
     if (waiting) {
       stalls.delete(path);
@@ -74,6 +81,7 @@ it("reviews blocked assets and sends plain text only in takeover, with no implic
       return await waiting.promise;
     }
     if (path === "status") return Response.json({ active });
+    if (path === "browser-chat-typing") return Response.json({ ok: true });
     if (path === "stream") return new Response(new ReadableStream({ start(controller) {
       stream = controller;
       options.signal.addEventListener("abort", () => controller.error(new Error("Closed")), { once: true });
@@ -81,6 +89,11 @@ it("reviews blocked assets and sends plain text only in takeover, with no implic
     } }));
     if (path === "session-permission") active = { ...active, permissionRevision: body.revision + 1,
       ...(body.kind === "actions" ? { sessionActions: body.enabled } : { resourceOrigins: body.enabled ? [body.origin] : [] }) };
+    if (path === "browser-sites") {
+      assert.equal(options.method, "PATCH");
+      active = { ...active, permissionRevision: active.permissionRevision + 1, resourceOrigins: body.enabled ? [body.origin] : [] };
+      return Response.json({ sites: body.enabled ? [{ origin: body.origin, permission: body.permission }] : [] });
+    }
     if (path === "takeover") active = { ...active, mode: body.mode, modeEpoch: active.modeEpoch + 1, resumeTakeover: false };
     if (path === "approve-origin") active = { ...active, blockedOrigins: active.blockedOrigins.filter(b => b.origin !== body.origin) };
     if (path === "navigate") active = { ...active, docEpoch: active.docEpoch + 1, currentUrl: body.url ?? active.currentUrl };
@@ -94,6 +107,8 @@ it("reviews blocked assets and sends plain text only in takeover, with no implic
   });
   await act(async () => root.render(el(Tooltip.Provider, null, el(BrowserPanel))));
   const canvas = document.querySelector("canvas");
+  // Status and frame recovery may run between any user actions.
+  const commands = () => requests.filter(r => !["status", "stream", "heartbeat"].includes(r.path));
   const inputs = () => requests.filter(r => r.path === "input").map(r => r.body);
   const paste = async (value) => {
     const event = new window.Event("paste", { bubbles: true, cancelable: true });
@@ -109,28 +124,73 @@ it("reviews blocked assets and sends plain text only in takeover, with no implic
     await act(async () => button.click());
   };
   assert.equal(await paste("ignored"), false);
+  const typing = () => document.querySelector('[role="switch"][aria-label="Allow typing for this chat"]');
+  assert.equal(typing().getAttribute("aria-checked"), "false");
+  const delayed = defer("browser-chat-typing");
+  await act(async () => typing().click());
+  assert.deepEqual(commands().at(-1), { path: "browser-chat-typing", body: { chatId: chat.id, enabled: true } });
+  assert.equal(typing().disabled, true);
+  assert.match(document.querySelector("details").textContent, /Saving typing permission/);
+  assert.equal(typing().getAttribute("aria-checked"), "false", "a grant needs a confirmed response or event");
+  await act(async () => {
+    useApp.getState().upsertChat({ ...chat, browserTypingAllowed: true });
+    useApp.getState().upsertChat({ ...chat, browserTypingAllowed: false });
+    delayed.resolve(Response.json({ ok: true }));
+  });
+  assert.equal(typing().getAttribute("aria-checked"), "false", "a late response must not undo a newer revocation");
+  assert.equal(typing().disabled, false);
+  const failure = defer("browser-chat-typing");
+  await act(async () => typing().click());
+  await act(async () => failure.resolve(Response.json({ error: "Unchanged" }, { status: 400 })));
+  assert.equal(typing().getAttribute("aria-checked"), "false");
+  assert.match(useApp.getState().toasts.at(-1).text, /Could not change typing permission/);
+  await act(async () => typing().click());
+  assert.equal(typing().getAttribute("aria-checked"), "true");
+  assert.match(document.querySelector("summary").textContent, /Chat typing allowed/);
+  assert.ok(commands().every(command => command.path === "browser-chat-typing"));
+  await act(async () => typing().click());
+  assert.deepEqual(commands().at(-1).body, { chatId: chat.id, enabled: false });
+  assert.equal(useApp.getState().chats.find(c => c.id === other.id).browserTypingAllowed, true);
+  await act(async () => useApp.getState().upsertChat({ ...chat, browserTypingAllowed: true }));
+  assert.equal(typing().getAttribute("aria-checked"), "true", "follow changes from other paired sessions");
   const changeActions = async () => act(async () => document.querySelector('[role="switch"][aria-label^="Allow actions"]').click());
   await changeActions();
-  assert.deepEqual(requests.at(-1), { path: "session-permission", body: {
+  assert.deepEqual(commands().at(-1), { path: "session-permission", body: {
     scopeId: "demo", origin: "", revision: 0, kind: "actions", enabled: true,
   } });
   assert.match(document.querySelector("summary").textContent, /Actions allowed/);
   await changeActions();
-  assert.equal(requests.at(-1).body.enabled, false);
+  assert.equal(commands().at(-1).body.enabled, false);
   await click("Review blocked sites");
   await click("Allow site resources for session");
-  assert.deepEqual(requests.at(-1), { path: "session-permission", body: {
+  assert.deepEqual(commands().at(-1), { path: "session-permission", body: {
     scopeId: "demo", origin: "https://portal.example.test", revision: 2, kind: "resources", enabled: true,
   } });
   assert.match(document.querySelector("summary").textContent, /Resources allowed/);
   assert.ok(!requests.some(r => r.path === "navigate"));
+  const savedResources = () => document.querySelector('[role="switch"][aria-label="Always allow site resources"]');
+  assert.equal(savedResources().getAttribute("aria-checked"), "false");
+  await act(async () => document.querySelector('[role="switch"][aria-label^="Let https"]').click());
+  await click("Always allow site resources");
+  const parentGrant = { origin: "https://portal.example.test", permission: "resources" };
+  assert.deepEqual(requests.filter(r => r.path === "browser-sites").at(-1).body, { ...parentGrant, enabled: true });
+  assert.deepEqual(useApp.getState().settings.browserSitePermissions, [parentGrant]);
+  assert.equal(savedResources().getAttribute("aria-checked"), "true");
+  assert.match(document.querySelector("summary").textContent, /Resources allowed/);
+  assert.ok(!requests.some(r => r.path === "navigate" || r.path === "approve-origin"));
+  assert.ok(![...document.querySelectorAll("button")].some(b => b.textContent === "Always allow site resources"));
+  await act(async () => savedResources().click());
+  assert.deepEqual(requests.filter(r => r.path === "browser-sites").at(-1).body, { ...parentGrant, enabled: false });
+  assert.deepEqual(useApp.getState().settings.browserSitePermissions, []);
+  assert.doesNotMatch(document.querySelector("summary").textContent, /Resources allowed/);
+  await click("Allow site resources for session");
   await click("Review blocked sites");
   assert.match(document.querySelector("li").textContent, /Stylesheet.*Script/);
   assert.equal(document.querySelectorAll("li button").length, 2);
   await click("Allow for session");
-  assert.deepEqual(requests.at(-1).body, { scopeId: "demo", origin: "https://assets.example.test" });
+  assert.deepEqual(commands().at(-1).body, { scopeId: "demo", origin: "https://assets.example.test" });
   await click("Take control & reload");
-  assert.deepEqual(requests.at(-1), { path: "navigate", body: { scopeId: "demo", modeEpoch: 2, docEpoch: 3, direction: "reload" } });
+  assert.deepEqual(commands().at(-1), { path: "navigate", body: { scopeId: "demo", modeEpoch: 2, docEpoch: 3, direction: "reload" } });
   assert.equal(useApp.getState().voiceSuspendedByPlugin, true);
   canvas.focus();
   for (const init of [{ key: "Meta" }, { key: "v", metaKey: true }, { key: "V", ctrlKey: true }, { key: "Insert", shiftKey: true }]) {
@@ -172,30 +232,30 @@ it("reviews blocked assets and sends plain text only in takeover, with no implic
     });
     await click("Go");
   };
-  const before = requests.length;
+  const before = commands().length;
   await submit("javascript:void(0)");
-  assert.equal(requests.length, before);
+  assert.equal(commands().length, before);
   await submit("other.example.test/path?q=1#results");
-  assert.equal(requests.length, before, "new sites need an explicit grant");
+  assert.equal(commands().length, before, "new sites need an explicit grant");
   await click("Allow and open");
-  assert.deepEqual(requests.at(-1).body, {
+  assert.deepEqual(commands().at(-1).body, {
     scopeId: "demo", modeEpoch: 4, docEpoch: 5, direction: "open", url: "https://other.example.test/path?q=1#results",
     approvedOrigin: "https://other.example.test",
   });
   for (const [label, direction] of [["Back", "back"], ["Forward", "forward"], ["Reload page", "reload"]]) {
     await act(async () => document.querySelector('button[aria-label="' + label + '"]').click());
-    assert.equal(requests.at(-1).body.direction, direction);
+    assert.equal(commands().at(-1).body.direction, direction);
   }
   active = { ...active, blockedOrigins: [{ origin: "https://cdn.example.test", resources: ["style"], hardDenied: false }] };
   await act(async () => handleBrowserPluginEvent("session", { active }));
   await click("Allow & reload");
-  assert.equal(requests.at(-2).body.origin, "https://cdn.example.test");
-  assert.equal(requests.at(-1).body.direction, "reload");
+  assert.equal(commands().at(-2).body.origin, "https://cdn.example.test");
+  assert.equal(commands().at(-1).body.direction, "reload");
   active = { ...active, blockedOrigins: [{ origin: "https://images.example.test", resources: ["image"], hardDenied: false }] };
   await act(async () => handleBrowserPluginEvent("session", { active }));
   await click("Review blocked sites");
   await click("Always allow");
-  assert.deepEqual(requests.at(-1).body, { scopeId: "demo", origin: "https://images.example.test", remember: true });
+  assert.deepEqual(commands().at(-1).body, { scopeId: "demo", origin: "https://images.example.test", remember: true });
   await click("Hand back");
   assert.equal(useApp.getState().voiceSuspendedByPlugin, false);
   assert.equal(await paste("late"), false);
@@ -238,7 +298,7 @@ it("reviews blocked assets and sends plain text only in takeover, with no implic
     });
     const reload = defer("navigate");
     await click("Take control & reload");
-    assert.equal(requests.at(-1).body.direction, "reload");
+    assert.equal(commands().at(-1).body.direction, "reload");
     assert.equal(active.mode, "takeover");
     active = { ...active, mode: "paused", modeEpoch: active.modeEpoch + 1, resumeTakeover: true };
     await act(async () => handleBrowserPluginEvent("session", { active }));
@@ -248,7 +308,7 @@ it("reviews blocked assets and sends plain text only in takeover, with no implic
     await act(async () => reload.resolve(Response.json(previous)));
     await click("Take control & reload");
     assert.equal(active.mode, "takeover");
-    assert.equal(requests.at(-1).body.direction, "reload");
+    assert.equal(commands().at(-1).body.direction, "reload");
   });
 
   await t.test("a closed stream can be reconnected without resuming or replaying navigation", async () => {
@@ -294,11 +354,11 @@ it("reviews blocked assets and sends plain text only in takeover, with no implic
     assert.equal(requests.length, afterHide, "hidden windows cannot keep pausing another live view");
     delete window.navigator.locks;
     delete document.visibilityState;
-    await act(async () => document.dispatchEvent(new window.Event("visibilitychange")));
-    assert.ok(document.querySelector("canvas"));
+    await act(async () => window.dispatchEvent(new window.Event("focus")));
+    assert.ok(document.querySelector("canvas"), "focus alone can reclaim a released view when returning to the app");
   });
 
-  await t.test("a command deadline restores controls even if the browser stays in the same mode", async () => {
+  await t.test("a command deadline restores controls even if the browser stays in the same mode", async t => {
     const timer = new AbortController();
     const original = AbortSignal.timeout.bind(AbortSignal);
     t.mock.method(AbortSignal, "timeout", ms => ms === 12_000 ? timer.signal : original(ms));
@@ -312,5 +372,90 @@ it("reviews blocked assets and sends plain text only in takeover, with no implic
     });
     assert.equal(document.querySelector("header button").disabled, false);
     assert.ok(document.querySelector("input[type=password]"));
+  });
+
+  await t.test("switching windows restores static pixels only for the confirmed page without reloading or taking control", async t => {
+    const draws = [];
+    const bitmap = Object.getOwnPropertyDescriptor(globalThis, "createImageBitmap");
+    const stalledDecode = Promise.withResolvers();
+    Object.defineProperty(globalThis, "createImageBitmap", { configurable: true, value: async blob => {
+      const pixels = await blob.text();
+      if (pixels === "damaged") await stalledDecode.promise;
+      return { pixels, close() {} };
+    } });
+    t.after(() => {
+      if (bitmap) Object.defineProperty(globalThis, "createImageBitmap", bitmap);
+      else delete globalThis.createImageBitmap;
+      delete document.visibilityState;
+    });
+    t.mock.method(window.HTMLCanvasElement.prototype, "getContext", function () {
+      return { drawImage: image => draws.push({ canvas: this, pixels: image.pixels }) };
+    });
+    const before = requests.length;
+    const visibility = async value => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value });
+      await act(async () => document.dispatchEvent(new window.Event("visibilitychange")));
+    };
+    let seq = 0;
+    const frame = async (pixels, page = active) => {
+      const data = { seq: ++seq, modeEpoch: page.modeEpoch, docEpoch: page.docEpoch, jpegBase64: btoa(pixels) };
+      await act(async () => stream.enqueue(new TextEncoder().encode("event: frame\ndata: " + JSON.stringify(data) + "\n\n")));
+    };
+    const previous = active;
+    await frame("manual");
+    assert.equal(draws.at(-1)?.pixels, "manual");
+    const refocus = async () => act(async () => window.dispatchEvent(new window.Event("focus")));
+    const lastHeartbeat = () => requests.filter(r => r.path === "heartbeat").at(-1)?.body;
+    const previousCanvas = document.querySelector("canvas");
+    await refocus();
+    assert.equal(draws.length, 2, "switching apps can discard pixels without hiding the tab");
+    assert.equal(draws.at(-1).canvas, previousCanvas);
+    assert.equal(lastHeartbeat().requestFrame, true);
+    await act(async () => previousCanvas.dispatchEvent(new window.Event("contextrestored")));
+    assert.equal(draws.length, 3);
+    await visibility("hidden");
+    assert.equal(document.querySelector("canvas"), null);
+    active = { ...active, mode: "paused", resumeTakeover: true, modeEpoch: active.modeEpoch + 1 };
+    await act(async () => handleBrowserPluginEvent("session", { active }));
+    await visibility("visible");
+    assert.equal(draws.at(-1).canvas, document.querySelector("canvas"));
+    assert.equal(draws.at(-1).pixels, "manual", "restore the same document read-only while capture is pending");
+    assert.equal(document.querySelector("input[type=password]"), null);
+    await refocus();
+    assert.equal(lastHeartbeat().lastFrameSeq, 0, "a preview must not acknowledge the new mode");
+    assert.equal(lastHeartbeat().requestFrame, true);
+    const pausedCount = draws.length;
+    await frame("late", previous);
+    assert.equal(draws.length, pausedCount, "reject new frames from a prior mode");
+    await frame("paused");
+    assert.equal(draws.at(-1).canvas, document.querySelector("canvas"));
+    assert.equal(draws.at(-1).pixels, "paused");
+    assert.equal(document.querySelector("input[type=password]"), null);
+    await visibility("hidden");
+    await visibility("visible");
+    assert.equal(draws.length, pausedCount + 2, "the same page repaints even when the stream only sends state");
+    assert.equal(draws.at(-1).canvas, document.querySelector("canvas"));
+    assert.equal(draws.at(-1).pixels, "paused");
+    await visibility("hidden");
+    active = { ...active, docEpoch: active.docEpoch + 1 };
+    await visibility("visible");
+    assert.equal(draws.length, pausedCount + 2, "an older document cannot be replayed");
+    await frame("next");
+    assert.equal(draws.at(-1).pixels, "next");
+    const settled = { ...active, docEpoch: active.docEpoch + 1 };
+    await frame("settled", settled);
+    assert.equal(draws.at(-1).pixels, "next", "do not display a new page under the old address");
+    active = settled;
+    await act(async () => handleBrowserPluginEvent("session", { active }));
+    assert.equal(draws.at(-1).pixels, "settled", "navigation can emit its final screenshot before the matching state");
+    await frame("damaged");
+    await frame("fresh");
+    await act(async () => stalledDecode.reject(new Error("Decode failed")));
+    assert.equal(draws.at(-1).pixels, "fresh", "a damaged redraw cannot discard a queued fresh capture");
+    const count = draws.length;
+    active = { ...active, scopeId: "replacement" };
+    await act(async () => handleBrowserPluginEvent("session", { active }));
+    assert.equal(draws.length, count, "a new session cannot reuse the previous session's pixels");
+    assert.ok(requests.slice(before).every(r => ["stream", "status", "heartbeat"].includes(r.path)));
   });
 });

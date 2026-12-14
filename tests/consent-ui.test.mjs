@@ -9,6 +9,7 @@ import { it } from "node:test";
 import { JSDOM } from "jsdom";
 import { act, createElement as el } from "react";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
+import { DISCLOSURE_TRUST_OWNERS } from "../shared/consent-registry.ts";
 import { withWebPolicyOwner } from "./helpers/web-policy-owner.ts";
 import { connectionRoutes as connectionHandlers } from "../server/routes/connections.ts";
 import { reviewFor } from "../server/connectors/composio/index.ts";
@@ -488,6 +489,7 @@ it("keeps Podcast ElevenLabs out of Connections and manages Sensitive data check
 
     const trustRadio = document.querySelector(`[role="radiogroup"][aria-label="ElevenLabs · ${dict["disclosure.sensitiveCheck"]}"] [role="radio"][value="trust"]`);
     assert.ok(trustRadio, "expected Always trust radio in Podcast plugin settings");
+    assert.equal(trustRadio.closest("[data-consent-control]")?.dataset.consentControl, DISCLOSURE_TRUST_OWNERS.plugin.settingsUiControlId);
     await act(async () => trustRadio.click());
     assert.equal(state.pluginSettings.podcast?.disclosurePolicy, "trust");
 
@@ -635,7 +637,7 @@ it("renders Voice ElevenLabs Sensitive data check, MCP/Podcast partial cards, an
         part: {
           type: "approval",
           id: `pod-partial-${locale}-${width}`,
-          app: "web",
+          app: "podcast",
           kind: "share",
           partial: true,
           title: "Send this podcast script to ElevenLabs?",

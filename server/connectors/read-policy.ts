@@ -1,14 +1,17 @@
 import { pluginChatGrant } from "./plugin-consent.ts";
+import type { ChatReadPlugin, RememberOffer } from "../../shared/consent-registry.ts";
 import { translator } from "../../shared/messages.ts";
 import { formatBytes } from "../../shared/format.ts";
-import { connectionIsOff } from "./connection-permissions.ts";
+import { canWidenConnectionPolicy, commitConnectionPolicy, connectionIsOff } from "./connection-permissions.ts";
+import { liveAccountReadGrants, sameAccountRead } from "../../shared/standing-grants.ts";
+import { liveAttachmentStorage } from "../../shared/attachment-storage.ts";
 import { scopedProviderAccount } from "./composio/operations.ts";
 import { otherAppChatGrantKey, parseOtherAppChatGrant } from "./composio/chat-grant.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
 import { jsonDetails } from "../../shared/review-json.ts";
 import { flushIfDirty, user } from "../store/db.ts";
 import { commitPermission } from "../store/permission-commit.ts";
-import type { AppId, Chat, Connection, OtherApp } from "../../shared/types.ts";
+import type { AccountReadGrant, AppId, Chat, Connection, OtherApp } from "../../shared/types.ts";
 import type { AccountRead, ApprovalRequest } from "../core/tools.ts";
 import { showInvisible } from "./review-card.ts";
 
@@ -21,6 +24,33 @@ export interface ReadReview {
   grant?: never;
   chatGrant?: string;
   chatGrantRevision?: number;
+  /** Private to the read planner. Only kind and app are sent to the UI. */
+  accountConsent?: {
+    offer: Extract<RememberOffer, { kind: "account-read-auto" | "attachment-storage" }>;
+    grant: AccountReadGrant;
+  };
+}
+
+export function saveAccountConsent(conn: Connection, consent: NonNullable<ReadReview["accountConsent"]>) {
+  const { grant, offer } = consent;
+  if (conn.app === offer.app && conn.state === "ready" && !connectionIsOff(conn) && canWidenConnectionPolicy(conn)) {
+    if (offer.kind === "account-read-auto") {
+      const [live] = liveAccountReadGrants(conn, [grant]);
+      if (live && grantAccount(conn, grant.accountId, grant.connectedAt, grant.providerScope)) {
+        const current = conn.accountReadGrants ?? [];
+        if (!current.some(g => sameAccountRead(g, live))) commitConnectionPolicy(conn, { accountReadGrants: [...current, live] });
+        return;
+      }
+    } else {
+      const [live] = liveAttachmentStorage(conn, [{ ...grant, policy: "allow" }]);
+      const current = conn.attachmentStorage ?? [];
+      if (live && !current.some(g => g.accountId === live.accountId && g.connectedAt === live.connectedAt)) {
+        commitConnectionPolicy(conn, { attachmentStorage: [...current, live] });
+        return;
+      }
+    }
+  }
+  throw new Error("The account or read permission changed.");
 }
 
 /** Plan account reads for either opt-in policy. The planner checks for a live chat grant. */
@@ -37,14 +67,13 @@ export function planAccountReads(reads: AccountRead[], connections: Connection[]
   for (const read of reads) {
     const conn = connections.find(c => c.app === read.app);
     if (!conn || connectionIsOff(conn) || conn.state !== "ready") throw new Error("The account connection changed. Check Connections before reading.");
-    const policy = conn.readPolicy ?? "allow";
     const key = accountGrantKey(read, conn);
     const storage = read.temporaryStorage ? conn.attachmentStorage?.find(rule =>
       rule.accountId === read.accountId && rule.connectedAt === read.connectedAt)?.policy ?? "ask" : undefined;
     if (read.temporaryStorage && (!read.files?.length || !grantAccount(conn, read.accountId, read.connectedAt, read.providerScope) || storage === "block"))
       throw new Error(t("connector.read.downloadBlocked"));
-    bindings.push([key, chat.readGrantRevisions?.[key] ?? 0, read.operation, read.args, read.files, storage]);
-    if (policy === "allow" && storage !== "ask") continue;
+    bindings.push([key, chat.readGrantRevisions?.[key] ?? 0, read.operation, read.args, read.files, storage, conn.accountReadGrants]);
+    if ((conn.readPolicy ?? "allow") === "allow" && storage !== "ask") continue;
     const group = groups.get(key);
     if (group) group.push(read);
     else groups.set(key, [read]);
@@ -53,30 +82,41 @@ export function planAccountReads(reads: AccountRead[], connections: Connection[]
     const first = group[0];
     if (!first) continue;
     const conn = connections.find(c => c.app === first.app)!;
-    const chatGrant = conn.readPolicy === "chat" && grantAccount(conn, first.accountId, first.connectedAt, first.providerScope) ? key : undefined;
+    const account = grantAccount(conn, first.accountId, first.connectedAt, first.providerScope);
+    const [grant] = account && canWidenConnectionPolicy(conn) ? liveAccountReadGrants(conn, [first]) : [];
+    const saved = grant && conn.accountReadGrants?.some(g => sameAccountRead(g, grant));
+    const chatGrant = conn.readPolicy === "chat" && account && !saved ? key : undefined;
     const held = chatGrant && chat.readGrants?.includes(chatGrant);
     const staged = group.some(read => read.temporaryStorage);
     const askStorage = staged && !conn.attachmentStorage?.some(g =>
       g.accountId === first.accountId && g.connectedAt === first.connectedAt && g.policy === "allow");
-    if (held && !askStorage) continue;
+    const askRead = (conn.readPolicy ?? "allow") !== "allow" && !saved && !held;
+    if (!askRead && !askStorage) continue;
+    // An approval can persist only one permission. When both are missing, the
+    // listed copies are one-time and the card offers the narrower read scope.
+    const [storage] = askStorage && !askRead && canWidenConnectionPolicy(conn)
+      ? liveAttachmentStorage(conn, [{ ...first, policy: "allow" }]) : [];
+    const accountConsent: ReadReview["accountConsent"] = askRead && grant
+      ? { offer: { kind: "account-read-auto", app: conn.app }, grant }
+      : storage ? { offer: { kind: "attachment-storage", app: conn.app }, grant: storage } : undefined;
     const duration = chatGrant && !held ? "chat" : "once";
     const scope = chatGrant && !held
       ? t("connector.read.chatScope")
       : conn.readPolicy === "chat" && !held
         ? t("connector.read.scopeNotConfirmed")
         : t("connector.read.onceScope");
-    const title = t(chatGrant ? "connector.read.allowChat" : "connector.read.allowOnce", { app: conn.name });
+    const title = t(duration === "chat" ? "connector.read.allowChat" : "connector.read.allowOnce", { app: conn.name });
     const files = group.flatMap(read => read.files ?? []);
     const fileTitle = t("connector.read.files", { count: files.length, app: conn.name });
-    reviews.push({ outcome: "ask", chatGrant: held ? undefined : chatGrant, chatGrantRevision: chat.readGrantRevisions?.[key] ?? 0, request: {
-      app: first.app, kind: "read", account: showInvisible(accountScopeLabel(first.label, first.providerScope)!), readDuration: duration, title: files.length ? fileTitle : title,
+    reviews.push({ outcome: "ask", accountConsent, chatGrant: held ? undefined : chatGrant, chatGrantRevision: chat.readGrantRevisions?.[key] ?? 0, request: {
+      app: first.app, kind: "read", account: showInvisible(storage ? first.label : accountScopeLabel(first.label, first.providerScope)!), readDuration: duration, title: files.length ? fileTitle : title,
       ...(staged ? { temporaryStorage: true } : {}),
-      noAlways: true, oneTimeReason: "account-read-policy",
+      ...(!accountConsent ? { noAlways: true, oneTimeReason: "unverified-scope" as const } : {}),
       fields: [
         ...files.map(file => ({ label: t("connector.read.file"), value: showInvisible(file.name) + (file.bytes === undefined ? "" : " · " + formatBytes(file.bytes)), source: "server" as const })),
         ...(staged ? [{ label: t("connector.read.temporaryCopy"), value: t("connector.read.staged") }] : []),
-        { label: t("connector.read.permission"), value: scope },
-        ...(askStorage && duration === "chat" ? [{ label: t("connector.read.storage"), value: t("connector.read.onceStorage") }] : []),
+        ...(askRead ? [{ label: t("connector.read.permission"), value: scope }] : []),
+        ...(askStorage && askRead ? [{ label: t("connector.read.storage"), value: t("connector.read.onceStorage") }] : []),
       ],
       ...jsonDetails(group.map(r => ({ operation: r.operation, arguments: r.args }))),
     } });
@@ -120,7 +160,7 @@ export function accountScopeLabel(account: string | undefined, mailbox?: string)
 export interface ChatConnectorReadGrant {
   chatId: string;
   chatTitle: string;
-  app: AppId | "signal" | "telegram";
+  app: AppId | ChatReadPlugin;
   appName: string;
   accountLabel?: string;
   grantKey: string;

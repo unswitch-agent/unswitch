@@ -82,7 +82,11 @@ export function checkConsentRegistryRevokeEndpoints(rootDir: string): OpenSource
 
   const entries: Array<[string, string]> = [
     ...Object.entries(CONSENT_REGISTRY).map(([k, v]): [string, string] => [`CONSENT_REGISTRY.${k}`, v.revokeEndpoint]),
-    ...Object.entries(DISCLOSURE_TRUST_OWNERS).map(([k, v]): [string, string] => [`DISCLOSURE_TRUST_OWNERS.${k}`, v.revokeEndpoint]),
+    ...Object.entries(DISCLOSURE_TRUST_OWNERS).flatMap(([kind, owner]): Array<[string, string]> => {
+      const label = `DISCLOSURE_TRUST_OWNERS.${kind}`;
+      if (!("revokeEndpoints" in owner)) return [[label, owner.revokeEndpoint]];
+      return Object.entries(owner.revokeEndpoints).map(([id, [method, path]]) => [`${label}.${id}`, `${method} /api${path}`]);
+    }),
   ];
 
   for (const [label, template] of entries) {

@@ -3,16 +3,19 @@
 // in both Text chat (<ApprovalCard>) and Voice mode (<VoiceApprovalCard>) for all supported locales.
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { it } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { JSDOM } from "jsdom";
 import { act, createElement as el } from "react";
-import { ONE_TIME_ONLY_REASONS, REMEMBER_OFFER_UI, deriveRememberOffer } from "../shared/consent-registry.ts";
+import { DISCLOSURE_TRUST_OWNERS, ONE_TIME_ONLY_REASONS, PLUGIN_READ_POLICIES, REMEMBER_OFFER_UI, deriveRememberOffer } from "../shared/consent-registry.ts";
 import { setOtherApp } from "../server/connectors/access.ts";
 import { composioSpecs } from "../server/connectors/composio/index.ts";
+import { rideReview } from "../server/connectors/uber-review.ts";
 import { RunSession } from "../server/engine/session.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 import { confirmedBatch } from "./helpers/batch-receipt.ts";
+import { uberFixture } from "./helpers/uber.ts";
 import { translate } from "../src/locales/index.ts";
 import { en } from "../src/locales/en.ts";
 import { ptBR } from "../src/locales/pt-BR.ts";
@@ -47,9 +50,10 @@ it("renders interactive remember controls on every RememberOffer kind (including
   const { Tooltip } = await import("radix-ui");
   const { useApp } = await import("../src/lib/store.ts");
   const { api } = await import("../src/lib/api.ts");
-  const { ApprovalCard } = await import("../src/features/chat/Parts.tsx");
+  const { ApprovalCard, ScheduleApprovalNote } = await import("../src/features/chat/Parts.tsx");
   const { VoiceApprovalCard } = await import("../src/features/voice/VoiceCards.tsx");
   const { resolveApprovalPresentation } = await import("../src/features/chat/approvalPresentation.ts");
+  const { consentControlId, offerControlId } = await import("../src/features/connections/consentControls.ts");
   const { approvalPrompt, spokenDecision } = await import("../src/features/voice/voiceApproval.ts");
 
   const root = createRoot(document.querySelector("#root"));
@@ -144,6 +148,28 @@ it("renders interactive remember controls on every RememberOffer kind (including
     { label: "live 7-step Gmail batch (disclosure-trust)", part: liveDisclosureBatchCard, expectedKind: "disclosure-trust" },
     { label: "live 3-step Mercury MCP cross-source batch (other-app disclosure-trust)", part: liveMercuryCrossBatchCard, expectedKind: "disclosure-trust" },
     { label: "live Gmail TRASH batch (sensitive)", part: liveSensitiveBatchCard, expectedKind: "sensitive" },
+    ...["account-read-auto", "attachment-storage"].map(kind => ({
+      label: kind, expectedKind: kind, settings: "/connections?details=gmail",
+      part: {
+        type: "approval", id: "allow-" + kind, app: "gmail", kind: "read", readDuration: "once",
+        account: "alice@example.test", title: "Read account?", fields: [], canAlways: true, status: "pending",
+        temporaryStorage: kind === "attachment-storage", remember: { kind, app: "gmail" }, scheduled: true,
+      },
+    })),
+    ...[
+      ["podcast", { kind: "plugin", pluginId: "podcast", label: "ElevenLabs" }, "/skills?plugin=podcast"],
+      ["music", { kind: "plugin", pluginId: "music", label: "ElevenLabs" }, "/skills?plugin=music"],
+      ["standup", { kind: "plugin", pluginId: "standup", label: "ElevenLabs" }, "/skills?plugin=standup"],
+      ["mcp", { kind: "mcp", serverId: "demo", label: "Demo server" }, "/settings?section=advanced"],
+      ["web", { kind: "web", connector: "web_fetch", label: "Website reading" }, "/connections?builtin=web_fetch"],
+      ["composio", { kind: "composio", label: "Composio", scheduled: true }, "/connections?scheduledAccess=1"],
+    ].map(([app, target, settings]) => ({
+      label: app + " disclosure", expectedKind: "disclosure-trust", settings,
+      part: {
+        type: "approval", id: "trust-" + app, app, kind: "share", title: "Share data?", fields: [],
+        canAlways: true, status: "pending", scheduled: true, remember: { kind: "disclosure-trust", target },
+      },
+    })),
     {
       label: "browser-site typing",
       expectedKind: "browser-site",
@@ -199,6 +225,7 @@ it("renders interactive remember controls on every RememberOffer kind (including
     ...[
       ["telegram", "Telegram", "readPolicy", "once", "messaging.remember"],
       ["signal", "Signal", "readPolicy", "chat", "messaging.remember"],
+      ["uber", "Uber", "readPolicy", "once", "uber.remember"],
       ["openbudget", "OpenBudget", "readPolicy", "once", "openbudget.rememberBank"],
       ["openbudget", "OpenBudget", "investmentReadPolicy", "once", "openbudget.rememberInvestments"],
     ].map(([app, name, policyKey, readDuration, rememberLabel]) => ({
@@ -228,6 +255,17 @@ it("renders interactive remember controls on every RememberOffer kind (including
     Object.keys(REMEMBER_OFFER_UI).sort(),
     "UI matrix must cover every RememberOffer kind",
   );
+  assert.deepEqual(
+    [...new Set(rememberCases.filter(c => c.expectedKind === "disclosure-trust").map(c => c.part.remember.target.kind))].sort(),
+    Object.keys(DISCLOSURE_TRUST_OWNERS).sort(),
+    "Every destination must have a disclosure explanation and settings location",
+  );
+  assert.deepEqual(
+    rememberCases.filter(c => c.expectedKind === "plugin-read-auto")
+      .map(c => c.part.remember.target.pluginId + "." + c.part.remember.target.policyKey).sort(),
+    Object.entries(PLUGIN_READ_POLICIES).flatMap(([id, policies]) => policies.map(policy => id + "." + policy)).sort(),
+    "Every plugin read scope needs an independently verified opt-in and owner in text and voice",
+  );
 
   const oneTimeCases = [
     { label: "live unverified Gmail op", part: liveUnverifiedCard, reason: "unverified-tool" },
@@ -250,6 +288,14 @@ it("renders interactive remember controls on every RememberOffer kind (including
       },
     },
   ];
+  for (const reason of Object.keys(ONE_TIME_ONLY_REASONS)) {
+    if (oneTimeCases.some(c => c.reason === reason)) continue;
+    oneTimeCases.push({
+      label: reason, reason,
+      part: { type: "approval", id: "once-" + reason, app: "gmail", kind: "read", title: "Read data?",
+        fields: [], canAlways: false, oneTimeReason: reason, status: "pending" },
+    });
+  }
 
   async function renderAndSettle(node) {
     await act(async () => {
@@ -267,7 +313,7 @@ it("renders interactive remember controls on every RememberOffer kind (including
       });
     });
 
-    for (const { label, part, expectedKind, rememberLabel } of rememberCases) {
+    for (const { label, part, expectedKind, rememberLabel, settings } of rememberCases) {
       const conn = state.connections.find((c) => c.app === part.app);
       assert.equal(deriveRememberOffer(part)?.kind, expectedKind, `${locale} ${label}`);
       const pres = resolveApprovalPresentation(part, conn, tFn);
@@ -284,6 +330,26 @@ it("renders interactive remember controls on every RememberOffer kind (including
 
       // Render Text chat <ApprovalCard>
       await renderAndSettle(el("div", { key: `t-${locale}-${part.id}`, "data-decision-view": `t-${locale}-${part.id}` }, el(ApprovalCard, { part, chatId: "matrix-ui" })));
+      const info = () => document.querySelector(`[data-approval-consent="${expectedKind}"]`);
+      const explanation = info().textContent;
+      assert.equal(info().dataset.approvalOwner, offerControlId(part.remember));
+      assert.ok(explanation.includes(" → "), label + " needs a settings path");
+      const target = part.remember.target;
+      const explanationKey = target?.kind === "plugin" ? "parts.permission.pluginTrust" : "parts.permission." + expectedKind;
+      assert.ok(explanation.includes(tFn(explanationKey, { name: target?.label ?? "", plugin: target?.pluginId ?? "" })));
+      if (part.scheduled) assert.ok(explanation.includes(dict["parts.permission.schedule"]));
+      if (expectedKind === "account-read-auto" || expectedKind === "attachment-storage") {
+        assert.ok(pres.alwaysChoiceLabel.includes(part.account));
+        const spoken = approvalPrompt(part, tFn, locale);
+        assert.equal(spokenDecision(pres.alwaysChoiceLabel, spoken), undefined);
+        assert.equal(spokenDecision(spoken.approve, spoken), "approve");
+        assert.equal(spokenDecision(spoken.deny, spoken), "deny");
+        assert.ok(!spoken.speech.includes(part.account));
+        if (expectedKind === "attachment-storage") {
+          assert.equal(pres.yesLabel, dict["parts.approval.download"]);
+          assert.equal(spoken.question, dict["voice.approval.download"]);
+        }
+      }
       const controlSpec = REMEMBER_OFFER_UI[expectedKind];
       const beforeCount = sentDecisions.length;
       if (controlSpec.control === "checkbox") {
@@ -330,6 +396,8 @@ it("renders interactive remember controls on every RememberOffer kind (including
           onDecide: (choice, remember, webKind) => voiceDecisions.push({ choice, remember, webKind }),
         })),
       );
+      assert.equal(info().textContent, explanation, label + " must have identical consent guidance in both modes");
+      assert.ok(!prompt.speech.includes(explanation));
       if (controlSpec.control === "checkbox") {
         const vBox = document.querySelector('input[type="checkbox"]');
         assert.ok(vBox, `${locale} ${label}: expected checkbox in VoiceApprovalCard`);
@@ -353,6 +421,33 @@ it("renders interactive remember controls on every RememberOffer kind (including
         assert.ok(vAlways, `${locale} ${label}: expected secondary always button in VoiceApprovalCard`);
         await act(async () => vAlways.click());
         assert.equal(voiceDecisions[0]?.remember, true, `${locale} ${label}: voice secondary button must pass remember:true`);
+      }
+
+      if (expectedKind === "account-read-auto" || expectedKind === "health-read-auto" || part.readDuration === "chat") {
+        const health = expectedKind === "health-read-auto";
+        await renderAndSettle(el(ApprovalCard, { chatId: "matrix-ui",
+          part: { ...part, status: "approved", savedConsent: false, readDuration: "chat" } }));
+        assert.ok(info().textContent.includes(dict["parts.permission.chat"]));
+        assert.ok(info().textContent.includes(dict[health ? "connections.healthChats" : "connections.chatReads"]));
+        assert.equal(info().dataset.approvalOwner, consentControlId(health ? "health-chat" : "account-read-chat"));
+        assert.equal(info().querySelector("a")?.getAttribute("href"), "/connections?chatPermissions=" + (health ? "health" : "reads"));
+      }
+      if (settings) {
+        const { app, account, kind, title, fields, remember } = part;
+        await renderAndSettle(el(ScheduleApprovalNote, { message: { chatId: "matrix-ui", stoppedFor: { app, account, kind, title, fields, remember } } }));
+        assert.equal(info().textContent, explanation);
+        assert.equal(info().querySelector("a")?.getAttribute("href"), settings);
+        assert.equal(document.querySelector('input[type="checkbox"],[role="radio"]'), null, "Stops cannot grant stale access");
+        assert.ok(document.body.textContent.includes(dict["parts.permission.rerun"]));
+        for (const savedConsent of [true, false, undefined]) {
+          await renderAndSettle(el(ApprovalCard, { chatId: "matrix-ui", part: { ...part, status: "approved", savedConsent } }));
+          if (savedConsent === undefined) assert.equal(info(), null, "Older approvals cannot claim a saved decision");
+          else {
+            assert.ok(info().textContent.includes(dict[savedConsent ? "parts.permission.saved" : "parts.permission.unsaved"]));
+            assert.equal(info().querySelector("a")?.getAttribute("href"), settings);
+          }
+          assert.equal(document.querySelector('input[type="checkbox"],button'), null);
+        }
       }
     }
 
@@ -378,15 +473,83 @@ it("renders interactive remember controls on every RememberOffer kind (including
         assert.equal(boxes.length, opening ? 3 : 1);
         assert.ok(boxes.every(b => !b.checked));
         await act(async () => boxes[0].click());
-        if (opening) await act(async () => boxes[1].click());
+        if (opening) {
+          await act(async () => boxes[1].click());
+          const extra = () => [...document.querySelectorAll('input[type="checkbox"]')].find(input => !boxes.includes(input));
+          assert.equal(extra().checked, false, "allowing resources for now must not save them");
+          await act(async () => extra().click());
+          await act(async () => boxes[1].click());
+          assert.equal(extra(), undefined);
+          await act(async () => boxes[1].click());
+          assert.equal(extra().checked, false, "removing a session grant clears its persistence choice");
+          await act(async () => extra().click());
+        }
         const label = voice ? prompt.approve : resolveApprovalPresentation(part, undefined, tFn).yesLabel;
         const approve = [...document.querySelectorAll("button")].find(b => b.textContent === label);
         await act(async () => approve.click());
         const choice = voice ? clicked : sentDecisions.at(-1).body;
         assert.deepEqual(choice.browserSession, opening ? { actions: true, resources: true } : { actions: true });
+        assert.equal(choice.rememberBrowserResources, opening ? true : undefined);
         assert.ok(!choice.always);
       }
     }
+
+    // Typing can be granted independently for the chat, VM session and exact site.
+    const typing = {
+      type: "approval", id: "browser-type", app: "browser", kind: "send", title: "Type in response?",
+      fields: [{ label: "Text", value: "Synthetic response" }], canAlways: true, status: "pending",
+      browserSession: { scopeId: "scope_demo", revision: 0, origin, actions: true },
+      browserChatTyping: true, remember: { kind: "browser-site", site: { origin, permission: "typing" } },
+    };
+    const { rememberApproval } = await import("../src/lib/webApproval.ts");
+    const prompt = approvalPrompt(typing, tFn, locale);
+    assert.equal(spokenDecision(prompt.approve, prompt), "approve");
+    assert.equal(spokenDecision(prompt.deny, prompt), "deny");
+    assert.equal(spokenDecision(dict["browser.chatTyping.label"], prompt), undefined);
+    assert.ok(!prompt.speech.includes("Synthetic response"));
+    for (const voice of [false, true]) {
+      for (const mode of ["chat", "all", "site", "deny"]) {
+        let clicked;
+        const card = voice ? el(VoiceApprovalCard, { approval: typing, prompt, busy: false, status: "Listening",
+          onDecide: (decision, remember) => { clicked = { decision, ...rememberApproval(remember) }; } })
+          : el(ApprovalCard, { part: typing, chatId: "matrix-ui" });
+        const key = [locale, typing.id, voice, mode].join("-");
+        await renderAndSettle(el("div", { key, "data-decision-view": key }, card));
+        const boxes = [...document.querySelectorAll('input[type="checkbox"]')];
+        assert.equal(boxes.length, 3);
+        assert.ok(boxes.every(box => !box.checked));
+        const labels = boxes.map(box => box.closest("label").textContent);
+        assert.ok(labels[0].includes(dict["browser.chatTyping.label"]) && labels[0].includes(dict["browser.chatTyping.hint"]));
+        assert.ok(labels[1].includes(dict["browser.session.actions"]));
+        assert.ok(labels[2].includes(tFn("browser.site.alwaysType", { site: origin })));
+        await act(async () => boxes[0].click());
+        assert.deepEqual(boxes.map(box => box.checked), [true, false, false]);
+        if (mode === "site") await act(async () => boxes[0].click());
+        if (mode === "all") await act(async () => boxes[1].click());
+        if (mode === "all" || mode === "site") await act(async () => boxes[2].click());
+        const pres = resolveApprovalPresentation(typing, undefined, tFn);
+        const label = mode === "deny" ? (voice ? prompt.deny : pres.noLabel) : (voice ? prompt.approve : pres.yesLabel);
+        const button = [...document.querySelectorAll("button")].find(b => b.textContent === label);
+        await act(async () => button.click());
+        const choice = voice ? clicked : sentDecisions.at(-1).body;
+        assert.equal(choice.decision, mode === "deny" ? "deny" : "approve");
+        assert.equal(choice.browserChatTyping, mode === "all" || mode === "chat" ? true : undefined);
+        assert.deepEqual(choice.browserSession, mode === "all" ? { actions: true } : undefined);
+        assert.equal(!!choice.always, mode === "site" || mode === "all");
+      }
+    }
+    for (const savedConsent of [false, true]) {
+      await renderAndSettle(el(ApprovalCard, { chatId: "matrix-ui", part: {
+        ...typing, status: "approved", savedConsent, savedBrowserChatTyping: true,
+      } }));
+      const typingReceipt = document.querySelector('[data-approval-consent="browser-typing-chat"]');
+      assert.equal(typingReceipt.dataset.approvalOwner, consentControlId("browser-typing-chat"));
+      assert.ok(typingReceipt.textContent.includes(dict[savedConsent ? "browser.chatTyping.savedBoth" : "browser.chatTyping.saved"]));
+      assert.equal(typingReceipt.querySelector("a").getAttribute("href"), "/settings?section=browser");
+    }
+    await renderAndSettle(el(ApprovalCard, { chatId: "matrix-ui", part: { ...typing, browserChatTyping: undefined } }));
+    assert.equal(document.querySelectorAll('input[type="checkbox"]').length, 2);
+    assert.ok(!document.body.textContent.includes(dict["browser.chatTyping.label"]));
 
     // One-time cards MUST render ZERO remember checkboxes, radios, or secondary always buttons!
     for (const { label, part, reason } of oneTimeCases) {
@@ -396,8 +559,48 @@ it("renders interactive remember controls on every RememberOffer kind (including
       const pres = resolveApprovalPresentation(part, conn, tFn);
       assert.equal(pres.hasRememberOption, false, `${locale} ${label}: one-time card must have hasRememberOption:false`);
       await renderAndSettle(el("div", { key: `ot-${locale}-${part.id}` }, el(ApprovalCard, { part, chatId: "matrix-ui" })));
+      const once = dict["parts.oneTime." + reason];
+      assert.ok(once && document.body.textContent.includes(once), label + " must explain why access cannot be saved");
       assert.equal(document.querySelector('input[type="checkbox"]'), null, `${locale} ${label}: unexpected checkbox`);
       assert.equal(document.querySelector('[role="radio"]'), null, `${locale} ${label}: unexpected radio`);
+      await renderAndSettle(el(VoiceApprovalCard, { approval: part, prompt: approvalPrompt(part, tFn, locale), busy: false, onDecide: () => {} }));
+      assert.ok(document.body.textContent.includes(once));
+      assert.equal(document.querySelector('input[type="checkbox"],[role="radio"]'), null);
+      assert.equal(document.querySelectorAll("button").length, 2, "Only Yes and No are allowed");
+    }
+
+    const { preview, cancelPreview } = uberFixture();
+    for (const kind of ["write", "delete"]) {
+      const book = kind === "write";
+      const { id, account, fields, details } = rideReview(locale, book ? preview : cancelPreview, "Fixture rider", "uber-" + kind, 100);
+      const part = {
+        type: "approval", id, app: "uber", kind, account, details, verifyDisplayedRequest: true,
+        title: book ? "Book an Uber?" : "Cancel an Uber?",
+        fields: [...fields, { label: "Disclosure", value: "Additional privacy warning" }],
+        canAlways: false, oneTimeReason: "ungrantable-action", status: "pending",
+      };
+      const pres = resolveApprovalPresentation(part, undefined, tFn);
+      assert.equal(pres.hasRememberOption, false);
+      assert.equal(pres.yesLabel, dict[book ? "parts.approval.uberBook" : "parts.approval.uberCancel"]);
+      assert.equal(pres.noLabel, dict[book ? "common.no" : "parts.approval.uberKeep"]);
+      const render = (props) => renderAndSettle(el("div", { key: locale + id, "data-decision-view": id },
+        el(ApprovalCard, { part: props, chatId: "matrix-ui" })));
+      await render(part);
+      assert.equal(document.querySelector('input[type="checkbox"],[role="radio"],pre'), null);
+      assert.ok(document.body.textContent.includes(account));
+      for (const field of part.fields) assert.ok(document.body.textContent.includes(field.value));
+      const approve = [...document.querySelectorAll("button")].find(b => b.textContent === pres.yesLabel);
+      await act(async () => approve.click());
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+      assert.deepEqual(sentDecisions.at(-1).body, {
+        partId: id, decision: "approve", via: "click", displayedHash: createHash("sha256").update(details).digest("hex"),
+      });
+
+      // A mismatched summary must never hide the raw payload that gets hashed.
+      for (const mismatch of [{ fields: fields.slice(1) }, { kind: book ? "delete" : "write" }, { account: "Different rider" }, { details: "{" }]) {
+        await render({ ...part, ...mismatch });
+        assert.equal(document.querySelector("pre")?.textContent, mismatch.details ?? details);
+      }
     }
   }
 });

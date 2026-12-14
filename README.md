@@ -8,7 +8,7 @@ Learn more and see demos at www.unswitch.com
 
 ## Key Capabilities & Privacy Principles
 
-- **Local-first data.** Chats, transcripts, memories, notes and files live in your local data folder. They can contain plaintext. Use full-disk encryption (FileVault, LUKS or BitLocker) and protect exported backups. Cloud models and connected apps can receive conversation context and files according to your permissions.
+- **Local-first data.** Unswitch encrypts chats, transcripts, memories, built-in Notes and saved attachments. Obsidian and external files keep their existing formats. Use full-disk encryption (FileVault, LUKS or BitLocker) and protect exported backups. Cloud models and connected apps can receive conversation context and files according to your permissions.
 - **Today** prepares a morning briefing and tracks decisions, meetings and [background goals](docs/connecting-apps.md#today-and-background-goals). Choose sources and timing, review progress, and enable private alerts on your desktop.
 - **Integrated notes:** Connect your Obsidian, Notion or let Unswitch manage your notes directly, all without leaving the app. Allow your agent to update your to-do lists, notes and anything else that is relevant to you.
 - **Computer use with "fast-forward":** Sometimes it is easier to show than tell. Computer use with fast-forward allows you to demonstrate on screen what task you are trying to complete, and let Unswitch take it from there, using your LLM model of choice (results vary by model).
@@ -38,7 +38,7 @@ The commands check the installer against its pinned SHA-256 digest before runnin
 (
   set -eu
   tag=v0.1.4
-  expected_sh=41ab2e60e79bcc8ac64d43c83d37eb61e00e530356b9f90ae7dd90fb18dbf9ba
+  expected_sh=036e73709d7ddb492896cb5ab7a8991fa4d48831e65c85d30802f6f111d9e824
   dir=$(mktemp -d)
   trap 'rm -f "$dir/install.sh"; rmdir "$dir"' EXIT
   curl --proto '=https' --proto-redir '=https' -fsSL -o "$dir/install.sh" "https://github.com/unswitch-agent/unswitch/releases/download/$tag/install.sh"
@@ -63,7 +63,7 @@ The commands check the installer against its pinned SHA-256 digest before runnin
 & {
   $ErrorActionPreference = 'Stop'
   $tag = 'v0.1.4'
-  $expectedPs1 = 'e6a5baabee3c0273c9dd92fe40f9aeabb4c83cb8a7cb557c3e938409a59aa3fc'
+  $expectedPs1 = '5b7ff03d355234d6b9e55fc9d586e12d99405bfe00cbee0d946e32ce55a9fded'
   $file = Join-Path ([IO.Path]::GetTempPath()) ("unswitch-" + [guid]::NewGuid().ToString('N') + '.ps1')
   try {
     Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/unswitch-agent/unswitch/releases/download/$tag/install.ps1" -OutFile $file
@@ -93,11 +93,17 @@ To install directly from a local clone on your machine:
 **Everyday commands:**
 - **Launch:** Click the **Unswitch** app icon (`/Applications/Unswitch.app` or `~/Applications/Unswitch.app` on macOS, App Launcher on Linux, Start Menu / Desktop on Windows) or run `unswitch`.
 - **Update:** Run `unswitch update` (or re-run the install command).
-- **Uninstall:** Run `unswitch uninstall` to remove the app, CLI, runtime, and macOS Privacy & Security permissions while keeping your chats and settings — or `unswitch uninstall --purge-data` to delete local data and logs too.
+- **Uninstall:** Run `unswitch uninstall` to remove the app, CLI, runtime, and macOS Privacy & Security permissions while keeping your chats and settings — or `unswitch uninstall --purge-data` to confirm deletion of the encrypted profile and its internal backups. System key slots, separate backups and external files remain.
+
+### Encryption and recovery
+
+On first launch or upgrade, **save and confirm your recovery code** in the host dialog. Keep it separate from your backups. The app verifies the new encrypted store before removing legacy copies. Ordinary upgrades and reinstalls reuse the existing key. If the key store is locked, unlock it and restart. Never reset to address a missing key.
+
+Stop Unswitch and run `unswitch storage backup NEW_DIRECTORY` to create a verified encrypted backup on another disk. **Export everything** produces a readable ZIP. See [backup, restore, headless setup and key recovery](docs/storage-recovery.md).
 
 ### Running from Source
 
-Requires **Node.js 22.24+ (22.x), 24.24+ (24.x) or 26.15+ (26.x)**, QEMU, **Bubblewrap (`bwrap`)** on Linux, and guest build tools (see [CONTRIBUTING.md](CONTRIBUTING.md#building-and-testing-the-agent-guest)):
+Requires **Node.js 22.24+ (22.x), 24.24+ (24.x) or 26.15+ (26.x)**, QEMU, **Bubblewrap (`bwrap`)**, FUSE 3 and gocryptfs on Linux (desktop setup also uses Python 3, libsecret and Zenity), and guest build tools (see [CONTRIBUTING.md](CONTRIBUTING.md#building-and-testing-the-agent-guest)):
 
 ```bash
 ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci
@@ -120,6 +126,7 @@ npm start
 | **Connected Apps** | Search Connections by app, account or purpose. Connect Gmail, Outlook, Google Calendar/Docs/Sheets/Slides/Drive, OneDrive, Slack, Notion, [Google Meet, Microsoft Teams and Zoom](docs/connecting-apps.md#meetings-and-teams-chats) or **Other apps** through Composio. Connect **iCloud Mail/Calendar/Drive**, **Proton Mail Bridge** and **Yahoo Mail** directly from this computer. |
 | **[Messaging](docs/connecting-apps.md#messaging-on-this-computer)** | Chat with Unswitch through a dedicated Telegram bot. Choose when to approve reads of recent messages visible to your bot or a locally linked Signal account. |
 | **[OpenBudget](plugins/openbudget/README.md)** | Read balances and bank transactions across US accounts. With Investor, review holdings, trades and dividends. |
+| **[Uber](plugins/uber/README.md)** | Add Uber for automatic setup, then sign in to compare fares, request a ride and check its status. Each booking or cancellation needs approval. |
 | **Local Folders & Files** | Share specific host folders as **Read only**, **Ask me before each change** *(default)*, or **Allow changes without asking**. Unswitch also creates Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), PDF, and charts right inside chats (**Files** library). |
 | **Notes & Scheduled Tasks** | Use built-in Markdown **Notes**, connect an Obsidian vault or Notion, and turn any workflow into a recurring **Scheduled task** (Computer Use always stays off in schedules; actions needing approval pause with **Needs approval**). |
 | **Custom MCP (Advanced)** | Attach remote `https://`/loopback Streamable HTTP or offline guest stdio MCP servers under **Settings → Advanced → Custom MCP servers**. |
@@ -132,7 +139,7 @@ See [docs/connecting-apps.md](docs/connecting-apps.md) for app permissions, [doc
 ```text
 cli/            Cross-platform CLI wrapper (`unswitch`, `unswitch update`, `unswitch uninstall`)
 skills/         60 zero-code Markdown skills (+ locales/)
-plugins/        Code-backed plugins: podcast, standup, music, visuals, fastforward, browser, garmin, oura, openbudget
+plugins/        Code-backed plugins: podcast, standup, music, visuals, fastforward, browser, garmin, oura, openbudget, uber, signal, telegram
 shared/         Brand config, i18n, local model catalog, WAV encoder, shared types
 server/         Hono runtime on loopback (127.0.0.1 and ::1, bound by the broker), Vault Broker,
                 Gondolin VM guest, local-llm, voice, memory, disclosure, and egress workers

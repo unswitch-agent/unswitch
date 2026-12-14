@@ -124,3 +124,7 @@ export const listenerProofText = (nonce: string, origin: string) => `listener:${
 /** Domain-separated MAC input for a single authenticated browser request. */
 export const browserRequestText = (challenge: string, origin: string, method: string, target: string, digest: string) =>
   JSON.stringify(["unswitch-request-v2", challenge, origin, method, target, digest]);
+
+/** Distinct from both the listener proof and any signed HTTP request. */
+export const browserWrapText = (origin: string, install: string, device: string, nonce: string) =>
+  JSON.stringify(["unswitch-browser-wrap-v1", origin, install, device, nonce]);

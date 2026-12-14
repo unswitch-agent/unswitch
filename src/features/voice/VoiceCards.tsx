@@ -28,8 +28,8 @@ export function VoiceApprovalCard({ approval, prompt, busy, status, onDecide, ex
   // Only button decisions carry the selected scope.
   // Spoken voice commands never opt into permanent grants (enforced in useVoiceSession and server-side).
   return (
-    <section aria-label={approval.title} className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col px-4 sm:px-6">
-      <div role="region" aria-label={approval.title} tabIndex={0} className="min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-2xl border border-line bg-bg p-4 whitespace-pre-wrap [overflow-wrap:anywhere] sm:p-5">
+    <section aria-label={approval.title} className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col overflow-y-auto overscroll-contain px-4 sm:px-6">
+      <div role="region" aria-label={approval.title} tabIndex={0} className="min-h-16 flex-1 overflow-y-auto rounded-2xl border border-line bg-bg p-4 whitespace-pre-wrap [overflow-wrap:anywhere] sm:p-5">
         <div className="flex items-start gap-3">
           <AppIcon app={approval.app} size="sm" />
           <div className="min-w-0">
@@ -53,7 +53,7 @@ export function VoiceApprovalCard({ approval, prompt, busy, status, onDecide, ex
       </div>
       <div className="shrink-0 pt-2.5">
         {presentation.showPermissionChoice && (
-          <div className="mb-2.5 max-h-[30dvh] overflow-y-auto overscroll-contain text-left">
+          <div className="mb-2.5 max-h-[clamp(3rem,100dvh_-_19rem,30dvh)] overflow-y-auto text-left [&_label]:items-start">
             <ApprovalPermissionChoice part={approval} label={presentation.alwaysChoiceLabel} value={remember} onChange={setRemember} disabled={busy} compact />
           </div>
         )}

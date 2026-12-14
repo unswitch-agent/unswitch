@@ -1115,6 +1115,8 @@ export const TOOLS: ToolSpec[] = [
         request: {
           kind: "delete",
           app: "memory",
+          noAlways: true,
+          oneTimeReason: "memory-mutation",
           title: "Forget this note?",
           fields: [
             { label: "Note", value: memory.text },

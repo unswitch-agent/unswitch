@@ -16,6 +16,7 @@ import { useState } from "react";
 import { Link, useInRouterContext } from "react-router";
 import { resolveApprovalPresentation } from "./approvalPresentation";
 import { ApprovalCardBody } from "./ApprovalCardBody";
+import { ApprovalConsent } from "./ApprovalConsent";
 import { ApprovalPermissionChoice } from "./ApprovalPermissionChoice";
 import { useAudioUrl } from "./useAudioUrl";
 
@@ -107,12 +108,15 @@ export function ApprovalCard({ part, chatId }: { part: ApprovalPart; chatId: str
   if (part.status !== "pending") {
     const text = part.status === "approved" ? t("parts.approval.approved") : part.status === "denied" ? t("parts.approval.denied") : t("parts.approval.expired");
     return (
-      <p className="flex items-center gap-2 py-1 text-[0.8125rem] text-ink-3">
-        {part.status === "approved" ? <Check className="size-3.5 text-ok" strokeWidth={2.5} aria-hidden /> : <CircleSlash className="size-3.5" aria-hidden />}
-        {text}
-        <span aria-hidden>·</span>
-        <span className="truncate">{part.fields[0]?.value}</span>
-      </p>
+      <div className="min-w-0 py-1 text-[0.8125rem] text-ink-3">
+        <p className="flex items-center gap-2">
+          {part.status === "approved" ? <Check className="size-3.5 shrink-0 text-ok" strokeWidth={2.5} aria-hidden /> : <CircleSlash className="size-3.5 shrink-0" aria-hidden />}
+          <span className="shrink-0">{text}</span>
+          <span aria-hidden>·</span>
+          <span className="truncate">{[part.title, part.account ?? part.fields[0]?.value].filter(Boolean).join(" · ")}</span>
+        </p>
+        {part.status === "approved" && <ApprovalConsent approval={part} />}
+      </div>
     );
   }
 
@@ -571,8 +575,9 @@ export function ScheduleApprovalNote({ message }: { message: ChatMessage }) {
   const [busy, setBusy] = useState(false);
   const approval = message.stoppedFor;
   if (!approval) return null;
-  const scope = [approval.app, approval.account].filter(Boolean).join(" · ");
+  const scope = [approval.remember ? undefined : approval.app, approval.account].filter(Boolean).join(" · ");
   const isFolderApproval = approval.app === "local-files" || approval.app === "notes";
+  const hasConsent = Boolean(approval.remember || approval.oneTimeReason);
   const runManually = async () => {
     setBusy(true);
     try {
@@ -590,14 +595,15 @@ export function ScheduleApprovalNote({ message }: { message: ChatMessage }) {
       <div className="flex flex-wrap items-center gap-2">
         <ShieldAlert className="size-4 shrink-0 text-warn" aria-hidden />
         <h4 className="font-semibold text-ink">{t("schedules.status.needsApproval")}</h4>
-        {approval.kind && (
+        {approval.kind && !hasConsent && (
           <span className="rounded-full bg-surface/75 px-2 py-0.5 text-xs font-medium text-ink-2">
             {approval.kind}
           </span>
         )}
       </div>
       <p className="mt-1 font-medium text-ink">{approval.title}</p>
-      {approval.reason && <p className="mt-0.5 text-xs text-ink-2">{approval.reason}</p>}
+      {hasConsent ? <ApprovalConsent approval={approval} today={Boolean(today)} />
+        : approval.reason && <p className="mt-0.5 text-xs text-ink-2">{approval.reason}</p>}
       {scope && <p className="mt-0.5 text-xs text-ink-3">{scope}</p>}
       {approval.fields.length > 0 && (
         <dl className="mt-2 max-h-56 space-y-1 overflow-y-auto rounded-xl bg-surface/65 p-2.5 text-xs">
@@ -610,17 +616,17 @@ export function ScheduleApprovalNote({ message }: { message: ChatMessage }) {
         </dl>
       )}
       <p className="mt-2.5 rounded-xl bg-surface/75 px-3 py-2 text-xs leading-relaxed text-ink-2">
-        {t(today ? "today.reviewHint" : isFolderApproval ? "parts.scheduleApproval.folderHint" : "parts.scheduleApproval.hint")}
+        {t(today ? "today.reviewHint" : hasConsent ? "parts.permission.rerun" : isFolderApproval ? "parts.scheduleApproval.folderHint" : "parts.scheduleApproval.hint")}
       </p>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {today ? <ErrorNavButton to="/today" label={t("nav.today")} /> : <Button size="sm" variant="primary" loading={busy} disabled={busy} icon={<Play className="size-3.5" aria-hidden />} onClick={() => void runManually()}>
           {t("parts.error.runManually")}
         </Button>}
-        {isFolderApproval ? (
+        {!hasConsent && (isFolderApproval ? (
           <ErrorNavButton to="/connections?scheduledAccess=1" label={t("parts.error.openScheduledPermissions")} />
         ) : (
           <ErrorNavButton to="/connections" label={t("parts.error.openConnections")} />
-        )}
+        ))}
         {!today && <ErrorNavButton to="/schedules" label={t("parts.error.openSchedules")} />}
       </div>
     </section>

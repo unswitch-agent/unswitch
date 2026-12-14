@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyReleaseManifest } from "../shared/release-signature.mjs";
-import { updateSourceCheckout, releaseAssets, publishRelease } from "./release-install.mjs";
+import { assertSeparateInstall, requireStorageReader, updateSourceCheckout, releaseAssets, publishRelease } from "./release-install.mjs";
 import { verifyQemuBundle } from "../server/guest/verify-qemu.mjs";
 import {
   DEFAULT_MANIFEST_URL,
@@ -190,6 +190,7 @@ export async function performUpdate({
   onBeforePublish,
 } = {}) {
   if (!installRoot) throw new Error("installRoot is required.");
+  assertSeparateInstall(installRoot);
   if (version && !isValidReleaseVersion(version)) {
     throw new Error(`Invalid target version: ${version}`);
   }
@@ -211,10 +212,12 @@ export async function performUpdate({
       throw new Error(`No git checkout found at ${repoDir} for --from-source update.`);
     }
     const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
+    assertSeparateInstall(repoDir);
     const runOpts = { cwd: repoDir, stdio: "inherit" };
     childProcess.execFileSync("git", ["fetch", "--tags"], runOpts);
     if (onBeforePublish) await onBeforePublish();
     updateSourceCheckout(childProcess.execFileSync, repoDir, version);
+    requireStorageReader(repoDir);
     requireCompatibleRuntime(repoDir, nodeBin, installedMinimums);
     childProcess.execFileSync(npmCmd, ["ci"], { ...runOpts, env: { ...process.env, ONNXRUNTIME_NODE_INSTALL_CUDA: "skip" } });
     childProcess.execFileSync(npmCmd, ["run", "build:guest"], runOpts);
@@ -253,7 +256,7 @@ export async function performUpdate({
   const releasesDir = path.join(installRoot, "releases");
   fs.mkdirSync(releasesDir, { recursive: true, mode: 0o755 });
   const stageDownloadDir = fs.mkdtempSync(path.join(releasesDir, ".download-"));
-  const stageDir = path.join(releasesDir, `${check.latestVersion}.staging.${process.pid}`);
+  const stageDir = fs.mkdtempSync(path.join(releasesDir, check.latestVersion + ".staging."));
   try {
     const assets = releaseAssets(check.manifest, sumsText, platform, arch, isManagedWslRuntime);
     const downloaded = new Map();
@@ -264,9 +267,8 @@ export async function performUpdate({
       downloaded.set(key, archivePath);
     }
 
-    fs.rmSync(stageDir, { recursive: true, force: true });
-    fs.mkdirSync(stageDir, { recursive: true, mode: 0o755 });
     listAndExtractTar(downloaded.get("app"), stageDir);
+    requireStorageReader(stageDir);
 
     const qemuStageParent = path.join(stageDownloadDir, "qemu-stage");
     let stagedQemuDir = null;

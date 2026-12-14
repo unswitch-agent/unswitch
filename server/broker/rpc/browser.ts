@@ -109,6 +109,7 @@ export async function dispatchBrowserRpc(
           scopeId: String(params.scopeId ?? ""),
           controllerSessionId: String(params.controllerSessionId ?? ""),
           visible: params.visible === true,
+          requestFrame: params.requestFrame === true,
           ...(Number.isInteger(params.lastFrameSeq) ? { lastFrameSeq: params.lastFrameSeq as number } : {}),
         }),
       };

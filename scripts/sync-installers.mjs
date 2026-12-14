@@ -85,12 +85,29 @@ export function syncInstallers(checkOnly, website) {
   const windows = replaceBlock(read("packaging/windows/common.ps1"), "    # BEGIN generated release key", "    # END generated release key",
     `    $modulus = '${modulus}'`);
   const verifier = signer.replace(/^import .* from "\.\/release-policy\.mjs";\n/m, "");
-  const helper = read("cli/release-install.mjs").replace(/^import .* from "\.\.\/shared\/release-policy\.mjs";\n/m, "");
+  const helper = read("cli/release-install.mjs").replace(/^import .* from "\.\.\/shared\/release-policy\.mjs";\n/m, "")
+    .replace("../shared/paths.mjs", "./paths.mjs");
   const common = windows.split("function Get-WslLauncherAssets")[0];
+  // The WSL installer also stages code before an app exists. Run the same
+  // reader checks inside the distribution, where the profile actually lives.
+  const storage = helper.split("// BEGIN storage compatibility")[1]?.split("// END storage compatibility")[0];
+  if (!storage) throw new Error("Missing installation storage checks.");
+  const wslGuard = [
+    "# Unswitch storage compatibility check v2", "$storageGuard = @'", "check_storage() {",
+    '  /usr/bin/node --disable-sigusr1 --input-type=module - "$@" <<\'JS\'',
+    'import fs from "node:fs";', 'import { execFileSync } from "node:child_process";',
+    read("shared/paths.mjs").trimEnd(), policy.trimEnd(), storage.trim(),
+    'const [action, dir, version] = process.argv.slice(2);',
+    'assertSeparateInstall("/opt/unswitch/app");',
+    'if (action === "checkout") updateSourceCheckout(execFileSync, dir, version);',
+    'if (action === "reader") requireStorageReader(dir);',
+    "JS", "}", "'@",
+  ].join("\n");
   const blocks = {
-    "install.ps1": common.trimEnd(),
+    "install.ps1": common.trimEnd() + "\n\n" + wslGuard,
     "install.sh": [
       'cat > "$SCRATCH/tar-safety.mjs" <<\'JS\'', read("shared/tar-safety.mjs").trimEnd(), "JS",
+      'cat > "$SCRATCH/paths.mjs" <<\'JS\'', read("shared/paths.mjs").trimEnd(), "JS",
       'cat > "$RELEASE_HELPER" <<\'JS\'', policy.trimEnd(), verifier.trimEnd(), helper.trimEnd(), "JS",
     ].join("\n"),
   };

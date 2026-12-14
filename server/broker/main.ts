@@ -24,6 +24,10 @@ import { pairingLinkNotice, printPairingLinkOnSignal, shouldPrintPairingLink, PO
 import { detectProcessSandboxEngine, spawnWrapped, verifyRuntimeSandbox, wrapRuntimeCommand, type RuntimeSandboxOptions } from "../security/process-sandbox.ts";
 import { isInheritedPipe, takeLauncherSecret, takeStdinMasterKey } from "../security/secret-pipe.ts";
 import { DATA_DIR } from "../store/data-dir.ts";
+import { rejectVaultOverlap } from "../store/profile-files.ts";
+import { unlockProfile } from "../store/profile.ts";
+import { prepareChildVolumes } from "./child-volumes.ts";
+import { hostOptions } from "./storage-setup.ts";
 import { privateDir, safeRmTree, scrubLogMessage } from "../store/private.ts";
 import { pickEnv } from "./child-env.ts";
 import { setHostPromptHooks } from "./host-permissions.ts";
@@ -118,16 +122,19 @@ function buildRuntimeEnv(tmpDir: string): Record<string, string> {
 
 export async function runBrokerSupervisor(): Promise<void> {
   const launcherSecret = takeLauncherSecret();
+  const expectsKey = process.env[envName("MASTER_KEY_STDIN")] === "1";
   const stdinMasterKey = takeStdinMasterKey();
   const winBridgeKey = envName("WIN_HOST_BRIDGE");
   const wantsWinBridge = process.env[winBridgeKey] === "1";
   delete process.env[winBridgeKey];
   const winHostBridge =
-    wantsWinBridge && launcherSecret && isInheritedPipe(0)
+    wantsWinBridge && launcherSecret && isInheritedPipe(0) && isInheritedPipe(1)
       ? new WinHostBridge({ secret: launcherSecret, input: process.stdin, output: process.stdout })
       : undefined;
 
   const dataDir = DATA_DIR;
+  rejectVaultOverlap(dataDir);
+  if (fs.existsSync(dataDir)) rejectVaultOverlap(fs.realpathSync.native(dataDir));
   privateDir(dataDir);
 
   // On Linux, Bubblewrap mounts a dedicated in-namespace tmpfs at /tmp, so no host temp directory is needed.
@@ -154,6 +161,25 @@ export async function runBrokerSupervisor(): Promise<void> {
     }
     explicitHttpsPort = parsed;
   }
+  if (wantsWinBridge && !winHostBridge) throw new Error("Windows host authentication is required.");
+  let profile: Awaited<ReturnType<typeof unlockProfile>>;
+  let volumes: ReturnType<typeof prepareChildVolumes>;
+  try {
+    if (expectsKey && !stdinMasterKey && !winHostBridge) throw new Error("Missing supplied master key.");
+    profile = await unlockProfile(dataDir,hostOptions(dataDir,stdinMasterKey,winHostBridge));
+    volumes = prepareChildVolumes(dataDir,profile.volumeKey);
+    profile.volumeKey.fill(0);
+  } catch {
+    if (runtimeTmp) safeRmTree(runtimeTmp);
+    console.error("Storage locked. Unlock the key store, confirm recovery setup or use unswitch storage recover.");
+    process.exit(78);
+  }
+  process.once("exit",() => {
+    try { volumes.close(); }
+    catch { console.error("Encrypted work volume remains mounted. Close open files and restart Unswitch."); }
+    finally { profile.close(); }
+  });
+  delete process.env[envName("RECOVERY_FILE")];
   const lanProxySecret = randomBytes(32).toString("hex");
   const tailscale = new TailscaleHttpsManager({
     dataDir,
@@ -165,7 +191,8 @@ export async function runBrokerSupervisor(): Promise<void> {
   const broker = new BrokerServer({
     dataDir,
     launcherSecret,
-    stdinMasterKey,
+    profileKey: profile.vaultKey,
+    storageReady: profile.finishMigration,
     isolation,
     tailscale,
     winHostBridge,
@@ -175,7 +202,7 @@ export async function runBrokerSupervisor(): Promise<void> {
   installBrokerEgress(dataDir, broker);
   // Eagerly resolve the vault master key inside the broker, then clear UNSWITCH_MASTER_KEY /
   // UNSWITCH_MASTER_KEY_FILE from process.env so no broker helper process can inherit them (`F250`).
-  try { broker.warmVault(); } catch { /* Vault lock errors are surfaced via vault.status(). */ }
+  broker.warmVault();
   delete process.env[envName("MASTER_KEY")];
   delete process.env[envName("MASTER_KEY_FILE")];
   void tailscale.tryStartOnBoot();
@@ -201,8 +228,11 @@ export async function runBrokerSupervisor(): Promise<void> {
   let runtime: ChildProcess;
   try {
     runtime = spawnWrapped(wrapped, { cwd: APP_ROOT, detached: useGroup,
-      stdio: ["ignore", "pipe", "pipe", "pipe", listeners.ipv4, ...(listeners.ipv6 === undefined ? [] : [listeners.ipv6])] });
+      stdio: ["pipe", "pipe", "pipe", "pipe", listeners.ipv4, ...(listeners.ipv6 === undefined ? [] : [listeners.ipv6])] });
   } finally { listeners.close(); }
+  if (!runtime.stdin) throw new Error("Runtime storage pipe unavailable.");
+  runtime.stdin.end(profile.runtimeKey.toString("hex") + "\n");
+  profile.runtimeKey.fill(0);
   let promptPaused = false;
   let pausedBytes = 0;
   const pausedQueue: Array<{ target: NodeJS.WriteStream; text: string }> = [];

@@ -55,7 +55,8 @@ It uses port 8787, or the next free one up to 8796, and serves Tailscale HTTPS f
 | What | Where |
 | --- | --- |
 | Your data (chats, memory, settings, sign-ins, downloaded models) | `~/Library/Application Support/Unswitch` |
-| Log | `~/Library/Logs/Unswitch/runtime.log` (the previous one is kept as `runtime.log.1`) |
+| Launcher status | `~/Library/Logs/Unswitch/launcher.log` and its previous rotation, `launcher.log.1` |
+| Local signing password for per-user installs | A separate login Keychain entry named `com.unswitch.local-signing` for each certificate |
 | Start at login | Managed in macOS System Settings → General → Login Items |
 
 The installed app uses `~/Library/Application Support/Unswitch`. When running from source with `npm run dev`, set `UNSWITCH_DATA_DIR` (for example `export UNSWITCH_DATA_DIR="$PWD/.data-dev"`) so development stays separate from your installed profile.

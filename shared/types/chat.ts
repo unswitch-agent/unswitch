@@ -176,6 +176,9 @@ export interface Chat {
   sheetAccounts?: Record<string, string>;
   /** Server-issued consent for identified connector accounts in this chat. */
   readGrants?: string[];
+  /** Allows ordinary text entry only on approved pages during supervised browsing. */
+  browserTypingAllowed?: boolean;
+  browserTypingRevision?: number;
   /** Private prompt metadata already included in this chat (kept distinct from tool reads). */
   modelMetadataSources?: string[];
   readGrantRevisions?: Record<string, number>;
@@ -218,6 +221,8 @@ export interface ApprovalPreview {
 export interface ApprovalPart {
   /** Optional controls for the current Hosted Browser VM, independent of saved site permissions. */
   browserSession?: import("../browser-navigation.ts").BrowserSessionOffer;
+  browserChatTyping?: true;
+  savedBrowserChatTyping?: true;
   sensitiveScopes?: SensitiveScope[];
   /** All verified effects on this card, including individually reviewed effects. */
   actionScopes?: SensitiveScope[];
@@ -248,6 +253,10 @@ export interface ApprovalPart {
   healthReadTarget?: HealthReadTarget;
   /** Discriminated union holding the single reusable consent offer on this card, when `canAlways` is true. */
   remember?: RememberOffer;
+  /** The approval was requested under scheduled access, including manual runs. */
+  scheduled?: boolean;
+  /** Receipt for the explicit on-card choice. Absent on older cards. */
+  savedConsent?: boolean;
   /** False when "don't ask again" must not be offered. */
   canAlways?: boolean;
   /** Canonical justification when `canAlways` is false (registered in `ONE_TIME_ONLY_REASONS`). */
@@ -354,6 +363,9 @@ export interface SendMessageBody {
 
 export interface DecisionBody {
   browserSession?: import("../browser-navigation.ts").BrowserSessionChoice;
+  browserChatTyping?: true;
+  /** Save only the parent resource grant, independently of remembering site access. */
+  rememberBrowserResources?: true;
   displayedHash?: string;
   partId: string;
   decision: "approve" | "deny" | "connected" | "dismiss";

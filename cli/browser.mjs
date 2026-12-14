@@ -1,14 +1,13 @@
 // Cross-platform browser launcher: prefers a standalone Chromium `--app=` window
 // using the user's normal profile for already-paired plain URLs (`http://localhost:<port>/`),
-// keeps initial one-time pairing tokens (`#k=...`) out of process arguments via protected HTML
-// handoff files opened in a normal browser tab, and falls back cleanly to the OS default browser.
+// keeps initial one-time pairing tokens (`#k=...`) out of process arguments, and falls back
+// cleanly to the OS default browser.
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { brokerPrivateDir, dataDir as defaultDataDir } from "./paths.mjs";
 
 const LAUNCH_URL_RE = /^http:\/\/localhost:(\d{4,5})\/(?:#k=([a-f0-9]{64}))?$/;
 
@@ -125,15 +124,39 @@ function defaultWinHandoffUser(env) {
   return env.USERDOMAIN ? `${env.USERDOMAIN}\\${user}` : user;
 }
 
+// Verify the mount, not just the path. Some distributions place XDG_RUNTIME_DIR
+// on persistent storage. Do not fall back to a disk file when tmpfs is absent.
+function linuxPairingDir(env, statfsSync) {
+  const uid = process.getuid();
+  for (const base of [env.XDG_RUNTIME_DIR, "/dev/shm"]) {
+    if (!base || !path.isAbsolute(base)) continue;
+    try {
+      if (fs.realpathSync(base) !== path.resolve(base) || statfsSync(base).type !== 0x01021994) continue;
+      const info = fs.lstatSync(base);
+      if (!info.isDirectory()) continue;
+      const shared = base === "/dev/shm" && info.uid === 0 && (info.mode & 0o1000);
+      if (!shared && (info.uid !== uid || (info.mode & 0o077))) continue;
+      const dir = path.join(base, `unswitch-pair-${uid}`);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { mode: 0o700 });
+      const child = fs.lstatSync(dir);
+      if (child.isDirectory() && child.uid === uid && !(child.mode & 0o077) && statfsSync(dir).type === 0x01021994) return dir;
+    } catch {
+      // A missing, unsafe or read-only mount is not usable for pairing.
+    }
+  }
+  throw new Error("No private tmpfs available for pairing. Use unswitch pair --print.");
+}
+
 export function pairingHandoffDir(opts = {}) {
-  if (opts.handoffDir) return path.resolve(opts.handoffDir);
   const platform = opts.platform ?? process.platform;
   const env = opts.env ?? process.env;
   const home = opts.home ?? os.homedir();
+  if (platform === "linux") return linuxPairingDir(env, opts.statfsSync ?? fs.statfsSync);
   if (platform === "win32") {
+    if (opts.handoffDir) return path.resolve(opts.handoffDir);
     return path.win32.join(env.LOCALAPPDATA || path.win32.join(home, "AppData", "Local"), "Unswitch", "pair");
   }
-  return path.join(brokerPrivateDir(defaultDataDir(platform, env, home)), "pair");
+  throw new Error("File-based pairing is unavailable on this platform.");
 }
 
 function ensureProtectedHandoffDir(dir, opts = {}) {
@@ -165,6 +188,8 @@ function ensureProtectedHandoffDir(dir, opts = {}) {
 
 export function sweepPairingHandoffFiles(dir, maxAgeMs = 120_000) {
   if (!dir || !fs.existsSync(dir)) return 0;
+  const parent = fs.lstatSync(dir);
+  if (!parent.isDirectory() || (process.getuid && parent.uid !== process.getuid())) return 0;
   let removed = 0;
   const cutoff = Date.now() - Math.max(0, maxAgeMs);
   for (const name of fs.readdirSync(dir)) {
@@ -192,7 +217,8 @@ export function createPairingHandoffFile(rawUrl, opts = {}) {
   if (!parsed.hasPairingToken) {
     throw new Error("Pairing handoff file requires a pairing token URL.");
   }
-  const dir = ensureProtectedHandoffDir(pairingHandoffDir(opts), opts);
+  const dir = pairingHandoffDir(opts);
+  if ((opts.platform ?? process.platform) === "win32") ensureProtectedHandoffDir(dir, opts);
   sweepPairingHandoffFiles(dir, opts.maxAgeMs ?? 120_000);
   const filePath = path.join(dir, `pair-${randomBytes(16).toString("hex")}.html`);
   const html = [
@@ -218,7 +244,7 @@ export function createPairingHandoffFile(rawUrl, opts = {}) {
 /**
  * Selects the command and arguments to open `rawUrl`.
  * Plain `http://localhost:<port>/` launches prefer Chromium `--app=` windows; pairing URLs
- * (`#k=...`) NEVER enter argv and instead open an owner-only `file://` redirect in a normal tab.
+ * (`#k=...`) NEVER enter argv and instead open in a normal tab.
  */
 export function buildBrowserLaunchSpec(rawUrl, opts = {}) {
   const { url, hasPairingToken } = validateLaunchUrl(rawUrl);
@@ -230,15 +256,23 @@ export function buildBrowserLaunchSpec(rawUrl, opts = {}) {
   const mode = opts.mode ?? "app";
 
   if (hasPairingToken) {
+    if (platform === "darwin") {
+      // Use Launch Services like the native launcher. The script is fixed and
+      // receives the validated URL over stdin, never as an argument or file.
+      const chrome = mode === "default" ? null : findMacChromium(home, existsFn);
+      return {
+        command: "/usr/bin/osascript",
+        args: ["-l", "JavaScript", "-e", MAC_OPEN_PAIR],
+        appBundle: chrome?.split("/Contents/MacOS/")[0],
+        kind: chrome ? "chromium-pair" : "default-pair",
+      };
+    }
     const handoffUrl = opts.handoffFileUrl;
     if (typeof handoffUrl !== "string" || !handoffUrl.startsWith("file://")) {
       throw new Error("Pairing launch requires a protected handoffFileUrl instead of passing #k= in argv.");
     }
     if (mode !== "default") {
-      if (platform === "darwin") {
-        const bin = findMacChromium(home, existsFn);
-        if (bin) return { command: bin, args: [handoffUrl], kind: "chromium-pair" };
-      } else if (platform === "linux") {
+      if (platform === "linux") {
         const bin = whichFn([
           "google-chrome",
           "google-chrome-stable",
@@ -256,7 +290,6 @@ export function buildBrowserLaunchSpec(rawUrl, opts = {}) {
         if (bin) return { command: bin, args: [handoffUrl], kind: "chromium-pair" };
       }
     }
-    if (platform === "darwin") return { command: "/usr/bin/open", args: [handoffUrl], kind: "default-pair" };
     if (platform === "win32") return { command: "cmd.exe", args: ["/c", "start", "", handoffUrl], kind: "default-pair" };
     return { command: "xdg-open", args: [handoffUrl], kind: "default-pair" };
   }
@@ -289,11 +322,27 @@ export function buildBrowserLaunchSpec(rawUrl, opts = {}) {
   return { command: "xdg-open", args: [url], kind: "default" };
 }
 
+const MAC_OPEN_PAIR = `
+ObjC.import("AppKit")
+const input = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile
+const request = JSON.parse(ObjC.unwrap($.NSString.alloc.initWithDataEncoding(input, $.NSUTF8StringEncoding)))
+const url = $.NSURL.URLWithString(request.url)
+const workspace = $.NSWorkspace.sharedWorkspace
+let opened = false
+if (request.appBundle) {
+  const app = $.NSURL.fileURLWithPath(request.appBundle)
+  const result = workspace.openURLsWithApplicationAtURLOptionsConfigurationError($([url]), app, $.NSWorkspaceLaunchDefault, $({}), null)
+  opened = result && !result.isNil()
+}
+if (!opened && !workspace.openURL(url)) throw new Error("Could not open browser")
+`;
+
 export function openBrowserWindow(url, opts = {}) {
   const { hasPairingToken } = validateLaunchUrl(url);
+  const macPair = hasPairingToken && (opts.platform ?? process.platform) === "darwin";
   let handoff;
   let handoffTimer;
-  if (hasPairingToken && !opts.handoffFileUrl) {
+  if (hasPairingToken && !macPair && !opts.handoffFileUrl) {
     handoff = createPairingHandoffFile(url, opts);
     const ttlMs = opts.handoffTtlMs ?? 30_000;
     if (ttlMs > 0) {
@@ -306,10 +355,14 @@ export function openBrowserWindow(url, opts = {}) {
     const spawnFn = opts.spawnFn ?? spawn;
     const child = spawnFn(spec.command, spec.args, {
       detached: true,
-      stdio: "ignore",
+      stdio: macPair ? ["pipe", "ignore", "ignore"] : "ignore",
       windowsHide: true,
     });
     child.on?.("error", () => {});
+    if (macPair) {
+      child.stdin.on("error", () => {});
+      child.stdin.end(JSON.stringify({ url, appBundle: spec.appBundle }));
+    }
     child.unref?.();
     return {
       ok: true,

@@ -1,4 +1,5 @@
-import { htmlText, pickRicherEmailBody } from "../../html-text.ts";
+import { EmailLinks, htmlText, pickRicherEmailBody } from "../../html-text.ts";
+import { asRecord } from "../../../shared/record.ts";
 import { parseJson } from "../review-card.ts";
 
 // Safe local cleanup of large Composio MCP responses:
@@ -41,7 +42,7 @@ const KEEP_EMAIL_HEADERS = new Set([
   "content-type",
 ]);
 
-const DUPLICATE_HTML_KEYS = ["messageHtml", "htmlBody", "bodyHtml", "body_html", "rawHtml", "html_body", "html"];
+const DUPLICATE_HTML_KEYS = ["messageHtml", "message_html", "htmlBody", "bodyHtml", "body_html", "rawHtml", "html_body", "html"];
 
 const HTML_DOC_RE = /<(?:!doctype\s+html|html\b|style\b|table\b)/i;
 const HTML_MARKER_RE = /<(?:!doctype|html|head|body|table|tr|td|th|div|style|p|br)\b/i;
@@ -98,9 +99,44 @@ function walkMimePart(part: unknown, plains: string[], htmls: string[], attachme
   }
 }
 
-function dedupHtmlFields(obj: Record<string, unknown>): Record<string, unknown> {
+function compactFields(obj: Record<string, unknown>, links: EmailLinks, gmail: boolean) {
+  const out: Record<string, unknown> = {};
+  const outlook = typeof obj.contentType === "string" && /^html$/i.test(obj.contentType.trim()) && typeof obj.content === "string";
+  for (const [k, v] of Object.entries(obj)) {
+    if (k === "payload" && gmail) continue;
+    if (k === "__mailAnchors") {
+      // The offload reader supplies untrusted pairs. Apply exactly the same
+      // literal URL checks as for HTML received directly from the provider.
+      const candidates = asRecord(v);
+      if (candidates?.omitted === true) links.noteOmission();
+      if (Array.isArray(candidates?.pairs)) for (const pair of candidates.pairs.slice(0, 24)) {
+        if (Array.isArray(pair) && typeof pair[0] === "string" && typeof pair[1] === "string") {
+          links.add(pair[0], pair[1], pair[2] === true);
+        }
+      }
+      continue;
+    }
+    if (outlook && k === "contentType") out[k] = "text";
+    else if (typeof v === "string" && ((outlook && k === "content") ||
+        (DUPLICATE_HTML_KEYS.includes(k) && v.includes("<")) ||
+        (k === "messageText" && (looksLikeHtml(v) || /<a\s[^<>]*\bhref\s*=/i.test(v))))) {
+      out[k] = htmlText(v, links).text;
+    } else out[k] = compactPayloadValue(v, links.reference);
+  }
+  return out;
+}
+
+function finishEmail(obj: Record<string, unknown>, links: EmailLinks): Record<string, unknown> {
   const mt = obj.messageText;
-  if (typeof mt !== "string" || !mt.trim()) return obj;
+  if (typeof mt !== "string" || !mt.trim()) {
+    const key = obj.contentType === "text" ? "content" : DUPLICATE_HTML_KEYS.find(k => typeof obj[k] === "string");
+    if (key && typeof obj[key] === "string") obj[key] = links.withBody(obj[key]);
+    else {
+      const onlyLinks = links.withBody("");
+      if (onlyLinks) obj.messageText = onlyLinks;
+    }
+    return obj;
+  }
   let current = mt;
   for (const key of DUPLICATE_HTML_KEYS) {
     const val = obj[key];
@@ -108,28 +144,23 @@ function dedupHtmlFields(obj: Record<string, unknown>): Record<string, unknown> 
       const curLen = current.trim().length;
       const valLen = val.trim().length;
       if (valLen > curLen * 1.15 || valLen > curLen + 80) {
-        obj.messageText = val;
         current = val;
       }
       delete obj[key];
     }
   }
+  obj.messageText = links.withBody(current);
   return obj;
 }
 
-function compactGmailMessage(obj: Record<string, unknown>): Record<string, unknown> | null {
+function compactGmailMessage(obj: Record<string, unknown>, reference?: EmailLinks["reference"]): Record<string, unknown> | null {
   const payload = obj.payload;
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
   const p = payload as Record<string, unknown>;
   if (!("headers" in p) && !("parts" in p) && !("mimeType" in p)) return null;
 
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(obj)) {
-    if (k === "payload") continue;
-    out[k] = typeof v === "string" && DUPLICATE_HTML_KEYS.includes(k) && v.includes("<")
-      ? stripHtmlToText(v)
-      : compactPayloadValue(v);
-  }
+  const links = new EmailLinks(reference);
+  const out = compactFields(obj, links, true);
   if (Array.isArray(p.headers)) {
     const kept: Record<string, string> = {};
     for (const h of p.headers) {
@@ -156,7 +187,7 @@ function compactGmailMessage(obj: Record<string, unknown>): Record<string, unkno
     .join("\n\n")
     .trim();
   const htmlTextValue = htmls
-    .map((x) => (x.trim() ? stripHtmlToText(x) : ""))
+    .map((x) => (x.trim() ? htmlText(x, links).text : ""))
     .filter(Boolean)
     .join("\n\n")
     .trim();
@@ -166,44 +197,31 @@ function compactGmailMessage(obj: Record<string, unknown>): Record<string, unkno
   if (best && (!existingTrimmed || best.length > existingTrimmed.length * 1.1 || best.length > existingTrimmed.length + 80)) {
     out.messageText = best;
   }
-  return dedupHtmlFields(out);
+  return finishEmail(out, links);
 }
 
 /** Recursively strips verbose HTML & redundant Gmail MIME blobs from JSON payloads. */
-export function compactPayloadValue(value: unknown): unknown {
+export function compactPayloadValue(value: unknown, reference?: EmailLinks["reference"]): unknown {
   if (typeof value === "string") {
     return looksLikeHtml(value) ? stripHtmlToText(value) : value;
   }
   if (Array.isArray(value)) {
-    return value.map((item) => compactPayloadValue(item));
+    return value.map((item) => compactPayloadValue(item, reference));
   }
   if (value && typeof value === "object") {
     const rec = value as Record<string, unknown>;
-    if (typeof rec.contentType === "string" && /^html$/i.test(rec.contentType.trim()) && typeof rec.content === "string") {
-      const stripped = stripHtmlToText(rec.content);
-      const out: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(rec)) {
-        out[k] = k === "content" ? stripped : k === "contentType" ? "text" : compactPayloadValue(v);
-      }
-      return out;
-    }
-    const gmail = compactGmailMessage(rec);
+    const gmail = compactGmailMessage(rec, reference);
     if (gmail) return gmail;
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(rec)) {
-      out[k] = typeof v === "string" && DUPLICATE_HTML_KEYS.includes(k) && v.includes("<")
-        ? stripHtmlToText(v)
-        : compactPayloadValue(v);
-    }
-    return dedupHtmlFields(out);
+    const links = new EmailLinks(reference);
+    return finishEmail(compactFields(rec, links, false), links);
   }
   return value;
 }
 
-export function cleanComposioResponse(text: string, structured: unknown): { text: string; structured: unknown } {
+export function cleanComposioResponse(text: string, structured: unknown, reference?: EmailLinks["reference"]): { text: string; structured: unknown } {
   const parsed = structured !== undefined && structured !== null ? structured : parseJson(text);
   if (parsed !== undefined && parsed !== null) {
-    const compacted = compactPayloadValue(parsed);
+    const compacted = compactPayloadValue(parsed, reference);
     return { text: JSON.stringify(compacted), structured: compacted };
   }
   if (looksLikeHtml(text)) {

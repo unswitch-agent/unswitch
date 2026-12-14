@@ -1,5 +1,5 @@
 import { sensitiveChanges, supportsWholeAccount, validSensitiveScope, type SensitiveScope } from "./sensitive-changes.ts";
-import type { ActionKind, AppId, Connection, SensitiveGrant, StandingGrant } from "./types.ts";
+import type { AccountReadGrant, ActionKind, AppId, Connection, SensitiveGrant, StandingGrant } from "./types.ts";
 
 /** Action-wide standing grant kinds. Sensitive changes always need their own explicit scope. */
 export const isStandingGrantKind = (kind: ActionKind): boolean => kind === "write" || kind === "invite";
@@ -9,6 +9,30 @@ function isCalendarInviteSensitiveOnly(app: AppId, kind: ActionKind): boolean {
 }
 
 const PLACEHOLDER_ACCOUNT_ID = /^(?:default|acct|alias):/;
+
+export function sameAccountRead(a: AccountReadGrant, b: AccountReadGrant): boolean {
+  return a.accountId === b.accountId && a.connectedAt === b.connectedAt && a.providerScope === b.providerScope;
+}
+
+/** Match only the provider identity, never a local alias or an unresolved default. */
+export function liveAccountReadGrants(conn: Connection, raw: unknown): AccountReadGrant[] {
+  if (!Array.isArray(raw) || conn.uninstalled || conn.disconnected ||
+      (conn.readPolicy !== "each" && conn.readPolicy !== "chat")) return [];
+  const grants: AccountReadGrant[] = [];
+  for (const candidate of raw) {
+    if (!candidate || typeof candidate !== "object") continue;
+    const { accountId, connectedAt, providerScope } = candidate;
+    if (typeof accountId !== "string" || !accountId || PLACEHOLDER_ACCOUNT_ID.test(accountId) ||
+        !Number.isSafeInteger(connectedAt) || connectedAt <= 0 ||
+        (providerScope !== undefined && (typeof providerScope !== "string" || !providerScope))) continue;
+    const matches = conn.accounts?.filter(a => a.status === "active" && a.connectedAt === connectedAt &&
+      (conn.connector === "direct" ? a.id : a.composioId) === accountId);
+    if (matches?.length !== 1) continue;
+    const grant = { accountId, connectedAt, ...(providerScope === undefined ? {} : { providerScope }) };
+    if (!grants.some(g => sameAccountRead(g, grant))) grants.push(grant);
+  }
+  return grants;
+}
 
 export function standingGrant(conn: Connection | undefined, kind: ActionKind, selector?: string, sensitive?: SensitiveScope): StandingGrant | undefined {
   if (!conn || conn.state !== "ready" || conn.uninstalled || conn.disconnected || conn.access === "read") return;

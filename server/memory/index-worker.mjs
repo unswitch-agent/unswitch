@@ -2,8 +2,6 @@
 // skill/plugin catalogs in its own process — direct better-sqlite3 + local ONNX embeddings.
 // Uses the shared network fence and IPC runtime from server/workers/runtime.mjs.
 
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { ensureModel } from "../models/pinned.mjs";
 import { installOfflineFence, lockTransformersEnv, sendToHost, serveWorker } from "../workers/runtime.mjs";
 import { calibrateEmbeddingScore, formatEmbeddingPassage, formatEmbeddingQuery } from "./config.mjs";
@@ -18,8 +16,6 @@ lockTransformersEnv(env, config.cacheDir);
 let extractor = null;
 let db = null;
 let dims = 0;
-
-const dbPath = () => join(config.indexDir, "notes.db");
 
 function packVector(vec) {
   const f32 = new Float32Array(vec.length);
@@ -51,17 +47,8 @@ async function embed(texts) {
   return vectors;
 }
 
-function lockFiles() {
-  for (const name of ["notes.db", "notes.db-wal", "notes.db-shm"]) {
-    const file = join(config.indexDir, name);
-    if (existsSync(file)) chmodSync(file, 0o600);
-  }
-}
-
 async function prepare() {
   if (db) return { dims };
-  mkdirSync(config.indexDir, { recursive: true, mode: 0o700 });
-  chmodSync(config.indexDir, 0o700);
 
   await ensureModel(config.cacheDir, config.model, { allowDownload: false });
 
@@ -74,29 +61,17 @@ async function prepare() {
 
   dims = (await embed([formatEmbeddingPassage("warm up", config.model)]))[0].length;
 
-  const stampFile = join(config.indexDir, "index.json");
-  const stamp = `${config.model}|${config.dtype}|${config.pooling}|${dims}|${config.engine}`;
-  let current = null;
-  try {
-    current = JSON.parse(readFileSync(stampFile, "utf8")).stamp;
-  } catch {
-    // No index yet.
-  }
-  if (current !== stamp) {
-    for (const file of readdirSync(config.indexDir)) {
-      if (file.startsWith("notes")) rmSync(join(config.indexDir, file), { force: true });
-    }
-    writeFileSync(stampFile, JSON.stringify({ stamp, at: new Date().toISOString() }), { mode: 0o600 });
-  }
-
+  // Derived plaintext and embeddings live only as long as this worker.
   try {
     const { default: Database } = await import("better-sqlite3");
-    db = new Database(dbPath());
+    db = new Database(":memory:");
   } catch {
     const { DatabaseSync } = await import("node:sqlite");
-    db = new DatabaseSync(dbPath());
+    db = new DatabaseSync(":memory:");
   }
   db.exec(`
+    PRAGMA temp_store = MEMORY;
+    PRAGMA secure_delete = ON;
     CREATE TABLE IF NOT EXISTS notes_vectors (
       user_id TEXT NOT NULL,
       note_id TEXT NOT NULL,
@@ -112,14 +87,7 @@ async function prepare() {
       PRIMARY KEY (namespace, item_id)
     );
   `);
-  lockFiles();
   return { dims };
-}
-
-function scrub() {
-  if (!db) return;
-  db.exec("VACUUM");
-  lockFiles();
 }
 
 const TABLES = {
@@ -179,8 +147,6 @@ async function syncVectorTable(kind, scopeVal, items) {
   }
 
   const removed = toDelete.length;
-  if (removed || updated) scrub();
-  else lockFiles();
   return { added, updated, removed, total: wanted.size };
 }
 
@@ -221,7 +187,6 @@ serveWorker({
   async clear({ userId }) {
     await prepare();
     db.prepare("DELETE FROM notes_vectors WHERE user_id = ?").run(userId);
-    scrub();
     return { total: 0 };
   },
 
@@ -242,7 +207,6 @@ serveWorker({
     const ns = String(namespace ?? "").trim();
     if (!ns) return { total: 0 };
     db.prepare("DELETE FROM catalog_vectors WHERE namespace = ?").run(ns);
-    scrub();
     return { total: 0 };
   },
 });

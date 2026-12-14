@@ -2,7 +2,7 @@
   "name": "Navegador Isolado",
   "description": "Navegador Chromium em VM descartável para sites interativos, formulários e páginas que exigem login ou controle manual.",
   "category": "Web",
-  "about": "O navegador salva cookies no cofre criptografado para manter logins em sites aprovados. Gerencie em Configurações → Navegador.",
+  "about": "O navegador criptografa cookies e dados de sites para manter seu login em sites aprovados. Gerencie em Configurações → Navegador.",
   "does": [
     "Executa o Chromium com sandbox Linux próprio dentro de uma VM Gondolin descartável e somente leitura.",
     "Transmite a tela ao vivo no computador e no celular com Assumir controle, pausa por ausência e Parar imediato.",

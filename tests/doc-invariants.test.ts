@@ -204,6 +204,7 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       garmin: /Garmin Connect/,
       oura: /Oura Ring/,
       openbudget: /OpenBudget/,
+      uber: /Uber/,
       signal: /Signal/,
       telegram: /Telegram/,
     };
@@ -235,6 +236,7 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       garmin: /Garmin/,
       oura: /Oura/,
       openbudget: /OpenBudget/,
+      uber: /Uber/,
       signal: /Signal/,
       telegram: /Telegram/,
       podcast: /Podcast/i,

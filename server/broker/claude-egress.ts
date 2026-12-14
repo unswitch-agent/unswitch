@@ -14,6 +14,7 @@ import { isolatedFetch } from "../egress/dispatch.ts";
 import { stripHopByHopHeaders } from "../security/http-gateway.ts";
 import { readBoundedStream } from "../connectors/bounded-http.ts";
 import { brokerDirectory, safeRmTree } from "../store/private.ts";
+import { requireChildVolume } from "./child-volumes.ts";
 import type { ClaudeInvocation } from "./claude-invocation.ts";
 import { sameSecret } from "./protocol.ts";
 
@@ -26,7 +27,8 @@ let certificate: { cert: Buffer; key: Buffer; expires: number } | undefined;
 
 function serverCertificate(dataDir: string) {
   if (certificate && Date.now() < certificate.expires) return certificate;
-  const dir = fs.mkdtempSync(path.join(brokerDirectory(path.join(dataDir, "broker-private")), "tls-"));
+  requireChildVolume(dataDir, "work");
+  const dir = fs.mkdtempSync(path.join(brokerDirectory(path.join(dataDir, "child-work")), "tls-"));
   try {
     const config = "[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=leaf\n[dn]\nCN=Unswitch private subscription gateway\n[leaf]\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=" + destinations.map(s => "DNS:" + s).join(",") + "\n";
     fs.writeFileSync(path.join(dir, "config"), config, { mode: 0o600 });

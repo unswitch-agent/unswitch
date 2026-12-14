@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { runStaticInvariants } from "../scripts/check-invariants.ts";
+import { checkConsentRegistryRevokeEndpoints } from "../scripts/open-source-invariants.ts";
 import {
   checkForbiddenFilePath,
   scanCommitMessages,
@@ -81,6 +82,18 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
     assert.equal(report.metrics.dangerousHtmlOrEval, 0);
     assert.equal(report.metrics.emptyCatches, 0);
     assert.ok(report.reachableFiles > 400, `expected >400 reachable files, got ${report.reachableFiles}`);
+  });
+
+  it("requires registered storage writers and prevents device-key replacement outside provisioning", t => {
+    const dir = setupFixtureRepo({
+      "server/bad-store.ts": 'import {writeFileSync} from "node:fs"; writeFileSync("history", "raw");',
+      "server/bad-key.ts": 'declare const driver: {saveKey(): void}; driver.saveKey();',
+      "server/bad-worker.mjs": 'import fs from "node:fs"; fs.appendFileSync("notes", "raw");',
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const report = runStaticInvariants({ rootDir: dir, requireGitTracked: false });
+    assert.deepEqual(report.violations.filter(v => v.rule === "storage-ownership").map(v => v.file).sort(),
+      ["server/bad-key.ts","server/bad-store.ts","server/bad-worker.mjs"]);
   });
 
   it("rejects unapproved child_process, raw network modules, and global fetch while allowing local fetch helpers", (t) => {
@@ -363,11 +376,58 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
     assert.equal(partialViolations.length, 1, `Expected 1 no-partial-remember-suppression violation, got: ${JSON.stringify(partialViolations)}`);
   });
 
-  it("rejects private read cards and bypasses in every plugin family, even when a planner import or a sibling tool is valid", t => {
-    const tool = (fields: string) => `{ name: "fixture", parameters: {}, running: () => "", run() {}, ${fields} }`;
+  it("requires classified approvals from plugins and connectors, including helper returns and outbound disclosures", t => {
     const dir = setupFixtureRepo({
-      "shared/capabilities.ts": 'export const PLUGIN_IDS = ["signal", "telegram", "openbudget", "garmin", "music", "browser", "fastforward", "future"] as const;',
-      "shared/consent-registry.ts": 'export const PLUGIN_READ_POLICIES = { telegram: ["readPolicy"], openbudget: ["readPolicy", "investmentReadPolicy"] } as const;',
+      "plugins/fixture/server.ts": [
+        'const bare = { kind: "share", app: "web" };',
+        'const target = { disclosureTrustTarget: { kind: "plugin" } };',
+        'const incomplete = () => ({ outcome: "ask", request: bare });',
+        'const request = { ...bare, noAlways: false };',
+        'const shorthand = { ["outcome"]: "ask" as const, request };',
+        'const mixed = (ok: boolean) => ({ outcome: "ask", request: ok ? { ...bare, ...target } : bare });',
+        'const disclosure = { destination: "fixture", outgoing: {}, card: { ...bare, disclosureTrustTarget: undefined } };',
+        'const direct = { type: "approval", canAlways: false, status: "pending" };',
+        'const wrongSource = { ...bare, app: "web", noAlways: true, oneTimeReason: "schedule-mutation" };',
+        'const disabled = { noAlways: false, oneTimeReason: "unverified-tool" };',
+        'const conflict = { ["noAlways"]: true, oneTimeReason: "browser-upload", browserSite: {} };',
+        'const valid = { outcome: "ask", request: { ...bare, ...target } };',
+        'const once = { outcome: "ask", request: { ...bare, noAlways: true, oneTimeReason: "unverified-tool" } };',
+      ].join("\n"),
+      "server/connectors/fixture.ts": [
+        'type RequestShape = { kind: string; disclosureTrustTarget?: object };',
+        'const missing = (): RequestShape => ({ kind: "write" });',
+        'const bad = { outcome: "ask", request: missing(), grant: undefined, sensitiveGrants: [] };',
+        'const direct = { outcome: "ask", request: { kind: "delete" } };',
+        'const manual = { ["type"]: "approval", status: "pending", canAlways: true, remember: { kind: "standing" } };',
+        'const oneTimePatch = {};',
+        'const spoof = (noAlways: boolean) => ({ noAlways, ...oneTimePatch });',
+        'const owner = (): RequestShape => ({ kind: "write", disclosureTrustTarget: {} });',
+        'const valid = { outcome: "ask", request: owner() };',
+        'const standing = { outcome: "ask", grant: { app: "gmail" }, request: { kind: "write" } };',
+        'const outcome = "ask" as const;',
+        'const masked = { outcome, grant: { app: "gmail" }, request: { kind: "send" } };',
+        'const hidden = { outcome, grant: { app: "gmail" }, request: { kind: "write", noAlways: true, oneTimeReason: "ungrantable-action" } };',
+      ].join("\n"),
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const { violations } = runStaticInvariants({ rootDir: dir, requireGitTracked: false });
+    const lines = (file: string, rule: string) => violations.filter(v => v.file === file && v.rule === rule).map(v => v.line);
+    const plugin = "plugins/fixture/server.ts";
+    const connector = "server/connectors/fixture.ts";
+    assert.deepEqual(lines(plugin, "approval-classification"), [3, 5, 6, 7]);
+    assert.deepEqual(lines(connector, "approval-classification"), [3, 4, 12, 13]);
+    assert.deepEqual(lines(plugin, "approval-single-producer"), [8]);
+    assert.deepEqual(lines(connector, "approval-single-producer"), [5]);
+    assert.deepEqual(lines(plugin, "approval-reason-scope"), [9, 10]);
+    assert.deepEqual(lines(plugin, "approval-onetime-reason"), [11]);
+    assert.deepEqual(lines(connector, "approval-onetime-reason"), [7]);
+  });
+
+  it("rejects private read cards and bypasses in every plugin family, even when a planner import or a sibling tool is valid", t => {
+    const tool = (fields: string, name = "fixture") => `{ name: "${name}", parameters: {}, running: () => "", run() {}, ${fields} }`;
+    const dir = setupFixtureRepo({
+      "shared/capabilities.ts": 'export const PLUGIN_IDS = ["signal", "telegram", "openbudget", "uber", "garmin", "music", "browser", "fastforward", "future"] as const;',
+      "shared/consent-registry.ts": 'export const PLUGIN_READ_POLICIES = { telegram: ["readPolicy"], uber: ["readPolicy"], openbudget: ["readPolicy", "investmentReadPolicy"] } as const;',
       "plugins/signal/server.ts": [
         'import { reviewPluginRead as plan } from "../../server/connectors/plugin-consent.ts";',
         'const validReview = () => plan(ctx, "signal", request);',
@@ -387,6 +447,18 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
         'import { PluginReadPermissionsControl } from "@/features/connections/PluginReadPermissionsControl";',
         'export const Settings = () => <PluginReadPermissionsControl value={status.readPolicy} onChange={change} />;',
       ].join("\n"),
+      "plugins/uber/actions.ts": [
+        'function reviewAction() { if (bad) return { outcome: "refuse" }; return { outcome: "ask", request: { noAlways: true, oneTimeReason: "ungrantable-action", detailsFormat: "json", details, signedReview } }; }',
+        'export const tools = [',
+        tool('app: "uber", readsPrivateData: false, targetIdentity: identity, review: () => reviewAction()', "uber_book") + ',',
+        tool('app: "uber", readsPrivateData: false, targetIdentity: identity, review: () => bad ? { outcome: "allow" } : reviewAction()', "uber_book") + ',',
+        tool('app: "uber", readsPrivateData: false, targetIdentity: identity, review: () => ({ outcome: "ask", request: { noAlways: true, oneTimeReason: "ungrantable-action" } })', "uber_cancel") + ',',
+        tool('app: "uber", readsPrivateData: false, review: () => reviewAction()', "uber_cancel") + ',',
+        tool('app: "uber", readsPrivateData: false, targetIdentity: identity, review: () => reviewAction(), ...other', "uber_cancel") + ',',
+        tool('app: "uber", readsPrivateData: false, targetIdentity: identity, review: () => ({ outcome: "ask", request: { noAlways: true, oneTimeReason: "ungrantable-action", detailsFormat: "json", details, signedReview: undefined } })', "uber_book") + ',',
+        tool('app: "uber", readsPrivateData: true, targetIdentity: identity, review: () => reviewAction()', "uber_status") + ',',
+        '];',
+      ].join("\n"),
       "plugins/openbudget/server.ts": [
         'import { reviewPluginRead } from "../../server/connectors/plugin-consent.ts";',
         'export const spec = ' + tool('app: "openbudget", readsPrivateData: true, targetIdentity: identity, review: () => reviewPluginRead(ctx, "openbudget", request)'),
@@ -400,7 +472,8 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
         '  options={[{ value: "each" }]} />;',
       ].join("\n"),
       "plugins/garmin/server.ts": 'export const tools = withHealthGate("oura", [' + tool("") + ']);',
-      "plugins/music/server.ts": 'export const spec = ' + tool("readsPrivateData: true"),
+      "plugins/music/server.ts": 'export const spec = ' + tool("readsPrivateData: true, live: true"),
+      "plugins/visuals/server.ts": 'export const spec = ' + tool("readsPrivateData: false, outboundDisclosure: send"),
       "plugins/browser/tools.ts": 'export const spec = ' + tool('readsPrivateData: true, review: () => ({ outcome: "allow" })'),
       "plugins/fastforward/tools/read-tools.ts": 'export const spec = ' + tool('review: () => ({ outcome: "allow" })'),
     });
@@ -421,10 +494,14 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
     assert.ok(has("plugins/telegram/client.tsx", "Render PluginReadPermissionsControl"));
     assert.ok(has("plugins/openbudget/server.ts", "return reviewPluginRead"));
     assert.ok(has("plugins/openbudget/client.tsx", "Render PluginReadPermissionsControl"));
+    assert.deepEqual(hits.filter(v => v.file === "plugins/uber/actions.ts" && v.message.includes("one-time approval")).map(v => v.line), [4, 5, 6, 7, 8]);
+    assert.ok(has("plugins/uber/actions.ts", "return reviewPluginRead"));
     assert.ok(has("src/features/connections/PluginReadPermissionsControl.tsx", "each, chat and allow"));
     assert.ok(has("server/engine/session.ts", "setPluginReadPolicy"));
     assert.ok(has("plugins/garmin/server.ts", "withHealthGate"));
     assert.ok(has("plugins/music/server.ts", "readsPrivateData"));
+    assert.ok(has("plugins/music/server.ts", "outboundDisclosure"));
+    assert.ok(has("plugins/visuals/server.ts", "disclosure revocation"));
     assert.ok(has("plugins/browser/tools.ts", "unclassified private read"));
     assert.ok(has("plugins/fastforward/tools/read-tools.ts", "reviewRead"));
   });
@@ -656,6 +733,20 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
     assert.ok(ciYml.includes("scripts/pii-guard.mjs --range"), "CI secrets job must run scripts/pii-guard.mjs --range on PR commits");
     const gitleaksToml = fs.readFileSync(path.join(root, ".gitleaks.toml"), "utf8");
     assert.ok(gitleaksToml.includes("composio-live-connected-account-id"), ".gitleaks.toml must define custom Composio ID rule");
+  });
+
+  it("rejects missing or wrong-method plugin revocations even when sibling disclosure routes exist", t => {
+    const dir = setupFixtureRepo({
+      "shared/consent-registry.ts": "",
+      "server/routes/index.ts": "",
+      "plugins/podcast/server.ts": 'router.delete("/voice/disclosure", revoke);',
+      "plugins/music/server.ts": 'router.post("/disclosure", update);',
+      "plugins/standup/server.ts": 'router.delete("/disclosure", revoke);',
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const problems = checkConsentRegistryRevokeEndpoints(dir).filter(v => v.message.includes("DISCLOSURE_TRUST_OWNERS.plugin"));
+    assert.equal(problems.length, 1);
+    assert.match(problems[0]!.message, /DELETE \/api\/plugins\/music\/disclosure/);
   });
 
   it("enforces broker->plugins boundary, CLI empty-catch/network guards, desktop redaction fail-closed, and installer/workflow security", (t) => {

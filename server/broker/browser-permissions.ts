@@ -5,6 +5,14 @@ interface Page {
   currentUrl: string;
   approvedOrigins: Set<string>;
   stopped: boolean;
+  mode?: string;
+}
+
+interface FrameRequest {
+  key: string;
+  source: string;
+  preflighted: boolean;
+  until: number;
 }
 
 // Match Playwright's frame-owned requests on the VM control pipe with the
@@ -16,8 +24,9 @@ export class BrowserPermissions {
   revision = 0;
   readonly resources = new Set<string>();
   private epoch = 0;
-  private readonly seen: { key: string; until: number; preflight: boolean }[] = [];
-  private readonly waiting = new Set<{ key: string; preflight: boolean; done: (matched: boolean) => void }>();
+  private nextParent?: string;
+  private readonly seen: FrameRequest[] = [];
+  private readonly waiting = new Set<{ accepts: (row: FrameRequest) => boolean; done: (row?: FrameRequest) => void }>();
 
   constructor(saved: string[] = []) {
     for (const site of saved.slice(0, 256)) {
@@ -30,7 +39,7 @@ export class BrowserPermissions {
     else if (enabled) this.resources.add(origin);
     else this.resources.delete(origin);
     this.revision++;
-    if (kind === "resources") this.resetRequests();
+    if (kind === "resources" && !enabled) this.resetRequests();
   }
 
   grant(scopeId: string | null, origin: string, grant?: BrowserSessionGrant) {
@@ -44,61 +53,100 @@ export class BrowserPermissions {
 
   resetRequests() {
     this.epoch++;
+    this.nextParent = undefined;
     this.seen.length = 0;
-    for (const item of this.waiting) item.done(false);
+    for (const item of this.waiting) item.done();
+  }
+
+  get requestEpoch() {
+    return this.epoch;
+  }
+
+  // The proxy may see early assets before the guest announces the committed
+  // URL. This queues a possible match but never authorizes an uncommitted page.
+  beginDocument(page: Page, origin: unknown) {
+    this.resetRequests();
+    if (!page.stopped && page.mode !== "paused" && typeof origin === "string" && page.approvedOrigins.has(origin) && this.resources.has(origin)) {
+      this.nextParent = origin;
+    }
+  }
+
+  updateUrl(page: Page, url: string) {
+    const next = httpTarget(url)?.origin;
+    // The guest announces document requests separately. Hash routes and
+    // history.replaceState can change the entire path during a pending fetch.
+    if (next && this.nextParent === next) this.nextParent = undefined;
+    else if (page.currentUrl !== url && (!next || next !== httpTarget(page.currentUrl)?.origin)) this.resetRequests();
+    page.currentUrl = url;
   }
 
   private parent(page: Page) {
     const origin = httpTarget(page.currentUrl)?.origin;
-    return !page.stopped && origin && page.approvedOrigins.has(origin) && this.resources.has(origin) ? origin : undefined;
+    return !page.stopped && page.mode !== "paused" && origin && page.approvedOrigins.has(origin) && this.resources.has(origin) ? origin : undefined;
   }
 
   note(page: Page, msg: Record<string, unknown>) {
-    if (!msg.parent || msg.parent !== this.parent(page) || typeof msg.method !== "string" ||
+    if (this.nextParent || typeof msg.parent !== "string" || msg.parent !== this.parent(page) || typeof msg.method !== "string" ||
         typeof msg.url !== "string" || msg.url.length > 8192 || msg.method.length > 10) return;
     const key = JSON.stringify([msg.parent, msg.method, msg.url]);
-    let preflight = false;
+    const source = msg.source ?? msg.parent;
+    if (typeof source !== "string" || httpTarget(source)?.origin !== source) return;
+    const row = { key, source, preflighted: false, until: Date.now() + 2500 };
     for (const item of this.waiting) {
-      if (item.key !== key || (preflight && item.preflight)) continue;
-      item.done(true);
-      if (!item.preflight) return;
-      preflight = true;
+      if (item.accepts(row)) return item.done(row);
     }
+    this.remember(row);
+  }
+
+  private remember(row: FrameRequest) {
     const now = Date.now();
     while (this.seen.length >= 512 || (this.seen.length && this.seen[0]!.until <= now)) this.seen.shift();
-    this.seen.push({ key, preflight, until: now + 2500 });
+    this.seen.push(row);
   }
 
   // Return a live authorization check, never a reusable destination grant.
   async match(page: Page, req: { method: string; url: string; headers: Record<string, string> }) {
-    const parent = this.parent(page);
+    const parent = this.nextParent ?? this.parent(page);
     const dest = req.headers["sec-fetch-dest"];
     if (!parent || dest === "document" || (req.headers["sec-fetch-mode"] === "navigate" && dest !== "iframe" && dest !== "frame")) return;
     const epoch = this.epoch;
     // Chromium sends an OPTIONS preflight before some cross-origin requests.
     // It must match the actual frame request, and can only use that signal once.
     const requested = req.method === "OPTIONS" && req.headers["access-control-request-method"];
-    const preflight = !!requested;
-    if (preflight && req.headers.origin !== parent) return;
     const key = JSON.stringify([parent, requested || req.method, req.url]);
     const now = Date.now();
-    const index = this.seen.findIndex(row => row.until > now && row.key === key && (!preflight || !row.preflight));
-    if (index !== -1) {
-      if (preflight) this.seen[index]!.preflight = true;
-      else this.seen.splice(index, 1);
-    } else {
+    const accepts = (row: FrameRequest) => {
+      if (row.key !== key || (requested && row.preflighted)) return false;
+      const source = req.headers.origin;
+      if (requested || row.preflighted) return source === row.source;
+      return !source || source === "null" || source === row.source;
+    };
+    const index = this.seen.findIndex(row => row.until > now && accepts(row));
+    let signal = index === -1 ? undefined : this.seen.splice(index, 1)[0];
+    if (!signal) {
       if (this.waiting.size >= 256) return;
-      const matched = await new Promise<boolean>(resolve => {
-        const entry = { key, preflight, done: (ok: boolean) => {
+      signal = await new Promise<FrameRequest | undefined>(resolve => {
+        const entry = { accepts, done: (row?: FrameRequest) => {
           clearTimeout(timeout);
           this.waiting.delete(entry);
-          resolve(ok);
+          resolve(row);
         } };
-        const timeout = setTimeout(() => entry.done(false), 350);
+        // Under load the VM control pipe can lag the proxy by several frames.
+        // Stay within the existing signal lifetime and never infer a match.
+        const timeout = setTimeout(() => entry.done(), 1_000);
         this.waiting.add(entry);
       });
-      if (!matched) return;
+      if (!signal) return;
     }
-    return () => this.epoch === epoch && this.parent(page) === parent;
+    const live = () => this.epoch === epoch && this.parent(page) === parent;
+    // A slow OPTIONS response should not consume the POST's matching window.
+    // Only a successful preflight can release that single follow-up request.
+    const { source } = signal;
+    let released = false;
+    return { live, preflightSucceeded: requested ? () => {
+      if (released || !live()) return;
+      released = true;
+      this.remember({ key, source, preflighted: true, until: Date.now() + 2500 });
+    } : undefined };
   }
 }

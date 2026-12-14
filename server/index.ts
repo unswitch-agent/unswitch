@@ -2,7 +2,6 @@ import { recoverAccountPolicy } from "./connectors/connection-permissions.ts";
 import { installedWebConnectors } from "../shared/web-policy.ts";
 import type { WebPolicyState } from "./security/web-policy-ops.ts";
 import { applyWebCommit } from "./store/web-permissions.ts";
-import { join } from "node:path";
 import { clearRunFiles } from "./engine/claude-code/cli.ts";
 // Local HTTP runtime entrypoint: wires providers, connectors, built-in plugins, security
 // middleware, API routes, startup checks, and static asset serving in production.
@@ -60,7 +59,7 @@ import {
 import { keyringStatus, setBrokerVaultStatus } from "./store/credentials.ts";
 import type { KeyringStatus } from "./store/keyring/index.ts";
 import { DATA_DIR, emit, flushIfDirty, LOCAL_USER, subscribe, user } from "./store/db.ts";
-import { privateDir, scrubLogMessage, tighten } from "./store/private.ts";
+import { privateDir, scrubLogMessage } from "./store/private.ts";
 import "./tools/index.ts";
 
 const HOST = "127.0.0.1";
@@ -82,7 +81,6 @@ if (PROD) registerProductionStatic(app);
 
 // Startup hygiene and subsystem initialization.
 privateDir(DATA_DIR);
-tighten(DATA_DIR, 4, join(DATA_DIR, "notes"));
 clearRunFiles();
 
 await initBrokerClient();
@@ -145,6 +143,7 @@ onSignInAttention((id) => {
 });
 expireStaleMemories(uid);
 settleMemorySearch(uid);
+await getBrokerClient().call("runtime.storageReady");
 notifyPluginsStart(uid);
 recoverToday(uid);
 startScheduler(uid);

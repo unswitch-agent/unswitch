@@ -102,7 +102,7 @@ let nodePath: String = {
     }
     return resources + "/runtime/node"
 }()
-let logFile = logDir + "/runtime.log"
+let logFile = logDir + "/launcher.log"
 /// Written while a runtime is up: "<port> <process id>". Kept inside broker-private/ so the sandboxed runtime cannot alter it.
 let brokerPrivateDir = dataDir + "/broker-private"
 let portFile = brokerPrivateDir + "/runtime-port"
@@ -164,25 +164,31 @@ func writePrivateFile(_ path: String, contents: String) {
     ok = true
 }
 
-/// Appends to runtime.log. When the file passes about 5 MB it is kept as runtime.log.1 and a new one is started.
+/// Rotate launcher-only status messages when the log reaches about 5 MB.
 final class Log {
     private let queue = DispatchQueue(label: "com.unswitch.app.log")
     private var fd: Int32 = -1
     private var size = 0
 
     init() {
-        _ = ensurePrivateDir(logDir)
+        guard ensurePrivateDir(logDir) else { return }
         openFile()
     }
 
     private func openFile() {
         fd = open(logFile, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { return }
+        var st = stat()
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == getuid(), st.st_nlink == 1 else {
+            close(fd)
+            fd = -1
+            return
+        }
         fchmod(fd, 0o600)
         size = Int(lseek(fd, 0, SEEK_END))
     }
 
-    func write(_ data: Data) {
+    private func write(_ data: Data) {
         queue.async { [self] in
             if size > 0, size + data.count > 5_000_000 {
                 close(fd)
@@ -223,7 +229,7 @@ final class Log {
             offset += n
         }
         let text = String(decoding: buf.prefix(offset), as: UTF8.self)
-        return text.split(separator: "\n").suffix(count).map { String($0.prefix(300)) }.joined(separator: "\n")
+        return text.split(separator: "\n").filter { $0.hasPrefix("[launcher] ") }.suffix(count).map { String($0.prefix(300)) }.joined(separator: "\n")
     }
 }
 
@@ -344,7 +350,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var port = firstPort
     private var pid: pid_t = 0
     private var launcherSecret = ""
-    private var output: Pipe?
     private var openWhenUp = !background
     /// A second launch arrived before the runtime was up: open the address then, without pairing.
     private var openPlainWhenUp = false
@@ -508,11 +513,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let secret = randomHex(bytes: 32)
         launcherSecret = secret
 
-        let pipe = Pipe()
-        pipe.fileHandleForReading.readabilityHandler = { handle in
-            let data = handle.availableData
-            if data.isEmpty { handle.readabilityHandler = nil } else { log.write(data) }
-        }
+        // Never persist child output. It can contain credentials and application data.
+        let sink = open("/dev/null", O_WRONLY | O_CLOEXEC)
+        guard sink >= 0 else { return runtimeStopped() }
+        defer { close(sink) }
         // System directories come before user-writable paths; only required env vars are passed on.
         // The secret itself goes to the runtime's standard input: the environment of a process (and of
         // the tsx wrapper in front of it) can be read by anything running as the same user.
@@ -520,6 +524,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "NODE_ENV": "production",
             "UNSWITCH_PORT": String(port),
             "UNSWITCH_DATA_DIR": dataDir,
+            "UNSWITCH_LOG_DIR": logDir,
             "UNSWITCH_APP_PATH": Bundle.main.bundlePath,
             "UNSWITCH_BUNDLED_MODELS_DIR": resources + "/models",
             "UNSWITCH_LAUNCHER_SECRET_STDIN": "1",
@@ -530,14 +535,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:\(home)/.local/bin",
         ]
         log.note("starting the runtime on port \(port)")
-        let child = spawnInGroup([nodePath, "--disable-sigusr1", "server/boot.mjs"], environment: environment, directory: appDir, output: pipe.fileHandleForWriting.fileDescriptor, input: secret + "\n")
-        try? pipe.fileHandleForWriting.close()
+        let child = spawnInGroup([nodePath, "--disable-sigusr1", "server/boot.mjs"], environment: environment, directory: appDir, output: sink, input: secret + "\n")
         guard child > 0 else {
             log.note("the runtime could not be started")
             return runtimeStopped()
         }
         pid = child
-        output = pipe
         state = .starting
         writePrivateFile(portFile, contents: "\(port) \(child)\n")
         Thread.detachNewThread {
@@ -620,13 +623,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Up means our exact spawned runtime answered with a valid HMAC identity proof.
-    private func verifyRuntimeReady(_ child: pid_t, deadline: Date = Date().addingTimeInterval(60)) {
+    // Recovery confirmation and migration can keep the broker offline on first launch.
+    private func verifyRuntimeReady(_ child: pid_t, deadline: Date = Date().addingTimeInterval(30 * 60)) {
         guard child == pid, state == .starting else { return }
         callLauncherPair(mint: false) { verified, hasSessions, _, _ in
             guard child == self.pid, self.state == .starting else { return }
             guard verified != nil else {
                 if Date() >= deadline {
-                    log.note("the runtime did not become ready within 60 seconds; stopping it")
+                    log.note("the runtime did not become ready within 30 minutes; stopping it")
                     DispatchQueue.global(qos: .userInitiated).async { stopGroup(child) }
                     return
                 }
@@ -808,7 +812,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard generation == self.tailscalePollGeneration, !self.quitting, self.state == .running else { return }
                 if let setupError {
                     if setupError.code != waitingCode {
-                        log.note("tailscale setup state changed: \(setupError.message)")
+                        log.note("tailscale setup state changed")
                         self.presentTailscaleSetupAlert(setupError: setupError, generation: generation)
                         return
                     }
@@ -906,7 +910,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         if quiet {
-            log.note("would copy pairing link for \(networkOrigin)/")
+            log.note("would copy a one-time network pairing link")
             return
         }
         copyPairingLinkToPasteboard(url.absoluteString)
@@ -953,7 +957,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         callLauncherPair(mint: true, network: true) { token, _, networkOrigin, setupError in
             guard gen == self.tailscalePollGeneration, !self.quitting else { return }
             if let setupError {
-                log.note("tailscale setup required for pairing link: \(setupError.message)")
+                log.note("tailscale setup required for pairing link")
                 self.presentTailscaleSetupAlert(setupError: setupError, generation: gen)
                 return
             }
@@ -1118,6 +1122,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func runtimeExited(_ child: pid_t, _ status: Int32) {
         guard child == pid, !quitting else { return }
+        if state == .starting, status & 0x7f == 0, (status >> 8) & 0xff == 78 {
+            log.note("Storage locked. Unlock the key store or use unswitch storage recover.")
+        }
         log.note("the runtime stopped (\(status & 0x7f == 0 ? "exit code \((status >> 8) & 0xff)" : "signal \(status & 0x7f)"))")
         stopGroup(child)
         runtimeStopped()

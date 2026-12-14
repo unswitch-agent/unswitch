@@ -36,6 +36,9 @@ import {
 } from "@shared/types";
 import { create } from "zustand";
 import { api, ApiError, clearRequestKey, isUnauthorizedError, setOnUnauthorized } from "./api";
+import { lockBrowserData } from "./browserData";
+import { proofMarker } from "./browserProof";
+import { openBrowserData, redeemLaunchKey, takeLaunchKeyFromHash } from "./browserSession";
 import { checkAttachmentSizes, clearAttachmentCache, sendDraft } from "./attachments";
 import { ConversationCache } from "./conversationCache";
 import { connectEvents, disconnectEvents, getChatEventSeq } from "./events";
@@ -319,30 +322,6 @@ export const useApp = create<State>((set, get) => {
 
   let pendingLaunchKey: string | null = null;
 
-  function captureLaunchKeyFromHash(): string | null {
-    const key = /(?:^#|&)k=([A-Za-z0-9]+)/.exec(window.location.hash)?.[1] ?? null;
-    if (key) {
-      pendingLaunchKey = key;
-      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
-    }
-    return pendingLaunchKey;
-  }
-
-  async function consumeLaunchKey(): Promise<void> {
-    const epoch = sessionEpoch;
-    const key = captureLaunchKeyFromHash();
-    if (!key) return;
-    pendingLaunchKey = null;
-    let pairingError: string | null = null;
-    try {
-      await api.openSession(key);
-    } catch (err) {
-      // Any other refusal leads to the not-paired screen, which already says what to do.
-      if (err instanceof ApiError && err.code === "vault-locked") pairingError = err.message;
-    }
-    if (epoch === sessionEpoch) set({ pairingError });
-  }
-
   return {
     status: "loading",
     pairingError: null,
@@ -358,7 +337,8 @@ export const useApp = create<State>((set, get) => {
       installation = undefined;
       disconnectEvents();
       clearRequestKey();
-      forgetLocal();
+      if (opts?.keepPairingError) lockBrowserData();
+      else forgetLocal();
       set({
         status: "locked",
         ...(opts?.keepPairingError ? {} : { pairingError: null }),
@@ -369,16 +349,26 @@ export const useApp = create<State>((set, get) => {
 
     init: async () => {
       // Always eagerly scrub `#k=` from the URL hash even if an earlier `init()` is still in flight.
-      captureLaunchKeyFromHash();
+      pendingLaunchKey = takeLaunchKeyFromHash() ?? pendingLaunchKey;
       if (initInFlight) return initInFlight;
       const epoch = sessionEpoch;
       const run = (async () => {
         try {
-          await consumeLaunchKey();
-          if (epoch !== sessionEpoch) return;
+          if (pendingLaunchKey) {
+            const key = pendingLaunchKey;
+            pendingLaunchKey = null;
+            const pairingError = await redeemLaunchKey(key);
+            if (epoch !== sessionEpoch) return;
+            set({ pairingError });
+          }
           const boot = await api.bootstrap();
           if (epoch !== sessionEpoch) return;
+          startedOver(boot.installId);
+          const opened = await openBrowserData(boot.installId);
+          if (epoch !== sessionEpoch) return;
+          if (!installation) set({ drafts: readDrafts(), navCollapsed: readFlag(STORAGE_KEYS.navCollapsed) });
           get().applyBootstrap(boot);
+          if (!opened) get().toast(t("errors.browserStorage"), "bad");
           connectEvents({ set, get, onResync: resync, onLocked: () => get().clearSensitiveState() });
         } catch (err) {
           if (epoch !== sessionEpoch) return;
@@ -397,7 +387,14 @@ export const useApp = create<State>((set, get) => {
     applyBootstrap: (b) => {
       const restarted = startedOver(b.installId) || (installation !== undefined && installation !== b.installId);
       installation = b.installId;
-      if (restarted) invalidate();
+      if (restarted) {
+        invalidate();
+        if (proofMarker()) {
+          void openBrowserData(b.installId).catch(() => false).then(ok => {
+            if (!ok && installation === b.installId) get().toast(t("errors.browserStorage"), "bad");
+          });
+        }
+      }
       set((s) => {
         const nextCatalogs: Record<string, ModelInfo[]> = {};
         if (!restarted) {
