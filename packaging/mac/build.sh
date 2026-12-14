@@ -494,10 +494,12 @@ codesign --verify --deep --strict "$APP"
 # prove that what is being shipped starts and serves the web app. Nothing of the person's is touched.
 step "Starting the bundled runtime once"
 port="$("$RES/runtime/node" -e 'const s = require("node:net").createServer().listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); })')"
+"$RES/runtime/node" -e 'require("node:fs").writeFileSync(process.argv[1], require("node:crypto").randomBytes(32).toString("hex"), { mode: 0o600 })' "$SCRATCH/smoke-recovery"
 # UNSWITCH_APP_PATH is set as the launcher sets it. The sandbox profiles deny the bundle by that
 # path, so leaving it out here would hide a runtime that cannot read its own code once installed.
 (cd "$STAGE" && exec env -i PATH=/usr/bin:/bin HOME="$SCRATCH" TMPDIR="$SCRATCH" NODE_ENV=production UNSWITCH_PORT="$port" \
-  UNSWITCH_DATA_DIR="$SCRATCH/data" TSX_DISABLE_CACHE=1 UNSWITCH_APP_PATH="$APP" UNSWITCH_BUNDLED_MODELS_DIR="$RES/models" "$RES/runtime/node" --disable-sigusr1 --import tsx --import "$REPO/tests/disposable-keyring.mjs" server/boot.mjs) > "$SCRATCH/start.log" 2>&1 &
+  UNSWITCH_DATA_DIR="$SCRATCH/data" UNSWITCH_RECOVERY_FILE="$SCRATCH/smoke-recovery" UNSWITCH_DISABLE_HOST_PROMPTS=1 \
+  TSX_DISABLE_CACHE=1 UNSWITCH_APP_PATH="$APP" UNSWITCH_BUNDLED_MODELS_DIR="$RES/models" "$RES/runtime/node" --disable-sigusr1 --import tsx --import "$REPO/tests/disposable-keyring.mjs" server/boot.mjs) > "$SCRATCH/start.log" 2>&1 &
 runtime=$!
 answer=000
 for _ in $(seq 1 60); do

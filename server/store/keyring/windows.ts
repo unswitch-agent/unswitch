@@ -40,7 +40,7 @@ function location(account: string, dataDir: string, create: boolean) {
       "$rule = [System.Security.AccessControl.FileSystemAccessRule]::new($owner,'FullControl','ContainerInherit, ObjectInherit','None','Allow')",
       "$acl.AddAccessRule($rule)",
       "[System.IO.Directory]::SetAccessControl($dir, $acl)",
-    ].join("\n"), "");
+    ].join("\n"));
   }
   return {
     file: path.join(dir, slot + ".dpapi"),
@@ -59,7 +59,7 @@ function powershellBin(): string {
 }
 
 function minimalWindowsEnv(): NodeJS.ProcessEnv {
-  const keys = ["SystemRoot", "WINDIR", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "PATHEXT", "ComSpec"] as const;
+  const keys = ["SystemRoot", "SystemDrive", "WINDIR", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "PATHEXT", "ComSpec"] as const;
   const env: NodeJS.ProcessEnv = {};
   for (const key of keys) {
     if (process.env[key]) env[key] = process.env[key];
@@ -74,13 +74,13 @@ function minimalWindowsEnv(): NodeJS.ProcessEnv {
  * Runs a static PowerShell script via `-EncodedCommand` while delivering sensitive data on stdin
  * so neither command-line arguments nor PowerShell Script Block Logging (Event 4104) ever record secrets (`F252`).
  */
-function runPsWithStdin(script: string, stdinData: string): string {
+function runPsWithStdin(script: string, stdinData?: string): string {
   const encoded = Buffer.from(script, "utf16le").toString("base64");
-  return execFileSync(powershellBin(), ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded], {
-    input: `${stdinData}\n`,
+  const args = ["-NoProfile", "-NonInteractive", "-InputFormat", "Text", "-OutputFormat", "Text", "-EncodedCommand", encoded];
+  return execFileSync(powershellBin(), args, {
+    ...(stdinData !== undefined ? { input: `${stdinData}\n`, stdio: ["pipe", "pipe", "pipe"] as const } : { stdio: ["ignore", "pipe", "pipe"] as const }),
     encoding: "utf8",
-    stdio: ["pipe", "pipe", "pipe"],
-    timeout: 10_000,
+    timeout: 30_000,
     env: minimalWindowsEnv(),
   }).trim();
 }
@@ -109,8 +109,10 @@ export const windowsKeyringDriver: KeyringDriver = {
         return { status: "error", detail: "vault.key.dpapi is corrupted." };
       }
       const script = [
+        "$ErrorActionPreference = 'Stop'",
+        "$b64 = ($input | Out-String).Trim()",
+        "if (-not $b64) { $b64 = [Console]::In.ReadLine() }",
         "Add-Type -AssemblyName System.Security",
-        "$b64 = [Console]::In.ReadLine()",
         "$enc = [Convert]::FromBase64String($b64)",
         "$entropy = " + stored.entropy,
         "$raw = [System.Security.Cryptography.ProtectedData]::Unprotect($enc, $entropy, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)",
@@ -119,8 +121,10 @@ export const windowsKeyringDriver: KeyringDriver = {
       const out = runPsWithStdin(script, b64);
       if (!HEX_KEY.test(out)) return { status: "error", detail: "Windows DPAPI returned a malformed key." };
       return { status: "ok", key: out.toLowerCase() };
-    } catch {
-      return { status: "error", detail: "Could not unprotect Windows DPAPI key." };
+    } catch (err) {
+      const e = err as NodeJS.ErrnoException & { status?: number | null };
+      const reason = e?.code === "ETIMEDOUT" ? " (timed out)" : typeof e?.status === "number" ? ` (exit ${e.status})` : "";
+      return { status: "error", detail: `Could not unprotect Windows DPAPI key${reason}.` };
     }
   },
 
@@ -130,8 +134,10 @@ export const windowsKeyringDriver: KeyringDriver = {
       const stored = location(account, dataDir, true);
       const lower = keyHex.toLowerCase();
       const script = [
+        "$ErrorActionPreference = 'Stop'",
+        "$secret = ($input | Out-String).Trim()",
+        "if (-not $secret) { $secret = [Console]::In.ReadLine() }",
         "Add-Type -AssemblyName System.Security",
-        "$secret = [Console]::In.ReadLine()",
         "$raw = [System.Text.Encoding]::UTF8.GetBytes($secret)",
         "$entropy = " + stored.entropy,
         "$enc = [System.Security.Cryptography.ProtectedData]::Protect($raw, $entropy, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)",

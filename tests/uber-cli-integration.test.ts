@@ -44,7 +44,9 @@ it("refuses even same-size replacements for the pinned CLI before launch", async
   }), { code: "unavailable" });
 });
 
-it("runs the pinned CLI in isolation from account verification through approved ride and cancellation", async t => {
+const confinedHost = { skip: process.platform === "win32" ? "Requires OS process sandbox (macOS Seatbelt or Linux bwrap)" : false };
+
+it("runs the pinned CLI in isolation from account verification through approved ride and cancellation", confinedHost, async t => {
   const dataDir = mkdtempSync(join(tmpdir(), "unswitch-uber-cli-"));
   t.after(() => rmSync(dataDir, { recursive: true, force: true }));
   const { profile, args, me, pending, status } = uberFixture();
@@ -126,7 +128,7 @@ it("runs the pinned CLI in isolation from account verification through approved 
   assert.equal(calls.filter(name => name === "PudoResolveLocationPudoFragment").length, 4);
 });
 
-it("blocks automatic re-quotes, redirects, challenges and partial provider replies", async t => {
+it("blocks automatic re-quotes, redirects, challenges and partial provider replies", confinedHost, async t => {
   const dataDir = mkdtempSync(join(tmpdir(), "unswitch-uber-block-"));
   t.after(() => rmSync(dataDir, { recursive: true, force: true }));
   const { profile, pending, cancelPending } = uberFixture();

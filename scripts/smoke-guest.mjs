@@ -10,6 +10,8 @@ import { pathToFileURL } from "node:url";
 
 const launcher = pathToFileURL(path.resolve("server/guest/launch.ts"));
 const data = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-smoke-"));
+// Standalone guest smoke runs outside the broker supervisor on a throwaway empty dir.
+process.env.NODE_ENV ||= "test";
 const child = process.platform === "win32"
   ? spawn(path.join(process.env.SystemRoot || "C:\\Windows", "System32", "wsl.exe"),
     ["-d", "Unswitch", "-u", "unswitch", "--exec", "/usr/local/libexec/unswitch-gondolin", "--run"], { stdio: "pipe" })

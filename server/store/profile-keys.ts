@@ -58,7 +58,7 @@ export function readRecoveryFile(file: string, dataDir: string) {
       !s.isFile() ||
       s.nlink !== 1 ||
       s.size > 256 ||
-      (s.mode & 0o077) !== 0 ||
+      (process.platform !== "win32" && (s.mode & 0o077) !== 0) ||
       (process.getuid && s.uid !== process.getuid() && s.uid !== 0)
     )
       throw new Error("Use an owner-only recovery file.");

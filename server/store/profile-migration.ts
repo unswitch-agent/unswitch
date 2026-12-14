@@ -80,7 +80,9 @@ export function inspectLegacy(dir: string, key?: Buffer) {
   if (sources[LEGACY_FILE_KEY]) {
     const file = join(dir, LEGACY_FILE_KEY);
     const text = readOwned(file).toString().trim();
-    if (!/^[a-f0-9]{64}$/i.test(text) || lstatSync(file).mode & 0o077) throw new Error("Unsafe legacy key file.");
+    if (!/^[a-f0-9]{64}$/i.test(text) || (process.platform !== "win32" && (lstatSync(file).mode & 0o077) !== 0)) {
+      throw new Error("Unsafe legacy key file.");
+    }
     const original = Buffer.from(text, "hex");
     if (key && !original.equals(key)) throw new Error("Conflicting original vault keys. Preserve both copies.");
     key = original;
