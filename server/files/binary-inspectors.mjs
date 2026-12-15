@@ -177,7 +177,7 @@ export function safeNoteContent(ext, content, isSafeLocalRef) {
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
       return safeCanvasObject(parsed, isSafeLocalRef);
     }
-    return !hasActiveNoteSyntax(text);
+    return !hasActiveNoteSyntax(text, ext === "md" ? isSafeLocalRef : undefined);
   }
   const head = bytes.subarray(0, 16);
   const ascii = head.toString("latin1");
