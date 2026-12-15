@@ -19,13 +19,13 @@ type Grant = { path: string; mode: "read" | "write" };
 type StoredGrant = Grant & { inactive?: boolean; source: "shared" | "icloud"; dev: string; ino: string };
 export type ObserverPermissions = { prompt: boolean; typed: boolean; ghost: boolean; endpoint: string };
 const noObserver = (): ObserverPermissions => ({ prompt: false, typed: false, ghost: false, endpoint: "" });
-export type DesktopSettings = { enabled: boolean; readOnly?: boolean; fullControl?: boolean; physical?: boolean; blocked?: string[] };
+export type DesktopSettings = { enabled: boolean; readOnly?: boolean; fullControl?: boolean; commitGate?: boolean; physical?: boolean; blocked?: string[] };
 export type HostCapabilities = {
-  desktop: { enabled: boolean; readOnly: boolean; fullControl?: boolean; physical: boolean; blocked: string[] };
+  desktop: { enabled: boolean; readOnly: boolean; fullControl?: boolean; commitGate?: boolean; physical: boolean; blocked: string[] };
   observer: ObserverPermissions;
   paused: boolean;
 };
-type Permissions = { paused?: boolean; observer?: ObserverPermissions; folders: StoredGrant[]; desktop: boolean; readOnly?: boolean; fullControl?: boolean; physical?: boolean; blocked?: string[] };
+type Permissions = { paused?: boolean; observer?: ObserverPermissions; folders: StoredGrant[]; desktop: boolean; readOnly?: boolean; fullControl?: boolean; commitGate?: boolean; physical?: boolean; blocked?: string[] };
 type SignedEnvelope = { version: 1; machine: string; generation?: number; payload: Permissions; mac: string };
 export type HostPolicyMeta = { generation: number; blocked: string[]; readOnly: boolean };
 export type HostPolicyMetaStore = {
@@ -50,6 +50,7 @@ function restrictedHostPolicy(previous: Permissions, next: Permissions): Permiss
   return { folders, paused: previous.paused || next.paused, desktop: previous.desktop && next.desktop,
     readOnly,
     fullControl: !readOnly && previous.fullControl !== false && next.fullControl !== false,
+    commitGate: previous.commitGate !== false || next.commitGate !== false,
     physical: !readOnly && previous.physical && next.physical,
     blocked: [...new Set([...(previous.blocked ?? []), ...(next.blocked ?? [])])],
     observer: { prompt: old.prompt && after.prompt, typed: old.typed && after.typed, ghost: old.ghost && after.ghost,
@@ -738,6 +739,7 @@ export class HostPermissions {
         paused: false,
         desktop: false,
         fullControl: false,
+        commitGate: true,
         physical: false,
         observer: noObserver(),
       };
@@ -782,6 +784,7 @@ export class HostPermissions {
     return {
       readOnly: this.state.readOnly === true,
       fullControl: this.state.desktop === true && this.state.readOnly !== true && this.state.fullControl !== false,
+      commitGate: this.state.commitGate !== false,
       physical: this.state.physical === true,
       blocked: this.state.blocked ?? [],
     };
@@ -821,9 +824,10 @@ export class HostPermissions {
     const physical = enabled && !readOnly && (desktop?.physical ?? defaultPhysical);
     const rawFullControl = desktop?.fullControl ?? (readOnly ? false : (!this.state.desktop && enabled ? true : this.desktopPolicy.fullControl));
     const fullControl = enabled && !readOnly && rawFullControl !== false;
+    const commitGate = desktop?.commitGate ?? this.desktopPolicy.commitGate;
     if (!Array.isArray(blocked) || blocked.length > 50 || blocked.some(item => typeof item !== "string" || !item.trim() || item.length > 120 || /[\u0000-\u001f]/.test(item))) throw new Error("Invalid blocked app list.");
     const old = this.desktopPolicy;
-    if (!this.policySavePending && paused === (this.state.paused === true) && enabled === this.state.desktop && physical === old.physical && readOnly === old.readOnly && fullControl === old.fullControl &&
+    if (!this.policySavePending && paused === (this.state.paused === true) && enabled === this.state.desktop && physical === old.physical && readOnly === old.readOnly && fullControl === old.fullControl && commitGate === old.commitGate &&
         blocked.length === old.blocked.length && blocked.every((id, i) => id === old.blocked[i]) &&
         next.prompt === previous.prompt && next.typed === previous.typed && next.ghost === previous.ghost && next.endpoint === previous.endpoint) return;
     await this.change(async () => {
@@ -832,15 +836,20 @@ export class HostPermissions {
       const powers: string[] = [];
       const nextBlockedLower = new Set(blocked.map(item => item.toLowerCase()));
       const removed = old.blocked.filter(item => !nextBlockedLower.has(item.toLowerCase()));
+      const disablingCommitGate = enabled && fullControl && !commitGate && (resuming || !this.state.desktop || !old.fullControl || old.commitGate);
       if (enabled && (resuming || !this.state.desktop || (old.readOnly && !readOnly) || (!old.fullControl && fullControl) || (physical && !old.physical))) {
         powers.push(
           readOnly
             ? "Computer Use can read approved windows."
             : fullControl
-              ? "Computer Use can operate approved windows in full control without per-step prompts (watch your screen and press Esc to stop)."
+              ? commitGate
+                ? "Computer Use can operate approved windows in full control while pausing before sending, deleting, paying, or publishing (watch your screen and press Esc to stop)."
+                : "Computer Use can operate approved windows in full control without pausing before sending, deleting, paying, or publishing (watch your screen and press Esc to stop)."
               : "Computer Use can operate approved windows.",
         );
         if (physical) powers.push("Allow physical keyboard and pointer input.");
+      } else if (disablingCommitGate) {
+        powers.push("Allow Full Control to send, delete, pay, or publish without pausing for confirmation.");
       }
       // Removing a previously blocked app always requires host confirmation even when features are currently off.
       if (removed.length) powers.push("Remove apps from the blocked list: " + removed.map(displayPath).join(", "));
@@ -849,7 +858,7 @@ export class HostPermissions {
       if (next.ghost && (resuming || !previous.ghost)) powers.push("Read the active text field and insert completions you accept.");
       if (next.endpoint && (resuming || next.endpoint !== previous.endpoint)) powers.push("Send completion context to the local service at " + displayPath(next.endpoint));
       if (powers.length) await this.requestConfirmation(`Allow ${brandCopy().name} to use these features on this computer?\n\n` + powers.join("\n"));
-      return { ...this.state, paused, desktop: enabled, readOnly, fullControl, physical, blocked: [...blocked], observer: next };
+      return { ...this.state, paused, desktop: enabled, readOnly, fullControl, commitGate, physical, blocked: [...blocked], observer: next };
     });
   }
   async allowBrowse(root: string) {

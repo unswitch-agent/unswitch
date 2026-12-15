@@ -546,6 +546,7 @@ test("crashed macOS observer auto-recovers, surfaces snapshot errors through sta
       ghostTextEnabled: false,
       paused: false,
       computerUseAccess: "full-control",
+      fullControlCommitGate: true,
       allowPhysicalInput: false,
       computerUseModel: null,
       computerUseThinkingEffort: "low",

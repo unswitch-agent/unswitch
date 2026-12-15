@@ -30,6 +30,7 @@ const writers = new Set([
   "broker/browser-guest-installer.ts",
   "broker/signal-install.ts",
   "broker/uber-browser-install.ts",
+  "desktop/input-helper-binary.ts",
   "desktop/observer-binary.ts",
   "documents/recognize.mjs",
   "files/sandbox/self-test.ts",

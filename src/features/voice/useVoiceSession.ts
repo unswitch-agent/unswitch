@@ -11,42 +11,17 @@ import type { ChatMessage, ConnectPart, LinkPart } from "@shared/types";
 import type { VoiceLocalFallbackReason, VoiceStatus } from "@shared/voice";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { MicCapture, MicError, type MicProblem } from "./capture";
+import { type ListenMode, MicCapture, MicError, type MicProblem } from "./capture";
 import { SpeechPlayer } from "./player";
-import { normalizeLocale, type Locale } from "@shared/brand";
+import { useDesktopBargeIn } from "./useDesktopBargeIn";
 import { detailsNotice, SpeechSegmenter, toSpokenSentences } from "@shared/voice-speech";
 import { prepareVoice, saveVoiceSettings, transcribe, voiceStatus } from "./voiceApi";
 import { approvalPrompt, pendingReview, spokenDecision, type VoiceDecision } from "./voiceApproval";
+import { compatibleVoicesFor, pickVoiceForLocale, resolveVoiceLocale, voiceKeyFor } from "./voiceSelection";
 import type { Phase } from "./VoiceOrb";
 import { useVoiceVisuals } from "./useVoiceVisuals";
 
 const EMPTY: ChatMessage[] = [];
-
-const voiceKeyFor = (locale: string, provider = "kokoro") =>
-  provider === "kokoro" ? `${STORAGE_KEYS.voice}.${locale}` : `${STORAGE_KEYS.voice}.${provider}`;
-
-function resolveVoiceLocale(speechLanguage: string, uiLocale: Locale): Locale {
-  return speechLanguage === "default" || speechLanguage === "auto" ? uiLocale : normalizeLocale(speechLanguage);
-}
-
-function compatibleVoicesFor(status: VoiceStatus | null, voiceLocale: Locale) {
-  if (!status || status.provider === "none") return [];
-  if (status.provider === "kokoro") return status.voices.filter((v) => v.locale === voiceLocale);
-  return status.voices.filter((v) => !v.locale || v.locale === voiceLocale);
-}
-
-function pickVoiceForLocale(voiceLocale: Locale, status: VoiceStatus | null): string {
-  const provider = status?.provider ?? "kokoro";
-  const allowed = compatibleVoicesFor(status, voiceLocale);
-  // ElevenLabs voice is stored authoritatively on the server via Settings -> Voice.
-  if (provider === "elevenlabs" && status?.voice && allowed.some((v) => v.id === status.voice)) {
-    return status.voice;
-  }
-  const saved = readString(voiceKeyFor(voiceLocale, provider));
-  if (saved && allowed.some((v) => v.id === saved)) return saved;
-  if (status?.voice && allowed.some((v) => v.id === status.voice)) return status.voice;
-  return allowed[0]?.id ?? "";
-}
 
 export type MicState = "starting" | "on" | MicProblem;
 
@@ -131,6 +106,17 @@ export function useVoiceSession(voiceFor: string) {
   const mayListen = useRef(false);
   const pending = useRef<AbortController | null>(null);
   const alive = useRef(true);
+  const {
+    bargeInMuted,
+    setBargeInMuted,
+    bargeInHolding,
+    currentGen: bargeInGen,
+    invalidateBoundary: invalidateBargeIn,
+    onSpeechStart: onBargeInStart,
+    onSpeechDiscard: onBargeInDiscard,
+    releaseHold: releaseBargeInHold,
+    handleTranscript: handleBargeInTranscript,
+  } = useDesktopBargeIn({ chatId, approvalId: approval?.id, alive });
   voiceRef.current = voice;
   voiceLocaleRef.current = voiceLocale;
   engineRef.current = engine;
@@ -206,11 +192,13 @@ export function useVoiceSession(voiceFor: string) {
 
   useLayoutEffect(() => {
     setNote(null);
+    invalidateBargeIn();
     return () => {
       pending.current?.abort();
       captureRef.current?.setListening(false);
+      invalidateBargeIn();
     };
-  }, [voiceFor, approval?.id, muted, suspended, modalOpen, locale, micAttempt, speechLanguage]);
+  }, [voiceFor, approval?.id, muted, suspended, modalOpen, locale, micAttempt, speechLanguage, invalidateBargeIn]);
 
   useEffect(() => {
     if (!mediaPlaying) return;
@@ -291,10 +279,18 @@ export function useVoiceSession(voiceFor: string) {
 
   // ---------- What the person said ----------
 
-  const onUtterance = useRef<(audio: Float32Array) => void>(() => undefined);
-  onUtterance.current = async (audio) => {
+  const onUtterance = useRef<(audio: Float32Array, mode: ListenMode) => void>(() => undefined);
+  onUtterance.current = async (audio, mode) => {
     const partId = approval?.id;
-    if (busyRef.current || !mayListen.current || playerRef.current?.active || !stillDisplayed(partId)) return;
+    const capturedGen = bargeInGen();
+    if (busyRef.current || !mayListen.current || playerRef.current?.active || !stillDisplayed(partId)) {
+      if (mode === "barge-in") releaseBargeInHold();
+      return;
+    }
+    if (mode === "barge-in" && partId) {
+      releaseBargeInHold();
+      return;
+    }
     if (partId && submitting.current === partId) return;
     busyRef.current = true;
     setTranscribing(true);
@@ -303,21 +299,47 @@ export function useVoiceSession(voiceFor: string) {
     pending.current = abort;
     let text = "";
     try {
-      ({ text } = await transcribe(audio, abort.signal, partId ? new Intl.Locale(locale).language : speechLanguage === "default" ? undefined : speechLanguage));
+      const lang =
+        mode === "decision" && partId
+          ? new Intl.Locale(locale).language
+          : speechLanguage === "default"
+            ? undefined
+            : speechLanguage;
+      ({ text } = await transcribe(audio, abort.signal, lang));
     } catch (err) {
+      if (mode === "barge-in") releaseBargeInHold();
       if (!abort.signal.aborted && alive.current) setNote(err instanceof Error ? err.message : t("voice.transcribeError"));
       if (alive.current) setTranscribing(false);
       busyRef.current = false;
       return;
     }
     if (!alive.current) return;
+    if (mode === "barge-in") {
+      setTranscribing(false);
+      busyRef.current = false;
+      if (abort.signal.aborted || playerRef.current?.active || approvalId.current) {
+        releaseBargeInHold();
+        return;
+      }
+      // Rule 5: barge-in audio can ONLY stop or redirect — it NEVER enters `decide()`.
+      await handleBargeInTranscript({
+        text,
+        capturedGen,
+        onStop: () => interrupt(),
+        onRedirectSent: () => setHasSpoken(true),
+        onError: (err) => {
+          if (alive.current) setNote(err instanceof Error ? err.message : t("voice.sendError"));
+        },
+      });
+      return;
+    }
     if ((!text && !partId) || abort.signal.aborted || playerRef.current?.active || !stillDisplayed(partId)) {
       setTranscribing(false);
       busyRef.current = false;
       return;
     }
 
-    if (prompt) {
+    if (mode === "decision" && prompt) {
       setTranscribing(false);
       busyRef.current = false;
       const choice = spokenDecision(text, prompt);
@@ -417,6 +439,7 @@ export function useVoiceSession(voiceFor: string) {
         window.clearTimeout(echoTail);
         pending.current?.abort();
         captureRef.current?.setListening(false);
+        invalidateBargeIn();
         setSpeaking(true);
       },
       onSentence: setCaption,
@@ -440,7 +463,9 @@ export function useVoiceSession(voiceFor: string) {
         }
         setHearing(isHearing);
       },
-      onUtterance: (audio) => onUtterance.current(audio),
+      onUtterance: (audio, mode) => onUtterance.current(audio, mode),
+      onSpeechStart: (mode) => onBargeInStart(mode),
+      onSpeechDiscard: (mode) => onBargeInDiscard(mode),
     });
     captureRef.current = capture;
     setMic("starting");
@@ -469,7 +494,7 @@ export function useVoiceSession(voiceFor: string) {
       ctxRef.current = null;
       void ctx.close().catch(() => undefined);
     };
-  }, [ready, micAttempt, engine?.provider]);
+  }, [ready, micAttempt, engine?.provider, invalidateBargeIn, onBargeInStart, onBargeInDiscard]);
 
   // Only the current card owns the prompt. Stop it if a button, another tab or a locale change replaces it,
   // without cancelling post-decision replies enqueued after `decide()` clears the card.
@@ -605,25 +630,45 @@ export function useVoiceSession(voiceFor: string) {
     }
   }, [chatId, messages, review, lastAssistant, approval, connect, link, running, ready, engine?.provider]);
 
-  // Half-duplex: the microphone is only heard when it is the person's turn.
+  // Keep the microphone off during TTS playback + echo tail, open for approvals in decision mode,
+  // and open in barge-in mode while desktop actions run (stop/redirect only — never approve).
   const decisionBusy = Boolean(approval && submitted === approval.id);
-  const hasApproval = Boolean(approval);
-  const listenForTurn = approval ? !decisionBusy : !awaitingReply && !running && !connect;
-  const canListen = ready && mic === "on" && visible && !modalOpen && !mediaPlaying && !suspended && !muted && !transcribing && !sending && !speaking && listenForTurn;
+  const desktopRunning = Boolean(
+    running &&
+      !approval &&
+      !connect &&
+      lastAssistant?.status === "streaming" &&
+      parts.some((p) => p.type === "activity" && (p.app === "desktop" || p.tool.startsWith("desktop_"))),
+  );
+  const bargeInActive = Boolean(desktopRunning && !bargeInMuted && !awaitingReply && !connect);
+  const listenMode: ListenMode | null =
+    !ready || mic !== "on" || !visible || modalOpen || mediaPlaying || suspended || muted || transcribing || sending || speaking
+      ? null
+      : approval
+        ? decisionBusy
+          ? null
+          : "decision"
+        : bargeInActive
+          ? "barge-in"
+          : !awaitingReply && !running && !connect
+            ? "conversation"
+            : null;
+  const canListen = listenMode !== null;
   mayListen.current = canListen;
   useLayoutEffect(() => {
-    captureRef.current?.setListening(Boolean(canListen && !playerRef.current?.active), hasApproval);
+    captureRef.current?.setListening(Boolean(listenMode && !playerRef.current?.active), listenMode ?? "conversation");
     if (!canListen) setHearing(false);
-  }, [canListen, micAttempt, voiceFor, hasApproval, locale, speechLanguage]);
+  }, [canListen, listenMode, micAttempt, voiceFor, locale, speechLanguage]);
 
   const interrupt = useCallback(() => {
     playerRef.current?.stop();
     setSpeaking(false);
     setCaption("");
+    releaseBargeInHold({ cancelActive: true });
     if (turn.current) turn.current.interrupted = true;
     const id = chatIdRef.current;
     if (id && useApp.getState().chats.find((c) => c.id === id)?.running) void attempt(() => api.stop(id));
-  }, []);
+  }, [releaseBargeInHold]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -695,6 +740,11 @@ export function useVoiceSession(voiceFor: string) {
     suspended,
     muted,
     setMuted,
+    desktopRunning,
+    bargeInActive,
+    bargeInMuted,
+    setBargeInMuted,
+    bargeInHolding,
     level,
     transcribing,
     hasSpoken,

@@ -238,7 +238,7 @@ async function buildObserverBinary(binDir: string): Promise<{ path: string | nul
         "-framework",
         "ImageIO",
       ],
-      { timeout: 120_000, env: observerChildEnv() },
+      { timeout: 175_000, env: observerChildEnv() },
     );
     fs.chmodSync(tmpBin, 0o700);
     // Prefer the persistent per-user local signing identity when present so macOS TCC tracks

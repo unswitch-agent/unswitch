@@ -3,7 +3,15 @@ import type { PointerModifier } from "../../../server/broker/desktop-command.ts"
 import type { ToolSpec } from "../../../server/core/tools.ts";
 import type { DesktopTarget } from "../core/agent-desktop.ts";
 import { cleanText, matchBlockedMenuPhrase, matchConsentPhrase, matchDestructivePhrase, normalizeAppName } from "../../../server/desktop/guardrails.ts";
-import { formatActionOutcome, inferActionKind, judgeDesktopAction, textArg, withSuppressedSyntheticInput } from "../desktop-review.ts";
+import {
+  attachPostActionScreenshot,
+  formatActionOutcome,
+  inferActionKind,
+  judgeDesktopAction,
+  makeCommitConfirmer,
+  textArg,
+  withSuppressedSyntheticInput,
+} from "../desktop-review.ts";
 import {
   type DesktopToolRuntime,
   formatNorm,
@@ -125,6 +133,7 @@ export function buildDesktopPointerTools(rt: DesktopToolRuntime): ToolSpec[] {
   const {
     pluginCtx,
     sessions,
+    deps,
     getSettings,
     t,
     selfTabSwitchHint,
@@ -173,7 +182,7 @@ export function buildDesktopPointerTools(rt: DesktopToolRuntime): ToolSpec[] {
       review: (args, ctx) => {
         const s = getSettings();
         const parsed = parseClickRequest(args);
-        if (!parsed.ok) return { outcome: "refuse", reason: parsed.reason };
+        if (!parsed.ok) return { outcome: "refuse", reason: parsed.reason, retryable: true };
         const { action, modifiers, ref, toRef, winIdArg, appArg, fromXY, toXY } = parsed.value;
 
         let target: DesktopTarget | undefined;
@@ -185,10 +194,10 @@ export function buildDesktopPointerTools(rt: DesktopToolRuntime): ToolSpec[] {
           meta = check.meta;
           target = check.target;
           if (winIdArg && target?.windowId && winIdArg !== target.windowId) {
-            return { outcome: "refuse", reason: `Element ${cleanText(ref, 40)} belongs to another window.` };
+            return { outcome: "refuse", reason: `Element ${cleanText(ref, 40)} belongs to another window.`, retryable: true };
           }
           if (appArg && target?.app && normalizeAppName(appArg) !== normalizeAppName(target.app)) {
-            return { outcome: "refuse", reason: `Element ${cleanText(ref, 40)} belongs to ${cleanText(target.app, 60)}, not ${cleanText(appArg, 60)}.` };
+            return { outcome: "refuse", reason: `Element ${cleanText(ref, 40)} belongs to ${cleanText(target.app, 60)}, not ${cleanText(appArg, 60)}.`, retryable: true };
           }
           const isTabRef = ["tab", "axtab", "radiobutton", "axradiobutton"].includes((meta?.role ?? "").toLowerCase());
           if (target?.selfTabActive && (!isTabRef || action !== "click" || modifiers.length > 0)) {
@@ -200,10 +209,10 @@ export function buildDesktopPointerTools(rt: DesktopToolRuntime): ToolSpec[] {
             { windowId: winIdArg, app: appArg, allowLast: !winIdArg && !appArg },
             targetPolicy(s),
           );
-          if (!resolved.ok) return { outcome: "refuse", reason: resolved.reason };
+          if (!resolved.ok) return { outcome: "refuse", reason: resolved.reason, ...(resolved.retryable ? { retryable: true } : {}) };
           target = resolved.target;
           if (!target.windowId) {
-            return { outcome: "refuse", reason: "Choose a listed window (window_id) from desktop_list_windows before acting by coordinates." };
+            return { outcome: "refuse", reason: "Choose a listed window (window_id) from desktop_list_windows before acting by coordinates.", retryable: true };
           }
           if (target.selfTabActive) return { outcome: "refuse", reason: selfTabSwitchHint(target) };
         }
@@ -216,7 +225,7 @@ export function buildDesktopPointerTools(rt: DesktopToolRuntime): ToolSpec[] {
             toCheck.target?.windowId !== target.windowId ||
             normalizeAppName(toCheck.target?.app) !== normalizeAppName(target.app)
           ) {
-            return { outcome: "refuse", reason: "Drag source and destination must belong to the same target window." };
+            return { outcome: "refuse", reason: "Drag source and destination must belong to the same target window.", retryable: true };
           }
         }
 
@@ -262,6 +271,7 @@ export function buildDesktopPointerTools(rt: DesktopToolRuntime): ToolSpec[] {
 
         return judgeDesktopAction(s, {
           locale: pluginCtx.locale,
+          sessionApp: target?.app,
           title: `${actionLabel} "${cleanText(targetLabel, 60)}"`,
           actionKind: phrase ? inferActionKind(phrase) : "write",
           destructivePhrase: phrase,
@@ -328,10 +338,11 @@ export function buildDesktopPointerTools(rt: DesktopToolRuntime): ToolSpec[] {
               allowPhysicalInput: s.allowPhysicalInput,
               requireHeaded: true,
               beforePhysicalInput: focusBeforePhysicalInput(ctx.chatId, target, s, signal),
+              confirmCommit: makeCommitConfirmer(ctx, pluginCtx.locale, signal),
               signal,
             }),
           );
-          return formatActionOutcome("Dragged in", target.app, res);
+          return attachPostActionScreenshot(sessions, deps, ctx.chatId, s, target, formatActionOutcome("Dragged in", target.app, res), signal);
         }
 
         if (action === "hover") {
@@ -347,7 +358,7 @@ export function buildDesktopPointerTools(rt: DesktopToolRuntime): ToolSpec[] {
               signal,
             }),
           );
-          return formatActionOutcome("Hovered over", meta?.label || target.app, res);
+          return attachPostActionScreenshot(sessions, deps, ctx.chatId, s, target, formatActionOutcome("Hovered over", meta?.label || target.app, res), signal);
         }
 
         // Preserve exact semantic/ref CLI for plain ref clicks without modifiers (click, double_click, right_click).
@@ -360,13 +371,22 @@ export function buildDesktopPointerTools(rt: DesktopToolRuntime): ToolSpec[] {
               requireHeaded: subcmd === "double-click",
               physicalFallbackArgs: target.selfTabActive ? undefined : [subcmd, ref],
               beforePhysicalInput: focusBeforePhysicalInput(ctx.chatId, target, s, signal),
+              confirmCommit: makeCommitConfirmer(ctx, pluginCtx.locale, signal),
               signal,
             }),
           );
           if (res.ok && subcmd === "click" && ["tab", "axtab", "radiobutton", "axradiobutton"].includes(meta!.role.toLowerCase())) {
             sessions.clearWindowSelfTabActive(ctx.chatId, target.windowId);
           }
-          return formatActionOutcome(subcmd === "click" ? "Clicked" : subcmd === "double-click" ? "Double-clicked" : "Right-clicked", meta!.label || ref, res);
+          return attachPostActionScreenshot(
+            sessions,
+            deps,
+            ctx.chatId,
+            s,
+            target,
+            formatActionOutcome(subcmd === "click" ? "Clicked" : subcmd === "double-click" ? "Double-clicked" : "Right-clicked", meta!.label || ref, res),
+            signal,
+          );
         }
 
         if (ref && modifiers.length === 0 && action === "triple_click") {
@@ -376,10 +396,11 @@ export function buildDesktopPointerTools(rt: DesktopToolRuntime): ToolSpec[] {
               allowPhysicalInput: s.allowPhysicalInput,
               requireHeaded: true,
               beforePhysicalInput: focusBeforePhysicalInput(ctx.chatId, target, s, signal),
+              confirmCommit: makeCommitConfirmer(ctx, pluginCtx.locale, signal),
               signal,
             }),
           );
-          return formatActionOutcome("Triple-clicked", meta!.label || ref, res);
+          return attachPostActionScreenshot(sessions, deps, ctx.chatId, s, target, formatActionOutcome("Triple-clicked", meta!.label || ref, res), signal);
         }
 
         // Physical pointer click via mouse-click (ref + modifiers, or window-relative coordinates).
@@ -409,10 +430,11 @@ export function buildDesktopPointerTools(rt: DesktopToolRuntime): ToolSpec[] {
             allowPhysicalInput: s.allowPhysicalInput,
             requireHeaded: true,
             beforePhysicalInput: focusBeforePhysicalInput(ctx.chatId, target, s, signal),
+            confirmCommit: makeCommitConfirmer(ctx, pluginCtx.locale, signal),
             signal,
           }),
         );
-        return formatActionOutcome(verbLabel, targetText, res);
+        return attachPostActionScreenshot(sessions, deps, ctx.chatId, s, target, formatActionOutcome(verbLabel, targetText, res), signal);
       },
     },
 
@@ -440,7 +462,7 @@ export function buildDesktopPointerTools(rt: DesktopToolRuntime): ToolSpec[] {
       review: (args, ctx) => {
         const s = getSettings();
         const parsed = parseSelectRequest(args);
-        if (!parsed.ok) return { outcome: "refuse", reason: parsed.reason };
+        if (!parsed.ok) return { outcome: "refuse", reason: parsed.reason, retryable: true };
         const { ref, action, option, coord } = parsed.value;
 
         if (!ref) {
@@ -449,15 +471,16 @@ export function buildDesktopPointerTools(rt: DesktopToolRuntime): ToolSpec[] {
             { windowId: textArg(args.window_id), app: textArg(args.app), allowLast: !textArg(args.window_id) && !textArg(args.app) },
             targetPolicy(s),
           );
-          if (!resolved.ok) return { outcome: "refuse", reason: resolved.reason };
+          if (!resolved.ok) return { outcome: "refuse", reason: resolved.reason, ...(resolved.retryable ? { retryable: true } : {}) };
           const target = resolved.target;
           if (!target.windowId) {
-            return { outcome: "refuse", reason: "Choose a listed window (window_id) before scrolling by coordinates." };
+            return { outcome: "refuse", reason: "Choose a listed window (window_id) before scrolling by coordinates.", retryable: true };
           }
           if (target.selfTabActive) return { outcome: "refuse", reason: selfTabSwitchHint(target) };
           const dir = typeof args.direction === "string" ? args.direction : "down";
           return judgeDesktopAction(s, {
             locale: pluginCtx.locale,
+            sessionApp: target.app,
             title: t("plugin.desktop.scroll", { app: cleanText(target.app, 50) }),
             actionKind: "write",
             fields: [
@@ -488,6 +511,7 @@ export function buildDesktopPointerTools(rt: DesktopToolRuntime): ToolSpec[] {
             : null;
         return judgeDesktopAction(s, {
           locale: pluginCtx.locale,
+          sessionApp: target?.app,
           title: `${action[0]?.toUpperCase() ?? ""}${action.slice(1)} "${cleanText(meta?.label || ref, 60)}"`,
           actionKind: phrase ? inferActionKind(phrase) : "write",
           destructivePhrase: phrase,
@@ -537,7 +561,7 @@ export function buildDesktopPointerTools(rt: DesktopToolRuntime): ToolSpec[] {
               },
             ),
           );
-          return formatActionOutcome(`Scrolled ${dir} in`, target.app, res);
+          return attachPostActionScreenshot(sessions, deps, ctx.chatId, s, target, formatActionOutcome(`Scrolled ${dir} in`, target.app, res), signal);
         }
 
         const { meta, target } = await verifyRefTarget(ctx.chatId, ref, s, signal);
@@ -563,10 +587,11 @@ export function buildDesktopPointerTools(rt: DesktopToolRuntime): ToolSpec[] {
             allowPhysicalInput: s.allowPhysicalInput,
             physicalFallbackArgs: target.selfTabActive ? undefined : cli,
             beforePhysicalInput: focusBeforePhysicalInput(ctx.chatId, target, s, signal),
+            confirmCommit: makeCommitConfirmer(ctx, pluginCtx.locale, signal),
             signal,
           }),
         );
-        return formatActionOutcome(`Ran ${action} on`, meta.label || ref, res);
+        return attachPostActionScreenshot(sessions, deps, ctx.chatId, s, target, formatActionOutcome(`Ran ${action} on`, meta.label || ref, res), signal);
       },
     },
   ];

@@ -5,9 +5,9 @@ import { readFileSync } from "node:fs";
 function readVersion(): string {
   try {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version?: string };
-    return pkg.version ?? "0.1.5";
+    return pkg.version ?? "0.1.6";
   } catch {
-    return "0.1.5";
+    return "0.1.6";
   }
 }
 

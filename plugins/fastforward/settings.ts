@@ -34,6 +34,7 @@ export const DEFAULT_FASTFORWARD_SETTINGS: FastForwardSettings = {
   ghostTextEnabled: false,
   paused: false,
   computerUseAccess: "full-control",
+  fullControlCommitGate: true,
   allowPhysicalInput: true,
   computerUseModel: null,
   computerUseThinkingEffort: DEFAULT_COMPUTER_USE_THINKING_EFFORT,
@@ -124,6 +125,7 @@ function storedPreferences(ctx: PluginContext): FastForwardSettings {
     ghostTextEnabled: typeof saved.ghostTextEnabled === "boolean" ? saved.ghostTextEnabled : DEFAULT_FASTFORWARD_SETTINGS.ghostTextEnabled,
     paused: typeof saved.paused === "boolean" ? saved.paused : DEFAULT_FASTFORWARD_SETTINGS.paused,
     computerUseAccess: !migrated ? (savedAccess === "read-only" ? "read-only" : "full-control") : savedAccess,
+    fullControlCommitGate: typeof saved.fullControlCommitGate === "boolean" ? saved.fullControlCommitGate : DEFAULT_FASTFORWARD_SETTINGS.fullControlCommitGate,
     allowPhysicalInput: typeof saved.allowPhysicalInput === "boolean" ? saved.allowPhysicalInput : DEFAULT_FASTFORWARD_SETTINGS.allowPhysicalInput,
     computerUseModel: readModelRef(saved.computerUseModel),
     computerUseThinkingEffort: normalizeThinkingEffort(saved.computerUseThinkingEffort, DEFAULT_FASTFORWARD_SETTINGS.computerUseThinkingEffort),
@@ -164,6 +166,7 @@ export function currentSettings(ctx: PluginContext): FastForwardSettings {
     computerUseEnabled: desktop?.enabled === true,
     desktopNeedsReauthorization: !desktop?.enabled && (prefs.desktopNeedsReauthorization || prefs.computerUseEnabled),
     allowPhysicalInput: desktop?.physical === true,
+    fullControlCommitGate: desktop?.commitGate !== false,
     extraBlockedBundleIds: desktop?.blocked ?? [],
     computerUseAccess: access,
     promptPrepEnabled: observer?.prompt === true,
@@ -197,6 +200,7 @@ export function updateSettings(
     next.computerUseAccess = patch.computerUseAccess;
   }
   if (typeof patch.allowPhysicalInput === "boolean") next.allowPhysicalInput = patch.allowPhysicalInput;
+  if (typeof patch.fullControlCommitGate === "boolean") next.fullControlCommitGate = patch.fullControlCommitGate;
 
   if (patch.computerUseModel !== undefined) {
     if (patch.computerUseModel === null) {
@@ -263,7 +267,7 @@ export function updateSettings(
   const stamped: SavedSettings = { ...next, schemaVersion: SETTINGS_SCHEMA_VERSION };
   if (!persist) return { ok: true, settings: next };
   // The host owns these permissions. Keep only presentation and model preferences here.
-  for (const field of ["computerUseEnabled", "allowPhysicalInput", "extraBlockedBundleIds", "promptPrepEnabled",
+  for (const field of ["computerUseEnabled", "allowPhysicalInput", "fullControlCommitGate", "extraBlockedBundleIds", "promptPrepEnabled",
     "ghostTextEnabled", "shareTypedContext", "localLLMEnabled", "paused"] as const) delete stamped[field];
   ctx.setSetting(SETTINGS_KEY, stamped);
   ctx.notifyCatalogChanged();

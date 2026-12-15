@@ -151,6 +151,8 @@ export type ApprovedSpawn =
       args: string[];
       agentDesktopHome: string;
       desktopScope?: string;
+      commitToken?: string;
+      allowSessionCommit?: boolean;
       tmpDir: string;
       env: Record<string, string>;
     };
@@ -360,6 +362,14 @@ export function sanitizeSpawnProfile(raw: unknown, ctx: SpawnPolicyContext): App
       }
       const scope = request.desktopScope;
       if (scope !== undefined && !isDesktopScope(scope)) return refuse("Invalid desktop session.");
+      const commitToken = request.commitToken;
+      if (commitToken !== undefined && (typeof commitToken !== "string" || !/^[a-f0-9]{48}$/.test(commitToken))) {
+        return refuse("Invalid desktop confirmation token.");
+      }
+      const allowSessionCommit = request.allowSessionCommit;
+      if (allowSessionCommit !== undefined && typeof allowSessionCommit !== "boolean") {
+        return refuse("Invalid desktop session confirmation flag.");
+      }
       const home = path.join(dataDir, "child-work", scope ? "ad-" + scope : "agent-desktop");
       const tmpDir = scope ? path.join(home, "tmp") : path.join(dataDir, "child-work", "agent-tmp");
       const asked = request.env && typeof request.env === "object" ? (request.env as Record<string, unknown>) : {};
@@ -373,6 +383,8 @@ export function sanitizeSpawnProfile(raw: unknown, ctx: SpawnPolicyContext): App
         // Its state folder is always the app's own. It is the only place it may write, temp files included.
         agentDesktopHome: home,
         desktopScope: scope as string | undefined,
+        ...(commitToken ? { commitToken } : {}),
+        ...(allowSessionCommit === true ? { allowSessionCommit: true } : {}),
         tmpDir,
         env: { PATH: AGENT_DESKTOP_PATH, ...pickEnv(AGENT_DESKTOP_ENV, env, { locale: true }), TMPDIR: tmpDir, AGENT_DESKTOP_HOME: home, ...session },
       };

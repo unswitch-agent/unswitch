@@ -58,6 +58,7 @@ const APPROVED_CHILD_PROCESS_FILES = new Set([
   "cli/supervisor.mjs",
   "cli/unswitch.mjs",
   "cli/updater.mjs",
+  "server/desktop/input-helper-binary.ts",
   "server/desktop/observer-binary.ts",
   "plugins/fastforward/observer-bridge.ts",
   "server/broker/browser-authority.ts",

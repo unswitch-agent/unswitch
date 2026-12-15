@@ -373,6 +373,14 @@ if [ -d "$REPO/plugins/fastforward/native" ]; then
     -framework Vision -framework Carbon -framework CoreImage -framework ImageIO
   chmod 755 "$RES/runtime/unswitch-observer"
 fi
+if [ -d "$REPO/plugins/fastforward/native/input-helper" ]; then
+  step "Compiling the broker-only macOS fast input helper"
+  swiftc -O -target arm64-apple-macos14.0 \
+    "$REPO/plugins/fastforward/native/input-helper"/*.swift \
+    -o "$RES/runtime/unswitch-input" \
+    -framework AppKit -framework ApplicationServices -framework Carbon
+  chmod 755 "$RES/runtime/unswitch-input"
+fi
 
 if [ "${BUNDLE_VOICE_MODELS:-1}" != "0" ]; then
   step "Bundling the pinned Whisper + Kokoro voice models"
@@ -409,6 +417,7 @@ step "Signing ${#binaries[@]} binaries with ${SIGN_IDENTITY:-an ad-hoc identity}
 for binary in "${binaries[@]}"; do
   case "$binary" in
     "$RES/runtime/unswitch-observer") extra=(--identifier com.unswitch.observer) ;;
+    "$RES/runtime/unswitch-input") extra=(--identifier com.unswitch.input-helper) ;;
     "$STAGE/server/disclosure/build/disclosure-reviewer") extra=(--identifier com.unswitch.disclosure-reviewer) ;;
     "$STAGE/server/local-llm/build/llama-server") extra=(--identifier com.unswitch.local-llm) ;;
     "$RES/runtime/qemu/qemu-system-aarch64") extra=(--identifier com.unswitch.qemu --entitlements "$REPO/packaging/qemu/qemu.entitlements") ;;
@@ -445,6 +454,11 @@ if (fs.existsSync(observer)) {
   const digest = createHash("sha256").update(fs.readFileSync(observer)).digest("hex");
   fs.writeFileSync(path.join(res, "observer.sha256"), digest + "\n", { mode: 0o644 });
 }
+const inputHelper = path.join(res, "runtime", "unswitch-input");
+if (fs.existsSync(inputHelper)) {
+  const digest = createHash("sha256").update(fs.readFileSync(inputHelper)).digest("hex");
+  fs.writeFileSync(path.join(res, "input-helper.sha256"), digest + "\n", { mode: 0o644 });
+}
 const qemuBin = path.join(res, "runtime", "qemu", "qemu-system-aarch64");
 if (fs.existsSync(qemuBin)) {
   const digest = createHash("sha256").update(fs.readFileSync(qemuBin)).digest("hex");
@@ -464,6 +478,9 @@ JS
 [ -s "$RES/qemu.sha256" ] || die "Failed to seal qemu.sha256."
 if [ -x "$RES/runtime/unswitch-observer" ]; then
   [ -s "$RES/observer.sha256" ] || die "Failed to seal observer.sha256."
+fi
+if [ -x "$RES/runtime/unswitch-input" ]; then
+  [ -s "$RES/input-helper.sha256" ] || die "Failed to seal input-helper.sha256."
 fi
 if [ -n "${SIGN_IDENTITY:-}" ]; then
   codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP"

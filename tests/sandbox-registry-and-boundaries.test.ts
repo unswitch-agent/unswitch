@@ -120,6 +120,8 @@ describe("Harness 4: Sandbox wrapper registry, rule order, guest bwrap parity, l
           agentDesktopHome: join(dir, "ad"),
           tmpDir: join(dir, "ad-tmp"),
         }),
+      wrapDesktopInputCommand: () =>
+        sandbox.wrapDesktopInputCommand("/usr/bin/true", [], {}, { dataDir: dir }),
       wrapDisclosureReviewerCommand: () =>
         sandbox.wrapDisclosureReviewerCommand(join(dir, "reviewer"), join(dir, "model.gguf")),
       wrapEgressWorkerCommand: () =>
@@ -160,6 +162,7 @@ describe("Harness 4: Sandbox wrapper registry, rule order, guest bwrap parity, l
       ["ml-worker", sandbox.buildMlWorkerMacProfile({ workerPath: join(dir, "worker.mjs"), dataDir: dir })],
       ["egress-worker", sandbox.buildEgressWorkerMacProfile(path.resolve("server/egress/http-worker.mjs"), { dataDir: dir })],
       ["computer-use", sandbox.buildComputerUseMacProfile({ dataDir: dir, binaryPath: "/usr/bin/true" })],
+      ["desktop-input", sandbox.buildDesktopInputMacProfile({ dataDir: dir, binaryPath: "/usr/bin/true" })],
       ["guest-controller", sandbox.buildGuestMacProfile(join(dir, "bundle"), "/usr/bin/qemu", work, false, dir)],
       ["guest-monitor", sandbox.buildGuestMacProfile(join(dir, "bundle"), "/usr/bin/qemu", work, true, dir)],
       ["browser-build", sandbox.buildBrowserBuildMacProfile({

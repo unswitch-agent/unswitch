@@ -38,6 +38,7 @@ export interface FastForwardSettings {
 
   // Computer Use settings
   computerUseAccess: ComputerUseAccess;
+  fullControlCommitGate: boolean;
   allowPhysicalInput: boolean;
   computerUseModel: ModelRef | null;
   computerUseThinkingEffort: ThinkingEffort;

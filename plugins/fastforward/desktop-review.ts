@@ -1,11 +1,14 @@
 import { translator } from "../../shared/messages.ts";
 import { randomUUID } from "node:crypto";
+import { performance } from "node:perf_hooks";
 import { ownPorts } from "../../shared/brand.ts";
 import type { ActionKind } from "../../shared/types.ts";
 import { INVISIBLE } from "../../server/connectors/review-card.ts";
 import { abortableDelay } from "../../server/core/delay.ts";
-import type { Review, ToolImageBlock } from "../../server/core/tools.ts";
+import type { DesktopCommitApprovalInput, Review, ToolContext, ToolImageBlock } from "../../server/core/tools.ts";
+import type { CommitGateChallenge } from "../../server/broker/desktop-commit-gate.ts";
 import { DELETE_PHRASES } from "../../server/desktop/action-phrases.ts";
+import { recordDesktopStepTiming, type CaptureTimingBreakdown } from "../../server/desktop/telemetry.ts";
 import { type ADResult, confirmResultTarget, DesktopSessionManager, type DesktopTarget, type WindowBounds } from "./core/agent-desktop.ts";
 import {
   cleanText,
@@ -37,6 +40,8 @@ export interface DesktopActionJudgmentInput {
   details?: string;
   partial?: boolean;
   locale?: string;
+  /** Verified target app name for the click-only session auto-approve checkbox on action cards. */
+  sessionApp?: string;
 }
 
 /**
@@ -75,6 +80,7 @@ export function judgeDesktopAction(
     } else if (input.riskyReason) {
       fields.push({ label: safetyLabel, value: input.riskyReason });
     }
+    const sessionApp = input.sessionApp ? cleanText(input.sessionApp, 60) : "";
     return {
       outcome: "ask",
       request: {
@@ -85,6 +91,7 @@ export function judgeDesktopAction(
         body: input.body,
         details: input.details,
         partial: input.partial,
+        ...(sessionApp ? { desktopSession: { app: sessionApp, scope: "actions" as const } } : {}),
         noAlways: true,
         oneTimeReason: "desktop-action",
       },
@@ -193,6 +200,7 @@ export interface CapturedScreenshotResult {
   bounds?: WindowBounds;
   imageWidth?: number;
   imageHeight?: number;
+  timingsMs?: CaptureTimingBreakdown;
 }
 
 export interface DesktopToolDeps {
@@ -202,6 +210,8 @@ export interface DesktopToolDeps {
   isObserving?: () => boolean;
   /** One redacted capture of a window (or frontmost window during observation), or null/error when unavailable. */
   captureRedacted: (maxSide: number, target?: WindowCaptureTarget) => Promise<RedactedCaptureOutcome>;
+  /** Short bounded UI settle delay before taking an automatic post-action screenshot (default 120 ms). */
+  postActionSettleMs?: number;
 }
 
 export const defaultToolDeps: DesktopToolDeps = {
@@ -280,7 +290,9 @@ export async function captureRedactedWindow(
       "A redacted native capture is not available right now, so no screenshot was taken.",
     );
   }
+  const captureStart = performance.now();
   const raw = await deps.captureRedacted(1600, expected ? { windowId: expected.windowId, app: expected.app, bundleId: expected.bundleId } : undefined);
+  const captureMs = performance.now() - captureStart;
   if (!raw) {
     throw new RedactedCaptureError(
       "UNAVAILABLE",
@@ -309,11 +321,14 @@ export async function captureRedactedWindow(
       expected.bundleId && capture.bundleId
         ? expected.bundleId.toLowerCase() === capture.bundleId.toLowerCase()
         : normalizeAppName(app) === normalizeAppName(expected.app);
-    const sameWindow = !expected.windowId || !capture.windowId || capture.windowId === expected.windowId;
+    const normWinId = (id: string) => id.trim().replace(/^w-/, "");
+    const sameWindow = !expected.windowId || !capture.windowId || normWinId(capture.windowId) === normWinId(expected.windowId);
     if (!sameApp || !sameWindow) {
       throw new RedactedCaptureError(
         "WINDOW_MISMATCH",
-        `${cleanText(app, 60)} was captured instead of ${cleanText(expected.app, 60)}, so the screenshot was discarded.`,
+        sameApp
+          ? `A different ${cleanText(app, 60)} window was captured instead of the requested window, so the screenshot was discarded.`
+          : `${cleanText(app, 60)} was captured instead of ${cleanText(expected.app, 60)}, so the screenshot was discarded.`,
       );
     }
   }
@@ -326,6 +341,19 @@ export async function captureRedactedWindow(
       `${cleanText(app, 60)} has not been approved for reading in this chat, so the screenshot was discarded. Inspect it with desktop_snapshot (app or window_id) first so they can be asked.`,
     );
   }
+  recordDesktopStepTiming({
+    tool: "desktop_capture",
+    outcome: "ok",
+    screenshotAttached: true,
+    durations: {
+      captureMs,
+      captureShareableMs: capture.timingsMs?.shareableMs,
+      capturePreScanMs: capture.timingsMs?.preScanMs,
+      captureImageMs: capture.timingsMs?.captureMs,
+      capturePostScanMs: capture.timingsMs?.postScanMs,
+      captureEncodeMs: capture.timingsMs?.encodeMs,
+    },
+  });
   return {
     image: { data: capture.jpegBase64, mimeType: "image/jpeg" },
     app,
@@ -334,7 +362,65 @@ export async function captureRedactedWindow(
     bounds: capture.bounds ?? expected?.bounds,
     imageWidth: capture.imageWidth,
     imageHeight: capture.imageHeight,
+    ...(capture.timingsMs ? { timingsMs: capture.timingsMs } : {}),
   };
+}
+
+const DEFAULT_POST_ACTION_SETTLE_MS = 120;
+
+/**
+ * Attaches one redacted post-action screenshot to a successful desktop mutation result (Phase 1).
+ * Uses strictly the redacted native path (never falls back to unredacted capture), requires read or
+ * Full Control consent, and reports clearly when omitted.
+ */
+export async function attachPostActionScreenshot(
+  sessions: DesktopSessionManager,
+  deps: DesktopToolDeps,
+  chatId: string,
+  settings: FastForwardSettings,
+  target: DesktopTarget,
+  outcome: { text: string; summary: string; isError?: boolean },
+  signal?: AbortSignal,
+): Promise<{ text: string; summary: string; isError?: boolean; images?: ToolImageBlock[] }> {
+  if (outcome.isError) return outcome;
+  const hasConsent =
+    (sessions.hasReadConsent?.(chatId, target.app, target.bundleId) ?? false) ||
+    (settings.computerUseAccess === "full-control" && (sessions.hasFullControlConsent?.(chatId) ?? false));
+  if (!hasConsent) {
+    return {
+      ...outcome,
+      text: `${outcome.text}\n\n[Post-action screenshot omitted: no read consent for ${cleanText(target.app, 60)}.]`,
+    };
+  }
+  if (needsUnredactedCapture(undefined, settings, deps)) {
+    return {
+      ...outcome,
+      text: `${outcome.text}\n\n[Post-action screenshot omitted: redacted capture is unavailable.]`,
+    };
+  }
+  const settleMs = Math.max(0, Math.min(500, Math.round(deps.postActionSettleMs ?? DEFAULT_POST_ACTION_SETTLE_MS)));
+  if (settleMs > 0) {
+    try {
+      await sleepAbortable(settleMs, signal);
+    } catch {
+      return outcome;
+    }
+  }
+  if (signal?.aborted) return outcome;
+  try {
+    const shot = await captureRedactedWindow(sessions, deps, chatId, settings, target);
+    return {
+      ...outcome,
+      text: `${outcome.text}\n\n${formatScreenshotSummary({ ...shot, redacted: true })}`,
+      images: [shot.image],
+    };
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : "redacted capture is unavailable.";
+    return {
+      ...outcome,
+      text: `${outcome.text}\n\n[Post-action screenshot omitted: ${reason}]`,
+    };
+  }
 }
 
 /** Backwards-compatible wrapper used by desktop_snapshot(include_screenshot) and frontmost redacted captures. */
@@ -389,4 +475,70 @@ export function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> 
 
 export function textArg(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+/**
+ * Formats a broker-issued commit-gate challenge into an approval card input using ONLY
+ * broker-verified metadata (never model-supplied labels).
+ */
+export function buildCommitGateApproval(
+  challenge: CommitGateChallenge,
+  locale?: string,
+): DesktopCommitApprovalInput {
+  const t = translator(locale);
+  const app = cleanText(challenge.app, 60);
+  const label = challenge.targetLabel ? cleanText(challenge.targetLabel, 60) : "";
+  const title =
+    label && (challenge.reasonCode === "destructive_label" || challenge.reasonCode === "unlabeled_button")
+      ? t("plugin.desktop.commitConfirmButton", { label, app })
+      : t("plugin.desktop.commitConfirmTitle", { action: challenge.verb, app });
+
+  let reasonText: string;
+  switch (challenge.reasonCode) {
+    case "destructive_label":
+      reasonText = t("plugin.desktop.commitReasonDestructive", { phrase: challenge.matchedPhrase ?? label });
+      break;
+    case "unlabeled_button":
+      reasonText = t("plugin.desktop.commitReasonUnlabeled");
+      break;
+    case "commit_key":
+      reasonText = t("plugin.desktop.commitReasonKey", { app });
+      break;
+    case "commit_newline":
+      reasonText = t("plugin.desktop.commitReasonNewline", { app });
+      break;
+    case "coordinate_uninspected":
+      reasonText = t("plugin.desktop.commitReasonCoordinate");
+      break;
+    case "inspection_failed":
+      reasonText = t("plugin.desktop.commitReasonInspectFailed");
+      break;
+  }
+
+  const fields: DesktopCommitApprovalInput["fields"] = [
+    { label: t("plugin.desktop.app"), value: app, source: "server" },
+    ...(challenge.windowTitle ? [{ label: t("plugin.desktop.window"), value: cleanText(challenge.windowTitle, 100), source: "server" as const }] : []),
+    ...(label ? [{ label: t("plugin.desktop.target"), value: challenge.elementRole ? `${label} (${challenge.elementRole})` : label, source: "server" as const }] : []),
+    { label: t("plugin.desktop.action"), value: challenge.verb, source: "server" },
+    { label: t("plugin.desktop.safetyCheck"), value: reasonText, source: "server" },
+  ];
+
+  return {
+    kind: challenge.actionKind,
+    title,
+    fields,
+    expiresAt: challenge.expiresAt,
+    ...(app ? { desktopSession: { app, scope: "commit-gate" as const } } : {}),
+  };
+}
+
+/** Creates a commit-gate confirmation handler routed through RunSession's single approval producer. */
+export function makeCommitConfirmer(
+  ctx: ToolContext,
+  locale?: string,
+  signal?: AbortSignal,
+): ((challenge: CommitGateChallenge) => Promise<{ approved: true; allowSession?: boolean } | { approved: false; reason: string }>) | undefined {
+  const requestApproval = ctx.requestDesktopCommitApproval;
+  if (!requestApproval) return undefined;
+  return (challenge) => requestApproval(buildCommitGateApproval(challenge, locale), signal);
 }

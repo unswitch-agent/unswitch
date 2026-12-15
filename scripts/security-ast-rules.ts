@@ -96,6 +96,7 @@ const VALID_ONE_TIME_REASONS = new Set<string>(Object.keys(ONE_TIME_ONLY_REASONS
 // Source-specific exceptions cannot be borrowed by unrelated connectors.
 const REASON_SOURCES: Partial<Record<OneTimeOnlyReason, string>> = {
   "desktop-action": "desktop",
+  "desktop-commit-action": "desktop",
   "memory-mutation": "memory",
   "schedule-mutation": "schedules",
   "today-goal": "today",

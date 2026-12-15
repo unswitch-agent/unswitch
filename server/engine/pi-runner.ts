@@ -11,7 +11,8 @@ import { hasDesktopFullControlConsent } from "../connectors/health-consent.ts";
 import { notifyPluginsConnectionReady } from "../core/plugins.ts";
 import type { TurnRequest, TurnResult, TurnRunnerContext } from "../core/providers.ts";
 import { modelToolResult, resolveArchiveToolSource } from "./model-tool-result.ts";
-import { compactTranscriptIfNeeded } from "./compaction.ts";
+import { compactTranscriptIfNeeded, evictMidTurnToolImages } from "./compaction.ts";
+import { recordDesktopModelTiming } from "../desktop/telemetry.ts";
 import { ARCHIVE_THRESHOLD_CHARS, archiveToolOutput } from "./context-archive.ts";
 import { turnPrompt } from "./prompt.ts";
 import { classifyFailure, ensureSignedIn, signInRefused } from "./renewal.ts";
@@ -40,6 +41,8 @@ export interface PiRunnerDeps {
 export const MAX_TRANSIENT_STREAM_RETRIES = 2;
 
 const MAX_GENERATE_STEPS = 40;
+const FULL_CONTROL_MAX_GENERATE_STEPS = 160;
+const FULL_CONTROL_MAX_TURN_MS = 10 * 60_000;
 const MAX_CONSECUTIVE_TOOL_ERRORS = 12;
 const MAX_CONSECUTIVE_IDENTICAL_TOOL_ERRORS = 4;
 const IDENTICAL_ERROR_HINT_THRESHOLD = 3;
@@ -139,6 +142,9 @@ export async function runPiTurn(
       let busy = false;
       let generated = false;
       let generateSteps = 0;
+      const turnStartedAt = Date.now();
+      let desktopActive = hasDesktopFullControlConsent(chatId);
+      let pendingDisclosureMs: number | undefined;
       let consecutiveToolErrors = 0;
       let consecutiveIdenticalErrors = 0;
       let lastIdenticalErrorSig = "";
@@ -189,8 +195,13 @@ export async function runPiTurn(
           }
           case "generate": {
             if (calls.size || completed.size || (generated && transcript.at(-1)?.role === "assistant")) throw protocolError();
-            if (++generateSteps > MAX_GENERATE_STEPS) {
+            const fullControl = hasDesktopFullControlConsent(chatId);
+            const maxGenerateSteps = fullControl ? FULL_CONTROL_MAX_GENERATE_STEPS : MAX_GENERATE_STEPS;
+            if (++generateSteps > maxGenerateSteps) {
               throw new Error("This turn reached the maximum number of model steps.");
+            }
+            if (fullControl && Date.now() - turnStartedAt - session.totalUserWaitMs > FULL_CONTROL_MAX_TURN_MS) {
+              throw new Error("This turn reached the time limit for Full Control.");
             }
             busy = true;
             generated = true;
@@ -198,8 +209,13 @@ export async function runPiTurn(
             // Routing, model options, history and tool declarations all originate here.
             // The worker has no input slot for a URL, headers, account, or a new user message.
             const context = contextFor(transcript);
+            let disclosureMs = pendingDisclosureMs;
+            pendingDisclosureMs = undefined;
             if (reviewedNext !== session.modelTransferBinding(context)) {
+              const discWaitBefore = session.totalUserWaitMs;
+              const discStart = performance.now();
               const blocked = await session.reviewModelDisclosure(context, cancel.signal);
+              disclosureMs = Math.max(0, performance.now() - discStart - (session.totalUserWaitMs - discWaitBefore));
               if (blocked) throw new Error(blocked);
             }
             reviewedNext = undefined;
@@ -214,9 +230,13 @@ export async function runPiTurn(
             };
             const delayForAttempt = deps.retryDelayMs ?? ((attempt: number) => 750 * 2 ** attempt);
             let message!: Awaited<ReturnType<ReturnType<Models["streamSimple"]>["result"]>>;
+            let modelStart = performance.now();
+            let modelTtftMs: number | undefined;
             for (let attempt = 0; ; attempt++) {
               cancel.signal.throwIfAborted();
               let emittedText = false;
+              modelStart = performance.now();
+              modelTtftMs = undefined;
               message = await withProviderDispatch(verifyDestinationAndBinding, cancel.signal, async () => {
                 verifyDestinationAndBinding();
                 const stream = await streamFn(model, context, {
@@ -229,6 +249,7 @@ export async function runPiTurn(
                 session.endText();
                 for await (const event of stream) {
                   cancel.signal.throwIfAborted();
+                  if (modelTtftMs === undefined) modelTtftMs = Math.max(0, performance.now() - modelStart);
                   if (event.type === "text_delta" && event.delta) {
                     emittedText = true;
                     session.textDelta(event.delta);
@@ -256,6 +277,14 @@ export async function runPiTurn(
                 continue;
               }
               break;
+            }
+            if (desktopActive || fullControl) {
+              recordDesktopModelTiming({
+                outcome: message.stopReason === "error" ? "error" : "ok",
+                disclosureMs,
+                modelTtftMs,
+                modelTotalMs: Math.max(0, performance.now() - modelStart),
+              });
             }
             if (message.stopReason === "error") {
               const replyWithDiag = message as {
@@ -304,6 +333,7 @@ export async function runPiTurn(
             calls.delete(call.id);
             busy = true;
             const spec = session.specs.get(call.name);
+            if (call.name.startsWith("desktop_") || spec?.app === "desktop") desktopActive = true;
             const callId = randomUUID();
             let result: Awaited<ReturnType<RunSession["callTool"]>>;
             let validatedArgs: unknown;
@@ -351,7 +381,10 @@ export async function runPiTurn(
             const { content, isError } = await modelToolResult(session, call.name, modelInputResult, cancel.signal, async (outgoing, meta) => {
               contextReviewed = true;
               const context = contextFor([...transcript, { ...base, ...outgoing }]);
+              const discWaitBefore = session.totalUserWaitMs;
+              const discStart = performance.now();
               const blocked = await session.reviewModelDisclosure(context, cancel.signal, Boolean(modelInputResult.images?.length), meta.categories, undefined, meta.unknownCategory, call.name);
+              pendingDisclosureMs = Math.max(0, performance.now() - discStart - (session.totalUserWaitMs - discWaitBefore));
               if (!blocked) {
                 reviewedNext = session.modelTransferBinding(context);
                 session.recordSentTurnMessages(context.messages);
@@ -360,7 +393,10 @@ export async function runPiTurn(
             });
             if (!contextReviewed && call.name.startsWith("desktop_") && hasDesktopFullControlConsent(chatId)) {
               const context = contextFor([...transcript, { ...base, content, isError }]);
+              const discWaitBefore = session.totalUserWaitMs;
+              const discStart = performance.now();
               const blocked = await session.reviewModelDisclosure(context, cancel.signal, false, undefined, undefined, false, call.name);
+              pendingDisclosureMs = Math.max(0, performance.now() - discStart - (session.totalUserWaitMs - discWaitBefore));
               if (blocked) throw new Error(blocked);
               reviewedNext = session.modelTransferBinding(context);
               session.recordSentTurnMessages(context.messages);
@@ -386,6 +422,15 @@ export async function runPiTurn(
               session.recordSharedToolText(callId);
             }
             transcript.push({ ...base, content, isError });
+            if (content.some((block) => block.type === "image")) {
+              const evicted = evictMidTurnToolImages(transcript, {
+                onEvicted: (previous, next) => session.recordEvictedDesktopToolResult(previous, next),
+              });
+              if (evicted.evictedCount > 0) {
+                transcript = evicted.messages;
+                reviewedNext = undefined;
+              }
+            }
             completed.add(call.id);
             const toolsAdded = session.syncReadyApps(readyApps, (app) => notifyPluginsConnectionReady(chatId, app));
             if (toolsAdded) await ctx.refreshTools();

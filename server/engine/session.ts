@@ -14,6 +14,8 @@ import { bindChatProject, effectiveChatModel, modelSelectionKey, chatModelSource
 import { withProviderDispatch, getBrokerClient } from "../broker/client.ts";
 import type { Exposure } from "../../shared/disclosure.ts";
 import { createHash } from "node:crypto";
+import { recordDesktopStepTiming } from "../desktop/telemetry.ts";
+import { STALE_TOOL_IMAGE_NOTE } from "./compaction.ts";
 import { assessDisclosure, applyDisclosureReview, type StagedWebReview } from "../disclosure/policy.ts";
 import { resolveSingleUntrustedTarget, restrictDisclosureTrust } from "../disclosure/targets.ts";
 import { deterministicDisclosureCheck, extractHighSignalTokens } from "../disclosure/precheck.ts";
@@ -58,7 +60,7 @@ import type {
   TextPart,
 } from "../../shared/types.ts";
 import { extensionEnrollment, getPlugin, hasActiveExtension, lookupDisclosureGranted, setLookupDisclosure, notifyPluginsToolStart, notifyPluginsUserPromptWaiting } from "../core/plugins.ts";
-import type { ApprovalRequest, ConnectorTransfer, ReadDisclosureRequest, InspectedResponse, Review, ToolContext, ToolImageBlock, ToolOutcome, ToolSpec } from "../core/tools.ts";
+import type { ApprovalRequest, ConnectorTransfer, DesktopCommitApprovalInput, ReadDisclosureRequest, InspectedResponse, Review, ToolContext, ToolImageBlock, ToolOutcome, ToolSpec } from "../core/tools.ts";
 import { clearReviewPayload, emit, findChat, generation, isResetting, newId, save, touchChat, user, type UserState } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
 
@@ -205,6 +207,8 @@ export interface RunSessionOptions {
   attachmentEvidence?: { text?: string; opaque: boolean };
   /** True when the caller is about to extract current-turn PDF attachments asynchronously before the turn runs. */
   deferredAttachments?: boolean;
+  /** Server-internal prompt content override (used by voice barge-in redirection to pass completed-step context while displaying clean spoken text). */
+  promptContentOverride?: string;
 }
 
 /**
@@ -278,6 +282,11 @@ export class RunSession {
   private readonly todayRunId?: string;
   private readonly initialTodayAccess?: string;
   private promptMemories: { note: Memory; revision: number }[] = [];
+  private userWaitMs = 0;
+
+  get totalUserWaitMs(): number {
+    return this.userWaitMs;
+  }
 
   constructor(
     readonly userId: string,
@@ -525,6 +534,57 @@ export class RunSession {
     for (const msg of messages) {
       if (!msg || typeof msg !== "object") continue;
       this.sentTurnMessages.set(this.callDigest("turn-sent", msg), this.sentTurnBinding(msg));
+    }
+  }
+
+  /**
+   * Preserves verified desktop disclosure receipts and live sent-turn bindings when older
+   * tool screenshots are replaced with text eviction placeholders mid-turn.
+   */
+  recordEvictedDesktopToolResult(previous: unknown, next: unknown): void {
+    if (!previous || typeof previous !== "object" || !next || typeof next !== "object") return;
+    const prev = previous as Record<string, unknown>;
+    const updated = next as Record<string, unknown>;
+    if (
+      prev.role !== "toolResult" ||
+      updated.role !== "toolResult" ||
+      typeof prev.toolName !== "string" ||
+      prev.toolName !== updated.toolName ||
+      typeof prev.toolCallId !== "string" ||
+      prev.toolCallId !== updated.toolCallId ||
+      !Array.isArray(prev.content) ||
+      !Array.isArray(updated.content) ||
+      prev.content.length !== updated.content.length ||
+      prev.isError !== updated.isError
+    ) {
+      return;
+    }
+    for (let i = 0; i < prev.content.length; i++) {
+      const a = prev.content[i] as { type?: unknown; text?: unknown } | undefined;
+      const b = updated.content[i] as { type?: unknown; text?: unknown } | undefined;
+      if (!a || !b) return;
+      if (a.type === "image" && b.type === "text" && b.text === STALE_TOOL_IMAGE_NOTE) continue;
+      if (JSON.stringify(a) !== JSON.stringify(b)) return;
+    }
+    if (prev.toolName.startsWith("desktop_")) {
+      const receipt = this.desktopResults.get(prev.toolCallId);
+      const grant = this.desktopGrant();
+      if (
+        receipt &&
+        grant &&
+        receipt.grant === grant &&
+        receipt.digest === this.callDigest(prev.toolName, [prev.content, prev.isError])
+      ) {
+        this.desktopResults.set(prev.toolCallId, {
+          digest: this.callDigest(prev.toolName, [updated.content, updated.isError]),
+          grant,
+        });
+      }
+    }
+    const prevSentKey = this.callDigest("turn-sent", previous);
+    const prevSentBinding = this.sentTurnBinding(previous);
+    if (this.sentTurnMessages.get(prevSentKey) === prevSentBinding) {
+      this.sentTurnMessages.set(this.callDigest("turn-sent", next), this.sentTurnBinding(next));
     }
   }
 
@@ -866,6 +926,7 @@ export class RunSession {
     return new Promise((resolve) => {
       let expiryTimer: ReturnType<typeof setTimeout> | undefined;
       let added = false;
+      const waitStarted = performance.now();
       const onAbort = () => done(null);
       const done = (decision: DecisionBody | null) => {
         if (expiryTimer) {
@@ -874,6 +935,9 @@ export class RunSession {
         }
         signal?.removeEventListener("abort", onAbort);
         const existed = this.waiters.delete(partId);
+        if (added && existed) {
+          this.userWaitMs += Math.max(0, performance.now() - waitStarted);
+        }
         if (added && existed && this.waiters.size === 0) {
           notifyPluginsUserPromptWaiting(this.chatId, false, decision?.decision === "approve");
         }
@@ -1761,7 +1825,7 @@ export class RunSession {
     return message;
   }
 
-  private async ask(callId: string, spec: Pick<ToolSpec, "app" | "name" | "pluginId" | "onAlways" | "onApprove" | "targetIdentity">, args: unknown, review: Extract<Review, { outcome: "ask" }> | ReadReview, signal?: AbortSignal, context = this.ctx, staged?: StagedWebReview & { id: string; details: string; expires?: number }, modelGrant?: ModelDisclosureCategory[] | "sensitive", approvedReads?: string, checkDisclosure?: () => void, acceptBrowserGrant?: (grant: BrowserSessionGrant) => void): Promise<string | null> {
+  private async ask(callId: string, spec: Pick<ToolSpec, "app" | "name" | "pluginId" | "onAlways" | "onApprove" | "targetIdentity">, args: unknown, review: Extract<Review, { outcome: "ask" }> | ReadReview, signal?: AbortSignal, context = this.ctx, staged?: StagedWebReview & { id: string; details: string; expires?: number }, modelGrant?: ModelDisclosureCategory[] | "sensitive", approvedReads?: string, checkDisclosure?: () => void, acceptBrowserGrant?: (grant: BrowserSessionGrant) => void, onDesktopSessionApproved?: () => void): Promise<string | null> {
     if (this.stopped || signal?.aborted) return "Stopped.";
     const { userId, chat } = this;
     const { request } = review;
@@ -1841,6 +1905,7 @@ export class RunSession {
     });
     const browserSession = !this.scheduled && acceptBrowserGrant &&
       ["browser_open", "browser_click", "browser_type", "browser_press"].includes(spec.name) ? request.browserSession : undefined;
+    const desktopSession = !this.scheduled && resolvedApp === "desktop" ? request.desktopSession : undefined;
     const offerChatTyping = spec.name === "browser_type" && spec.pluginId === resolvedApp &&
       canAllowBrowserChatTyping(resolvedApp, rememberOffer, browserSession);
     const rawAccount = request.account ?? shown?.account;
@@ -1889,6 +1954,7 @@ export class RunSession {
         ? { folderScope: rememberOffer.path, ...(rememberOffer.scheduled ? { folderScopeScheduled: true } : {}) }
         : {}),
       ...(browserSession ? { browserSession } : {}),
+      ...(desktopSession ? { desktopSession } : {}),
       ...(offerChatTyping ? { browserChatTyping: true } : {}),
       ...(this.scheduled ? { scheduled: true } : {}),
       ...consent,
@@ -1946,13 +2012,14 @@ export class RunSession {
       // The broker checks the same commitment independently before dispatch.
       // Never record a mismatched or stale confirmation as an approved action.
       if (signed && (!signedHash || decision.displayedHash !== signedHash || signed.expires <= Date.now() ||
-          decision.always || decision.webPermissionKind || decision.browserSession || decision.browserChatTyping)) {
+          decision.always || decision.webPermissionKind || decision.browserSession || decision.browserChatTyping || decision.desktopSession)) {
         card.status = "expired";
         this.updatePart(this.current, card);
         return stopInvalidConfirmation();
       }
       const remember = decision.always === true && consent.canAlways && decision.via === "click";
       const rememberTyping = offerChatTyping && decision.browserChatTyping === true && decision.via === "click";
+      const rememberDesktopSession = Boolean(desktopSession && decision.desktopSession === true && decision.via === "click");
       let savedConsent = false;
       try {
         checkDisclosure?.();
@@ -2012,7 +2079,17 @@ export class RunSession {
             ...(decision.rememberBrowserResources && decision.browserSession.resources && canRememberBrowserResources(card) ?
               { rememberResources: true } : {}) });
         }
-        spec.onApprove?.(args ?? {}, context);
+        if (rememberDesktopSession) {
+          card.savedDesktopSession = true;
+          onDesktopSessionApproved?.();
+        }
+        const approveCtx = rememberDesktopSession
+          ? (Object.defineProperties({}, {
+              ...Object.getOwnPropertyDescriptors(context),
+              desktopSessionApproved: { value: true, enumerable: true, configurable: true },
+            }) as ToolContext)
+          : context;
+        spec.onApprove?.(args ?? {}, approveCtx);
         // The box is honoured only where it was offered, whatever the browser sent.
         // Permanent grants require an explicit on-screen click (`via: "click"`), never voice or omitted `via`.
         if ((remember || rememberTyping) && rememberOffer) {
@@ -2334,6 +2411,52 @@ export class RunSession {
       if (reviewed.policy !== this.providerPolicyBinding(spec, args, context)) throw new Error("Connector permission or account changed. Review the action again.");
       if (reviewed.browserGrant) context = { ...context, browserGrant: reviewed.browserGrant };
       if (reviewed.egressPermit) context = { ...context, egressPermit: reviewed.egressPermit };
+      if (spec.app === "desktop") {
+        const stepCtx = context;
+        context = Object.defineProperties({}, {
+          ...Object.getOwnPropertyDescriptors(context),
+          requestDesktopCommitApproval: {
+            value: async (input: DesktopCommitApprovalInput, reqSignal?: AbortSignal) => {
+              const askSignal = reqSignal ?? signal;
+              let allowSession = false;
+              const blocked = await this.ask(
+                callId,
+                spec,
+                args,
+                {
+                  outcome: "ask",
+                  request: {
+                    app: "desktop",
+                    kind: input.kind,
+                    title: input.title,
+                    fields: input.fields,
+                    ...(input.body !== undefined ? { body: input.body } : {}),
+                    ...(input.details !== undefined ? { details: input.details } : {}),
+                    ...(input.desktopSession ? { desktopSession: input.desktopSession } : {}),
+                    noAlways: true,
+                    oneTimeReason: "desktop-commit-action",
+                  },
+                },
+                askSignal,
+                stepCtx,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                () => {
+                  allowSession = true;
+                },
+              );
+              if (blocked) return { approved: false as const, reason: blocked };
+              this.setStep(callId, { status: "running" });
+              return { approved: true as const, ...(allowSession ? { allowSession: true } : {}) };
+            },
+            enumerable: true,
+            configurable: true,
+          },
+        }) as ToolContext;
+      }
       if (reviewed.folder) reviewedFolder(this.userId, reviewed.folder, this.scheduled);
       if (spec.review) {
         const action = spec.review(args ?? {}, context);
@@ -2494,10 +2617,29 @@ export class RunSession {
   ): Promise<ToolResultInfo> {
     if (this.stopped || signal?.aborted) return { isError: true, localRefusal: true, text: "Stopped." };
     this.toolStarted(callId, toolName, args);
-    const blocked = await this.gate(callId, toolName, args, signal);
     const spec = this.adapterCalls.get(callId) ?? this.specs.get(toolName);
+    const isDesktop = spec?.app === "desktop" || toolName.startsWith("desktop_");
+    const reviewWaitBefore = this.userWaitMs;
+    const reviewStart = isDesktop ? performance.now() : 0;
+    const blocked = await this.gate(callId, toolName, args, signal);
+    const reviewMs = isDesktop ? Math.max(0, performance.now() - reviewStart - (this.userWaitMs - reviewWaitBefore)) : undefined;
     const grant = spec?.app === "desktop" && spec.pluginId && getPlugin(spec.pluginId)?.manifest.desktopModelGrant ? this.desktopGrant() : undefined;
+    const execWaitBefore = this.userWaitMs;
+    const execStart = isDesktop ? performance.now() : 0;
     const result: ToolResultInfo = blocked ? { isError: true, localRefusal: true, text: blocked } : await this.execute(callId, toolName, args, signal);
+    if (isDesktop) {
+      const dispatchMs = blocked ? 0 : Math.max(0, performance.now() - execStart - (this.userWaitMs - execWaitBefore));
+      recordDesktopStepTiming({
+        tool: toolName,
+        outcome: blocked ? "refused" : result.isError ? "error" : "ok",
+        screenshotAttached: Boolean(result.images?.length),
+        durations: {
+          reviewMs,
+          dispatchMs,
+          totalMs: (reviewMs ?? 0) + dispatchMs,
+        },
+      });
+    }
     if (grant && grant === this.desktopGrant() && this.desktopResults.size < MAX_PRIVATE_IDENTIFIERS) {
       this.desktopResults.set(modelCallId, { digest: this.callDigest(toolName, [modelResultContent(result), result.isError]), grant });
     }
@@ -2523,6 +2665,8 @@ export class RunSession {
     const card = this.current.parts?.find(p => p.id === body.partId);
     if (body.browserChatTyping !== undefined && (body.browserChatTyping !== true || body.decision !== "approve" ||
         body.via !== "click" || card?.type !== "approval" || !card.browserChatTyping)) return false;
+    if (body.desktopSession !== undefined && (body.desktopSession !== true || body.decision !== "approve" ||
+        body.via !== "click" || card?.type !== "approval" || !card.desktopSession)) return false;
     if (body.rememberBrowserResources !== undefined && (body.rememberBrowserResources !== true || !body.browserSession?.resources ||
         card?.type !== "approval" || !canRememberBrowserResources(card))) return false;
     if (body.browserSession !== undefined) {

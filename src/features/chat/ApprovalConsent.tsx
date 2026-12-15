@@ -99,7 +99,8 @@ export function ApprovalConsent({ approval, today = false }: { approval: Approva
   const name = useApp(s => s.connections.find(c => c.app === owner)?.name ?? s.plugins.find(p => p.id === owner)?.name);
   const receipt = part?.status === "approved";
   const chatTyping = receipt && part.app === "browser" && part.savedBrowserChatTyping;
-  if (receipt && !chatTyping && part.savedConsent === undefined) return null; // Older receipts did not record this distinction.
+  const desktopSession = receipt && part.app === "desktop" && part.savedDesktopSession;
+  if (receipt && !chatTyping && !desktopSession && part.savedConsent === undefined) return null; // Older receipts did not record this distinction.
   const reason = approval.oneTimeReason;
   const scheduled = !today && (!part || part.scheduled);
   // A plain Yes can grant access to this chat while leaving the permanent setting untouched.
@@ -113,6 +114,8 @@ export function ApprovalConsent({ approval, today = false }: { approval: Approva
   let text: string;
   if (chatTyping) {
     text = t(part.savedConsent ? "browser.chatTyping.savedBoth" : "browser.chatTyping.saved");
+  } else if (desktopSession) {
+    text = t("desktop.session.saved", { app: part.desktopSession?.app || t("parts.approval.thisApp") });
   } else if (receipt) {
     const chatOnly = part.savedConsent ? offer && CONSENT_REGISTRY[offer.kind].scope === "chat" : part.readDuration === "chat";
     text = t(chatOnly ? "parts.permission.chat" : part.savedConsent ? "parts.permission.saved" : "parts.permission.unsaved");
@@ -132,7 +135,7 @@ export function ApprovalConsent({ approval, today = false }: { approval: Approva
 
   return (
     <div className="min-w-0 text-xs leading-relaxed text-ink-2 [overflow-wrap:anywhere]"
-      data-approval-consent={chatTyping ? "browser-typing-chat" : offer?.kind ?? reason ?? "once"}
+      data-approval-consent={chatTyping ? "browser-typing-chat" : desktopSession ? "desktop-session" : offer?.kind ?? reason ?? "once"}
       data-approval-owner={chatTyping ? consentControlId("browser-typing-chat")
         : chatRead ? consentControlId(health ? "health-chat" : "account-read-chat") : offer && offerControlId(offer)}>
       <p>{text}{scheduled && !receipt && <> {t("parts.permission.schedule")}</>}</p>

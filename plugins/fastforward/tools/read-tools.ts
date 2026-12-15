@@ -21,6 +21,8 @@ function findFlagFieldsError(args: Record<string, unknown>): string | null {
     [textArg(args.role), "Role"],
     [textArg(args.name), "Name"],
     [textArg(args.text), "Text"],
+    [textArg(args.value), "Value"],
+    [textArg(args.native_id), "Native ID"],
     [textArg(args.root), "Root ref"],
   ]);
 }
@@ -195,9 +197,11 @@ export function buildDesktopReadTools(rt: DesktopToolRuntime): ToolSpec[] {
       parameters: obj({
         app: opt(str({ description: "App name to search (recommended)." })),
         window_id: opt(str({ description: "Optional window_id from desktop_list_windows." })),
-        role: opt(str({ description: "Optional Accessibility role (for example: button, textfield, link, menuitem)." })),
+        role: opt(str({ description: "Optional Accessibility role (for example: button, textfield, link, menuitem, cell)." })),
         name: opt(str({ description: "Optional visible label or accessible name." })),
         text: opt(str({ description: "Optional visible text substring." })),
+        value: opt(str({ description: "Optional current element value to match." })),
+        native_id: opt(str({ description: 'Optional native automation ID or spreadsheet cell address (e.g. "B7" with role: "cell").' })),
         surface: opt(
           oneOf([...ALLOWED_SURFACES_LIST], {
             description: "Optional overlay surface (menu, menubar, sheet, popover, alert).",
@@ -218,25 +222,41 @@ export function buildDesktopReadTools(rt: DesktopToolRuntime): ToolSpec[] {
         const role = textArg(args.role);
         const name = textArg(args.name);
         const text = textArg(args.text);
+        const value = textArg(args.value);
+        const nativeId = textArg(args.native_id);
         const surface = textArg(args.surface);
         const root = textArg(args.root);
         const flagErr = findFlagFieldsError(args);
         if (flagErr) throw new Error(flagErr);
         const target = await authorizeRead(ctx.chatId, s, args, signal);
         // The scope is the harness's own target, never a model-supplied id or label.
-        const cli = ["find", ...(target.windowId ? ["--window-id", target.windowId] : ["--app", target.app])];
+        const cli = [
+          "find",
+          "--timeout-ms",
+          "10000",
+          "--limit",
+          "50",
+          ...(root ? ["--root", root] : target.windowId ? ["--window-id", target.windowId] : ["--app", target.app]),
+        ];
         if (role) cli.push("--role", role);
         if (name) cli.push("--name", name);
         if (text) cli.push("--text", text);
-        if (surface) cli.push("--surface", surface);
-        if (root) cli.push("--root", root);
+        if (value) cli.push("--value", value);
+        if (nativeId) cli.push("--native-id", nativeId);
+        if (surface && !root) cli.push("--surface", surface);
         if (args.exact === true) cli.push("--exact");
         const res = await sessions.run(ctx.chatId, cli, {
-          timeoutMs: 10_000,
+          timeoutMs: 14_000,
           signal,
           activityLabel: `Searching ${cleanText(target.app, 28)}`,
         });
-        if (!res.ok) throw new Error(res.error?.message ?? "Desktop element search failed.");
+        if (!res.ok) {
+          const hint =
+            res.errorCode === "TIMEOUT"
+              ? " Use desktop_screenshot for large grids/canvases, or narrow with role/root/native_id."
+              : "";
+          throw new Error(`${res.error?.message ?? "Desktop element search failed."}${hint}`);
+        }
         // Refs are stored under what the harness established (app, window id, window title), so the
         // blocked-app and Unswitch-window checks apply when they are later clicked or typed into.
         const confirmed = confirmResultTarget(res.data, target, targetPolicy(s));

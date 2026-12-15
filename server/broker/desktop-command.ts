@@ -24,6 +24,8 @@ export interface DesktopCommand {
   modifiers?: PointerModifier[];
   wheel?: { dx: number; dy: number };
   dragOptions?: { duration?: number; dropDelay?: number; timeoutMs?: number };
+  /** Validated option text for `select <ref> <option>`. */
+  selectOption?: string;
   /** Canonicalized key chord for `press` so the broker forwards `parsed.normalized`, never raw input. */
   normalizedKey?: string;
   /** Validated `--surface` value for `snapshot`/`find`. */
@@ -71,8 +73,28 @@ export function desktopCommand(input: string[], hostPlatform: HostPlatform = det
   }
   const verb = args.shift() ?? "";
   if (args.length > 24) reject();
-  if (["permissions", "version", "list-windows", "list-apps"].includes(verb) && !headed && !args.length)
+  if (["permissions", "version", "list-apps"].includes(verb) && !headed && !args.length)
     return { verb, access: verb.startsWith("list-") ? "inventory" : "status" };
+  if (verb === "list-windows" && !headed) {
+    if (!args.length) return { verb, access: "inventory" };
+    const seen = new Set<string>();
+    let app: string | undefined;
+    let winId: string | undefined;
+    while (args.length) {
+      const key = args.shift()!;
+      if ((key !== "--app" && key !== "--window-id") || seen.has(key)) reject();
+      seen.add(key);
+      const v = args.shift() ?? "";
+      if (!value(v)) reject();
+      if (key === "--app") {
+        if (isBlockedAppName(v)) reject();
+        app = v;
+      } else {
+        winId = v;
+      }
+    }
+    return { verb, access: "inventory", ...(app ? { app } : {}), ...(winId ? { window: winId } : {}) };
+  }
   if (!headed && verb === "session" && (args.join(" ") === "start --name Unswitch --cursor" ||
       (args.length === 2 && args[0] === "end" && /^[a-zA-Z0-9_.:][a-zA-Z0-9_.:-]{0,119}$/.test(args[1] ?? ""))))
     return { verb, access: "session" };
@@ -103,7 +125,10 @@ export function desktopCommand(input: string[], hostPlatform: HostPlatform = det
     const ref = args.shift() ?? "";
     if (!refPattern.test(ref)) reject();
     if (verb === "set-value" || verb === "type") { if (args.length !== 1 || args[0] !== "--stdin") reject(); }
-    else if (verb === "select") { if (args.length !== 1 || !value(args[0])) reject(); }
+    else if (verb === "select") {
+      if (args.length !== 1 || !value(args[0])) reject();
+      return { verb, access: "operate", ref, headed, selectOption: args[0] };
+    }
     else if (verb === "scroll") {
       const amount = args[3] ?? "";
       if (args.length !== 4 || args[0] !== "--direction" || !["up","down","left","right"].includes(args[1] ?? "") ||
@@ -238,7 +263,7 @@ export function desktopCommand(input: string[], hostPlatform: HostPlatform = det
   }
   const filters: Record<string, readonly string[]> = {
     snapshot: ["-i","--compact","--timeout-ms","--skeleton","--root","--surface","--window-id","--app"],
-    find: ["--root","--surface","--role","--name","--text","--exact","--window-id","--app"],
+    find: ["--root","--surface","--role","--name","--text","--value","--native-id","--exact","--timeout-ms","--limit","--window-id","--app"],
     "focus-window": ["--window-id","--app"], screenshot: ["--window-id","--app"],
     wait: ["--app","--element","--text","--predicate","--window"],
   };
@@ -254,6 +279,7 @@ export function desktopCommand(input: string[], hostPlatform: HostPlatform = det
     else if (!value(v)) reject();
     if (key === "--surface" && !ALLOWED_SURFACES.has(v)) reject();
     if (key === "--timeout-ms" && (!/^\d{1,5}$/.test(v) || +v > 15000)) reject();
+    if (key === "--limit" && (!/^\d{1,3}$/.test(v) || +v < 1 || +v > 100)) reject();
     if (key === "--predicate" && v !== "actionable") reject();
     flags.set(key, v);
   }

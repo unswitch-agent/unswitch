@@ -1,5 +1,13 @@
 # Release Notes
 
+## v0.1.6
+
+- **Faster Computer Use & broker commit gate** adds a broker-owned macOS input helper (`unswitch-input`) under its own offline, zero-write Seatbelt profile, up to 25-action single-window non-commit batches (`desktop_act_batch`) with live per-step verification, single-action redacted post-action screenshots, exact `CGWindowID` redaction disambiguation for multi-window apps, and a default-on broker commit gate that pauses before sending, deleting, paying, or publishing.
+- **Session auto-approve for Computer Use** adds a click-only **Auto-approve `<app>` for this session** checkbox on Computer Use approval and commit-gate cards, scoped to that app and chat and cleared immediately on **Esc**, settings changes, or revocation.
+- **Interruptible local Voice Mode** lets you speak while desktop actions are running to pause and say **Stop** (or localized **Parar** / **Спри**) or redirect the assistant mid-run, with a one-tap mute toggle and strict separation so barge-in audio can never approve cards.
+- **Hosted Browser pointer gestures & layout bounds** adds `browser_pointer` coordinate and ref-drag interactions plus optional `includeLayout` viewport bounds on `browser_snapshot` for custom non-ARIA widgets, grids, and canvases.
+- **Installer restart verification** restarts running Unswitch installs cleanly on macOS, Linux, and Windows during updates and verifies the new build and file worker before completing.
+
 ## v0.1.5
 
 - **Workspace recovery on macOS** restores the original encrypted work disk if it becomes unmounted while Unswitch is running. Unswitch checks the disk identity before resuming and preserves active work.

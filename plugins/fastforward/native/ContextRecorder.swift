@@ -26,6 +26,26 @@ final class ContextRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
         let clickPoint: CGPoint?
     }
 
+    /// Numeric-only capture stage timings (zero PII).
+    struct CaptureTimings {
+        let shareableMs: Double
+        let preScanMs: Double
+        let captureMs: Double
+        let postScanMs: Double
+        let encodeMs: Double
+
+        func toDict() -> [String: Double] {
+            func round2(_ v: Double) -> Double { (v * 100).rounded() / 100 }
+            return [
+                "shareableMs": round2(shareableMs),
+                "preScanMs": round2(preScanMs),
+                "captureMs": round2(captureMs),
+                "postScanMs": round2(postScanMs),
+                "encodeMs": round2(encodeMs),
+            ]
+        }
+    }
+
     /// A redacted capture together with the app, window, and dimensions it shows.
     struct RedactedCapture {
         let jpegBase64: String
@@ -36,6 +56,29 @@ final class ContextRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
         let bounds: CGRect?
         let imageWidth: Int
         let imageHeight: Int
+        let timings: CaptureTimings?
+
+        init(
+            jpegBase64: String,
+            app: String,
+            bundleId: String,
+            window: String,
+            windowId: UInt32,
+            bounds: CGRect?,
+            imageWidth: Int,
+            imageHeight: Int,
+            timings: CaptureTimings? = nil
+        ) {
+            self.jpegBase64 = jpegBase64
+            self.app = app
+            self.bundleId = bundleId
+            self.window = window
+            self.windowId = windowId
+            self.bounds = bounds
+            self.imageWidth = imageWidth
+            self.imageHeight = imageHeight
+            self.timings = timings
+        }
 
         func replyPayload(replyId: String) -> [String: Any] {
             var payload: [String: Any] = [
@@ -54,6 +97,9 @@ final class ContextRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
             }
             if let bounds {
                 payload["bounds"] = ["x": bounds.origin.x, "y": bounds.origin.y, "width": bounds.width, "height": bounds.height]
+            }
+            if let timings {
+                payload["timingsMs"] = timings.toDict()
             }
             return payload
         }
@@ -789,7 +835,9 @@ final class ContextRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
                 return
             }
             do {
+                let shareableStart = CFAbsoluteTimeGetCurrent()
                 let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+                let shareableMs = (CFAbsoluteTimeGetCurrent() - shareableStart) * 1000.0
                 let chosen: SCWindow?
                 if let wid = windowID, wid != 0 {
                     chosen = content.windows.first(where: { $0.windowID == wid })
@@ -874,8 +922,20 @@ final class ContextRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
                     return
                 }
 
+                let preScanStart = CFAbsoluteTimeGetCurrent()
                 AXHelper.enableRendererAccessibility(pid: pid, bundleId: bundleId)
-                let scan = AXHelper.collectSecureFieldRects(pid: pid, windowTitle: title, windowFrame: logicalFrame)
+                let scan = AXHelper.collectSecureFieldRects(
+                    pid: pid,
+                    windowID: scWin.windowID,
+                    windowTitle: title,
+                    windowFrame: logicalFrame,
+                    maxNodes: 4000,
+                    maxDuration: 2.0,
+                    maxDepth: 32,
+                    maxChildren: 1000,
+                    messagingTimeout: 0.5
+                )
+                let preScanMs = (CFAbsoluteTimeGetCurrent() - preScanStart) * 1000.0
                 switch scan.coverage {
                 case .complete:
                     break
@@ -907,6 +967,7 @@ final class ContextRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
                 cfg.capturesAudio = false
                 cfg.pixelFormat = kCVPixelFormatType_32BGRA
 
+                let captureStart = CFAbsoluteTimeGetCurrent()
                 let rawImage: CGImage
                 if #available(macOS 14.0, *) {
                     rawImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
@@ -914,12 +975,47 @@ final class ContextRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
                     completion(.error(code: "UNSUPPORTED", message: "On-demand ScreenCaptureKit capture requires macOS 14 or later."))
                     return
                 }
+                let captureMs = (CFAbsoluteTimeGetCurrent() - captureStart) * 1000.0
 
+                // Rule 3 post-capture verification: recheck Secure Input, window identity/bounds/title,
+                // and password-field rects after capture; drop the frame if anything changed.
+                let postScanStart = CFAbsoluteTimeGetCurrent()
                 guard !NativeGuardrails.isSecureInputEnabled() else {
                     completion(.error(code: "SECURE_INPUT", message: "Secure Input became active during capture, so the screenshot was discarded."))
                     return
                 }
+                guard let postState = Self.verifyPostCaptureWindow(
+                    windowID: scWin.windowID,
+                    expectedPid: pid,
+                    expectedFrame: logicalFrame,
+                    expectedTitle: title,
+                    ownPorts: ownPorts
+                ) else {
+                    completion(.error(code: "WINDOW_CHANGED", message: "The target window changed during capture, so the screenshot was discarded."))
+                    return
+                }
+                let postScan = AXHelper.collectSecureFieldRects(
+                    pid: pid,
+                    windowID: scWin.windowID,
+                    windowTitle: postState.title,
+                    windowFrame: postState.frame,
+                    maxNodes: 4000,
+                    maxDuration: 2.0,
+                    maxDepth: 32,
+                    maxChildren: 1000,
+                    messagingTimeout: 0.5
+                )
+                let postScanMs = (CFAbsoluteTimeGetCurrent() - postScanStart) * 1000.0
+                guard postScan.coverage == .complete,
+                      Self.secureRectsUnchanged(before: scan.rects, after: postScan.rects) else {
+                    completion(.error(
+                        code: "SECURE_FIELD_CHANGED",
+                        message: "Password fields changed during capture, so the screenshot was discarded."
+                    ))
+                    return
+                }
 
+                let encodeStart = CFAbsoluteTimeGetCurrent()
                 let scaleX = CGFloat(rawImage.width) / max(1, logicalW)
                 let scaleY = CGFloat(rawImage.height) / max(1, logicalH)
                 guard let redacted = self.redactCGImage(
@@ -934,16 +1030,24 @@ final class ContextRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
                     completion(.error(code: "CAPTURE_FAILED", message: "Could not encode the captured screenshot."))
                     return
                 }
+                let encodeMs = (CFAbsoluteTimeGetCurrent() - encodeStart) * 1000.0
                 let dims = Self.jpegPixelDimensions(jpeg) ?? (width: redacted.width, height: redacted.height)
                 completion(.ok(RedactedCapture(
                     jpegBase64: jpeg.base64EncodedString(),
                     app: appName.isEmpty ? "Unknown" : appName,
                     bundleId: bundleId,
-                    window: title,
+                    window: postState.title,
                     windowId: scWin.windowID,
-                    bounds: logicalFrame,
+                    bounds: postState.frame,
                     imageWidth: dims.width,
-                    imageHeight: dims.height
+                    imageHeight: dims.height,
+                    timings: CaptureTimings(
+                        shareableMs: shareableMs,
+                        preScanMs: preScanMs,
+                        captureMs: captureMs,
+                        postScanMs: postScanMs,
+                        encodeMs: encodeMs
+                    )
                 )))
             } catch {
                 completion(.error(
@@ -952,6 +1056,48 @@ final class ContextRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
                 ))
             }
         }
+    }
+
+    static func secureRectsUnchanged(before: [CGRect], after: [CGRect], tol: CGFloat = 4) -> Bool {
+        guard before.count == after.count else { return false }
+        var used = Array(repeating: false, count: before.count)
+        for rect in after {
+            guard let idx = before.indices.first(where: { !used[$0] && framesClose(before[$0], rect, tol: tol) }) else {
+                return false
+            }
+            used[idx] = true
+        }
+        return true
+    }
+
+    static func verifyPostCaptureWindow(
+        windowID: CGWindowID,
+        expectedPid: pid_t,
+        expectedFrame: CGRect,
+        expectedTitle: String,
+        ownPorts: [Int]
+    ) -> (frame: CGRect, title: String)? {
+        guard windowID != 0,
+              let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]],
+              let row = list.first,
+              let ownerPidNum = row[kCGWindowOwnerPID as String] as? NSNumber,
+              pid_t(ownerPidNum.int32Value) == expectedPid,
+              let boundsDict = row[kCGWindowBounds as String] as? [String: Any],
+              let postFrame = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
+              framesClose(postFrame, expectedFrame, tol: 6) else {
+            return nil
+        }
+        let cgTitle = (row[kCGWindowName as String] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let axTitle = AXHelper.matchingWindowTitle(pid: expectedPid, windowTitle: expectedTitle, windowFrame: postFrame)
+        let resolvedTitle = (axTitle?.isEmpty == false ? axTitle! : (!cgTitle.isEmpty ? cgTitle : expectedTitle))
+        if NativeGuardrails.isUnswitchWindowTitle(resolvedTitle, ownPorts: ownPorts) {
+            return nil
+        }
+        if !expectedTitle.isEmpty && !resolvedTitle.isEmpty &&
+            resolvedTitle.precomposedStringWithCompatibilityMapping.lowercased() != expectedTitle.precomposedStringWithCompatibilityMapping.lowercased() {
+            return nil
+        }
+        return (frame: postFrame, title: resolvedTitle)
     }
 
     struct CandidateWindow: Equatable {

@@ -223,6 +223,9 @@ export interface ApprovalPart {
   browserSession?: import("../browser-navigation.ts").BrowserSessionOffer;
   browserChatTyping?: true;
   savedBrowserChatTyping?: true;
+  /** Optional click-only session auto-approve offer on Computer Use approval cards. */
+  desktopSession?: { app: string; scope: "commit-gate" | "actions" };
+  savedDesktopSession?: true;
   sensitiveScopes?: SensitiveScope[];
   /** All verified effects on this card, including individually reviewed effects. */
   actionScopes?: SensitiveScope[];
@@ -364,6 +367,8 @@ export interface SendMessageBody {
 export interface DecisionBody {
   browserSession?: import("../browser-navigation.ts").BrowserSessionChoice;
   browserChatTyping?: true;
+  /** Click-only opt-in to auto-approve subsequent Computer Use prompts for the reviewed app in this session. */
+  desktopSession?: true;
   /** Save only the parent resource grant, independently of remembering site access. */
   rememberBrowserResources?: true;
   displayedHash?: string;

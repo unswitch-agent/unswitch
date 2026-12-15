@@ -24,6 +24,14 @@ function patchNeedsHostConfirmation(prev: FastForwardSettings | undefined, patch
   if (patch.promptPrepEnabled === true && !prev.promptPrepEnabled) return true;
   if (patch.ghostTextEnabled === true && !prev.ghostTextEnabled) return true;
   if (patch.allowPhysicalInput === true && !prev.allowPhysicalInput) return true;
+  if (
+    patch.fullControlCommitGate === false &&
+    prev.fullControlCommitGate &&
+    prev.computerUseEnabled &&
+    (patch.computerUseAccess ?? prev.computerUseAccess) === "full-control"
+  ) {
+    return true;
+  }
   if (patch.shareTypedContext === true && !prev.shareTypedContext) return true;
   if (patch.localLLMEnabled === true && !prev.localLLMEnabled) return true;
   if (patch.paused === false && prev.paused) return true;

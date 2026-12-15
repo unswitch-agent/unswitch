@@ -1,6 +1,10 @@
-import { beginDesktopScope } from "./agent-desktop-cli.ts";
+import { beginDesktopScope, runDesktopBatch } from "./agent-desktop-cli.ts";
 import { randomUUID } from "node:crypto";
+import { performance } from "node:perf_hooks";
+import { MAX_DESKTOP_BATCH_ACTIONS, type DesktopBatchAction, type DesktopBatchResult } from "../../../server/broker/desktop-batch.ts";
+import { parseCommitGateChallenge, type CommitGateChallenge } from "../../../server/broker/desktop-commit-gate.ts";
 import type { DesktopModelConsent } from "../../../server/connectors/health-consent.ts";
+import { recordDesktopStepTiming } from "../../../server/desktop/telemetry.ts";
 import { brandCopy, ownPorts } from "../../../shared/brand.ts";
 import { detectHostPlatform } from "../../../shared/host-platform.ts";
 import {
@@ -87,14 +91,19 @@ export interface DesktopSessionState {
 export interface DesktopSessionManagerOptions {
   keepaliveMs?: number;
   runCommand?: typeof runADCommand;
+  runBatch?: typeof runDesktopBatch;
   locateBinary?: typeof locateAgentDesktop;
   onStateChange?: (state: DesktopSessionState) => void;
   /** True when the broker's DesktopAuthority performs atomic target re-verification inside `prepare()` (default when using `runADCommand`, `F22`). */
   brokerVerifiesTargets?: boolean;
+  /** Suppresses `agent-desktop cursor-overlay` 3.5s keepalive spawns when the native macOS overlay / fast executor is active. */
+  suppressCursorKeepalive?: boolean;
 }
 
 /** Ceiling on desktop actions in one chat turn (reset by endRun, not by ending the desktop session). */
 export const MAX_DESKTOP_STEPS_PER_TURN = 120;
+/** Raised per-turn desktop action ceiling when Full Control consent is active for this chat. */
+export const MAX_FULL_CONTROL_STEPS_PER_TURN = 200;
 export const WINDOW_NOT_FOCUSED_ERROR = "The selected window does not have keyboard focus.";
 const MAX_CONSENT_CHATS = 200;
 const MAX_APP_NAME_CHARS = 80;
@@ -143,21 +152,37 @@ export class DesktopSessionManager {
   private turnSteps = new Map<string, number>();
   /** Structured per-app read consents per chat (single atomic record per app+bundleId). Survives end(). */
   private readConsent = new Map<string, DesktopReadConsentRecord[]>();
+  /** Per-chat, per-app session auto-approve grants for `ask-every` mutating desktop actions. Survives end() until revoked or chat ends. */
+  private sessionActionConsent = new Map<string, DesktopReadConsentRecord[]>();
   /** Per-chat Full Control upfront consent (also survives end() until chat/toggle reset). */
   private fullControlConsent = new Map<string, DesktopModelConsent>();
   private readonly keepaliveMs: number;
   private readonly execCommand: typeof runADCommand;
+  private readonly execBatch: typeof runDesktopBatch;
   private readonly findBinary: typeof locateAgentDesktop;
   private readonly onStateChange?: (state: DesktopSessionState) => void;
   private readonly brokerVerifiesTargets: boolean;
+  private cursorKeepaliveSuppressed: boolean;
   private lastEmittedState: { active: boolean; label: string } = { active: false, label: "" };
 
   constructor(opts: DesktopSessionManagerOptions = {}) {
     this.keepaliveMs = opts.keepaliveMs ?? DEFAULT_CURSOR_KEEPALIVE_MS;
     this.execCommand = opts.runCommand ?? runADCommand;
+    this.execBatch = opts.runBatch ?? runDesktopBatch;
     this.findBinary = opts.locateBinary ?? locateAgentDesktop;
     this.onStateChange = opts.onStateChange;
     this.brokerVerifiesTargets = opts.brokerVerifiesTargets ?? (this.execCommand === runADCommand);
+    this.cursorKeepaliveSuppressed = opts.suppressCursorKeepalive === true;
+  }
+
+  /** Disables or re-enables `agent-desktop cursor-overlay` periodic keepalive spawns (e.g. while macOS native overlay / fast executor is active). */
+  setCursorKeepaliveSuppressed(suppressed: boolean): void {
+    this.cursorKeepaliveSuppressed = suppressed;
+    if (suppressed) {
+      for (const entry of this.sessions.values()) {
+        this.pauseKeepalive(entry);
+      }
+    }
   }
 
   get activeState(): DesktopSessionState {
@@ -190,20 +215,31 @@ export class DesktopSessionManager {
   /** Revokes one app record (both app name & bundle ID atomically) or all desktop read consents for a chat. */
   revokeReadConsent(chatId: string, target?: string): boolean {
     const list = this.readConsent.get(chatId);
-    if (!list?.length) return false;
+    if (!list?.length) {
+      if (!target) this.forgetSessionActionConsent(chatId);
+      return false;
+    }
     if (!target) {
       this.readConsent.delete(chatId);
+      this.forgetSessionActionConsent(chatId);
       return true;
     }
     const needle = target.trim().toLowerCase();
-    const next = list.filter((rec) => {
-      if (rec.id === needle || rec.appKey === needle || `app:${rec.appKey}` === needle) return false;
-      if (rec.bundleId && (rec.bundleId === needle || `bundle:${rec.bundleId}` === needle)) return false;
-      return true;
-    });
+    const matchesTarget = (rec: DesktopReadConsentRecord) =>
+      rec.id === needle ||
+      rec.appKey === needle ||
+      `app:${rec.appKey}` === needle ||
+      Boolean(rec.bundleId && (rec.bundleId === needle || `bundle:${rec.bundleId}` === needle));
+    const next = list.filter((rec) => !matchesTarget(rec));
     if (next.length === list.length) return false;
     if (next.length === 0) this.readConsent.delete(chatId);
     else this.readConsent.set(chatId, next);
+    const actionList = this.sessionActionConsent.get(chatId);
+    if (actionList?.length) {
+      const nextActions = actionList.filter((rec) => !matchesTarget(rec));
+      if (nextActions.length === 0) this.sessionActionConsent.delete(chatId);
+      else this.sessionActionConsent.set(chatId, nextActions);
+    }
     return true;
   }
 
@@ -241,7 +277,7 @@ export class DesktopSessionManager {
   }
 
   private scheduleKeepalive(entry: DesktopSessionEntry): void {
-    if (entry.ended || !entry.sessionId || entry.pauseDepth > 0 || entry.cursorOverlayUnavailable || this.keepaliveMs <= 0) return;
+    if (entry.ended || !entry.sessionId || entry.pauseDepth > 0 || entry.cursorOverlayUnavailable || this.cursorKeepaliveSuppressed || this.keepaliveMs <= 0) return;
     if (entry.keepaliveTimer) {
       clearTimeout(entry.keepaliveTimer);
       entry.keepaliveTimer = undefined;
@@ -317,6 +353,7 @@ export class DesktopSessionManager {
       opts.refreshBeforeIfStale &&
       entry.sessionId &&
       !entry.cursorOverlayUnavailable &&
+      !this.cursorKeepaliveSuppressed &&
       this.keepaliveMs > 0 &&
       Date.now() - entry.lastCursorTouchAt >= staleThresholdMs
     ) {
@@ -386,7 +423,7 @@ export class DesktopSessionManager {
             : undefined;
       let cursorOverlayUnavailable = started?.data?.rendered === false;
 
-      if (sessionId && !cursorOverlayUnavailable) {
+      if (sessionId && !cursorOverlayUnavailable && !this.cursorKeepaliveSuppressed) {
         const enabledOverlay = await this.execCommand(
           binary,
           ["cursor-overlay", "enable", "--label", initialLabel, "--accent", CURSOR_ACCENT],
@@ -539,7 +576,44 @@ export class DesktopSessionManager {
   forgetReadConsent(chatId?: string): void {
     if (chatId === undefined) this.readConsent.clear();
     else this.readConsent.delete(chatId);
+    this.forgetSessionActionConsent(chatId);
     this.forgetFullControlConsent(chatId);
+  }
+
+  hasSessionActionConsent(chatId: string, app: string | undefined, bundleId?: string): boolean {
+    const list = this.sessionActionConsent.get(chatId);
+    if (!list?.length) return false;
+    const key = normalizeAppName(app);
+    const bundle = bundleId?.trim().toLowerCase();
+    return list.some((rec) => (Boolean(key) && rec.appKey === key) || (Boolean(bundle) && rec.bundleId === bundle));
+  }
+
+  grantSessionActionConsent(chatId: string, app: string, bundleId?: string): void {
+    const key = normalizeAppName(app);
+    if (!key) return;
+    const bundle = bundleId?.trim().toLowerCase() || undefined;
+    const label = cleanText(app, 60) || app.trim();
+    let list = this.sessionActionConsent.get(chatId);
+    if (!list) {
+      if (this.sessionActionConsent.size >= MAX_CONSENT_CHATS) {
+        const oldest = this.sessionActionConsent.keys().next().value;
+        if (oldest !== undefined) this.sessionActionConsent.delete(oldest);
+      }
+      list = [];
+      this.sessionActionConsent.set(chatId, list);
+    }
+    const existing = list.find((rec) => rec.appKey === key || (bundle !== undefined && rec.bundleId === bundle));
+    if (existing) {
+      if (bundle && !existing.bundleId) existing.bundleId = bundle;
+      if (label && existing.label === existing.appKey) existing.label = label;
+      return;
+    }
+    list.push({ id: key, label, appKey: key, ...(bundle ? { bundleId: bundle } : {}) });
+  }
+
+  forgetSessionActionConsent(chatId?: string): void {
+    if (chatId === undefined) this.sessionActionConsent.clear();
+    else this.sessionActionConsent.delete(chatId);
   }
 
   hasFullControlConsent(chatId: string): boolean {
@@ -564,6 +638,7 @@ export class DesktopSessionManager {
   forgetFullControlConsent(chatId?: string): void {
     if (chatId === undefined) this.fullControlConsent.clear();
     else this.fullControlConsent.delete(chatId);
+    this.forgetSessionActionConsent(chatId);
   }
 
   listFullControlConsents(): { chatId: string; destination?: string }[] {
@@ -586,12 +661,31 @@ export class DesktopSessionManager {
    */
   async listWindows(
     chatId: string,
-    opts: { policy: TargetPolicy; signal?: AbortSignal; record?: boolean; activityLabel?: string },
+    opts: { policy: TargetPolicy; signal?: AbortSignal; record?: boolean; activityLabel?: string; target?: { app?: string; windowId?: string } },
   ): Promise<{ all: ListedWindow[]; usable: UsableWindow[]; selfApps: string[] }> {
-    const res = await this.run(chatId, ["list-windows"], {
+    const cliArgs = ["list-windows"];
+    const hintApp = opts.target?.app?.trim();
+    const hintWindow = opts.target?.windowId?.trim();
+    if (hintApp && !hintApp.startsWith("-") && !isBlockedAppName(hintApp, opts.policy.extraBlocked)) {
+      cliArgs.push("--app", hintApp);
+    }
+    if (hintWindow && !hintWindow.startsWith("-")) {
+      cliArgs.push("--window-id", hintWindow);
+    }
+    const started = performance.now();
+    const res = await this.run(chatId, cliArgs, {
       timeoutMs: 10_000,
       signal: opts.signal,
       activityLabel: opts.activityLabel,
+    });
+    recordDesktopStepTiming({
+      tool: "desktop_list_windows",
+      outcome: res.ok ? "ok" : "error",
+      durations: {
+        inventoryMs: res.timings?.inventoryMs ?? performance.now() - started,
+        brokerPrepareMs: res.timings?.prepareMs,
+        totalMs: performance.now() - started,
+      },
     });
     if (!res.ok) throw new Error(res.error?.message ?? "Could not list open windows.");
     const allowNonMacFallback = detectHostPlatform() !== "darwin";
@@ -657,25 +751,25 @@ export class DesktopSessionManager {
     policy: TargetPolicy,
   ): TargetResolution {
     const entry = this.sessions.get(chatId);
-    const fail = (reason: string): TargetResolution => ({ ok: false, reason });
+    const fail = (reason: string, retryable = false): TargetResolution => ({ ok: false, reason, ...(retryable ? { retryable: true } : {}) });
     const windowId = req.windowId?.trim() || undefined;
     const appArg = req.app?.trim() || undefined;
     const ref = req.ref?.trim() || undefined;
     const appKey = appArg ? normalizeAppName(appArg) : "";
-    if (appArg && (!appKey || appKey.length > MAX_APP_NAME_CHARS || appKey.startsWith("-") || /[\p{Cc}\p{Cf}]/u.test(appKey))) return fail("Provide a valid application name.");
+    if (appArg && (!appKey || appKey.length > MAX_APP_NAME_CHARS || appKey.startsWith("-") || /[\p{Cc}\p{Cf}]/u.test(appKey))) return fail("Provide a valid application name.", true);
 
     let target: DesktopTarget;
     let implicit = false;
     if (ref) {
       const meta = entry?.refs.get(ref);
       if (!meta) {
-        return fail(`Element ${cleanText(ref, 40)} was not recorded in a recent desktop_snapshot. Take a fresh desktop_snapshot before acting.`);
+        return fail(`Element ${cleanText(ref, 40)} was not recorded in a recent desktop_snapshot. Take a fresh desktop_snapshot before acting.`, true);
       }
       if (!meta.app) {
-        return fail(`The app that element ${cleanText(ref, 40)} belongs to could not be determined. Take a fresh desktop_snapshot of a window_id from desktop_list_windows.`);
+        return fail(`The app that element ${cleanText(ref, 40)} belongs to could not be determined. Take a fresh desktop_snapshot of a window_id from desktop_list_windows.`, true);
       }
       if ((windowId && windowId !== meta.windowId) || (appKey && appKey !== normalizeAppName(meta.app))) {
-        return fail(`Element ${cleanText(ref, 40)} belongs to ${cleanText(meta.app, 60)}, which does not match the app or window_id given.`);
+        return fail(`Element ${cleanText(ref, 40)} belongs to ${cleanText(meta.app, 60)}, which does not match the app or window_id given.`, true);
       }
       target = {
         app: meta.app,
@@ -687,24 +781,24 @@ export class DesktopSessionManager {
     } else if (windowId) {
       const known = entry?.windows.get(windowId);
       if (!known) {
-        return fail(`window_id ${cleanText(windowId, 40)} was not returned by desktop_list_windows in this chat. ${LIST_WINDOWS_FIRST}`);
+        return fail(`window_id ${cleanText(windowId, 40)} was not returned by desktop_list_windows in this chat. ${LIST_WINDOWS_FIRST}`, true);
       }
       if (appKey && appKey !== normalizeAppName(known.app)) {
-        return fail(`window_id ${cleanText(windowId, 40)} belongs to ${cleanText(known.app, 60)}, not ${cleanText(appDisplayName(appArg), 60)}. Pass the matching app or leave app out.`);
+        return fail(`window_id ${cleanText(windowId, 40)} belongs to ${cleanText(known.app, 60)}, not ${cleanText(appDisplayName(appArg), 60)}. Pass the matching app or leave app out.`, true);
       }
       target = { ...known };
     } else if (appArg) {
       if (isBlockedAppName(appArg, policy.extraBlocked)) return fail(blockedReason(appDisplayName(appArg)));
       const listed = entry ? [...entry.windows.values()].find((w) => normalizeAppName(w.app) === appKey) : undefined;
       if (!listed && entry?.listedWindows && !req.allowNoWindow && !entry.selfApps.has(appKey)) {
-        return fail(`No accessible open window belongs to ${cleanText(appDisplayName(appArg), 60)}. Call desktop_list_windows first, or open it with desktop_switch_app (action: "open_app").`);
+        return fail(`No accessible open window belongs to ${cleanText(appDisplayName(appArg), 60)}. Call desktop_list_windows first, or open it with desktop_switch_app (action: "open_app").`, true);
       }
       target = { app: listed?.app ?? appDisplayName(appArg), bundleId: listed?.bundleId };
     } else if (req.allowLast && entry?.last) {
       target = { ...entry.last };
       implicit = true;
     } else {
-      return fail("No target app or window was given. Call desktop_list_windows, then pass app or window_id.");
+      return fail("No target app or window was given. Call desktop_list_windows, then pass app or window_id.", true);
     }
 
     if (isBlockedBundleId(target.bundleId, policy.extraBlocked) || isBlockedAppName(target.app, policy.extraBlocked)) {
@@ -720,7 +814,7 @@ export class DesktopSessionManager {
     }
     if (req.press && !target.windowId) {
       const matching = [...(entry?.windows.values() ?? [])].filter(w => normalizeAppName(w.app) === normalizeAppName(target.app));
-      if (matching.length !== 1) return fail("Choose a listed window for this keyboard action.");
+      if (matching.length !== 1) return fail("Choose a listed window for this keyboard action.", true);
       target = matching[0];
     }
     return { ok: true, target, implicit };
@@ -747,7 +841,19 @@ export class DesktopSessionManager {
     // In production (`brokerVerifiesTargets: true`), DesktopAuthority re-verifies every window, bundle ID,
     // blocklist, focus state, and ref atomically inside `prepare()`, unless the caller explicitly requests focus or live verification.
     if (this.brokerVerifiesTargets && target.windowId && !opts.requireFocus && !opts.forceVerify) return target;
-    const { all, selfApps = [] } = await this.listWindows(chatId, { policy: opts.policy, signal: opts.signal });
+    const focusStarted = performance.now();
+    const { all, selfApps = [] } = await this.listWindows(chatId, {
+      policy: opts.policy,
+      signal: opts.signal,
+      target: { app: target.app, windowId: target.windowId },
+    });
+    if (opts.requireFocus) {
+      recordDesktopStepTiming({
+        tool: "desktop_focus_check",
+        outcome: "ok",
+        durations: { focusCheckMs: performance.now() - focusStarted },
+      });
+    }
     const entry = this.sessions.get(chatId);
     if (entry && !entry.ended) {
       entry.windowFocus = new Map();
@@ -859,12 +965,18 @@ export class DesktopSessionManager {
       const lastRes = await this.execCommand(binary, args, { scope, sessionId, timeoutMs: 15_000, signal: opts.signal });
       if (!lastRes.ok) {
         const suggestion = lastRes.error?.suggestion ? ` ${lastRes.error.suggestion}` : "";
-        throw new Error(`${lastRes.error?.message ?? `Desktop snapshot failed (${lastRes.errorCode ?? "unknown"}).`}${suggestion}`);
+        const hint =
+          lastRes.detailKind === "identity_unproven"
+            ? " That container ref could not be drilled reliably; take a fresh whole-window desktop_snapshot or use desktop_screenshot with coordinates."
+            : opts.root
+              ? " If this app's subtree is too large or opaque to Accessibility (such as a spreadsheet grid), use desktop_screenshot with window_id and act via normalized coordinates."
+              : "";
+        throw new Error(`${lastRes.error?.message ?? `Desktop snapshot failed (${lastRes.errorCode ?? "unknown"}).`}${suggestion}${hint}`);
       }
 
       // Decide what was actually read before anything from it is rendered or recorded.
       const expected = opts.target ?? (scopeApp && !opts.root ? { app: scopeApp, windowId: scopeWindowId } : undefined);
-      const confirmed = confirmResultTarget(lastRes.data, expected, policy, { requireWindowId: Boolean(expected?.windowId) });
+      const confirmed = confirmResultTarget(lastRes.data, expected, policy, { requireWindowId: !opts.root && Boolean(expected?.windowId) });
       const appName = confirmed.app;
       const windowTitle = confirmed.windowTitle !== undefined ? scrubCardNumbers(cleanText(confirmed.windowTitle, 120)) : undefined;
       const windowId = confirmed.windowId;
@@ -872,7 +984,7 @@ export class DesktopSessionManager {
       const { lines, refMap } = renderSnapshotTree(tree);
       this.recordRefs(chatId, refMap, confirmed);
 
-      const completeNote = lastRes.data?.complete === false ? " [partial — use --root @ref to drill in]" : "";
+      const completeNote = lastRes.data?.complete === false ? " [partial — use desktop_screenshot for grids/canvases or --root @ref to drill in]" : "";
       const header = [
         `App: ${appName}${windowTitle ? ` — ${windowTitle}` : ""}${windowId && state.windows.has(windowId) ? ` [window_id: ${windowId}]` : ""}`,
         ...(typeof lastRes.data?.snapshot_id === "string"
@@ -902,6 +1014,7 @@ export class DesktopSessionManager {
       physicalFallbackArgs?: string[];
       beforeInput?: () => Promise<void>;
       beforePhysicalInput?: () => Promise<void>;
+      confirmCommit?: (challenge: CommitGateChallenge) => Promise<{ approved: true; allowSession?: boolean } | { approved: false; reason: string }>;
       openApp?: boolean;
       signal?: AbortSignal;
     } = {},
@@ -917,8 +1030,9 @@ export class DesktopSessionManager {
         // tool call does) must not hand the model a fresh allowance.
         const steps = (this.turnSteps.get(chatId) ?? 0) + 1;
         this.turnSteps.set(chatId, steps);
-        if (steps > MAX_DESKTOP_STEPS_PER_TURN) {
-          throw new Error(`Stopped after reaching the ${MAX_DESKTOP_STEPS_PER_TURN}-step desktop action safety ceiling for this turn.`);
+        const maxSteps = this.hasFullControlConsent(chatId) ? MAX_FULL_CONTROL_STEPS_PER_TURN : MAX_DESKTOP_STEPS_PER_TURN;
+        if (steps > maxSteps) {
+          throw new Error(`Stopped after reaching the ${maxSteps}-step desktop action safety ceiling for this turn.`);
         }
 
         if (opts.requireHeaded && !opts.allowPhysicalInput) {
@@ -931,6 +1045,7 @@ export class DesktopSessionManager {
           sessionId &&
           opts.cursorLabel &&
           !entry.cursorOverlayUnavailable &&
+          !this.cursorKeepaliveSuppressed &&
           this.keepaliveMs > 0 &&
           Date.now() - entry.lastCursorTouchAt >= this.keepaliveMs
         ) {
@@ -950,23 +1065,65 @@ export class DesktopSessionManager {
         await opts.beforeInput?.();
         if (opts.requireHeaded) await opts.beforePhysicalInput?.();
         if (entry.ended) throw new Error("Desktop session was closed.");
-        const first = await this.execCommand(binary, initialArgs, {
-          scope, sessionId,
-          stdinText: opts.stdinText,
-          timeoutMs,
-          signal: opts.signal,
-        });
+        const runWithCommitGate = async (cmdArgs: string[], headed: boolean): Promise<ADResult> => {
+          const initial = await this.execCommand(binary, cmdArgs, {
+            scope,
+            sessionId,
+            stdinText: opts.stdinText,
+            timeoutMs,
+            signal: opts.signal,
+          });
+          if (initial.ok || initial.errorCode !== "COMMIT_CONFIRMATION_REQUIRED") {
+            return initial;
+          }
+          const challenge = parseCommitGateChallenge(initial.error?.details);
+          if (!challenge || !opts.confirmCommit) {
+            return initial;
+          }
+          const verdict = await opts.confirmCommit(challenge);
+          if (!verdict.approved) {
+            return {
+              ok: false,
+              retrySafe: false,
+              needsFreshSnapshot: false,
+              errorCode: "COMMIT_DENIED",
+              error: { code: "COMMIT_DENIED", message: verdict.reason },
+              rawStdout: "",
+            };
+          }
+          if (entry.ended) throw new Error("Desktop session was closed.");
+          // Approving on screen may have shifted focus to Unswitch; restore window focus before retrying.
+          await opts.beforeInput?.();
+          if (headed) await opts.beforePhysicalInput?.();
+          if (entry.ended) throw new Error("Desktop session was closed.");
+          return this.execCommand(binary, cmdArgs, {
+            scope,
+            sessionId,
+            commitToken: challenge.token,
+            ...(verdict.allowSession ? { allowSessionCommit: true } : {}),
+            stdinText: opts.stdinText,
+            timeoutMs,
+            signal: opts.signal,
+          });
+        };
+
+        const first = await runWithCommitGate(initialArgs, Boolean(opts.requireHeaded));
 
         const nonRetryableDetailKind =
           first.detailKind === "post_action_verification" ||
           first.detailKind === "secure_field" ||
           first.detailKind === "focus_unreadable";
+        const isCommitRefusal =
+          first.errorCode === "COMMIT_CONFIRMATION_REQUIRED" ||
+          first.errorCode === "COMMIT_DENIED" ||
+          first.errorCode === "BLOCKED_ACTION";
         // agent-desktop v1.4+ returns POLICY_DENIED (with delivery: "not_delivered", retry: "safe")
         // when a semantic headless action requires `--headed` physical input or focus. Allow the
         // guarded `--headed` retry only when physical input is explicitly enabled, retry is safe,
         // and the refusal is not a secure-field / unreadable-focus / post-action verification failure.
         const shouldTryPhysical =
           !first.ok &&
+          !isCommitRefusal &&
           !opts.requireHeaded &&
           opts.allowPhysicalInput &&
           opts.physicalFallbackArgs &&
@@ -975,7 +1132,7 @@ export class DesktopSessionManager {
           !first.needsFreshSnapshot;
 
         if (shouldTryPhysical) {
-          if (sessionId && !entry.cursorOverlayUnavailable && Date.now() - entry.lastCursorTouchAt >= this.keepaliveMs) {
+          if (sessionId && !entry.cursorOverlayUnavailable && !this.cursorKeepaliveSuppressed && Date.now() - entry.lastCursorTouchAt >= this.keepaliveMs) {
             const touch = await this.execCommand(
               binary,
               ["cursor-overlay", "enable", "--label", cleanText(opts.cursorLabel || entry.currentLabel, 48), "--accent", CURSOR_ACCENT],
@@ -988,12 +1145,7 @@ export class DesktopSessionManager {
           await opts.beforeInput?.();
           await opts.beforePhysicalInput?.();
           if (entry.ended) throw new Error("Desktop session was closed.");
-          const retried = await this.execCommand(binary, ["--headed", ...opts.physicalFallbackArgs!], {
-            scope, sessionId,
-            stdinText: opts.stdinText,
-            timeoutMs,
-            signal: opts.signal,
-          });
+          const retried = await runWithCommitGate(["--headed", ...opts.physicalFallbackArgs!], true);
           return retried;
         }
         if (first.ok && !isWindowLevelAction && !opts.requireHeaded) entry.lastCursorTouchAt = Date.now();
@@ -1004,6 +1156,72 @@ export class DesktopSessionManager {
         refreshBeforeIfStale: isWindowLevelAction,
       },
     );
+  }
+
+  /** Runs up to MAX_DESKTOP_BATCH_ACTIONS verified non-commit actions in one window through the broker, counting every sub-action against the turn budget. */
+  async actBatch(
+    chatId: string,
+    req: { windowId: string; app?: string; actions: DesktopBatchAction[] },
+    opts: {
+      cursorLabel?: string;
+      allowPhysicalInput?: boolean;
+      beforePhysicalInput?: () => Promise<void>;
+      signal?: AbortSignal;
+    } = {},
+  ): Promise<DesktopBatchResult> {
+    return this.withCommand(
+      chatId,
+      async (entry) => {
+        const count = req.actions.length;
+        if (count < 1 || count > MAX_DESKTOP_BATCH_ACTIONS) {
+          throw new Error(`desktop_act_batch accepts between 1 and ${MAX_DESKTOP_BATCH_ACTIONS} actions per call.`);
+        }
+        const currentSteps = this.turnSteps.get(chatId) ?? 0;
+        const maxSteps = this.hasFullControlConsent(chatId) ? MAX_FULL_CONTROL_STEPS_PER_TURN : MAX_DESKTOP_STEPS_PER_TURN;
+        if (currentSteps + count > maxSteps) {
+          throw new Error(`Stopped before exceeding the ${maxSteps}-step desktop action safety ceiling for this turn (${currentSteps}/${maxSteps} used, batch needs ${count}).`);
+        }
+        if (!opts.allowPhysicalInput) {
+          throw new Error(
+            'Batch pointer and keyboard actions require physical input (--headed), which is turned off in Skills → Computer Use & Fast-Forward ("Allow pointer & keyboard control").',
+          );
+        }
+        if (entry.ended) throw new Error("Desktop session was closed.");
+        await opts.beforePhysicalInput?.();
+        if (entry.ended) throw new Error("Desktop session was closed.");
+
+        const started = performance.now();
+        let charged = false;
+        try {
+          const result = await this.execBatch(
+            { scope: entry.scope, windowId: req.windowId, ...(req.app ? { app: req.app } : {}), actions: req.actions },
+            opts.signal,
+          );
+          const stepsUsed = result.ok ? result.completed.length : Math.min(count, result.completed.length + 1);
+          this.turnSteps.set(chatId, currentSteps + Math.max(1, stepsUsed));
+          charged = true;
+          recordDesktopStepTiming({
+            tool: "desktop_act_batch",
+            outcome: result.ok ? "ok" : "error",
+            durations: {
+              dispatchMs: result.timings?.totalMs ?? performance.now() - started,
+              totalMs: performance.now() - started,
+            },
+          });
+          return result;
+        } finally {
+          if (!charged) {
+            this.turnSteps.set(chatId, currentSteps + 1);
+          }
+        }
+      },
+      { activityLabel: opts.cursorLabel },
+    );
+  }
+
+  /** Returns the current turn's consumed desktop step count for a chat (useful for budget telemetry & tests). */
+  turnStepCount(chatId: string): number {
+    return this.turnSteps.get(chatId) ?? 0;
   }
 
   async end(chatId: string): Promise<void> {

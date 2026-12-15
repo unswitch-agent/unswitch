@@ -12,8 +12,10 @@ import {
   protectedTitleWait,
 } from "../../../server/desktop/guardrails.ts";
 import {
+  attachPostActionScreenshot,
   formatActionOutcome,
   judgeDesktopAction,
+  makeCommitConfirmer,
   sleepAbortable,
   textArg,
   typedTextCard,
@@ -51,6 +53,7 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
   const {
     pluginCtx,
     sessions,
+    deps,
     getSettings,
     t,
     selfTabSwitchHint,
@@ -102,6 +105,7 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
         const shown = mode !== "clear" ? typedTextCard(text, pluginCtx.locale) : { fields: [] };
         return judgeDesktopAction(s, {
           locale: pluginCtx.locale,
+          sessionApp: target?.app,
           title: mode === "clear"
             ? t("plugin.desktop.clear", { label: cleanText(meta?.label || ref, 60) })
             : t("plugin.desktop.type", { label: cleanText(meta?.label || ref, 60) }),
@@ -141,7 +145,7 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
               signal,
             }),
           );
-          return formatActionOutcome("Cleared", meta.label || ref, res);
+          return attachPostActionScreenshot(sessions, deps, ctx.chatId, s, target, formatActionOutcome("Cleared", meta.label || ref, res), signal);
         }
 
         const cli = mode === "fill" ? ["set-value", ref, "--stdin"] : ["type", ref, "--stdin"];
@@ -155,10 +159,11 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
             requireHeaded: mode === "type_keys",
             physicalFallbackArgs: fallback,
             beforePhysicalInput,
+            confirmCommit: makeCommitConfirmer(ctx, pluginCtx.locale, signal),
             signal,
           }),
         );
-        return formatActionOutcome("Entered text in", meta.label || ref, res);
+        return attachPostActionScreenshot(sessions, deps, ctx.chatId, s, target, formatActionOutcome("Entered text in", meta.label || ref, res), signal);
       },
     },
 
@@ -192,9 +197,10 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
           { app: textArg(args.app), windowId: textArg(args.window_id), allowLast: true, press: true },
           targetPolicy(s),
         );
-        if (!resolved.ok) return { outcome: "refuse", reason: resolved.reason };
+        if (!resolved.ok) return { outcome: "refuse", reason: resolved.reason, ...(resolved.retryable ? { retryable: true } : {}) };
         return judgeDesktopAction(s, {
           locale: pluginCtx.locale,
+          sessionApp: resolved.target.app,
           title: t("plugin.desktop.press", { key: parsed.normalized }),
           actionKind: parsed.submits ? "send" : "write",
           riskyReason: parsed.risky ? t(parsed.reason) : null,
@@ -224,10 +230,11 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
             beforeInput: async () => {
               await ensureWindowFocused(ctx.chatId, target, s, signal, { press: true, forceFocus: s.allowPhysicalInput });
             },
+            confirmCommit: makeCommitConfirmer(ctx, pluginCtx.locale, signal),
             signal,
           }),
         );
-        return formatActionOutcome("Pressed", parsed.normalized, res);
+        return attachPostActionScreenshot(sessions, deps, ctx.chatId, s, target, formatActionOutcome("Pressed", parsed.normalized, res), signal);
       },
     },
 
@@ -260,13 +267,14 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
           { app: appName, windowId: textArg(args.window_id), allowNoWindow: args.action === "open_app" },
           targetPolicy(s),
         );
-        if (!resolved.ok) return { outcome: "refuse", reason: resolved.reason };
+        if (!resolved.ok) return { outcome: "refuse", reason: resolved.reason, ...(resolved.retryable ? { retryable: true } : {}) };
         const target = resolved.target;
         if (target.selfTabActive) return { outcome: "refuse", reason: selfTabSwitchHint(target) };
         const action = t(args.action === "open_app" ? "plugin.desktop.open" : "plugin.desktop.switchTo");
         const title = textArg(args.title);
         return judgeDesktopAction(s, {
           locale: pluginCtx.locale,
+          sessionApp: target.app,
           title: `${action} ${cleanText(target.app, 60)}`,
           actionKind: "write",
           alwaysAsk: args.action === "open_app",
@@ -331,7 +339,9 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
           }
           sessions.setLastTarget(ctx.chatId, target);
         }
-        return formatActionOutcome(openApp ? "Opened" : "Switched to", appName, res);
+        const outcome = formatActionOutcome(openApp ? "Opened" : "Switched to", appName, res);
+        if (openApp) return outcome;
+        return attachPostActionScreenshot(sessions, deps, ctx.chatId, s, target, outcome, signal);
       },
     },
 

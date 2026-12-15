@@ -83,7 +83,18 @@ function VoiceSession({
   const label = s.suspended && s.mic === "on" ? t("voice.tapToStart") : s.phase === "ready" && s.hasSpoken ? t("voice.yourTurn") : t(PHASE_KEY[s.phase]);
   const line = s.phase === "speaking" || s.phase === "ready" || s.phase === "muted" || (s.engine?.provider === "none" && !s.transcribing)
     ? s.caption : "";
-  const hint = s.phase === "thinking" ? (s.step?.type === "activity" ? s.step.label : s.transcribing ? t("voice.transcribingHint") : "") : "";
+  const hint = s.phase === "thinking"
+    ? s.bargeInHolding
+      ? t("voice.bargeIn.holding")
+      : s.step?.type === "activity"
+        ? s.step.label
+        : s.transcribing
+          ? t("voice.transcribingHint")
+          : s.bargeInActive
+            ? t("voice.bargeIn.listening")
+            : ""
+    : "";
+  const showBargeInToggle = Boolean(s.desktopRunning && s.ready && s.mic === "on" && !s.approval && !s.speaking);
   const micProblem = s.mic !== "on" && s.mic !== "starting" ? MIC_HELP_KEYS[s.mic] : null;
 
   // Pending approvals, connect prompts, and sign-in links always take priority over visuals and artifact overlays.
@@ -365,6 +376,24 @@ function VoiceSession({
                   {label}
                 </p>
                 {s.phase === "speaking" && <p className="mt-1 text-[0.8125rem] text-ink-3">{t("voice.interruptHint")}</p>}
+                {showBargeInToggle && (
+                  <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+                    {!s.bargeInMuted && !s.muted && (
+                      <span className="text-xs text-ink-3">
+                        {s.bargeInHolding ? t("voice.bargeIn.holding") : t("voice.bargeIn.listening")}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      aria-pressed={s.bargeInMuted}
+                      onClick={() => s.setBargeInMuted((m) => !m)}
+                      className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line bg-sunken px-3 text-xs font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+                    >
+                      {s.bargeInMuted ? <MicOff className="size-3.5" aria-hidden /> : <Mic className="size-3.5" aria-hidden />}
+                      <span>{s.bargeInMuted ? t("voice.bargeIn.unmute") : t("voice.bargeIn.mute")}</span>
+                    </button>
+                  </div>
+                )}
               </>
             )}
           </div>

@@ -1207,6 +1207,43 @@ enum UnswitchObserverApp {
             StdoutEmitter.sendEncodable(ObserverCoordinator.quickPermissionsDTO())
             return
         }
+        if args.contains("--inspect-target") {
+            let policy = ObserverCoordinator.loadRequiredHostPolicy()
+            NativeGuardrails.configureBrand(bundleId: policy.brandBundleId, names: policy.brandNames)
+            struct InspectTargetInput: Decodable {
+                let pid: Int32
+                let bundleId: String?
+                let appName: String?
+                let windowTitle: String?
+                let bounds: [String: Double]?
+                let x: Double?
+                let y: Double?
+            }
+            let inputData = FileHandle.standardInput.readDataToEndOfFile()
+            guard let req = try? JSONDecoder().decode(InspectTargetInput.self, from: inputData), req.pid > 0 else {
+                StdoutEmitter.send(["ok": false, "errorCode": "INVALID_INPUT"])
+                return
+            }
+            let frame: CGRect? = {
+                guard let b = req.bounds,
+                      let bx = b["x"], let by = b["y"], let bw = b["width"], let bh = b["height"],
+                      bw > 0, bh > 0 else { return nil }
+                return CGRect(x: bx, y: by, width: bw, height: bh)
+            }()
+            let pt: CGPoint? = (req.x != nil && req.y != nil) ? CGPoint(x: req.x!, y: req.y!) : nil
+            let result = AXHelper.inspectCommitContext(
+                pid: pid_t(req.pid),
+                bundleId: req.bundleId ?? "",
+                appName: req.appName ?? "",
+                windowTitle: req.windowTitle,
+                windowFrame: frame,
+                point: pt,
+                ownPorts: policy.ownPorts,
+                extraBlocked: policy.blocked
+            )
+            StdoutEmitter.sendEncodable(result)
+            return
+        }
         if let idx = args.firstIndex(of: "--request-permission"), idx + 1 < args.count {
             let kind = args[idx + 1]
             let app = NSApplication.shared

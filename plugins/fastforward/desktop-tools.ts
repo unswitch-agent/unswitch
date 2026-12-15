@@ -12,9 +12,10 @@ import { applyComputerUseGuard, createDesktopToolRuntime } from "./tools/common.
 import { buildDesktopReadTools } from "./tools/read-tools.ts";
 import { buildDesktopPointerTools } from "./tools/pointer-tools.ts";
 import { buildDesktopKeyboardAndAppTools } from "./tools/keyboard-and-app-tools.ts";
+import { buildDesktopBatchTools } from "./tools/batch-tools.ts";
 
 /**
- * Builds the 10 `desktop_*` tools (returns `[]` whenever Computer Use is turned off).
+ * Builds the `desktop_*` tools (returns `[]` whenever Computer Use is turned off).
  *
  * Targeting rule for every tool: the model's `app` / `window_id` / ref is only a request. The
  * session manager resolves it against what the harness itself saw in `list-windows` (review time,
@@ -35,5 +36,6 @@ export function desktopTools(
     ...buildDesktopReadTools(rt),
     ...buildDesktopPointerTools(rt),
     ...buildDesktopKeyboardAndAppTools(rt),
+    ...buildDesktopBatchTools(rt),
   ]);
 }

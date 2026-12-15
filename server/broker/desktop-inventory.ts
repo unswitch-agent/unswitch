@@ -94,6 +94,11 @@ export const SAFE_DETAIL_KINDS = new Set([
   "stale_ref",
   "secure_field",
   "focus_unreadable",
+  "identity_unproven",
+  "window_active",
+  "process_focus",
+  "modal_pending",
+  "value_exceeds_read_limit",
 ]);
 
 export function refuseDesktopTarget(): never {
@@ -204,7 +209,8 @@ export function verifySnapshotIdentity(data: Record<string, unknown>, expectedWi
   const win = data.window && typeof data.window === "object" ? (data.window as { id?: unknown }) : undefined;
   const rawId = win?.id ?? data.window_id;
   const cliWindowId = typeof rawId === "string" || typeof rawId === "number" ? String(rawId) : undefined;
-  if (!cliWindowId || cliWindowId !== expectedWindowId) return false;
+  const normWinId = (id: string) => id.trim().replace(/^w-/, "");
+  if (!cliWindowId || normWinId(cliWindowId) !== normWinId(expectedWindowId)) return false;
   if (cliApp && normalizeAppName(cliApp) !== normalizeAppName(expectedApp)) return false;
   return true;
 }
@@ -217,7 +223,7 @@ export function desktopErrorMessage(verb: string, access: string, errCode?: stri
     case "APP_UNRESPONSIVE":
       return "The target application did not respond in time.";
     case "WINDOW_NOT_FOUND":
-      return "The target desktop window could not be found. Call desktop_list_windows to refresh open windows.";
+      return "The target desktop window could not be found on the current screen. Call desktop_switch_app to bring it forward, or desktop_list_windows to refresh open windows.";
     case "APP_NOT_FOUND":
       return "The target application is not running.";
     case "STALE_REF":
@@ -230,6 +236,12 @@ export function desktopErrorMessage(verb: string, access: string, errCode?: stri
       return "This desktop action requires physical input or was denied by desktop policy.";
     case "ACTION_NOT_SUPPORTED":
       return "This desktop control does not support that action.";
+    case "INVALID_ARGS":
+      return "Invalid desktop tool arguments or element ref format. Use a full qualified ref (@<snap>:eN) from a recent desktop_snapshot.";
+    case "ACTION_FAILED":
+      return "The desktop operation did not succeed on that target. Take a fresh desktop_snapshot or desktop_screenshot to inspect current state.";
+    case "INTERNAL":
+      return "The desktop helper hit an Accessibility error on that target. Try desktop_screenshot or a narrower target.";
     default:
       return "Desktop operation did not complete.";
   }

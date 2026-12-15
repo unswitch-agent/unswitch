@@ -25,6 +25,8 @@ export interface VadOptions {
   minThreshold?: number;
   /** How far above the background noise the threshold sits. */
   ratio?: number;
+  /** Rejects non-speech low-frequency rumble and high-frequency chimes/clicks using frame zero-crossing rate. */
+  speechBandGuard?: boolean;
 }
 
 export type VadEvent =
@@ -43,6 +45,7 @@ const DEFAULTS: Required<VadOptions> = {
   padPreRoll: false,
   minThreshold: 0.012,
   ratio: 3,
+  speechBandGuard: false,
 };
 
 export class Vad {
@@ -115,22 +118,36 @@ export class Vad {
     const loudness = Math.sqrt(sum / frame.length);
     this.shown = Math.max(Math.min(1, loudness / 0.12), this.shown * 0.82);
 
-    const { frameMs, startMs, endMs, minThreshold, ratio } = this.o;
+    const { frameMs, startMs, endMs, minThreshold, ratio, speechBandGuard } = this.o;
     const on = Math.max(minThreshold, this.floor * ratio);
     // Lower bar for staying in a clip than for starting one, so soft word endings are not cut.
     const off = Math.max(minThreshold * 0.7, this.floor * ratio * 0.6);
+
+    let speechBandOk = true;
+    if (speechBandGuard && loudness > off && frame.length > 1) {
+      let crossings = 0;
+      for (let i = 1; i < frame.length; i++) {
+        if ((frame[i]! >= 0) !== (frame[i - 1]! >= 0)) crossings++;
+      }
+      const zcr = crossings / (frame.length - 1);
+      // Human voice at 16 kHz sits comfortably in ~0.01..0.42 ZCR; reject DC/fan hum and sharp high-freq chimes.
+      speechBandOk = zcr >= 0.01 && zcr <= 0.42;
+    }
 
     if (!this.inSpeech) {
       this.preRoll.push(frame);
       const keep = Math.ceil((this.o.preRollMs + startMs) / frameMs);
       if (this.preRoll.length > keep) this.preRoll.shift();
 
-      if (loudness > on) {
+      if (loudness > on && speechBandOk) {
         this.loudRun++;
       } else {
         this.loudRun = 0;
-        // Follow the room: quickly when it gets quieter, slowly when it gets louder.
-        this.floor += (loudness - this.floor) * (loudness < this.floor ? 0.2 : 0.05);
+        // Follow the room: quickly when it gets quieter, slowly when it gets louder,
+        // without letting loud out-of-band chimes or low-frequency rumble poison the noise floor.
+        if (loudness <= on) {
+          this.floor += (loudness - this.floor) * (loudness < this.floor ? 0.2 : 0.05);
+        }
       }
       if (this.loudRun * frameMs >= startMs) {
         this.inSpeech = true;
@@ -150,7 +167,7 @@ export class Vad {
 
     this.clip.push(frame);
     this.clipFrames++;
-    if (loudness > off) {
+    if (loudness > off && speechBandOk) {
       this.quietMs = 0;
       if (loudness > on) this.voicedFrames++;
     } else {

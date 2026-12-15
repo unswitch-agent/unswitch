@@ -7,6 +7,8 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { messagePlainText } from "../../shared/chat.ts";
 import { message } from "../../shared/messages.ts";
+import { buildVoiceRedirectPrompt, summarizeCompletedDesktopSteps } from "../../shared/voice-barge-in.ts";
+import { setVoiceDesktopHold } from "../desktop/voice-hold.ts";
 import { liveTodayScope } from "../today/store.ts";
 import type { Attachment, Chat, ChatMessage, DecisionBody, SendMessageBody, SourceId } from "../../shared/types.ts";
 import { getPlugin, notifyPluginsConnectionReady, notifyPluginsRunEnd } from "../core/plugins.ts";
@@ -32,6 +34,8 @@ interface ActiveRun {
   userId: string;
   session: RunSession;
   steer?: (content: string) => void;
+  done: Promise<void>;
+  resolveDone: () => void;
 }
 
 const runs = new Map<string, ActiveRun>();
@@ -266,6 +270,81 @@ export function stopAllRuns(userId: string): number {
 
 export type StartResult = { ok: true } | { ok: false; status: number; error: string };
 
+export type RedirectResult =
+  | { ok: true; mode: "steered" | "restarted" | "sent"; completedSteps: string[] }
+  | { ok: false; status: number; error: string };
+
+/**
+ * Handles a voice barge-in redirection while desktop actions are running:
+ * - Cancels any in-flight desktop action and releases held mouse/modifier inputs.
+ * - Steers standard (Pi) chats with a summary of already-completed desktop steps + the new instruction.
+ * - Stops non-steerable (Claude Code) chats, waits for `endRun` cleanup, and starts a fresh turn
+ *   with invalidated `@<snap>:eN` refs stripped from the completed-steps summary.
+ */
+export async function redirectRun(
+  userId: string,
+  chatId: string,
+  rawText: string,
+  opts: { viaVoice?: boolean } = {},
+): Promise<RedirectResult> {
+  if (isResetting()) return { ok: false, status: 409, error: "Reset is in progress. Try again when it finishes." };
+  const state = user(userId);
+  const chat = findChat(state, chatId);
+  if (!chat) return { ok: false, status: 404, error: "That chat no longer exists." };
+  const text = rawText.trim();
+  if (!text) return { ok: false, status: 400, error: "Type a message first." };
+  if (text.length > MAX_MESSAGE_CHARS) {
+    return { ok: false, status: 413, error: "That message is too long to send at once. Shorten it, or attach the text as a file." };
+  }
+
+  const active = runs.get(chatId);
+  const completedSteps = active ? summarizeCompletedDesktopSteps(active.session.current.parts) : [];
+
+  // Release any active voice hold and immediately cancel any in-flight desktop action/drag.
+  await setVoiceDesktopHold(chatId, false, { cancelActive: true });
+
+  if (active?.steer) {
+    const list = (state.messages[chatId] ??= []);
+    ensureTranscript(state.transcripts, chatId, list);
+    const userMessage: ChatMessage = {
+      id: newId("msg"),
+      chatId,
+      role: "user",
+      createdAt: Date.now(),
+      text,
+      viaVoice: opts.viaVoice === true ? true : undefined,
+    };
+    list.push(userMessage);
+    emit(userId, { type: "message.upsert", chatId, message: userMessage });
+    active.session.recordUserRequest(text);
+    active.session.queuedSteers++;
+    active.steer(buildVoiceRedirectPrompt(text, completedSteps, { stripRefs: false }));
+    save();
+    return { ok: true, mode: "steered", completedSteps };
+  }
+
+  if (active) {
+    stopRun(chatId);
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      active.done,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, 3_000);
+        timer.unref?.();
+      }),
+    ]);
+    if (timer) clearTimeout(timer);
+    const freshPrompt = buildVoiceRedirectPrompt(text, completedSteps, { stripRefs: true });
+    const started = sendMessage(userId, chatId, { text, viaVoice: opts.viaVoice }, { promptContentOverride: freshPrompt });
+    if (!started.ok) return started;
+    return { ok: true, mode: "restarted", completedSteps };
+  }
+
+  const started = sendMessage(userId, chatId, { text, viaVoice: opts.viaVoice });
+  if (!started.ok) return started;
+  return { ok: true, mode: "sent", completedSteps };
+}
+
 export function sendMessage(
   userId: string,
   chatId: string,
@@ -303,7 +382,7 @@ export function sendMessage(
   list.push(userMessage);
   emit(userId, { type: "message.upsert", chatId, message: userMessage });
 
-  const content = contentFor(text, attachments);
+  const content = opts.promptContentOverride ?? contentFor(text, attachments);
   const deferPdf = needsPdfExtraction(attachments);
   const attEvidence = attachments.length ? attachmentEvidence(attachments) : undefined;
   if (active?.steer) {
@@ -439,7 +518,11 @@ async function execute(
   let ref: ModelRef | null | undefined = effectiveChatModel(state, chat);
   const info = ref ? modelInfoFor(ref) : { provider: "none", id: "none", name: "No model" };
   const session = new RunSession(userId, chat, info, [], { ...opts, requestText: mode.request });
-  const run: ActiveRun = { userId, session };
+  let resolveDone = () => {};
+  const done = new Promise<void>((resolve) => {
+    resolveDone = resolve;
+  });
+  const run: ActiveRun = { userId, session, done, resolveDone };
   // Reserve synchronously so cancellation and a second send see this turn during provider lookup.
   runs.set(chatId, run);
   session.begin();
@@ -509,6 +592,7 @@ async function execute(
     closeGuest(session);
     if (runs.get(chatId) === run) runs.delete(chatId);
     notifyPluginsRunEnd(chatId);
+    run.resolveDone();
   }
 
   const answered = session.spokenText();
