@@ -38,7 +38,7 @@ The commands check the installer against its pinned SHA-256 digest before runnin
 (
   set -eu
   tag=v0.1.5
-  expected_sh=036e73709d7ddb492896cb5ab7a8991fa4d48831e65c85d30802f6f111d9e824
+  expected_sh=4b354cf119ac340355eaec66004c2140e8e402342a02541c2277b0b1a6e979fc
   dir=$(mktemp -d)
   trap 'rm -f "$dir/install.sh"; rmdir "$dir"' EXIT
   curl --proto '=https' --proto-redir '=https' -fsSL -o "$dir/install.sh" "https://github.com/unswitch-agent/unswitch/releases/download/$tag/install.sh"
@@ -63,7 +63,7 @@ The commands check the installer against its pinned SHA-256 digest before runnin
 & {
   $ErrorActionPreference = 'Stop'
   $tag = 'v0.1.5'
-  $expectedPs1 = '5b7ff03d355234d6b9e55fc9d586e12d99405bfe00cbee0d946e32ce55a9fded'
+  $expectedPs1 = '6e42334a70612e1b0854f24a2ca282546437b0029c4260f5317e36d0b7690d1b'
   $file = Join-Path ([IO.Path]::GetTempPath()) ("unswitch-" + [guid]::NewGuid().ToString('N') + '.ps1')
   try {
     Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/unswitch-agent/unswitch/releases/download/$tag/install.ps1" -OutFile $file
@@ -85,6 +85,8 @@ The commands check the installer against its pinned SHA-256 digest before runnin
 </details>
 
 If you're upgrading from v0.1.1, run the new installer once to switch to account-free updates. Earlier updaters still use GitHub CLI verification. Windows stops before switching versions if the managed WSL guest is incompatible. Use the verified Windows installer with `-FromSource -Version $tag` to rebuild it for the same release. Source builds require a local toolchain.
+
+When you reinstall while Unswitch is running, the installer restarts it in the background and verifies the new build and file worker. This also applies when the version number stays the same. A stopped app stays stopped. On macOS and Linux, `unswitch status` shows whether the running build matches the installed one.
 
 To install directly from a local clone on your machine:
 - **macOS & Linux** (prebuilt releases cover `darwin-arm64`, `linux-x64`, and Windows `wsl-x64`; pass `--from-source` on `darwin-x64` or `linux-arm64`): `sh ./install.sh --local-repo /path/to/unswitch`

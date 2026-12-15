@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { runningReleaseProblem, runtimeRecord } from "./activate-install.mjs";
 import { readBrowserPreference, writeBrowserPreference } from "./browser.mjs";
 import {
   binDir,
@@ -302,7 +303,7 @@ Commands:
   start [--background]              Start Unswitch runtime (--background skips browser)
   stop                              Stop the running Unswitch runtime
   restart                           Restart the running Unswitch runtime
-  status                            Show running state, port, and installed version
+  status                            Show installed version, live build and file worker readiness
   logs [-f]                         Show launcher status (or follow with -f)
   pair [--print]                    Mint a single-use pairing URL
   update [--check] [--version TAG] [--from-source]
@@ -467,15 +468,16 @@ export async function runCli(argv = process.argv.slice(2)) {
 
     case "status": {
       const existing = await sendControlCommand(sockPath, { cmd: "status" }, 800).catch(() => null);
-      console.log(`Version: ${currentVersion}`);
+      console.log(`Version: ${currentVersion} (installed)`);
       console.log(`Install: ${installRoot}`);
       console.log(`Data:    ${dataRoot}`);
       console.log(`Browser: ${readBrowserPreference(prefsPath)}`);
-      if (existing?.ok) {
-        console.log(`Status:  running (${existing.state}) on http://localhost:${existing.port}/ (pid ${existing.pid})`);
-      } else if (fs.existsSync(portFilePath(dataRoot))) {
-        const [portStr, pidStr] = fs.readFileSync(portFilePath(dataRoot), "utf8").trim().split(/\s+/);
-        console.log(`Status:  running on http://localhost:${portStr}/ (pid ${pidStr})`);
+      const live = existing?.ok ? existing : runtimeRecord(dataRoot);
+      if (live && (existing?.ok || verifyRuntimePidOwner(live.pid).owned)) {
+        const state = existing?.ok ? ` (${existing.state})` : "";
+        console.log(`Status:  running${state} on http://localhost:${live.port}/ (pid ${live.pid})`);
+        const problem = runningReleaseProblem(dataRoot, appRoot, currentVersion, live);
+        console.log("Runtime: " + (problem ?? "Installed build verified, file worker ready."));
       } else {
         console.log("Status:  stopped");
       }

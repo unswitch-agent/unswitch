@@ -131,7 +131,7 @@ git ls-files --error-unmatch server/boot.mjs server/start.ts server/index.ts \
   server/store/data-transfer.ts tests/export-import.test.ts \
   server/store/data-transfer-limits.ts server/store/data-transfer-notes.ts server/store/transcript-privacy.ts \
   server/security/sandbox-evidence.ts server/disclosure/targets.ts \
-  cli/release-install.mjs shared/node-support.mjs shared/node-support.d.mts \
+  cli/activate-install.mjs cli/release-install.mjs shared/node-support.mjs shared/node-support.d.mts \
   packaging/release-key.pub tests/helpers/release-signing.mjs \
   scripts/sync-installers.mjs scripts/guest-cache-key.mjs scripts/prepare-guest-toolchains.sh \
   scripts/smoke-session.mjs scripts/smoke-wsl-release.mjs scripts/frontend-budget.ts \

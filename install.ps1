@@ -863,6 +863,51 @@ function Invoke-WslCapture([string[]] $WslArgs) {
     }
 }
 
+function Restart-InstalledLauncher([string] $ExePath) {
+    # WSL does not have the Unix supervisor socket. Compare the marker written
+    # after the native launcher's authenticated check with the pre-launch one.
+    $readyProbe = @'
+const fs = require("node:fs");
+const root = fs.realpathSync("/opt/unswitch/app/current");
+if (!fs.existsSync(root + "/cli/activate-install.mjs")) process.exit(3);
+const version = JSON.parse(fs.readFileSync(root + "/package.json", "utf8")).version;
+const marker = "/home/unswitch/.local/share/unswitch/broker-private/runtime-ready.json";
+const st = fs.lstatSync(marker, { bigint: true, throwIfNoEntry: false });
+if (st && (!st.isFile() || st.uid !== BigInt(process.getuid()) || (st.mode & 0o077n) || st.size > 4096n)) process.exit(1);
+const stamp = st ? String(st.ino) + "/" + st.ctimeNs : "";
+if (!process.argv[1]) {
+  console.log(JSON.stringify({ root, version, stamp }));
+} else {
+  const before = JSON.parse(process.argv[1]);
+  if (root !== before.root || !version || version !== before.version) process.exit(1);
+  if (!st || stamp === before.stamp) process.exit(2);
+  const ready = JSON.parse(fs.readFileSync(marker, "utf8"));
+  if (!Number.isSafeInteger(ready.pid) || ready.pid < 2 || ready.version !== version ||
+      !Number.isInteger(ready.port) || ready.port < 8787 || ready.port > 8796 || ready.filesReady !== true) process.exit(1);
+  const proc = "/proc/" + ready.pid;
+  if (fs.realpathSync(proc + "/cwd") !== root ||
+      fs.readFileSync(proc + "/cmdline", "utf8") !== "/usr/bin/node\0--disable-sigusr1\0server/boot.mjs\0") process.exit(1);
+}
+'@
+    $probe = @('-d', 'Unswitch', '-u', 'unswitch', '--exec', '/usr/bin/node', '--disable-sigusr1', '-e', $readyProbe)
+    $before = Invoke-WslCapture $probe
+    if ($before.ExitCode -ne 3 -and ($before.ExitCode -ne 0 -or -not $before.Stdout.Trim())) { throw 'Cannot inspect the installed WSL release.' }
+    $launcher = Start-Process -FilePath $ExePath -ArgumentList '--background' -PassThru
+    if ($before.ExitCode -eq 3) { throw 'The installed release was launched but is too old to verify file worker readiness.' }
+    # Leave time for a storage upgrade and recovery code confirmation.
+    $deadline = [DateTime]::UtcNow.AddMinutes(30)
+    while (-not $launcher.HasExited -and [DateTime]::UtcNow -lt $deadline) {
+        $check = Invoke-WslCapture ($probe + @($before.Stdout.Trim()))
+        if ($check.ExitCode -eq 0 -and -not $launcher.HasExited) {
+            Write-Host 'Unswitch restarted and verified the installed WSL runtime and file worker.'
+            return
+        }
+        if ($check.ExitCode -ne 2) { break }
+        Start-Sleep -Seconds 1
+    }
+    throw 'Unswitch was installed but the new runtime and file worker could not be verified. Check the Windows tray and any recovery prompt.'
+}
+
 function Ensure-WslConfHardened {
     $checkRes = Invoke-WslCapture @('-d', 'Unswitch', '-u', 'root', '--exec', '/bin/sh', '-c', "grep -qx 'appendWindowsPath=false' /etc/wsl.conf && grep -qx 'mountFsTab=false' /etc/wsl.conf")
     if ($checkRes.ExitCode -eq 0) {
@@ -1135,10 +1180,30 @@ try {
         }
     }
 
-    # Stop any running Unswitch tray/runtime only after downloads/archives are verified
-    Stop-Process -Name 'Unswitch' -Force -ErrorAction SilentlyContinue
+    # Stop only this installation's tray after verifying downloads. The same
+    # executable also hosts offline storage commands which must not be killed.
+    $launcherPath = Join-Path $binDir 'Unswitch.exe'
+    $trays = @(Get-Process -Name 'Unswitch' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $launcherPath })
+    foreach ($tray in $trays) {
+        $command = (Get-CimInstance Win32_Process -Filter "ProcessId = $($tray.Id)").CommandLine
+        if (-not $command -or $command -match '--storage') { throw 'Finish Unswitch storage maintenance and retry the installation.' }
+    }
+    foreach ($tray in $trays) {
+        Stop-Process -InputObject $tray -Force
+        if (-not $tray.WaitForExit(10000)) { throw 'The previous Unswitch tray did not stop.' }
+    }
     if (-not $needWslImport) {
-        try { [void](Invoke-WslCapture @('-d', 'Unswitch', '-u', 'unswitch', '--exec', '/usr/bin/pkill', '-TERM', '-f', 'server/boot.mjs')) } catch {}
+        $stopRuntime = @'
+set -eu
+boot='^/usr/bin/node --disable-sigusr1 server/boot[.]mjs$'
+/usr/bin/pkill -TERM -f "$boot" || [ "$?" -eq 1 ]
+for i in $(seq 1 100); do
+  /usr/bin/pgrep -f "$boot" >/dev/null || { [ "$?" -eq 1 ] && exit 0; exit 1; }
+  sleep 0.1
+done
+exit 1
+'@
+        Invoke-WslScript -User 'unswitch' -Script $stopRuntime -ErrorMessage 'The previous WSL runtime did not stop'
     }
 
     if ($needWslImport) {
@@ -1474,6 +1539,7 @@ mv "$stage" "$publish"
         [Environment]::SetEnvironmentVariable('Path', (($parts + $binDir) -join ';'), 'User')
     }
 
+    if ($trays.Count -gt 0) { Restart-InstalledLauncher $launcherPath }
     Write-Host ''
     Write-Host 'Unswitch installed cleanly!'
     Write-Host '  App icon:   Start Menu -> Unswitch (and Desktop shortcut)'

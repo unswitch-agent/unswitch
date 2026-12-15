@@ -26,6 +26,7 @@ const writers = new Set([
   "files/target.mjs",
   "files/worker.mjs",
   // Public packages, model/version stamps, isolation probes and in-memory WASM.
+  "broker/main.ts", // Launcher readiness metadata, replaced on each authenticated startup.
   "broker/browser-guest-installer.ts",
   "broker/signal-install.ts",
   "broker/uber-browser-install.ts",

@@ -2161,8 +2161,16 @@ if [ "$NO_ICON" -eq 0 ]; then
   fi
 fi
 
-echo ""
-echo "Unswitch installed cleanly!"
+# Run the newly published activation helper only after the launcher and CLI
+# are in place. Older pinned releases do not ship this helper.
+if [ -f "$UNSWITCH_HOME/current/cli/activate-install.mjs" ]; then
+  UNSWITCH_HOME="$UNSWITCH_HOME" "$NODE_BIN" --disable-sigusr1 "$UNSWITCH_HOME/current/cli/activate-install.mjs"
+  echo ""
+  echo "Unswitch installed cleanly!"
+else
+  echo "Installed an older release without restart verification. If Unswitch is running, use 'unswitch restart'." >&2
+fi
+
 if [ "$NO_ICON" -eq 0 ]; then
   if [ "$PLAT" = "darwin" ]; then
     SYS_APPS_DIR="${UNSWITCH_SYSTEM_APPS_DIR:-/Applications}"
