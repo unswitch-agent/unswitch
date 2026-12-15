@@ -71,6 +71,28 @@ it("renders interactive remember controls on every RememberOffer kind (including
     return { ok: true };
   });
 
+  async function clickDecision(button, part, label, voiceResult) {
+    assert.ok(button, `${label}: missing decision button`);
+    const index = sentDecisions.length;
+    await act(async () => {
+      button.click();
+      // A DOM click returns before WebCrypto finishes hashing the displayed request.
+      if (!voiceResult) {
+        await t.waitFor(() => assert.ok(sentDecisions[index], `${label}: expected decision POST`),
+          { interval: 5, timeout: 3000 });
+      }
+    });
+    if (voiceResult) {
+      assert.equal(sentDecisions.length, index, `${label}: voice card must use its callback`);
+      return voiceResult();
+    }
+    assert.equal(sentDecisions.length, index + 1, `${label}: expected exactly one decision POST`);
+    const { chatId, body } = sentDecisions[index];
+    assert.equal(chatId, "matrix-ui", label);
+    assert.equal(body.partId, part.id, label);
+    return body;
+  }
+
   // 1. Produce REAL 7-step GMAIL_BATCH_MODIFY_MESSAGES cards straight from RunSession!
   resetUser(LOCAL_USER);
   const state = user(LOCAL_USER);
@@ -385,32 +407,24 @@ it("renders interactive remember controls on every RememberOffer kind (including
         await act(async () => radios.find(r => r.value === webChoice).click());
         assert.deepEqual(radios.filter(r => r.getAttribute("aria-checked") === "true").map(r => r.value), [webChoice]);
       };
-      const beforeCount = sentDecisions.length;
+      let buttonLabel = pres.yesLabel;
       if (controlSpec.control === "checkbox") {
         const box = document.querySelector('input[type="checkbox"]');
         assert.ok(box, `${locale} ${label}: expected checkbox in ApprovalCard`);
         assert.equal(box.checked, false);
         assert.ok(document.body.textContent.includes(pres.alwaysChoiceLabel), `${locale} ${label}: missing label "${pres.alwaysChoiceLabel}"`);
         await act(async () => box.click());
-        const approveBtn = [...document.querySelectorAll("button")].find((b) => b.textContent === pres.yesLabel);
-        assert.ok(approveBtn, `${locale} ${label}: expected approve button "${pres.yesLabel}"`);
-        await act(async () => approveBtn.click());
       } else if (controlSpec.control === "radios") {
         await chooseWebScope();
-        const approveBtn = [...document.querySelectorAll("button")].find((b) => b.textContent === pres.yesLabel);
-        assert.ok(approveBtn, `${locale} ${label}: expected approve button "${pres.yesLabel}"`);
-        await act(async () => approveBtn.click());
       } else {
-        const alwaysBtn = [...document.querySelectorAll("button")].find((b) => b.textContent === pres.secondaryAlwaysButtonLabel);
-        assert.ok(alwaysBtn, `${locale} ${label}: expected secondary always button "${pres.secondaryAlwaysButtonLabel}"`);
-        await act(async () => alwaysBtn.click());
+        buttonLabel = pres.secondaryAlwaysButtonLabel;
       }
-      assert.equal(sentDecisions.length, beforeCount + 1, `${locale} ${label}: expected decision POST`);
-      assert.equal(sentDecisions.at(-1).body.decision, "approve");
-      assert.equal(sentDecisions.at(-1).body.always, webChoice === "once" ? undefined : true, label);
-      assert.equal(sentDecisions.at(-1).body.via, "click", `${locale} ${label}: expected via:"click"`);
+      const button = [...document.querySelectorAll("button")].find(b => b.textContent === buttonLabel);
+      const body = await clickDecision(button, part, `${locale} ${label} "${buttonLabel}"`);
+      assert.equal(body.decision, "approve");
+      assert.equal(body.always, webChoice === "once" ? undefined : true, label);
+      assert.equal(body.via, "click", `${locale} ${label}: expected via:"click"`);
       if (expectedKind === "web-scope") {
-        const body = sentDecisions.at(-1).body;
         assert.equal(body.webPermissionKind, webChoice === "once" ? undefined : webChoice);
         assert.equal(body.displayedHash, sha(part.details));
         const raw = JSON.stringify(body);
@@ -537,8 +551,7 @@ it("renders interactive remember controls on every RememberOffer kind (including
         }
         const label = voice ? prompt.approve : resolveApprovalPresentation(part, undefined, tFn).yesLabel;
         const approve = [...document.querySelectorAll("button")].find(b => b.textContent === label);
-        await act(async () => approve.click());
-        const choice = voice ? clicked : sentDecisions.at(-1).body;
+        const choice = await clickDecision(approve, part, key, voice ? () => clicked : undefined);
         assert.deepEqual(choice.browserSession, opening ? { actions: true, resources: true } : { actions: true });
         assert.equal(choice.rememberBrowserResources, opening ? true : undefined);
         assert.ok(!choice.always);
@@ -580,8 +593,7 @@ it("renders interactive remember controls on every RememberOffer kind (including
         const pres = resolveApprovalPresentation(typing, undefined, tFn);
         const label = mode === "deny" ? (voice ? prompt.deny : pres.noLabel) : (voice ? prompt.approve : pres.yesLabel);
         const button = [...document.querySelectorAll("button")].find(b => b.textContent === label);
-        await act(async () => button.click());
-        const choice = voice ? clicked : sentDecisions.at(-1).body;
+        const choice = await clickDecision(button, typing, key, voice ? () => clicked : undefined);
         assert.equal(choice.decision, mode === "deny" ? "deny" : "approve");
         assert.equal(choice.browserChatTyping, mode === "all" || mode === "chat" ? true : undefined);
         assert.deepEqual(choice.browserSession, mode === "all" ? { actions: true } : undefined);
@@ -640,9 +652,7 @@ it("renders interactive remember controls on every RememberOffer kind (including
       assert.ok(document.body.textContent.includes(account));
       for (const field of part.fields) assert.ok(document.body.textContent.includes(field.value));
       const approve = [...document.querySelectorAll("button")].find(b => b.textContent === pres.yesLabel);
-      await act(async () => approve.click());
-      await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
-      assert.deepEqual(sentDecisions.at(-1).body, {
+      assert.deepEqual(await clickDecision(approve, part, locale + id), {
         partId: id, decision: "approve", via: "click", displayedHash: createHash("sha256").update(details).digest("hex"),
       });
 
