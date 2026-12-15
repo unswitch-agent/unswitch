@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { Hono } from "hono";
 import { uberPlugin } from "../plugins/uber/server.ts";
+import { UberCliError } from "../server/connectors/uber-operations.ts";
 import { mountPluginRoutes, registerPlugin, setExtensionEnabledAsync } from "../server/core/plugins.ts";
 import { registerModelProvider } from "../server/core/providers.ts";
 import { onRunCompleted, stopRun, type RunCompletedInfo } from "../server/engine/run.ts";
@@ -23,7 +24,7 @@ import { uberHostFixture } from "./helpers/uber.ts";
 test("a signed Uber read can be remembered but only the exact one-time booking or cancellation can dispatch", { timeout: 15_000 }, async t => {
   resetUser(uid);
   registerPlugin(uberPlugin);
-  const { host, invoke, runtime, wire, calls, writes } = uberHostFixture();
+  const { host, invoke, runtime, wire, calls, writes, state: provider } = uberHostFixture();
   const harness = startTestBroker({ classifyDisclosureForTest: async () => "low" });
   t.after(() => harness.close());
   Object.assign(harness.broker["uber"], { host, invoke, runtime });
@@ -105,6 +106,18 @@ test("a signed Uber read can be remembered but only the exact one-time booking o
     const preview = await initial;
     assert.equal(preview.isError, false, preview.text);
     assert.equal(state.pluginSettings.uber?.readPolicy, "allow");
+    if (outcome === "expired") {
+      provider.beforeReply = async op => {
+        if (op === "status") throw new UberCliError("ride-access");
+      };
+      const denied = await run.callTool("unavailable", "uber_status", {}, t.signal);
+      assert.equal(denied.isError, true);
+      assert.match(denied.text, /didn’t grant ride access/);
+      assert.equal((await status()).connected, true);
+      assert.equal(state.pluginSettings.uber?.readPolicy, "allow");
+      assert.equal(calls.filter(op => op === "me").length, 1);
+      assert.equal(writes.length, 0);
+    }
     const { previewId } = JSON.parse(unwrapUntrustedForDisplay(preview.text));
     assert.ok(previewId);
     const before = writes.length;

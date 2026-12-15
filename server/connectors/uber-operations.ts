@@ -4,7 +4,7 @@ import { z } from "zod";
 import { isRecord } from "../../shared/record.ts";
 import { isUberProfile, type UberSignInError } from "../../shared/uber.ts";
 
-type Failure = UberSignInError | "unsupported" | "invalid" | "not-found" | "blocked" | "network" | "failed" | "unavailable";
+type Failure = UberSignInError | "ride-access" | "unsupported" | "invalid" | "not-found" | "blocked" | "network" | "failed" | "unavailable";
 export class UberCliError extends Error {
   readonly code: Failure;
   constructor(code: Failure) {

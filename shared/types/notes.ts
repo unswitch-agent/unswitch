@@ -32,5 +32,5 @@ export interface NotesWorkspace {
   provider: NotesProvider;
   rootPath: string;
   tree: NoteTreeNode[];
-  vaultIssue?: "permission" | "unavailable";
+  vaultIssue?: "permission" | "unavailable" | "timeout" | "sandbox";
 }

@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync,
+  existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import { importChildFiles } from "../server/broker/child-volume-migration.ts";
 import { prepareChildVolumes, requireChildVolume } from "../server/broker/child-volumes.ts";
-import { subkey } from "../server/store/sealed.ts";
+import { encryptRecord, subkey } from "../server/store/sealed.ts";
 
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "unswitch-volumes-"));
@@ -28,6 +29,101 @@ it("leaves unused child profiles detached without installing a CLI or initializi
     assert.equal(requireChildVolume(root, "signal", false), false);
     assert.deepEqual(readdirSync(base), []);
   } finally { profile.close(); }
+});
+
+// Reproduce an attached but unmounted volume with a small private test image.
+function macVolume(t: TestContext, kind: "work" | "signal") {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), "unswitch-apfs-test-"));
+  const broker = join(root, "broker-private");
+  const point = kind === "work" ? join(root, "child-work") : join(broker, "signal-mount");
+  const base = join(broker, "child-volumes", kind);
+  const image = join(base, "disk.sparsebundle");
+  const key = randomBytes(32);
+  const volumeKey = subkey(key, "volume/" + kind);
+  const id = Buffer.concat([Buffer.from([0]), randomBytes(32)]);
+  const input = Buffer.from(subkey(volumeKey, "password", id).toString("hex") + "\0");
+  const mounted = () => existsSync(point) && lstatSync(point).dev !== lstatSync(root).dev;
+  const disk = (args: string[]) => execFileSync("/usr/bin/hdiutil", args, {
+    input: args.includes("-stdinpass") ? input : undefined, stdio: "pipe", timeout: 60_000,
+  });
+  mkdirSync(base, { recursive: true, mode: 0o700 });
+  writeFileSync(join(base, "identity"), encryptRecord(volumeKey, "volume", "identity", id));
+  disk(["create", "-size", "256m", "-type", "SPARSEBUNDLE", "-fs", "APFS",
+    "-uid", String(process.getuid?.()), "-gid", String(process.getgid?.()), "-mode", "0700",
+    "-volname", "UnswitchTest", "-encryption", "AES-256", "-stdinpass", image]);
+  const profile = prepareChildVolumes(root, key);
+  t.after(() => {
+    // An assertion can fail with the fixture still attached but unmounted.
+    // Recover only our own mount point and never remove a live volume.
+    if (!mounted()) {
+      mkdirSync(point, { recursive: true, mode: 0o700 });
+      disk(["attach", "-owners", "on", "-nobrowse", "-noautoopen", "-mountpoint", point, "-stdinpass", image]);
+    }
+    assert.ok(mounted());
+    disk(["detach", point]);
+    profile.close();
+    assert.ok(!mounted());
+    rmSync(root, { recursive: true });
+  });
+  const open = () => requireChildVolume(root, kind);
+  const unmount = () => {
+    assert.ok(mounted());
+    execFileSync("/usr/sbin/diskutil", ["unmount", point], { stdio: "pipe", timeout: 60_000 });
+    assert.ok(!mounted());
+  };
+  assert.equal(open(), true);
+  return { open, point, base, mounted, unmount };
+}
+
+it("remounts the authenticated macOS work image without sweeping live scratch", { skip: process.platform !== "darwin" }, t => {
+  const { open, point, base, mounted, unmount } = macVolume(t, "work");
+  const scratch = join(point, "vm-fixture");
+  mkdirSync(scratch);
+  writeFileSync(join(scratch, "marker"), "active turn");
+  unmount();
+  mkdirSync(point, { recursive: true, mode: 0o700 });
+  const unexpected = join(point, "unmounted-fixture");
+  writeFileSync(unexpected, "preserve me");
+  try {
+    assert.throws(open, /encrypted child storage/);
+    assert.ok(!mounted());
+    assert.equal(readFileSync(unexpected, "utf8"), "preserve me");
+  } finally {
+    if (!mounted()) rmSync(unexpected);
+  }
+  assert.equal(open(), true);
+  assert.ok(mounted());
+  assert.equal(readFileSync(join(scratch, "marker"), "utf8"), "active turn");
+
+  const tag = join(point, ".unswitch-volume");
+  const original = readFileSync(tag);
+  writeFileSync(tag, "invalid");
+  unmount();
+  assert.throws(open);
+  assert.ok(mounted());
+  writeFileSync(tag, original);
+  unmount();
+  for (const file of ["active", "identity", "disk.sparsebundle"]) {
+    const path = join(base, file);
+    renameSync(path, path + "-saved");
+    try {
+      assert.throws(open);
+      assert.ok(!mounted() && !existsSync(path));
+      if (file === "disk.sparsebundle") mkdirSync(path);
+      else writeFileSync(path, "invalid");
+      assert.throws(open, /encrypted child storage|encrypted record/);
+      assert.ok(!mounted());
+      rmSync(path, { recursive: true });
+    } finally { renameSync(path + "-saved", path); }
+  }
+  assert.equal(open(), true);
+});
+
+it("does not remount Signal storage underneath a running database", { skip: process.platform !== "darwin" }, t => {
+  const { open, mounted, unmount } = macVolume(t, "signal");
+  unmount();
+  assert.throws(open, /encrypted child storage/);
+  assert.ok(!mounted());
 });
 
 it("verifies a detached, encrypted Claude and Signal snapshot before deleting its old files, and resumes a partial import", t => {

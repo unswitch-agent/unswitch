@@ -15,6 +15,7 @@ export const ptBR = {
   "connector.uber.maxFare": "Preço máximo",
   "connector.uber.operation": "Solicitação",
   "connector.uber.disclosure": "A Uber recebe a rota informada. O modelo pode ver os resultados, inclusive detalhes da viagem.",
+  "connector.uber.rideAccess": "Sua conta está conectada, mas a Uber não autorizou corridas nesta sessão. Confira sua conta no app da Uber.",
   "connector.uber.setup": "Abra Habilidades e plugins → Uber para entrar ou reconectar sua conta.",
   "connector.uber.invalid": "Confira os locais, o tipo de viagem e a forma de pagamento na Uber.",
   "connector.uber.expired": "Esta prévia da Uber não está disponível. Confira uma nova prévia antes de aprovar.",

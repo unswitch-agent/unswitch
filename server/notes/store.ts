@@ -12,7 +12,7 @@ import { getBrokerClient } from "../broker/client.ts";
 import { addVerifiedFolder, enrollSharedFolder, withFolderLock, effectiveFolderGrant, icloudPolicyError, restoreVerifiedFolder, resolveShared, unshareable, usableGrants, type EffectiveFolderGrant } from "../files/grants.ts";
 import { bestGrant, inGitFolder, inside, isSecretFile, realTarget, unsafeNotesRoot } from "../files/paths.ts";
 import { hasUnsafePathChars, isAutoRunOrScript } from "../files/rules.mjs";
-import { fileRequest, notesFileRequest, sandboxAllowsFiles } from "../files/sandbox/index.ts";
+import { fileRequest, notesFileRequest, resetFileHelper, sandboxAllowsFiles } from "../files/sandbox/index.ts";
 import { addMemory, updateMemory } from "../memory/store.ts";
 import { DATA_DIR, emit, user } from "../store/db.ts";
 import { commitPermission } from "../store/permission-commit.ts";
@@ -158,6 +158,16 @@ export interface NotesWorkerContext {
   request: <T>(op: string, args: object) => Promise<T>;
 }
 
+/** A vault can be covered by a larger shared folder. Limit every Notes operation to the vault. */
+function assertVaultRequest(root: string, op: string, args: object) {
+  const allowed = (target: unknown) => typeof target === "string" && target === resolve(target)
+    && inside(root, target) && (op === "list" || op === "search" || !inside(target, root));
+  if (op === "rename" && "from" in args && "to" in args && allowed(args.from) && allowed(args.to)) return;
+  if (op === "search" && "root" in args && allowed(args.root)) return;
+  if (["list", "read", "inspect", "inspectEntry", "write", "mkdir", "remove"].includes(op) && "path" in args && allowed(args.path)) return;
+  throw new Error("That path lies outside your notes folder.");
+}
+
 /** Resolves the active confined file-worker handle for either built-in Notes or Obsidian vaults. */
 export function resolveNotesWorker(userId: string, mode: "read" | "write", opts?: { scheduled?: boolean }): NotesWorkerContext {
   const cfg = currentNotesConfig(userId);
@@ -189,14 +199,40 @@ export function resolveNotesWorker(userId: string, mode: "read" | "write", opts?
           : "Your Obsidian vault folder is set to read only, so notes cannot be changed there.",
       );
     }
-    const root = notesRootFor(userId);
-    const schedOpts = opts?.scheduled ? { scheduled: true } : undefined;
+    const vaultPath = cfg.path;
+    const grantPath = grant.path;
+    const workerOpts = { userId, scheduled: opts?.scheduled === true };
+    // Check live policy between tree entries and after waiting for a helper to
+    // start. The selected path was already validated when opening this context.
+    const currentGrant = () => {
+      const live = user(userId);
+      const notes = live.settings.notes;
+      const owner = bestGrant(live.folders, resolvedPath);
+      const current = owner && !owner.requiresReauthorization ? effectiveFolderGrant(owner, workerOpts.scheduled) : null;
+      if (notes?.provider !== "obsidian" || notes.path !== vaultPath || !current || current.id !== grant.id ||
+          current.path !== grantPath || (mode === "write" && current.mode !== "write") || icloudPolicyError(live, resolvedPath, mode)) {
+        throw new Error("Your Obsidian vault or its permissions changed. Open the vault again.");
+      }
+      return current;
+    };
     return {
       cfg,
-      root,
+      root: resolvedPath,
       obsidian: true,
       grant,
-      request: <T>(op: string, args: object) => fileRequest<T>(usableGrants(user(userId), "read", schedOpts), op, args, undefined, undefined, schedOpts),
+      request: async <T>(op: string, args: object) => {
+        const current = currentGrant();
+        // The broker verifies every requested folder. An unrelated lost host grant
+        // must not take the vault offline. Writes need all nested roots, including
+        // writable ones, so the worker cannot move or delete a shared folder.
+        const grants = mode === "read"
+          ? [{ ...current, mode: "read" as const }]
+          : [current, ...usableGrants(user(userId), "read", workerOpts).filter(g => g.id !== current.id && inside(resolvedPath, g.path))];
+        return fileRequest<T>(grants, op, args, undefined, () => {
+          currentGrant();
+          assertVaultRequest(resolvedPath, op, args);
+        }, workerOpts);
+      },
     };
   }
   const root = notesRootFor(userId);
@@ -307,8 +343,28 @@ export async function getNotesWorkspaceAsync(userId: string): Promise<NotesWorks
     if (!grant || grant.requiresReauthorization) return { ...workspace, vaultIssue: "permission" };
     try {
       const ctx = resolveNotesWorker(userId, "read");
-      return { ...workspace, tree: await listTreeSandboxed(ctx.request, ctx.root) };
-    } catch {
+      try {
+        return { ...workspace, tree: await listTreeSandboxed(ctx.request, ctx.root) };
+      } catch (error) {
+        // The broker stops cached helpers when a host permission changes. The
+        // exit can race the first list. Retry this read once with fresh checks
+        // so we see the real approval status. Never retry file mutations.
+        if (!(error instanceof Error) || !/^The file helper (stopped\.|is not running\.)/.test(error.message)) throw error;
+        return { ...workspace, tree: await listTreeSandboxed(ctx.request, ctx.root) };
+      }
+    } catch (error) {
+      // A saved runtime grant can outlive the host's approval. Keep raw worker
+      // diagnostics (including paths and stderr) out of the workspace response.
+      const reason = error instanceof Error ? error.message.replace(/^The file helper could not start: /, "") : "";
+      if (!sandboxAllowsFiles() || reason === "File sandbox verification failed.") {
+        return { ...workspace, vaultIssue: "sandbox" };
+      }
+      if (/^(Remove this folder and add it again in Settings to authorize access: |The shared folder (was replaced|moved)\.)/.test(reason)) {
+        return { ...workspace, vaultIssue: "permission" };
+      }
+      if (/^(macOS is waiting for permission|Could not verify folder .* in time\.|The file helper did not start in time\.|That took too long and was stopped\.)/.test(reason)) {
+        return { ...workspace, vaultIssue: "timeout" };
+      }
       return { ...workspace, vaultIssue: "unavailable" };
     }
   }
@@ -498,6 +554,7 @@ export async function configureNotesPreferenceAsync(
       return enrollSharedFolder(userId, verified, mode, confirmed => {
         if (!existingGrant) addVerifiedFolder(userId, confirmed, mode);
         else if (existingGrant.requiresReauthorization) restoreVerifiedFolder(userId, existingGrant.id, confirmed, mode);
+        else resetFileHelper(); // A re-pinned folder can have the same path and mode as a cached worker.
         return confirmed;
       });
     });

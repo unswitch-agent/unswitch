@@ -21,7 +21,6 @@ const signInMessages = {
   launch: "uber.launch",
   "login-page": "uber.loginPage",
   timeout: "uber.timeout",
-  rides: "uber.rides",
   verify: "uber.verifyFailed",
   policy: "uber.policy",
   closed: "uber.closed",

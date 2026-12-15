@@ -79,7 +79,8 @@ function readTool(op: Read, locale: string): ToolSpec {
         return { text: wrapUntrusted("uber", JSON.stringify(result), "Uber"), summary: label };
       } catch (error) {
         const message = error instanceof Error ? error.message : "";
-        throw new Error(t(message.includes("Uber: auth") ? "connector.uber.setup" :
+        throw new Error(t(message.includes("Uber: ride-access") ? "connector.uber.rideAccess" :
+          message.includes("Uber: auth") ? "connector.uber.setup" :
           message.includes("Uber: blocked") ? "connector.uber.blocked" : "connector.uber.failed"));
       }
     },

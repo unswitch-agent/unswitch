@@ -80,6 +80,14 @@ it("verifies the rider without contacting the optional trip-count service", conf
   ] as const) {
     await assert.rejects(run(response), { code });
   }
+  // A host-only rider session verifies normally. It must not be sent
+  // to another Uber site just because this user wants to see their ride.
+  let sent = false;
+  await assert.rejects(runUberCli({
+    bundle, dataDir, profile, ...login, signal: t.signal, op: "status", args: {},
+    send: async () => { sent = true; return Response.json({}); },
+  }), { code: "ride-access" });
+  assert.equal(sent, false);
   const noRider = sealUberSession([{ ...cookie, domain: "m.uber.com" }]);
   await assert.rejects(run(Response.json({ data }), noRider), { code: "blocked" });
 });
@@ -194,8 +202,8 @@ it("blocks automatic re-quotes, redirects, challenges and partial provider repli
   for (const [response, code] of [
     [Response.redirect("https://example.test/other"), "network"],
     [Response.json({ data }, { status: 206 }), "network"],
-    [Response.json({ data }, { status: 403 }), "auth"],
-    [Response.json({ errors: [{ extensions: { code: "unauthenticated" } }] }), "auth"],
+    [Response.json({ data }, { status: 403 }), "ride-access"],
+    [Response.json({ errors: [{ extensions: { code: "unauthenticated" } }] }), "ride-access"],
     [Response.json({ data, errors: [{ message: "private_fixture" }] }), "failed"],
   ] as const) {
     await assert.rejects(runUberCli({

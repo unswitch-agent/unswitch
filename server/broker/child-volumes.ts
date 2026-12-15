@@ -38,7 +38,7 @@ class Volume {
   readonly key: Buffer;
   readonly source: string;
   private attached = false;
-  private verified = false;
+  private verified?: { id: Buffer; workImage?: string };
   private readonly ready: string;
 
   constructor(dir: string, root: Buffer, readonly name: Kind) {
@@ -56,12 +56,26 @@ class Volume {
     const tag = readOwned(join(this.point, ".unswitch-volume"));
     const id = decryptRecord(this.key, "volume", "mounted", tag);
     if (!id.equals(this.identity())) throw refused();
+    return id;
   }
 
   private identity() {
     const id = decryptRecord(this.key, "volume", "identity", readOwned(join(this.base, "identity")));
     if (id.length !== 33 || (id[0] !== 0 && id[0] !== 1)) throw refused();
+    if (this.verified && !id.equals(this.verified.id)) throw refused();
     return id;
+  }
+
+  private authenticateActive(id: Buffer) {
+    const saved = decryptRecord(this.key, "volume", "active", readOwned(this.ready));
+    if (!saved.equals(id)) throw refused();
+  }
+
+  private macWorkImage() {
+    ensureFolder(dirname(this.base));
+    ensureFolder(this.base);
+    const image = ensureFolder(join(this.base, "disk.sparsebundle"));
+    return image.dev + "/" + image.ino;
   }
 
   private initialize(legacy = false) {
@@ -77,8 +91,8 @@ class Volume {
     const id = this.identity();
     if (legacy && id[0] !== 1) throw refused();
     if (present(this.ready)) {
-      const saved = decryptRecord(this.key, "volume", "active", readOwned(this.ready));
-      if (!saved.equals(id) || legacy) throw refused();
+      if (legacy) throw refused();
+      this.authenticateActive(id);
     } else if (id[0] === 1 && !legacy && !present(join(this.base, "pending"))) {
       throw refused();
     }
@@ -118,7 +132,7 @@ class Volume {
     secret.fill(0);
     try {
       if (mac) {
-        if (!present(image)) {
+        if (!active && !present(image)) {
           invoke("/usr/bin/hdiutil", ["create", "-size", "32g", "-type", "SPARSEBUNDLE", "-fs", "APFS",
             "-uid", String(process.getuid?.()), "-gid", String(process.getgid?.()), "-mode", "0700",
             "-volname", "Unswitch", "-encryption", "AES-256", "-stdinpass", image], input);
@@ -139,16 +153,25 @@ class Volume {
   }
 
   open(create: boolean) {
-    if (!create && !present(this.base)) return false;
     if (this.verified) {
+      // macOS can unmount APFS while leaving the sparsebundle attached.
+      // Reopen only this broker's verified work image. Never rerun migration
+      // or scratch cleanup, or remount storage under a live Signal database.
+      if (this.verified.workImage !== undefined) {
+        if (this.macWorkImage() !== this.verified.workImage) throw refused();
+        this.authenticateActive(this.verified.id);
+        if (!mounted(this.point)) this.attach(true);
+      }
       this.authenticateMounted();
       return true;
     }
+    if (!create && !present(this.base)) return false;
     this.initialize();
     const active = present(this.ready);
     if (!mounted(this.point)) this.attach(active);
-    this.authenticateMounted();
+    const id = this.authenticateMounted();
     this.attached = true;
+    const workImage = this.name === "work" && process.platform === "darwin" ? this.macWorkImage() : undefined;
     if (!active) {
       importChildFiles(this.point, this.base, this.key);
       writePrivateExclusive(this.ready, encryptRecord(this.key, "volume", "active", this.identity()));
@@ -160,7 +183,7 @@ class Volume {
         if (entry.isDirectory() && /^(?:turn-|vm-|browser-|tls-|claude-tmp$)/.test(entry.name)) safeRmTree(join(this.point, entry.name));
       }
     }
-    this.verified = true;
+    this.verified = { id, workImage };
     return true;
   }
 

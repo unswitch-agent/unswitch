@@ -112,8 +112,17 @@ export function AssistantMessage({ message }: { message: ChatMessage }) {
           );
         }
         switch (group.type) {
-          case "text":
-            return group.text.trim() ? <DeferredMarkdown key={group.id} text={group.text} className={cn("prose-chat my-1.5", streaming && i === groups.length - 1 && "streaming")} /> : null;
+          case "text": {
+            const activeStream = streaming && i === groups.length - 1;
+            return group.text.trim() ? (
+              <DeferredMarkdown
+                key={group.id}
+                text={group.text}
+                streaming={activeStream}
+                className={cn("prose-chat my-1.5", activeStream && "streaming")}
+              />
+            ) : null;
+          }
           case "approval":
             return <ApprovalCard key={group.id} part={group} chatId={message.chatId} />;
           case "connect":

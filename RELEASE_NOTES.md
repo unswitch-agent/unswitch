@@ -1,5 +1,14 @@
 # Release Notes
 
+## v0.1.5
+
+- **Workspace recovery on macOS** restores the original encrypted work disk if it becomes unmounted while Unswitch is running. Unswitch checks the disk identity before resuming and preserves active work.
+- **Chat errors** now distinguish a local worker that could not start from a model request that failed. OpenRouter errors show more detail when available, including rate limits, access denials and interrupted replies.
+- **Obsidian** stays connected when an unrelated shared folder loses access. Reconnect shows progress and reports whether Unswitch could read the vault. It also explains missing permission, timeouts and unavailable file isolation.
+- **Streaming replies** reveal Markdown more smoothly, respect reduced motion and let you scroll back to read earlier text.
+- **Uber** verifies your rider account in one sign-in window. If Uber declines access to rides, your account stays linked.
+- **Website reading** now finishes processing buffered responses when an HTTPS connection closes cleanly.
+
 ## v0.1.4
 
 - **Today** brings your morning briefing, upcoming meetings, requests and completed work together. Choose sources and hours in **Settings → Today**. Weekday checks start at 8 AM and repeat every two hours by default while your computer is awake and Unswitch is running.

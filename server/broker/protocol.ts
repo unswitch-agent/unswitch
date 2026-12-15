@@ -17,6 +17,8 @@ export const BROKER_ROLE_ENV = "UNSWITCH_ROLE";
 export const BROKER_CHANNEL_FD = 3;
 
 export const MAX_BROKER_FRAME_BYTES = 64 * 1024 * 1024;
+/** Stable, path-free failure sent by spawn.start before the guest is running. */
+export const WORK_VOLUME_UNAVAILABLE = "Could not verify encrypted child storage.";
 
 /** Non-secret runtime flags that may be read/written via `vault.getFlag` / `vault.setFlag`. */
 export const ALLOWED_VAULT_FLAGS = new Set(["claude-code:linked"]);

@@ -3,6 +3,7 @@
 import { withProviderDispatch } from "../broker/client.ts";
 import { randomUUID } from "node:crypto";
 import { guestWorker } from "./guest-session.ts";
+import { WorkerStartupError } from "./errors.ts";
 import { attachJsonLineReader, encodeJsonLine } from "../workers/framing.mjs";
 import { clampThinkingLevel, type Api, normalizeContext, validateToolArguments, type Message, type ToolCall, type ClientIdentity, type Model, type Models } from "@earendil-works/pi-ai";
 import { DEFAULT_THINKING_EFFORT } from "../../shared/types.ts";
@@ -118,7 +119,12 @@ export async function runPiTurn(
   };
   let failure: string | null = null;
   let failureDiagnostics: SafeStreamDiagnostics | undefined;
-  const child = await guestWorker(session, "P");
+  let child: Awaited<ReturnType<typeof guestWorker>>;
+  try {
+    child = await guestWorker(session, "P");
+  } catch (error) {
+    throw new WorkerStartupError(error, state.settings.locale);
+  }
   const cancel = new AbortController();
   const send = (frame: unknown) => {
     if (!cancel.signal.aborted) child.stdin.write(encodeJsonLine(frame));

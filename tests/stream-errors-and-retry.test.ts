@@ -9,7 +9,7 @@ import { explainVerifyFailure, friendlyRunError } from "../server/engine/errors.
 import { classifyFailure } from "../server/engine/renewal.ts";
 import { registerPiProviders } from "../server/engine/models.ts";
 import { runPiTurn, type PiRunnerDeps } from "../server/engine/pi-runner.ts";
-import { onRunCompleted, retry } from "../server/engine/run.ts";
+import { onRunCompleted, retry, sendMessage } from "../server/engine/run.ts";
 import { RunSession } from "../server/engine/session.ts";
 import {
   createStreamDiagnosticsCollector,
@@ -932,6 +932,64 @@ describe("Mid-stream provider errors: diagnostics, retry, plain wording, and ser
     const delayed = abortableDelay(5000, ac.signal);
     ac.abort(new Error("cancelled"));
     await assert.rejects(() => delayed, /cancelled/);
+  });
+
+  it("reports a failed guest mount in chat, voice and schedules before making any model request", { timeout: 15_000 }, async (t) => {
+    const { createSchedule } = await import("../server/schedules/store.ts");
+    const { runScheduledTaskNow } = await import("../server/schedules/runner.ts");
+    resetUser(LOCAL_USER);
+    let requests = 0;
+    const harness = startTestBroker({ providerFetch: async () => {
+      requests++;
+      throw new Error("Unexpected provider request");
+    } });
+    t.after(() => harness.close());
+    await harness.vault.writeSecret("openrouter", "synthetic-key");
+    registerPiProviders();
+    const failure = "Could not verify encrypted child storage.";
+    const spawn = t.mock.method(harness.client, "spawnSandboxed", async (profile: { kind: string }) => {
+      assert.equal(profile.kind, "run-guest");
+      throw new Error(failure, { cause: new Error("private-fixture") });
+    });
+    const warnings: string[] = [];
+    t.mock.method(console, "warn", (...args: unknown[]) => warnings.push(args.join(" ")));
+    for (const kind of ["text", "voice", "schedule"]) {
+      const completed = new Promise<void>(resolve => {
+        const off = onRunCompleted(() => { off(); resolve(); });
+        t.after(off);
+      });
+      const task = kind === "schedule" ? createSchedule(LOCAL_USER, {
+        name: "Test storage", prompt: "Check status",
+        schedule: { kind: "once", runAt: Date.now() + 60_000 },
+        model: { provider: TEST_MODEL_INFO.provider, id: TEST_MODEL_INFO.id },
+      }) : undefined;
+      const chat = task ? runScheduledTaskNow(LOCAL_USER, task.id, { manual: true }).chat : makeChat("storage-" + kind);
+      if (!task) assert.equal(sendMessage(LOCAL_USER, chat.id, { text: "Check status", viaVoice: kind === "voice" }).ok, true);
+      await completed;
+      const card = user(LOCAL_USER).messages[chat.id].find(m => m.role === "assistant")?.error;
+      assert.equal(card?.title, "Encrypted workspace unavailable");
+      assert.equal(card.stage, "Starting the local worker");
+      assert.match(card.detail, /before requesting a model reply/);
+      assert.equal(card.action, "retry");
+      if (task) assert.equal(task.lastError, card.detail);
+      assert.doesNotMatch(JSON.stringify({ card, warnings }), /private-fixture|OpenRouter/i);
+    }
+    assert.equal(requests, 0);
+    assert.equal(spawn.mock.callCount(), 3);
+    assert.doesNotMatch(friendlyRunError("OpenRouter", failure).title, /workspace/i);
+  });
+
+  it("explains distinct provider responses without exposing arbitrary response text", () => {
+    for (const [reason, expected] of [
+      ["HTTP 429 private-fixture", /request rate.*429/],
+      ["HTTP 403 private-fixture", /denied access.*403/],
+      ["The isolated HTTP transfer did not complete.", /connection closed/],
+      ["Error reading response: malformed server-sent event JSON.", /unreadable data/],
+    ] as const) {
+      const card = friendlyRunError("OpenRouter", reason);
+      assert.match(card.detail, expected);
+      assert.doesNotMatch(JSON.stringify(card), /private-fixture/);
+    }
   });
 
   it("strips echoed secrets, headers, and request excerpts across broker diagnostics, chat errors, verify detail, and schedules", async (t) => {

@@ -9,7 +9,10 @@ import { attempt, useApp } from "@/lib/store";
 import type { NotesProvider, NotesWorkspace } from "@shared/types";
 import { Brain, Check, FolderOpen, NotebookPen, TriangleAlert } from "lucide-react";
 import { RadioGroup } from "radix-ui";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { vaultIssueHints } from "./vaultStatus";
+
+type WorkspaceStatus = Pick<NotesWorkspace, "provider" | "rootPath" | "vaultIssue"> & { error?: string };
 
 interface OptionCardProps {
   value: NotesProvider;
@@ -74,7 +77,9 @@ export function NotesPreference() {
   const composioLive = useApp((s) => Boolean(s.runtime?.composioConnected));
   const [selected, setSelected] = useState<NotesProvider>(saved?.provider ?? "builtin");
   const [rootPath, setRootPath] = useState<string>(saved?.path ?? "");
-  const [workspace, setWorkspace] = useState<NotesWorkspace | null>(null);
+  const [workspace, setWorkspace] = useState<WorkspaceStatus | null>(null);
+  const savedFolders = useRef<typeof folders | null>(null);
+  const obsidianPath = saved?.provider === "obsidian" ? saved.path : undefined;
   const [saving, setSaving] = useState<NotesProvider | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pickingVault, setPickingVault] = useState(false);
@@ -85,6 +90,12 @@ export function NotesPreference() {
   }, [saved?.provider, saved?.path]);
 
   useEffect(() => {
+    // The config response already checked the vault for this exact folder snapshot.
+    // A second GET can overwrite its result before the user sees it.
+    if (savedFolders.current === folders) {
+      savedFolders.current = null;
+      return;
+    }
     let alive = true;
     void api
       .getNotes()
@@ -92,18 +103,28 @@ export function NotesPreference() {
         if (!alive) return;
         setRootPath(res.workspace.rootPath);
         setWorkspace(res.workspace);
+        setError(null);
       })
-      .catch(() => undefined);
+      .catch((err) => {
+        if (!alive || !obsidianPath) return;
+        setWorkspace({
+          provider: "obsidian",
+          rootPath: obsidianPath,
+          vaultIssue: "unavailable",
+          error: err instanceof Error ? err.message : undefined,
+        });
+      });
     return () => {
       alive = false;
     };
-  }, [saved?.provider, saved?.path, folders]);
+  }, [saved?.provider, saved?.path, obsidianPath, folders]);
 
   const savePreference = async (provider: NotesProvider, path?: string) => {
     setSaving(provider);
     setError(null);
     try {
       const res = await api.saveNotesConfig({ provider, path });
+      savedFolders.current = res.folders;
       useApp.getState().set({
         settings: res.settings,
         folders: res.folders,
@@ -112,7 +133,8 @@ export function NotesPreference() {
       setSelected(res.config.provider);
       setRootPath(res.workspace.rootPath);
       setWorkspace(res.workspace);
-      if (!res.workspace.vaultIssue) useApp.getState().toast(t("notes.pref.savedToast"), "ok");
+      if (res.workspace.vaultIssue === "unavailable") setError(t("notes.vaultReconnectFailed"));
+      else if (!res.workspace.vaultIssue) useApp.getState().toast(t("notes.pref.savedToast"), "ok");
     } catch (err) {
       setError(err instanceof Error ? err.message : t("notes.pref.saveError"));
     } finally {
@@ -136,9 +158,11 @@ export function NotesPreference() {
     if (saved?.provider !== "notion") void savePreference("notion");
   };
 
-  const obsidianPath = saved?.provider === "obsidian" ? saved.path : undefined;
   const obsidianGrant = obsidianPath ? folders.find((f) => f.path === obsidianPath) : undefined;
   const checkedVault = workspace?.provider === "obsidian" && workspace.rootPath === obsidianPath ? workspace : null;
+  const vaultError = error || checkedVault?.error || (checkedVault?.vaultIssue
+    ? t(vaultIssueHints[checkedVault.vaultIssue])
+    : null);
   const updateVaultPermission = async (mode: FolderPermissionMode) => {
     if (!obsidianGrant) return;
     const next = await attempt(() => api.patchFolder(obsidianGrant.id, folderPermissionPatch(mode)));
@@ -209,9 +233,18 @@ export function NotesPreference() {
                   {obsidianPath}
                 </p>
               </div>
-              {checkedVault?.vaultIssue && <Button size="sm" variant="primary" disabled={saving !== null} onClick={() => void savePreference("obsidian", obsidianPath)}>
-                {t("notes.reconnectVault")}
-              </Button>}
+              {checkedVault?.vaultIssue && (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={saving !== null}
+                  loading={saving === "obsidian"}
+                  aria-busy={saving === "obsidian"}
+                  onClick={() => void savePreference("obsidian", obsidianPath)}
+                >
+                  {t("notes.reconnectVault")}
+                </Button>
+              )}
               <Button size="sm" disabled={saving !== null} icon={<FolderOpen className="size-3.5" />} onClick={() => setPickingVault(true)}>
                 {t("notes.pref.changeVault")}
               </Button>
@@ -223,6 +256,11 @@ export function NotesPreference() {
                 {t("notes.pref.pickVaultBtn")}
               </Button>
             </div>
+          )}
+          {!saving && vaultError && (
+            <Notice tone="bad" icon={<TriangleAlert className="size-4" />} className="[overflow-wrap:anywhere]">
+              {vaultError}
+            </Notice>
           )}
           {obsidianGrant && !obsidianGrant.requiresReauthorization && (
             <div className="rounded-xl bg-sunken px-3.5 py-3">
@@ -271,7 +309,7 @@ export function NotesPreference() {
       </OptionCard>
       </RadioGroup.Root>
 
-      {error && (
+      {selected !== "obsidian" && error && (
         <Notice tone="bad" icon={<TriangleAlert className="size-4" />}>
           {error}
         </Notice>
