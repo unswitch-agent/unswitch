@@ -1189,6 +1189,86 @@ it("reviewedFile tolerates OS case/NFC normalization and surfaces inspectError o
   assert.doesNotMatch(activeOut.text, /could not be checked/i);
 });
 
+it("updates an Obsidian table when another section links to a local PDF in angle brackets", async (t) => {
+  const { startTestBroker } = await import("./helpers/broker-harness.ts");
+  const broker = startTestBroker();
+  t.after(() => broker.close());
+  const { probeSandbox, resetFileHelper } = await import("../server/files/sandbox/index.ts");
+  const status = await probeSandbox();
+  if (status.level !== "os") return t.skip(status.detail);
+  const root = realTarget(fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-obsidian-table-")));
+  t.after(() => { resetFileHelper(); fs.rmSync(root, { recursive: true, force: true }); });
+  fs.mkdirSync(path.join(root, ".obsidian"));
+  await broker.client.call("permissions.folder", { path: root, mode: "write" });
+  const uid = "obsidian-table-user";
+  const state = user(uid);
+  state.settings.notes = { provider: "obsidian", path: root };
+  state.folders = [{ id: "fld_table", name: "Vault", path: root, mode: "write", writePolicy: "never", addedAt: 1 }];
+  const { RunSession } = await import("../server/engine/session.ts");
+  const { buildNotesTools } = await import("../server/notes/tools.ts");
+  const session = new RunSession(uid, {
+    id: "obsidian-table", title: "Update plan", projectId: null, createdAt: 1, updatedAt: 1, model: null,
+    pinned: false, memoryPaused: false, running: false, waiting: null, preview: "",
+  }, { provider: "test", id: "fixture", name: "Fixture" }, [...FILE_TOOLS, ...buildNotesTools(uid)]);
+  t.after(() => session.stop());
+
+  const file = path.join(root, "Plan.md");
+  const header = "| Project | Fee | Hours |\n| --- | ---: | ---: |\n| Alpha | US$100/mês | 1h |\n";
+  const source = "\n\n## Sources\n[source](<Local%20Docs/Year%202025/reports/example%20%28final%29.pdf>)\n";
+  const total = "| **TOTAL** | US$100/mês | 1h |";
+  const revised = "| **Beta — Phase 2** | **US$200/mês** | Até 2h |\n| **TOTAL** | US$300/mês | 3h |";
+  fs.writeFileSync(file, header + total + source);
+  const edit = await session.callTool("update-table", "files_edit", {
+    path: file, edits: [{ old_text: total, new_text: revised }],
+  });
+  assert.equal(edit.isError, false, edit.text);
+  assert.equal(fs.readFileSync(file, "utf8"), header + revised + source);
+
+  const append = await session.callTool("append-note", "notes_write", { path: "Plan.md", mode: "append", content: "Reviewed." });
+  assert.equal(append.isError, false, append.text);
+  const expected = header + revised + source + "\nReviewed.";
+  assert.equal(fs.readFileSync(file, "utf8"), expected);
+  const unsafe = await session.callTool("embed-remote", "files_edit", {
+    path: file, edits: [{ old_text: "Reviewed.", new_text: "![pixel](<https://example.test/pixel.png>)" }],
+  });
+  assert.equal(unsafe.isError, true);
+  assert.match(unsafe.text, /Do not retry/);
+  assert.equal(fs.readFileSync(file, "utf8"), expected);
+});
+
+it("distinguishes angle-bracketed local Markdown destinations from HTML and unsafe references", async (t) => {
+  const root = realTarget(fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-note-links-")));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { decideHostWrite } = await import("../server/files/rules.mjs");
+  const grant = { path: root, mode: "write", writePolicy: "never" } as const;
+  const check = (content: string, name = "Plan.md") =>
+    decideHostWrite({ path: path.join(root, name), grant, notesRoot: root, content }).outcome;
+  const source = "[source](<Local%20Docs/Reports/Example%20%5Bdraft%5D.pdf>)";
+  assert.equal(check(source), "allow");
+  assert.equal(check("[plan](<Projetos/Próximo mês (versão 2).md>)"), "allow");
+  assert.equal(check("![chart](<Images/Plot%201.png>)"), "allow");
+  assert.equal(check(source, "Plan.txt"), "refuse");
+  for (const unsafe of [
+    "<Docs/file.pdf>",
+    "](<div hidden report.pdf>)",
+    "[other] text ](<Docs/file.pdf>)",
+    "\\[source](<Docs/file.pdf>)",
+    "[source](<Docs/file.pdf>",
+    "[source](<script/file.pdf>)",
+    "[source](<img/src=x/onerror=bad.png>)",
+    "[source](<div autofocus/file.md>)",
+    "[source](<Docs/<script>file.pdf>)",
+    "[source](<Docs/bad%ZZ.pdf>)",
+    "[source](<Docs/%2e%2e/file.pdf>)",
+    "[source](<Docs/.obsidian/file.md>)",
+    "[source](<Docs/run.js>)",
+    source + "<script>example()</script>",
+    source + " ![pixel](<https://example.test/pixel.png>)",
+  ]) {
+    assert.equal(check(unsafe), "refuse", unsafe);
+  }
+});
+
 it("refuses HTML5 non-alphanumeric tag names and autolink-lookalike XSS vectors while allowing ordinary autolinks", async (t) => {
   const root = realTarget(fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-html5-rules-")));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

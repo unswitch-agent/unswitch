@@ -159,12 +159,32 @@ function isDangerousHtmlAttr(name, rawValue) {
 const BENIGN_AUTOLINK_RE = /^<(?:(?:https?:\/\/|mailto:)[^\s\x00-\x1f\x7f<>'"\\]+|[A-Za-z0-9.!#$%&'*+?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)>$/;
 const ACTIVE_AUTOLINK_ATTR_RE = /(?:^|\/)(?:(?:on[a-z]+|style|srcdoc|formaction|xlink:href|src|action|data|poster|background)=|(?:autofocus|popover|contenteditable)(?:\/|$|=))/i;
 
+// Obsidian writes relative links such as [source](<Local%20Docs/report.pdf>).
+// A slash in the destination separates folders, but the HTML tokenizer would
+// treat every following path segment as an attribute. Only exempt inert paths.
+function isLocalMarkdownDestination(text, start, end, isSafeLocalRef) {
+  if (!isSafeLocalRef || end < 0 || !text.endsWith("](", start) || text[end + 1] !== ")") return false;
+  const labelStart = text.lastIndexOf("[", start - 2);
+  if (labelStart < 0 || text[labelStart - 1] === "\\" || scanBalancedBracket(text, labelStart) !== start - 2) return false;
+  let destination;
+  try {
+    destination = decodeURIComponent(text.slice(start + 1, end));
+  } catch {
+    return false;
+  }
+  // No tag delimiters, attribute assignments, schemes, escapes or controls,
+  // even when encoded. Bare interactive HTML attributes also stay blocked.
+  return /^[\p{L}\p{M}\p{N} _./()[\]~-]+$/u.test(destination)
+    && !ACTIVE_AUTOLINK_ATTR_RE.test(destination.replaceAll(" ", "/"))
+    && isSafeLocalRef(destination);
+}
+
 /**
  * Zero-dependency fail-closed HTML tag and attribute allowlist scanner for Notes.
  * Does NOT skip `<!--` comments (eliminating backtick/comment-closer desyncs) and aborts immediately
  * to rescan whenever `<` appears outside a quoted attribute value (eliminating unclosed-tag swallowing).
  */
-export function hasActiveHtmlTag(text) {
+export function hasActiveHtmlTag(text, isSafeLocalRef) {
   const len = text.length;
   const isWs = (c) => c === " " || c === "\t" || c === "\n" || c === "\r" || c === "\f";
   for (let i = 0; i < len; i++) {
@@ -188,6 +208,10 @@ export function hasActiveHtmlTag(text) {
     const tagName = text.slice(i + 1, j).toLowerCase();
     if (ACTIVE_HTML_TAG_NAMES.has(tagName) && (j >= len || isWs(text[j]) || text[j] === "/" || text[j] === ">")) {
       return true;
+    }
+    if (isLocalMarkdownDestination(text, i, closeIdx, isSafeLocalRef)) {
+      i = closeIdx;
+      continue;
     }
     if (j >= len || (!isWs(text[j]) && text[j] !== "/" && text[j] !== ">")) continue;
     // Tokenize attributes inside `<tagName ...>` until the real unquoted `>` or a fresh `<`.
@@ -373,7 +397,7 @@ export function hasRemoteMarkdownImage(text) {
   return false;
 }
 
-export function hasActiveNoteSyntax(text) {
+export function hasActiveNoteSyntax(text, isSafeLocalRef) {
   // Strip UTF-8 BOM (U+FEFF) so leading/inline BOMs cannot hide fenced code blocks or directives.
   const clean = text.replace(/\ufeff/g, "");
   if (/<%/.test(clean)) return true;
@@ -382,7 +406,7 @@ export function hasActiveNoteSyntax(text) {
   if (/`\s*jsx:/i.test(clean)) return true;
   if (/excalidraw-onload-script/i.test(clean) || /excalidraw-onload-script/i.test(decodeJsYamlEscapes(clean))) return true;
   // Block active HTML tags, non-allowlisted attributes, and remote auto-loaded image/tracking embeds in Notes.
-  if (hasActiveHtmlTag(clean)) return true;
+  if (hasActiveHtmlTag(clean, isSafeLocalRef)) return true;
   if (hasRemoteMarkdownImage(clean)) return true;
   // CommonMark treats CRLF, bare CR, and LF identically as line endings.
   for (const line of clean.split(/\r\n|\r|\n/)) {
