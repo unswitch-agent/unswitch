@@ -73,13 +73,15 @@ test("isolated TLS HTTP/1.1 reads finish after the last body bytes", isolated, a
   const host = "events.example.test";
   const page = "<main>Fixture event</main>";
   const large = page.repeat(8192);
+  const buffered = large.slice(0, 160 * 1024);
   const ca = createTestTlsCa();
   const cert = issueTestDnsCert(ca, [host]);
   const server = createServer({ key: cert.keyPem, cert: cert.certPem }, async (req, res) => {
     res.setHeader("connection", "close");
-    if (req.url === "/chunked") {
-      res.write(large.slice(0, 32768));
-      res.end(large.slice(32768));
+    if (req.url === "/chunked" || req.url === "/buffered") {
+      const body = req.url === "/buffered" ? buffered : large;
+      res.write(body.slice(0, 32768));
+      res.end(body.slice(32768));
     } else if (req.url === "/provider") {
       res.end(JSON.stringify({ method: req.method, payload: await text(req) }));
     } else {
@@ -107,6 +109,23 @@ test("isolated TLS HTTP/1.1 reads finish after the last body bytes", isolated, a
     assert.equal(result.status, 200);
     assert.equal(result.headers.get("transfer-encoding"), "chunked");
     assert.equal(result.body, large);
+  });
+  await t.test("a clean TLS close cannot discard bytes queued behind a slow reader", async () => {
+    // Fill stdout and the HTTP response buffers, leaving the tail in the TLS bridge.
+    // Resume on the next turn after close so the worker cannot race ahead of the peer.
+    const slowReader = tlsWorker(t, host, address.port, ca, `
+      import tls from "node:tls";
+      const connect = tls.connect;
+      tls.connect = (...args) => {
+        const socket = connect(...args);
+        process.stdout.cork();
+        socket.once("close", () => setImmediate(() => process.stdout.uncork()));
+        return socket;
+      };
+    `);
+    const result = await slowReader("/buffered", { limit: buffered.length });
+    assert.equal(result.code, 0, result.errors);
+    assert.equal(result.body, buffered);
   });
   await t.test("web_fetch can stop at its byte cap without accepting extra data", async () => {
     const limit = 65_537;
@@ -136,11 +155,11 @@ test("isolated TLS HTTP/1.1 reads finish after the last body bytes", isolated, a
   });
 });
 
-function tlsWorker(t: TestContext, host: string, port: number, ca: TestTlsCa) {
+function tlsWorker(t: TestContext, host: string, port: number, ca: TestTlsCa, preload = "") {
   const origin = "https://" + host;
   // Only this test worker trusts the ephemeral CA. It still verifies the real
   // certificate chain and DNS name on the broker's inherited loopback socket.
-  const setup = `import { setDefaultCACertificates } from "node:tls"; setDefaultCACertificates([${JSON.stringify(ca.caCertPem)}]);`;
+  const setup = `import { setDefaultCACertificates } from "node:tls"; setDefaultCACertificates([${JSON.stringify(ca.caCertPem)}]);` + preload;
   const worker = wrapEgressWorkerCommand(fileURLToPath(new URL("../server/egress/http-worker.mjs", import.meta.url)), {
     nodeArgs: ["--max-old-space-size=128", "--import", "data:text/javascript;base64," + Buffer.from(setup).toString("base64")],
   });
