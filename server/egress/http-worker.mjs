@@ -76,7 +76,9 @@ function tlsHttp1Transport(tlsSocket) {
   tlsSocket.on("end", () => transport.push(null));
   tlsSocket.on("error", (err) => transport.destroy(err));
   tlsSocket.on("close", () => {
-    if (!transport.destroyed) transport.destroy();
+    // After a clean EOF, HTTP may still be paused with decrypted bytes and
+    // the end marker queued. Let the parser drain them and validate framing.
+    if (!tlsSocket.readableEnded && !transport.destroyed) transport.destroy();
   });
   return transport;
 }
