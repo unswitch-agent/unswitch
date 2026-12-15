@@ -1384,13 +1384,16 @@ it("honors the configured read policy for routine Notion filters and reviews unf
   const run = session();
   const before = delivered.length;
   const unfamiliar = query(run, "future", { property: "Done", checkbox: { future_condition: true } });
-  assert.equal((await decide(run, "read", false)).canAlways, false);
+  const unverified = await decide(run, "read", false);
+  assert.equal(unverified.oneTimeReason, "unverified-tool");
+  assert.equal(unverified.canAlways, false);
   assert.ok((await unfamiliar).isError);
   run.stop();
   const crossSource = session(false, ["notes"]);
   const privateFilter = query(crossSource, "disclosure", { property: "Title", title: { equals: "Details from the notes" } });
   const disclosure = await decide(crossSource, "read", false);
   assert.equal(disclosure.reason, "read-disclosure");
+  assert.equal(disclosure.remember?.kind, "disclosure-trust");
   assert.match(disclosure.details!, /Details from the notes/);
   assert.ok((await privateFilter).isError);
   assert.equal(delivered.length, before);

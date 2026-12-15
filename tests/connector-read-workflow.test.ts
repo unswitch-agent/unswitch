@@ -492,7 +492,12 @@ it("uses provider-issued calendar IDs for free/busy and Outlook read filters and
     ["OUTLOOK_LIST_MESSAGES", { ...selectMail, select: ["subject", "private note"] }],
   ] as const) {
     const request = read(slug, args);
-    assert.equal((await answer(session, "read", false)).reason, "read-disclosure");
+    const review = await answer(session, "read", false);
+    assert.equal(review.reason, "read-disclosure");
+    // An extra nested field is outside the verified calendar contract. The
+    // Outlook selector is a verified parameter that can contain private text.
+    if (slug === "GOOGLECALENDAR_FREE_BUSY_QUERY") assert.equal(review.oneTimeReason, "unverified-tool");
+    else assert.equal(review.remember?.kind, "disclosure-trust");
     assert.equal((await request).isError, true);
   }
 });

@@ -367,6 +367,27 @@ export interface JudgeOptions {
 
 const LIMIT_KEYS = new Set(["limit", "max_results", "maxresults", "page_size", "pagesize", "max_bytes"]);
 const BOOLEAN_KEYS = new Set(["include_spam_trash", "includespamtrash", "unread_only", "expand_recurring", "singleevents"]);
+function boundedCount(value: unknown): boolean {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000;
+}
+
+/** Only for verified reads, after the tool has applied its own argument limits.
+ * Only valid ISO calendar dates are accepted as strings. Cursors and other selectors require full review.
+ * Even a valid offset must still be checked against retained private values. */
+export function hasOnlyReadControls(payload: unknown): boolean {
+  if (!payload || typeof payload !== "object" || Object.getPrototypeOf(payload) !== Object.prototype) return false;
+  return Object.entries(payload).every(([key, value]) => {
+    const name = key.toLowerCase();
+    if (LIMIT_KEYS.has(name) || name === "offset") return boundedCount(value);
+    if (name === "startdate" || name === "enddate" || DATE_KEYS.has(name)) {
+      if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+      const date = new Date(value);
+      return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+    }
+    return (BOOLEAN_KEYS.has(name) || name === "includeclosed") && typeof value === "boolean";
+  });
+}
+
 const DATE_KEYS = new Set(["start", "end", "since", "before", "after", "timemin", "timemax"]);
 const STANDARD_MAILBOX_FOLDERS = new Set([
   "inbox", "sent", "sent messages", "sent items", "drafts", "draft",
@@ -415,7 +436,7 @@ export function reviewsSearchText(targetSource: string, args: Record<string, unk
   for (const [key, value] of Object.entries(args)) {
     const name = key.toLowerCase();
     if (knownArgument?.(key, value)) continue;
-    if (LIMIT_KEYS.has(name) && typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000) continue;
+    if (LIMIT_KEYS.has(name) && boundedCount(value)) continue;
     if (BOOLEAN_KEYS.has(name) && (typeof value === "boolean" || value === "true" || value === "false")) continue;
     if (DATE_KEYS.has(name) && typeof value === "string" && /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2}))?$/.test(value)) continue;
     if (["sort", "order", "direction"].includes(name) && typeof value === "string" && ["asc", "desc"].includes(value)) continue;

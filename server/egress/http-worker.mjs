@@ -66,8 +66,10 @@ function tlsHttp1Transport(tlsSocket) {
       callback(err);
     },
   });
+  // Leave destroySoon unset. HTTP/1 calls Duplex.end() on a closing response
+  // and requires the bridge to stop being writable immediately. The worker
+  // owns the TLS socket and closes it in finally after consuming the body.
   transport.setTimeout = (...args) => { tlsSocket.setTimeout(...args); return transport; };
-  transport.destroySoon = () => tlsSocket.destroySoon();
   tlsSocket.on("data", (chunk) => {
     if (!transport.push(chunk)) tlsSocket.pause();
   });

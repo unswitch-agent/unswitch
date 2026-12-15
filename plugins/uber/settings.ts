@@ -1,5 +1,6 @@
 import type { Context } from "hono";
 import { asRecord } from "../../shared/record.ts";
+import { UBER_SIGN_IN_ERRORS } from "../../shared/uber.ts";
 import { getBrokerClient } from "../../server/broker/client.ts";
 import {
   matchesReadVersion, pluginReadPolicy, readPolicyVersion, revokePluginReads, setPluginReadPolicy,
@@ -41,8 +42,10 @@ export function status(): UberStatus {
 
 function failure(error: unknown): UberStatus["setup"] {
   const message = error instanceof Error ? error.message : "";
-  const code = message === "Uber: auth" ? "auth" : message === "Uber: unsupported" ? "unsupported" :
-    message === "Uber: unavailable" ? "unavailable" : "failed";
+  // Only exact, public reason codes may cross into status. Never expose
+  // browser exception details, private URLs or response bodies.
+  const code = UBER_SIGN_IN_ERRORS.find(reason => message === "Uber: " + reason) ??
+    (message === "Uber: unsupported" ? "unsupported" : message === "Uber: unavailable" ? "unavailable" : "failed");
   return { phase: "error", code };
 }
 

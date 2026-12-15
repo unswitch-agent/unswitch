@@ -622,6 +622,34 @@ describe("BrowserAuthority security invariants (Gate 1)", () => {
     await authority.stop();
   });
 
+  it("waits up to the frame signal lifetime only for a CORS preflight", async t => {
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+    const parent = "https://portal.example.test";
+    const page = { currentUrl: parent + "/return", approvedOrigins: new Set([parent]), stopped: false };
+    const url = "https://auth.example.org/data";
+    const preflight = { method: "OPTIONS", url, headers: { "access-control-request-method": "POST", origin: parent } };
+    const frame = { parent, source: parent, method: "POST", url };
+    const permissions = new BrowserPermissions([parent]);
+    const pending = permissions.match(page, preflight);
+    t.mock.timers.tick(2_499);
+    permissions.updateUrl(page, parent + "/return#/survey");
+    permissions.note(page, frame);
+    const grant = await pending;
+    assert.ok(grant?.live() && grant.preflightSucceeded);
+
+    const plain = permissions.match(page, { method: "OPTIONS", url, headers: { origin: parent } });
+    t.mock.timers.tick(1_000);
+    permissions.note(page, { ...frame, method: "OPTIONS" });
+    assert.equal(await plain, undefined);
+
+    const expired = permissions.match(page, preflight);
+    // A busy event loop can process the frame before its overdue timer callback.
+    t.mock.timers.setTime(Date.now() + 2_500);
+    permissions.note(page, frame);
+    t.mock.timers.tick(1);
+    assert.equal(await expired, undefined);
+  });
+
   it("starts the follow-up window after successful OPTIONS and discards stale signals on document changes", async t => {
     t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
     const parent = "https://portal.example.test";
@@ -632,9 +660,10 @@ describe("BrowserAuthority security invariants (Gate 1)", () => {
     const preflight = { method: "OPTIONS", url, headers: { "access-control-request-method": "POST", origin: source } };
     const post = { method: "POST", url, headers: { origin: source } };
     const note = () => permissions.note(page, { parent, source, ...post });
-    note();
     const forged = permissions.match(page, { ...preflight, headers: { ...preflight.headers, origin: parent } });
     t.mock.timers.tick(1_100);
+    note();
+    t.mock.timers.tick(1_400);
     assert.equal(await forged, undefined, "even the top-level origin cannot use a different frame's preflight");
     const options = await permissions.match(page, preflight);
     assert.ok(options?.preflightSucceeded);

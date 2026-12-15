@@ -3,6 +3,7 @@ import test from "node:test";
 import { JSDOM } from "jsdom";
 import { act, createElement as el } from "react";
 import { UBER_MANIFEST } from "../plugins/uber/manifest.ts";
+import { UBER_SIGN_IN_ERRORS } from "../shared/uber.ts";
 import { translate } from "../src/locales/index.ts";
 
 test("Uber automatically prepares sign-in, resumes voice, recovers on retry and refreshes stale permissions", async t => {
@@ -109,6 +110,8 @@ test("Uber automatically prepares sign-in, resumes voice, recovers on retry and 
     assert.equal(dialog().querySelector("input, code"), null);
     assert.doesNotMatch(dialog().textContent, /uber login|npm install|--profile|uber-cli|agent-browser/i);
     assert.ok(dialog().textContent.includes(tr("uber.host")));
+    assert.ok(dialog().textContent.includes(tr("uber.verify")));
+    assert.doesNotMatch(dialog().textContent, /trip count|total de viagens|броят пътувания/i);
     assert.ok(dialog().textContent.includes(tr("uber.storage")));
     assert.ok(dialog().querySelector('a[href="https://www.uber.com/legal/"]'));
     for (failure of ["auth", "unavailable", "unsupported", "failed"]) {
@@ -131,11 +134,20 @@ test("Uber automatically prepares sign-in, resumes voice, recovers on retry and 
     assert.deepEqual(changes.at(-1), ["DELETE", "/api/plugins/uber/connection", undefined]);
     assert.equal(poll, undefined);
     assert.equal(useApp.getState().voiceSuspendedByPlugin, false);
-    await click("uber.signIn");
-    status = { ...disconnected, setup: { phase: "error", code: "auth" } };
-    await focus();
-    assert.equal(dialog().querySelector('[role="alert"]').textContent, tr("uber.auth"));
-    assert.equal(useApp.getState().voiceSuspendedByPlugin, false);
+    for (const code of UBER_SIGN_IN_ERRORS) {
+      await click("uber.signIn");
+      assert.deepEqual(changes.at(-1), ["POST", "/api/plugins/uber/connection", { mode: "signin" }]);
+      assert.equal(useApp.getState().voiceSuspendedByPlugin, true);
+      status = { ...disconnected, setup: { phase: "error", code } };
+      if (code === "auth") await focus();
+      else await tick();
+      const key = code === "verify" ? "uber.verifyFailed" : code === "login-page" ? "uber.loginPage" : "uber." + code;
+      assert.equal(dialog().querySelector('[role="alert"]').textContent, tr(key));
+      assert.equal(poll, undefined);
+      assert.equal(useApp.getState().voiceSuspendedByPlugin, false);
+      assert.ok(button("uber.signIn"));
+      assert.equal(button("skills.details.retry"), undefined, "Sign-in failures should never reinstall Uber");
+    }
     await click("uber.signIn");
     assert.equal(useApp.getState().voiceSuspendedByPlugin, true);
     status = { connected: true, label, readVersion: "fixture_1", readPolicy: "each" };

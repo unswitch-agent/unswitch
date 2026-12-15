@@ -9,13 +9,18 @@ import {
   approvalConsent,
   DISCLOSURE_TRUST_OWNERS,
   ONE_TIME_ONLY_REASONS,
+  LOOKUP_DISCLOSURE_PLUGINS,
+  resolveCardConsent,
+  PLUGIN_READ_POLICIES,
   REMEMBER_OFFER_UI,
   deriveRememberOffer,
   type DisclosureTrustTarget,
   type OneTimeOnlyReason,
   type RememberOffer,
+  type ReadPolicyPlugin,
   type ReusableConsentKind,
 } from "../shared/consent-registry.ts";
+import { APP_IDS } from "../shared/types/policy-primitives.ts";
 import { setOtherApp } from "../server/connectors/access.ts";
 import type { ApprovalPart, Chat, Connection, CustomMcpServer } from "../shared/types.ts";
 import { composioSpecs, reviewComposioMetadata, reviewFor } from "../server/connectors/composio/index.ts";
@@ -26,6 +31,7 @@ import { hostedChangeScopes } from "../server/connectors/composio/sensitive-chan
 import { buildDirectMailTools } from "../server/connectors/direct/mail.ts";
 import { removeAllDirectAccountsAsync, upsertDirectSecretAsync } from "../server/connectors/direct/store.ts";
 import { reviewHealthRead } from "../server/connectors/health-consent.ts";
+import { reviewPluginRead, setPluginReadPolicy } from "../server/connectors/plugin-consent.ts";
 import { reviewMcpCall } from "../server/connectors/mcp.ts";
 import { RunSession } from "../server/engine/session.ts";
 import type { ToolContext } from "../server/core/tools.ts";
@@ -40,7 +46,7 @@ import { fileTransfer } from "../server/connectors/composio/files.ts";
 import { composioFindApp } from "../server/connectors/composio/lookup.ts";
 import { buildICloudCalendarTools } from "../server/connectors/direct/caldav.ts";
 import { buildICloudDriveTools } from "../server/connectors/direct/icloud-drive.ts";
-import { pluginContextFor } from "../server/core/plugins.ts";
+import { pluginContextFor, registerPlugin } from "../server/core/plugins.ts";
 import { archiveToolOutput, deleteArchivedChat } from "../server/engine/context-archive.ts";
 import { modelToolResult, resolveArchiveToolSource } from "../server/engine/model-tool-result.ts";
 import { modelCategoriesForSource, modelDisclosureRules } from "../server/store/model-context.ts";
@@ -138,6 +144,74 @@ function setupGmail() {
 }
 
 describe("Approval card & scheduled-task consent consistency invariants", () => {
+  it("retains every registered plugin read choice through final disclosure review and reuses it in a private chat", async t => {
+    t.after(() => resetUser(LOCAL_USER));
+    for (const pluginId of Object.keys(PLUGIN_READ_POLICIES) as ReadPolicyPlugin[]) {
+      registerPlugin(SERVER_PLUGINS[pluginId]);
+      for (const policyKey of PLUGIN_READ_POLICIES[pluginId]) {
+        const state = resetUser(LOCAL_USER);
+        state.enabledExtensions[pluginId] = true;
+        state.pluginSettings[pluginId] = { enrollment: "fixture-profile", accountId: "fixture-profile", readSince: 12 };
+        const label = pluginId + "." + policyKey;
+        const chat = makeChat("private-" + pluginId, { privateSources: ["notes"] });
+        state.chats.push(chat);
+        (state.disclosureEvidence ??= {})[chat.id] = { overflow: true, incomplete: true, tokens: [], results: [] };
+        const run = new RunSession(LOCAL_USER, chat, MODEL, [{
+          name: "fixture_lookup", app: pluginId, pluginId, live: true, readsPrivateData: true, label, description: label,
+          parameters: {}, running: () => label, targetIdentity: () => "fixture-profile",
+          review: (args, ctx) => reviewPluginRead(ctx, pluginId, { title: label, fields: [], details: JSON.stringify(args) }, policyKey),
+          run: () => ({ text: "Fixture", summary: label }),
+        }]);
+        try {
+          const lookup = (id: string, args = {}) => run.callTool(id, "fixture_lookup", args, AbortSignal.timeout(4000));
+          const guarded = lookup("filtered", { limit: 100, filter: "fixture_12001" });
+          const first = await waitForCard(run);
+          assertCardInvariants(first, undefined, { canAlways: true, rememberKind: "plugin-read-auto", label });
+          assert.ok(first.remember?.kind === "plugin-read-auto");
+          assert.equal(first.remember.target.policyKey, policyKey, label);
+          assert.equal(run.decide({ partId: first.id, decision: "approve", always: true, via: "voice" }), false);
+          assert.ok(run.decide({ partId: first.id, decision: "approve", always: true, via: "click" }));
+          assert.equal((await guarded).isError, false, label);
+          assert.equal(first.savedConsent, true, label);
+          for (const [index, args] of [{}, { limit: 100 }, { limit: 10, offset: 20 },
+            { startDate: "2026-12-10", endDate: "2026-12-15", limit: 100 }].entries()) {
+            const repeated = lookup("repeat-" + index, args);
+            await setImmediate();
+            assert.equal(run.current.parts?.filter(p => p.type === "approval").length, 1, label + JSON.stringify(args));
+            assert.equal((await repeated).isError, false, label);
+          }
+          setPluginReadPolicy(LOCAL_USER, pluginId, "each", policyKey);
+          const revoked = lookup("revoked", { limit: 100 });
+          const card = await waitForCard(run);
+          assertCardInvariants(card, undefined, { canAlways: true, rememberKind: "plugin-read-auto", label });
+          assert.ok(run.decide({ partId: card.id, decision: "deny", via: "click" }));
+          assert.equal((await revoked).isError, true, label);
+        } finally { run.stop(); }
+      }
+    }
+  });
+
+  it("prevents every one-time reason from hiding verified read, lookup and website choices", () => {
+    const base = { multipleDestinations: false, hasReusableTarget: false, verifiedRead: false, tool: "fixture" };
+    for (const reason of Object.keys(ONE_TIME_ONLY_REASONS) as OneTimeOnlyReason[]) {
+      for (const app of [...APP_IDS, ...LOOKUP_DISCLOSURE_PLUGINS, "composio", "mcp"] as const) {
+        const card = { ...base, app, kind: "read" };
+        assert.equal(resolveCardConsent(undefined, reason, { ...card, reason: "read-disclosure" }), undefined, app + "/" + reason);
+        assert.equal(resolveCardConsent(undefined, reason, { ...card, verifiedRead: true }), undefined, app + "/" + reason);
+      }
+      for (const tool of ["web_fetch", "web_search"]) {
+        const card = { ...base, kind: "send", app: "web" as const, tool };
+        assert.equal(resolveCardConsent(undefined, reason, card), undefined, tool + "/" + reason);
+        const primary = { kind: tool === "web_fetch" ? "page" as const : "query" as const, value: "fixture" };
+        const destination = tool === "web_fetch" ? { kind: "domain" as const, value: "https://news.example" } : { kind: "searches" as const };
+        const exactOnly = { kind: "web-scope" as const, primary, alternatives: [] };
+        assert.equal(resolveCardConsent(exactOnly, undefined, card), undefined);
+        assert.ok(resolveCardConsent({ ...exactOnly, alternatives: [destination] }, undefined, card)?.canAlways);
+        assert.equal(resolveCardConsent({ ...exactOnly, primary: destination }, undefined, card), undefined);
+      }
+    }
+  });
+
   it("rejects unclassified requests and conflicting dispositions before showing a card or executing", async () => {
     assert.equal(approvalConsent({ kind: "account-read-auto", app: "gmail" }, "unverified-scope"), undefined);
     assert.equal(approvalConsent(undefined, undefined), undefined);
@@ -221,7 +295,7 @@ describe("Approval card & scheduled-task consent consistency invariants", () => 
       assert.ok(fs.existsSync(path.join(process.cwd(), owner.settingsOwnerFile)), `Missing owner file for ${kind}: ${owner.settingsOwnerFile}`);
       if ("revokeEndpoints" in owner) {
         const plugins = Object.values(SERVER_PLUGINS).filter(plugin => plugin.disclosure).map(plugin => plugin.manifest.id);
-        assert.deepEqual(Object.keys(owner.revokeEndpoints).sort(), plugins.sort(), "Each disclosure plugin needs its own revocation endpoint");
+        assert.deepEqual(Object.keys(owner.revokeEndpoints).sort(), [...plugins, ...LOOKUP_DISCLOSURE_PLUGINS].sort(), "Each disclosure plugin needs its own revocation endpoint");
       } else assert.ok(owner.revokeEndpoint.length > 5, `Missing revokeEndpoint for ${kind}`);
       assert.ok(
         uiControlsSrc.includes(kind === "other-app" ? 'DISCLOSURE_TRUST_OWNERS["other-app"]' : `DISCLOSURE_TRUST_OWNERS.${kind}`),

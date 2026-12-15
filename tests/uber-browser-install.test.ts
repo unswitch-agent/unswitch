@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { test } from "node:test";
 import JSZip from "jszip";
@@ -8,6 +10,7 @@ import { envName } from "../shared/brand.ts";
 import { ensureUberBrowser } from "../server/broker/uber-browser-install.ts";
 import { uberRuntime } from "../server/broker/uber-login.ts";
 import { _setProviderPolicyForTest } from "../server/egress/dispatch.ts";
+import { resolveMacChrome } from "../server/security/sealed-binary.ts";
 import { DATA_DIR } from "../server/store/db.ts";
 
 const sha = (value: Buffer | string) => createHash("sha256").update(value).digest("hex");
@@ -16,6 +19,52 @@ const supported = { skip: process.platform === "win32" };
 const expected = "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/";
 const mac = "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing";
 const platforms = { "darwin-arm64": "mac-arm64", "darwin-x64": "mac-x64", "linux-x64": "linux64", "linux-arm64": "linux-arm64" };
+
+test("Uber prefers signed Mac Chrome and limits writable paths to root, self and the admin group", supported, async t => {
+  const app = "/Applications/Google Chrome.app";
+  const binary = app + "/Contents/MacOS/Google Chrome";
+  const dir = workspace();
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+  let invalid = {};
+  let executable = true;
+  let signed = true;
+  Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
+  t.mock.method(fs, "lstatSync", (file: string) => ({
+    isFile: () => file === binary, isDirectory: () => file !== binary,
+    mode: 0o775, uid: file.startsWith(app) ? process.getuid?.() : 0, gid: 80, nlink: 1,
+    ...(file === app + "/Contents" ? invalid : {}),
+  }));
+  t.mock.method(fs, "accessSync", (file: string, mode: number) => {
+    assert.equal(file, binary);
+    assert.equal(mode, fs.constants.X_OK);
+    if (!executable) throw new Error("Not executable");
+  });
+  const signature = t.mock.method(childProcess, "execFileSync", (command: string, args: string[]) => {
+    assert.equal(command, "/usr/bin/codesign");
+    assert.deepEqual(args, ["--verify", "--deep", "--strict=symlinks", "-R",
+      '=identifier "com.google.Chrome" and anchor apple generic and certificate leaf[subject.OU] = "EQHXZ8M8AV"', app]);
+    if (!signed) throw new Error("Invalid signature");
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.equal(await ensureUberBrowser(dir, t.signal, () => {}), binary);
+    for (invalid of [{ uid: -1 }, { gid: 20 }, { mode: 0o777 }, { isDirectory: () => false }]) {
+      assert.equal(resolveMacChrome(), null);
+    }
+    invalid = {};
+    executable = false;
+    assert.equal(resolveMacChrome(), null);
+    assert.equal(signature.mock.callCount(), 1);
+    executable = true;
+    signed = false;
+    assert.equal(resolveMacChrome(), null);
+    assert.equal(signature.mock.callCount(), 2);
+  } finally {
+    Object.defineProperty(process, "platform", platform);
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+});
 
 test("a Windows host running the Linux runtime stops before any browser download", async t => {
   const name = envName("HOST_PLATFORM");

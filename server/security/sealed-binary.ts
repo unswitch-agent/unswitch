@@ -56,6 +56,31 @@ export function resolveTrustedExecutable(
   return null;
 }
 
+/** Chrome's standard Mac installation is writable by the admin group (gid 80).
+ * Keep that exception local to this exact signed application and fixed path. */
+export function resolveMacChrome(): string | null {
+  if (process.platform !== "darwin") return null;
+  const app = "/Applications/Google Chrome.app";
+  const binary = app + "/Contents/MacOS/Google Chrome";
+  try {
+    const uid = process.getuid?.();
+    for (let file = binary; ; file = path.dirname(file)) {
+      const st = fs.lstatSync(file);
+      if ((st.uid !== 0 && st.uid !== uid) || (st.mode & 0o002) || ((st.mode & 0o020) && st.gid !== 80)) return null;
+      if (file === binary ? !st.isFile() || st.nlink !== 1 || (st.mode & 0o6000) : !st.isDirectory()) return null;
+      if (file === "/") break;
+    }
+    fs.accessSync(binary, fs.constants.X_OK);
+    // Verify nested signatures and sealed symlinks without rejecting unrelated Finder metadata.
+    execFileSync(CODESIGN_BIN, ["--verify", "--deep", "--strict=symlinks", "-R",
+      '=identifier "com.google.Chrome" and anchor apple generic and certificate leaf[subject.OU] = "EQHXZ8M8AV"', app],
+    { timeout: CODESIGN_VERIFY_TIMEOUT_MS, env: { PATH: "/usr/bin:/bin", LANG: "C" }, stdio: "ignore" });
+    return binary;
+  } catch {
+    return null;
+  }
+}
+
 /** Computes the lowercase hex SHA-256 digest of a file on disk. */
 export function fileSha256(filePath: string): string {
   return createHash("sha256").update(fs.readFileSync(filePath)).digest("hex").toLowerCase();

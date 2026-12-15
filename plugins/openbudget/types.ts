@@ -3,5 +3,6 @@ export interface OpenBudgetStatus {
   readVersion?: string;
   readPolicy: "each" | "allow";
   investmentReadPolicy: "each" | "allow";
+  disclosurePolicy: "trust" | "ask";
   signIn: "idle" | "waiting" | "failed";
 }

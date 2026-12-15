@@ -1,8 +1,9 @@
 import { Link, useInRouterContext } from "react-router";
-import { consentControlId, offerControlId } from "@/features/connections/consentControls";
+import { consentControlId, lookupTrustLabels, offerControlId } from "@/features/connections/consentControls";
 import { useT } from "@/lib/i18n";
+import { webApprovalWords } from "@/lib/webApproval";
 import { useApp } from "@/lib/store";
-import { CONSENT_REGISTRY, deriveRememberOffer, ONE_TIME_ONLY_REASONS, type RememberOffer } from "@shared/consent-registry";
+import { CONSENT_REGISTRY, deriveRememberOffer, isLookupDisclosurePlugin, ONE_TIME_ONLY_REASONS, type RememberOffer } from "@shared/consent-registry";
 import { ownsWebPermission, type ApprovalPart, type ScheduleApproval } from "@shared/types";
 import { pluginReadLabels } from "./approvalCopy";
 
@@ -115,8 +116,14 @@ export function ApprovalConsent({ approval, today = false }: { approval: Approva
   } else if (receipt) {
     const chatOnly = part.savedConsent ? offer && CONSENT_REGISTRY[offer.kind].scope === "chat" : part.readDuration === "chat";
     text = t(chatOnly ? "parts.permission.chat" : part.savedConsent ? "parts.permission.saved" : "parts.permission.unsaved");
+    // The signed decision replaces the original alternatives with the saved scope.
+    if (part.savedConsent && offer?.kind === "web-scope" && !offer.alternatives.length) {
+      text += " " + webApprovalWords(offer.primary, t).always;
+    }
   } else if (target?.kind === "plugin") {
-    text = t("parts.permission.pluginTrust", { name: target.label, plugin: name ?? target.pluginId });
+    text = isLookupDisclosurePlugin(target.pluginId)
+      ? t(lookupTrustLabels(target.pluginId).hint, { name: target.label })
+      : t("parts.permission.pluginTrust", { name: target.label, plugin: name ?? target.pluginId });
   } else if (offer) {
     text = t(`parts.permission.${offer.kind}`, { name: target?.label ?? name ?? owner ?? "" });
   } else {

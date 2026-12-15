@@ -12,7 +12,7 @@ import { optionalJsonObject } from "../../server/routes/validation.ts";
 import { wrapUntrusted } from "../../server/security/untrusted-text.ts";
 import { OPENBUDGET_MANIFEST } from "./manifest.ts";
 import {
-  cancelSignIn, currentConnection, disconnect, restoreConnection, setPolicy, startSignIn, status, verifyConnection,
+  cancelSignIn, currentConnection, disconnect, restoreConnection, setDisclosurePolicy, setPolicy, startSignIn, status, verifyConnection,
 } from "./settings.ts";
 
 const reads = {
@@ -133,6 +133,10 @@ export const openBudgetPlugin: BuiltInHarnessPlugin = {
       const { readVersion, ...change } = body ?? {};
       const entries = Object.entries(change);
       const [key, policy] = entries[0] ?? [];
+      if (entries.length === 1 && key === "disclosurePolicy" && (policy === "ask" || policy === "trust")) {
+        if (!await setDisclosurePolicy(policy, readVersion)) return c.json({ error: "Refresh your OpenBudget connection and try again." }, 409);
+        return c.json(status());
+      }
       if (entries.length !== 1 || (key !== "readPolicy" && key !== "investmentReadPolicy") || (policy !== "each" && policy !== "allow")) {
         return c.json({ error: "Choose a valid OpenBudget read permission." }, 400);
       }

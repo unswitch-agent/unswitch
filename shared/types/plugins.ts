@@ -16,6 +16,8 @@ export interface SkillReferenceDoc {
  * or a code-backed plugin (loaded from `plugins/<id>/`).
  */
 export interface Plugin {
+  /** A revocable approval for sending filters with verified reads. */
+  lookupDisclosureTrusted?: boolean;
   id: string;
   name: string;
   description: string;

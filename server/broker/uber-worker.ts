@@ -18,7 +18,7 @@ const rider = "https://riders.uber.com/graphql";
 const rides = "https://m.uber.com/go/graphql";
 const pricing = ["CurrentUserRidersWeb", "SavedPlaces", "GetStatus", "PudoLocationSearch", "PudoResolveLocationPudoFragment", "Products"];
 const permitted: Record<UberOperation, string[]> = {
-  me: ["CurrentUserRidersWeb", "RiderCompletedTripsCount"],
+  me: ["CurrentUserRidersWeb"],
   estimate: pricing, preview: pricing, status: ["GetStatus"], cancelPreview: ["GetStatus"],
   book: ["TripRequest"], cancel: ["TripCancel"],
 };
@@ -63,16 +63,25 @@ export async function runUberCli(input: Invocation): Promise<Result> {
   const signal = AbortSignal.any([input.signal, lifetime.signal, AbortSignal.timeout(90_000)]);
   signal.throwIfAborted();
   const child = spawnWrapped(wrapEgressWorkerCommand(worker, { dataDir }), { cwd: "/", stdio: ["pipe", "pipe", "ignore"] });
-  let sent = 0;
+  let frames = 0;
+  let verifiedRider: string | undefined;
   let complete: Result | undefined;
   const write = op === "book" || op === "cancel";
   async function relay(frame: Record<string, unknown>) {
-    if (++sent > (write ? 1 : 16) || frame.id !== sent || typeof frame.body !== "string" ||
-        typeof frame.cookie !== "string" || !frame.cookie || frame.cookie.length > 64 * 1024) throw new UberCliError("blocked");
+    if (++frames > (write ? 1 : op === "me" ? 2 : 16) || frame.id !== frames || typeof frame.body !== "string" ||
+        typeof frame.cookie !== "string" || frame.cookie.length > 64 * 1024) throw new UberCliError("blocked");
     const body = asRecord(JSON.parse(frame.body));
     const name = body?.operationName;
+    // The CLI requests an optional trip count alongside the rider. It uses
+    // null when unavailable. Enrollment only needs the verified identity.
+    if (op === "me" && name === "RiderCompletedTripsCount" && frame.url === rides) {
+      child.stdin?.write(encodeJsonLine({
+        id: frame.id, status: 200, body: JSON.stringify({ data: { riderCompletedTripsCount: null } }), cookies: [],
+      }));
+      return;
+    }
     const url = name === "CurrentUserRidersWeb" ? rider : rides;
-    if (frame.url !== url || typeof name !== "string" || !permitted[op].includes(name)) throw new UberCliError("blocked");
+    if (!frame.cookie || frame.url !== url || typeof name !== "string" || !permitted[op].includes(name)) throw new UberCliError("blocked");
     if (write) {
       const payload = asRecord(asRecord(pending)?.payload);
       const expected = op === "book" ? payload?.variables : { current: true, uuid: payload?.tripUuid };
@@ -94,6 +103,11 @@ export async function runUberCli(input: Invocation): Promise<Result> {
       return code === "unauthenticated" || code === "unauthorized";
     })) throw new UberCliError("auth");
     if (!json?.data || (json.errors != null && (!Array.isArray(json.errors) || json.errors.length))) throw new UberCliError("failed");
+    if (op === "me") {
+      const uuid = asRecord(asRecord(json.data)?.currentUser)?.uuid;
+      if (typeof uuid !== "string" || !uuid.trim()) throw new UberCliError("failed");
+      verifiedRider = uuid;
+    }
     // The CLI treats any truthy cancellation value as success. Demand the
     // exact mutation acknowledgements before reporting a completed write.
     if (op === "cancel" && asRecord(json.data)?.tripCancel !== true) throw new UberCliError("failed");
@@ -115,7 +129,10 @@ export async function runUberCli(input: Invocation): Promise<Result> {
     child.once("error", fail);
     child.once("close", code => {
       signal.removeEventListener("abort", fail);
-      if (code !== 0 || !complete || (write && !sent && asRecord(complete.envelope)?.ok === true)) return fail();
+      if (code !== 0 || !complete) return fail();
+      const envelope = asRecord(complete.envelope);
+      if (envelope?.ok === true && ((write && !frames) ||
+          (op === "me" && (!verifiedRider || asRecord(envelope.result)?.uuid !== verifiedRider)))) return fail();
       lifetime.abort();
       resolve(complete);
     });

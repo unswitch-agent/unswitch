@@ -123,10 +123,11 @@ export class BrokerUber {
         const executable = await this.browser(signal, () => {});
         check();
         signal.throwIfAborted();
-        const managed = await this.runtime.login(executable, signal);
-        check();
-        signal.throwIfAborted();
-        return this.enroll("unswitch", signal, managed, ticket.live);
+        return this.runtime.login(executable, signal, managed => {
+          check();
+          signal.throwIfAborted();
+          return this.enroll("unswitch", signal, managed, ticket.live);
+        });
       });
     } finally {
       clearInterval(watcher);

@@ -66,7 +66,8 @@ export function ApprovalPermissionChoice({ part, label, value, onChange, disable
       </div>
     );
   }
-  if (offer.kind === "web-scope" && offer.alternatives.length > 0) {
+  // Even an exact-page-only offer must send the selected scope to the broker.
+  if (offer.kind === "web-scope") {
     const verified = extractVerifiedWebRequest(part);
     const scopes = [offer.primary, ...offer.alternatives].map((scope) =>
       scope.kind === "domain" && verified?.primaryOrigin

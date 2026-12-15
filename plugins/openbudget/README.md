@@ -23,7 +23,8 @@ Choose separately for **Accounts, balances and bank transactions** and **Investm
 
 - **Ask every time** requires approval for each request, including each page. A spoken Yes applies only to that read.
 - **Always allow** covers the selected group across all accounts in the profile, including future accounts and manual entries. Model permissions and sensitive data checks still apply. Results can appear in chat history and go to your chosen model.
+- **Sensitive data check** controls sending private filters to the linked profile. Calendar dates and pagination alone use the saved read choice. Review any flagged values before sending them. **Always trust** covers lookup filters for both groups, including in enabled schedules. Each group still needs read permission. Revoke trust in **OpenBudget → Details**.
 - **Scheduled access** starts off. When **Connections → Scheduled task access → Tools → OpenBudget** is on, tasks can use each group set to **Always allow**. A task that looks up an account before reading its holdings needs both groups. Any remaining approval stops the run.
-- **Disconnect** removes the local sign-in and resets read and scheduled permissions. Removing the plugin does the same. To unlink individual accounts or cancel a subscription, use OpenBudget.
+- **Disconnect** removes the local sign-in and resets read permissions, filter trust and scheduled access. Removing the plugin does the same. To unlink individual accounts or cancel a subscription, use OpenBudget.
 
 Unswitch cannot edit records, change categories, transfer money or place trades. It checks filters against the provider’s current tool schema and rejects unsupported filters before requesting financial data.

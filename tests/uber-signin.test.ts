@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import { uberPlugin } from "../plugins/uber/server.ts";
 import { restoreConnection } from "../plugins/uber/settings.ts";
 import type { UberStatus } from "../plugins/uber/types.ts";
+import type { EnrollUberSession } from "../server/broker/uber-login.ts";
 import { UberCliError } from "../server/connectors/uber-operations.ts";
 import { mountPluginRoutes, registerPlugin, setExtensionEnabledAsync } from "../server/core/plugins.ts";
 import { sessionRoutes } from "../server/routes/session.ts";
@@ -38,14 +39,14 @@ test("Add prepares Uber automatically, only signed settings may open a login, an
         }
         return "fixture-browser";
       },
-      async login(path: string, signal: AbortSignal) {
+      async login(path: string, signal: AbortSignal, enroll: EnrollUberSession) {
         assert.equal(path, "fixture-browser");
         active = signal;
         windows++;
         opened.resolve();
         await finish.promise;
         if (windows === 2) throw new UberCliError("auth");
-        return fixture.runtime.login();
+        return fixture.runtime.login(path, signal, enroll);
       },
     };
     const host = {

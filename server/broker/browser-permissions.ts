@@ -15,6 +15,8 @@ interface FrameRequest {
   until: number;
 }
 
+const FRAME_REQUEST_TTL_MS = 2_500;
+
 // Match Playwright's frame-owned requests on the VM control pipe with the
 // corresponding proxy request. Either pipe can arrive first. Matches are
 // short-lived, confined to one approved parent in one VM, and limited to
@@ -91,7 +93,7 @@ export class BrowserPermissions {
     const key = JSON.stringify([msg.parent, msg.method, msg.url]);
     const source = msg.source ?? msg.parent;
     if (typeof source !== "string" || httpTarget(source)?.origin !== source) return;
-    const row = { key, source, preflighted: false, until: Date.now() + 2500 };
+    const row = { key, source, preflighted: false, until: Date.now() + FRAME_REQUEST_TTL_MS };
     for (const item of this.waiting) {
       if (item.accepts(row)) return item.done(row);
     }
@@ -126,14 +128,18 @@ export class BrowserPermissions {
     if (!signal) {
       if (this.waiting.size >= 256) return;
       signal = await new Promise<FrameRequest | undefined>(resolve => {
-        const entry = { accepts, done: (row?: FrameRequest) => {
-          clearTimeout(timeout);
-          this.waiting.delete(entry);
-          resolve(row);
-        } };
-        // Under load the VM control pipe can lag the proxy by several frames.
-        // Stay within the existing signal lifetime and never infer a match.
-        const timeout = setTimeout(() => entry.done(), 1_000);
+        // Chromium's preflight may reach the proxy well before the VM reports
+        // the underlying fetch. Use the same deadline whichever arrives first.
+        const waitMs = requested ? FRAME_REQUEST_TTL_MS : 1_000;
+        const entry = {
+          accepts: (row: FrameRequest) => accepts(row) && Date.now() < now + waitMs,
+          done: (row?: FrameRequest) => {
+            clearTimeout(timeout);
+            this.waiting.delete(entry);
+            resolve(row);
+          },
+        };
+        const timeout = setTimeout(() => entry.done(), waitMs);
         this.waiting.add(entry);
       });
       if (!signal) return;
@@ -146,7 +152,7 @@ export class BrowserPermissions {
     return { live, preflightSucceeded: requested ? () => {
       if (released || !live()) return;
       released = true;
-      this.remember({ key, source, preflighted: true, until: Date.now() + 2500 });
+      this.remember({ key, source, preflighted: true, until: Date.now() + FRAME_REQUEST_TTL_MS });
     } : undefined };
   }
 }

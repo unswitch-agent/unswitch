@@ -262,8 +262,12 @@ export function reviewFor(userId: string, input: unknown, opts: JudgeOptions = {
     const key = JSON.stringify([destination, readOwner, inspect, trusted]);
     const group = transfers.get(key);
     const payload = hostedPayload(userId, c, selector);
-    if (group) group.outgoing.push(payload);
-    else transfers.set(key, { destination, readOwner, inspect, trusted, outgoing: [payload] });
+    const unverifiedLookup = c.kind === null && c.unverified;
+    if (group) {
+      group.outgoing.push(payload);
+      if (unverifiedLookup) group.unverifiedLookup = true;
+    } else transfers.set(key, { destination, readOwner, inspect, trusted, outgoing: [payload],
+      ...(unverifiedLookup ? { unverifiedLookup: true } : {}) });
   }
   return { ...hostedActionReview(userId, judged, opts), transfers: [...transfers.values()] };
 }
@@ -374,6 +378,9 @@ function hostedActionReview(userId: string, judged: Judged[], opts: JudgeOptions
       }
       if (chatGrantTarget && optionalChatGrant) {
         return { outcome: "ask", optionalChatGrant, request: { ...readCard, noAlways: false, chatGrantTarget } };
+      }
+      if (only.unverified) {
+        return { outcome: "ask", request: { ...readCard, noAlways: true, oneTimeReason: "unverified-tool" } };
       }
       return { outcome: "ask", request: readCard };
     }

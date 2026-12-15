@@ -1,7 +1,9 @@
 import { CircleCheck, ExternalLink, Landmark } from "lucide-react";
 import { useState } from "react";
-import { PLUGIN_READ_POLICIES } from "@shared/consent-registry";
+import { DISCLOSURE_TRUST_OWNERS, PLUGIN_READ_POLICIES } from "@shared/consent-registry";
 import { Button, Notice, Spinner } from "@/design/ui";
+import { disclosureTrustControlId } from "@/features/connections/consentControls";
+import { DisclosurePolicyControl } from "@/features/connections/DisclosurePolicyControl";
 import { PluginReadPermissionsControl } from "@/features/connections/PluginReadPermissionsControl";
 import { useOAuthPolling } from "@/features/connections/useOAuthPolling";
 import { usePluginSignIn } from "@/features/skills/usePluginSignIn";
@@ -15,13 +17,16 @@ import type { OpenBudgetStatus } from "./types";
 const base = "/plugins/openbudget";
 const loadStatus = () => apiRequest<OpenBudgetStatus>("GET", base + "/status");
 const readPolicies = PLUGIN_READ_POLICIES.openbudget;
-type Update = "cancel" | "disconnect" | (typeof readPolicies)[number];
+type Update =
+  | [action: "cancel" | "disconnect"]
+  | [action: (typeof readPolicies)[number], policy: OpenBudgetStatus["readPolicy"]]
+  | [action: "disclosurePolicy", policy: OpenBudgetStatus["disclosurePolicy"]];
 
 function OpenBudgetSettings() {
   const t = useT();
   const plugin = useApp((s) => s.plugins.find((p) => p.id === "openbudget"));
   const enabled = plugin?.state === "ready";
-  const [busy, setBusy] = useState<"start" | Update | null>(null);
+  const [busy, setBusy] = useState<"start" | Update[0] | null>(null);
   const [problem, setProblem] = useState<MessageKey | null>(null);
   const [authUrl, setAuthUrl] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
@@ -43,7 +48,10 @@ function OpenBudgetSettings() {
 
   if (!status) return fallback;
   const connected = status.connected;
-  const canRead = enabled && connected;
+  const canRead = enabled && connected && !!status.readVersion;
+  const canTrust = canRead && !!status.disclosurePolicy;
+  // An unavailable account cannot authorize new filters, but its saved grant can still be removed.
+  const savedTrust = status.disclosurePolicy === "trust" || (!canTrust && !!plugin?.lookupDisclosureTrusted);
 
   const start = async () => {
     if (!enabled || connected || waiting || busy) return;
@@ -67,15 +75,21 @@ function OpenBudgetSettings() {
     }
   };
 
-  const update = async (action: Update, policy?: OpenBudgetStatus["readPolicy"]) => {
-    const permission = action === "readPolicy" || action === "investmentReadPolicy";
-    if (busy || (permission && (!canRead || !policy || policy === status[action]))) return;
+  const update = async (...[action, policy]: Update) => {
+    const revoke = action === "disclosurePolicy" && policy === "ask";
+    if (busy) return;
+    if (action === "disclosurePolicy") {
+      if (revoke ? !savedTrust : savedTrust || !canTrust) return;
+    } else if (action !== "cancel" && action !== "disconnect" && (!canRead || policy === status[action])) return;
     setBusy(action);
     setProblem(null);
     try {
-      const next = permission
-        ? await apiRequest<OpenBudgetStatus>("PATCH", base + "/permissions", { [action]: policy, readVersion: status.readVersion })
-        : await apiRequest<OpenBudgetStatus>("DELETE", base + (action === "cancel" ? "/oauth/pending" : "/connection"));
+      if (revoke) await apiRequest(...DISCLOSURE_TRUST_OWNERS.plugin.revokeEndpoints.openbudget);
+      const next = revoke
+        ? await loadStatus()
+        : policy
+          ? await apiRequest<OpenBudgetStatus>("PATCH", base + "/permissions", { [action]: policy, readVersion: status.readVersion })
+          : await apiRequest<OpenBudgetStatus>("DELETE", base + (action === "cancel" ? "/oauth/pending" : "/connection"));
       setAuthUrl(null);
       setStatus(next);
     } catch {
@@ -163,6 +177,25 @@ function OpenBudgetSettings() {
           />
         ))}
       </section>
+      {(connected || savedTrust) && (
+        <section className="space-y-2 border-t border-line pt-3" data-consent-control={disclosureTrustControlId("plugin")}>
+          <h3 className="text-sm font-semibold text-ink">{t("disclosure.sensitiveCheck")}</h3>
+          <p className="text-[0.8125rem] leading-relaxed text-ink-2">{t("openbudget.filterHint")}</p>
+          <p className="text-[0.8125rem] leading-relaxed text-ink-2">{t("openbudget.filterScope")}</p>
+          {!canTrust && savedTrust ? (
+            <Button size="sm" disabled={!!busy} loading={busy === "disclosurePolicy"} onClick={() => void update("disclosurePolicy", "ask")}>
+              {t("sensitive.revoke")}
+            </Button>
+          ) : (
+            <DisclosurePolicyControl
+              label={t("disclosure.sensitiveCheck")}
+              value={status.disclosurePolicy ?? "ask"}
+              disabled={!!busy || !canTrust}
+              onChange={(next) => void update("disclosurePolicy", next)}
+            />
+          )}
+        </section>
+      )}
     </div>
   );
 }

@@ -1,7 +1,9 @@
+import { isScheduledCapabilityLocked } from "@shared/capabilities";
 import {
   CONSENT_REGISTRY,
   DISCLOSURE_TRUST_OWNERS,
   type DisclosureTrustTarget,
+  type LookupDisclosurePlugin,
   type RememberOffer,
   type ReusableConsentKind,
 } from "@shared/consent-registry";
@@ -44,6 +46,15 @@ export const DISCLOSURE_TRUST_UI_OWNERS = {
 
 export function disclosureTrustControlId(kind: DisclosureTrustTarget["kind"]): string {
   return DISCLOSURE_TRUST_UI_OWNERS[kind].controlId;
+}
+
+/** The approved destination is a plugin account, and some plugins are chat-only. */
+export function lookupTrustLabels(id: LookupDisclosurePlugin) {
+  if (id === "openbudget") return { hint: "openbudget.filterHint", always: "openbudget.rememberFilters" } as const;
+  return {
+    hint: "disclosure.lookupHint",
+    always: isScheduledCapabilityLocked(id) ? "disclosure.lookupAlways" : "disclosure.lookupAlwaysScheduled",
+  } as const;
 }
 
 /**

@@ -1,3 +1,4 @@
+import type { EnrollUberSession } from "../../server/broker/uber-login.ts";
 import assert from "node:assert/strict";
 import type { runUberCli } from "../../server/broker/uber-worker.ts";
 import type { UberOperation } from "../../server/connectors/uber-operations.ts";
@@ -103,7 +104,9 @@ export function uberHostFixture() {
   };
   const runtime = {
     async prepare() { return "fixture-browser"; },
-    async login() { return { key: "b".repeat(64), session: "fixture_private_login" }; },
+    async login(_path: string, _signal: AbortSignal, enroll: EnrollUberSession) {
+      return enroll({ key: "b".repeat(64), session: "fixture_private_login" });
+    },
   };
   return { host, invoke, calls, writes, wire, state, runtime };
 }

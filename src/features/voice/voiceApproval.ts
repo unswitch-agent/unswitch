@@ -64,10 +64,12 @@ export function approvalSpec(part: ApprovalPart): ApprovalSpec {
   if (part.actionCount && part.actionCount > 1) {
     return { questionKey: "voice.approval.batch", voiceActionKey: "voice.approval.approve", chatYesKey: "voice.approval.approve" };
   }
-  if (part.webPermission || part.disclosureTrustTarget?.kind === "web") {
-    const search = part.webPermission
-      ? part.webPermission.kind === "query" || part.webPermission.kind === "searches"
-      : part.disclosureTrustTarget?.kind === "web" && part.disclosureTrustTarget.connector === "web_search";
+  const web = part.remember?.kind === "web-scope" ? part.remember.primary : part.webPermission;
+  const target = part.remember?.kind === "disclosure-trust" ? part.remember.target : part.disclosureTrustTarget;
+  if (web || target?.kind === "web") {
+    const search = web
+      ? web.kind === "query" || web.kind === "searches"
+      : target?.kind === "web" && target.connector === "web_search";
     return search
       ? { questionKey: "voice.approval.search", voiceActionKey: "voice.approval.searchWord", chatYesKey: "web.approve.search" }
       : { questionKey: "voice.approval.open", voiceActionKey: "voice.approval.openWord", chatYesKey: "web.approve.fetch" };

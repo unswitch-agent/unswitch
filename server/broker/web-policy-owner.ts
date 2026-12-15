@@ -3,7 +3,8 @@
 
 import { WebApprovals } from "../egress/approval.ts";
 import { dispatchPublic } from "../egress/dispatch.ts";
-import { webAction, webReviewInput, type WebAction } from "../egress/request.ts";
+import { webAction, webReviewPayload, type WebAction } from "../egress/request.ts";
+import { deterministicDisclosureCheck, extractHighSignalTokens } from "../disclosure/precheck.ts";
 import type { DisclosureReviewer } from "../disclosure/service.ts";
 import { evaluateWebRules, matchingWebRules, webRuleURL } from "../security/web-policy-eval.ts";
 import {
@@ -32,6 +33,17 @@ const webScopesKey = "policy:web-scopes:v1";
 const webDisclosureKey = "policy:web-disclosure:v1";
 const webConnectorExceptionsKey = "policy:web-connector-exceptions:v1";
 const webInstalledAppsKey = "policy:web-installed-apps:v1";
+
+/** Under elevated risk, withhold the exact address for opaque identifiers.
+ * Use the same checks for raw and encoded addresses, regardless of case. */
+function containsPrivateIdentifier(url: URL) {
+  let address: string;
+  try { address = decodeURIComponent(url.href); }
+  catch { return true; } // A malformed encoding cannot be checked reliably.
+  return extractHighSignalTokens(address.toUpperCase(), 1).length > 0 ||
+    address.split(/[/.?&#=]/).some(part => /^[a-f0-9]{20,}$/i.test(part)) ||
+    [...url.searchParams.keys()].some(key => /^(?:access_token|token|key|api_key|password|signature|sig|code)$/i.test(key));
+}
 
 export class BrokerWebPolicyOwner {
   private webRevision = 0;
@@ -273,12 +285,13 @@ export class BrokerWebPolicyOwner {
     this.grantIds = new Map(grants.map((key) => [key, this.grantIds.get(key) ?? ++this.nextGrantId]));
   }
 
-  webGrantBinding(action: WebAction): number[][] {
+  webGrantBinding(action: WebAction, explicitReadOnly = false): number[][] {
     const ids: number[] = [];
     for (const scope of webScopes(action)) {
       const id = this.grantIds.get(JSON.stringify([scope.kind, "value" in scope ? scope.value : null]));
       if (id !== undefined) ids.push(id);
     }
+    if (explicitReadOnly) return [ids];
     const rules = this.webState().webRules;
     return action.requests.map((req) => {
       const alternatives = [...ids];
@@ -399,7 +412,8 @@ export class BrokerWebPolicyOwner {
     const trustedDisclosure =
       (action.operation === "web_search" || action.operation === "web_fetch") &&
       this.webDisclosure()?.[action.operation] === "trust";
-    const input = webReviewInput(action, params.intent, params.sources, params.recentPrivateResult);
+    const payload = webReviewPayload(action, params.intent, params.sources, params.recentPrivateResult);
+    const input = JSON.stringify(payload);
     const extraPrivateTokens = trustedDisclosure ? [] : this.collectDisclosureTokens(params.privateTokens);
     const opaque = params.opaque === true || action.requests.some((r) => r.bodyBase64 !== undefined);
     const trustRevision =
@@ -409,7 +423,7 @@ export class BrokerWebPolicyOwner {
     // The runtime can raise the risk for private evidence beyond this bounded broker sample.
     const risk = trustedDisclosure
       ? ("low" as const)
-      : params.sensitiveMatch === true
+      : params.sensitiveMatch === true || params.evidenceOverflow === true
         ? ("high" as const)
         : await this.reviewer.assess(input, signal, {
             opaque,
@@ -420,17 +434,32 @@ export class BrokerWebPolicyOwner {
     // Re-evaluate web policy after reviewer assessment so revocations during inference take effect immediately.
     const postEval = this.evaluateWeb(action);
     if (postEval.outcome === "deny") throw new Error(postEval.reason);
-    const postBinding = this.webGrantBinding(action);
+    // Only an explicit page or origin read grant can cover an ordinary GET
+    // under elevated risk. Policy rules alone cannot waive privacy review.
+    const url = action.operation === "web_fetch" ? new URL(action.requests[0]!.url) : undefined;
+    const sensitive = risk !== "low" && (params.sensitiveMatch === true ||
+      deterministicDisclosureCheck(payload, extraPrivateTokens, { trustIntent: false }) !== null ||
+      Boolean(url && containsPrivateIdentifier(url)));
+    const verifiedRead = !!url && risk !== "low" && !sensitive;
+    const pageBinding = verifiedRead ? this.webGrantBinding(action, true) : undefined;
+    const pageGranted = Boolean(pageBinding?.[0]?.length);
     const automatic =
       action.operation !== "web_request" &&
-      risk === "low" &&
+      (risk === "low" || pageGranted) &&
       postEval.outcome === "allow" &&
       params.needsReview !== true;
-    const allowPermanent = action.operation !== "web_request" && risk !== "high";
-    const allowDisclosureTrust =
-      (action.operation === "web_search" || action.operation === "web_fetch") &&
-      postEval.outcome === "allow" &&
-      !automatic;
+    // When the address or query itself is private, offer saving only the
+    // public destination. This click approves the private transfer once.
+    const privateOrigin = url && sensitive && (params.sensitiveOrigin === true ||
+      containsPrivateIdentifier(new URL(url.origin)) ||
+      deterministicDisclosureCheck({ ...payload, outgoing: url.origin }, extraPrivateTokens, { trustIntent: false }) !== null);
+    const needsAccess = postEval.outcome === "review" || params.needsReview === true;
+    const destinationOnly = needsAccess && !privateOrigin &&
+      (sensitive || risk === "high") && !verifiedRead && action.operation !== "web_request"
+      ? (url ? "domain" : "searches") : undefined;
+    const allowDisclosureTrust = action.operation !== "web_request" && !needsAccess && !automatic && !verifiedRead;
+    const allowPermanent = destinationOnly ?? (action.operation !== "web_request" && !allowDisclosureTrust &&
+      !privateOrigin && (verifiedRead || risk !== "high"));
     return {
       ...this.webApprovals.stage(
         params.chat,
@@ -439,10 +468,11 @@ export class BrokerWebPolicyOwner {
         allowPermanent,
         allowDisclosureTrust,
         trustRevision,
-        automatic ? postBinding : undefined,
+        automatic ? pageBinding ?? this.webGrantBinding(action) : undefined,
       ),
       risk,
       automatic,
+      verifiedRead, destinationOnly, privateOrigin: Boolean(privateOrigin),
     };
   }
 

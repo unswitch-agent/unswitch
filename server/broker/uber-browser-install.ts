@@ -8,7 +8,7 @@ import { pipeline } from "node:stream/promises";
 import JSZip from "jszip";
 import { UberCliError } from "../connectors/uber-operations.ts";
 import { isolatedFetch } from "../egress/dispatch.ts";
-import { resolveTrustedExecutable, verifyMacAppSignatureSync } from "../security/sealed-binary.ts";
+import { resolveMacChrome, resolveTrustedExecutable, verifyMacAppSignatureSync } from "../security/sealed-binary.ts";
 import { brokerDirectory, safeRmTree } from "../store/private.ts";
 import { vaultDir } from "../store/vault-paths.ts";
 
@@ -27,11 +27,11 @@ const unavailable = () => new UberCliError("unavailable");
 
 function installedBrowser() {
   if (process.platform === "darwin") {
-    for (const [name, team] of [["Google Chrome", "EQHXZ8M8AV"], ["Microsoft Edge", "UBF8T346G9"]] as const) {
-      const app = "/Applications/" + name + ".app";
-      const exe = path.join(app, "Contents/MacOS", name);
-      if (resolveTrustedExecutable([exe]) === exe && verifyMacAppSignatureSync(app, team).ok) return exe;
-    }
+    const chrome = resolveMacChrome();
+    if (chrome) return chrome;
+    const app = "/Applications/Microsoft Edge.app";
+    const edge = path.join(app, "Contents/MacOS/Microsoft Edge");
+    if (resolveTrustedExecutable([edge]) === edge && verifyMacAppSignatureSync(app, "UBF8T346G9").ok) return edge;
   }
   if (process.platform === "linux") {
     // Distribution Chromium and official Chrome/Edge packages. Do not trust

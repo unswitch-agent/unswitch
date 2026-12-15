@@ -104,12 +104,19 @@ Scheduled tasks use the same permission checks as interactive chats, plus an ext
 
 ---
 
+### Sending private lookup filters
+
+When a verified lookup may send data from another source, review the outgoing values and the named destination. Saving **Always trust** for a plugin covers read filters for that connection, including enabled schedules. Revoke this choice under **Skills & Plugins → Details**. OpenBudget offers separate controls for bank reads, investment reads and sending filters to the linked profile. Connected apps have their own **Sensitive data check** in **Connections**. A read grant alone does not change these settings.
+
 ## 4. Chat Model & Web Permissions (`Connections` & `Privacy and security`)
 
 - **Chat model permissions (`Connections → Chat model permissions`):** Controls automatic sharing of private context with your chosen chat model provider across three categories—**Saved memory & instructions**, **Connected apps & MCP tools**, **Local files & notes** (**Ask first** vs **Always allow**)—plus **Sensitive data check** (**Ask first** vs **Always trust**). Local on-device models do not send data to external cloud providers.
 - **Built-in connectors (`Connections → Built-in connectors` or `Settings → Privacy and security → Web permissions`):**
   - **Web search:** One-time, exact query, or all searches.
-  - **Website reading** can allow one visit, the exact page address, or the whole HTTP(S) origin including the port. In a private chat, the card may offer only the exact HTTPS page. Saving it lets enabled scheduled tasks read that same address. Other addresses and sensitive details are checked separately. Revoke saved pages in **Connections → Website reading**.
+  - **Website reading** offers one visit, the exact page including its query, or all pages on the displayed domain. A domain covers only the same scheme, host and port. Private chat history alone does not narrow the choices. Enabled schedules use saved permissions. Revoke them in **Connections → Website reading**.
+    - Sensitive values in the request can still require review. If the address or search contains private data, the card can offer to remember only the public domain or future search access. The sensitive transfer needs its own permission. A sensitive hostname cannot be saved from that card. Check the **Sensitive data check** setting separately.
+    - A 404 or 410 response means no page was read. Report the outcome and find another public source if the request permits it.
+    - If an event page needs JavaScript to display its content, Website reading can still return event details published in the page metadata. Use **Hosted Browser** in an interactive chat if you need details that only appear after the page loads.
   - **HTTP requests:** Always one-time review (no standing grant).
 
 ---

@@ -1,8 +1,9 @@
 // Shared approval labels and service naming for text chat (`Parts.tsx`) and voice mode (`VoiceCards.tsx`).
 
+import { lookupTrustLabels } from "@/features/connections/consentControls";
 import type { MessageKey } from "@/lib/i18n";
 import { webApprovalWords } from "@/lib/webApproval";
-import { deriveRememberOffer, type PLUGIN_READ_POLICIES, type PluginReadTarget, type ReadPolicyPlugin } from "@shared/consent-registry";
+import { deriveRememberOffer, isLookupDisclosurePlugin, type PLUGIN_READ_POLICIES, type PluginReadTarget, type ReadPolicyPlugin } from "@shared/consent-registry";
 import { APP_IDS, type AppId, type ApprovalPart, type Connection, type SourceId } from "@shared/types";
 import { approvalSpec } from "../voice/voiceApproval";
 
@@ -130,12 +131,10 @@ export function approvalWords(
           : part.kind === "share"
             ? t("parts.approval.shareNo")
             : t("parts.approval.otherNo");
-    const scheduledTrust = target.kind === "composio" && target.scheduled === true;
-    return {
-      yes,
-      no,
-      always: t(scheduledTrust ? "disclosure.trustServiceScheduledAlways" : "disclosure.trustServiceAlways", { name: target.label }),
-    };
+    const always = target.kind === "plugin" && isLookupDisclosurePlugin(target.pluginId)
+      ? lookupTrustLabels(target.pluginId).always
+      : target.kind === "composio" && target.scheduled ? "disclosure.trustServiceScheduledAlways" : "disclosure.trustServiceAlways";
+    return { yes, no, always: t(always, { name: target.label }) };
   }
   if (offer?.kind === "account-read-auto" || offer?.kind === "attachment-storage") {
     return {
