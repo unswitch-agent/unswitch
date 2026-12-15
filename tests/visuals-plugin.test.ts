@@ -400,4 +400,132 @@ describe("visuals plugin (@json-render + Apache ECharts SVG + PDF/ZIP export)", 
     assert.equal(html.includes("<img"), false, "Raw HTML tag must never appear in tooltip formatter output");
     assert.match(html, /&lt;img src=x onerror=&quot;alert\(1\)&quot;&gt;/);
   });
+
+  it("validates, normalizes aliases, escapes Markdown, and exports SVGs for @unswitch/cards response cards", async () => {
+    const spec = validateVisualSpec({
+      title: "Operations & Decisions",
+      subtitle: "Dec 7 → Dec 14",
+      theme: "blue",
+      ui: {
+        type: "Stack",
+        props: { gap: "md" },
+        children: [
+          {
+            type: "change-summary",
+            props: {
+              title: "Weekly Pulse",
+              period: "Dec 7 → Dec 14",
+              kpis: [
+                { label: "Active Users", value: "14,820", numericValue: 14820, delta: "+18.4%", trend: "up", tone: "ok" },
+                { label: "P95 Latency", value: "218", numericValue: 218, unit: "ms", delta: "−142 ms", trend: "down", tone: "ok" },
+              ],
+              goal: { label: "Revenue", current: 17000, target: 25000, currentLabel: "$17k", targetLabel: "$25k" },
+              changes: [{ label: "Conversion", prev: "6.1%", curr: "7.4%", delta: "+1.3 pts", tone: "ok" }],
+            },
+          },
+          {
+            type: "smart-recommendation",
+            props: {
+              title: "DB Tier",
+              options: [
+                { id: "m20", label: "Dedicated M20", recommended: true, cost: "$195/mo", confidence: 92, summary: "Lower P95." },
+                { id: "shared", label: "Shared", cost: "$120/mo", confidence: 55, summary: "Lower bill." },
+              ],
+            },
+          },
+          {
+            type: "decision-input",
+            props: {
+              title: "Offsite",
+              questions: [
+                { type: "select", label: "City", options: ["Austin", "Lisbon"] },
+                { type: "toggle", label: "Draft note", defaultValue: true },
+              ],
+            },
+          },
+          {
+            type: "email-draft",
+            props: {
+              to: "alex.chen@example.com, finance-team@example.org",
+              subject: "Q4 [Update](https://evil.example) <script>",
+              content: "Hi team, ready for review.",
+            },
+          },
+          {
+            type: "progress-tracker",
+            props: {
+              title: "Launch Readiness",
+              steps: [
+                { label: "Dry run", status: "done" },
+                { label: "Release notes", status: "pending" },
+              ],
+            },
+          },
+          {
+            type: "CitedAnswer",
+            props: {
+              title: "Compliance",
+              segments: [{ text: "Regional residency guaranteed", sourceIds: [1] }],
+              sources: [{ id: 1, title: "Security Addendum", quote: "Stored in EU-Central.", url: "javascript:alert(1)" }],
+            },
+          },
+          {
+            type: "comment-thread",
+            props: {
+              title: "MSA §8.2",
+              quote: "Liability capped at 3 months.",
+              replies: [{ author: "Legal Review", role: "assistant", text: "Below 12-month floor." }],
+            },
+          },
+          {
+            type: "RadialGauge",
+            props: { title: "Monthly Run Goal", value: 67.1, displayValue: "67.1%", summaryBadge: "312 of 465" },
+          },
+          {
+            type: "ComparisonBars",
+            props: {
+              title: "Credits by Capability",
+              headlineValue: "443",
+              headlineUnit: "cr",
+              bars: [
+                { label: "Search", value: 98 },
+                { label: "Docs", value: 190, highlight: true },
+              ],
+            },
+          },
+        ],
+      },
+    });
+
+    const types = Object.values(spec.ui.elements).map((e) => e.type);
+    for (const expected of [
+      "ChangeSummary",
+      "RecommendationCard",
+      "DecisionCard",
+      "DraftCard",
+      "ProgressTracker",
+      "CitedAnswer",
+      "ReviewThread",
+      "RadialGauge",
+      "ComparisonBars",
+    ]) {
+      assert.ok(types.includes(expected), `Expected normalized type ${expected}`);
+    }
+
+    const cited = Object.values(spec.ui.elements).find((e) => e.type === "CitedAnswer")!;
+    const sources = cited.props.sources as { url?: string }[];
+    assert.equal(sources[0].url, undefined, "Unsafe javascript: citation URLs must be stripped");
+
+    const bundle = buildVisualExportBundle(spec, true);
+    assert.equal(bundle.svgs.length, 2, "Expected standalone SVGs for RadialGauge and ComparisonBars");
+    assert.ok(bundle.svgs.every((f) => f.svg.startsWith("<svg")));
+    assert.doesNotMatch(bundle.markdown, /\[Update\]\(https:\/\/evil\.example\)|<script>/, "Exported Markdown must escape untrusted model punctuation");
+
+    const { visualsInstructions } = await import("../plugins/visuals/manifest.ts");
+    const manual = visualsInstructions("smart");
+    assert.match(manual, /ChangeSummary/);
+    assert.match(manual, /RecommendationCard/);
+    assert.match(manual, /DecisionCard/);
+    assert.match(manual, /DraftCard/);
+  });
 });

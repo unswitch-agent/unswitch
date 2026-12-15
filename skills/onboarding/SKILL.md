@@ -28,7 +28,7 @@ examples:
   - "Write a welcome email draft and day-one agenda for our incoming Operations Lead"
 ---
 # New-hire onboarding
-Generate a comprehensive onboarding plan for a new team member.
+Generate a comprehensive onboarding plan for a new team member. When Visuals is enabled, load `visuals` to include an interactive `ProgressTracker` card for key Day 1 / 30 / 60 / 90 milestones.
 
 ## What I Need From You
 

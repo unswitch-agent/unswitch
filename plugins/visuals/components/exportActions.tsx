@@ -8,6 +8,7 @@ import { downloadBlob, safeFilename } from "@/lib/download";
 import { useT } from "@/lib/i18n";
 import { JSONUIProvider, Renderer } from "@json-render/react";
 import type { VisualSpec } from "@shared/types";
+import { AgentCardsProvider } from "@unswitch/cards";
 import { brandCopy } from "../../../shared/brand";
 import { Download, FileText, FolderArchive } from "lucide-react";
 import { createRoot } from "react-dom/client";
@@ -50,11 +51,13 @@ function PrintSheet({ spec }: { spec: VisualSpec }) {
         )}
       </header>
       <div className="@container min-w-0">
-        <VisualRenderContext.Provider value={{ theme: spec.theme, printMode: true }}>
-          <JSONUIProvider registry={visualRegistry}>
-            <Renderer spec={ui} registry={visualRegistry} />
-          </JSONUIProvider>
-        </VisualRenderContext.Provider>
+        <AgentCardsProvider surface="print" reducedMotion>
+          <VisualRenderContext.Provider value={{ theme: spec.theme, printMode: true }}>
+            <JSONUIProvider registry={visualRegistry}>
+              <Renderer spec={ui} registry={visualRegistry} />
+            </JSONUIProvider>
+          </VisualRenderContext.Provider>
+        </AgentCardsProvider>
       </div>
     </div>
   );

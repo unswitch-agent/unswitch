@@ -1,27 +1,104 @@
 import { ArtifactIcon } from "@/design/icons";
 import { cn } from "@/design/ui";
-import { useT } from "@/lib/i18n";
+import { useLocale, useT } from "@/lib/i18n";
 import type { ArtifactInlineProps, ArtifactPanelProps, ArtifactVoiceProps } from "@/lib/pluginUi";
+import { safeExternalUrl } from "@/lib/safeUrl";
+import { useApp } from "@/lib/store";
 import { JSONUIProvider, Renderer } from "@json-render/react";
 import type { VisualSpec } from "@shared/types";
+import { AgentCardsProvider, type CardIntent, type CardSurface } from "@unswitch/cards";
 import { Maximize2 } from "lucide-react";
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { resolveRenderSpec } from "../validate";
 import { VisualExportMenu } from "./exportActions";
 import { hueSwatch } from "./palette";
 import { VisualRenderContext, visualRegistry } from "./registry";
 
-function VisualCanvas({ spec, className }: { spec: VisualSpec; className?: string }) {
+function formatDraftReply(intent: Extract<CardIntent, { kind: "submit_draft" }>): string {
+  const headerLines = [
+    `Please prepare and send this ${intent.draftKind} draft (show approval before sending):`,
+    intent.payload.to?.length ? `To: ${intent.payload.to.join(", ")}` : "",
+    intent.payload.subject ? `Subject: ${intent.payload.subject}` : "",
+    intent.payload.attachments?.length ? `Attachments: ${intent.payload.attachments.join(", ")}` : "",
+  ].filter(Boolean);
+  return `${headerLines.join("\n")}\n\n${intent.payload.body}`;
+}
+
+function VisualCanvas({
+  spec,
+  chatId,
+  surface,
+  framelessSingle = false,
+  className,
+}: {
+  spec: VisualSpec;
+  chatId?: string;
+  surface: CardSurface;
+  framelessSingle?: boolean;
+  className?: string;
+}) {
+  const t = useT();
+  const locale = useLocale();
   const ui = useMemo(() => resolveRenderSpec(spec), [spec]);
+
+  const handleIntent = useCallback(
+    (intent: CardIntent) => {
+      const app = useApp.getState();
+      if (intent.kind === "copy") {
+        if (typeof navigator !== "undefined" && navigator.clipboard) {
+          void navigator.clipboard
+            .writeText(intent.content)
+            .then(() => app.toast(t("common.copied"), "ok"))
+            .catch(() => app.toast(t("chat.copyBlocked"), "bad"));
+        }
+        return;
+      }
+      if (intent.kind === "open_url") {
+        const safe = safeExternalUrl(intent.url);
+        if (safe && typeof window !== "undefined") {
+          window.open(safe, "_blank", "noopener,noreferrer");
+        }
+        return;
+      }
+      if (intent.kind === "reply" || intent.kind === "submit_draft") {
+        const text = intent.kind === "reply" ? intent.text : formatDraftReply(intent);
+        if (!chatId) {
+          app.toast(t("common.copied"), "neutral");
+          return;
+        }
+        // Always routes through a normal user chat turn so any real external write still passes Unswitch's signed ApprovalCard gate.
+        void app.send(chatId, text);
+      }
+    },
+    [chatId, t],
+  );
+
+  const cardStrings = useMemo(
+    () => ({
+      copy: t("common.copy"),
+      copied: t("common.copied"),
+    }),
+    [t],
+  );
+
   if (!ui) return null;
+  const elementCount = Object.keys(ui.elements ?? {}).length;
 
   return (
     <div className={cn("@container min-w-0", className)}>
-      <VisualRenderContext.Provider value={{ theme: spec.theme, printMode: false }}>
-        <JSONUIProvider registry={visualRegistry}>
-          <Renderer spec={ui} registry={visualRegistry} />
-        </JSONUIProvider>
-      </VisualRenderContext.Provider>
+      <AgentCardsProvider surface={surface} locale={locale} strings={cardStrings} onIntent={handleIntent}>
+        <VisualRenderContext.Provider
+          value={{
+            theme: spec.theme,
+            printMode: false,
+            framelessSingleCard: framelessSingle && elementCount === 1,
+          }}
+        >
+          <JSONUIProvider registry={visualRegistry}>
+            <Renderer spec={ui} registry={visualRegistry} />
+          </JSONUIProvider>
+        </VisualRenderContext.Provider>
+      </AgentCardsProvider>
     </div>
   );
 }
@@ -59,7 +136,7 @@ export function VisualInline({ artifact, open, onExpand }: ArtifactInlineProps) 
         </button>
       </header>
       <div className="p-3.5 sm:p-4">
-        <VisualCanvas spec={spec} />
+        <VisualCanvas spec={spec} chatId={artifact.chatId} surface="inline" framelessSingle />
       </div>
     </section>
   );
@@ -83,7 +160,7 @@ export function VisualPanel({ artifact }: ArtifactPanelProps) {
             {spec.spokenSummary && <p className={cn("text-sm leading-relaxed text-ink", spec.subtitle && "mt-1")}>{spec.spokenSummary}</p>}
           </div>
         )}
-        <VisualCanvas spec={spec} />
+        <VisualCanvas spec={spec} chatId={artifact.chatId} surface="panel" />
       </div>
     </div>
   );
@@ -101,7 +178,7 @@ export function VisualVoice({ artifact, expanded }: ArtifactVoiceProps) {
   return (
     <div className={cn("min-w-0", expanded ? "mx-auto max-w-[48rem] px-4 py-5 sm:px-7 sm:py-6" : "p-3.5 sm:p-4")}>
       {spec.subtitle && <p className="mb-3 text-xs font-medium text-ink-3">{spec.subtitle}</p>}
-      <VisualCanvas spec={spec} />
+      <VisualCanvas spec={spec} chatId={artifact.chatId} surface="voice" framelessSingle />
     </div>
   );
 }

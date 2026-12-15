@@ -1,5 +1,16 @@
 import { cn } from "@/design/ui";
 import { defineRegistry } from "@json-render/react";
+import {
+  ChangeSummary,
+  CitedAnswer,
+  ComparisonBars,
+  DecisionCard,
+  DraftCard,
+  ProgressTracker,
+  RadialGauge,
+  RecommendationCard,
+  ReviewThread,
+} from "@unswitch/cards/response";
 import type { VisualHue } from "@shared/types";
 import { AlertTriangle, ArrowDownRight, ArrowUpRight, Check, Info, Minus } from "lucide-react";
 import { createContext, useContext, useMemo } from "react";
@@ -12,6 +23,8 @@ import { formatVisualValue, hueAt, hueSwatch, resolveSwatch, toneSwatch, type Vi
 export interface VisualRenderContextValue {
   theme?: VisualHue;
   printMode?: boolean;
+  /** True when a single @unswitch/cards card is the sole root inside VisualInline's outer frame. */
+  framelessSingleCard?: boolean;
 }
 
 export const VisualRenderContext = createContext<VisualRenderContextValue>({});
@@ -389,6 +402,51 @@ export const { registry: visualRegistry } = defineRegistry(visualCatalog, {
           </div>
         </div>
       );
+    },
+
+    ChangeSummary: ({ props }) => {
+      const { framelessSingleCard } = useVisualCtx();
+      return <ChangeSummary {...props} frameless={framelessSingleCard} className="visual-print-avoid-break" />;
+    },
+
+    RecommendationCard: ({ props }) => {
+      const { framelessSingleCard } = useVisualCtx();
+      return <RecommendationCard {...props} frameless={framelessSingleCard} className="visual-print-avoid-break" />;
+    },
+
+    DecisionCard: ({ props }) => {
+      const { framelessSingleCard } = useVisualCtx();
+      return <DecisionCard {...props} frameless={framelessSingleCard} className="visual-print-avoid-break" />;
+    },
+
+    DraftCard: ({ props }) => {
+      const { framelessSingleCard } = useVisualCtx();
+      return <DraftCard {...props} frameless={framelessSingleCard} className="visual-print-avoid-break" />;
+    },
+
+    ProgressTracker: ({ props }) => {
+      const { framelessSingleCard } = useVisualCtx();
+      return <ProgressTracker {...props} frameless={framelessSingleCard} className="visual-print-avoid-break" />;
+    },
+
+    CitedAnswer: ({ props }) => {
+      const { framelessSingleCard } = useVisualCtx();
+      return <CitedAnswer {...props} frameless={framelessSingleCard} className="visual-print-avoid-break" />;
+    },
+
+    ReviewThread: ({ props }) => {
+      const { framelessSingleCard } = useVisualCtx();
+      return <ReviewThread {...props} frameless={framelessSingleCard} className="visual-print-avoid-break" />;
+    },
+
+    RadialGauge: ({ props }) => {
+      const { framelessSingleCard } = useVisualCtx();
+      return <RadialGauge {...props} frameless={framelessSingleCard} className="visual-print-avoid-break" />;
+    },
+
+    ComparisonBars: ({ props }) => {
+      const { framelessSingleCard } = useVisualCtx();
+      return <ComparisonBars {...props} frameless={framelessSingleCard} className="visual-print-avoid-break" />;
     },
   },
 });

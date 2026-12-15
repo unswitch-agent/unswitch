@@ -11,7 +11,8 @@ import { hasArtifactRenderer, PluginArtifactInline } from "@/lib/pluginUi";
 import { safeExternalUrl } from "@/lib/safeUrl";
 import { attempt, useApp } from "@/lib/store";
 import type { ActivityPart, ApprovalPart, ArtifactPart, ChatMessage, ConnectPart, LinkPart, MemoryPart } from "@shared/types";
-import { BarChart3, Brain, Check, ChevronRight, CircleAlert, CircleSlash, FileText, Globe, Hourglass, Play, ShieldAlert, Undo2, X } from "lucide-react";
+import { ToolCallRow } from "@unswitch/cards/chrome";
+import { BarChart3, Brain, Check, CircleAlert, CircleSlash, FileText, Globe, Hourglass, Play, ShieldAlert, Undo2, X } from "lucide-react";
 import { useState } from "react";
 import { Link, useInRouterContext } from "react-router";
 import { resolveApprovalPresentation } from "./approvalPresentation";
@@ -52,39 +53,28 @@ const STATUS_KEY: Record<ActivityPart["status"], MessageKey> = {
 export function ActivityRow({ part }: { part: ActivityPart }) {
   const t = useT();
   const alwaysOpen = useApp((s) => s.settings.showTechnicalDetails);
-  const [open, setOpen] = useState(false);
-  const expanded = open || alwaysOpen;
   const detail = part.status === "waiting" ? t("nav.waitingForYou") : part.summary;
+  const toolLabel = `${t("parts.technicalDetails")} · ${part.tool}`;
 
   return (
-    <div>
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={expanded}
-        className="group -mx-2 flex min-h-9 w-[calc(100%+1rem)] items-center gap-2.5 rounded-lg px-2 py-1 text-left text-sm transition-colors hover:bg-hover"
-      >
-        <StepIcon part={part} />
-        <span className="min-w-0 flex-1 truncate">
-          <span className={cn(part.status === "running" ? "text-ink" : "text-ink-2")}>{part.label}</span>
-          {detail && <span className="text-ink-3"> · {detail}</span>}
-        </span>
-        <span className="sr-only">, {t(STATUS_KEY[part.status])}</span>
-        <StepStatus status={part.status} />
-        <ChevronRight className={cn("size-3.5 shrink-0 text-ink-3 opacity-0 transition-all group-hover:opacity-100 group-focus-visible:opacity-100", expanded && "rotate-90 opacity-100")} aria-hidden />
-      </button>
-      {expanded && (
-        <div className="mt-1 mb-2 ml-8 animate-fade space-y-2 rounded-xl border border-line bg-sunken p-3 text-xs">
-          <p className="text-ink-3">
-            {t("parts.technicalDetails")} · <span className="font-mono">{part.tool}</span>
-            {typeof part.trace?.durationMs === "number" && ` · ${Math.round(part.trace.durationMs)} ms`}
-          </p>
-          {part.trace?.args !== undefined && (
-            <pre className="max-h-40 overflow-auto font-mono leading-relaxed whitespace-pre-wrap text-ink-2">{JSON.stringify(part.trace.args, null, 2)}</pre>
-          )}
-          {part.trace?.result && <pre className="max-h-48 overflow-auto border-t border-line pt-2 font-mono leading-relaxed whitespace-pre-wrap text-ink-2">{part.trace.result}</pre>}
-        </div>
-      )}
+    <div className="uc-root">
+      <ToolCallRow
+        label={part.label}
+        toolName={toolLabel}
+        summary={detail}
+        status={part.status}
+        durationMs={part.trace?.durationMs}
+        args={part.trace?.args}
+        result={part.trace?.result}
+        forceExpanded={alwaysOpen}
+        icon={
+          <span className="inline-flex items-center gap-1.5">
+            <StepIcon part={part} />
+            <StepStatus status={part.status} />
+            <span className="sr-only">, {t(STATUS_KEY[part.status])}</span>
+          </span>
+        }
+      />
     </div>
   );
 }

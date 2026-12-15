@@ -1,18 +1,18 @@
 {
   "name": "Visualizações",
-  "description": "Cria gráficos interativos, cartões KPI, linhas do tempo e diagramas no chat e no modo de voz.",
+  "description": "Cria gráficos interativos, cartões de resposta, linhas do tempo e diagramas no chat e no modo de voz.",
   "category": "Visual",
-  "about": "Gera gráficos interativos, cartões KPI, linhas do tempo e fluxogramas no chat e no modo de voz, com exportação em PDF ou ZIP.",
+  "about": "Gera gráficos interativos, resumos de mudanças, recomendações, formulários de decisão, rascunhos de e-mail e achados com fontes no chat e no modo de voz.",
   "does": [
-    "Desenha gráficos interativos (linhas, médias móveis, candlesticks, barras e rosca).",
-    "Monta cartões KPI, linhas do tempo, tabelas comparativas e fluxogramas.",
+    "Desenha gráficos interativos (linhas, médias móveis, candlesticks, barras, rosca e medidores).",
+    "Monta resumos de mudanças, recomendações, cartões de decisão, rascunhos de e-mail e achados com fontes.",
     "Exibe visuais ao vivo no modo de voz enquanto fala um resumo curto.",
     "Exporta visuais em PDF ou Markdown + SVG (.zip)."
   ],
   "examples": [
     "Mostre o gráfico de preço da PETR4 com médias móveis de 50 e 200 dias",
-    "Mostre um panorama visual da minha semana com gráfico de barras e linha do tempo",
-    "Desenhe um fluxograma do nosso processo de aprovação"
+    "Mostre o que mudou nas minhas métricas da semana em um cartão de resumo",
+    "Ajude a decidir entre estas três opções com um cartão de recomendação"
   ],
-  "adds": "Adiciona gráficos, linhas do tempo e diagramas interativos com exportação em PDF e ZIP."
+  "adds": "Adiciona gráficos, cartões de resposta interativos, linhas do tempo e diagramas com exportação em PDF e ZIP."
 }

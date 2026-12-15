@@ -4,6 +4,11 @@
 // 3. A ready-to-download `.zip` bundle (`report.md` + `charts/*.svg`) compatible with Obsidian,
 //    GitHub, Notion, and VS Code.
 
+import {
+  RESPONSE_CARD_SCHEMAS,
+  comparisonBarsToSvg,
+  radialGaugeToSvg,
+} from "@unswitch/cards/core";
 import { escapeHtml } from "../../shared/format.ts";
 import type { VisualHue, VisualRenderElement, VisualSpec } from "../../shared/types/visual.ts";
 import {
@@ -421,6 +426,157 @@ function buildVisualContent(spec: VisualSpec, includeImages: boolean): { markdow
         if (!parsed.success) return;
         const cp = parsed.data;
         sections.push(cp.title ? `> **${md(cp.title)}:** ${md(cp.body)}` : `> ${md(cp.body)}`);
+        return;
+      }
+      case "ChangeSummary": {
+        const parsed = RESPONSE_CARD_SCHEMAS.ChangeSummary.safeParse(p);
+        if (!parsed.success) return;
+        const cp = parsed.data;
+        const lines = [`## ${md(cp.title)}`];
+        if (cp.subtitle) lines.push(`*${md(cp.subtitle)}*`);
+        if (cp.metrics?.length) {
+          lines.push("");
+          for (const m of cp.metrics) {
+            const val = `${md(m.value)}${m.unit ? ` ${md(m.unit)}` : ""}`;
+            lines.push(`- **${md(m.label)}:** ${val}${m.delta ? ` (${md(m.delta)})` : ""}`);
+          }
+        }
+        if (cp.goal) {
+          const pct = Math.round(Math.min(100, Math.max(0, (cp.goal.current / cp.goal.target) * 100)));
+          const cur = cp.goal.currentLabel ?? String(cp.goal.current);
+          const tgt = cp.goal.targetLabel ?? String(cp.goal.target);
+          lines.push(`- **${md(cp.goal.label)}:** ${md(cur)} / ${md(tgt)} (${pct}%)`);
+        }
+        if (cp.rows?.length) {
+          lines.push("", "| Metric | Before | Now | Delta |", "| --- | --- | --- | --- |");
+          for (const r of cp.rows) {
+            lines.push(`| ${md(r.label)} | ${md(r.prev ?? "—")} | ${md(r.curr)} | ${md(r.delta ?? "—")} |`);
+          }
+        }
+        sections.push(lines.join("\n").trim());
+        return;
+      }
+      case "RecommendationCard": {
+        const parsed = RESPONSE_CARD_SCHEMAS.RecommendationCard.safeParse(p);
+        if (!parsed.success) return;
+        const rp = parsed.data;
+        const rec = rp.options.find((o) => o.id === rp.recommendedId) ?? rp.options[0];
+        const lines = [
+          `## ${md(rp.title)}`,
+          `**Recommended:** ${md(rec.label)}${rec.cost ? ` (${md(rec.cost)})` : ""}${rec.confidence !== undefined ? ` · ${Math.round(rec.confidence)}% fit` : ""}`,
+          md(rec.summary),
+        ];
+        if (rec.pros?.length) for (const pro of rec.pros) lines.push(`- ${md(pro)}`);
+        if (rec.tradeoff) lines.push(`- *Tradeoff:* ${md(rec.tradeoff)}`);
+        const others = rp.options.filter((o) => o.id !== rec.id);
+        if (others.length) {
+          lines.push(`- *Alternatives:* ${others.map((o) => `${md(o.label)}${o.cost ? ` (${md(o.cost)})` : ""}`).join(", ")}`);
+        }
+        sections.push(lines.join("\n").trim());
+        return;
+      }
+      case "DecisionCard": {
+        const parsed = RESPONSE_CARD_SCHEMAS.DecisionCard.safeParse(p);
+        if (!parsed.success) return;
+        const dp = parsed.data;
+        const lines = [`## ${md(dp.title)}`];
+        if (dp.subtitle) lines.push(`*${md(dp.subtitle)}*`);
+        if (dp.committedSummary) {
+          lines.push(`- **Submitted:** ${md(dp.committedSummary)}`);
+        } else {
+          for (const f of dp.fields) {
+            const opts = f.options?.map((o) => (typeof o === "string" ? md(o) : md(o.label))).join(" / ");
+            lines.push(`- **${md(f.label)}**${opts ? `: ${opts}` : ""}`);
+          }
+        }
+        sections.push(lines.join("\n").trim());
+        return;
+      }
+      case "DraftCard": {
+        const parsed = RESPONSE_CARD_SCHEMAS.DraftCard.safeParse(p);
+        if (!parsed.success) return;
+        const dp = parsed.data;
+        const lines = [`## ${md(dp.title ?? "Draft")}`];
+        if (dp.to?.length) lines.push(`- **To:** ${dp.to.map(md).join(", ")}`);
+        if (dp.subject) lines.push(`- **Subject:** ${md(dp.subject)}`);
+        if (dp.attachments?.length) lines.push(`- **Attachments:** ${dp.attachments.map(md).join(", ")}`);
+        lines.push("", md(dp.body));
+        sections.push(lines.join("\n").trim());
+        return;
+      }
+      case "ProgressTracker": {
+        const parsed = RESPONSE_CARD_SCHEMAS.ProgressTracker.safeParse(p);
+        if (!parsed.success) return;
+        const pp = parsed.data;
+        const done = pp.items.filter((i) => i.done).length;
+        const pct = Math.round((done / pp.items.length) * 100);
+        const lines = [`## ${md(pp.title)} (${done}/${pp.items.length} · ${pct}%)`];
+        for (const item of pp.items) {
+          lines.push(`- [${item.done ? "x" : " "}] ${md(item.title)}${item.meta ? ` *(${md(item.meta)})*` : ""}`);
+        }
+        sections.push(lines.join("\n").trim());
+        return;
+      }
+      case "CitedAnswer": {
+        const parsed = RESPONSE_CARD_SCHEMAS.CitedAnswer.safeParse(p);
+        if (!parsed.success) return;
+        const cp = parsed.data;
+        const lines: string[] = [];
+        if (cp.title) lines.push(`## ${md(cp.title)}`);
+        lines.push(
+          cp.segments
+            .map((seg) => `${md(seg.text)}${seg.sourceIds?.length ? ` ${seg.sourceIds.map((id) => `[${id}]`).join("")}` : ""}`)
+            .join(" "),
+        );
+        lines.push("");
+        for (const src of cp.sources) {
+          lines.push(`${src.id}. **${md(src.title)}**${src.meta ? ` (${md(src.meta)})` : ""} — “${md(src.quote)}”`);
+        }
+        sections.push(lines.join("\n").trim());
+        return;
+      }
+      case "ReviewThread": {
+        const parsed = RESPONSE_CARD_SCHEMAS.ReviewThread.safeParse(p);
+        if (!parsed.success) return;
+        const rp = parsed.data;
+        const lines = [`## ${md(rp.anchor)} (${md(rp.status ?? "open")})`, `> ${md(rp.excerpt)}`, ""];
+        for (const c of rp.comments) {
+          lines.push(`- **${md(c.author)}:** ${md(c.text)}`);
+        }
+        sections.push(lines.join("\n").trim());
+        return;
+      }
+      case "RadialGauge": {
+        const parsed = RESPONSE_CARD_SCHEMAS.RadialGauge.safeParse(p);
+        if (!parsed.success) return;
+        const gp = parsed.data;
+        const lines = [`## ${md(gp.title)}`];
+        if (includeImages) {
+          const svgPath = addSvg("gauge", gp.title, radialGaugeToSvg(gp));
+          lines.push("", `![${md(gp.title)}](./${svgPath})`);
+        }
+        const display = gp.displayValue ?? `${Math.round(gp.value * 10) / 10}%`;
+        lines.push("", `- **${md(display)}**${gp.summaryBadge ? ` (${md(gp.summaryBadge)})` : ""}${gp.valueLabel ? ` — ${md(gp.valueLabel)}` : ""}`);
+        sections.push(lines.join("\n").trim());
+        return;
+      }
+      case "ComparisonBars": {
+        const parsed = RESPONSE_CARD_SCHEMAS.ComparisonBars.safeParse(p);
+        if (!parsed.success) return;
+        const bp = parsed.data;
+        const lines = [`## ${md(bp.title)}`];
+        if (includeImages) {
+          const svgPath = addSvg("bars", bp.title, comparisonBarsToSvg(bp));
+          lines.push("", `![${md(bp.title)}](./${svgPath})`);
+        }
+        if (bp.headlineValue) {
+          lines.push(`- **Total:** ${md(bp.headlineValue)}${bp.headlineUnit ? ` ${md(bp.headlineUnit)}` : ""}${bp.delta ? ` (${md(bp.delta)})` : ""}`);
+        }
+        lines.push("", "| Category | Value |", "| --- | --- |");
+        for (const item of bp.items) {
+          lines.push(`| ${md(item.label)} | ${md(item.displayValue ?? String(item.value))} |`);
+        }
+        sections.push(lines.join("\n").trim());
         return;
       }
     }

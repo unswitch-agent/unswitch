@@ -31,7 +31,7 @@ examples:
 ---
 # Contract Review Against Playbook
 
-Review a contract against your organization's negotiation playbook. Analyze each clause, flag deviations, generate redline suggestions, and provide business impact analysis.
+Review a contract against your organization's negotiation playbook. Analyze each clause, flag deviations, generate redline suggestions, and provide business impact analysis. When Visuals is enabled, load `visuals` to highlight high-priority clause deviations with `ReviewThread` cards and source-grounded findings with `CitedAnswer`.
 
 **Important**: You assist with legal workflows but do not provide legal advice. All analysis should be reviewed by qualified legal professionals before being relied upon.
 
