@@ -6,12 +6,12 @@
 // - Uses `launchPersistentContext("/work/profile", ...)` instead of forbidden `--user-data-dir`.
 // - Downloads are cancelled. Uploads receive bounded in-memory payloads only, never host paths.
 // - Password inputs (`isPassword: true`) are never read or typed into by agent tools.
-// - Agent clicks use validated `@eN` refs only; raw coordinates exist exclusively on takeover input.
+// - Agent clicks use validated `@eN` refs; coordinate click/drag requires broker-enforced hit-test inspection.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { chromium } from "playwright-core";
-import { collectBrowserSnapshot } from "./browser-snapshot.mjs";
+import { collectBrowserSnapshot, inspectBrowserPoints } from "./browser-snapshot.mjs";
 import { browserStorage } from "./browser-storage.mjs";
 
 const CHROMIUM_EXECUTABLE = "/usr/bin/chromium-browser";
@@ -414,7 +414,7 @@ async function handleCommand(cmd) {
   if (op === "snapshot") {
     // Never reuse a ref for a different control when paging or filtering.
     const snap = await page.evaluate(collectBrowserSnapshot, {
-      offset: cmd.offset, query: cmd.query, firstRef: nextRefId,
+      offset: cmd.offset, query: cmd.query, firstRef: nextRefId, includeLayout: cmd.includeLayout === true,
     });
     nextRefId += snap.elements.length;
     // A click can finish while Playwright is still checking which frame opened the chooser.
@@ -534,6 +534,76 @@ async function handleCommand(cmd) {
     await page.keyboard.press(key);
     await page.waitForLoadState("domcontentloaded", { timeout: 2_000 }).catch(() => {});
     return { url: page.url(), docEpoch };
+  }
+
+  if (op === "inspect_points") {
+    if (Number.isInteger(cmd.expectedDocEpoch) && cmd.expectedDocEpoch !== docEpoch) {
+      throw new Error("The page changed before inspecting target coordinates.");
+    }
+    const raw = Array.isArray(cmd.points) ? cmd.points : [];
+    if (!raw.length || raw.length > 8) throw new Error("Invalid pointer inspection coordinates.");
+    const points = raw.map((p) => {
+      const x = Math.round(Number(p?.x));
+      const y = Math.round(Number(p?.y));
+      if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= activeViewport.width || y >= activeViewport.height) {
+        throw new Error("Coordinates are outside the browser viewport.");
+      }
+      return { x, y };
+    });
+    const hits = await page.evaluate(inspectBrowserPoints, { points });
+    return { points: hits, url: page.url(), docEpoch };
+  }
+
+  if (op === "pointer") {
+    if (Number.isInteger(cmd.expectedDocEpoch) && cmd.expectedDocEpoch !== docEpoch) {
+      throw new Error("The page changed before the pointer action.");
+    }
+    const checkCoord = (rawX, rawY) => {
+      const x = Math.round(Number(rawX));
+      const y = Math.round(Number(rawY));
+      if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= activeViewport.width || y >= activeViewport.height) {
+        throw new Error("Coordinates are outside the browser viewport.");
+      }
+      return { x, y };
+    };
+    if (cmd.action === "click") {
+      const pt = checkCoord(cmd.x, cmd.y);
+      await page.mouse.click(pt.x, pt.y);
+    } else if (cmd.action === "drag") {
+      let fromPt;
+      let toPt;
+      if (typeof cmd.fromRef === "string" && typeof cmd.toRef === "string") {
+        const fromLoc = await resolveRefLocator(cmd.fromRef);
+        const toLoc = await resolveRefLocator(cmd.toRef);
+        await fromLoc.scrollIntoViewIfNeeded({ timeout: 5_000 }).catch(() => {});
+        const fromBox = await fromLoc.boundingBox({ timeout: 5_000 });
+        const toBox = await toLoc.boundingBox({ timeout: 5_000 });
+        if (!fromBox || !toBox) throw new Error("Drag target elements are not visible on screen.");
+        if (Number.isInteger(cmd.expectedDocEpoch) && cmd.expectedDocEpoch !== docEpoch) {
+          throw new Error("The page changed before dragging.");
+        }
+        fromPt = checkCoord(fromBox.x + fromBox.width / 2, fromBox.y + fromBox.height / 2);
+        toPt = checkCoord(toBox.x + toBox.width / 2, toBox.y + toBox.height / 2);
+      } else {
+        fromPt = checkCoord(cmd.x, cmd.y);
+        toPt = checkCoord(cmd.toX, cmd.toY);
+      }
+      const dist = Math.hypot(toPt.x - fromPt.x, toPt.y - fromPt.y);
+      const rawSteps = Number.isInteger(cmd.steps) ? cmd.steps : Math.ceil(dist / 8);
+      const steps = Math.max(4, Math.min(60, rawSteps));
+      await page.mouse.move(fromPt.x, fromPt.y);
+      await page.mouse.down();
+      try {
+        await page.mouse.move(toPt.x, toPt.y, { steps });
+      } finally {
+        await page.mouse.up().catch(() => {});
+      }
+    } else {
+      throw new Error("Unsupported pointer action.");
+    }
+    await page.waitForLoadState("domcontentloaded", { timeout: 1_500 }).catch(() => {});
+    await emitFreshFrame();
+    return { url: page.url(), title: await page.title().catch(() => ""), docEpoch };
   }
 
   if (op === "scroll") {

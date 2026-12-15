@@ -6,6 +6,7 @@ import { scheduledConnectorEnabled } from "../shared/scheduled-connectors.ts";
 import {
   reviewBrowserClick,
   reviewBrowserOpen,
+  reviewBrowserPointer,
   reviewBrowserPress,
   reviewBrowserType,
 } from "../plugins/browser/review.ts";
@@ -481,6 +482,7 @@ describe("Hosted Browser review policy & scheduled lockout", () => {
         "browser_close",
         "browser_navigate",
         "browser_open",
+        "browser_pointer",
         "browser_press",
         "browser_request_takeover",
         "browser_scroll",
@@ -532,5 +534,48 @@ describe("Hosted Browser review policy & scheduled lockout", () => {
       if (prevFf === undefined) delete state.enabledExtensions.fastforward;
       else state.enabledExtensions.fastforward = prevFf;
     }
+  });
+
+  it("gates browser_pointer coordinate and ref-drag inputs with viewport bounds, ref checks, and session offers", () => {
+    const ctx = fakeCtx();
+    const url = "https://portal.example.test/availability";
+    const snap = { ...activeBrowser(), currentUrl: url, approvedOrigins: ["https://portal.example.test"] };
+    const refs = new Map([
+      ["@e1", makeRef({ ref: "@e1", name: "9:00 AM" })],
+      ["@e2", makeRef({ ref: "@e2", name: "10:00 AM" })],
+      ["@e3", makeRef({ ref: "@e3", name: "Password", isPassword: true })],
+      ["@e4", makeRef({ ref: "@e4", name: "Delete slot" })],
+      ["@e5", makeRef({ ref: "@e5", name: "External", href: "https://other.example.test/" })],
+    ]);
+    const getRef = (ref: string) => refs.get(ref);
+
+    // Invalid action, bounds, mixed ref+coords, and sensitive drag refs are refused.
+    assert.equal(reviewBrowserPointer({ action: "hover", x: 10, y: 10 }, ctx, url, snap, getRef).outcome, "refuse");
+    assert.equal(reviewBrowserPointer({ action: "click", x: -1, y: 10 }, ctx, url, snap, getRef).outcome, "refuse");
+    assert.equal(reviewBrowserPointer({ action: "click", x: 1280, y: 10 }, ctx, url, snap, getRef).outcome, "refuse");
+    assert.equal(reviewBrowserPointer({ action: "click", fromRef: "@e1" }, ctx, url, snap, getRef).outcome, "refuse");
+    assert.equal(reviewBrowserPointer({ action: "drag", x: 10, y: 10 }, ctx, url, snap, getRef).outcome, "refuse");
+    assert.equal(reviewBrowserPointer({ action: "drag", fromRef: "@e1", toRef: "@e2", x: 10, y: 10 }, ctx, url, snap, getRef).outcome, "refuse");
+    assert.equal(reviewBrowserPointer({ action: "drag", fromRef: "@e1", toRef: "@e3" }, ctx, url, snap, getRef).outcome, "refuse");
+    assert.equal(reviewBrowserPointer({ action: "drag", fromRef: "@e1", toRef: "@e4" }, ctx, url, snap, getRef).outcome, "refuse");
+    assert.equal(reviewBrowserPointer({ action: "drag", fromRef: "@e1", toRef: "@e5" }, ctx, url, snap, getRef).outcome, "refuse");
+    assert.equal(reviewBrowserPointer({ action: "drag", x: 10, y: 10, toX: 20, toY: 20, steps: 99 }, ctx, url, snap, getRef).outcome, "refuse");
+
+    // Valid coordinate drag and ref drag ask for approval (with session offer) before session actions are granted.
+    const askDrag = reviewBrowserPointer({ action: "drag", x: 400, y: 200, toX: 400, toY: 320 }, ctx, url, snap, getRef);
+    assert.equal(askDrag.outcome, "ask");
+    if (askDrag.outcome === "ask") {
+      assert.equal(askDrag.request.noAlways, true);
+      assert.equal(askDrag.request.oneTimeReason, "browser-committing-action");
+      assert.equal(askDrag.request.browserSession?.actions, true);
+    }
+    const askRefDrag = reviewBrowserPointer({ action: "drag", fromRef: "@e1", toRef: "@e2" }, ctx, url, snap, getRef);
+    assert.equal(askRefDrag.outcome, "ask");
+
+    // Once sessionActions is enabled on the approved origin, routine pointer gestures are allowed (still hit-tested in broker).
+    const sessionSnap = { ...activeBrowser(), currentUrl: url, approvedOrigins: ["https://portal.example.test"], sessionActions: true };
+    assert.deepEqual(reviewBrowserPointer({ action: "click", x: 400, y: 200 }, ctx, url, sessionSnap, getRef), { outcome: "allow", browserSessionGranted: true });
+    assert.deepEqual(reviewBrowserPointer({ action: "drag", x: 400, y: 200, toX: 400, toY: 320 }, ctx, url, sessionSnap, getRef), { outcome: "allow", browserSessionGranted: true });
+    assert.deepEqual(reviewBrowserPointer({ action: "drag", fromRef: "@e1", toRef: "@e2" }, ctx, url, sessionSnap, getRef), { outcome: "allow", browserSessionGranted: true });
   });
 });

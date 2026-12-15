@@ -313,3 +313,105 @@ export function reviewBrowserPress(
     },
   };
 }
+
+export function reviewBrowserPointer(
+  args: Record<string, unknown>,
+  ctx: ToolContext,
+  currentUrl: string,
+  snap: BrowserSessionSnapshot | undefined,
+  getRef: (ref: string) => BrowserElementRef | undefined,
+): Review {
+  const action = args.action;
+  if (action !== "click" && action !== "drag") {
+    return { outcome: "refuse", reason: "Provide action set to 'click' or 'drag'." };
+  }
+  if (!snap) return { outcome: "refuse", reason: "No active hosted browser session in this chat. Call browser_open first." };
+  const target = validateBrowserOpenUrl(currentUrl);
+  if (!target.ok) return { outcome: "refuse", reason: target.reason };
+  const origin = target.url.origin;
+  if (!snap.approvedOrigins.includes(origin)) return { outcome: "refuse", reason: "The current page origin is not approved." };
+  if (args.steps !== undefined && (!Number.isInteger(args.steps) || Number(args.steps) < 1 || Number(args.steps) > 60)) {
+    return { outcome: "refuse", reason: "Provide an integer steps value between 1 and 60." };
+  }
+  const hasRef = args.fromRef !== undefined || args.toRef !== undefined;
+  const hasCoord = args.x !== undefined || args.y !== undefined || args.toX !== undefined || args.toY !== undefined;
+  if (action === "click" && hasRef) {
+    return { outcome: "refuse", reason: "Use browser_click for indexed @eN controls, or provide viewport (x, y) for custom widgets." };
+  }
+  const t = translator(user(ctx.userId).settings.locale);
+  const host = target.url.hostname.replace(/^www\./, "");
+
+  if (action === "drag" && hasRef) {
+    if (hasCoord) return { outcome: "refuse", reason: "Use either fromRef/toRef or viewport coordinates, not both." };
+    const fromRef = typeof args.fromRef === "string" ? args.fromRef.trim() : "";
+    const toRef = typeof args.toRef === "string" ? args.toRef.trim() : "";
+    if (!REF_RE.test(fromRef) || !REF_RE.test(toRef)) {
+      return { outcome: "refuse", reason: "Provide exact @eN references for both fromRef and toRef." };
+    }
+    const fromMeta = getRef(fromRef);
+    const toMeta = getRef(toRef);
+    if (!fromMeta || !toMeta) {
+      return { outcome: "refuse", reason: "Element reference is missing or invalidated. Call browser_snapshot first." };
+    }
+    for (const meta of [fromMeta, toMeta]) {
+      if (meta.disabled) return { outcome: "refuse", reason: "Target control is disabled." };
+      if (meta.isPassword) return { outcome: "refuse", reason: "Password fields require manual user control. Call browser_request_takeover instead." };
+      if (meta.isFileInput) return { outcome: "refuse", reason: "Use browser_upload for file inputs." };
+      if (meta.isDownloadLink) return { outcome: "refuse", reason: "File downloads are disabled in Hosted Browser." };
+      if (meta.formActionOrigin && meta.formActionOrigin !== origin) return { outcome: "refuse", reason: "Cross-origin form controls cannot be dragged." };
+      if (meta.href) {
+        try {
+          if (new URL(meta.href).origin !== origin) return { outcome: "refuse", reason: "Cross-origin links cannot be dragged." };
+        } catch { /* Non-URL href. */ }
+      }
+      const destructive = matchDestructivePhrase(meta.name || meta.role || meta.tag);
+      if (destructive) return { outcome: "refuse", reason: `Sensitive control (“${destructive}”) cannot be dragged.` };
+    }
+    if (allowedForSession(ctx, snap, origin)) return { outcome: "allow", browserSessionGranted: true };
+    const fromLabel = showInvisible(fromMeta.name || fromMeta.role || fromMeta.tag).slice(0, 40);
+    const toLabel = showInvisible(toMeta.name || toMeta.role || toMeta.tag).slice(0, 40);
+    return {
+      outcome: "ask",
+      request: {
+        kind: "send",
+        app: "browser",
+        noAlways: true,
+        oneTimeReason: "browser-committing-action",
+        browserSession: sessionOffer(ctx, origin, snap),
+        title: t("plugin.browser.pointerDrag", { host }),
+        fields: [
+          { label: t("plugin.browser.control"), value: `${fromLabel} → ${toLabel}`, source: "server" },
+          { label: t("plugin.browser.currentPage"), value: currentUrl, source: "server" },
+          { label: t("plugin.browser.supervision"), value: t("plugin.browser.pointerNote"), source: "server" },
+        ],
+      },
+    };
+  }
+
+  const { width, height } = snap.viewport;
+  const inBounds = (x: unknown, y: unknown) =>
+    Number.isInteger(x) && Number.isInteger(y) && (x as number) >= 0 && (y as number) >= 0 && (x as number) < width && (y as number) < height;
+  if (!inBounds(args.x, args.y) || (action === "drag" && !inBounds(args.toX, args.toY))) {
+    return { outcome: "refuse", reason: `Provide integer viewport coordinates inside ${width}x${height} from browser_snapshot(includeScreenshot: true, includeLayout: true).` };
+  }
+  if (allowedForSession(ctx, snap, origin)) return { outcome: "allow", browserSessionGranted: true };
+  const coordText = action === "drag"
+    ? `(${String(args.x)}, ${String(args.y)}) → (${String(args.toX)}, ${String(args.toY)})`
+    : `(${String(args.x)}, ${String(args.y)})`;
+  return {
+    outcome: "ask",
+    request: {
+      kind: "send",
+      app: "browser",
+      noAlways: true,
+      oneTimeReason: "browser-committing-action",
+      browserSession: sessionOffer(ctx, origin, snap),
+      title: t(action === "drag" ? "plugin.browser.pointerDrag" : "plugin.browser.pointerClick", { host }),
+      fields: [
+        { label: t("plugin.browser.coordinates"), value: coordText, source: "server" },
+        { label: t("plugin.browser.currentPage"), value: currentUrl, source: "server" },
+        { label: t("plugin.browser.supervision"), value: t("plugin.browser.pointerNote"), source: "server" },
+      ],
+    },
+  };
+}

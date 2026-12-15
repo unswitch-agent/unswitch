@@ -2,6 +2,7 @@
 import { translator } from "../../shared/messages.ts";
 import { arr, bool, compile, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { httpTarget } from "../../shared/http-target.ts";
+import type { BrowserLayoutItem } from "../../server/broker/browser-actions.ts";
 import type { BrowserElementRef, BrowserSessionSnapshot } from "../../server/broker/browser-authority.ts";
 import { getBrokerClient } from "../../server/broker/client.ts";
 import { showInvisible } from "../../server/connectors/review-card.ts";
@@ -13,6 +14,7 @@ import {
   browserTypingOptions,
   reviewBrowserClick,
   reviewBrowserOpen,
+  reviewBrowserPointer,
   reviewBrowserPress,
   reviewBrowserType,
   sessionOffer,
@@ -51,15 +53,19 @@ function permissionKey(ctx: ToolContext) {
   return JSON.stringify([snap?.scopeId, snap?.permissionRevision]);
 }
 
+async function syncSnapshot(ctx: ToolContext, scopeId: string, signal?: AbortSignal) {
+  const current = await getBrokerClient().call<BrowserSessionSnapshot | null>("browser.current", { chatId: ctx.chatId }, { signal }).catch(() => null);
+  if (current?.scopeId === scopeId) browserBridge.updateSnapshot(current);
+}
+
 async function pageAction(ctx: ToolContext, snap: BrowserSessionSnapshot, action: Record<string, unknown>, signal?: AbortSignal) {
   const result = await getBrokerClient().call<Record<string, unknown>>("browser.action", {
     scopeId: snap.scopeId, grant: ctx.browserGrant,
     action: { ...action, origin: new URL(snap.currentUrl).origin, docEpoch: snap.docEpoch },
     ...(snap.sessionActions ? { sessionRevision: snap.permissionRevision } : {}),
   }, { signal });
-  if (ctx.browserGrant) {
-    const current = await getBrokerClient().call<BrowserSessionSnapshot | null>("browser.current", { chatId: ctx.chatId }, { signal });
-    if (current?.scopeId === snap.scopeId) browserBridge.updateSnapshot(current);
+  if (ctx.browserGrant || snap.mode !== "agent" || result.docEpoch !== snap.docEpoch || result.url !== snap.currentUrl) {
+    await syncSnapshot(ctx, snap.scopeId, signal);
   }
   return result;
 }
@@ -68,25 +74,35 @@ const snapshotParameters = obj({
   offset: opt(int({ minimum: 0, maximum: 100_000, description: "Start at the previous nextOffset, or 0 for a new search." })),
   query: opt(str({ maxLength: 128, description: "Find controls containing this text in their label, ignoring case. Omit to list all controls." })),
   includeScreenshot: opt(bool({ description: "Include a bounded JPEG screenshot for visual layout inspection." })),
+  includeLayout: opt(bool({ description: "Include viewport bounds for controls, visible labels (such as day/time headers), and custom grid/canvas widgets for browser_pointer." })),
 });
 const snapshotValidator = compile(snapshotParameters);
-const invalidSnapshot = "Use an integer offset from 0 to 100000, a query up to 128 characters and a boolean includeScreenshot.";
+const invalidSnapshot = "Use an integer offset from 0 to 100000, a query up to 128 characters, and booleans for includeScreenshot and includeLayout.";
 
 function snapshotOptions(args: Record<string, unknown>) {
   const values = typeof args?.query === "string" ? { ...args, query: args.query.trim() } : args;
   // The guest and broker bound JavaScript string length, including Unicode surrogate pairs.
   if (!snapshotValidator.check(values) || (values.query?.length ?? 0) > 128) return;
-  return { offset: values.offset ?? 0, query: values.query ?? "", includeScreenshot: values.includeScreenshot === true };
+  return {
+    offset: values.offset ?? 0,
+    query: values.query ?? "",
+    includeScreenshot: values.includeScreenshot === true,
+    ...(values.includeLayout === true ? { includeLayout: true } : {}),
+  };
 }
 
-function formatSnapshotForModel(result: Record<string, unknown>): string {
+function formatSnapshotForModel(result: Record<string, unknown>, includeLayout = false): string {
   const url = String(result.url ?? "");
   const title = String(result.title ?? "");
   const elements = Array.isArray(result.elements) ? (result.elements as BrowserElementRef[]) : [];
+  const layout = Array.isArray(result.layout) ? (result.layout as BrowserLayoutItem[]) : [];
+  const vp = result.viewport && typeof result.viewport === "object"
+    ? (result.viewport as { width?: number; height?: number }) : undefined;
   const lines = [
     ...(result.dialogText ? ["Dialog text:", String(result.dialogText), ""] : []),
     `URL: ${url}`,
     ...(title ? [`Title: ${title}`] : []),
+    ...(includeLayout && vp?.width && vp?.height ? [`Viewport: ${vp.width}x${vp.height}`] : []),
     ...(result.hasCaptchaSignal ? ["Notice: Possible CAPTCHA or anti-bot challenge detected. Call browser_request_takeover instead of attempting to bypass it."] : []),
     ...(result.hasPasswordField ? ["Notice: Password field present on page (agent typing is disabled; call browser_request_takeover if user action is needed)."] : []),
     "",
@@ -103,9 +119,23 @@ function formatSnapshotForModel(result: Record<string, unknown>): string {
             e.readonly ? "readonly" : "",
             e.inDialog ? "dialog" : "",
           ].filter(Boolean);
-          return `${e.ref} [${e.role || e.tag}] ${e.name || "(unlabeled)"}${flags.length ? ` (${flags.join(", ")})` : ""}`;
+          const rect = includeLayout && e.bounds ? ` @[${e.bounds.x},${e.bounds.y} ${e.bounds.w}x${e.bounds.h}]` : "";
+          return `${e.ref} [${e.role || e.tag}] ${e.name || "(unlabeled)"}${flags.length ? ` (${flags.join(", ")})` : ""}${rect}`;
         })
       : ["(No controls matched this page of results)"]),
+    ...(includeLayout && layout.length
+      ? [
+          "",
+          "Layout landmarks & custom widgets:",
+          ...layout.map((item) => {
+            const grid = item.cols && item.rows
+              ? ` (${item.cols} cols x ${item.rows} rows${item.cellW && item.cellH ? `, cell ~${item.cellW}x${item.cellH}` : ""})`
+              : "";
+            const label = item.text ? ` ${item.text}` : "";
+            return `[${item.kind}]${label}${grid} @[${item.x},${item.y} ${item.w}x${item.h}]`;
+          }),
+        ]
+      : []),
     "",
     "Visible page text:",
     String(result.text ?? "(No readable text)"),
@@ -205,7 +235,7 @@ export function browserTools(): ToolSpec[] {
       live: true,
       readsPrivateData: false,
       readsUntrustedExternal: true,
-      description: "Inspect dialogs, text and up to 120 controls. Search labels with query or continue at nextOffset. Each call replaces prior @eN refs.",
+      description: "Inspect dialogs, text and up to 120 controls. Search labels with query or continue at nextOffset. Pass includeLayout: true (with includeScreenshot: true) to get pixel bounds for labels and custom drag/grid widgets. Each call replaces prior @eN refs.",
       parameters: snapshotParameters,
       running: () => "Inspecting hosted browser page",
       review: (args) => snapshotOptions(args) ? { outcome: "allow" } : { outcome: "refuse", reason: invalidSnapshot },
@@ -225,7 +255,8 @@ export function browserTools(): ToolSpec[] {
         const elements = Array.isArray(result.elements) ? (result.elements as BrowserElementRef[]) : [];
         const refreshed = await getBrokerClient().call<{ active: BrowserSessionSnapshot | null }>("browser.status", {}, { signal }).catch(() => ({ active: null }));
         if (refreshed.active) browserBridge.updateSnapshot(refreshed.active);
-        if (refreshed.active?.scopeId === snap.scopeId && refreshed.active.modeEpoch === snap.modeEpoch &&
+        const expectedModeEpoch = typeof result.modeEpoch === "number" ? result.modeEpoch : snap.modeEpoch;
+        if (refreshed.active?.scopeId === snap.scopeId && refreshed.active.modeEpoch === expectedModeEpoch &&
             refreshed.active.docEpoch === result.docEpoch) browserBridge.cacheRefs(snap.scopeId, elements);
         const blocked = refreshed.active?.blockedOrigins ?? snap.blockedOrigins ?? [];
         const blockedNote = blocked.length
@@ -236,7 +267,7 @@ export function browserTools(): ToolSpec[] {
             ? [{ data: result.screenshotBase64, mimeType: "image/jpeg" as const }]
             : undefined;
         return {
-          text: formatSnapshotForModel(result) + (blockedNote ? `\n${wrapUntrusted("web-page", blockedNote.trim())}` : ""),
+          text: formatSnapshotForModel(result, options.includeLayout === true) + (blockedNote ? `\n${wrapUntrusted("web-page", blockedNote.trim())}` : ""),
           summary: `Inspected ${hostLabel(String(result.url ?? snap.currentUrl))}`,
           ...(images ? { images } : {}),
         };
@@ -270,6 +301,67 @@ export function browserTools(): ToolSpec[] {
         return {
           text: wrapUntrusted("web-page", `Clicked ${ref}. Current URL: ${String(result.url ?? snap.currentUrl)}`),
           summary: `Clicked ${ref}`,
+        };
+      },
+    },
+    {
+      name: "browser_pointer",
+      pluginId: "browser",
+      scheduledConnector: "browser",
+      app: "browser",
+      label: "Click or drag custom widget in hosted browser",
+      live: true,
+      readsPrivateData: false,
+      readsUntrustedExternal: true,
+      recheckBeforeRun: true,
+      dispatchPolicyKey: permissionKey,
+      description:
+        "Click or drag custom non-ARIA widgets (such as drag-to-paint availability grids, custom sliders, or canvas controls) using exact viewport pixel coordinates from browser_snapshot(includeScreenshot: true, includeLayout: true), or drag between two @eN refs (fromRef -> toRef). Always prefer browser_click(@eN) for standard buttons and links; sensitive, submit, cross-origin, password, file, download, and CAPTCHA targets are refused here.",
+      parameters: obj({
+        action: oneOf(["click", "drag"], {
+          description: "'click' a custom widget at (x, y), or 'drag' across a grid/slider from (x, y) to (toX, toY) or fromRef to toRef.",
+        }),
+        fromRef: opt(str({ description: "Starting @eN reference for ref-based drag." })),
+        toRef: opt(str({ description: "Ending @eN reference for ref-based drag." })),
+        x: opt(int({ minimum: 0, maximum: 4096, description: "Starting viewport X pixel coordinate." })),
+        y: opt(int({ minimum: 0, maximum: 4096, description: "Starting viewport Y pixel coordinate." })),
+        toX: opt(int({ minimum: 0, maximum: 4096, description: "Ending viewport X pixel coordinate for action='drag'." })),
+        toY: opt(int({ minimum: 0, maximum: 4096, description: "Ending viewport Y pixel coordinate for action='drag'." })),
+        steps: opt(int({ minimum: 1, maximum: 60, description: "Optional intermediate mousemove steps during drag (defaults to smooth stepping across cells)." })),
+      }),
+      running: (a) => (a?.action === "drag" ? "Dragging in hosted browser" : "Clicking custom widget in hosted browser"),
+      review: (args, ctx) => {
+        const snap = browserBridge.getSnapshotForChat(ctx.chatId);
+        return reviewBrowserPointer(args, ctx, snap?.currentUrl ?? "", snap, (ref) => browserBridge.getCachedRef(ctx.chatId, ref));
+      },
+      run: async (args, ctx, signal) => {
+        const snap = activeScopeOrThrow(ctx);
+        const action = args.action === "drag" ? "drag" : "click";
+        const payload: Record<string, unknown> = { op: "pointer", action };
+        if (action === "drag" && typeof args.fromRef === "string" && typeof args.toRef === "string") {
+          payload.fromRef = args.fromRef.trim();
+          payload.toRef = args.toRef.trim();
+        } else {
+          payload.x = args.x;
+          payload.y = args.y;
+          if (action === "drag") {
+            payload.toX = args.toX;
+            payload.toY = args.toY;
+          }
+        }
+        if (args.steps !== undefined) payload.steps = args.steps;
+        const result = await pageAction(ctx, snap, payload, signal);
+        const desc = action === "drag"
+          ? typeof payload.fromRef === "string"
+            ? `Dragged ${payload.fromRef} to ${payload.toRef}`
+            : `Dragged (${String(payload.x)}, ${String(payload.y)}) to (${String(payload.toX)}, ${String(payload.toY)})`
+          : `Clicked (${String(payload.x)}, ${String(payload.y)})`;
+        return {
+          text: wrapUntrusted(
+            "web-page",
+            `${desc}. Current URL: ${String(result.url ?? snap.currentUrl)}. Call browser_snapshot(includeScreenshot: true) to verify the updated widget state.`,
+          ),
+          summary: desc,
         };
       },
     },
@@ -373,6 +465,9 @@ export function browserTools(): ToolSpec[] {
           { scopeId: snap.scopeId, action: { op: "select", ref, values } },
           { signal },
         );
+        if (snap.mode !== "agent" || result.docEpoch !== snap.docEpoch || result.url !== snap.currentUrl) {
+          await syncSnapshot(ctx, snap.scopeId, signal);
+        }
         return {
           text: wrapUntrusted("web-page", `Selected option(s) on ${ref}. Current URL: ${String(result.url ?? snap.currentUrl)}`),
           summary: `Selected on ${ref}`,
@@ -431,6 +526,7 @@ export function browserTools(): ToolSpec[] {
           { scopeId: snap.scopeId, action: { op: "scroll", dx: Number(args.dx) || 0, dy: Number(args.dy) || 0 } },
           { signal },
         );
+        if (snap.mode !== "agent") await syncSnapshot(ctx, snap.scopeId, signal);
         return { text: "Scrolled viewport. Call browser_snapshot if new elements entered view.", summary: "Scrolled page" };
       },
     },
@@ -459,6 +555,7 @@ export function browserTools(): ToolSpec[] {
           { signal },
         );
         browserBridge.clearRefs(snap.scopeId);
+        await syncSnapshot(ctx, snap.scopeId, signal);
         const finalUrl = String(result.url ?? snap.currentUrl);
         return navigationFailure(result.status, finalUrl) ?? {
           text: wrapUntrusted("web-page", `Navigated ${direction}. Current URL: ${finalUrl}`),

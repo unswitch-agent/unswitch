@@ -47,6 +47,7 @@ export interface BrowserElementRef {
   disabled: boolean;
   readonly: boolean;
   href: string;
+  bounds?: { x: number; y: number; w: number; h: number };
 }
 
 export interface BrowserBlockedOrigin {
@@ -508,6 +509,10 @@ export function sanitizeSnapshotElements(rawEls: unknown): BrowserElementRef[] {
     if (typeof e.ref !== "string" || !/^@e[1-9]\d{0,8}$/.test(e.ref)) continue;
     if (seen.has(e.ref)) throw new Error("Ambiguous control reference. Take a fresh browser_snapshot.");
     seen.add(e.ref);
+    const b = e.bounds && typeof e.bounds === "object" ? (e.bounds as Record<string, unknown>) : null;
+    const bounds = b && Number.isFinite(b.x) && Number.isFinite(b.y) && Number.isFinite(b.w) && Number.isFinite(b.h) && Number(b.w) >= 1 && Number(b.h) >= 1
+      ? { x: Math.round(Number(b.x)), y: Math.round(Number(b.y)), w: Math.round(Number(b.w)), h: Math.round(Number(b.h)) }
+      : undefined;
     safeElements.push({
       ref: e.ref,
       ...(e.inDialog === true ? { inDialog: true } : {}),
@@ -523,6 +528,7 @@ export function sanitizeSnapshotElements(rawEls: unknown): BrowserElementRef[] {
       disabled: e.disabled === true,
       readonly: e.readonly === true,
       href: typeof e.href === "string" ? scrubText(e.href, 300) : "",
+      ...(bounds ? { bounds } : {}),
     });
   }
   return safeElements;

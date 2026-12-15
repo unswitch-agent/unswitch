@@ -391,6 +391,55 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
         res.writeHead(204).end();
         return;
       }
+      if (urlPath === "/availability") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end(`<!doctype html><title>Set Your Availability</title>
+          <style>
+            body { margin: 20px; font: 14px sans-serif; }
+            .cal { display: grid; grid-template-columns: 80px 120px 120px; gap: 4px; width: 328px; user-select: none; }
+            .hdr { height: 24px; line-height: 24px; text-align: center; font-weight: bold; }
+            .time { height: 24px; line-height: 24px; }
+            .slot { height: 24px; background: #e2e8f0; cursor: pointer; border: 1px solid #cbd5e1; }
+            .slot.on { background: #16a34a; }
+            .guards { margin-top: 24px; display: flex; gap: 12px; align-items: center; }
+          </style>
+          <h1>Set Your Availability</h1>
+          <div class="cal" id="cal" aria-label="Availability grid">
+            <div></div><div class="hdr">Wed Dec 16</div><div class="hdr">Thu Dec 17</div>
+            <div class="time">9:00 AM</div><div class="slot" data-slot="wed-0900"></div><div class="slot" data-slot="thu-0900"></div>
+            <div class="time">9:15 AM</div><div class="slot" data-slot="wed-0915"></div><div class="slot" data-slot="thu-0915"></div>
+            <div class="time">9:30 AM</div><div class="slot" data-slot="wed-0930"></div><div class="slot" data-slot="thu-0930"></div>
+            <div class="time">9:45 AM</div><div class="slot" data-slot="wed-0945"></div><div class="slot" data-slot="thu-0945"></div>
+          </div>
+          <div class="guards">
+            <input id="guard-pw" type="password" placeholder="Secret code" style="width:120px;height:28px">
+            <button id="guard-del" type="button" onclick="document.getElementById('danger-hit').textContent='deleted'" style="width:120px;height:28px">Delete all</button>
+            <form action="/submit-choice" method="post"><button id="guard-sub" type="submit" style="width:100px;height:28px">Save</button></form>
+            <a id="guard-ext" href="https://other.example.test/out" style="display:inline-block;width:100px;height:28px">External</a>
+          </div>
+          <p id="painted">painted:none</p>
+          <p id="danger-hit">danger:none</p>
+          <script>
+            let painting = false;
+            const picked = new Set();
+            const sync = () => {
+              document.getElementById("painted").textContent = "painted:" + ([...picked].sort().join(",") || "none");
+            };
+            const mark = (el, toggle) => {
+              const id = el.dataset.slot;
+              if (!id) return;
+              if (toggle && picked.has(id)) { picked.delete(id); el.classList.remove("on"); }
+              else { picked.add(id); el.classList.add("on"); }
+              sync();
+            };
+            for (const slot of document.querySelectorAll(".slot")) {
+              slot.addEventListener("mousedown", () => { painting = true; mark(slot, true); });
+              slot.addEventListener("mouseenter", () => { if (painting) mark(slot, false); });
+            }
+            window.addEventListener("mouseup", () => { painting = false; });
+          </script>`);
+        return;
+      }
       res.writeHead(404, { "content-type": "text/plain" });
       res.end("not found");
     });
@@ -982,6 +1031,51 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
     assert.match(filtered.text, /\[link\] Sample project selection number 629\b/);
     assert.equal(click.review!({ ref: previous }, ctx).outcome, "refuse");
     await assert.rejects(async () => click.run({ ref: previous }, ctx), /invalidated|stale|fresh browser_snapshot/i);
+    assert.equal(submittedResponses, 0);
+
+    // 6b. Custom drag-to-paint <div> availability grid (no ARIA roles): layout bounds + guarded browser_pointer drag/click.
+    await toolMap.get("browser_open")!.run({ url: site + "/availability" }, ctx);
+    const availSnap = await inspect.run({ includeScreenshot: true, includeLayout: true }, ctx);
+    assert.match(availSnap.text, /Viewport: 1280x800/);
+    assert.match(availSnap.text, /Layout landmarks & custom widgets:/);
+    assert.match(availSnap.text, /\[grid\].*@\S+/);
+    const boxFor = (label: string) => {
+      const m = new RegExp(`\\[label\\] ${label} @\\[(\\d+),(\\d+) (\\d+)x(\\d+)\\]`).exec(availSnap.text);
+      assert.ok(m, `Missing layout label ${label} in:\n${availSnap.text}`);
+      return { x: Number(m[1]), y: Number(m[2]), w: Number(m[3]), h: Number(m[4]) };
+    };
+    const wed = boxFor("Wed Dec 16");
+    const thu = boxFor("Thu Dec 17");
+    const t900 = boxFor("9:00 AM");
+    const t945 = boxFor("9:45 AM");
+    const pointer = toolMap.get("browser_pointer")!;
+    await pointer.run({
+      action: "drag",
+      x: Math.round(wed.x + wed.w / 2),
+      y: Math.round(t900.y + t900.h / 2),
+      toX: Math.round(wed.x + wed.w / 2),
+      toY: Math.round(t945.y + t945.h / 2),
+    }, ctx);
+    await pointer.run({
+      action: "click",
+      x: Math.round(thu.x + thu.w / 2),
+      y: Math.round(t900.y + t900.h / 2),
+    }, ctx);
+    const afterPaint = await inspect.run({ includeLayout: true }, ctx);
+    assert.match(afterPaint.text, /painted:thu-0900,wed-0900,wed-0915,wed-0930,wed-0945/);
+
+    // Guarded coordinate clicks must refuse password, destructive, submit, and cross-origin controls on the real page.
+    const controlBox = (needle: string) => {
+      const m = new RegExp(`${needle}[^\\n]*@\\[(\\d+),(\\d+) (\\d+)x(\\d+)\\]`).exec(afterPaint.text);
+      assert.ok(m, `Missing control ${needle} in:\n${afterPaint.text}`);
+      return { x: Math.round(Number(m[1]) + Number(m[3]) / 2), y: Math.round(Number(m[2]) + Number(m[4]) / 2) };
+    };
+    await assert.rejects(async () => pointer.run({ action: "click", ...controlBox("Secret code") }, ctx), /password/i);
+    await assert.rejects(async () => pointer.run({ action: "click", ...controlBox("Delete all") }, ctx), /sensitive/i);
+    await assert.rejects(async () => pointer.run({ action: "click", ...controlBox("\\[button\\] Save") }, ctx), /submits a form/i);
+    await assert.rejects(async () => pointer.run({ action: "click", ...controlBox("\\[link\\] External") }, ctx), /another origin/i);
+    const verifySafe = await inspect.run({}, ctx);
+    assert.match(verifySafe.text, /danger:none/);
     assert.equal(submittedResponses, 0);
 
     // 7. Connector redirect must remain hard-denied in broker egress.
