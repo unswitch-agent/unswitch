@@ -3,9 +3,13 @@ import test from "node:test";
 import { JSDOM } from "jsdom";
 import { act, createElement as el } from "react";
 import { OPENBUDGET_MANIFEST } from "../plugins/openbudget/manifest.ts";
+import { isScheduledCapabilityLocked } from "../shared/capabilities.ts";
+import { DISCLOSURE_TRUST_OWNERS, LOOKUP_DISCLOSURE_PLUGINS } from "../shared/consent-registry.ts";
 import { translate } from "../src/locales/index.ts";
 
-const disconnected = { connected: false, signIn: "idle", readPolicy: "each", investmentReadPolicy: "each" };
+const disconnected = { connected: false, signIn: "idle", readPolicy: "each", investmentReadPolicy: "each", disclosurePolicy: "ask" };
+const disclosureOwner = DISCLOSURE_TRUST_OWNERS.plugin.settingsUiControlId;
+const disclosureControls = () => document.querySelectorAll(`[data-consent-control="${disclosureOwner}"]`);
 
 async function setupUI(t) {
   const { window } = new JSDOM('<div id="root"></div>', { url: "https://fixture.example.test/skills", pretendToBeVisual: true });
@@ -116,6 +120,10 @@ test("OpenBudget plugin setup, browser sign-in, read policy, voice and disconnec
         changes.push(action);
         status = disconnected;
         break;
+      case "DELETE /api/plugins/openbudget/disclosure":
+        changes.push(action);
+        status = { ...status, disclosurePolicy: "ask" };
+        return Response.json({ ok: true });
       case "PATCH /api/plugins/openbudget/permissions":
         changes.push(JSON.parse(init.body));
         if (changes.at(-1).readVersion !== status.readVersion) return Response.json({}, { status: 409 });
@@ -144,6 +152,7 @@ test("OpenBudget plugin setup, browser sign-in, read policy, voice and disconnec
     const radio = (group, value) => document.querySelector(`[role=radiogroup][aria-label="${tr(group)}"] [role=radio][value="${value}"]`);
     const accounts = (value) => radio("openbudget.bankReads", value);
     const investments = (value) => radio("openbudget.investmentReads", value);
+    const filters = (value) => radio("disclosure.sensitiveCheck", value);
     status = disconnected;
     failLoad = true;
     await render("available");
@@ -153,6 +162,7 @@ test("OpenBudget plugin setup, browser sign-in, read policy, voice and disconnec
     assert.ok(document.body.textContent.includes(tr("openbudget.addFirst")));
     assert.equal(accounts("allow").disabled, true);
     assert.equal(investments("allow").disabled, true);
+    assert.equal(disclosureControls().length, 0);
     await render("ready");
     assert.ok(document.body.textContent.includes(tr("openbudget.trial")));
     assert.ok(document.body.textContent.includes(tr("openbudget.limits")));
@@ -201,6 +211,10 @@ test("OpenBudget plugin setup, browser sign-in, read policy, voice and disconnec
     assert.equal(document.querySelector('a[href="' + login + '"]'), null);
     assert.equal(accounts("each").getAttribute("aria-checked"), "true");
     assert.equal(investments("each").getAttribute("aria-checked"), "true");
+    assert.equal(filters("ask").getAttribute("aria-checked"), "true");
+    assert.equal(disclosureControls().length, 1);
+    assert.ok(disclosureControls()[0].textContent.includes(tr("openbudget.filterHint")));
+    assert.ok(disclosureControls()[0].textContent.includes(tr("openbudget.filterScope")));
     status = { ...status, readVersion: "budget_v2" };
     await act(async () => investments("allow").click());
     assert.deepEqual(changes.at(-1), { investmentReadPolicy: "allow", readVersion: "budget_v1" });
@@ -219,6 +233,43 @@ test("OpenBudget plugin setup, browser sign-in, read policy, voice and disconnec
       { readPolicy: "each", readVersion: "budget_v2" }, { investmentReadPolicy: "each", readVersion: "budget_v2" },
     ]);
 
+    // A saved investment read is independent of sending filters. A replaced sign-in invalidates an older opt-in.
+    await act(async () => investments("allow").click());
+    assert.equal(filters("ask").getAttribute("aria-checked"), "true");
+    status = { ...status, readVersion: "budget_v3" };
+    await act(async () => filters("trust").click());
+    assert.deepEqual(changes.at(-1), { disclosurePolicy: "trust", readVersion: "budget_v2" });
+    assert.ok(document.body.textContent.includes(tr("common.actionFailed")));
+    assert.equal(filters("ask").getAttribute("aria-checked"), "true");
+    await act(async () => filters("trust").click());
+    assert.deepEqual(changes.at(-1), { disclosurePolicy: "trust", readVersion: "budget_v3" });
+    assert.equal(filters("trust").getAttribute("aria-checked"), "true");
+    assert.equal(accounts("each").getAttribute("aria-checked"), "true");
+    assert.equal(investments("allow").getAttribute("aria-checked"), "true");
+    await act(async () => filters("ask").click());
+    assert.equal(changes.at(-1), "DELETE /api/plugins/openbudget/disclosure");
+    assert.equal(filters("ask").getAttribute("aria-checked"), "true");
+    assert.equal(investments("allow").getAttribute("aria-checked"), "true");
+
+    await act(async () => filters("trust").click());
+    await render("available");
+    assert.equal(disclosureControls().length, 1);
+    await click("sensitive.revoke");
+    assert.equal(changes.at(-1), "DELETE /api/plugins/openbudget/disclosure");
+    assert.equal(filters("trust").disabled, true);
+    assert.equal(filters("ask").getAttribute("aria-checked"), "true");
+    await render("ready");
+    await act(async () => filters("trust").click());
+    status = { ...disconnected, connected: true };
+    await focus();
+    assert.equal(filters("trust").disabled, true, "no grant without a version for this sign-in");
+    assert.equal(filters("ask").getAttribute("aria-checked"), "true");
+    assert.equal(investments("each").getAttribute("aria-checked"), "true");
+    status = { ...status, readVersion: "budget_v4" };
+    await focus();
+    await act(async () => filters("trust").click());
+    assert.equal(filters("trust").getAttribute("aria-checked"), "true");
+
     const part = { app: "openbudget", kind: "read", readDuration: "once", account: "Fixture account", status: "pending" };
     assert.equal(approvalServiceName(part, undefined, tr), "OpenBudget");
     assert.equal(approvalWords(part, "OpenBudget", tr).always, "");
@@ -231,6 +282,7 @@ test("OpenBudget plugin setup, browser sign-in, read policy, voice and disconnec
     assert.equal(changes.at(-1), "DELETE /api/plugins/openbudget/connection");
     assert.equal(accounts("allow").disabled, true);
     assert.equal(investments("allow").disabled, true);
+    assert.equal(disclosureControls().length, 0);
 
     pending = Promise.withResolvers();
     const previousCount = opened.length;
@@ -244,5 +296,105 @@ test("OpenBudget plugin setup, browser sign-in, read policy, voice and disconnec
     assert.equal(tab.closed, undefined);
     assert.equal(tab.location.href, "https://previous.example.test/");
     assert.equal(useApp.getState().voiceSuspendedByPlugin, false);
+  }
+});
+
+test("every lookup plugin exposes its saved filter grant for revocation, even when disconnected", async (t) => {
+  const { root, useApp, MemoryRouter, Tooltip } = await setupUI(t);
+  const { PluginSettingsSlot } = await import("../src/lib/pluginUi.tsx");
+  const deleted = [];
+  let fail = false;
+  t.mock.method(globalThis, "fetch", async (path, init) => {
+    if (init.method === "GET") return Response.json(disconnected);
+    deleted.push([init.method, path]);
+    if (fail) return Response.json({}, { status: 503 });
+    return Response.json({ ok: true });
+  });
+  for (const locale of ["en", "pt-BR", "bg"]) {
+    const tr = (key, vars) => translate(locale, key, vars);
+    for (const id of LOOKUP_DISCLOSURE_PLUGINS) {
+      const plugin = { id, state: "available", name: tr("schedules.connector." + id) };
+      const catalog = lookupDisclosureTrusted => useApp.setState({
+        settings: { ...useApp.getState().settings, locale }, plugins: [{ ...plugin, lookupDisclosureTrusted }],
+      });
+      await act(async () => {
+        catalog(false);
+        root.render(el(MemoryRouter, { key: locale + id }, el(Tooltip.Provider, {}, el(PluginSettingsSlot, { pluginId: id }))));
+      });
+      assert.equal(disclosureControls().length, 0, id + " cannot opt in from a disabled plugin");
+      await act(async () => catalog(true));
+      assert.equal(disclosureControls().length, 1, id);
+      assert.ok(disclosureControls()[0].textContent.includes(tr("disclosure.sensitiveCheck")));
+      if (id !== "openbudget") assert.ok(disclosureControls()[0].textContent.includes(tr("disclosure.lookupSaved", { name: plugin.name })));
+      const button = () => [...disclosureControls()[0].querySelectorAll("button")].find(b => b.textContent === tr("sensitive.revoke"));
+      fail = true;
+      await act(async () => button().click());
+      assert.ok(document.body.textContent.includes(tr("common.actionFailed")), id + " must report a failed revocation");
+      assert.equal(button().disabled, false);
+      fail = false;
+      await act(async () => button().click());
+      assert.deepEqual(deleted.at(-1), ["DELETE", "/api/plugins/" + id + "/disclosure"]);
+      await act(async () => catalog(false));
+      assert.equal(disclosureControls().length, 0, id + " must reflect confirmed revocation");
+    }
+  }
+});
+
+test("every lookup plugin explains filter trust in text and voice and links receipts to the same settings", async (t) => {
+  const { root, useApp, MemoryRouter, Tooltip } = await setupUI(t);
+  const { ApprovalCard } = await import("../src/features/chat/Parts.tsx");
+  const { VoiceApprovalCard } = await import("../src/features/voice/VoiceCards.tsx");
+  const { approvalPrompt, spokenDecision } = await import("../src/features/voice/voiceApproval.ts");
+  const { api } = await import("../src/lib/api.ts");
+  const decisions = [];
+  t.mock.method(api, "decide", async (_, body) => {
+    decisions.push([body.decision, body.always, body.via]);
+    return { ok: true };
+  });
+  for (const locale of ["en", "pt-BR", "bg"]) {
+    const tr = (key, vars) => translate(locale, key, vars);
+    for (const id of LOOKUP_DISCLOSURE_PLUGINS) {
+      const name = tr("schedules.connector." + id);
+      const part = {
+        type: "approval", status: "pending", id: locale + "-" + id, app: id, kind: "read", reason: "read-disclosure",
+        title: "Allow this lookup?", fields: [{ label: "Filter", value: "EXMP", source: "argument" }], canAlways: true,
+        remember: { kind: "disclosure-trust", target: { kind: "plugin", pluginId: id, label: name } },
+      };
+      const prompt = approvalPrompt(part, tr, locale);
+      const hint = tr(id === "openbudget" ? "openbudget.filterHint" : "disclosure.lookupHint", { name });
+      const always = tr(id === "openbudget" ? "openbudget.rememberFilters"
+        : isScheduledCapabilityLocked(id) ? "disclosure.lookupAlways" : "disclosure.lookupAlwaysScheduled", { name });
+      assert.equal(spokenDecision(prompt.approve, prompt), "approve");
+      assert.equal(spokenDecision(prompt.deny, prompt), "deny");
+      assert.equal(spokenDecision(always, prompt), undefined);
+      assert.ok(!prompt.speech.includes("EXMP"));
+      await act(async () => {
+        useApp.setState({ settings: { ...useApp.getState().settings, locale }, plugins: [{ id, name, state: "ready" }] });
+        root.render(el(MemoryRouter, { key: part.id }, el(Tooltip.Provider, {},
+          el("div", { "data-decision-view": "text" }, el(ApprovalCard, { part, chatId: "fixture" })),
+          el("div", { "data-decision-view": "voice" }, el(VoiceApprovalCard, {
+            approval: part, prompt, busy: false, status: "Listening",
+            onDecide: (action, save) => decisions.push([action, save, "click"]),
+          })),
+          el(ApprovalCard, { part: { ...part, status: "approved", savedConsent: true }, chatId: "fixture" }),
+        )));
+      });
+      assert.equal(document.querySelector("[data-approval-consent] a").getAttribute("href"), "/skills?plugin=" + id);
+      for (const [mode, approve] of [["text", tr("parts.approval.allowLookup")], ["voice", prompt.approve]]) {
+        const card = document.querySelector(`[data-decision-view="${mode}"]`);
+        const info = card.querySelector('[data-approval-consent="disclosure-trust"]');
+        assert.equal(info.dataset.approvalOwner, disclosureOwner);
+        assert.ok(info.textContent.includes(hint));
+        assert.ok(info.textContent.includes([tr("nav.skills"), name, tr("disclosure.sensitiveCheck")].join(" → ")));
+        const box = card.querySelector('input[type="checkbox"]');
+        assert.equal(box.checked, false);
+        assert.equal(box.closest("label").textContent, always);
+        await act(async () => box.click());
+        const count = decisions.length;
+        await act(async () => [...card.querySelectorAll("button")].find(b => b.textContent === approve).click());
+        assert.equal(decisions.length, count + 1);
+        assert.deepEqual(decisions.at(-1), ["approve", true, "click"]);
+      }
+    }
   }
 });

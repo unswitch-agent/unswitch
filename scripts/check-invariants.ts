@@ -8,7 +8,7 @@ import { SUPPORTED_LOCALES } from "../shared/brand.ts";
 import { CONSENT_REGISTRY, DISCLOSURE_TRUST_OWNERS } from "../shared/consent-registry.ts";
 import { inspectStorageWriter } from "./storage-ownership.ts";
 import { checkPermissionOwnershipInProgram } from "./permission-ownership-check.ts";
-import { createReadConsentAudit } from "./read-consent-check.ts";
+import { createReadConsentAudit, mountedLookupDisclosures } from "./read-consent-check.ts";
 import { runOpenSourceInvariants } from "./open-source-invariants.ts";
 import { checkWinBridgeContract } from "./win-bridge-contract-check.ts";
 import {
@@ -574,7 +574,7 @@ export function runStaticInvariants(options: StaticInvariantOptions = {}): Stati
           collectLocalFns(sf);
 
           const checkToolSpec = (obj: ts.ObjectLiteralExpression) => {
-            readConsent.inspectCard(relPath, obj);
+            readConsent.inspectCard(relPath, obj, checker);
             const contextual = checker.getContextualType(obj);
             const contextualName = contextual?.getSymbol()?.name;
             let hasName = false;
@@ -725,6 +725,9 @@ export function runStaticInvariants(options: StaticInvariantOptions = {}): Stati
             }
             if (ts.isObjectLiteralExpression(node)) {
               checkToolSpec(node);
+            }
+            if (ts.isBinaryExpression(node) || ts.isDeleteExpression(node) || ts.isCallExpression(node)) {
+              readConsent.inspectMutation(relPath, node, checker);
             }
             if (ts.isAsExpression(node) || ts.isTypeAssertion(node)) {
               const kind = node.type.kind;
@@ -877,6 +880,7 @@ export function runStaticInvariants(options: StaticInvariantOptions = {}): Stati
 
     if (exceedsModuleSize(relPath, text)) metrics.filesOver800Lines++;
     inspectMjsSecurityRules(code, relPath, violations);
+    readConsent.inspectUnparsed(relPath, code);
     for (const call of code.matchAll(/\b(\w+)\s*\(/g)) {
       const message = inspectStorageWriter(relPath,call[1]!);
       if (message) violations.push({rule:"storage-ownership",file:relPath,line:code.slice(0,call.index).split("\n").length,message});
@@ -988,7 +992,7 @@ export function runStaticInvariants(options: StaticInvariantOptions = {}): Stati
   violations.push(...checkWinBridgeContract(rootDir));
 
   // 7d: Verify zero-PII, consent-registry revoke routes, desktop/model guardrails, and installer/workflow security invariants.
-  violations.push(...runOpenSourceInvariants(rootDir));
+  violations.push(...runOpenSourceInvariants(rootDir, mountedLookupDisclosures(readConsent.files)));
 
   // 8: Entry reachability and optional git-tracked enforcement.
   const entrySeeds: string[] = [];

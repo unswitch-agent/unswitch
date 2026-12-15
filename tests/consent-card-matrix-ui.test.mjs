@@ -12,6 +12,8 @@ import { DISCLOSURE_TRUST_OWNERS, ONE_TIME_ONLY_REASONS, PLUGIN_READ_POLICIES, R
 import { setOtherApp } from "../server/connectors/access.ts";
 import { composioSpecs } from "../server/connectors/composio/index.ts";
 import { rideReview } from "../server/connectors/uber-review.ts";
+import { WebApprovals } from "../server/egress/approval.ts";
+import { webAction } from "../server/egress/request.ts";
 import { RunSession } from "../server/engine/session.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 import { confirmedBatch } from "./helpers/batch-receipt.ts";
@@ -55,6 +57,7 @@ it("renders interactive remember controls on every RememberOffer kind (including
   const { resolveApprovalPresentation } = await import("../src/features/chat/approvalPresentation.ts");
   const { consentControlId, offerControlId } = await import("../src/features/connections/consentControls.ts");
   const { approvalPrompt, spokenDecision } = await import("../src/features/voice/voiceApproval.ts");
+  const { rememberApproval } = await import("../src/lib/webApproval.ts");
 
   const root = createRoot(document.querySelector("#root"));
   t.after(async () => {
@@ -143,6 +146,28 @@ it("renders interactive remember controls on every RememberOffer kind (including
   });
 
   // Include every RememberOffer kind plus canonical one-time cards.
+  const site = "https://docs.example.test:8443";
+  const pageUrl = site + "/" + "article-".repeat(22) + "briefing";
+  const webApprovals = new WebApprovals();
+  const sha = value => createHash("sha256").update(value).digest("hex");
+  function webCase(search, webChoice, only) {
+    const action = search ? webAction("web_search", { query: "weather" }) : webAction("web_fetch", { url: pageUrl });
+    const exact = search ? { kind: "query", value: sha("weather") } : { kind: "page", value: sha(pageUrl) };
+    const destination = search ? { kind: "searches" } : { kind: "domain", value: site };
+    const primary = only === "destination" ? destination : exact;
+    const alternatives = only ? [] : [destination];
+    const { id, details } = webApprovals.stage("matrix-ui", action, false, only === "destination" ? destination.kind : true);
+    return {
+      label: action.operation + " " + webChoice + (only ? " only" : ""),
+      expectedKind: "web-scope", settings: "/connections?builtin=" + action.operation, webChoice,
+      part: {
+        type: "approval", id, app: "web", kind: "send", title: search ? "Search the web?" : "Open this page?",
+        fields: [search ? { label: "Query", value: "weather" } : { label: "URL", value: pageUrl }],
+        canAlways: true, status: "pending", scheduled: true, verifyDisplayedRequest: true, details,
+        remember: { kind: "web-scope", primary, alternatives },
+      },
+    };
+  }
   const rememberCases = [
     { label: "live 7-step Gmail batch (standing)", part: liveStandingBatchCard, expectedKind: "standing" },
     { label: "live 7-step Gmail batch (disclosure-trust)", part: liveDisclosureBatchCard, expectedKind: "disclosure-trust" },
@@ -179,17 +204,11 @@ it("renders interactive remember controls on every RememberOffer kind (including
         remember: { kind: "browser-site", site: { origin: "https://portal.example.test", permission: "typing" } },
       },
     },
-    {
-      label: "web-scope radios",
-      expectedKind: "web-scope",
-      part: {
-        type: "approval", id: "card-web-scope", app: "web", kind: "read", title: "Search the web?",
-        fields: [{ label: "Query", value: "weather" }], canAlways: true, status: "pending",
-        webPermission: { kind: "query", value: "weather" },
-        webPermissionAlternatives: [{ kind: "searches" }],
-        remember: { kind: "web-scope", primary: { kind: "query", value: "weather" }, alternatives: [{ kind: "searches" }] },
-      },
-    },
+    ...["once", "page", "domain"].map(choice => webCase(false, choice)),
+    ...["once", "query", "searches"].map(choice => webCase(true, choice)),
+    webCase(false, "page", "exact"),
+    webCase(false, "domain", "destination"),
+    webCase(true, "searches", "destination"),
     {
       label: "folder-write partial:true",
       expectedKind: "folder-write",
@@ -313,7 +332,7 @@ it("renders interactive remember controls on every RememberOffer kind (including
       });
     });
 
-    for (const { label, part, expectedKind, rememberLabel, settings } of rememberCases) {
+    for (const { label, part, expectedKind, rememberLabel, settings, webChoice } of rememberCases) {
       const conn = state.connections.find((c) => c.app === part.app);
       assert.equal(deriveRememberOffer(part)?.kind, expectedKind, `${locale} ${label}`);
       const pres = resolveApprovalPresentation(part, conn, tFn);
@@ -351,6 +370,21 @@ it("renders interactive remember controls on every RememberOffer kind (including
         }
       }
       const controlSpec = REMEMBER_OFFER_UI[expectedKind];
+      const chooseWebScope = async () => {
+        const { primary, alternatives } = part.remember;
+        const radios = [...document.querySelectorAll('[role="radio"]')];
+        const scopes = [primary, ...alternatives];
+        assert.deepEqual(radios.map(r => r.value), ["once", ...scopes.map(scope => scope.kind)], label);
+        assert.deepEqual(radios.map(r => r.textContent), [
+          dict["web.permissions.once"], ...scopes.map(scope => tFn("web.remember." + scope.kind, { site })),
+        ], label);
+        assert.equal(radios[0].getAttribute("aria-checked"), "true");
+        assert.equal(radios[1].textContent, pres.alwaysChoiceLabel);
+        // Switching back from the broadest choice must clear it before submission.
+        await act(async () => radios.at(-1).click());
+        await act(async () => radios.find(r => r.value === webChoice).click());
+        assert.deepEqual(radios.filter(r => r.getAttribute("aria-checked") === "true").map(r => r.value), [webChoice]);
+      };
       const beforeCount = sentDecisions.length;
       if (controlSpec.control === "checkbox") {
         const box = document.querySelector('input[type="checkbox"]');
@@ -362,9 +396,7 @@ it("renders interactive remember controls on every RememberOffer kind (including
         assert.ok(approveBtn, `${locale} ${label}: expected approve button "${pres.yesLabel}"`);
         await act(async () => approveBtn.click());
       } else if (controlSpec.control === "radios") {
-        const radios = document.querySelectorAll('[role="radio"]');
-        assert.ok(radios.length >= 2, `${locale} ${label}: expected radio options in ApprovalCard`);
-        await act(async () => radios[1].click());
+        await chooseWebScope();
         const approveBtn = [...document.querySelectorAll("button")].find((b) => b.textContent === pres.yesLabel);
         assert.ok(approveBtn, `${locale} ${label}: expected approve button "${pres.yesLabel}"`);
         await act(async () => approveBtn.click());
@@ -375,12 +407,30 @@ it("renders interactive remember controls on every RememberOffer kind (including
       }
       assert.equal(sentDecisions.length, beforeCount + 1, `${locale} ${label}: expected decision POST`);
       assert.equal(sentDecisions.at(-1).body.decision, "approve");
-      assert.equal(sentDecisions.at(-1).body.always, true, `${locale} ${label}: expected always:true`);
+      assert.equal(sentDecisions.at(-1).body.always, webChoice === "once" ? undefined : true, label);
       assert.equal(sentDecisions.at(-1).body.via, "click", `${locale} ${label}: expected via:"click"`);
+      if (expectedKind === "web-scope") {
+        const body = sentDecisions.at(-1).body;
+        assert.equal(body.webPermissionKind, webChoice === "once" ? undefined : webChoice);
+        assert.equal(body.displayedHash, sha(part.details));
+        const raw = JSON.stringify(body);
+        const observed = webApprovals.observeDecisionOutcome("/api/chats/matrix-ui/decisions", sha(raw), raw);
+        assert.ok(observed, label + " must pass broker verification");
+        assert.equal(observed.trustDisclosure, undefined);
+        assert.deepEqual(observed.scope, [part.remember.primary, ...part.remember.alternatives].find(scope => scope.kind === webChoice));
+      }
 
       // Render Voice mode <VoiceApprovalCard>
       const voiceDecisions = [];
       const prompt = approvalPrompt(part, tFn, locale);
+      if (part.remember.primary?.kind === "page") {
+        assert.equal(pres.yesLabel, dict["web.approve.fetch"]);
+        assert.equal(pres.alwaysChoiceLabel, dict["web.remember.page"]);
+        assert.equal(prompt.question, dict["voice.approval.open"]);
+        assert.equal(spokenDecision(dict["voice.approval.openWord"], prompt), "approve");
+        assert.equal(spokenDecision(pres.alwaysChoiceLabel, prompt), undefined);
+        assert.ok(!prompt.speech.includes(pageUrl));
+      }
       if (rememberLabel) {
         assert.equal(spokenDecision(prompt.approve, prompt), "approve");
         assert.equal(spokenDecision(prompt.deny, prompt), "deny");
@@ -409,13 +459,12 @@ it("renders interactive remember controls on every RememberOffer kind (including
         await act(async () => yesBtn.click());
         assert.equal(voiceDecisions[0]?.remember, true, `${locale} ${label}: voice click checkbox must pass remember:true`);
       } else if (controlSpec.control === "radios") {
-        const vRadios = document.querySelectorAll('[role="radio"]');
-        assert.ok(vRadios.length >= 2, `${locale} ${label}: expected radios in VoiceApprovalCard`);
-        await act(async () => vRadios[1].click());
+        await chooseWebScope();
         const yesBtn = [...document.querySelectorAll("button")].find((b) => b.textContent === prompt.approve);
         assert.ok(yesBtn);
         await act(async () => yesBtn.click());
-        assert.ok(voiceDecisions[0]?.remember, `${locale} ${label}: voice click radio must pass selected remember scope`);
+        assert.equal(voiceDecisions[0]?.choice, "approve");
+        assert.deepEqual(rememberApproval(voiceDecisions[0]?.remember), webChoice === "once" ? {} : { always: true, webPermissionKind: webChoice });
       } else {
         const vAlways = [...document.querySelectorAll("button")].find((b) => b.textContent === pres.secondaryAlwaysButtonLabel);
         assert.ok(vAlways, `${locale} ${label}: expected secondary always button in VoiceApprovalCard`);
@@ -440,10 +489,13 @@ it("renders interactive remember controls on every RememberOffer kind (including
         assert.equal(document.querySelector('input[type="checkbox"],[role="radio"]'), null, "Stops cannot grant stale access");
         assert.ok(document.body.textContent.includes(dict["parts.permission.rerun"]));
         for (const savedConsent of [true, false, undefined]) {
-          await renderAndSettle(el(ApprovalCard, { chatId: "matrix-ui", part: { ...part, status: "approved", savedConsent } }));
+          const selected = webChoice && [remember.primary, ...remember.alternatives].find(scope => scope.kind === webChoice);
+          const receipt = savedConsent && selected ? { kind: "web-scope", primary: selected, alternatives: [] } : remember;
+          await renderAndSettle(el(ApprovalCard, { chatId: "matrix-ui", part: { ...part, remember: receipt, status: "approved", savedConsent } }));
           if (savedConsent === undefined) assert.equal(info(), null, "Older approvals cannot claim a saved decision");
           else {
             assert.ok(info().textContent.includes(dict[savedConsent ? "parts.permission.saved" : "parts.permission.unsaved"]));
+            if (selected) assert.equal(info().textContent.includes(tFn("web.remember." + webChoice, { site })), savedConsent);
             assert.equal(info().querySelector("a")?.getAttribute("href"), settings);
           }
           assert.equal(document.querySelector('input[type="checkbox"],button'), null);
@@ -461,7 +513,6 @@ it("renders interactive remember controls on every RememberOffer kind (including
         ...(opening ? { remember: { kind: "browser-site", site: { origin, permission: "access" } } } : { oneTimeReason: "browser-committing-action" }),
       };
       const prompt = approvalPrompt(part, tFn, locale);
-      const { rememberApproval } = await import("../src/lib/webApproval.ts");
       for (const voice of [false, true]) {
         let clicked;
         const card = voice ? el(VoiceApprovalCard, { approval: part, prompt, busy: false, status: "Listening",
@@ -501,7 +552,6 @@ it("renders interactive remember controls on every RememberOffer kind (including
       browserSession: { scopeId: "scope_demo", revision: 0, origin, actions: true },
       browserChatTyping: true, remember: { kind: "browser-site", site: { origin, permission: "typing" } },
     };
-    const { rememberApproval } = await import("../src/lib/webApproval.ts");
     const prompt = approvalPrompt(typing, tFn, locale);
     assert.equal(spokenDecision(prompt.approve, prompt), "approve");
     assert.equal(spokenDecision(prompt.deny, prompt), "deny");

@@ -36,6 +36,8 @@ const categories = "openbudget_list_available_investment_categories";
 const filters = { accountId: "fixture_household", startDate: "2026-11-01", endDate: "2026-11-30" };
 const position = { accountId: "fixture_brokerage", ticker: "EXMP" };
 const activityFilters = { ...filters, ...position };
+const dateWindow = { startDate: "2026-12-10", limit: 100, endDate: "2026-12-15" };
+const trustOffer = { kind: "disclosure-trust", target: { kind: "plugin", pluginId: "openbudget", label: "OpenBudget" } };
 const toggle = (enabled: boolean) => setExtensionEnabledAsync(uid, "openbudget", enabled);
 const request = (path: string, method = "GET", body?: object) => app.request("/api/plugins/openbudget/" + path, {
   method, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body),
@@ -43,7 +45,10 @@ const request = (path: string, method = "GET", body?: object) => app.request("/a
 const status = async () => (await (await request("status")).json()) as OpenBudgetStatus;
 const policy = async (readPolicy: string) => request("permissions", "PATCH", { readPolicy, readVersion: (await status()).readVersion });
 const investmentPolicy = async (investmentReadPolicy: string) => request("permissions", "PATCH", { investmentReadPolicy, readVersion: (await status()).readVersion });
+const trust = (readVersion?: string) => request("permissions", "PATCH", { disclosurePolicy: "trust", readVersion });
+const revokeTrust = () => request("disclosure", "DELETE");
 const sent: unknown[] = [];
+let failAccountList = false;
 let enrollment: string | undefined;
 let finish: (() => void) | undefined;
 let signInSignal: AbortSignal | undefined;
@@ -67,13 +72,14 @@ async function connect() {
   await tick();
   const saved = await status();
   assert.ok(saved.readVersion);
-  assert.deepEqual(saved, { connected: true, readVersion: saved.readVersion, readPolicy: "each", investmentReadPolicy: "each", signIn: "idle" });
+  assert.deepEqual(saved, { connected: true, readVersion: saved.readVersion, readPolicy: "each", investmentReadPolicy: "each", disclosurePolicy: "ask", signIn: "idle" });
 }
 
 beforeEach(async t => {
   assert.ok("mock" in t);
   resetUser(uid);
   sent.length = 0;
+  failAccountList = false;
   finish = undefined;
   enrollment = undefined;
   const client = new BrokerClient(new PassThrough());
@@ -99,6 +105,7 @@ beforeEach(async t => {
       sent.push(params);
       switch (params.name) {
         case "list_accounts":
+          if (failAccountList) throw new Error("Fixture account list failed");
           return JSON.stringify({ accounts: [
             { id: "fixture_household", name: "Checking" }, { id: "fixture_reserve", name: "Savings" },
             { id: "fixture_brokerage", name: "Brokerage" },
@@ -165,7 +172,7 @@ test("investment reads keep filters, return separate results and honor only the 
   _reloadFromDiskForTest();
   const saved = await status();
   assert.ok(saved.readVersion);
-  assert.deepEqual(saved, { connected: true, readVersion: saved.readVersion, readPolicy: "each", investmentReadPolicy: "allow", signIn: "idle" });
+  assert.deepEqual(saved, { connected: true, readVersion: saved.readVersion, readPolicy: "each", investmentReadPolicy: "allow", disclosurePolicy: "ask", signIn: "idle" });
   const run = await session(t);
   const page = { ...position, includeClosed: true, limit: 20, offset: 20 };
   const history = { ...activityFilters, cursor: "fixture_page" };
@@ -196,7 +203,7 @@ test("startup restores only a matching sign-in and clears an orphan after lost s
   delete user(uid).pluginSettings.openbudget;
   await openBudgetPlugin.onBrokerReady!();
   assert.equal(enrollment, undefined);
-  assert.deepEqual(await status(), { connected: false, readPolicy: "each", investmentReadPolicy: "each", signIn: "idle" });
+  assert.deepEqual(await status(), { connected: false, readPolicy: "each", investmentReadPolicy: "each", disclosurePolicy: "ask", signIn: "idle" });
   await connect();
   await policy("allow");
   user(uid).enabledExtensions.openbudget = false;
@@ -227,7 +234,7 @@ test("pending authorization stops on cancellation, removal or reset, including l
   await investmentPolicy("allow");
   await openBudgetPlugin.onReset!({ forgetKeys: false });
   assert.equal(enrollment, undefined);
-  assert.deepEqual(await status(), { connected: false, readPolicy: "each", investmentReadPolicy: "each", signIn: "idle" });
+  assert.deepEqual(await status(), { connected: false, readPolicy: "each", investmentReadPolicy: "each", disclosurePolicy: "ask", signIn: "idle" });
 });
 
 test("reviews bind to one enrollment and the current permission until dispatch", async t => {
@@ -425,6 +432,342 @@ test("remembering a read by click affects only the reviewed OpenBudget scope and
     assert.equal((await status())[key], "each");
   }
   assert.equal(sent.length, 4);
+});
+
+function recordLargePrivateSource(run: RunSession) {
+  // Exercise the real evidence limit, including a private identifier beyond the retained prefix.
+  run.recordPromptSource("notes", false, Array.from({ length: 4100 }, (_, i) => "fixture_" + (10000 + i)).join(" "));
+  assert.equal(user(uid).disclosureEvidence?.[run.chat.id]?.overflow, true);
+}
+
+test("a long private conversation preserves the bank and investment read choices for empty OpenBudget lookups", async t => {
+  await connect();
+  const run = await session(t);
+  recordLargePrivateSource(run);
+  for (const [tool, policyKey] of [[accounts, "readPolicy"], [categories, "investmentReadPolicy"]] as const) {
+    const pending = run.callTool("first-" + tool, tool, {}, AbortSignal.timeout(4000));
+    await tick();
+    const card = run.current.parts?.find((p): p is ApprovalPart => p.type === "approval" && p.status === "pending");
+    assert.ok(card);
+    assert.equal(card.kind, "read");
+    assert.equal(card.oneTimeReason, undefined);
+    assert.deepEqual(card.remember, { kind: "plugin-read-auto", target: { pluginId: "openbudget", policyKey, label: "OpenBudget" } });
+    assert.ok(card.canAlways);
+    assert.ok(run.decide({ partId: card.id, decision: "approve", via: "click", always: true }));
+    assert.equal((await pending).isError, false);
+    assert.equal(card.savedConsent, true);
+    assert.equal((await status())[policyKey], "allow");
+    if (tool === accounts) assert.equal((await status()).investmentReadPolicy, "each");
+  }
+  assert.equal(sent.length, 2);
+});
+
+test("saved OpenBudget reads do not ask to send {} after private identifier overflow, including unattended runs", async t => {
+  await connect();
+  await policy("allow");
+  await investmentPolicy("allow");
+  setScheduledAccess(user(uid), "openbudget", true);
+  const run = await session(t);
+  recordLargePrivateSource(run);
+  for (const tool of [accounts, transactions, holdings, activity, categories]) {
+    const pending = run.callTool(tool, tool, {}, AbortSignal.timeout(4000));
+    await tick();
+    const card = run.current.parts?.find(p => p.type === "approval");
+    assert.equal(card, undefined, tool + " has no outgoing filters");
+    const result = await pending;
+    assert.equal(result.isError, false, result.text);
+  }
+  const automatic = await session(t, true);
+  assert.ok(user(uid).disclosureEvidence?.[automatic.chat.id]?.overflow);
+  const result = await automatic.callTool("repeat", accounts, {});
+  assert.equal(result.isError, false, result.text);
+  assert.equal(automatic.current.stoppedFor, undefined);
+  assert.equal(sent.length, 6);
+  const accountId = "fixture_14099";
+  assert.ok(!run.trackedPrivateTokens.includes(accountId));
+  const blocked = await automatic.callTool("untracked-filter", transactions, { accountId });
+  assert.equal(blocked.isError, true);
+  assert.equal(automatic.stoppedFor?.app, "openbudget");
+  assert.equal(sent.length, 6, "a non-empty filter still needs review when evidence is incomplete");
+});
+
+test("a failed account list followed by OpenBudget holdings and dated investment transactions uses saved reads", async t => {
+  await connect();
+  await policy("allow");
+  await investmentPolicy("allow");
+  const run = await session(t);
+  recordLargePrivateSource(run);
+  failAccountList = true;
+  const failed = await run.callTool("list", accounts, {}, AbortSignal.timeout(4000));
+  assert.equal(failed.isError, true);
+  assert.deepEqual(sent, [{ name: "list_accounts", args: {}, enrollment }]);
+  const lookup = run.callTool("holdings", holdings, { limit: 100 }, AbortSignal.timeout(4000));
+  await tick();
+  assert.equal(run.current.parts?.find(p => p.type === "approval"), undefined);
+  const result = await lookup;
+  assert.equal(result.isError, false, result.text);
+  assert.match(result.text, /EXMP/);
+  assert.deepEqual(sent[1], { name: "search_investment_holdings", args: { limit: 100 }, enrollment });
+  const trades = run.callTool("trades", activity, dateWindow, AbortSignal.timeout(4000));
+  await tick();
+  assert.equal(run.current.parts?.find(p => p.type === "approval"), undefined);
+  assert.equal((await trades).isError, false);
+  assert.deepEqual(sent[2], { name: "search_investment_transactions", args: dateWindow, enrollment });
+});
+
+test("bounded OpenBudget controls keep the read opt-in and reuse it in chat and unattended runs", async t => {
+  await connect();
+  setScheduledAccess(user(uid), "openbudget", true);
+  const run = await session(t);
+  recordLargePrivateSource(run);
+  const localize = translator(user(uid).settings.locale);
+  for (const [tool, policyKey, controls] of [
+    [transactions, "readPolicy", { startDate: dateWindow.startDate, limit: 1, offset: 0 }],
+    [holdings, "investmentReadPolicy", { limit: 100, offset: 100, includeClosed: true }],
+    [activity, "investmentReadPolicy", dateWindow],
+  ] as const) {
+    const name = tool.slice("openbudget_".length);
+    const pending = run.callTool("ask-" + tool, tool, controls, AbortSignal.timeout(4000));
+    await tick();
+    const card = run.current.parts?.find((p): p is ApprovalPart => p.type === "approval" && p.status === "pending");
+    assert.ok(card?.canAlways);
+    assert.deepEqual(card.remember, { kind: "plugin-read-auto", target: { pluginId: "openbudget", policyKey, label: "OpenBudget" } });
+    assert.deepEqual(JSON.parse(card.details ?? "{}"), { operation: name, arguments: controls });
+    assert.ok(!card.fields.some(f => f.label === localize("disclosure.check")), tool + " has no private outgoing filters");
+    const before = sent.length;
+    assert.ok(run.decide({ partId: card.id, decision: "approve", via: "click", always: true }));
+    assert.equal((await pending).isError, false);
+    assert.equal(card.savedConsent, true);
+    const automatic = await session(t, true);
+    const pages = [controls, { limit: 100 }, { offset: 0 }, { limit: 1, offset: 500 }, { offset: 1000000 },
+      ...(tool === holdings ? [{ includeClosed: false }, { includeClosed: true, limit: 100 }] :
+        [{ startDate: filters.startDate }, { endDate: filters.endDate }, dateWindow, { ...dateWindow, offset: 50 }])];
+    for (const next of [run, automatic]) {
+      for (const [index, args] of pages.entries()) {
+        const result = await next.callTool("repeat-" + tool + index, tool, args, AbortSignal.timeout(4000));
+        assert.equal(result.isError, false, result.text);
+      }
+      assert.equal(next.stoppedFor, undefined);
+    }
+    assert.deepEqual(sent.slice(before), [controls, ...pages, ...pages].map(args => ({ name, args, enrollment })));
+    assert.equal((await request("permissions", "PATCH", { [policyKey]: "each" })).status, 200);
+  }
+});
+
+test("every valid combination of OpenBudget read arguments either executes with saved reads or offers destination trust", async t => {
+  await connect();
+  await policy("allow");
+  await investmentPolicy("allow");
+  setScheduledAccess(user(uid), "openbudget", true);
+  const run = await session(t);
+  recordLargePrivateSource(run);
+  const specs = [...run.specs.values()];
+  const search = { accountId: "fixture_14099", cursor: "fixture_page", limit: 100, offset: 20 };
+  const ticker = "EXMP";
+  const fixtures = {
+    [accounts]: {},
+    [transactions]: { ...search, ...dateWindow },
+    [holdings]: { ...search, ticker, includeClosed: true },
+    [activity]: { ...search, ...dateWindow, ticker },
+    [categories]: {},
+  };
+  assert.deepEqual(specs.map(s => s.name).filter(n => n.startsWith("openbudget_")).sort(), Object.keys(fixtures).sort());
+  let cases = 0;
+  for (const [tool, values] of Object.entries(fixtures)) {
+    const schema = run.specs.get(tool)?.parameters;
+    assert.ok(schema && "properties" in schema && schema.properties && typeof schema.properties === "object");
+    assert.deepEqual(Object.keys(schema.properties).sort(), Object.keys(values).sort(), tool);
+    const fields = Object.entries(values);
+    for (let mask = 0; mask < 2 ** fields.length; mask++) {
+      const args = Object.fromEntries(fields.filter((_, i) => mask & (1 << i)));
+      if ("cursor" in args && "offset" in args) continue;
+      const automatic = new RunSession(uid, thread(), model, specs, { unattended: true });
+      const label = tool + " " + JSON.stringify(args);
+      const before = sent.length;
+      try {
+        const result = await automatic.callTool("subset-" + cases++, tool, args);
+        if ("accountId" in args || "ticker" in args || "cursor" in args) {
+          assert.equal(result.isError, true, label);
+          assert.deepEqual(automatic.stoppedFor?.remember, trustOffer, label);
+          assert.equal(sent.length, before, label);
+        } else {
+          assert.equal(result.isError, false, label + " " + result.text);
+          assert.equal(automatic.stoppedFor, undefined, label);
+          assert.deepEqual(sent.slice(before), [{ name: tool.slice("openbudget_".length), args, enrollment }], label);
+        }
+      } finally { automatic.stop(); }
+    }
+  }
+  assert.equal(cases, 194);
+});
+
+test("OpenBudget paging options never exempt private filters or permit invalid controls", async t => {
+  await connect();
+  await policy("allow");
+  await investmentPolicy("allow");
+  setScheduledAccess(user(uid), "openbudget", true);
+  const run = await session(t);
+  run.recordPromptSource("notes", false, "629831");
+  const checkTrackedOffset = async () => {
+    const automatic = await session(t, true);
+    assert.ok(automatic.trackedPrivateTokens.includes("629831"));
+    const result = await automatic.callTool("matched-offset", holdings, { limit: 100, offset: 629831 });
+    assert.equal(result.isError, true);
+    assert.ok(automatic.stoppedFor?.fields?.some(field => field.value.includes("629831")));
+    assert.deepEqual(automatic.stoppedFor?.remember, trustOffer);
+  };
+  await checkTrackedOffset();
+  recordLargePrivateSource(run);
+  await checkTrackedOffset();
+  const privateId = "fixture_14099";
+  for (const [tool, args] of [
+    [transactions, { limit: 100, accountId: privateId }],
+    [transactions, { ...dateWindow, accountId: privateId }],
+    [holdings, { includeClosed: false, limit: 100, ticker: privateId }],
+    [activity, { limit: 100, cursor: privateId }],
+    [activity, { ...dateWindow, offset: 10, ticker: privateId }],
+  ] as const) {
+    const automatic = await session(t, true);
+    const result = await automatic.callTool("private", tool, args);
+    assert.equal(result.isError, true, tool);
+    assert.equal(automatic.stoppedFor?.app, "openbudget");
+    assert.ok(automatic.stoppedFor.fields?.some(f => f.value.includes(privateId)), tool);
+    assert.deepEqual(automatic.stoppedFor.remember, trustOffer);
+  }
+  for (const [tool, args] of [
+    [accounts, { limit: 100 }], [categories, { offset: 0 }], [transactions, { limit: 101 }],
+    [holdings, { limit: "100" }], [holdings, { includeClosed: "true" }], [activity, { offset: -1 }],
+    [activity, { offset: 1000001 }], [activity, { offset: 0, cursor: privateId }],
+    [holdings, dateWindow], [transactions, { startDate: "2026-02-30" }],
+    [activity, { ...dateWindow, startDate: "2026-12-16" }], [activity, { endDate: "2026-12-15 " + privateId }],
+  ] as const) {
+    const result = await run.callTool("bad-" + JSON.stringify(args), tool, args, AbortSignal.timeout(4000));
+    assert.equal(result.isError, true, tool);
+  }
+  assert.ok(!run.current.parts?.some(p => p.type === "approval"));
+  assert.deepEqual(sent, []);
+});
+
+test("saved bank reads cannot silently send a private identifier from another source as an OpenBudget filter", async t => {
+  await connect();
+  const run = await session(t);
+  const accountId = "fixture_13001";
+  run.recordPromptSource("notes", false, accountId);
+  assert.ok(run.trackedPrivateTokens.includes(accountId));
+  const initial = run.callTool("first", transactions, { accountId }, AbortSignal.timeout(4000));
+  await tick();
+  const read = run.current.parts?.find((p): p is ApprovalPart => p.type === "approval" && p.status === "pending");
+  assert.ok(read?.canAlways);
+  assert.deepEqual(read.remember, { kind: "plugin-read-auto", target: { pluginId: "openbudget", policyKey: "readPolicy", label: "OpenBudget" } });
+  assert.equal(read.disclosureTrustTarget, undefined);
+  assert.equal(read.account, accountId);
+  assert.deepEqual(JSON.parse(read.details ?? "{}"), { operation: "search_transactions", arguments: { accountId } });
+  const localize = translator(user(uid).settings.locale);
+  assert.ok(read.fields.some(field => field.label === localize("disclosure.check") && field.value === localize("disclosure.readOnly")));
+  assert.equal(sent.length, 0);
+  assert.ok(run.decide({ partId: read.id, decision: "approve", via: "click", always: true }));
+  const result = await initial;
+  assert.equal(result.isError, false, result.text);
+  assert.equal(read.savedConsent, true);
+  assert.equal((await status()).readPolicy, "allow");
+  assert.deepEqual(sent, [{ name: "search_transactions", args: { accountId }, enrollment }]);
+
+  const pending = run.callTool("filtered", transactions, { accountId }, AbortSignal.timeout(4000));
+  await tick();
+  const card = run.current.parts?.find((p): p is ApprovalPart => p.type === "approval" && p.status === "pending");
+  assert.equal(card?.reason, "read-disclosure");
+  assert.deepEqual(card.remember, trustOffer);
+  assert.ok(card.fields.some(field => field.value.includes(accountId)));
+  assert.ok(run.decide({ partId: card.id, decision: "deny", via: "click" }));
+  assert.equal((await pending).isError, true);
+  assert.equal(sent.length, 1);
+  assert.equal((await status()).readPolicy, "allow");
+  assert.equal((await status()).disclosurePolicy, "ask");
+});
+
+async function disclosureCard(run: RunSession, id: string, args: Record<string, unknown>) {
+  const pending = run.callTool(id, activity, args, AbortSignal.timeout(4000));
+  await tick();
+  const card = run.current.parts?.find((p): p is ApprovalPart => p.type === "approval" && p.status === "pending");
+  assert.ok(card?.canAlways, id);
+  assert.equal(card.reason, "read-disclosure");
+  assert.equal(card.oneTimeReason, undefined);
+  assert.deepEqual(card.remember, trustOffer);
+  assert.deepEqual(JSON.parse(card.details ?? "{}"), args);
+  return { pending, card };
+}
+
+test("OpenBudget destination trust requires a click, survives restart, and grants no banking access", async t => {
+  await connect();
+  await investmentPolicy("allow");
+  setScheduledAccess(user(uid), "openbudget", true);
+  const args = { ...dateWindow, ticker: "EXMP", cursor: "fixture_page" };
+  const run = await session(t);
+  recordLargePrivateSource(run);
+  const voice = await disclosureCard(run, "spoken", args);
+  assert.equal(run.decide({ partId: voice.card.id, decision: "approve", via: "voice", always: true }), false);
+  assert.ok(run.decide({ partId: voice.card.id, decision: "approve", via: "voice" }));
+  assert.equal((await voice.pending).isError, false);
+  assert.equal(voice.card.savedConsent, false);
+  assert.equal((await status()).disclosurePolicy, "ask");
+  const click = await disclosureCard(run, "save", args);
+  assert.ok(run.decide({ partId: click.card.id, decision: "approve", via: "click", always: true }));
+  const result = await click.pending;
+  assert.equal(result.isError, false, result.text);
+  assert.equal(click.card.savedConsent, true);
+  assert.equal((await status()).disclosurePolicy, "trust");
+  assert.equal((await status()).readPolicy, "each");
+  assert.equal((await run.callTool("again", activity, args, AbortSignal.timeout(4000))).isError, false);
+  run.stop();
+  _reloadFromDiskForTest();
+  await openBudgetPlugin.onBrokerReady!();
+  const scheduled = await session(t, true);
+  assert.equal((await scheduled.callTool("scheduled", activity, args)).isError, false);
+  assert.equal((await scheduled.callTool("bank", accounts, {})).isError, true);
+  assert.deepEqual(scheduled.stoppedFor?.remember, { kind: "plugin-read-auto", target: { pluginId: "openbudget", policyKey: "readPolicy", label: "OpenBudget" } });
+  assert.equal((await revokeTrust()).status, 200);
+  assert.equal((await status()).disclosurePolicy, "ask");
+  assert.equal((await status()).investmentReadPolicy, "allow");
+  const revoked = await session(t, true);
+  assert.equal((await revoked.callTool("revoked", activity, args)).isError, true);
+  assert.deepEqual(revoked.stoppedFor?.remember, trustOffer);
+  assert.deepEqual(sent, Array.from({ length: 4 }, () => ({ name: "search_investment_transactions", args, enrollment })));
+});
+
+test("OpenBudget rejects stale settings, open cards and queued filters after revocation or account replacement", async t => {
+  await connect();
+  const initial = await status();
+  assert.equal((await trust()).status, 409);
+  await investmentPolicy("allow");
+  assert.equal((await trust(initial.readVersion)).status, 409);
+  const run = await session(t);
+  const args = { ...dateWindow, accountId: "fixture_14099" };
+  recordLargePrivateSource(run);
+  const first = await disclosureCard(run, "pending", args);
+  assert.equal((await revokeTrust()).status, 200);
+  assert.ok(run.decide({ partId: first.card.id, decision: "approve", via: "click", always: true }));
+  assert.equal((await first.pending).isError, true);
+  assert.equal(first.card.status, "expired");
+  assert.equal((await status()).disclosurePolicy, "ask");
+  const current = await status();
+  assert.equal((await trust(current.readVersion)).status, 200);
+  assert.equal((await status()).disclosurePolicy, "trust");
+  assert.equal(await run.gate("queued", activity, args, AbortSignal.timeout(4000)), null);
+  assert.equal((await request("permissions", "PATCH", { disclosurePolicy: "ask" })).status, 200);
+  assert.equal((await run.execute("queued", activity, args)).isError, true);
+  assert.equal((await trust(current.readVersion)).status, 409);
+
+  const stale = await disclosureCard(run, "replaced", args);
+  const old = await status();
+  enrollment = "replacement";
+  assert.ok(run.decide({ partId: stale.card.id, decision: "approve", via: "click", always: true }));
+  assert.equal((await stale.pending).isError, true);
+  assert.equal(stale.card.status, "expired");
+  assert.equal((await status()).connected, false);
+  await connect();
+  assert.equal((await trust(old.readVersion)).status, 409);
+  assert.equal((await status()).disclosurePolicy, "ask");
+  assert.deepEqual(sent, []);
 });
 
 test("revoking while an OpenBudget approval is open prevents an old card from granting access", async t => {

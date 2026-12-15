@@ -2,9 +2,9 @@
 // validate inputs. Only the broker can exchange a preview token for a write.
 import { z } from "zod";
 import { isRecord } from "../../shared/record.ts";
-import { isUberProfile } from "../../shared/uber.ts";
+import { isUberProfile, type UberSignInError } from "../../shared/uber.ts";
 
-type Failure = "unsupported" | "invalid" | "auth" | "not-found" | "blocked" | "network" | "failed" | "unavailable";
+type Failure = UberSignInError | "unsupported" | "invalid" | "not-found" | "blocked" | "network" | "failed" | "unavailable";
 export class UberCliError extends Error {
   readonly code: Failure;
   constructor(code: Failure) {

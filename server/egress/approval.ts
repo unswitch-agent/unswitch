@@ -15,7 +15,7 @@ interface Pending {
   automatic: boolean;
   trustRevision?: number;
   grantBinding?: number[][];
-  allowPermanent: boolean;
+  allowPermanent: boolean | "domain" | "searches";
   allowDisclosureTrust: boolean;
   expires: number;
 }
@@ -35,7 +35,7 @@ export class WebApprovals {
     chat: unknown,
     action: WebAction,
     automatic = false,
-    allowPermanent = action.operation !== "web_request",
+    allowPermanent: Pending["allowPermanent"] = action.operation !== "web_request",
     allowDisclosureTrust = false,
     trustRevision?: number,
     grantBinding?: number[][],
@@ -55,7 +55,7 @@ export class WebApprovals {
       expires,
       approved: automatic,
       automatic, trustRevision, grantBinding,
-      allowPermanent: allowPermanent && action.operation !== "web_request",
+      allowPermanent: action.operation !== "web_request" && allowPermanent,
       allowDisclosureTrust: allowDisclosureTrust && (action.operation === "web_search" || action.operation === "web_fetch"),
     });
     return { id, details: text, expires };
@@ -79,7 +79,7 @@ export class WebApprovals {
     if (body.always === true) {
       if (body.via !== "click") return;
       if (body.webPermissionKind !== undefined) {
-        if (!p.allowPermanent || !selected) return;
+        if (!selected || (p.allowPermanent !== true && p.allowPermanent !== selected.kind)) return;
         return {
           commit,
           scope: selected,

@@ -1,20 +1,22 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createSecureServer } from "node:http2";
+import { createServer } from "node:https";
 import { Readable } from "node:stream";
 import { text } from "node:stream/consumers";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { connectPinned } from "../server/egress/dispatch.ts";
 import { detectProcessSandboxEngine, spawnWrapped, wrapEgressWorkerCommand } from "../server/security/process-sandbox.ts";
-import { createTestTlsCa, issueTestDnsCert } from "./helpers/test-tls.ts";
+import { createTestTlsCa, issueTestDnsCert, type TestTlsCa } from "./helpers/test-tls.ts";
 
-test("isolated browser retry negotiates HTTP/2 after a TLS HTTP/1 reset and waits for request release", {
+const isolated = {
   timeout: 20_000,
   skip: detectProcessSandboxEngine() === "none" && "Requires Seatbelt or bubblewrap",
-}, async t => {
+};
+
+test("isolated browser retry negotiates HTTP/2 after a TLS HTTP/1 reset and waits for request release", isolated, async t => {
   const host = "redirect.example.test";
-  const origin = "https://" + host;
   const invite = "/invitation?source=fixture%2Bvalue";
   const location = "/form#/questions";
   const cookies = ["first=1; Path=/; Secure", "second=2; Path=/; Secure; HttpOnly"];
@@ -41,8 +43,101 @@ test("isolated browser retry negotiates HTTP/2 after a TLS HTTP/1 reset and wait
   t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
   const address = server.address();
   assert.ok(address && typeof address !== "string");
-  const port = address.port;
+  const run = tlsWorker(t, host, address.port, ca);
 
+  const reset = await run(invite);
+  assert.equal(reset.code, 34, reset.errors);
+  assert.equal(reset.status, undefined);
+  for (const denied of [await run(undefined, { retry: true }), await run(invite, { retry: true, method: "POST" })]) {
+    assert.equal(denied.code, 20, denied.errors);
+    assert.equal(denied.status, undefined);
+  }
+  assert.deepEqual(requests, [`1 GET ${host}${invite}`]);
+
+  const redirect = await run(invite, { retry: true });
+  assert.equal(redirect.code, 0, redirect.errors);
+  assert.equal(redirect.status, 302);
+  assert.equal(redirect.headers.get("location"), location);
+  assert.deepEqual(redirect.headers.getSetCookie(), cookies);
+  assert.equal(redirect.body, "");
+  assert.deepEqual(requests, [`1 GET ${host}${invite}`, `2 GET ${host}${invite}`]);
+
+  const result = await run("/form", { retry: true });
+  assert.equal(result.code, 0, result.errors);
+  assert.equal(result.status, 200);
+  assert.equal(result.body, document);
+  assert.deepEqual(requests, [`1 GET ${host}${invite}`, `2 GET ${host}${invite}`, `2 GET ${host}/form`]);
+});
+
+test("isolated TLS HTTP/1.1 reads finish after the last body bytes", isolated, async t => {
+  const host = "events.example.test";
+  const page = "<main>Fixture event</main>";
+  const large = page.repeat(8192);
+  const ca = createTestTlsCa();
+  const cert = issueTestDnsCert(ca, [host]);
+  const server = createServer({ key: cert.keyPem, cert: cert.certPem }, async (req, res) => {
+    res.setHeader("connection", "close");
+    if (req.url === "/chunked") {
+      res.write(large.slice(0, 32768));
+      res.end(large.slice(32768));
+    } else if (req.url === "/provider") {
+      res.end(JSON.stringify({ method: req.method, payload: await text(req) }));
+    } else {
+      res.setHeader("content-length", page.length + (req.url === "/truncated" ? 5 : 0));
+      res.end(page);
+    }
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const run = tlsWorker(t, host, address.port, ca);
+
+  await t.test("public GET with Content-Length and Connection: close", async () => {
+    const result = await run("/page", { complete: false });
+    assert.equal(result.code, 0, result.errors);
+    assert.equal(result.status, 200);
+    assert.equal(result.headers.get("content-length"), String(page.length));
+    assert.equal(result.body, page);
+  });
+  await t.test("chunked response spanning multiple TLS records and stdout buffers", async () => {
+    const result = await run("/chunked", { limit: large.length });
+    assert.equal(result.code, 0, result.errors);
+    assert.equal(result.status, 200);
+    assert.equal(result.headers.get("transfer-encoding"), "chunked");
+    assert.equal(result.body, large);
+  });
+  await t.test("web_fetch can stop at its byte cap without accepting extra data", async () => {
+    const limit = 65_537;
+    const result = await run("/chunked", { limit, complete: false });
+    assert.equal(result.code, 0, result.errors);
+    assert.equal(result.status, 200);
+    assert.equal(result.body, large.slice(0, limit));
+  });
+  await t.test("browser retry can negotiate HTTP/1.1 without HTTP/2 support", async () => {
+    const result = await run("/page", { retry: true });
+    assert.equal(result.code, 0, result.errors);
+    assert.equal(result.status, 200);
+    assert.equal(result.body, page);
+  });
+  await t.test("provider POST returns a complete response", async () => {
+    const body = JSON.stringify({ operation: "fixture" });
+    const result = await run("/provider", { method: "POST", body });
+    assert.equal(result.code, 0, result.errors);
+    assert.equal(result.status, 200);
+    assert.deepEqual(JSON.parse(result.body), { method: "POST", payload: body });
+  });
+  await t.test("a premature close after headers still fails", async () => {
+    const result = await run("/truncated");
+    assert.equal(result.status, 200);
+    // Stage 5 is a controlled failure while streaming the response, not a worker crash.
+    assert.ok(result.code && result.code >= 60 && result.code < 70, result.errors);
+  });
+});
+
+function tlsWorker(t: TestContext, host: string, port: number, ca: TestTlsCa) {
+  const origin = "https://" + host;
   // Only this test worker trusts the ephemeral CA. It still verifies the real
   // certificate chain and DNS name on the broker's inherited loopback socket.
   const setup = `import { setDefaultCACertificates } from "node:tls"; setDefaultCACertificates([${JSON.stringify(ca.caCertPem)}]);`;
@@ -50,7 +145,10 @@ test("isolated browser retry negotiates HTTP/2 after a TLS HTTP/1 reset and wait
     nodeArgs: ["--max-old-space-size=128", "--import", "data:text/javascript;base64," + Buffer.from(setup).toString("base64")],
   });
 
-  async function run(retry: boolean, path?: string, method = "GET") {
+  return async function run(path: string | undefined, options: {
+    retry?: boolean; method?: string; body?: string; limit?: number; complete?: boolean;
+  } = {}) {
+    const { retry, method = "GET", body: payload, limit = 65_536, complete = true } = options;
     const socket = await connectPinned("127.0.0.1", port, t.signal);
     const fd = (socket as typeof socket & { _handle?: { fd: number } })._handle?.fd;
     assert.ok(fd !== undefined && fd >= 0);
@@ -67,8 +165,8 @@ test("isolated browser retry negotiates HTTP/2 after a TLS HTTP/1 reset and wait
       if (ready.done) assert.fail("Worker failed before TLS readiness: " + (await finished)[2]);
       assert.deepEqual(ready.value, Buffer.from([1]));
       if (path) {
-        const request = { method, url: origin + path, headers: { accept: "text/html" } };
-        child.stdin!.end(JSON.stringify({ request, limit: 65_536, complete: true }));
+        const request = { method, url: origin + path, headers: { accept: "text/html" }, body: payload };
+        child.stdin!.end(JSON.stringify({ request, limit, complete }));
       } else {
         // Release no request after TLS. The worker must close the socket on its own.
         child.stdin!.end();
@@ -87,28 +185,5 @@ test("isolated browser retry negotiates HTTP/2 after a TLS HTTP/1 reset and wait
       if (child.exitCode === null && child.signalCode === null) stop();
       socket.destroy();
     }
-  }
-
-  const reset = await run(false, invite);
-  assert.equal(reset.code, 34, reset.errors);
-  assert.equal(reset.status, undefined);
-  for (const denied of [await run(true), await run(true, invite, "POST")]) {
-    assert.equal(denied.code, 20, denied.errors);
-    assert.equal(denied.status, undefined);
-  }
-  assert.deepEqual(requests, [`1 GET ${host}${invite}`]);
-
-  const redirect = await run(true, invite);
-  assert.equal(redirect.code, 0, redirect.errors);
-  assert.equal(redirect.status, 302);
-  assert.equal(redirect.headers.get("location"), location);
-  assert.deepEqual(redirect.headers.getSetCookie(), cookies);
-  assert.equal(redirect.body, "");
-  assert.deepEqual(requests, [`1 GET ${host}${invite}`, `2 GET ${host}${invite}`]);
-
-  const result = await run(true, "/form");
-  assert.equal(result.code, 0, result.errors);
-  assert.equal(result.status, 200);
-  assert.equal(result.body, document);
-  assert.deepEqual(requests, [`1 GET ${host}${invite}`, `2 GET ${host}${invite}`, `2 GET ${host}/form`]);
-});
+  };
+}

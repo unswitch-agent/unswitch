@@ -2,7 +2,7 @@
 // one completed sign-in and cannot authorize a different vault enrollment.
 import { matchesReadVersion, readPolicyVersion, setPluginReadPolicy } from "../../server/connectors/plugin-consent.ts";
 import { getBrokerClient } from "../../server/broker/client.ts";
-import { commitPluginSettings, extensionEnrollment, hasActiveExtension, publishExtensions } from "../../server/core/plugins.ts";
+import { commitPluginSettings, extensionEnrollment, hasActiveExtension, lookupDisclosureGranted, publishExtensions, setLookupDisclosure } from "../../server/core/plugins.ts";
 import { clearScheduledAccess } from "../../server/schedules/connectors.ts";
 import { emit, generation, isResetting, LOCAL_USER, user } from "../../server/store/db.ts";
 import { withdrawCredentialOwner } from "../../server/store/permission-commit.ts";
@@ -30,6 +30,7 @@ export function status(): OpenBudgetStatus {
     readPolicy: connected && settings()?.readPolicy === "allow" ? "allow" : "each",
     // Banking grants from earlier versions never authorize investment reads.
     investmentReadPolicy: connected && settings()?.investmentReadPolicy === "allow" ? "allow" : "each",
+    disclosurePolicy: lookupDisclosureGranted(user(uid), id, currentConnection()) ? "trust" : "ask",
     signIn: pending ? "waiting" : failed ? "failed" : "idle",
   };
 }
@@ -72,9 +73,23 @@ export function cancelSignIn() {
   failed = false;
 }
 
+export async function setDisclosurePolicy(policy: OpenBudgetStatus["disclosurePolicy"], readVersion?: unknown) {
+  if (policy === "ask") {
+    setLookupDisclosure(uid, id);
+    return true;
+  }
+  const current = () => enabled() && matchesReadVersion(uid, id, "allow", readVersion);
+  if (!current()) return false;
+  const target = await verifyConnection();
+  if (!target || !current()) return false;
+  setLookupDisclosure(uid, id, target);
+  return true;
+}
+
 function revoke() {
   verified = undefined;
-  const clear = { enrollment: undefined, readPolicy: undefined, investmentReadPolicy: undefined };
+  const clear = { enrollment: undefined, readPolicy: undefined, investmentReadPolicy: undefined,
+    disclosurePolicy: undefined, disclosureTrustEnrollment: undefined };
   commitPluginSettings(uid, id, clear, clear);
   if (clearScheduledAccess(user(uid), id)) emit(uid, { type: "settings", settings: user(uid).settings });
 }
@@ -90,7 +105,7 @@ export async function disconnect() {
 
 export function startSignIn(): Promise<string> {
   if (!enabled() || pending || currentConnection()) throw new Error("OpenBudget cannot start another sign-in.");
-  if (settings()?.enrollment || settings()?.readPolicy || settings()?.investmentReadPolicy) revoke();
+  if (settings()?.enrollment || settings()?.readPolicy || settings()?.investmentReadPolicy || settings()?.disclosurePolicy) revoke();
   const owner = pending = new AbortController();
   failed = false;
   const start = generation(uid);

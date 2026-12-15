@@ -384,7 +384,7 @@ test("OpenBudget reads bank and Investor data separately through broker IPC usin
     status = await (await app.request(base + "status")).json();
   } while (status.signIn === "waiting");
   assert.ok(status.readVersion);
-  assert.deepEqual(status, { connected: true, readVersion: status.readVersion, signIn: "idle", readPolicy: "each", investmentReadPolicy: "each" });
+  assert.deepEqual(status, { connected: true, readVersion: status.readVersion, signIn: "idle", readPolicy: "each", investmentReadPolicy: "each", disclosurePolicy: "ask" });
   for (const key of ["readPolicy", "investmentReadPolicy"]) {
     const result = await app.request(base + "permissions", {
       method: "PATCH", body: JSON.stringify({ [key]: "allow", readVersion: status.readVersion }),

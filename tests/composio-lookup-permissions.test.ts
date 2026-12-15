@@ -16,7 +16,7 @@ import {
   isComposioDisclosureTrusted,
   setComposioDisclosurePolicies,
 } from "../server/connectors/composio/policy.ts";
-import { healthPermissionPolicy, setHealthReadPolicies } from "../server/connectors/health-consent.ts";
+import { healthPermissionPolicy, reviewHealthRead, setHealthReadPolicies } from "../server/connectors/health-consent.ts";
 import { pluginContextFor, setExtensionEnabledAsync } from "../server/core/plugins.ts";
 import { RunSession } from "../server/engine/session.ts";
 import { connectionRoutes } from "../server/routes/connections.ts";
@@ -408,6 +408,7 @@ describe("Composio lookup always-consent, scheduled parity, unverified outbound 
     assert.equal((await vPending).isError, false);
     assert.equal(vCard.readDuration, "chat");
     assert.equal(vCard.savedConsent, false);
+    assert.equal(voiceChat.readGrants?.length, 1);
     assert.equal(healthPermissionPolicy(LOCAL_USER, "garmin").readPolicy, "chat");
 
     // 2. Same-account Garmin follow-up using activityId returned by garmin_get_activities does NOT falsely trigger sensitiveCard!
@@ -424,6 +425,8 @@ describe("Composio lookup always-consent, scheduled parity, unverified outbound 
     const cCard = await waitForCard(cSession);
     assert.equal(cSession.decide({ partId: cCard.id, decision: "approve", always: true, via: "click" }), true);
     assert.equal((await cPending).isError, false);
+    assert.equal(cCard.savedConsent, true);
+    assert.deepEqual(clickChat.readGrants, [], "Always allow must not also grant this chat access");
     assert.equal(healthPermissionPolicy(LOCAL_USER, "garmin").readPolicy, "allow");
 
     // 4. Reset to chat-only and enable scheduled Garmin: clicking checkbox in a scheduled chat grants ONLY scheduledReadPolicy="allow".
@@ -441,9 +444,18 @@ describe("Composio lookup always-consent, scheduled parity, unverified outbound 
     });
     assert.equal(sSession.decide({ partId: sCard.id, decision: "approve", always: true, via: "click" }), true);
     assert.equal((await sPending).isError, false);
+    assert.equal(sCard.savedConsent, true);
+    assert.deepEqual(schedChat.readGrants, [], "Scheduled consent must not also grant this chat access");
     assert.deepEqual(healthPermissionPolicy(LOCAL_USER, "garmin"), {
       readPolicy: "chat",
       scheduledReadPolicy: "allow",
     });
+
+    setHealthReadPolicies(LOCAL_USER, "garmin", { scheduledReadPolicy: "chat" });
+    const afterRevocation = reviewHealthRead("garmin", "Read activities", {
+      userId: LOCAL_USER, chatId: schedChat.id, chatTitle: schedChat.title,
+      projectId: null, memoryAllowed: false, scheduled: true,
+    });
+    assert.equal(afterRevocation.outcome, "ask", "Revoking scheduled consent must take effect in the same chat");
   });
 });

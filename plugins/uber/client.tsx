@@ -9,15 +9,30 @@ import { ApiError, apiRequest } from "@/lib/api";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { registerPluginSettings } from "@/lib/pluginUi";
 import { useApp } from "@/lib/store";
+import { UBER_SIGN_IN_ERRORS, type UberSignInError } from "@shared/uber";
 import type { UberStatus } from "./types";
 
 const base = "/plugins/uber";
 const load = () => apiRequest<UberStatus>("GET", base + "/status");
 type Action = "setup" | "signin" | "disconnect" | "permission";
 
+const signInMessages = {
+  auth: "uber.auth",
+  launch: "uber.launch",
+  "login-page": "uber.loginPage",
+  timeout: "uber.timeout",
+  rides: "uber.rides",
+  verify: "uber.verifyFailed",
+  policy: "uber.policy",
+  closed: "uber.closed",
+  provider: "uber.provider",
+  challenge: "uber.challenge",
+} satisfies Record<UberSignInError, MessageKey>;
+
 function setupError(code?: string): MessageKey {
+  const reason = UBER_SIGN_IN_ERRORS.find(value => value === code);
+  if (reason) return signInMessages[reason];
   switch (code) {
-    case "auth": return "uber.auth";
     case "unsupported": return "uber.unsupported";
     case "unavailable": return "uber.unavailable";
     default: return "uber.failed";
@@ -52,7 +67,7 @@ function UberSettings() {
     // voice if the final status cannot be fetched, then check once more.
     onTimeout: () => {
       setStatus(current => current && !current.connected && current.setup?.phase === setup?.phase
-        ? { ...current, setup: { phase: "error", code: installing ? "unavailable" : "auth" } }
+        ? { ...current, setup: { phase: "error", code: installing ? "unavailable" : "timeout" } }
         : current);
       reload();
     },
@@ -82,7 +97,7 @@ function UberSettings() {
 
   const problem = failure ?? (enabled && !busy && setup?.phase === "error" ? setupError(setup.code) : undefined);
   const notice = problem && <div ref={revealPluginStatus}><Notice tone="bad">{t(problem)}</Notice></div>;
-  const retrySetup = setup?.phase === "error" && setup.code !== "auth";
+  const retrySetup = setup?.phase === "error" && !UBER_SIGN_IN_ERRORS.some(reason => reason === setup.code);
   return (
     <div className="space-y-3 text-sm leading-relaxed text-ink-2 [overflow-wrap:anywhere]">
       {status.connected ? (

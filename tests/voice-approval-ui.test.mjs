@@ -281,16 +281,27 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
   assert.equal(useApp.getState().voiceFor, chatId);
 
   // Web permission choices are shared by chat and the voice screen. Only an approval button persists a choice.
-  const displayedHash = createHash("sha256").update(card.details).digest("hex");
-  const domain = { ...card, verifyDisplayedRequest: true, id: "domain", app: "web", canAlways: true, partial: false,
-    webPermission: { kind: "page", value: "page-hash" },
-    webPermissionAlternatives: [{ kind: "domain", value: "https://docs.example" }] };
-  const searches = { ...domain, id: "searches", webPermission: { kind: "query", value: "query-hash" },
-    webPermissionAlternatives: [{ kind: "searches" }] };
+  const sha = value => createHash("sha256").update(value).digest("hex");
+  const site = "https://docs.example.test:8443";
+  const url = site + "/private-report?edition=morning";
+  const web = { type: "approval", status: "pending", kind: "send", app: "web", verifyDisplayedRequest: true, canAlways: true };
+  const primary = { kind: "page", value: sha(url) };
+  const alternatives = [{ kind: "domain", value: site }];
+  const domain = { ...web, id: "domain", title: "Open this page?", fields: [{ label: "URL", value: url }],
+    details: JSON.stringify({ method: "GET", url }), remember: { kind: "web-scope", primary, alternatives } };
+  const page = { ...domain, id: "page", remember: { ...domain.remember, alternatives: [] } };
+  // Older cards carry the two scopes separately.
+  const searches = { ...web, id: "searches", title: "Search?", fields: [{ label: "Query", value: "weather" }],
+    details: JSON.stringify({ query: "weather", requests: [{ method: "GET", url: "https://search.example.test/?q=weather" }] }),
+    webPermission: { kind: "query", value: sha("weather") }, webPermissionAlternatives: [{ kind: "searches" }] };
+  const webClicks = [[domain, "domain"], [{ ...domain, id: "exact-page" }, "page"],
+    [searches, "searches"], [{ ...searches, id: "exact-query" }, "query"]];
   const radio = (scope) => document.querySelector(`[role=radio][value="${scope}"]`);
   const trustWeb = { ...card, verifyDisplayedRequest: true, id: "trust-web", app: "web", canAlways: true, partial: false,
     disclosureTrustTarget: { kind: "web", connector: "web_fetch", label: "Read web page" } };
-  for (const [part, kind] of [[domain, "domain"], [searches, "searches"], [trustWeb, "trust"]]) {
+  for (const [part, kind, spokenOnly] of [...webClicks, [page, "page"], [{ ...page, id: "spoken-page" }, "page", true],
+    [{ ...domain, id: "spoken-domain" }, "domain", true], [{ ...searches, id: "spoken-searches" }, "searches", true], [trustWeb, "trust"]]) {
+    const displayedHash = sha(part.details);
     await act(async () => display(part));
     await waitFor(listening);
     const payloadRegion = dialog().querySelector("[role=region]");
@@ -305,11 +316,17 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
       assert.deepEqual(decisions.at(-1), { id: chatId, partId: part.id, displayedHash, decision: "approve", always: true, via: "click" });
     } else {
       const targetRadio = radio(kind);
+      if (part.remember?.alternatives.length) {
+        assert.ok(radio("domain").textContent.includes(site));
+        assert.ok(!radio("domain").textContent.includes("private-report"));
+        assert.ok(radio("page"));
+        assert.ok(!spoken.at(-1).includes(site));
+      }
       assert.equal(payloadRegion.contains(targetRadio), false, "Web permission choices must stay pinned outside the scrolled payload");
       assert.equal(radio("once").getAttribute("aria-checked"), "true");
       await act(async () => targetRadio.click());
       assert.equal(targetRadio.getAttribute("aria-checked"), "true");
-      if (kind === "domain") {
+      if (!spokenOnly) {
         await act(async () => delay(710)); // A deliberate new button decision in the same voice view.
         await act(async () => button("Sim").click());
         await waitFor(() => decisions.at(-1)?.partId === part.id);
@@ -319,8 +336,8 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
         assert.deepEqual(decisions.at(-1), { id: chatId, partId: part.id, displayedHash, decision: "approve", via: "voice" });
       }
     }
-    await act(async () => display(part, "Concluído " + kind + "."));
-    await waitFor(() => spoken.includes("Concluído " + kind + "."));
+    await act(async () => display(part, "Concluído " + part.id + "."));
+    await waitFor(() => spoken.includes("Concluído " + part.id + "."));
   }
   for (const [locale, request, word, final] of [
     ["en", "Schedule a daily reading", "Yes", "I created the daily reading task."],
@@ -842,13 +859,14 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
   await act(async () => button("Não").click());
   await waitFor(() => screenDecisions.length === beforeClaim + 1);
   const { ApprovalCard } = await import("../src/features/chat/Parts.tsx");
-  for (const [part, kind] of [[domain, "domain"], [searches, "searches"]]) {
+  for (const [part, kind] of webClicks) {
+    const displayedHash = sha(part.details);
     await act(async () => root.render(createElement(ApprovalCard, { key: part.id, part, chatId })));
     assert.equal(radio("once").getAttribute("aria-checked"), "true");
     await act(async () => radio(kind).click());
     const primary = document.querySelector("footer button.btn-primary");
     assert.ok(primary);
-    if (kind === "searches") {
+    if (part !== domain) {
       const count = decisions.length;
       await act(async () => primary.click());
       assert.equal(decisions.length, count, "a double click must not authorize the replacement card");

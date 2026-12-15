@@ -1,7 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
-import { CONSENT_REGISTRY, DISCLOSURE_TRUST_OWNERS, PLUGIN_READ_POLICIES } from "../shared/consent-registry.ts";
+import type { SourceFile } from "typescript/unstable/ast";
+import { API } from "typescript/unstable/sync";
+import { CONSENT_REGISTRY, DISCLOSURE_TRUST_OWNERS, LOOKUP_DISCLOSURE_PLUGINS, PLUGIN_READ_POLICIES } from "../shared/consent-registry.ts";
 import { checkNoPiiInRepo } from "./pii-guard.mjs";
+import { mountedLookupDisclosures } from "./read-consent-check.ts";
 
 export { checkNoPiiInRepo };
 
@@ -65,11 +68,31 @@ function collectDeclaredApiRoutes(rootDir: string): Set<string> {
   return mounted;
 }
 
+// The full invariant pass already has these ASTs. Standalone checks use the
+// same route inspection against the requested checkout or mutation fixture.
+function lookupMounts(rootDir: string) {
+  const config = path.resolve(rootDir, "tsconfig.server.json");
+  const core = "server/core/plugins.ts";
+  if (!fs.existsSync(config) || !fs.existsSync(path.join(rootDir, core))) return [];
+  const api = new API();
+  try {
+    const project = api.updateSnapshot({ openProjects: [config] }).getProject(config);
+    const files = new Map<string, SourceFile>();
+    for (const file of [core, ...LOOKUP_DISCLOSURE_PLUGINS.map(id => "plugins/" + id + "/server.ts")]) {
+      const sf = project?.program.getSourceFile(path.resolve(rootDir, file));
+      if (sf) files.set(file, sf);
+    }
+    return mountedLookupDisclosures(files);
+  } finally {
+    api.close();
+  }
+}
+
 /**
  * Verifies every `revokeEndpoint` declared in `CONSENT_REGISTRY` and `DISCLOSURE_TRUST_OWNERS`
  * has a matching declaration. The composed router is checked in the consent route test.
  */
-export function checkConsentRegistryRevokeEndpoints(rootDir: string): OpenSourceViolation[] {
+export function checkConsentRegistryRevokeEndpoints(rootDir: string, lookupIds?: readonly string[]): OpenSourceViolation[] {
   const violations: OpenSourceViolation[] = [];
   if (
     !fs.existsSync(path.join(rootDir, "shared/consent-registry.ts")) ||
@@ -79,6 +102,15 @@ export function checkConsentRegistryRevokeEndpoints(rootDir: string): OpenSource
   }
 
   const declared = collectDeclaredApiRoutes(rootDir);
+  const mounted = new Set(lookupIds ?? lookupMounts(rootDir));
+  for (const id of LOOKUP_DISCLOSURE_PLUGINS) {
+    const endpoint = "DELETE /api/plugins/" + id + "/disclosure";
+    if (declared.delete(endpoint)) {
+      violations.push({ rule: "consent-registry-coherence", file: "plugins/" + id + "/server.ts",
+        message: "Do not shadow the shared lookup disclosure revocation route " + endpoint + "." });
+    }
+    if (mounted.has(id)) declared.add(endpoint);
+  }
 
   const entries: Array<[string, string]> = [
     ...Object.entries(CONSENT_REGISTRY).map(([k, v]): [string, string] => [`CONSENT_REGISTRY.${k}`, v.revokeEndpoint]),
@@ -383,10 +415,10 @@ export function checkInstallerAndWorkflowInvariants(rootDir: string): OpenSource
   return violations;
 }
 
-export function runOpenSourceInvariants(rootDir: string): OpenSourceViolation[] {
+export function runOpenSourceInvariants(rootDir: string, lookupIds?: readonly string[]): OpenSourceViolation[] {
   return [
     ...checkNoPiiInRepo(rootDir),
-    ...checkConsentRegistryRevokeEndpoints(rootDir),
+    ...checkConsentRegistryRevokeEndpoints(rootDir, lookupIds),
     ...checkDesktopAndModelInvariants(rootDir),
     ...checkInstallerAndWorkflowInvariants(rootDir),
   ];

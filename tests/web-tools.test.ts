@@ -1,8 +1,12 @@
-import { redirectGateway, webContext } from "./helpers/web-redirect.ts";
+import { redirectGateway, webContext, webGateway } from "./helpers/web-redirect.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { _setBrokerClientForTest, type BrokerClient } from "../server/broker/client.ts";
 import { LOCKED_DOWN } from "../server/broker/claude-invocation.ts";
+import { WebApprovals } from "../server/egress/approval.ts";
+import { webAction } from "../server/egress/request.ts";
 import { assertSafePublicUrlWithPin, isPrivateOrReservedIp } from "../server/security/ssrf.ts";
+import { sha256Hex } from "./helpers/signed-request.ts";
 import {
   extractPageText,
   isBotChallenge,
@@ -11,6 +15,99 @@ import {
 } from "../server/tools/web.ts";
 
 describe("built-in web search/fetch security & Claude Code lockdown", () => {
+  const fetchPage = async (body: string, status = 200, scheduled = false) => {
+    const url = "https://events.example/2026AnnualMeeting";
+    const gw = webGateway({ status, location: null, contentType: "text/html", bodyBase64: Buffer.from(body).toString("base64") });
+    try {
+      const result = await WEB_TOOLS.find(t => t.name === "web_fetch")!.run({ url }, { ...webContext, scheduled });
+      assert.deepEqual(gw.urls, [url]);
+      return result;
+    } finally { gw.close(); }
+  };
+
+  it("reads event facts from public JSON-LD when a JavaScript page has only a title", async () => {
+    const data = { "@context": "https://schema.org", "@type": "BusinessEvent", name: "Annual Meeting",
+      startDate: "2026-09-18T12:00:00Z", location: { name: "Conference hall", address: { addressLocality: "Example City" } },
+      performer: [{ name: "Example Speaker", private: "internal value" }], hidden: "unrelated value" };
+    const markup = '<script type="application/ld+json">' + JSON.stringify(data) + '</script>';
+    const result = await fetchPage("<html><head><title>Annual Meeting</title>" + markup +
+      "<script>doNotRun()</script></head><body><div></div></body></html>");
+    assert.ok(!result.isError);
+    assert.match(result.text, /external information/);
+    for (const fact of ["2026-09-18", "Conference hall", "Example City", "Example Speaker"]) assert.ok(result.text.includes(fact), fact);
+    assert.doesNotMatch(result.text, /doNotRun|internal value|unrelated value/);
+    const visible = await fetchPage(markup + "<main>Visible page content</main>");
+    assert.match(visible.text, /Visible page content/);
+    assert.doesNotMatch(visible.text, /Conference hall/);
+  });
+
+  it("reports unusable responses and never recommends interactive browsing for unattended runs", async () => {
+    const shell = '<script type="application/ld+json">{incomplete</script><script>hidden()</script>';
+    const empty = await fetchPage(shell);
+    assert.ok(empty.isError);
+    assert.match(empty.text, /JavaScript/);
+    assert.doesNotMatch(empty.text, /hidden|incomplete/);
+    const unattended = await fetchPage(shell, 200, true);
+    assert.ok(unattended.isError);
+    assert.doesNotMatch(unattended.text, /browser_open|Hosted Browser/);
+    const denied = await fetchPage("untrusted diagnostic", 403);
+    assert.ok(denied.isError);
+    assert.match(denied.text, /HTTP 403/);
+    assert.doesNotMatch(denied.text, /untrusted diagnostic/);
+    assert.doesNotMatch(denied.text, /web_search/);
+  });
+
+  it("sends the approved caret query once and treats HTTP 404 as a missing source", async () => {
+    const url = "https://quotes.example/q/l/?s=^fixture&i=d";
+    const approvals = new WebApprovals();
+    const permit = approvals.stage(webContext.chatId, webAction("web_fetch", { url }));
+    const request = JSON.parse(permit.details);
+    assert.equal(request.method, "GET");
+    assert.equal(request.url, url);
+    const raw = JSON.stringify({ partId: permit.id, decision: "approve", via: "click", displayedHash: sha256Hex(permit.details) });
+    const decision = approvals.observeDecisionOutcome("/api/chats/" + webContext.chatId + "/decisions", sha256Hex(raw), raw);
+    assert.ok(decision);
+    decision.commit();
+
+    const sent: string[] = [];
+    const previous = _setBrokerClientForTest({ call: async (method: string, params: { id: string; chat: string; url: string }) => {
+      sent.push(params.url);
+      assert.equal(method, "web.send");
+      assert.deepEqual(approvals.consume(params.id, params.chat, params.url).request, request);
+      return { status: 404, location: null, contentType: "text/html",
+        bodyBase64: Buffer.from("Untrusted error. Visit https://replacement.example/").toString("base64") };
+    } } as BrokerClient);
+    try {
+      const result = await WEB_TOOLS.find(t => t.name === "web_fetch")!.run({ url }, { ...webContext, egressPermit: permit.id });
+      assert.deepEqual(sent, [url]);
+      assert.equal(result.isError, true);
+      assert.equal(result.summary, "HTTP 404");
+      assert.match(result.text, /HTTP 404/);
+      assert.match(result.text, /do not retry/i);
+      assert.match(result.text, /web_search.*web_fetch/);
+      assert.doesNotMatch(result.text, /untrusted error|replacement|browser|\^fixture/i);
+      assert.throws(() => approvals.consume(permit.id, webContext.chatId, url), /fresh web consent/);
+    } finally { _setBrokerClientForTest(previous); }
+  });
+
+  it("reports a browser verification page without discarding ordinary pages that mention verification", async () => {
+    const message = "This site requires JavaScript to verify your browser.";
+    const challenge = `<title>Browser check</title><p>${message}</p><script>hidden()</script>`;
+    const interactive = await fetchPage(challenge);
+    assert.equal(interactive.isError, true);
+    assert.match(interactive.text, /verification/i);
+    assert.match(interactive.text, /browser_open/);
+    assert.doesNotMatch(interactive.text, /hidden|Browser check/);
+    const unattended = await fetchPage(challenge, 200, true);
+    assert.equal(unattended.isError, true);
+    assert.doesNotMatch(unattended.text, /browser_open|Hosted Browser/);
+    const waiting = await fetchPage("<p>Please wait while we verify your browser. You will be forwarded automatically.</p>");
+    assert.equal(waiting.isError, true);
+    const article = await fetchPage(`<p>${message}</p><article>How to read a verification notice</article><div class="g-recaptcha"></div>`);
+    assert.ok(!article.isError);
+    assert.match(article.text, /How to read a verification notice/);
+  });
+
   it("blocks every private, loopback, link-local, metadata, and special-purpose IPv6 address", () => {
     for (const ip of [
       "127.0.0.1",

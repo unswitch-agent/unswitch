@@ -46,6 +46,44 @@ it("refuses even same-size replacements for the pinned CLI before launch", async
 
 const confinedHost = { skip: process.platform === "win32" ? "Requires OS process sandbox (macOS Seatbelt or Linux bwrap)" : false };
 
+it("verifies the rider without contacting the optional trip-count service", confinedHost, async t => {
+  const dataDir = mkdtempSync(join(tmpdir(), "unswitch-uber-enroll-"));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const profile = "unswitch";
+  const cookie = { name: "fixture", value: "synthetic", domain: "riders.uber.com", path: "/", expires: -1,
+    secure: true, httpOnly: true, sameSite: "Lax" as const };
+  const login = sealUberSession([cookie]);
+  const user = { uuid: "fixture_rider", firstName: "Alex", lastName: "Example" };
+  const run = async (response: Response, session = login) => {
+    const requests: string[] = [];
+    const result = await runUberCli({
+      bundle, dataDir, profile, ...session, signal: t.signal, op: "me", args: {},
+      send: async (url, init) => {
+        requests.push(JSON.parse(String(init?.body)).operationName);
+        assert.equal(String(url), "https://riders.uber.com/graphql");
+        assert.equal(new Headers(init?.headers).get("cookie"), "fixture=synthetic");
+        return response;
+      },
+    });
+    assert.deepEqual(requests, ["CurrentUserRidersWeb"]);
+    return parseUberReply(profile, "me", result.envelope);
+  };
+  const data = { currentUser: user };
+  assert.deepEqual(await run(Response.json({ data })), { uuid: user.uuid, name: "Alex Example" });
+  for (const [response, code] of [
+    [Response.json({ data }, { status: 403 }), "auth"],
+    [Response.json({ errors: [{ extensions: { code: "unauthenticated" } }] }), "auth"],
+    [Response.json({ data, errors: [{ message: "incomplete" }] }), "failed"],
+    [Response.json({ data: { currentUser: null } }), "failed"],
+    [Response.json({ data: { currentUser: { ...user, uuid: "" } } }), "failed"],
+    [Response.json({ data }, { status: 503 }), "network"],
+  ] as const) {
+    await assert.rejects(run(response), { code });
+  }
+  const noRider = sealUberSession([{ ...cookie, domain: "m.uber.com" }]);
+  await assert.rejects(run(Response.json({ data }), noRider), { code: "blocked" });
+});
+
 it("runs the pinned CLI in isolation from account verification through approved ride and cancellation", confinedHost, async t => {
   const dataDir = mkdtempSync(join(tmpdir(), "unswitch-uber-cli-"));
   t.after(() => rmSync(dataDir, { recursive: true, force: true }));
@@ -64,7 +102,6 @@ it("runs the pinned CLI in isolation from account verification through approved 
         paymentProfiles: [{ uuid: "payment_fixture", displayable: { displayName: "Example payment" }, tokenType: "fixture" }],
       },
     },
-    RiderCompletedTripsCount: { riderCompletedTripsCount: 2 },
     SavedPlaces: { savedPlaces: [{ ...pickup, savedPlacesMeta: { label: args.from } }] },
     PudoLocationSearch: { pudoLocationSearch: [dropoff] },
     Products: {
@@ -109,6 +146,7 @@ it("runs the pinned CLI in isolation from account verification through approved 
     return { result: parseUberReply(profile, op, output.envelope), pending: output.pending };
   }
   assert.equal((await invoke("me")).result.uuid, me.uuid);
+  assert.deepEqual(calls, ["CurrentUserRidersWeb"]);
   const fares = await invoke("estimate", { from: args.from, to: args.to });
   assert.equal(fares.result.options[0]?.amount, 21.1);
   const preview = await invoke("preview", { ...args, maxFare: 25 });

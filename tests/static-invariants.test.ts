@@ -6,6 +6,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { runStaticInvariants } from "../scripts/check-invariants.ts";
 import { checkConsentRegistryRevokeEndpoints } from "../scripts/open-source-invariants.ts";
+import { DISCLOSURE_TRUST_OWNERS, LOOKUP_DISCLOSURE_PLUGINS, isLookupDisclosurePlugin } from "../shared/consent-registry.ts";
 import {
   checkForbiddenFilePath,
   scanCommitMessages,
@@ -423,6 +424,77 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
     assert.deepEqual(lines(connector, "approval-onetime-reason"), [7]);
   });
 
+  it("rejects fabricated lookup reviews, borrowed one-time exceptions and a discarded final consent decision", t => {
+    const dir = setupFixtureRepo({
+      "plugins/fixture/server.ts": [
+        'const reason = "read-disclosure" as const;',
+        'const oneOff = { kind: "read", reason, noAlways: true, oneTimeReason: "read-disclosure" };',
+        'const fake = { kind: "send", ["reason"]: "read-disclosure" };',
+        'const stripped = { ...review.request, noAlways: true, oneTimeReason: "ungrantable-action" };',
+        'const fallback = { ...request, noAlways: skip, ...(skip ? { oneTimeReason: "unverified-tool" } : {}) };',
+        'const fakeHealth = { kind: "share", healthReadTarget: target };',
+        'request.noAlways = true;',
+        'request["oneTimeReason"] ??= "unverified-scope";',
+        'delete request.disclosureTrustTarget;',
+        'request.reason = reason;',
+      ].join("\n"),
+      "plugins/fixture/override.mjs": 'export const hide = request => ({ ...request, noAlways: true });',
+      "server/connectors/rogue.ts": [
+        'import { buildReadDisclosure as raw } from "./review-card.ts";',
+        'const lookup = raw(opts, "en");',
+        'const tag = { reason: ok ? "unverified-tool" : "read-disclosure" };',
+        'const suppressed = { ...lookup, ["noAlways"]: true, oneTimeReason: "high-risk-disclosure" };',
+        'const hidden = { kind: ok ? "write" : "read", ...fields };',
+      ].join("\n"),
+      "server/connectors/composio/index.ts": 'const other = { kind: "read", reason: "read-disclosure", noAlways: true, oneTimeReason: "unverified-tool" };',
+      "server/connectors/direct/store.ts": 'const unfair = { ...request, noAlways: true, oneTimeReason: "unverified-tool" };',
+      "server/engine/session.ts": [
+        'import { resolveCardConsent as resolve } from "../../shared/consent-registry.ts";',
+        'class RunSession { ask() { const ignored = resolve(request); const card = { type: "approval", ...arbitrary }; } }',
+      ].join("\n"),
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const hits = runStaticInvariants({ rootDir: dir, requireGitTracked: false }).violations.filter(v => v.rule === "read-consent-contract");
+    const lines = (file: string, message: string) => hits.filter(v => v.file === file && v.message.includes(message)).map(v => v.line);
+    assert.deepEqual(lines("plugins/fixture/server.ts", "read-disclosure"), [2, 3]);
+    assert.deepEqual(lines("plugins/fixture/server.ts", "one-time exception"), [2, 4, 5, 5]);
+    assert.deepEqual(lines("plugins/fixture/server.ts", "one-off account read"), [2, 6]);
+    assert.deepEqual(lines("plugins/fixture/server.ts", "mutate consent"), [7, 8, 9, 10]);
+    assert.equal(lines("plugins/fixture/override.mjs", "TypeScript module").length, 1);
+    assert.equal(lines("server/connectors/rogue.ts", "buildReadDisclosure").length, 1);
+    assert.deepEqual(lines("server/connectors/rogue.ts", "read-disclosure"), [3]);
+    assert.deepEqual(lines("server/connectors/rogue.ts", "one-time exception"), [4]);
+    assert.deepEqual(lines("server/connectors/rogue.ts", "one-off account read"), [5]);
+    assert.deepEqual(lines("server/connectors/composio/index.ts", "read-disclosure"), [1]);
+    assert.deepEqual(lines("server/connectors/direct/store.ts", "one-time exception"), [1]);
+    assert.equal(lines("server/engine/session.ts", "resolveCardConsent").length, 1);
+  });
+
+  it("checks each external reader against the scanned lookup registry, capability and its own revoke route", t => {
+    const dir = setupFixtureRepo({
+      "shared/capabilities.ts": [
+        'export const PLUGIN_IDS = ["signal", "openbudget", "garmin", "oura", "music"] as const;',
+        'export const PLUGIN_CAPABILITY_META = { signal: { externalDestination: false }, openbudget: { externalDestination: true },',
+        '  garmin: { externalDestination: true }, oura: { externalDestination: true }, music: { externalDestination: false } };',
+      ].join("\n"),
+      "shared/consent-registry.ts": [
+        'export const PLUGIN_READ_POLICIES = { signal: ["readPolicy"], openbudget: ["readPolicy", "investmentReadPolicy"] };',
+        'export const LOOKUP_DISCLOSURE_PLUGINS = ["signal", "garmin", "garmin", "oura", "music", "stale"] as const;',
+        'export const DISCLOSURE_TRUST_OWNERS = { plugin: { revokeEndpoints: {',
+        '  signal: ["DELETE", "/plugins/signal/disclosure"], openbudget: ["DELETE", "/plugins/signal/disclosure"],',
+        '  garmin: ["POST", "/plugins/garmin/disclosure"] } } } as const;',
+      ].join("\n"),
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const hits = runStaticInvariants({ rootDir: dir, requireGitTracked: false }).violations.filter(v => v.rule === "read-consent-contract");
+    const messages = hits.map(v => v.message).join("\n");
+    for (const id of ["garmin", "music", "stale"]) assert.match(messages, new RegExp("LOOKUP_DISCLOSURE_PLUGINS.*Check " + id));
+    assert.match(messages, /Register openbudget in LOOKUP_DISCLOSURE_PLUGINS/);
+    assert.match(messages, /externalDestination for signal/);
+    for (const id of ["garmin", "oura", "openbudget"]) assert.ok(messages.includes("DELETE disclosure revocation route for " + id));
+    assert.ok(!messages.includes("DELETE disclosure revocation route for signal"));
+  });
+
   it("rejects private read cards and bypasses in every plugin family, even when a planner import or a sibling tool is valid", t => {
     const tool = (fields: string, name = "fixture") => `{ name: "${name}", parameters: {}, running: () => "", run() {}, ${fields} }`;
     const dir = setupFixtureRepo({
@@ -533,6 +605,82 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
     assert.ok(hits.some(v => v.file === "server/connectors/direct/mail.ts"));
     assert.ok(hits.some(v => v.file === "server/tools/rogue.ts"));
     assert.ok(hits.some(v => v.file === "server/tools/web.ts"));
+  });
+
+  it("checks both scopes on every web review and outbound card, including when an unused correct factory exists", t => {
+    const file = "server/tools/web.ts";
+    const dir = setupFixtureRepo({ [file]: "" });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const check = (tool: string, factory: string, review = "factory(input)", outbound = "factory(input)") => {
+      fs.writeFileSync(path.join(dir, file), [
+        'import { exactWebPermission as exact } from "../security/web-policy-ops.ts";',
+        'function factory(input) { const origin = { kind: "domain", value: input.origin };',
+        '  return { kind: "send", app: "web", ' + factory + ' }; }',
+        'const spec = { name: "' + tool + '", app: "web", scheduledConnector: "' + tool + '",',
+        '  parameters: {}, running: () => "", run() {},',
+        '  review(input) { if (evaluateRuntimeWebAction(input)) return { outcome: "allow" };',
+        '    return { outcome: "ask", request: ' + review + ' }; },',
+        '  outboundDisclosure: input => ({ card: ' + outbound + ' }) };',
+      ].join("\n"));
+      return runStaticInvariants({ rootDir: dir, requireGitTracked: false }).violations
+        .filter(v => v.rule === "read-consent-contract" && v.file === file);
+    };
+    for (const [tool, exact, wider] of [
+      ["web_fetch", 'webPermission: exact("page", input.href)', "webPermissionAlternatives: [origin]"],
+      ["web_search", 'webPermission: exact("query", input)', 'webPermissionAlternatives: [{ kind: "searches" }]'],
+    ] as const) {
+      const complete = exact + ", " + wider;
+      assert.deepEqual(check(tool, complete), []);
+      for (const invalid of [exact, wider, "", exact + ", webPermissionAlternatives: []",
+        exact + ', webPermissionAlternatives: [{ kind: "domain", value: unrelated.origin }]',
+        complete + ", ...patch", complete.replace("exact(", "unverified(")]) {
+        assert.ok(check(tool, invalid).some(v => v.message.includes(tool + " must offer both")), tool + " " + invalid);
+      }
+      const bypass = '{ ...factory(input), webPermission: undefined }';
+      for (const hits of [check(tool, complete, bypass), check(tool, complete, undefined, bypass)]) {
+        assert.ok(hits.some(v => v.message.includes(tool + " must offer both")), tool);
+      }
+    }
+  });
+
+  it("rejects scope stripping from plugins, connectors and unguarded central patches", t => {
+    const dir = setupFixtureRepo({
+      "plugins/fixture/server.ts": [
+        'const patch = { ...card, webPermission: undefined };',
+        'const partial = { ...card, ["webPermissionAlternatives"]: [] };',
+        'const key = "webPermission" as const;',
+        'const computed = { ...card, [key]: undefined };',
+        'delete card[key];',
+        'card.webPermissionAlternatives.length = 0;',
+        'card.webPermissionAlternatives.splice(0);',
+      ].join("\n"),
+      "server/connectors/mock.ts": [
+        'card.webPermission = undefined;',
+        'delete card["webPermissionAlternatives"];',
+        'const missing = { ...card, webPermissionAlternatives: [] };',
+        'card["webPermissionAlternatives"]?.pop();',
+      ].join("\n"),
+      "server/disclosure/policy.ts": [
+        'function applyDisclosureReview() {',
+        '  const destination = request.webPermissionAlternatives?.find(p => p.kind === staged.destinationOnly);',
+        '  return { ...request, webPermission: destination, webPermissionAlternatives: [] };',
+        '}',
+        'function buildDisclosedRequest() { return { webPermission: undefined, webPermissionAlternatives: undefined }; }',
+      ].join("\n"),
+      "server/engine/session.ts": [
+        'const webTrustEffect = !wasAllowedByScope && !staged?.verifiedRead ? { card: { ...card, webPermission: undefined, webPermissionAlternatives: undefined,',
+        '  disclosureTrustTarget: { kind: "web" } } } : effect;',
+      ].join("\n"),
+      "shared/types/settings.ts": 'export const BUILT_IN_CONNECTORS = { web_fetch: ["page"], web_search: ["searches"] } as const;',
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const hits = runStaticInvariants({ rootDir: dir, requireGitTracked: false }).violations.filter(v => v.rule === "read-consent-contract");
+    const lines = (file: string) => hits.filter(v => v.file === file && v.message.includes("web scope choices")).map(v => v.line);
+    assert.deepEqual(lines("plugins/fixture/server.ts"), [1, 2, 4, 5, 6, 7]);
+    assert.deepEqual(lines("server/connectors/mock.ts"), [1, 2, 3, 4]);
+    assert.deepEqual(lines("server/disclosure/policy.ts"), [3, 5]);
+    assert.deepEqual(lines("server/engine/session.ts"), [1]);
+    assert.equal(hits.filter(v => v.message.includes("both exact and wider web scopes")).length, 2);
   });
 
   it("enforces no-raw-other-source-equality so account-qualified Other-app destinations cannot break trust resolution", (t) => {
@@ -736,17 +884,43 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
   });
 
   it("rejects missing or wrong-method plugin revocations even when sibling disclosure routes exist", t => {
+    const core = "server/core/plugins.ts";
+    const mount = [
+      'import { isLookupDisclosurePlugin } from "../../shared/consent-registry.ts";',
+      'export function mountPluginRoutes(app) {',
+      '  const prefix = `/api/plugins/${id}`;',
+      '  if (isLookupDisclosurePlugin(id)) {',
+      '    app.delete(prefix + "/disclosure", c => { setLookupDisclosure(LOCAL_USER, id); });',
+      '  }',
+      '}',
+    ].join("\n");
+    const plugin = 'export const fixture = { manifest: {}, routes: () => router };';
+    const routes = Object.entries(DISCLOSURE_TRUST_OWNERS.plugin.revokeEndpoints).map(([id, [, endpoint]]) =>
+      ["plugins/" + id + "/server.ts", isLookupDisclosurePlugin(id) ? plugin :
+        'router.delete("' + endpoint.slice(("/plugins/" + id).length) + '", revoke);']);
     const dir = setupFixtureRepo({
       "shared/consent-registry.ts": "",
       "server/routes/index.ts": "",
-      "plugins/podcast/server.ts": 'router.delete("/voice/disclosure", revoke);',
+      [core]: mount,
+      ...Object.fromEntries(routes),
       "plugins/music/server.ts": 'router.post("/disclosure", update);',
-      "plugins/standup/server.ts": 'router.delete("/disclosure", revoke);',
+      "plugins/openbudget/server.ts": 'router.patch("/permissions", update);',
     });
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-    const problems = checkConsentRegistryRevokeEndpoints(dir).filter(v => v.message.includes("DISCLOSURE_TRUST_OWNERS.plugin"));
-    assert.equal(problems.length, 1);
-    assert.match(problems[0]!.message, /DELETE \/api\/plugins\/music\/disclosure/);
+    const missing = () => checkConsentRegistryRevokeEndpoints(dir).filter(v => v.message.includes("DISCLOSURE_TRUST_OWNERS.plugin"));
+    const problems = missing();
+    assert.equal(problems.length, 2);
+    for (const id of ["music", "openbudget"]) assert.ok(problems.some(p => p.message.includes("DELETE /api/plugins/" + id + "/disclosure")));
+    fs.writeFileSync(path.join(dir, "plugins/openbudget/server.ts"), plugin);
+    assert.equal(missing().length, 1);
+    for (const broken of [mount.replace("app.delete", "app.post"), mount.replace("if (isLookup", "if (!isLookup"),
+      mount.replace("LOCAL_USER, id", "LOCAL_USER, id, target"), mount.replace('"/disclosure"', '"/other"')]) {
+      fs.writeFileSync(path.join(dir, core), broken);
+      assert.equal(missing().length, 1 + LOOKUP_DISCLOSURE_PLUGINS.length, broken);
+    }
+    fs.writeFileSync(path.join(dir, core), mount);
+    fs.writeFileSync(path.join(dir, "plugins/openbudget/server.ts"), plugin + '\nrouter.delete("/disclosure", noop);');
+    assert.ok(checkConsentRegistryRevokeEndpoints(dir).some(v => v.message.includes("shadow") && v.file === "plugins/openbudget/server.ts"));
   });
 
   it("enforces broker->plugins boundary, CLI empty-catch/network guards, desktop redaction fail-closed, and installer/workflow security", (t) => {

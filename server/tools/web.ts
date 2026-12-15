@@ -1,4 +1,5 @@
 import { translator } from "../../shared/messages.ts";
+import { asRecord } from "../../shared/record.ts";
 import { jsonDetails } from "../../shared/review-json.ts";
 import { getBrokerClient } from "../broker/client.ts";
 import type { WebReply } from "../egress/dispatch.ts";
@@ -21,6 +22,45 @@ const MAX_TEXT_CHARS = 14_000;
 
 /** Extracts readable plain text and title from an HTML document. */
 export const extractPageText = htmlText;
+
+/** Some event sites publish their details as JSON-LD but render the body
+ * only with JavaScript. Read public fields as untrusted text. Never execute
+ * scripts, resolve contexts or fetch nested links. Keep this out of mail. */
+function eventMetadata(html: string): string {
+  if (!html.includes("application/ld+json")) return "";
+  let json: string | undefined;
+  let result = "";
+  const field = (value: unknown) => typeof value === "string" ? value.trim().slice(0, 2000) || undefined : undefined;
+  const names = (value: unknown) => (Array.isArray(value) ? value : [value]).slice(0, 32)
+    .map(item => field(asRecord(item)?.name ?? item)).filter(Boolean).join(", ") || undefined;
+  new Parser({
+    onopentag(tag, attrs) {
+      if (!result && tag === "script" && attrs.type === "application/ld+json" && !attrs.src) json = "";
+    },
+    ontext(text) {
+      if (json !== undefined) json = json.length + text.length <= 65_536 ? json + text : undefined;
+    },
+    onclosetag(tag) {
+      if (tag !== "script" || json === undefined) return;
+      const raw = json;
+      json = undefined;
+      let event;
+      try { event = asRecord(JSON.parse(raw)); } catch { return; }
+      if (!event || !/^https?:\/\/schema\.org\/?$/.test(field(event["@context"]) ?? "") ||
+          !/^[A-Za-z]*Event$/.test(field(event["@type"]) ?? "") || !field(event.name) || !field(event.startDate)) return;
+      const address = asRecord(event.location)?.address;
+      const parts = asRecord(address);
+      result = "Published event metadata only\n" + JSON.stringify({
+        name: field(event.name), startDate: field(event.startDate), endDate: field(event.endDate),
+        description: field(event.description), status: field(event.eventStatus), organizer: names(event.organizer),
+        location: names(event.location), address: field(address) ?? (parts && [
+          parts.streetAddress, parts.addressLocality, parts.addressRegion, parts.postalCode, parts.addressCountry,
+        ].map(field).filter(Boolean).join(", ")), performers: names(event.performer),
+      });
+    },
+  }).end(html);
+  return result;
+}
 
 export interface SearchHit {
   title: string;
@@ -46,6 +86,17 @@ function unwrapDdgHref(rawHref: string): string {
 /** Detects if a search provider returned an anti-bot or CAPTCHA challenge page. */
 export function isBotChallenge(html: string): boolean {
   return /anomaly-modal|cc=botnet|select all squares|verify you are human|g-recaptcha|cf-turnstile/i.test(html);
+}
+
+// Match a visible verification notice, not a site's embedded CAPTCHA widget
+// or an article discussing one. A 200 response can still be a waiting page.
+function isBrowserVerification(text: string): boolean {
+  if (text.length > 512) return false;
+  const message = text.replace(/\s+/g, " ")
+    .replace(/ (?:you will be forwarded automatically|please enable javascript(?: and cookies)? to continue)[.!]?$/i, "");
+  return /^this (?:site|website) requires javascript to verify your browser[.!]?$/i.test(message) ||
+    /^(?:please )?wait while we verify your browser[.!]?$/i.test(message) ||
+    /^(?:please )?(?:verify (?:that )?you are human|enable javascript and cookies to continue)[.!]?$/i.test(message);
 }
 
 /** Parses search results from DuckDuckGo's public HTML search page. */
@@ -368,8 +419,13 @@ export const WEB_TOOLS: ToolSpec[] = [
       if (!firstReq) throw new Error("Provide a public HTTP or HTTPS address.");
       const res = await sendWebHop(ctx, firstReq.url, signal);
       if (res.status >= 400) {
+        const missing = res.status === 404 || res.status === 410;
         return {
-          text: wrapUntrusted("web-page", `Fetching ${res.url} returned HTTP ${res.status}.`),
+          isError: true,
+          text: missing
+            ? `The website returned HTTP ${res.status}. The requested page is unavailable.\n` +
+              "Do not retry this URL. If other sources are acceptable, use web_search with public terms to find a working source, then read its exact URL with web_fetch."
+            : `The website returned HTTP ${res.status}. No page content was read.`,
           summary: `HTTP ${res.status}`,
         };
       }
@@ -380,16 +436,24 @@ export const WEB_TOOLS: ToolSpec[] = [
       if (isHtml) {
         const parsed = extractPageText(res.body);
         title = parsed.title;
-        content = parsed.text;
+        content = parsed.text || eventMetadata(res.body);
       } else {
         content = res.body.trim();
       }
 
+      const verification = isBrowserVerification(content);
+      if (!content || verification) {
+        const reason = verification ? "The website requires browser verification before it can show the page."
+          : isHtml ? "This page has no readable text and may require JavaScript." : "The website returned an empty response.";
+        const next = (verification || isHtml) && !ctx.scheduled
+          ? "\nIf available, use Hosted Browser (browser_open) for the same URL." : "";
+        return { isError: true, text: reason + next, summary: reason };
+      }
       const truncated = content.length > MAX_TEXT_CHARS ? `${content.slice(0, MAX_TEXT_CHARS)}\n[Truncated]` : content;
       const header = [`URL: ${res.url}`, ...(title ? [`Title: ${title}`] : [])].join("\n");
 
       return {
-        text: wrapUntrusted("web-page", `${header}\n\n${truncated || "(No readable text found on this page.)"}`),
+        text: wrapUntrusted("web-page", `${header}\n\n${truncated}`),
         summary: `Read ${hostLabel(res.url)}`,
       };
     },

@@ -1,4 +1,5 @@
 import type { ReadPolicy } from "../../shared/types.ts";
+import type { UberSignInError } from "../../shared/uber.ts";
 
 export interface UberStatus {
   connected: boolean;
@@ -10,6 +11,6 @@ export interface UberStatus {
   setup?: {
     phase: "installing" | "ready" | "waiting" | "error";
     percent?: number;
-    code?: "unavailable" | "unsupported" | "auth" | "failed";
+    code?: "unavailable" | "unsupported" | "failed" | UberSignInError;
   };
 }

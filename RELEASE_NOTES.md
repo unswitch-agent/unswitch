@@ -6,7 +6,11 @@
 - Assign a goal by voice, in chat or from **Today → New goal**. Follow progress, review drafts, give direction or pause work. A goal can send to one specified email address or update a specific note when your existing permissions allow it.
 - Choose private desktop alerts on each supported browser. Paired devices share the same read, snooze and dismissal state. Today is available in English, Brazilian Portuguese and Bulgarian.
 - **OpenBudget** adds optional, read-only access to balances and transactions across linked US bank and card accounts. Review its [setup and permissions](plugins/openbudget/README.md) before connecting.
-- **Connections** finds existing Composio accounts before starting sign-in. Refresh an app to check account status, select a healthy account while another needs attention, and distinguish spreadsheet access errors from a disconnected account.
+- **Uber** adds an optional plugin for fare estimates, trip status and explicitly approved on-demand rides, with guided browser sign-in and clearer error recovery. Review its [setup and permissions](plugins/uber/README.md) before connecting.
+- **Visuals & structured response cards (`@unswitch/cards`)** expands the Visuals plugin with change summaries, recommendations, interactive decision forms, editable drafts, progress trackers, cited findings, clause reviews, radial gauges and comparison bars—plus upgraded thinking and tool-activity chrome across chat, voice and Markdown/PDF exports.
+- **Encrypted local storage** protects local app state at rest and reconciles runtime storage safely across restarts, including improved Windows DPAPI reliability.
+- **Connections & privacy hardening** finds existing Composio accounts before starting sign-in, lets you refresh or pick healthy accounts, and extracts published event metadata from JavaScript-only event pages.
+- **Read permissions** now offer one visit, an exact page or the displayed domain for ordinary website reads in private chats. Read filters that may include private data get their own revocable permission for the verified destination. Saved OpenBudget reads cover routine pagination and date ranges.
 
 ## v0.1.3
 

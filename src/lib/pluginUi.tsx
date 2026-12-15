@@ -1,10 +1,12 @@
-import { Button, IconButton } from "@/design/ui";
+import { Button, IconButton, Notice } from "@/design/ui";
 import { OfficeDownloads, OfficePreview, VoiceOffice } from "@/features/chat/OfficeArtifact";
+import { disclosureTrustControlId } from "@/features/connections/consentControls";
 import { SavedFilePreview } from "@/features/files/SavedFilePreview";
+import { DISCLOSURE_TRUST_OWNERS, isLookupDisclosurePlugin, type LookupDisclosurePlugin } from "@shared/consent-registry";
 import { downloadName } from "@shared/connector-files";
 import { Download } from "lucide-react";
-import { downloadFromApi } from "./api";
-import { attempt } from "./store";
+import { apiRequest, downloadFromApi } from "./api";
+import { attempt, useApp } from "./store";
 import { useT } from "./i18n";
 // Frontend plugin UI slot registry.
 // Code-backed plugins (under `plugins/<id>/client.tsx`) register optional settings panels,
@@ -12,7 +14,7 @@ import { useT } from "./i18n";
 // UI components importing any plugin directly.
 
 import type { Artifact, ArtifactKind, ArtifactPart, Attachment } from "@shared/types";
-import type { ComponentType } from "react";
+import { type ComponentType, useState } from "react";
 
 const panels = new Map<string, ComponentType>();
 const onInstallHandlers = new Map<string, () => void>();
@@ -29,10 +31,49 @@ export function notifyPluginInstalled(pluginId: string): void {
   onInstallHandlers.get(pluginId)?.();
 }
 
+/** The server publishes an updated catalog after revocation. Keep showing trust until confirmed. */
+function LookupTrust({ id, name }: { id: LookupDisclosurePlugin; name: string }) {
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const revoke = async () => {
+    if (busy) return;
+    setBusy(true);
+    setFailed(false);
+    try {
+      const [method, path] = DISCLOSURE_TRUST_OWNERS.plugin.revokeEndpoints[id];
+      await apiRequest(method, path);
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section data-consent-control={disclosureTrustControlId("plugin")}
+      className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 py-3.5">
+      <div className="min-w-0 flex-1 basis-56">
+        <h3 className="text-sm font-semibold text-ink">{t("disclosure.sensitiveCheck")}</h3>
+        <p className="mt-1 text-[0.8125rem] leading-relaxed text-ink-2">{t("disclosure.lookupSaved", { name })}</p>
+      </div>
+      <Button size="sm" disabled={busy} loading={busy} onClick={() => void revoke()}>{t("sensitive.revoke")}</Button>
+      {failed && <Notice tone="bad">{t("common.actionFailed")}</Notice>}
+    </section>
+  );
+}
+
 export function PluginSettingsSlot({ pluginId }: { pluginId: string }) {
   const t = useT();
   const Panel = panels.get(pluginId);
-  if (Panel) return <Panel />;
+  const plugin = useApp(s => s.plugins.find(p => p.id === pluginId));
+  if (Panel) return (
+    <div className="min-w-0 [overflow-wrap:anywhere]">
+      {/* OpenBudget has a full Ask/Trust control alongside its two read policies. */}
+      {plugin?.lookupDisclosureTrusted && pluginId !== "openbudget" && isLookupDisclosurePlugin(pluginId) &&
+        <LookupTrust id={pluginId} name={plugin.name} />}
+      <Panel />
+    </div>
+  );
 
   // Reconnecting after an update can deliver new plugin metadata to an older tab.
   return (

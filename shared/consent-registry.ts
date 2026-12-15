@@ -1,6 +1,6 @@
 import type { SensitiveScope } from "./sensitive-changes.ts";
 import type { AppId, HealthProvider, SourceId } from "./types/connections.ts";
-import type { BuiltInConnectorId, ModelDisclosureCategory, WebPermission } from "./types/settings.ts";
+import { BUILT_IN_CONNECTORS, isBuiltInConnector, type BuiltInConnectorId, type ModelDisclosureCategory, type WebPermission } from "./types/settings.ts";
 
 /** Server-supplied target for an on-card "Always trust sending data to <service>" opt-in. */
 export type DisclosureTrustTarget =
@@ -35,6 +35,13 @@ export const PLUGIN_READ_POLICIES = {
 } as const;
 
 export type ReadPolicyPlugin = keyof typeof PLUGIN_READ_POLICIES;
+/** Verified lookup permissions authorize sending read filters only. The
+ * evaluated target must still match the enrollment that received consent. */
+export const LOOKUP_DISCLOSURE_PLUGINS = ["signal", "telegram", "uber", "openbudget", "garmin", "oura"] as const;
+export type LookupDisclosurePlugin = (typeof LOOKUP_DISCLOSURE_PLUGINS)[number];
+export function isLookupDisclosurePlugin(id: string): id is LookupDisclosurePlugin {
+  return LOOKUP_DISCLOSURE_PLUGINS.some(plugin => plugin === id);
+}
 export const CHAT_READ_PLUGINS = ["signal", "telegram", "uber"] as const satisfies readonly ReadPolicyPlugin[];
 export type ChatReadPlugin = (typeof CHAT_READ_PLUGINS)[number];
 export type PluginReadPolicyKey = (typeof PLUGIN_READ_POLICIES)[ReadPolicyPlugin][number];
@@ -112,7 +119,7 @@ export const ONE_TIME_ONLY_REASONS = {
   "custom-http-request": "Arbitrary HTTP requests always require one-time review.",
   "one-time-upload": "Folder-audience cloud uploads require per-upload review.",
   "ungrantable-action": "Action has no reusable standing or sensitive-change grant (e.g. lasting rule, alternate account, or mixed scope).",
-  "read-disclosure": "Default one-time read-disclosure fallback when no destination trust target is known.",
+  "read-disclosure": "The lookup has multiple destinations or no single verified owner.",
   "high-risk-disclosure": "High-risk outbound disclosure without an eligible trust target.",
   "account-read-policy": "Account read approval follows the connector's per-chat or per-request read policy.",
   "unverified-scope": "The account, enrollment or permission scope could not be verified for future use.",
@@ -134,6 +141,86 @@ export function approvalConsent(offer: RememberOffer | undefined, reason: OneTim
   if (offer && !reason && Object.hasOwn(REMEMBER_OFFER_UI, offer.kind)) return { canAlways: true, remember: offer };
   if (!offer && reason && Object.hasOwn(ONE_TIME_ONLY_REASONS, reason)) return { canAlways: false, oneTimeReason: reason };
   return undefined;
+}
+
+/** Validate the final decision against the operation, not just the spelling
+ * of its reason. Used for live, voice and unattended approvals alike. */
+export function resolveCardConsent(
+  offer: RememberOffer | undefined, reason: OneTimeOnlyReason | undefined,
+  card: { app: SourceId; kind: string; reason?: string; tool: string; multipleDestinations: boolean;
+    verifiedRead: boolean; hasReusableTarget: boolean; unverifiedLookup?: boolean;
+    destinationOnly?: "domain" | "searches"; privateOrigin?: boolean },
+): ApprovalConsent | undefined {
+  const consent = approvalConsent(offer, reason);
+  if (!consent) return undefined;
+  const lookup = card.reason === "read-disclosure";
+  if (lookup && card.kind !== "read") return undefined;
+  if (card.app === "web" && isBuiltInConnector(card.tool)) {
+    if (offer?.kind === "disclosure-trust" && offer.target.kind === "web" && offer.target.connector === card.tool) return consent;
+    if (card.privateOrigin) return card.tool === "web_fetch" && !offer && reason === "high-risk-disclosure" ? consent : undefined;
+    if (offer?.kind !== "web-scope") return undefined;
+    const [destination, exact] = BUILT_IN_CONNECTORS[card.tool];
+    if (card.destinationOnly) {
+      return card.destinationOnly === destination && offer.primary.kind === destination &&
+        !offer.alternatives.length ? consent : undefined;
+    }
+    return offer.primary.kind === exact && offer.alternatives.length === 1 &&
+      offer.alternatives[0]?.kind === destination ? consent : undefined;
+  }
+  if (offer) {
+    if (offer.kind === "web-scope") return undefined;
+    if (offer.kind === "plugin-read-auto" &&
+        (offer.target.pluginId !== card.app || !PLUGIN_READ_POLICIES[offer.target.pluginId].some(k => k === offer.target.policyKey))) return undefined;
+    if (offer.kind === "health-read-auto" && offer.target.provider !== card.app) return undefined;
+    if ((offer.kind === "account-read-auto" || offer.kind === "attachment-storage") && offer.app !== card.app) return undefined;
+    if (offer.kind === "other-app-chat" && card.app !== "composio") return undefined;
+    if (lookup && offer.kind !== "disclosure-trust" && offer.kind !== "other-app-chat") return undefined;
+    if (card.kind === "read" && !lookup && !["plugin-read-auto", "account-read-auto", "attachment-storage", "health-read-auto"].includes(offer.kind)) return undefined;
+    if (offer.kind === "disclosure-trust") {
+      const target = offer.target;
+      if (target.kind === "plugin" && (target.pluginId !== card.app ||
+          (isLookupDisclosurePlugin(target.pluginId) && !lookup))) return undefined;
+      if (target.kind === "connection" && card.app !== target.app && card.app !== "composio") return undefined;
+      if ((target.kind === "composio" || target.kind === "other-app") && card.app !== "composio") return undefined;
+      if (target.kind === "mcp" && card.app !== "mcp") return undefined;
+      if (target.kind === "web") return undefined;
+    }
+    return consent;
+  }
+  if (card.hasReusableTarget || card.verifiedRead) return undefined;
+  if (lookup) {
+    // A combined transfer cannot be authorized using a grant for just one
+    // recipient. A known single destination must have an actual save path.
+    if (reason === "unverified-tool") return card.unverifiedLookup ? consent : undefined;
+    if (!card.multipleDestinations) return undefined;
+    return reason === "read-disclosure" || reason === "high-risk-disclosure" ||
+      reason === "ungrantable-action" ? consent : undefined;
+  }
+  if (card.kind === "read") return reason === "unverified-scope" ? consent : undefined;
+  switch (reason) {
+    case "desktop-action": return card.app === "desktop" ? consent : undefined;
+    case "destructive-delete": return card.kind === "delete" ? consent : undefined;
+    case "sensitive-file-write":
+    case "guest-host-write":
+    case "unverified-scope": return card.app === "notes" || card.app === "local-files" ? consent : undefined;
+    case "memory-mutation": return card.app === "memory" ? consent : undefined;
+    case "schedule-mutation": return card.app === "schedules" ? consent : undefined;
+    case "today-goal": return card.app === "today" ? consent : undefined;
+    case "custom-http-request": return card.app === "web" && card.tool === "web_request" ? consent : undefined;
+    case "unknown-model-source": return card.app === "model-provider" ? consent : undefined;
+    case "browser-origin-navigation":
+    case "browser-upload":
+    case "browser-committing-action":
+    case "browser-takeover": return card.app === "browser" ? consent : undefined;
+    case "account-read-policy":
+    case "read-disclosure":
+    case undefined: return undefined;
+    case "unverified-tool":
+    case "one-time-upload":
+    case "ungrantable-action":
+    case "high-risk-disclosure": return consent;
+    default: return reason satisfies never;
+  }
 }
 
 export type ScheduledConsentBehavior = "reuses-grant" | "dedicated-setting" | "always-stops";
@@ -372,6 +459,12 @@ export const DISCLOSURE_TRUST_OWNERS = {
       podcast: ["DELETE", "/plugins/podcast/voice/disclosure"],
       standup: ["DELETE", "/plugins/standup/disclosure"],
       music: ["DELETE", "/plugins/music/disclosure"],
+      signal: ["DELETE", "/plugins/signal/disclosure"],
+      telegram: ["DELETE", "/plugins/telegram/disclosure"],
+      uber: ["DELETE", "/plugins/uber/disclosure"],
+      openbudget: ["DELETE", "/plugins/openbudget/disclosure"],
+      garmin: ["DELETE", "/plugins/garmin/disclosure"],
+      oura: ["DELETE", "/plugins/oura/disclosure"],
     },
   },
   mcp: {

@@ -1,8 +1,10 @@
 import path from "node:path";
 import * as ts from "typescript/unstable/ast";
+import type { Project } from "typescript/unstable/sync";
 import type { PluginId } from "../shared/capabilities.ts";
-import { DISCLOSURE_TRUST_OWNERS, type ReadPolicyPlugin } from "../shared/consent-registry.ts";
+import { DISCLOSURE_TRUST_OWNERS, LOOKUP_DISCLOSURE_PLUGINS, type OneTimeOnlyReason, type ReadPolicyPlugin } from "../shared/consent-registry.ts";
 import { APP_IDS, type DirectAppId } from "../shared/types/policy-primitives.ts";
+import { isBuiltInConnector, type BUILT_IN_CONNECTORS, type BuiltInConnectorId } from "../shared/types/settings.ts";
 import type { SecurityRuleViolation } from "./security-ast-rules.ts";
 
 // Classify every new plugin, including plugins that do not read accounts.
@@ -34,11 +36,103 @@ const capabilities = "shared/capabilities.ts";
 const directRegistry = "server/connectors/direct/index.ts";
 const hostedRegistry = "server/connectors/composio/toolkits.ts";
 const hostedAdapter = "server/connectors/composio/index.ts";
+const reviewCard = "server/connectors/review-card.ts";
+const directGate = "server/connectors/direct/store.ts";
+const session = "server/engine/session.ts";
+const webTools = "server/tools/web.ts";
+const webFields = /^webPermission(?:Alternatives)?$/;
+const reviewedScopes = {
+  web_fetch: ["domain", "page"], web_search: ["searches", "query"],
+} as const satisfies typeof BUILT_IN_CONNECTORS;
 const registeredSources = new Set<string>([...APP_IDS, ...Object.keys(pluginFamilies), "composio", "mcp"]);
+
+// The read disclosure factory starts with a one-time fallback. Only these
+// adapters can determine whether a single destination owns the whole request.
+const lookupProducers = new Set([reviewCard, hostedAdapter, "server/connectors/composio/lookup.ts", directGate, session]);
+const isAdapter = (file: string) => /^(?:plugins|server\/(?:connectors|tools))\//.test(file);
+const consentField = /^(?:noAlways|oneTimeReason|readDuration|pluginReadTarget|healthReadTarget|disclosureTrustTarget)$/;
+
+// A registered reason alone is not a license for an arbitrary connector to
+// suppress the remember control. Keep exceptions at their actual policy owner.
+const oneTimeOwners: Readonly<Record<string, readonly OneTimeOnlyReason[]>> = {
+  [reviewCard]: ["read-disclosure"],
+  [accountGate]: ["unverified-scope"],
+  [hostedAdapter]: ["unverified-tool", "ungrantable-action"],
+  [directGate]: ["ungrantable-action"],
+  "server/connectors/composio/files.ts": ["ungrantable-action", "one-time-upload"],
+  "server/connectors/mcp.ts": ["unverified-tool"],
+  "server/tools/index.ts": ["memory-mutation"],
+  "server/tools/web.ts": ["custom-http-request"],
+  "plugins/uber/actions.ts": ["ungrantable-action"],
+  "plugins/telegram/chat.ts": ["ungrantable-action"],
+  "plugins/browser/upload.ts": ["browser-upload"],
+  "plugins/browser/review.ts": ["browser-committing-action"],
+  "plugins/browser/tools.ts": ["browser-origin-navigation", "browser-committing-action", "browser-takeover"],
+  "plugins/fastforward/server.ts": ["desktop-action"],
+  "plugins/fastforward/desktop-review.ts": ["desktop-action"],
+  "plugins/fastforward/client-state.tsx": ["desktop-action"],
+  "plugins/fastforward/tools/read-tools.ts": ["desktop-action"],
+  "plugins/fastforward/tools/common.ts": ["desktop-action"],
+};
 
 function unwrap(node: ts.Node): ts.Node {
   while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) node = node.expression;
   return node;
+}
+
+function enclosingFunction(node: ts.Node): string | undefined {
+  for (let p = node.parent; p; p = p.parent) {
+    if (ts.isFunctionDeclaration(p) || ts.isMethodDeclaration(p)) return p.name?.getText();
+  }
+}
+
+function isBatchTag(obj: ts.ObjectLiteralExpression): boolean {
+  if (obj.properties.length !== 2 || literal(field(obj, "kind")) !== "read" || literal(field(obj, "reason")) !== "read-disclosure") return false;
+  let node: ts.Node = obj;
+  while (ts.isAsExpression(node.parent) || ts.isParenthesizedExpression(node.parent) || ts.isConditionalExpression(node.parent)) node = node.parent;
+  const spread = node.parent;
+  return ts.isSpreadAssignment(spread) && ts.isObjectLiteralExpression(spread.parent) &&
+    !!field(spread.parent, "actionCount") && !!field(spread.parent, "noAlways");
+}
+
+// Include shorthand properties, literal aliases and every conditional arm.
+function alternatives(node: ts.Node | undefined, checker: Project["checker"]): string[] {
+  if (!node) return [];
+  if (ts.isShorthandPropertyAssignment(node)) node = node.name;
+  if (ts.isConditionalExpression(node)) {
+    return [...alternatives(unwrap(node.whenTrue), checker), ...alternatives(unwrap(node.whenFalse), checker)];
+  }
+  const text = literal(node);
+  if (text !== undefined) return [text];
+  if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return [];
+  const type = checker.getTypeAtLocation(node);
+  if (!type) return [];
+  return (type.isUnionType() ? type.getTypes() : [type]).flatMap(t => t.isStringLiteralType() ? [t.value] : []);
+}
+
+/** The same checked object must reach the card used for chat and scheduled stops. */
+function hasFinalConsentGuard(method: ts.MethodDeclaration, guard: string): boolean {
+  if (!method.body) return false;
+  let result: string | undefined;
+  let checked = false;
+  for (const statement of method.body.statements) {
+    if (ts.isIfStatement(statement) && result && ts.isPrefixUnaryExpression(statement.expression) &&
+        statement.expression.operator === ts.SyntaxKind.ExclamationToken && ts.isIdentifier(statement.expression.operand) &&
+        statement.expression.operand.text === result && contains(statement.thenStatement, ts.isReturnStatement)) checked = true;
+    if (!ts.isVariableStatement(statement)) continue;
+    for (const d of statement.declarationList.declarations) {
+      const value = d.initializer && unwrap(d.initializer);
+      if (!value) continue;
+      if (ts.isCallExpression(value) && ts.isIdentifier(value.expression) && value.expression.text === guard && ts.isIdentifier(d.name)) {
+        result = d.name.text;
+      }
+      if (ts.isObjectLiteralExpression(value) && literal(field(value, "type")) === "approval") {
+        return checked && value.properties.some(p => ts.isSpreadAssignment(p) && ts.isIdentifier(p.expression) && p.expression.text === result)
+          && !field(value, "canAlways") && !field(value, "remember") && !field(value, "oneTimeReason");
+      }
+    }
+  }
+  return false;
 }
 
 function literal(node?: ts.Node): string | undefined {
@@ -89,6 +183,33 @@ function namedImport(sf: ts.SourceFile, file: string, source: string, name: stri
   }
 }
 
+/** Expand only the actual guarded DELETE mount, and only for plugins with a router. */
+export function mountedLookupDisclosures(files: ReadonlyMap<string, ts.SourceFile>): readonly string[] {
+  const file = "server/core/plugins.ts";
+  const sf = files.get(file);
+  if (!sf) return [];
+  const owner = namedImport(sf, file, policyRegistry, "isLookupDisclosurePlugin");
+  const mount = sf.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === "mountPluginRoutes");
+  if (!owner || !mount || !contains(mount, n => ts.isVariableDeclaration(n) && n.name.getText() === "prefix" &&
+      n.initializer?.getText() === "`/api/plugins/${id}`")) return [];
+  const guarded = contains(mount, n => {
+    if (!ts.isIfStatement(n) || !ts.isCallExpression(n.expression) || n.expression.expression.getText() !== owner ||
+        n.expression.arguments[0]?.getText() !== "id") return false;
+    return contains(n.thenStatement, route => {
+      if (!ts.isCallExpression(route) || route.expression.getText() !== "app.delete") return false;
+      const [url, handler] = route.arguments;
+      if (!url || !ts.isBinaryExpression(url) || url.operatorToken.kind !== ts.SyntaxKind.PlusToken ||
+          url.left.getText() !== "prefix" || literal(url.right) !== "/disclosure") return false;
+      return contains(handler, c => ts.isCallExpression(c) && c.expression.getText() === "setLookupDisclosure" &&
+        c.arguments.length === 2 && c.arguments[0]?.getText() === "LOCAL_USER" && c.arguments[1]?.getText() === "id");
+    });
+  });
+  if (!guarded) return [];
+  return LOOKUP_DISCLOSURE_PLUGINS.filter(id =>
+    contains(files.get("plugins/" + id + "/server.ts"), n => ts.isObjectLiteralExpression(n) &&
+      !!field(n, "manifest") && present(field(n, "routes"))));
+}
+
 function hasSettings(sf: ts.SourceFile, tag: string, id: string, family: PrivateReader | "health" | "account") {
   return contains(sf, n => {
     if (!(ts.isJsxSelfClosingElement(n) || ts.isJsxOpeningElement(n)) || n.tagName.getText() !== tag) return false;
@@ -115,7 +236,8 @@ function hasSettings(sf: ts.SourceFile, tag: string, id: string, family: Private
 
 // Follow actual return values, including local review helpers. Calling the
 // planner and discarding its decision or allowing a side branch is a bypass.
-function returnsReview(node: ts.Node | undefined, locals: Map<string, ts.Node>, isGate: (value: ts.Node) => boolean): boolean {
+function returnsReview(node: ts.Node | undefined, locals: Map<string, ts.Node>, isGate: (value: ts.Node) => boolean,
+  otherOutcomes: readonly string[] = ["refuse"]): boolean {
   let gated = false;
   const seen = new Set<ts.Node>();
   function valid(n: ts.Node): boolean {
@@ -125,7 +247,7 @@ function returnsReview(node: ts.Node | undefined, locals: Map<string, ts.Node>, 
       gated = true;
       return true;
     }
-    if (ts.isObjectLiteralExpression(value)) return literal(field(value, "outcome")) === "refuse";
+    if (ts.isObjectLiteralExpression(value)) return otherOutcomes.includes(literal(field(value, "outcome")) ?? "");
     if (ts.isCallExpression(value) && ts.isIdentifier(value.expression)) {
       const helper = locals.get(value.expression.text);
       return !!helper && valid(helper);
@@ -145,6 +267,92 @@ function returnsReview(node: ts.Node | undefined, locals: Map<string, ts.Node>, 
     return results.length > 0 && results.every(valid);
   }
   return !!node && valid(node) && gated;
+}
+
+// Follow the actual card returned by BOTH review and outboundDisclosure. A
+// second, valid but unused factory must not cover up a narrower approval.
+function localConstant(node: ts.Node): ts.Node | undefined {
+  if (!ts.isIdentifier(node)) return node;
+  for (let parent = node.parent; parent; parent = parent.parent) {
+    if (!ts.isBlock(parent)) continue;
+    for (const s of parent.statements) {
+      if (!ts.isVariableStatement(s) || !(s.declarationList.flags & ts.NodeFlags.Const)) continue;
+      const match = s.declarationList.declarations.find(d => d.name.getText() === node.text);
+      if (match?.initializer) return unwrap(match.initializer);
+    }
+  }
+}
+
+function webScopePair(obj: ts.ObjectLiteralExpression, sf: ts.SourceFile): BuiltInConnectorId | undefined {
+  if (literal(field(obj, "app")) !== "web" || literal(field(obj, "kind")) !== "send" ||
+      obj.properties.some(ts.isSpreadAssignment) || field(obj, "noAlways") || field(obj, "oneTimeReason")) return;
+  const primary = field(obj, "webPermission");
+  const wider = field(obj, "webPermissionAlternatives");
+  const factory = namedImport(sf, webTools, "server/security/web-policy-ops.ts", "exactWebPermission");
+  if (!primary || !ts.isCallExpression(primary) || primary.expression.getText() !== factory ||
+      !wider || !ts.isArrayLiteralExpression(wider) || wider.elements.length !== 1) return;
+  const scope = localConstant(unwrap(wider.elements[0]!));
+  const [kind, target] = primary.arguments;
+  if (!scope || !ts.isObjectLiteralExpression(scope) || scope.properties.some(ts.isSpreadAssignment) || !target) return;
+  const broadKind = literal(field(scope, "kind"));
+  const [searches, query] = reviewedScopes.web_search;
+  const [domain, page] = reviewedScopes.web_fetch;
+  if (literal(kind) === query && broadKind === searches && scope.properties.length === 1) return "web_search";
+  const origin = field(scope, "value");
+  if (literal(kind) === page && broadKind === domain && ts.isPropertyAccessExpression(target) &&
+      target.name.text === "href" && origin && ts.isPropertyAccessExpression(origin) && origin.name.text === "origin" &&
+      target.expression.getText() === origin.expression.getText()) return "web_fetch";
+}
+
+function webToolCards(tool: BuiltInConnectorId, obj: ts.ObjectLiteralExpression, sf: ts.SourceFile, locals: Map<string, ts.Node>) {
+  const valid = (key: "review" | "outboundDisclosure") => returnsReview(field(obj, key), locals, result => {
+    if (!ts.isObjectLiteralExpression(result) || result.properties.some(ts.isSpreadAssignment)) return false;
+    if (key === "review" && literal(field(result, "outcome")) !== "ask") return false;
+    return returnsReview(field(result, key === "review" ? "request" : "card"), locals,
+      card => ts.isObjectLiteralExpression(card) && webScopePair(card, sf) === tool, []);
+  }, key === "review" ? ["refuse", "allow"] : []);
+  return valid("review") && valid("outboundDisclosure");
+}
+
+function requiresCondition(node: ts.Node, expression: string): boolean {
+  const n = unwrap(node);
+  return n.getText() === expression || (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+    (requiresCondition(n.left, expression) || requiresCondition(n.right, expression)));
+}
+
+// Scope removal belongs to the disclosure policy. A private URL or query
+// can retain only the broker-selected public destination. An already-saved
+// scope may instead require the separate sensitive-data consent.
+function approvedWebPatch(file: string, obj: ts.ObjectLiteralExpression): boolean {
+  const primary = field(obj, "webPermission");
+  const wider = field(obj, "webPermissionAlternatives");
+  const cleared = primary?.getText() === "undefined" && wider?.getText() === "undefined";
+  if (file === session) {
+    if (enclosingFunction(obj) === "ask" && primary?.getText() === "rememberOffer.primary" &&
+        wider?.getText() === "rememberOffer.alternatives") return true;
+    const trust = field(obj, "disclosureTrustTarget");
+    const branch = obj.parent.parent.parent;
+    return !!(cleared && trust && ts.isObjectLiteralExpression(trust) && literal(field(trust, "kind")) === "web" &&
+      ts.isConditionalExpression(branch) && branch.whenTrue === obj.parent.parent &&
+      ts.isVariableDeclaration(branch.parent) && branch.parent.name.getText() === "webTrustEffect" &&
+      requiresCondition(branch.condition, "wasAllowedByScope") && requiresCondition(branch.condition, "!staged?.verifiedRead"));
+  }
+  if (file !== "server/disclosure/policy.ts") return false;
+  if (cleared) return enclosingFunction(obj) === "buildDisclosedRequest" && ts.isConditionalExpression(obj.parent) &&
+    obj.parent.whenTrue === obj && obj.parent.condition.getText() === "stripWebPermission";
+  if (enclosingFunction(obj) !== "applyDisclosureReview" ||
+      !obj.properties.some(p => ts.isSpreadAssignment(p) && p.expression.getText() === "request")) return false;
+  if (primary?.getText() === "request.webPermission" && !wider) return true;
+  if (!primary || !wider || !ts.isArrayLiteralExpression(wider) || wider.elements.length) return false;
+  const selection = localConstant(primary);
+  if (!selection || !ts.isCallExpression(selection) || selection.expression.getText() !== "request.webPermissionAlternatives?.find" ||
+      !contains(selection, n => ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
+        n.right.getText() === "staged.destinationOnly")) return false;
+  for (let p = obj.parent; p.parent; p = p.parent) {
+    if (ts.isIfStatement(p.parent) && p.parent.thenStatement === p &&
+        requiresCondition(p.parent.expression, "staged?.destinationOnly")) return true;
+  }
+  return false;
 }
 
 function returnsPluginGate(node: ts.Node | undefined, gate: string, locals: Map<string, ts.Node>, sf: ts.SourceFile, id: string, family: PrivateReader): boolean {
@@ -183,14 +391,73 @@ export function createReadConsentAudit(violations: SecurityRuleViolation[]) {
     violations.push({ rule: "read-consent-contract", file, line, message });
   }
 
-  function inspectCard(file: string, obj: ts.ObjectLiteralExpression) {
-    if (file === accountGate || file === pluginGate || !(file.startsWith("plugins/") || file.startsWith("server/connectors/") || file.startsWith("server/tools/"))) return;
+  function inspectMutation(file: string, node: ts.BinaryExpression | ts.DeleteExpression | ts.CallExpression, checker: Project["checker"]) {
+    if (!isAdapter(file) && !file.startsWith("server/")) return;
+    if (ts.isBinaryExpression(node) && ![ts.SyntaxKind.EqualsToken, ts.SyntaxKind.QuestionQuestionEqualsToken,
+        ts.SyntaxKind.BarBarEqualsToken, ts.SyntaxKind.AmpersandAmpersandEqualsToken].includes(node.operatorToken.kind)) return;
+    if (ts.isCallExpression(node) && (!ts.isPropertyAccessExpression(node.expression) ||
+        !/^(?:copyWithin|fill|pop|push|shift|splice|unshift)$/.test(node.expression.name.text))) return;
+    const target = unwrap(ts.isBinaryExpression(node) ? node.left : node.expression);
+    for (let t = target; ts.isElementAccessExpression(t) || ts.isPropertyAccessExpression(t); t = t.expression) {
+      const names = ts.isPropertyAccessExpression(t) ? [t.name.text] : alternatives(unwrap(t.argumentExpression), checker);
+      if (names.some(name => webFields.test(name))) {
+        report(file, "Do not mutate web scope choices. Only the shared disclosure policy can restrict web reads.", node);
+        return;
+      }
+    }
+    if (!isAdapter(file)) return;
+    const key = ts.isPropertyAccessExpression(target) ? target.name.text :
+      ts.isElementAccessExpression(target) ? literal(target.argumentExpression) : undefined;
+    if (!key) return;
+    if (consentField.test(key) || ((key === "kind" || key === "reason") && ts.isBinaryExpression(node) &&
+        alternatives(unwrap(node.right), checker).includes(key === "kind" ? "read" : "read-disclosure"))) {
+      report(file, "Do not mutate consent fields after planning a review. Use the shared read or lookup gate.", node);
+    }
+  }
+
+  function inspectUnparsed(file: string, code: string) {
+    if (isAdapter(file) && /\b(?:read-disclosure|buildReadDisclosure|noAlways|oneTimeReason|readDuration|pluginReadTarget|healthReadTarget|disclosureTrustTarget|webPermission(?:Alternatives)?)\b/.test(code)) {
+      report(file, "Keep read consent decisions in a TypeScript module covered by the read consent audit.");
+    }
+  }
+
+  function inspectCard(file: string, obj: ts.ObjectLiteralExpression, checker: Project["checker"]) {
+    const adapter = isAdapter(file);
+    if (!adapter && !file.startsWith("server/")) return;
+    const hasWebFields = field(obj, "webPermission") || field(obj, "webPermissionAlternatives") ||
+      obj.properties.some(p => !ts.isSpreadAssignment(p) && ts.isComputedPropertyName(p.name) &&
+        alternatives(unwrap(p.name.expression), checker).some(name => webFields.test(name)));
+    if (hasWebFields && !(file === webTools ? webScopePair(obj, files.get(file)!) : approvedWebPatch(file, obj))) {
+      report(file, "Do not replace or strip web scope choices. Keep both exact and wider scopes on the built-in web card.", obj);
+    }
+    const reason = field(obj, "reason");
+    const reasons = file === session && reason?.getText() === "request.reason"
+      ? [] : alternatives(reason, checker);
+    const once = adapter ? field(obj, "oneTimeReason") : undefined;
+    const exceptions = alternatives(once, checker);
+    const noAlways = field(obj, "noAlways");
+    const lookup = reasons.includes("read-disclosure") || exceptions.includes("read-disclosure");
+    const factory = file === reviewCard && enclosingFunction(obj) === "buildReadDisclosure";
+    // The batch adapter builds a discriminator fragment. The enclosing review
+    // resolves either a single owner or a mixed/unverified batch exception.
+    const batch = file === hostedAdapter && enclosingFunction(obj) === "hostedActionReview" && isBatchTag(obj);
+    if (lookup && !factory && !batch) {
+      report(file, "Do not construct read-disclosure cards by hand. Resolve the verified destination through the shared lookup gate.", obj);
+    }
+    if (!adapter) return;
+    if (once || (noAlways && noAlways.kind !== ts.SyntaxKind.FalseKeyword)) {
+      const owners: readonly string[] = oneTimeOwners[file] ?? [];
+      if (!owners.length || (once && (!exceptions.length || exceptions.some(r => !owners.includes(r))))) {
+        report(file, "A one-time exception must be issued by its registered policy owner. Do not override noAlways in an adapter.", obj);
+      }
+    }
     // A desktop receiver prompt selects which chat will handle an existing review.
-    const reason = literal(field(obj, "reason"));
-    const chooseChat = file === "plugins/fastforward/client-state.tsx" && reason === "desktop-receiver";
+    const chooseChat = file === "plugins/fastforward/client-state.tsx" && reasons.includes("desktop-receiver");
+    if (file === accountGate || file === pluginGate || factory || batch) return;
     if (field(obj, "readDuration") || field(obj, "pluginReadTarget") ||
-        (literal(field(obj, "kind")) === "read" && reason !== "read-disclosure" && !chooseChat) ||
-        contains(field(obj, "oneTimeReason"), n => literal(n) === "account-read-policy")) {
+        (field(obj, "healthReadTarget") && file !== "server/connectors/health-consent.ts") ||
+        (alternatives(field(obj, "kind"), checker).includes("read") && !chooseChat) ||
+        exceptions.includes("account-read-policy")) {
       report(file, "Do not construct one-off account read cards. Use accountReads or reviewPluginRead so Settings and reusable consent remain available.", obj);
     }
   }
@@ -203,6 +470,7 @@ export function createReadConsentAudit(violations: SecurityRuleViolation[]) {
     const reads = field(obj, "accountReads");
     const isPublic = field(obj, "readsPrivateData")?.kind === ts.SyntaxKind.FalseKeyword;
     const fail = (message: string) => report(file, message, obj);
+    if (tool && isBuiltInConnector(tool) && file !== webTools) return fail("Only the built-in web adapter may declare " + tool + ".");
     const id = file.startsWith("plugins/") ? file.split("/")[1] : undefined;
     if (id) {
       const family = Object.hasOwn(pluginFamilies, id) ? pluginFamilies[id as PluginId] : undefined;
@@ -260,9 +528,10 @@ export function createReadConsentAudit(violations: SecurityRuleViolation[]) {
       return;
     }
 
-    if (file === "server/tools/web.ts") {
+    if (file === webTools) {
       if (tool === "web_request" && review && ts.isIdentifier(review) && review.text === "reviewWebRequest") return;
-      if (!tool || literal(field(obj, "scheduledConnector")) !== tool || !call(review, "evaluateRuntimeWebAction")) fail("Web connectors must review their registered web permission scope.");
+      if (!tool || !isBuiltInConnector(tool) || literal(field(obj, "scheduledConnector")) !== tool || !call(review, "evaluateRuntimeWebAction")) fail("Web connectors must review their registered web permission scope.");
+      else if (!webToolCards(tool, obj, sf, locals)) fail(tool + " must offer both " + reviewedScopes[tool].join(" and ") + " in review and outboundDisclosure.");
       else web.add(tool);
       return;
     }
@@ -322,6 +591,24 @@ export function createReadConsentAudit(violations: SecurityRuleViolation[]) {
     };
     const policy = registry(policyRegistry, "PLUGIN_READ_POLICIES");
     const plugins = ids(capabilities, "PLUGIN_IDS");
+    const meta = registry(capabilities, "PLUGIN_CAPABILITY_META");
+    const lookups = ids(policyRegistry, "LOOKUP_DISCLOSURE_PLUGINS");
+    const owners = registry(policyRegistry, "DISCLOSURE_TRUST_OWNERS");
+    const pluginOwner = owners && field(owners, "plugin");
+    const endpoints = pluginOwner && ts.isObjectLiteralExpression(pluginOwner) && field(pluginOwner, "revokeEndpoints");
+    for (const [file, sf] of files) {
+      if (lookupProducers.has(file) || (!file.startsWith("plugins/") && !file.startsWith("server/"))) continue;
+      if (contains(sf, n => (ts.isIdentifier(n) && n.text === "buildReadDisclosure") ||
+          (ts.isElementAccessExpression(n) && literal(n.argumentExpression) === "buildReadDisclosure"))) {
+        report(file, "Only verified lookup adapters may use buildReadDisclosure. Route reads through the registered planner.");
+      }
+    }
+    for (const id of new Set(lookups)) {
+      const family = pluginFamilies[id as PluginId];
+      if (!plugins.includes(id) || (!hasPolicy(family) && family !== "health") || lookups.indexOf(id) !== lookups.lastIndexOf(id)) {
+        report(policyRegistry, "LOOKUP_DISCLOSURE_PLUGINS must only list registered read providers once. Check " + id + ".");
+      }
+    }
     for (const id of plugins) {
       if (!Object.hasOwn(pluginFamilies, id)) {
         report(capabilities, "Classify " + id + " in pluginFamilies before registering it.");
@@ -334,6 +621,18 @@ export function createReadConsentAudit(violations: SecurityRuleViolation[]) {
         report(policyRegistry, "PLUGIN_READ_POLICIES disagrees with the reviewed policy for " + id + ".");
       }
       if (!hasPolicy(family) && family !== "health") continue;
+      const capability = meta && field(meta, id);
+      if (!capability || !ts.isObjectLiteralExpression(capability) || field(capability, "externalDestination")?.kind !== ts.SyntaxKind.TrueKeyword) {
+        report(capabilities, "Declare externalDestination for " + id + " so its outgoing reads are checked.");
+      }
+      if (!lookups.includes(id)) {
+        report(policyRegistry, "Register " + id + " in LOOKUP_DISCLOSURE_PLUGINS to cover lookups after read access is saved.");
+      }
+      const endpoint = endpoints && ts.isObjectLiteralExpression(endpoints) && field(endpoints, id);
+      if (!endpoint || !ts.isArrayLiteralExpression(endpoint) || endpoint.elements.length !== 2 ||
+          literal(endpoint.elements[0]) !== "DELETE" || literal(endpoint.elements[1]) !== "/plugins/" + id + "/disclosure") {
+        report(policyRegistry, "Register a dedicated DELETE disclosure revocation route for " + id + " in DISCLOSURE_TRUST_OWNERS.");
+      }
       if (!readers.has(id)) report("plugins/" + id + "/server.ts", "No reviewed private read ToolSpec found for " + id + ".");
       const component = hasPolicy(family) ? "PluginReadPermissionsControl" : "HealthPermissionsControl";
       const file = "plugins/" + id + "/client.tsx";
@@ -367,7 +666,12 @@ export function createReadConsentAudit(violations: SecurityRuleViolation[]) {
         }
       }
     }
-    const session = "server/engine/session.ts";
+    const engine = files.get(session);
+    if (engine) {
+      const guard = namedImport(engine, session, policyRegistry, "resolveCardConsent");
+      const guarded = guard && contains(engine, n => ts.isMethodDeclaration(n) && n.name.getText() === "ask" && hasFinalConsentGuard(n, guard));
+      if (!guarded) report(session, "Resolve final approval and scheduled stop permissions with resolveCardConsent before publishing the card.");
+    }
     if (plugins.some(id => hasPolicy(pluginFamilies[id as PluginId]))) {
       requireControl("PluginReadPermissionsControl", "plugin-read-auto");
       const control = connectionsUi + "PluginReadPermissionsControl.tsx";
@@ -419,6 +723,13 @@ export function createReadConsentAudit(violations: SecurityRuleViolation[]) {
           method(n.arguments[0], "accountReads"))) report(session, "Pass ToolSpec.accountReads to planAccountReads before dispatch.");
     }
     const builtIns = registry("shared/types/settings.ts", "BUILT_IN_CONNECTORS");
+    if (builtIns) for (const [tool, kinds] of Object.entries(reviewedScopes)) {
+      const declared = field(builtIns, tool);
+      if (!declared || !ts.isArrayLiteralExpression(declared) || declared.elements.length !== kinds.length ||
+          !kinds.every(k => declared.elements.some(e => literal(e) === k))) {
+        report("shared/types/settings.ts", "Register both exact and wider web scopes for " + tool + ".");
+      }
+    }
     for (const p of builtIns?.properties ?? []) {
       if (ts.isSpreadAssignment(p) || !web.has(literal(p.name) ?? p.name.getText())) report("shared/types/settings.ts", "Missing reviewed web read tool for " + p.getText() + ".", p);
     }
@@ -426,5 +737,5 @@ export function createReadConsentAudit(violations: SecurityRuleViolation[]) {
     if (builtIns && !method(files.get(webSettings), "configureWebPermission")) report(webSettings, "Web read permissions must be configurable in Settings.");
   }
 
-  return { files, inspectCard, inspectTool, finish };
+  return { files, inspectCard, inspectMutation, inspectUnparsed, inspectTool, finish };
 }

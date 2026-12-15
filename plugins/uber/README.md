@@ -6,11 +6,11 @@ This plugin uses the unofficial [uber-cli](https://github.com/crafter-station/ub
 
 ## Connect
 
-1. In **Skills & Plugins**, add **Uber** and open **Details**. Unswitch sets up the ride client automatically. If the computer needs a compatible browser, Unswitch downloads and verifies a private copy. You can follow progress or retry in **Details**.
+1. In **Skills & Plugins**, add **Uber** and open **Details**. Unswitch sets up the ride client automatically. On a Mac, Unswitch prefers a verified installation of Google Chrome. If no compatible browser is available, it downloads and verifies a private copy. You can follow progress or retry in **Details**.
 2. Select **Sign in with Uber**. Complete sign-in in the temporary window on the Mac or Linux computer running Unswitch. If you are using a phone, the window still opens on that computer. Enter passwords and verification codes only on Uber’s site.
-3. The window closes and **Details** shows your account name. To change accounts, disconnect and sign in again.
+3. Keep the window open while Uber finishes redirecting. If Uber asks for another verification, complete it in the same window. Once Unswitch verifies your rider account, the window closes and **Details** shows your name. To change accounts, disconnect and sign in again.
 
-You have five minutes to finish. Choose **Cancel** to stop. If sign-in expires or you close the window early, select **Sign in with Uber** again. The host needs a graphical desktop and Unswitch’s normal OS sandbox. No system-wide install or separate browser plugin is needed.
+You have five minutes to finish. Choose **Cancel** to stop. If sign-in fails, check the message in **Details** and use **Sign in with Uber** again. You can retry without reinstalling. If your identity provider won’t open, try your phone number or email on Uber’s sign-in page. The host needs a graphical desktop and Unswitch’s normal OS sandbox. No system-wide install or separate browser plugin is needed.
 
 ## Request a ride
 
@@ -24,7 +24,7 @@ Try “Compare Uber fares from Seattle Center to Pike Place Market.” Choose an
 
 In **Details**, choose **Ask every time** (default), **Ask once per chat** or **Always allow** for fares, ride previews and trip status. Revoke a chat under **Connections → Per-chat read access**. These settings never authorize a booking or cancellation.
 
-Connecting checks account details, payment methods and trip count. Unswitch stores the rider name, account binding and sign-in session in its encrypted vault. The temporary browser starts with an empty profile. Login credentials and confirmation tokens stay out of chat.
+Connecting checks account details and payment methods. It does not request your trip count. Unswitch stores the rider name, account binding and sign-in session in its encrypted vault. The temporary window uses a fresh profile, separate from your everyday browsing and logins. Login credentials and confirmation tokens stay out of chat.
 
 Uber receives your route. Ride details can reach your chosen model and remain in chat history. Pending approvals stay in memory.
 

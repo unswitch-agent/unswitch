@@ -1,4 +1,6 @@
 import { commitPermission } from "../store/permission-commit.ts";
+import { createHash } from "node:crypto";
+import { isLookupDisclosurePlugin, type LookupDisclosurePlugin } from "../../shared/consent-registry.ts";
 import { invalidatePendingSends, permissionRevision } from "../security/permission-revision.ts";
 // Code-backed plugin SDK & unified skills+plugins catalog manager.
 //
@@ -160,6 +162,14 @@ export function commitPluginSettings(
 ): Record<string, unknown> {
   const bucket = (user(userId).pluginSettings[pluginId] ??= {});
   if (options?.invalidate !== false) invalidatePendingSends(bucket);
+  // Discard stale trust in the same commit that replaces the account,
+  // credential, collection period or health consent generation.
+  if (isLookupDisclosurePlugin(pluginId) && bucket.disclosurePolicy === "trust" &&
+      ["accountId", "enrollment", "readSince", "consentGeneration"].some(key =>
+        Object.hasOwn(next, key) && bucket[key] !== next[key])) {
+    next = { ...next, ...clearLookupDisclosure };
+    restrictions = { ...restrictions, ...clearLookupDisclosure };
+  }
   commitPermission(bucket, next, restrictions);
   return bucket;
 }
@@ -167,6 +177,27 @@ export function commitPluginSettings(
 function isEnabled(userId: string, id: string, defaultEnabled: boolean): boolean {
   const choices = user(userId).enabledExtensions;
   return Object.hasOwn(choices, id) ? choices[id] === true : defaultEnabled;
+}
+
+const clearLookupDisclosure = { disclosurePolicy: undefined, disclosureTrustEnrollment: undefined };
+
+// Target identities can include account identifiers. Persist only their digest.
+function lookupBinding(id: LookupDisclosurePlugin, target: string) {
+  return createHash("sha256").update(JSON.stringify([id, target])).digest("hex");
+}
+
+export function lookupDisclosureGranted(state: UserState, id: LookupDisclosurePlugin, target?: string) {
+  const owner = state.pluginSettings[id];
+  return !!target && owner?.disclosurePolicy === "trust" && owner.disclosureTrustEnrollment === lookupBinding(id, target);
+}
+
+/** Called after verifying the plugin's target again, or with no target to revoke. */
+export function setLookupDisclosure(userId: string, id: LookupDisclosurePlugin, target?: string) {
+  if (target && !hasActiveExtension(userId, id)) throw new Error("The linked account changed.");
+  commitPluginSettings(userId, id, target
+    ? { disclosurePolicy: "trust", disclosureTrustEnrollment: lookupBinding(id, target) }
+    : clearLookupDisclosure, target ? {} : clearLookupDisclosure);
+  publishExtensions(userId);
 }
 
 const EQUIVALENT_APPS: Partial<Record<AppId, AppId[]>> = {
@@ -252,6 +283,8 @@ function harnessPluginToPlugin(userId: string, plugin: HarnessPlugin, locale: st
     examples: loc?.examples ?? m.examples,
     adds: loc?.adds ?? m.adds,
     hasSettings: m.hasSettings,
+    ...(isLookupDisclosurePlugin(m.id) && user(userId).pluginSettings[m.id]?.disclosurePolicy === "trust"
+      ? { lookupDisclosureTrusted: true } : {}),
     needsSetup: state === "ready" && plugin.needsSetup ? plugin.needsSetup(ctx) : undefined,
     instructions: plugin.instructions(ctx),
   };
@@ -1098,6 +1131,12 @@ export function mountPluginRoutes(app: Hono): void {
         return next();
       });
       app.route(prefix, plugin.routes(runtime));
+      if (isLookupDisclosurePlugin(id)) {
+        app.delete(prefix + "/disclosure", c => {
+          setLookupDisclosure(LOCAL_USER, id);
+          return c.json({ ok: true });
+        });
+      }
     }
     if (plugin.publicRoutes) {
       const oauthPrefix = `/oauth/${id}`;

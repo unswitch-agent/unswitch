@@ -272,11 +272,13 @@ it("keeps explicitly saved exact targets recognizable after deleting their chat 
 });
 
 
-it("uses one-time web consent when a client asks to remember without selecting a scope", async () => {
+it("requires an explicit scope before accepting a permanent web choice", async () => {
   const s = session();
   const pending = fetchPage(s, second);
   const { card } = await pendingCard(s);
-  assert.ok(decideWebFixture(s, { partId: card.id, decision: "approve", always: true, via: "click" }));
+  assert.equal(decideWebFixture(s, { partId: card.id, decision: "approve", always: true, via: "click" }), false);
+  assert.equal(card.status, "pending");
+  assert.ok(decideWebFixture(s, { partId: card.id, decision: "approve", via: "click" }));
   assert.equal((await pending).isError, false);
   assert.deepEqual(user(LOCAL_USER).settings.webPermissions ?? [], []);
 });

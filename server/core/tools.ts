@@ -92,6 +92,8 @@ export interface ConnectorTransfer {
   outgoing: unknown;
   /** An ordinary read can reuse identifiers issued by this account. */
   readOwner?: string;
+  /** The hosted catalog could not verify this lookup's parameter structure. */
+  unverifiedLookup?: boolean;
   inspect: boolean;
   trusted: boolean;
 }

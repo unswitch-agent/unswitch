@@ -68,8 +68,8 @@ export function webAction(operation: unknown, args: unknown): WebAction {
 }
 
 /** The readable query as well as both wire URLs go to the offline reviewer. All fields are untrusted data. */
-export function webReviewInput(action: WebAction, intent: unknown, sources: unknown, recentPrivateResult?: unknown) {
-  const payload: DisclosureInput = {
+export function webReviewPayload(action: WebAction, intent: unknown, sources: unknown, recentPrivateResult?: unknown): DisclosureInput {
+  return {
     operation: action.operation,
     destination: action.requests.map(r => new URL(r.url).origin),
     outgoing: action.query === undefined ? action.requests : { query: action.query, requests: action.requests },
@@ -77,5 +77,8 @@ export function webReviewInput(action: WebAction, intent: unknown, sources: unkn
     sources: Array.isArray(sources) ? sources.map(String) : [],
     ...(typeof recentPrivateResult === "string" ? { recentPrivateResult } : {}),
   };
-  return JSON.stringify(payload);
+}
+
+export function webReviewInput(action: WebAction, intent: unknown, sources: unknown, recentPrivateResult?: unknown) {
+  return JSON.stringify(webReviewPayload(action, intent, sources, recentPrivateResult));
 }

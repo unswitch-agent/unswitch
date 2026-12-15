@@ -14,7 +14,7 @@ import { bindChatProject, effectiveChatModel, modelSelectionKey, chatModelSource
 import { withProviderDispatch, getBrokerClient } from "../broker/client.ts";
 import type { Exposure } from "../../shared/disclosure.ts";
 import { createHash } from "node:crypto";
-import { assessDisclosure, applyDisclosureReview } from "../disclosure/policy.ts";
+import { assessDisclosure, applyDisclosureReview, type StagedWebReview } from "../disclosure/policy.ts";
 import { resolveSingleUntrustedTarget, restrictDisclosureTrust } from "../disclosure/targets.ts";
 import { deterministicDisclosureCheck, extractHighSignalTokens } from "../disclosure/precheck.ts";
 import {
@@ -33,9 +33,9 @@ import { todayAccessBinding, todayCall, todayConnector } from "../today/access.t
 import { beginTodayAction, liveTodayScope, settleTodayAction } from "../today/store.ts";
 import { recordTodaySource } from "../today/sources.ts";
 import type { ScheduleApproval } from "../../shared/types/schedules.ts";
-import { approvalConsent, canAllowBrowserChatTyping, canRememberBrowserResources, DISCLOSURE_TRUST_OWNERS, type RememberOffer } from "../../shared/consent-registry.ts";
+import { resolveCardConsent, isLookupDisclosurePlugin, canAllowBrowserChatTyping, canRememberBrowserResources, DISCLOSURE_TRUST_OWNERS, type RememberOffer } from "../../shared/consent-registry.ts";
 import { isBuiltInConnector, ownsWebPermission } from "../../shared/types.ts";
-import { setOtherApp } from "../connectors/access.ts";
+import { hasOnlyReadControls, setOtherApp } from "../connectors/access.ts";
 import { planAccountReads, saveAccountConsent, type ReadReview } from "../connectors/read-policy.ts";
 import { jsonDetails, reviewJson } from "../../shared/review-json.ts";
 import { buildReadDisclosure, reviewLabel, showInvisible } from "../connectors/review-card.ts";
@@ -57,7 +57,7 @@ import type {
   SourceId,
   TextPart,
 } from "../../shared/types.ts";
-import { extensionEnrollment, getPlugin, hasActiveExtension, notifyPluginsToolStart, notifyPluginsUserPromptWaiting } from "../core/plugins.ts";
+import { extensionEnrollment, getPlugin, hasActiveExtension, lookupDisclosureGranted, setLookupDisclosure, notifyPluginsToolStart, notifyPluginsUserPromptWaiting } from "../core/plugins.ts";
 import type { ApprovalRequest, ConnectorTransfer, ReadDisclosureRequest, InspectedResponse, Review, ToolContext, ToolImageBlock, ToolOutcome, ToolSpec } from "../core/tools.ts";
 import { clearReviewPayload, emit, findChat, generation, isResetting, newId, save, touchChat, user, type UserState } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
@@ -920,6 +920,13 @@ export class RunSession {
       return Boolean(server && isMcpDisclosureTrusted(server, parseMcpTargetCredential(reviewedTarget)));
     }
     if (spec.pluginId) {
+      if (isLookupDisclosurePlugin(spec.pluginId)) {
+        const read = review.outcome === "allow" ? review.readOnly : review.outcome === "ask" &&
+          (review.request.kind === "read" && review.request.pluginReadTarget?.pluginId === spec.pluginId ||
+            review.request.healthReadTarget?.provider === spec.pluginId);
+        return !!read && spec.app === spec.pluginId && !review.sendsContent && !spec.outboundDisclosure &&
+          lookupDisclosureGranted(this.state, spec.pluginId, reviewedTarget);
+      }
       return getPlugin(spec.pluginId)?.disclosure?.isTrusted(this.state, reviewedTarget) ?? false;
     }
     const targetApp = review.outcome === "ask" ? (review.request.app ?? spec.app) : spec.app;
@@ -954,6 +961,11 @@ export class RunSession {
       return true;
     }
     if (target.kind === "plugin") {
+      if (isLookupDisclosurePlugin(target.pluginId)) {
+        if (!reviewedTarget) throw new Error("Missing lookup identity.");
+        setLookupDisclosure(this.userId, target.pluginId, reviewedTarget);
+        return lookupDisclosureGranted(this.state, target.pluginId, reviewedTarget);
+      }
       const hooks = getPlugin(target.pluginId)?.disclosure;
       if (!hooks) throw new Error("Missing plugin permission owner.");
       await hooks.applyTrust(this.userId, reviewedTarget);
@@ -1168,12 +1180,21 @@ export class RunSession {
       review.request.reason === "read-disclosure" || review.request.reason === "unverified-tool" ||
       this.privateDataRead && ["send", "share", "write", "invite"].includes(review.request.kind)
     );
+    // A full evidence buffer alone must not turn pagination into a data transfer.
+    // Keep the read gate, matched-value checks and all explicit outbound reviews.
+    const read = review.outcome === "allow" ? review.readOnly :
+      (review.request.kind === "read" && review.request.pluginReadTarget) || review.request.healthReadTarget;
+    const controlsOnly = read && !review.sendsContent && !review.opaqueContent && !review.transfers &&
+      hasOnlyReadControls(content);
     const transfers = external && isExternalConnector ? review.transfers ?? [{
       destination: destinations.join(", ") || String(targetApp), outgoing: content, readOwner,
-      inspect: !!actionNeedsInspection, trusted: trustedDisclosure,
+      inspect: !controlsOnly && !!actionNeedsInspection, trusted: trustedDisclosure,
     }] : [];
-    const requiresReview = (transfer: ConnectorTransfer) =>
-      !transfer.trusted && this.requiresOneTimeConsent(transfer.outgoing, this.tokensOutsideAccount(transfer.readOwner));
+    const requiresReview = (transfer: ConnectorTransfer) => {
+      if (transfer.trusted) return false;
+      const tokens = this.tokensOutsideAccount(transfer.readOwner);
+      return controlsOnly ? this.matchesSensitiveData(transfer.outgoing, tokens) : this.requiresOneTimeConsent(transfer.outgoing, tokens);
+    };
     const declaredEffect = spec.outboundDisclosure?.(args ?? {}, context);
     const requiresEffectReview = () =>
       Boolean(declaredEffect && !trustedDisclosure && this.requiresOneTimeConsent(declaredEffect.outgoing, this.trackedPrivateTokens));
@@ -1213,7 +1234,9 @@ export class RunSession {
           ? singleOther
           : spec.app === "composio" && !review.transfers
             ? { kind: "composio" as const, label: "Composio" }
-            : pluginOwner?.disclosure && spec.pluginId
+            : pluginOwner && spec.pluginId && (pluginOwner.disclosure ||
+                (isLookupDisclosurePlugin(spec.pluginId) && review.readOnly && !review.sendsContent && spec.targetIdentity &&
+                  context.reviewedTarget && app === spec.pluginId && !spec.outboundDisclosure))
               ? { kind: "plugin" as const, pluginId: spec.pluginId, label: pluginOwner.manifest.name }
               : undefined;
       sensitiveCard = review.readOnly
@@ -1234,7 +1257,7 @@ export class RunSession {
       outgoing: content, opaque: this.incompletePrivateEvidence,
     } : undefined);
     const provenance = effect ? this.disclosureProvenance() : undefined;
-    let staged: { id: string; details: string; automatic: boolean; risk: Exposure; expires?: number } | undefined;
+    let staged: { id: string; details: string; risk: Exposure; expires?: number } & StagedWebReview | undefined;
     if (effect) {
       const t = translator(this.state.settings.locale);
       const wasAllowedByScope = review.outcome === "allow";
@@ -1246,7 +1269,9 @@ export class RunSession {
           staged = await getBrokerClient().call("web.stage", { chat: this.chatId, operation: spec.name, request: args,
             intent: input.intent, sources: input.sources, recentPrivateResult: input.recentPrivateResult,
             privateTokens: trustedDisclosure ? [] : this.trackedPrivateTokens.slice(0, 128),
-            sensitiveMatch: !trustedDisclosure && this.requiresOneTimeConsent(input.outgoing, this.trackedPrivateTokens),
+            evidenceOverflow: this.evidenceOverflow,
+            sensitiveOrigin: !trustedDisclosure && this.matchesSensitiveData(input.destination, this.trackedPrivateTokens),
+            sensitiveMatch: !trustedDisclosure && this.matchesSensitiveData(input.outgoing, this.trackedPrivateTokens),
             opaque, needsReview: review.outcome === "ask" }, { signal });
         } catch { return "The web gateway could not authorize this request."; }
       }
@@ -1267,7 +1292,7 @@ export class RunSession {
       // When a built-in web tool's destination/search is already permitted by a saved scope and
       // only the sensitive-data check paused it, offer trusting sensitive data for that web tool
       // rather than re-asking to save the already-granted scope.
-      const webTrustEffect = wasAllowedByScope && (spec.name === "web_search" || spec.name === "web_fetch") && (staged ? !staged.automatic : risk !== "low")
+      const webTrustEffect = wasAllowedByScope && !staged?.verifiedRead && !staged?.destinationOnly && (spec.name === "web_search" || spec.name === "web_fetch") && (staged ? !staged.automatic : risk !== "low")
         ? {
             ...effect,
             card: {
@@ -1345,7 +1370,8 @@ export class RunSession {
       }
       review = restrictDisclosureTrust(review, flagged);
       if (staged && !staged.automatic && review.outcome === "allow") review = { outcome: "ask", request: effectiveEffect.card };
-      review = applyDisclosureReview(review, effectiveEffect, risk, this.state.settings.locale);
+      review = applyDisclosureReview(review, effectiveEffect, risk, this.state.settings.locale, staged);
+      review = restrictDisclosureTrust(review, flagged);
       if (transfers.length > 1 && flagged.size && review.outcome === "ask") {
         review.request.fields.push({ label: t("label.dataDestination"), value: [...flagged].join(", ") });
       }
@@ -1383,6 +1409,7 @@ export class RunSession {
           return Boolean(mcpServer && isMcpDisclosureTrusted(mcpServer, parseMcpTargetCredential(target)));
         })()
       : trustTarget.kind === "composio" ? isComposioDisclosureTrusted(this.state, { scheduled: this.scheduled })
+      : isLookupDisclosurePlugin(trustTarget.pluginId) ? lookupDisclosureGranted(this.state, trustTarget.pluginId, target)
       : Boolean(getPlugin(trustTarget.pluginId)?.disclosure?.isTrusted(this.state, target))
       : false;
     if (!trustedDisclosure && trustActive && spec.review) {
@@ -1562,6 +1589,10 @@ export class RunSession {
 
   private requiresOneTimeConsent(value: unknown, tokens: readonly string[], opts?: { includeInjectionFloor?: boolean }): boolean {
     if (this.evidenceOverflow && value != null && (typeof value !== "string" || value.length > 0)) return true;
+    return this.matchesSensitiveData(value, tokens, opts);
+  }
+
+  private matchesSensitiveData(value: unknown, tokens: readonly string[], opts?: { includeInjectionFloor?: boolean }): boolean {
     return deterministicDisclosureCheck({ outgoing: value, intent: "", sources: [] }, tokens, {
       trustIntent: false,
       includeInjectionFloor: opts?.includeInjectionFloor ?? true,
@@ -1730,7 +1761,7 @@ export class RunSession {
     return message;
   }
 
-  private async ask(callId: string, spec: Pick<ToolSpec, "app" | "name" | "pluginId" | "onAlways" | "onApprove" | "targetIdentity">, args: unknown, review: Extract<Review, { outcome: "ask" }> | ReadReview, signal?: AbortSignal, context = this.ctx, staged?: { id: string; details: string; expires?: number }, modelGrant?: ModelDisclosureCategory[] | "sensitive", approvedReads?: string, checkDisclosure?: () => void, acceptBrowserGrant?: (grant: BrowserSessionGrant) => void): Promise<string | null> {
+  private async ask(callId: string, spec: Pick<ToolSpec, "app" | "name" | "pluginId" | "onAlways" | "onApprove" | "targetIdentity">, args: unknown, review: Extract<Review, { outcome: "ask" }> | ReadReview, signal?: AbortSignal, context = this.ctx, staged?: StagedWebReview & { id: string; details: string; expires?: number }, modelGrant?: ModelDisclosureCategory[] | "sensitive", approvedReads?: string, checkDisclosure?: () => void, acceptBrowserGrant?: (grant: BrowserSessionGrant) => void): Promise<string | null> {
     if (this.stopped || signal?.aborted) return "Stopped.";
     const { userId, chat } = this;
     const { request } = review;
@@ -1757,7 +1788,10 @@ export class RunSession {
       if (disclosureTrustTarget) {
         if (disclosureTrustTarget.kind === "plugin" && (
           disclosureTrustTarget.pluginId !== spec.pluginId || resolvedApp !== spec.pluginId ||
-          !getPlugin(spec.pluginId)?.disclosure || !Object.hasOwn(DISCLOSURE_TRUST_OWNERS.plugin.revokeEndpoints, spec.pluginId)
+          !Object.hasOwn(DISCLOSURE_TRUST_OWNERS.plugin.revokeEndpoints, spec.pluginId) ||
+          (isLookupDisclosurePlugin(spec.pluginId)
+            ? request.reason !== "read-disclosure" || !spec.targetIdentity || !context.reviewedTarget
+            : !getPlugin(spec.pluginId)?.disclosure)
         )) return undefined;
         const target: DisclosureTrustTarget =
           disclosureTrustTarget.kind === "composio" && this.scheduled
@@ -1795,7 +1829,16 @@ export class RunSession {
     })();
     // Resolve after all disclosure, identity and scheduling restrictions. An
     // unclassified request must never reach a live card or a schedule receipt.
-    const consent = approvalConsent(rememberOffer, !modelGrant && request.noAlways ? request.oneTimeReason : undefined);
+    const consent = resolveCardConsent(rememberOffer, !modelGrant && request.noAlways ? request.oneTimeReason : undefined, {
+      app: resolvedApp, kind: request.kind, reason: request.reason, tool: spec.name,
+      destinationOnly: staged?.destinationOnly, privateOrigin: staged?.privateOrigin,
+      unverifiedLookup: spec.app === "composio" && "transfers" in review &&
+        Boolean(review.transfers?.some(t => t.unverifiedLookup)),
+      multipleDestinations: "transfers" in review && new Set(review.transfers?.map(t => t.destination)).size > 1,
+      verifiedRead: Boolean("accountConsent" in review && review.accountConsent || request.healthReadTarget ||
+        (request.kind === "read" && request.pluginReadTarget)),
+      hasReusableTarget: Boolean(request.disclosureTrustTarget || request.webPermission || request.chatGrantTarget || grant || sensitiveGrants?.length),
+    });
     const browserSession = !this.scheduled && acceptBrowserGrant &&
       ["browser_open", "browser_click", "browser_type", "browser_press"].includes(spec.name) ? request.browserSession : undefined;
     const offerChatTyping = spec.name === "browser_type" && spec.pluginId === resolvedApp &&
@@ -1921,6 +1964,17 @@ export class RunSession {
           }
           checkDisclosure?.();
         }
+        if (rememberOffer?.kind === "disclosure-trust" && rememberOffer.target.kind === "plugin" &&
+            isLookupDisclosurePlugin(rememberOffer.target.pluginId)) {
+          const tool = this.adapterCalls.get(callId) ?? this.specs.get(spec.name);
+          if (!tool?.targetIdentity || tool.pluginId !== rememberOffer.target.pluginId ||
+              await this.resolveToolTarget(tool, args, signal, approvedReads) !== context.reviewedTarget ||
+              !hasActiveExtension(userId, tool.pluginId)) throw new Error("The linked account changed.");
+          const current = tool.review?.(args ?? {}, context);
+          if (current?.outcome !== "allow" || !current.readOnly || current.sendsContent || tool.outboundDisclosure) {
+            throw new Error("The read permission changed.");
+          }
+        }
         if (rememberOffer?.kind === "plugin-read-auto") {
           const tool = this.adapterCalls.get(callId) ?? this.specs.get(spec.name);
           const { pluginId } = rememberOffer.target;
@@ -1945,7 +1999,8 @@ export class RunSession {
           }
         }
         if (!this.isLive() || this.stopped || signal?.aborted || cardPolicy !== this.providerPolicyBinding(spec, args, context)) throw new Error("Connector permission changed.");
-        const upgradingRead = remember && (rememberOffer?.kind === "plugin-read-auto" || rememberOffer?.kind === "account-read-auto");
+        const upgradingRead = remember && (rememberOffer?.kind === "plugin-read-auto" ||
+          rememberOffer?.kind === "account-read-auto" || rememberOffer?.kind === "health-read-auto");
         if (!upgradingRead && "chatGrant" in review && review.chatGrant && (!("chatGrantRevision" in review) || (chat.readGrantRevisions?.[review.chatGrant] ?? 0) === review.chatGrantRevision)) {
           const grants = chat.readGrants ?? [];
           if (!grants.includes(review.chatGrant)) commitPermission(chat, { readGrants: [...grants, review.chatGrant] });
@@ -2036,7 +2091,7 @@ export class RunSession {
             case "web-scope": {
               // The broker commits the signed choice before releasing the waiter.
               const selected = [rememberOffer.primary, ...rememberOffer.alternatives]
-                .find(p => p.kind === (decision.webPermissionKind ?? rememberOffer.primary.kind));
+                .find(p => p.kind === decision.webPermissionKind);
               savedConsent = Boolean(displayedOk && selected && this.state.settings.webPermissions?.some(p =>
                 p.kind === selected.kind && (!("value" in selected) || ("value" in p && p.value === selected.value))));
               if (savedConsent && selected) card.remember = { kind: "web-scope", primary: selected, alternatives: [] };
@@ -2479,7 +2534,8 @@ export class RunSession {
     if (waiter.app === "model-provider" && body.always) {
       if (body.decision !== "approve" || card?.type !== "approval" || !card.canAlways || !(card.modelDisclosureSensitive || card.modelDisclosureCategories?.length)) return false;
     }
-    if (body.decision === "approve" && body.webPermissionKind !== undefined) {
+    if (body.decision === "approve" && (body.webPermissionKind !== undefined ||
+        (body.always === true && card?.type === "approval" && card.remember?.kind === "web-scope"))) {
       if (body.always !== true || card?.type !== "approval" || !card.canAlways || !card.webPermission ||
           ![card.webPermission, ...(card.webPermissionAlternatives ?? [])].some(p => p.kind === body.webPermissionKind)) return false;
     }
