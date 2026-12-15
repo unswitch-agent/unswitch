@@ -11,6 +11,8 @@ import { vaultDir, vaultFile } from "../vault-paths.ts";
 import type { KeyLoadResult, KeyringDriver } from "./types.ts";
 
 const HEX_KEY = /^[a-f0-9]{64}$/i;
+const SYSTEM_SECURITY_ASSEMBLY =
+  "System.Security, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a";
 
 function location(account: string, dataDir: string, create: boolean) {
   if (!account.startsWith("device-")) {
@@ -33,19 +35,30 @@ function location(account: string, dataDir: string, create: boolean) {
     // before creating any temporary file so the published slot inherits it.
     runPsWithStdin([
       "$ErrorActionPreference = 'Stop'",
-      "$dir = Join-Path $env:LOCALAPPDATA 'Unswitch\\storage-keys'",
+      "$PSModuleAutoLoadingPreference = 'None'",
+      "$dir = [System.IO.Path]::Combine($env:LOCALAPPDATA, 'Unswitch', 'storage-keys')",
       "$owner = [System.Security.Principal.WindowsIdentity]::GetCurrent().User",
-      "$acl = New-Object System.Security.AccessControl.DirectorySecurity",
+      "$acl = [System.Security.AccessControl.DirectorySecurity]::new()",
       "$acl.SetAccessRuleProtection($true, $false)",
-      "$rule = [System.Security.AccessControl.FileSystemAccessRule]::new($owner,'FullControl','ContainerInherit, ObjectInherit','None','Allow')",
+      "$rule = [System.Security.AccessControl.FileSystemAccessRule]::new($owner, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')",
       "$acl.AddAccessRule($rule)",
       "[System.IO.Directory]::SetAccessControl($dir, $acl)",
-    ].join("\n"));
+    ].join("; "));
   }
   return {
     file: path.join(dir, slot + ".dpapi"),
     entropy: "[System.Text.Encoding]::UTF8.GetBytes('Unswitch/storage/v2/" + slot + "')",
   };
+}
+
+function slotIsAbsent(account: string, dataDir: string): boolean {
+  try {
+    const stored = location(account, dataDir, false);
+    fs.lstatSync(stored.file);
+    return false;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ENOENT";
+  }
 }
 
 function powershellBin(): string {
@@ -59,26 +72,54 @@ function powershellBin(): string {
 }
 
 function minimalWindowsEnv(): NodeJS.ProcessEnv {
-  const keys = ["SystemRoot", "SystemDrive", "WINDIR", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "PATHEXT", "ComSpec"] as const;
+  const keys = [
+    "SystemRoot",
+    "SystemDrive",
+    "WINDIR",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "TEMP",
+    "TMP",
+    "PATHEXT",
+    "ComSpec",
+    "ProgramData",
+    "ALLUSERSPROFILE",
+    "ProgramFiles",
+    "CommonProgramFiles",
+    "COMPUTERNAME",
+    "USERNAME",
+    "USERDOMAIN",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "OS",
+    "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE",
+  ] as const;
   const env: NodeJS.ProcessEnv = {};
   for (const key of keys) {
     if (process.env[key]) env[key] = process.env[key];
   }
   if (process.env.SystemRoot) {
     env.PATH = `${path.join(process.env.SystemRoot, "System32")};${process.env.SystemRoot}`;
+    env.PSModulePath = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "Modules");
   }
+  env.PSDisableModuleAnalysisCacheCleanup = "1";
   return env;
 }
 
 /**
- * Runs a static PowerShell script via `-EncodedCommand` while delivering sensitive data on stdin
- * so neither command-line arguments nor PowerShell Script Block Logging (Event 4104) ever record secrets (`F252`).
+ * Runs a static pure-.NET PowerShell script via `-Command` with `-InputFormat None` while
+ * delivering sensitive data on stdin so neither command-line arguments nor PowerShell Script
+ * Block Logging (Event 4104) ever record secrets (`F252`), avoiding module auto-loading,
+ * CommandAnalysis cache rebuilds, and encoded-command AMSI stalls.
  */
 function runPsWithStdin(script: string, stdinData?: string): string {
-  const encoded = Buffer.from(script, "utf16le").toString("base64");
-  const args = ["-NoProfile", "-NonInteractive", "-InputFormat", "Text", "-OutputFormat", "Text", "-EncodedCommand", encoded];
+  const args = ["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-OutputFormat", "Text", "-Command", script];
   return execFileSync(powershellBin(), args, {
-    ...(stdinData !== undefined ? { input: `${stdinData}\n`, stdio: ["pipe", "pipe", "pipe"] as const } : { stdio: ["ignore", "pipe", "pipe"] as const }),
+    ...(stdinData !== undefined
+      ? { input: `${stdinData}\n`, stdio: ["pipe", "pipe", "pipe"] as const }
+      : { stdio: ["ignore", "pipe", "pipe"] as const }),
     encoding: "utf8",
     timeout: 30_000,
     env: minimalWindowsEnv(),
@@ -110,14 +151,15 @@ export const windowsKeyringDriver: KeyringDriver = {
       }
       const script = [
         "$ErrorActionPreference = 'Stop'",
-        "$b64 = ($input | Out-String).Trim()",
-        "if (-not $b64) { $b64 = [Console]::In.ReadLine() }",
-        "Add-Type -AssemblyName System.Security",
-        "$enc = [Convert]::FromBase64String($b64)",
+        "$PSModuleAutoLoadingPreference = 'None'",
+        "$b64 = [System.Console]::In.ReadLine()",
+        "if (-not $b64) { throw 'Empty input' }",
+        `[void][System.Reflection.Assembly]::Load('${SYSTEM_SECURITY_ASSEMBLY}')`,
+        "$enc = [System.Convert]::FromBase64String($b64.Trim())",
         "$entropy = " + stored.entropy,
         "$raw = [System.Security.Cryptography.ProtectedData]::Unprotect($enc, $entropy, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)",
-        "[System.Text.Encoding]::UTF8.GetString($raw)",
-      ].join("\n");
+        "try { [System.Console]::Out.Write([System.Text.Encoding]::UTF8.GetString($raw)); [System.Console]::Out.Flush() } finally { [System.Array]::Clear($raw, 0, $raw.Length) }",
+      ].join("; ");
       const out = runPsWithStdin(script, b64);
       if (!HEX_KEY.test(out)) return { status: "error", detail: "Windows DPAPI returned a malformed key." };
       return { status: "ok", key: out.toLowerCase() };
@@ -129,20 +171,22 @@ export const windowsKeyringDriver: KeyringDriver = {
   },
 
   saveKey(service: string, account: string, keyHex: string, dataDir: string): boolean {
-    if (!HEX_KEY.test(keyHex) || this.loadKey(service, account, dataDir).status !== "not-found") return false;
+    if (!HEX_KEY.test(keyHex) || !slotIsAbsent(account, dataDir)) return false;
     try {
       const stored = location(account, dataDir, true);
       const lower = keyHex.toLowerCase();
       const script = [
         "$ErrorActionPreference = 'Stop'",
-        "$secret = ($input | Out-String).Trim()",
-        "if (-not $secret) { $secret = [Console]::In.ReadLine() }",
-        "Add-Type -AssemblyName System.Security",
-        "$raw = [System.Text.Encoding]::UTF8.GetBytes($secret)",
+        "$PSModuleAutoLoadingPreference = 'None'",
+        "$secret = [System.Console]::In.ReadLine()",
+        "if (-not $secret) { throw 'Empty input' }",
+        `[void][System.Reflection.Assembly]::Load('${SYSTEM_SECURITY_ASSEMBLY}')`,
+        "$raw = [System.Text.Encoding]::UTF8.GetBytes($secret.Trim())",
         "$entropy = " + stored.entropy,
-        "$enc = [System.Security.Cryptography.ProtectedData]::Protect($raw, $entropy, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)",
-        "[Convert]::ToBase64String($enc)",
-      ].join("\n");
+        "try { $enc = [System.Security.Cryptography.ProtectedData]::Protect($raw, $entropy, [System.Security.Cryptography.DataProtectionScope]::CurrentUser) } finally { [System.Array]::Clear($raw, 0, $raw.Length) }",
+        "[System.Console]::Out.Write([System.Convert]::ToBase64String($enc))",
+        "[System.Console]::Out.Flush()",
+      ].join("; ");
       const b64 = runPsWithStdin(script, lower);
       if (!/^[A-Za-z0-9+/=]+$/.test(b64)) return false;
       writePrivateExclusive(stored.file, b64);

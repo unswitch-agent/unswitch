@@ -24,6 +24,18 @@ test("macOS Keychain only creates with the key on stdin", () => {
   assert.match(source, /if \(account\.startsWith\("device-"\)\) throw/);
 });
 
+test("Windows DPAPI driver keeps secrets on stdin and avoids cmdlet autoloading or EncodedCommand stalls", () => {
+  const source = readFileSync("server/store/keyring/windows.ts", "utf8");
+  assert.match(source, /"-InputFormat",\s*"None"/);
+  assert.match(source, /\$PSModuleAutoLoadingPreference = 'None'/);
+  assert.match(source, /\[System\.Console\]::In\.ReadLine\(\)/);
+  assert.match(source, /env\.PSModulePath =/);
+  assert.doesNotMatch(source, /-EncodedCommand/);
+  assert.doesNotMatch(source, /Add-Type/);
+  assert.doesNotMatch(source, /Out-String/);
+  assert.match(source, /if \(account\.startsWith\("device-"\)\) throw/);
+});
+
 // The synthetic peer exercises the shipped Python helper without contacting a
 // desktop keyring. It refuses a replacement flag and simulates ambiguous results.
 const mockLibsecret = String.raw`
