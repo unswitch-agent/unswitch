@@ -21,7 +21,7 @@ import { attachmentIntro, retainedTranscript } from "../store/transcript-privacy
 import { toolsFor } from "../tools/resolve.ts";
 import { closeGuest } from "./guest-session.ts";
 import { codeSession } from "./code-session.ts";
-import { friendlyRunError } from "./errors.ts";
+import { friendlyRunError, WorkerStartupError } from "./errors.ts";
 import { explainSignInError, SignInError } from "./renewal.ts";
 import type { ModelRef, ScheduleApproval } from "../../shared/types.ts";
 import { canScheduleTool } from "../schedules/connectors.ts";
@@ -451,6 +451,7 @@ async function execute(
   let enteredTurn = false;
   let attachmentsPrepared = !pendingAttachments?.length;
   let signIn: SignInError | null = null;
+  let startupError: WorkerStartupError | undefined;
   let providerName = info.name;
   try {
     if (pendingAttachments?.length) {
@@ -501,6 +502,7 @@ async function execute(
     }
   } catch (err) {
     if (err instanceof SignInError) signIn = err;
+    if (err instanceof WorkerStartupError) startupError = err;
     failure = err instanceof Error ? err.message : String(err);
   } finally {
     workspace?.close();
@@ -539,8 +541,8 @@ async function execute(
     session.finish("error", explained);
     notifyRunCompleted({ userId, chatId, status: "error", error: explained.detail });
   } else if (failure) {
-    console.warn(`[run] ${providerName} request failed:`, scrubLogMessage(failure));
-    const friendly = friendlyRunError(providerName, failure, failureDiagnostics, {
+    console.warn(startupError ? "[run] Local worker startup failed:" : `[run] ${providerName} request failed:`, scrubLogMessage(failure));
+    const friendly = startupError?.card ?? friendlyRunError(providerName, failure, failureDiagnostics, {
       localOnly: Boolean(ref && isLocalOnlyProvider(ref.provider)),
     });
     session.finish("error", friendly);

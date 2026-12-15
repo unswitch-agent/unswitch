@@ -1,6 +1,6 @@
 /** Only these fixed failure codes may leave a temporary Uber sign-in window. */
 export const UBER_SIGN_IN_ERRORS = [
-  "auth", "launch", "login-page", "timeout", "rides", "verify", "closed", "provider", "policy", "challenge",
+  "auth", "launch", "login-page", "timeout", "verify", "closed", "provider", "policy", "challenge",
 ] as const;
 export type UberSignInError = typeof UBER_SIGN_IN_ERRORS[number];
 

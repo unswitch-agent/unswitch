@@ -81,7 +81,12 @@ export async function runUberCli(input: Invocation): Promise<Result> {
       return;
     }
     const url = name === "CurrentUserRidersWeb" ? rider : rides;
-    if (!frame.cookie || frame.url !== url || typeof name !== "string" || !permitted[op].includes(name)) throw new UberCliError("blocked");
+    if (frame.url !== url || typeof name !== "string" || !permitted[op].includes(name)) throw new UberCliError("blocked");
+    // Uber can grant rider and booking access separately. Never send a
+    // rider-only credential to the booking host, or treat a ride read denial
+    // as a failed account enrollment. Writes retain their uncertain outcome.
+    const rideRead = !write && url === rides;
+    if (!frame.cookie) throw new UberCliError(rideRead ? "ride-access" : "blocked");
     if (write) {
       const payload = asRecord(asRecord(pending)?.payload);
       const expected = op === "book" ? payload?.variables : { current: true, uuid: payload?.tripUuid };
@@ -93,7 +98,9 @@ export async function runUberCli(input: Invocation): Promise<Result> {
       headers: { accept: "application/json", "content-type": "application/json", origin, referer: origin + "/",
         "user-agent": `${BRAND.id}-Agent/${APP_VERSION} (Uber ride assistant)`, "x-csrf-token": "x", cookie: frame.cookie },
     });
-    if (response.status === 401 || response.status === 403 || (url === rider && response.status === 404)) throw new UberCliError("auth");
+    if (response.status === 401 || response.status === 403 || (url === rider && response.status === 404)) {
+      throw new UberCliError(rideRead ? "ride-access" : "auth");
+    }
     if (response.status !== 200 || response.redirected) throw new UberCliError("network");
     const text = await response.text();
     const json = asRecord(JSON.parse(text));
@@ -101,7 +108,7 @@ export async function runUberCli(input: Invocation): Promise<Result> {
     if (Array.isArray(json?.errors) && json.errors.some(error => {
       const code = asRecord(asRecord(error)?.extensions)?.code;
       return code === "unauthenticated" || code === "unauthorized";
-    })) throw new UberCliError("auth");
+    })) throw new UberCliError(rideRead ? "ride-access" : "auth");
     if (!json?.data || (json.errors != null && (!Array.isArray(json.errors) || json.errors.length))) throw new UberCliError("failed");
     if (op === "me") {
       const uuid = asRecord(asRecord(json.data)?.currentUser)?.uuid;

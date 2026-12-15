@@ -196,12 +196,123 @@ describe("hierarchical Markdown notes store, security confinement, and memory sy
       assert.deepEqual(visible.tree[0].children.map((n: {path: string}) => n.path), ["Projects/Existing.md"]);
       assert.equal((await (await read()).json()).content, "# Existing vault content");
       await harness.client.call("permissions.folder", { path: vault, mode: null });
-      assert.equal((await workspace()).vaultIssue, "unavailable");
+      assert.equal((await workspace()).vaultIssue, "permission");
+      allow = false;
+      assert.equal((await reconnect()).status, 400);
+      assert.equal((await workspace()).vaultIssue, "permission");
+      allow = true;
+      const repinned = await reconnect();
+      assert.equal(repinned.status, 200);
+      assert.deepEqual((await repinned.json()).workspace.tree, visible.tree);
+      assert.equal(prompts.length, 4);
+      assert.equal((await (await read()).json()).content, "# Existing vault content");
+      assert.deepEqual(state.folders.filter(g => g.path === vault).map(g => [g.id, g.mode, g.writePolicy]),
+        [[grant.id, mode, "ask"]]);
     } finally {
       confirmFolder = async () => {};
       removeFolder(LOCAL_USER, grant.id);
       state.settings.notes = previous;
       rmSync(vault, { recursive: true, force: true });
+    }
+  });
+
+  it("opens and reconnects a vault when another shared folder has lost host approval", async () => {
+    const { LOCAL_USER, user } = await import("../server/store/db.ts");
+    const { configureNotesPreferenceAsync, getNotesWorkspaceAsync, readNoteAsync, writeNoteAsync } = await import("../server/notes/store.ts");
+    const { addVerifiedFolder, removeFolder } = await import("../server/files/grants.ts");
+    const state = user(LOCAL_USER);
+    const previous = state.settings.notes;
+    const base = realpathSync(mkdtempSync(join(tmpdir(), "notes-isolation-")));
+    const vault = join(base, "Vault");
+    const sibling = join(base, "Other");
+    mkdirSync(vault);
+    mkdirSync(sibling);
+    writeFileSync(join(vault, "Existing.md"), "# Existing");
+    const connect = () => configureNotesPreferenceAsync(LOCAL_USER, { provider: "obsidian", path: vault });
+    try {
+      assert.equal((await connect()).workspace.vaultIssue, undefined);
+      await harness.client.call("permissions.folder", { path: sibling, mode: "read" });
+      addVerifiedFolder(LOCAL_USER, sibling, "read");
+      await harness.client.call("permissions.folder", { path: sibling, mode: null });
+      assert.equal((await getNotesWorkspaceAsync(LOCAL_USER)).vaultIssue, undefined);
+      const prompts: string[] = [];
+      confirmFolder = async message => { prompts.push(message); };
+      const reconnected = await connect();
+      assert.equal(reconnected.workspace.vaultIssue, undefined);
+      assert.deepEqual(reconnected.workspace.tree.map(n => n.path), ["Existing.md"]);
+      assert.deepEqual(prompts, []);
+      await writeNoteAsync(LOCAL_USER, "New.md", "# New");
+      assert.equal((await readNoteAsync(LOCAL_USER, "New.md")).content, "# New");
+    } finally {
+      confirmFolder = async () => {};
+      for (const g of state.folders.filter(g => g.path === vault || g.path === sibling)) removeFolder(LOCAL_USER, g.id);
+      state.settings.notes = previous;
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it("restricts the Notes worker to the current vault and enforces nested and scheduled restrictions", async () => {
+    const { LOCAL_USER, user } = await import("../server/store/db.ts");
+    const { resolveNotesWorker } = await import("../server/notes/store.ts");
+    const { addVerifiedFolder, patchFolder, removeFolder } = await import("../server/files/grants.ts");
+    const state = user(LOCAL_USER);
+    const previous = state.settings.notes;
+    const base = realpathSync(mkdtempSync(join(tmpdir(), "notes-scope-")));
+    const vault = join(base, "Vault");
+    const nested = join(vault, "Archive");
+    const scheduled = join(vault, "Scheduled");
+    mkdirSync(nested, { recursive: true });
+    mkdirSync(scheduled);
+    const share = async (path: string, mode: "read" | "write") => {
+      await harness.client.call("permissions.folder", { path, mode });
+      return addVerifiedFolder(LOCAL_USER, path, mode).find(g => g.path === path)!;
+    };
+    try {
+      await share(base, "write");
+      const root = await share(vault, "write");
+      await share(nested, "read");
+      const child = await share(scheduled, "write");
+      state.settings.notes = { provider: "obsidian", path: vault };
+      const reader = resolveNotesWorker(LOCAL_USER, "read");
+      await reader.request("list", { path: vault });
+      await assert.rejects(reader.request("list", { path: base }));
+      const writer = resolveNotesWorker(LOCAL_USER, "write");
+      const write = (path: string) => ({ path: join(path, "Test.md"), content: "# Test", maxBytes: 1024 });
+      await assert.rejects(reader.request("write", write(vault)));
+      await assert.rejects(writer.request("write", write(nested)));
+      // Even an empty writable shared root must survive folder operations.
+      await assert.rejects(writer.request("rename", { from: scheduled, to: join(vault, "Moved") }), /shared folder|code sandbox/);
+      await assert.rejects(writer.request("remove", { path: scheduled }), /shared root folder/);
+      assert.deepEqual(readdirSync(scheduled), []);
+      await writer.request("write", write(scheduled));
+      const job = resolveNotesWorker(LOCAL_USER, "write", { scheduled: true });
+      patchFolder(LOCAL_USER, child.id, { scheduledPolicy: "read" });
+      await job.request("list", { path: scheduled });
+      await assert.rejects(job.request("write", write(scheduled)));
+      patchFolder(LOCAL_USER, child.id, { scheduledPolicy: "off" });
+      await assert.rejects(job.request("list", { path: scheduled }));
+      await reader.request("list", { path: scheduled });
+      patchFolder(LOCAL_USER, root.id, { scheduledPolicy: "read" });
+      await assert.rejects(job.request("write", write(vault)), /permissions changed/);
+      removeFolder(LOCAL_USER, root.id);
+      await assert.rejects(reader.request("list", { path: vault }), /permissions changed/);
+      const inherited = resolveNotesWorker(LOCAL_USER, "read");
+      await inherited.request("list", { path: vault });
+      await assert.rejects(inherited.request("list", { path: base }), /outside your notes folder/);
+      await assert.rejects(inherited.request("search", { root: base, query: "Test" }), /outside your notes folder/);
+      const inheritedWriter = resolveNotesWorker(LOCAL_USER, "write");
+      await assert.rejects(inheritedWriter.request("write", write(base)), /outside your notes folder/);
+      await assert.rejects(inheritedWriter.request("rename", {
+        from: join(scheduled, "Test.md"), to: join(base, "Moved.md"),
+      }), /outside your notes folder/);
+      const pending = inheritedWriter.request("write", write(vault));
+      state.settings.notes = { provider: "notion" };
+      await assert.rejects(pending, /permissions changed/);
+      assert.equal(existsSync(join(vault, "Test.md")), false);
+    } finally {
+      for (const g of state.folders.filter(g => [base, vault, nested, scheduled].includes(g.path))) removeFolder(LOCAL_USER, g.id);
+      state.settings.notes = previous;
+      rmSync(base, { recursive: true, force: true });
     }
   });
 

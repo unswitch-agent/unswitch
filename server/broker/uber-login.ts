@@ -17,10 +17,9 @@ import { ensureUberBrowser } from "./uber-browser-install.ts";
 import { verifyUberRuntime } from "./uber-worker.ts";
 
 const riders = "https://riders.uber.com";
-const rides = "https://m.uber.com";
 const trips = riders + "/trips";
-const rideLogin = rides + "/go/login-redirect?previousPathname=%2Fgo%2Fhome";
-const endpoints = [riders + "/graphql", rides + "/go/graphql"];
+const riderApi = riders + "/graphql";
+const endpoints = [riderApi, "https://m.uber.com/go/graphql"];
 const loginEnv = new Set(["HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LANGUAGE", "TZ",
   "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XAUTHORITY"]);
 
@@ -73,6 +72,7 @@ async function authenticate(browser: Browser, signal: AbortSignal, enroll: Enrol
     const context = await browser.newContext({ acceptDownloads: false, serviceWorkers: "block", permissions: [] });
     const navigated = new WeakMap<Page, number>();
     let sawLogin = false;
+    let riderAppLoaded = false;
     // Start observing before navigation. A cancelled redirect, interim OAuth
     // callback or a sign-in popup is not the end of an interactive sign-in.
     context.on("page", page => {
@@ -83,9 +83,15 @@ async function authenticate(browser: Browser, signal: AbortSignal, enroll: Enrol
       });
     });
     context.on("response", response => {
+      // A direct return to the rider app can complete without an observable
+      // auth page. Network metadata is only a readiness hint. The broker
+      // still has to verify the identity with the sealed session.
+      if (response.url() === riderApi && response.request().method() === "POST" && response.ok()) {
+        riderAppLoaded = true;
+      }
       if (!topLevel(response.request())) return;
       const url = new URL(response.url());
-      if (![riders, rides, auth].includes(url.origin)) return;
+      if (url.origin !== riders && url.origin !== auth) return;
       if (response.status() === 403 || response.status() === 429) challenge = true;
       else if (response.ok()) challenge = false;
     });
@@ -114,9 +120,9 @@ async function authenticate(browser: Browser, signal: AbortSignal, enroll: Enrol
       }
     });
 
-    async function visit(page: Page, target: string, landing: (url: URL) => boolean) {
+    async function waitForRider(page: Page) {
       try {
-        await page.goto(target, { waitUntil: "commit" });
+        await page.goto(trips, { waitUntil: "commit" });
       } catch (error) {
         // A client-side redirect may supersede the navigation in flight.
         if (!(error instanceof Error && error.message.includes("net::ERR_ABORTED"))) throw error;
@@ -128,7 +134,11 @@ async function authenticate(browser: Browser, signal: AbortSignal, enroll: Enrol
         if (blocked) throw new UberCliError(blocked);
         const pages = context.pages();
         if (!pages.length) throw new UberCliError("closed");
-        const ready = pages.find(p => sawLogin && !challenge && p.url().startsWith("https://") && landing(new URL(p.url())));
+        const ready = pages.find(p => {
+          if (challenge || !p.url().startsWith(riders + "/")) return false;
+          const path = new URL(p.url()).pathname;
+          return (sawLogin || riderAppLoaded) && (/\/trips\/?$/.test(path) || (riderAppLoaded && path === "/"));
+        });
         if (ready !== candidate) {
           candidate = ready;
           since = Date.now();
@@ -139,7 +149,7 @@ async function authenticate(browser: Browser, signal: AbortSignal, enroll: Enrol
           const committed = navigated.get(ready);
           // A same-document route change does not fire DOMContentLoaded again.
           const loaded = await ready.waitForLoadState("domcontentloaded", { timeout: 1000 }).then(() => true, () => false);
-          if (loaded && !ready.isClosed() && committed === navigated.get(ready) && !blocked && !challenge) return ready;
+          if (loaded && !ready.isClosed() && committed === navigated.get(ready) && !blocked && !challenge) return;
         }
         await delay(150, undefined, { signal });
       }
@@ -147,12 +157,13 @@ async function authenticate(browser: Browser, signal: AbortSignal, enroll: Enrol
 
     const page = await context.newPage();
     stage = "login-page";
-    const signedIn = await visit(page, trips, url => url.origin === riders && /\/trips\/?$/.test(url.pathname));
-    stage = "rides";
-    await visit(signedIn, rideLogin, url => url.origin === rides && /^\/go\/(?!login|auth|redirect)[^/]+/.test(url.pathname));
+    await waitForRider(page);
     signal.throwIfAborted();
-    const session = sealUberSession(await context.cookies(endpoints));
     stage = "verify";
+    // Capture the first login before navigating anywhere else. Asking the
+    // browser for both URL scopes makes no requests and preserves the cookie
+    // boundaries Uber chose. Booking access is checked on the first ride read.
+    const session = sealUberSession(await context.cookies(endpoints));
     // Only the broker's authenticated rider lookup can complete enrollment.
     // Keep the window until that lookup finishes, including cookie rotation.
     return await enroll(session);

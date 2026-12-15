@@ -177,9 +177,17 @@
   0%, 100% { transform: scaleY(0.3); }
   50% { transform: scaleY(1); }
 }
-@keyframes caret {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0; }
+@keyframes chat-token-focus {
+  0% { opacity: 0.12; filter: blur(6px); }
+  100% { opacity: 1; filter: blur(0); }
+}
+@keyframes chat-block-focus {
+  0% { opacity: 0; filter: blur(5px); transform: translateY(3px); }
+  100% { opacity: 1; filter: blur(0); transform: none; }
+}
+@keyframes chat-cursor-pulse {
+  0%, 100% { opacity: 0.34; transform: scale(0.86); }
+  50% { opacity: 0.95; transform: scale(1); }
 }
 
 /* ------------------------------------------------------------------
@@ -308,18 +316,39 @@
 .safe-b { padding-bottom: max(env(safe-area-inset-bottom), 0px); }
 .safe-t { padding-top: max(env(safe-area-inset-top), 0px); }
 
-/* Streaming caret shown at the end of an answer that is still being written. */
+/* Optical un-blur reveal for live-streamed assistant replies (uses backwards fill so
+   completed tokens release their compositor filter layer immediately and stay crisp). */
+.chat-stream-token {
+  display: inline;
+  animation: chat-token-focus 380ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+.chat-stream-line {
+  display: inline;
+  animation: chat-token-focus 340ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+.chat-stream-block {
+  animation: chat-block-focus 360ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+/* Soft edge feather on the conversation viewport so scrolling text eases beneath header and composer. */
+.chat-scroll-fade {
+  mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 20px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 20px), transparent 100%);
+}
+
+/* Soft luminous pulse shown at the end of an answer that is still being written. */
 .streaming > :last-child:not(ul, ol, .table-wrap, pre)::after,
 .streaming > :is(ul, ol):last-child > li:last-child::after {
   content: "";
   display: inline-block;
-  width: 0.5em;
-  height: 1em;
-  margin-left: 0.15em;
-  vertical-align: -0.15em;
-  border-radius: 2px;
-  background: var(--ink-3);
-  animation: caret 1s steps(1) infinite;
+  width: 0.44em;
+  height: 0.44em;
+  margin-left: 0.35em;
+  vertical-align: 0.08em;
+  border-radius: 9999px;
+  background: var(--accent);
+  box-shadow: 0 0 0 2.5px color-mix(in oklab, var(--accent) 20%, transparent);
+  animation: chat-cursor-pulse 1.35s ease-in-out infinite;
 }
 
 /* ------------------------------------------------------------------
@@ -527,6 +556,10 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+  .chat-stream-token, .chat-stream-line, .chat-stream-block {
+    animation: none !important;
+    filter: none !important;
   }
 }
 

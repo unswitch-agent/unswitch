@@ -12,6 +12,7 @@ export const en = {
   "connector.uber.maxFare": "Fare limit",
   "connector.uber.operation": "Request",
   "connector.uber.disclosure": "Uber receives any route you enter. The model can see the results, including trip details.",
+  "connector.uber.rideAccess": "Your rider account is linked, but Uber didn’t grant ride access for this session. Check your account in the Uber app.",
   "connector.uber.setup": "Open Skills & Plugins → Uber to sign in or reconnect your account.",
   "connector.uber.invalid": "Check the Uber locations, ride type and payment choice.",
   "connector.uber.expired": "This Uber preview is unavailable. Get a fresh preview before approving.",

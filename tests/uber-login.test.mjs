@@ -7,7 +7,6 @@ import { _setProviderPolicyForTest } from "../server/egress/dispatch.ts";
 
 const trips = "https://riders.uber.com/trips";
 const auth = "https://auth.uber.com/v2/";
-const rides = "https://m.uber.com/go/home";
 
 // Reproduce the browser's navigation events without a browser installation,
 // user credentials, external traffic or a real account.
@@ -25,7 +24,7 @@ function windowFixture(t, navigate, policy = () => {}) {
     url: frame.url,
     isClosed: () => closed,
     waitForLoadState: async () => {},
-    goto: async url => navigate(url, visit, browser),
+    goto: async url => navigate(url, visit, browser, context),
   });
   async function visit(url, status = 200, popup = false) {
     const request = {
@@ -64,7 +63,7 @@ function windowFixture(t, navigate, policy = () => {}) {
   return browser;
 }
 
-test("a challenge, a second login and a temporary rider callback never end sign-in early", async t => {
+test("the first verified rider session connects without starting a second login for rides", async t => {
   const destinations = [];
   const browser = windowFixture(t, async (url, visit) => {
     destinations.push(url);
@@ -78,8 +77,7 @@ test("a challenge, a second login and a temporary rider callback never end sign-
       await visit(trips);
       throw new Error("net::ERR_ABORTED");
     }
-    await visit(auth);
-    await visit(rides);
+    throw new Error("A second sign-in would discard the rider session");
   });
   const connection = { accountId: "fixture_rider", enrollment: "fixture_enrollment" };
   const result = await uberRuntime.login("fixture", AbortSignal.timeout(15000), async session => {
@@ -89,7 +87,29 @@ test("a challenge, a second login and a temporary rider callback never end sign-
   });
   assert.equal(result, connection);
   assert.equal(browser.isConnected(), false);
-  assert.deepEqual(destinations, [trips, "https://m.uber.com/go/login-redirect?previousPathname=%2Fgo%2Fhome"]);
+  assert.deepEqual(destinations, [trips]);
+});
+
+test("a direct return to the rider app needs a verified identity, not a specific auth redirect", async t => {
+  const destinations = [];
+  const browser = windowFixture(t, async (url, visit, _, context) => {
+    destinations.push(url);
+    await visit("https://riders.uber.com/");
+    context.emit("response", {
+      url: () => "https://riders.uber.com/graphql",
+      request: () => ({ method: () => "POST", isNavigationRequest: () => false }),
+      ok: () => true,
+    });
+  });
+  let verified = 0;
+  const connection = await uberRuntime.login("fixture", AbortSignal.timeout(15000), async () => {
+    verified++;
+    return { accountId: "fixture_verified" };
+  });
+  assert.equal(connection.accountId, "fixture_verified");
+  assert.equal(verified, 1);
+  assert.equal(browser.isConnected(), false);
+  assert.deepEqual(destinations, [trips]);
 });
 
 for (const [code, navigate] of [
@@ -110,8 +130,9 @@ for (const [code, navigate] of [
 
 test("account verification fails closed and discards private provider diagnostics", async t => {
   const browser = windowFixture(t, async (url, visit) => {
-    if (url === trips) await visit(auth);
-    await visit(url === trips ? trips : rides);
+    assert.equal(url, trips);
+    await visit(auth);
+    await visit(trips);
   });
   let checks = 0;
   await assert.rejects(uberRuntime.login("fixture", AbortSignal.timeout(15000), async () => {

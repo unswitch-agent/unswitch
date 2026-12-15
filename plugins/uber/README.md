@@ -8,11 +8,13 @@ This plugin uses the unofficial [uber-cli](https://github.com/crafter-station/ub
 
 1. In **Skills & Plugins**, add **Uber** and open **Details**. Unswitch sets up the ride client automatically. On a Mac, Unswitch prefers a verified installation of Google Chrome. If no compatible browser is available, it downloads and verifies a private copy. You can follow progress or retry in **Details**.
 2. Select **Sign in with Uber**. Complete sign-in in the temporary window on the Mac or Linux computer running Unswitch. If you are using a phone, the window still opens on that computer. Enter passwords and verification codes only on Uber’s site.
-3. Keep the window open while Uber finishes redirecting. If Uber asks for another verification, complete it in the same window. Once Unswitch verifies your rider account, the window closes and **Details** shows your name. To change accounts, disconnect and sign in again.
+3. Keep the window open until Unswitch verifies your rider account. The window closes and **Details** shows your name. Unswitch uses that session for rides and does not launch a second sign-in. To change accounts, disconnect and sign in again.
 
 You have five minutes to finish. Choose **Cancel** to stop. If sign-in fails, check the message in **Details** and use **Sign in with Uber** again. You can retry without reinstalling. If your identity provider won’t open, try your phone number or email on Uber’s sign-in page. The host needs a graphical desktop and Unswitch’s normal OS sandbox. No system-wide install or separate browser plugin is needed.
 
 ## Request a ride
+
+Uber checks ride access when you first request fares, a preview or ride status. If Uber declines ride access, your account stays linked. Check your account in the Uber app.
 
 Try “Compare Uber fares from Seattle Center to Pike Place Market.” Choose an option and ask for a ride. Estimates and previews do not dispatch a car.
 

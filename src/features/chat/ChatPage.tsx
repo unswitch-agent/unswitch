@@ -9,11 +9,12 @@ import { type MessageKey, useLocale, useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
 import type { Attachment, ChatMessage } from "@shared/types";
 import { ArrowDown, ArrowRight, Bike, BrainCircuit, CalendarClock, FolderClosed, FolderInput, Headphones, ListTodo, MessageSquareDashed, TrendingUp, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Composer } from "./Composer";
 import { MessageView } from "./MessageView";
 import { ModelPicker } from "./ModelPicker";
+import { useChatScroll } from "./useChatScroll";
 
 const EXAMPLES: {
   icon: typeof Headphones;
@@ -188,11 +189,9 @@ function Conversation({ chatId }: { chatId: string }) {
   const project = useApp((s) => s.projects.find((p) => p.id === chat?.projectId));
   const memoryOn = useApp((s) => s.settings.memoryEnabled);
   const [missing, setMissing] = useState(false);
-  const [atBottom, setAtBottom] = useState(true);
   const [movingProject, setMovingProject] = useState(false);
   const [scheduling, setScheduling] = useState(false);
-  const scroller = useRef<HTMLDivElement>(null);
-  const stick = useRef(true);
+  const { scroller, atBottom, onScroll, jumpToLatest, followOnSend } = useChatScroll(chatId, loaded, messages);
 
   useEffect(() => {
     let cancelled = false;
@@ -204,41 +203,6 @@ function Conversation({ chatId }: { chatId: string }) {
       cancelled = true;
     };
   }, [chatId]);
-
-  const scrollToEnd = useCallback((smooth = false) => {
-    const el = scroller.current;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
-  }, []);
-
-  // Follow new content while the reader is at the end; never pull them away from older messages.
-  useLayoutEffect(() => {
-    if (stick.current) scrollToEnd();
-  }, [messages, scrollToEnd]);
-
-  useLayoutEffect(() => {
-    stick.current = true;
-    scrollToEnd();
-  }, [chatId, loaded, scrollToEnd]);
-
-  // Keep the latest message in view when the reading column changes size (for example when a preview opens).
-  useEffect(() => {
-    const el = scroller.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
-      if (stick.current) scrollToEnd();
-    });
-    observer.observe(el);
-    if (el.firstElementChild) observer.observe(el.firstElementChild);
-    return () => observer.disconnect();
-  }, [scrollToEnd, loaded]);
-
-  const onScroll = () => {
-    const el = scroller.current;
-    if (!el) return;
-    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    stick.current = near;
-    setAtBottom(near);
-  };
 
   if (missing) {
     return (
@@ -265,7 +229,7 @@ function Conversation({ chatId }: { chatId: string }) {
 
   const running = Boolean(chat?.running);
   const send = async (text: string, attachments: Attachment[]) => {
-    stick.current = true;
+    followOnSend();
     return (await useApp.getState().send(chatId, text, { attachments })) !== null;
   };
 
@@ -321,8 +285,8 @@ function Conversation({ chatId }: { chatId: string }) {
       </header>
 
       <div className="relative min-h-0 flex-1">
-        <div ref={scroller} onScroll={onScroll} className="relative h-full overflow-x-hidden overflow-y-auto" tabIndex={-1}>
-          <div className="mx-auto w-full max-w-[46rem] space-y-6 px-4 pt-6 pb-10 sm:px-6" aria-live="polite" aria-relevant="additions">
+        <div ref={scroller} onScroll={onScroll} className="chat-scroll-fade relative h-full overflow-x-hidden overflow-y-auto" tabIndex={-1}>
+          <div className="mx-auto w-full max-w-[46rem] space-y-6 px-4 pt-6 pb-14 sm:px-6" aria-live="polite" aria-relevant="additions">
             {!loaded && (
               <div className="grid place-items-center pt-24">
                 <Spinner />
@@ -336,13 +300,10 @@ function Conversation({ chatId }: { chatId: string }) {
         <button
           type="button"
           aria-label={t("chat.jumpLatest")}
-          onClick={() => {
-            stick.current = true;
-            scrollToEnd(true);
-          }}
+          onClick={jumpToLatest}
           className={cn(
-            "absolute bottom-3 left-1/2 grid size-9 -translate-x-1/2 place-items-center rounded-full border border-line-strong bg-raised text-ink-2 shadow-float transition-all hover:text-ink",
-            atBottom ? "pointer-events-none translate-y-2 opacity-0" : "opacity-100",
+            "absolute bottom-3 left-1/2 grid size-9 -translate-x-1/2 place-items-center rounded-full border border-line-strong bg-raised/92 text-ink-2 shadow-float backdrop-blur-md transition-[opacity,transform,filter,color] duration-250 ease-out hover:text-ink",
+            atBottom ? "pointer-events-none translate-y-2 scale-95 opacity-0 blur-[3px]" : "translate-y-0 scale-100 opacity-100 blur-0",
           )}
           tabIndex={atBottom ? -1 : 0}
         >

@@ -33,6 +33,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { NoteActionModals } from "./NoteActionModals";
 import { RichNoteEditor } from "./RichNoteEditor";
+import { vaultIssueHints } from "./vaultStatus";
 
 type ViewMode = "rich" | "markdown";
 type SaveState = "saved" | "saving" | "unsaved";
@@ -607,7 +608,7 @@ function NotesEditorPage() {
       <section className="grid h-full overflow-y-auto p-5" aria-label={t("nav.notes")}>
         <div className="m-auto max-w-md text-center">
           <h1 className="font-display text-xl text-ink">{t(permission ? "notes.vaultPermission" : "notes.vaultUnavailable")}</h1>
-          <p className="my-3 text-sm text-ink-2">{t(permission ? "notes.vaultPermissionHint" : "notes.vaultUnavailableHint")}</p>
+          <p className="my-3 text-sm text-ink-2">{t(vaultIssueHints[workspace.vaultIssue])}</p>
           <p className="mb-4 font-mono text-xs text-ink-3 [overflow-wrap:anywhere]">{workspace.rootPath}</p>
           <Link className="inline-flex min-h-11 items-center font-medium text-accent hover:underline" to="/settings?section=notes">{t("notes.settingsLink")}</Link>
         </div>

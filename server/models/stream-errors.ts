@@ -300,12 +300,18 @@ function inspectChunkError(err: unknown, diagnostics: SafeStreamDiagnostics): vo
   if (category) diagnostics.reasonCategory = category;
 }
 
-/** Collects strictly bounded, allowlisted upstream diagnostics across SSE chunks without retaining raw prose or secrets. */
+/** Collects only the HTTP failure status and allowlisted stream metadata, never response headers or raw prose. */
 export function createStreamDiagnosticsCollector(): {
   diagnostics: SafeStreamDiagnostics;
+  onResponse: (response: { status: number }) => void;
   onProviderStreamEvent: (chunk: unknown) => void;
 } {
   const diagnostics: SafeStreamDiagnostics = {};
+  const onResponse = ({ status }: { status: number }) => {
+    // Pi reports each HTTP attempt, including a successful retry before the first SSE event.
+    if (Number.isInteger(status) && status >= 400 && status < 600) diagnostics.errorCode = String(status);
+    else delete diagnostics.errorCode;
+  };
   const onProviderStreamEvent = (chunk: unknown) => {
     if (!isRecord(chunk)) return;
 
@@ -344,11 +350,21 @@ export function createStreamDiagnosticsCollector(): {
       if (category) diagnostics.reasonCategory = category;
     }
   };
-  return { diagnostics, onProviderStreamEvent };
+  return { diagnostics, onResponse, onProviderStreamEvent };
 }
 
 /** Parses only allowlisted safe diagnostic fields and classification out of a raw or formatted error string. */
 export function parseStreamErrorDiagnostics(raw: string): ParsedStreamError {
+  // These errors occur before Pi can deliver a decoded SSE event. Worker exits are not HTTP statuses.
+  if (
+    raw === "The isolated HTTP transfer did not complete." ||
+    /^(?:HTTP worker did not finish|The isolated HTTP worker stopped before sending headers|The upstream server closed the connection before sending headers) \((?:\d+|signal|SIG[A-Z]+)\)\.$/.test(raw)
+  ) {
+    return { errorType: "http_worker_interrupted", reasonCategory: "network", truncatedStream: false, providerStoppedError: false };
+  }
+  if (raw === "Error reading response: malformed server-sent event JSON.") {
+    return { errorType: "malformed_stream", reasonCategory: "upstream_error", truncatedStream: false, providerStoppedError: false };
+  }
   const finishReason = sanitizeIdentifier(
     raw.match(/\bProvider finish_reason:\s*([A-Za-z0-9_.:-]+)/i)?.[1],
     VALID_IDENTIFIER_RE,

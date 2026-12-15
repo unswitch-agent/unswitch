@@ -15,6 +15,7 @@ export const bg = {
   "connector.uber.maxFare": "Максимална цена",
   "connector.uber.operation": "Заявка",
   "connector.uber.disclosure": "Uber получава въведения маршрут. Моделът вижда резултатите и данните за пътуването.",
+  "connector.uber.rideAccess": "Профилът ви е свързан, но Uber не разреши достъп до пътувания за тази сесия. Проверете профила си в приложението Uber.",
   "connector.uber.setup": "Влезте отново в профила си в Умения и приставки → Uber.",
   "connector.uber.invalid": "Проверете местата, вида пътуване и плащането в Uber.",
   "connector.uber.expired": "Прегледът на Uber е невалиден. Заредете нов преди одобрение.",

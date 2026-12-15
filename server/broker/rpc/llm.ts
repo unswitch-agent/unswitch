@@ -14,6 +14,7 @@ import { APP_IDENTITY, type createPiModels } from "../../models/pi-models.ts";
 import {
   createStreamDiagnosticsCollector,
   enrichStreamErrorMessage,
+  formatSafeDiagnosticSummary,
   type SafeStreamDiagnostics,
 } from "../../models/stream-errors.ts";
 import type { EncryptedVaultStore } from "../../store/credentials.ts";
@@ -67,14 +68,9 @@ function finalizeErroredReply(
 ): void {
   if (reply.stopReason !== "error") return;
   enrichStreamErrorMessage(reply, diagnostics);
-  if (
-    diagnostics.nativeFinishReason ||
-    diagnostics.upstreamProvider ||
-    diagnostics.errorCode ||
-    diagnostics.errorType ||
-    diagnostics.reasonCategory
-  ) {
-    console.warn(`[broker] ${providerId}/${modelId} ${kind} error:`, scrubLogMessage(reply.errorMessage ?? ""));
+  const summary = formatSafeDiagnosticSummary(reply.streamDiagnostics ?? {});
+  if (summary) {
+    console.warn(`[broker] ${providerId}/${modelId} ${kind} error:`, scrubLogMessage(summary));
   }
 }
 
@@ -261,6 +257,7 @@ export class BrokerLlmHandlers {
       const reply = await this.deps.piModels.completeSimple(model, context, {
         ...opts,
         ...zdrOption,
+        onResponse: streamDiag.onResponse,
         onProviderStreamEvent: streamDiag.onProviderStreamEvent,
         transport: "sse",
         ...(apiKeyOverride ? { apiKey: apiKeyOverride } : {}),
@@ -316,6 +313,7 @@ export class BrokerLlmHandlers {
       const stream = this.deps.piModels.streamSimple(model, context, {
         ...opts,
         ...zdrOption,
+        onResponse: streamDiag.onResponse,
         onProviderStreamEvent: streamDiag.onProviderStreamEvent,
         transport: "sse",
         signal,

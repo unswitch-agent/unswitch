@@ -1,7 +1,9 @@
 // Plain-language error explanations for model verification and chat runs.
 // Sign-in problems themselves are worded centrally in `renewal.ts`; everything else is sorted here.
 
+import { translator } from "../../shared/messages.ts";
 import type { ChatMessage, VerifyResult } from "../../shared/types.ts";
+import { WORK_VOLUME_UNAVAILABLE } from "../broker/protocol.ts";
 import { classifyFailure } from "./renewal.ts";
 import {
   formatSafeDiagnosticSummary,
@@ -13,6 +15,27 @@ import {
 } from "../models/stream-errors.ts";
 
 export { sanitizeDiagnosticDetail };
+
+/** Only thrown at the local worker boundary. Provider text cannot impersonate a local storage failure. */
+export class WorkerStartupError extends Error {
+  readonly card: NonNullable<ChatMessage["error"]>;
+
+  constructor(error: unknown, locale: string) {
+    const t = translator(locale);
+    const raw = error instanceof Error ? error.message : "";
+    const storage = raw === WORK_VOLUME_UNAVAILABLE;
+    const busy = raw === "All process slots for this operation are in use.";
+    const detail = t(storage ? "worker.storage" : busy ? "worker.busy" : "worker.startFailed");
+    super(detail);
+    this.card = {
+      title: t(storage ? "worker.storageTitle" : "worker.title"),
+      stage: t("worker.stage"),
+      detail,
+      hint: t(busy ? "worker.wait" : "worker.retry"),
+      action: "retry",
+    };
+  }
+}
 
 function safeDiagnosticParenthetical(diag: SafeStreamDiagnostics): string {
   const parts = [
@@ -193,7 +216,9 @@ export function friendlyRunError(
   if (merged.reasonCategory === "billing") {
     return {
       title: "The model account cannot answer right now",
-      detail: `${providerName} reports a usage or billing limit. Check your account with the provider, or switch models.`,
+      detail: merged.errorCode === "429"
+        ? `${providerName} limited the request rate (HTTP 429). Wait a moment before trying again.`
+        : `${providerName} reports a usage or billing limit${infoSuffix}. Check your account with the provider, or switch models.`,
       action: "model-settings",
     };
   }
@@ -278,6 +303,16 @@ export function friendlyRunError(
       action: "retry",
     };
   }
+  if (merged.errorType === "http_worker_interrupted" || merged.errorType === "malformed_stream") {
+    return {
+      title: "The model response was interrupted",
+      stage: `Reading the reply from ${providerName}`,
+      detail: merged.errorType === "malformed_stream"
+        ? "The reply contained unreadable data. Try again, or switch models if this keeps happening."
+        : "The connection closed before Unswitch finished reading the reply. Try again.",
+      action: "retry",
+    };
+  }
   const unreachableCandidate =
     merged.reasonCategory === "network" ||
     (kind === "unreachable" && (!merged.reasonCategory || merged.reasonCategory === "upstream_error"));
@@ -301,7 +336,9 @@ export function friendlyRunError(
     }
     return {
       title: "The model connection needs attention",
-      detail: `${providerName} did not accept the saved key. Check the key, or connect the model again, then try again.`,
+      detail: merged.reasonCategory === "permission"
+        ? `${providerName} denied access${infoSuffix}. Check the model permissions for your account.`
+        : `${providerName} did not accept the saved credentials${infoSuffix}. Check your sign-in or key, then try again.`,
       action: "model-settings",
     };
   }
@@ -327,7 +364,7 @@ export function friendlyRunError(
     title: "The model returned an error",
     detail: safeSummary
       ? `${providerName}${upstreamSuffix} returned an error (${safeSummary}). Try again, or switch models.`
-      : `${providerName}${upstreamSuffix} returned an error. Try again, or switch models.`,
+      : `Unswitch could not complete the request to ${providerName}. No error code was available. Check the connection in Model settings.`,
     action: "retry",
   };
 }
