@@ -32,7 +32,7 @@ examples:
 
 **Important**: This skill assists with variance analysis workflows but does not provide financial advice. All analyses should be reviewed by qualified financial professionals before use in reporting.
 
-Techniques for decomposing variances, materiality thresholds, narrative generation, waterfall chart methodology, and budget vs actual vs forecast comparisons.
+Techniques for decomposing variances, materiality thresholds, narrative generation, waterfall chart methodology, and budget vs actual vs forecast comparisons. When Visuals is enabled, load `visuals` to pair executive commentary with a `ChangeSummary` card (and `BarChart` / `ComparisonBars` for driver breakdowns).
 
 ## Variance Decomposition Techniques
 

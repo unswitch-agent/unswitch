@@ -24,17 +24,17 @@ export const visualsPlugin: BuiltInHarnessPlugin = {
 
   formattingGuidance: ({ minimal, voice }) =>
     voice
-      ? '- When asked for a visual or answering with quantitative trends, comparisons, or diagrams, call load_skill("visuals") first for the catalog and chart rules, then call show_visual while speaking a concise takeaway. Otherwise speak directly without calling show_visual.'
+      ? '- When asked for a visual or answering with quantitative trends, comparisons, diagrams, or structured review/decision cards, call load_skill("visuals") first for the catalog and rules, then call show_visual while speaking a concise takeaway. Otherwise speak directly without calling show_visual.'
       : minimal
-        ? '- Default to plain prose. Only when the user explicitly asks for a chart or diagram, call load_skill("visuals") first and then call show_visual.'
-        : '- Default to clean Markdown for prose, summaries, and lists. Reserve show_visual for explicit visual requests, quantitative trends/comparisons, or structural diagrams (call load_skill("visuals") before your first show_visual call for the component catalog and chart-first rules).',
+        ? '- Default to plain prose. Only when the user explicitly asks for a chart, diagram, or interactive card, call load_skill("visuals") first and then call show_visual.'
+        : '- Default to clean Markdown for prose, summaries, and lists. Reserve show_visual for explicit visual requests, quantitative trends/comparisons, structural diagrams, or high-value structured cards (change summaries, multi-option recommendations, multi-field decisions, editable drafts, cited findings, clause reviews) — call load_skill("visuals") before your first show_visual call for the component catalog and rules.',
 
   tools: () => [
     {
       name: "show_visual",
       label: "Show visual",
       description:
-        "Render an interactive vector chart, diagram, timeline, or structured data visual on screen (in chat and Voice Mode) from the json-render catalog. Use selectively: for explicit visual requests, quantitative data where charts reveal trends or comparisons, or structural diagrams — NOT for routine text summaries, qualitative lists, or incidental item counts. When visualizing numeric data, always include a chart component (LineChart, CandlestickChart, BarChart, or DonutChart) rather than cards alone.",
+        "Render an interactive vector chart, diagram, timeline, or structured response card (ChangeSummary, RecommendationCard, DecisionCard, DraftCard, ProgressTracker, CitedAnswer, ReviewThread, RadialGauge, ComparisonBars) on screen (in chat and Voice Mode) from the validated catalog. Use selectively — NOT for routine text summaries or simple one-line questions. When visualizing numeric trends or distributions, include a chart component rather than plain cards alone.",
       parameters: obj(
         {
           title: str({ description: "Short clear title for the visual." }),

@@ -4,6 +4,7 @@
 
 import { defineCatalog } from "@json-render/core";
 import { schema } from "@json-render/react/schema";
+import { CARD_CATALOG_META, RESPONSE_CARD_SCHEMAS } from "@unswitch/cards/core";
 import { z } from "zod";
 import { VISUAL_HUES, VISUAL_TONES } from "../../shared/types/visual.ts";
 
@@ -370,6 +371,51 @@ export const visualCatalog = defineCatalog(schema, {
       props: CalloutPropsSchema,
       slots: [],
       description: "Highlighted insight, takeaway, or warning banner with semantic tone/hue.",
+    },
+    ChangeSummary: {
+      props: RESPONSE_CARD_SCHEMAS.ChangeSummary,
+      slots: [],
+      description: CARD_CATALOG_META.ChangeSummary.description,
+    },
+    RecommendationCard: {
+      props: RESPONSE_CARD_SCHEMAS.RecommendationCard,
+      slots: [],
+      description: CARD_CATALOG_META.RecommendationCard.description,
+    },
+    DecisionCard: {
+      props: RESPONSE_CARD_SCHEMAS.DecisionCard,
+      slots: [],
+      description: CARD_CATALOG_META.DecisionCard.description,
+    },
+    DraftCard: {
+      props: RESPONSE_CARD_SCHEMAS.DraftCard,
+      slots: [],
+      description: CARD_CATALOG_META.DraftCard.description,
+    },
+    ProgressTracker: {
+      props: RESPONSE_CARD_SCHEMAS.ProgressTracker,
+      slots: [],
+      description: CARD_CATALOG_META.ProgressTracker.description,
+    },
+    CitedAnswer: {
+      props: RESPONSE_CARD_SCHEMAS.CitedAnswer,
+      slots: [],
+      description: CARD_CATALOG_META.CitedAnswer.description,
+    },
+    ReviewThread: {
+      props: RESPONSE_CARD_SCHEMAS.ReviewThread,
+      slots: [],
+      description: CARD_CATALOG_META.ReviewThread.description,
+    },
+    RadialGauge: {
+      props: RESPONSE_CARD_SCHEMAS.RadialGauge,
+      slots: [],
+      description: CARD_CATALOG_META.RadialGauge.description,
+    },
+    ComparisonBars: {
+      props: RESPONSE_CARD_SCHEMAS.ComparisonBars,
+      slots: [],
+      description: CARD_CATALOG_META.ComparisonBars.description,
     },
   },
   actions: {},

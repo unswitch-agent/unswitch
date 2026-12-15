@@ -4,6 +4,7 @@
 // enforces bounded element counts, and strips unknown/unsafe fields.
 
 import { autoFixSpec, nestedToFlat, type Spec } from "@json-render/core";
+import { normalizeCardProps, resolveCardName } from "@unswitch/cards/core";
 import { isRecord } from "../../shared/record.ts";
 import {
   VISUAL_HUES,
@@ -92,11 +93,18 @@ const COMPONENT_ALIASES: Record<string, VisualComponentName> = {
 function resolveComponentName(raw: string): VisualComponentName | null {
   if (Object.hasOwn(visualCatalog.data.components, raw)) return raw as VisualComponentName;
   const key = raw.trim().toLowerCase();
-  return Object.hasOwn(COMPONENT_ALIASES, key) ? COMPONENT_ALIASES[key] : null;
+  if (Object.hasOwn(COMPONENT_ALIASES, key)) return COMPONENT_ALIASES[key];
+  return resolveCardName(raw);
 }
 
 /** Normalizes common LLM prop aliases before Zod validation so first-try calls succeed reliably. */
 function normalizeElementProps(type: VisualComponentName, raw: Record<string, unknown>): Record<string, unknown> {
+  const cardName = resolveCardName(type);
+  if (cardName) {
+    const normalized = normalizeCardProps(cardName, raw);
+    if (normalized.hue === undefined && normalized.color !== undefined) normalized.hue = normalized.color;
+    return normalized;
+  }
   const p: Record<string, unknown> = { ...raw };
   if (p.hue === undefined && p.color !== undefined) p.hue = p.color;
 

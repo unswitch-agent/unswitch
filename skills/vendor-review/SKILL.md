@@ -29,7 +29,7 @@ examples:
   - "Create a weighted vendor scorecard spreadsheet from these RFP responses"
 ---
 # Vendor evaluation
-Evaluate a vendor with structured analysis covering cost, risk, performance, and fit.
+Evaluate a vendor with structured analysis covering cost, risk, performance, and fit. When Visuals is enabled and comparing 2–4 concrete vendor options, load `visuals` to present the top pick and alternatives in a `RecommendationCard` (and source-backed compliance checks in a `CitedAnswer`).
 
 ## What I Need From You
 

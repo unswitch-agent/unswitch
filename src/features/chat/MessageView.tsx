@@ -3,6 +3,7 @@ import { fileSize } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
 import type { ActivityPart, ChatMessage, Part } from "@shared/types";
+import { ThinkingPill } from "@unswitch/cards/chrome";
 import { Check, Copy, Mic, Paperclip } from "lucide-react";
 import { memo, useState } from "react";
 import { DeferredMarkdown } from "./DeferredMarkdown";
@@ -129,10 +130,8 @@ export function AssistantMessage({ message }: { message: ChatMessage }) {
       })}
 
       {showThinking && (
-        <div className="flex h-9 items-center gap-1.5" role="status" aria-label={t("nav.working")}>
-          {[0, 1, 2].map((i) => (
-            <span key={i} className="size-1.5 animate-breathe rounded-full bg-ink-3" style={{ animationDelay: `${i * 180}ms` }} />
-          ))}
+        <div className="uc-root my-2">
+          <ThinkingPill label={t("nav.working")} />
         </div>
       )}
 

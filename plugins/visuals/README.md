@@ -1,6 +1,6 @@
 # Visuals Plugin (`plugins/visuals/`)
 
-Powered by **Vercel `@json-render`** (`@json-render/core` + `@json-render/react`) and **Apache ECharts (`echarts/core` in SVG renderer mode)**, this plugin lets the assistant compose interactive vector charts, moving-average overlays, candlesticks, KPI cards, timelines, tables, and flowcharts — in both regular chat and live **Voice Mode**.
+Powered by **Vercel `@json-render`** (`@json-render/core` + `@json-render/react`), **Apache ECharts (`echarts/core` in SVG renderer mode)**, and **`@unswitch/cards`** (MIT open-source response cards & agent chrome), this plugin lets the assistant compose interactive vector charts, structured response cards, timelines, and flowcharts — in both regular chat and live **Voice Mode**.
 
 Enabled by default (`defaultEnabled: true`), and toggleable anytime under **Skills & Plugins**.
 
@@ -21,6 +21,14 @@ Every `show_visual` call emits a declarative `@json-render` component tree (eith
 | `Timeline` | Vertical schedule/milestone timeline with status dots |
 | `FlowGraph` | Cycle-safe layered SVG flowchart (`TB` or `LR`) |
 | `DataTable` | Compact mobile-scrollable structured data table |
+| `ChangeSummary` | **`@unswitch/cards`** period-over-period KPI strip, squared tick-meter goal bar, and filterable delta rows |
+| `RecommendationCard` | **`@unswitch/cards`** ranked recommendation with fit bar, switchable alternatives, and chat-reply intent |
+| `DecisionCard` | **`@unswitch/cards`** multi-field choices, dates, tags, rounded-square checkboxes, and switches |
+| `DraftCard` | **`@unswitch/cards`** editable email/message draft with tone tabs and approval-gated handoff |
+| `ProgressTracker` | **`@unswitch/cards`** precision segmented line rail and milestone checklist rows |
+| `CitedAnswer` | **`@unswitch/cards`** source-linked findings prose with optical citation highlight and foldable quotes |
+| `ReviewThread` | **`@unswitch/cards`** anchored excerpt annotation with status dissolve, source notes, and inline reply |
+| `RadialGauge`, `ComparisonBars` | **`@unswitch/cards`** squared-segment semicircular goal gauge and compact comparison bars (with vector SVG export) |
 
 ## Preserving Visuals on Export
 

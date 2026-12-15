@@ -26,7 +26,7 @@ Scheduled tasks use the same permission checks as interactive chats, plus an ext
 | **Podcasts** / *Podcasts* | **Off** | Audio episode generation via the **Podcast** plugin. Must be enabled here **and** turned on under **Skills & Plugins → Podcast**. |
 | **Standup Comedy** / *Comédia Stand-up* | **Off** | Standup comedy audio set generation via the **Standup Comedy** plugin (ElevenLabs only, reuses the shared key from **Settings → Voice**). |
 | **Music Generator** / *Gerador de Música* | **Off** | Original song and instrumental track generation via the **Music Generator** plugin (ElevenLabs Music only, paid ElevenLabs plan required; reuses the shared key from **Settings → Voice**). |
-| **Visuals** / *Recursos visuais* | **Off** | Interactive charts, KPI cards, timelines, and diagrams via the **Visuals** plugin. |
+| **Visuals** / *Recursos visuais* | **Off** | Interactive charts, structured response cards (change summaries, recommendations, decision forms, editable drafts, cited findings, clause reviews), timelines, and diagrams via the **Visuals** plugin. Interactive cards send choices back in chat and never bypass Unswitch approvals. |
 | **Garmin** / *Garmin* | **Off** | Read-only Garmin Connect fitness & sleep tools (requires **Garmin Connect** enabled and connected under **Skills & Plugins**). When turned on, choose **Same as chat**, **Ask before reading**, or **Allow reads without asking** for scheduled runs. |
 | **Signal** and **Telegram** | **Locked off** | Saved read permissions apply only in interactive chats. Telegram owner chat works only interactively. |
 | **Uber** | **Locked off** | Only interactive chats can look up fares and trip status or request and cancel rides. |
@@ -109,7 +109,7 @@ Scheduled tasks use the same permission checks as interactive chats, plus an ext
 - **Chat model permissions (`Connections → Chat model permissions`):** Controls automatic sharing of private context with your chosen chat model provider across three categories—**Saved memory & instructions**, **Connected apps & MCP tools**, **Local files & notes** (**Ask first** vs **Always allow**)—plus **Sensitive data check** (**Ask first** vs **Always trust**). Local on-device models do not send data to external cloud providers.
 - **Built-in connectors (`Connections → Built-in connectors` or `Settings → Privacy and security → Web permissions`):**
   - **Web search:** One-time, exact query, or all searches.
-  - **Website reading:** One-time, exact page address, or whole-domain HTTP(S) origin (including port).
+  - **Website reading** can allow one visit, the exact page address, or the whole HTTP(S) origin including the port. In a private chat, the card may offer only the exact HTTPS page. Saving it lets enabled scheduled tasks read that same address. Other addresses and sensitive details are checked separately. Revoke saved pages in **Connections → Website reading**.
   - **HTTP requests:** Always one-time review (no standing grant).
 
 ---

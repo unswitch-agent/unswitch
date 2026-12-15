@@ -38,7 +38,7 @@ examples:
 
 Write a personalized, concise outreach email
 and create it as a draft for the user to review; send it when the user
-asks.
+asks. When Visuals is enabled and the user wants to review or tune tone/wording before sending, load `visuals` and present an editable `DraftCard` (clicking Review & Send still flows through Unswitch's normal approval card).
 
 ## Tools used
 

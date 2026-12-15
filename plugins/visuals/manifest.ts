@@ -1,3 +1,4 @@
+import { compileCardCatalogPrompt } from "@unswitch/cards/core";
 import { BRAND } from "../../shared/brand.ts";
 import { PLUGIN_CAPABILITY_META } from "../../shared/capabilities.ts";
 import { loadPluginLocales } from "../../server/core/plugin-locales.ts";
@@ -11,28 +12,28 @@ export const VISUALS_MANIFEST: BuiltInPluginManifest = {
   modelDisclosureCategory: PLUGIN_CAPABILITY_META.visuals.modelDisclosureCategory,
   externalDestination: PLUGIN_CAPABILITY_META.visuals.externalDestination,
   name: "Visuals",
-  description: "Creates interactive charts, KPI cards, timelines, and diagrams in chat and voice mode.",
+  description: "Creates interactive charts, response cards, timelines, and diagrams in chat and voice mode.",
   category: "Visuals",
-  version: "2.1.0",
+  version: "2.2.0",
   publisher: BRAND.id,
   requires: [],
   defaultEnabled: true,
   discoverable: true,
   hasSettings: true,
   about:
-    "Lets the assistant show interactive charts, KPI cards, timelines, and flowcharts in chat and Voice Mode, with PDF or ZIP export.",
+    "Lets the assistant show interactive charts, decision and draft cards, change summaries, cited findings, and diagrams in chat and Voice Mode.",
   does: [
-    "Draws interactive charts (lines, moving averages, candlesticks, bars, donuts).",
-    "Builds responsive KPI cards, timelines, comparison tables, and flowcharts.",
+    "Draws interactive charts (lines, moving averages, candlesticks, bars, donuts, gauges).",
+    "Builds clean change summaries, recommendations, decision forms, email drafts, and cited findings.",
     "Displays visuals live inside Voice Mode while speaking a brief takeaway.",
     "Exports visuals as PDF or Markdown + SVG archives (.zip).",
   ],
   examples: [
     "Plot AAPL price with 50-day and 200-day moving averages",
-    "Show a visual breakdown of my week with a bar chart and timeline",
-    "Draw a flowchart of our release approval process",
+    "Show what changed in my weekly metrics as a ChangeSummary card",
+    "Help me decide between these three options with a recommendation card",
   ],
-  adds: "Adds interactive charts, timelines, and diagrams with PDF and ZIP export.",
+  adds: "Adds interactive charts, structured response cards, timelines, and diagrams with PDF and ZIP export.",
   locales: loadPluginLocales(import.meta.url),
 };
 
@@ -52,6 +53,7 @@ export function visualsInstructions(mode: VisualMode = "smart"): string {
           "- The user explicitly asks for a chart, graph, plot, diagram, flowchart, timeline, dashboard, or visual breakdown.",
           "- The core substance of the answer is quantitative data where seeing shape, magnitude, or change matters (time series, moving averages, financial/budget breakdowns, multi-item numeric comparisons, rankings, or distributions).",
           "- The core substance is structural or relational where spatial layout clarifies complexity better than linear prose (workflows, decision trees, system/architecture graphs, or multi-phase schedules).",
+          "- A structured response card genuinely speeds up review or user input: period-over-period deltas (`ChangeSummary`), ranked multi-option choices (`RecommendationCard`), multi-field preferences (`DecisionCard`), editable pre-send drafts (`DraftCard`), milestone checklists (`ProgressTracker`), source-linked findings (`CitedAnswer`), or anchored document redlines (`ReviewThread`).",
           "WHEN NOT TO CALL show_visual (use plain Markdown instead):",
           "- The core substance is narrative, editorial, or qualitative text (summaries of prose or updates, action items, explanations, Q&A, drafts, or straightforward lists).",
           "- Numbers are merely incidental metadata or item counts within a text summary — do not wrap ordinary text summaries in cards or fabricate charts out of item counts.",
@@ -60,8 +62,9 @@ export function visualsInstructions(mode: VisualMode = "smart"): string {
 
   return [
     ...triggerGuidance,
-    "CHART-FIRST RULE (when calling show_visual for quantitative data): Whenever you visualize numeric data, prices, moving averages, trends, performance over time, comparisons, rankings, budgets, or proportions, you MUST include at least one actual chart component (`LineChart`, `CandlestickChart`, `BarChart`, or `DonutChart`) — NEVER settle for `InfoCard` or `MetricCard` alone.",
-    "- For trends, time series, or moving averages: plot a `LineChart` (or `CandlestickChart`) with multi-series overlays (e.g., solid area primary series + `dashed: true` overlays using `null` for early warmup points, and `markLines` for key thresholds). If a lookup only gave current summary stats, fetch historical points when available; if only snapshot benchmark levels exist, compare them visually with a `BarChart` alongside KPI `MetricCard`s.",
+    "CHART-FIRST RULE (when calling show_visual for quantitative data): Whenever you visualize numeric data, prices, moving averages, trends, performance over time, comparisons, rankings, budgets, or proportions, you MUST include at least one actual chart component (`LineChart`, `CandlestickChart`, `BarChart`, `DonutChart`, `RadialGauge`, or `ComparisonBars`) — NEVER settle for `InfoCard` or `MetricCard` alone (period-over-period delta briefings with `ChangeSummary` may also pair with charts when time-series history is present).",
+    "- For trends, time series, or moving averages: plot a `LineChart` (or `CandlestickChart`) with multi-series overlays (e.g., solid area primary series + `dashed: true` overlays using `null` for early warmup points, and `markLines` for key thresholds). If a lookup only gave current summary stats, fetch historical points when available; if only snapshot benchmark levels exist, compare them visually with a `BarChart` or `ComparisonBars` alongside KPI `MetricCard`s.",
+    compileCardCatalogPrompt({ includeExamples: true, includeAntiOveruse: false }),
     "Pass `ui` as either a nested tree `{ type, props, children }` (easiest) or a flat json-render spec `{ root, elements }` using ONLY these catalog components:",
     ...catalogLines(),
     "Allowed hues: blue, emerald, amber, rose, violet, teal, slate. Allowed tones: neutral, accent, ok, warn, bad.",
