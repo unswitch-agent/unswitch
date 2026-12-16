@@ -112,6 +112,7 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
 - **Finding an app or account**
   - Use **Connections → Search apps and accounts**. Choose **Connected**, **Messaging**, **Meetings**, or another category. Teams appears in both Messaging and Meetings. Clear the search and choose **Other apps** to look for more Composio integrations.
 - **Storage and recovery**
+  - On Windows, choose **Copy code** or press **Ctrl+C** to copy all 64 characters. Save the code in a password manager before choosing **I saved the code**. Paste the saved code in the host dialog to confirm, then clear the clipboard.
   - Never ask for recovery codes in chat or voice. The owner enters them in the host dialog. Stop Unswitch before using `unswitch storage backup NEW_DIRECTORY`, `verify`, `restore` or `recover`. Preserve existing files on any error. A ZIP export is readable. Obsidian vaults and external files keep their existing formats.
 - **Messaging on this computer**
   - Choose **Connections → Messaging → Add Signal** or **Add Telegram**. For an installed plugin, choose **Set up** or **Details**. In **Details**, choose **Ask every time** (default), **Ask once per chat** or **Always allow**. For Telegram, turn on **Collect new messages** first. Turning it off resets the read permission. Results may reach the model and be saved in chat. Both plugins stay off for scheduled tasks.
