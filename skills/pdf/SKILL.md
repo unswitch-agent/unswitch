@@ -1,7 +1,7 @@
 ---
 id: pdf
 name: PDF documents (.pdf)
-description: Create downloadable PDFs and read text from chat, folder, or iCloud PDFs, or merge, split, and inspect forms in the sandbox.
+description: Fill PDF forms while preserving the original layout. Read, create, merge, and split PDFs.
 category: documents
 tags:
   - pdf
@@ -9,6 +9,7 @@ tags:
   - extract
   - tables
   - forms
+  - fill
   - merge
   - split
   - report
@@ -18,30 +19,33 @@ license: Apache-2.0
 attribution: Adapted from Anthropic Skills (Apache 2.0)
 defaultEnabled: true
 requires: []
-about: Combines Unswitch's built-in sandboxed PDF reader and PDF document exporter with Python (pypdf, pdfplumber, reportlab) guidance for advanced table/form/layout work.
+about: Unswitch reads and fills PDFs in an offline sandbox. It returns a downloadable copy and leaves the original unchanged.
 does:
   - Reads attached chat PDFs automatically and paginates multi-page or downloaded PDFs via read_chat_file.
   - Reads PDFs in shared folders and iCloud Drive directly via files_read and icloud_drive_read inside the offline document worker.
   - Generates clean, downloadable PDF documents via create_document with format "pdf".
-  - Guides merging, splitting, rotating, watermarking, and form-field inspection using pypdf, pdfplumber, or pdf-lib in run_code.
+  - Fills interactive fields and adds text to printed blanks on the original pages.
+  - Guides merging, splitting, rotating, and watermarking in run_code.
   - Keeps PDF outputs strictly passive (no embedded JavaScript, Launch, OpenAction, or XFA scripts).
 examples:
   - Create a clean PDF summary of this project proposal
   - Extract all tables from the Q4 invoice PDF in my shared folder into an Excel sheet
-  - Inspect the fillable form fields in the attached PDF
+  - Fill out the attached PDF form and keep its formatting
 ---
 # PDF Processing & Creation Guide
 
-Choose the right approach in Unswitch:
+For an existing form, inspect the original PDF and fill a copy. Never recreate it with `create_document`, even if inspection or filling fails. Explain what blocked the edit and which answers are missing.
 
 | Task | Unswitch approach |
 |---|---|
+| **Fill a PDF in this chat** | Call `inspect_pdf_form` with its `file_id` for each relevant page, then `fill_pdf_form` with the same ID. Use named fields when available. For printed blanks, inspect with `preview: true` before placing text. |
+| **Fill a PDF in a shared folder** | Use `files_inspect_pdf_form` and `files_fill_pdf_form` with the absolute `path`. Save the returned copy to a new path with `files_save_artifact` only if requested. |
 | **Read an attached or downloaded chat `.pdf`** | Attached chat PDFs have their text extracted automatically in the prompt (inside an offline OS-confined worker). Use `read_chat_file` with `file_id`, `start_page`, and `end_page` for remaining pages or connector-downloaded PDFs. |
 | **Read a `.pdf` in a shared folder or iCloud Drive** | Call `files_read` or `icloud_drive_read` directly (with optional `start_page` / `end_page`). |
 | **Create a clean new `.pdf`** (reports, briefs, memos, summaries) | Call `create_document` with `format: "pdf"` and clean Markdown. Save to an explicitly requested shared folder with `files_save_artifact`. |
-| **Extract complex tables, inspect forms, or merge/split/rotate/watermark** | Run Python (`pypdf`, `pdfplumber`, `reportlab`) or Node (`pdf-lib`) inside `run_code`. Shared folders appear under `/shared/<grant-id>`. Direct host writes of `.pdf` binaries are restricted—deliver new prose/report PDFs via `create_document` + `files_save_artifact`. |
+| **Extract complex tables or merge/split/rotate/watermark** | Run Python (`pypdf`, `pdfplumber`, `reportlab`) or Node (`pdf-lib`) inside `run_code`. Shared folders appear under `/shared/<grant-id>`. Direct host writes of `.pdf` binaries are restricted. |
 
-For advanced library recipes (`pdf-lib`, `pypdfium2`, custom ReportLab layouts), load `reference.md` via `load_skill`. For PDF form inspection and filling workflows, load `forms.md`.
+For field values, placement coordinates, and verification, load `forms.md` via `load_skill` with `id: "pdf"`. For advanced library recipes, load `reference.md`.
 
 For connected email attachments and Google Drive files use the built-in file reader with IDs from this run. Group selected files by account. Do not use HTTP, fetch signed links or install parsers for these reads. The local reader tries English and Portuguese OCR on up to four scanned pages per request. Use page ranges for longer scans, report unreadable pages and verify important OCR results.
 

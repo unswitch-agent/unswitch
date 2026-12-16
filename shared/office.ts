@@ -10,6 +10,8 @@ export const OFFICE_MIME = {
 export type OfficeFormat = keyof typeof OFFICE_MIME;
 export type OfficeSource = Pick<Artifact, "kind" | "title" | "markdown" | "rows" | "columns" | "slides" | "presentation">;
 export function officeFormat(a: Pick<Artifact, "kind" | "file">): OfficeFormat | undefined {
+  // Form copies are binary downloads with no Markdown preview or alternate export.
+  if (a.kind === "file" && a.file?.pdfForm && a.file.mime === OFFICE_MIME.pdf) return "pdf";
   if (a.kind === "presentation") return "pptx";
   if (a.kind === "spreadsheet") return "xlsx";
   if (a.kind === "document") return a.file?.mime === OFFICE_MIME.pdf ? "pdf" : "docx";

@@ -137,6 +137,27 @@ function classifyPdfError(err) {
   };
 }
 
+/** The reader and form editor must share the same offline PDF.js configuration. */
+export function loadOfflinePdf(bytes) {
+  return pdfjs.getDocument({
+    data: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+    isEvalSupported: false,
+    useSystemFonts: false,
+    disableFontFace: true,
+    useWorkerFetch: false,
+    useWasm: false,
+    enableXfa: false,
+    maxImageSize: 16_000_000,
+    disableAutoFetch: true,
+    disableRange: true,
+    disableStream: true,
+    cMapUrl: CMAP_DIR,
+    cMapPacked: true,
+    standardFontDataUrl: STANDARD_FONT_DIR,
+    verbosity: pdfjs.VerbosityLevel.ERRORS,
+  });
+}
+
 /**
  * Extracts paginated text from raw PDF bytes using Mozilla PDF.js with all network,
  * eval, XFA, and system-font features strictly disabled.
@@ -159,24 +180,7 @@ export async function extractPdfTextFromBytes(bytes, opts = {}) {
 
   let loadingTask;
   try {
-    loadingTask = pdfjs.getDocument({
-      data: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-      isEvalSupported: false,
-      useSystemFonts: false,
-      disableFontFace: true,
-      useWorkerFetch: false,
-      useWasm: false,
-      enableXfa: false,
-      maxImageSize: 16_000_000,
-      disableAutoFetch: true,
-      disableRange: true,
-      disableStream: true,
-      cMapUrl: CMAP_DIR,
-      cMapPacked: true,
-      standardFontDataUrl: STANDARD_FONT_DIR,
-      verbosity: pdfjs.VerbosityLevel.ERRORS,
-    });
-
+    loadingTask = loadOfflinePdf(bytes);
     const doc = await loadingTask.promise;
     const pageCount = Math.max(0, Number(doc.numPages) || 0);
     if (pageCount === 0) {

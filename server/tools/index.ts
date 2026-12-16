@@ -33,6 +33,7 @@ import {
   type RelationInput,
   validateMemoryMapPatch,
 } from "../memory/store.ts";
+import { pdfFormTools } from "./pdf-forms.ts";
 import { attachmentFormat, attachmentText } from "../documents/attachment.ts";
 import { extractPdfText, hasPdfMagic, isPdfAttachment, pdfPaginationHint } from "../documents/pdf.ts";
 import { OFFICE_MIME, officeName, type OfficeFormat, type OfficeSource } from "../../shared/office.ts";
@@ -366,6 +367,7 @@ export const TOOLS: ToolSpec[] = [
       };
     },
   },
+  ...pdfFormTools(),
   // ---------- Files the assistant creates ----------
   {
     name: "create_document", scheduledConnector: "documents",
@@ -373,7 +375,7 @@ export const TOOLS: ToolSpec[] = [
     readsPrivateData: false,
     readsUntrustedExternal: false,
     description:
-      "Create a real downloadable Word (.docx) or PDF (.pdf) file in this chat. Supply the document content in Markdown. Use format pdf for a PDF request. Works locally with no connected app or shared folder.",
+      "Create a real downloadable Word (.docx) or PDF (.pdf) file in this chat. Supply the document content in Markdown. Use format pdf for a NEW document only. For an existing PDF form use inspect_pdf_form and fill_pdf_form. Works locally with no connected app or shared folder.",
     parameters: obj({ title: str(), markdown: str({ description: "Full document content in Markdown." }), format: opt(oneOf(["docx", "pdf"])) }),
     running: (a) => `Writing ${quote(a.title)}`,
     run: (a, ctx, signal) => createOffice(ctx, { kind: "document", title: a.title, markdown: a.markdown },

@@ -129,7 +129,7 @@ export interface Artifact {
   kind: ArtifactKind;
   title: string;
   createdAt: number;
-  file?: { source?: ChatFileSource; bytes: number; mime: string; sha256?: string };
+  file?: { source?: ChatFileSource; bytes: number; mime: string; sha256?: string; pdfForm?: true };
   markdown?: string;
   columns?: string[];
   rows?: string[][];

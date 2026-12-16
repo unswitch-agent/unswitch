@@ -32,6 +32,12 @@ attachJsonLineReader(
       try {
         const msg = JSON.parse(line);
         if (!msg || typeof msg !== "object") throw new Error("Invalid document worker request.");
+        if (msg.op === "inspect-pdf-form" || msg.op === "fill-pdf-form") {
+          if (typeof msg.base64 !== "string" || msg.base64.length > MAX_PDF_BASE64_CHARS) throw new Error("File too large.");
+          const { processPdfForm } = await import("./pdf-form.mjs");
+          reply(await processPdfForm(Buffer.from(msg.base64, "base64"), msg));
+          return;
+        }
         if (msg.op === "extract-pdf") {
           if (typeof msg.base64 !== "string" || msg.base64.length > MAX_PDF_BASE64_CHARS) {
             reply({ ok: false, code: "too-large", error: "This PDF exceeds the 20 MB text-extraction limit." });
