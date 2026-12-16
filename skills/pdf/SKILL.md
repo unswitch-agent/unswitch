@@ -43,7 +43,13 @@ Choose the right approach in Unswitch:
 
 For advanced library recipes (`pdf-lib`, `pypdfium2`, custom ReportLab layouts), load `reference.md` via `load_skill`. For PDF form inspection and filling workflows, load `forms.md`.
 
-For connected email attachments and Google Drive files use the built-in file reader with IDs from this run. Group selected files by account. Do not use HTTP, fetch signed links or install parsers for these reads. The local reader tries English and Portuguese OCR on up to four scanned pages per request. Use page ranges for longer scans, report unreadable pages and verify important OCR results.
+For connected email attachments and Google Drive files use the built-in file reader with IDs from this run. Group selected files by account. Do not use HTTP, fetch signed links or install parsers for these reads.
+
+## Scanned pages
+
+The offline reader tries English and Portuguese OCR on up to four scanned pages per request. Use page ranges for longer scans. Partial text can omit important details such as dates.
+
+In an interactive chat, if OCR misses a detail, returns uncertain text or the user asks for a visual check, use the same file reader with `online_ocr=true`. Limit `start_page` and `end_page` to the relevant scan. Unswitch shows each rendered page and asks for one-time approval before sending it to the selected online model. If the model cannot read images or is local, ask the user to select an online model that accepts images. Respect a decline. Scheduled tasks use offline OCR only. Never route the scan through code, web tools or Computer Use to bypass approval.
 
 ## Essential Python Recipes (Inside `run_code`)
 
@@ -90,4 +96,4 @@ Never place Unicode subscript/superscript characters (`₀₁₂`, `⁰¹²`) in
 ## Security & Passive PDF Rules
 
 - Never add active PDF features (`/JavaScript`, `/JS`, `/Launch`, `/OpenAction`, `/AA`, `/SubmitForm`, `/ImportData`, `/GoToR`, `/GoToE`, `/RichMedia`, `/XFA`)—Unswitch refuses active PDFs when writing to Notes or host folders.
-- Do not fabricate unreadable or scanned text; if a PDF has no selectable text layer, tell the user clearly and suggest OCR or sharing a clearer text copy.
+- Verify important OCR results. Report any details that remain unreadable and ask for a clearer copy if needed. Never guess missing values.

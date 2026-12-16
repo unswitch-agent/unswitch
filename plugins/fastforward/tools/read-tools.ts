@@ -92,15 +92,32 @@ export function buildDesktopReadTools(rt: DesktopToolRuntime): ToolSpec[] {
         // Only the windows returned here (never blocked apps or Unswitch's own) become usable window ids.
         const { usable, selfApps = [] } = await sessions.listWindows(ctx.chatId, {
           ...verifyOpts(s, signal),
+          liveSelectedApps: deps.liveDesktop?.selectedApps,
           record: true,
           activityLabel: "Checking open windows",
         });
         const selfTabBrowserKeys = new Set(usable.filter((w) => w.selfTabActive).map((w) => normalizeAppName(w.app)));
         const hiddenSelfApps = selfApps.filter((a) => !selfTabBrowserKeys.has(normalizeAppName(a)));
         const notes: string[] = [];
+        if (deps.liveDesktop) {
+          const missing = deps.liveDesktop.selectedApps.filter(
+            (app) => !usable.some((w) => w.app.toLowerCase() === app.toLowerCase()),
+          );
+          if (missing.length) {
+            // Running apps can have zero visible windows, including minimized documents.
+            // Process discovery never grants a window id or permission to launch the app.
+            const running = await sessions.listRunningAppsQuiet({ chatId: ctx.chatId, ...verifyOpts(s, signal) });
+            const found = missing.filter((app) =>
+              sessions.hasLiveDesktopConsent(ctx.chatId, app) && running.some((item) => item.app.toLowerCase() === app.toLowerCase()),
+            );
+            if (found.length) {
+              notes.push(`Running without a listed window (possibly minimized or on another Space): ${found.map((app) => cleanText(app, 80)).join(", ")}. Try desktop_switch_app by name, then list windows again.`);
+            }
+          }
+        }
         if (selfTabBrowserKeys.size) {
           notes.push(
-            `Note: For browser windows marked [${brandCopy().name} tab active], ONLY the ${brandCopy().name} tab is protected — other tabs in that same browser window remain accessible. Call desktop_snapshot with that window_id to list its other open tabs, then desktop_click a non-${brandCopy().name} tab to switch to it.`,
+            `Note: For browser windows marked [${brandCopy().name} tab active], ONLY the ${brandCopy().name} tab is protected — other tabs in that same browser window remain accessible. Click any listed Other tabs ref directly with desktop_click, or call desktop_snapshot with that window_id if no tab refs are listed yet.`,
           );
         }
         if (hiddenSelfApps.length) {
@@ -109,7 +126,7 @@ export function buildDesktopReadTools(rt: DesktopToolRuntime): ToolSpec[] {
           );
         }
         const selfNote = notes.length ? `\n\n${notes.join("\n")}` : "";
-        if (!usable.length) {
+        if (!usable.length && !deps.liveDesktop) {
           return {
             text: `No accessible open desktop windows were found.${selfNote}`,
             summary: "No open windows found",
@@ -120,8 +137,16 @@ export function buildDesktopReadTools(rt: DesktopToolRuntime): ToolSpec[] {
           const idTag = w.id ? ` [window_id: ${w.id}]` : "";
           const sizeTag = w.bounds ? ` (${Math.round(w.bounds.width)}×${Math.round(w.bounds.height)})` : "";
           const focusTag = w.focused ? " [focused]" : "";
-          const selfTabTag = w.selfTabActive ? ` [${brandCopy().name} tab active — snapshot this window_id to see and switch to other open tabs]` : "";
-          return `- ${w.app}${title ? ` — ${title}` : ""}${idTag}${sizeTag}${focusTag}${selfTabTag}`;
+          const hasTabs = Boolean(w.safeTabs?.length);
+          const selfTabTag = w.selfTabActive
+            ? hasTabs
+              ? ` [${brandCopy().name} tab active — click one of the Other tabs refs to switch]`
+              : ` [${brandCopy().name} tab active — snapshot this window_id to see and switch to other open tabs]`
+            : "";
+          const tabsTag = hasTabs
+            ? ` | Other tabs (click ref to switch): ${w.safeTabs!.slice(0, 20).map((t) => `${t.refId} "${cleanText(t.name, 60)}"`).join(", ")}`
+            : "";
+          return `- ${w.app}${title ? ` — ${title}` : ""}${idTag}${sizeTag}${focusTag}${selfTabTag}${tabsTag}`;
         });
         return {
           text: wrapUntrusted("desktop", `Open desktop windows (${usable.length}):\n${lines.join("\n")}${selfNote}`, "desktop window titles"),
@@ -136,7 +161,7 @@ export function buildDesktopReadTools(rt: DesktopToolRuntime): ToolSpec[] {
       app: "desktop",
       live: true,
       description:
-        "Inspect the Accessibility tree of a target app/window and obtain qualified element refs (e.g. @s8f3k2p9:e1) for clicking, typing, or selecting. Pass `window_id` (only ids returned by desktop_list_windows in this chat are accepted) or `app`; without either, the last inspected target is used. The first time an app is read in a chat, the user is asked to allow it. Use skeleton=true for large windows, root=@<snap>:eN to zoom into a subtree, and surface for menus/sheets/alerts.",
+        "Inspect the Accessibility tree of a target app/window and obtain qualified element refs (e.g. @s8f3k2p9:e1) for clicking, typing, or selecting. Browser snapshots also include a `Browser tabs (click ref to switch)` header whose @ref can be clicked directly with desktop_click. Pass `window_id` (only ids returned by desktop_list_windows in this chat are accepted) or `app`; without either, the last inspected target is used. The first time an app is read in a chat, the user is asked to allow it. Use skeleton=true for large windows, root=@<snap>:eN to zoom into a subtree, and surface for menus/sheets/alerts.",
       parameters: obj({
         app: opt(str({ description: 'Target app name (e.g. "Safari", "Google Chrome", "Notes", "Finder").' })),
         window_id: opt(str({ description: "Optional exact window_id from desktop_list_windows when an app has multiple windows." })),
@@ -164,9 +189,13 @@ export function buildDesktopReadTools(rt: DesktopToolRuntime): ToolSpec[] {
           surface: textArg(args.surface),
           skeleton: args.skeleton === true,
           includeAll: args.include_all === true,
+          live: Boolean(deps.liveDesktop),
           policy: targetPolicy(s),
           signal,
         });
+        if (snap.appName && snap.windowId && !target.selfTabActive) {
+          deps.liveDesktop?.onInspected({ ...target, app: snap.appName, windowId: snap.windowId });
+        }
         let images: ToolImageBlock[] | undefined;
         let screenshotNote = "";
         if (args.include_screenshot === true) {
@@ -253,16 +282,27 @@ export function buildDesktopReadTools(rt: DesktopToolRuntime): ToolSpec[] {
         if (!res.ok) {
           const hint =
             res.errorCode === "TIMEOUT"
-              ? " Use desktop_screenshot for large grids/canvases, or narrow with role/root/native_id."
+              ? deps.liveDesktop
+                ? " Narrow the search by role or native_id, or inspect a fresh Live frame of this window."
+                : " Use desktop_screenshot for large grids/canvases, or narrow with role/root/native_id."
               : "";
           throw new Error(`${res.error?.message ?? "Desktop element search failed."}${hint}`);
         }
         // Refs are stored under what the harness established (app, window id, window title), so the
         // blocked-app and Unswitch-window checks apply when they are later clicked or typed into.
         const confirmed = confirmResultTarget(res.data, target, targetPolicy(s));
+        if (res.data?.protected_browser_sibling === true) sessions.recordProtectedBrowser(ctx.chatId, confirmed.app);
+        deps.liveDesktop?.onInspected(confirmed);
         const tree = (res.data?.matches ?? res.data?.nodes ?? res.data?.tree ?? res.data?.elements) as ADNode | ADNode[] | undefined;
         const { lines, refMap } = renderSnapshotTree(tree, { maxLines: 120 });
         if (refMap.size) sessions.recordRefs(ctx.chatId, refMap, confirmed);
+        if (deps.liveDesktop?.onSingleMatch && refMap.size === 1 && res.data?.complete !== false && !res.data?.truncated) {
+          const node = Array.isArray(tree) ? (tree.length === 1 ? tree[0] : undefined) : tree;
+          const meta = node && refMap.get(node.ref_id ?? node.ref ?? "");
+          if (node && meta && !meta.secure && !meta.disabled && !node.subtree_truncated) {
+            deps.liveDesktop.onSingleMatch(node, confirmed);
+          }
+        }
         const rolesHint =
           !lines.length && Array.isArray(res.data?.roles_present) && res.data!.roles_present.length
             ? ` Available roles in window: ${res.data!.roles_present.join(", ")}.`

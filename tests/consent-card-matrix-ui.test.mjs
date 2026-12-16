@@ -311,6 +311,16 @@ it("renders interactive remember controls on every RememberOffer kind (including
   const oneTimeCases = [
     { label: "live unverified Gmail op", part: liveUnverifiedCard, reason: "unverified-tool" },
     {
+      label: "online OCR of a scanned page",
+      reason: "online-ocr",
+      part: {
+        type: "approval", id: "card-ocr", app: "model-provider", kind: "send", account: "fixture / vision",
+        title: "Send this image to read unclear text?", fields: [{ label: "Page", value: "3" }],
+        canAlways: false, oneTimeReason: "online-ocr", status: "pending",
+        previews: [{ id: "page-3", label: "fixture.pdf", mimeType: "image/jpeg", data: "/9j/4AAQ" }],
+      },
+    },
+    {
       label: "destructive delete",
       reason: "destructive-delete",
       part: {
@@ -343,6 +353,17 @@ it("renders interactive remember controls on every RememberOffer kind (including
       root.render(el(MemoryRouter, {}, el(Tooltip.Provider, {}, node)));
     });
     await act(async () => new Promise((r) => setTimeout(r, 10)));
+  }
+
+  async function renderScheduledStop(part, actionable) {
+    const { app, account, kind, title, fields, remember, oneTimeReason } = part;
+    const stoppedFor = { app, account, kind, title, fields, remember, oneTimeReason,
+      ...(actionable ? { permissionId: "permission_" + part.id } : {}) };
+    const chatId = "matrix-ui";
+    await act(async () => {
+      useApp.setState({ schedules: [{ id: "task_matrix", lastRunStatus: "needs-approval", lastRunChatId: chatId, stoppedFor }] });
+    });
+    await renderAndSettle(el(ScheduleApprovalNote, { message: { chatId, stoppedFor } }));
   }
 
   for (const [locale, dict] of [["en", en], ["pt-BR", ptBR], ["bg", bg]]) {
@@ -495,12 +516,30 @@ it("renders interactive remember controls on every RememberOffer kind (including
         assert.equal(info().dataset.approvalOwner, consentControlId(health ? "health-chat" : "account-read-chat"));
         assert.equal(info().querySelector("a")?.getAttribute("href"), "/connections?chatPermissions=" + (health ? "health" : "reads"));
       }
+      // Only a current server-issued permission can be saved without a fresh run.
+      const { remember } = part;
+      const liveOnly = ["browser-site", "other-app-chat", "web-scope"].includes(expectedKind) ||
+        target?.kind === "web" || ["signal", "telegram", "uber"].includes(part.app);
+      await renderScheduledStop(part, !liveOnly);
+      const scheduledChoice = document.querySelector('input[type="checkbox"]');
+      if (liveOnly) {
+        assert.equal(scheduledChoice, null, label);
+        if (part.app === "web") assert.ok(document.body.textContent.includes(dict["parts.permission.rememberOnRun"]));
+      } else {
+        assert.equal(scheduledChoice?.checked, false, label + " must start unchecked");
+        const copy = scheduledChoice.closest("label").textContent;
+        assert.ok(copy.includes(pres.alwaysChoiceLabel || pres.secondaryAlwaysButtonLabel), label);
+        const scheduledOnly = ["folder-write", "health-read-auto"].includes(expectedKind) || target?.kind === "composio";
+        const hint = scheduledOnly ? "parts.permission.scheduledOnly" :
+          target?.kind === "connection" ? "parts.permission.allAccounts" : "parts.permission.allRuns";
+        assert.ok(copy.includes(dict[hint]), label);
+        assert.ok([...document.querySelectorAll("button")].some(b => b.textContent === dict["parts.permission.save"] && b.disabled));
+      }
       if (settings) {
-        const { app, account, kind, title, fields, remember } = part;
-        await renderAndSettle(el(ScheduleApprovalNote, { message: { chatId: "matrix-ui", stoppedFor: { app, account, kind, title, fields, remember } } }));
+        await renderScheduledStop(part, false);
         assert.equal(info().textContent, explanation);
         assert.equal(info().querySelector("a")?.getAttribute("href"), settings);
-        assert.equal(document.querySelector('input[type="checkbox"],[role="radio"]'), null, "Stops cannot grant stale access");
+        assert.equal(document.querySelector('input[type="checkbox"],[role="radio"]'), null, "Snapshots alone cannot grant stale access");
         assert.ok(document.body.textContent.includes(dict["parts.permission.rerun"]));
         for (const savedConsent of [true, false, undefined]) {
           const selected = webChoice && [remember.primary, ...remember.alternatives].find(scope => scope.kind === webChoice);
@@ -659,13 +698,30 @@ it("renders interactive remember controls on every RememberOffer kind (including
       assert.equal(pres.hasRememberOption, false, `${locale} ${label}: one-time card must have hasRememberOption:false`);
       await renderAndSettle(el("div", { key: `ot-${locale}-${part.id}` }, el(ApprovalCard, { part, chatId: "matrix-ui" })));
       const once = dict["parts.oneTime." + reason];
+      const checkImage = () => {
+        if (reason !== "online-ocr") return;
+        const [preview] = part.previews;
+        const img = document.querySelector('img[src^="data:image/jpeg"]');
+        assert.equal(img?.src, `data:image/jpeg;base64,${preview.data}`);
+        assert.equal(img.alt, preview.label);
+        assert.ok(document.body.textContent.includes(part.account));
+        assert.ok(!document.body.textContent.includes(dict["disclosure.manageModelPermissions"]));
+        assert.equal(document.querySelectorAll("button").length, 2, "OCR has no exclusion or reusable consent controls");
+      };
+      checkImage();
       assert.ok(once && document.body.textContent.includes(once), label + " must explain why access cannot be saved");
       assert.equal(document.querySelector('input[type="checkbox"]'), null, `${locale} ${label}: unexpected checkbox`);
       assert.equal(document.querySelector('[role="radio"]'), null, `${locale} ${label}: unexpected radio`);
-      await renderAndSettle(el(VoiceApprovalCard, { approval: part, prompt: approvalPrompt(part, tFn, locale), busy: false, onDecide: () => {} }));
+      await renderAndSettle(el(VoiceApprovalCard, { approval: part, prompt: approvalPrompt(part, tFn, locale), busy: false, onDecide: () => {},
+        onTogglePreview: () => assert.fail("Cannot exclude the image under review") }));
+      checkImage();
       assert.ok(document.body.textContent.includes(once));
       assert.equal(document.querySelector('input[type="checkbox"],[role="radio"]'), null);
       assert.equal(document.querySelectorAll("button").length, 2, "Only Yes and No are allowed");
+      await renderScheduledStop(part, false);
+      assert.ok(document.body.textContent.includes(once));
+      assert.equal(document.querySelector('input[type="checkbox"],[role="radio"]'), null);
+      assert.ok(!document.body.textContent.includes(dict["parts.permission.rememberOnRun"]));
     }
 
     const { preview, cancelPreview } = uberFixture();

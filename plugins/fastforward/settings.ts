@@ -36,7 +36,9 @@ export const DEFAULT_FASTFORWARD_SETTINGS: FastForwardSettings = {
   computerUseAccess: "full-control",
   fullControlCommitGate: true,
   allowPhysicalInput: true,
+  liveStreamingEnabled: false,
   computerUseModel: null,
+  computerUseEscalationModel: null,
   computerUseThinkingEffort: DEFAULT_COMPUTER_USE_THINKING_EFFORT,
   hotkey: "right-option",
   focusOnHotkey: true,
@@ -127,7 +129,9 @@ function storedPreferences(ctx: PluginContext): FastForwardSettings {
     computerUseAccess: !migrated ? (savedAccess === "read-only" ? "read-only" : "full-control") : savedAccess,
     fullControlCommitGate: typeof saved.fullControlCommitGate === "boolean" ? saved.fullControlCommitGate : DEFAULT_FASTFORWARD_SETTINGS.fullControlCommitGate,
     allowPhysicalInput: typeof saved.allowPhysicalInput === "boolean" ? saved.allowPhysicalInput : DEFAULT_FASTFORWARD_SETTINGS.allowPhysicalInput,
+    liveStreamingEnabled: false,
     computerUseModel: readModelRef(saved.computerUseModel),
+    computerUseEscalationModel: readModelRef(saved.computerUseEscalationModel),
     computerUseThinkingEffort: normalizeThinkingEffort(saved.computerUseThinkingEffort, DEFAULT_FASTFORWARD_SETTINGS.computerUseThinkingEffort),
     hotkey: normalizeHotkey(saved.hotkey, DEFAULT_FASTFORWARD_SETTINGS.hotkey),
     focusOnHotkey: typeof saved.focusOnHotkey === "boolean" ? saved.focusOnHotkey : DEFAULT_FASTFORWARD_SETTINGS.focusOnHotkey,
@@ -167,6 +171,8 @@ export function currentSettings(ctx: PluginContext): FastForwardSettings {
     desktopNeedsReauthorization: !desktop?.enabled && (prefs.desktopNeedsReauthorization || prefs.computerUseEnabled),
     allowPhysicalInput: desktop?.physical === true,
     fullControlCommitGate: desktop?.commitGate !== false,
+    liveStreamingEnabled: desktop?.enabled === true && desktop.fullControl === true &&
+      access === "full-control" && desktop.liveStreaming === true,
     extraBlockedBundleIds: desktop?.blocked ?? [],
     computerUseAccess: access,
     promptPrepEnabled: observer?.prompt === true,
@@ -201,6 +207,11 @@ export function updateSettings(
   }
   if (typeof patch.allowPhysicalInput === "boolean") next.allowPhysicalInput = patch.allowPhysicalInput;
   if (typeof patch.fullControlCommitGate === "boolean") next.fullControlCommitGate = patch.fullControlCommitGate;
+  if (typeof patch.liveStreamingEnabled === "boolean") next.liveStreamingEnabled = patch.liveStreamingEnabled;
+  if (next.computerUseAccess !== "full-control" || !next.computerUseEnabled) {
+    if (patch.liveStreamingEnabled) return { ok: false, problem: "Live Desktop requires Computer Use in Full control." };
+    next.liveStreamingEnabled = false;
+  }
 
   if (patch.computerUseModel !== undefined) {
     if (patch.computerUseModel === null) {
@@ -211,6 +222,17 @@ export function updateSettings(
         return { ok: false, problem: "Selected Computer Use model is not available." };
       }
       next.computerUseModel = valid;
+    }
+  }
+  if (patch.computerUseEscalationModel !== undefined) {
+    if (patch.computerUseEscalationModel === null) {
+      next.computerUseEscalationModel = null;
+    } else {
+      const valid = knownModel(patch.computerUseEscalationModel);
+      if (!valid || valid.provider === "local") {
+        return { ok: false, problem: "Selected Computer Use escalation model is not available." };
+      }
+      next.computerUseEscalationModel = valid;
     }
   }
   if (patch.computerUseThinkingEffort !== undefined) {
@@ -267,7 +289,7 @@ export function updateSettings(
   const stamped: SavedSettings = { ...next, schemaVersion: SETTINGS_SCHEMA_VERSION };
   if (!persist) return { ok: true, settings: next };
   // The host owns these permissions. Keep only presentation and model preferences here.
-  for (const field of ["computerUseEnabled", "allowPhysicalInput", "fullControlCommitGate", "extraBlockedBundleIds", "promptPrepEnabled",
+  for (const field of ["computerUseEnabled", "allowPhysicalInput", "fullControlCommitGate", "liveStreamingEnabled", "extraBlockedBundleIds", "promptPrepEnabled",
     "ghostTextEnabled", "shareTypedContext", "localLLMEnabled", "paused"] as const) delete stamped[field];
   ctx.setSetting(SETTINGS_KEY, stamped);
   ctx.notifyCatalogChanged();

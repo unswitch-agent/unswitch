@@ -10,11 +10,12 @@ import type {
   WinOverlayStateOptions,
 } from "../../../server/broker/win-host-bridge.ts";
 import { parseADResult, type ADResult, type AgentDesktopCheck } from "../../../server/desktop/agent-desktop-parse.ts";
+import { parseLiveActionState, type LiveActionState } from "../../../server/desktop/live-action-state.ts";
 export { parseADResult, scrubbedAgentDesktopEnv } from "../../../server/desktop/agent-desktop-parse.ts";
 export type { ADNode, ADResult, AgentDesktopCheck, WindowBounds } from "../../../server/desktop/agent-desktop-parse.ts";
 
-export async function beginDesktopScope(chatId: string, signal?: AbortSignal, observation = false): Promise<string> {
-  return getBrokerClient().call<string>("agentDesktop.begin", { chatId, observation }, { signal });
+export async function beginDesktopScope(chatId: string, signal?: AbortSignal, observation = false, liveSessionId?: string): Promise<string> {
+  return getBrokerClient().call<string>("agentDesktop.begin", { chatId, observation, liveSessionId }, { signal });
 }
 
 export async function eraseDesktopState(params: { scope?: string; chatKey?: string } = {}) {
@@ -27,6 +28,10 @@ export async function runDesktopBatch(
 ): Promise<DesktopBatchResult> {
   if (!isDesktopScope(params.scope)) throw new Error("Invalid desktop session.");
   return getBrokerClient().call<DesktopBatchResult>("agentDesktop.actBatch", params, { signal });
+}
+
+export async function readLiveActionState(params: { scope: string; windowId: string }, signal?: AbortSignal): Promise<LiveActionState | null> {
+  return parseLiveActionState(await getBrokerClient().call<unknown>("agentDesktop.liveActionState", params, { signal }));
 }
 
 export async function captureWinWindow(opts: WinCaptureWindowOptions): Promise<WinCaptureWindowResult> {

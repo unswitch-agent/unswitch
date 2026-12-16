@@ -33,8 +33,8 @@ import {
   type RelationInput,
   validateMemoryMapPatch,
 } from "../memory/store.ts";
-import { attachmentFormat, attachmentText } from "../documents/attachment.ts";
-import { extractPdfText, hasPdfMagic, isPdfAttachment, pdfPaginationHint } from "../documents/pdf.ts";
+import { attachmentFormat, attachmentText, ocrFallback, onlineOcrParameter, readPdfDocument } from "../documents/attachment.ts";
+import { hasPdfMagic, isPdfAttachment, pdfPaginationHint } from "../documents/pdf.ts";
 import { OFFICE_MIME, officeName, type OfficeFormat, type OfficeSource } from "../../shared/office.ts";
 import type { EntityType, PresentationMeta, PresentationThemeOverride, Slide } from "../../shared/types.ts";
 import { chatFile, readChatFile, storeChatFile } from "../store/chat-files.ts";
@@ -305,9 +305,10 @@ export const TOOLS: ToolSpec[] = [
     readsUntrustedExternal: true,
     sources: () => ["attachment"],
     description:
-      "Read text from PDF, DOCX, XLSX, PPTX, JPEG/PNG (offline OCR) or text files attached, uploaded, generated, or downloaded in this chat using its file_id (art_...). Supports start_page and end_page for multi-page PDFs. Scoped strictly to the current chat.",
+      "Read PDF, DOCX, XLSX, PPTX, JPEG/PNG or text files in this chat by file_id. For missing details after offline OCR or a requested visual check, use online_ocr=true to request approval to show the image or scanned page to the selected model.",
     parameters: obj({
       file_id: str({ description: "Exact file_id (art_...) of a file in this chat." }),
+      online_ocr: onlineOcrParameter,
       start_page: opt(int({ description: "1-based starting page number for PDFs (default 1)." })),
       end_page: opt(int({ description: "1-based inclusive ending page number for PDFs." })),
     }),
@@ -315,16 +316,17 @@ export const TOOLS: ToolSpec[] = [
     run: async (a, ctx, signal) => {
       const file = chatFile(ctx.userId, ctx.chatId, a.file_id);
       const bytes = readChatFile(file.id);
+      const fallback = ocrFallback(ctx, a.online_ocr, () => chatFile(ctx.userId, ctx.chatId, file.id) === file);
       if (isPdfAttachment(file.title, file.file?.mime) || hasPdfMagic(bytes)) {
         const startPage = typeof a.start_page === "number" ? a.start_page : undefined;
         const endPage = typeof a.end_page === "number" ? a.end_page : undefined;
-        const res = await extractPdfText(bytes, { startPage, endPage, maxChars: 120_000, ocr: true }, signal);
+        const res = await readPdfDocument(file.title, bytes, { startPage, endPage, maxChars: 120_000 }, signal, fallback);
         if (!res.ok) {
           return { isError: true, text: `Could not read ${file.title}: ${res.error}`, summary: `Could not read ${file.title}` };
         }
         if (res.noText) {
           return {
-            text: `${file.title} (${res.pageCount} ${res.pageCount === 1 ? "page" : "pages"}) contains no selectable text (it appears to be scanned or image-only).`,
+            text: `${file.title} (${res.pageCount} ${res.pageCount === 1 ? "page" : "pages"}) contains no selectable text (it appears to be scanned or image-only). ${res.ocrNotice ?? ""}`.trim(),
             summary: `No selectable text in ${file.title}`,
           };
         }
@@ -344,7 +346,7 @@ export const TOOLS: ToolSpec[] = [
       const info = { name: file.title, mime: file.file?.mime };
       const format = attachmentFormat(info);
       if (format && format !== "text") {
-        const text = await attachmentText(info, bytes, {}, signal);
+        const text = await attachmentText(info, bytes, {}, signal, fallback);
         return { text: wrapUntrusted("chat-file", file.title + "\n\n" + text, "a file attached in this chat"), summary: "Read attachment" };
       }
       const probeLen = Math.min(bytes.length, 8192);

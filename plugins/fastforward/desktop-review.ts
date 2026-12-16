@@ -9,13 +9,14 @@ import type { DesktopCommitApprovalInput, Review, ToolContext, ToolImageBlock } 
 import type { CommitGateChallenge } from "../../server/broker/desktop-commit-gate.ts";
 import { DELETE_PHRASES } from "../../server/desktop/action-phrases.ts";
 import { recordDesktopStepTiming, type CaptureTimingBreakdown } from "../../server/desktop/telemetry.ts";
-import { type ADResult, confirmResultTarget, DesktopSessionManager, type DesktopTarget, type WindowBounds } from "./core/agent-desktop.ts";
+import { type ADNode, type ADResult, confirmResultTarget, DesktopCommandError, DesktopSessionManager, type DesktopTarget, type WindowBounds } from "./core/agent-desktop.ts";
 import {
   cleanText,
   isBlockedAppName,
   isBlockedBundleId,
   isUnswitchWindowTitle,
   normalizeAppName,
+  scrubCardNumbers,
 } from "../../server/desktop/guardrails.ts";
 import { observerBridge, type RedactedCapture } from "./observer-bridge.ts";
 import { type FastForwardSettings } from "./settings.ts";
@@ -155,26 +156,32 @@ export async function withSuppressedSyntheticInput<T>(estimatedMs: number, fn: (
   }
 }
 
-export function formatActionOutcome(verb: string, target: string, res: ADResult): { text: string; summary: string } {
+export function formatActionOutcome(verb: string, target: string, res: ADResult, live = false): { text: string; summary: string } {
   if (!res.ok) {
     const code = res.errorCode ? ` (${res.errorCode})` : "";
     const suggestion = res.error?.suggestion ? ` ${res.error.suggestion}` : "";
     const hint = res.needsFreshSnapshot
       ? " Take a fresh desktop_snapshot before retrying with updated qualified refs."
-      : res.errorCode === "POLICY_DENIED"
+      : !live && res.errorCode === "POLICY_DENIED"
         ? ' Do not repeat the same call — check that "Allow pointer & keyboard control" is enabled in Skills → Computer Use & Fast-Forward or explain the blocker to the user.'
         : "";
     const msg = res.error?.message ?? "The desktop action did not succeed.";
-    throw new Error(`${msg}${code}.${suggestion}${hint}`.trim());
+    throw new DesktopCommandError(`${msg}${code}.${suggestion}${hint}`.trim(), res.errorCode);
   }
   const delivery = res.delivery ? ` [delivery: ${res.delivery}]` : "";
   const surfaces = Array.isArray(res.data?.surfaces) && res.data!.surfaces.length ? ` Open overlays: ${res.data!.surfaces.join(", ")}.` : "";
-  const verifyHint =
-    res.delivery === "delivered_unverified"
+  const post = res.data?.post_state;
+  const value = live && post && typeof post === "object" && "value" in post && typeof post.value === "string"
+    ? ` Value now: "${scrubCardNumbers(cleanText(post.value, 120))}".`
+    : "";
+  // Live adds what the window shows now, or how to verify it, once the action has settled.
+  const verifyHint = live
+    ? value
+    : res.delivery === "delivered_unverified"
       ? " Delivery was unverified — take a fresh desktop_snapshot to confirm the effect actually happened."
       : " Continue with other visible refs from the same snapshot, then take one desktop_snapshot to verify before submitting or declaring done.";
   return {
-    text: `${verb} ${target} succeeded${delivery}.${surfaces}${verifyHint}`,
+    text: `${verb} ${target}${live ? "" : " succeeded"}${delivery}.${surfaces}${verifyHint}`,
     summary: `${verb} ${cleanText(target, 50)}`,
   };
 }
@@ -212,6 +219,13 @@ export interface DesktopToolDeps {
   captureRedacted: (maxSide: number, target?: WindowCaptureTarget) => Promise<RedactedCaptureOutcome>;
   /** Short bounded UI settle delay before taking an automatic post-action screenshot (default 120 ms). */
   postActionSettleMs?: number;
+  /** Live uses its own fresh frame loop. Only the Live adapter supplies this per-call context. */
+  liveDesktop?: {
+    selectedApps: readonly string[];
+    onSingleMatch?: (node: ADNode, target: DesktopTarget) => void;
+    onInspected: (target: DesktopTarget) => void;
+    onDispatched: (target: DesktopTarget, completed: number) => void;
+  };
 }
 
 export const defaultToolDeps: DesktopToolDeps = {
@@ -383,6 +397,11 @@ export async function attachPostActionScreenshot(
   signal?: AbortSignal,
 ): Promise<{ text: string; summary: string; isError?: boolean; images?: ToolImageBlock[] }> {
   if (outcome.isError) return outcome;
+  if (deps.liveDesktop) {
+    // Report dispatch immediately. The next eligible Live frame verifies the effect.
+    deps.liveDesktop.onDispatched(target, 1);
+    return outcome;
+  }
   const hasConsent =
     (sessions.hasReadConsent?.(chatId, target.app, target.bundleId) ?? false) ||
     (settings.computerUseAccess === "full-control" && (sessions.hasFullControlConsent?.(chatId) ?? false));
@@ -486,8 +505,8 @@ export function buildCommitGateApproval(
   locale?: string,
 ): DesktopCommitApprovalInput {
   const t = translator(locale);
-  const app = cleanText(challenge.app, 60);
-  const label = challenge.targetLabel ? cleanText(challenge.targetLabel, 60) : "";
+  const app = challenge.app;
+  const label = challenge.targetLabel ?? "";
   const title =
     label && (challenge.reasonCode === "destructive_label" || challenge.reasonCode === "unlabeled_button")
       ? t("plugin.desktop.commitConfirmButton", { label, app })
@@ -517,7 +536,7 @@ export function buildCommitGateApproval(
 
   const fields: DesktopCommitApprovalInput["fields"] = [
     { label: t("plugin.desktop.app"), value: app, source: "server" },
-    ...(challenge.windowTitle ? [{ label: t("plugin.desktop.window"), value: cleanText(challenge.windowTitle, 100), source: "server" as const }] : []),
+    ...(challenge.windowTitle ? [{ label: t("plugin.desktop.window"), value: challenge.windowTitle, source: "server" as const }] : []),
     ...(label ? [{ label: t("plugin.desktop.target"), value: challenge.elementRole ? `${label} (${challenge.elementRole})` : label, source: "server" as const }] : []),
     { label: t("plugin.desktop.action"), value: challenge.verb, source: "server" },
     { label: t("plugin.desktop.safetyCheck"), value: reasonText, source: "server" },
@@ -532,13 +551,28 @@ export function buildCommitGateApproval(
   };
 }
 
-/** Creates a commit-gate confirmation handler routed through RunSession's single approval producer. */
+/** Attach the actual input for the ephemeral Live card, including one field of a multi-field fill. */
 export function makeCommitConfirmer(
   ctx: ToolContext,
   locale?: string,
   signal?: AbortSignal,
+  liveInput?: { keys: string } | { text: string; ref: string },
 ): ((challenge: CommitGateChallenge) => Promise<{ approved: true; allowSession?: boolean } | { approved: false; reason: string }>) | undefined {
   const requestApproval = ctx.requestDesktopCommitApproval;
   if (!requestApproval) return undefined;
-  return (challenge) => requestApproval(buildCommitGateApproval(challenge, locale), signal);
+  return (challenge) => {
+    const card = buildCommitGateApproval(challenge, locale);
+    if (liveInput) {
+      const t = translator(locale);
+      if ("keys" in liveInput) {
+        card.fields.push({ label: t("plugin.desktop.keys"), value: liveInput.keys });
+      } else {
+        const text = typedTextCard(liveInput.text, locale);
+        card.fields.push({ label: t("plugin.desktop.field"), value: liveInput.ref }, ...text.fields);
+        card.body = text.body;
+        card.details = text.details;
+      }
+    }
+    return requestApproval(card, signal);
+  };
 }

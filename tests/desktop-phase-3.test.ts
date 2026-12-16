@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { DesktopAuthority } from "../server/broker/desktop-authority.ts";
+import type { CommitElementInspection } from "../server/broker/desktop-commit-gate.ts";
 import {
   executeDesktopBatch,
   MAX_DESKTOP_BATCH_ACTIONS,
@@ -20,6 +21,7 @@ import {
 import { BrokerDesktopInputHelper, type DesktopInputHelperClient, type VerifyWindowResult } from "../server/broker/desktop-input-helper.ts";
 import { verifySnapshotIdentity } from "../server/broker/desktop-inventory.ts";
 import { confirmResultTarget } from "../server/desktop/agent-desktop-parse.ts";
+import { LIVE_TARGET_NOTICES } from "../server/desktop/window-title.ts";
 import { captureRedactedWindow } from "../plugins/fastforward/desktop-review.ts";
 import { HostPermissions } from "../server/broker/host-permissions.ts";
 import { sanitizeSpawnProfile, SpawnRefusedError } from "../server/broker/spawn-policy.ts";
@@ -159,6 +161,7 @@ function makeFakeHelper(overrides: Partial<DesktopInputHelperClient> = {}): Desk
 async function setupAuthority(opts: {
   fullControl?: boolean;
   commitGate?: boolean;
+  liveScope?: (chatId: string) => { sessionId: string; selectedApps: readonly string[]; paused: boolean } | undefined;
   inputHelper?: DesktopInputHelperClient;
   runFallbackCli?: (args: string[], signal: AbortSignal) => Promise<boolean>;
   readInventory?: (verb: "list-apps" | "list-windows") => Promise<Record<string, unknown>>;
@@ -176,6 +179,7 @@ async function setupAuthority(opts: {
       readOnly: false,
       fullControl: opts.fullControl ?? true,
       commitGate: opts.commitGate ?? true,
+      liveStreaming: Boolean(opts.liveScope),
       blocked: [],
     },
     undefined,
@@ -196,10 +200,330 @@ async function setupAuthority(opts: {
       runFallbackCli: opts.runFallbackCli,
       hostPlatform: opts.hostPlatform ?? (opts.inputHelper ? "darwin" : undefined),
     },
+    opts.liveScope,
   );
   const scope = await authority.begin("chat_p3_test", new AbortController().signal, false);
   return { dir, host, authority, scope, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
+
+test("Live Desktop broker can restore a selected unfocused workbook only if its owner and window still match", async () => {
+  const live = { sessionId: "fixture_restore", selectedApps: ["Microsoft Excel"], paused: false };
+  const base = makeFakeHelper();
+  let changed: Partial<VerifyWindowResult> = {};
+  const helper = makeFakeHelper({
+    async listWindows() {
+      return { windows: [{
+        id: "4201", pid: 5510, app: "Microsoft Excel", bundle_id: "com.microsoft.Excel",
+        title: "Budget.xlsx", focused: false, is_focused: false,
+      }] };
+    },
+    async verifyWindow(id) {
+      const win = await base.verifyWindow(id);
+      assert.ok(win);
+      return { ...win, focused: false, ...changed };
+    },
+  });
+  const env = await setupAuthority({ liveScope: () => live, inputHelper: helper });
+  const focus = () => env.authority.prepare({
+    kind: "computer-use", desktopScope: env.scope, binaryPath: "/bin/true",
+    args: ["--headed", "focus-window", "--window-id", "4201"], agentDesktopHome: env.dir, tmpDir: env.dir,
+    env: { PATH: "/usr/bin:/bin", HOME: env.dir, TMPDIR: env.dir, AGENT_DESKTOP_HOME: env.dir },
+  }, new AbortController().signal);
+  try {
+    for (changed of [{ pid: 999 }, { windowId: "999" }, { app: "Notes" }, { bundleId: "" }, { title: "Different.xlsx" }]) {
+      await assert.rejects(focus());
+    }
+    changed = { dialogCount: 1 };
+    await assert.rejects(focus());
+    changed = {};
+    const prep = await focus();
+    try {
+      assert.match(prep.immediateResult ?? "", /"ok":true/);
+      assert.deepEqual(helper.calls.filter((c) => c.op === "focusWindow"), [
+        { op: "focusWindow", payload: { pid: 5510, windowId: "4201" } },
+      ]);
+    } finally {
+      prep.finish();
+    }
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("Live Desktop broker stops single native keyboard and pointer input while a dialog is open", async () => {
+  const live = { sessionId: "fixture_modal", selectedApps: ["Microsoft Excel"], paused: false };
+  const base = makeFakeHelper();
+  const helper = makeFakeHelper({
+    async verifyWindow(id) {
+      const win = await base.verifyWindow(id);
+      assert.ok(win);
+      return { ...win, dialogCount: 1 };
+    },
+  });
+  const env = await setupAuthority({ liveScope: () => live, inputHelper: helper });
+  try {
+    for (const args of [
+      ["press", "tab", "--window-id", "4201"],
+      ["--headed", "hover", "--window-id", "4201", "--rel-xy", "0.4,0.3"],
+    ]) {
+      await assert.rejects(env.authority.prepare({
+        kind: "computer-use", desktopScope: env.scope, binaryPath: "/bin/true", args,
+        agentDesktopHome: env.dir, tmpDir: env.dir,
+        env: { PATH: "/usr/bin:/bin", HOME: env.dir, TMPDIR: env.dir, AGENT_DESKTOP_HOME: env.dir },
+      }, new AbortController().signal), new RegExp(LIVE_TARGET_NOTICES.dialog));
+    }
+    assert.equal(base.calls.filter((c) => c.op === "verifyWindow").length, 2);
+    assert.equal(helper.calls.some((c) => c.op === "press" || c.op === "hover"), false);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("Live Desktop requires Full control and never inherits authority across sessions or a downgrade", async (t) => {
+  let live = { sessionId: "fixture_once", selectedApps: ["Microsoft Excel"], paused: false };
+  let title = "Budget.xlsx";
+  const base = makeFakeHelper();
+  const helper = makeFakeHelper({
+    async listWindows() {
+      return { windows: [{
+        id: "4201", pid: 5510, app: "Microsoft Excel", bundle_id: "com.microsoft.Excel", title,
+        focused: true, is_focused: true, bounds: { x: 100, y: 100, width: 1000, height: 700 },
+      }] };
+    },
+    async verifyWindow(id) {
+      const win = await base.verifyWindow(id);
+      assert.ok(win);
+      return { ...win, title };
+    },
+  });
+  const env = await setupAuthority({ fullControl: true, liveScope: () => live, inputHelper: helper });
+  const prompts: string[] = [];
+  t.mock.method(env.host, "confirmDesktop", async (message: string) => { prompts.push(message); });
+  const signal = new AbortController().signal;
+  const prepare = async (scope: string, args: string[]) => {
+    const prep = await env.authority.prepare({
+      kind: "computer-use", desktopScope: scope, binaryPath: "/bin/true", args,
+      agentDesktopHome: env.dir, tmpDir: env.dir,
+      env: { PATH: "/usr/bin:/bin", HOME: env.dir, TMPDIR: env.dir, AGENT_DESKTOP_HOME: env.dir },
+    }, signal);
+    prep.finish();
+    return prep;
+  };
+  const step = { action: "press", keys: "tab" };
+  try {
+    for (title of ["Budget.xlsx", "Budget.xlsx — Edited", "Plan.xlsx"]) {
+      await prepare(env.scope, ["press", "tab", "--window-id", "4201"]);
+      await prepare(env.scope, ["--headed", "hover", "--window-id", "4201", "--rel-xy", "0.4,0.3"]);
+      const batch = await env.authority.runBatch({ scope: env.scope, windowId: "4201", app: "Microsoft Excel", actions: [step, step] }, signal);
+      assert.equal(batch.stoppedReason, "completed");
+    }
+    const renewed = await env.authority.begin("chat_p3_test", signal);
+    await prepare(renewed, ["press", "tab", "--window-id", "4201"]);
+    assert.deepEqual(prompts, []);
+
+    live = { sessionId: "fixture_twice", selectedApps: ["Microsoft Excel"], paused: false };
+    await assert.rejects(prepare(renewed, ["press", "tab", "--window-id", "4201"]), "access never carries over to a new session");
+    const next = await env.authority.begin("chat_p3_test", signal);
+    assert.equal(prompts.length, 0, "the owner already consented before starting Live");
+    live = { ...live, paused: true };
+    await assert.rejects(env.authority.begin("chat_p3_test", signal));
+    assert.equal(prompts.length, 0, "a paused session is refused, not asked about");
+    live = { ...live, paused: false };
+    await env.host.setCapabilities({ fullControl: false });
+    assert.equal(env.host.desktopPolicy.liveStreaming, false);
+    await assert.rejects(prepare(next, ["press", "tab", "--window-id", "4201"]));
+    await assert.rejects(env.authority.begin("chat_p3_test", signal));
+    await assert.rejects(env.host.setCapabilities({ liveStreaming: true }), /Full control/);
+    await env.host.setCapabilities({ fullControl: true });
+    assert.equal(env.host.desktopPolicy.liveStreaming, false, "changing back requires a fresh opt-in");
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("Live Desktop reports a window's state only for a selected, unblocked window that stays the same", async () => {
+  const live = { sessionId: "fixture_state", selectedApps: ["Microsoft Excel"], paused: false };
+  const base = makeFakeHelper();
+  let first: Partial<VerifyWindowResult> = {};
+  let second: Partial<VerifyWindowResult> | undefined;
+  let checks = 0;
+  const inspected: unknown[] = [];
+  const helper = makeFakeHelper({
+    async verifyWindow(id) {
+      const win = await base.verifyWindow(id);
+      assert.ok(win);
+      return { ...win, ...(++checks % 2 === 0 && second ? second : first) };
+    },
+    async inspectTarget(req) {
+      inspected.push(req);
+      return { ok: true, focusedRole: "AXTextField", focusedLabel: "Name Box" };
+    },
+  });
+  const env = await setupAuthority({ liveScope: () => live, inputHelper: helper });
+  const read = (windowId: unknown = "4201", scope: unknown = env.scope) => {
+    checks = 0;
+    return env.authority.liveActionState({ scope, windowId }, new AbortController().signal);
+  };
+  try {
+    assert.deepEqual(await read(), {
+      title: "Budget.xlsx", focused: true, dialogOpen: false, passwordFocused: false, field: { role: "AXTextField", label: "Name Box" },
+    });
+    second = { title: "Other.xlsx" };
+    assert.deepEqual(await read(), { title: "Other.xlsx", focused: true, dialogOpen: false, passwordFocused: false });
+    second = undefined;
+    const inspections = inspected.length;
+    first = { secureInput: true };
+    assert.deepEqual(await read(), { title: "Budget.xlsx", focused: true, dialogOpen: false, passwordFocused: true });
+    first = { focused: false, dialogCount: 1 };
+    assert.deepEqual(await read(), { title: "Budget.xlsx", focused: false, dialogOpen: true, passwordFocused: false });
+    assert.equal(inspected.length, inspections, "focus is not read during Secure Input or for a window behind another");
+    for (first of [{ app: "Notes" }, { app: "Terminal", bundleId: "com.apple.Terminal" }, { title: "Unswitch" }, { title: "" }, { ok: false }]) {
+      assert.equal(await read(), null, JSON.stringify(first));
+    }
+    first = {};
+    assert.equal(await read("4201; rm"), null);
+    assert.equal(await read("4201", "not-a-scope"), null);
+    live.paused = true;
+    await assert.rejects(read());
+    assert.equal(helper.calls.length, 0, "reading state never sends input");
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("Live Desktop broker validates selected apps, batch shape and navigation keys before any input", async () => {
+  const live = { sessionId: "fixture_session", selectedApps: ["Microsoft Excel"], paused: false };
+  const base = makeFakeHelper();
+  let inspectOverride: CommitElementInspection | undefined;
+  const helper = makeFakeHelper({
+    async inspectTarget(req) {
+      if (inspectOverride) return { ...(await base.inspectTarget(req)), ...inspectOverride };
+      return base.inspectTarget(req);
+    },
+  });
+  const env = await setupAuthority({ liveScope: () => live, inputHelper: helper });
+  const signal = new AbortController().signal;
+  const run = (actions: unknown[], app = "Microsoft Excel") =>
+    env.authority.runBatch({ scope: env.scope, windowId: "4201", app, actions }, signal);
+  const click = { action: "click", x: 0.4, y: 0.2 };
+  const cmdClick = { action: "click", x: 0.5, y: 0.2, modifiers: ["cmd"] };
+  try {
+    for (const step of [
+      { ...click, action: "double_click", modifiers: ["cmd"] },
+      { ...click, action: "triple_click" },
+      { action: "scroll", amount: 11, direction: "down" },
+      ...["cmd+c", "a", "return", "space", "delete", "shift+tab"].map((keys) => ({ action: "press", keys })),
+    ]) await assert.rejects(run([click, step]));
+    await assert.rejects(run([]));
+    await assert.rejects(run(Array.from({ length: 26 }, () => cmdClick)));
+    await assert.rejects(run([click, click], "Notes"));
+    await assert.rejects(env.authority.runBatch({ scope: env.scope, windowId: "4201", actions: [click, click] }, signal));
+    assert.equal(helper.calls.length, 0);
+
+    // Excel multi-cell selection: 1..25 actions including Cmd+click and drag on canvas grid cells.
+    inspectOverride = { ok: true, role: "", isCanvasLike: true, isSecure: false, pid: 5510, windowTitle: "Budget.xlsx" };
+    const single = await run([click]);
+    assert.equal(single.stoppedReason, "completed");
+    const multi = await run([click, ...Array.from({ length: 24 }, () => cmdClick)]);
+    assert.equal(multi.completed.length, 25);
+    assert.equal(multi.stoppedReason, "completed");
+    const mixed = await run([
+      click, cmdClick, { action: "drag", x: 0.2, y: 0.2, to_x: 0.6, to_y: 0.5 },
+      { action: "double_click", x: 0.3, y: 0.3 }, { action: "right_click", x: 0.3, y: 0.3 },
+      { action: "press", keys: "tab" }, { action: "scroll", direction: "down" }, { action: "hover", x: 0.1, y: 0.4 },
+    ]);
+    assert.equal(mixed.completed.length, 8);
+    assert.equal(mixed.stoppedReason, "completed");
+
+    // Live drag still fails closed on secure fields and stops on destructive targets.
+    inspectOverride = { ok: true, role: "AXTextField", isSecure: true, pid: 5510, windowTitle: "Budget.xlsx" };
+    const secureDrag = await run([{ action: "drag", x: 0.2, y: 0.2, to_x: 0.6, to_y: 0.5 }]);
+    assert.equal(secureDrag.stoppedReason, "target_blocked");
+    inspectOverride = { ok: true, role: "AXButton", label: "Delete", isSecure: false, pid: 5510, windowTitle: "Budget.xlsx" };
+    const destructiveDrag = await run([{ action: "drag", x: 0.2, y: 0.2, to_x: 0.6, to_y: 0.5 }]);
+    assert.equal(destructiveDrag.stoppedReason, "commit_action");
+
+    // Single-action Live drag also works on Excel canvas and refuses secure/destructive targets.
+    const singleDrag = () => env.authority.prepare({
+      kind: "computer-use", desktopScope: env.scope, binaryPath: "/bin/true",
+      args: ["--headed", "drag", "--window-id", "4201", "--from-rel-xy", "0.2,0.2", "--to-rel-xy", "0.6,0.5"],
+      agentDesktopHome: env.dir, tmpDir: env.dir,
+      env: { PATH: "/usr/bin:/bin", HOME: env.dir, TMPDIR: env.dir, AGENT_DESKTOP_HOME: env.dir },
+    }, signal);
+    inspectOverride = { ok: true, role: "", isCanvasLike: true, isSecure: false, pid: 5510, windowTitle: "Budget.xlsx" };
+    const okDrag = await singleDrag();
+    try {
+      assert.match(okDrag.immediateResult ?? "", /"ok":true/);
+    } finally {
+      okDrag.finish();
+    }
+    inspectOverride = { ok: true, role: "AXTextField", isSecure: true, pid: 5510, windowTitle: "Budget.xlsx" };
+    const blockedDrag = await singleDrag();
+    try {
+      assert.match(blockedDrag.immediateResult ?? "", /BLOCKED_ACTION/);
+    } finally {
+      blockedDrag.finish();
+    }
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("Live Desktop broker never retries uncertain native input and stops on scope, dialog or target changes", async () => {
+  for (const change of ["helper", "input", "dialog", "move", "app", "secure", "pause", "replace", "cancel", "commit", "physical", "voice"]) {
+    let live = { sessionId: "fixture_session", selectedApps: ["Microsoft Excel"], paused: false };
+    let windowChecks = 0;
+    const base = makeFakeHelper();
+    const helper = makeFakeHelper({
+      async verifyWindow(id) {
+        const win = await base.verifyWindow(id);
+        assert.ok(win);
+        if (++windowChecks < 2) return win;
+        if (change === "helper") return null;
+        if (change === "dialog") return { ...win, dialogCount: 1 };
+        if (change === "move") return { ...win, bounds: { ...win.bounds!, x: 5 } };
+        if (change === "app") return { ...win, app: "Notes" };
+        if (change === "secure") return { ...win, secureInput: true };
+        return win;
+      },
+      async inspectTarget(req) {
+        if (change === "pause") live.paused = true;
+        if (change === "cancel") abort.abort();
+        if (change === "physical") env.authority.notePhysicalUserInput();
+        if (change === "voice") env.authority.setVoiceHold("chat_p3_test", true);
+        if (change === "replace") live = { ...live, selectedApps: [...live.selectedApps] };
+        if (change === "commit") return { ok: true, role: "AXButton", label: "Send", isButtonLike: true };
+        return base.inspectTarget(req);
+      },
+      async mouseClick(req) {
+        if (change === "input") return false;
+        return base.mouseClick(req);
+      },
+    });
+    const abort = new AbortController();
+    const env = await setupAuthority({
+      liveScope: () => live,
+      inputHelper: helper,
+      commitGate: false,
+      runFallbackCli: async () => assert.fail("Live must not replay input through an unchecked fallback"),
+    });
+    try {
+      const stopped = await env.authority.runBatch({
+        scope: env.scope, app: "Microsoft Excel", windowId: "4201",
+        actions: [{ action: "press", keys: "down" }, { action: "click", x: 0.5, y: 0.5 }, { action: "press", keys: "tab" }],
+      }, abort.signal);
+      assert.equal(stopped.completed.length, 1, change);
+      assert.equal(stopped.notRun.length, 2, change);
+      assert.equal(stopped.ok, false, change);
+      assert.equal(base.calls.some((c) => c.op === "mouseClick"), false, change);
+      if (change === "commit") assert.equal(stopped.stoppedReason, "commit_action");
+      if (change === "input") assert.equal(helper.cancelCount, 1);
+    } finally {
+      env.authority.setVoiceHold("chat_p3_test", false);
+      env.cleanup();
+    }
+  }
+});
 
 test("Phase 3: runtime cannot request or spawn the broker-only desktop-input helper", () => {
   const ctx = {

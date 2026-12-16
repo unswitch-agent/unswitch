@@ -866,7 +866,12 @@ final class ContextRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
                         candidates: candidates
                        ),
                        (expectedBundleId == nil || matched.bundleId.lowercased() == expectedBundleId!.lowercased()) {
-                        matchedWin = content.windows.first(where: { $0.windowID == matched.windowID })
+                        let candidateScWin = content.windows.first(where: { $0.windowID == matched.windowID })
+                        let actualApp = (candidateScWin?.owningApplication?.applicationName ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        let expApp = expectedApp?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+                        if expApp.isEmpty || actualApp == expApp {
+                            matchedWin = candidateScWin
+                        }
                     }
                     if matchedWin == nil, expectedBundleId != nil || expectedApp != nil {
                         let expBid = expectedBundleId?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
@@ -874,13 +879,17 @@ final class ContextRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
                         let matching = content.windows.filter { w in
                             let pid = w.owningApplication?.processID ?? 0
                             guard pid != selfPid, w.windowLayer == 0, w.frame.width >= 40, w.frame.height >= 40 else { return false }
+                            let title = (w.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                            if NativeGuardrails.isUnswitchWindowTitle(title, ownPorts: ownPorts) { return false }
                             let bid = (w.owningApplication?.bundleIdentifier ?? "").lowercased()
                             let app = (w.owningApplication?.applicationName ?? "").lowercased()
                             if !expBid.isEmpty && !bid.isEmpty { return bid == expBid }
                             if !expApp.isEmpty { return app == expApp }
                             return false
                         }
-                        matchedWin = matching.max(by: { ($0.frame.width * $0.frame.height) < ($1.frame.width * $1.frame.height) })
+                        let onScreenMatching = matching.filter { $0.isOnScreen }
+                        let pool = onScreenMatching.isEmpty ? matching : onScreenMatching
+                        matchedWin = pool.max(by: { ($0.frame.width * $0.frame.height) < ($1.frame.width * $1.frame.height) })
                     }
                     guard let resolved = matchedWin else {
                         completion(.error(code: "WINDOW_NOT_FOUND", message: "The target window could not be matched on screen."))
@@ -924,14 +933,25 @@ final class ContextRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
 
                 let preScanStart = CFAbsoluteTimeGetCurrent()
                 AXHelper.enableRendererAccessibility(pid: pid, bundleId: bundleId)
+                let preAxTitle = AXHelper.matchingWindowTitle(
+                    pid: pid,
+                    windowID: scWin.windowID,
+                    windowTitle: title,
+                    windowFrame: logicalFrame
+                )
+                if let preAxTitle, !preAxTitle.isEmpty, NativeGuardrails.isUnswitchWindowTitle(preAxTitle, ownPorts: ownPorts) {
+                    completion(.error(code: "UNSWITCH_WINDOW", message: "Computer Use cannot capture Unswitch's own window."))
+                    return
+                }
                 let scan = AXHelper.collectSecureFieldRects(
                     pid: pid,
                     windowID: scWin.windowID,
                     windowTitle: title,
                     windowFrame: logicalFrame,
+                    bundleId: bundleId,
                     maxNodes: 4000,
                     maxDuration: 2.0,
-                    maxDepth: 32,
+                    maxDepth: 48,
                     maxChildren: 1000,
                     messagingTimeout: 0.5
                 )
@@ -939,13 +959,25 @@ final class ContextRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
                 switch scan.coverage {
                 case .complete:
                     break
+                case .accessibilityUnavailable:
+                    completion(.error(
+                        code: "ACCESSIBILITY_DENIED",
+                        message: "Accessibility permission is not granted in System Settings → Privacy & Security → Accessibility."
+                    ))
+                    return
+                case .missingRoot:
+                    completion(.error(
+                        code: "WINDOW_OFF_SPACE",
+                        message: "The target window is minimized, hidden, or on another Space, so password redaction could not verify it."
+                    ))
+                    return
                 case .unreadableSecureBounds:
                     completion(.error(code: "SECURE_FIELD", message: "A password field in this window could not be redacted, so the screenshot was discarded."))
                     return
                 case .ambiguousWindow:
                     completion(.error(code: "REDACTION_AMBIGUOUS", message: "Multiple matching windows could not be separated for password redaction, so the screenshot was discarded."))
                     return
-                case .missingRoot, .budgetExceeded, .depthExceeded, .childrenTruncated, .accessibilityUnavailable:
+                case .budgetExceeded, .depthExceeded, .childrenTruncated:
                     completion(.error(
                         code: "REDACTION_INCOMPLETE",
                         message: "Password redaction coverage could not be verified (\(scan.coverage.rawValue)), so the screenshot was discarded."
@@ -989,6 +1021,7 @@ final class ContextRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
                     expectedPid: pid,
                     expectedFrame: logicalFrame,
                     expectedTitle: title,
+                    expectedAxTitle: preAxTitle,
                     ownPorts: ownPorts
                 ) else {
                     completion(.error(code: "WINDOW_CHANGED", message: "The target window changed during capture, so the screenshot was discarded."))
@@ -999,15 +1032,43 @@ final class ContextRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
                     windowID: scWin.windowID,
                     windowTitle: postState.title,
                     windowFrame: postState.frame,
+                    bundleId: bundleId,
                     maxNodes: 4000,
                     maxDuration: 2.0,
-                    maxDepth: 32,
+                    maxDepth: 48,
                     maxChildren: 1000,
                     messagingTimeout: 0.5
                 )
                 let postScanMs = (CFAbsoluteTimeGetCurrent() - postScanStart) * 1000.0
-                guard postScan.coverage == .complete,
-                      Self.secureRectsUnchanged(before: scan.rects, after: postScan.rects) else {
+                switch postScan.coverage {
+                case .complete:
+                    break
+                case .accessibilityUnavailable:
+                    completion(.error(
+                        code: "ACCESSIBILITY_DENIED",
+                        message: "Accessibility permission is not granted in System Settings → Privacy & Security → Accessibility."
+                    ))
+                    return
+                case .missingRoot:
+                    completion(.error(
+                        code: "WINDOW_OFF_SPACE",
+                        message: "The target window moved off-Space or minimized during capture, so password redaction could not verify it."
+                    ))
+                    return
+                case .unreadableSecureBounds:
+                    completion(.error(code: "SECURE_FIELD", message: "A password field in this window could not be redacted, so the screenshot was discarded."))
+                    return
+                case .ambiguousWindow:
+                    completion(.error(code: "REDACTION_AMBIGUOUS", message: "Multiple matching windows could not be separated for password redaction, so the screenshot was discarded."))
+                    return
+                case .budgetExceeded, .depthExceeded, .childrenTruncated:
+                    completion(.error(
+                        code: "REDACTION_INCOMPLETE",
+                        message: "Post-capture password redaction coverage could not be verified (\(postScan.coverage.rawValue)), so the screenshot was discarded."
+                    ))
+                    return
+                }
+                guard Self.secureRectsUnchanged(before: scan.rects, after: postScan.rects) else {
                     completion(.error(
                         code: "SECURE_FIELD_CHANGED",
                         message: "Password fields changed during capture, so the screenshot was discarded."
@@ -1026,7 +1087,12 @@ final class ContextRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
                     pixelScaleX: scaleX,
                     pixelScaleY: scaleY
                 ),
-                let jpeg = self.encodeJPEG(cgImage: redacted, maxSide: Int(clampedMax), quality: 0.84) else {
+                let jpeg = self.encodeJPEG(
+                    cgImage: redacted,
+                    maxSide: Int(clampedMax),
+                    quality: 0.82,
+                    maxBytes: Int(clampedMax) <= 1280 ? 520_000 : nil
+                ) else {
                     completion(.error(code: "CAPTURE_FAILED", message: "Could not encode the captured screenshot."))
                     return
                 }
@@ -1075,6 +1141,7 @@ final class ContextRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
         expectedPid: pid_t,
         expectedFrame: CGRect,
         expectedTitle: String,
+        expectedAxTitle: String? = nil,
         ownPorts: [Int]
     ) -> (frame: CGRect, title: String)? {
         guard windowID != 0,
@@ -1088,13 +1155,28 @@ final class ContextRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
             return nil
         }
         let cgTitle = (row[kCGWindowName as String] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let axTitle = AXHelper.matchingWindowTitle(pid: expectedPid, windowTitle: expectedTitle, windowFrame: postFrame)
-        let resolvedTitle = (axTitle?.isEmpty == false ? axTitle! : (!cgTitle.isEmpty ? cgTitle : expectedTitle))
-        if NativeGuardrails.isUnswitchWindowTitle(resolvedTitle, ownPorts: ownPorts) {
+        let axTitle = AXHelper.matchingWindowTitle(pid: expectedPid, windowID: windowID, windowTitle: expectedTitle, windowFrame: postFrame) ?? ""
+        if (!cgTitle.isEmpty && NativeGuardrails.isUnswitchWindowTitle(cgTitle, ownPorts: ownPorts)) ||
+            (!axTitle.isEmpty && NativeGuardrails.isUnswitchWindowTitle(axTitle, ownPorts: ownPorts)) {
             return nil
         }
-        if !expectedTitle.isEmpty && !resolvedTitle.isEmpty &&
-            resolvedTitle.precomposedStringWithCompatibilityMapping.lowercased() != expectedTitle.precomposedStringWithCompatibilityMapping.lowercased() {
+        // Compare CG/SC title against pre-capture SC title (same source) so multi-profile Chrome's
+        // " - <Profile>" AX suffix never triggers a false WINDOW_CHANGED mismatch.
+        if !expectedTitle.isEmpty && !cgTitle.isEmpty &&
+            cgTitle.precomposedStringWithCompatibilityMapping.lowercased() != expectedTitle.precomposedStringWithCompatibilityMapping.lowercased() {
+            return nil
+        }
+        let preAx = (expectedAxTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !preAx.isEmpty && !axTitle.isEmpty &&
+            axTitle.precomposedStringWithCompatibilityMapping.lowercased() != preAx.precomposedStringWithCompatibilityMapping.lowercased() {
+            return nil
+        }
+        if preAx.isEmpty && !expectedTitle.isEmpty && !axTitle.isEmpty &&
+            !AXHelper.titlesLooselyMatch(axTitle, expectedTitle) {
+            return nil
+        }
+        let resolvedTitle = !axTitle.isEmpty ? axTitle : (!cgTitle.isEmpty ? cgTitle : expectedTitle)
+        if NativeGuardrails.isUnswitchWindowTitle(resolvedTitle, ownPorts: ownPorts) {
             return nil
         }
         return (frame: postFrame, title: resolvedTitle)
@@ -2037,16 +2119,27 @@ final class ContextRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
         return encodeJPEG(cgImage: cg, maxSide: maxSide, quality: quality)
     }
 
-    private func encodeJPEG(cgImage: CGImage, maxSide: Int, quality: Double) -> Data? {
-        let data = NSMutableData()
-        guard let dest = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
-        let opts: [CFString: Any] = [
-            kCGImageDestinationLossyCompressionQuality: quality,
-            kCGImageDestinationImageMaxPixelSize: maxSide,
-        ]
-        CGImageDestinationAddImage(dest, cgImage, opts as CFDictionary)
-        guard CGImageDestinationFinalize(dest) else { return nil }
-        return data as Data
+    private func encodeJPEG(cgImage: CGImage, maxSide: Int, quality: Double, maxBytes: Int? = nil) -> Data? {
+        func encodeOnce(side: Int, q: Double) -> Data? {
+            let data = NSMutableData()
+            guard let dest = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+            let opts: [CFString: Any] = [
+                kCGImageDestinationLossyCompressionQuality: q,
+                kCGImageDestinationImageMaxPixelSize: side,
+            ]
+            CGImageDestinationAddImage(dest, cgImage, opts as CFDictionary)
+            guard CGImageDestinationFinalize(dest) else { return nil }
+            return data as Data
+        }
+        guard var encoded = encodeOnce(side: maxSide, q: quality) else { return nil }
+        guard let limit = maxBytes, encoded.count > limit else { return encoded }
+        for (side, q) in [(maxSide, 0.65), (maxSide, 0.50), (min(maxSide, 960), 0.45)] {
+            if let smaller = encodeOnce(side: side, q: q) {
+                encoded = smaller
+                if encoded.count <= limit { break }
+            }
+        }
+        return encoded
     }
 }
 

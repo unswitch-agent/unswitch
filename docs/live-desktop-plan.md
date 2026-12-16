@@ -1,6 +1,6 @@
 # Fast, interruptible Computer Use
 
-**Status: Phases 0, 1, 2, 3, and 4 implemented on branch `feat/fast-computer-use-phases-0-2`; Phases 5–6 remain proposed.** This plan brings Computer Use closer to the feel of OpenAI's Skydive: quick actions, and a user who can interrupt by voice. It must not weaken the broker, consent or local-voice commitments in [SECURITY.md](../SECURITY.md).
+This document records the performance work for ordinary Computer Use and the separate [experimental Live Desktop feature](memory-and-voice.md#live-desktop). The [Live Desktop security model](../SECURITY.md#experimental-live-desktop) describes the current consent and sharing boundaries.
 
 **The approach in one paragraph.** Remove local overhead first, because it costs seconds and helps every model. Put a pause in front of sending, deleting, paying and publishing before making actions faster. Then add a fast executor that only the broker can drive, short batches and interruptible local voice. Treat live video streaming to a cloud model as a separate experiment that must earn its place.
 
@@ -63,22 +63,20 @@ Other limits in the code:
 | On-demand [`captureWindowScreenshot`](../plugins/fastforward/native/ContextRecorder.swift) scans password fields before capture, and only rechecks Secure Input afterward. | Window title, bounds or newly rendered password fields can change mid-capture, especially right after a click or Return. |
 | Only password fields are masked. | One-time codes, API keys and revealed passwords stay visible. |
 
-## 4. Decisions needed
+## 4. Design decisions
 
 | # | Decision | Recommendation |
 | --- | --- | --- |
-| D1 | Should Full Control pause before sending, deleting, paying or publishing? Its card currently says the model "can act without asking again". | Yes, on by default. Allow opting out only through a host confirmation. |
-| D2 | Should the microphone stay open while actions run? | Yes, in Voice Mode with Full Control. Keep it off during playback, as [AGENTS.md](../AGENTS.md) requires. |
+| D1 | Should Full Control pause before sending, deleting, paying or publishing? | Yes, for detected actions. Only ordinary Computer Use allows a host-confirmed opt-out. |
+| D2 | Should the microphone stay open while actions run? | Yes, in Voice Mode with Full Control. Suspend voice streaming during playback. Ordinary Voice Mode turns off the microphone. Live can run local interruption detection on supported browsers. |
 | D3 | Which platform comes first? | macOS. Windows and Linux keep the current path and get the pause and voice changes. |
-| D4 | Should Unswitch stream live audio and video to a cloud model? | Decide after Phase 5, using the gate in Phase 6. |
-
-D1 blocks Phase 2. D2 blocks Phase 4.
+| D4 | Should Unswitch stream live audio and video to a cloud model? | Only during an explicitly started Live Desktop session on the host Mac. |
 
 ## 5. Target design
 
 ```mermaid
 flowchart LR
-    Mic["Voice Mode (local Whisper)"] -->|hold, cancel, redirect| Runtime
+    Mic["Ordinary Voice Mode (local Whisper)"] -->|hold, cancel, redirect| Runtime
     Model["Selected model"] <--> Runtime["Runtime: tools, review cards"]
     Runtime -->|action requests| Authority["Broker: DesktopAuthority"]
     Authority --> Gate["Commit gate"]
@@ -190,13 +188,13 @@ Each phase ships on its own and leaves the product in a releasable state.
 
 **Done when** held actions meet the target in section 7, and no test recording can approve anything.
 
-### Phase 5: Faster model
+### Phase 5: Faster model *(implemented)*
 
 **Build**
 
 - Run the benchmark with each candidate at its fastest usable setting. Compare success and total time, not just time per step.
-- Offer the winner as the recommended Computer Use model in ordinary chats, using `resolveComputerUseSelection`. Today that function only serves Fast-Forward and Settings.
-- Decide whether ordinary chats swap `chat.model` on the Full Control card or run a scoped desktop worker model. Because [`desktopGrant()`](../server/engine/session.ts) and `modelDestinationCheck()` currently lock a turn to `initialModelSelection`, any second model introduced after earlier private reads must also be covered by `model-disclosure` consent, not only the desktop card.
+- Keep Computer Use model recommendations in Settings and explicit Fast-Forward workflows. Do not suggest changing models in unrelated chats.
+- Bind ordinary Full Control to the approved models. Prior private context remains subject to the selected chat model’s disclosure checks.
 - If a second model helps with difficult screens, list both on the Full Control card and bind the grant to that exact pair. Never escalate silently to a model the card did not name.
 - Keep local-model chats fully local.
 
@@ -208,9 +206,9 @@ Each phase ships on its own and leaves the product in a releasable state.
 
 **Done when** the recommended model beats the baseline on total time without a lower success rate.
 
-### Phase 6: Live streaming experiment
+### Phase 6: Live streaming experiment *(implemented — opt-in experimental)*
 
-Start only if all of these are true:
+Before expanding the experiment, check these conditions.
 
 - Phases 0 to 5 have shipped.
 - Measurements show that waiting for screenshots or transcription is still the main delay.
@@ -220,20 +218,43 @@ Start only if all of these are true:
 
 - Video is limited to 1 frame per second. [8]
 - Audio and video sessions last 2 minutes without context compression. A connection lasts about 10 minutes and must then be resumed. [9]
-- Idle sessions hard-close after 120 seconds with no client messages or active model output (`1008` / `409 ABORTED`, no `GoAway`; WebSocket Ping/Pong does not reset the timer). Pausing video and muting audio while a blocked app or Unswitch is in front requires closing cleanly and reconnecting on resume. [9]
-- The built-in computer use tool is not listed for this model, so Unswitch would supply its own functions. [10][11] In background reasoning mode (`low`/`medium`/`high`), every function must use `behavior: "NON_BLOCKING"`, and completion must track `serverContent.interactionStatus === "IDLE"` rather than `turnComplete`. [10]
+- Idle sessions hard-close after 120 seconds with no client messages or active model output (`1008` / `409 ABORTED`, no `GoAway`; WebSocket Ping/Pong does not reset the timer). The broker closes idle sessions early and reconnects on resume. [9]
+- The built-in computer use tool is not listed for this model, so Unswitch supplies its own functions. [10][11] In background reasoning mode (`low`/`medium`/`high`), every function must use `behavior: "NON_BLOCKING"`, and completion must track `serverContent.interactionStatus === "IDLE"` rather than `turnComplete`. [10]
 - When the user interrupts, Google discards pending calls and returns their IDs. [8] Clicks that already ran stay done, so the broker must report what completed.
 - Earlier context **is** billed again on each turn: the Live API uses compounding per-turn billing across the active context window (raw audio and video tokens re-bill every turn, transcriptions add text output tokens, and Proactive Audio—permanently enabled on `gemini-4-live`—bills input audio continuously while listening). List prices are about $0.007 per minute for audio and video input and $0.018 per minute for spoken output, so `contextWindowCompression` (sliding window) is mandatory to cap cost alongside implicit prefix caching (`cached_content_token_count`). [5][12]
 
 **Build**
 
-- The broker owns the connection, the key and the single allowed host. The browser and runtime never connect to Google. Unswitch has no outbound WebSocket client today, so this needs its own security review.
-- Use a separate mode and consent card. State plainly that microphone audio and screen images go to Google. Show a visible indicator for the whole session.
-- Stream only apps the user selects. Never stream the whole desktop.
+- The broker owns the connection, the key and the single allowed host. Only the broker opens the Live WebSocket.
+- Require host confirmation in Settings, Full control, and a separate signed start in a local browser tab on the Mac. Verify the native sharing indicator before connecting and keep it visible outside the browser. Stop on indicator loss, tab disconnect or expiry of the ten-second owner lease.
+- Use Gemini 4 Live with minimal reasoning. Explain that Google receives microphone audio, selected window images, titles, off-screen and visible text, field values and desktop tool results. Selecting a browser can expose multiple tabs.
+- Offer optional task delegation to Gemini 4 Hydrogen with low reasoning. It receives a model-generated task, an optional screenshot, tool descriptions and authorized results. Keep earlier history, memories, schedules and desktop control out of delegation. Require independent session permission to share eligible answers with Gemini Live. Both options default to off.
 - Scan for password fields before and after each capture. Drop the frame if the window, title, secure fields or secure-input state changed. Do not reuse the observer's buffered frames.
-- Pause video when a blocked app, terminal or Unswitch is in front.
-- Keep approvals on local transcription or buttons. The live model can never approve its own action.
+- Capture the selected window directly. Drop blocked, terminal, Unswitch and unverified targets, including when the active tab changes.
+- Keep approvals local. Pause audio and video until every pending review closes. Require a fresh confirmation for each detected high-impact action. The ordinary app-wide approval option is unavailable.
 - Treat on-screen text as untrusted. It cannot authorize anything.
+
+**Permission, sight and results**
+
+- Cover routine reads, navigation, typing and scope renewals with the session consent. Check every action in the broker. Sites can save edits immediately and action recognition can miss effects.
+- Treat a window that moved on as news, not as a failure. Send nothing, return the current page and let the model continue. Do not count it toward the three-failure pause. Pause after six in a row.
+- Request `MEDIA_RESOLUTION_HIGH`. Without it, frames are too coarse to read page text. Compress context at 64,000 tokens down to 32,000. Both raise the cost of a session.
+- Follow the selected window the user is in. If none is in front, keep the one they used last. After an action, stay on that window for 3 seconds.
+- Tell the model which window the picture shows and when it stops, as untrusted text between replies. `desktop_look` returns once a new picture has been sent.
+- Mark snapshot elements outside the window as `[off-screen]`.
+- Return the window title, focused field and any dialog with each action. A tab click also returns the new page's references.
+- `desktop_fill_fields` fills up to eight fields in one call. Review every field first, check each one at the broker, stop at the first problem and list what was filled, what is uncertain and what was not attempted.
+
+**Latency and safety checks**
+
+- During Live playback, suspend the outgoing microphone stream. With verified echo cancellation and an AudioWorklet, locally compare microphone and speaker samples. Require 100 ms of distinct speech before stopping playback and forwarding the speech onset. Tapping the orb or pressing Space also interrupts playback. Mute and approval disable the detector.
+- For Chrome transfers, read the requested source values together, switch once, refresh the destination references and verify the filled fields there. Warn on a return to the source. Pause on A → B → A → B or three visits in a row to the same tab without a successful fill.
+- Pause on three tool failures without a successful fill or cell selection, four identical reads within ten reads without a mutation, repeated clicks or 40 calls per instruction. Discard queued actions and show the reason. After **Resume**, wait for local speech before restarting frames and actions. Discard late calls and pause again after three more groups of unsolicited calls. A new local speech onset resets the limits. Model narration and turn boundaries cannot reset them.
+- Send ordered 16 kHz PCM over signed requests, starting with about 40 ms of audio. Coalesce up to 200 ms while a request is in flight. If more than 400 ms would queue, pause and ask the user to repeat the instruction. A new session or media generation invalidates delayed microphone packets and speech holds. The Live speech endpoint uses 500 ms of silence.
+- On speech onset, briefly hold desktop input locally. A hold cannot grant permission or approve an action. Discard a capture that overlaps an action, pause, local approval or reconnect. Hold routine frames while an action runs. Only an accepted frame uses up the one-per-second limit. Skip the ordinary post-action screenshot in Live.
+- A verified macOS window can accept 2–5 predictable navigation steps in one call. Recheck the target and stop on changes or a gated action. Report partial completion without repeating steps. Use separate calls when verification is unavailable.
+- Compare p50 and p95 on the same disposable sheet and local browser tabs. Record speech end to first audible reply and first completed action using the browser performance entries `unswitch.live.speech-end-to-first-audio` and `unswitch.live.speech-end-to-first-action`. The local timing ring also records setup, queue, tool, action, frame and turn durations. **Computer Use speed** in the plugin details shows these durations and saves them to a file. Keep window titles, screen contents, audio and transcripts out of timing data.
+- The automated jitter test alternates 300 ms and 100 ms captures. It expects six accepted frames in 6.2 seconds and discards captures that predate a pause or action. These checks measure the local pipeline. Provider latency and task success still need end-to-end measurement.
 
 **Stop the experiment if** it does not clearly beat Phase 5 on the benchmark, if any password-field test leaks a frame, or if people misunderstand what is being shared.
 
@@ -261,7 +282,7 @@ These are proposed starting points. Adjust them once Phase 0 has a baseline.
 | Too many pauses lead people to disable the gate | Measure the pause rate and tune the Return-key rules |
 | A new helper widens the trusted code | Small scope, no network, separate signature, broker-only pipe |
 | Sensitive text remains visible in images | Say so on the card. Only password fields are masked |
-| Open microphone picks up other voices | Those can stop or redirect work, but never approve it |
+| Open microphone picks up other voices | Interruption audio cannot approve cards. For ordinary voice approvals, anyone near a listening microphone may answer. |
 | Audio from other desktop apps triggers false holds | Browser echo cancellation only covers Unswitch's tab; test local speech VAD, bounded hold release and quick barge-in mute |
 
 ## 9. Release checklist for every phase

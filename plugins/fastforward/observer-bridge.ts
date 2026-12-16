@@ -160,7 +160,7 @@ export class NativeObserverBridge {
   private starting = false;
   private stopping = false;
   private lastSync: { enabled: boolean; settings: FastForwardSettings } | null = null;
-  private computerUseCue: { active: boolean; label: string; escHint: string } = {
+  private computerUseCue: { active: boolean; label: string; escHint: string; liveDesktop?: boolean } = {
     active: false,
     label: "",
     escHint: "Esc to stop",
@@ -274,7 +274,9 @@ export class NativeObserverBridge {
         },
       }).catch(() => undefined);
       if (this.computerUseCue.active && settings.computerUseEnabled) {
-        await this.call("computer_use_overlay", { ...this.computerUseCue }, 2_000).catch(() => undefined);
+        const cue = this.computerUseCue;
+        const rendered = await this.renderComputerUseOverlay(cue);
+        if (cue.liveDesktop && !rendered && this.computerUseCue === cue) this.onOverlayLost?.(cue.label);
       }
     });
   }
@@ -334,6 +336,7 @@ export class NativeObserverBridge {
         }
         if (msg.event === "hardware_escape") return this.onEscape?.();
         if (msg.event === "desktop_escape") return this.onDesktopEscape?.();
+        if (msg.event === "live_desktop_overlay_lost" && this.computerUseCue.liveDesktop) return this.onOverlayLost?.(this.computerUseCue.label);
         if (msg.event === "hardware_escape_state" && msg.ready === false) return this.onOverlayLost?.(this.computerUseCue.label);
         if (msg.event === "observation_state") {
           this.observing = msg.observing === true;
@@ -1012,11 +1015,12 @@ export class NativeObserverBridge {
    * Shows, updates, or hides the native macOS click-through Computer Use status pill ("Esc to stop").
    * Returns true when rendered by the native macOS overlay so the web UI avoids showing a duplicate banner.
    */
-  async setComputerUseOverlay(state: { active: boolean; label?: string; escHint?: string }): Promise<boolean> {
+  async setComputerUseOverlay(state: { active: boolean; label?: string; escHint?: string; liveDesktop?: boolean }): Promise<boolean> {
     this.computerUseCue = {
       active: state.active,
       label: state.label ?? "",
       escHint: state.escHint ?? this.computerUseCue.escHint ?? "Esc to stop",
+      liveDesktop: state.active && state.liveDesktop === true,
     };
     if (
       state.active &&
@@ -1030,9 +1034,14 @@ export class NativeObserverBridge {
       await this.sync(this.lastSync.enabled, this.lastSync.settings).catch(() => undefined);
     }
     if (!this.isRunning) return false;
+    return this.renderComputerUseOverlay(this.computerUseCue);
+  }
+
+  private async renderComputerUseOverlay(cue: typeof this.computerUseCue): Promise<boolean> {
     try {
-      const reply = await this.call("computer_use_overlay", { ...this.computerUseCue }, 2_000);
-      return reply.ok === true;
+      const reply = await this.call("computer_use_overlay", { ...cue }, 2_000);
+      // Older helpers acknowledge receipt without checking that the panels are visible.
+      return reply.ok === true && (!cue.liveDesktop || reply.liveDesktopVisible === true);
     } catch {
       return false;
     }

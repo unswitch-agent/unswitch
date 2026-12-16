@@ -11,14 +11,19 @@
 import { performance } from "node:perf_hooks";
 import type { HostPlatform } from "../../shared/host-platform.ts";
 import type { DesktopTarget, WindowBounds } from "../desktop/agent-desktop-parse.ts";
+import { LIVE_BATCH_ACTIONS, LIVE_BATCH_KEYS, LIVE_BATCH_MAX, LIVE_BATCH_MIN, LIVE_BATCH_MODIFIERS } from "../desktop/live-batch-policy.ts";
 import {
   cleanText,
   isBlockedAppName,
   isBlockedBundleId,
+  isBrowserApp,
   isUnswitchWindowTitle,
+  matchBlockedMenuPhrase,
+  matchDestructivePhrase,
   normalizeAppName,
   parseKeyCombo,
 } from "../desktop/guardrails.ts";
+import { sameWindowDocument } from "../desktop/window-title.ts";
 import { ALLOWED_POINTER_MODIFIERS, type DesktopCommand, type NormalizedPoint, type PointerModifier } from "./desktop-command.ts";
 import { evaluateDesktopCommit, type CommitElementInspection } from "./desktop-commit-gate.ts";
 import { toScreenXY } from "./desktop-inventory.ts";
@@ -68,6 +73,19 @@ export interface ParsedDesktopBatchRequest {
   windowId: string;
   app?: string;
   actions: DesktopBatchAction[];
+}
+
+/** Only broker-parsed actions enter this check. Never infer a Live target from focus. */
+export function isLiveBatchAllowed(req: ParsedDesktopBatchRequest, selectedApps: readonly string[]): boolean {
+  return req.actions.length >= LIVE_BATCH_MIN && req.actions.length <= LIVE_BATCH_MAX &&
+    selectedApps.some((app) => app.toLowerCase() === req.app?.toLowerCase()) &&
+    req.actions.every((step) =>
+      LIVE_BATCH_ACTIONS.includes(step.action) &&
+      (step.action !== "press" || LIVE_BATCH_KEYS.includes(step.keys)) &&
+      (step.action !== "scroll" || step.amount <= 10) &&
+      (!("modifiers" in step) || !step.modifiers?.length ||
+        (step.action === "click" && step.modifiers.every((m) => LIVE_BATCH_MODIFIERS.includes(m)))),
+    );
 }
 
 export type DesktopBatchStopReason =
@@ -383,6 +401,7 @@ function buildFallbackCliArgs(action: DesktopBatchAction, bounds: WindowBounds, 
 
 export interface ExecuteDesktopBatchDeps {
   req: ParsedDesktopBatchRequest;
+  live?: boolean;
   hostPlatform: HostPlatform;
   blockedApps: readonly string[];
   ownPorts: readonly number[];
@@ -429,12 +448,24 @@ export async function executeDesktopBatch(deps: ExecuteDesktopBatchDeps): Promis
       // Fail closed from fast helper to standard fallback verifier.
       helperActive = false;
     }
-    return deps.verifyWindowFallback(req.windowId, signal);
+    // The generic fallback cannot verify secure input and modal dialogs.
+    return deps.live ? null : deps.verifyWindowFallback(req.windowId, signal);
   };
 
   let initialTarget: DesktopTarget | null = null;
   let initialTitle: string | undefined;
   let initialDialogCount = 0;
+  let liveWindow: VerifyWindowResult | undefined;
+  const sameTitle = (win: VerifyWindowResult, other: string | undefined): boolean =>
+    sameWindowDocument(win.title, other, win.app ?? "", isBrowserApp(win.app, win.bundleId));
+  const matchesLiveWindow = (win: VerifyWindowResult | null): boolean => Boolean(
+    win?.ok && win.focused && !win.secureInput && win.dialogCount === 0 &&
+    win.pid && win.bundleId && win.windowId === req.windowId && win.app?.toLowerCase() === req.app?.toLowerCase() &&
+    win.bounds && win.bounds.width > 0 && win.bounds.height > 0 && typeof win.title === "string" &&
+    (!liveWindow || (win.pid === liveWindow.pid && sameTitle(win, liveWindow.title) && win.bundleId === liveWindow.bundleId &&
+      win.bounds.x === liveWindow.bounds?.x && win.bounds.y === liveWindow.bounds.y &&
+      win.bounds.width === liveWindow.bounds.width && win.bounds.height === liveWindow.bounds.height)),
+  );
 
   const finish = (
     stoppedReason: DesktopBatchStopReason,
@@ -473,6 +504,7 @@ export async function executeDesktopBatch(deps: ExecuteDesktopBatchDeps): Promis
     }
 
     if (deps.isVoiceHeld()) {
+      if (deps.live) return finish("voice_hold", i, "Batch stopped because you started speaking.");
       try {
         await deps.waitWhileVoiceHeld(signal);
       } catch {
@@ -502,6 +534,12 @@ export async function executeDesktopBatch(deps: ExecuteDesktopBatchDeps): Promis
     }
     if (live.secureInput) {
       return finish("secure_input", i, "Batch stopped because Secure Input turned on.");
+    }
+    if (deps.live) {
+      if (live.dialogCount !== 0) return finish("dialog_appeared", i, "Batch stopped because a dialog is open.");
+      if (liveWindow && !sameTitle(live, liveWindow.title)) return finish("title_changed", i, "Batch stopped because the window title changed.");
+      if (!matchesLiveWindow(live)) return finish("focus_changed", i, "Batch stopped because the selected window could not be verified.");
+      liveWindow = live;
     }
     const liveApp = live.app?.trim() ?? "";
     const liveBundle = live.bundleId?.trim() ?? "";
@@ -541,7 +579,7 @@ export async function executeDesktopBatch(deps: ExecuteDesktopBatchDeps): Promis
       ) {
         return finish("focus_changed", i, "Batch stopped because the target application changed.");
       }
-      if (liveTitle !== initialTitle) {
+      if (deps.live ? !sameTitle(live, initialTitle) : liveTitle !== initialTitle) {
         return finish("title_changed", i, `Batch stopped because the window title changed to "${cleanText(liveTitle, 80)}".`);
       }
       if (live.dialogCount > initialDialogCount) {
@@ -563,7 +601,7 @@ export async function executeDesktopBatch(deps: ExecuteDesktopBatchDeps): Promis
         ? toScreenXY(bounds, { x: action.x, y: action.y })
         : undefined;
 
-    if (deps.commitGateEnabled && (action.action !== "hover" && action.action !== "scroll" && action.action !== "drag")) {
+    if ((deps.live || deps.commitGateEnabled) && (action.action !== "hover" && action.action !== "scroll" && action.action !== "drag")) {
       let inspection: CommitElementInspection | undefined;
       if (cmd.verb === "mouse-click" && screenPoint) {
         if (helperActive && deps.fastHelper && live.pid) {
@@ -573,6 +611,8 @@ export async function executeDesktopBatch(deps: ExecuteDesktopBatchDeps): Promis
           );
           if (fastInspect) {
             inspection = fastInspect;
+          } else if (deps.live) {
+            return finish("action_failed", i, "Batch stopped because the click target could not be inspected.");
           } else {
             helperActive = false;
             inspection = await deps.inspectTargetFallback(
@@ -615,7 +655,7 @@ export async function executeDesktopBatch(deps: ExecuteDesktopBatchDeps): Promis
       }
       if (decision.outcome === "confirm") {
         const appKey = (liveBundle || normalizeAppName(liveApp)).trim().toLowerCase();
-        if (!deps.fullControl || !deps.hasSessionCommitGrant(appKey)) {
+        if (deps.live || !deps.fullControl || !deps.hasSessionCommitGrant(appKey)) {
           const labelHint = decision.targetLabel ? ` ("${cleanText(decision.targetLabel, 50)}")` : "";
           return finish(
             "commit_action",
@@ -624,9 +664,40 @@ export async function executeDesktopBatch(deps: ExecuteDesktopBatchDeps): Promis
           );
         }
       }
+      if (deps.live && screenPoint) {
+        if (!inspection?.ok || (!inspection.role && !inspection.isCanvasLike) || inspection.pid !== live.pid || !sameTitle(live, inspection.windowTitle)) {
+          return finish("target_blocked", i, "Batch stopped because the click target could not be verified.");
+        }
+        if (!matchesLiveWindow(await verifyLive())) {
+          return finish("focus_changed", i, "Batch stopped because the window changed during click inspection.");
+        }
+      }
+    } else if (deps.live && action.action === "drag" && bounds && helperActive && deps.fastHelper && live.pid) {
+      for (const pt of [toScreenXY(bounds, { x: action.x, y: action.y }), toScreenXY(bounds, { x: action.to_x, y: action.to_y })]) {
+        const insp = await deps.fastHelper.inspectTarget({ pid: live.pid, bundleId: liveBundle, windowId: req.windowId, x: pt.x, y: pt.y }, signal);
+        if (!insp?.ok || insp.isSecure || (!insp.role && !insp.isCanvasLike) || insp.pid !== live.pid || !sameTitle(live, insp.windowTitle)) {
+          return finish("target_blocked", i, "Batch stopped because the drag target could not be verified.");
+        }
+        if (matchBlockedMenuPhrase(cleanText(insp.label ?? "", Infinity), insp.role)) {
+          return finish("target_blocked", i, "Batch stopped because the drag target is blocked for safety.");
+        }
+        if (matchDestructivePhrase(cleanText(insp.label ?? "", Infinity))) {
+          return finish("commit_action", i, `Batch stopped before action #${i + 1} because it requires confirmation.`);
+        }
+      }
+      if (!matchesLiveWindow(await verifyLive())) {
+        return finish("focus_changed", i, "Batch stopped because the window changed during drag inspection.");
+      }
     }
 
     // Re-check physical input and voice hold one last time right before dispatching.
+    if (deps.live) {
+      try {
+        deps.validateScope();
+      } catch {
+        return finish("aborted", i, "Live Desktop is paused or no longer active.");
+      }
+    }
     if (deps.getPhysicalInputSeq() !== startPhysicalSeq) {
       return finish("user_input", i, "Batch stopped because physical mouse or keyboard input was detected.");
     }
@@ -676,6 +747,10 @@ export async function executeDesktopBatch(deps: ExecuteDesktopBatchDeps): Promis
         usedFastHelper = true;
       } else if (signal.aborted) {
         return finish("aborted", i, "Batch stopped because the operation was cancelled.");
+      } else if (deps.live) {
+        // A missing acknowledgement cannot prove the action did not happen.
+        await deps.fastHelper.cancelAndRelease();
+        return finish("action_failed", i, "Input could not be confirmed. Inspect the window before continuing.");
       } else if (action.action === "drag") {
         // Never blindly retry a failed/crashed mid-drag without re-observing; release inputs and stop.
         helperActive = false;

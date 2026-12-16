@@ -88,7 +88,7 @@ function permissionLocation(offer: RememberOffer, name: string, account: string 
   }
 }
 
-/** A stop is a read-only snapshot. Only the live card can ever submit a decision. */
+/** A scheduled permission receipt records a setting change, not approval of the stopped action. */
 export function ApprovalConsent({ approval, today = false }: { approval: Approval; today?: boolean }) {
   const t = useT();
   const inRouter = useInRouterContext();
@@ -98,6 +98,7 @@ export function ApprovalConsent({ approval, today = false }: { approval: Approva
   const owner = target?.kind === "plugin" ? target.pluginId : target?.kind === "connection" ? target.app : approval.app;
   const name = useApp(s => s.connections.find(c => c.app === owner)?.name ?? s.plugins.find(p => p.id === owner)?.name);
   const receipt = part?.status === "approved";
+  const savedSchedule = !part && approval.savedConsent;
   const chatTyping = receipt && part.app === "browser" && part.savedBrowserChatTyping;
   const desktopSession = receipt && part.app === "desktop" && part.savedDesktopSession;
   if (receipt && !chatTyping && !desktopSession && part.savedConsent === undefined) return null; // Older receipts did not record this distinction.
@@ -123,6 +124,8 @@ export function ApprovalConsent({ approval, today = false }: { approval: Approva
     if (part.savedConsent && offer?.kind === "web-scope" && !offer.alternatives.length) {
       text += " " + webApprovalWords(offer.primary, t).always;
     }
+  } else if (savedSchedule) {
+    text = t("parts.permission.saved");
   } else if (target?.kind === "plugin") {
     text = isLookupDisclosurePlugin(target.pluginId)
       ? t(lookupTrustLabels(target.pluginId).hint, { name: target.label })
@@ -138,7 +141,7 @@ export function ApprovalConsent({ approval, today = false }: { approval: Approva
       data-approval-consent={chatTyping ? "browser-typing-chat" : desktopSession ? "desktop-session" : offer?.kind ?? reason ?? "once"}
       data-approval-owner={chatTyping ? consentControlId("browser-typing-chat")
         : chatRead ? consentControlId(health ? "health-chat" : "account-read-chat") : offer && offerControlId(offer)}>
-      <p>{text}{scheduled && !receipt && <> {t("parts.permission.schedule")}</>}</p>
+      <p>{text}{scheduled && !receipt && !savedSchedule && <> {t("parts.permission.schedule")}</>}</p>
       {location && (part?.status !== "pending" && inRouter
         ? <Link to={location.to} className="inline-block max-w-full py-1 font-medium text-accent underline underline-offset-2">{path}</Link>
         : <p className="font-medium text-ink-2">{path}</p>)}

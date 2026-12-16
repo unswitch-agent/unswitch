@@ -734,6 +734,7 @@ describe("Computer Use & Fast-Forward plugin registration, policy gating, and se
       ]),
       windows: new Map([["fixture", { app: "Safari", windowId: "fixture", windowTitle: "Example" }]]),
       selfApps: new Set(),
+      protectedBrowserApps: new Set(),
       pauseDepth: 0,
       currentLabel: "",
       lastCursorTouchAt: 0,
@@ -1172,6 +1173,7 @@ describe("Computer Use target resolution and settings migration", () => {
         ["w2", { app: "Safari", bundleId: "com.apple.Safari", windowId: "w2", windowTitle: "Example Domain" }],
       ]),
       selfApps: new Set([normalizeAppName("Google Chrome")]),
+      protectedBrowserApps: new Set([normalizeAppName("Safari")]),
       pauseDepth: 0,
       currentLabel: "",
       lastCursorTouchAt: 0,
@@ -1191,6 +1193,8 @@ describe("Computer Use target resolution and settings migration", () => {
     const known = mgr.resolveTarget("chat_t", { windowId: "w2" }, policy);
     assert.equal(known.ok, true);
     if (known.ok) assert.equal(known.target.app, "Safari");
+    assert.equal(mgr.resolveTarget("chat_t", { windowId: "w2", press: true }, policy).ok, false);
+    assert.equal(mgr.resolveTarget("chat_t", { windowId: "w1", press: true }, policy).ok, true);
 
     // Another chat's listing does not make the id usable here.
     assert.equal(mgr.resolveTarget("chat_other", { windowId: "w1" }, policy).ok, false);

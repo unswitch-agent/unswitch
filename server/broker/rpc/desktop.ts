@@ -171,9 +171,11 @@ export async function dispatchDesktopAndPermissionsRpc(
       };
     }
     case "agentDesktop.begin":
-      return { handled: true, result: deps.desktopAuthority.begin(params.chatId, signal, params.observation === true) };
+      return { handled: true, result: deps.desktopAuthority.begin(params.chatId, signal, params.observation === true, params.liveSessionId) };
     case "agentDesktop.actBatch":
       return { handled: true, result: await deps.desktopAuthority.runBatch(params, signal) };
+    case "agentDesktop.liveActionState":
+      return { handled: true, result: await deps.desktopAuthority.liveActionState(params, signal) };
     case "agentDesktop.setVoiceHold":
       return {
         handled: true,
@@ -237,8 +239,8 @@ export async function dispatchDesktopAndPermissionsRpc(
         (!desktop ||
           typeof desktop !== "object" ||
           Array.isArray(desktop) ||
-          Object.keys(desktop).some((k) => !["enabled", "physical", "readOnly", "fullControl", "commitGate", "blocked"].includes(k)) ||
-          [desktop.enabled, desktop.physical, desktop.readOnly, desktop.fullControl, desktop.commitGate].some(
+          Object.keys(desktop).some((k) => !["enabled", "physical", "readOnly", "fullControl", "commitGate", "liveStreaming", "blocked"].includes(k)) ||
+          [desktop.enabled, desktop.physical, desktop.readOnly, desktop.fullControl, desktop.commitGate, desktop.liveStreaming].some(
             (v) => v !== undefined && typeof v !== "boolean",
           ))
       ) {

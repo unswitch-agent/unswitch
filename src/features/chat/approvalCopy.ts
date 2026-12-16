@@ -3,8 +3,8 @@
 import { lookupTrustLabels } from "@/features/connections/consentControls";
 import type { MessageKey } from "@/lib/i18n";
 import { webApprovalWords } from "@/lib/webApproval";
-import { deriveRememberOffer, isLookupDisclosurePlugin, type PLUGIN_READ_POLICIES, type PluginReadTarget, type ReadPolicyPlugin } from "@shared/consent-registry";
-import { APP_IDS, type AppId, type ApprovalPart, type Connection, type SourceId } from "@shared/types";
+import { deriveRememberOffer, isLookupDisclosurePlugin, type PLUGIN_READ_POLICIES, type PluginReadTarget, type ReadPolicyPlugin, type RememberOffer } from "@shared/consent-registry";
+import { APP_IDS, type AppId, type ApprovalPart, type Connection, type ScheduleApproval, type SourceId } from "@shared/types";
 import { approvalSpec } from "../voice/voiceApproval";
 
 type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string;
@@ -75,10 +75,54 @@ export function approvalServiceName(part: ApprovalPart, connection: Connection |
   return t(NON_CONNECTION_SERVICE_KEYS[part.app]);
 }
 
-function defaultAlwaysLabel(part: ApprovalPart, name: string, t: Translate): string {
+/** Shared by live decisions and the separate permission offered after a scheduled stop. */
+export function rememberLabel(
+  offer: RememberOffer | undefined,
+  part: Pick<ScheduleApproval, "app" | "account" | "kind" | "reason">,
+  name: string,
+  t: Translate,
+): string {
+  switch (offer?.kind) {
+    case "disclosure-trust": {
+      const { target } = offer;
+      const key = target.kind === "plugin" && isLookupDisclosurePlugin(target.pluginId)
+        ? lookupTrustLabels(target.pluginId).always
+        : target.kind === "composio" && target.scheduled ? "disclosure.trustServiceScheduledAlways" : "disclosure.trustServiceAlways";
+      return t(key, { name: target.label });
+    }
+    case "account-read-auto":
+    case "attachment-storage":
+      return t(offer.kind === "attachment-storage" ? "parts.approval.alwaysDownload" : "parts.approval.alwaysRead", {
+        account: part.account || name,
+      });
+    case "plugin-read-auto":
+      return t(pluginReadLabels(offer.target).always, { name: offer.target.label });
+    case "health-read-auto":
+      return t(offer.target.scheduled ? "health.readPolicy.rememberScheduled" : "health.readPolicy.remember", { name: offer.target.label });
+    case "folder-write":
+      return t(offer.scheduled ? "folders.rememberScheduled" : "folders.remember", { path: offer.path });
+    case "sensitive":
+      return t("sensitive.remember", { account: part.account || name });
+    case "model-disclosure":
+      return t("disclosure.allowBackground");
+    case "browser-site":
+      return t(offer.site.permission === "access" ? "browser.site.alwaysAccess" : "browser.site.alwaysType", { site: offer.site.origin });
+    case "other-app-chat":
+      return offer.target.account
+        ? t("parts.approval.allowOtherAppAccountChat", { name: offer.target.label, account: offer.target.account })
+        : t("parts.approval.allowOtherAppChat", { name: offer.target.label });
+    case "web-scope":
+      return webApprovalWords(offer.primary, t).always;
+    case "standing":
+    case undefined:
+      break;
+    default:
+      return offer satisfies never;
+  }
   const inApp = part.app !== "local-files" && part.app !== "notes";
   if (part.reason === "read-disclosure" || part.reason === "unverified-tool") return "";
   switch (part.kind) {
+    case undefined:
     case "read":
       return "";
     case "send":
@@ -108,85 +152,45 @@ export function approvalWords(
   name: string,
   t: Translate,
 ): { yes: string; no: string; always: string } {
-  const offer = deriveRememberOffer(part);
+  const offer: RememberOffer | undefined = deriveRememberOffer(part) ??
+    (part.disclosureTrustTarget ? { kind: "disclosure-trust", target: part.disclosureTrustTarget } :
+      part.healthReadTarget ? { kind: "health-read-auto", target: part.healthReadTarget } :
+        part.chatGrantTarget ? { kind: "other-app-chat", target: part.chatGrantTarget } : undefined);
   if (offer?.kind === "web-scope") return webApprovalWords(offer.primary, t);
   if (part.webPermission) return webApprovalWords(part.webPermission, t);
   const { chatYesKey } = approvalSpec(part);
   const yes = t(chatYesKey);
+  const always = rememberLabel(offer, part, name, t);
   const inApp = part.app !== "local-files" && part.app !== "notes";
   if (offer?.kind === "browser-site") {
-    return {
-      yes, no: t("common.cancel"),
-      always: t(offer.site.permission === "access" ? "browser.site.alwaysAccess" : "browser.site.alwaysType", { site: offer.site.origin }),
-    };
+    return { yes, no: t("common.cancel"), always };
   }
-  if (offer?.kind === "disclosure-trust" || part.disclosureTrustTarget) {
-    const target = offer?.kind === "disclosure-trust" ? offer.target : part.disclosureTrustTarget!;
+  if (offer?.kind === "disclosure-trust" || offer?.kind === "other-app-chat") {
     const no = part.reason === "read-disclosure"
       ? t("common.cancel")
-      : target.kind === "web" || part.reason === "unverified-tool"
+      : offer.target.kind === "web" || part.reason === "unverified-tool"
         ? t("parts.approval.readNo")
         : part.kind === "send" || part.kind === "invite"
           ? t("parts.approval.sendNo")
           : part.kind === "share"
             ? t("parts.approval.shareNo")
             : t("parts.approval.otherNo");
-    const always = target.kind === "plugin" && isLookupDisclosurePlugin(target.pluginId)
-      ? lookupTrustLabels(target.pluginId).always
-      : target.kind === "composio" && target.scheduled ? "disclosure.trustServiceScheduledAlways" : "disclosure.trustServiceAlways";
-    return { yes, no, always: t(always, { name: target.label }) };
-  }
-  if (offer?.kind === "account-read-auto" || offer?.kind === "attachment-storage") {
-    return {
-      yes, no: t("parts.approval.readNo"),
-      always: t(offer.kind === "attachment-storage" ? "parts.approval.alwaysDownload" : "parts.approval.alwaysRead", {
-        account: part.account || name,
-      }),
-    };
-  }
-  if (offer?.kind === "plugin-read-auto") {
-    return {
-      yes, no: t("parts.approval.readNo"),
-      always: t(pluginReadLabels(offer.target).always, { name }),
-    };
-  }
-  if (offer?.kind === "health-read-auto" || part.healthReadTarget) {
-    const target = offer?.kind === "health-read-auto" ? offer.target : part.healthReadTarget!;
-    return {
-      yes,
-      no: t("parts.approval.shareNo"),
-      always: t(target.scheduled ? "health.readPolicy.rememberScheduled" : "health.readPolicy.remember", { name: target.label }),
-    };
-  }
-  if (offer?.kind === "other-app-chat" || part.chatGrantTarget) {
-    const target = offer?.kind === "other-app-chat" ? offer.target : part.chatGrantTarget!;
-    const no = part.reason === "read-disclosure"
-      ? t("common.cancel")
-      : part.reason === "unverified-tool"
-        ? t("parts.approval.readNo")
-        : part.kind === "send" || part.kind === "invite"
-          ? t("parts.approval.sendNo")
-          : part.kind === "share"
-            ? t("parts.approval.shareNo")
-            : t("parts.approval.otherNo");
-    const always = target.account
-      ? t("parts.approval.allowOtherAppAccountChat", { name: target.label, account: target.account })
-      : t("parts.approval.allowOtherAppChat", { name: target.label });
     return { yes, no, always };
   }
+  if (offer?.kind === "account-read-auto" || offer?.kind === "attachment-storage" || offer?.kind === "plugin-read-auto") {
+    return { yes, no: t("parts.approval.readNo"), always };
+  }
+  if (offer?.kind === "health-read-auto") {
+    return { yes, no: t("parts.approval.shareNo"), always };
+  }
   if (offer?.kind === "folder-write") {
-    return {
-      yes,
-      no: t("parts.approval.saveNo"),
-      always: t(offer.scheduled ? "folders.rememberScheduled" : "folders.remember", { path: offer.path }),
-    };
+    return { yes, no: t("parts.approval.saveNo"), always };
   }
   if (part.reason === "read-disclosure") return { yes, no: t("common.cancel"), always: "" };
   if (part.reason === "unverified-tool") return { yes, no: t("parts.approval.readNo"), always: "" };
   if (part.app === "uber" && (part.kind === "write" || part.kind === "delete")) {
     return { yes, no: t(part.kind === "delete" ? "parts.approval.uberKeep" : "common.no"), always: "" };
   }
-  const always = defaultAlwaysLabel(part, name, t);
   switch (part.kind) {
     case "read":
       return { yes, no: t("parts.approval.readNo"), always: "" };

@@ -13,7 +13,6 @@ import {
 } from "../../../server/desktop/guardrails.ts";
 import {
   attachPostActionScreenshot,
-  formatActionOutcome,
   judgeDesktopAction,
   makeCommitConfirmer,
   sleepAbortable,
@@ -61,6 +60,7 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
     verifyOpts,
     ensureWindowFocused,
     focusBeforePhysicalInput,
+    formatActionOutcome,
     checkRefBlocked,
     verifyRefTarget,
     reviewRead,
@@ -149,7 +149,11 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
         }
 
         const cli = mode === "fill" ? ["set-value", ref, "--stdin"] : ["type", ref, "--stdin"];
-        const fallback = ["type", ref, "--stdin"];
+        // A background protected tab rules out physical typing. A semantic
+        // set-value on a verified page field remains scoped to its exact ref.
+        const allowPhysicalFallback = !deps.liveDesktop ||
+          sessions.resolveTarget(ctx.chatId, { ref, press: true }, targetPolicy(s)).ok;
+        const fallback = allowPhysicalFallback ? ["type", ref, "--stdin"] : undefined;
 
         const res = await withSuppressedSyntheticInput(estimatedMs, () =>
           sessions.act(ctx.chatId, cli, {
@@ -159,7 +163,7 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
             requireHeaded: mode === "type_keys",
             physicalFallbackArgs: fallback,
             beforePhysicalInput,
-            confirmCommit: makeCommitConfirmer(ctx, pluginCtx.locale, signal),
+            confirmCommit: makeCommitConfirmer(ctx, pluginCtx.locale, signal, deps.liveDesktop ? { text, ref } : undefined),
             signal,
           }),
         );
@@ -228,9 +232,11 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
             allowPhysicalInput: s.allowPhysicalInput,
             physicalFallbackArgs: pressArgs,
             beforeInput: async () => {
-              await ensureWindowFocused(ctx.chatId, target, s, signal, { press: true, forceFocus: s.allowPhysicalInput });
+              // Live can skip raising an already-focused window, but still checks
+              // the current focused identity and recovers if focus has changed.
+              await ensureWindowFocused(ctx.chatId, target, s, signal, { press: true, forceFocus: s.allowPhysicalInput && !deps.liveDesktop });
             },
-            confirmCommit: makeCommitConfirmer(ctx, pluginCtx.locale, signal),
+            confirmCommit: makeCommitConfirmer(ctx, pluginCtx.locale, signal, deps.liveDesktop ? { keys: parsed.normalized } : undefined),
             signal,
           }),
         );
@@ -264,7 +270,7 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
         // Blocklist (on the normalised name), window_id provenance and app/window agreement.
         const resolved = sessions.resolveTarget(
           ctx.chatId,
-          { app: appName, windowId: textArg(args.window_id), allowNoWindow: args.action === "open_app" },
+          { app: appName, windowId: textArg(args.window_id), allowNoWindow: args.action === "open_app" || Boolean(deps.liveDesktop) },
           targetPolicy(s),
         );
         if (!resolved.ok) return { outcome: "refuse", reason: resolved.reason, ...(resolved.retryable ? { retryable: true } : {}) };
@@ -294,7 +300,7 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
         const openApp = args.action === "open_app";
         const resolved = sessions.resolveTarget(
           ctx.chatId,
-          { app: rawApp, windowId: textArg(args.window_id), allowNoWindow: openApp },
+          { app: rawApp, windowId: textArg(args.window_id), allowNoWindow: openApp || Boolean(deps.liveDesktop) },
           policy,
         );
         if (!resolved.ok) throw new Error(resolved.reason);
@@ -310,8 +316,12 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
           }
           target = { app: match.app, bundleId: match.bundleId, windowId: match.id, windowTitle: match.title };
         }
-        // Fresh check right before acting. Only allow missing windows when explicitly opening an app.
+        // A minimized window may be absent from a global listing. Live can retry
+        // discovery by selected name, but can only focus an exact verified window.
         target = await sessions.verifyTarget(ctx.chatId, target, { ...verifyOpts(s, signal), allowNoWindow: openApp });
+        if (deps.liveDesktop && (openApp || !target.windowId || !rt.liveAppAllowed(ctx.chatId, target.app))) {
+          throw new Error("Choose a single verified window from desktop_list_windows before switching.");
+        }
         const appName = target.app;
         const res = await withSuppressedSyntheticInput(openApp ? 20_000 : 12_000, async () => {
           if (openApp) {

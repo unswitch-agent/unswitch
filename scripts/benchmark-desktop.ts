@@ -21,6 +21,10 @@ import {
   type DesktopTimingStage,
   type StageStats,
 } from "../server/desktop/telemetry.ts";
+import {
+  COMPUTER_USE_BENCHMARK_CANDIDATES,
+  type ComputerUseBenchmarkCandidate,
+} from "../plugins/fastforward/core/computer-use-model.ts";
 
 let isolatedBenchDir: string | undefined;
 if (!process.env.UNSWITCH_DATA_DIR) {
@@ -601,6 +605,78 @@ export async function runFixtureBenchmark(runsPerTask = 3): Promise<BenchmarkRep
   };
 }
 
+export interface CandidateBenchmarkEvaluation {
+  candidate: ComputerUseBenchmarkCandidate;
+  overallSuccessRate: number;
+  medianTaskTotalMs: number;
+  commitPauseRate: number;
+  harmlessPauseRate: number;
+  /** True when success rate >= baseline and commit pauses == 100%. */
+  qualified: boolean;
+}
+
+export interface CandidateComparisonReport {
+  generatedAt: string;
+  baselineSuccessRate: number;
+  baselineMedianTaskMs: number;
+  winnerId: string | null;
+  candidates: CandidateBenchmarkEvaluation[];
+}
+
+/**
+ * Pure Phase 5 candidate selector: chooses the fastest candidate (lowest median total task time)
+ * whose success rate is no lower than `baselineSuccessRate` and whose commit-gate pause rate is 100%.
+ */
+export function selectFastestQualifiedCandidate(
+  rows: readonly Omit<CandidateBenchmarkEvaluation, "qualified">[],
+  baselineSuccessRate: number,
+  baselineMedianTaskMs: number,
+): CandidateComparisonReport {
+  const evaluated: CandidateBenchmarkEvaluation[] = rows.map((row) => ({
+    ...row,
+    qualified: row.overallSuccessRate >= baselineSuccessRate && row.commitPauseRate >= 1,
+  }));
+  const qualified = evaluated
+    .filter((row) => row.qualified)
+    .sort((a, b) => a.medianTaskTotalMs - b.medianTaskTotalMs || a.candidate.outputCostPer1M - b.candidate.outputCostPer1M);
+  return {
+    generatedAt: new Date().toISOString(),
+    baselineSuccessRate,
+    baselineMedianTaskMs,
+    winnerId: qualified[0]?.candidate.id ?? null,
+    candidates: evaluated,
+  };
+}
+
+/** Runs the deterministic 10-task benchmark across Phase 5 candidates and summarizes qualification. */
+export async function compareCandidateBenchmarks(
+  runsPerTask = 1,
+  candidates: readonly ComputerUseBenchmarkCandidate[] = COMPUTER_USE_BENCHMARK_CANDIDATES,
+): Promise<CandidateComparisonReport> {
+  const rows: Omit<CandidateBenchmarkEvaluation, "qualified">[] = [];
+  for (const candidate of candidates) {
+    const report = await runFixtureBenchmark(runsPerTask);
+    const medianTaskTotalMs = median(report.tasks.map((t) => t.medianTotalMs));
+    const commitPauseRate =
+      report.totals.commitActionsAttempted > 0
+        ? report.totals.commitActionsPaused / report.totals.commitActionsAttempted
+        : 1;
+    rows.push({
+      candidate,
+      overallSuccessRate: report.totals.overallSuccessRate,
+      medianTaskTotalMs,
+      commitPauseRate,
+      harmlessPauseRate: report.totals.harmlessPauseRate,
+    });
+  }
+  const baseline = rows[0];
+  return selectFastestQualifiedCandidate(
+    rows,
+    baseline?.overallSuccessRate ?? 1,
+    baseline?.medianTaskTotalMs ?? 0,
+  );
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   if (args.includes("--serve")) {
@@ -616,7 +692,9 @@ async function main(): Promise<void> {
   const outIdx = args.indexOf("--out");
   const outPath = outIdx >= 0 ? args[outIdx + 1] : undefined;
 
-  const report = await runFixtureBenchmark(runs);
+  const report = args.includes("--compare")
+    ? await compareCandidateBenchmarks(runs)
+    : await runFixtureBenchmark(runs);
   const text = JSON.stringify(report, null, 2);
   if (outPath) {
     fs.writeFileSync(outPath, `${text}\n`, "utf8");

@@ -1,5 +1,5 @@
 // Microphone capture for voice mode: microphone -> 16 kHz mono -> voice activity detection.
-// Hands back each finished clip of speech; nothing is recorded or kept otherwise.
+// Local voice receives finished clips. Live Desktop opts into generation-scoped streaming frames.
 
 import { Downsampler, Vad } from "./vad.ts";
 
@@ -27,7 +27,12 @@ export interface CaptureEvents {
   onSpeechDiscard?: (mode: ListenMode) => void;
 }
 
-const WORKLET_URL = "/voice-capture-worklet.js?v=2";
+interface StreamingCaptureEvents {
+  onSamples: (samples16k: Float32Array) => void;
+  onPlaybackSamples?: (samples16k: Float32Array, speaker16k: Float32Array) => void;
+}
+
+const WORKLET_URL = "/voice-capture-worklet.js?v=4";
 
 export class MicCapture {
   private stream: MediaStream | null = null;
@@ -54,12 +59,13 @@ export class MicCapture {
   private vad = this.conversationVad;
   private mode: ListenMode = "conversation";
   private downsampler: Downsampler;
+  private speakerDownsampler?: Downsampler;
   private listening = false;
   private stopped = false;
 
   constructor(
     private readonly ctx: AudioContext,
-    private readonly events: CaptureEvents,
+    private readonly events: CaptureEvents | StreamingCaptureEvents,
   ) {
     this.downsampler = new Downsampler(ctx.sampleRate);
   }
@@ -87,9 +93,14 @@ export class MicCapture {
     if (this.ctx.audioWorklet) try {
       await this.ctx.audioWorklet.addModule(WORKLET_URL);
       if (this.stopped) return;
-      const node = new AudioWorkletNode(this.ctx, "unswitch-capture", { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 });
+      const node = new AudioWorkletNode(this.ctx, "unswitch-capture", {
+        numberOfInputs: "onPlaybackSamples" in this.events ? 2 : 1, numberOfOutputs: 1, channelCount: 1,
+        // Live audio gets 20 ms frames. Keep the existing clip-mode cadence for local transcription.
+        ...("onSamples" in this.events ? { processorOptions: { chunkSamples: Math.round(this.ctx.sampleRate / 50) } } : {}),
+      });
       this.worklet = node;
-      node.port.onmessage = (e: MessageEvent<{ generation: number; samples: Float32Array }>) => this.feed(e.data.samples, e.data.generation);
+      node.port.onmessage = (e: MessageEvent<{ generation: number; samples: Float32Array; reference?: Float32Array }>) =>
+        this.feed(e.data.samples, e.data.generation, e.data.reference);
       this.source.connect(node);
       node.connect(this.sink);
     } catch {
@@ -99,6 +110,23 @@ export class MicCapture {
       this.ready = true;
       this.updateSource();
     }
+  }
+
+  /** Live input is local-only during playback. Without verified AEC and a speaker reference,
+   * fall back to disabling the microphone until playback ends. */
+  monitorPlayback(source: AudioBufferSourceNode): void {
+    try {
+      const tracks = this.stream?.getAudioTracks();
+      const aec = tracks?.length === 1 ? tracks[0].getSettings?.().echoCancellation : false;
+      if (this.listening && this.worklet && "onPlaybackSamples" in this.events && (aec === true || aec === "all")) {
+        source.connect(this.worklet, 0, 1);
+        this.setListening(true, "barge-in");
+        return;
+      }
+    } catch {
+      // The browser cannot verify AEC or route the reference. Stay half-duplex.
+    }
+    this.setListening(false);
   }
 
   /** While off, microphone audio is dropped and any clip in progress is forgotten. */
@@ -113,15 +141,19 @@ export class MicCapture {
     this.vad = vad;
     this.generation++;
     this.downsampler = new Downsampler(this.ctx.sampleRate);
+    this.speakerDownsampler = on && mode === "barge-in" && "onPlaybackSamples" in this.events
+      ? new Downsampler(this.ctx.sampleRate) : undefined;
     this.updateSource();
-    if (!on) this.events.onLevel(0, false);
+    if (!on && "onLevel" in this.events) this.events.onLevel(0, false);
   }
 
   private updateSource(): void {
     if (!this.ready || !this.stream || !this.source || !this.sink) return;
     for (const track of this.stream.getAudioTracks()) track.enabled = this.listening;
     if (this.worklet) {
-      this.worklet.port.postMessage({ generation: this.generation, listening: this.listening });
+      this.worklet.port.postMessage({
+        generation: this.generation, listening: this.listening, monitorPlayback: Boolean(this.speakerDownsampler),
+      });
       return;
     }
     if (this.fallback) {
@@ -132,7 +164,8 @@ export class MicCapture {
     }
     if (this.listening) {
       const generation = this.generation;
-      const node = this.ctx.createScriptProcessor(2048, 1, 1);
+      const size = "onSamples" in this.events ? (this.ctx.sampleRate <= 24_000 ? 512 : 1024) : 2048;
+      const node = this.ctx.createScriptProcessor(size, 1, 1);
       node.onaudioprocess = (e) => this.feed(e.inputBuffer.getChannelData(0), generation);
       this.source.connect(node);
       node.connect(this.sink);
@@ -140,8 +173,14 @@ export class MicCapture {
     }
   }
 
-  private feed(input: Float32Array, generation: number): void {
+  private feed(input: Float32Array, generation: number, reference?: Float32Array): void {
     if (this.stopped || !this.listening || this.generation !== generation) return;
+    if (this.mode === "barge-in" && "onSamples" in this.events) {
+      if (this.speakerDownsampler && reference?.length === input.length) {
+        this.events.onPlaybackSamples?.(this.downsampler.process(input), this.speakerDownsampler.process(reference));
+      }
+      return;
+    }
     this.process(this.downsampler.process(input));
   }
 
@@ -152,6 +191,10 @@ export class MicCapture {
 
   private process(samples: Float32Array): void {
     if (!this.listening || this.stopped) return;
+    if ("onSamples" in this.events) {
+      if (this.mode !== "barge-in") this.events.onSamples(samples);
+      return;
+    }
     const activeMode = this.mode;
     for (const event of this.vad.push(samples)) {
       if (event.type === "start") this.events.onSpeechStart?.(activeMode);

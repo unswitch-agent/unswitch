@@ -155,6 +155,11 @@ final class ObserverCoordinator: NSObject, NSApplicationDelegate {
             Task { @MainActor in
                 guard let self else { return }
                 self.eventTap.updateEscapeReadiness()
+                if self.computerUseOverlay.liveDesktopLost {
+                    self.computerUseOverlay.hide()
+                    TapState.shared.computerUseActive = false
+                    StdoutEmitter.send(["event": "live_desktop_overlay_lost"])
+                }
                 if !self.observing {
                     self.eventTap.upgradeTapIfNeeded()
                 }
@@ -659,8 +664,8 @@ final class ObserverCoordinator: NSObject, NSApplicationDelegate {
             eventTap.stop()
         }
 
-        // Never watch the screen continuously. Observation starts only when the user explicitly
-        // taps the hotkey once, and stops immediately on pause, disable, or after sending.
+        // Fast-Forward observation starts on the hotkey. Live Desktop captures individual
+        // selected windows on a separate path while its sharing indicator is active.
         if !next.promptPrepEnabled || next.paused {
             await stopObservation(clearBuffer: true)
         } else if observing {
@@ -700,11 +705,15 @@ final class ObserverCoordinator: NSObject, NSApplicationDelegate {
         case "computer_use_overlay":
             let active = cmd.active == true && eventTap.escapeReady
             TapState.shared.computerUseActive = active
-            computerUseOverlay.update(active: active, label: cmd.label, escHint: cmd.escHint)
+            computerUseOverlay.update(active: active, label: cmd.label, escHint: cmd.escHint,
+                                      style: cmd.liveDesktop == true ? .liveDesktop : .computerUse)
             if !active && !minimizedUnswitchWindows.isEmpty {
                 _ = restoreUnswitchWindows(bringToFront: false)
             }
-            if let id = cmd.id { StdoutEmitter.send(["reply": id, "ok": cmd.active != true || active]) }
+            if let id = cmd.id {
+                StdoutEmitter.send(["reply": id, "ok": cmd.active != true || active,
+                                    "liveDesktopVisible": computerUseOverlay.liveDesktopVisible])
+            }
 
         case "unswitch_window_visibility":
             let shouldMinimize = cmd.minimized == true

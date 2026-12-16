@@ -4,7 +4,7 @@
 
 import type { OneTimeOnlyReason, PluginReadTarget } from "../../shared/consent-registry.ts";
 import type { SensitiveScope } from "../../shared/sensitive-changes.ts";
-import type { GmailMessageCitation } from "../../shared/types.ts";
+import type { ApprovalPreview, GmailMessageCitation } from "../../shared/types.ts";
 import type { ActionKind, AppId, Artifact, ChatGrantTarget, DisclosureTrustTarget, HealthReadTarget, SensitiveGrant, StandingGrant, SourceId, WebPermission } from "../../shared/types.ts";
 import { emit, newId, save, user } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
@@ -23,6 +23,10 @@ export interface ToolContext {
   /** Stable across reviewed-target views of this run. */
   readonly runIdentity?: object;
   readonly model?: { provider: string; id: string };
+  /** One image or scanned page, reviewed interactively before model dispatch. */
+  readonly onlineOcr?: (input: {
+    name: string; bytes: Buffer; page?: number; current?: () => boolean;
+  }, signal?: AbortSignal) => Promise<{ text: string } | { notice: string; duplicate?: boolean }>;
   readonly egressPermit?: string;
   userId: string;
   chatId: string;
@@ -37,6 +41,7 @@ export interface ToolContext {
   /** Where that private data came from ("gmail", "local-files", "mcp:<server id>", "other:<toolkit>", ...). */
   readonly privateSources?: ReadonlySet<string>;
   /** Normalized http(s) URLs that appeared verbatim in the user's own prompt for this turn. */
+  readonly liveDelegation?: boolean;
   readonly userPromptUrls?: readonly string[];
   readonly userRequestText?: string;
   /** Server-observed operation target captured before approval. */
@@ -57,6 +62,8 @@ export interface ToolContext {
 }
 
 export interface ApprovalRequest {
+  /** RAM-only preview of the image being sent for OCR. */
+  ocrPreview?: ApprovalPreview;
   /** A single broker-issued plugin preview, bound to the signed card contents. */
   signedReview?: { id: string; expires: number };
   temporaryStorage?: boolean;

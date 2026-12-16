@@ -1,4 +1,4 @@
-import { beginDesktopScope, runDesktopBatch } from "./agent-desktop-cli.ts";
+import { beginDesktopScope, readLiveActionState, runDesktopBatch } from "./agent-desktop-cli.ts";
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { MAX_DESKTOP_BATCH_ACTIONS, type DesktopBatchAction, type DesktopBatchResult } from "../../../server/broker/desktop-batch.ts";
@@ -12,6 +12,7 @@ import {
   cleanText,
   isBlockedAppName,
   isBlockedBundleId,
+  isBrowserApp,
   isUnswitchWindowTitle,
   normalizeAppName,
   scrubCardNumbers,
@@ -28,6 +29,7 @@ import {
   type ListedWindow,
   LIST_WINDOWS_FIRST,
   OWN_WINDOW_REASON,
+  parseWindowBounds,
   parseWindowList,
   type RefMetadata,
   renderSnapshotTree,
@@ -35,6 +37,8 @@ import {
   type TargetResolution,
   type UsableWindow,
 } from "../../../server/desktop/agent-desktop-parse.ts";
+import type { LiveActionState } from "../../../server/desktop/live-action-state.ts";
+import { sameWindowDocument } from "../../../server/desktop/window-title.ts";
 export {
   type ADNode,
   type ADResult,
@@ -56,9 +60,21 @@ export {
   type TargetResolution,
   bundleIdsByPid,
   parseWindowList,
+  isBrowserTabRole,
   isUsableWindow,
   confirmResultTarget,
 } from "../../../server/desktop/agent-desktop-parse.ts";
+
+// Preserve the helper's failure code for Live. A policy refusal alone does not
+// establish that an OS permission is missing or that no input was sent.
+export class DesktopCommandError extends Error {
+  constructor(message: string, readonly code?: string) {
+    super(message);
+  }
+}
+
+export const LIVE_PROTECTED_BROWSER =
+  "The Unswitch tab is protected. To switch tabs, use desktop_list_windows and desktop_click with another tab's full ref. Do not use keyboard shortcuts.";
 
 // Typed session-isolated wrapper around Vercel's cross-platform `agent-desktop` CLI (v1.2+ / envelope v2.6).
 // Handles binary discovery, permissions self-check, per-chat session lifecycle with visual cursor overlay,
@@ -107,6 +123,9 @@ export const MAX_FULL_CONTROL_STEPS_PER_TURN = 200;
 export const WINDOW_NOT_FOCUSED_ERROR = "The selected window does not have keyboard focus.";
 const MAX_CONSENT_CHATS = 200;
 const MAX_APP_NAME_CHARS = 80;
+const SESSION_LIFETIME_MS = 9 * 60_000;
+type QuietInventoryOptions = { chatId?: string | null; signal?: AbortSignal; policy: TargetPolicy };
+type RunningApp = { app: string; bundleId?: string };
 
 interface DesktopSessionEntry {
   scope: string;
@@ -122,6 +141,8 @@ interface DesktopSessionEntry {
   listedWindows?: boolean;
   /** Apps (normalized names) that had an Unswitch-titled window in that listing. */
   selfApps: Set<string>;
+  /** Browser siblings may be invisible to window inventory once another tab is active. */
+  protectedBrowserApps: Set<string>;
   selfTitles: string[];
   inflight: Set<Promise<unknown>>;
   refs: Map<string, RefMetadata>;
@@ -148,6 +169,9 @@ export interface DesktopReadConsentRecord {
 export class DesktopSessionManager {
   private sessions = new Map<string, DesktopSessionEntry>();
   private starting = new Map<string, Promise<{ binary: string; sessionId?: string }>>();
+  /** Before the first tool, Live holds the same broker scope without a cursor or an active CLI session. */
+  private quietLiveScopes = new Map<string, { scope: string; expires: number }>();
+  private quietInventory = new Map<string, Promise<unknown>>();
   /** Desktop actions taken in the current turn of each chat. Survives end(); cleared by endRun(). */
   private turnSteps = new Map<string, number>();
   /** Structured per-app read consents per chat (single atomic record per app+bundleId). Survives end(). */
@@ -156,6 +180,8 @@ export class DesktopSessionManager {
   private sessionActionConsent = new Map<string, DesktopReadConsentRecord[]>();
   /** Per-chat Full Control upfront consent (also survives end() until chat/toggle reset). */
   private fullControlConsent = new Map<string, DesktopModelConsent>();
+  /** Per-chat Live Desktop selected-app consent granted via the dedicated Live Desktop consent modal. */
+  private liveDesktopConsent = new Map<string, { sessionId: string; apps: Set<string> }>();
   private readonly keepaliveMs: number;
   private readonly execCommand: typeof runADCommand;
   private readonly execBatch: typeof runDesktopBatch;
@@ -327,11 +353,21 @@ export class DesktopSessionManager {
   private async withCommand<T>(
     chatId: string,
     fn: (entry: DesktopSessionEntry) => Promise<T>,
-    opts: { activityLabel?: string; refreshAfter?: boolean; refreshBeforeIfStale?: boolean } = {},
+    opts: { activityLabel?: string; refreshAfter?: boolean; refreshBeforeIfStale?: boolean; quiet?: boolean } = {},
   ): Promise<T> {
+    // The broker admits one operation per scope. A concurrent frame lookup must
+    // finish before the next foreground action can safely use the same scope.
+    const inventory = !opts.quiet && this.quietInventory.get(chatId);
+    if (inventory) await inventory.catch(() => undefined);
     await this.ensure(chatId, { activityLabel: opts.activityLabel });
+    // A frame lookup may have started while ensure() resolved an existing session.
+    const concurrent = !opts.quiet && this.quietInventory.get(chatId);
+    if (concurrent) await concurrent.catch(() => undefined);
     const entry = this.sessions.get(chatId);
     if (!entry || entry.ended) throw new Error("Desktop session was closed.");
+    // The broker keeps a Live scope alive while its session is in use. Match that here, because
+    // starting over would drop every window and element ref in the middle of a task.
+    if (this.hasLiveDesktopConsent(chatId)) entry.expires = Date.now() + SESSION_LIFETIME_MS;
     const prevLabel = entry.currentLabel;
     if (opts.activityLabel) {
       entry.currentLabel = this.formatLabel(opts.activityLabel);
@@ -392,11 +428,13 @@ export class DesktopSessionManager {
     chatId: string,
     opts: { activityLabel?: string } = {},
   ): Promise<{ binary: string; sessionId?: string }> {
+    const liveSessionId = this.liveDesktopConsent.get(chatId)?.sessionId;
     let existing = this.sessions.get(chatId);
     if (existing && existing.expires <= Date.now()) {
       await this.end(chatId);
       existing = undefined;
     }
+    if (this.liveDesktopConsent.get(chatId)?.sessionId !== liveSessionId) throw new Error("Desktop scope expired.");
     if (existing?.ended) throw new Error("Desktop session is closing.");
     if (existing) {
       return { binary: existing.binary, sessionId: existing.sessionId };
@@ -411,7 +449,11 @@ export class DesktopSessionManager {
       }
 
       const initialLabel = this.formatLabel(opts.activityLabel);
-      const scope = await beginDesktopScope(chatId);
+      const quiet = this.quietLiveScopes.get(chatId);
+      this.quietLiveScopes.delete(chatId);
+      const reuse = quiet && quiet.expires > Date.now() && this.hasLiveDesktopConsent(chatId);
+      if (quiet && !reuse) await eraseDesktopState({ scope: quiet.scope });
+      const scope = reuse ? quiet.scope : await beginDesktopScope(chatId, undefined, false, liveSessionId);
       const started = await this.execCommand(binary, ["session", "start", "--name", "Unswitch", "--cursor"], {
         scope, timeoutMs: 8_000,
       }).catch(() => null);
@@ -440,12 +482,13 @@ export class DesktopSessionManager {
         sessionId,
         windows: new Map(),
         selfApps: new Set(),
+        protectedBrowserApps: new Set(),
         selfTitles: [],
         inflight: new Set(),
         refs: new Map(),
         pauseDepth: 0,
         currentLabel: initialLabel,
-        expires: Date.now() + 9 * 60_000,
+        expires: reuse ? quiet.expires : Date.now() + SESSION_LIFETIME_MS,
         lastCursorTouchAt: Date.now(),
         ended: false,
         cursorOverlayUnavailable,
@@ -494,16 +537,25 @@ export class DesktopSessionManager {
     if (entry) entry.last = { ...target };
   }
 
-  clearWindowSelfTabActive(chatId: string, windowId?: string): void {
+  recordProtectedBrowser(chatId: string, app: string): void {
+    this.sessions.get(chatId)?.protectedBrowserApps.add(normalizeAppName(app));
+  }
+
+  invalidateBrowserPage(chatId: string, target: DesktopTarget, dispatched: boolean): void {
     const entry = this.sessions.get(chatId);
+    const windowId = target.windowId;
     if (!entry || !windowId) return;
+    // A tab change reuses the OS window. Its previous page, title and all its
+    // element refs are stale until the destination has been inspected.
+    for (const [ref, meta] of entry.refs) {
+      if (meta.windowId === windowId) entry.refs.delete(ref);
+    }
+    // Ambiguous delivery also invalidates refs, but cannot clear a protected window flag.
+    if (!dispatched) return;
     const win = entry.windows.get(windowId);
-    if (win?.selfTabActive) {
-      entry.windows.set(windowId, { app: win.app, bundleId: win.bundleId, windowId: win.windowId, windowTitle: win.windowTitle });
-    }
-    if (entry.last?.windowId === windowId && entry.last.selfTabActive) {
-      entry.last = { app: entry.last.app, bundleId: entry.last.bundleId, windowId: entry.last.windowId, windowTitle: entry.last.windowTitle };
-    }
+    const next = { app: target.app, bundleId: target.bundleId, windowId, bounds: target.bounds ?? win?.bounds };
+    if (win) entry.windows.set(windowId, next);
+    entry.last = next;
   }
 
   /** Stores element refs together with what the harness established about the window they belong to. */
@@ -511,6 +563,7 @@ export class DesktopSessionManager {
     chatId: string,
     refs: Map<string, Omit<RefMetadata, "app" | "bundleId" | "windowId" | "windowTitle">>,
     target: DesktopTarget,
+    tabLabels?: ReadonlyMap<string, string>,
   ): void {
     const entry = this.sessions.get(chatId);
     if (!entry) return;
@@ -520,6 +573,7 @@ export class DesktopSessionManager {
       bundleId: target.bundleId,
       windowId: target.windowId,
       windowTitle: target.windowTitle,
+      ...(target.bounds ? { bounds: target.bounds } : {}),
       ...(isSelfTab ? { selfTabActive: true } : {}),
     };
     entry.last = normalized;
@@ -527,8 +581,12 @@ export class DesktopSessionManager {
       entry.windows.set(normalized.windowId, normalized);
     }
     for (const [ref, meta] of refs) {
+      // Only broker-verified browser chrome or the protected window's synthetic
+      // tab strip can be used for tab switching. A page radio button is not a tab.
+      const tabLabel = tabLabels?.get(ref) ?? (isSelfTab && meta.role === "tab" ? meta.label : undefined);
       entry.refs.set(ref, {
         ...meta,
+        ...(tabLabel ? { tabLabel, readonly: true } : {}),
         app: normalized.app,
         bundleId: normalized.bundleId,
         windowId: normalized.windowId,
@@ -578,6 +636,7 @@ export class DesktopSessionManager {
     else this.readConsent.delete(chatId);
     this.forgetSessionActionConsent(chatId);
     this.forgetFullControlConsent(chatId);
+    this.revokeLiveDesktopConsent(chatId);
   }
 
   hasSessionActionConsent(chatId: string, app: string | undefined, bundleId?: string): boolean {
@@ -624,27 +683,94 @@ export class DesktopSessionManager {
     return this.fullControlConsent.get(chatId);
   }
 
-  grantFullControlConsent(chatId: string, destination?: string): void {
+  grantFullControlConsent(chatId: string, destination?: string, escalationDestination?: string): void {
     if (!chatId) return;
+    const destinations =
+      destination && escalationDestination && escalationDestination !== destination
+        ? ([destination, escalationDestination] as const)
+        : undefined;
     const existing = this.fullControlConsent.get(chatId);
-    if (existing && existing.destination === destination) return;
+    const sameDestinations =
+      (!existing?.destinations?.length && !destinations?.length) ||
+      (Boolean(existing?.destinations && destinations) &&
+        existing!.destinations!.length === destinations!.length &&
+        existing!.destinations!.every((d, i) => d === destinations![i]));
+    if (existing && existing.destination === destination && sameDestinations) return;
     if (!this.fullControlConsent.has(chatId) && this.fullControlConsent.size >= MAX_CONSENT_CHATS) {
       const oldest = this.fullControlConsent.keys().next().value;
       if (oldest !== undefined) this.fullControlConsent.delete(oldest);
     }
-    this.fullControlConsent.set(chatId, { id: randomUUID(), destination });
+    this.fullControlConsent.set(chatId, {
+      id: randomUUID(),
+      destination,
+      ...(destinations ? { destinations } : {}),
+    });
   }
 
   forgetFullControlConsent(chatId?: string): void {
     if (chatId === undefined) this.fullControlConsent.clear();
     else this.fullControlConsent.delete(chatId);
     this.forgetSessionActionConsent(chatId);
+    this.revokeLiveDesktopConsent(chatId);
   }
 
-  listFullControlConsents(): { chatId: string; destination?: string }[] {
+  /** A new spoken instruction in Live is a new turn. */
+  resetTurnSteps(chatId: string): void {
+    this.turnSteps.delete(chatId);
+  }
+
+  /** Title, focus and dialog of one Live window. Null when unknown, so callers never read it as proof. */
+  async liveActionState(chatId: string, windowId: string, signal?: AbortSignal): Promise<LiveActionState | null> {
+    const entry = this.sessions.get(chatId);
+    if (!entry?.scope || entry.ended || !this.brokerVerifiesTargets || !this.hasLiveDesktopConsent(chatId)) return null;
+    return readLiveActionState({ scope: entry.scope, windowId }, signal).catch(() => null);
+  }
+
+  async startLiveDesktop(chatId: string, apps: readonly string[], sessionId: string, signal?: AbortSignal): Promise<void> {
+    // Never inherit ordinary refs or a broker scope. A failed start leaves no Live grant.
+    this.revokeLiveDesktopConsent(chatId);
+    this.resetTurnSteps(chatId);
+    await this.end(chatId);
+    signal?.throwIfAborted();
+    if (!sessionId) throw new Error("Missing Live Desktop session.");
+    if (this.brokerVerifiesTargets) {
+      const scope = await beginDesktopScope(chatId, signal, false, sessionId);
+      if (signal?.aborted) {
+        await eraseDesktopState({ scope });
+        signal.throwIfAborted();
+      }
+      this.quietLiveScopes.set(chatId, { scope, expires: Date.now() + SESSION_LIFETIME_MS });
+    }
+    this.grantLiveDesktopConsent(chatId, apps, sessionId);
+  }
+
+  private grantLiveDesktopConsent(chatId: string, apps: readonly string[], sessionId: string): void {
+    if (!chatId) return;
+    const keys = new Set(apps.map((a) => a.trim().toLowerCase()).filter(Boolean));
+    if (keys.size === 0) return;
+    if (!this.liveDesktopConsent.has(chatId) && this.liveDesktopConsent.size >= MAX_CONSENT_CHATS) {
+      const oldest = this.liveDesktopConsent.keys().next().value;
+      if (oldest !== undefined) this.liveDesktopConsent.delete(oldest);
+    }
+    this.liveDesktopConsent.set(chatId, { sessionId, apps: keys });
+  }
+
+  hasLiveDesktopConsent(chatId: string, app?: string): boolean {
+    const keys = this.liveDesktopConsent.get(chatId)?.apps;
+    if (!keys || keys.size === 0) return false;
+    return app === undefined || keys.has(app.trim().toLowerCase());
+  }
+
+  revokeLiveDesktopConsent(chatId?: string): void {
+    if (chatId === undefined) this.liveDesktopConsent.clear();
+    else this.liveDesktopConsent.delete(chatId);
+  }
+
+  listFullControlConsents(): { chatId: string; destination?: string; destinations?: readonly string[] }[] {
     return [...this.fullControlConsent.entries()].map(([chatId, grant]) => ({
       chatId,
       destination: grant.destination,
+      ...(grant.destinations?.length ? { destinations: grant.destinations } : {}),
     }));
   }
 
@@ -654,6 +780,116 @@ export class DesktopSessionManager {
 
   // ---------- Window targeting ----------
 
+  /** Keep the picker on one short-lived scope. During Live, transfer the
+   * session-bound scope to ensure() when the first visible tool starts. */
+  private async withQuietInventory<T>(
+    opts: QuietInventoryOptions,
+    work: (run: (args: string[]) => Promise<ADResult>) => Promise<T>,
+  ): Promise<T> {
+    const chatId = opts.chatId;
+    if (chatId && (this.starting.has(chatId) || this.quietInventory.has(chatId))) {
+      throw new Error("Desktop inventory is busy.");
+    }
+    const execute = async () => {
+      const existing = chatId && this.sessions.get(chatId);
+      const run = (binary: string, scope?: string, sessionId?: string) => (args: string[]) =>
+        this.execCommand(binary, args, {
+          scope, sessionId, timeoutMs: args[0] === "list-apps" ? 8_000 : 10_000, signal: opts.signal,
+        });
+      if (existing && chatId && !existing.ended && existing.expires > Date.now()) {
+        if (existing.pauseDepth > 0) throw new Error("Desktop inventory is busy.");
+        return this.withCommand(chatId, (entry) => work(run(entry.binary, entry.scope, entry.sessionId)), { quiet: true });
+      }
+      const binary = this.findBinary();
+      if (!binary) throw new Error("agent-desktop CLI is not installed on this computer.");
+      if (!this.brokerVerifiesTargets) return work(run(binary));
+      const liveSessionId = chatId ? this.liveDesktopConsent.get(chatId)?.sessionId : undefined;
+      if (chatId && liveSessionId) {
+        let quiet = this.quietLiveScopes.get(chatId);
+        if (!quiet || quiet.expires <= Date.now()) {
+          // Reacquire a lapsed scope under the current Full control policy.
+          const scope = await beginDesktopScope(chatId, opts.signal, false, liveSessionId);
+          if (opts.signal?.aborted || this.liveDesktopConsent.get(chatId)?.sessionId !== liveSessionId) {
+            await eraseDesktopState({ scope });
+            throw new Error("Desktop scope expired.");
+          }
+          quiet = { scope, expires: 0 };
+          this.quietLiveScopes.set(chatId, quiet);
+        }
+        quiet.expires = Date.now() + SESSION_LIFETIME_MS;
+        return work(run(binary, quiet.scope));
+      }
+      const scope = await beginDesktopScope(chatId || "live-apps", opts.signal);
+      try {
+        opts.signal?.throwIfAborted();
+        return await work(run(binary, scope));
+      } finally {
+        await eraseDesktopState({ scope }).catch(() => undefined);
+      }
+    };
+    const pending = execute();
+    if (!chatId) return pending;
+    this.quietInventory.set(chatId, pending);
+    try {
+      return await pending;
+    } finally {
+      this.quietInventory.delete(chatId);
+    }
+  }
+
+  /** Inventory without a cursor overlay, a visible Computer Use cue or a focus change. */
+  async listWindowsQuiet(opts: QuietInventoryOptions & {
+    target?: { app?: string; windowId?: string };
+    includeRunning?: boolean;
+  }): Promise<{ usable: UsableWindow[]; running: RunningApp[] }> {
+    const cliArgs = ["list-windows"];
+    const hintApp = opts.target?.app?.trim();
+    const hintWindow = opts.target?.windowId?.trim();
+    if (hintApp && !hintApp.startsWith("-") && !isBlockedAppName(hintApp, opts.policy.extraBlocked)) {
+      cliArgs.push("--app", hintApp);
+    }
+    if (hintWindow && !hintWindow.startsWith("-")) cliArgs.push("--window-id", hintWindow);
+    return this.withQuietInventory(opts, async (run) => {
+      // Both reads use the same broker scope. Keep the running-app result
+      // even when the window inventory is unavailable on this Space.
+      const res = await run(cliArgs).catch(() => null);
+      if (!res?.ok && !opts.includeRunning) throw new Error(res?.error?.message ?? "Could not list open windows.");
+      const allowNonMacFallback = detectHostPlatform() !== "darwin";
+      let all = res?.ok ? parseWindowList(res.data, opts.policy, undefined, { allowNonMacFallback }) : [];
+      const needsOwners = all.some((win) => !win.bundleId);
+      const apps = opts.includeRunning || needsOwners ? await run(["list-apps"]).catch(() => null) : null;
+      if (needsOwners && apps?.ok && res?.ok) {
+        all = parseWindowList(res.data, opts.policy, bundleIdsByPid(apps.data), { allowNonMacFallback });
+      }
+      return { usable: all.filter(isUsableWindow), running: this.runningApps(apps, opts.policy) };
+    });
+  }
+
+  async listRunningAppsQuiet(opts: QuietInventoryOptions): Promise<RunningApp[]> {
+    return this.withQuietInventory(opts, async (run) => this.runningApps(await run(["list-apps"]), opts.policy)).catch(() => []);
+  }
+
+  private runningApps(res: ADResult | null, policy: TargetPolicy): RunningApp[] {
+    if (!res?.ok || !res.data || !Array.isArray(res.data.apps)) return [];
+    const seen = new Set<string>();
+    const out: Array<{ app: string; bundleId?: string }> = [];
+    for (const item of res.data.apps as Array<Record<string, unknown>>) {
+      if (!item || typeof item !== "object") continue;
+      // On macOS, policy === 0 is NSApplicationActivationPolicyRegular (user-facing apps with Dock icons).
+      if (typeof item.policy === "number" && item.policy !== 0) continue;
+      const name = typeof item.name === "string" ? item.name.trim() : "";
+      const bundleId = typeof item.bundle_id === "string" ? item.bundle_id.trim() : undefined;
+      if (!name) continue;
+      if (isBlockedAppName(name, policy.extraBlocked) || isBlockedBundleId(bundleId, policy.extraBlocked)) continue;
+      if (name.toLowerCase().includes("unswitch")) continue;
+      const key = normalizeAppName(name);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push({ app: name, ...(bundleId ? { bundleId } : {}) });
+    }
+    return out;
+  }
+
   /**
    * Runs `list-windows` and returns every window plus the ones that may be targeted. With `record`,
    * the usable windows become this chat's record of acceptable window ids; windows of blocked apps
@@ -661,10 +897,17 @@ export class DesktopSessionManager {
    */
   async listWindows(
     chatId: string,
-    opts: { policy: TargetPolicy; signal?: AbortSignal; record?: boolean; activityLabel?: string; target?: { app?: string; windowId?: string } },
+    opts: {
+      policy: TargetPolicy;
+      signal?: AbortSignal;
+      record?: boolean;
+      activityLabel?: string;
+      target?: { app?: string; windowId?: string };
+      liveSelectedApps?: readonly string[];
+    },
   ): Promise<{ all: ListedWindow[]; usable: UsableWindow[]; selfApps: string[] }> {
     const cliArgs = ["list-windows"];
-    const hintApp = opts.target?.app?.trim();
+    const hintApp = opts.target?.app?.trim() ?? (opts.liveSelectedApps?.length === 1 ? opts.liveSelectedApps[0] : undefined);
     const hintWindow = opts.target?.windowId?.trim();
     if (hintApp && !hintApp.startsWith("-") && !isBlockedAppName(hintApp, opts.policy.extraBlocked)) {
       cliArgs.push("--app", hintApp);
@@ -687,18 +930,23 @@ export class DesktopSessionManager {
         totalMs: performance.now() - started,
       },
     });
-    if (!res.ok) throw new Error(res.error?.message ?? "Could not list open windows.");
+    if (!res.ok) throw new DesktopCommandError(res.error?.message ?? "Could not list open windows.", res.errorCode);
     const allowNonMacFallback = detectHostPlatform() !== "darwin";
     let all = parseWindowList(res.data, opts.policy, undefined, { allowNonMacFallback });
     if (all.some(w => !w.bundleId)) {
       const inventory = await this.run(chatId, ["list-apps"], { timeoutMs: 10_000, signal: opts.signal });
       all = parseWindowList(res.data, opts.policy, bundleIdsByPid(inventory.data), { allowNonMacFallback });
     }
+    // The CLI hint is only an optimization. Scope the records and the model-visible
+    // results independently, including protected browser hints returned by the broker.
+    const selected = opts.liveSelectedApps && new Set(opts.liveSelectedApps.map((app) => app.trim().toLowerCase()));
+    const inScope = (app: string) => !selected || (selected.has(app.trim().toLowerCase()) && this.hasLiveDesktopConsent(chatId, app));
+    if (selected) all = all.filter((win) => win.app && inScope(win.app));
     const usable = all.filter(isUsableWindow);
     const brokerSelfApps = Array.isArray((res.data as { self_apps?: unknown } | undefined)?.self_apps)
       ? ((res.data as { self_apps: unknown[] }).self_apps).filter((a): a is string => typeof a === "string" && a.trim().length > 0)
       : [];
-    const selfApps = [...new Set([...all.filter((w) => w.self && w.app).map((w) => w.app!), ...brokerSelfApps])];
+    const selfApps = [...new Set([...all.filter((w) => w.self && w.app).map((w) => w.app!), ...brokerSelfApps.filter(inScope)])];
     if (opts.record) {
       const entry = this.sessions.get(chatId);
       if (entry && !entry.ended) {
@@ -707,6 +955,7 @@ export class DesktopSessionManager {
         entry.windowFocus = new Map();
         for (const w of usable) {
           if (w.id) {
+            if (w.selfTabActive) entry.protectedBrowserApps.add(normalizeAppName(w.app));
             entry.windows.set(w.id, {
               app: w.app,
               bundleId: w.bundleId,
@@ -720,6 +969,42 @@ export class DesktopSessionManager {
         }
         entry.selfTitles = all.filter(w => w.self && w.title).map(w => w.title!.normalize("NFKC").toLowerCase());
         entry.selfApps = new Set(selfApps.map((app) => normalizeAppName(app)));
+        if (selected) {
+          // A manual browser tab change also leaves the OS window id intact.
+          for (const [ref, meta] of entry.refs) {
+            if (!meta.windowId || !isBrowserApp(meta.app, meta.bundleId)) continue;
+            const current = entry.windows.get(meta.windowId);
+            if (!current || current.bundleId !== meta.bundleId || !sameWindowDocument(current.windowTitle, meta.windowTitle, meta.app ?? "", true)) entry.refs.delete(ref);
+          }
+          if (entry.last?.windowId && isBrowserApp(entry.last.app, entry.last.bundleId)) {
+            const current = entry.windows.get(entry.last.windowId);
+            if (current?.bundleId !== entry.last.bundleId || !sameWindowDocument(current?.windowTitle, entry.last.windowTitle, entry.last.app, true)) entry.last = undefined;
+          }
+        }
+        for (const w of usable) {
+          if (!w.id || !w.safeTabs?.length) continue;
+          for (const [existingRef, meta] of entry.refs) {
+            if (existingRef.startsWith("@t") && meta.tabLabel && meta.windowId === w.id) {
+              entry.refs.delete(existingRef);
+            }
+          }
+          for (const tab of w.safeTabs) {
+            if (entry.refs.size >= 4096) break;
+            entry.refs.set(tab.refId, {
+              role: "tab",
+              label: tab.name,
+              secure: false,
+              disabled: false,
+              readonly: true,
+              tabLabel: tab.name,
+              app: w.app,
+              bundleId: w.bundleId,
+              windowId: w.id,
+              windowTitle: w.title,
+              ...(w.selfTabActive ? { selfTabActive: true } : {}),
+            });
+          }
+        }
       }
     }
     return { all, usable, selfApps };
@@ -805,8 +1090,10 @@ export class DesktopSessionManager {
       return fail(blockedReason(target.app));
     }
     if (isUnswitchWindowTitle(target.windowTitle, policy.ownPorts)) return fail(OWN_WINDOW_REASON);
-    if (entry?.selfApps.has(normalizeAppName(target.app))) {
-      if (req.press) return fail(`Keyboard input is blocked while this app shows an ${brandCopy().name} window.`);
+    if (entry && (entry.selfApps.has(normalizeAppName(target.app)) || entry.protectedBrowserApps.has(normalizeAppName(target.app)))) {
+      if (req.press) return fail(this.hasLiveDesktopConsent(chatId, target.app) && isBrowserApp(target.app, target.bundleId)
+        ? LIVE_PROTECTED_BROWSER
+        : `Keyboard input is blocked while this app shows an ${brandCopy().name} window.`);
       if (!target.windowId) {
         const hasOtherWindow = [...entry.windows.values()].some((w) => normalizeAppName(w.app) === normalizeAppName(target.app));
         return fail(ownAppReason(target.app, hasOtherWindow));
@@ -863,7 +1150,7 @@ export class DesktopSessionManager {
     }
     const hasSelfApp = selfApps.some((app) => normalizeAppName(app) === key);
 
-    if (opts.press && (hasSelfApp || all.some(w => w.self && (normalizeAppName(w.app) === key || (target.bundleId && w.bundleId === target.bundleId))))) throw new Error(`Keyboard input is blocked while this app shows an ${brandCopy().name} window.`);
+    if (opts.press && (hasSelfApp || entry?.protectedBrowserApps.has(key) || all.some(w => w.self && (normalizeAppName(w.app) === key || (target.bundleId && w.bundleId === target.bundleId))))) throw new Error(`Keyboard input is blocked while this app shows an ${brandCopy().name} window.`);
     if (target.windowId) {
       const windowId = target.windowId;
       const refuse = (reason: string): never => {
@@ -940,6 +1227,7 @@ export class DesktopSessionManager {
       surface?: string;
       skeleton?: boolean;
       includeAll?: boolean;
+      live?: boolean;
       signal?: AbortSignal;
       policy?: TargetPolicy;
     },
@@ -952,7 +1240,7 @@ export class DesktopSessionManager {
       chatId,
       async (state) => {
       const { binary, sessionId, scope } = state;
-      const args = ["snapshot", ...(opts.includeAll ? [] : ["-i"]), "--compact", "--timeout-ms", "8000"];
+      const args = ["snapshot", ...(opts.includeAll ? [] : ["-i"]), "--compact", ...(opts.live ? ["--include-bounds"] : []), "--timeout-ms", "8000"];
       if (opts.skeleton && !opts.root && !opts.surface) args.push("--skeleton");
       if (opts.root) args.push("--root", opts.root);
       if (opts.surface && !opts.root) args.push("--surface", opts.surface);
@@ -965,31 +1253,61 @@ export class DesktopSessionManager {
       const lastRes = await this.execCommand(binary, args, { scope, sessionId, timeoutMs: 15_000, signal: opts.signal });
       if (!lastRes.ok) {
         const suggestion = lastRes.error?.suggestion ? ` ${lastRes.error.suggestion}` : "";
-        const hint =
-          lastRes.detailKind === "identity_unproven"
+        const hint = opts.live
+          ? " Use desktop_find or inspect a fresh Live frame of the matching window."
+          : lastRes.detailKind === "identity_unproven"
             ? " That container ref could not be drilled reliably; take a fresh whole-window desktop_snapshot or use desktop_screenshot with coordinates."
             : opts.root
               ? " If this app's subtree is too large or opaque to Accessibility (such as a spreadsheet grid), use desktop_screenshot with window_id and act via normalized coordinates."
               : "";
-        throw new Error(`${lastRes.error?.message ?? `Desktop snapshot failed (${lastRes.errorCode ?? "unknown"}).`}${suggestion}${hint}`);
+        throw new DesktopCommandError(`${lastRes.error?.message ?? `Desktop snapshot failed (${lastRes.errorCode ?? "unknown"}).`}${suggestion}${hint}`, lastRes.errorCode);
       }
 
       // Decide what was actually read before anything from it is rendered or recorded.
       const expected = opts.target ?? (scopeApp && !opts.root ? { app: scopeApp, windowId: scopeWindowId } : undefined);
       const confirmed = confirmResultTarget(lastRes.data, expected, policy, { requireWindowId: !opts.root && Boolean(expected?.windowId) });
+      if (confirmed.selfTabActive || lastRes.data?.protected_browser_sibling === true) {
+        this.recordProtectedBrowser(chatId, confirmed.app);
+      }
       const appName = confirmed.app;
       const windowTitle = confirmed.windowTitle !== undefined ? scrubCardNumbers(cleanText(confirmed.windowTitle, 120)) : undefined;
       const windowId = confirmed.windowId;
       const tree = (lastRes.data?.tree ?? lastRes.data?.nodes ?? lastRes.data?.root) as ADNode | ADNode[] | undefined;
-      const { lines, refMap } = renderSnapshotTree(tree);
-      this.recordRefs(chatId, refMap, confirmed);
+      const shown = lastRes.data?.window;
+      const view = opts.live
+        ? parseWindowBounds(shown && typeof shown === "object" && "bounds" in shown ? shown.bounds : undefined) ?? confirmed.bounds
+        : undefined;
+      const { lines, refMap } = renderSnapshotTree(tree, { view });
+      const rawSafeTabs = Array.isArray(lastRes.data?.safe_tabs)
+        ? (lastRes.data.safe_tabs as Array<{ ref_id?: unknown; name?: unknown }>)
+            .filter((t): t is { ref_id: string; name: string } => typeof t?.ref_id === "string" && typeof t?.name === "string" && Boolean(t.ref_id) && Boolean(t.name))
+        : [];
+      for (const tab of rawSafeTabs) {
+        if (!refMap.has(tab.ref_id)) {
+          refMap.set(tab.ref_id, { role: "tab", label: tab.name, secure: false, disabled: false, readonly: true });
+        }
+      }
+      if (!opts.root && confirmed.windowId) {
+        for (const [id, meta] of state.refs) {
+          if (meta.windowId === confirmed.windowId) state.refs.delete(id);
+        }
+      }
+      this.recordRefs(chatId, refMap, confirmed, new Map(rawSafeTabs.map((tab) => [tab.ref_id, tab.name])));
 
-      const completeNote = lastRes.data?.complete === false ? " [partial — use desktop_screenshot for grids/canvases or --root @ref to drill in]" : "";
+      const completeNote = lastRes.data?.complete === false
+        ? opts.live
+          ? " [partial — use desktop_find or inspect a fresh Live frame of this window]"
+          : " [partial — use desktop_screenshot for grids/canvases or --root @ref to drill in]"
+        : "";
+      const tabsHeader = rawSafeTabs.length
+        ? [`Browser tabs (click ref to switch): ${rawSafeTabs.slice(0, 20).map((t) => `${t.ref_id} "${cleanText(t.name, 60)}"`).join(", ")}`]
+        : [];
       const header = [
         `App: ${appName}${windowTitle ? ` — ${windowTitle}` : ""}${windowId && state.windows.has(windowId) ? ` [window_id: ${windowId}]` : ""}`,
         ...(typeof lastRes.data?.snapshot_id === "string"
           ? [`Snapshot: ${lastRes.data.snapshot_id} (${refMap.size} addressable refs)${completeNote}`]
           : []),
+        ...tabsHeader,
       ].join("\n");
 
       return {
@@ -1225,6 +1543,13 @@ export class DesktopSessionManager {
   }
 
   async end(chatId: string): Promise<void> {
+    const inventory = this.quietInventory.get(chatId);
+    if (inventory) await inventory.catch(() => undefined);
+    const quiet = this.quietLiveScopes.get(chatId);
+    if (quiet) {
+      this.quietLiveScopes.delete(chatId);
+      await eraseDesktopState({ scope: quiet.scope });
+    }
     const pending = this.starting.get(chatId);
     if (pending) {
       await pending.catch(() => undefined);
@@ -1258,7 +1583,7 @@ export class DesktopSessionManager {
   }
 
   async endAll(): Promise<void> {
-    const ids = new Set([...this.sessions.keys(), ...this.starting.keys()]);
+    const ids = new Set([...this.sessions.keys(), ...this.starting.keys(), ...this.quietLiveScopes.keys(), ...this.quietInventory.keys()]);
     await Promise.allSettled([...ids].map((id) => this.end(id)));
   }
 }

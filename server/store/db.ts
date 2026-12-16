@@ -188,6 +188,15 @@ export function messagesForStorage(messages: UserState["messages"]): UserState["
 
 let saveTimer: NodeJS.Timeout | null = null;
 
+/** Older Telegram conversations persisted the private reply adapter as a tool step.
+ * Its name is independent of the user-editable conversation title. */
+export function recoverExternalOrigin(chat: Chat, messages: readonly ChatMessage[] | undefined): boolean {
+  if (chat.externalOrigin || !messages?.some(message => message.parts?.some(part =>
+    part.type === "activity" && part.app === "telegram" && part.tool === "telegram_owner_reply"))) return false;
+  chat.externalOrigin = "telegram";
+  return true;
+}
+
 function ensureLoaded(): void {
   if (loaded) return;
   recoverPermissionFile(stateFile());
@@ -247,6 +256,7 @@ function ensureLoaded(): void {
       }
     }
     for (const chat of state.chats) {
+      if (recoverExternalOrigin(chat, state.messages[chat.id])) scrubbedOnLoad = true;
       if (chat.scheduledTaskId && !state.disclosureEvidence?.[chat.id]?.scheduleBound &&
           !state.schedules.some(task => task.id === chat.scheduledTaskId && task.createdBy === "user")) {
         const retained = (state.disclosureEvidence ??= {})[chat.id];
@@ -262,6 +272,7 @@ function ensureLoaded(): void {
     for (const list of Object.values(state.messages)) {
       for (const msg of list) {
         if (msg.status === "streaming") msg.status = "stopped";
+        delete msg.stoppedFor?.permissionId;
         for (const part of msg.parts ?? []) {
           if (clearReviewPayload(part)) scrubbedOnLoad = true;
           if (part.type === "memory" && ((part.status === "removed" && part.text) ||
@@ -423,6 +434,8 @@ function migrate(state: UserState, legacy: boolean): void {
 
   state.schedules ??= [];
   for (const task of state.schedules) {
+    // Pending permission evidence is process-local, just like live approval waiters.
+    delete task.stoppedFor?.permissionId;
     if (task.lastRunStatus === "running") {
       task.lastRunStatus = "error";
       task.lastError = "Interrupted when the runtime stopped.";

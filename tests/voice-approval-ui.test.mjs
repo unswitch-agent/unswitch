@@ -509,6 +509,33 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
     await waitFor(() => spoken.at(-1) === final);
     assert.equal(deviceSpoken.length, 0, "no browser SpeechSynthesis fallback should fire when Kokoro is active");
   }
+  await t.test("online OCR sends only the spoken decision and keeps the image and file details on screen", async () => {
+    const { translate } = await import("../src/locales/index.ts");
+    const { translator } = await import("../shared/messages.ts");
+    for (const [locale, request, answer, decision, final] of [
+      ["en", "Read the dates from this image", "Yes", "approve", "The event is on March third."],
+      ["pt-BR", "Leia as datas desta imagem", "Não", "deny", "Mantive a imagem neste dispositivo."],
+    ]) {
+      const tr = translator(locale);
+      const preview = { id: "page3", label: "fixture.pdf", mimeType: "image/jpeg", data: "/9j/4AAQ" };
+      const part = { ...card, app: "model-provider", account: "fixture / vision", id: "ocr-" + locale, title: tr("disclosure.ocrTitle"),
+        body: tr("disclosure.ocrNotice"), partial: false, canAlways: false, oneTimeReason: "online-ocr", previews: [preview] };
+      await act(async () => state.set({ settings: { ...useApp.getState().settings, locale }, send: async () => { display(part); return chatId; } }));
+      await act(async () => delay(430));
+      await say(request, 650);
+      await waitFor(listening);
+      assert.ok(spoken.at(-1).startsWith(translate(locale, "voice.approval.onlineOcr")));
+      assert.doesNotMatch(spoken.at(-1), /fixture|privatePayload|9j\/4AAQ/);
+      assert.equal(dialog().querySelector('img[src^="data:image/jpeg"]')?.alt, preview.label);
+      assert.ok(dialog().textContent.includes(part.body) && dialog().textContent.includes(part.details));
+      await say(answer);
+      await waitFor(() => decisions.at(-1)?.partId === part.id);
+      assert.deepEqual(decisions.at(-1), { id: chatId, partId: part.id, decision, via: "voice" });
+      await act(async () => display(part, final));
+      await waitFor(() => spoken.at(-1) === final);
+      assert.equal(useApp.getState().voiceFor, chatId);
+    }
+  });
   await t.test("Bulgarian approvals use the local device voice, recognize Да and Не, and resume the same chat", async () => {
     const { translate } = await import("../src/locales/index.ts");
     const yourTurn = () => dialog().textContent.includes(translate("bg", "voice.yourTurn"));
@@ -667,6 +694,21 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
     await waitFor(() => cloudReplies.at(-1)?.text === final);
     assert.equal(cloudReplies.at(-1).chatId, chatId);
     assert.equal(cloudReplies.at(-1).messageId, "reply-pt");
+    if (locale === "en") {
+      const before = [cloudReplies.length, deviceSpoken.length, spoken.length];
+      const delegated = {
+        id: "live-private", chatId, role: "assistant", liveDelegation: { task: "Check the fixture inbox" },
+        parts: [{ type: "text", id: "private-answer", text: "Private delegated answer." }],
+      };
+      for (const status of ["streaming", "done"]) {
+        await act(async () => {
+          state.set({ chats: [{ ...chat, running: status === "streaming" }], messages: { [chatId]: [{ ...delegated, status }] } });
+        });
+        await act(async () => delay(100));
+      }
+      assert.deepEqual([cloudReplies.length, deviceSpoken.length, spoken.length], before,
+        "Ordinary Voice Mode must never speak a delegated response or forward it to ElevenLabs");
+    }
     await act(async () => root.render(null));
   }
   // Privacy fallback during a cloud reply displays a hint and clears on the next ElevenLabs reply.

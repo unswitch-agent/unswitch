@@ -19,13 +19,13 @@ type Grant = { path: string; mode: "read" | "write" };
 type StoredGrant = Grant & { inactive?: boolean; source: "shared" | "icloud"; dev: string; ino: string };
 export type ObserverPermissions = { prompt: boolean; typed: boolean; ghost: boolean; endpoint: string };
 const noObserver = (): ObserverPermissions => ({ prompt: false, typed: false, ghost: false, endpoint: "" });
-export type DesktopSettings = { enabled: boolean; readOnly?: boolean; fullControl?: boolean; commitGate?: boolean; physical?: boolean; blocked?: string[] };
+export type DesktopSettings = { enabled: boolean; readOnly?: boolean; fullControl?: boolean; commitGate?: boolean; physical?: boolean; liveStreaming?: boolean; blocked?: string[] };
 export type HostCapabilities = {
-  desktop: { enabled: boolean; readOnly: boolean; fullControl?: boolean; commitGate?: boolean; physical: boolean; blocked: string[] };
+  desktop: { enabled: boolean; readOnly: boolean; fullControl?: boolean; commitGate?: boolean; physical: boolean; liveStreaming?: boolean; blocked: string[] };
   observer: ObserverPermissions;
   paused: boolean;
 };
-type Permissions = { paused?: boolean; observer?: ObserverPermissions; folders: StoredGrant[]; desktop: boolean; readOnly?: boolean; fullControl?: boolean; commitGate?: boolean; physical?: boolean; blocked?: string[] };
+type Permissions = { paused?: boolean; observer?: ObserverPermissions; folders: StoredGrant[]; desktop: boolean; readOnly?: boolean; fullControl?: boolean; commitGate?: boolean; physical?: boolean; liveStreaming?: boolean; blocked?: string[] };
 type SignedEnvelope = { version: 1; machine: string; generation?: number; payload: Permissions; mac: string };
 export type HostPolicyMeta = { generation: number; blocked: string[]; readOnly: boolean };
 export type HostPolicyMetaStore = {
@@ -52,6 +52,8 @@ function restrictedHostPolicy(previous: Permissions, next: Permissions): Permiss
     fullControl: !readOnly && previous.fullControl !== false && next.fullControl !== false,
     commitGate: previous.commitGate !== false || next.commitGate !== false,
     physical: !readOnly && previous.physical && next.physical,
+    liveStreaming: !readOnly && previous.fullControl === true && next.fullControl === true &&
+      previous.liveStreaming === true && next.liveStreaming === true,
     blocked: [...new Set([...(previous.blocked ?? []), ...(next.blocked ?? [])])],
     observer: { prompt: old.prompt && after.prompt, typed: old.typed && after.typed, ghost: old.ghost && after.ghost,
       endpoint: old.endpoint === after.endpoint ? old.endpoint : "" } };
@@ -416,6 +418,7 @@ export async function pinFolderBounded(
 }
 
 export interface HostPermissionsOptions {
+  onDesktopConfirmation?: (pending: boolean) => void;
   pinFolder?: (folder: string) => Promise<{ dev: string; ino: string }>;
   pinTimeoutMs?: number;
 }
@@ -552,7 +555,7 @@ export class HostPermissions {
       };
     }
     if (tombstone.scope === "desktop") {
-      return { ...loaded, paused: false, desktop: false, physical: false, observer: noObserver() };
+      return { ...loaded, paused: false, desktop: false, physical: false, liveStreaming: false, observer: noObserver() };
     }
     return restrictedHostPolicy(loaded, tombstone.permissions!);
   }
@@ -574,6 +577,7 @@ export class HostPermissions {
           paused: false,
           desktop: false,
           physical: false,
+          liveStreaming: false,
           observer: noObserver(),
         };
         writeBrokerRecord(this.tombstoneFile, JSON.stringify({ scope: "restricted", permissions: merged, at: Date.now() }));
@@ -585,7 +589,7 @@ export class HostPermissions {
     // scope === "restricted"
     let merged = restricted ?? empty();
     if (existing.exists && existing.scope === "desktop") {
-      merged = { ...merged, paused: false, desktop: false, physical: false, observer: noObserver() };
+      merged = { ...merged, paused: false, desktop: false, physical: false, liveStreaming: false, observer: noObserver() };
     } else if (existing.exists && existing.scope === "restricted" && existing.permissions) {
       merged = restrictedHostPolicy(existing.permissions, merged);
     }
@@ -741,6 +745,7 @@ export class HostPermissions {
         fullControl: false,
         commitGate: true,
         physical: false,
+        liveStreaming: false,
         observer: noObserver(),
       };
       // Fail closed in memory BEFORE disk persistence so a locked vault or I/O error never leaves capabilities enabled.
@@ -786,6 +791,8 @@ export class HostPermissions {
       fullControl: this.state.desktop === true && this.state.readOnly !== true && this.state.fullControl !== false,
       commitGate: this.state.commitGate !== false,
       physical: this.state.physical === true,
+      liveStreaming: this.state.desktop === true && this.state.readOnly !== true &&
+        this.state.fullControl === true && this.state.liveStreaming === true,
       blocked: this.state.blocked ?? [],
     };
   }
@@ -800,12 +807,14 @@ export class HostPermissions {
     let done!: () => void;
     this.pendingDesktopConfirm = new Promise<void>(resolve => { done = resolve; });
     try {
+      this.options?.onDesktopConfirmation?.(true);
       await this.invalidateDesktop();
       await this.requestConfirmation(message);
     } finally {
       this.desktopConfirming = false;
       this.pendingDesktopConfirm = null;
       done();
+      this.options?.onDesktopConfirmation?.(false);
     }
   }
   async setCapabilities(desktop?: Partial<DesktopSettings>, observer?: Partial<ObserverPermissions>, paused = this.state.paused === true) {
@@ -819,15 +828,20 @@ export class HostPermissions {
     const resuming = this.state.paused === true && !paused;
     const enabled = desktop?.enabled ?? this.state.desktop;
     if (!enabled && desktop?.physical) throw new Error("Enable Computer Use before allowing physical input.");
+    if (!enabled && desktop?.liveStreaming) throw new Error("Enable Computer Use before enabling Live Desktop streaming.");
     const { readOnly = false, blocked = [] } = { ...this.desktopPolicy, ...desktop };
+    if (readOnly && desktop?.liveStreaming) throw new Error("Turn off read-only mode before enabling Live Desktop streaming.");
     const defaultPhysical = !this.state.desktop && enabled && !readOnly ? true : this.desktopPolicy.physical;
     const physical = enabled && !readOnly && (desktop?.physical ?? defaultPhysical);
     const rawFullControl = desktop?.fullControl ?? (readOnly ? false : (!this.state.desktop && enabled ? true : this.desktopPolicy.fullControl));
     const fullControl = enabled && !readOnly && rawFullControl !== false;
     const commitGate = desktop?.commitGate ?? this.desktopPolicy.commitGate;
+    if (!fullControl && desktop?.liveStreaming) throw new Error("Live Desktop requires Full control.");
+    // A downgrade revokes Live. Returning to Full control never silently re-enables it.
+    const liveStreaming = fullControl && (desktop?.liveStreaming ?? this.desktopPolicy.liveStreaming);
     if (!Array.isArray(blocked) || blocked.length > 50 || blocked.some(item => typeof item !== "string" || !item.trim() || item.length > 120 || /[\u0000-\u001f]/.test(item))) throw new Error("Invalid blocked app list.");
     const old = this.desktopPolicy;
-    if (!this.policySavePending && paused === (this.state.paused === true) && enabled === this.state.desktop && physical === old.physical && readOnly === old.readOnly && fullControl === old.fullControl && commitGate === old.commitGate &&
+    if (!this.policySavePending && paused === (this.state.paused === true) && enabled === this.state.desktop && physical === old.physical && readOnly === old.readOnly && fullControl === old.fullControl && commitGate === old.commitGate && liveStreaming === old.liveStreaming &&
         blocked.length === old.blocked.length && blocked.every((id, i) => id === old.blocked[i]) &&
         next.prompt === previous.prompt && next.typed === previous.typed && next.ghost === previous.ghost && next.endpoint === previous.endpoint) return;
     await this.change(async () => {
@@ -851,6 +865,14 @@ export class HostPermissions {
       } else if (disablingCommitGate) {
         powers.push("Allow Full Control to send, delete, pay, or publish without pausing for confirmation.");
       }
+      if (liveStreaming && (resuming || !this.state.desktop || !old.liveStreaming)) {
+        powers.push(
+          "Allow experimental Live Desktop in Full control? Google (gemini-live-1) receives microphone audio, screenshots up to once a second, " +
+          "window titles, field values and off-screen text from apps you select each session. Only detected password fields are masked. " +
+          "Gemini can read, click and type without asking each time. Optional delegation shares tasks, screenshots and tool results with Google Gemini 4 Hydrogen. " +
+          "You choose separately whether Gemini Live can receive delegated answers. Press Esc to stop.",
+        );
+      }
       // Removing a previously blocked app always requires host confirmation even when features are currently off.
       if (removed.length) powers.push("Remove apps from the blocked list: " + removed.map(displayPath).join(", "));
       if (next.prompt && (resuming || !previous.prompt)) powers.push("Keep recent window text and redacted images in memory for prompt preparation.");
@@ -858,7 +880,7 @@ export class HostPermissions {
       if (next.ghost && (resuming || !previous.ghost)) powers.push("Read the active text field and insert completions you accept.");
       if (next.endpoint && (resuming || next.endpoint !== previous.endpoint)) powers.push("Send completion context to the local service at " + displayPath(next.endpoint));
       if (powers.length) await this.requestConfirmation(`Allow ${brandCopy().name} to use these features on this computer?\n\n` + powers.join("\n"));
-      return { ...this.state, paused, desktop: enabled, readOnly, fullControl, commitGate, physical, blocked: [...blocked], observer: next };
+      return { ...this.state, paused, desktop: enabled, readOnly, fullControl, commitGate, physical, liveStreaming, blocked: [...blocked], observer: next };
     });
   }
   async allowBrowse(root: string) {

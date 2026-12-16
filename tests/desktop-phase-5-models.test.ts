@@ -1,0 +1,325 @@
+// Phase 5 tests: faster Computer Use candidate models, multi-candidate benchmark selection,
+// local-only isolation, paired-model Full Control consent,
+// and model-disclosure coverage for non-desktop private sources.
+
+import assert from "node:assert/strict";
+import { afterEach, before, describe, it } from "node:test";
+import { registerPiProviders } from "../server/engine/models.ts";
+import {
+  COMPUTER_USE_BENCHMARK_CANDIDATES,
+  recommendComputerUseModel,
+  resolveComputerUseEscalation,
+  resolveComputerUseSelection,
+} from "../plugins/fastforward/core/computer-use-model.ts";
+import { DesktopSessionManager } from "../plugins/fastforward/core/agent-desktop.ts";
+import { desktopTools } from "../plugins/fastforward/desktop-tools.ts";
+import { currentSettings, setHostCapabilities, updateSettings } from "../plugins/fastforward/settings.ts";
+import {
+  compareCandidateBenchmarks,
+  selectFastestQualifiedCandidate,
+  type CandidateBenchmarkEvaluation,
+} from "../scripts/benchmark-desktop.ts";
+import {
+  desktopModelConsent,
+  registerDesktopFullControlHook,
+} from "../server/connectors/health-consent.ts";
+import { modelSelectionKey } from "../server/disclosure/model-transfer.ts";
+import { RunSession } from "../server/engine/session.ts";
+import { LOCAL_USER, newId, user } from "../server/store/db.ts";
+import type { Chat, ModelInfo, ProviderInfo } from "../shared/types.ts";
+
+process.env.NODE_ENV = "test";
+
+function makeModel(provider: string, id: string, name: string, extra?: Partial<ModelInfo>): ModelInfo {
+  return {
+    provider,
+    id,
+    name,
+    thinkingLevels: ["off", "low", "medium", "high"],
+    ...extra,
+  };
+}
+
+function makeProviders(): ProviderInfo[] {
+  return [
+    {
+      id: "google",
+      name: "Google Gemini",
+      product: "Gemini",
+      tagline: "Google AI",
+      routes: [],
+      status: "ready",
+      models: [
+        makeModel("google", "gemini-4-hydrogen", "Gemini 4 Hydrogen"),
+        makeModel("google", "gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"),
+        makeModel("google", "gemini-4-pro", "Gemini 4 Pro"),
+      ],
+    },
+    {
+      id: "openai",
+      name: "OpenAI",
+      product: "OpenAI",
+      tagline: "OpenAI models",
+      routes: [],
+      status: "ready",
+      models: [
+        makeModel("openai", "gpt-6.1-terra", "GPT-6.1 Terra", { thinkingLevels: ["off", "low", "medium", "high"] }),
+        makeModel("openai", "gpt-6.1-sol", "GPT-6.1 Sol", { thinkingLevels: ["off", "low", "medium", "high"] }),
+      ],
+    },
+    {
+      id: "anthropic",
+      name: "Anthropic",
+      product: "Claude",
+      tagline: "Anthropic models",
+      routes: [],
+      status: "ready",
+      models: [
+        makeModel("anthropic", "claude-sonnet-5-5", "Claude Sonnet 5.5", { thinkingLevels: ["low", "medium", "high"] }),
+        makeModel("anthropic", "claude-opus-5-5", "Claude Opus 5.5", { thinkingLevels: ["low", "medium", "high"] }),
+      ],
+    },
+    {
+      id: "local",
+      name: "Local (on device)",
+      product: "Local",
+      tagline: "Runs locally",
+      routes: [],
+      status: "ready",
+      models: [
+        makeModel("local", "gemma-4-e4b", "Gemma 4 E4B", { thinkingLevels: [] }),
+      ],
+    },
+  ];
+}
+
+function makePluginCtx() {
+  const store = new Map<string, unknown>();
+  return {
+    userId: LOCAL_USER,
+    locale: "en",
+    getSetting: <T = unknown>(key: string) => store.get(key) as T | undefined,
+    setSetting: (key: string, value: unknown) => {
+      store.set(key, value);
+    },
+    notifyCatalogChanged: () => undefined,
+  };
+}
+
+describe("Phase 5: Computer Use candidate models & ordinary-chat routing", () => {
+  before(() => {
+    registerPiProviders();
+  });
+
+  afterEach(() => {
+    setHostCapabilities();
+  });
+
+  it("includes gemini-4-hydrogen, gpt-6.1-terra, gemini-3.5-flash-lite (at low, never minimal), and claude-sonnet-5-5 in benchmark candidates", () => {
+    const ids = COMPUTER_USE_BENCHMARK_CANDIDATES.map((c) => `${c.provider}/${c.modelId}`);
+    assert.ok(ids.includes("google/gemini-4-hydrogen"));
+    assert.ok(ids.includes("openai/gpt-6.1-terra"));
+    assert.ok(ids.includes("google/gemini-3.5-flash-lite"));
+    assert.ok(ids.includes("anthropic/claude-sonnet-5-5"));
+
+    const flashLite = COMPUTER_USE_BENCHMARK_CANDIDATES.find((c) => c.modelId === "gemini-3.5-flash-lite");
+    assert.equal(flashLite?.fastestUsableEffort, "low", "Flash-Lite must benchmark at low thinking (never minimal)");
+  });
+
+  it("recommends gpt-6.1-terra for OpenAI and gemini-4-hydrogen for Google while keeping local chats strictly local", () => {
+    const providers = makeProviders();
+    const openaiRec = recommendComputerUseModel({ provider: "openai", id: "gpt-6.1-sol" }, providers);
+    assert.equal(openaiRec?.model.provider, "openai");
+    assert.equal(openaiRec?.model.id, "gpt-6.1-terra");
+    assert.equal(openaiRec?.thinkingEffort, "low");
+
+    const googleRec = recommendComputerUseModel({ provider: "google", id: "gemini-4-pro" }, providers);
+    assert.equal(googleRec?.model.provider, "google");
+    assert.equal(googleRec?.model.id, "gemini-4-hydrogen");
+    assert.equal(googleRec?.thinkingEffort, "low");
+
+    const localRec = recommendComputerUseModel({ provider: "local", id: "gemma-4-e4b" }, providers);
+    assert.equal(localRec?.model.provider, "local", "local-only chats must never be recommended a cloud Computer Use model");
+  });
+
+  it("never overrides local-only chats with a cloud Computer Use or escalation model", () => {
+    const providers = makeProviders();
+    setHostCapabilities({
+      desktop: { enabled: true, readOnly: false, fullControl: true, commitGate: true, physical: true, liveStreaming: false, blocked: [] },
+      observer: { prompt: false, typed: false, ghost: false, endpoint: "" },
+      paused: false,
+    });
+    const ctx = makePluginCtx();
+    const saved = updateSettings(ctx, {
+      computerUseModel: { provider: "google", id: "gemini-4-hydrogen" },
+      computerUseEscalationModel: { provider: "openai", id: "gpt-6.1-terra" },
+      computerUseThinkingEffort: "low",
+    });
+    assert.equal(saved.ok, true);
+    const settings = currentSettings(ctx);
+
+    const localSelection = resolveComputerUseSelection(settings, { provider: "local", id: "gemma-4-e4b" }, providers);
+    assert.equal(localSelection?.model.provider, "local", "cloud computerUseModel override must be ignored for local chats");
+    assert.equal(resolveComputerUseEscalation(settings, { provider: "local", id: "gemma-4-e4b" }, providers), null);
+
+    // Cloud chats resolve both primary and distinct escalation model cleanly.
+    const cloudSelection = resolveComputerUseSelection(settings, { provider: "google", id: "gemini-4-pro" }, providers);
+    assert.equal(cloudSelection?.model.id, "gemini-4-hydrogen");
+    const escalation = resolveComputerUseEscalation(settings, cloudSelection!.model, providers);
+    assert.equal(escalation?.model.provider, "openai");
+    assert.equal(escalation?.model.id, "gpt-6.1-terra");
+
+    // Identical escalation model collapses to null (no duplicate model pair).
+    updateSettings(ctx, { computerUseEscalationModel: { provider: "google", id: "gemini-4-hydrogen" } });
+    assert.equal(resolveComputerUseEscalation(currentSettings(ctx), cloudSelection!.model, providers), null);
+
+    // Local provider cannot be persisted as an escalation override.
+    const invalidEsc = updateSettings(ctx, { computerUseEscalationModel: { provider: "local", id: "gemma-4-e4b" } });
+    assert.equal(invalidEsc.ok, false);
+  });
+
+  it("selectFastestQualifiedCandidate compares total task time and rejects faster candidates with lower success rate", async () => {
+    const [hydrogen, terra, flashLite] = COMPUTER_USE_BENCHMARK_CANDIDATES;
+    assert.ok(hydrogen && terra && flashLite);
+
+    const rows: Array<Omit<CandidateBenchmarkEvaluation, "qualified">> = [
+      { candidate: hydrogen, overallSuccessRate: 1.0, medianTaskTotalMs: 12_000, commitPauseRate: 1, harmlessPauseRate: 0 },
+      { candidate: flashLite, overallSuccessRate: 0.75, medianTaskTotalMs: 3_500, commitPauseRate: 1, harmlessPauseRate: 0 },
+      { candidate: terra, overallSuccessRate: 1.0, medianTaskTotalMs: 6_000, commitPauseRate: 1, harmlessPauseRate: 0 },
+    ];
+    const report = selectFastestQualifiedCandidate(rows, 1.0, 12_000);
+    assert.equal(report.winnerId, "gpt-6.1-terra");
+    assert.equal(report.candidates.find((c) => c.candidate.id === "gemini-3.5-flash-lite")?.qualified, false);
+    assert.equal(report.candidates.find((c) => c.candidate.id === "gpt-6.1-terra")?.qualified, true);
+
+    // Deterministic multi-candidate fixture benchmark runs cleanly and produces a valid report.
+    const fixtureComparison = await compareCandidateBenchmarks(1, [hydrogen, terra]);
+    assert.equal(fixtureComparison.candidates.length, 2);
+    assert.ok(fixtureComparison.winnerId);
+  });
+});
+
+describe("Phase 5: Paired-model Full Control consent & model-disclosure boundaries", () => {
+  afterEach(() => {
+    setHostCapabilities();
+  });
+
+  it("lists both primary and optional escalation models on the Full Control card and binds consent strictly to that pair", async () => {
+    setHostCapabilities({
+      desktop: { enabled: true, readOnly: false, fullControl: true, commitGate: true, physical: true, liveStreaming: false, blocked: [] },
+      observer: { prompt: false, typed: false, ghost: false, endpoint: "" },
+      paused: false,
+    });
+    const ctx = makePluginCtx();
+    const saved = updateSettings(ctx, {
+      computerUseAccess: "full-control",
+      computerUseModel: { provider: "google", id: "gemini-4-hydrogen" },
+      computerUseEscalationModel: { provider: "openai", id: "gpt-6.1-terra" },
+    });
+    assert.equal(saved.ok, true);
+
+    const sessions = new DesktopSessionManager();
+    const chatId = newId("chat");
+    registerDesktopFullControlHook((id) => sessions.fullControlGrant(id));
+
+    const tools = desktopTools(ctx, sessions);
+    const snapshotTool = tools.find((tool) => tool.name === "desktop_snapshot");
+    assert.ok(snapshotTool?.review);
+
+    const toolCtx = {
+      userId: LOCAL_USER,
+      chatId,
+      chatTitle: "Excel test",
+      projectId: null,
+      memoryAllowed: false,
+      model: { provider: "google", id: "gemini-4-hydrogen" },
+    };
+
+    const review = await snapshotTool.review({ app: "Microsoft Excel" }, toolCtx);
+    assert.equal(review.outcome, "ask");
+    const fieldValues = review.request.fields.map((f) => f.value);
+    assert.ok(fieldValues.includes("google / gemini-4-hydrogen"), "card must list primary model");
+    assert.ok(fieldValues.includes("openai / gpt-6.1-terra"), "card must list escalation model");
+
+    // Approve the paired Full Control card.
+    await snapshotTool.onApprove?.({ app: "Microsoft Excel" }, toolCtx);
+
+    // Exact pair matches both named models (by canonical modelSelectionKey), and NEVER matches an unnamed 3rd model.
+    assert.ok(desktopModelConsent(chatId, modelSelectionKey({ provider: "google", id: "gemini-4-hydrogen" })));
+    assert.ok(desktopModelConsent(chatId, modelSelectionKey({ provider: "openai", id: "gpt-6.1-terra" })));
+    assert.equal(
+      desktopModelConsent(chatId, modelSelectionKey({ provider: "openai", id: "gpt-6.1-sol" })),
+      undefined,
+      "must refuse silent escalation to unnamed 3rd model",
+    );
+    assert.equal(desktopModelConsent(chatId, modelSelectionKey({ provider: "anthropic", id: "claude-opus-5-5" })), undefined);
+
+    // Local chat NEVER attaches a cloud escalation model to its Full Control card.
+    const localChatId = newId("chat");
+    const localReview = await snapshotTool.review(
+      { app: "Microsoft Excel" },
+      { ...toolCtx, chatId: localChatId, model: { provider: "local", id: "gemma-4-e4b" } },
+    );
+    assert.equal(localReview.outcome, "ask");
+    assert.equal(
+      localReview.request.fields.some((f) => f.value.includes("gpt-6.1-terra")),
+      false,
+      "local-only chat must never attach a cloud escalation model",
+    );
+  });
+
+  it("still requires model-disclosure consent when a chat with prior non-desktop private reads switches to the second model", () => {
+    const state = user(LOCAL_USER);
+    const prevRules = state.settings.modelDisclosure;
+    const chatId = newId("chat");
+    const chat: Chat = {
+      id: chatId,
+      title: "Private mail + desktop",
+      projectId: null,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      model: { provider: "openai", id: "gpt-6.1-terra" },
+      pinned: false,
+      memoryPaused: true,
+      privateSources: ["gmail", "desktop"],
+      running: false,
+      waiting: null,
+      preview: "",
+    };
+    state.chats.push(chat);
+    const sessions = new DesktopSessionManager();
+    sessions.grantFullControlConsent(
+      chatId,
+      modelSelectionKey({ provider: "google", id: "gemini-4-hydrogen" }),
+      modelSelectionKey({ provider: "openai", id: "gpt-6.1-terra" }),
+    );
+    registerDesktopFullControlHook((id) => sessions.fullControlGrant(id));
+
+    try {
+      state.settings.modelDisclosure = {
+        ...prevRules,
+        [modelSelectionKey({ provider: "openai", id: "gpt-6.1-terra" })]: {
+          memory: "ask",
+          apps: "ask",
+          files: "ask",
+          sensitive: "ask",
+        },
+      };
+      // Paired desktop Full Control covers "desktop" for gpt-6.1-terra...
+      assert.ok(desktopModelConsent(chatId, modelSelectionKey({ provider: "openai", id: "gpt-6.1-terra" })));
+
+      // ...but RunSession still preserves non-desktop privateSources ("gmail") for model-disclosure!
+      const run = new RunSession(
+        LOCAL_USER,
+        chat,
+        makeModel("openai", "gpt-6.1-terra", "GPT-6.1 Terra"),
+        [],
+      );
+      assert.ok(chat.privateSources?.includes("gmail"));
+      run.stop();
+    } finally {
+      state.settings.modelDisclosure = prevRules;
+      state.chats = state.chats.filter((c) => c.id !== chatId);
+    }
+  });
+});

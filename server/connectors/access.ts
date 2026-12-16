@@ -350,6 +350,7 @@ export interface Judged extends PlannedCall {
 }
 
 export interface JudgeOptions {
+  liveDelegation?: boolean;
   /** Addresses the person typed in their own message this turn. Skips only the connector/MCP unprompted-URL check; private-context disclosure and built-in `web_fetch` review still apply. */
   userPromptUrls?: readonly string[];
   userRequestText?: string;
@@ -716,7 +717,7 @@ export function judge(userId: string, calls: PlannedCall[], opts: JudgeOptions =
     // Only VERIFIED_SEARCH_READS reach here (kind === null). Review any unprompted address, connector mention, or private context unless trusted.
     if (webCheck.mentionWarning) return { ...base, verdict: "ask", outbound: true };
     const trustedDisclosure = entry.disclosurePolicy === "trust";
-    if (!trustedDisclosure && addressesNeedReview(call.args, opts)) return { ...base, verdict: "ask", outbound: true };
+    if ((opts.liveDelegation || !trustedDisclosure) && addressesNeedReview(call.args, opts)) return { ...base, verdict: "ask", outbound: true };
     const carriesPrivateData = seen.some((source) => otherAppIdFromSource(source) !== entry.id);
     if (!trustedDisclosure && carriesPrivateData) return { ...base, verdict: "ask", outbound: true };
     return { ...base, verdict: "allow", inspectRead: !trustedDisclosure && reviewsSearchText("other:" + entry.id, call.args, opts.userRequestText) };

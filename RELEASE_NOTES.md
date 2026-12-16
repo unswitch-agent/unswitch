@@ -1,5 +1,13 @@
 # Release Notes
 
+## Unreleased
+
+- **Live Desktop in Chrome** keeps verified tab references valid during background refreshes. Live shows the latest action or failure. When you stop, expand **Live Desktop activity** in chat to review the steps and see whether Gemini attempted a switch. Recent voice transcripts stay in the initiating tab.
+
+- **Experimental Live Desktop on macOS** is a separate, opt-in way to use voice and screen sharing. Each session names the apps Google Gemini Live 1 can see and control. A native indicator stays visible outside the browser. Press **Esc** to stop. Only the initiating tab on your Mac can keep the session running.
+- **Live permissions** cover routine actions in the selected apps. Detected sends, deletions, payments and publishing require individual confirmation. The ordinary Computer Use auto-approve checkbox does not apply. [Review what Google receives and what the checks can miss.](docs/memory-and-voice.md#live-desktop)
+- **Live model routing** is automatic. Optional delegation uses Google Gemini 4 Hydrogen. Sharing delegated answers with Gemini Live requires a separate choice. Both permissions start off and expire with the session. Ordinary chats keep their model without a desktop recommendation banner.
+
 ## v0.1.6
 
 - **Faster Computer Use & broker commit gate** adds a broker-owned macOS input helper (`unswitch-input`) under its own offline, zero-write Seatbelt profile, up to 25-action single-window non-commit batches (`desktop_act_batch`) with live per-step verification, single-action redacted post-action screenshots, exact `CGWindowID` redaction disambiguation for multi-window apps, and a default-on broker commit gate that pauses before sending, deleting, paying, or publishing.

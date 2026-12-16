@@ -29,6 +29,7 @@ import { isConnectorRequest, PreparedConnectorRequests } from "./connector-reque
 import { DesktopAuthority } from "./desktop-authority.ts";
 import { DirectAccounts } from "./direct-accounts.ts";
 import { assertSafeICloudUrl } from "./direct-caldav-transport.ts";
+import { GeminiLiveManager, type GeminiLiveTimingOptions, type GeminiLiveWsFactory } from "./gemini-live.ts";
 import {
   confirmOnHostPrompt,
   HOST_POLICY_META_KEY,
@@ -43,6 +44,7 @@ import { authorizeProviderSend, ProviderCheckChannel, withProviderAuthority } fr
 import { ProviderProxies } from "./provider-proxies.ts";
 import { dispatchBrowserRpc } from "./rpc/browser.ts";
 import { dispatchDesktopAndPermissionsRpc } from "./rpc/desktop.ts";
+import { dispatchGeminiLiveRpc } from "./rpc/gemini-live.ts";
 import { BrokerLlmHandlers } from "./rpc/llm.ts";
 import { BrokerSignedActionGate } from "./rpc/signed-actions.ts";
 import { dispatchVaultAndConnectorsRpc } from "./rpc/vault-and-connectors.ts";
@@ -97,6 +99,9 @@ export interface BrokerServerOptions {
   winHostBridge?: WinHostBridge;
   /** Test-only (NODE_ENV=test): hooks for BrowserAuthority unit/E2E tests. */
   browserHooks?: BrowserAuthorityTestHooks;
+  /** Test-only (NODE_ENV=test): WebSocket factory and timing overrides for GeminiLiveManager tests. */
+  geminiLiveWsFactory?: GeminiLiveWsFactory;
+  geminiLiveTiming?: GeminiLiveTimingOptions;
 }
 
 export class BrokerServer {
@@ -131,6 +136,7 @@ export class BrokerServer {
   private readonly webPolicy: BrokerWebPolicyOwner;
   private readonly signedActions: BrokerSignedActionGate;
   private readonly llmHandlers: BrokerLlmHandlers;
+  private readonly geminiLive: GeminiLiveManager;
 
   private channels = new Set<Duplex>();
   private activeProviderRequests = 0;
@@ -157,19 +163,12 @@ export class BrokerServer {
 
   constructor(opts: BrokerServerOptions) {
     if (process.env.NODE_ENV !== "test") {
-      if (
-        opts.vault !== undefined ||
-        opts.spawnPolicy !== undefined ||
-        opts.confirmHostPermission !== undefined ||
-        opts.elevenLabsBaseUrl !== undefined ||
-        opts.providerFetch !== undefined ||
-        opts.updateFetch !== undefined ||
-        opts.allowUnsignedMcpForTest !== undefined ||
-        opts.classifyDisclosureForTest !== undefined ||
-        opts.localLlmTestServer !== undefined ||
-        opts.lanProxyConfig !== undefined ||
-        opts.browserHooks !== undefined
-      ) {
+      const testOnly = [
+        opts.vault, opts.spawnPolicy, opts.confirmHostPermission, opts.elevenLabsBaseUrl, opts.providerFetch,
+        opts.updateFetch, opts.allowUnsignedMcpForTest, opts.classifyDisclosureForTest, opts.localLlmTestServer,
+        opts.lanProxyConfig, opts.browserHooks, opts.geminiLiveWsFactory, opts.geminiLiveTiming,
+      ];
+      if (testOnly.some((v) => v !== undefined)) {
         throw new Error("BrokerServer test-only options are available only when NODE_ENV is test.");
       }
       if (!opts.isolation) {
@@ -243,6 +242,7 @@ export class BrokerServer {
       bridge.setEventListener((evt) => {
         this.spawner.desktopEscape.observe(bridge, evt);
         if (evt.event === "hardware_escape") {
+          this.geminiLive?.stopAll("hardware_escape");
           this.desktopAuthority.eraseObservationScopes();
           if (this.winHostBridge?.connected) {
             void this.winHostBridge.setWindowOpacity(1.0).catch(() => undefined);
@@ -284,7 +284,7 @@ export class BrokerServer {
     }
     this.hostPermissions = new HostPermissions(
       path.join(this.dataDir, "broker-private"),
-      () => this.spawner.stopFileWorkersAndDesktop(),
+      () => { this.geminiLive?.stopAll("permissions_changed"); return this.spawner.stopFileWorkersAndDesktop(); },
       opts.confirmHostPermission,
       () => this.spawner.stopObservers(),
       (data) => this.vault.hmacForPurpose("host-permissions", data),
@@ -294,10 +294,17 @@ export class BrokerServer {
         read: () => (this.vault.locked ? undefined : this.vault.readBlob<HostPolicyMeta>(HOST_POLICY_META_KEY)),
         write: (meta) => this.vault.commitPolicyBlobs({ [HOST_POLICY_META_KEY]: meta }, { [HOST_POLICY_META_KEY]: meta }),
       },
-      process.env.NODE_ENV === "test" && (opts.hostPinFolder || opts.hostPinTimeoutMs !== undefined)
-        ? { pinFolder: opts.hostPinFolder, pinTimeoutMs: opts.hostPinTimeoutMs }
-        : undefined,
+      {
+        onDesktopConfirmation: (pending) => this.geminiLive.setHostConfirming(pending),
+        ...(process.env.NODE_ENV === "test" ? { pinFolder: opts.hostPinFolder, pinTimeoutMs: opts.hostPinTimeoutMs } : {}),
+      },
     );
+    this.geminiLive = new GeminiLiveManager({
+      vault: this.vault,
+      hostPermissions: this.hostPermissions,
+      wsFactory: opts.geminiLiveWsFactory,
+      timing: opts.geminiLiveTiming,
+    });
     // Never adopt or erase top-level vault copies. Their ownership and
     // relationship to any encrypted profile cannot be established here.
     this.desktopAuthority = new DesktopAuthority(
@@ -324,10 +331,10 @@ export class BrokerServer {
       },
       this.winHostBridge,
       () => this.desktopEscapeReady(),
+      undefined,
+      undefined,
+      (chatId) => this.geminiLive.desktopScope(chatId),
     );
-    if ((opts.providerFetch !== undefined || opts.elevenLabsBaseUrl !== undefined || opts.updateFetch !== undefined) && process.env.NODE_ENV !== "test") {
-      throw new Error("BrokerServer test overrides are available only when NODE_ENV is test.");
-    }
     const fixtureFetch: typeof fetch | undefined =
       opts.providerFetch &&
       (async (input, init) => {
@@ -373,6 +380,7 @@ export class BrokerServer {
     });
     this.browserAuthority = new BrowserAuthority(this.dataDir, this.webPolicy, this.vault, opts.browserHooks);
     this.signedActions = new BrokerSignedActionGate({
+      liveOwnerTimeoutMs: opts.geminiLiveTiming?.ownerTimeoutMs,
       uber: this.uber,
       browser: this.browserAuthority,
       vault: this.vault,
@@ -424,8 +432,8 @@ export class BrokerServer {
     return this.sessions.mintPairingToken(ttlMs);
   }
 
-  notifyShutdown(): void {
-    const encoded = encodeJsonLine({ type: "shutdown" });
+  private broadcast(frame: BrokerFrame): void {
+    const encoded = encodeJsonLine(frame);
     for (const ch of this.channels) {
       if (!ch.destroyed) {
         try {
@@ -435,32 +443,18 @@ export class BrokerServer {
         }
       }
     }
+  }
+
+  notifyShutdown(): void {
+    this.broadcast({ type: "shutdown" });
   }
 
   notifyHostEvent(event: "fastforward_hotkey" | "hardware_escape" | "observation_activity", payload?: Record<string, unknown>): void {
-    const encoded = encodeJsonLine({ type: "host_event", event, ...(payload ? { payload } : {}) });
-    for (const ch of this.channels) {
-      if (!ch.destroyed) {
-        try {
-          ch.write(encoded);
-        } catch {
-          // Channel already closing.
-        }
-      }
-    }
+    this.broadcast({ type: "host_event", event, ...(payload ? { payload } : {}) });
   }
 
   notifyLanProxyConfig(config: TailscaleProxyConfig | null): void {
-    const encoded = encodeJsonLine({ type: "lan_proxy_config", config });
-    for (const ch of this.channels) {
-      if (!ch.destroyed) {
-        try {
-          ch.write(encoded);
-        } catch {
-          // Channel already closing.
-        }
-      }
-    }
+    this.broadcast({ type: "lan_proxy_config", config });
   }
 
   isWebPolicyReady(): boolean {
@@ -480,6 +474,7 @@ export class BrokerServer {
       this.winHostBridge.close();
     }
     this.downloads.stop();
+    this.geminiLive.stopAll("broker_stopped");
     this.reviewer.close();
     await this.browserAuthority.shutdown();
     await this.localLlm.shutdown();
@@ -595,6 +590,7 @@ export class BrokerServer {
       void transfers.closeAll();
       this.spawner.cleanupOwned(ownedChildren);
       if (this.channels.size === 0) {
+        this.geminiLive.stopAll("channel_closed");
         if (this.winHostBridge?.connected) {
           void this.winHostBridge.setWindowOpacity(1.0).catch(() => undefined);
         }
@@ -652,6 +648,9 @@ export class BrokerServer {
     const llmHandled = await this.llmHandlers.dispatch(reqId, method, params, ctx.emitEvent, ctx.abort.signal);
     if (llmHandled.handled) return llmHandled.result;
 
+    const liveHandled = await dispatchGeminiLiveRpc(this.geminiLive, this.signedActions.liveOwners, ctx.channel, method, params, ctx.emitEvent, ctx.abort.signal);
+    if (liveHandled.handled) return liveHandled.result;
+
     const vcHandled = await dispatchVaultAndConnectorsRpc(method, params, ctx, {
       dataDir: this.dataDir,
       vault: this.vault,
@@ -679,17 +678,9 @@ export class BrokerServer {
         if (this.tailscale) await this.tailscale.waitForInitialBoot(1_500);
         return this.activeLanProxyConfig();
       case "tailscale.status":
-        return this.tailscale
-          ? await this.tailscale.status()
-          : {
-              ready: false,
-              code: "not_installed",
-              actionUrl: "https://tailscale.com/download",
-              error: "Install Tailscale on this computer and sign in to generate remote pairing links.",
-            };
       case "tailscale.prepare":
         return this.tailscale
-          ? await this.tailscale.prepare()
+          ? await (method === "tailscale.status" ? this.tailscale.status() : this.tailscale.prepare())
           : {
               ready: false,
               code: "not_installed",

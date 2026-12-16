@@ -7,6 +7,7 @@ import type {
   Connection,
   CustomMcpServer,
   FolderGrant,
+  LiveDesktopStreamEvent,
   Memory,
   MemoryGraph,
   MemorySearchStatus,
@@ -25,6 +26,8 @@ import type {
   SignInState,
 } from "@shared/types";
 import { api, invalidateListenerProof, isUnauthorizedError } from "./api";
+import { replaceLiveOwner } from "./live-owner";
+import { clearLiveTranscripts, receiveLiveTranscript } from "./live-transcripts";
 import { dispatchPluginEvent } from "./pluginEvents";
 import { resetBrowserData } from "./storage";
 
@@ -86,6 +89,15 @@ function upsertPart(parts: Part[] | undefined, part: Part): Part[] {
 type Setter = (partial: Partial<EventSlice> | ((state: EventSlice) => Partial<EventSlice>)) => void;
 type Getter = () => EventSlice;
 
+const liveDesktopListeners = new Set<(event: LiveDesktopStreamEvent) => void>();
+
+export function subscribeLiveDesktopEvent(listener: (event: LiveDesktopStreamEvent) => void): () => void {
+  liveDesktopListeners.add(listener);
+  return () => {
+    liveDesktopListeners.delete(listener);
+  };
+}
+
 let messageEventSeq = 0;
 const chatEventSeq = new Map<string, number>();
 let localResetInFlight = false;
@@ -100,6 +112,7 @@ export function beginLocalReset(): void {
 export function finishLocalReset(installId?: string): void {
   localResetInFlight = false;
   if (installId) {
+    clearLiveTranscripts();
     resetBrowserData(installId);
     handledResetInstallId = installId;
   }
@@ -126,8 +139,10 @@ export function getChatEventSeq(chatId: string): number {
 export function applyServerEvent(event: ServerEvent, set: Setter, get: Getter): void {
   switch (event.type) {
     case "hello":
+      replaceLiveOwner(event.liveOwner);
       return;
     case "reset":
+      clearLiveTranscripts();
       if (isLocalResetHandled(event.installId)) return;
       // The server keeps the requesting browser's session alive while revoking all other browsers;
       // preserve this origin's request key so the reload does not lock out the browser that asked.
@@ -224,6 +239,16 @@ export function applyServerEvent(event: ServerEvent, set: Setter, get: Getter): 
     case "plugin.event":
       dispatchPluginEvent(event.pluginId, event.event, event.payload);
       return;
+    case "live.desktop":
+      receiveLiveTranscript(event.event);
+      for (const listener of liveDesktopListeners) {
+        try {
+          listener(event.event);
+        } catch {
+          // Never let a subscriber break SSE event dispatch.
+        }
+      }
+      return;
     case "notes.changed":
       set((s) => ({ notesVersion: s.notesVersion + 1 }));
       return;
@@ -250,6 +275,7 @@ function clearReconnectTimer(): void {
 
 /** Immediately tears down the live SSE stream, pending reconnect timers, and lifecycle listeners (e.g. on logout/lock). */
 export function disconnectEvents(): void {
+  replaceLiveOwner();
   ++connectAttempt;
   chatEventSeq.clear();
   clearReconnectTimer();
@@ -312,6 +338,7 @@ function withEventSlot(signal: AbortSignal, start: () => void, suspend: () => vo
 /** Opens and maintains the `/api/events` SSE stream with automatic reconnect & resync. */
 export function connectEvents(opts: EventOptions): void {
   if (opts.get().status === "locked") return;
+  replaceLiveOwner();
   clearReconnectTimer();
   pageLifecycle?.abort();
   pageLifecycle = new AbortController();
@@ -319,6 +346,7 @@ export function connectEvents(opts: EventOptions): void {
   const lease = new AbortController();
   signal.addEventListener("abort", () => lease.abort(), { once: true });
   const suspend = () => {
+    replaceLiveOwner();
     ++connectAttempt;
     clearReconnectTimer();
     activeSource?.close();
@@ -383,6 +411,7 @@ function openStream(opts: EventOptions, ticket: string, attempt: number): void {
 
   source.onerror = () => {
     if (activeSource !== source || attempt !== connectAttempt || opts.get().status === "locked") return;
+    replaceLiveOwner();
     invalidateListenerProof();
     if (opts.get().status === "ready") opts.set({ status: "offline" });
     // The ticket in this stream's address is spent, so the browser's own retry would be refused.

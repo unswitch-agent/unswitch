@@ -10,6 +10,8 @@ import { cookieOf } from "../../server/security/gate.ts";
 import { reviewJson } from "../../shared/review-json.ts";
 import { createHash } from "node:crypto";
 import type { ApprovalPart, ApprovalPreview } from "../../shared/types.ts";
+import { getDesktopTimings, summarizeDesktopTimings } from "../../server/desktop/telemetry.ts";
+import type { ComputerUseTimingReport } from "./types.ts";
 import type { Exposure } from "../../shared/disclosure.ts";
 import { applyDisclosureReview } from "../../server/disclosure/policy.ts";
 import { invalidatePendingSends } from "../../server/security/permission-revision.ts";
@@ -32,6 +34,9 @@ import { resolveComputerUseSelection } from "./core/computer-use-model.ts";
 import { DesktopObservationSession, type FallbackEpisodeFailure } from "./core/desktop-observer.ts";
 import { extractEpisodeKeyframes, formatEpisodePrompt, type Episode, type EpisodeKeyframe } from "./core/episode.ts";
 import { isBlockedAppName, isBlockedBundleId, isUnswitchWindowTitle, shapeOf } from "../../server/desktop/guardrails.ts";
+import { liveDesktopController, registerLiveDesktopRuntimeHooks } from "../../server/desktop/live-stream.ts";
+import { createFastForwardLiveDesktopHooks } from "./live-desktop-hooks.ts";
+import { LiveDesktopIndicator } from "./live-desktop-indicator.ts";
 import { INTENT_SYSTEM_PROMPT, parseIntentGuess, verifyIntentGrounding } from "./core/intent.ts";
 import { createFastForwardProposal, type FastForwardProposal } from "./core/prompt-builder.ts";
 import { FASTFORWARD_MANIFEST, fastForwardInstructions } from "./manifest.ts";
@@ -74,10 +79,14 @@ let cueRevision = 0;
  * Keeps the Unswitch browser window out of the way during Computer Use:
  * - Windows & Linux (Hyprland / Sway / X11): dims the window to 50% opacity via the Vault Broker.
  * - macOS: minimizes the window via Accessibility (since SIP/WindowServer blocks cross-process alpha).
- * Always restores immediately when done, paused, cancelled (Esc), or while an approval/connect prompt is open.
+ * Always restores immediately when done, paused, cancelled (Esc), during Live Desktop streaming, or while an approval/connect prompt is open.
  */
 function syncComputerUseWindowVisibility(opts: { forceRestore?: boolean; bringToFront?: boolean } = {}): void {
-  const shouldHideOrDim = computerUseCueActive && chatsWaitingForPrompt.size === 0 && !opts.forceRestore;
+  const shouldHideOrDim =
+    computerUseCueActive &&
+    chatsWaitingForPrompt.size === 0 &&
+    !liveIndicator.active &&
+    !opts.forceRestore;
   const platform = detectHostPlatform();
   if (shouldHideOrDim && !computerUseWindowModified) {
     computerUseWindowModified = true;
@@ -155,6 +164,8 @@ function publishComputerUseCue(active: boolean, label: string): void {
   const isWinBroker = detectHostPlatform() === "win32" && isBrokerActive();
   computerUseCueActive = active;
   syncComputerUseWindowVisibility();
+  // Live keeps the same warning visible through reads, clicks, quiet periods and local approvals.
+  if (liveIndicator.active) return;
   const cuePromise = isWinBroker
     ? setWinOverlayState({ active, style: "computerUse", label, keyText: "Esc", hintText: escHint })
     : observerBridge.setComputerUseOverlay({ active, label, escHint });
@@ -209,6 +220,36 @@ registerDesktopFullControlHook((chatId) => {
   const s = currentSettings(localContext());
   return s.computerUseEnabled && !s.paused && s.computerUseAccess === "full-control" ? desktopSessions.fullControlGrant(chatId) : undefined;
 });
+const liveIndicator = new LiveDesktopIndicator({
+  locale: () => user(LOCAL_USER).settings.locale,
+  show: (cue) => observerBridge.setComputerUseOverlay(cue),
+  restore: () => {
+    const state = desktopSessions.activeState;
+    publishComputerUseCue(state.active, state.label);
+  },
+  lost: (chatId) => { void liveDesktopController.stop(chatId, "indicator_lost"); },
+});
+registerLiveDesktopRuntimeHooks(
+  createFastForwardLiveDesktopHooks({
+    sessions: desktopSessions,
+    // Only the macOS helper currently verifies both Live captures and the persistent indicator.
+    pluginEnabled: () => detectHostPlatform() === "darwin" && pluginEnabled(LOCAL_USER),
+    localContext,
+    indicator: liveIndicator,
+    onSessionActiveChange: (_chatId, active) => {
+      syncComputerUseWindowVisibility({ forceRestore: active });
+    },
+    onApprovalWaiting: (chatId, waiting) => {
+      if (waiting) {
+        chatsWaitingForPrompt.add(chatId);
+        syncComputerUseWindowVisibility({ bringToFront: true });
+      } else {
+        chatsWaitingForPrompt.delete(chatId);
+        syncComputerUseWindowVisibility();
+      }
+    },
+  }),
+);
 // A fresh, private tab nonce and the authenticated session bind both review and delivery.
 function reviewOwner(cookie: string, body: Record<string, unknown> | null): string | undefined {
   if (!cookie || typeof body?.tab !== "string" || !/^[a-f0-9-]{36}$/.test(body.tab) ||
@@ -598,6 +639,7 @@ async function inferFastForward(
 }
 
 function stopDesktopRuns(source: "escape" | "listener-lost") {
+  void liveDesktopController.stopAll(source);
   const activeChats = desktopSessions.activeChatIds();
   desktopSessions.forgetSessionActionConsent();
   let stopped = 0;
@@ -839,7 +881,7 @@ function idleNativePermissions(): NativePermissions {
 }
 
 type CapabilityChange = { desktop?: Partial<DesktopSettings>; observer?: Partial<ObserverPermissions>; paused?: boolean };
-const disableCapabilities: CapabilityChange = { desktop: { enabled: false, physical: false }, observer: { prompt: false, ghost: false }, paused: false };
+const disableCapabilities: CapabilityChange = { desktop: { enabled: false, physical: false, liveStreaming: false }, observer: { prompt: false, ghost: false }, paused: false };
 
 let permissionUpdate = Promise.resolve();
 function syncCapabilities(change: CapabilityChange = {}, requireEnabled = false) {
@@ -857,6 +899,7 @@ function capabilityChange(patch: Partial<FastForwardSettings>, next: FastForward
   if (typeof patch.computerUseEnabled === "boolean") desktop.enabled = next.computerUseEnabled;
   if (typeof patch.allowPhysicalInput === "boolean") desktop.physical = next.allowPhysicalInput;
   if (typeof patch.fullControlCommitGate === "boolean") desktop.commitGate = next.fullControlCommitGate;
+  if (typeof patch.liveStreamingEnabled === "boolean") desktop.liveStreaming = next.liveStreamingEnabled;
   if (patch.extraBlockedBundleIds !== undefined) desktop.blocked = next.extraBlockedBundleIds;
   if (patch.computerUseAccess !== undefined || patch.computerUseEnabled === true) {
     desktop.readOnly = next.computerUseAccess === "read-only";
@@ -974,6 +1017,15 @@ export const fastForwardPlugin: BuiltInHarnessPlugin = {
       return c.json(await buildStatus(ctx));
     });
 
+    // Durations and tool names only, kept in memory until Unswitch restarts.
+    router.get("/timings", (c) => {
+      const report: ComputerUseTimingReport = {
+        summary: summarizeDesktopTimings(),
+        steps: getDesktopTimings().map(({ ts, tool, outcome, durations }) => ({ ts, tool, outcome, durations })),
+      };
+      return c.json(report);
+    });
+
     router.post("/settings", async (c) => {
       const ctx = runtime.contextFor(LOCAL_USER);
       const patch = await optionalJsonObject(c);
@@ -1006,6 +1058,9 @@ export const fastForwardPlugin: BuiltInHarnessPlugin = {
       wireBridgeHandlers(() => runtime.contextFor(LOCAL_USER));
       await observerBridge.sync(pluginEnabled(LOCAL_USER), updated.settings);
       syncWinHotkey(pluginEnabled(LOCAL_USER), updated.settings);
+      if (!updated.settings.computerUseEnabled || updated.settings.paused || !updated.settings.liveStreamingEnabled || updated.settings.computerUseAccess !== "full-control") {
+        await liveDesktopController.stopAll("settings_changed");
+      }
       if (!updated.settings.computerUseEnabled || updated.settings.paused) {
         await desktopSessions.endAll();
         restoreComputerUseWindow();
@@ -1193,6 +1248,7 @@ export const fastForwardPlugin: BuiltInHarnessPlugin = {
 
     router.post("/abort", async (c) => {
       recentError = null;
+      await liveDesktopController.stopAll("abort");
       await desktopObserver.cancel();
       stopInference("Prompt preparation stopped.");
       const stopped = stopAllRuns(LOCAL_USER);
@@ -1213,7 +1269,9 @@ export const fastForwardPlugin: BuiltInHarnessPlugin = {
     await refreshDesktopLocation();
     if (enabled) {
       wireBridgeHandlers(localContext);
-      syncWinHotkey(true, currentSettings(localContext()));
+      const settings = currentSettings(localContext());
+      await observerBridge.sync(true, settings).catch(() => undefined);
+      syncWinHotkey(true, settings);
     }
   },
   onStart: async (ctx) => {
@@ -1236,6 +1294,7 @@ export const fastForwardPlugin: BuiltInHarnessPlugin = {
       // Revoke broker host capabilities FIRST so a cleanup error never leaves desktop powers active while disabled.
       let revokeErr: unknown;
       try {
+        await liveDesktopController.stopAll("plugin_disabled");
         setHostCapabilities(await getBrokerClient().call<HostCapabilities>("permissions.revokeDesktop", {}));
       } catch (err) {
         revokeErr = err;
@@ -1304,6 +1363,7 @@ export const fastForwardPlugin: BuiltInHarnessPlugin = {
   },
 
   onChatDeleted: async (chatId) => {
+    await liveDesktopController.stop(chatId, "chat_deleted");
     chatsWaitingForPrompt.delete(chatId);
     desktopSessions.forgetReadConsent(chatId);
     desktopSessions.forgetFullControlConsent(chatId);
@@ -1315,6 +1375,7 @@ export const fastForwardPlugin: BuiltInHarnessPlugin = {
   onReset: async () => {
     lastSetupReady = null;
     recentError = null;
+    await liveDesktopController.stopAll("reset");
     await desktopObserver.cancel();
     stopInference("Desktop settings were reset.");
     setHostCapabilities();

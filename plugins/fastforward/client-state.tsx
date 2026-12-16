@@ -13,6 +13,7 @@ import {
 } from "./core/computer-use-model";
 import { buildPreparedPrompt, type FastForwardProposal } from "./core/prompt-builder";
 import type { FastForwardHotkey, FastForwardSettings, FastForwardStatus } from "./settings";
+import type { ComputerUseTimingReport } from "./types";
 
 // Kept in this page's memory. A duplicated tab must get its own identity.
 let tabKey: string | undefined;
@@ -21,6 +22,7 @@ const AUTO_ENABLE_TTL_MS = 15_000;
 
 export const ffApi = {
   status: () => apiRequest<FastForwardStatus>("GET", "/plugins/fastforward/status"),
+  timings: () => apiRequest<ComputerUseTimingReport>("GET", "/plugins/fastforward/timings"),
   update: (patch: Partial<FastForwardSettings>) => apiRequest<FastForwardStatus>("POST", "/plugins/fastforward/settings", patch),
   infer: (draftKey: string, opts?: { toggle?: boolean }) =>
     apiRequest("POST", "/plugins/fastforward/infer", { ...receiver(draftKey), ...(opts?.toggle ? { toggle: true } : {}) }),
@@ -70,7 +72,9 @@ interface FastForwardClientState {
   statusLoaded: boolean;
   platform: string;
   computerUseEnabled: boolean;
+  liveStreamingEnabled: boolean;
   computerUseModel: ModelRef | null;
+  computerUseEscalationModel: ModelRef | null;
   computerUseThinkingEffort: ThinkingEffort;
   promptPrepEnabled: boolean;
   paused: boolean;
@@ -168,7 +172,9 @@ export const useFastForward = create<FastForwardClientState>((set, get) => ({
   statusLoaded: false,
   platform: "",
   computerUseEnabled: false,
+  liveStreamingEnabled: false,
   computerUseModel: null,
+  computerUseEscalationModel: null,
   computerUseThinkingEffort: DEFAULT_COMPUTER_USE_THINKING_EFFORT,
   promptPrepEnabled: false,
   paused: false,
@@ -215,7 +221,10 @@ export const useFastForward = create<FastForwardClientState>((set, get) => ({
     set((curr) => ({
       statusLoaded: true,
       computerUseEnabled: typeof s.computerUseEnabled === "boolean" ? s.computerUseEnabled : curr.computerUseEnabled,
+      liveStreamingEnabled: typeof s.liveStreamingEnabled === "boolean" ? s.liveStreamingEnabled : curr.liveStreamingEnabled,
       computerUseModel: s.computerUseModel !== undefined ? s.computerUseModel : curr.computerUseModel,
+      computerUseEscalationModel:
+        s.computerUseEscalationModel !== undefined ? s.computerUseEscalationModel : curr.computerUseEscalationModel,
       computerUseThinkingEffort: s.computerUseThinkingEffort ?? curr.computerUseThinkingEffort,
       promptPrepEnabled: typeof s.promptPrepEnabled === "boolean" ? s.promptPrepEnabled : curr.promptPrepEnabled,
       paused: typeof s.paused === "boolean" ? s.paused : curr.paused,
@@ -418,7 +427,9 @@ registerLogoutCleanup(() => {
     statusLoaded: false,
     platform: "",
     computerUseEnabled: false,
+    liveStreamingEnabled: false,
     computerUseModel: null,
+    computerUseEscalationModel: null,
     computerUseThinkingEffort: DEFAULT_COMPUTER_USE_THINKING_EFFORT,
     promptPrepEnabled: false,
     paused: false,

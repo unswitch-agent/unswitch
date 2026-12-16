@@ -156,6 +156,8 @@ struct NativePolicyChecks {
         precondition(tapInstance.onAcceptGhost != nil)
         let _reassertOverlay: (ComputerUseOverlay) -> () -> Void = ComputerUseOverlay.reassertFront
         _ = _reassertOverlay
+        let cue = ComputerUseOverlay()
+        precondition(!cue.liveDesktopVisible && !cue.liveDesktopLost)
 
         // Round-6 Swift regression (R6-SW-1): rapid launchTrackedTask + stopAndAwait drains all tracked tasks cleanly.
         let recorder = ContextRecorder()
@@ -233,9 +235,13 @@ struct NativePolicyChecks {
             #"{"id":"c3","cmd":"redacted_screenshot","maxSide":1280}"#,
             #"{"id":"c4","cmd":"computer_use_overlay","active":true,"label":"Operating","escHint":"Press Esc"}"#,
             #"{"id":"c5","cmd":"capture_window_screenshot","windowId":4242,"app":"Microsoft Excel","bundleId":"com.microsoft.Excel","maxSide":1600}"#,
+            #"{"id":"c6","cmd":"computer_use_overlay","active":true,"liveDesktop":true,"label":"Sharing screen with Google Gemini","escHint":"Esc to stop"}"#,
         ] {
             let parsed = try! JSONDecoder().decode(IncomingCommand.self, from: rawCmd.data(using: .utf8)!)
             precondition(parsed.id != nil && !parsed.cmd.isEmpty)
+            if parsed.cmd == "computer_use_overlay" {
+                precondition((parsed.liveDesktop == true) == (parsed.id == "c6"))
+            }
             if parsed.cmd == "capture_window_screenshot" {
                 precondition(parsed.windowId == 4242)
                 precondition(parsed.app == "Microsoft Excel")
@@ -887,5 +893,39 @@ struct NativePolicyChecks {
         } else {
             preconditionFailure("Expected identical untitled windows without CGWindowID to remain ambiguous")
         }
+
+        // Giant native Excel workbook (> 6000 cells + huge Ribbon AXTabGroup) MUST complete cleanly
+        // when bundleId == com.microsoft.Excel while still detecting & redacting AXSheet password dialogs;
+        // meanwhile generic non-spreadsheet apps with identical huge trees MUST still fail closed (.budgetExceeded).
+        let hugeSheetCells = (0..<6000).map { _ in FakeAXNode(role: "AXCell", children: [FakeAXNode(role: "AXStaticText")]) }
+        let hugeRibbon = FakeAXNode(role: "AXTabGroup", children: (0..<2500).map { _ in FakeAXNode(role: "AXGroup", children: [FakeAXNode(role: "AXButton")]) })
+        let sheetPwdRect = CGRect(x: 320, y: 260, width: 220, height: 28)
+        let hugeExcelWin = FakeAXNode(role: "AXWindow", children: [
+            hugeRibbon,
+            FakeAXNode(role: "AXLayoutArea", children: [FakeAXNode(role: "AXTable", children: hugeSheetCells)]),
+            FakeAXNode(role: "AXSheet", children: [FakeAXNode(role: "AXTextField", secure: true, bounds: sheetPwdRect)]),
+        ])
+        let excelFastScan = AXHelper.scanSecureNodes(
+            root: hugeExcelWin,
+            windowFrame: wf,
+            adapter: fakeAdapter,
+            bundleId: "com.microsoft.Excel",
+            maxNodes: 4000,
+            maxChildren: 1000
+        )
+        precondition(excelFastScan.coverage == .complete && excelFastScan.rects == [sheetPwdRect], "Excel giant grid must complete and still redact AXSheet password dialog, got \(excelFastScan.coverage)")
+        let genericHugeScan = AXHelper.scanSecureNodes(
+            root: hugeExcelWin,
+            windowFrame: wf,
+            adapter: fakeAdapter,
+            bundleId: "com.example.GenericApp",
+            maxNodes: 4000,
+            maxChildren: 1000
+        )
+        precondition(genericHugeScan.coverage != .complete && genericHugeScan.unredactedSecureField, "Generic non-spreadsheet app with huge table must still fail closed")
+
+        // Multi-profile Chrome AXTitle suffix ("... - Google Chrome - Personal") loosely matches SCWindow title ("... - Google Chrome").
+        precondition(AXHelper.titlesLooselyMatch("Google Contacts - Google Chrome - Personal", "Google Contacts - Google Chrome"))
+        precondition(!AXHelper.titlesLooselyMatch("Different Tab - Google Chrome - Personal", "Google Contacts - Google Chrome"))
     }
 }

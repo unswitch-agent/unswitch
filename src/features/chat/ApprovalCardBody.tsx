@@ -111,6 +111,7 @@ export function ApprovalCardBody({
   const lockedOpen = alwaysExpandDetails || part.verifyDisplayedRequest === true;
   const padX = compact ? "" : "px-4";
   const marginX = compact ? "" : "mx-4";
+  const onlineOcr = part.app === "model-provider" && part.oneTimeReason === "online-ocr";
   const excludedSet = new Set(excludedPreviewIds ?? []);
   const validPreviews = (part.previews ?? []).filter(
     (p) =>
@@ -209,13 +210,23 @@ export function ApprovalCardBody({
         </p>
       )}
 
-      {part.app === "model-provider" && (
+      {part.app === "model-provider" && !onlineOcr && (
         <div className={padX}>
           <ModelPermissionShortcut />
         </div>
       )}
 
-      {validPreviews.length > 0 && (
+      {onlineOcr && validPreviews[0] && (
+        <div className={cn(marginX, "mt-3 overflow-hidden rounded-xl border border-line bg-bg")}>
+          <img
+            src={`data:${validPreviews[0].mimeType};base64,${validPreviews[0].data}`}
+            alt={validPreviews[0].label}
+            className="max-h-[min(32rem,55dvh)] w-full object-contain"
+          />
+        </div>
+      )}
+
+      {!onlineOcr && validPreviews.length > 0 && (
         <div className={cn(marginX, "mt-3")}>
           <p className="mb-2 text-xs font-medium text-ink-2">
             {keptPreviewCount === 0

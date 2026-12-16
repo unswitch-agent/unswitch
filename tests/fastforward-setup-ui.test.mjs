@@ -348,6 +348,63 @@ test("FastForwardSettingsPanel renders cleanly in pt-BR on narrow mobile viewpor
   assert.doesNotMatch(container.textContent ?? "", /Não encontrado/);
 });
 
+test("Computer Use card shows measured timings on request in en and pt-BR on a 360px phone, with empty and error states", async (t) => {
+  const { cleanup } = setupDom(360);
+  const { createRoot } = await import("react-dom/client");
+  const { Tooltip } = await import("radix-ui");
+  const { useApp } = await import("../src/lib/store.ts");
+  const { FastForwardSettingsPanel } = await import("../plugins/fastforward/SettingsPanel.tsx");
+  const stats = { count: 12, medianMs: 640.4, p95Ms: 1830, maxMs: 2100 };
+  const replies = {
+    ok: () => Response.json({ summary: { liveToolMs: stats }, steps: [{ ts: 1, tool: "desktop_click", outcome: "ok", durations: { liveToolMs: 640.4 } }] }),
+    empty: () => Response.json({ summary: {}, steps: [] }),
+    error: () => Response.json({ error: "Fixture failure" }, { status: 500 }),
+  };
+  let reply = "empty";
+  let requests = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (url === "/api/plugins/fastforward/timings") {
+      requests++;
+      return replies[reply]();
+    }
+    if (url === "/api/plugins/fastforward/status") return Response.json(makeStatus({ settings: { computerUseEnabled: true } }));
+    return Response.json({ ok: true });
+  });
+  const container = document.getElementById("root");
+  const root = createRoot(container);
+  t.after(async () => {
+    await act(async () => root.unmount());
+    cleanup();
+  });
+  const press = async (pattern) => {
+    const button = buttonByText(container, pattern);
+    assert.ok(button, `missing button ${pattern}`);
+    await act(async () => button.click());
+    await flushUi();
+  };
+  resetStore(useApp, "en");
+  await act(async () => {
+    root.render(el(Tooltip.Provider, {}, el(FastForwardSettingsPanel)));
+  });
+  await flushUi();
+  assert.equal(requests, 0, "timings load only when asked for");
+  await press(/Show timings/);
+  assert.match(container.textContent, /No timings yet/);
+  assert.ok(!buttonByText(container, /Save file/));
+  reply = "ok";
+  await press(/Refresh/);
+  assert.match(container.textContent, /Live action640 ms typical, 1\.8 s slow \(12\)/);
+  assert.ok(buttonByText(container, /Save file/));
+  reply = "error";
+  await press(/Refresh/);
+  assert.match(container.textContent, /Could not load the timings/);
+  assert.doesNotMatch(container.textContent, /640 ms/, "old numbers never sit next to a failed refresh");
+  reply = "ok";
+  await act(async () => resetStore(useApp, "pt-BR"));
+  await press(/Atualizar$/);
+  assert.match(container.textContent, /Ação ao vivo640 ms típico, 1\.8 s lento \(12\)/);
+});
+
 test("FastForwardSettingsPanel auto-prompts missing macOS permissions when enabling Computer Use (en & pt-BR on 360px)", async (t) => {
   const { cleanup } = setupDom(360);
   const { createRoot } = await import("react-dom/client");
@@ -1085,4 +1142,116 @@ test("Windows and Linux PromptPrepCard show Alt+Shift+F + Esc hints, receiver st
   assert.match(linuxText, /Keyboard shortcut/);
   assert.match(linuxText, /Alt\+Shift\+F/);
   assert.match(linuxText, /Stop anytime: press Esc/);
+});
+
+test("ordinary chats with Computer Use enabled never show an unsolicited model switch", async (t) => {
+  const { window, cleanup } = setupDom();
+  const { createRoot } = await import("react-dom/client");
+  const { useApp } = await import("../src/lib/store.ts");
+  const { useFastForward } = await import("../plugins/fastforward/client-state.tsx");
+  const { PluginComposerBanners } = await import("../src/lib/pluginUi.tsx");
+  await import("../plugins/fastforward/client.tsx");
+  const container = window.document.getElementById("root");
+  const root = createRoot(container);
+  const app = useApp.getState(), plugin = useFastForward.getState();
+  t.after(async () => {
+    await act(async () => root.unmount());
+    useApp.setState(app);
+    useFastForward.setState(plugin);
+    cleanup();
+  });
+  const model = { provider: "google", id: "gemini-4-pro", name: "Gemini 4 Pro" };
+  const hydrogen = { provider: "google", id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" };
+  useFastForward.setState({ computerUseEnabled: true, paused: false, inferring: false, proposal: null });
+  useApp.setState({
+    chats: [{ id: "ordinary", model }], drafts: { ordinary: "Please summarize this paragraph." },
+    settings: { ...app.settings, defaultModel: model },
+    providers: [{ id: "google", name: "Google", status: "ready", models: [model, hydrogen] }],
+  });
+  await act(async () => root.render(el(PluginComposerBanners, { draftKey: "ordinary", enabledPluginIds: new Set(["fastforward"]) })));
+  assert.equal(container.textContent, "");
+  assert.equal(useApp.getState().chats[0].model.id, "gemini-4-pro");
+});
+
+test("Live Desktop Settings only allow enrollment in Full control on a Mac", async (t) => {
+  const { window, cleanup } = setupDom(360);
+  const { createRoot } = await import("react-dom/client");
+  const { ComputerUseCard } = await import("../plugins/fastforward/settings-panel/CapabilitiesCards.tsx");
+  const { useApp } = await import("../src/lib/store.ts");
+  resetStore(useApp, "en");
+  const container = window.document.getElementById("root");
+  const root = createRoot(container);
+  t.after(async () => { await act(async () => root.unmount()); cleanup(); });
+  const changes = [];
+  async function render(platform, computerUseAccess) {
+    const status = makeStatus({ platform, settings: { computerUseEnabled: true, computerUseAccess, liveStreamingEnabled: false } });
+    await act(async () => root.render(el(ComputerUseCard, {
+      status, readyModels: [], busy: false, onSavePatch: (patch) => changes.push(patch),
+    })));
+    return container.querySelector('[role="switch"][aria-label^="Live Desktop"]');
+  }
+  for (const mode of ["read-only", "ask-every"]) {
+    const toggle = await render("darwin", mode);
+    assert.ok(toggle.disabled);
+    assert.match(container.textContent, /Choose Full control/);
+    await act(async () => toggle.click());
+  }
+  for (const platform of ["win32", "linux"]) assert.equal(await render(platform, "full-control"), null);
+  assert.deepEqual(changes, []);
+  const toggle = await render("darwin", "full-control");
+  assert.equal(toggle.disabled, false);
+  await act(async () => toggle.click());
+  assert.deepEqual(changes, [{ liveStreamingEnabled: true }]);
+});
+
+test("Live Desktop names its recipients and binds consent to the apps, delegation and answer sharing", async (t) => {
+  const { window, cleanup } = setupDom(320);
+  const { createRoot } = await import("react-dom/client");
+  const { LiveDesktopConsentModal } = await import("../src/features/voice/LiveDesktopBar.tsx");
+  const { useApp } = await import("../src/lib/store.ts");
+  const container = window.document.getElementById("root");
+  const root = createRoot(container);
+  t.after(async () => { await act(async () => root.unmount()); cleanup(); });
+  const starts = [];
+  const click = (input) => act(async () => input.click());
+  const boxes = () => [...container.querySelectorAll('input[type="checkbox"]')];
+  for (const locale of ["en", "pt-BR", "bg"]) {
+    await act(async () => {
+      await (await import("../src/locales/index.ts")).loadCatalog(locale);
+      resetStore(useApp, locale);
+      root.render(el(LiveDesktopConsentModal, {
+        key: locale, apps: [{ app: "Reader" }, { app: "Notes" }], busy: false, loadingApps: false,
+        onConfirm: (...args) => starts.push(args), onCancel: () => {},
+      }));
+    });
+    assert.match(container.textContent, /Google.*Gemini Live 1/s);
+    assert.match(container.textContent, /Gemini 4 Hydrogen/);
+    assert.equal(container.querySelector("select, [role=combobox], [type=radio]"), null);
+    const start = container.querySelector("footer button:last-child");
+    assert.ok(start.disabled);
+    assert.equal(boxes().length, 4);
+    assert.ok(boxes().every((box) => !box.checked));
+    await click(boxes()[0]);
+    await click(boxes().at(-1));
+    await click(start);
+    assert.deepEqual(starts.at(-1), [["Reader"], false, false]);
+    await click(boxes()[2]);
+    assert.ok(start.disabled);
+    assert.equal(boxes().length, 5);
+    assert.ok(!boxes()[3].checked);
+    await click(boxes()[4]);
+    await click(start);
+    assert.deepEqual(starts.at(-1), [["Reader"], true, false]);
+    await click(boxes()[3]);
+    assert.ok(start.disabled);
+    await click(boxes()[4]);
+    await click(start);
+    assert.deepEqual(starts.at(-1), [["Reader"], true, true]);
+    await click(boxes()[1]);
+    assert.ok(start.disabled);
+    await click(boxes()[2]);
+    await click(boxes()[2]);
+    assert.ok(!boxes()[3].checked && start.disabled);
+  }
+  assert.equal(starts.length, 9);
 });

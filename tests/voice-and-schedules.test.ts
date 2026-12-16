@@ -735,6 +735,12 @@ describe("Voice TTS provider settings (Kokoro default + ElevenLabs streaming)", 
     assert.equal(trustedSpeak.status, 200);
     assert.equal(trustedSpeak.headers.get("x-voice-provider"), "elevenlabs");
     assert.equal(reviewerCalls, trustedAssessBefore);
+    const delegatedReply = state.messages[chat.id]!.find(message => message.id === reply.messageId)!;
+    delegatedReply.liveDelegation = { task: "Summarize the sample inbox." };
+    const held = await playback("Hello streaming world!");
+    assert.equal(held.status, 204);
+    assert.equal(held.headers.get("x-voice-provider"), "device");
+    delete delegatedReply.liveDelegation;
     semanticRisk = "low";
 
     // Replacing the ElevenLabs key resets disclosurePolicy back to "ask"

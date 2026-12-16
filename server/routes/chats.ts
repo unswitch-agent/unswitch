@@ -7,11 +7,12 @@ import { THINKING_EFFORTS, WEB_PERMISSION_KINDS, type Chat, type DecisionBody, t
 import { notifyPluginsChatDeleted } from "../core/plugins.ts";
 import { knownModel } from "../core/providers.ts";
 import { redirectRun, reserveDecision, retry, sendMessage, stopRun } from "../engine/run.ts";
+import { liveDesktopController } from "../desktop/live-stream.ts";
 import { setVoiceDesktopHold } from "../desktop/voice-hold.ts";
 import { deleteArchivedChat } from "../engine/context-archive.ts";
 import { forgetTodayChat } from "../today/store.ts";
 import { draftScheduleFromChat, ScheduleDraftError } from "../schedules/draft.ts";
-import { commitSignedBrokerAction, discardSignedBrokerAction, SignedActionExpired } from "../security/gate.ts";
+import { resolveRequestOrigin, verifiedSessionId, commitSignedBrokerAction, discardSignedBrokerAction, SignedActionExpired } from "../security/gate.ts";
 import { emit, findChat, flush, LOCAL_USER, newId, save, touchChat, user } from "../store/db.ts";
 import { oneOf, optionalJsonObject, parseJsonObject } from "./validation.ts";
 
@@ -217,6 +218,12 @@ chatRoutes.post("/chats/:id/decisions", async (c) => {
   if (!raw) {
     await discardSignedBrokerAction(c);
     return c.json({ error: "Expected a JSON object body." }, 400);
+  }
+  const liveChatId = c.req.param("id");
+  if (liveDesktopController.hasSession(liveChatId) && (resolveRequestOrigin(c).isHttps ||
+      !liveDesktopController.ownsSession(liveChatId, verifiedSessionId(c), raw.liveOwner))) {
+    await discardSignedBrokerAction(c);
+    return c.json({ error: "Review this request in the tab that started Live Desktop." }, 403);
   }
   const partId = typeof raw.partId === "string" ? raw.partId.trim() : "";
   const decision = oneOf(raw.decision, VALID_DECISIONS);

@@ -538,7 +538,7 @@ function Sidebar({ drawer }: { drawer?: boolean }) {
   const waitingChats = visibleChats.some((c) => Boolean(c.waiting));
   const runningChats = visibleChats.some((c) => c.running);
   const attention = connections.filter((c) => c.state === "needs-attention").length;
-  const blockedSchedules = schedules.filter(s => s.lastRunStatus === "needs-approval").length;
+  const blockedSchedules = schedules.filter(s => s.lastRunStatus === "needs-approval" && !s.stoppedFor?.savedConsent).length;
   const activeSchedules = schedules.filter((s) => s.enabled).length;
   const runningSchedules = schedules.some((s) => s.lastRunStatus === "running");
 

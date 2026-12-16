@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -469,7 +469,7 @@ case "$VERB" in
     elif [ "$ACTIVE" = "contacts" ]; then
       PREFIX="s_contacts"
       TITLE="Create contact - Google Contacts - Google Chrome"
-      BODY='{"role":"webarea","name":"Google Contacts","children":[{"ref_id":"@s_contacts:e10","role":"textfield","name":"First name"},{"ref_id":"@s_contacts:e11","role":"button","name":"Save"}]}'
+      BODY='{"role":"webarea","name":"Google Contacts","children":[{"ref_id":"@s_contacts:e10","role":"textfield","name":"First name"},{"ref_id":"@s_contacts:e11","role":"button","name":"Save"},{"ref_id":"@s_contacts:e12","role":"button","name":"Send"}]}'
     fi
     TABS=""
     if [ "$SEARCH_OPEN" = "1" ]; then
@@ -535,6 +535,7 @@ esac
   const signer = (data: string) => createHash("sha256").update("tab-iso-key:" + data).digest("hex");
   const host = new HostPermissions(dir, () => {}, async () => {}, async () => {}, signer);
   await host.setCapabilities({ enabled: true, readOnly: false, physical: true });
+  const live = { sessionId: "fixture_browser", selectedApps: ["Google Chrome"], paused: false };
   const authority = new DesktopAuthority(host, dir, async (verb) => {
     if (verb === "list-apps") {
       return {
@@ -546,7 +547,8 @@ esac
       };
     }
     return { windows: currentWindows() };
-  });
+  }, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+  (chat) => chat === "live_tab_fixture" ? live : undefined);
 
   const signal = new AbortController().signal;
   let scope = await authority.begin("tab_iso_chat", signal);
@@ -734,6 +736,40 @@ esac
   await execPrepared(["snapshot", "-i", "--compact", "--window-id", "w-chrome-1"]);
   setBrowserState("unswitch", true, true);
   await assert.rejects(() => authority.prepare(profile(["snapshot", "--root", "@s_contacts:e10"]), signal));
+  assert.equal(readBrowserState().activeTab, "unswitch");
+
+  // Live can leave the protected tab, transfer text between pages, and use
+  // semantic fill. Old refs must never flip the browser back to the source.
+  await host.setCapabilities({ enabled: true, readOnly: false, fullControl: true, physical: true, liveStreaming: true });
+  scope = await authority.begin("live_tab_fixture", signal);
+  const liveSnapshot = () => execPrepared(["snapshot", "-i", "--compact", "--window-id", "w-chrome-1"]);
+  await liveSnapshot();
+  await execPrepared(["click", "@s_unsw:e1"]);
+  assert.equal(readBrowserState().activeTab, "search");
+  await assert.rejects(authority.prepare(profile(["click", "@s_unsw:e2"]), signal));
+  const liveSource = JSON.parse(await liveSnapshot());
+  assert.equal(liveSource.data.protected_browser_sibling, true);
+  await execPrepared(["click", "@s_search:e2"]);
+  assert.equal(readBrowserState().activeTab, "contacts");
+  await assert.rejects(authority.prepare(profile(["click", "@s_search:e1"]), signal));
+  assert.equal(readBrowserState().activeTab, "contacts");
+  await liveSnapshot();
+  await execPrepared(["set-value", "@s_contacts:e10", "--stdin"], "Sample");
+  assert.equal(readBrowserState().typed, "Sample");
+  await assert.rejects(authority.prepare(profile(["press", "cmd+v", "--window-id", "w-chrome-1"]), signal));
+  const sendArgs = ["click", "@s_contacts:e12"];
+  const challenge = JSON.parse(await execPrepared(sendArgs));
+  assert.equal(challenge.error.code, "COMMIT_CONFIRMATION_REQUIRED");
+  setBrowserState("unswitch");
+  await assert.rejects(authority.prepare(profile(["set-value", "@s_contacts:e10", "--stdin"]), signal));
+  await assert.rejects(authority.prepare({ ...profile(sendArgs), commitToken: "a".repeat(48) }, signal));
+  assert.equal(readBrowserState().activeTab, "unswitch");
+  const retry = await authority.prepare({ ...profile(sendArgs), commitToken: challenge.error.details.token }, signal);
+  assert.equal(readBrowserState().activeTab, "contacts");
+  assert.equal(retry.immediateResult, undefined);
+  retry.finish();
+  setBrowserState("unswitch");
+  await assert.rejects(authority.prepare({ ...profile(sendArgs), commitToken: challenge.error.details.token }, signal));
   assert.equal(readBrowserState().activeTab, "unswitch");
 
   // 10. Tool-layer review() checks: desktop_list_windows highlights [Unswitch tab active]; snapshot(window_id) asks to read Chrome,
@@ -1265,4 +1301,584 @@ test("DesktopSessionManager skips cursor-overlay enable retries when agent-deskt
     2,
     "expected no further cursor-overlay enable calls once enable returned rendered: false",
   );
+});
+
+test("Chrome only attests grouped radios or consecutive siblings of an explicit tab in browser chrome", async () => {
+  const { extractSafeBrowserTabs, pruneUnswitchBrowserChrome } = await import("../server/desktop/agent-desktop-parse.ts");
+  const policy = { extraBlocked: [], ownPorts: [] };
+  const radio = (index: number) => ({ ref_id: `@s1:e${index}`, role: "radio", name: `Choice ${index}` });
+  const siblings = [
+    radio(1), radio(2), { role: "AXButton", name: "Separator" },
+    radio(3), radio(4), { ...radio(5), subrole: "AXTabButton" }, radio(6),
+    { role: "group", children: [radio(7)] }, radio(8),
+    { role: "AXTabGroup", children: [{ ...radio(9), role: "AXRadioButton" }] },
+    { ...radio(10), role: "tab" }, radio(11), radio(12),
+    { ...radio(16), role: "tab", states: ["secure"] }, { ...radio(17), role: "tab", states: ["protected"] },
+  ];
+  const expected = [3, 4, 5, 6, 9, 10, 11, 12].map((i) => radio(i).ref_id);
+  for (const tree of [siblings, { role: "window", children: siblings }]) {
+    assert.deepEqual(extractSafeBrowserTabs(tree, policy).map((t) => t.refId), expected);
+    const pruned = pruneUnswitchBrowserChrome(tree, policy);
+    assert.deepEqual([...pruned.safeTabRefs.keys()], expected);
+    assert.deepEqual(pruned.tree, tree, "ordinary radio controls remain available on the page");
+  }
+  for (const role of ["webarea", "AXWebArea", "AXDocument", "page", "tabpanel", "AXForm", "dialog", "AXDialog", "AXSystemDialog", "sheet", "AXSheet"]) {
+    for (const container of [{ role }, { role: "AXWindow", subrole: role }]) {
+      const tree = { role: "window", children: [{
+        ...container, children: [{ role: "AXTabGroup", children: [
+          { ...radio(13), role: "AXTab" }, { ...radio(14), subrole: "AXTabButton" }, radio(15),
+        ] }],
+      }] };
+      assert.deepEqual(extractSafeBrowserTabs(tree, policy), [], role);
+      assert.equal(pruneUnswitchBrowserChrome(tree, policy).safeTabRefs.size, 0, role);
+    }
+  }
+});
+
+test("Chrome flattened compact tab extraction, safe_tabs header, and guarded --headed click fallback on verified tabs", async t => {
+  const { extractSafeBrowserTabs, pruneUnswitchBrowserChrome } = await import("../server/desktop/agent-desktop-parse.ts");
+  const { SELF_TAB_WINDOW_TITLE } = await import("../server/desktop/guardrails.ts");
+  const { DesktopAuthority } = await import("../server/broker/desktop-authority.ts");
+  const { HostPermissions } = await import("../server/broker/host-permissions.ts");
+  const { spawnWrapped } = await import("../server/security/process-sandbox.ts");
+  const policy = { extraBlocked: [], ownPorts: [8787] };
+
+  // 1) Flattened Chrome `--compact` AX tree (no `tablist` wrapper, `role: "radio"` + `subrole: "AXTabButton"`)
+  //    extracts non-Unswitch tabs, strips Unswitch tabs & close/new-tab buttons, and ignores page/form radios!
+  const flattenedChromeTree = {
+    role: "window",
+    name: "Google Contacts - Google Chrome",
+    children: [
+      { ref_id: "@s1:e1", role: "radio", subrole: "AXTabButton", name: "Unswitch — http://127.0.0.1:8787" },
+      { ref_id: "@s1:e2", role: "radio", name: "Google Contacts" },
+      { ref_id: "@s1:e3", role: "radiobutton", subrole: "AXTabButton", name: "Quarterly Notes - Docs" },
+      { ref_id: "@s1:e4", role: "button", name: "Close" },
+      { ref_id: "@s1:e5", role: "button", name: "New Tab" },
+      {
+        role: "webarea",
+        name: "Google Contacts",
+        children: [
+          {
+            role: "form",
+            name: "Contact options",
+            children: [
+              { ref_id: "@s1:e20", role: "radio", name: "Personal email" },
+              { ref_id: "@s1:e21", role: "radiobutton", name: "Work email" },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  const extracted = extractSafeBrowserTabs(flattenedChromeTree, policy);
+  assert.deepEqual(
+    extracted.map((tab) => ({ refId: tab.refId, name: tab.name })),
+    [
+      { refId: "@s1:e2", name: "Google Contacts" },
+      { refId: "@s1:e3", name: "Quarterly Notes - Docs" },
+    ],
+  );
+
+  const pruned = pruneUnswitchBrowserChrome(flattenedChromeTree, policy);
+  assert.equal(pruned.prunedUnswitchTab, true);
+  assert.deepEqual([...pruned.safeTabRefs.entries()], [
+    ["@s1:e2", "Google Contacts"],
+    ["@s1:e3", "Quarterly Notes - Docs"],
+  ]);
+  assert.doesNotMatch(JSON.stringify(pruned.tree), /@s1:e1|127\.0\.0\.1:8787/);
+  assert.match(JSON.stringify(pruned.tree), /@s1:e20/, "page form radio buttons must stay intact");
+
+  // 2) DesktopAuthority: strips --compact in tabStripOnly mode, attaches safe_tabs on normal Chrome snapshots,
+  //    and allows --headed click physical fallback on a verified non-Unswitch tab ref (while still blocking Unswitch & page refs).
+  const dir = mkdtempSync(join(tmpdir(), "unswitch-chrome-tab-headed-"));
+  const adHome = join(dir, "ad-home");
+  const adTmp = join(dir, "ad-tmp");
+  mkdirSync(adHome, { recursive: true });
+  mkdirSync(adTmp, { recursive: true });
+  const fakeBin = join(dir, "agent-desktop");
+  const tabFile = join(adHome, "active_tab");
+  const focusFile = join(adHome, "focused");
+  const argsLogFile = join(adHome, "args.log");
+  writeFileSync(tabFile, "unswitch");
+  writeFileSync(focusFile, "0");
+  writeFileSync(
+    fakeBin,
+    `#!/bin/sh
+printf '%s\\n' "$*" >> "$AGENT_DESKTOP_HOME/args.log"
+HEADED=0
+VERB=""
+ARG1=""
+for a in "$@"; do
+  if [ "$a" = "--headed" ]; then
+    HEADED=1
+  elif [ -z "$VERB" ]; then
+    VERB="$a"
+  elif [ -z "$ARG1" ]; then
+    ARG1="$a"
+  fi
+done
+ACTIVE="unswitch"
+[ -f "$AGENT_DESKTOP_HOME/active_tab" ] && IFS= read -r ACTIVE < "$AGENT_DESKTOP_HOME/active_tab"
+case "$VERB" in
+  focus-window)
+    printf '1' > "$AGENT_DESKTOP_HOME/focused"
+    printf '{"ok":true,"command":"focus-window","data":{"focused":true}}\\n'
+    ;;
+  snapshot)
+    if [ "$ACTIVE" = "unswitch" ]; then
+      printf '{"ok":true,"command":"snapshot","data":{"app":"Google Chrome","window":{"id":"w-c1","title":"Unswitch — http://127.0.0.1:8787"},"snapshot_id":"s_u","complete":true,"tree":{"role":"window","name":"Unswitch — http://127.0.0.1:8787","children":[{"ref_id":"@s_u:e1","role":"radio","subrole":"AXTabButton","name":"Unswitch","selected":true},{"ref_id":"@s_u:e2","role":"radio","subrole":"AXTabButton","name":"Google Contacts","selected":false},{"ref_id":"@s_u:e3","role":"radio","subrole":"AXTabButton","name":"Quarterly Notes","selected":false},{"role":"webarea","name":"Unswitch","children":[{"ref_id":"@s_u:e50","role":"button","name":"Approve"}]}]}}}\\n'
+    else
+      printf '{"ok":true,"command":"snapshot","data":{"app":"Google Chrome","window":{"id":"w-c1","title":"Google Contacts - Google Chrome"},"snapshot_id":"s_c","complete":true,"tree":{"role":"window","name":"Google Contacts - Google Chrome","children":[{"ref_id":"@s_c:e1","role":"radio","subrole":"AXTabButton","name":"Unswitch","selected":false},{"ref_id":"@s_c:e2","role":"radio","subrole":"AXTabButton","name":"Google Contacts","selected":true},{"ref_id":"@s_c:e3","role":"radio","subrole":"AXTabButton","name":"Quarterly Notes","selected":false},{"role":"webarea","name":"Google Contacts","children":[{"ref_id":"@s_c:e50","role":"button","name":"Save Contact"}]}]}}}\\n'
+    fi
+    ;;
+  click)
+    if [ "$HEADED" = "1" ] && { [ "$ARG1" = "@s_u:e2" ] || [ "$ARG1" = "@s_c:e2" ]; }; then
+      printf 'contacts' > "$AGENT_DESKTOP_HOME/active_tab"
+      printf '{"ok":true,"command":"click","data":{"clicked":"%s","headed":true}}\\n' "$ARG1"
+    elif [ "$HEADED" = "1" ] && { [ "$ARG1" = "@s_u:e3" ] || [ "$ARG1" = "@s_c:e3" ]; }; then
+      printf 'notes' > "$AGENT_DESKTOP_HOME/active_tab"
+      printf '{"ok":true,"command":"click","data":{"clicked":"%s","headed":true}}\\n' "$ARG1"
+    else
+      printf '{"ok":false,"command":"click","error":{"code":"ACTION_NOT_SUPPORTED","message":"AXPress ignored"}}\\n'
+      exit 1
+    fi
+    ;;
+  *)
+    printf '{"ok":true,"command":"%s","data":{}}\\n' "$VERB"
+    ;;
+esac
+`,
+    { mode: 0o700 },
+  );
+  t.after(() => {
+    setHostCapabilities();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const readActiveTab = () => readFileSync(tabFile, "utf8").trim();
+  const readFocused = () => readFileSync(focusFile, "utf8").trim() === "1";
+  const currentTitle = () => {
+    const active = readActiveTab();
+    if (active === "contacts") return "Google Contacts - Google Chrome";
+    if (active === "notes") return "Quarterly Notes - Google Chrome";
+    return "Unswitch — http://127.0.0.1:8787";
+  };
+
+  const signer = (data: string) => createHash("sha256").update("chrome-tab-headed:" + data).digest("hex");
+  const host = new HostPermissions(dir, () => {}, async () => {}, async () => {}, signer);
+  await host.setCapabilities({ enabled: true, readOnly: false, fullControl: true, physical: true });
+  const authority = new DesktopAuthority(host, dir, async (verb) => {
+    if (verb === "list-apps") {
+      return { apps: [{ pid: 901, bundle_id: "com.google.Chrome", name: "Google Chrome", policy: 0 }], frontmost_pid: readFocused() ? 901 : 1, layer0_pids: [901] };
+    }
+    return {
+      windows: [{ id: "w-c1", pid: 901, app: "Google Chrome", bundle_id: "com.google.Chrome", title: currentTitle(), focused: readFocused() }],
+    };
+  });
+
+  const signal = new AbortController().signal;
+  const scope = await authority.begin("chrome-tab-headed", signal);
+  const env = { PATH: "/usr/bin:/bin", HOME: adHome, TMPDIR: adTmp, AGENT_DESKTOP_HOME: adHome };
+  const profile = (args: string[]) => ({
+    kind: "computer-use" as const,
+    binaryPath: fakeBin,
+    desktopScope: scope,
+    agentDesktopHome: adHome,
+    tmpDir: adTmp,
+    args,
+    env,
+  });
+
+  const runPrepared = async (args: string[]) => {
+    const prep = await authority.prepare(profile(args), signal);
+    try {
+      if (prep.immediateResult !== undefined) return prep.immediateResult;
+      const out = await new Promise<{ code: number; stdout: string }>((resolve, reject) => {
+        const child = spawnWrapped(prep.wrapped, { cwd: adTmp, stdio: ["ignore", "pipe", "ignore"] });
+        let buf = "";
+        child.stdout!.on("data", (c: Buffer) => { buf += c.toString("utf8"); });
+        child.once("error", reject);
+        child.once("close", (code) => resolve({ code: code ?? 1, stdout: buf }));
+      });
+      return prep.filter ? prep.filter(out.stdout, out.code) : out.stdout;
+    } finally {
+      prep.finish();
+    }
+  };
+
+  // List windows -> snapshot w-c1 while Unswitch is active (must strip --compact and return safe tabs only).
+  await runPrepared(["list-windows"]);
+  const tabSnap = JSON.parse(await runPrepared(["snapshot", "-i", "--compact", "--window-id", "w-c1"]));
+  assert.equal(tabSnap.ok, true);
+  assert.equal(tabSnap.data.window.title, SELF_TAB_WINDOW_TITLE);
+  assert.equal(tabSnap.data.ref_count, 2);
+  const loggedLines = readFileSync(argsLogFile, "utf8").trim().split("\n");
+  const snapCall = loggedLines.find((line) => line.startsWith("snapshot "));
+  assert.ok(snapCall && !snapCall.includes("--compact"), "tabStripOnly snapshot must strip --compact");
+
+  // Guarded `--headed click` on verified safe tab @s_u:e2 succeeds even when Chrome wasn't focused first!
+  const headedClick1 = JSON.parse(await runPrepared(["--headed", "click", "@s_u:e2"]));
+  assert.equal(headedClick1.ok, true, `headedClick1 failed: ${JSON.stringify(headedClick1)} | log=${readFileSync(argsLogFile, "utf8")}`);
+  assert.equal(readActiveTab(), "contacts");
+
+  // Normal snapshot on Contacts tab includes safe_tabs (excluding Unswitch) and allows --headed click to switch to Quarterly Notes!
+  const contactsSnap = JSON.parse(await runPrepared(["snapshot", "-i", "--compact", "--window-id", "w-c1"]));
+  assert.equal(contactsSnap.ok, true);
+  assert.deepEqual(contactsSnap.data.safe_tabs, [
+    { ref_id: "@s_c:e2", name: "Google Contacts" },
+    { ref_id: "@s_c:e3", name: "Quarterly Notes" },
+  ]);
+  writeFileSync(focusFile, "0");
+  const headedClick2 = JSON.parse(await runPrepared(["--headed", "click", "@s_c:e3"]));
+  assert.equal(headedClick2.ok, true);
+  assert.equal(readActiveTab(), "notes");
+
+  // Unfocused `--headed click` on a regular page button ref (@s_c:e50) remains strictly refused!
+  writeFileSync(tabFile, "contacts");
+  writeFileSync(focusFile, "0");
+  await assert.rejects(
+    () => authority.prepare(profile(["--headed", "click", "@s_c:e50"]), signal),
+    /target or its permission changed/i,
+  );
+  // Stripped Unswitch tab ref remains strictly refused!
+  await assert.rejects(
+    () => authority.prepare(profile(["--headed", "click", "@s_c:e1"]), signal),
+    /target or its permission changed/i,
+  );
+});
+
+test("Native macOS browser tab fast-paths: Live list-windows safe_tabs, instant selectBrowserTab, tabStripOnly snapshot, and compact snapshot fallback", async (t) => {
+  const { SELF_TAB_WINDOW_TITLE } = await import("../server/desktop/guardrails.ts");
+  const { DesktopAuthority } = await import("../server/broker/desktop-authority.ts");
+  const { HostPermissions } = await import("../server/broker/host-permissions.ts");
+  const { spawnWrapped } = await import("../server/security/process-sandbox.ts");
+
+  const dir = mkdtempSync(join(tmpdir(), "unswitch-native-browser-tabs-"));
+  const adHome = join(dir, "ad-home");
+  const adTmp = join(dir, "ad-tmp");
+  mkdirSync(adHome, { recursive: true });
+  mkdirSync(adTmp, { recursive: true });
+  const fakeBin = join(dir, "agent-desktop");
+  const spawnedLog = join(adHome, "spawned.log");
+  writeFileSync(
+    fakeBin,
+    `#!/bin/sh
+printf '%s\\n' "$*" >> "$AGENT_DESKTOP_HOME/spawned.log"
+if [ -f "$AGENT_DESKTOP_HOME/empty-native-strip" ]; then
+  if [ "$1" = click ] && [ "$2" = '@s_strip:e2' ]; then
+    printf '{"ok":true,"command":"click","data":{"clicked":"@s_strip:e2"}}\\n'
+    exit 0
+  fi
+  [ "$1" = snapshot ] || exit 1
+  printf '{"ok":true,"command":"snapshot","data":{"app":"Google Chrome","window":{"id":"w-c1","title":"Unswitch"},"tree":{"role":"window","children":[{"role":"tablist","children":[{"ref_id":"@s_strip:e1","role":"tab","name":"Unswitch","selected":true},{"ref_id":"@s_strip:e2","role":"tab","name":"Google Contacts"}]},{"role":"webarea","children":[{"ref_id":"@s_strip:e3","role":"button","name":"Private approval"}]}]}}}\\n'
+  exit 0
+fi
+# Compact Chrome snapshot with NO AXTabGroup / NO AXTabButton (only web page content).
+printf '{"ok":true,"command":"snapshot","data":{"app":"Google Chrome","window":{"id":"w-c1","title":"Google Contacts - Google Chrome"},"snapshot_id":"s_compact","complete":true,"tree":{"role":"window","name":"Google Contacts - Google Chrome","children":[{"role":"webarea","name":"Google Contacts","children":[{"ref_id":"@s_compact:e1","role":"button","name":"Create contact"}]}]}}}\\n'
+`,
+    { mode: 0o700 },
+  );
+  t.after(() => {
+    setHostCapabilities();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  let activeTab: "unswitch" | "contacts" | "notes" = "unswitch";
+  const currentTitle = () =>
+    activeTab === "contacts"
+      ? "Google Contacts - Google Chrome"
+      : activeTab === "notes"
+        ? "Quarterly Notes - Google Chrome"
+        : "Unswitch — http://127.0.0.1:8787";
+  const selectCalls: Array<{ windowId: string; title: string; tabIndex?: number; allowPhysical: boolean }> = [];
+  const listTabCalls: string[] = [];
+  let browserPid = 901;
+  let emptyNativeStrip = false;
+  let notesBadge = "";
+
+  const mockHelper = {
+    available: true,
+    listApps: async () => ({
+      apps: [{ pid: browserPid, bundle_id: "com.google.Chrome", name: "Google Chrome", policy: 0 }],
+      frontmost_pid: browserPid,
+      layer0_pids: [browserPid],
+    }),
+    listWindows: async () => ({
+      windows: [{
+        id: "w-c1",
+        pid: browserPid,
+        app: "Google Chrome",
+        bundle_id: "com.google.Chrome",
+        title: currentTitle(),
+        focused: true,
+        bounds: { x: 0, y: 0, width: 1200, height: 800 },
+      }],
+    }),
+    verifyWindow: async () => ({
+      ok: true,
+      windowId: "w-c1",
+      pid: browserPid,
+      app: "Google Chrome",
+      bundleId: "com.google.Chrome",
+      title: currentTitle(),
+      focused: true,
+      secureInput: false,
+      dialogCount: 0,
+      bounds: { x: 0, y: 0, width: 1200, height: 800 },
+    }),
+    listBrowserTabs: async (req: { pid: number; bundleId?: string; windowId: string }) => {
+      listTabCalls.push(req.windowId);
+      return {
+        ok: true,
+        windowId: req.windowId,
+        windowTitle: currentTitle(),
+        tabs: emptyNativeStrip ? [] : [
+          { index: 0, title: "Unswitch — http://127.0.0.1:8787", selected: activeTab === "unswitch" },
+          { index: 1, title: "Google Contacts", selected: activeTab === "contacts" },
+          { index: 2, title: notesBadge ? `${notesBadge} Quarterly Notes` : "Quarterly Notes", selected: activeTab === "notes" },
+          { index: 3, title: "New Tab", selected: false },
+          { index: 4, title: "Close", selected: false },
+        ],
+      };
+    },
+    selectBrowserTab: async (req: { pid: number; bundleId?: string; windowId: string; title: string; tabIndex?: number; allowPhysical: boolean }) => {
+      selectCalls.push({ windowId: req.windowId, title: req.title, tabIndex: req.tabIndex, allowPhysical: req.allowPhysical });
+      if (emptyNativeStrip) return { ok: false, selected: false, errorCode: "TAB_NOT_FOUND" };
+      if (!req.allowPhysical) return { ok: false, selected: false, errorCode: "PHYSICAL_INPUT_REQUIRED" };
+      if (req.title === "Google Contacts") {
+        activeTab = "contacts";
+        return { ok: true, selected: true, title: "Google Contacts", windowTitle: currentTitle(), method: "ax_press" };
+      }
+      if (req.title.includes("Quarterly Notes")) {
+        activeTab = "notes";
+        return { ok: true, selected: true, title: "Quarterly Notes", windowTitle: currentTitle(), method: "ax_press" };
+      }
+      return { ok: false, selected: false, errorCode: "TAB_NOT_FOUND" };
+    },
+    focusWindow: async () => true,
+    inspectTarget: async () => null,
+    press: async () => false,
+    mouseClick: async () => false,
+    hover: async () => false,
+    drag: async () => false,
+    mouseWheel: async () => false,
+    cancelAndRelease: async () => {},
+    stop: async () => {},
+  };
+
+  const liveSelectedApps = ["Google Chrome"] as const;
+  const liveScope = { sessionId: "live-tab-test", selectedApps: liveSelectedApps, paused: false };
+  const signer = (data: string) => createHash("sha256").update("native-tabs:" + data).digest("hex");
+  const host = new HostPermissions(dir, () => {}, async () => {}, async () => {}, signer);
+  await host.setCapabilities({ enabled: true, readOnly: false, fullControl: true, physical: true, liveStreaming: true });
+  const authority = new DesktopAuthority(
+    host,
+    dir,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { inputHelper: mockHelper, hostPlatform: "darwin" },
+    (cid) => (cid === "live-tabs-chat" ? liveScope : undefined),
+  );
+
+  const signal = new AbortController().signal;
+  let scope = await authority.begin("live-tabs-chat", signal, false, liveScope.sessionId);
+  const env = { PATH: "/usr/bin:/bin", HOME: adHome, TMPDIR: adTmp, AGENT_DESKTOP_HOME: adHome };
+  const profile = (args: string[]) => ({
+    kind: "computer-use" as const,
+    binaryPath: fakeBin,
+    desktopScope: scope,
+    agentDesktopHome: adHome,
+    tmpDir: adTmp,
+    args,
+    env,
+  });
+
+  const runPrepared = async (args: string[]) => {
+    const prep = await authority.prepare(profile(args), signal);
+    try {
+      if (prep.immediateResult !== undefined) return prep.immediateResult;
+      const out = await new Promise<{ code: number; stdout: string }>((resolve, reject) => {
+        const child = spawnWrapped(prep.wrapped, { cwd: adTmp, stdio: ["ignore", "pipe", "ignore"] });
+        let buf = "";
+        child.stdout!.on("data", (c: Buffer) => { buf += c.toString("utf8"); });
+        child.once("error", reject);
+        child.once("close", (code) => resolve({ code: code ?? 1, stdout: buf }));
+      });
+      return prep.filter ? prep.filter(out.stdout, out.code) : out.stdout;
+    } finally {
+      prep.finish();
+    }
+  };
+
+  // 1) Live list-windows attaches broker-verified safe_tabs (excluding Unswitch, New Tab, Close) with zero agent-desktop spawn.
+  const listed = JSON.parse(await runPrepared(["list-windows"]));
+  assert.equal(listed.ok, true);
+  assert.equal(listed.data.windows.length, 1);
+  assert.equal(listed.data.windows[0].self_tab_active, true);
+  const listedTabs = listed.data.windows[0].safe_tabs as Array<{ ref_id: string; name: string }>;
+  assert.equal(listedTabs.length, 2);
+  assert.deepEqual(listedTabs.map((x) => x.name), ["Google Contacts", "Quarterly Notes"]);
+  assert.ok(listedTabs.every((x) => /^@t[0-9a-f]{8}:e\d+$/.test(x.ref_id)));
+  assert.equal(existsSync(spawnedLog), false, "list-windows must not spawn agent-desktop");
+
+  // 2) Tab-switch-only `@t...` ref refuses non-click verbs (e.g. double-click / type).
+  await assert.rejects(() => authority.prepare(profile(["double-click", listedTabs[0]!.ref_id]), signal), /unavailable|not allowed|changed/i);
+
+  // 3) Clicking `@t...` tab ref switches immediately via native selectBrowserTab (zero agent-desktop spawn) and clears stale refs.
+  // A frame refresh uses the same broker scope as the tools. Simulate both a single-app
+  // capture and a multi-app capture between the model reading the tab list and clicking.
+  const captureInventory = async () => JSON.parse(await runPrepared(["list-windows", "--app", "Google Chrome"])).data.windows[0];
+  await captureInventory();
+  await runPrepared(["list-windows"]);
+  const clickRes = JSON.parse(await runPrepared(["click", listedTabs[0]!.ref_id]));
+  assert.equal(clickRes.ok, true);
+  assert.equal(clickRes.data.fast, true);
+  assert.equal(clickRes.data.tab_switched, true);
+  assert.equal(activeTab, "contacts");
+  assert.equal(selectCalls.length, 1);
+  assert.equal(selectCalls[0]!.title, "Google Contacts");
+  assert.equal(existsSync(spawnedLog), false, "native tab click must not spawn agent-desktop");
+
+  // Old sibling `@t...` ref is cleared after tab switch.
+  await assert.rejects(() => authority.prepare(profile(["click", listedTabs[1]!.ref_id]), signal), /unavailable|changed/i);
+
+  // 4) Fast-path 2: tabStripOnly snapshot while Unswitch is active uses listBrowserTabs with zero agent-desktop spawn.
+  activeTab = "unswitch";
+  const stripSnap = JSON.parse(await runPrepared(["snapshot", "-i", "--compact", "--window-id", "w-c1"]));
+  assert.equal(stripSnap.ok, true);
+  assert.equal(stripSnap.data.window.title, SELF_TAB_WINDOW_TITLE);
+  assert.equal(stripSnap.data.ref_count, 2);
+  assert.deepEqual((stripSnap.data.safe_tabs as Array<{ name: string }>).map((x) => x.name), ["Google Contacts", "Quarterly Notes"]);
+  assert.deepEqual((await captureInventory()).safe_tabs, stripSnap.data.safe_tabs);
+  assert.equal(existsSync(spawnedLog), false, "tabStripOnly fast-path must not spawn agent-desktop");
+
+  // 5) Fast-path 3: normal Chrome `--compact` snapshot whose AX tree dropped AXTabGroup/AXTabButton STILL gets native safe_tabs
+  //    AND preserves existing `@t...` ref IDs across a transient empty background scan or unread badge tick!
+  activeTab = "contacts";
+  const listedOnContacts = (await captureInventory()).safe_tabs as Array<{ ref_id: string; name: string }>;
+  assert.equal(listedOnContacts.length, 1);
+  const preSnapNotesRef = listedOnContacts[0]!.ref_id;
+  emptyNativeStrip = true;
+  await captureInventory();
+  emptyNativeStrip = false;
+  notesBadge = "(2)";
+  const compactSnap = JSON.parse(await runPrepared(["snapshot", "-i", "--compact", "--window-id", "w-c1"]));
+  notesBadge = "";
+  assert.equal(compactSnap.ok, true);
+  assert.equal(existsSync(spawnedLog), true, "normal snapshot runs agent-desktop for page DOM");
+  const snapTabs = compactSnap.data.safe_tabs as Array<{ ref_id: string; name: string }>;
+  assert.deepEqual(snapTabs.map((x) => x.name), ["Google Contacts", "(2) Quarterly Notes"]);
+  const notesTab = snapTabs.find((x) => x.name.includes("Quarterly Notes"))!;
+  assert.equal(notesTab.ref_id, preSnapNotesRef, "snapshot and unread badge ticks must preserve the tab ref ID on the same page");
+  assert.equal((await captureInventory()).safe_tabs[0].ref_id, notesTab.ref_id);
+  const clickNotes = JSON.parse(await runPrepared(["click", notesTab.ref_id]));
+  assert.equal(clickNotes.ok, true);
+  assert.equal(activeTab, "notes");
+  assert.equal(selectCalls.length, 2);
+  assert.equal(selectCalls[1]!.tabIndex, 2);
+  assert.ok(listTabCalls.length >= 3);
+
+  // A tab change invalidates all previous references, even after returning to a page with the same title.
+  const returnTab = (await captureInventory()).safe_tabs[0];
+  assert.equal(returnTab.name, "Google Contacts");
+  assert.equal(JSON.parse(await runPrepared(["click", returnTab.ref_id])).ok, true);
+  assert.equal(activeTab, "contacts");
+  const restoredNotes = (await captureInventory()).safe_tabs[0];
+  assert.notEqual(restoredNotes.ref_id, notesTab.ref_id);
+  await assert.rejects(runPrepared(["click", notesTab.ref_id]), /window changed first/i);
+  assert.equal(selectCalls.length, 3);
+
+  browserPid++;
+  await assert.rejects(runPrepared(["click", restoredNotes.ref_id]), /window changed first/i);
+  const replacedNotes = (await captureInventory()).safe_tabs[0];
+  assert.notEqual(replacedNotes.ref_id, restoredNotes.ref_id, "a reused window ID with a new process needs fresh references");
+  assert.equal(selectCalls.length, 3);
+
+  // Some Chrome trees have no native tabs, but the regular CLI snapshot still
+  // exposes the strip. Keep the protected page out of that fallback and reverify the tab.
+  activeTab = "unswitch";
+  emptyNativeStrip = true;
+  await captureInventory();
+  await assert.rejects(runPrepared(["click", replacedNotes.ref_id]), /window changed first/i);
+  writeFileSync(join(adHome, "empty-native-strip"), "");
+  const fallback = JSON.parse(await runPrepared(["snapshot", "-i", "--compact", "--window-id", "w-c1"]));
+  assert.equal(fallback.data.ref_count, 1);
+  assert.deepEqual(fallback.data.safe_tabs, [{ ref_id: "@s_strip:e2", name: "Google Contacts" }]);
+  assert.doesNotMatch(JSON.stringify(fallback.data), /@s_strip:e[13]|Private approval|Unswitch/);
+  await assert.rejects(runPrepared(["click", "@s_strip:e3"]));
+  await captureInventory();
+  assert.equal(JSON.parse(await runPrepared(["click", "@s_strip:e2"])).data.clicked, "@s_strip:e2");
+  await assert.rejects(runPrepared(["click", "@s_strip:e2"]), /window changed first/i);
+  assert.equal(selectCalls.length, 3, "use the verified CLI strip when native inventory has no tab");
+  emptyNativeStrip = false;
+  const beforeBlock = (await captureInventory()).safe_tabs[0];
+  await host.setCapabilities({ blocked: ["Google Chrome"] });
+  await assert.rejects(runPrepared(["click", beforeBlock.ref_id]), /permission changed/i);
+  assert.equal(selectCalls.length, 3, "a blocked app cannot use even a recently refreshed tab ref");
+
+  // A genuine physical-input requirement must remain distinguishable from a
+  // missing tab, blocked app, stale ref or generic policy denial in the client.
+  await host.setCapabilities({ blocked: [], physical: false });
+  scope = await authority.begin("live-tabs-chat", signal, false, liveScope.sessionId);
+  const noPointer = (await captureInventory()).safe_tabs[0];
+  const denied = JSON.parse(await runPrepared(["click", noPointer.ref_id]));
+  assert.equal(denied.error.code, "PHYSICAL_INPUT_REQUIRED");
+  assert.equal(selectCalls.at(-1)?.allowPhysical, false);
+  assert.equal(activeTab, "unswitch");
+
+  // 6) Client-side DesktopSessionManager.listWindows records safeTabs into session refs for immediate desktop_click.
+  const { DesktopSessionManager } = await import("../plugins/fastforward/core/agent-desktop.ts");
+  const brokerDir = mkdtempSync(join(tmpdir(), "unswitch-client-tabs-"));
+  const broker = startTestBroker({ simulateDesktopEscape: true, dataDir: brokerDir });
+  await broker.client.call("permissions.capabilities", { desktop: { enabled: true, readOnly: false, physical: false }, paused: false });
+  t.after(() => {
+    broker.close();
+    rmSync(brokerDir, { recursive: true, force: true });
+  });
+  const mgr = new DesktopSessionManager({
+    locateBinary: () => "/fake/agent-desktop",
+    brokerVerifiesTargets: false,
+    runCommand: async (_bin, args) => {
+      if (args[0] === "session") return { ok: true, data: { session_id: "sess-1", rendered: false }, retrySafe: false, needsFreshSnapshot: false, rawStdout: "" };
+      if (args[0] === "list-windows") {
+        return {
+          ok: true,
+          data: {
+            windows: [{
+              id: "w-c1",
+              app: "Google Chrome",
+              bundle_id: "com.google.Chrome",
+              title: SELF_TAB_WINDOW_TITLE,
+              focused: true,
+              self_tab_active: true,
+              safe_tabs: [
+                { ref_id: "@taabbccdd:e1", name: "Google Contacts" },
+                { ref_id: "@taabbccdd:e2", name: "Unswitch — http://127.0.0.1:8787" },
+              ],
+            }],
+          },
+          retrySafe: true,
+          needsFreshSnapshot: false,
+          rawStdout: "",
+        };
+      }
+      return { ok: true, data: {}, retrySafe: false, needsFreshSnapshot: false, rawStdout: "" };
+    },
+  });
+  await mgr.ensure("client-tabs");
+  const { usable } = await mgr.listWindows("client-tabs", { policy: { extraBlocked: [], ownPorts: [8787] }, record: true });
+  assert.equal(usable.length, 1);
+  assert.deepEqual(usable[0]!.safeTabs, [{ refId: "@taabbccdd:e1", name: "Google Contacts" }]);
+  const tabMeta = mgr.refInfo("client-tabs", "@taabbccdd:e1");
+  assert.equal(tabMeta?.tabLabel, "Google Contacts");
+  assert.equal(tabMeta?.windowId, "w-c1");
+  assert.equal(tabMeta?.selfTabActive, true);
+  assert.equal(mgr.refInfo("client-tabs", "@taabbccdd:e2"), undefined, "Unswitch tab must never be parsed or recorded");
+  await mgr.end("client-tabs");
 });

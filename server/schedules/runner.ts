@@ -12,6 +12,7 @@ import { type RunPhaseSnapshot } from "../engine/session.ts";
 import { onChatRetry, onRunCompleted, sendMessage, stopRun } from "../engine/run.ts";
 import { emit, isResetting, newId, user } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
+import { discardSchedulePermission, refreshScheduleDisclosureOffers } from "./consent.ts";
 import { computeNextRun } from "./cron.ts";
 import { scheduleProvenance, publishSchedules } from "./store.ts";
 
@@ -172,6 +173,7 @@ export function runScheduledTaskNow(
   const incomplete = evidence.incomplete;
   (state.disclosureEvidence ??= {})[chat.id] = { scheduleBound: true, tokens: (evidence?.tokens ?? []).map(token => [token, null]),
     results: [], overflow: incomplete, incomplete };
+  discardSchedulePermission(task);
   task.lastRunAt = now;
   task.lastRunChatId = chat.id;
   task.lastRunStatus = "running";
@@ -284,6 +286,7 @@ onChatRetry(({ userId, chatId }) => {
   // Retries are attended, like Run now. Completion releases the slot even for an older run.
   activeRuns.set(chatId, { userId });
   if (!task) return;
+  discardSchedulePermission(task);
   task.stoppedFor = undefined;
   task.lastError = undefined;
   task.lastRunStatus = "running";
@@ -298,6 +301,7 @@ export function onSchedulerTick(listener: (uid: string) => void) { checkToday = 
 /** Starts the background local scheduler tick loop (idempotent). */
 export function startScheduler(userId: string): void {
   if (timer) return;
+  refreshScheduleDisclosureOffers(userId);
   const now = Date.now();
   const state = user(userId);
   let normalized = false;

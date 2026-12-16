@@ -77,7 +77,7 @@ Account discovery updates provider health independently of the user's enabled sw
    - Builds the system prompt (`server/engine/prompt.ts`) combining persona dials, active locale instruction, project instructions, recalled memory notes, active declarative **skills**, and active **plugin** instructions.
    - Resolves the active toolset (`server/tools/resolve.ts`): core artifact/memory/chat-search tools, local file tools (if folders are shared), Composio tools (if signed in), enabled **plugin** tools, and enabled **Custom MCP** tools.
 3. **Model executes** via either the Pi agent loop (`server/engine/pi-runner.ts`) or the local Claude Code subprocess bridge (`server/engine/claude-code/`).
-4. **Every tool call enters `RunSession.gate()`**:
+4. **Each ordinary chat tool call enters `RunSession.gate()`**
    - Emits an `ActivityPart` over SSE so the user sees live progress.
    - Evaluates access rules (`off`, `read`, `ask`, `write` + lasting rules).
    - If approval is required, pauses the promise and emits an `ApprovalPart` card. Execution resumes only after the user explicitly calls `POST /api/chats/:id/decisions`.
@@ -85,6 +85,12 @@ Account discovery updates provider health independently of the user's enabled sw
    - When memory is enabled and not paused for the chat, a lightweight background pass inspects the completed exchange and proposes/records grounded facts (all validated through `server/memory/guard.ts`).
 
 The runtime keeps a scoped authorization alive while a connector or model operation is running. The broker asks the runtime for a fresh decision after connection or credential preparation. For HTTP requests it does so before giving the request to the isolated HTTP worker. Each reply applies to one pending send on the owning private channel. Cancellation, loss of that channel and an expired scope stop pending delivery. The runtime remains trusted to decide which operations have consent. Data already sent to a provider cannot be recalled.
+
+### Experimental Live Desktop
+
+On macOS, the initiating tab uses a signed local start and renews a short broker lease. [LiveDesktopController](../server/desktop/live-stream.ts) coordinates the native indicator, selected-app capture, microphone, review pauses and tool calls. The [broker](../server/broker/gemini-live.ts) owns the Gemini Live 1 connection. Live audio, transcripts and controls belong to the initiating tab. Provider traffic cannot renew its lease.
+
+Direct desktop operations use a restricted set of Live tools with selected-app checks and broker enforcement. Optional Gemini 4 Hydrogen delegation runs a separate task through `RunSession` and its normal tool gate. The task is untrusted model output and is excluded from automatic memory extraction. See the [Live Desktop security model](../SECURITY.md#experimental-live-desktop).
 
 ## Token & Sign-In Renewal (`server/engine/renewal.ts`)
 

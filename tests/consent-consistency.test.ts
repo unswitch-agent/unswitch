@@ -191,6 +191,17 @@ describe("Approval card & scheduled-task consent consistency invariants", () => 
     }
   });
 
+  it("reserves one-time online OCR approval for an image sent to the selected model", () => {
+    const card = { app: "model-provider" as const, kind: "send", tool: "online_ocr",
+      multipleDestinations: false, hasReusableTarget: false, verifiedRead: false };
+    assert.deepEqual(resolveCardConsent(undefined, "online-ocr", card), { canAlways: false, oneTimeReason: "online-ocr" });
+    assert.equal(resolveCardConsent(undefined, "online-ocr", { ...card, tool: "model_input" }), undefined);
+    assert.equal(resolveCardConsent(undefined, "online-ocr", { ...card, app: "gmail" }), undefined);
+    assert.equal(resolveCardConsent(undefined, "online-ocr", { ...card, kind: "read" }), undefined);
+    assert.equal(resolveCardConsent(undefined, "online-ocr", { ...card, multipleDestinations: true }), undefined);
+    assert.equal(resolveCardConsent({ kind: "model-disclosure", scope: ["files"] }, "online-ocr", card), undefined);
+  });
+
   it("prevents every one-time reason from hiding verified read, lookup and website choices", () => {
     const base = { multipleDestinations: false, hasReusableTarget: false, verifiedRead: false, tool: "fixture" };
     for (const reason of Object.keys(ONE_TIME_ONLY_REASONS) as OneTimeOnlyReason[]) {

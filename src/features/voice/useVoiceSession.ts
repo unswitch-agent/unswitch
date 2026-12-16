@@ -55,6 +55,7 @@ export function useVoiceSession(voiceFor: string) {
   const [dismissedLinkId, setDismissedLinkId] = useState<string | null>(null);
   const prevSetupOtherRef = useRef<{ id: string } | null>(null);
   const [mediaPlaying, setMediaPlaying] = useState(false);
+  const [liveDesktopActive, setLiveDesktopActive] = useState(false);
   const [detailsMessageId, setDetailsMessageId] = useState<string | null>(null);
   const [visible, setVisible] = useState(() => !document.hidden);
   const [submitted, setSubmitted] = useState<string | null>(null);
@@ -201,10 +202,10 @@ export function useVoiceSession(voiceFor: string) {
   }, [voiceFor, approval?.id, muted, suspended, modalOpen, locale, micAttempt, speechLanguage, invalidateBargeIn]);
 
   useEffect(() => {
-    if (!mediaPlaying) return;
+    if (!mediaPlaying && !liveDesktopActive) return;
     pending.current?.abort();
     captureRef.current?.setListening(false);
-  }, [mediaPlaying]);
+  }, [mediaPlaying, liveDesktopActive]);
 
   useLayoutEffect(() => {
     setFailedMessage(null);
@@ -498,7 +499,7 @@ export function useVoiceSession(voiceFor: string) {
 
   // Only the current card owns the prompt. Stop it if a button, another tab or a locale change replaces it,
   // without cancelling post-decision replies enqueued after `decide()` clears the card.
-  const speech = prompt?.speech;
+  const speech = liveDesktopActive || review?.message.liveDelegation ? undefined : prompt?.speech;
   useEffect(() => {
     const player = playerRef.current;
     if (!player || !speech || !approval?.id || submitting.current === approval.id) return;
@@ -512,7 +513,7 @@ export function useVoiceSession(voiceFor: string) {
 
   // ---------- The reply and its review cards ----------
 
-  const lastAssistant = useMemo(() => [...messages].reverse().find((m) => m.role === "assistant"), [messages]);
+  const lastAssistant = useMemo(() => [...messages].reverse().find((m) => m.role === "assistant" && !m.liveDesktop), [messages]);
   const latestMessage = messages[messages.length - 1];
   const parts = lastAssistant?.parts ?? [];
   const connect = parts.find((p): p is ConnectPart => p.type === "connect" && p.status === "pending");
@@ -587,7 +588,9 @@ export function useVoiceSession(voiceFor: string) {
     const current = turn.current;
     if (!current || !player) return;
     for (const message of messages) {
-      if (message.role !== "assistant" || current.earlierMessages.has(message.id)) continue;
+      // Only the Live bridge may relay a delegated answer, after its separate grant and privacy check.
+      // This also protects a second tab with ordinary Voice Mode or ElevenLabs enabled.
+      if (message.role !== "assistant" || message.liveDesktop || message.liveDelegation || current.earlierMessages.has(message.id)) continue;
       setAwaitingReply(false);
       let segmenter = current.segmenters.get(message.id);
       if (!segmenter) {
@@ -624,7 +627,7 @@ export function useVoiceSession(voiceFor: string) {
         player.enqueue(t("voice.spoken.error"), localeRef.current);
       }
     }
-    if (connect && !approval && engine?.provider !== "none" && !current.announced.has(connect.id)) {
+    if (connect && !lastAssistant?.liveDelegation && !approval && engine?.provider !== "none" && !current.announced.has(connect.id)) {
       current.announced.add(connect.id);
       player.enqueue(t("voice.spoken.connect", { reason: connect.reason }), localeRef.current);
     }
@@ -642,7 +645,7 @@ export function useVoiceSession(voiceFor: string) {
   );
   const bargeInActive = Boolean(desktopRunning && !bargeInMuted && !awaitingReply && !connect);
   const listenMode: ListenMode | null =
-    !ready || mic !== "on" || !visible || modalOpen || mediaPlaying || suspended || muted || transcribing || sending || speaking
+    !ready || mic !== "on" || !visible || modalOpen || mediaPlaying || liveDesktopActive || suspended || muted || transcribing || sending || speaking
       ? null
       : approval
         ? decisionBusy
@@ -732,6 +735,8 @@ export function useVoiceSession(voiceFor: string) {
     lastAssistant,
     detailsOnScreen: Boolean(lastAssistant && detailsMessageId === lastAssistant.id),
     setMediaPlaying,
+    mediaPlaying,
+    setLiveDesktopActive,
     chatId,
     engine,
     engineNote,

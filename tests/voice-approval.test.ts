@@ -28,6 +28,7 @@ const cases: [Partial<ApprovalPart>, keyof typeof en][] = [
   [{ app: "uber", kind: "write" }, "voice.approval.uberBook"],
   [{ app: "uber", kind: "delete" }, "voice.approval.uberCancel"],
   [{ kind: "send", reason: "unverified-tool" }, "voice.approval.custom"],
+  [{ app: "model-provider", kind: "send", oneTimeReason: "online-ocr" }, "voice.approval.onlineOcr"],
   [{ kind: "send", actionCount: 3 }, "voice.approval.batch"],
   [{ webPermission: { kind: "query", value: "private" } }, "voice.approval.search"],
   [{ webPermission: { kind: "searches" } }, "voice.approval.search"],

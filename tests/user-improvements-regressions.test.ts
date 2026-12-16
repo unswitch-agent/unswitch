@@ -899,12 +899,12 @@ esac
     assert.deepEqual(openrouterGeminiRec?.model, { provider: "openrouter", id: "google/gemini-4-hydrogen" });
     assert.equal(openrouterGeminiRec?.thinkingEffort, "low");
 
-    const openaiRec = recommendComputerUseModel({ provider: "openai", id: "gpt-6.1-terra" }, infoList);
-    assert.deepEqual(openaiRec?.model, { provider: "openai", id: "gpt-6.1-sol" });
+    const openaiRec = recommendComputerUseModel({ provider: "openai", id: "gpt-6.1-sol" }, infoList);
+    assert.deepEqual(openaiRec?.model, { provider: "openai", id: "gpt-6.1-terra" });
     assert.equal(openaiRec?.thinkingEffort, "low");
 
     const openrouterGptRec = recommendComputerUseModel({ provider: "openrouter", id: "~openai/gpt-sol-latest" }, infoList);
-    assert.deepEqual(openrouterGptRec?.model, { provider: "openrouter", id: "~openai/gpt-sol-latest" });
+    assert.deepEqual(openrouterGptRec?.model, { provider: "openrouter", id: "openai/gpt-6.1-terra" });
     assert.equal(openrouterGptRec?.thinkingEffort, "low");
 
     const anthropicRec = recommendComputerUseModel({ provider: "anthropic", id: "claude-opus-5-5" }, infoList);

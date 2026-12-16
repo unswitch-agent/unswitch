@@ -226,7 +226,7 @@ function evaluateReturnCommit(
         reasonCode,
         matchedPhrase: focusedPhrase,
         elementRole: inspection.focusedRole,
-        targetLabel: cleanText(inspection.focusedLabel ?? "", 80),
+        targetLabel: inspection.focusedLabel,
         elementSignature: digestParts(["focused", inspection.focusedRole ?? "", inspection.focusedLabel ?? "", effectiveTitle ?? ""]),
         actionSignature: baseActionSig,
       };
@@ -239,7 +239,7 @@ function evaluateReturnCommit(
         reasonCode,
         matchedPhrase: defaultBtnPhrase,
         elementRole: "AXButton",
-        targetLabel: cleanText(inspection.defaultButtonLabel ?? "", 80),
+        targetLabel: inspection.defaultButtonLabel,
         elementSignature: digestParts(["default-button", inspection.defaultButtonLabel ?? "", effectiveTitle ?? ""]),
         actionSignature: baseActionSig,
       };
@@ -261,7 +261,7 @@ function evaluateReturnCommit(
       outcome: "confirm",
       actionKind: "send",
       reasonCode,
-      targetLabel: cleanText(effectiveTitle || target.app, 80),
+      targetLabel: effectiveTitle || target.app,
       elementSignature: digestParts(["messaging-app", target.bundleId ?? target.app, effectiveTitle ?? ""]),
       actionSignature: baseActionSig,
     };
@@ -271,7 +271,7 @@ function evaluateReturnCommit(
       outcome: "confirm",
       actionKind: "send",
       reasonCode,
-      targetLabel: cleanText(effectiveTitle || target.app, 80),
+      targetLabel: effectiveTitle || target.app,
       elementSignature: digestParts(["commit-web", target.bundleId ?? target.app, effectiveTitle ?? ""]),
       actionSignature: baseActionSig,
     };
@@ -296,15 +296,15 @@ export function evaluateDesktopCommit(input: EvaluateDesktopCommitInput): Commit
     ["click", "double-click", "triple-click", "right-click", "select", "mouse-click"].includes(cmd.verb)
   ) {
     const role = refMeta?.role;
-    const label = cleanText(refMeta?.label ?? "", 120);
-    const optionText = cmd.verb === "select" ? cleanText(cmd.selectOption ?? "", 120) : "";
+    const label = cleanText(refMeta?.label ?? "", Infinity);
+    const optionText = cmd.verb === "select" ? cleanText(cmd.selectOption ?? "", Infinity) : "";
     const blocked = matchBlockedMenuPhrase(label, role) ?? (optionText ? matchBlockedMenuPhrase(optionText, "menuitem") : null);
     if (blocked) {
       return { outcome: "refuse", reason: `Action "${blocked}" is blocked for safety.` };
     }
     const phrase = matchDestructivePhrase(label) ?? (optionText ? matchDestructivePhrase(optionText) : null);
-    const actionSig = digestParts([cmd.verb, cmd.ref, optionText, cmd.button ?? "", cmd.count ?? 1, cmd.modifiers ?? []]);
-    const elemSig = digestParts(["ref", cmd.ref, role ?? "", label]);
+    const actionSig = digestParts([cmd.verb, cmd.ref, cmd.selectOption ?? "", cmd.button ?? "", cmd.count ?? 1, cmd.modifiers ?? []]);
+    const elemSig = digestParts(["ref", cmd.ref, role ?? "", refMeta?.label ?? ""]);
     if (phrase) {
       return {
         outcome: "confirm",
@@ -312,7 +312,7 @@ export function evaluateDesktopCommit(input: EvaluateDesktopCommitInput): Commit
         reasonCode: "destructive_label",
         matchedPhrase: phrase,
         elementRole: role,
-        targetLabel: label || optionText || cmd.ref,
+        targetLabel: refMeta?.label || cmd.selectOption || cmd.ref,
         elementSignature: elemSig,
         actionSignature: actionSig,
       };
@@ -360,13 +360,13 @@ export function evaluateDesktopCommit(input: EvaluateDesktopCommitInput): Commit
     if (inspection.isSecure) {
       return { outcome: "refuse", reason: "Refused clicking a password or secure field." };
     }
-    const label = cleanText(inspection.label ?? "", 120);
+    const label = cleanText(inspection.label ?? "", Infinity);
     const role = inspection.role;
     const blocked = matchBlockedMenuPhrase(label, role);
     if (blocked) {
       return { outcome: "refuse", reason: `Action "${blocked}" is blocked for safety.` };
     }
-    const elemSig = digestParts(["coord-ax", target.windowId ?? "", pt.x, pt.y, role ?? "", label]);
+    const elemSig = digestParts(["coord-ax", target.windowId ?? "", pt.x, pt.y, role ?? "", inspection.label ?? ""]);
     const phrase = matchDestructivePhrase(label);
     if (phrase) {
       return {
@@ -375,7 +375,7 @@ export function evaluateDesktopCommit(input: EvaluateDesktopCommitInput): Commit
         reasonCode: "destructive_label",
         matchedPhrase: phrase,
         elementRole: role,
-        targetLabel: label,
+        targetLabel: inspection.label,
         elementSignature: elemSig,
         actionSignature: actionSig,
       };
@@ -397,7 +397,7 @@ export function evaluateDesktopCommit(input: EvaluateDesktopCommitInput): Commit
 
   // 3) Drag onto a destructive target ref (e.g. Trash / Delete drop target).
   if (cmd.verb === "drag" && cmd.toRef && toRefMeta) {
-    const label = cleanText(toRefMeta.label ?? "", 120);
+    const label = cleanText(toRefMeta.label ?? "", Infinity);
     const phrase = matchDestructivePhrase(label);
     if (phrase) {
       return {
@@ -406,8 +406,8 @@ export function evaluateDesktopCommit(input: EvaluateDesktopCommitInput): Commit
         reasonCode: "destructive_label",
         matchedPhrase: phrase,
         elementRole: toRefMeta.role,
-        targetLabel: label || cmd.toRef,
-        elementSignature: digestParts(["drag-to", cmd.toRef, toRefMeta.role ?? "", label]),
+        targetLabel: toRefMeta.label || cmd.toRef,
+        elementSignature: digestParts(["drag-to", cmd.toRef, toRefMeta.role ?? "", toRefMeta.label ?? ""]),
         actionSignature: digestParts(["drag", cmd.ref ?? cmd.fromRelPoint ?? "", cmd.toRef]),
       };
     }
@@ -423,7 +423,7 @@ export function evaluateDesktopCommit(input: EvaluateDesktopCommitInput): Commit
         actionKind: "send",
         reasonCode: "commit_key",
         matchedPhrase: keyNorm,
-        targetLabel: cleanText(target.windowTitle || target.app, 80),
+        targetLabel: target.windowTitle || target.app,
         elementSignature: digestParts(["chord", target.windowId ?? "", target.windowTitle ?? ""]),
         actionSignature: digestParts(["press", keyNorm, cmd.window ?? ""]),
       };
@@ -438,7 +438,7 @@ export function evaluateDesktopCommit(input: EvaluateDesktopCommitInput): Commit
           return { outcome: "refuse", reason: `Action "${blocked}" is blocked for safety.` };
         }
         if (isButtonLikeRole(inspection.focusedRole)) {
-          const label = cleanText(inspection.focusedLabel ?? "", 120);
+          const label = cleanText(inspection.focusedLabel ?? "", Infinity);
           const phrase = matchDestructivePhrase(label);
           const actionSig = digestParts(["press", "space", cmd.window ?? ""]);
           if (phrase) {
@@ -448,8 +448,8 @@ export function evaluateDesktopCommit(input: EvaluateDesktopCommitInput): Commit
               reasonCode: "commit_key",
               matchedPhrase: phrase,
               elementRole: inspection.focusedRole,
-              targetLabel: label,
-              elementSignature: digestParts(["space-focused", inspection.focusedRole ?? "", label]),
+              targetLabel: inspection.focusedLabel,
+              elementSignature: digestParts(["space-focused", inspection.focusedRole ?? "", inspection.focusedLabel ?? ""]),
               actionSignature: actionSig,
             };
           }

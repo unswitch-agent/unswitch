@@ -625,7 +625,7 @@ export function composioSpecs(userId: string, offered: Awaited<ReturnType<typeof
         ? (args, ctx) => {
           const opts: JudgeOptions = {
             chatId: ctx.chatId,
-            privateSources: ctx.privateSources, userPromptUrls: ctx.userPromptUrls, userRequestText: ctx.userRequestText,
+            liveDelegation: ctx.liveDelegation, privateSources: ctx.privateSources, userPromptUrls: ctx.userPromptUrls, userRequestText: ctx.userRequestText,
             publishedControl: (c, key, value) => publishedReadControl(c.slug, key, value, schemaEnvelopes.get(c.slug)),
             issuedReference: (c, k, v) => references(ctx).permits(accountScope(c), c, k, v),
             knownGmailSender: (c, sender) => references(ctx).hasGmailSender(accountScope(c), sender),

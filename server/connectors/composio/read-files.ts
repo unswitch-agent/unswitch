@@ -5,7 +5,7 @@ import { MAX_EMAIL_ATTACHMENT_BYTES } from "../../../shared/connector-files.ts";
 import { asRecord } from "../../../shared/record.ts";
 import { getBrokerClient } from "../../broker/client.ts";
 import type { ToolContext, ToolSpec } from "../../core/tools.ts";
-import { attachmentFormat, readTemporaryFiles } from "../../documents/attachment.ts";
+import { attachmentFormat, ocrFallback, onlineOcrParameter, readTemporaryFiles } from "../../documents/attachment.ts";
 import { ensureSignedIn } from "../../engine/renewal.ts";
 import { user } from "../../store/db.ts";
 import { sourceForAccount, type PlannedCall } from "../access.ts";
@@ -61,10 +61,10 @@ function hostedFileReader(app: FileApp, selector: AccountSelector,
     app, name, scheduledConnector: "composio", label: drive ? "Read Drive files" : "Read email attachments", live: true,
     description: `Read up to ten files listed by ${listing} in this run, on one account. Composio stores temporary copies for 24 hours. Local PDF, DOCX, XLSX, PPTX, text and PNG/JPEG OCR, 20 MiB per file. No saved file. Never use HTTP or install parsers.`,
     parameters: obj({ account: opt(str()), files: drive ? arr(obj({ file_id: str() })) : arr(obj({ message_id: str(), attachment_id: str() })),
-      start_page: opt(int()), end_page: opt(int()) }),
+      start_page: opt(int()), end_page: opt(int()), online_ocr: onlineOcrParameter }),
     readsPrivateData: true, readsUntrustedExternal: true, dismissesDesktopSession: true,
     scheduledScopes: () => ["composio", app, "documents"],
-    running: () => "Reading files locally",
+    running: () => "Reading files",
     sources: (args, ctx) => {
       try { return [sourceForAccount(app, plan(args, ctx).accountId)]; }
       catch { return [app]; }
@@ -93,7 +93,8 @@ function hostedFileReader(app: FileApp, selector: AccountSelector,
           { app, account: p.accountId, selector, id: file.id, message: file.message,
             name: file.name, mime: file.mime, bytes: file.bytes }, { signal });
         return Buffer.from(encoded, "base64");
-      }, p.range, signal, ctx.scheduled ? file => JSON.stringify([file.message, file.id]) : undefined);
+      }, p.range, signal, ctx.scheduled ? file => JSON.stringify([file.message, file.id]) : undefined,
+      ocrFallback(ctx, args.online_ocr, () => identity(args, ctx) === ctx.reviewedTarget));
     },
   };
 }

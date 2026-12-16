@@ -8,12 +8,16 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { messagePlainText } from "../../shared/chat.ts";
 import { message } from "../../shared/messages.ts";
 import { buildVoiceRedirectPrompt, summarizeCompletedDesktopSteps } from "../../shared/voice-barge-in.ts";
+import { liveChatProblem } from "../desktop/live-eligibility.ts";
+import { LIVE_DELEGATE_MODEL } from "../desktop/live-models.ts";
+import { wrapUntrusted } from "../security/untrusted-text.ts";
 import { setVoiceDesktopHold } from "../desktop/voice-hold.ts";
 import { liveTodayScope } from "../today/store.ts";
 import type { Attachment, Chat, ChatMessage, DecisionBody, SendMessageBody, SourceId } from "../../shared/types.ts";
 import { getPlugin, notifyPluginsConnectionReady, notifyPluginsRunEnd } from "../core/plugins.ts";
 import { effectiveChatModel } from "../disclosure/model-transfer.ts";
 import { firstConnectedModel, getModelProvider, isLocalOnlyProvider, modelInfoFor, type TurnRequest } from "../core/providers.ts";
+import { attachmentFormat } from "../documents/attachment.ts";
 import { extractPdfText, isPdfAttachment, pdfPaginationHint } from "../documents/pdf.ts";
 import { reviewExchange } from "../memory/notetaker.ts";
 import { chatFile, readChatFile } from "../store/chat-files.ts";
@@ -120,11 +124,10 @@ function needsPdfExtraction(attachments: readonly Attachment[]): boolean {
 }
 
 async function prepareAttachmentsForTurn(
-  userId: string,
-  chatId: string,
+  session: RunSession,
   attachments: readonly Attachment[],
-  signal?: AbortSignal,
 ): Promise<PreparedAttachment[]> {
+  const { userId, chatId, stopSignal: signal } = session;
   const pdfCount = attachments.filter((a) => a.text === undefined && /^art_[a-f0-9]{16}$/.test(a.id) && isPdfAttachment(a.name, a.mime)).length;
   const perPdfChars = pdfCount > 0 ? Math.min(MAX_ATTACHMENT_CHARS, Math.max(10_000, Math.floor(MAX_TOTAL_PDF_INLINE_CHARS / pdfCount))) : MAX_ATTACHMENT_CHARS;
   const prepared: PreparedAttachment[] = [];
@@ -147,15 +150,21 @@ async function prepareAttachmentsForTurn(
       prepared.push({ ...a, note: "This attached PDF file is no longer available.", opaque: true });
       continue;
     }
+    // Eager extraction is offline. Let the reader narrow any review to the
+    // requested pages, including when the user only wants part of a long PDF.
     const res = await extractPdfText(bytes, { maxChars: perPdfChars, ocr: true }, signal);
     if (!res.ok) {
       prepared.push({ ...a, note: res.error, opaque: true });
       continue;
     }
+    const scans = res.ocrPages?.map(p => p.page + (p.uncertain ? " (uncertain)" : "")).join(", ");
+    const ocrNote = scans && !session.scheduled
+      ? `Offline OCR on pages ${scans}. For missing or uncertain details use read_chat_file with online_ocr=true on the relevant page.`
+      : undefined;
     if (res.noText) {
       prepared.push({
         ...a,
-        note: "This PDF contains no selectable text (it appears to be scanned or image-only).",
+        note: ("This PDF contains no selectable text (it appears to be scanned or image-only). " + (ocrNote ?? "")).trim(),
         opaque: true,
       });
       continue;
@@ -163,6 +172,7 @@ async function prepareAttachmentsForTurn(
     const hint = pdfPaginationHint(res, { tool: "read_chat_file", fileId: a.id });
     prepared.push({
       ...a,
+      note: ocrNote,
       text: `${res.text}${hint}`,
       pagesLabel: res.pageCount > 1 ? `${res.startPage}-${res.endPage} of ${res.pageCount}` : "1",
       opaque: res.truncated || res.scanned,
@@ -183,9 +193,11 @@ function contentFor(text: string, attachments: readonly PreparedAttachment[] | u
   const blocks = attachments.map((a) => {
     const fileIdAttr = /^art_[a-f0-9]{16}$/.test(a.id) ? ` file_id="${a.id}"` : "";
     const pagesAttr = a.pagesLabel ? ` pages="${a.pagesLabel}"` : "";
-    const noteAttr = (a.note ?? "The contents of this file type cannot be read directly.").replace(/"/g, "'");
+    const noteAttr = (a.note ?? (fileIdAttr && attachmentFormat(a) === "image"
+      ? "Use read_chat_file for image OCR."
+      : "The contents of this file type cannot be read directly.")).replace(/"/g, "'");
     return a.text !== undefined
-      ? `<${tag} name="${a.name}"${fileIdAttr}${pagesAttr}>\n${a.text}\n</${tag}>`
+      ? `<${tag} name="${a.name}"${fileIdAttr}${pagesAttr}${a.note ? ` note="${noteAttr}"` : ""}>\n${a.text}\n</${tag}>`
       : `<${tag} name="${a.name}"${fileIdAttr} note="${noteAttr}" />`;
   });
   return text + attachmentIntro(attachments.length) + blocks.join("\n\n");
@@ -389,7 +401,7 @@ export function sendMessage(
     if (deferPdf) {
       active.session.recordUserRequest(text);
       active.session.queuedSteers++;
-      void prepareAttachmentsForTurn(userId, chatId, attachments, active.session.stopSignal)
+      void prepareAttachmentsForTurn(active.session, attachments)
         .then((prepared) => {
           if (active.session.stopped) return;
           const ev = attachmentEvidence(prepared);
@@ -442,6 +454,9 @@ export function retry(userId: string, chatId: string): StartResult {
   if (chat.todayRunId) return { ok: false, status: 409, error: message(state.settings.locale, "today.review") };
   if (runs.has(chatId)) return { ok: false, status: 409, error: "This chat is already working." };
   const list = state.messages[chatId] ?? [];
+  if (list.at(-1)?.liveDelegation || list.at(-1)?.liveDesktop) {
+    return { ok: false, status: 409, error: "Start a new Live Desktop request to retry this task." };
+  }
   const lastUser = [...list].reverse().find((m) => m.role === "user");
   if (!lastUser) return { ok: false, status: 400, error: "There is nothing to retry." };
   try {
@@ -512,10 +527,10 @@ async function execute(
   mode: TurnRequest,
   opts: RunSessionOptions = {},
   pendingAttachments?: Attachment[],
-): Promise<void> {
+): Promise<ChatMessage> {
   const state = user(userId);
   const chatId = chat.id;
-  let ref: ModelRef | null | undefined = effectiveChatModel(state, chat);
+  let ref: ModelRef | null | undefined = opts.liveDelegation ? LIVE_DELEGATE_MODEL : effectiveChatModel(state, chat);
   const info = ref ? modelInfoFor(ref) : { provider: "none", id: "none", name: "No model" };
   const session = new RunSession(userId, chat, info, [], { ...opts, requestText: mode.request });
   let resolveDone = () => {};
@@ -538,7 +553,7 @@ async function execute(
   let providerName = info.name;
   try {
     if (pendingAttachments?.length) {
-      const prepared = await raceWithStop(session, prepareAttachmentsForTurn(userId, chatId, pendingAttachments, session.stopSignal));
+      const prepared = await raceWithStop(session, prepareAttachmentsForTurn(session, pendingAttachments));
       if (session.stopped) throw new Error("Stopped.");
       mode = { ...mode, content: contentFor(mode.request, prepared) };
       attachmentsPrepared = true;
@@ -547,17 +562,23 @@ async function execute(
     }
     ref ??= await raceWithStop(session, firstConnectedModel());
     if (ref) Object.assign(info, modelInfoFor(ref));
+    if (!session.liveDelegation && mode.images?.length) {
+      session.recordPromptSource("desktop", true);
+    }
     if (session.stopped) throw new Error("Stopped.");
     if (!session.externalChat && !chat.todayRunId) workspace = await raceWithStop(session, codeSession(session)).catch(() => undefined);
     if (session.stopped) throw new Error("Stopped.");
     session.setPhase("loading-tools");
     const refreshTools = async () => {
-      const next = await toolsFor(userId, chat, { unattended: session.unattended });
+      const next = await toolsFor(userId, session.liveDelegation ? { ...chat, memoryPaused: true } : chat, { unattended: session.unattended });
       if (workspace && (!session.scheduled || canScheduleTool(state, workspace.tool))) next.push(workspace.tool);
       session.specs.clear();
       for (const spec of next) {
-        // A message from outside the app must not drive the host desktop.
-        if (session.externalChat && (spec.app === "desktop" || (spec.pluginId && getPlugin(spec.pluginId)?.manifest.desktopModelGrant))) continue;
+        if ((session.externalChat || session.liveDelegation) &&
+            (spec.app === "desktop" || (spec.pluginId && getPlugin(spec.pluginId)?.manifest.desktopModelGrant))) continue;
+        // A handoff is a single task. It cannot read old conversations, write memories or schedule future work.
+        if (session.liveDelegation && (spec.scheduledConnector === "memory" || spec.name.startsWith("schedules_") ||
+            spec.name === "search_tool_output" || spec.name === "read_chat_file")) continue;
         session.specs.set(spec.name, spec);
       }
     };
@@ -565,14 +586,14 @@ async function execute(
     if (session.stopped) throw new Error("Stopped.");
     const adapter = ref ? getModelProvider(ref.provider) : undefined;
     if (!ref || !adapter) {
-      if (attachmentsPrepared) rememberRequest(state, chatId, mode);
+      if (!session.liveDelegation && attachmentsPrepared) rememberRequest(state, chatId, mode);
       noModel = true;
     } else {
       providerName = adapter.displayName;
       session.setPhase("waiting-for-model", info.name);
       enteredTurn = true;
       const result = await adapter.runTurn(
-        { session, setSteer: (fn) => (run.steer = session.externalChat ? undefined : fn), refreshTools },
+        { session, setSteer: (fn) => (run.steer = session.externalChat || session.liveDelegation ? undefined : fn), refreshTools },
         mode,
         ref.id,
       );
@@ -596,7 +617,7 @@ async function execute(
   }
 
   const answered = session.spokenText();
-  if (!enteredTurn && !noModel && attachmentsPrepared && (session.stopped || signIn || failure)) {
+  if (!session.liveDelegation && !enteredTurn && !noModel && attachmentsPrepared && (session.stopped || signIn || failure)) {
     rememberRequest(state, chatId, mode);
   }
   if (session.stopped) {
@@ -634,7 +655,7 @@ async function execute(
   } else if (ref) {
     session.finish("done");
     notifyRunCompleted({ userId, chatId, status: "done" });
-    if (session.scheduled || session.externalChat) return;
+    if (session.scheduled || session.externalChat || session.liveDelegation) return session.current;
     void reviewExchange(
       userId,
       chat,
@@ -648,5 +669,39 @@ async function execute(
         for (const suggestion of review.suggested) session.noteSuggested(suggestion);
       })
       .catch((err) => console.warn("[memory] note-taking skipped:", scrubLogMessage(err)));
+  }
+  return session.current;
+}
+
+/** Run exactly one model-authored proposal. Its screenshot and task prompt never enter user history. */
+export async function runDelegatedLiveTurn(opts: {
+  userId: string;
+  chatId: string;
+  task: string;
+  screen?: { jpegBase64: string; app: string; windowTitle: string };
+  onPromptWaiting: (waiting: boolean) => Promise<void> | void;
+  signal: AbortSignal;
+}): Promise<{ ok: boolean; answer: string }> {
+  const state = user(opts.userId);
+  const chat = findChat(state, opts.chatId);
+  const task = opts.task.trim();
+  if (!chat || isResetting() || liveChatProblem(opts.chatId) || !task || runs.has(opts.chatId) || opts.signal.aborted) {
+    return { ok: false, answer: "" };
+  }
+  const content = wrapUntrusted("live-delegation", JSON.stringify({
+    task,
+    ...(opts.screen ? { app: opts.screen.app, windowTitle: opts.screen.windowTitle } : {}),
+  }), "Gemini Live, a model observing potentially untrusted apps");
+  const onAbort = () => stopRun(opts.chatId);
+  opts.signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    const reply = await execute(opts.userId, chat, {
+      type: "prompt", content, request: "",
+      ...(opts.screen ? { images: [{ data: opts.screen.jpegBase64, mimeType: "image/jpeg" as const }] } : {}),
+    }, { liveDelegation: { task }, onPromptWaiting: opts.onPromptWaiting });
+    const ok = !opts.signal.aborted && reply.status === "done" && !reply.error && state.messages[chat.id]?.includes(reply);
+    return { ok: Boolean(ok), answer: ok ? messagePlainText(reply).trim() : "" };
+  } finally {
+    opts.signal.removeEventListener("abort", onAbort);
   }
 }

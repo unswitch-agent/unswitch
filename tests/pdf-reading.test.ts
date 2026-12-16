@@ -15,7 +15,8 @@ import { setImmediate } from "node:timers/promises";
 import zlib from "node:zlib";
 import sharp from "sharp";
 import { registerModelProvider, type ModelProviderAdapter, type TurnRequest } from "../server/core/providers.ts";
-import { extractPdfText, MAX_PDF_EXTRACT_BYTES } from "../server/documents/pdf.ts";
+import { readPdfDocument } from "../server/documents/attachment.ts";
+import { extractPdfText, MAX_PDF_EXTRACT_BYTES, prepareOcrImage } from "../server/documents/pdf.ts";
 import { renderOffice } from "../server/documents/render.ts";
 import { onRunCompleted, retry, sendMessage } from "../server/engine/run.ts";
 import { RunSession } from "../server/engine/session.ts";
@@ -239,6 +240,8 @@ describe("Sandboxed PDF reading (document-worker, chat attachments, read_chat_fi
     const recognized = await extractPdfText(imagePdf, { ocr: true });
     assert.ok(recognized.ok, JSON.stringify(recognized));
     assert.match(recognized.text, /Offline OCR[\s\S]*INVOICE 1234/i);
+    assert.deepEqual(recognized.ocrPages?.map(p => p.page), [1]);
+    assert.equal(typeof recognized.ocrPages?.[0]?.uncertain, "boolean");
     // 3. Scanned / image-only PDF reports noText:true cleanly.
     const scanned = await extractPdfText(buildScannedPdf());
     assert.equal(scanned.ok, true, JSON.stringify(scanned));
@@ -246,6 +249,7 @@ describe("Sandboxed PDF reading (document-worker, chat attachments, read_chat_fi
     assert.equal(scanned.noText, true);
     assert.equal(scanned.pageCount, 1);
     assert.equal(scanned.text, "");
+    assert.equal(scanned.ocrPages, undefined);
 
     // 4. Password-protected PDF returns typed password-protected error.
     const encrypted = await extractPdfText(buildEncryptedPdf());
@@ -266,6 +270,47 @@ describe("Sandboxed PDF reading (document-worker, chat attachments, read_chat_fi
     const tooBig = await extractPdfText(Buffer.alloc(MAX_PDF_EXTRACT_BYTES + 1, 0x20));
     assert.equal(tooBig.ok, false);
     if (!tooBig.ok) assert.equal(tooBig.code, "too-large");
+  });
+
+  it("tracks unreadable pages in the requested range and renders only the selected PDF page for visual OCR", async t => {
+    if (process.platform === "win32") return;
+    const broker = startTestBroker();
+    t.after(() => broker.close());
+    const pdf = assemblePdf([
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 400] >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 100] >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] >>",
+    ]);
+    const result = await extractPdfText(pdf, { ocr: true, startPage: 2, endPage: 2 });
+    assert.ok(result.ok, JSON.stringify(result));
+    assert.equal(result.noText, true);
+    assert.equal(result.truncated, true);
+    assert.deepEqual(result.ocrPages, [{ page: 2, uncertain: true }]);
+
+    const reviewed: number[] = [];
+    const online = await readPdfDocument("scan.pdf", pdf, { startPage: 2, endPage: 3 }, undefined, {
+      requested: false,
+      read: async ({ page }) => {
+        reviewed.push(page!);
+        return page === 2 ? { notice: "Already requested", duplicate: true } : { text: "Primary 13 September" };
+      },
+    });
+    assert.ok(online.ok && !online.noText);
+    assert.deepEqual(reviewed, [2, 3]);
+    assert.match(online.text, /Online OCR, page 3[\s\S]*Primary 13 September/);
+
+    const pixels = Buffer.from(await prepareOcrImage(pdf, 2), "base64");
+    const image = await sharp(pixels).metadata();
+    assert.equal(image.format, "jpeg");
+    assert.equal(image.width, 800);
+    assert.equal(image.height, 200);
+    assert.equal(pixels.includes("%PDF-"), false);
+    await assert.rejects(prepareOcrImage(pdf));
+    await assert.rejects(prepareOcrImage(pdf, 0));
+    await assert.rejects(prepareOcrImage(pdf, 4));
+    await assert.rejects(prepareOcrImage(buildEncryptedPdf(), 1));
   });
 
   it("automatically extracts attached PDFs on chat send, tracks PDF private tokens, and supports read_chat_file with strict chat isolation", async (t) => {
@@ -370,6 +415,7 @@ describe("Sandboxed PDF reading (document-worker, chat attachments, read_chat_fi
     }
     assert.equal(captured.length, 2);
     assert.match(captured[1]!.mode.content, /no selectable text/i);
+    assert.match(captured[1]!.mode.content, /1 \(uncertain\).*read_chat_file.*online_ocr=true/);
     assert.equal(captured[1]!.opaque, true, "unreadable scanned PDF must keep opaque evidence flag set");
 
     // 5. read_chat_file tool: multi-page pagination, connector-downloaded PDF, and strict cross-chat isolation!

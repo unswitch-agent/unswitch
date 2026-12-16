@@ -32,6 +32,8 @@ export interface TurnRequest {
   content: string;
   request: string;
   voice?: boolean;
+  /** Optional RAM-only images for the current prompt turn (never persisted to disk or transcripts). */
+  images?: CompleteImageBlock[];
 }
 
 export interface TurnRunnerContext {
@@ -156,6 +158,12 @@ export async function completeOnce(ref: ModelRef, systemPrompt: string, prompt: 
   | { purpose: "compaction"; chat: Chat; allowRunning?: boolean }
   | { purpose: "memory"; chat: Chat; sources: string[] }
   | {
+      purpose: "online-ocr";
+      image: { data: string; mimeType: "image/jpeg" };
+      review: (outgoing: { systemPrompt: string; prompt: string }, image: Readonly<CompleteImageBlock>) => Promise<boolean>;
+      stillAllowed: () => boolean;
+    }
+  | {
       purpose: "desktop-intent";
       sources: string[];
       images?: CompleteImageBlock[];
@@ -169,7 +177,9 @@ export async function completeOnce(ref: ModelRef, systemPrompt: string, prompt: 
   const { provider, id } = ref;
   const adapter = adapters.get(provider);
   if (!adapter) throw new Error(`Unknown model provider: ${provider}`);
-  const candidateImages = rawImages?.length ? rawImages : undefined;
+  const candidateImages = options.purpose === "online-ocr"
+    ? [Object.freeze({ data: options.image.data, mimeType: options.image.mimeType })]
+    : rawImages?.length ? rawImages : undefined;
   if (candidateImages) {
     if (adapter.supportsVision?.(id) !== true) {
       throw new Error("This model does not accept image input.");
@@ -188,14 +198,22 @@ export async function completeOnce(ref: ModelRef, systemPrompt: string, prompt: 
     throw new ModelConsentRequired();
   }
   const allowRunning = options.purpose === "compaction" && options.allowRunning === true;
-  const evidence = options.purpose !== "desktop-intent"
+  const evidence = options.purpose !== "desktop-intent" && options.purpose !== "online-ocr"
     ? chatDisclosureEvidence(state, options.chat, allowRunning, modelDisclosureRules(state).sensitive === "trust")
     : undefined;
   const sources = [...(evidence?.sources ?? []), ...("sources" in options ? options.sources : [])];
   const input = { operation: purpose, destination: `${provider} / ${id}`, outgoing, sources, intent: "" };
   let checkedPolicy: string | undefined;
   let finalImages: CompleteImageBlock[] | undefined = candidateImages;
-  if (options.purpose === "desktop-intent") {
+  if (options.purpose === "online-ocr") {
+    // A saved model grant never covers these pixels. Only the fixed prompt and
+    // the exact image shown in this one-time review may leave the device.
+    checkedPolicy = modelDisclosureBinding(state);
+    const image = candidateImages?.[0];
+    signal?.throwIfAborted();
+    if (!image || image.mimeType !== "image/jpeg" || adapter.localOnly || !options.stillAllowed() ||
+        await options.review(Object.freeze(outgoing), image) !== true) throw new ModelConsentRequired();
+  } else if (options.purpose === "desktop-intent") {
     const risk = await assessDisclosure(input, Boolean(candidateImages?.length), signal);
     signal?.throwIfAborted();
     const reviewedImages = await options.review(outgoing, risk);
@@ -218,6 +236,8 @@ export async function completeOnce(ref: ModelRef, systemPrompt: string, prompt: 
     checkedPolicy = decision.policy;
   }
   const authorize = async () => {
+    if (purpose === "online-ocr" && (adapter !== adapters.get(provider) || adapter.localOnly ||
+        adapter.supportsVision?.(id) !== true)) throw new ModelConsentRequired();
     if (stillAllowed && !await stillAllowed()) {
       if (purpose === "desktop-intent") throw new DOMException("The Fast-Forward destination or settings changed. Prepare a new prompt.", "AbortError");
       throw new ModelConsentRequired();
@@ -230,7 +250,7 @@ export async function completeOnce(ref: ModelRef, systemPrompt: string, prompt: 
     signal,
     ...(finalImages?.length ? { images: finalImages } : {}),
   };
-  const maxRetries = 1;
+  const maxRetries = purpose === "online-ocr" ? 0 : 1;
   const retryDelayMs = 750;
   for (let attempt = 0; ; attempt++) {
     await authorize();

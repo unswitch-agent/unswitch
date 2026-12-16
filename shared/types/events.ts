@@ -1,6 +1,6 @@
 // Runtime status, bootstrap payload, and server-sent event union.
 
-import type { Artifact, Chat, ChatMessage, Part } from "./chat.ts";
+import type { Artifact, Chat, ChatMessage, LiveDesktopActivity, Part } from "./chat.ts";
 import type { Connection, FolderGrant, OtherApp, OtherAppStatusResult } from "./connections.ts";
 import type { CustomMcpServer } from "./mcp.ts";
 import type { Memory, MemoryGraph, MemorySearchStatus, MemorySuggestion, Project } from "./memory.ts";
@@ -102,9 +102,57 @@ export interface DataImportResponse {
   bootstrap: Bootstrap;
 }
 
+export type LiveDesktopPhase = "idle" | "connecting" | "live" | "paused" | "reconnecting" | "closed";
+
+export interface LiveDesktopPendingApproval {
+  id: string;
+  tool: string;
+  title: string;
+  fields: { label: string; value: string }[];
+  body?: string;
+  details?: string;
+  app: string;
+  expiresAt: number;
+  displayedHash: string;
+  createdAt: number;
+}
+
+export type LiveDesktopStall = "tabs" | "errors" | "repetition" | "steps";
+
+export interface LiveDesktopStateSnapshot {
+  historyId?: string;
+  lastActivity?: LiveDesktopActivity;
+  chatId: string;
+  sessionId: string | null;
+  mediaGeneration: number;
+  phase: LiveDesktopPhase;
+  model: string;
+  selectedApps: string[];
+  paused: boolean;
+  approvalPaused: boolean;
+  videoPausedReason?: string;
+  videoSharingApp?: string;
+  videoFramesSent?: number;
+  stalled?: LiveDesktopStall;
+  thinkingLevel: "minimal" | "low" | "medium" | "high";
+  pendingApproval: LiveDesktopPendingApproval | null;
+  error?: string;
+  startedAt?: number;
+}
+
+export type LiveDesktopStreamEvent =
+  | { kind: "state"; state: LiveDesktopStateSnapshot }
+  | { kind: "action"; chatId: string; sessionId: string }
+  | { kind: "audio"; chatId: string; sessionId: string; data: string; mimeType: string }
+  | { kind: "transcript"; chatId: string; sessionId: string; role: "user" | "assistant"; text: string; finished?: boolean }
+  | { kind: "interrupted"; chatId: string; sessionId: string }
+  | { kind: "turnComplete"; chatId: string; sessionId: string }
+  | { kind: "interactionStatus"; chatId: string; sessionId: string; status: string }
+  | { kind: "error"; chatId: string; sessionId: string; message: string };
+
 export type ServerEvent =
   | { type: "today"; today: TodaySummary }
-  | { type: "hello" }
+  | { type: "hello"; liveOwner?: string }
   | { type: "chat.upsert"; chat: Chat }
   | { type: "chat.removed"; chatId: string }
   | { type: "projects"; projects: Project[] }
@@ -129,4 +177,5 @@ export type ServerEvent =
   | { type: "artifact.removed"; id: string }
   | { type: "notes.changed"; path?: string }
   | { type: "schedules"; schedules: ScheduledTask[] }
-  | { type: "plugin.event"; pluginId: string; event: string; payload: unknown };
+  | { type: "plugin.event"; pluginId: string; event: string; payload: unknown }
+  | { type: "live.desktop"; event: LiveDesktopStreamEvent };

@@ -6,6 +6,7 @@ import type { ActivityPart, ChatMessage, Part } from "@shared/types";
 import { ThinkingPill } from "@unswitch/cards/chrome";
 import { Check, Copy, Mic, Paperclip } from "lucide-react";
 import { memo, useState } from "react";
+import { LiveDesktopHistory } from "../voice/LiveDesktopHistory";
 import { DeferredMarkdown } from "./DeferredMarkdown";
 import { ActivityRow, ApprovalCard, ArtifactCard, ConnectCard, ErrorNote, LinkCard, MemoryChip, ScheduleApprovalNote } from "./Parts";
 
@@ -87,6 +88,7 @@ function formatCompactTokens(tokens: number): string {
 export function AssistantMessage({ message }: { message: ChatMessage }) {
   const t = useT();
   const showTechnicalDetails = useApp((s) => s.settings.showTechnicalDetails);
+  if (message.liveDesktop) return <LiveDesktopHistory message={message} />;
   const parts = message.parts ?? [];
   const streaming = message.status === "streaming";
   const groups = groupParts(parts);
@@ -101,6 +103,12 @@ export function AssistantMessage({ message }: { message: ChatMessage }) {
 
   return (
     <div className="min-w-0">
+      {message.liveDelegation && (
+        <div className="mb-3 rounded-xl border border-line bg-sunken/60 p-3">
+          <p className="text-xs font-medium text-ink-3">{t("voice.liveDesktop.delegatedBy")}</p>
+          <p className="mt-1 whitespace-pre-wrap text-sm text-ink-2 [overflow-wrap:anywhere]">{message.liveDelegation.task}</p>
+        </div>
+      )}
       {groups.map((group, i) => {
         if (Array.isArray(group)) {
           return (

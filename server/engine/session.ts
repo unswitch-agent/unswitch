@@ -3,9 +3,10 @@ import { browserSessionChoice, type BrowserSessionGrant } from "../../shared/bro
 import { changeBrowserChatTyping, changeBrowserSite } from "../store/browser-sites.ts";
 import { isLocalOnlyProvider } from "../core/providers.ts";
 import { setPluginReadPolicy } from "../connectors/plugin-consent.ts";
+import { LIVE_DELEGATE_MODEL } from "../desktop/live-models.ts";
 import { desktopModelConsent, setHealthReadPolicies } from "../connectors/health-consent.ts";
-import { composioDisclosureBinding, isComposioDisclosureTrusted, setComposioDisclosurePolicies } from "../connectors/composio/policy.ts";
-import { commitConnectionPolicy, connectionIsOff } from "../connectors/connection-permissions.ts";
+import { composioDisclosureBinding, isComposioDisclosureTrusted } from "../connectors/composio/policy.ts";
+import { connectionIsOff, connectionPolicyBinding } from "../connectors/connection-permissions.ts";
 import { commitPermission, PermissionSaveError } from "../store/permission-commit.ts";
 import { rememberFolderWrite, reviewedFolder } from "../files/grants.ts";
 import { isMemoryExpired } from "../memory/store.ts";
@@ -16,6 +17,7 @@ import type { Exposure } from "../../shared/disclosure.ts";
 import { createHash } from "node:crypto";
 import { recordDesktopStepTiming } from "../desktop/telemetry.ts";
 import { STALE_TOOL_IMAGE_NOTE } from "./compaction.ts";
+import { onlineOcrForRun } from "./online-ocr.ts";
 import { assessDisclosure, applyDisclosureReview, type StagedWebReview } from "../disclosure/policy.ts";
 import { resolveSingleUntrustedTarget, restrictDisclosureTrust } from "../disclosure/targets.ts";
 import { deterministicDisclosureCheck, extractHighSignalTokens } from "../disclosure/precheck.ts";
@@ -26,8 +28,9 @@ import {
   setModelDisclosureCategories,
   setModelDisclosureSensitive,
 } from "../store/model-context.ts";
-import { isMcpDisclosureTrusted, parseMcpTargetCredential, setMcpDisclosureTrust } from "../connectors/mcp.ts";
-import { hasStandingGrant, sameStandingGrant, standingGrant } from "../../shared/standing-grants.ts";
+import { isMcpDisclosureTrusted, parseMcpTargetCredential } from "../connectors/mcp.ts";
+import { applyDisclosureTrust, saveStandingGrants } from "./remember.ts";
+import { offerSchedulePermission } from "../schedules/consent.ts";
 import { extractUrlsFromText } from "../security/prompt-urls.ts";
 import { unwrapUntrustedForDisplay } from "../security/untrusted-text.ts";
 import { isScheduledRun, scheduledAccessSignal, scheduledAccessBinding, canScheduleTool, canScheduleConnector } from "../schedules/connectors.ts";
@@ -37,7 +40,7 @@ import { recordTodaySource } from "../today/sources.ts";
 import type { ScheduleApproval } from "../../shared/types/schedules.ts";
 import { resolveCardConsent, isLookupDisclosurePlugin, canAllowBrowserChatTyping, canRememberBrowserResources, DISCLOSURE_TRUST_OWNERS, type RememberOffer } from "../../shared/consent-registry.ts";
 import { isBuiltInConnector, ownsWebPermission } from "../../shared/types.ts";
-import { hasOnlyReadControls, setOtherApp } from "../connectors/access.ts";
+import { hasOnlyReadControls } from "../connectors/access.ts";
 import { planAccountReads, saveAccountConsent, type ReadReview } from "../connectors/read-policy.ts";
 import { jsonDetails, reviewJson } from "../../shared/review-json.ts";
 import { buildReadDisclosure, reviewLabel, showInvisible } from "../connectors/review-card.ts";
@@ -59,7 +62,7 @@ import type {
   SourceId,
   TextPart,
 } from "../../shared/types.ts";
-import { extensionEnrollment, getPlugin, hasActiveExtension, lookupDisclosureGranted, setLookupDisclosure, notifyPluginsToolStart, notifyPluginsUserPromptWaiting } from "../core/plugins.ts";
+import { extensionEnrollment, getPlugin, hasActiveExtension, lookupDisclosureGranted, notifyPluginsToolStart, notifyPluginsUserPromptWaiting } from "../core/plugins.ts";
 import type { ApprovalRequest, ConnectorTransfer, DesktopCommitApprovalInput, ReadDisclosureRequest, InspectedResponse, Review, ToolContext, ToolImageBlock, ToolOutcome, ToolSpec } from "../core/tools.ts";
 import { clearReviewPayload, emit, findChat, generation, isResetting, newId, save, touchChat, user, type UserState } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
@@ -196,6 +199,23 @@ export interface RunPhaseSnapshot {
   activeToolLabel?: string;
 }
 
+const MAX_CHAT_DESKTOP_RECEIPT_CACHE = 128;
+
+/**
+ * In-memory per-chat desktop tool result receipts bound strictly to the active Full Control grant UUID.
+ * Allows multi-turn Voice Mode & chat conversations with the same approved model and live grant to
+ * continue without re-prompting "Send this private context? (Desktop)" on Turn 2+, while failing closed
+ * immediately on model switches, grant revocation, non-desktop sources, or tampered history.
+ */
+const chatDesktopGrantReceipts = new Map<
+  string,
+  {
+    grant: string;
+    results: Map<string, { digest: string; grant: string }>;
+    incompleteSoleGrant: boolean;
+  }
+>();
+
 export interface RunSessionOptions {
   /** Optional server-owned reply adapter, never accepted from the browser or model. */
   deliverReply?: (session: RunSession) => Promise<void>;
@@ -209,6 +229,10 @@ export interface RunSessionOptions {
   deferredAttachments?: boolean;
   /** Server-internal prompt content override (used by voice barge-in redirection to pass completed-step context while displaying clean spoken text). */
   promptContentOverride?: string;
+  /** Optional server-internal callback fired when this run pauses/resumes on any approval or connect card (used by Live Desktop delegation). */
+  onPromptWaiting?: (waiting: boolean) => Promise<void> | void;
+  /** Server-owned proposal, with no user intent or prior conversation in the delegated model input. */
+  liveDelegation?: { task: string };
 }
 
 /**
@@ -225,6 +249,7 @@ export class RunSession {
   private readonly adapterCalls = new Map<string, ToolSpec>();
   readonly unattended: boolean;
   readonly externalChat: boolean;
+  readonly liveDelegation?: { task: string };
   readonly scheduled: boolean;
   stoppedFor?: ScheduleApproval;
   current: ChatMessage;
@@ -283,6 +308,7 @@ export class RunSession {
   private readonly initialTodayAccess?: string;
   private promptMemories: { note: Memory; revision: number }[] = [];
   private userWaitMs = 0;
+  private readonly onPromptWaiting?: (waiting: boolean) => Promise<void> | void;
 
   get totalUserWaitMs(): number {
     return this.userWaitMs;
@@ -307,8 +333,13 @@ export class RunSession {
     this.historyRevision = permissionRevision(this.list);
     this.specs = new Map(specs.map((s) => [s.name, s]));
     this.externalChat = Boolean(options.deliverReply);
+    this.liveDelegation = options.liveDelegation;
+    if (this.liveDelegation && this.modelDestination !== modelSelectionKey(LIVE_DELEGATE_MODEL)) {
+      throw new Error("The Live delegation model changed.");
+    }
     this.unattended = options.unattended === true;
     this.scheduled = isScheduledRun(chat, this.unattended);
+    this.onPromptWaiting = options.onPromptWaiting;
     this.privateSources = new Set(chat.privateSources ?? []);
     this.modelMetadataSources = new Set(chat.modelMetadataSources ?? []);
     const retained = this.state.disclosureEvidence?.[chat.id];
@@ -357,11 +388,32 @@ export class RunSession {
     } else if (this.list.some((m) => m.attachments?.length)) {
       this.recordPromptSource("attachment", true, undefined, !retained);
     }
-    if (options.approvedUrls !== undefined) this.userUrls = [...options.approvedUrls];
+    if (this.liveDelegation) this.recordPromptSource("desktop", true, this.liveDelegation.task);
+    else if (options.approvedUrls !== undefined) this.userUrls = [...options.approvedUrls];
     else if (options.requestText) this.recordUserRequest(options.requestText);
+    const activeDesktopGrant = this.desktopGrant();
+    const cachedDesktop = chatDesktopGrantReceipts.get(chat.id);
+    if (activeDesktopGrant && cachedDesktop && cachedDesktop.grant === activeDesktopGrant) {
+      this.desktopResults = new Map(cachedDesktop.results);
+      if (this.incompletePrivateEvidence && cachedDesktop.incompleteSoleGrant) {
+        this.incompleteDesktopGrant = activeDesktopGrant;
+      }
+    } else if (cachedDesktop && cachedDesktop.grant !== activeDesktopGrant) {
+      chatDesktopGrantReceipts.delete(chat.id);
+    }
     const state = this.state;
     const ctxBase = {
       runIdentity: {},
+      liveDelegation: Boolean(this.liveDelegation),
+      onlineOcr: this.scheduled || this.unattended || this.liveDelegation ? undefined : onlineOcrForRun(this, (review, signal) => {
+        const result = this.reviewQueue.then(async () => {
+          if (signal.aborted || !this.isLive()) return false;
+          const blocked = await this.ask(newId("ocr"), { name: "online_ocr", app: "model-provider" }, {}, review, signal);
+          return blocked === null;
+        });
+        this.reviewQueue = result.catch(() => false);
+        return result;
+      }),
       userId,
       chatId: chat.id,
       chatTitle: chat.title,
@@ -373,7 +425,7 @@ export class RunSession {
     Object.defineProperties(ctxBase, {
       model: { enumerable: true, get: () => ({ provider: info.provider, id: info.id }) },
       // Looked up each time it is read, so pausing memory mid-answer takes effect on the next step.
-      memoryAllowed: { enumerable: true, get: () => state.settings.memoryEnabled && !chat.memoryPaused && this.allowsScheduledConnector("memory") },
+      memoryAllowed: { enumerable: true, get: () => !this.liveDelegation && state.settings.memoryEnabled && !chat.memoryPaused && this.allowsScheduledConnector("memory") },
       privateDataRead: { enumerable: true, get: () => this.privateDataRead },
       externalUntrustedRead: { enumerable: true, get: () => this.externalUntrustedRead },
       privateSources: { enumerable: true, get: () => this.privateSources },
@@ -383,6 +435,7 @@ export class RunSession {
     });
     this.ctx = ctxBase as ToolContext;
     this.current = this.newMessage();
+    if (this.liveDelegation) this.current.liveDelegation = this.liveDelegation;
   }
 
   /** True once this chat has read private data: outbound requests are reviewed from then on. */
@@ -431,6 +484,28 @@ export class RunSession {
     if (this.isLive()) save();
   }
 
+  private syncDesktopGrantReceiptCache(grant: string | undefined): void {
+    if (!grant) {
+      chatDesktopGrantReceipts.delete(this.chatId);
+      return;
+    }
+    const existing = chatDesktopGrantReceipts.get(this.chatId);
+    if (existing && existing.grant === grant) {
+      existing.results = new Map(this.desktopResults);
+      existing.incompleteSoleGrant = Boolean(this.incompletePrivateEvidence && this.incompleteDesktopGrant === grant);
+      return;
+    }
+    if (!chatDesktopGrantReceipts.has(this.chatId) && chatDesktopGrantReceipts.size >= MAX_CHAT_DESKTOP_RECEIPT_CACHE) {
+      const oldest = chatDesktopGrantReceipts.keys().next().value;
+      if (oldest !== undefined) chatDesktopGrantReceipts.delete(oldest);
+    }
+    chatDesktopGrantReceipts.set(this.chatId, {
+      grant,
+      results: new Map(this.desktopResults),
+      incompleteSoleGrant: Boolean(this.incompletePrivateEvidence && this.incompleteDesktopGrant === grant),
+    });
+  }
+
   private markIncompleteEvidence(desktopGrant?: string): void {
     const soleGrant = this.incompletePrivateEvidence && this.incompleteDesktopGrant !== desktopGrant ? undefined : desktopGrant;
     if (this.incompletePrivateEvidence && this.incompleteDesktopGrant === soleGrant) return;
@@ -438,6 +513,10 @@ export class RunSession {
     this.incompletePrivateEvidence = true;
     this.exposureRevision++;
     this.persistEvidence();
+    const cached = chatDesktopGrantReceipts.get(this.chatId);
+    if (cached) {
+      cached.incompleteSoleGrant = Boolean(soleGrant && cached.grant === soleGrant);
+    }
   }
 
   private appendPrivateEvidence(text?: string, opaqueBinary = false, owner?: string | readonly string[], desktopGrant?: string): void {
@@ -579,6 +658,7 @@ export class RunSession {
           digest: this.callDigest(prev.toolName, [updated.content, updated.isError]),
           grant,
         });
+        this.syncDesktopGrantReceiptCache(grant);
       }
     }
     const prevSentKey = this.callDigest("turn-sent", previous);
@@ -738,6 +818,7 @@ export class RunSession {
 
   recordUserRequest(text: string): void {
     this.exposureRevision++;
+    if (this.liveDelegation) throw new Error("A Live proposal cannot supply user intent.");
     this.userText = text;
     this.userUrls = extractUrlsFromText(text);
   }
@@ -998,46 +1079,6 @@ export class RunSession {
     return Boolean(conn && conn.disclosurePolicy === "trust");
   }
 
-  private async applyDisclosureTrust(target: DisclosureTrustTarget, reviewedTarget: string | undefined): Promise<boolean> {
-    if (target.kind === "connection") {
-      const conn = this.connection(target.app);
-      if (!conn || conn.disclosurePolicy === "trust") return false;
-      commitConnectionPolicy(conn, { disclosurePolicy: "trust" });
-      emit(this.userId, { type: "connections", connections: this.state.connections });
-      return true;
-    }
-    if (target.kind === "other-app") {
-      if (!this.state.otherApps.some(a => a.id === target.id)) return false;
-      setOtherApp(this.userId, target.id, undefined, "trust");
-      return true;
-    }
-    if (target.kind === "web") return this.state.settings.webDisclosure?.[target.connector] === "trust";
-    if (target.kind === "mcp") {
-      return setMcpDisclosureTrust(this.userId, target.serverId);
-    }
-    if (target.kind === "composio") {
-      if (target.scheduled) {
-        if (!canScheduleConnector(this.state, "composio")) return false;
-        setComposioDisclosurePolicies(this.userId, { scheduledPolicy: "trust" });
-      } else {
-        setComposioDisclosurePolicies(this.userId, { policy: "trust" });
-      }
-      return true;
-    }
-    if (target.kind === "plugin") {
-      if (isLookupDisclosurePlugin(target.pluginId)) {
-        if (!reviewedTarget) throw new Error("Missing lookup identity.");
-        setLookupDisclosure(this.userId, target.pluginId, reviewedTarget);
-        return lookupDisclosureGranted(this.state, target.pluginId, reviewedTarget);
-      }
-      const hooks = getPlugin(target.pluginId)?.disclosure;
-      if (!hooks) throw new Error("Missing plugin permission owner.");
-      await hooks.applyTrust(this.userId, reviewedTarget);
-      return hooks.isTrusted(this.state, reviewedTarget);
-    }
-    return target satisfies never;
-  }
-
   /**
    * The trusted checks before a tool runs. Returns a reason when the call must not go ahead,
    * or null when it may. The model cannot influence the outcome except through its arguments.
@@ -1120,10 +1161,13 @@ export class RunSession {
           ? t("chat.access", { connName })
           : t("chat.reconnect", { connName });
       const card: ConnectPart = { type: "connect", id: newId("part"), app: conn.app, reason, status: "pending" };
+      if (this.onPromptWaiting) await this.onPromptWaiting(true);
+      if (this.stopped || signal?.aborted) return "Stopped.";
       this.addPart(this.current, card);
       this.setStep(callId, { status: "waiting" });
       if (this.isLive()) touchChat(userId, chat, { waiting: "connection" });
       const decision = await this.waitFor(card.id, "connect", conn.app, signal);
+      if (this.onPromptWaiting) await this.onPromptWaiting(false);
       const latestConn = this.connection(spec.app);
       const label = latestConn?.name ?? connName;
       if (this.isLive()) touchChat(userId, chat, { waiting: null });
@@ -1502,9 +1546,7 @@ export class RunSession {
         const grantRevs = activeChatGrants.map(g => [g, this.chat.readGrantRevisions?.[g] ?? 0]);
         return [a.id, permissionRevision(a), a.access, a.disclosurePolicy, activeChatGrants, grantRevs];
       }),
-      this.state.connections.filter(c => scopes.has(c.app)).map(c =>
-        [c.app, permissionRevision(c), c.state, c.userDisabled, c.access, c.disconnected, c.uninstalled, c.standing, c.attachmentStorage, c.disclosurePolicy, c.readPolicy,
-          c.readPolicyRevision, c.accountReadGrants, c.accounts?.map(a => [a.id, a.composioId, a.connectedAt, a.readRevision, a.status, a.alias, a.label])])]);
+      this.state.connections.filter(c => scopes.has(c.app)).map(connectionPolicyBinding)]);
   }
 
   /** Applies the same revocation and cancellation checks to discovery, execution and their child requests. */
@@ -1676,10 +1718,52 @@ export class RunSession {
   }
 
   private desktopGrant() {
+    if (this.liveDelegation) return undefined;
     const selected = effectiveChatModel(this.state, this.chat);
     const key = modelSelectionKey(selected);
     if (this.initialModelSelection !== key || (selected && this.modelDestination !== key)) return undefined;
     return desktopModelConsent(this.chatId, this.modelDestination);
+  }
+
+  private isVerifiedDesktopUserMessage(obj: Record<string, unknown>): boolean {
+    if (obj.role !== "user") return false;
+    if ("timestamp" in obj && !Number.isFinite(obj.timestamp)) return false;
+    if (Object.keys(obj).some((k) => k !== "role" && k !== "content" && k !== "timestamp")) return false;
+    let text: string | null = null;
+    if (typeof obj.content === "string") {
+      text = obj.content;
+    } else if (
+      Array.isArray(obj.content) &&
+      obj.content.every((part) => Boolean(part && typeof part === "object" && (part as { type?: unknown }).type === "text" && typeof (part as { text?: unknown }).text === "string"))
+    ) {
+      text = obj.content.map((part) => String((part as { text: string }).text)).join("");
+    }
+    if (text === null) return false;
+    const isCurrent = (v: string) => Boolean(this.userText && (v === this.userText || v === claudeCliText(this.userText)));
+    const isHistory = (v: string) => {
+      const trimmed = v.trim();
+      return Boolean(trimmed && this.assistantMessageModels.get(this.callDigest("history:user", trimmed)) === this.modelDestination);
+    };
+    for (const [ctxText] of this.turnContextBlocks) {
+      if (text === ctxText) return true;
+      const prefix = `${ctxText}\n\n`;
+      if (text.startsWith(prefix)) {
+        const rest = text.slice(prefix.length);
+        return isCurrent(rest) || isHistory(rest);
+      }
+    }
+    return isCurrent(text) || isHistory(text);
+  }
+
+  private isVerifiedSystemPromptEnvelope(metadata: Record<string, unknown>): boolean {
+    for (const k of Object.keys(metadata)) {
+      if (k !== "systemPrompt" && k !== "tools") return false;
+    }
+    if (metadata.systemPrompt !== undefined) {
+      if (typeof metadata.systemPrompt !== "string" || !this.systemSections.length) return false;
+      return metadata.systemPrompt === this.systemSections.map((s) => s.text).join("\n\n");
+    }
+    return true;
   }
 
   /** Remove only the exact content returned by the host for this tool call under its live model grant. */
@@ -1687,6 +1771,7 @@ export class RunSession {
     let covered = false, uncovered = false, mandatory = false;
     const seen = new Set<string>();
     const sentBinding = this.sentTurnBinding();
+    const expectedSystemText = this.systemSections.length ? this.systemSections.map((s) => s.text).join("\n\n") : undefined;
     const inspect = (message: unknown, standalone = false) => {
       if (!grant || !message || typeof message !== "object") {
         uncovered = true;
@@ -1695,8 +1780,11 @@ export class RunSession {
       const obj = message as Record<string, unknown>;
       const tool = standalone ? obj.tool : obj.role === "toolResult" ? obj.toolName : undefined;
       if (typeof tool !== "string" || !tool.startsWith("desktop_")) {
-        if (!standalone && this.sentTurnMessages.get(this.callDigest("turn-sent", message)) !== this.sentTurnBinding(message) &&
-            !(obj.role === "assistant" && this.assistantMessageModels.get(this.callDigest("assistant", message)) === this.modelDestination)) uncovered = true;
+        const knownSent = !standalone && this.sentTurnMessages.get(this.callDigest("turn-sent", message)) === this.sentTurnBinding(message);
+        const knownAssistant = !standalone && obj.role === "assistant" && this.assistantMessageModels.get(this.callDigest("assistant", message)) === this.modelDestination;
+        const knownSystem = !standalone && obj.role === "system" && typeof obj.content === "string" && expectedSystemText !== undefined && obj.content === expectedSystemText;
+        const knownUser = !standalone && this.isVerifiedDesktopUserMessage(obj);
+        if (!knownSent && !knownAssistant && !knownSystem && !knownUser) uncovered = true;
         return message;
       }
       const id = standalone ? standaloneId : obj.toolCallId;
@@ -1718,8 +1806,9 @@ export class RunSession {
     if (obj && Array.isArray(obj.messages)) {
       const { messages, ...metadata } = obj;
       const envelope = this.callDigest(sentBinding, metadata);
-      const projected = grant && this.reviewedModelEnvelope === envelope ? messages.map(m => inspect(m)) : undefined;
-      const authorized = covered && !uncovered;
+      const envelopeOk = this.reviewedModelEnvelope === envelope || this.isVerifiedSystemPromptEnvelope(metadata);
+      const projected = grant && envelopeOk ? messages.map(m => inspect(m)) : undefined;
+      const authorized = Boolean(projected) && covered && !uncovered;
       return { value: authorized ? { ...metadata, messages: projected } : obj, covered: authorized, mandatory, envelope };
     }
     const value = inspect(outgoing, true);
@@ -1757,13 +1846,24 @@ export class RunSession {
     const effectiveSources = desktopScope ? sources.filter(source => source !== "desktop") : sources;
     const categories = desktopScope && explicitCategories && !effectiveSources.some(s => modelCategoriesForSource(s)?.includes("tools"))
       ? explicitCategories.filter(c => c !== "tools") : explicitCategories;
-    const trustedSensitive = modelDisclosureRules(this.state).sensitive === "trust";
-    const mandatoryMatch = !trustedSensitive && (projection.mandatory || this.modelIdentifierMatch(projection.value, promptParts));
-    const assessedOutgoing = this.assessmentOutgoing(projection.value);
+    const trustedSensitive = !this.liveDelegation && modelDisclosureRules(this.state).sensitive === "trust";
+    let assessedOutgoing = this.assessmentOutgoing(projection.value);
+    if (this.liveDelegation) {
+      if (this.modelDestination !== modelSelectionKey(LIVE_DELEGATE_MODEL)) return changedMessage;
+      // The dedicated Pi envelope starts empty. Start covers its one proposed task, optional
+      // picture and available tool schemas. Only newly added tool data needs an exposure review.
+      if (assessedOutgoing && typeof assessedOutgoing === "object" && "messages" in assessedOutgoing &&
+          Array.isArray(assessedOutgoing.messages)) {
+        const results = assessedOutgoing.messages.filter(entry => entry.role === "toolResult");
+        if (!results.length) return contextChanged() ? changedMessage : null;
+        assessedOutgoing = results;
+      }
+    }
+    const mandatoryMatch = !trustedSensitive && (projection.mandatory || this.modelIdentifierMatch(this.liveDelegation ? assessedOutgoing : projection.value, promptParts));
     const decision = await modelTransferDecision(this.state, toolName ? "tool-result" : "chat",
       { operation: "model_input", destination, outgoing: assessedOutgoing, intent: this.userText, sources: effectiveSources },
       { opaque: (!desktopScope && opaque) || (this.incompletePrivateEvidence && !(desktopScope && this.incompleteDesktopGrant === grant)) ||
-          this.pendingPrivateReads > 0, signal, categories, unknown: unknownCategory, mandatoryMatch });
+          this.pendingPrivateReads > 0, signal, categories, unknown: unknownCategory, mandatoryMatch, liveDelegation: Boolean(this.liveDelegation) });
     if (projection.covered && grant !== this.desktopGrant()) return changedMessage;
     const policyChanged = () => modelDisclosureBinding(this.state) !== decision.policy;
     if (decision.changed || policyChanged() || this.initialModelSelection !== this.selectedModelKey()) return changedMessage;
@@ -1773,7 +1873,7 @@ export class RunSession {
       // Each button changes exactly one kind of permission. A category grant never
       // changes the independent sensitive-data preference.
       const remember: ModelDisclosureCategory[] | "sensitive" | undefined =
-        decision.unknown ? undefined : missing.length ? missing : "sensitive";
+        decision.unknown || this.liveDelegation ? undefined : missing.length ? missing : "sensitive";
       const card: ApprovalRequest = {
         kind: "send",
         app: "model-provider",
@@ -1942,6 +2042,8 @@ export class RunSession {
         ...(f.source ? { source: f.source } : {}),
       })),
       body: request.body !== undefined ? showInvisible(request.body) : undefined,
+      ...(request.oneTimeReason === "online-ocr" && request.ocrPreview
+        ? { previews: [{ ...request.ocrPreview, label: showInvisible(request.ocrPreview.label) }] } : {}),
       details: staged?.details ?? (request.detailsFormat === "json" || request.app === "model-provider" ? request.details : request.details !== undefined ? showInvisible(request.details) : undefined),
       partial: request.partial || undefined,
       readDuration,
@@ -1985,7 +2087,7 @@ export class RunSession {
                     : card.kind === "delete"
                       ? t("approval.delete")
                       : t("approval.write");
-      return this.stopForApproval(callId, {
+      const stop: ScheduleApproval = {
         title: card.title,
         app: card.app,
         account: card.account,
@@ -1995,18 +2097,25 @@ export class RunSession {
         ...(card.readDuration ? { readDuration: card.readDuration } : {}),
         ...(card.temporaryStorage ? { temporaryStorage: true } : {}),
         fields: card.fields.map(({ label, value }) => ({ label, value })),
-      });
+      };
+      if (card.remember && chat.scheduledTaskId && !chat.todayRunId) {
+        offerSchedulePermission(userId, chat, stop, spec, args, review, context.reviewedTarget);
+      }
+      return this.stopForApproval(callId, stop);
     }
     if (++this.cardsShown > MAX_CARDS_PER_TURN) {
       this.setStep(callId, { status: "blocked", summary: "Too many approval requests" });
       return "This turn has shown too many approval requests. Stop and let the user decide how to continue.";
     }
     const cardPolicy = this.providerPolicyBinding(spec, args, context);
+    if (this.onPromptWaiting) await this.onPromptWaiting(true);
+    if (this.stopped || signal?.aborted) return "Stopped.";
     this.addPart(this.current, card);
     this.setStep(callId, { status: "waiting" });
     if (this.isLive()) touchChat(userId, chat, { waiting: "approval" });
     const decision = await this.waitFor(card.id, "approval", card.app, signal, staged?.expires ?? signed?.expires);
     clearReviewPayload(card);
+    if (this.onPromptWaiting) await this.onPromptWaiting(false);
     if (this.isLive()) touchChat(userId, chat, { waiting: null });
     if (decision?.decision === "approve") {
       // The broker checks the same commitment independently before dispatch.
@@ -2119,7 +2228,7 @@ export class RunSession {
               }
               break;
             case "disclosure-trust":
-              if (displayedOk) savedConsent = await this.applyDisclosureTrust(rememberOffer.target, context.reviewedTarget);
+              if (displayedOk) savedConsent = await applyDisclosureTrust(userId, rememberOffer.target, context.reviewedTarget);
               break;
             case "account-read-auto":
             case "attachment-storage":
@@ -2184,18 +2293,7 @@ export class RunSession {
             case "sensitive":
             case "standing": {
               const offered = sensitiveGrants ?? (grant ? [grant] : []);
-              const firstOffer = offered[0];
-              const target = firstOffer ? this.connection(firstOffer.app) : undefined;
-              if (target && offered.every(g => {
-                const current = standingGrant(target, g.kind, g.accountId, g.sensitive);
-                return g.app === target.app && current && sameStandingGrant(current, g);
-              })) {
-                const standing = [...target.standing];
-                for (const { app: _app, ...g } of offered) if (!hasStandingGrant({ ...target, standing }, g)) standing.push(g);
-                commitConnectionPolicy(target, { standing });
-                savedConsent = true;
-                emit(userId, { type: "connections", connections: this.state.connections });
-              }
+              savedConsent = saveStandingGrants(userId, offered);
               if (spec.onAlways) {
                 const tool = this.adapterCalls.get(callId) ?? this.specs.get(spec.name);
                 if (!spec.targetIdentity || (tool && (await this.resolveToolTarget(tool, args, signal, approvedReads)) === context.reviewedTarget)) {
@@ -2642,6 +2740,7 @@ export class RunSession {
     }
     if (grant && grant === this.desktopGrant() && this.desktopResults.size < MAX_PRIVATE_IDENTIFIERS) {
       this.desktopResults.set(modelCallId, { digest: this.callDigest(toolName, [modelResultContent(result), result.isError]), grant });
+      this.syncDesktopGrantReceiptCache(grant);
     }
     this.toolFinished(callId, toolName, result);
     return {

@@ -103,7 +103,7 @@ export function chatExcerpt(state: UserState, chat: Chat, text: string) {
 
 export async function modelTransferDecision(
   state: UserState, purpose: ModelPurpose, input: DisclosureInput,
-  options: { opaque?: boolean; signal?: AbortSignal; categories?: readonly ModelDisclosureCategory[]; unknown?: boolean; privateTokens?: readonly string[]; mandatoryMatch?: boolean } = {},
+  options: { opaque?: boolean; signal?: AbortSignal; categories?: readonly ModelDisclosureCategory[]; unknown?: boolean; privateTokens?: readonly string[]; mandatoryMatch?: boolean; liveDelegation?: boolean } = {},
 ) {
   const scopes = options.categories ? [options.categories] : input.sources.map(modelCategoriesForSource);
   const categories = MODEL_DISCLOSURE_CATEGORIES.filter(category => scopes.some(scope => scope?.includes(category)));
@@ -111,7 +111,7 @@ export async function modelTransferDecision(
   const rules = modelDisclosureRules(state);
   const binding = modelDisclosureBinding(state);
   const privateContext = Boolean(input.sources.length || categories.length || options.opaque);
-  const trustedSensitive = rules.sensitive === "trust";
+  const trustedSensitive = !options.liveDelegation && rules.sensitive === "trust";
   const skipClassifier = !privateContext;
   const risk = trustedSensitive
     ? "low"
@@ -130,7 +130,9 @@ export async function modelTransferDecision(
   const current = modelDisclosureRules(state);
   const policy = modelDisclosureBinding(state);
   const changed = policy !== binding;
-  const missing = categories.filter(category => current[category] !== "allow");
+  // Explicit Hydrogen consent covers delegated app/file results for this turn only.
+  // It neither inherits nor changes the chat provider's permissions.
+  const missing = categories.filter(category => options.liveDelegation ? category === "memory" : current[category] !== "allow");
   return { risk, missing, unknown, changed, needsReview: changed || unknown || missing.length > 0 || risk !== "low",
     policy };
 }

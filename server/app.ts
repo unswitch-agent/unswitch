@@ -10,10 +10,12 @@ import { brandCopy } from "../shared/brand.ts";
 import { PRODUCTION_SECURE_HEADERS } from "../shared/security-headers.ts";
 import { mountPluginRoutes } from "./core/plugins.ts";
 import { claudeCodeMcp } from "./engine/claude-code/index.ts";
+import { registerLiveDesktopAgentBridge } from "./engine/live-agent-registration.ts";
 import { artifactRoutes } from "./routes/artifacts.ts";
 import { chatRoutes } from "./routes/chats.ts";
 import { connectionRoutes } from "./routes/connections.ts";
 import { folderRoutes } from "./routes/folders.ts";
+import { liveDesktopRoutes } from "./routes/live-desktop.ts";
 import { mcpRoutes } from "./routes/mcp.ts";
 import { memoryRoutes } from "./routes/memory.ts";
 import { notesRoutes } from "./routes/notes.ts";
@@ -44,6 +46,7 @@ import { scrubLogMessage } from "./store/private.ts";
 import { voiceRoutes } from "./voice/index.ts";
 
 export function createRuntimeApp(): Hono {
+  registerLiveDesktopAgentBridge();
   const appName = brandCopy().name;
   const app = new Hono();
 
@@ -124,6 +127,7 @@ export function createRuntimeApp(): Hono {
   app.route("/api", settingsRoutes);
   app.route("/api", providerRoutes);
   app.route("/api", chatRoutes);
+  app.route("/api", liveDesktopRoutes);
   app.route("/api", connectionRoutes);
   app.route("/api", mcpRoutes);
   app.route("/api", folderRoutes);

@@ -1,6 +1,6 @@
-# Memory & Local Voice
+# Memory, Voice Mode and Live Desktop
 
-Memory notes are stored on your computer. Voice Mode transcribes microphone audio locally.
+Memory notes stay on your computer. Ordinary Voice Mode transcribes microphone audio locally. **[Live Desktop](#live-desktop)** is a separate, experimental mode that streams audio and selected apps to Google.
 
 ## Memory
 
@@ -9,9 +9,9 @@ Unswitch maintains transparent, inspectable notes about lasting preferences, fac
 Forgetting a memory removes its saved text, memory cards and generated context from future replay. Removing an attachment clears its generated excerpt. Independently written messages, previous replies, tool results, external services and older backups can still contain copies. Review those separately. A turn that was using the deleted material may ask you to retry.
 
 ### How Notes Work
-- **Always in mind (pinned profile):** A curated set of high-signal notes (capped at 1,400 characters) included in every chat prompt so the assistant knows who you are and how you work without bloating context.
+- **Always in mind (pinned profile):** A curated set of high-signal notes (capped at 1,400 characters) included in ordinary chat prompts when memory is on so the assistant knows who you are and how you work without bloating context.
 - **Brought in when relevant:** All other personal and project-scoped notes are ranked and recalled automatically when a conversation touches them.
-- **Post-turn notetaker (`server/memory/notetaker.ts`):** After each exchange, a lightweight pass compares the conversation against existing notes to add grounded facts, update wording (preserving history), or supersede outdated notes.
+- **Post-turn notetaker (`server/memory/notetaker.ts`):** After eligible chat exchanges, a lightweight pass compares the conversation against existing notes to add grounded facts, update wording (preserving history), or supersede outdated notes.
 - **Entity Map:** Notes record the people, organizations, projects, places, events, and topics they mention and how they relate, rendered interactively under **Memory → Map**.
 - **Chat search (`search_chats`):** When you reference an earlier conversation, the assistant can search past chats in the current project (or outside any project when the current chat has none, matching memory recall and excluding any chat with memory paused).
 
@@ -27,7 +27,7 @@ Under **Skills & Plugins** or **Memory → What I remember**, you can download t
 - Notes in `state.json` remain the single source of truth; the index only improves recall ranking and is kept in sync when you edit or forget notes. When semantic search is available, `search_skills` blends lexical and multilingual semantic matching (Reciprocal Rank Fusion) and turn-start hinting can surface up to 4 high-confidence relevant skill IDs per turn without injecting full `SKILL.md` bodies.
 - Stops automatically after 15 minutes of inactivity.
 
-## Local Live Voice
+## Voice Mode
 
 Click the waveform icon in the message composer to open **Voice Mode**.
 
@@ -40,4 +40,43 @@ Click the waveform icon in the message composer to open **Voice Mode**.
 - **Resource cleanup:** The voice worker shuts down automatically after 10 minutes of idle time.
 - **Speech language.** Choose any supported app language or Detect language in Voice Mode. The default follows the app language unless you set `UNSWITCH_VOICE_LANGUAGE` in `.env`. Detect language uses the local Whisper model on each utterance. Approval commands follow the language displayed on the card. If the transcription matches none of the commands, the card stays open. Repeat the answer or use the buttons.
 
-Model data-category permissions and the sensitive-data check apply independently. Background memory extraction skips an exchange when its privacy evidence is incomplete or when its prompt and recalled notes require a fresh decision. Moving a chat stops its active turn and discards pending background memory work for its previous project. A schedule created in chat shows its destination project for review and runs there. Earlier-chat passages, chat-to-schedule drafts, and schedule previews carry their privacy checks into the receiving conversation. Live model review cards display the outgoing data. Saved chats and exports keep the decision receipt and omit the payload.
+Model data-category permissions and the sensitive-data check apply independently. Background memory extraction skips an exchange when its privacy evidence is incomplete or when its prompt and recalled notes require a fresh decision. Moving a chat stops its active turn and discards pending background memory work for its previous project. A schedule created in chat shows its destination project for review and runs there. Earlier-chat passages, chat-to-schedule drafts, and schedule previews carry their privacy checks into the receiving conversation. Chat model review cards display the outgoing data. Saved chats and exports keep the decision receipt and omit the payload.
+
+## Live Desktop
+
+**Experimental · macOS only · off by default.** Use this mode when you want to talk to Gemini while it watches and operates apps on your Mac. It uses continuous cloud streaming and separate session permissions. For local microphone transcription, stay in ordinary Voice Mode.
+
+### Start a session
+
+1. Connect a Google Gemini API key. On your Mac, open **Skills & Plugins → Computer Use & Fast-Forward → Details**. Live requires **Full control**, a working global **Esc** key and the native sharing indicator. Enable **Live Desktop (experimental)** and confirm on the Mac.
+2. Open **Voice Mode → Live Desktop** in a local browser tab. Live is unavailable on a paired phone, in external or local-only chats, and in scheduled tasks.
+3. Select the apps, review what Google will receive and start the session. Choose only apps you are comfortable sharing in full. Adding another app requires starting a new session.
+
+### What goes to Google
+
+Unswitch selects the models automatically and keeps your ordinary chat model unchanged. Google API charges may apply.
+
+| Permission | Data and access |
+| --- | --- |
+| Start Live Desktop | **Gemini Live 1** receives microphone audio, selected app names, up to one image per second, window and tab titles, visible and off-screen text, field values and results of desktop actions. It can read, navigate, click and type in selected apps. |
+| Allow delegated tasks (optional, off by default) | **Gemini 4 Hydrogen** can receive a task proposed by Gemini Live, a fresh masked screenshot when requested, tool descriptions and task results from permitted sources such as connected apps or shared files. Existing tool permissions still apply. |
+| Share delegated answers (optional, off by default) | **Gemini Live 1** can receive eligible answers after privacy checks. Otherwise it gets a status update, and you can read the answer in chat. Ordinary Voice Mode does not read delegated replies aloud or forward them to ElevenLabs. |
+
+These choices last for one session. The **Always trust** setting for your ordinary chat model cannot authorize either Live model. A delegated task appears as a model proposal in chat. Delegation omits earlier chat history and cannot operate the desktop, manage schedules or save memories.
+
+**Selecting a browser shares more than the current page.** Other windows and tabs can be read, including content outside the visible area. Live can keep showing the last selected window while another app is in front. If Gmail is open in a shared browser, Gemini can see those messages even with delegation off. Unswitch masks detected password fields in images and blocks protected apps, but other confidential information can be visible.
+
+### Check a tab switch or a refusal
+
+You can ask Live to switch to another named Chrome tab even while the protected Unswitch tab is in front. Name the window if two tabs have the same title. If the tab changed or closed, ask Live to check the current tabs. Refreshing a tab list does not require a new permission.
+
+The Live bar shows the latest action and any problem Unswitch detected. After stopping, expand **Live Desktop activity** in chat. It lists the last 80 steps, times and outcomes. A tab click means Unswitch sent the click. Check that the page you wanted opened. If Gemini never tried a tool, the log says so. A spoken refusal alone does not mean macOS denied access.
+
+The activity log omits window titles, page content and screenshots. Recent speech transcripts appear only in the initiating browser tab, in memory. Reloading the page or signing out clears them. Gemini generates the captions and can mishear you.
+
+### Supervise and stop sharing
+
+- The red indicator on your Mac stays visible while you work in other apps. **Mute** stops microphone sharing. **Pause** suspends the stream and desktop actions. **Stop** or hardware **Esc** ends the session. If the initiating tab disconnects, Live stops when the loss is detected or the short session lease expires. Start again to reconnect after expiry.
+- Routine reads and actions need no extra prompts. Live pauses audio and video for reviews. Detected sends, deletions, payments, publishing and uncertain controls need individual approval. Review the actual destination and content in the app. A website can save or transmit text while it is being typed, and Unswitch cannot recognize every consequential action.
+- Speak over Gemini, tap the orb or press **Space** to interrupt playback. On browsers with echo cancellation and AudioWorklet support, a local detector listens during playback. It stops playback before streaming the detected speech. Mute and approval disable this detector.
+- Name the Chrome tab or Excel cell you mean. For a transfer, identify both tabs and the destination fields. Check the result before submitting. If Live pauses after repeated steps or a connection delay, check what already happened before choosing **Resume**. Stopping cannot undo completed actions or recall data already sent.

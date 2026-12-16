@@ -29,7 +29,7 @@ import {
   writeRestoredChatFile,
   readChatFile,
 } from "./chat-files.ts";
-import { emit, newId, user } from "./db.ts";
+import { emit, newId, recoverExternalOrigin, user } from "./db.ts";
 import {
   ARTIFACT_ID_RE,
   asRecord,
@@ -534,6 +534,7 @@ export async function importUserDataZip(userId: string, zipBytes: Buffer): Promi
         projectPlan.validProjectIds,
       ),
     );
+    recoverExternalOrigin(chat, plannedMessages.get(chat.id));
     plannedTranscripts.set(chat.id, sanitizeTranscript(rawTranscriptsMap[key], plannedMessages.get(chat.id)));
   }
 

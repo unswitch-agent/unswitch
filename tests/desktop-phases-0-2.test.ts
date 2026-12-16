@@ -62,8 +62,8 @@ function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-function makeTestWinBridgeIfNeeded(): WinHostBridge | undefined {
-  if (detectProcessSandboxEngine() !== "none") return undefined;
+function makeTestWinBridgeIfNeeded(readSnapshot?: () => object): WinHostBridge | undefined {
+  if (!readSnapshot && detectProcessSandboxEngine() !== "none") return undefined;
   const secret = "ab".repeat(32);
   const hostToBroker = new PassThrough();
   const brokerToHost = new PassThrough();
@@ -77,7 +77,12 @@ function makeTestWinBridgeIfNeeded(): WinHostBridge | undefined {
       nl = buf.indexOf("\n");
       if (!line.startsWith(WIN_HOST_PREFIX)) continue;
       const req = JSON.parse(line.slice(WIN_HOST_PREFIX.length)) as WinHostRequestFrame;
-      const body = JSON.stringify({ ready: true, ok: true });
+      const snapshot = readSnapshot && req.op === "agent_desktop_exec" && JSON.parse(req.body).args[0] === "snapshot"
+        ? JSON.stringify({ ok: true, command: "snapshot", data: readSnapshot() })
+        : undefined;
+      const body = JSON.stringify(snapshot
+        ? { code: 0, stdoutB64: Buffer.from(snapshot).toString("base64") }
+        : { ready: true, ok: true });
       const mac = signWinHostReply(secret, req.id, true, body);
       hostToBroker.write(JSON.stringify({ type: "reply", id: req.id, ok: true, body, mac }) + "\n");
     }
@@ -680,6 +685,138 @@ test("Phase 2: evaluateDesktopCommit enforces multilingual buttons, coordinates,
     }).outcome,
     "allow",
   );
+});
+
+test("Live Desktop broker limits inventory, window IDs, tab refs and consent to one active session", async () => {
+  const dir = makeTempDir("unswitch-live-scope-");
+  const host = new HostPermissions(dir, () => {}, async () => {}, async () => {}, TEST_SIGNER);
+  await host.setCapabilities({ enabled: true, liveStreaming: true, fullControl: true, physical: true, commitGate: false });
+  const session = { sessionId: "fixture_live", selectedApps: ["Google Chrome"], paused: false };
+  let active = false;
+  const chrome = { id: "w-101", pid: 3001, app: "Google Chrome", bundle_id: "com.google.Chrome", title: "Unswitch", focused: true };
+  const other = { id: "w-102", pid: 3002, app: "Notes", bundle_id: "test.notes", title: "Unselected document", focused: false };
+  const listed = { windows: [chrome, other] };
+  const apps = { apps: listed.windows.map((w) => ({ pid: w.pid, name: w.app, bundle_id: w.bundle_id, policy: 0 })) };
+  const longLabel = "Example ".repeat(40) + "Send";
+  let tabName = "Quarterly workbook";
+  const snapshotData = () => ({
+    app: chrome.app, window: { id: chrome.id, title: chrome.title },
+    safe_tabs: [{ ref_id: "@s1:evil", name: "Bogus tab" }],
+    tree: { role: "window", children: [
+      { ref_id: "@s1:e1", role: "radio", subrole: "AXTabButton", name: tabName },
+      { ref_id: "@s1:e2", role: "radio", subrole: "AXTabButton", name: "Unswitch" },
+      { role: "webarea", children: [{ ref_id: "@s1:e3", role: "button", name: longLabel }] },
+    ] },
+  });
+  // Feed the broker's independent pre-click snapshot through a simulated host on every OS.
+  const bridge = makeTestWinBridgeIfNeeded(snapshotData);
+  const authority = new DesktopAuthority(host, dir, async (verb) => verb === "list-apps" ? apps : listed,
+    undefined, undefined, undefined, bridge, undefined, undefined, { hostPlatform: "darwin" },
+    () => active ? session : undefined);
+  const signal = new AbortController().signal;
+  try {
+    const ordinary = await authority.begin("fixture_chat", signal);
+    active = true;
+    const scope = await authority.begin("fixture_chat", signal);
+    const prepare = (args: string[], desktopScope = scope, review?: { commitToken: string; allowSessionCommit?: boolean }) => authority.prepare({
+      kind: "computer-use", desktopScope, binaryPath: "/bin/true", args, agentDesktopHome: dir, tmpDir: dir,
+      ...review,
+      env: { PATH: "/usr/bin:/bin", HOME: dir, TMPDIR: dir, AGENT_DESKTOP_HOME: dir },
+    }, signal);
+    const filter = async (args: string[], data: object) => {
+      const prep = await prepare(args);
+      try {
+        return prep.filter!(JSON.stringify({ ok: true, command: args[0], data }), 0);
+      } finally {
+        prep.finish();
+      }
+    };
+    await assert.rejects(prepare(["list-windows"], ordinary), /target or its permission/);
+    for (const output of [await filter(["list-apps"], apps), await filter(["list-windows"], listed)]) {
+      assert.match(output, /Google Chrome/);
+      assert.doesNotMatch(output, /Unselected document|w-102|Notes/);
+    }
+    for (const denied of [
+      ["snapshot", "--window-id", "w-102"], ["press", "tab", "--window-id", "w-102"],
+      ["launch", "--activate", "--", "Google Chrome"], ["screenshot", "--window-id", "w-101"],
+      ["press", "tab", "--window-id", "w-101"],
+    ]) await assert.rejects(prepare(denied), /target or its permission/);
+    const snapshot = () => filter(["snapshot", "--window-id", "w-101"], snapshotData());
+    const tabs = await snapshot();
+    assert.match(tabs, /Quarterly workbook/);
+    assert.doesNotMatch(tabs, /Bogus tab|@s1:e2|@s1:e3|Send/);
+    for (const ref of ["@s1:e2", "@s1:e3", "@s1:evil"]) await assert.rejects(prepare(["click", ref]));
+    tabName = "Another document";
+    await assert.rejects(prepare(["click", "@s1:e1"]), /window changed/);
+    tabName = "Quarterly workbook";
+    for (const [delivery, retry] of [[undefined, true], ["delivered_unverified", false], ["partial", false]] as const) {
+      await snapshot();
+      const click = await prepare(["click", "@s1:e1"]);
+      const output = click.filter!(JSON.stringify({ ok: false, error: {
+        code: "ACTION_NOT_SUPPORTED", ...(delivery ? { disposition: { delivery, retry: "safe" } } : {}),
+      } }), 1);
+      click.finish();
+      assert.equal(output.includes('"retry":"safe"'), retry);
+      if (!retry) await assert.rejects(prepare(["click", "@s1:e1"]));
+    }
+    for (const kind of ["modal_pending", "identity_unproven"]) {
+      await snapshot();
+      const click = await prepare(["click", "@s1:e1"]);
+      const output = click.filter!(JSON.stringify({ ok: false, error: {
+        code: "ACTION_NOT_SUPPORTED", details: { kind }, disposition: { delivery: "not_delivered", retry: "safe" },
+      } }), 1);
+      click.finish();
+      assert.doesNotMatch(output, /"retry":"safe"/);
+    }
+    chrome.title = "Quarterly workbook";
+    const page = await snapshot();
+    assert.doesNotMatch(page, /Bogus tab/);
+    assert.equal(JSON.parse(page).data.protected_browser_sibling, true);
+    chrome.title = "Quarterly workbook - Google Chrome";
+    const findField = (title: string) => filter(["find", "--window-id", "w-101", "--role", "textfield"], {
+      app: chrome.app, window: { id: chrome.id, title },
+      matches: [{ ref_id: "@s2:e4", role: "textfield", name: "Project" }],
+    });
+    const field = JSON.parse(await findField("Quarterly workbook"));
+    assert.equal(field.data.window.title, chrome.title);
+    assert.equal(field.data.protected_browser_sibling, true);
+    await assert.rejects(findField("Quarterly workbook - Another sheet"));
+    const fill = await prepare(["set-value", "@s2:e4", "--stdin"]);
+    fill.finish();
+    for (const denied of [
+      ["type", "@s2:e4", "--stdin"], ["--headed", "set-value", "@s2:e4", "--stdin"],
+      ["press", "cmd+v", "--window-id", chrome.id],
+    ]) await assert.rejects(prepare(denied));
+    chrome.title = "Quarterly workbook";
+    await assert.rejects(prepare(["click", "@s1:e3"]));
+    await snapshot();
+    const send = await prepare(["click", "@s1:e3"]);
+    assert.match(send.immediateResult ?? "", /COMMIT_CONFIRMATION_REQUIRED/);
+    const challenge = parseCommitGateChallenge(JSON.parse(send.immediateResult!).error.details);
+    assert.ok(challenge);
+    assert.equal(challenge.targetLabel, longLabel);
+    assert.ok(buildCommitGateApproval(challenge, "en").fields.some((field) => field.value.includes(longLabel)));
+    send.finish();
+    await assert.rejects(prepare(["click", "@s1:e3"], scope, { commitToken: challenge.token, allowSessionCommit: true }));
+    const single = await prepare(["click", "@s1:e3"], scope, { commitToken: challenge.token });
+    assert.equal(single.immediateResult, undefined);
+    single.finish();
+    await snapshot();
+    const again = await prepare(["click", "@s1:e3"]);
+    assert.match(again.immediateResult ?? "", /COMMIT_CONFIRMATION_REQUIRED/);
+    again.finish();
+    session.paused = true;
+    await assert.rejects(prepare(["click", "@s1:e3"]));
+    session.paused = false;
+    const pending = await prepare(["find", "--window-id", "w-101", "--role", "button"]);
+    active = false;
+    assert.throws(() => pending.validate());
+    pending.finish();
+    await assert.rejects(prepare(["list-windows"]));
+  } finally {
+    bridge?.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("Phase 2: DesktopAuthority single-use commit tokens bind to live window/element/scope, reject reuse/change/expiry, and enforce stdin newlines", async () => {

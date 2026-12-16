@@ -262,7 +262,7 @@ export function desktopCommand(input: string[], hostPlatform: HostPlatform = det
     return { verb, access: "operate", window: args[2], headed, normalizedKey: parsed.normalized, requiresFocus: true };
   }
   const filters: Record<string, readonly string[]> = {
-    snapshot: ["-i","--compact","--timeout-ms","--skeleton","--root","--surface","--window-id","--app"],
+    snapshot: ["-i","--compact","--include-bounds","--timeout-ms","--skeleton","--root","--surface","--window-id","--app"],
     find: ["--root","--surface","--role","--name","--text","--value","--native-id","--exact","--timeout-ms","--limit","--window-id","--app"],
     "focus-window": ["--window-id","--app"], screenshot: ["--window-id","--app"],
     wait: ["--app","--element","--text","--predicate","--window"],
@@ -273,7 +273,7 @@ export function desktopCommand(input: string[], hostPlatform: HostPlatform = det
   while (args.length) {
     const key = args.shift()!;
     if (!allowedFilterFlags!.includes(key) || flags.has(key)) reject();
-    if (["-i","--compact","--skeleton","--exact"].includes(key)) { flags.set(key, ""); continue; }
+    if (["-i","--compact","--include-bounds","--skeleton","--exact"].includes(key)) { flags.set(key, ""); continue; }
     const v = args.shift() ?? "";
     if (key === "--root" || key === "--element") { if (!refPattern.test(v)) reject(); }
     else if (!value(v)) reject();
