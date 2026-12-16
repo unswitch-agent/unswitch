@@ -6,6 +6,7 @@ import { OFFICE_MIME, officeFormat } from "../../shared/office.ts";
 import type { FolderGrant, SourceId } from "../../shared/types.ts";
 import { attachmentText } from "../documents/attachment.ts";
 import { extractPdfText, MAX_PDF_EXTRACT_BYTES, pdfPaginationHint } from "../documents/pdf.ts";
+import { pdfFormTools } from "../tools/pdf-forms.ts";
 import { chatFile, readChatFile } from "../store/chat-files.ts";
 import { formatBytes } from "../../shared/format.ts";
 import { registerToolProvider, type ApprovalRequest, type Review, type ToolContext, type ToolSpec } from "../core/tools.ts";
@@ -65,6 +66,35 @@ export function formatCardPreview(content: string): { body: string; details?: st
     details: cut ? content : undefined,
     partial: cut,
   };
+}
+
+async function readDocumentBytes(targetPath: string, grants: FolderGrant[], sched: { scheduled?: boolean }, signal?: AbortSignal) {
+  const CHUNK_BYTES = 4 * 1024 * 1024;
+  const chunks: Buffer[] = [];
+  let offset = 0;
+  let totalSize = 0;
+  let stamp: string | undefined;
+  let canonicalPath = targetPath;
+  while (true) {
+    signal?.throwIfAborted();
+    const part = await fileRequest<{ path: string; size: number; stamp: string; offset: number; base64: string }>(
+      grants,
+      "readDocumentChunk",
+      { path: targetPath, offset, length: CHUNK_BYTES, ...(stamp ? { stamp } : {}) },
+      undefined,
+      undefined,
+      sched,
+    );
+    canonicalPath = part.path;
+    totalSize = part.size;
+    stamp = part.stamp;
+    const buf = Buffer.from(part.base64, "base64");
+    chunks.push(buf);
+    offset += buf.length;
+    if (offset >= totalSize || buf.length === 0 || offset > MAX_PDF_EXTRACT_BYTES) break;
+  }
+  const documentBytes = Buffer.concat(chunks);
+  return { documentBytes, canonicalPath, totalSize };
 }
 
 export interface FileEditOp {
@@ -348,31 +378,7 @@ export function buildFolderTools(adapter: FolderToolsAdapter): ToolSpec[] {
           return ctx.scheduled ? { ...result, citationKeys: [file.path] } : result;
         };
         if (targetPath && /\.(pdf|docx|xlsx|pptx|png|jpe?g)$/i.test(targetPath)) {
-          const CHUNK_BYTES = 4 * 1024 * 1024;
-          const chunks: Buffer[] = [];
-          let offset = 0;
-          let totalSize = 0;
-          let stamp: string | undefined;
-          let canonicalPath = targetPath;
-          while (true) {
-            signal?.throwIfAborted();
-            const part = await fileRequest<{ path: string; size: number; stamp: string; offset: number; base64: string }>(
-              grants,
-              "readDocumentChunk",
-              { path: targetPath, offset, length: CHUNK_BYTES, ...(stamp ? { stamp } : {}) },
-              undefined,
-              undefined,
-              sched,
-            );
-            canonicalPath = part.path;
-            totalSize = part.size;
-            stamp = part.stamp;
-            const buf = Buffer.from(part.base64, "base64");
-            chunks.push(buf);
-            offset += buf.length;
-            if (offset >= totalSize || buf.length === 0 || offset > MAX_PDF_EXTRACT_BYTES) break;
-          }
-          const documentBytes = Buffer.concat(chunks);
+          const { documentBytes, canonicalPath, totalSize } = await readDocumentBytes(targetPath, grants, sched, signal);
           if (path.extname(targetPath).toLowerCase() !== ".pdf") {
             const text = await attachmentText({ name: canonicalPath }, documentBytes, {}, signal);
             adapter.afterRun?.(ctx.userId);
@@ -732,6 +738,14 @@ export const FILE_TOOLS: ToolSpec[] = [
   ...(searchTool ? [searchTool] : []),
   ...(readTool ? [readTool] : []),
   ...(editTool ? [editTool] : []),
+  ...pdfFormTools(async (rawPath, ctx, signal) => {
+    const state = user(ctx.userId);
+    const sched = { scheduled: ctx.scheduled };
+    const target = resolveShared(state, rawPath, "read", sched);
+    if (!/\.pdf$/i.test(target.path)) throw new Error("Choose a PDF in a shared folder.");
+    const { documentBytes, canonicalPath } = await readDocumentBytes(target.path, usableGrants(state, "read", sched), sched, signal);
+    return { bytes: documentBytes, title: path.basename(canonicalPath) };
+  }),
   SAVE_ARTIFACT_TOOL,
   ...(writeTool ? [writeTool] : []),
 ];

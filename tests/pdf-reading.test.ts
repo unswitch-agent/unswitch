@@ -27,29 +27,7 @@ import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 import { TOOLS } from "../server/tools/index.ts";
 import type { Chat, ModelInfo } from "../shared/types.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
-
-/** Builds a valid PDF binary with a strict xref table from raw numbered object bodies (1-based). */
-function assemblePdf(objects: string[], trailerExtra = ""): Buffer {
-  const parts: Buffer[] = [Buffer.from("%PDF-1.4\n%\xff\xff\xff\xff\n", "binary")];
-  const offsets: number[] = [0];
-  let pos = parts[0]!.length;
-
-  for (let i = 0; i < objects.length; i++) {
-    offsets.push(pos);
-    const chunk = Buffer.from(`${i + 1} 0 obj\n${objects[i]}\nendobj\n`, "binary");
-    parts.push(chunk);
-    pos += chunk.length;
-  }
-
-  const xrefStart = pos;
-  const xrefLines = [`xref`, `0 ${objects.length + 1}`, `0000000000 65535 f `];
-  for (let i = 1; i <= objects.length; i++) {
-    xrefLines.push(`${String(offsets[i]).padStart(10, "0")} 00000 n `);
-  }
-  const trailer = `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R${trailerExtra} >>\nstartxref\n${xrefStart}\n%%EOF\n`;
-  parts.push(Buffer.from(`${xrefLines.join("\n")}\n${trailer}`, "binary"));
-  return Buffer.concat(parts);
-}
+import { assemblePdf } from "./helpers/pdf.ts";
 
 /** Builds a 2-page PDF with FlateDecode streams and a /ToUnicode CMap (matching real bank/credit-card PDFs). */
 function buildFlateToUnicodePdf(): Buffer {
@@ -442,8 +420,7 @@ describe("Sandboxed PDF reading (document-worker, chat attachments, read_chat_fi
     const chat = makeChat("pdf-shared-chat");
     state.chats.push(chat);
 
-    const filesRead = FILE_TOOLS.find((tool) => tool.name === "files_read")!;
-    const session = new RunSession(LOCAL_USER, chat, { provider: "test", id: "test", name: "Test" }, [filesRead]);
+    const session = new RunSession(LOCAL_USER, chat, { provider: "test", id: "test", name: "Test" }, FILE_TOOLS);
     t.after(() => session.stop());
 
     // 1. Legitimate PDF in shared folder extracts cleanly with pagination!
@@ -463,6 +440,18 @@ describe("Sandboxed PDF reading (document-worker, chat attachments, read_chat_fi
     // 3. PDF outside shared folder is refused.
     const outRes = await session.callTool("fr-out", "files_read", { path: pdfOutside });
     assert.equal(outRes.isError, true);
+
+    // A read grant permits a filled copy in chat, never an in-place write or access outside the grant.
+    const inspect = await session.callTool("pdf-inspect", "files_inspect_pdf_form", { path: pdfInShared, page: 2 });
+    assert.equal(inspect.isError, false, inspect.text);
+    assert.match(inspect.text, /"text":"PAGE".*"text":"TWO"/);
+    const placements = [{ page: 2, x: 90, y: 180, text: "Verified" }];
+    const filled = await session.callTool("pdf-fill", "files_fill_pdf_form", { path: pdfInShared, placements });
+    assert.equal(filled.isError, false, filled.text);
+    assert.ok(filled.text.includes(state.artifacts[0].id));
+    assert.deepEqual(fs.readFileSync(pdfInShared), buildFlateToUnicodePdf());
+    assert.equal((await session.callTool("pdf-link", "files_inspect_pdf_form", { path: symlinkPdf })).isError, true);
+    assert.equal((await session.callTool("pdf-outside", "files_fill_pdf_form", { path: pdfOutside, placements })).isError, true);
   });
 
   it("reproduces multi-turn retry after guest boot failure with 8 attached PDFs: preserves prior turn, retries as prompt, and extracts all PDFs", async (t) => {
