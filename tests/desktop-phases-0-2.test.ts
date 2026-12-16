@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import test from "node:test";
 import { buildBenchmarkPageHtml, runFixtureBenchmark } from "../scripts/benchmark-desktop.ts";
 import {
@@ -25,7 +26,14 @@ import {
   type CommitElementInspection,
 } from "../server/broker/desktop-commit-gate.ts";
 import { HostPermissions } from "../server/broker/host-permissions.ts";
+import {
+  signWinHostReply,
+  WIN_HOST_PREFIX,
+  WinHostBridge,
+  type WinHostRequestFrame,
+} from "../server/broker/win-host-bridge.ts";
 import { pluginContextFor } from "../server/core/plugins.ts";
+import { detectProcessSandboxEngine } from "../server/security/sandbox-platform.ts";
 import {
   clearDesktopTimings,
   getDesktopTimings,
@@ -52,6 +60,29 @@ const TEST_SIGNER = (data: string) => createHash("sha256").update("phase02-test-
 
 function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function makeTestWinBridgeIfNeeded(): WinHostBridge | undefined {
+  if (detectProcessSandboxEngine() !== "none") return undefined;
+  const secret = "ab".repeat(32);
+  const hostToBroker = new PassThrough();
+  const brokerToHost = new PassThrough();
+  let buf = "";
+  brokerToHost.on("data", (chunk: Buffer | string) => {
+    buf += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+    let nl = buf.indexOf("\n");
+    while (nl !== -1) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      nl = buf.indexOf("\n");
+      if (!line.startsWith(WIN_HOST_PREFIX)) continue;
+      const req = JSON.parse(line.slice(WIN_HOST_PREFIX.length)) as WinHostRequestFrame;
+      const body = JSON.stringify({ ready: true, ok: true });
+      const mac = signWinHostReply(secret, req.id, true, body);
+      hostToBroker.write(JSON.stringify({ type: "reply", id: req.id, ok: true, body, mac }) + "\n");
+    }
+  });
+  return new WinHostBridge({ secret, input: hostToBroker, output: brokerToHost });
 }
 
 function makeTestChat(id: string, title: string): Chat {
@@ -562,11 +593,11 @@ test("Phase 2: evaluateDesktopCommit enforces multilingual buttons, coordinates,
 
   // 4) Keyboard rules: Cmd+Return, Ctrl+Return, Return in mail/messaging/checkout/default-button vs spreadsheet/Notes, Space on focused commit button.
   assert.equal(
-    evaluateDesktopCommit({ cmd: desktopCommand(["press", "cmd+return", "--window-id", "w-4"]), target: notesTarget, hostPlatform: "darwin" }).outcome,
+    evaluateDesktopCommit({ cmd: desktopCommand(["press", "cmd+return", "--window-id", "w-4"], "darwin"), target: notesTarget, hostPlatform: "darwin" }).outcome,
     "confirm",
   );
   assert.equal(
-    evaluateDesktopCommit({ cmd: desktopCommand(["press", "ctrl+return", "--window-id", "w-4"]), target: notesTarget, hostPlatform: "darwin" }).outcome,
+    evaluateDesktopCommit({ cmd: desktopCommand(["press", "ctrl+return", "--window-id", "w-4"], "darwin"), target: notesTarget, hostPlatform: "darwin" }).outcome,
     "confirm",
   );
   assert.equal(
@@ -659,6 +690,7 @@ test("Phase 2: DesktopAuthority single-use commit tokens bind to live window/ele
   let windowTitle = "Inbox — Gmail";
   let coordInspection: CommitElementInspection = { ok: true, role: "AXButton", label: "Send", isButtonLike: true };
 
+  const winBridge = makeTestWinBridgeIfNeeded();
   const authority = new DesktopAuthority(
     host,
     dir,
@@ -686,9 +718,10 @@ test("Phase 2: DesktopAuthority single-use commit tokens bind to live window/ele
     undefined,
     undefined,
     undefined,
-    undefined,
+    winBridge,
     undefined,
     async () => coordInspection,
+    { hostPlatform: "darwin" },
   );
 
   const signal = new AbortController().signal;
@@ -928,6 +961,7 @@ test("Phase 2: DesktopAuthority single-use commit tokens bind to live window/ele
     t2.finish();
     assert.equal(approvedNlCheck.ok, true);
   } finally {
+    winBridge?.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -1105,16 +1139,25 @@ test("Phase 2: end-to-end RunSession routes broker commit-gate pauses through vo
   await host.setCapabilities({ enabled: true, readOnly: false, fullControl: true, physical: true });
   setHostCapabilities(host.capabilities);
 
-  const authority = new DesktopAuthority(host, dir, async (verb) => {
-    if (verb === "list-apps") {
-      return { apps: [{ pid: 3000, bundle_id: "com.apple.mail", name: "Mail", policy: 0 }], frontmost_pid: 3000 };
-    }
-    return {
-      windows: [
-        { id: "w-m1", pid: 3000, app: "Mail", bundle_id: "com.apple.mail", title: "Compose", focused: true, bounds: { x: 0, y: 0, width: 900, height: 700 } },
-      ],
-    };
-  });
+  const winBridge = makeTestWinBridgeIfNeeded();
+  const authority = new DesktopAuthority(
+    host,
+    dir,
+    async (verb) => {
+      if (verb === "list-apps") {
+        return { apps: [{ pid: 3000, bundle_id: "com.apple.mail", name: "Mail", policy: 0 }], frontmost_pid: 3000 };
+      }
+      return {
+        windows: [
+          { id: "w-m1", pid: 3000, app: "Mail", bundle_id: "com.apple.mail", title: "Compose", focused: true, bounds: { x: 0, y: 0, width: 900, height: 700 } },
+        ],
+      };
+    },
+    undefined,
+    undefined,
+    undefined,
+    winBridge,
+  );
 
   const signal = new AbortController().signal;
   const scope = await authority.begin("chat_e2e_commit", signal);
@@ -1249,6 +1292,7 @@ test("Phase 2: end-to-end RunSession routes broker commit-gate pauses through vo
     state.enabledExtensions.fastforward = prevFastforward;
     _setBrokerClientForTest(null);
     setHostCapabilities();
+    winBridge?.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -1263,6 +1307,7 @@ test("Phase 2: broker session commit grants require valid commitToken, scope str
   let activeApp: "excel" | "mail" = "excel";
   const inspectedPids: number[] = [];
 
+  const winBridge = makeTestWinBridgeIfNeeded();
   const authority = new DesktopAuthority(
     host,
     dir,
@@ -1303,12 +1348,13 @@ test("Phase 2: broker session commit grants require valid commitToken, scope str
     undefined,
     undefined,
     undefined,
-    undefined,
+    winBridge,
     undefined,
     async (req) => {
       inspectedPids.push(req.pid);
       return req.bundleId === "com.microsoft.Excel" ? excelInspection : mailInspection;
     },
+    { hostPlatform: "darwin" },
   );
 
   const signal = new AbortController().signal;
@@ -1494,6 +1540,7 @@ test("Phase 2: broker session commit grants require valid commitToken, scope str
     afterEscape.finish();
     assert.ok(afterEscape.immediateResult, "Global Escape erase must revoke Excel session grant");
   } finally {
+    winBridge?.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -1504,6 +1551,7 @@ test("Phase 2: RunSession enforces click-only desktopSession auto-approve for bo
   await host.setCapabilities({ enabled: true, readOnly: false, fullControl: true, physical: true });
   setHostCapabilities(host.capabilities);
 
+  const winBridge = makeTestWinBridgeIfNeeded();
   const authority = new DesktopAuthority(
     host,
     dir,
@@ -1543,9 +1591,10 @@ test("Phase 2: RunSession enforces click-only desktopSession auto-approve for bo
     undefined,
     undefined,
     undefined,
-    undefined,
+    winBridge,
     undefined,
     async () => ({ ok: false, errorCode: "INSPECT_TIMEOUT" }),
+    { hostPlatform: "darwin" },
   );
 
   const signal = new AbortController().signal;
@@ -1705,6 +1754,7 @@ test("Phase 2: RunSession enforces click-only desktopSession auto-approve for bo
     state.enabledExtensions.fastforward = prevFastforward;
     _setBrokerClientForTest(null);
     setHostCapabilities();
+    winBridge?.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -1728,14 +1778,23 @@ test("Excel fixes: desktopCommand validates find flags, snapshot --root preserve
   const dir = makeTempDir("unswitch-root-drill-");
   const host = new HostPermissions(dir, () => {}, async () => {}, async () => {}, TEST_SIGNER);
   await host.setCapabilities({ enabled: true, readOnly: false, fullControl: true, physical: true });
-  const authority = new DesktopAuthority(host, dir, async (verb) => {
-    if (verb === "list-apps") {
-      return { apps: [{ pid: 6100, bundle_id: "com.microsoft.Excel", name: "Microsoft Excel", policy: 0 }], frontmost_pid: 6100 };
-    }
-    return {
-      windows: [{ id: "w-sheet", pid: 6100, app: "Microsoft Excel", bundle_id: "com.microsoft.Excel", title: "Events.xlsx", focused: true }],
-    };
-  });
+  const winBridge = makeTestWinBridgeIfNeeded();
+  const authority = new DesktopAuthority(
+    host,
+    dir,
+    async (verb) => {
+      if (verb === "list-apps") {
+        return { apps: [{ pid: 6100, bundle_id: "com.microsoft.Excel", name: "Microsoft Excel", policy: 0 }], frontmost_pid: 6100 };
+      }
+      return {
+        windows: [{ id: "w-sheet", pid: 6100, app: "Microsoft Excel", bundle_id: "com.microsoft.Excel", title: "Events.xlsx", focused: true }],
+      };
+    },
+    undefined,
+    undefined,
+    undefined,
+    winBridge,
+  );
   const signal = new AbortController().signal;
   const env = { PATH: "/usr/bin:/bin", HOME: dir, TMPDIR: dir, AGENT_DESKTOP_HOME: dir };
   try {
@@ -1795,6 +1854,7 @@ test("Excel fixes: desktopCommand validates find flags, snapshot --root preserve
     clickOuter.finish();
     assert.equal(clickOuter.immediateResult, undefined);
   } finally {
+    winBridge?.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 

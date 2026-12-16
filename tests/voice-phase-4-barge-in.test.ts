@@ -246,7 +246,7 @@ test("Phase 4: broker DesktopAuthority voice hold immediately pauses new batch a
       undefined,
       () => true,
       undefined,
-      { inputHelper: helper },
+      { inputHelper: helper, hostPlatform: "darwin" },
     );
     const scope = await authority.begin("chat_p4_hold", new AbortController().signal, false);
 

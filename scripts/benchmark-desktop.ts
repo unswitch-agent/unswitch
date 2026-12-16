@@ -10,6 +10,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { performance } from "node:perf_hooks";
 import {
@@ -242,7 +243,9 @@ export async function runFixtureBenchmark(runsPerTask = 3): Promise<BenchmarkRep
     { _setBrokerClientForTest },
     { DesktopAuthority },
     { HostPermissions },
+    { signWinHostReply, WIN_HOST_PREFIX, WinHostBridge },
     { pluginContextFor },
+    { detectProcessSandboxEngine },
     { LOCAL_USER },
   ] = await Promise.all([
     import("../plugins/fastforward/core/agent-desktop.ts"),
@@ -251,7 +254,9 @@ export async function runFixtureBenchmark(runsPerTask = 3): Promise<BenchmarkRep
     import("../server/broker/client.ts"),
     import("../server/broker/desktop-authority.ts"),
     import("../server/broker/host-permissions.ts"),
+    import("../server/broker/win-host-bridge.ts"),
     import("../server/core/plugins.ts"),
+    import("../server/security/sandbox-platform.ts"),
     import("../server/store/db.ts"),
   ]);
   clearDesktopTimings();
@@ -283,6 +288,28 @@ export async function runFixtureBenchmark(runsPerTask = 3): Promise<BenchmarkRep
   };
 
   let activeWindowId = "w-100";
+  let winBridge: InstanceType<typeof WinHostBridge> | undefined;
+  if (detectProcessSandboxEngine() === "none") {
+    const secret = "ab".repeat(32);
+    const hostToBroker = new PassThrough();
+    const brokerToHost = new PassThrough();
+    let buf = "";
+    brokerToHost.on("data", (chunk: Buffer | string) => {
+      buf += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      let nl = buf.indexOf("\n");
+      while (nl !== -1) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        nl = buf.indexOf("\n");
+        if (!line.startsWith(WIN_HOST_PREFIX)) continue;
+        const req = JSON.parse(line.slice(WIN_HOST_PREFIX.length)) as { id: string };
+        const body = JSON.stringify({ ready: true, ok: true });
+        const mac = signWinHostReply(secret, req.id, true, body);
+        hostToBroker.write(JSON.stringify({ type: "reply", id: req.id, ok: true, body, mac }) + "\n");
+      }
+    });
+    winBridge = new WinHostBridge({ secret, input: hostToBroker, output: brokerToHost });
+  }
   const authority = new DesktopAuthority(
     host,
     dir,
@@ -303,7 +330,7 @@ export async function runFixtureBenchmark(runsPerTask = 3): Promise<BenchmarkRep
     undefined,
     undefined,
     undefined,
-    undefined,
+    winBridge,
     undefined,
     async (req) => ({
       ok: true,
@@ -546,6 +573,7 @@ export async function runFixtureBenchmark(runsPerTask = 3): Promise<BenchmarkRep
     await sessions.endRun(ctx.chatId);
     _setBrokerClientForTest(null);
     setHostCapabilities();
+    winBridge?.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 

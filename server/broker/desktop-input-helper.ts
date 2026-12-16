@@ -180,7 +180,6 @@ export class BrokerDesktopInputHelper implements DesktopInputHelperClient {
         try { child.kill("SIGKILL"); } catch { /* Already exited. */ }
         done(false);
       }, STARTUP_TIMEOUT_MS);
-      timer.unref?.();
 
       child.stdin?.on("error", () => undefined);
       attachJsonLineReader(child.stdout!, (line) => {
@@ -308,7 +307,6 @@ export class BrokerDesktopInputHelper implements DesktopInputHelperClient {
           this.noteFailure();
           finish(null);
         }, timeoutMs);
-        timer.unref?.();
 
         this.pending.set(id, {
           resolve: finish,
@@ -506,6 +504,8 @@ export class BrokerDesktopInputHelper implements DesktopInputHelperClient {
     const child = this.child;
     try {
       if (child && this.isAlive()) {
+        // Keep the event loop alive while awaiting graceful shutdown (`close` / 700ms SIGKILL).
+        setChildHandlesRef(child, true);
         this.sendCancelFrame();
         try {
           child.stdin?.write(encodeJsonLine({ id: `quit_${++this.seq}`, op: "quit" }));
@@ -521,8 +521,6 @@ export class BrokerDesktopInputHelper implements DesktopInputHelperClient {
             try { child.kill("SIGKILL"); } catch { /* Already exited. */ }
             resolve();
           }, 700);
-          term.unref?.();
-          kill.unref?.();
           child.once("close", () => {
             clearTimeout(term);
             clearTimeout(kill);

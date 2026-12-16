@@ -3,7 +3,7 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { promisify } from "node:util";
 import { BRAND, brandCopy, envName, ownPorts } from "../../shared/brand.ts";
-import { detectHostPlatform } from "../../shared/host-platform.ts";
+import { detectHostPlatform, type HostPlatform } from "../../shared/host-platform.ts";
 import { buildLinuxLaunchCommand, resolveInstalledLinuxApp } from "./linux-desktop.ts";
 import type { WinHostBridge, WinHostExecResult } from "./win-host-bridge.ts";
 import {
@@ -227,6 +227,8 @@ export class DesktopEscapeMonitor {
 export interface DesktopAuthorityTestHooks {
   inputHelper?: DesktopInputHelperClient;
   runFallbackCli?: (args: string[], signal: AbortSignal) => Promise<boolean>;
+  /** Test-only host platform override (honored only when `NODE_ENV === "test"`). */
+  hostPlatform?: HostPlatform;
 }
 
 const DEFAULT_VOICE_HOLD_TTL_MS = 5_500;
@@ -247,6 +249,7 @@ export class DesktopAuthority {
   private readonly inputHelper: DesktopInputHelperClient;
   private readonly injectedHelper: boolean;
   private readonly runFallbackCliOverride?: (args: string[], signal: AbortSignal) => Promise<boolean>;
+  private readonly hostPlatformOverride?: HostPlatform;
   constructor(
     private host: HostPermissions,
     private dataDir: string,
@@ -262,6 +265,10 @@ export class DesktopAuthority {
     this.injectedHelper = Boolean(hooks?.inputHelper);
     this.inputHelper = hooks?.inputHelper ?? new BrokerDesktopInputHelper(dataDir);
     this.runFallbackCliOverride = hooks?.runFallbackCli;
+    this.hostPlatformOverride = process.env.NODE_ENV === "test" ? hooks?.hostPlatform : undefined;
+  }
+  private resolvedHostPlatform(): HostPlatform {
+    return this.hostPlatformOverride ?? detectHostPlatform();
   }
   private useFastHelper(): boolean {
     if (this.injectedHelper) return this.inputHelper.available;
@@ -448,7 +455,7 @@ export class DesktopAuthority {
     const revision = this.host.revision;
     this.pruneScopes(now, revision);
     if (this.scopes.size >= 64) throw new Error("Too many active desktop sessions.");
-    const isNativeLinux = detectHostPlatform() === "linux" && !this.winBridge;
+    const isNativeLinux = this.resolvedHostPlatform() === "linux" && !this.winBridge;
     const linuxFullControlBlocked = isNativeLinux && this.isEscapeReady !== undefined && !this.isEscapeReady();
     const fullControl =
       !observation &&
@@ -512,7 +519,7 @@ export class DesktopAuthority {
     return [...this.preparations].filter(([, name]) => matches(name)).map(([child]) => child);
   }
   async prepare(p: Profile, requestSignal: AbortSignal) {
-    const hostPlatform = detectHostPlatform();
+    const hostPlatform = this.resolvedHostPlatform();
     const cmd = desktopCommand(p.args, hostPlatform);
     const id = p.desktopScope ?? "";
     const revision = this.host.revision;
@@ -1676,7 +1683,7 @@ export class DesktopAuthority {
    * `agent-desktop` (including on Windows and Linux) with identical per-action live checks.
    */
   async runBatch(rawParams: Record<string, unknown>, requestSignal: AbortSignal): Promise<DesktopBatchResult> {
-    const hostPlatform = detectHostPlatform();
+    const hostPlatform = this.resolvedHostPlatform();
     const parsed = parseDesktopBatchRequest(rawParams, hostPlatform);
     if (!parsed.ok) {
       throw new Error(parsed.reason);

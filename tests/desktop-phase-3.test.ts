@@ -38,6 +38,7 @@ import { desktopTools } from "../plugins/fastforward/desktop-tools.ts";
 import { DEFAULT_FASTFORWARD_SETTINGS, setHostCapabilities } from "../plugins/fastforward/settings.ts";
 import type { PluginContext } from "../server/core/plugins.ts";
 import { envName } from "../shared/brand.ts";
+import type { HostPlatform } from "../shared/host-platform.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
 
 process.env.NODE_ENV = "test";
@@ -161,6 +162,7 @@ async function setupAuthority(opts: {
   inputHelper?: DesktopInputHelperClient;
   runFallbackCli?: (args: string[], signal: AbortSignal) => Promise<boolean>;
   readInventory?: (verb: "list-apps" | "list-windows") => Promise<Record<string, unknown>>;
+  hostPlatform?: HostPlatform;
 } = {}) {
   const dir = makeTempDir("unswitch-p3-auth-");
   const brokerPriv = path.join(dir, "broker-private");
@@ -189,7 +191,11 @@ async function setupAuthority(opts: {
     undefined,
     () => true,
     undefined,
-    { inputHelper: opts.inputHelper, runFallbackCli: opts.runFallbackCli },
+    {
+      inputHelper: opts.inputHelper,
+      runFallbackCli: opts.runFallbackCli,
+      hostPlatform: opts.hostPlatform ?? (opts.inputHelper ? "darwin" : undefined),
+    },
   );
   const scope = await authority.begin("chat_p3_test", new AbortController().signal, false);
   return { dir, host, authority, scope, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
