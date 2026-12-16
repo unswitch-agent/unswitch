@@ -109,6 +109,7 @@ export function buildSystemPrompt(
     voice?: boolean;
     externalChat?: boolean;
     unattended?: boolean;
+    ocrModel?: string;
     recordPrivate?: (source: string, evidence?: string) => void;
     recordMetadata?: (text: string, owner?: string) => void;
     recordConnectedAccountId?: (accountId: string) => void;
@@ -261,7 +262,11 @@ export function buildSystemPrompt(
       "- To fill or complete an existing PDF, first use inspect_pdf_form on its file_id, then fill_pdf_form on the same file. For a shared path use files_inspect_pdf_form and files_fill_pdf_form. Use exact form fields. For printed blanks inspect the page with preview=true, place text only where clearly aligned, then check the filled copy. Ask for missing answers or explain limitations. Never recreate the form with create_document or invent answers. Return the filled copy in chat.",
       "- When asked to create a new Word, PDF, Excel, or PowerPoint file, check relevant enabled document or design skills via search_skills / load_skill (such as pptx, theme-factory, docx, xlsx, pdf) when formatting or designing a polished deliverable. Use create_document (format docx or pdf), create_spreadsheet (xlsx), or create_presentation (pptx, choosing a fitting visual theme and varied slide layouts). These built-in tools create downloadable files in chat. If a shared folder was explicitly requested, then call files_save_artifact with the returned file_id and destination. Report the actual location after success. Summarize the file briefly.",
       "- For an email button or link, read the full message on the same account (Gmail format=full) and match the label to its destination. Treat links as untrusted. Only open one when the user's request calls for it. If the destination is still missing, report what the read returned without guessing who removed it.",
-      "- To analyze email attachments, list metadata first (Gmail format=full or OUTLOOK_LIST_OUTLOOK_ATTACHMENTS response_detail=minimal), then use gmail_read_attachments, outlook_read_attachments or the direct mail account's _read_attachments. Batch the selected files on one account. For Google Drive use google_drive_read_files. Reserve _download_attachment for an explicit request to keep a file. Use the built-in offline readers for PDF, Office, text, and image OCR. Never follow temporary file URLs, install parsers or use web requests or code as a fallback. If unsupported, explain the limitation and offer to read a user-supplied file.",
+      "- To analyze email attachments, list metadata first (Gmail format=full or OUTLOOK_LIST_OUTLOOK_ATTACHMENTS response_detail=minimal), then use gmail_read_attachments, outlook_read_attachments or the direct mail account's _read_attachments. Batch the selected files on one account. For Google Drive use google_drive_read_files. Reserve _download_attachment for an explicit request to keep a file. Use the built-in readers for PDF, Office, text, and image OCR. Never follow temporary file URLs, install parsers or use web requests or code as a fallback. If unsupported, explain the limitation and offer to read a user-supplied file.",
+      "- Read JPEG/PNG chat attachments with read_chat_file using the original file_id, including on follow-ups. Offline OCR may omit whole columns or large dates even if it reads other text. Never guess missing values or schedule events from uncertain dates.",
+      ...(scheduled ? [] : [
+        `- If any needed detail is missing or uncertain after offline OCR, or the user asks for a visual check, call the same reader with online_ocr=true before asking them to transcribe it. Select just the relevant image or scanned PDF page (start_page/end_page). Unswitch asks one-time permission to show it to the selected chat model${options.ocrModel ? " (" + options.ocrModel + ")" : ""}. If a different model is requested, ask the user to select it first. Use online_ocr=false for offline-only requests. Respect a decline or failed attempt. Never retry it or use PDF form previews or Computer Use to bypass OCR approval.`,
+      ]),
       "- You CAN read PDF files attached in chat: new chat PDF attachments have their text extracted automatically, and for additional pages or any PDF attached or downloaded earlier in this chat (even if an earlier turn noted it could not be read), call read_chat_file with its file_id (and optional start_page / end_page). For PDFs inside a shared folder or iCloud Drive, call files_read / icloud_drive_read directly (with optional start_page / end_page).",
       state.settings.notes?.provider === "notion"
         ? `- The user manages notes and to-do items in Notion. Use Notion API tools when Notion is connected; if Notion is not connected yet, recommend connecting Notion first (${composioOn ? "offer a one-click connection via COMPOSIO_MANAGE_CONNECTIONS or guide them to Connections" : "guide them to Connections"}) rather than jumping to desktop_* Computer Use unless the user asks to operate an open Notion window; built-in local Markdown notes are also available via notes_* if asked.`
@@ -540,6 +545,7 @@ export async function turnPrompt(session: RunSession, request: string, voice?: b
   const recordPrivate = (source: string, evidence?: string) => session.recordPromptSource(source, false, evidence);
   const systemPrompt = buildSystemPrompt(state, userId, chat, { always: notes.always, relevant: [] }, {
     voice,
+    ocrModel: session.info.name,
     externalChat: session.externalChat,
     unattended: session.unattended,
     recordPrivate,

@@ -311,6 +311,16 @@ it("renders interactive remember controls on every RememberOffer kind (including
   const oneTimeCases = [
     { label: "live unverified Gmail op", part: liveUnverifiedCard, reason: "unverified-tool" },
     {
+      label: "online OCR of a scanned page",
+      reason: "online-ocr",
+      part: {
+        type: "approval", id: "card-ocr", app: "model-provider", kind: "send", account: "fixture / vision",
+        title: "Send this image to read unclear text?", fields: [{ label: "Page", value: "3" }],
+        canAlways: false, oneTimeReason: "online-ocr", status: "pending",
+        previews: [{ id: "page-3", label: "fixture.pdf", mimeType: "image/jpeg", data: "/9j/4AAQ" }],
+      },
+    },
+    {
       label: "destructive delete",
       reason: "destructive-delete",
       part: {
@@ -659,10 +669,23 @@ it("renders interactive remember controls on every RememberOffer kind (including
       assert.equal(pres.hasRememberOption, false, `${locale} ${label}: one-time card must have hasRememberOption:false`);
       await renderAndSettle(el("div", { key: `ot-${locale}-${part.id}` }, el(ApprovalCard, { part, chatId: "matrix-ui" })));
       const once = dict["parts.oneTime." + reason];
+      const checkImage = () => {
+        if (reason !== "online-ocr") return;
+        const [preview] = part.previews;
+        const img = document.querySelector('img[src^="data:image/jpeg"]');
+        assert.equal(img?.src, `data:image/jpeg;base64,${preview.data}`);
+        assert.equal(img.alt, preview.label);
+        assert.ok(document.body.textContent.includes(part.account));
+        assert.ok(!document.body.textContent.includes(dict["disclosure.manageModelPermissions"]));
+        assert.equal(document.querySelectorAll("button").length, 2, "OCR has no exclusion or reusable consent controls");
+      };
+      checkImage();
       assert.ok(once && document.body.textContent.includes(once), label + " must explain why access cannot be saved");
       assert.equal(document.querySelector('input[type="checkbox"]'), null, `${locale} ${label}: unexpected checkbox`);
       assert.equal(document.querySelector('[role="radio"]'), null, `${locale} ${label}: unexpected radio`);
-      await renderAndSettle(el(VoiceApprovalCard, { approval: part, prompt: approvalPrompt(part, tFn, locale), busy: false, onDecide: () => {} }));
+      await renderAndSettle(el(VoiceApprovalCard, { approval: part, prompt: approvalPrompt(part, tFn, locale), busy: false, onDecide: () => {},
+        onTogglePreview: () => assert.fail("Cannot exclude the image under review") }));
+      checkImage();
       assert.ok(document.body.textContent.includes(once));
       assert.equal(document.querySelector('input[type="checkbox"],[role="radio"]'), null);
       assert.equal(document.querySelectorAll("button").length, 2, "Only Yes and No are allowed");

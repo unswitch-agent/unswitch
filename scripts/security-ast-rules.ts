@@ -103,6 +103,7 @@ const REASON_SOURCES: Partial<Record<OneTimeOnlyReason, string>> = {
   "custom-http-request": "web",
   "guest-host-write": "local-files",
   "unknown-model-source": "model-provider",
+  "online-ocr": "model-provider",
   "browser-origin-navigation": "browser",
   "browser-upload": "browser",
   "browser-committing-action": "browser",
@@ -571,6 +572,7 @@ export function inspectTsSecurityNode(
       for (const reason of extractOneTimeReasons(oneTimeReasonExpr) ?? []) {
         const owner = REASON_SOURCES[reason as OneTimeOnlyReason];
         if ((app && owner && app !== owner) || (kind && reason === "destructive-delete" && kind !== "delete") ||
+            (kind && reason === "online-ocr" && kind !== "send") ||
             (kind && (reason === "account-read-policy" || reason === "read-disclosure") && kind !== "read") ||
             field(node, "noAlways")?.kind === ts.SyntaxKind.FalseKeyword) {
           violations.push({ rule: "approval-reason-scope", file: relPath, line,

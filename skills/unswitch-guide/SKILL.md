@@ -34,6 +34,7 @@ tags:
   - microsoft-teams
   - zoom
   - pdf
+  - ocr
 version: 1.0.0
 publisher: unswitch
 defaultEnabled: true
@@ -51,6 +52,7 @@ does:
 examples:
   - How can I get a morning briefing and assign a goal in Today?
   - How do I review an imported task before it runs?
+  - Can the chat model read dates that offline OCR missed in an image?
   - Why couldn't my scheduled task create or email a podcast?
   - Where do I enable a plugin or change an app's permissions?
   - How do I set up Computer Use, agent-desktop, and Fast-Forward?
@@ -96,6 +98,11 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
 
 ## Quick symptom → cause → fix guide
 
+- **Offline OCR missed dates, names or other details in an image or scanned PDF**
+  - Unswitch tries offline OCR first for JPEGs, PNGs and scanned PDF pages. It can miss large or stylized numbers even when nearby text looks correct.
+  - In an interactive chat, if details are missing or uncertain, or the user asks the model to read the image, use the same file reader with `online_ocr=true`. For a chat attachment, use `read_chat_file` with its original `file_id`. For a scan, limit `start_page` and `end_page` to the pages needed.
+  - If the selected model is local or only accepts text, ask the user to choose an online model that accepts images in the chat’s model picker. If they request a specific model, check that it is selected first. Scheduled tasks use offline OCR only.
+  - The approval card shows the image and destination. Each approval sends one entire image or rendered page to the selected model. Saved permissions cannot skip this review. If the user declines, keep the offline results and do not retry. Never guess dates or use PDF form previews, web tools, code or Computer Use to bypass OCR approval.
 - **A scheduled podcast asks again**
   - Check which step the card names. Enabling Podcasts under **Connections → Scheduled task access** makes the tool available. Reading a mailbox, sharing context with the chat model, sending a script to ElevenLabs and emailing the result have separate permissions.
   - Open the settings link on **Needs approval** or choose **Run now** to review the current request. An approval receipt shows whether the choice was saved. Use the on-screen option only for the scope you want to keep. If the card requires individual review, explain its reason.
@@ -203,7 +210,7 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
   - If the PDF is signed, encrypted, contains active content, or uses XFA, ask for an unsigned, unlocked standard PDF. Never rebuild the form from extracted text.
 - **Cannot read or save a local file on the computer (including PDFs):**
   - *Why:* Unswitch reads PDFs attached in chat, downloaded into a chat, or stored in shared folders and **iCloud Drive** inside an offline sandboxed document worker (up to 20 MiB per PDF). On pages without selectable text, offline English and Portuguese OCR can read up to four scanned pages per call. Check numbers and names against the original. For host folders, Unswitch can only open folders you explicitly share, and **Read only** folders cannot be modified; scripts, executables, and dotfiles cannot be written on the host.
-  - *How to fix:* For host folders, open **Settings → Privacy and security → Folders on this computer** to share a folder or switch its mode between **Read only**, **Ask me before each change**, and **Allow changes without asking**. For unreadable scans or password-protected PDFs, ask for a clearer or unlocked copy.
+  - *How to fix:* For host folders, open **Settings → Privacy and security → Folders on this computer** to share a folder or switch its mode between **Read only**, **Ask me before each change**, and **Allow changes without asking**. Ask for an unlocked copy of a password-protected PDF. If a scan remains unclear after the OCR steps above, ask for a clearer copy.
 - **Chat paused before sending private context to the AI model:**
   - *Why:* **Chat model permissions** ask before sending saved memory, app/MCP data, local files/notes, or sensitive data to a model provider unless allowed.
   - *How to fix:* Click **Manage chat model permissions** on the approval card or open **Connections → Chat model permissions** (or switch to a local on-device model under **Settings → Model**).

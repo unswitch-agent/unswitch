@@ -125,6 +125,7 @@ export const ONE_TIME_ONLY_REASONS = {
   "account-read-policy": "Account read approval follows the connector's per-chat or per-request read policy.",
   "unverified-scope": "The account, enrollment or permission scope could not be verified for future use.",
   "unknown-model-source": "At least one private source could not be classified for model access.",
+  "online-ocr": "Sending an image to an online model for text recognition requires approval for that image.",
   "browser-origin-navigation": "Navigation containing sensitive data requires one-time approval.",
   "browser-upload": "Each batch of browser file uploads requires review of the files and site.",
   "browser-committing-action": "Sensitive browser actions require review. Routine form actions can be approved for the current session.",
@@ -210,6 +211,8 @@ export function resolveCardConsent(
     case "today-goal": return card.app === "today" ? consent : undefined;
     case "custom-http-request": return card.app === "web" && card.tool === "web_request" ? consent : undefined;
     case "unknown-model-source": return card.app === "model-provider" ? consent : undefined;
+    case "online-ocr": return card.app === "model-provider" && card.kind === "send" && card.tool === "online_ocr" &&
+      !card.multipleDestinations ? consent : undefined;
     case "browser-origin-navigation":
     case "browser-upload":
     case "browser-committing-action":

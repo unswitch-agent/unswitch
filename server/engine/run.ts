@@ -14,6 +14,7 @@ import type { Attachment, Chat, ChatMessage, DecisionBody, SendMessageBody, Sour
 import { getPlugin, notifyPluginsConnectionReady, notifyPluginsRunEnd } from "../core/plugins.ts";
 import { effectiveChatModel } from "../disclosure/model-transfer.ts";
 import { firstConnectedModel, getModelProvider, isLocalOnlyProvider, modelInfoFor, type TurnRequest } from "../core/providers.ts";
+import { attachmentFormat } from "../documents/attachment.ts";
 import { extractPdfText, isPdfAttachment, pdfPaginationHint } from "../documents/pdf.ts";
 import { reviewExchange } from "../memory/notetaker.ts";
 import { chatFile, readChatFile } from "../store/chat-files.ts";
@@ -120,11 +121,10 @@ function needsPdfExtraction(attachments: readonly Attachment[]): boolean {
 }
 
 async function prepareAttachmentsForTurn(
-  userId: string,
-  chatId: string,
+  session: RunSession,
   attachments: readonly Attachment[],
-  signal?: AbortSignal,
 ): Promise<PreparedAttachment[]> {
+  const { userId, chatId, stopSignal: signal } = session;
   const pdfCount = attachments.filter((a) => a.text === undefined && /^art_[a-f0-9]{16}$/.test(a.id) && isPdfAttachment(a.name, a.mime)).length;
   const perPdfChars = pdfCount > 0 ? Math.min(MAX_ATTACHMENT_CHARS, Math.max(10_000, Math.floor(MAX_TOTAL_PDF_INLINE_CHARS / pdfCount))) : MAX_ATTACHMENT_CHARS;
   const prepared: PreparedAttachment[] = [];
@@ -147,15 +147,21 @@ async function prepareAttachmentsForTurn(
       prepared.push({ ...a, note: "This attached PDF file is no longer available.", opaque: true });
       continue;
     }
+    // Eager extraction is offline. Let the reader narrow any review to the
+    // requested pages, including when the user only wants part of a long PDF.
     const res = await extractPdfText(bytes, { maxChars: perPdfChars, ocr: true }, signal);
     if (!res.ok) {
       prepared.push({ ...a, note: res.error, opaque: true });
       continue;
     }
+    const scans = res.ocrPages?.map(p => p.page + (p.uncertain ? " (uncertain)" : "")).join(", ");
+    const ocrNote = scans && !session.scheduled
+      ? `Offline OCR on pages ${scans}. For missing or uncertain details use read_chat_file with online_ocr=true on the relevant page.`
+      : undefined;
     if (res.noText) {
       prepared.push({
         ...a,
-        note: "This PDF contains no selectable text (it appears to be scanned or image-only).",
+        note: ("This PDF contains no selectable text (it appears to be scanned or image-only). " + (ocrNote ?? "")).trim(),
         opaque: true,
       });
       continue;
@@ -163,6 +169,7 @@ async function prepareAttachmentsForTurn(
     const hint = pdfPaginationHint(res, { tool: "read_chat_file", fileId: a.id });
     prepared.push({
       ...a,
+      note: ocrNote,
       text: `${res.text}${hint}`,
       pagesLabel: res.pageCount > 1 ? `${res.startPage}-${res.endPage} of ${res.pageCount}` : "1",
       opaque: res.truncated || res.scanned,
@@ -183,9 +190,11 @@ function contentFor(text: string, attachments: readonly PreparedAttachment[] | u
   const blocks = attachments.map((a) => {
     const fileIdAttr = /^art_[a-f0-9]{16}$/.test(a.id) ? ` file_id="${a.id}"` : "";
     const pagesAttr = a.pagesLabel ? ` pages="${a.pagesLabel}"` : "";
-    const noteAttr = (a.note ?? "The contents of this file type cannot be read directly.").replace(/"/g, "'");
+    const noteAttr = (a.note ?? (fileIdAttr && attachmentFormat(a) === "image"
+      ? "Use read_chat_file for image OCR."
+      : "The contents of this file type cannot be read directly.")).replace(/"/g, "'");
     return a.text !== undefined
-      ? `<${tag} name="${a.name}"${fileIdAttr}${pagesAttr}>\n${a.text}\n</${tag}>`
+      ? `<${tag} name="${a.name}"${fileIdAttr}${pagesAttr}${a.note ? ` note="${noteAttr}"` : ""}>\n${a.text}\n</${tag}>`
       : `<${tag} name="${a.name}"${fileIdAttr} note="${noteAttr}" />`;
   });
   return text + attachmentIntro(attachments.length) + blocks.join("\n\n");
@@ -389,7 +398,7 @@ export function sendMessage(
     if (deferPdf) {
       active.session.recordUserRequest(text);
       active.session.queuedSteers++;
-      void prepareAttachmentsForTurn(userId, chatId, attachments, active.session.stopSignal)
+      void prepareAttachmentsForTurn(active.session, attachments)
         .then((prepared) => {
           if (active.session.stopped) return;
           const ev = attachmentEvidence(prepared);
@@ -538,7 +547,7 @@ async function execute(
   let providerName = info.name;
   try {
     if (pendingAttachments?.length) {
-      const prepared = await raceWithStop(session, prepareAttachmentsForTurn(userId, chatId, pendingAttachments, session.stopSignal));
+      const prepared = await raceWithStop(session, prepareAttachmentsForTurn(session, pendingAttachments));
       if (session.stopped) throw new Error("Stopped.");
       mode = { ...mode, content: contentFor(mode.request, prepared) };
       attachmentsPrepared = true;

@@ -93,6 +93,9 @@ export function approvalSpec(part: ApprovalPart): ApprovalSpec {
     case "invite":
       return { questionKey: "voice.approval.invite", voiceActionKey: "parts.approval.sendYes", chatYesKey: "parts.approval.sendYes" };
     case "send":
+      if (part.app === "model-provider" && part.oneTimeReason === "online-ocr") {
+        return { questionKey: "voice.approval.onlineOcr", voiceActionKey: "parts.approval.sendYes", chatYesKey: "parts.approval.sendYes" };
+      }
       return { questionKey: part.app === "model-provider" ? "voice.approval.modelContext" : "voice.approval.send",
         voiceActionKey: "parts.approval.sendYes", chatYesKey: "parts.approval.sendYes" };
     case "share":
