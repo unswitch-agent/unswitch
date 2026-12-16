@@ -393,6 +393,8 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
         'const conflict = { ["noAlways"]: true, oneTimeReason: "browser-upload", browserSite: {} };',
         'const valid = { outcome: "ask", request: { ...bare, ...target } };',
         'const once = { outcome: "ask", request: { ...bare, noAlways: true, oneTimeReason: "unverified-tool" } };',
+        'const wrongOcrSource = { app: "web", kind: "send", noAlways: true, oneTimeReason: "online-ocr" };',
+        'const wrongOcrAction = { app: "model-provider", kind: "write", noAlways: true, oneTimeReason: "online-ocr" };',
       ].join("\n"),
       "server/connectors/fixture.ts": [
         'type RequestShape = { kind: string; disclosureTrustTarget?: object };',
@@ -419,7 +421,7 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
     assert.deepEqual(lines(connector, "approval-classification"), [3, 4, 12, 13]);
     assert.deepEqual(lines(plugin, "approval-single-producer"), [8]);
     assert.deepEqual(lines(connector, "approval-single-producer"), [5]);
-    assert.deepEqual(lines(plugin, "approval-reason-scope"), [9, 10]);
+    assert.deepEqual(lines(plugin, "approval-reason-scope"), [9, 10, 14, 15]);
     assert.deepEqual(lines(plugin, "approval-onetime-reason"), [11]);
     assert.deepEqual(lines(connector, "approval-onetime-reason"), [7]);
   });

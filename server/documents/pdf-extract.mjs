@@ -138,7 +138,7 @@ function classifyPdfError(err) {
 }
 
 /** The reader and form editor must share the same offline PDF.js configuration. */
-export function loadOfflinePdf(bytes) {
+export function loadOfflinePdf(bytes, stopAtErrors = false) {
   return pdfjs.getDocument({
     data: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
     isEvalSupported: false,
@@ -155,13 +155,37 @@ export function loadOfflinePdf(bytes) {
     cMapPacked: true,
     standardFontDataUrl: STANDARD_FONT_DIR,
     verbosity: pdfjs.VerbosityLevel.ERRORS,
+    stopAtErrors,
   });
 }
 
-/**
- * Extracts paginated text from raw PDF bytes using Mozilla PDF.js with all network,
- * eval, XFA, and system-font features strictly disabled.
- */
+async function withPdf(bytes, read, stopAtErrors = false) {
+  const loadingTask = loadOfflinePdf(bytes, stopAtErrors);
+  try {
+    return await read(await loadingTask.promise);
+  } finally {
+    try {
+      await loadingTask.destroy();
+    } catch {
+      // Ignore cleanup errors during shutdown.
+    }
+  }
+}
+
+export async function renderPdfPage(bytes, pageNum) {
+  if (!hasPdfHeader(bytes) || bytes.byteLength > MAX_PDF_EXTRACT_BYTES || !Number.isSafeInteger(pageNum) || pageNum < 1) {
+    throw new Error("Expected a PDF and a page number.");
+  }
+  return withPdf(bytes, async doc => {
+    if (pageNum > doc.numPages) throw new Error("PDF page out of range.");
+    const { renderScannedPage } = await import("./recognize.mjs");
+    const page = await doc.getPage(pageNum);
+    try {
+      return await renderScannedPage(doc, page);
+    } finally { page.cleanup(); }
+  }, true);
+}
+
 export async function extractPdfTextFromBytes(bytes, opts = {}) {
   if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) {
     return { ok: false, code: "invalid-pdf", error: "The PDF file is empty." };
@@ -178,10 +202,7 @@ export async function extractPdfTextFromBytes(bytes, opts = {}) {
     Math.max(500, Number.isFinite(Number(opts.maxChars)) ? Math.floor(Number(opts.maxChars)) : 60_000),
   );
 
-  let loadingTask;
-  try {
-    loadingTask = loadOfflinePdf(bytes);
-    const doc = await loadingTask.promise;
+  return withPdf(bytes, async doc => {
     const pageCount = Math.max(0, Number(doc.numPages) || 0);
     if (pageCount === 0) {
       return { ok: true, pageCount: 0, startPage: 1, endPage: 0, text: "", truncated: false, noText: true };
@@ -210,22 +231,25 @@ export async function extractPdfTextFromBytes(bytes, opts = {}) {
     let lastPageIncluded = reqStart - 1;
     let truncated = reqEnd < pageCount;
     let hasAnyText = false;
-    let scanned = 0;
+    const ocrPages = [];
 
     for (let pageNum = reqStart; pageNum <= reqEnd; pageNum++) {
       const page = await doc.getPage(pageNum);
       let pageText = "";
+      let uncertain;
       try {
         const tc = await page.getTextContent({ includeMarkedContent: false });
         pageText = formatPageItems(tc.items);
         if (!pageText && opts.ocr) {
-          if (++scanned > 4) { truncated = true; break; }
+          if (ocrPages.length >= 4) { truncated = true; break; }
           try {
-            const { scannedPage } = await import("./recognize.mjs");
-            pageText = await scannedPage(doc, page);
+            const { renderScannedPage, recognize } = await import("./recognize.mjs");
+            const result = await recognize(await renderScannedPage(doc, page));
+            pageText = result.text;
+            uncertain = result.uncertain;
           } catch {
             // Keep readable pages even when an embedded image cannot be rendered or recognized.
-            pageText = "";
+            uncertain = true;
           }
         }
       } finally {
@@ -241,12 +265,14 @@ export async function extractPdfTextFromBytes(bytes, opts = {}) {
         if (sections.length === 0 && remaining > header.length + 40) {
           sections.push(section.slice(0, remaining));
           lastPageIncluded = pageNum;
+          if (uncertain !== undefined) ocrPages.push({ page: pageNum, uncertain: true });
         }
         truncated = true;
         break;
       }
 
       sections.push(section);
+      if (uncertain !== undefined) ocrPages.push({ page: pageNum, uncertain });
       usedChars += separator.length + section.length;
       lastPageIncluded = pageNum;
     }
@@ -259,17 +285,8 @@ export async function extractPdfTextFromBytes(bytes, opts = {}) {
       text: hasAnyText ? sections.join("\n\n") : "",
       truncated,
       noText: !hasAnyText,
-      scanned: scanned > 0,
+      scanned: ocrPages.length > 0,
+      ...(ocrPages.length ? { ocrPages } : {}),
     };
-  } catch (err) {
-    return classifyPdfError(err);
-  } finally {
-    if (loadingTask) {
-      try {
-        await loadingTask.destroy();
-      } catch {
-        // Ignore cleanup errors during shutdown.
-      }
-    }
-  }
+  }).catch(classifyPdfError);
 }

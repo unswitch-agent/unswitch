@@ -3,7 +3,7 @@
 // with zero writable filesystem locations.
 
 import { attachJsonLineReader, encodeJsonLine } from "../workers/framing.mjs";
-import { extractPdfTextFromBytes, MAX_PDF_EXTRACT_BYTES } from "./pdf-extract.mjs";
+import { extractPdfTextFromBytes, MAX_PDF_EXTRACT_BYTES, renderPdfPage } from "./pdf-extract.mjs";
 import { renderOffice } from "./renderer.mjs";
 
 // Keep stdout exclusively for framed JSON replies; route any library console output to stderr.
@@ -53,20 +53,30 @@ attachJsonLineReader(
           reply({ ok: true, result });
           return;
         }
-        if (msg.op === "read-file") {
+        if (msg.op === "read-file" || msg.op === "ocr-image") {
           if (typeof msg.base64 !== "string" || msg.base64.length > MAX_PDF_BASE64_CHARS) throw new Error("File too large.");
           const bytes = Buffer.from(msg.base64, "base64");
-          if (bytes.length > MAX_PDF_EXTRACT_BYTES) throw new Error("File too large.");
+          if (!bytes.length || bytes.length > MAX_PDF_EXTRACT_BYTES) throw new Error("Empty or oversized file.");
+          if (msg.op === "ocr-image") {
+            const { ocrJpeg } = await import("./recognize.mjs");
+            const pixels = msg.page === undefined ? bytes : await renderPdfPage(bytes, msg.page);
+            const jpeg = await ocrJpeg(pixels);
+            reply({ ok: true, base64: jpeg.toString("base64") });
+            return;
+          }
           const limit = 180_000;
           let text;
+          let uncertain;
           if (msg.format === "image") {
             const { imageText } = await import("./recognize.mjs");
-            text = await imageText(bytes);
+            const result = await imageText(bytes);
+            text = result.text;
+            uncertain = result.uncertain || text.length > limit;
           } else if (["docx", "xlsx", "pptx"].includes(msg.format)) {
             const { officeText } = await import("./office-extract.mjs");
             text = await officeText(bytes, msg.format, limit);
           } else throw new Error("Unsupported format.");
-          reply({ ok: true, text: text.slice(0, limit), truncated: text.length > limit });
+          reply({ ok: true, text: text.slice(0, limit), truncated: text.length > limit, uncertain });
           return;
         }
         if (Buffer.byteLength(line, "utf8") > MAX_RENDER_FRAME_BYTES) {

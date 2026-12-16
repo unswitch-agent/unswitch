@@ -7,6 +7,20 @@ import makeCore from "tesseract.js-core/tesseract-core-lstm.js";
 
 const require = createRequire(import.meta.url);
 let core;
+
+// Tesseract scores the words it detected on a 0–100 scale. A single garbled
+// number can matter even on a clear page. Missing words have no score at all.
+function uncertainText(api) {
+  if (api.MeanTextConf() < 80) return true;
+  const words = api.GetIterator();
+  try {
+    do {
+      if (words.Confidence(core.RIL_WORD) < 50) return true;
+    } while (words.Next(core.RIL_WORD));
+    return false;
+  } finally { core.destroy(words); }
+}
+
 export async function recognize(bytes) {
   if (!core) {
     core = await makeCore({ TesseractProgress: () => {} });
@@ -24,7 +38,10 @@ export async function recognize(bytes) {
     if (api.Init("/", "eng+por", 1) !== 0 || api.SetImageFile(1, 0) !== 0) throw new Error("OCR could not read the image.");
     api.SetPageSegMode(6);
     const text = api.GetUTF8Text().trim();
-    return text ? "[Offline OCR — verify numbers and names]\n" + text : "";
+    return {
+      text: text ? "[Offline OCR — verify numbers and names]\n" + text : "",
+      uncertain: !text || uncertainText(api),
+    };
   } finally {
     api.End();
     core.destroy(api);
@@ -32,23 +49,44 @@ export async function recognize(bytes) {
   }
 }
 
-export async function imageText(bytes) {
+async function normalizedImage(bytes, size) {
   const { default: sharp } = await import("sharp");
   const image = sharp(bytes, { limitInputPixels: 16_000_000, failOn: "error" });
   const metadata = await image.metadata();
   if (!["jpeg", "png"].includes(metadata.format) || metadata.pages > 1) throw new Error("Expected one JPEG or PNG.");
-  return recognize(await image.rotate().resize({ width: 2400, height: 2400, fit: "inside", withoutEnlargement: true })
-    .flatten({ background: "white" }).png().toBuffer());
+  return image.rotate().resize({ width: size, height: size, fit: "inside", withoutEnlargement: true })
+    .flatten({ background: "white" });
 }
 
-export async function scannedPage(doc, page) {
+export async function imageText(bytes) {
+  const image = await normalizedImage(bytes, 2400);
+  const png = await image.png().toBuffer();
+  try {
+    return await recognize(png);
+  } catch {
+    // Only a successfully decoded image can be eligible for a visual retry.
+    return { text: "", uncertain: true };
+  }
+}
+
+// Sharp strips metadata by default. Always re-encode, even for a small JPEG.
+export async function ocrJpeg(bytes) {
+  const image = await normalizedImage(bytes, 2000);
+  const jpeg = await image.jpeg({ quality: 90 }).toBuffer();
+  if (!jpeg.length || jpeg.length > 4 * 1024 * 1024) throw new Error("Invalid OCR image size.");
+  return jpeg;
+}
+
+export async function renderScannedPage(doc, page) {
   const size = page.getViewport({ scale: 1 });
   const scale = Math.min(2, 2000 / Math.max(size.width, size.height));
   const viewport = page.getViewport({ scale });
-  if (!(viewport.width >= 1 && viewport.height >= 1 && viewport.width * viewport.height <= 4_000_000)) return "";
+  if (!(viewport.width >= 1 && viewport.height >= 1 && viewport.width * viewport.height <= 4_000_000)) {
+    throw new Error("Invalid PDF page dimensions.");
+  }
   const target = doc.canvasFactory.create(Math.ceil(viewport.width), Math.ceil(viewport.height));
   try {
     await page.render({ canvasContext: target.context, viewport, annotationMode: 0 }).promise;
-    return await recognize(target.canvas.toBuffer("image/png"));
+    return target.canvas.toBuffer("image/png");
   } finally { doc.canvasFactory.destroy(target); }
 }

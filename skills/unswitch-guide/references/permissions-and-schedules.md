@@ -18,7 +18,7 @@ Scheduled tasks use the same permission checks as interactive chats, plus an ext
 | **Website reading** / *Leitura de sites* | **On** | Read-only GET of public pages using saved site/domain rules under **Built-in connectors**. Unapproved URLs stop unattended runs. |
 | **Shared folders** / *Pastas compartilhadas* | **On** | Reads/writes inside shared folders according to each folder's permission (**Read only**, **Ask me before each change**, or **Allow changes without asking**). |
 | **Notes** / *Notas* | **On** | Read, search, and create/edit non-executable Notes in the configured Notes workspace. |
-| **Documents** / *Documentos* | **On** | Creates downloadable Word, PDF, Excel, PowerPoint, and image artifacts, and reads text from supported chat files, email attachments and Drive files. PDFs, Office documents and image OCR run in the offline sandboxed document worker. |
+| **Documents** / *Documentos* | **On** | Creates downloadable Word, PDF, Excel, PowerPoint, and image artifacts, and reads text from supported chat files, email attachments and Drive files. Scheduled tasks use offline OCR only. |
 | **Skills catalog** / *Catálogo de habilidades* | **On** | Allows `search_skills` and `load_skill` for ready, schedule-eligible skills and plugins. |
 | **Memory** / *Memória* | **On** | Reads/searches saved memories in scheduled runs (automatic post-turn memory extraction and in-chat memory suggestions stay off in schedules). |
 | **Code execution** / *Execução de código* | **On** | Runs sandboxed Python/code inside the isolated Linux guest VM. |
@@ -123,7 +123,9 @@ When a verified lookup may send data from another source, review the outgoing va
 
 ## 5. Local Files, Folders & Notes (`Settings → Privacy and security` & `Notes & To-Dos`)
 
-- **Folders on this computer:** The assistant can only access folders explicitly shared here, enforced by OS sandboxing. Each folder has **Read only**, **Ask me before each change** *(default)*, or **Allow changes without asking**. Text-based `.pdf` files in shared folders, **iCloud Drive**, and chat attachments/downloads are extracted offline inside the OS-confined document worker (up to 20 MiB); scanned/image-only and password-protected PDFs are reported honestly as unreadable.
+- **Folders on this computer** allow access only to folders explicitly shared here, enforced by OS sandboxing. Each folder has **Read only**, **Ask me before each change** *(default)*, or **Allow changes without asking**.
+- **Images and scans** in chat, shared folders, iCloud Drive, email and Google Drive use an offline sandboxed reader first. It extracts PDF text (up to 20 MiB per PDF) and tries OCR on up to four scanned pages per call. Password-protected PDFs require an unlocked copy.
+- **Online OCR** is available in interactive chats when the selected online model accepts images. If text is missing or unclear, review the image and destination before approving. The model receives the full JPEG or PNG as a rendered image, or one rendered PDF page per approval. File access, temporary downloads and saved chat model permissions never replace this one-time approval.
 - **Blocked host writes:** Scripts, executables, dotfiles, build/CI files, tool configs, and agent instruction files cannot be created, overwritten, renamed, or deleted on the host (use sandboxed **Code execution** inside the Linux guest instead).
 - **Notes (`Notes & To-Dos`):** Can point to built-in Markdown Notes, an Obsidian vault, or Notion. Local notes accept `.md`, `.txt`, `.canvas`, `.csv`, `.pdf`, `.docx`, `.xlsx`, `.pptx`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.heic`, and `.avif`, and refuse executable blocks or active note commands.
   - Unswitch checks the whole note when saving an edit. Markdown tables and local links such as `[report](<Team%20Docs/report.pdf>)` are supported. Active HTML or a remote image elsewhere in the note can block the save.

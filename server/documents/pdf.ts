@@ -5,6 +5,7 @@ import { runDocumentWorker } from "./client.ts";
 
 export const MAX_PDF_EXTRACT_BYTES = 20 * 1024 * 1024;
 const MAX_OUTPUT_FRAME_BYTES = 2 * 1024 * 1024;
+const MAX_OCR_JPEG_BYTES = 4 * 1024 * 1024;
 const EXTRACT_TIMEOUT_MS = 25_000;
 
 let active = 0;
@@ -20,6 +21,7 @@ export type PdfExtractionResult =
       text: string;
       truncated: boolean;
       scanned?: boolean;
+      ocrPages?: { page: number; uncertain: boolean }[];
       noText: boolean;
     }
   | {
@@ -44,6 +46,41 @@ export function isPdfAttachment(name: string, mime?: string): boolean {
 /** True when raw bytes carry the `%PDF-` magic header within the first 1024 bytes. */
 export function hasPdfMagic(bytes: Buffer): boolean {
   return bytes.length >= 5 && bytes.subarray(0, Math.min(bytes.length, 1024)).includes("%PDF-");
+}
+
+/** Prepare one metadata-free JPEG inside the confined worker. A PDF requires an explicit page. */
+export async function prepareOcrImage(bytes: Buffer, page?: number, signal?: AbortSignal): Promise<string> {
+  signal?.throwIfAborted();
+  const failure = "Could not prepare this image for OCR.";
+  if (!bytes.length || bytes.length > MAX_PDF_EXTRACT_BYTES || active >= 4) throw new Error(failure);
+  if (page !== undefined) {
+    if (!Number.isSafeInteger(page) || page < 1 || !hasPdfMagic(bytes)) throw new Error(failure);
+  } else if (bytes.subarray(0, 3).toString("hex") !== "ffd8ff" && bytes.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") {
+    throw new Error(failure);
+  }
+
+  active++;
+  try {
+    return await runDocumentWorker<string>({
+      payload: { op: "ocr-image", base64: bytes.toString("base64"), page },
+      timeoutMs: EXTRACT_TIMEOUT_MS,
+      maxOutputBytes: Math.ceil(MAX_OCR_JPEG_BYTES / 3) * 4 + 256,
+      signal,
+      messages: { cancelled: failure, timedOut: failure, overflow: failure, invalidData: failure, startFailed: failure, stoppedEarly: failure },
+      parseResponse: msg => {
+        if (msg.ok === true && typeof msg.base64 === "string") {
+          const jpeg = Buffer.from(msg.base64, "base64");
+          if (jpeg.length <= MAX_OCR_JPEG_BYTES && jpeg.subarray(0, 3).toString("hex") === "ffd8ff" &&
+              jpeg.subarray(-2).toString("hex") === "ffd9" && jpeg.toString("base64") === msg.base64) {
+            return { ok: true, value: msg.base64 };
+          }
+        }
+        return { ok: false, error: failure };
+      },
+    });
+  } finally {
+    active--;
+  }
 }
 
 /**

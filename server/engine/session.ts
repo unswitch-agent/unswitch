@@ -16,6 +16,7 @@ import type { Exposure } from "../../shared/disclosure.ts";
 import { createHash } from "node:crypto";
 import { recordDesktopStepTiming } from "../desktop/telemetry.ts";
 import { STALE_TOOL_IMAGE_NOTE } from "./compaction.ts";
+import { onlineOcrForRun } from "./online-ocr.ts";
 import { assessDisclosure, applyDisclosureReview, type StagedWebReview } from "../disclosure/policy.ts";
 import { resolveSingleUntrustedTarget, restrictDisclosureTrust } from "../disclosure/targets.ts";
 import { deterministicDisclosureCheck, extractHighSignalTokens } from "../disclosure/precheck.ts";
@@ -362,6 +363,15 @@ export class RunSession {
     const state = this.state;
     const ctxBase = {
       runIdentity: {},
+      onlineOcr: this.scheduled || this.unattended ? undefined : onlineOcrForRun(this, (review, signal) => {
+        const result = this.reviewQueue.then(async () => {
+          if (signal.aborted || !this.isLive()) return false;
+          const blocked = await this.ask(newId("ocr"), { name: "online_ocr", app: "model-provider" }, {}, review, signal);
+          return blocked === null;
+        });
+        this.reviewQueue = result.catch(() => false);
+        return result;
+      }),
       userId,
       chatId: chat.id,
       chatTitle: chat.title,
@@ -1942,6 +1952,8 @@ export class RunSession {
         ...(f.source ? { source: f.source } : {}),
       })),
       body: request.body !== undefined ? showInvisible(request.body) : undefined,
+      ...(request.oneTimeReason === "online-ocr" && request.ocrPreview
+        ? { previews: [{ ...request.ocrPreview, label: showInvisible(request.ocrPreview.label) }] } : {}),
       details: staged?.details ?? (request.detailsFormat === "json" || request.app === "model-provider" ? request.details : request.details !== undefined ? showInvisible(request.details) : undefined),
       partial: request.partial || undefined,
       readDuration,
