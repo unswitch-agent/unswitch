@@ -43,6 +43,8 @@ Use full-disk encryption as well. The OS, crash reports, swap, third-party tools
 
 ## Windows and WSL 2
 
+When Windows shows a new code, choose **Copy code** or press **Ctrl+C**. This copies all 64 characters without spaces or line breaks. Save it in your password manager before choosing **I saved the code**. Paste the saved code into the confirmation field. After confirming, clear the clipboard or copy something else.
+
 Quit Unswitch from the tray, then run the commands in PowerShell. Enter recovery codes only in the native Unswitch dialog. Windows protects each device key with DPAPI for your Windows account. Keep the `Unswitch` WSL distribution, `%LOCALAPPDATA%\Unswitch\storage-keys` and any earlier `vault.key.dpapi` together when repairing an install. If WSL loses its registration, preserve the disk and restore the original distribution before reinstalling.
 
 Use absolute Linux paths inside the managed distribution. Choose new destination folders for backup, renewal and restore.

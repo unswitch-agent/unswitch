@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -569,8 +569,14 @@ using System.Reflection;
 
 public static class BridgeHarness
 {
+    [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--check-recovery")
+        {
+            WindowsRecoveryChecks.Run();
+            return 0;
+        }
         if (args.Length < 2) return 2;
         Console.InputEncoding = System.Text.Encoding.UTF8;
         Console.OutputEncoding = System.Text.Encoding.UTF8;
@@ -633,6 +639,7 @@ public static class BridgeHarness
         ]
       : []),
     ...launcherFiles,
+    path.resolve("tests/WindowsRecoveryChecks.cs"),
     harnessCsPath,
   ];
   await new Promise<void>((resolve, reject) => {
@@ -658,6 +665,10 @@ public static class BridgeHarness
       if (code === 0) resolve();
       else reject(new Error(`csc.exe exited with code ${code}:\n${stdout}\n${stderr}`));
     });
+  });
+
+  await t.test("Windows shows and copies every recovery character before requiring confirmation", () => {
+    execFileSync(harnessExePath, ["--check-recovery"], { timeout: 15_000 });
   });
 
   const secret = "bridge-e2e-secret-key-0123456789";
