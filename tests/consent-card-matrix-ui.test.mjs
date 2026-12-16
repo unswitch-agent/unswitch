@@ -613,6 +613,43 @@ it("renders interactive remember controls on every RememberOffer kind (including
     assert.equal(document.querySelectorAll('input[type="checkbox"]').length, 2);
     assert.ok(!document.body.textContent.includes(dict["browser.chatTyping.label"]));
 
+    // Desktop session auto-approve choices are click-only on both commit-gate and ask-every cards across Text & Voice UI.
+    for (const scope of ["commit-gate", "actions"]) {
+      const part = {
+        type: "approval", id: "card-desktop-session-" + scope, app: "desktop", kind: "write",
+        title: "Click coordinate in Microsoft Excel", fields: [{ label: "App", value: "Microsoft Excel", source: "server" }],
+        canAlways: false, oneTimeReason: scope === "commit-gate" ? "desktop-commit-action" : "desktop-action",
+        desktopSession: { app: "Microsoft Excel", scope }, status: "pending",
+      };
+      const desktopPrompt = approvalPrompt(part, tFn, locale);
+      const boxLabel = tFn("desktop.session.autoApprove", { app: "Microsoft Excel" });
+      const boxHint = dict["desktop.session.hint"];
+      assert.equal(spokenDecision(boxLabel, desktopPrompt), undefined, "Voice speech must not match desktop session checkbox");
+      for (const voice of [false, true]) {
+        let clicked;
+        const card = voice
+          ? el(VoiceApprovalCard, { approval: part, prompt: desktopPrompt, busy: false, status: "Listening",
+              onDecide: (_choice, remember) => { clicked = rememberApproval(remember); } })
+          : el(ApprovalCard, { part, chatId: "matrix-ui" });
+        const key = [locale, part.id, voice].join("-");
+        await renderAndSettle(el("div", { key, "data-decision-view": key }, card));
+        const boxes = [...document.querySelectorAll('input[type="checkbox"]')];
+        assert.equal(boxes.length, 1, `${key}: expected desktop session checkbox`);
+        assert.equal(boxes[0].checked, false);
+        const labelText = boxes[0].closest("label").textContent;
+        assert.ok(labelText.includes(boxLabel) && labelText.includes(boxHint), `${key}: expected localized label & hint`);
+        await act(async () => boxes[0].click());
+        const approveLabel = voice ? desktopPrompt.approve : resolveApprovalPresentation(part, undefined, tFn).yesLabel;
+        const approveBtn = [...document.querySelectorAll("button")].find(b => b.textContent === approveLabel);
+        const choice = await clickDecision(approveBtn, part, key, voice ? () => clicked : undefined);
+        assert.equal(choice.desktopSession, true, `${key}: checking box must send desktopSession:true`);
+        assert.equal(choice.always, undefined, `${key}: desktop session must not set always`);
+      }
+      await renderAndSettle(el(ApprovalCard, { chatId: "matrix-ui", part: { ...part, status: "approved", savedDesktopSession: true } }));
+      const receipt = document.querySelector('[data-approval-consent="desktop-session"]');
+      assert.ok(receipt && receipt.textContent.includes(tFn("desktop.session.saved", { app: "Microsoft Excel" })), `${locale} ${scope}: expected saved receipt`);
+    }
+
     // One-time cards MUST render ZERO remember checkboxes, radios, or secondary always buttons!
     for (const { label, part, reason } of oneTimeCases) {
       assert.ok(Object.hasOwn(ONE_TIME_ONLY_REASONS, reason));

@@ -36,7 +36,7 @@ fi
 . "$BUNDLE_LIB"
 
 VERSION="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$APP_ROOT/package.json" | head -n 1)"
-VERSION="${VERSION:-0.1.5}"
+VERSION="${VERSION:-0.1.6}"
 
 NODE_BIN=""
 for candidate in \
@@ -200,6 +200,26 @@ if [ "${UNSWITCH_SKIP_SWIFTC:-0}" != "1" ] && command -v swiftc >/dev/null 2>&1;
       fi
       shasum -a 256 "$RES/runtime/unswitch-observer" | awk '{print tolower($1)}' > "$RES/observer.sha256"
       chmod 0644 "$RES/observer.sha256"
+    fi
+  fi
+  if [ -d "$APP_ROOT/plugins/fastforward/native/input-helper" ]; then
+    if swiftc -O -target "$SWIFT_TARGET" \
+      "$APP_ROOT/plugins/fastforward/native/input-helper"/*.swift \
+      -o "$RES/runtime/unswitch-input.tmp" \
+      -framework AppKit -framework ApplicationServices -framework Carbon 2>"$SCRATCH/input-helper-swiftc.log"; then
+      mv "$RES/runtime/unswitch-input.tmp" "$RES/runtime/unswitch-input"
+    else
+      echo "Warning: could not compile macOS fast input helper:" >&2
+      tail -n 10 "$SCRATCH/input-helper-swiftc.log" >&2 || true
+      rm -f "$RES/runtime/unswitch-input.tmp"
+    fi
+    if [ -x "$RES/runtime/unswitch-input" ]; then
+      chmod 0755 "$RES/runtime/unswitch-input"
+      if command -v codesign >/dev/null 2>&1; then
+        codesign "${SIGN_ARGS[@]}" --identifier com.unswitch.input-helper "$RES/runtime/unswitch-input"
+      fi
+      shasum -a 256 "$RES/runtime/unswitch-input" | awk '{print tolower($1)}' > "$RES/input-helper.sha256"
+      chmod 0644 "$RES/input-helper.sha256"
     fi
   fi
 

@@ -120,6 +120,11 @@ final class TapState: @unchecked Sendable {
 
 enum SyntheticInput {
     static let tagValue: Int64 = 0x4646_5744 // "FFWD"
+    static let inputHelperTagValue: Int64 = 0x554E_5357 // "UNSW" — broker-only macOS fast input helper
+
+    static func isSyntheticTag(_ userData: Int64) -> Bool {
+        userData == tagValue || userData == inputHelperTagValue
+    }
 
     /** Inserts Unicode text via CGEvent in chunks of 20 UTF-16 code units, tagged so the tap ignores it. */
     static func type(_ text: String) {
@@ -256,6 +261,7 @@ final class EventTap: @unchecked Sendable {
     private var reportedEscapeReady = false
     private var _tapMode: TapMode = .inactive
     private var upgradeRequested = false
+    private var lastPhysicalUserInputAt: TimeInterval = 0
 
     private var listenerAvailable: Bool {
         escapeRequested && !stopped && tapPort.map { CGEvent.tapIsEnabled(tap: $0) } == true && !NativeGuardrails.isSecureInputEnabled()
@@ -441,13 +447,32 @@ final class EventTap: @unchecked Sendable {
             return Unmanaged.passUnretained(event)
         }
 
-        // Loop prevention: pass through our own synthetic Unicode events untouched.
-        if event.getIntegerValueField(.eventSourceUserData) == SyntheticInput.tagValue {
+        // Loop prevention: pass through our own synthetic Unicode and broker input-helper events untouched.
+        if SyntheticInput.isSyntheticTag(event.getIntegerValueField(.eventSourceUserData)) {
             return Unmanaged.passUnretained(event)
         }
 
         let keyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
         let flags = event.flags
+        let isHardwareInput = event.getIntegerValueField(.eventSourceUnixProcessID) == 0
+
+        // Hardware user input during active Computer Use (excluding Escape, handled below) notifies the broker
+        // immediately so running batches stop on physical mouse/keyboard intervention without coarse time leases.
+        if TapState.shared.computerUseActive && isHardwareInput &&
+            ((type == .keyDown && keyCode != 53) || type == .leftMouseDown || type == .rightMouseDown) {
+            let now = Date().timeIntervalSince1970
+            let shouldEmit = stateLock.withLock { () -> Bool in
+                if now - lastPhysicalUserInputAt < 0.08 { return false }
+                lastPhysicalUserInputAt = now
+                return true
+            }
+            if shouldEmit {
+                StdoutEmitter.send([
+                    "event": "physical_user_input",
+                    "kind": type == .keyDown ? "key" : "mouse",
+                ])
+            }
+        }
 
         // The broker can already be preparing a session before its visible overlay is armed.
         if type == .keyDown && keyCode == 53 && event.getIntegerValueField(.eventSourceUnixProcessID) == 0 &&

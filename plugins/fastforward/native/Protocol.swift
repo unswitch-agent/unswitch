@@ -6,6 +6,9 @@ import Carbon
 import Darwin
 import Foundation
 
+@_silgen_name("_AXUIElementGetWindow")
+private func _AXUIElementGetWindow(_ element: AXUIElement, _ windowID: UnsafeMutablePointer<CGWindowID>) -> AXError
+
 // MARK: - NDJSON IPC Protocol
 
 struct ObserverConfig: Codable {
@@ -716,11 +719,18 @@ enum AXHelper {
         case ambiguous
     }
 
+    struct NodeInspection {
+        let role: String
+        let isSecure: Bool
+        let bounds: CGRect?
+    }
+
     struct SecureScanAdapter<Node> {
         let isSecureField: (Node) -> Bool
         let bounds: (Node) -> CGRect?
         let role: (Node) -> String
         let children: (Node, _ role: String) -> [Node]?
+        let inspectNode: ((Node) -> NodeInspection)?
         let searchWebAreaTextFields: ((Node) -> [Node]?)?
         let now: () -> Date
 
@@ -729,6 +739,7 @@ enum AXHelper {
             bounds: @escaping (Node) -> CGRect?,
             role: @escaping (Node) -> String,
             children: @escaping (Node, _ role: String) -> [Node]?,
+            inspectNode: ((Node) -> NodeInspection)? = nil,
             searchWebAreaTextFields: ((Node) -> [Node]?)? = nil,
             now: @escaping () -> Date = { Date() }
         ) {
@@ -736,6 +747,7 @@ enum AXHelper {
             self.bounds = bounds
             self.role = role
             self.children = children
+            self.inspectNode = inspectNode
             self.searchWebAreaTextFields = searchWebAreaTextFields
             self.now = now
         }
@@ -761,10 +773,18 @@ enum AXHelper {
         "AXMenuBar",
         "AXMenu",
         "AXMenuItem",
+        "AXMenuButton",
         "AXToolbar",
         "AXRuler",
         "AXSlider",
         "AXProgressIndicator",
+        "AXBusyIndicator",
+        "AXLevelIndicator",
+        "AXValueIndicator",
+        "AXRelevanceIndicator",
+        "AXIncrementor",
+        "AXColorWell",
+        "AXDateField",
         "AXHeading",
         "AXColumn",
         "AXSplitter",
@@ -772,7 +792,15 @@ enum AXHelper {
         "AXPopUpButton",
         "AXDisclosureTriangle",
         "AXTab",
+        "AXTabButton",
+        "AXLink",
         "AXListMarker",
+        // Leaf text inputs: `isSecureField` (AXSecureTextField) is always checked BEFORE `nonFormLeafRoles`,
+        // so non-secure leaf text controls never need a redundant `kAXChildrenAttribute` IPC round-trip.
+        "AXTextField",
+        "AXTextArea",
+        "AXComboBox",
+        "AXSearchField",
     ]
 
     private static let virtualizedContainerRoles: Set<String> = [
@@ -782,7 +810,77 @@ enum AXHelper {
         "AXGrid",
         "AXSpreadsheet",
         "AXScrollArea",
+        "AXLayoutArea",
+        "AXRow",
+        "AXSheet",
     ]
+
+    private static let tableChildAttrs: CFArray = [
+        kAXVisibleChildrenAttribute as CFString,
+        kAXVisibleRowsAttribute as CFString,
+        "AXVisibleCells" as CFString,
+        kAXChildrenAttribute as CFString,
+    ] as CFArray
+
+    private static let visibleOrAllChildAttrs: CFArray = [
+        kAXVisibleChildrenAttribute as CFString,
+        kAXChildrenAttribute as CFString,
+    ] as CFArray
+
+    private static let tableLikeRoles: Set<String> = [
+        "AXTable",
+        "AXOutline",
+        "AXGrid",
+        "AXSpreadsheet",
+    ]
+
+    private static func copyFirstNonEmptyChildren(_ element: AXUIElement, attrs: CFArray) -> [AXUIElement]? {
+        var valuesRef: CFArray?
+        let err = AXUIElementCopyMultipleAttributeValues(element, attrs, [], &valuesRef)
+        if err == .success, let arr = valuesRef as? [AnyObject] {
+            for item in arr {
+                if let list = item as? [AXUIElement], !list.isEmpty {
+                    return list
+                }
+            }
+            return nil
+        }
+        return copyAttr(element, kAXChildrenAttribute) as? [AXUIElement]
+    }
+
+    private static let scanMultiAttrs: CFArray = [
+        kAXRoleAttribute as CFString,
+        kAXSubroleAttribute as CFString,
+        kAXPositionAttribute as CFString,
+        kAXSizeAttribute as CFString,
+    ] as CFArray
+
+    /** Fetches role, secure subrole, position, and size in one Mach AX IPC round-trip. */
+    static func inspectNodeAttrs(_ element: AXUIElement) -> NodeInspection {
+        var valuesRef: CFArray?
+        let err = AXUIElementCopyMultipleAttributeValues(element, scanMultiAttrs, [], &valuesRef)
+        if err == .success, let arr = valuesRef as? [AnyObject], arr.count == 4 {
+            let role = arr[0] as? String ?? ""
+            let subrole = arr[1] as? String ?? ""
+            var rect: CGRect?
+            let posObj = arr[2]
+            let sizeObj = arr[3]
+            if CFGetTypeID(posObj) == AXValueGetTypeID(), CFGetTypeID(sizeObj) == AXValueGetTypeID() {
+                var pt = CGPoint.zero
+                var sz = CGSize.zero
+                if AXValueGetValue(posObj as! AXValue, .cgPoint, &pt),
+                   AXValueGetValue(sizeObj as! AXValue, .cgSize, &sz),
+                   sz.width > 1, sz.height > 1 {
+                    rect = CGRect(origin: pt, size: sz)
+                }
+            }
+            return NodeInspection(role: role, isSecure: subrole == "AXSecureTextField", bounds: rect)
+        }
+        let role = stringAttr(element, kAXRoleAttribute) ?? ""
+        let subrole = stringAttr(element, kAXSubroleAttribute) ?? ""
+        let bounds = rectAttr(element)
+        return NodeInspection(role: role, isSecure: subrole == "AXSecureTextField", bounds: bounds)
+    }
 
     private static func isSubstantialWindowFrame(_ frame: CGRect?) -> Bool {
         guard let frame,
@@ -908,6 +1006,38 @@ enum AXHelper {
         return .missing
     }
 
+    static func cgWindowNumber(of element: AXUIElement) -> CGWindowID? {
+        var wid: CGWindowID = 0
+        if _AXUIElementGetWindow(element, &wid) == .success, wid > 0 {
+            return wid
+        }
+        return nil
+    }
+
+    /// Disambiguates AX windows by exact CGWindowID first (separating identically sized windows in multi-window
+    /// apps such as Chrome), falling back to `(title, frame)` matching only when CGWindowID bridging is unavailable.
+    static func selectMatchingWindowWithID<T>(
+        candidates: [(item: T, windowID: CGWindowID?, title: String, frame: CGRect?)],
+        targetWindowID: CGWindowID?,
+        targetTitle: String?,
+        targetFrame: CGRect?
+    ) -> WindowMatchOutcome<T> {
+        if let targetWid = targetWindowID, targetWid != 0 {
+            let idMatches = candidates.filter { $0.windowID == targetWid }
+            if idMatches.count == 1 {
+                return .matched(idMatches[0].item)
+            }
+            if idMatches.count > 1 {
+                return .ambiguous
+            }
+        }
+        return selectMatchingWindow(
+            candidates: candidates.map { (item: $0.item, title: $0.title, frame: $0.frame) },
+            targetTitle: targetTitle,
+            targetFrame: targetFrame
+        )
+    }
+
     static func frontmostWindowInfo(pid: pid_t, bundleId: String = "", appName: String = "", ownPorts: [Int]? = nil) -> FrontmostWindowInfo {
         let trusted = AXIsProcessTrusted()
         let appEl = AXUIElementCreateApplication(pid)
@@ -1014,23 +1144,39 @@ enum AXHelper {
      * Collects visible `AXSecureTextField` bounding rectangles and explicit scan coverage for a
      * specific PID and window, requiring unambiguous AX window selection and complete BFS traversal.
      */
-    static func collectSecureFieldRects(pid: pid_t, windowTitle: String?, windowFrame: CGRect?) -> SecureFieldScanResult {
+    static func collectSecureFieldRects(
+        pid: pid_t,
+        windowID: CGWindowID? = nil,
+        windowTitle: String?,
+        windowFrame: CGRect?,
+        maxNodes: Int = 1500,
+        maxDuration: TimeInterval = 0.35,
+        maxDepth: Int = 28,
+        maxChildren: Int = 500,
+        messagingTimeout: Float = 0.25
+    ) -> SecureFieldScanResult {
         guard pid > 0, AXIsProcessTrusted() else {
             return SecureFieldScanResult(rects: [], coverage: .accessibilityUnavailable)
         }
         let appEl = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(appEl, 0.15)
+        AXUIElementSetMessagingTimeout(appEl, messagingTimeout)
 
         var chosenWin: AXUIElement?
         if let axWindows = copyAttr(appEl, kAXWindowsAttribute) as? [AXUIElement], !axWindows.isEmpty {
             let candidates = axWindows.map { win in
                 (
                     item: win,
+                    windowID: cgWindowNumber(of: win),
                     title: stringAttr(win, kAXTitleAttribute) ?? "",
                     frame: rectAttr(win)
                 )
             }
-            switch selectMatchingWindow(candidates: candidates, targetTitle: windowTitle, targetFrame: windowFrame) {
+            switch selectMatchingWindowWithID(
+                candidates: candidates,
+                targetWindowID: windowID,
+                targetTitle: windowTitle,
+                targetFrame: windowFrame
+            ) {
             case .matched(let win):
                 chosenWin = win
             case .ambiguous:
@@ -1044,8 +1190,10 @@ enum AXHelper {
            let focusedObj = copyAttr(appEl, kAXFocusedWindowAttribute),
            CFGetTypeID(focusedObj) == AXUIElementGetTypeID() {
             let focusedWin = focusedObj as! AXUIElement
+            let focusedWid = cgWindowNumber(of: focusedWin)
+            let widOk = windowID == nil || windowID == 0 || focusedWid == nil || focusedWid == windowID
             let focusedFrame = rectAttr(focusedWin)
-            if windowFrame == nil || (focusedFrame != nil && framesWithinTolerance(focusedFrame!, windowFrame!, tol: 8)) {
+            if widOk && (windowFrame == nil || (focusedFrame != nil && framesWithinTolerance(focusedFrame!, windowFrame!, tol: 8))) {
                 chosenWin = focusedWin
             }
         }
@@ -1053,13 +1201,23 @@ enum AXHelper {
            let mainObj = copyAttr(appEl, kAXMainWindowAttribute),
            CFGetTypeID(mainObj) == AXUIElementGetTypeID() {
             let mainWin = mainObj as! AXUIElement
+            let mainWid = cgWindowNumber(of: mainWin)
+            let widOk = windowID == nil || windowID == 0 || mainWid == nil || mainWid == windowID
             let mainFrame = rectAttr(mainWin)
-            if windowFrame == nil || (mainFrame != nil && framesWithinTolerance(mainFrame!, windowFrame!, tol: 8)) {
+            if widOk && (windowFrame == nil || (mainFrame != nil && framesWithinTolerance(mainFrame!, windowFrame!, tol: 8))) {
                 chosenWin = mainWin
             }
         }
 
-        return collectSecureFieldRects(appElement: appEl, root: chosenWin, windowFrame: windowFrame)
+        return collectSecureFieldRects(
+            appElement: appEl,
+            root: chosenWin,
+            windowFrame: windowFrame,
+            maxNodes: maxNodes,
+            maxDuration: maxDuration,
+            maxDepth: maxDepth,
+            maxChildren: maxChildren
+        )
     }
 
     /**
@@ -1072,10 +1230,10 @@ enum AXHelper {
         root: Node?,
         windowFrame: CGRect?,
         adapter: SecureScanAdapter<Node>,
-        maxNodes: Int = 600,
-        maxDuration: TimeInterval = 0.15,
-        maxDepth: Int = 24,
-        maxChildren: Int = 250,
+        maxNodes: Int = 1500,
+        maxDuration: TimeInterval = 0.35,
+        maxDepth: Int = 28,
+        maxChildren: Int = 500,
         maxWebTextFields: Int = 500
     ) -> SecureFieldScanResult {
         var out: [CGRect] = []
@@ -1089,8 +1247,9 @@ enum AXHelper {
             }
         }
 
-        func recordSecureNode(_ node: Node, checkWindowBounds: Bool = false) {
-            if let r = adapter.bounds(node) {
+        func recordSecureNode(_ node: Node, prefetchedBounds: CGRect? = nil, hasPrefetchedBounds: Bool = false, checkWindowBounds: Bool = false) {
+            let resolvedBounds = hasPrefetchedBounds ? prefetchedBounds : adapter.bounds(node)
+            if let r = resolvedBounds {
                 if checkWindowBounds, let wf = windowFrame, !wf.intersects(r) {
                     return
                 }
@@ -1103,8 +1262,15 @@ enum AXHelper {
             }
         }
 
-        if let focused = focusedElement, adapter.isSecureField(focused) {
-            recordSecureNode(focused, checkWindowBounds: true)
+        if let focused = focusedElement {
+            if let inspect = adapter.inspectNode {
+                let fInfo = inspect(focused)
+                if fInfo.isSecure {
+                    recordSecureNode(focused, prefetchedBounds: fInfo.bounds, hasPrefetchedBounds: true, checkWindowBounds: true)
+                }
+            } else if adapter.isSecureField(focused) {
+                recordSecureNode(focused, checkWindowBounds: true)
+            }
         }
 
         guard let root else {
@@ -1114,24 +1280,45 @@ enum AXHelper {
         var queue: [(Node, Int)] = [(root, 0)]
         var head = 0
         var visited = 0
+        var poppedTotal = 0
+        let maxPoppedTotal = max(maxNodes * 4, 4000)
         let deadline = adapter.now().addingTimeInterval(maxDuration)
 
         while head < queue.count {
-            if visited >= maxNodes || adapter.now() >= deadline {
+            if visited >= maxNodes || poppedTotal >= maxPoppedTotal || adapter.now() >= deadline {
                 markIncomplete(.budgetExceeded)
                 break
             }
             let (node, depth) = queue[head]
             head += 1
-            visited += 1
+            poppedTotal += 1
 
-            if adapter.isSecureField(node) {
-                recordSecureNode(node)
+            let info: NodeInspection
+            let hasBounds: Bool
+            if let inspect = adapter.inspectNode {
+                info = inspect(node)
+                hasBounds = true
+            } else {
+                let isSec = adapter.isSecureField(node)
+                let role = adapter.role(node)
+                let bounds = (isSec || (depth > 0 && windowFrame != nil)) ? adapter.bounds(node) : nil
+                info = NodeInspection(role: role, isSecure: isSec, bounds: bounds)
+                hasBounds = isSec || (depth > 0 && windowFrame != nil)
+            }
+
+            if info.isSecure {
+                visited += 1
+                recordSecureNode(node, prefetchedBounds: info.bounds, hasPrefetchedBounds: hasBounds, checkWindowBounds: depth > 0)
                 continue
             }
 
-            let role = adapter.role(node)
-            if depth > 0 && nonFormLeafRoles.contains(role) {
+            if depth > 0, let wf = windowFrame, let cf = info.bounds, !wf.intersects(cf) {
+                continue
+            }
+
+            visited += 1
+
+            if depth > 0 && nonFormLeafRoles.contains(info.role) {
                 continue
             }
 
@@ -1139,7 +1326,7 @@ enum AXHelper {
             // nodes under `AXWebArea`. When the browser supports `AXUIElementsForSearchPredicate`,
             // query all text fields in-process (including `AXSecureTextField` / `<input type="password">`)
             // in one IPC call while still failing closed if the cap is exceeded or bounds are unreadable.
-            if role == "AXWebArea", let searchFields = adapter.searchWebAreaTextFields, let fields = searchFields(node) {
+            if info.role == "AXWebArea", let searchFields = adapter.searchWebAreaTextFields, let fields = searchFields(node) {
                 if fields.count > maxWebTextFields {
                     markIncomplete(.budgetExceeded)
                     continue
@@ -1149,14 +1336,19 @@ enum AXHelper {
                         markIncomplete(.budgetExceeded)
                         break
                     }
-                    if adapter.isSecureField(field) {
+                    if let inspect = adapter.inspectNode {
+                        let fInfo = inspect(field)
+                        if fInfo.isSecure {
+                            recordSecureNode(field, prefetchedBounds: fInfo.bounds, hasPrefetchedBounds: true, checkWindowBounds: true)
+                        }
+                    } else if adapter.isSecureField(field) {
                         recordSecureNode(field, checkWindowBounds: true)
                     }
                 }
                 continue
             }
 
-            guard let children = adapter.children(node, role), !children.isEmpty else { continue }
+            guard let children = adapter.children(node, info.role), !children.isEmpty else { continue }
             if depth >= maxDepth {
                 markIncomplete(.depthExceeded)
                 continue
@@ -1166,7 +1358,6 @@ enum AXHelper {
             }
 
             for child in children.prefix(maxChildren) {
-                if let wf = windowFrame, let cf = adapter.bounds(child), !wf.intersects(cf) { continue }
                 queue.append((child, depth + 1))
             }
         }
@@ -1174,7 +1365,15 @@ enum AXHelper {
         return SecureFieldScanResult(rects: out, coverage: incompleteCoverage ?? .complete)
     }
 
-    static func collectSecureFieldRects(appElement: AXUIElement? = nil, root: AXUIElement?, windowFrame: CGRect?) -> SecureFieldScanResult {
+    static func collectSecureFieldRects(
+        appElement: AXUIElement? = nil,
+        root: AXUIElement?,
+        windowFrame: CGRect?,
+        maxNodes: Int = 1500,
+        maxDuration: TimeInterval = 0.35,
+        maxDepth: Int = 28,
+        maxChildren: Int = 500
+    ) -> SecureFieldScanResult {
         var focusedNode: AXUIElement?
         if let appEl = appElement,
            let focusedObj = copyAttr(appEl, kAXFocusedUIElementAttribute),
@@ -1186,16 +1385,15 @@ enum AXHelper {
             bounds: { rectAttr($0) },
             role: { stringAttr($0, kAXRoleAttribute) ?? "" },
             children: { el, role in
+                if tableLikeRoles.contains(role) {
+                    return copyFirstNonEmptyChildren(el, attrs: tableChildAttrs)
+                }
                 if virtualizedContainerRoles.contains(role) {
-                    if let vis = copyAttr(el, kAXVisibleChildrenAttribute) as? [AXUIElement], !vis.isEmpty {
-                        return vis
-                    }
-                    if let visRows = copyAttr(el, kAXVisibleRowsAttribute) as? [AXUIElement], !visRows.isEmpty {
-                        return visRows
-                    }
+                    return copyFirstNonEmptyChildren(el, attrs: visibleOrAllChildAttrs)
                 }
                 return copyAttr(el, kAXChildrenAttribute) as? [AXUIElement]
             },
+            inspectNode: { inspectNodeAttrs($0) },
             searchWebAreaTextFields: { webArea in
                 let predicate: [String: Any] = [
                     "AXSearchKey": "AXTextFieldSearchKey",
@@ -1213,7 +1411,16 @@ enum AXHelper {
                 return value as? [AXUIElement]
             }
         )
-        return scanSecureNodes(focusedElement: focusedNode, root: root, windowFrame: windowFrame, adapter: adapter)
+        return scanSecureNodes(
+            focusedElement: focusedNode,
+            root: root,
+            windowFrame: windowFrame,
+            adapter: adapter,
+            maxNodes: maxNodes,
+            maxDuration: maxDuration,
+            maxDepth: maxDepth,
+            maxChildren: maxChildren
+        )
     }
 
     /** Enables AX accessibility trees inside Chromium / Electron apps when needed. */
@@ -1289,6 +1496,249 @@ enum AXHelper {
             }
         }
         return nil
+    }
+
+    /** Looks up the live AX title of the matching window for `pid` without scanning other apps. */
+    static func matchingWindowTitle(pid: pid_t, windowTitle: String?, windowFrame: CGRect?) -> String? {
+        guard pid > 0, AXIsProcessTrusted() else { return nil }
+        let appEl = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appEl, 0.1)
+        if let axWindows = copyAttr(appEl, kAXWindowsAttribute) as? [AXUIElement], !axWindows.isEmpty {
+            let candidates = axWindows.map { win in
+                (item: win, title: stringAttr(win, kAXTitleAttribute) ?? "", frame: rectAttr(win))
+            }
+            if case .matched(let win) = selectMatchingWindow(candidates: candidates, targetTitle: windowTitle, targetFrame: windowFrame) {
+                return (stringAttr(win, kAXTitleAttribute) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        if let focusedObj = copyAttr(appEl, kAXFocusedWindowAttribute),
+           CFGetTypeID(focusedObj) == AXUIElementGetTypeID() {
+            let win = focusedObj as! AXUIElement
+            if let wf = windowFrame, let ff = rectAttr(win), !framesWithinTolerance(ff, wf, tol: 8) {
+                return nil
+            }
+            return (stringAttr(win, kAXTitleAttribute) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return nil
+    }
+
+    struct CommitElementInspection: Encodable {
+        let ok: Bool
+        let found: Bool
+        let role: String
+        let subrole: String
+        let label: String
+        let isButtonLike: Bool
+        let isCanvasLike: Bool
+        let isSecure: Bool
+        let focusedRole: String
+        let focusedLabel: String
+        let defaultButtonLabel: String
+        let windowTitle: String
+        let errorCode: String?
+    }
+
+    private static let buttonLikeRoles: Set<String> = [
+        "AXButton", "AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXLink",
+        "AXCheckBox", "AXRadioButton", "AXDisclosureTriangle", "AXTab",
+    ]
+    private static let presentationChildRoles: Set<String> = [
+        "AXImage", "AXStaticText", "AXGroup", "AXGenericElement", "AXUnknown", "AXHeading", "AXListMarker",
+    ]
+    private static let canvasContainerRoles: Set<String> = [
+        "AXWebArea", "AXScrollArea", "AXGroup", "AXCanvas", "AXLayoutArea",
+        "AXSpreadsheet", "AXTable", "AXOutline", "AXList", "AXGrid", "AXWindow", "AXSplitGroup", "AXImage",
+    ]
+
+    private static func readableElementLabel(_ el: AXUIElement) -> String {
+        let subrole = stringAttr(el, kAXSubroleAttribute) ?? ""
+        if subrole == "AXSecureTextField" { return "Password" }
+        let candidates = [
+            stringAttr(el, kAXTitleAttribute),
+            stringAttr(el, kAXDescriptionAttribute),
+            stringAttr(el, kAXHelpAttribute),
+            stringAttr(el, "AXPlaceholderValue"),
+        ]
+        for raw in candidates {
+            if let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                return String(PhraseMemory.scrubSensitive(text).prefix(120))
+            }
+        }
+        let role = stringAttr(el, kAXRoleAttribute) ?? ""
+        if role == "AXStaticText" || buttonLikeRoles.contains(role) {
+            if let val = stringAttr(el, kAXValueAttribute)?.trimmingCharacters(in: .whitespacesAndNewlines), !val.isEmpty {
+                return String(PhraseMemory.scrubSensitive(val).prefix(120))
+            }
+        }
+        return ""
+    }
+
+    /**
+     * Read-only broker AX inspection for commit-gate verification (Phase 2).
+     * Enables renderer accessibility for Chromium/Electron PIDs, walks up bounded ancestors
+     * from child `AXImage`/`AXStaticText` hits to the enclosing actionable control, and reports
+     * focused element and window default button labels.
+     */
+    static func inspectCommitContext(
+        pid: pid_t,
+        bundleId: String,
+        appName: String,
+        windowTitle: String?,
+        windowFrame: CGRect?,
+        point: CGPoint?,
+        ownPorts: [Int],
+        extraBlocked: [String]
+    ) -> CommitElementInspection {
+        func fail(_ code: String) -> CommitElementInspection {
+            CommitElementInspection(
+                ok: false, found: false, role: "", subrole: "", label: "",
+                isButtonLike: false, isCanvasLike: false, isSecure: false,
+                focusedRole: "", focusedLabel: "", defaultButtonLabel: "",
+                windowTitle: "", errorCode: code
+            )
+        }
+        guard pid > 0, AXIsProcessTrusted() else { return fail("PERM_DENIED") }
+        guard !NativeGuardrails.isBlocked(bundleId, appName: appName, extra: extraBlocked),
+              !NativeGuardrails.isTerminal(bundleId) else { return fail("BLOCKED") }
+        guard !NativeGuardrails.isSecureInputEnabled() else { return fail("SECURE_INPUT") }
+
+        enableRendererAccessibility(pid: pid, bundleId: bundleId)
+        let appEl = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appEl, 0.5)
+
+        var chosenWin: AXUIElement?
+        if let axWindows = copyAttr(appEl, kAXWindowsAttribute) as? [AXUIElement], !axWindows.isEmpty {
+            let candidates = axWindows.map { win in
+                (item: win, title: stringAttr(win, kAXTitleAttribute) ?? "", frame: rectAttr(win))
+            }
+            if case .matched(let win) = selectMatchingWindow(candidates: candidates, targetTitle: windowTitle, targetFrame: windowFrame) {
+                chosenWin = win
+            }
+        }
+        if chosenWin == nil,
+           let focusedObj = copyAttr(appEl, kAXFocusedWindowAttribute),
+           CFGetTypeID(focusedObj) == AXUIElementGetTypeID() {
+            chosenWin = (focusedObj as! AXUIElement)
+        }
+        let liveTitle = chosenWin.flatMap { stringAttr($0, kAXTitleAttribute) }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !liveTitle.isEmpty && NativeGuardrails.isUnswitchWindowTitle(liveTitle, ownPorts: ownPorts) {
+            return fail("UNSWITCH_WINDOW")
+        }
+
+        var defaultButtonLabel = ""
+        if let win = chosenWin,
+           let defObj = copyAttr(win, kAXDefaultButtonAttribute),
+           CFGetTypeID(defObj) == AXUIElementGetTypeID() {
+            defaultButtonLabel = readableElementLabel(defObj as! AXUIElement)
+        }
+
+        var focusedRole = ""
+        var focusedLabel = ""
+        if let focObj = copyAttr(appEl, kAXFocusedUIElementAttribute),
+           CFGetTypeID(focObj) == AXUIElementGetTypeID() {
+            let focEl = focObj as! AXUIElement
+            focusedRole = stringAttr(focEl, kAXRoleAttribute) ?? ""
+            focusedLabel = readableElementLabel(focEl)
+            if focusedLabel.isEmpty && presentationChildRoles.contains(focusedRole) {
+                var parentCur: AXUIElement? = focEl
+                for _ in 0..<4 {
+                    guard let el = parentCur,
+                          let pObj = copyAttr(el, kAXParentAttribute),
+                          CFGetTypeID(pObj) == AXUIElementGetTypeID() else { break }
+                    let pEl = pObj as! AXUIElement
+                    let pRole = stringAttr(pEl, kAXRoleAttribute) ?? ""
+                    if buttonLikeRoles.contains(pRole) {
+                        focusedRole = pRole
+                        focusedLabel = readableElementLabel(pEl)
+                        break
+                    }
+                    parentCur = pEl
+                }
+            }
+        }
+
+        guard let pt = point else {
+            return CommitElementInspection(
+                ok: true, found: false, role: "", subrole: "", label: "",
+                isButtonLike: false, isCanvasLike: false, isSecure: false,
+                focusedRole: focusedRole, focusedLabel: focusedLabel,
+                defaultButtonLabel: defaultButtonLabel, windowTitle: liveTitle, errorCode: nil
+            )
+        }
+
+        var hit: AXUIElement?
+        let hitErr = AXUIElementCopyElementAtPosition(appEl, Float(pt.x), Float(pt.y), &hit)
+        guard hitErr == .success, let start = hit else {
+            return CommitElementInspection(
+                ok: true, found: false, role: "", subrole: "", label: "",
+                isButtonLike: false, isCanvasLike: true, isSecure: false,
+                focusedRole: focusedRole, focusedLabel: focusedLabel,
+                defaultButtonLabel: defaultButtonLabel, windowTitle: liveTitle, errorCode: nil
+            )
+        }
+
+        var startPid: pid_t = 0
+        if AXUIElementGetPid(start, &startPid) != .success || startPid != pid {
+            return fail("WINDOW_MISMATCH")
+        }
+
+        var bestRole = stringAttr(start, kAXRoleAttribute) ?? ""
+        var bestSubrole = stringAttr(start, kAXSubroleAttribute) ?? ""
+        var bestLabel = readableElementLabel(start)
+        var isSecure = bestSubrole == "AXSecureTextField"
+        var isButtonLike = buttonLikeRoles.contains(bestRole)
+
+        // Walk up bounded ancestors when hit-testing lands on a child AXImage/AXStaticText/AXGroup inside a button or menu item.
+        if !isButtonLike || bestLabel.isEmpty {
+            var current: AXUIElement? = start
+            for _ in 0..<6 {
+                guard let el = current,
+                      let pObj = copyAttr(el, kAXParentAttribute),
+                      CFGetTypeID(pObj) == AXUIElementGetTypeID() else { break }
+                let parent = pObj as! AXUIElement
+                let pRole = stringAttr(parent, kAXRoleAttribute) ?? ""
+                let pSubrole = stringAttr(parent, kAXSubroleAttribute) ?? ""
+                if pSubrole == "AXSecureTextField" {
+                    isSecure = true
+                    bestRole = pRole
+                    bestSubrole = pSubrole
+                    bestLabel = "Password"
+                    break
+                }
+                if ["AXWindow", "AXApplication", "AXSheet", "AXWebArea"].contains(pRole) {
+                    break
+                }
+                let pLabel = readableElementLabel(parent)
+                if buttonLikeRoles.contains(pRole) {
+                    bestRole = pRole
+                    bestSubrole = pSubrole
+                    if !pLabel.isEmpty { bestLabel = pLabel }
+                    isButtonLike = true
+                    break
+                }
+                if bestLabel.isEmpty && !pLabel.isEmpty && presentationChildRoles.contains(bestRole) {
+                    bestLabel = pLabel
+                }
+                current = parent
+            }
+        }
+
+        let isCanvasLike = !isButtonLike && !isSecure && (bestRole.isEmpty || canvasContainerRoles.contains(bestRole))
+        return CommitElementInspection(
+            ok: true,
+            found: true,
+            role: bestRole,
+            subrole: bestSubrole,
+            label: bestLabel,
+            isButtonLike: isButtonLike,
+            isCanvasLike: isCanvasLike,
+            isSecure: isSecure,
+            focusedRole: focusedRole,
+            focusedLabel: focusedLabel,
+            defaultButtonLabel: defaultButtonLabel,
+            windowTitle: liveTitle,
+            errorCode: nil
+        )
     }
 }
 

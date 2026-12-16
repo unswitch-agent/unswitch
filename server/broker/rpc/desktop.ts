@@ -172,6 +172,15 @@ export async function dispatchDesktopAndPermissionsRpc(
     }
     case "agentDesktop.begin":
       return { handled: true, result: deps.desktopAuthority.begin(params.chatId, signal, params.observation === true) };
+    case "agentDesktop.actBatch":
+      return { handled: true, result: await deps.desktopAuthority.runBatch(params, signal) };
+    case "agentDesktop.setVoiceHold":
+      return {
+        handled: true,
+        result: deps.desktopAuthority.setVoiceHold(params.chatId, params.held === true, {
+          cancelActive: params.cancelActive === true,
+        }),
+      };
     case "agentDesktop.erase": {
       const matches = desktopEraseFilter(params.scope, params.chatKey);
       const reset = params.scope === undefined && params.chatKey === undefined;
@@ -228,8 +237,8 @@ export async function dispatchDesktopAndPermissionsRpc(
         (!desktop ||
           typeof desktop !== "object" ||
           Array.isArray(desktop) ||
-          Object.keys(desktop).some((k) => !["enabled", "physical", "readOnly", "fullControl", "blocked"].includes(k)) ||
-          [desktop.enabled, desktop.physical, desktop.readOnly, desktop.fullControl].some(
+          Object.keys(desktop).some((k) => !["enabled", "physical", "readOnly", "fullControl", "commitGate", "blocked"].includes(k)) ||
+          [desktop.enabled, desktop.physical, desktop.readOnly, desktop.fullControl, desktop.commitGate].some(
             (v) => v !== undefined && typeof v !== "boolean",
           ))
       ) {

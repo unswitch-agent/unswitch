@@ -4,7 +4,6 @@ import { ErrorBoundary, lazyImport, OverlayErrorBoundary } from "@/design/ErrorB
 import { Logo } from "@/design/icons";
 import { Button, Spinner } from "@/design/ui";
 import { ChatPage } from "@/features/chat/ChatPage";
-import { VoiceMode } from "@/features/voice/VoiceMode";
 import { t, useLocale, useT } from "@/lib/i18n";
 import { api, ApiError } from "@/lib/api";
 import { guardPendingDrafts } from "@/lib/browserData";
@@ -32,6 +31,7 @@ const NotesPage = lazyImport(() => import("@/features/notes/NotesPage"), (m) => 
 const SchedulesPage = lazyImport(() => import("@/features/schedules/SchedulesPage"), (m) => m.SchedulesPage);
 const TodayPage = lazyImport(() => import("@/features/today/TodayPage"), (m) => m.TodayPage);
 const SettingsPage = lazyImport(() => import("@/features/settings/SettingsPage"), (m) => m.SettingsPage);
+const VoiceMode = lazyImport(() => import("@/features/voice/VoiceMode"), (m) => m.VoiceMode);
 
 /** Keeps theme, text size, HTML lang, and document title synchronized with settings. */
 function useAppearance() {
@@ -172,6 +172,7 @@ export function App() {
   const connectApp = useApp((s) => s.connectApp);
   const modelDialog = useApp((s) => s.modelDialog);
   const setupOtherApp = useApp((s) => s.setupOtherApp);
+  const voiceFor = useApp((s) => s.voiceFor);
   const enabledPluginIds = new Set(plugins.filter((p) => p.state === "ready").map((p) => p.id));
   useAppearance();
 
@@ -305,9 +306,13 @@ export function App() {
       <OverlayErrorBoundary onError={() => useApp.getState().set({ paletteOpen: false })}>
         <CommandPalette />
       </OverlayErrorBoundary>
-      <OverlayErrorBoundary onError={() => useApp.getState().set({ voiceFor: null })}>
-        <VoiceMode />
-      </OverlayErrorBoundary>
+      {voiceFor !== null && (
+        <OverlayErrorBoundary onError={() => useApp.getState().set({ voiceFor: null })}>
+          <Suspense fallback={null}>
+            <VoiceMode />
+          </Suspense>
+        </OverlayErrorBoundary>
+      )}
       <OverlayErrorBoundary>
         <PluginGlobalOverlays enabledPluginIds={enabledPluginIds} />
       </OverlayErrorBoundary>

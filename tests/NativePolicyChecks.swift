@@ -471,6 +471,56 @@ struct NativePolicyChecks {
         let budgetScan = AXHelper.scanSecureNodes(root: hugeRoot, windowFrame: wf, adapter: fakeAdapter, maxNodes: 350, maxChildren: 500)
         precondition(budgetScan.coverage == .budgetExceeded && budgetScan.unredactedSecureField)
 
+        // Excel-scale window (200 ribbon controls + 30x15 visible spreadsheet cells + offscreen rows)
+        // must complete cleanly without hitting budgetExceeded, skip child IPC on non-secure leaf inputs,
+        // and still detect & redact any AXSecureTextField (e.g. Protect Workbook password dialog).
+        var leafChildrenLookups = 0
+        let ribbonControls = (0..<200).map { i in
+            FakeAXNode(role: i % 3 == 0 ? "AXMenuButton" : (i % 3 == 1 ? "AXComboBox" : "AXTextField"))
+        }
+        let excelRows: [FakeAXNode] = (0..<30).map { (r: Int) -> FakeAXNode in
+            let yPos = CGFloat(100 + r * 20)
+            let rowCells: [FakeAXNode] = (0..<15).map { (c: Int) -> FakeAXNode in
+                let rect = CGRect(x: CGFloat(10 + c * 60), y: yPos, width: 58, height: 18)
+                return FakeAXNode(role: "AXCell", bounds: rect, children: [FakeAXNode(role: "AXTextField", bounds: rect)])
+            }
+            return FakeAXNode(role: "AXRow", bounds: CGRect(x: 10, y: yPos, width: 900, height: 20), children: rowCells)
+        }
+        let offscreenRows = (0..<80).map { r in
+            FakeAXNode(role: "AXRow", bounds: CGRect(x: 10, y: CGFloat(1500 + r * 20), width: 900, height: 20), children: [FakeAXNode(role: "AXCell")])
+        }
+        let excelPwdRect = CGRect(x: 400, y: 300, width: 200, height: 28)
+        let excelWindow = FakeAXNode(role: "AXWindow", children: [
+            FakeAXNode(role: "AXTabGroup", children: ribbonControls),
+            FakeAXNode(role: "AXLayoutArea", children: [FakeAXNode(role: "AXTable", children: excelRows + offscreenRows)]),
+            FakeAXNode(role: "AXSheet", children: [FakeAXNode(role: "AXTextField", secure: true, bounds: excelPwdRect)]),
+        ])
+        let batchedExcelAdapter = AXHelper.SecureScanAdapter<FakeAXNode>(
+            isSecureField: { $0.secure },
+            bounds: { $0.bounds },
+            role: { $0.role },
+            children: { n, r in
+                if r == "AXTextField" || r == "AXMenuButton" || r == "AXComboBox" {
+                    leafChildrenLookups += 1
+                }
+                return n.children
+            },
+            inspectNode: { AXHelper.NodeInspection(role: $0.role, isSecure: $0.secure, bounds: $0.bounds) },
+            now: { Date() }
+        )
+        let excelScan = AXHelper.scanSecureNodes(
+            root: excelWindow,
+            windowFrame: wf,
+            adapter: batchedExcelAdapter,
+            maxNodes: 4000,
+            maxDuration: 2.0,
+            maxDepth: 32,
+            maxChildren: 1000
+        )
+        precondition(excelScan.coverage == .complete && !excelScan.unredactedSecureField, "Excel-scale tree must complete, got \(excelScan.coverage)")
+        precondition(leafChildrenLookups == 0, "Non-secure leaf controls must not issue child IPC lookups")
+        precondition(excelScan.rects == [excelPwdRect], "Secure password field inside Excel dialog must still be detected and redacted")
+
         // Phase 12 (S12): ActivityBuffer rejects stale epochs after forget/clear, and ContextRecorder.forgetAndAwait completes cleanly.
         let actBuf = ActivityBuffer()
         let epoch1 = actBuf.currentEpoch
@@ -809,5 +859,33 @@ struct NativePolicyChecks {
             }
         }
         await chromeRec.stopAndAwait(clearBuffer: true, final: true)
+
+        // Two identically sized Chrome windows (e.g. Unswitch + Google Contacts) must disambiguate cleanly by CGWindowID.
+        let sameSize = CGRect(x: 0, y: 25, width: 1280, height: 803)
+        let twoChrome: [(item: String, windowID: CGWindowID?, title: String, frame: CGRect?)] = [
+            (item: "unswitch", windowID: 11001, title: "", frame: sameSize),
+            (item: "contacts", windowID: 11073, title: "", frame: sameSize),
+        ]
+        if case .matched(let picked) = AXHelper.selectMatchingWindowWithID(
+            candidates: twoChrome,
+            targetWindowID: 11073,
+            targetTitle: "",
+            targetFrame: sameSize
+        ) {
+            precondition(picked == "contacts", "Expected CGWindowID disambiguation to pick contacts window")
+        } else {
+            preconditionFailure("Expected CGWindowID disambiguation to match unambiguously")
+        }
+        // Without a CGWindowID, two identical frames with empty titles must still fail closed as .ambiguous.
+        if case .ambiguous = AXHelper.selectMatchingWindowWithID(
+            candidates: twoChrome,
+            targetWindowID: nil,
+            targetTitle: "",
+            targetFrame: sameSize
+        ) {
+            // Expected fail-closed behavior.
+        } else {
+            preconditionFailure("Expected identical untitled windows without CGWindowID to remain ambiguous")
+        }
     }
 }

@@ -237,9 +237,9 @@ export function createDesktopToolRuntime(
     args: Record<string, unknown>,
     opts: { allowSelfTabStrip?: boolean } = {},
   ): Review => {
-    if (args.surface !== undefined && !ALLOWED_SURFACES.has(String(args.surface))) return { outcome: "refuse", reason: "Choose a supported window surface." };
+    if (args.surface !== undefined && !ALLOWED_SURFACES.has(String(args.surface))) return { outcome: "refuse", reason: "Choose a supported window surface.", retryable: true };
     const resolved = sessions.resolveTarget(chatId, readTargetArgs(args), targetPolicy(s));
-    if (!resolved.ok) return { outcome: "refuse", reason: resolved.reason };
+    if (!resolved.ok) return { outcome: "refuse", reason: resolved.reason, ...(resolved.retryable ? { retryable: true } : {}) };
     const target = resolved.target;
     if (
       target.selfTabActive &&
@@ -315,6 +315,7 @@ export type DesktopToolRuntime = ReturnType<typeof createDesktopToolRuntime>;
 
 const MUTATING_DESKTOP_TOOLS = new Set([
   "desktop_click",
+  "desktop_act_batch",
   "desktop_type",
   "desktop_press",
   "desktop_select",
@@ -341,13 +342,42 @@ export function applyComputerUseGuard(rt: DesktopToolRuntime, specs: ToolSpec[])
           },
           {
             label: t("plugin.desktop.mode"),
-            value: t("plugin.desktop.fullControlDetails"),
+            value: s.fullControlCommitGate
+              ? t("plugin.desktop.fullControlDetails")
+              : t("plugin.desktop.fullControlUnpausedDetails"),
           },
         ],
         noAlways: true,
         oneTimeReason: "desktop-action",
       },
     };
+  };
+
+  const resolveActionSessionTarget = (
+    chatId: string,
+    toolName: string,
+    args: Record<string, unknown>,
+    s: FastForwardSettings,
+  ): DesktopTarget | undefined => {
+    const ref = textArg(args.ref);
+    if (ref) {
+      const resolved = sessions.resolveTarget(chatId, { ref }, targetPolicy(s));
+      return resolved.ok ? resolved.target : undefined;
+    }
+    const windowId = textArg(args.window_id);
+    const app = textArg(args.app);
+    const resolved = sessions.resolveTarget(
+      chatId,
+      {
+        windowId,
+        app,
+        allowLast: toolName === "desktop_press" || (!windowId && !app && toolName !== "desktop_switch_app"),
+        press: toolName === "desktop_press",
+        allowNoWindow: toolName === "desktop_switch_app" && args.action === "open_app",
+      },
+      targetPolicy(s),
+    );
+    return resolved.ok ? resolved.target : undefined;
   };
 
   return specs.map((spec) => ({
@@ -359,6 +389,7 @@ export function applyComputerUseGuard(rt: DesktopToolRuntime, specs: ToolSpec[])
         s.computerUseEnabled,
         s.paused,
         s.computerUseAccess,
+        s.fullControlCommitGate,
         s.allowPhysicalInput,
         s.extraBlockedBundleIds,
         owner ? permissionRevision(owner) : 0,
@@ -374,12 +405,26 @@ export function applyComputerUseGuard(rt: DesktopToolRuntime, specs: ToolSpec[])
         if (fullControlCard) return fullControlCard;
         return { outcome: "allow" };
       }
+      if (
+        s.computerUseAccess === "ask-every" &&
+        inner.outcome === "ask" &&
+        MUTATING_DESKTOP_TOOLS.has(spec.name) &&
+        inner.request.desktopSession?.scope === "actions"
+      ) {
+        const target = resolveActionSessionTarget(ctx.chatId, spec.name, (args ?? {}) as Record<string, unknown>, s);
+        if (sessions.hasSessionActionConsent?.(ctx.chatId, target?.app ?? inner.request.desktopSession.app, target?.bundleId)) {
+          return { outcome: "allow" };
+        }
+      }
       return inner;
     },
     onApprove: (args, ctx) => {
       const s = getSettings();
       if (s.computerUseAccess === "full-control") {
         sessions.grantFullControlConsent?.(ctx.chatId, ctx.model && modelSelectionKey(ctx.model));
+      } else if (s.computerUseAccess === "ask-every" && ctx.desktopSessionApproved && MUTATING_DESKTOP_TOOLS.has(spec.name)) {
+        const target = resolveActionSessionTarget(ctx.chatId, spec.name, (args ?? {}) as Record<string, unknown>, s);
+        if (target) sessions.grantSessionActionConsent?.(ctx.chatId, target.app, target.bundleId);
       }
       spec.onApprove?.(args, ctx);
     },

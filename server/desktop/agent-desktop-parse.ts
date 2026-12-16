@@ -5,6 +5,7 @@ import path from "node:path";
 import { brandCopy, envName } from "../../shared/brand.ts";
 import { AGENT_DESKTOP_ENV, AGENT_DESKTOP_PATH, pickEnv } from "../broker/child-env.ts";
 import { resolveTrustedExecutable } from "../security/sealed-binary.ts";
+import { parseBrokerTimings, type BrokerTimingBreakdown } from "./telemetry.ts";
 import {
   cleanText,
   isBlockedAppName,
@@ -71,6 +72,7 @@ export interface ADResult {
   needsFreshSnapshot: boolean;
   errorCode?: string;
   detailKind?: string;
+  timings?: BrokerTimingBreakdown;
   rawStdout: string;
 }
 
@@ -200,6 +202,8 @@ export function parseADResult(stdout: string, exitCode: number): ADResult {
     errorCode === "AMBIGUOUS_TARGET" ||
     errorCode === "ELEMENT_NOT_FOUND";
 
+  const timings = parseBrokerTimings(parsed.timings);
+
   return {
     ok,
     command: typeof parsed.command === "string" ? parsed.command : undefined,
@@ -211,6 +215,7 @@ export function parseADResult(stdout: string, exitCode: number): ADResult {
     needsFreshSnapshot,
     errorCode,
     detailKind,
+    ...(timings ? { timings } : {}),
     rawStdout: stdout,
   };
 }
@@ -304,6 +309,7 @@ export interface ListedWindow {
   id?: string;
   app?: string;
   bundleId?: string;
+  pid?: number;
   title?: string;
   focused: boolean;
   blocked: boolean;
@@ -343,7 +349,7 @@ export interface TargetPolicy {
   ownPorts: readonly number[];
 }
 
-export type TargetResolution = { ok: true; target: DesktopTarget; implicit: boolean } | { ok: false; reason: string };
+export type TargetResolution = { ok: true; target: DesktopTarget; implicit: boolean } | { ok: false; reason: string; retryable?: boolean };
 
 export const LIST_WINDOWS_FIRST = "Call desktop_list_windows first and use a window_id from its result.";
 export const appBrandName = () => brandCopy().name;
@@ -405,10 +411,12 @@ export function parseWindowList(
     const bundleId = explicitId || (opts?.allowNonMacFallback && app ? `app:${normalizeAppName(app)}` : undefined);
     const title = typeof w.title === "string" ? w.title : undefined;
     const bounds = parseWindowBounds(w.bounds);
+    const pid = typeof w.pid === "number" && Number.isSafeInteger(w.pid) && w.pid > 0 ? w.pid : undefined;
     out.push({
       id: id || undefined,
       app,
       bundleId,
+      ...(pid ? { pid } : {}),
       title,
       focused: w.focused === true || w.is_focused === true,
       blocked: (owners !== undefined && !bundleId) || isBlockedBundleId(bundleId, policy.extraBlocked) || isBlockedAppName(app, policy.extraBlocked),
@@ -452,7 +460,8 @@ export function confirmResultTarget(
       expected.bundleId && cliBundle
         ? expected.bundleId.toLowerCase() === cliBundle.toLowerCase()
         : !expected.app || !cliApp || normalizeAppName(cliApp) === normalizeAppName(expected.app);
-    const sameWindow = !expected.windowId || !cliWindowId || cliWindowId === expected.windowId;
+    const normWinId = (id: string) => id.trim().replace(/^w-/, "");
+    const sameWindow = !expected.windowId || !cliWindowId || normWinId(cliWindowId) === normWinId(expected.windowId);
     if (!sameApp || !sameWindow) {
       throw new Error(
         `Asked for ${cleanText(expectedLabel, 60)} but agent-desktop answered for ${cleanText(cliApp ?? "another window", 60)}, so nothing was read. ${LIST_WINDOWS_FIRST}`,

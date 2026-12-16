@@ -169,6 +169,7 @@ function publishComputerUseCue(active: boolean, label: string): void {
 }
 
 const desktopSessions = new DesktopSessionManager({
+  suppressCursorKeepalive: process.platform === "darwin",
   onStateChange: (state) => {
     publishComputerUseCue(state.active, state.label);
   },
@@ -177,13 +178,20 @@ registerDesktopReadConsentHooks({
   list: () => desktopSessions.listReadConsents(),
   revoke: (chatId, target) => {
     const removed = desktopSessions.revokeReadConsent(chatId, target);
-    if (removed) void desktopSessions.end(chatId);
+    if (removed) {
+      void desktopSessions.end(chatId);
+      if (isBrokerActive()) void eraseDesktopState({ chatKey: desktopChatKey(chatId) }).catch(() => undefined);
+    }
     return removed;
   },
   listFullControl: () => desktopSessions.listFullControlConsents(),
   revokeFullControl: (chatId) => {
     const removed = desktopSessions.revokeFullControlConsent(chatId);
-    if (removed) void desktopSessions.end(chatId);
+    if (removed) {
+      desktopSessions.forgetSessionActionConsent(chatId);
+      void desktopSessions.end(chatId);
+      if (isBrokerActive()) void eraseDesktopState({ chatKey: desktopChatKey(chatId) }).catch(() => undefined);
+    }
     return removed;
   },
 });
@@ -591,6 +599,7 @@ async function inferFastForward(
 
 function stopDesktopRuns(source: "escape" | "listener-lost") {
   const activeChats = desktopSessions.activeChatIds();
+  desktopSessions.forgetSessionActionConsent();
   let stopped = 0;
   for (const chatId of activeChats) {
     desktopSessions.forgetFullControlConsent(chatId);
@@ -847,6 +856,7 @@ function capabilityChange(patch: Partial<FastForwardSettings>, next: FastForward
   const desktop: Partial<DesktopSettings> = {}, observer: Partial<ObserverPermissions> = {};
   if (typeof patch.computerUseEnabled === "boolean") desktop.enabled = next.computerUseEnabled;
   if (typeof patch.allowPhysicalInput === "boolean") desktop.physical = next.allowPhysicalInput;
+  if (typeof patch.fullControlCommitGate === "boolean") desktop.commitGate = next.fullControlCommitGate;
   if (patch.extraBlockedBundleIds !== undefined) desktop.blocked = next.extraBlockedBundleIds;
   if (patch.computerUseAccess !== undefined || patch.computerUseEnabled === true) {
     desktop.readOnly = next.computerUseAccess === "read-only";
@@ -1002,6 +1012,9 @@ export const fastForwardPlugin: BuiltInHarnessPlugin = {
         desktopSessions.forgetFullControlConsent();
       } else if (updated.settings.computerUseAccess !== "full-control") {
         desktopSessions.forgetFullControlConsent();
+      }
+      if (patch.computerUseAccess !== undefined || patch.fullControlCommitGate !== undefined) {
+        desktopSessions.forgetSessionActionConsent();
       }
       emit(LOCAL_USER, {
         type: "plugin.event",

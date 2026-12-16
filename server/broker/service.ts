@@ -67,6 +67,7 @@ export interface BrokerServerOptions {
   stdinMasterKey?: Buffer | null;
   profileKey?: import("../store/keyring/index.ts").ResolvedMasterKey;
   storageReady?: () => void;
+  runtimeReady?: (dataDir: string, filesReady: boolean) => void;
   vault?: EncryptedVaultStore;
   /** How the runtime this broker serves was started, as the supervisor checked it. */
   isolation?: ProcessIsolation;
@@ -380,6 +381,9 @@ export class BrokerServer {
       reviewer: this.reviewer,
       webPolicy: this.webPolicy,
       tailscale: this.tailscale,
+      launcherReady: async () => {
+        opts.runtimeReady?.(this.dataDir, await this.spawner.verifyFileSandbox().then(s => s.level === "os", () => false));
+      },
       activeHttpsOrigin: () => this.activeHttpsOrigin(),
     });
     this.llmHandlers = new BrokerLlmHandlers({

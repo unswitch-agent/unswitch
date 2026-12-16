@@ -114,6 +114,21 @@ export function ComputerUseCard({
             </RadioGroup.Root>
           </div>
 
+          {s.computerUseAccess === "full-control" && (
+            <div className="flex items-start justify-between gap-3 rounded-xl bg-sunken/70 px-3 py-2.5">
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-ink">{t("fastforward.commitGateTitle")}</p>
+                <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-ink-3">{t("fastforward.commitGateDesc")}</p>
+              </div>
+              <Switch
+                checked={s.fullControlCommitGate}
+                onChange={(v) => void onSavePatch({ fullControlCommitGate: v })}
+                label={t("fastforward.commitGateTitle")}
+                disabled={busy}
+              />
+            </div>
+          )}
+
           <div className="space-y-3">
             <div>
               <label htmlFor={cuModelSelectId} className="block text-sm font-medium text-ink">

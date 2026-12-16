@@ -1,7 +1,7 @@
 {
   "name": "unswitch",
   "private": true,
-  "version": "0.1.5",
+  "version": "0.1.6",
   "unswitchStorageReaders": {
     "2": "server/store/profile.ts"
   },
@@ -47,6 +47,7 @@
     "prepare": "node scripts/install-git-hooks.mjs",
     "test": "tsx --no-cache --import ./tests/setup-env.mjs --test tests/*.test.ts tests/*.test.mjs",
     "reset-data": "tsx --no-cache scripts/reset-data.ts",
+    "bench:desktop": "tsx --no-cache scripts/benchmark-desktop.ts",
     "doctor": "tsx --no-cache scripts/doctor.ts",
     "test:locales": "npm run check-locales && node --import tsx --test tests/brand-i18n.test.ts tests/plugin-locales.test.ts tests/voice-approval.test.ts",
     "check-locales": "node --import tsx scripts/check-locales.ts",

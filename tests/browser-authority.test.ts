@@ -1019,7 +1019,41 @@ describe("BrowserAuthority security invariants (Gate 1)", () => {
     assert.equal(lateInput.accepted, false);
     assert.equal(lateInput.modeEpoch, backAgent.modeEpoch);
 
-    // Presence expiry pauses browser and blocks egress.
+    // Agent mode stays live across presence TTL during an active turn, while ending the turn blocks egress.
+    await new Promise((r) => setTimeout(r, 110));
+    const duringActiveTurn = await rig.sendProxyRequest({
+      scheme: "https",
+      tunnelHost: "portal.example.test",
+      tunnelPort: 443,
+      tlsServerName: "portal.example.test",
+      authorityHost: "portal.example.test",
+      method: "GET",
+      url: "https://portal.example.test/active-turn",
+      headers: {},
+    });
+    assert.equal(duringActiveTurn.status, 200);
+    assert.equal(authority.getActiveForChat("chat_1")?.mode, "agent");
+
+    authority.setTurnActive("chat_1", false);
+    const afterTurnEnd = await rig.sendProxyRequest({
+      scheme: "https",
+      tunnelHost: "portal.example.test",
+      tunnelPort: 443,
+      tlsServerName: "portal.example.test",
+      authorityHost: "portal.example.test",
+      method: "GET",
+      url: "https://portal.example.test/idle",
+      headers: {},
+    });
+    assert.equal(afterTurnEnd.status, 403);
+    assert.equal(authority.getActiveForChat("chat_1")?.mode, "agent");
+
+    // Takeover presence expiry pauses browser, preserves resumeTakeover, and blocks egress.
+    await authority.setMode({
+      scopeId: snap.scopeId,
+      controllerSessionId: "sess_owner",
+      mode: "takeover",
+    });
     await new Promise((r) => setTimeout(r, 110));
     const afterExpiry = await rig.sendProxyRequest({
       scheme: "https",
@@ -1034,6 +1068,7 @@ describe("BrowserAuthority security invariants (Gate 1)", () => {
     assert.equal(afterExpiry.status, 403);
     assert.equal(authority.getActiveForChat("chat_1")?.mode, "paused");
     assert.equal(authority.getActiveForChat("chat_1")?.pauseReason, "presence-expired");
+    assert.equal(authority.getActiveForChat("chat_1")?.resumeTakeover, true);
   });
 
   it("repaints a static page after switching away without resuming control, network access or navigation", async t => {
@@ -1102,9 +1137,13 @@ describe("BrowserAuthority security invariants (Gate 1)", () => {
     assert.throws(() => authority.heartbeat({ ...recover, controllerSessionId: "sess_other" }), /Another paired/);
     authority.heartbeat({ ...recover, visible: false });
     assert.equal(captures(), 1);
-    assert.equal(authority.heartbeat(recover).mode, "paused");
+    assert.equal(authority.heartbeat(recover).mode, "agent");
     authority.heartbeat(recover);
     assert.equal(captures(), 2);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    await authority.setMode({ ...owner, mode: "paused" });
+    assert.equal(authority.heartbeat(recover).mode, "paused");
+    assert.equal(captures(), 3);
     controller.abort();
     await subscription;
   });
@@ -1235,5 +1274,84 @@ describe("BrowserAuthority security invariants (Gate 1)", () => {
     assert.doesNotMatch(JSON.stringify(denied.headers), /location|cookie/i);
     assert.equal(authority.status().active?.metrics.requestsFailed, 0);
     assert.equal(authority.status().active?.metrics.requestsDenied, 1);
+  });
+
+  it("keeps agent mode active across visibility loss and disconnects while auto-resuming transient pauses only", async () => {
+    const { authority, rig } = makeAuthority({ presenceTtlMs: 60 });
+    const snap = await authority.begin({
+      chatId: "chat_agent_pause",
+      initialOrigin: "https://portal.example.test",
+      controllerSessionId: "sess_owner",
+    });
+    const owner = { scopeId: snap.scopeId, controllerSessionId: "sess_owner" };
+
+    // Populate refs, subscribe, then hide tab, disconnect SSE, and let presence TTL elapse.
+    await authority.runAgentAction({ scopeId: snap.scopeId, action: { op: "snapshot" } });
+    const stream = new AbortController();
+    const sub = authority.subscribe({ ...owner, signal: stream.signal, send: () => {} });
+    const hidden = authority.heartbeat({ ...owner, visible: false });
+    assert.equal(hidden.mode, "agent");
+    stream.abort();
+    await sub;
+    await new Promise((r) => setTimeout(r, 90));
+    assert.equal(authority.getActiveForChat("chat_agent_pause")?.mode, "agent");
+    // Refs stay valid and actions plus active-turn egress continue without pausing.
+    await authority.runAgentAction({ scopeId: snap.scopeId, action: { op: "click", ref: "@e1" } });
+    const proxyReq = {
+      scheme: "https", tunnelHost: "portal.example.test", tunnelPort: 443,
+      tlsServerName: "portal.example.test", authorityHost: "portal.example.test",
+      method: "GET", url: "https://portal.example.test/ok", headers: {},
+    };
+    assert.equal((await rig.sendProxyRequest(proxyReq)).status, 200);
+    authority.setTurnActive("chat_agent_pause", false);
+    assert.equal((await rig.sendProxyRequest(proxyReq)).status, 403);
+    assert.equal(authority.getActiveForChat("chat_agent_pause")?.mode, "agent");
+    authority.setTurnActive("chat_agent_pause", true);
+
+    // Transient non-user pauses recover automatically on agent action, heartbeat, subscribe, and begin.
+    const pausedVis = await authority.setMode({ ...owner, mode: "paused", reason: "visibility-lost" });
+    assert.equal(pausedVis.mode, "paused");
+    const resumedSnap = await authority.runAgentAction({ scopeId: snap.scopeId, action: { op: "snapshot" } });
+    assert.equal(authority.getActiveForChat("chat_agent_pause")?.mode, "agent");
+    assert.equal(resumedSnap.modeEpoch, authority.getActiveForChat("chat_agent_pause")?.modeEpoch);
+
+    await authority.setMode({ ...owner, mode: "paused", reason: "presence-expired" });
+    assert.equal(authority.heartbeat({ ...owner, visible: true }).mode, "agent");
+
+    await authority.setMode({ ...owner, mode: "paused", reason: "disconnected" });
+    const resub = new AbortController();
+    const resubDone = authority.subscribe({ ...owner, signal: resub.signal, send: () => {} });
+    assert.equal(authority.getActiveForChat("chat_agent_pause")?.mode, "agent");
+    resub.abort();
+    await resubDone;
+
+    await authority.setMode({ ...owner, mode: "paused", reason: "stale-frames" });
+    const begun = await authority.begin({ chatId: "chat_agent_pause", initialOrigin: "https://portal.example.test" });
+    assert.equal(begun.mode, "agent");
+
+    // Explicit user-paused is never overridden by heartbeat, subscribe, begin, or agent actions.
+    await authority.setMode({ ...owner, mode: "paused" });
+    assert.equal(authority.heartbeat({ ...owner, visible: true }).mode, "paused");
+    const userSub = new AbortController();
+    const userSubDone = authority.subscribe({ ...owner, signal: userSub.signal, send: () => {} });
+    assert.equal(authority.getActiveForChat("chat_agent_pause")?.mode, "paused");
+    userSub.abort();
+    await userSubDone;
+    assert.equal((await authority.begin({ chatId: "chat_agent_pause", initialOrigin: "https://portal.example.test" })).mode, "paused");
+    await assert.rejects(() => authority.runAgentAction({ scopeId: snap.scopeId, action: { op: "snapshot" } }), /user-paused/);
+
+    // Takeover still pauses on disconnect and never auto-resumes into agent control.
+    await authority.setMode({ ...owner, mode: "takeover" });
+    const takeoverSub = new AbortController();
+    const takeoverSubDone = authority.subscribe({ ...owner, signal: takeoverSub.signal, send: () => {} });
+    takeoverSub.abort();
+    await takeoverSubDone;
+    const pausedTakeover = authority.getActiveForChat("chat_agent_pause");
+    assert.equal(pausedTakeover?.mode, "paused");
+    assert.equal(pausedTakeover?.pauseReason, "disconnected");
+    assert.equal(pausedTakeover?.resumeTakeover, true);
+    assert.equal(authority.heartbeat({ ...owner, visible: true }).mode, "paused");
+    assert.equal((await authority.begin({ chatId: "chat_agent_pause", initialOrigin: "https://portal.example.test" })).mode, "paused");
+    await assert.rejects(() => authority.runAgentAction({ scopeId: snap.scopeId, action: { op: "snapshot" } }), /paused/i);
   });
 });

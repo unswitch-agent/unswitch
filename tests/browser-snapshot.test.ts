@@ -30,11 +30,23 @@ async function snapshotHarness(t: TestContext) {
   const guest = pipe();
   const commands: Record<string, unknown>[] = [];
   const response: Record<string, unknown> = { elements: [], url: origin + "/", docEpoch: 2 };
+  let inspectHits: Array<Record<string, unknown>> | null = null;
   attachJsonLineReader(guest.stdin, line => {
     const command = JSON.parse(line) as Record<string, unknown>;
     if (command.op === "boot") return guest.stdout.write(encodeJsonLine({ op: "ready", sandboxVerified: true }));
     commands.push(command);
-    const result = command.op === "cookie_checkpoint" ? { cookies: [], storage: [] } : response;
+    const result = command.op === "cookie_checkpoint"
+      ? { cookies: [], storage: [] }
+      : command.op === "inspect_points"
+        ? {
+            points: inspectHits ?? (command.points as Array<{ x: number; y: number }>).map(p => ({
+              x: p.x, y: p.y, tag: "div", role: "div", name: "", isPassword: false, isFileInput: false,
+              isDownloadLink: false, isCrossOriginFrame: false, isCaptchaFrame: false, isSubmit: false,
+              isStandardControl: false, formActionOrigin: "", href: "", disabled: false,
+            })),
+            url: response.url, docEpoch: response.docEpoch,
+          }
+        : response;
     guest.stdout.write(encodeJsonLine({ op: "reply", id: command.id, ok: true, result }));
   });
   const broker = startTestBroker({ browserHooks: {
@@ -61,7 +73,7 @@ async function snapshotHarness(t: TestContext) {
   const inspect = tools.get("browser_snapshot")!;
   const action = (action: Record<string, unknown>) =>
     broker.client.call<Record<string, unknown>>("browser.action", { scopeId: snap.scopeId, action });
-  return { inspect, action, tools, commands, response };
+  return { broker, snap, inspect, action, tools, commands, response, setInspectHits: (hits: Array<Record<string, unknown>> | null) => { inspectHits = hits; } };
 }
 
 it("shows scrubbed dialog text, protected controls and paging guidance before a long page", async t => {
@@ -114,7 +126,7 @@ it("validates pagination at tool review, execution and broker RPC before sending
   const { action, inspect, commands } = await snapshotHarness(t);
   for (const args of [
     { offset: -1 }, { offset: 100001 }, { offset: 1.5 }, { offset: "120" }, { offset: null },
-    { query: 42 }, { query: null }, { query: "q".repeat(129) }, { query: "😀".repeat(65) }, { includeScreenshot: "true" },
+    { query: 42 }, { query: null }, { query: "q".repeat(129) }, { query: "😀".repeat(65) }, { includeScreenshot: "true" }, { includeLayout: "true" },
   ]) {
     assert.equal(inspect.review!(args, ctx).outcome, "refuse");
     await assert.rejects(async () => inspect.run(args, ctx), /offset/);
@@ -150,4 +162,89 @@ it("bounds guest fields and rejects stale, malformed or ambiguous control refere
   await assert.rejects(async () => inspect.run({}, ctx), /Ambiguous/);
   assert.equal(click.review!({ ref: "@e201" }, ctx).outcome, "refuse");
   await assert.rejects(action({ op: "click", ref: "@e201" }), /invalidated/);
+});
+
+it("caches refs after auto-resuming a transient pause and syncs bridge state without an open stream", async t => {
+  const { broker, snap, inspect, tools, response } = await snapshotHarness(t);
+  const paused = await broker.client.call<BrowserSessionSnapshot>("browser.setMode", {
+    scopeId: snap.scopeId, controllerSessionId: "sess_owner", mode: "paused", reason: "visibility-lost",
+  });
+  browserBridge.updateSnapshot(paused);
+  assert.equal(browserBridge.getSnapshotForChat(ctx.chatId)?.mode, "paused");
+
+  Object.assign(response, { elements: [{ ref: "@e301", role: "button", name: "Details" }], url: origin + "/step-1", docEpoch: 2 });
+  const inspected = await inspect.run({}, ctx);
+  assert.match(inspected.text, /@e301 \[button\] Details/);
+  assert.equal(browserBridge.getSnapshotForChat(ctx.chatId)?.mode, "agent");
+  const click = tools.get("browser_click")!;
+  assert.equal(click.review!({ ref: "@e301" }, ctx).outcome, "allow");
+
+  Object.assign(response, { url: origin + "/step-2", docEpoch: 3 });
+  await click.run({ ref: "@e301" }, ctx);
+  assert.equal(browserBridge.getSnapshotForChat(ctx.chatId)?.currentUrl, origin + "/step-2");
+  assert.equal(browserBridge.getSnapshotForChat(ctx.chatId)?.docEpoch, 3);
+});
+
+it("formats layout bounds and enforces broker hit-test guardrails before executing browser_pointer", async t => {
+  const { inspect, tools, commands, response, setInspectHits } = await snapshotHarness(t);
+  const pointer = tools.get("browser_pointer")!;
+  Object.assign(response, {
+    url: origin + "/availability",
+    docEpoch: 2,
+    elements: [
+      { ref: "@e401", role: "gridcell", name: "Wed 9:00 AM", bounds: { x: 400, y: 220, w: 100, h: 20 } },
+      { ref: "@e402", role: "gridcell", name: "Wed 10:00 AM", bounds: { x: 400, y: 300, w: 100, h: 20 } },
+    ],
+    layout: [
+      { kind: "grid", text: "Availability Bearer synthetic-browser-credential-example", x: 320, y: 200, w: 700, h: 400, cols: 7, rows: 16, cellW: 100, cellH: 25 },
+      { kind: "label", text: "Wed Dec 16", x: 410, y: 175, w: 80, h: 18 },
+      { kind: "label", text: "9:00 AM", x: 250, y: 220, w: 54, h: 16 },
+    ],
+  });
+  const snapRes = await inspect.run({ includeLayout: true }, ctx);
+  assert.equal(commands.at(-1)?.includeLayout, true);
+  assert.match(snapRes.text, /Viewport: 1280x800/);
+  assert.match(snapRes.text, /@e401 \[gridcell\] Wed 9:00 AM @\[400,220 100x20\]/);
+  assert.match(snapRes.text, /Layout landmarks & custom widgets:/);
+  assert.match(snapRes.text, /\[grid\] Availability .* \(7 cols x 16 rows, cell ~100x25\) @\[320,200 700x400\]/);
+  assert.doesNotMatch(snapRes.text, /synthetic-browser-credential/);
+  assert.match(snapRes.text, /\[label\] Wed Dec 16 @\[410,175 80x18\]/);
+
+  // Benign custom <div> drag triggers inspect_points first and then dispatches pointer drag.
+  const beforeDrag = commands.length;
+  const dragged = await pointer.run({ action: "drag", x: 450, y: 225, toX: 450, toY: 305 }, ctx);
+  assert.match(dragged.text, /Dragged \(450, 225\) to \(450, 305\)/);
+  assert.deepEqual(commands.slice(beforeDrag).map(c => c.op), ["inspect_points", "pointer"]);
+
+  // Broker hard-refuses dangerous hit-test targets without ever sending op: "pointer" to guest.
+  const blockedTargets: Array<[Record<string, unknown>, RegExp]> = [
+    [{ isPassword: true }, /password/i],
+    [{ isFileInput: true }, /file input/i],
+    [{ isDownloadLink: true }, /download/i],
+    [{ isCaptchaFrame: true }, /captcha/i],
+    [{ isCrossOriginFrame: true }, /cross-origin/i],
+    [{ isSubmit: true }, /submits a form/i],
+    [{ formActionOrigin: "https://other.example.test" }, /cross-origin form/i],
+    [{ href: "https://other.example.test/pay" }, /another origin/i],
+    [{ name: "Delete account" }, /sensitive/i],
+    [{ name: "Confirm", isStandardControl: true }, /confirmation control/i],
+    [{ disabled: true }, /disabled/i],
+  ];
+  for (const [override, pattern] of blockedTargets) {
+    const startLen = commands.length;
+    setInspectHits([{
+      x: 450, y: 225, tag: "button", role: "button", name: "", isPassword: false, isFileInput: false,
+      isDownloadLink: false, isCrossOriginFrame: false, isCaptchaFrame: false, isSubmit: false,
+      isStandardControl: false, formActionOrigin: "", href: "", disabled: false, ...override,
+    }]);
+    await assert.rejects(async () => pointer.run({ action: "click", x: 450, y: 225 }, ctx), pattern);
+    assert.deepEqual(commands.slice(startLen).map(c => c.op), ["inspect_points"]);
+  }
+  setInspectHits(null);
+
+  // Ref-based drag works directly on benign cached refs.
+  const beforeRefDrag = commands.length;
+  const refDragged = await pointer.run({ action: "drag", fromRef: "@e401", toRef: "@e402", steps: 12 }, ctx);
+  assert.match(refDragged.text, /Dragged @e401 to @e402/);
+  assert.deepEqual(commands.slice(beforeRefDrag).map(c => c.op), ["pointer"]);
 });

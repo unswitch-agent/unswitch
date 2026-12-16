@@ -43,6 +43,7 @@ export interface SignedActionDeps {
   reviewer: DisclosureReviewer;
   webPolicy: BrokerWebPolicyOwner;
   tailscale?: TailscaleHttpsManager;
+  launcherReady?: () => Promise<void>;
   activeHttpsOrigin: () => string | null;
 }
 
@@ -430,6 +431,13 @@ export class BrokerSignedActionGate {
         proxyConfig: ts.proxyConfig,
       };
     }
-    return this.deps.sessions.verifyLauncherPair(nonce, proof, shouldMint, origin);
+    const reply = this.deps.sessions.verifyLauncherPair(nonce, proof, shouldMint, origin);
+    // Only the first authenticated startup check can attest to this launch.
+    if (reply.ok && !shouldMint && this.deps.launcherReady) {
+      const report = this.deps.launcherReady;
+      this.deps.launcherReady = undefined;
+      await report();
+    }
+    return reply;
   }
 }

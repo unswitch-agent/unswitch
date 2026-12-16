@@ -28,7 +28,8 @@ import { rejectVaultOverlap } from "../store/profile-files.ts";
 import { unlockProfile } from "../store/profile.ts";
 import { prepareChildVolumes } from "./child-volumes.ts";
 import { hostOptions } from "./storage-setup.ts";
-import { privateDir, safeRmTree, scrubLogMessage } from "../store/private.ts";
+import { privateDir, safeRmTree, scrubLogMessage, writePrivate } from "../store/private.ts";
+import { APP_VERSION } from "../version.ts";
 import { pickEnv } from "./child-env.ts";
 import { setHostPromptHooks } from "./host-permissions.ts";
 import { BROKER_CHANNEL_FD, BROKER_ROLE_ENV } from "./protocol.ts";
@@ -118,7 +119,16 @@ function buildRuntimeEnv(tmpDir: string): Record<string, string> {
   return env;
 }
 
-
+/** The launcher writes runtime-port before boot. This companion record confirms the runtime answered. */
+export function recordRuntimeReady(dataDir: string, filesReady: boolean): void {
+  try {
+    const record = { pid: process.pid, port: PORT, version: APP_VERSION, filesReady };
+    writePrivate(path.join(dataDir, "broker-private", "runtime-ready.json"), JSON.stringify(record) + "\n");
+  } catch {
+    // The installer may be unable to confirm this start, but the launcher must still get its reply.
+    console.warn("[launcher] Could not record runtime readiness.");
+  }
+}
 
 export async function runBrokerSupervisor(): Promise<void> {
   const launcherSecret = takeLauncherSecret();
@@ -193,6 +203,7 @@ export async function runBrokerSupervisor(): Promise<void> {
     launcherSecret,
     profileKey: profile.vaultKey,
     storageReady: profile.finishMigration,
+    runtimeReady: recordRuntimeReady,
     isolation,
     tailscale,
     winHostBridge,

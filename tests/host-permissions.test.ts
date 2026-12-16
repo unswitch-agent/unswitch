@@ -319,6 +319,24 @@ it("starts the compiled native observer inside its Mac profile without prompting
   const dto = JSON.parse(stdout);
   assert.equal(typeof dto.accessibility, "boolean");
   assert.equal(typeof dto.screenRecording, "boolean");
+
+  // Also verify `--inspect-target` decodes the exact ObserverPolicy JSON (including `endpoint: ""`)
+  // and exits cleanly under the restricted Seatbelt profile rather than failing policy decode (exit 78).
+  const { spawn } = await import("node:child_process");
+  const inspectSpec = wrapObserverCommand(binary.path, ["--inspect-target"], {
+    PATH: "/usr/bin:/bin", HOME: tmp, TMPDIR: tmp, UNSWITCH_OBSERVER_POLICY: JSON.stringify(policy),
+  }, { tmpDir: tmp, dataDir: dir, observerFeatures: { screen: false, typing: false, clipboard: false, desktop: false } });
+  const inspectOut = await new Promise<{ code: number | null; stdout: string }>((resolve, reject) => {
+    const child = spawn(inspectSpec.command, inspectSpec.args, { env: inspectSpec.env, cwd: tmp, stdio: ["pipe", "pipe", "ignore"] });
+    let out = "";
+    child.stdout.on("data", (chunk: Buffer) => { out += chunk.toString("utf8"); });
+    child.once("error", reject);
+    child.once("close", (code) => resolve({ code, stdout: out }));
+    child.stdin.end(JSON.stringify({ pid: process.pid, appName: "SyntheticTestApp" }));
+  });
+  assert.equal(inspectOut.code, 0, `--inspect-target must exit 0, got ${inspectOut.code} (${inspectOut.stdout})`);
+  const inspected = JSON.parse(inspectOut.stdout.trim()) as { ok?: unknown };
+  assert.equal(typeof inspected.ok, "boolean");
 });
 
 it("H9: changing shared folder grants bumps revision without invalidating observerRevision", async t => {

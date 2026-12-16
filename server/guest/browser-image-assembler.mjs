@@ -260,7 +260,7 @@ async function main() {
   }
 
   const release = {
-    version: 8,
+    version: 9,
     platform,
     arch: nodeArch,
     revision,

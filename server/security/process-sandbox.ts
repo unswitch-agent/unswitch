@@ -694,6 +694,82 @@ export function wrapComputerUseCommand(
   return withoutEngine("computer-use", "Computer Use");
 }
 
+export interface DesktopInputSandboxOptions {
+  /** Resolved `unswitch-input` helper executable. */
+  binaryPath?: string;
+  dataDir?: string;
+  appRoot?: string;
+  homeDir?: string;
+  /** Additive paths appended to `alwaysDenied()` (never replaces the base deny list). */
+  extraDenied?: string[];
+}
+
+/**
+ * Builds a strict macOS Seatbelt profile for the broker-only `unswitch-input` helper:
+ * - Zero network (`OFFLINE_NETWORK`, no Unix sockets)
+ * - Zero file writes (`writeAllowlistLines([])`, `/dev/null` only)
+ * - Keychain, vault, personal documents, pasteboard, screen recording, and LaunchServices denied
+ * - Only Accessibility / WindowServer Mach services and executing its own verified binary allowed.
+ */
+export function buildDesktopInputMacProfile(opts: DesktopInputSandboxOptions = {}): string {
+  const home = realTarget(opts.homeDir ?? os.homedir());
+  const dataDir = realTarget(opts.dataDir ?? DATA_DIR);
+  const appRoot = realTarget(opts.appRoot ?? APP_ROOT);
+  const denied = [
+    ...new Set([
+      ...alwaysDenied(),
+      ...(opts.extraDenied ?? []),
+      ...macosPersonalDocPaths(home),
+      dataDir,
+      appRoot,
+    ].map((p) => realTarget(p))),
+  ];
+
+  const lines: string[] = [
+    ...macosAllowDefaultBase({
+      allowProcessInfo: true,
+      allowDesktopMach: true,
+      allowIokit: true,
+      allowedPreferenceDomains: COMPUTER_USE_PREFERENCE_DOMAINS,
+    }),
+    ...executableReadRules(opts.binaryPath),
+    ...macosKeychainDenyLines(home, true),
+    ...writeAllowlistLines([]),
+    ...OFFLINE_NETWORK,
+    '(deny mach-lookup (global-name "com.apple.pasteboard.1") (global-name "com.apple.replayd") (global-name "com.apple.screencapture.interactive"))',
+    `(deny file-read* file-read-data file-map-executable file-write* ${denied.map((p) => `(regex ${ciSubpathRegex(p)})`).join(" ")})`,
+    ...macosAncestorMetadataLines([opts.binaryPath], { canonicalize: canonicalParent }),
+    "(deny process-exec*)",
+  ];
+  if (opts.binaryPath) {
+    const bin = realTarget(opts.binaryPath);
+    lines.push(
+      `(allow file-read* file-read-data file-map-executable process-exec* (literal ${quoteSeatbelt(bin)}))`,
+      `(allow file-read* file-read-data (literal ${quoteSeatbelt(path.dirname(bin))}) (literal "/private/var/db/eligibilityd/eligibility.plist"))`,
+      `(deny file-write* (literal ${quoteSeatbelt(bin)}))`,
+    );
+  }
+  lines.push(
+    ...secretFileSeatbeltRules(),
+    ...macosVaultDenyLines(dataDir, "file-read* file-read-data file-map-executable file-write*"),
+  );
+  return lines.join("\n");
+}
+
+/** Broker-only wrapper confining `unswitch-input` under its dedicated macOS Seatbelt profile. */
+export function wrapDesktopInputCommand(
+  binary: string,
+  args: string[],
+  env: Record<string, string>,
+  opts: DesktopInputSandboxOptions = {},
+): WrappedSpawn {
+  if (detectProcessSandboxEngine() !== "macos-seatbelt") {
+    return withoutEngine("desktop-input", "The macOS fast desktop input helper");
+  }
+  const profile = buildDesktopInputMacProfile({ ...opts, binaryPath: binary });
+  return { command: SANDBOX_EXEC, args: ["-p", profile, binary, ...args], env, engine: "macos-seatbelt", profile };
+}
+
 export interface ObserverFeatureAccess {
   screen: boolean;
   typing: boolean;
@@ -1439,5 +1515,5 @@ export function wrapBrowserBuildCommand(
   return withoutEngine("browser-build", "The Hosted Browser image installer");
 }
 
-export const ALL_MAC_PROFILES = ["signal", "guest", "runtime", "files", "egress", "claude", "desktop", "ml", "browser-build"] as const;
+export const ALL_MAC_PROFILES = ["signal", "guest", "runtime", "files", "egress", "claude", "desktop", "desktop-input", "ml", "browser-build"] as const;
 export type MacProfileName = (typeof ALL_MAC_PROFILES)[number];

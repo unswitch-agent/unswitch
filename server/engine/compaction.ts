@@ -22,7 +22,9 @@ const MASK_MIN_CHARS = 800;
 const TIER1_MAX_TOKENS = 60_000;
 const TIER2_RESERVE_TOKENS = 16_384;
 const MAX_SERIALIZED_COMPACTION_CHARS = 48_000;
-const STALE_TOOL_IMAGE_NOTE = "[Earlier tool screenshot omitted to save context tokens.]";
+export const STALE_TOOL_IMAGE_NOTE = "[Earlier tool screenshot omitted to save context tokens.]";
+export const MID_TURN_IMAGE_KEEP_LATEST = 2;
+export const MID_TURN_IMAGE_TRIGGER_ABOVE = 4;
 
 export const COMPACTION_SUMMARY_PREFIX = SUMMARY_START;
 export const COMPACTION_SUMMARY_SUFFIX = SUMMARY_END;
@@ -126,11 +128,72 @@ export function evictStaleToolImages(
   return { messages: out, evictedCount };
 }
 
+/**
+ * Evicts older tool-result screenshots mid-turn in chunks to bound multimodal token growth while
+ * preserving provider prompt caches across consecutive steps: eviction triggers only once total
+ * tool-result images exceed `triggerAbove`, keeping the newest `keepLatest` tool screenshots intact.
+ */
+export function evictMidTurnToolImages(
+  messages: readonly Message[],
+  opts: {
+    keepLatest?: number;
+    triggerAbove?: number;
+    onEvicted?: (previous: Message, next: Message) => void;
+  } = {},
+): { messages: Message[]; evictedCount: number } {
+  const keepLatest = Math.max(0, Math.floor(opts.keepLatest ?? MID_TURN_IMAGE_KEEP_LATEST));
+  const triggerAbove = Math.max(keepLatest, Math.floor(opts.triggerAbove ?? MID_TURN_IMAGE_TRIGGER_ABOVE));
+  let totalToolImages = 0;
+  for (const msg of messages) {
+    if (!msg || msg.role !== "toolResult" || !Array.isArray(msg.content)) continue;
+    for (const block of msg.content) {
+      if (block && block.type === "image") totalToolImages++;
+    }
+  }
+  if (totalToolImages <= triggerAbove) {
+    return { messages: [...messages], evictedCount: 0 };
+  }
+
+  let remainingToKeep = keepLatest;
+  let evictedCount = 0;
+  const out = [...messages];
+
+  for (let i = out.length - 1; i >= 0; i--) {
+    const msg = out[i];
+    if (!msg || msg.role !== "toolResult" || !Array.isArray(msg.content)) continue;
+    const hasImage = msg.content.some((block) => block.type === "image");
+    if (!hasImage) continue;
+
+    let changed = false;
+    const nextContent = [...msg.content];
+    for (let j = nextContent.length - 1; j >= 0; j--) {
+      const block = nextContent[j];
+      if (!block || block.type !== "image") continue;
+      if (remainingToKeep > 0) {
+        remainingToKeep--;
+        continue;
+      }
+      nextContent[j] = { type: "text", text: STALE_TOOL_IMAGE_NOTE };
+      changed = true;
+      evictedCount++;
+    }
+    if (changed) {
+      const nextMsg: Message = { ...msg, content: nextContent };
+      out[i] = nextMsg;
+      opts.onEvicted?.(msg, nextMsg);
+    }
+  }
+
+  return { messages: out, evictedCount };
+}
+
 function findProtectedTailStart(messages: readonly Message[], keepRecentTokens: number): number {
   let acc = 0;
   let idx = messages.length;
   for (let i = messages.length - 1; i >= 0; i--) {
-    acc += estimateMessageTokens(messages[i]);
+    const msg = messages[i];
+    if (!msg) continue;
+    acc += estimateMessageTokens(msg);
     idx = i;
     if (acc >= keepRecentTokens) break;
   }

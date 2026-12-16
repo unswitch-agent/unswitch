@@ -45,7 +45,9 @@ export function resolveApprovalPresentation(
     return {
       ...base,
       alwaysChoiceLabel: "",
-      showPermissionChoice: part.app === "browser" && (!!part.browserSession || (part.browserChatTyping === true && !part.scheduled)),
+      showPermissionChoice:
+        (part.app === "browser" && (!!part.browserSession || (part.browserChatTyping === true && !part.scheduled))) ||
+        (part.app === "desktop" && !!part.desktopSession && !part.scheduled),
       secondaryAlwaysButtonLabel: null,
       hasRememberOption: false,
       rememberOffer: undefined,

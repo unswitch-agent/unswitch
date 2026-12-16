@@ -9,6 +9,16 @@ import type { ActionKind, AppId, Artifact, ChatGrantTarget, DisclosureTrustTarge
 import { emit, newId, save, user } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
 
+export interface DesktopCommitApprovalInput {
+  kind: "send" | "delete" | "write";
+  title: string;
+  fields: { label: string; value: string; source?: "server" | "argument" }[];
+  body?: string;
+  details?: string;
+  expiresAt?: number;
+  desktopSession?: { app: string; scope: "commit-gate" };
+}
+
 export interface ToolContext {
   /** Stable across reviewed-target views of this run. */
   readonly runIdentity?: object;
@@ -37,6 +47,13 @@ export interface ToolContext {
   readonly scheduled?: boolean;
   /** Records a dynamic private source (e.g. user-authored custom skill instructions under "personalization"). */
   readonly recordPrivate?: (source: string, evidence?: string) => void;
+  /** True on `onApprove` only when the user explicitly clicked the desktop session auto-approve checkbox. */
+  readonly desktopSessionApproved?: boolean;
+  /** Host-supplied approval prompt for broker commit-gate pauses during Full Control desktop steps. */
+  readonly requestDesktopCommitApproval?: (
+    input: DesktopCommitApprovalInput,
+    signal?: AbortSignal,
+  ) => Promise<{ approved: true; allowSession?: boolean } | { approved: false; reason: string }>;
 }
 
 export interface ApprovalRequest {
@@ -47,6 +64,8 @@ export interface ApprovalRequest {
   /** Default grant for clients that send only the original "always" flag. */
   browserSession?: import("../../shared/browser-navigation.ts").BrowserSessionOffer;
   browserSite?: import("../../shared/browser-navigation.ts").BrowserSitePermission;
+  /** Optional click-only session auto-approve offer on Computer Use approval cards. */
+  desktopSession?: { app: string; scope: "commit-gate" | "actions" };
   webPermission?: WebPermission;
   webPermissionAlternatives?: WebPermission[];
   /** Reviewed display text for the exact page or query, kept only when that scope is explicitly saved. */

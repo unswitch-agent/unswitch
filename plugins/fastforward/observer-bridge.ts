@@ -22,6 +22,7 @@ import {
   selectFallbackWindows,
   snapshotDesktopWindow,
 } from "./core/desktop-observer.ts";
+import { parseCaptureTimings, type CaptureTimingBreakdown } from "../../server/desktop/telemetry.ts";
 import { isKeyframeTrigger, type ActivityEvent, type Episode, type RecordedScreen } from "./core/episode.ts";
 import type { FastForwardSettings, NativePermissions } from "./settings.ts";
 
@@ -41,6 +42,7 @@ export interface RedactedCapture {
   bounds?: { x: number; y: number; width: number; height: number };
   imageWidth?: number;
   imageHeight?: number;
+  timingsMs?: CaptureTimingBreakdown;
 }
 
 export type WindowScreenshotOutcome =
@@ -927,6 +929,7 @@ export class NativeObserverBridge {
       rawBounds.height > 0
         ? { x: rawBounds.x, y: rawBounds.y, width: rawBounds.width, height: rawBounds.height }
         : undefined;
+    const timingsMs = parseCaptureTimings(reply.timingsMs);
     return {
       jpegBase64: reply.jpegBase64,
       app: typeof reply.app === "string" ? reply.app : undefined,
@@ -936,6 +939,7 @@ export class NativeObserverBridge {
       ...(bounds ? { bounds } : {}),
       ...(typeof reply.imageWidth === "number" && Number.isFinite(reply.imageWidth) && reply.imageWidth > 0 ? { imageWidth: reply.imageWidth } : {}),
       ...(typeof reply.imageHeight === "number" && Number.isFinite(reply.imageHeight) && reply.imageHeight > 0 ? { imageHeight: reply.imageHeight } : {}),
+      ...(timingsMs ? { timingsMs } : {}),
     };
   }
 

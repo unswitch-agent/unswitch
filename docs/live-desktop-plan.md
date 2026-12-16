@@ -1,6 +1,6 @@
 # Fast, interruptible Computer Use
 
-**Status: proposal. Nothing here is implemented.** This plan brings Computer Use closer to the feel of OpenAI's Skydive: quick actions, and a user who can interrupt by voice. It must not weaken the broker, consent or local-voice commitments in [SECURITY.md](../SECURITY.md).
+**Status: Phases 0, 1, 2, 3, and 4 implemented on branch `feat/fast-computer-use-phases-0-2`; Phases 5–6 remain proposed.** This plan brings Computer Use closer to the feel of OpenAI's Skydive: quick actions, and a user who can interrupt by voice. It must not weaken the broker, consent or local-voice commitments in [SECURITY.md](../SECURITY.md).
 
 **The approach in one paragraph.** Remove local overhead first, because it costs seconds and helps every model. Put a pause in front of sending, deleting, paying and publishing before making actions faster. Then add a fast executor that only the broker can drive, short batches and interruptible local voice. Treat live video streaming to a cloud model as a separate experiment that must earn its place.
 
@@ -60,6 +60,7 @@ Other limits in the code:
 | Coordinate clicks carry no element label. | Neither the phrase check nor the blocked-menu check can see what is being clicked. |
 | The runtime writes the native observer's command pipe ([observer-bridge.ts](../plugins/fastforward/observer-bridge.ts)). | Adding clicks to that helper would bypass `DesktopAuthority`. |
 | Buffered observer frames use password positions from the last focus or window event, or a 1-second timer ([Main.swift](../plugins/fastforward/native/Main.swift)). | A password field that appears in between could be sent unmasked. Today the user reviews those captures first. A live stream has no review. |
+| On-demand [`captureWindowScreenshot`](../plugins/fastforward/native/ContextRecorder.swift) scans password fields before capture, and only rechecks Secure Input afterward. | Window title, bounds or newly rendered password fields can change mid-capture, especially right after a click or Return. |
 | Only password fields are masked. | One-time codes, API keys and revealed passwords stay visible. |
 
 ## 4. Decisions needed
@@ -97,9 +98,9 @@ Each phase ships on its own and leaves the product in a releasable state.
 
 **Build**
 
-- Add timing to each stage of a desktop step: review, broker preparation, inventory, focus check, dispatch, capture, disclosure check, time to first model token and total model time.
+- Add timing to each stage of a desktop step: review, broker preparation, inventory, focus check, dispatch, capture (including `SCShareableContent` and `AXHelper.collectSecureFieldRects` on large browser and Electron windows), disclosure check, time to first model token and total model time.
 - Keep timings local. Record durations and tool names only, never window titles, text or app names.
-- Create a benchmark of about ten repeatable tasks in disposable documents and a local test page. Cover form filling, spreadsheet cells, menus, tab switching, dragging, scrolling and one task that ends in a send button.
+- Create a benchmark of about ten repeatable tasks in disposable documents and a local test page. Cover form filling, spreadsheet cells, menus, tab switching, dragging, scrolling, a browser web-app submit flow and one task that ends in a send button.
 - Record success rate, wrong clicks, recovery steps and total time. Run each task several times per model.
 
 **Done when** a baseline exists for the current release, and it shows how much of a step is local work, disclosure checking and model time.
@@ -109,13 +110,14 @@ Each phase ships on its own and leaves the product in a releasable state.
 **Build**
 
 - Limit focus checks to the target app and window. The broker already accepts a target hint and checks exclusive focus against the frontmost app.
-- Keep the rule that blocks keyboard input while the target app shows an Unswitch window. It needs its own targeted check, because it currently relies on the full list.
+- Keep the rule that blocks keyboard input while the target app shows an Unswitch window (`hasSelfSibling` for `press` and headed `type`/`set-value`/`clear`). Scope it to all windows of the target app instead of all open apps.
 - Skip the global window probe when a target is known.
-- Attach one redacted screenshot to each successful action result, through the existing on-demand capture path. Skip it when the user lacks read consent or capture is unavailable, and say so in the result.
-- Limit how many screenshots accumulate inside a long turn. [compaction.ts](../server/engine/compaction.ts) already evicts old ones between turns. Reuse its recording path, so disclosure evidence stays valid.
+- Harden [`captureWindowScreenshot`](../plugins/fastforward/native/ContextRecorder.swift) to recheck window identity, title, bounds, password-field rects and Secure Input *after* capture, dropping the frame if anything changed (Rule 3).
+- Attach one redacted screenshot to each successful action result through that hardened on-demand path, after a short bounded settle wait so fast clicks do not capture pre-transition frames. Skip it when the user lacks read consent or capture is unavailable, and say so in the result.
+- Limit how many screenshots accumulate inside a long turn. [compaction.ts](../server/engine/compaction.ts) already evicts old ones between turns, while mid-turn [`desktopProjection`](../server/engine/session.ts) and `sentTurnMessages` verify exact `toolResult` digests. Record evicted stub digests in both (`desktopResults` and `sentTurnMessages`) so `desktopScope` and disclosure evidence stay valid, and evict in chunks (for example keeping the last 2–3 screenshots and compacting every few steps) rather than every step so provider prompt caching stays warm.
 - For approved Full Control turns, replace the 40-step limit with a time and action budget. Keep existing limits elsewhere.
 
-**Test:** extend `fastforward-window-inventory`, `audit-computer-use` and `cross-platform-computer-use`. Cover two windows of one app, a focus change between check and action, an Unswitch window in the same app, a closed window and a blocked app coming to the front.
+**Test:** extend `fastforward-window-inventory`, `audit-computer-use` and `cross-platform-computer-use`. Cover two windows of one app, a focus change between check and action, an Unswitch window in the same app, a closed window, a blocked app coming to the front, a password field or title change during post-action capture, and mid-turn screenshot eviction preserving `desktopScope`.
 
 **Done when** a focus check no longer grows with the number of open apps, and benchmark success is no worse than the baseline.
 
@@ -123,22 +125,25 @@ Each phase ships on its own and leaves the product in a releasable state.
 
 **Build**
 
-- Before a click, the broker looks up the accessibility element under the pointer or behind the ref. It reads the role and label itself and ignores any label supplied by the model.
+- Before a click, the broker looks up the accessibility element under the pointer or behind the ref. It reads the role and label itself and ignores any label supplied by the model. Enable renderer accessibility on Chromium/Electron PIDs when needed, and walk up a bounded number of ancestors when `(x, y)` hits a child `AXImage` or `AXStaticText` inside a button, link or menu item.
 - Match against the multilingual lists in [action-phrases.ts](../server/desktop/action-phrases.ts). Treat matches for send, delete, pay and publish as commit actions. Refuse blocked menu actions for coordinate clicks too.
-- Handle keys separately:
-  - Cmd+Return counts as a commit action.
-  - Plain Return counts when the window's default button matches a commit phrase, or the focused app is a mail or messaging app.
-  - Plain Return in a spreadsheet or ordinary text field does not pause.
+- Handle keys and typed newlines separately:
+  - `Cmd+Return` and `Ctrl+Return` count as commit actions.
+  - Plain `Return` counts when the window's default button or focused element matches a commit phrase, when the focused app is a mail or messaging app, or when typing in a browser tab whose title or form context matches a messaging, mail or checkout surface (tune against the measured false-pause rate).
+  - `Space` counts when the focused element is a button or control matching a commit phrase.
+  - `desktop_type` (`type` and `type_keys`) checks `stdinText` for embedded `\n` or `\r` under the same rules as `Return`, so typed newlines cannot bypass the gate in Full Control.
+  - Plain `Return` in a spreadsheet or ordinary multi-line text field does not pause.
 - Pause on a button that has no label. Allow clicks on open canvas areas, where there is no element to inspect.
+- On Windows and Linux, until UI Automation / AT-SPI pointer hit-testing is implemented, pause coordinate clicks in Full Control rather than skipping element checks (Rule 7).
 - On a match, the broker returns "needs confirmation" with a single-use token. Bind it to the chat, window, element, action and a short expiry. The runtime shows the normal card and returns the token after approval. Any change to the window or element voids it.
-- Update the Full Control card, Settings copy, all three locales, SECURITY.md and `skills/unswitch-guide/` in the same change. Register the new consent in [consent-registry.ts](../shared/consent-registry.ts).
+- Update the Full Control card, Settings copy, all three locales, SECURITY.md and `skills/unswitch-guide/` in the same change. Register the commit pause card as a one-time-only reason in [consent-registry.ts](../shared/consent-registry.ts), and register the host-confirmed opt-out setting in [permission-commit.ts](../server/store/permission-commit.ts), [host-permissions.ts](../server/broker/host-permissions.ts) and the desktop capability allowlist in [rpc/desktop.ts](../server/broker/rpc/desktop.ts).
 
 **What this does not cover**
 
 - Icons with no accessible name inside canvas apps, and labels in languages outside the lists.
-- A compromised runtime. SECURITY.md already treats the controller as trusted for consent. The gate protects against a mistaken or manipulated model, which cannot create a token.
+- A compromised runtime forging in-chat approvals. SECURITY.md treats the runtime controller as trusted for in-chat consent cards, while the broker still requires OS-level host confirmation in `HostPermissions` to enable Full Control or turn off the commit gate, and enforces blocklists and Unswitch-window rules itself. The single-use commit token stops a mistaken or manipulated model, which cannot create a token.
 
-**Test:** model-supplied labels that disagree with the real element, coordinate clicks on Send, a label that changes after approval, token reuse, token expiry, localized buttons, and spoken yes or no.
+**Test:** model-supplied labels that disagree with the real element, coordinate clicks on Send, icon-only `AXImage` children inside labeled buttons, `desktop_type` containing `\n`, `Space` on a focused Send button, browser web forms, non-macOS fail-closed coordinate clicks, a label that changes after approval, token reuse, token expiry, localized buttons, and spoken yes or no.
 
 **Done when** every commit action in the benchmark pauses, with and without refs, and the pause rate on harmless actions is low enough that people do not turn it off. Record that rate.
 
@@ -149,18 +154,20 @@ Each phase ships on its own and leaves the product in a releasable state.
 - Create a small Swift helper for window inventory, focus, element lookup, pointer input and key input. Give it its own signing identifier, sealed digest and sandbox profile in `ALL_MAC_PROFILES`, with no network or file writes.
 - Start it only from the broker, under a new spawn kind that the runtime cannot request. Keep its pipe inside the broker.
 - Keep `agent-desktop` for snapshots, search and ref actions. Its refs belong to its own session, so moving them would mean rebuilding the snapshot engine. Those actions still gain from the faster inventory.
-- Update cached state from system notifications. Before each dispatch, query the window server directly for the target's owner, title, position and focus.
+- Update cached state from system notifications. Before each dispatch, verify the target directly via `CGWindowListCopyWindowInfo` (single `CGWindowID`) plus `NSWorkspace.frontmostApplication` and targeted `AXUIElement` (`kAXFocusedWindowAttribute` and `kAXTitleAttribute`) on the target PID only, because `kCGWindowName` requires Screen Recording and can lag behind browser tab switches.
+- Tag helper-posted `CGEvent`s via `CGEventField.eventSourceUserData` (or coordinate directly between the broker and observer) so `EventTap` immediately separates physical user input from synthetic batch actions without relying on coarse runtime time leases.
+- Disable or replace `agent-desktop`'s 3.5-second `cursor-overlay` keepalive subprocess ([agent-desktop.ts](../plugins/fastforward/core/agent-desktop.ts)) while the fast helper is active so periodic overlay spawns do not contend with `DesktopAuthority`'s per-scope `running` lock.
 - On cancel, release held buttons and modifiers before exiting. If the helper is killed mid-drag, the broker starts a short-lived instance to release them.
 - If the helper fails verification or crashes, fall back to the current path. Never continue with unchecked input.
 
 **Build batches**
 
-- Add `desktop_act_batch` with up to five actions in one window.
+- Add `desktop_act_batch` with up to five actions in one window. Count every sub-action inside the batch against the turn's step and action budget.
 - Review every action before the first one runs, then check each again at dispatch.
 - Stop at the first failure, focus change, title change, new dialog or user input. Return what completed, what did not, and one redacted screenshot.
 - Never allow a commit action, app launch or app switch inside a batch.
 
-**Test:** the runtime cannot start or write to the helper. Cover title changes mid-batch, dialogs that appear mid-batch, Escape mid-drag, helper crashes, secure input turning on and the packaged-build signature check. Confirm on a clean Mac whether the new binary triggers another Accessibility prompt.
+**Test:** the runtime cannot start or write to the helper. Cover title changes mid-batch, dialogs that appear mid-batch, physical user input vs. synthetic input mid-batch, batch step-budget counting, Escape mid-drag, helper crashes, secure input turning on and the packaged-build signature check. Confirm on a clean Mac whether the new binary triggers another Accessibility prompt.
 
 **Done when** local time before a pointer or key action meets the target in section 7, and all existing desktop security tests pass unchanged.
 
@@ -169,12 +176,13 @@ Each phase ships on its own and leaves the product in a releasable state.
 **Build**
 
 - Keep the microphone open while desktop actions run. Keep it off during playback and the short echo tail that follows.
-- When speech starts, hold new desktop actions immediately. Do not wait for the transcript. If the sound turns out to be noise, release the hold.
+- When speech starts, hold new desktop actions immediately. Do not wait for the transcript. Lower [`Vad`](../src/features/voice/vad.ts)'s speech-start threshold from 150 ms to roughly 80–100 ms in barge-in mode so worklet, IPC and broker hold fit under the 250 ms target. If the sound turns out to be noise, release the hold.
+- Guard against false holds from desktop audio. Browser `echoCancellation` only cancels audio from Unswitch's own tab, not YouTube, Zoom or chimes in other apps, and `Vad` is RMS-only. Test whether a lightweight local speech detector (such as Silero VAD) or a bounded hold-release policy is needed so system audio does not stall batches, and keep barge-in easy to mute.
 - When the transcript arrives:
   - "Stop" and its localized forms cancel the turn.
   - Anything else cancels the current action and then delivers the new instruction with a list of what already happened.
-- Claude Code chats cannot be steered. Stop the turn and start a new one with the same information.
-- Accept approvals only when a card is open and the microphone was opened for that card. Discard audio that began before the card appeared.
+- Claude Code chats cannot be steered. Stop the turn and start a new one with the same information, stripping invalidated `@snap:eN` refs since `endRun` closes the `agent-desktop` session.
+- Accept approvals only when a card is open and the microphone was opened for that card. When a commit card opens during barge-in listening, transition immediately from barge-in to mic off (discarding any in-progress clip and ignoring any in-flight barge-in transcript via the `approval.id` guard), play the spoken prompt, and only then reopen the mic in decision mode for that card.
 - Test a shorter silence window while actions run. Keep 800 ms for ordinary conversation unless measurements support changing it.
 - Update the half-duplex text in [memory-and-voice.md](memory-and-voice.md) and SECURITY.md.
 
@@ -188,6 +196,7 @@ Each phase ships on its own and leaves the product in a releasable state.
 
 - Run the benchmark with each candidate at its fastest usable setting. Compare success and total time, not just time per step.
 - Offer the winner as the recommended Computer Use model in ordinary chats, using `resolveComputerUseSelection`. Today that function only serves Fast-Forward and Settings.
+- Decide whether ordinary chats swap `chat.model` on the Full Control card or run a scoped desktop worker model. Because [`desktopGrant()`](../server/engine/session.ts) and `modelDestinationCheck()` currently lock a turn to `initialModelSelection`, any second model introduced after earlier private reads must also be covered by `model-disclosure` consent, not only the desktop card.
 - If a second model helps with difficult screens, list both on the Full Control card and bind the grant to that exact pair. Never escalate silently to a model the card did not name.
 - Keep local-model chats fully local.
 
@@ -211,9 +220,10 @@ Start only if all of these are true:
 
 - Video is limited to 1 frame per second. [8]
 - Audio and video sessions last 2 minutes without context compression. A connection lasts about 10 minutes and must then be resumed. [9]
-- The built-in computer use tool is not listed for this model, so Unswitch would supply its own functions. [10][11]
+- Idle sessions hard-close after 120 seconds with no client messages or active model output (`1008` / `409 ABORTED`, no `GoAway`; WebSocket Ping/Pong does not reset the timer). Pausing video and muting audio while a blocked app or Unswitch is in front requires closing cleanly and reconnecting on resume. [9]
+- The built-in computer use tool is not listed for this model, so Unswitch would supply its own functions. [10][11] In background reasoning mode (`low`/`medium`/`high`), every function must use `behavior: "NON_BLOCKING"`, and completion must track `serverContent.interactionStatus === "IDLE"` rather than `turnComplete`. [10]
 - When the user interrupts, Google discards pending calls and returns their IDs. [8] Clicks that already ran stay done, so the broker must report what completed.
-- List prices are about $0.007 per minute for audio and video input and $0.018 per minute for spoken output. [5] Check whether earlier context is billed again on each turn.
+- Earlier context **is** billed again on each turn: the Live API uses compounding per-turn billing across the active context window (raw audio and video tokens re-bill every turn, transcriptions add text output tokens, and Proactive Audio—permanently enabled on `gemini-4-live`—bills input audio continuously while listening). List prices are about $0.007 per minute for audio and video input and $0.018 per minute for spoken output, so `contextWindowCompression` (sliding window) is mandatory to cap cost alongside implicit prefix caching (`cached_content_token_count`). [5][12]
 
 **Build**
 
@@ -252,6 +262,7 @@ These are proposed starting points. Adjust them once Phase 0 has a baseline.
 | A new helper widens the trusted code | Small scope, no network, separate signature, broker-only pipe |
 | Sensitive text remains visible in images | Say so on the card. Only password fields are masked |
 | Open microphone picks up other voices | Those can stop or redirect work, but never approve it |
+| Audio from other desktop apps triggers false holds | Browser echo cancellation only covers Unswitch's tab; test local speech VAD, bounded hold release and quick barge-in mute |
 
 ## 9. Release checklist for every phase
 
@@ -289,5 +300,6 @@ These are proposed starting points. Adjust them once Phase 0 has a baseline.
 9. [Gemini API: Live session management](https://aistudio.google.com/docs/live-api/session-management)
 10. [Gemini API: Gemini 4 Live](https://aistudio.google.com/docs/models/gemini-4-live)
 11. [Gemini API: computer use](https://aistudio.google.com/docs/computer-use)
+12. [Gemini API: Live best practices](https://aistudio.google.com/docs/live-api/best-practices)
 
-Prices and limits were checked on 14 December 2026. Confirm them before relying on them.
+Prices and limits were checked on 15 December 2026. Confirm them before relying on them.

@@ -133,7 +133,9 @@ export class BrokerSpawner {
 
   constructor(private readonly deps: BrokerSpawnerDeps) {
     this.desktopEscape = new DesktopEscapeMonitor(() => {
-      this.deps.getDesktopAuthority().erase(() => true);
+      const authority = this.deps.getDesktopAuthority();
+      authority.erase(() => true);
+      void authority.abortAndReleaseInputs().catch(() => undefined);
       for (const child of this.desktopChildren.keys()) this.killChild(child, "SIGKILL");
       for (const remote of this.remoteDesktopChildren.values()) {
         remote.killed = true;
@@ -162,6 +164,7 @@ export class BrokerSpawner {
       remote.abort.abort();
     }
     const tasks: Promise<unknown>[] = [
+      this.deps.getDesktopAuthority().stopInputHelper().catch(() => undefined),
       stopChildren([
         ...this.fileWorkers,
         ...this.desktopChildren.keys(),
@@ -206,6 +209,7 @@ export class BrokerSpawner {
       remote.abort.abort();
     }
     const tasks: Promise<unknown>[] = [
+      this.deps.getDesktopAuthority().stopInputHelper().catch(() => undefined),
       stopChildren([
         ...this.desktopChildren.keys(),
         ...this.deps.getDesktopAuthority().preparationChildren(),
@@ -359,6 +363,7 @@ export class BrokerSpawner {
     if (this.deps.winHostBridge?.connected) {
       void this.deps.winHostBridge.killAgentDesktop().catch(() => undefined);
     }
+    await this.deps.getDesktopAuthority().stopInputHelper().catch(() => undefined);
     await Promise.all(this.guests.values());
   }
 
@@ -750,9 +755,9 @@ export class BrokerSpawner {
           });
           return { childId };
         }
-        if (desktop.runRemote) {
+        if (desktop.runRemote || desktop.checkStdin) {
           const childId = `ch_${randomBytes(8).toString("hex")}`;
-          const { finish: finishDesktop, validate, filter, runRemote } = desktop;
+          const { finish: finishDesktop, validate, filter, runRemote, checkStdin, wrapped: desktopWrapped } = desktop;
           const abort = new AbortController();
           const scopeName = path.basename(profile.agentDesktopHome);
           let fallbackTimer: NodeJS.Timeout | undefined;
@@ -773,31 +778,80 @@ export class BrokerSpawner {
                   if (entry.killed || signal.aborted || abort.signal.aborted) {
                     throw new Error("Desktop operation was stopped.");
                   }
-                  const res = await runRemote(stdinBuf, AbortSignal.any([signal, abort.signal]));
-                  validate();
-                  if (res.timedOut) {
-                    const msg = JSON.stringify({
-                      ok: false,
-                      error: { code: "TIMEOUT", message: "Desktop helper timed out on Windows." },
-                    }) + "\n";
-                    const out = Buffer.from(msg, "utf8");
-                    send({ type: "child_data", childId, stream: "stdout", b64: out.toString("base64") });
-                    code = 1;
-                  } else if (filter) {
-                    const out = Buffer.from(filter(res.stdout, res.code), "utf8");
-                    for (let i = 0; i < out.length; i += 64 * 1024) {
-                      send({ type: "child_data", childId, stream: "stdout", b64: out.subarray(i, i + 64 * 1024).toString("base64") });
+                  const combinedSignal = AbortSignal.any([signal, abort.signal]);
+                  if (checkStdin) {
+                    const gate = await checkStdin(stdinBuf, combinedSignal);
+                    if (!gate.ok) {
+                      const out = Buffer.from(gate.immediateResult, "utf8");
+                      for (let i = 0; i < out.length; i += 64 * 1024) {
+                        send({ type: "child_data", childId, stream: "stdout", b64: out.subarray(i, i + 64 * 1024).toString("base64") });
+                      }
+                      code = 0;
+                      return;
                     }
-                    code = res.code;
+                    validate();
+                    if (entry.killed || combinedSignal.aborted) {
+                      throw new Error("Desktop operation was stopped.");
+                    }
+                  }
+                  if (runRemote) {
+                    const res = await runRemote(stdinBuf, combinedSignal);
+                    validate();
+                    if (res.timedOut) {
+                      const msg = JSON.stringify({
+                        ok: false,
+                        error: { code: "TIMEOUT", message: "Desktop helper timed out on Windows." },
+                      }) + "\n";
+                      const out = Buffer.from(msg, "utf8");
+                      send({ type: "child_data", childId, stream: "stdout", b64: out.toString("base64") });
+                      code = 1;
+                    } else if (filter) {
+                      const out = Buffer.from(filter(res.stdout, res.code), "utf8");
+                      for (let i = 0; i < out.length; i += 64 * 1024) {
+                        send({ type: "child_data", childId, stream: "stdout", b64: out.subarray(i, i + 64 * 1024).toString("base64") });
+                      }
+                      code = res.code;
+                    } else {
+                      const out = Buffer.from(res.stdout, "utf8");
+                      for (let i = 0; i < out.length; i += 64 * 1024) {
+                        send({ type: "child_data", childId, stream: "stdout", b64: out.subarray(i, i + 64 * 1024).toString("base64") });
+                      }
+                      if (res.stderr) {
+                        send({ type: "child_data", childId, stream: "stderr", b64: Buffer.from(res.stderr, "utf8").toString("base64") });
+                      }
+                      code = res.code;
+                    }
                   } else {
-                    const out = Buffer.from(res.stdout, "utf8");
-                    for (let i = 0; i < out.length; i += 64 * 1024) {
-                      send({ type: "child_data", childId, stream: "stdout", b64: out.subarray(i, i + 64 * 1024).toString("base64") });
+                    const localChild = spawnWrapped(desktopWrapped, { cwd: profile.tmpDir, stdio: ["pipe", "pipe", "pipe"] });
+                    this.desktopChildren.set(localChild, scopeName);
+                    const onAbortLocal = () => this.killChild(localChild, "SIGKILL");
+                    combinedSignal.addEventListener("abort", onAbortLocal, { once: true });
+                    const outChunks: Buffer[] = [];
+                    let outBytes = 0;
+                    localChild.stdout?.on("data", (chunk: Buffer) => {
+                      outBytes += chunk.length;
+                      if (outBytes > 16 * 1024 * 1024) this.killChild(localChild, "SIGKILL");
+                      else outChunks.push(chunk);
+                    });
+                    localChild.stdin?.on("error", () => undefined);
+                    if (stdinBuf.length) localChild.stdin?.end(stdinBuf);
+                    else localChild.stdin?.end();
+                    try {
+                      const exitCode = await new Promise<number | null>((resolveExit, rejectExit) => {
+                        localChild.once("error", rejectExit);
+                        localChild.once("close", (c) => resolveExit(c));
+                      });
+                      if (outBytes > 16 * 1024 * 1024) throw new Error("Desktop output is too large.");
+                      const rawOut = Buffer.concat(outChunks).toString("utf8");
+                      const finalOut = filter ? Buffer.from(filter(rawOut, exitCode ?? 1), "utf8") : Buffer.from(rawOut, "utf8");
+                      for (let i = 0; i < finalOut.length; i += 64 * 1024) {
+                        send({ type: "child_data", childId, stream: "stdout", b64: finalOut.subarray(i, i + 64 * 1024).toString("base64") });
+                      }
+                      code = exitCode ?? 1;
+                    } finally {
+                      combinedSignal.removeEventListener("abort", onAbortLocal);
+                      this.desktopChildren.delete(localChild);
                     }
-                    if (res.stderr) {
-                      send({ type: "child_data", childId, stream: "stderr", b64: Buffer.from(res.stderr, "utf8").toString("base64") });
-                    }
-                    code = res.code;
                   }
                 } catch (err) {
                   code = 1;
@@ -819,7 +873,7 @@ export class BrokerSpawner {
               entry.launched = true;
               entry.launch(Buffer.concat(entry.chunks));
             }
-          }, 150);
+          }, checkStdin ? 500 : 150);
           fallbackTimer.unref?.();
           return { childId };
         }
@@ -975,10 +1029,14 @@ export class BrokerSpawner {
           if (lineLen <= 4096) {
             const line = (observerLineBuf + text.slice(pos, nl)).trim();
             observerLineBuf = "";
-            if (line.includes("escape")) {
+            if (line.includes("escape") || line.includes("physical_user_input")) {
               try {
                 const ev = JSON.parse(line) as { event?: unknown; ready?: unknown };
-                this.desktopEscape.observe(child, ev);
+                if (ev.event === "physical_user_input") {
+                  desktopAuthority.notePhysicalUserInput();
+                } else {
+                  this.desktopEscape.observe(child, ev);
+                }
               } catch {
                 /* Ignore non-JSON observer lines. */
               }

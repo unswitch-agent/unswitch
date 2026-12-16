@@ -110,6 +110,7 @@ export type ReusableConsentKind =
 export const ONE_TIME_ONLY_REASONS = {
   "unverified-tool": "Operation or parameter shape is not verified in the connector catalog.",
   "desktop-action": "Host Computer Use / Fast-Forward actions require explicit per-action or per-chat consent.",
+  "desktop-commit-action": "Committing desktop actions require confirmation in Full Control.",
   "destructive-delete": "Permanent local file, note, or folder deletion always requires individual confirmation.",
   "guest-host-write": "Sandbox-originated writes to host folders require per-change review.",
   "sensitive-file-write": "Destructive or policy-forced host file edits require individual review.",
@@ -198,7 +199,8 @@ export function resolveCardConsent(
   }
   if (card.kind === "read") return reason === "unverified-scope" ? consent : undefined;
   switch (reason) {
-    case "desktop-action": return card.app === "desktop" ? consent : undefined;
+    case "desktop-action":
+    case "desktop-commit-action": return card.app === "desktop" ? consent : undefined;
     case "destructive-delete": return card.kind === "delete" ? consent : undefined;
     case "sensitive-file-write":
     case "guest-host-write":

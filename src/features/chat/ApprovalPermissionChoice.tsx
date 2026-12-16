@@ -54,6 +54,13 @@ export function ApprovalPermissionChoice({ part, label, value, onChange, disable
       </div>
     );
   }
+  if (part.app === "desktop" && part.desktopSession && !part.scheduled) {
+    return (
+      <Checkbox checked={typeof value === "object" && !!value.desktopSession} disabled={disabled} onChange={desktopSession => onChange({ desktopSession })}>
+        <span className="min-w-0 [overflow-wrap:anywhere]">{t("desktop.session.autoApprove", { app: part.desktopSession.app })}<span className="block text-xs text-ink-2">{t("desktop.session.hint")}</span></span>
+      </Checkbox>
+    );
+  }
   if (!offer) return null;
   if (offer.kind === "model-disclosure") return null;
   if (offer.kind === "sensitive") {

@@ -592,7 +592,7 @@ describe("agent-desktop parser and accessibility tree redaction", () => {
 });
 
 describe("Computer Use & Fast-Forward plugin registration, policy gating, and settings routes", () => {
-  it("registers as opt-in with independent toggles, 10 valid desktop_* tools, and strict policy gating", async () => {
+  it("registers as opt-in with independent toggles, 11 valid desktop_* tools, and strict policy gating", async () => {
     const { Hono } = await import("hono");
     const { registerBuiltInPlugins } = await import("../plugins/index.ts");
     const { buildDesktopTools, fastForwardPlugin, judgeDesktopAction } = await import("../plugins/fastforward/server.ts");
@@ -662,13 +662,14 @@ describe("Computer Use & Fast-Forward plugin registration, policy gating, and se
     );
     assert.equal(everyReview.outcome, "ask");
 
-    // 3. All 10 desktop_* tools exist when computerUseEnabled=true and pass pi-ai argument validation.
+    // 3. All 11 desktop_* tools exist when computerUseEnabled=true and pass pi-ai argument validation.
     const sessions = new DesktopSessionManager();
     const tools = buildDesktopTools(ctx, sessions);
-    assert.equal(tools.length, 10);
+    assert.equal(tools.length, 11);
     assert.deepEqual(
       tools.map((t) => t.name).sort(),
       [
+        "desktop_act_batch",
         "desktop_click",
         "desktop_find",
         "desktop_list_windows",
@@ -708,6 +709,16 @@ describe("Computer Use & Fast-Forward plugin registration, policy gating, and se
     validateToolArguments(
       { name: screenshotTool.name, description: screenshotTool.description, parameters: screenshotTool.parameters },
       { type: "toolCall", id: "tc_5", name: screenshotTool.name, arguments: { window_id: "w1" } },
+    );
+    const batchTool = tools.find((t) => t.name === "desktop_act_batch")!;
+    validateToolArguments(
+      { name: batchTool.name, description: batchTool.description, parameters: batchTool.parameters },
+      {
+        type: "toolCall",
+        id: "tc_6",
+        name: batchTool.name,
+        arguments: { window_id: "w1", actions: [{ action: "click", x: 0.2, y: 0.3, modifiers: ["cmd"] }] },
+      },
     );
 
     // Seed session refs to test review() guards directly.

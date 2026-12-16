@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { signedCheckout, signManifest } from "./helpers/release-signing.mjs";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   buildBrowserLaunchSpec,
   openBrowserWindow,
@@ -17,10 +19,12 @@ import {
 import { buildIcoFromPngs, generateIcoFile } from "../cli/ico.mjs";
 import {
   binDir,
+  controlSocketPath,
   dataDir,
   installHome,
   launcherPrefsPath,
   logFilePath,
+  portFilePath,
 } from "../cli/paths.mjs";
 import {
   callLauncherCheck,
@@ -59,6 +63,44 @@ function fixtureNode(bin) {
 if [ "$1" = --version ]; then echo "v${version}"; exit 0; fi
 exec ${node} "$@"
 `, { mode: 0o755 });
+}
+
+// Minimal server with the same authenticated readiness handshake as the installed broker.
+function writeFixtureRuntime(file, { version = "0.3.0", filesReady = true, reportReady = true } = {}) {
+  fs.writeFileSync(file, `import { createHmac, randomBytes } from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+const secret = fs.readFileSync(0, "utf8").trim().split(/\\r?\\n/)[0];
+console.log("private-runtime-stdout", secret);
+console.error("private-runtime-stderr", secret);
+const port = Number(process.env.UNSWITCH_PORT);
+const srv = http.createServer((req, res) => {
+  if (req.method !== "POST" || req.url !== "/internal/launcher-pair") { res.writeHead(404); res.end(); return; }
+  let body = "";
+  req.on("data", c => body += c);
+  req.on("end", () => {
+    const { nonce, proof, mint } = JSON.parse(body);
+    const prefix = mint === false ? "check" : "pair";
+    const expected = createHmac("sha256", secret).update(prefix + ":" + nonce).digest("hex");
+    if (proof !== expected) { res.writeHead(401); res.end(JSON.stringify({ ok: false })); return; }
+    if (mint === false) {
+      const dir = path.join(process.env.UNSWITCH_DATA_DIR, "broker-private");
+      const record = { pid: process.pid, port, version: ${JSON.stringify(version)}, filesReady: ${filesReady} };
+      if (${reportReady}) fs.writeFileSync(path.join(dir, "runtime-ready.json"), JSON.stringify(record), { mode: 0o600 });
+      fs.writeFileSync(path.join(dir, "fixture-cwd"), process.cwd());
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, proof: createHmac("sha256", secret).update("ok:" + nonce).digest("hex") }));
+      return;
+    }
+    const token = randomBytes(32).toString("hex");
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ ok: true, token, proof: createHmac("sha256", secret).update("reply:" + nonce + ":" + token).digest("hex") }));
+  });
+});
+srv.listen(port, "127.0.0.1");
+process.on("SIGTERM", () => srv.close(() => process.exit(0)));
+`);
 }
 
 describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
@@ -210,38 +252,7 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
     assert.equal(verifyLauncherReplyProof({ secret: "sec", nonce: "nonce1", mint: false, replyProof: "0".repeat(64) }), null);
 
     const fixtureScript = path.join(dir, "fixture-boot.mjs");
-    fs.writeFileSync(
-      fixtureScript,
-      `import { createHmac, randomBytes } from "node:crypto";
-import fs from "node:fs";
-import http from "node:http";
-const secret = fs.readFileSync(0, "utf8").trim().split(/\\r?\\n/)[0];
-console.log("private-runtime-stdout", secret);
-console.error("private-runtime-stderr", secret);
-const port = Number(process.env.UNSWITCH_PORT);
-const srv = http.createServer((req, res) => {
-  if (req.method !== "POST" || req.url !== "/internal/launcher-pair") { res.writeHead(404); res.end(); return; }
-  let body = "";
-  req.on("data", c => body += c);
-  req.on("end", () => {
-    const { nonce, proof, mint } = JSON.parse(body);
-    const prefix = mint === false ? "check" : "pair";
-    const expected = createHmac("sha256", secret).update(prefix + ":" + nonce).digest("hex");
-    if (proof !== expected) { res.writeHead(401); res.end(JSON.stringify({ ok: false })); return; }
-    if (mint === false) {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ ok: true, proof: createHmac("sha256", secret).update("ok:" + nonce).digest("hex") }));
-      return;
-    }
-    const token = randomBytes(32).toString("hex");
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ ok: true, token, proof: createHmac("sha256", secret).update("reply:" + nonce + ":" + token).digest("hex") }));
-  });
-});
-srv.listen(port, "127.0.0.1");
-process.on("SIGTERM", () => srv.close(() => process.exit(0)));
-`,
-    );
+    writeFixtureRuntime(fixtureScript);
 
     const openedUrls = [];
     sup = await runSupervisor({
@@ -1019,11 +1030,14 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     }
   });
 
-  it("installs directly from a local repository clone (--local-repo) on Unix without invoking git, excludes dev state, and reuses prebuilt helpers", () => {
+  it("installs directly from a local repository clone (--local-repo) on Unix without invoking git, excludes dev state, and restarts a running supervisor", async () => {
     if (process.platform !== "darwin" && process.platform !== "linux") return;
     const plat = process.platform;
     const arch = process.arch;
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-local-repo-"));
+    // Keep the Unix socket below the macOS path limit, even with a long TMPDIR.
+    const tmp = fs.mkdtempSync(path.join(fs.realpathSync("/tmp"), "unswitch-local-repo-"));
+    const profile = path.join(tmp, "data");
+    const socket = controlSocketPath(profile);
     try {
       const localRepo = path.join(tmp, "local repo checkout");
       const homeDir = path.join(tmp, "home dir");
@@ -1055,8 +1069,10 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
         fs.mkdirSync(path.join(localRepo, rel), { recursive: true });
       }
       fs.writeFileSync(path.join(localRepo, "package.json"), JSON.stringify({ name: "unswitch", version: "0.3.0" }));
-      fs.writeFileSync(path.join(localRepo, "cli/unswitch.mjs"), "// local repo cli v1\n");
-      fs.copyFileSync(path.join(REPO_ROOT, "shared/release-policy.mjs"), path.join(localRepo, "shared/release-policy.mjs"));
+      for (const dir of ["cli", "shared"]) {
+        fs.cpSync(path.join(REPO_ROOT, dir), path.join(localRepo, dir), { recursive: true });
+      }
+      writeFixtureRuntime(path.join(localRepo, "server/boot.mjs"));
       fs.writeFileSync(path.join(localRepo, "dist/index.html"), "<html>v1</html>\n");
       fs.writeFileSync(path.join(localRepo, ".env.example"), "# sample\n");
       fs.copyFileSync(path.join(REPO_ROOT, "public/logo-symbol.png"), path.join(localRepo, "public/logo-symbol.png"));
@@ -1099,6 +1115,11 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
         const qemuBuildSh = path.join(localRepo, "packaging/qemu/build.sh");
         fs.writeFileSync(qemuBuildSh, '#!/bin/sh\necho "must not rebuild prebuilt qemu" >&2\nexit 98\n');
         fs.chmodSync(qemuBuildSh, 0o755);
+      } else {
+        // Imported by the CLI updater even when this platform needs no QEMU bundle.
+        for (const file of ["server/guest/verify-qemu.mjs", "server/guest/build-inputs.mjs"]) {
+          fs.copyFileSync(path.join(REPO_ROOT, file), path.join(localRepo, file));
+        }
       }
 
       // Sensitive/dev-only files that must never be copied into the installed release
@@ -1108,17 +1129,23 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       fs.writeFileSync(path.join(localRepo, "node_modules/ignored.txt"), "skip");
 
       const shEnv = {
-        ...process.env,
         HOME: homeDir,
         PATH: `${poisonBin}:${path.dirname(process.execPath)}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+        UNSWITCH_DATA_DIR: profile,
+        UNSWITCH_LOG_DIR: path.join(tmp, "logs"),
+        UNSWITCH_SYSTEM_APPS_DIR: path.join(tmp, "apps"),
+        UNSWITCH_PORT: String(21000 + process.pid % 1000),
         UNSWITCH_SKIP_AGENT_DESKTOP: "1",
       };
-
-      execFileSync(
+      const install = (...flags) => execFileSync(
         "sh",
-        [path.join(REPO_ROOT, "install.sh"), "--no-icon", "--dir", instRoot, "--local-repo", localRepo],
-        { env: shEnv },
+        [path.join(REPO_ROOT, "install.sh"), "--no-icon", ...flags, "--dir", instRoot, "--local-repo", localRepo],
+        { env: shEnv, stdio: "pipe", timeout: 30_000 },
       );
+
+      install();
+      assert.equal(fs.existsSync(portFilePath(profile)), false);
+      assert.equal(fs.existsSync(socket), false);
 
       const curLink = path.join(instRoot, "current");
       assert.equal(fs.realpathSync(curLink), fs.realpathSync(path.join(instRoot, "releases/0.3.0")));
@@ -1150,19 +1177,70 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       assert.equal(fs.existsSync(path.join(curLink, "server/local-llm/build/cmake")), false);
 
       const cliShim = path.join(homeDir, ".local/bin/unswitch");
+      const cliEnv = { ...shEnv, UNSWITCH_HOME: instRoot };
+      const statusText = () => execFileSync(cliShim, ["status"], { env: cliEnv, encoding: "utf8" });
       assert.equal(fs.existsSync(cliShim), true);
       assert.ok((fs.statSync(cliShim).mode & 0o111) !== 0, "CLI shim must be executable");
       const installShSource = fs.readFileSync(path.join(REPO_ROOT, "install.sh"), "utf8");
       assert.match(installShSource, /Uninstall:\s+unswitch uninstall/);
 
-      // Modifying the local repo and re-running (even with --from-source) atomically publishes updated content
-      fs.writeFileSync(path.join(localRepo, "cli/unswitch.mjs"), "// local repo cli v2\n");
-      execFileSync(
-        "sh",
-        [path.join(REPO_ROOT, "install.sh"), "--no-icon", "--from-source", "--dir", instRoot, "--local-repo", localRepo],
-        { env: shEnv },
-      );
-      assert.equal(fs.readFileSync(path.join(instRoot, "current/cli/unswitch.mjs"), "utf8"), "// local repo cli v2\n");
+      const dir = path.join(profile, "broker-private");
+      const running = async () => {
+        const status = await sendControlCommand(socket, { cmd: "status" });
+        assert.equal(status.state, "running");
+        const marker = path.join(dir, "runtime-ready.json");
+        assert.equal(fs.statSync(marker).mode & 0o777, 0o600);
+        assert.deepEqual(JSON.parse(fs.readFileSync(marker, "utf8")), {
+          pid: status.pid, port: status.port, version: "0.3.0", filesReady: true,
+        });
+        assert.equal(fs.readFileSync(path.join(dir, "fixture-cwd"), "utf8"), fs.realpathSync(curLink));
+        return status.pid;
+      };
+
+      // A stopped installation must stay stopped through an upgrade.
+      install();
+      assert.equal(fs.existsSync(portFilePath(profile)), false);
+      assert.equal(fs.existsSync(socket), false);
+
+      // A stale PID may point to a different process, even one running in this release directory.
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const other = spawn(process.execPath, ["--disable-sigusr1", "-e", "process.stdin.resume()"], {
+        cwd: curLink, env: shEnv, detached: true, stdio: ["pipe", "ignore", "ignore"],
+      });
+      const exited = once(other, "exit");
+      try {
+        fs.writeFileSync(portFilePath(profile), `${shEnv.UNSWITCH_PORT} ${other.pid}\n`, { mode: 0o600 });
+        install();
+        assert.equal(process.kill(other.pid, 0), true);
+        assert.equal(fs.existsSync(socket), false);
+      } finally {
+        other.stdin.end();
+        await exited;
+        fs.rmSync(portFilePath(profile), { force: true });
+      }
+
+      // Use the real CLI supervisor even on macOS. Never open an installed application or browser.
+      execFileSync(cliShim, ["_supervise", "--background"], { env: cliEnv, timeout: 30_000 });
+      const firstPid = await running();
+      const firstRelease = fs.realpathSync(curLink);
+      fs.writeFileSync(path.join(localRepo, "dist/index.html"), "<html>v2</html>\n");
+      install("--from-source");
+      assert.notEqual(fs.realpathSync(curLink), firstRelease, "same-version update must publish a fresh directory");
+      assert.equal(fs.readFileSync(path.join(curLink, "dist/index.html"), "utf8"), "<html>v2</html>\n");
+      assert.notEqual(await running(), firstPid, "the old broker and its file workers must be replaced");
+      assert.throws(() => process.kill(firstPid, 0), { code: "ESRCH" });
+      assert.match(statusText(), /Installed build verified, file worker ready/);
+
+      // A successful launcher handshake alone cannot prove this release and worker are ready.
+      writeFixtureRuntime(path.join(localRepo, "server/boot.mjs"), { reportReady: false });
+      assert.throws(() => install(), /startup is unverified/i);
+      assert.equal(fs.existsSync(path.join(dir, "runtime-ready.json")), false, "old readiness must be cleared");
+      writeFixtureRuntime(path.join(localRepo, "server/boot.mjs"), { version: "0.2.0" });
+      assert.throws(() => install(), /does not match the installed release/i);
+      assert.match(statusText(), /does not match the installed release/);
+      writeFixtureRuntime(path.join(localRepo, "server/boot.mjs"), { filesReady: false });
+      assert.throws(() => install(), /file worker/i);
+      assert.match(statusText(), /file worker failed/);
 
       // Error handling cases fail non-zero
       assert.throws(() =>
@@ -1183,6 +1261,11 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
         execFileSync("sh", [path.join(REPO_ROOT, "install.sh"), "--no-icon", "--dir", path.join(localRepo, "nested-install"), "--local-repo", localRepo], { env: shEnv, stdio: "pipe" }),
       );
     } finally {
+      if (fs.existsSync(socket)) await sendControlCommand(socket, { cmd: "stop" });
+      // The supervisor acknowledges stop before its worker group has exited.
+      const deadline = Date.now() + 10_000;
+      while (fs.existsSync(portFilePath(profile)) && Date.now() < deadline) await delay(25);
+      assert.equal(fs.existsSync(portFilePath(profile)), false, "fixture broker did not stop");
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });

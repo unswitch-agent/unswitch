@@ -6,7 +6,8 @@ import { Hono } from "hono";
 import { THINKING_EFFORTS, WEB_PERMISSION_KINDS, type Chat, type DecisionBody, type SendMessageBody } from "../../shared/types.ts";
 import { notifyPluginsChatDeleted } from "../core/plugins.ts";
 import { knownModel } from "../core/providers.ts";
-import { reserveDecision, retry, sendMessage, stopRun } from "../engine/run.ts";
+import { redirectRun, reserveDecision, retry, sendMessage, stopRun } from "../engine/run.ts";
+import { setVoiceDesktopHold } from "../desktop/voice-hold.ts";
 import { deleteArchivedChat } from "../engine/context-archive.ts";
 import { forgetTodayChat } from "../today/store.ts";
 import { draftScheduleFromChat, ScheduleDraftError } from "../schedules/draft.ts";
@@ -166,7 +167,35 @@ chatRoutes.post("/chats/:id/retry", (c) => {
   return c.json({ ok: true }, 202);
 });
 
-chatRoutes.post("/chats/:id/stop", (c) => c.json({ ok: stopRun(c.req.param("id")) }));
+chatRoutes.post("/chats/:id/stop", (c) => {
+  const id = c.req.param("id");
+  void setVoiceDesktopHold(id, false, { cancelActive: true });
+  return c.json({ ok: stopRun(id) });
+});
+
+chatRoutes.post("/chats/:id/voice-hold", async (c) => {
+  const raw = await parseJsonObject(c);
+  if (!raw || typeof raw.held !== "boolean") {
+    return c.json({ error: "Expected a JSON body with boolean `held`." }, 400);
+  }
+  const id = c.req.param("id");
+  const state = user(uid);
+  if (!findChat(state, id)) return c.json({ error: "That chat no longer exists." }, 404);
+  const res = await setVoiceDesktopHold(id, raw.held, { cancelActive: raw.cancelActive === true });
+  return c.json({ ok: true, held: res.held });
+});
+
+chatRoutes.post("/chats/:id/voice-redirect", async (c) => {
+  const raw = await parseJsonObject(c);
+  if (!raw || typeof raw.text !== "string") {
+    return c.json({ error: "Expected a JSON body with string `text`." }, 400);
+  }
+  const result = await redirectRun(uid, c.req.param("id"), raw.text, {
+    viaVoice: raw.viaVoice === true,
+  });
+  if (!result.ok) return c.json({ error: result.error }, result.status as 400);
+  return c.json({ ok: true, mode: result.mode, completedSteps: result.completedSteps }, 202);
+});
 
 chatRoutes.post("/chats/:id/schedule-draft", async (c) => {
   try {
@@ -216,6 +245,7 @@ chatRoutes.post("/chats/:id/decisions", async (c) => {
   const displayedHash = typeof raw.displayedHash === "string" && /^[a-f0-9]{64}$/i.test(raw.displayedHash) ? raw.displayedHash.toLowerCase() : undefined;
   const browserSession = browserSessionChoice(raw.browserSession);
   if ((raw.browserChatTyping !== undefined && (raw.browserChatTyping !== true || via !== "click" || decision !== "approve")) ||
+      (raw.desktopSession !== undefined && (raw.desktopSession !== true || via !== "click" || decision !== "approve")) ||
       (raw.browserSession !== undefined && (!browserSession || via !== "click" || decision !== "approve")) ||
       (raw.rememberBrowserResources !== undefined && (raw.rememberBrowserResources !== true || !browserSession?.resources))) {
     await discardSignedBrokerAction(c);
@@ -223,6 +253,7 @@ chatRoutes.post("/chats/:id/decisions", async (c) => {
   }
   const body: DecisionBody = {
     ...(raw.browserChatTyping === true ? { browserChatTyping: true } : {}),
+    ...(raw.desktopSession === true ? { desktopSession: true } : {}),
     ...(browserSession ? { browserSession } : {}),
     ...(raw.rememberBrowserResources === true ? { rememberBrowserResources: true } : {}),
     ...(webPermissionKind ? { webPermissionKind } : {}),

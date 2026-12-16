@@ -1,3 +1,4 @@
+import type { DesktopBatchAction, DesktopBatchResult } from "../../../server/broker/desktop-batch.ts";
 import { isDesktopScope } from "../../../server/broker/desktop-state.ts";
 import { brandCopy, envName } from "../../../shared/brand.ts";
 import { defaultAgentDesktopInstallCommand, detectHostPlatform } from "../../../shared/host-platform.ts";
@@ -18,6 +19,14 @@ export async function beginDesktopScope(chatId: string, signal?: AbortSignal, ob
 
 export async function eraseDesktopState(params: { scope?: string; chatKey?: string } = {}) {
   await getBrokerClient().call("agentDesktop.erase", params);
+}
+
+export async function runDesktopBatch(
+  params: { scope: string; windowId: string; app?: string; actions: DesktopBatchAction[] },
+  signal?: AbortSignal,
+): Promise<DesktopBatchResult> {
+  if (!isDesktopScope(params.scope)) throw new Error("Invalid desktop session.");
+  return getBrokerClient().call<DesktopBatchResult>("agentDesktop.actBatch", params, { signal });
 }
 
 export async function captureWinWindow(opts: WinCaptureWindowOptions): Promise<WinCaptureWindowResult> {
@@ -64,7 +73,7 @@ export function locateAgentDesktop(): string | null {
 export function runADCommand(
   _binary: string,
   args: string[],
-  opts: { scope?: string; sessionId?: string; stdinText?: string; timeoutMs?: number; signal?: AbortSignal } = {},
+  opts: { scope?: string; sessionId?: string; commitToken?: string; allowSessionCommit?: boolean; stdinText?: string; timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<ADResult> {
   const timeoutMs = opts.timeoutMs ?? 12_000;
   return new Promise((resolve, reject) => {
@@ -185,7 +194,17 @@ export function runADCommand(
     };
 
     void getBrokerClient()
-      .spawnSandboxed({ kind: "computer-use", args, desktopScope: opts.scope, ...(sessionEnv ? { env: sessionEnv } : {}) }, opts.signal)
+      .spawnSandboxed(
+        {
+          kind: "computer-use",
+          args,
+          desktopScope: opts.scope,
+          ...(opts.commitToken ? { commitToken: opts.commitToken } : {}),
+          ...(opts.allowSessionCommit ? { allowSessionCommit: true } : {}),
+          ...(sessionEnv ? { env: sessionEnv } : {}),
+        },
+        opts.signal,
+      )
       .then(attach, (err) => {
         finish(() =>
           resolve({

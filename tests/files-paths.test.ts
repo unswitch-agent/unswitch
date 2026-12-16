@@ -1212,21 +1212,34 @@ it("updates an Obsidian table when another section links to a local PDF in angle
   }, { provider: "test", id: "fixture", name: "Fixture" }, [...FILE_TOOLS, ...buildNotesTools(uid)]);
   t.after(() => session.stop());
 
-  const file = path.join(root, "Plan.md");
-  const header = "| Project | Fee | Hours |\n| --- | ---: | ---: |\n| Alpha | US$100/mês | 1h |\n";
-  const source = "\n\n## Sources\n[source](<Local%20Docs/Year%202025/reports/example%20%28final%29.pdf>)\n";
-  const total = "| **TOTAL** | US$100/mês | 1h |";
-  const revised = "| **Beta — Phase 2** | **US$200/mês** | Até 2h |\n| **TOTAL** | US$300/mês | 3h |";
-  fs.writeFileSync(file, header + total + source);
-  const edit = await session.callTool("update-table", "files_edit", {
-    path: file, edits: [{ old_text: total, new_text: revised }],
-  });
-  assert.equal(edit.isError, false, edit.text);
-  assert.equal(fs.readFileSync(file, "utf8"), header + revised + source);
+  const header = "| Project | Fee | Hours | Status |\n| --- | ---: | ---: | --- |";
+  const first = "| Alpha | US$100/mês | 1h | Active |";
+  const total = "| **TOTAL** | US$100/mês | 1h | |";
+  const pending = "| Beta — Phase 2 | US$200/mês | Até 2h | Pending |";
+  const other = "| Gamma | US$150/mês | 2h | Pending |";
+  const added = "| **Beta — Phase 2** | **US$200/mês** | **Até 2h** | Active |";
+  const revised = "| **TOTAL** | **US$300/mês** | **3h** | |";
+  const original = ["## Active", header, first, total, "", "## Pending", header, pending, other].join("\n");
+  const updated = ["## Active", header, first, added, revised, "", "## Pending", header, other].join("\n");
+  const source = "\n\n## Sources\nSee [R01](<Local%20Docs/Year%202025/reports/01.02.03_Example%20-%20%5Bdraft%5D.docx.pdf>) — pp. 1–2.\n";
+  const edits = [
+    { old_text: first, new_text: first + "\n" + added },
+    { old_text: total, new_text: revised },
+    { old_text: pending + "\n", new_text: "" },
+  ];
+  // The old worker saved the control but refused the same edits with the untouched citation.
+  for (const [name, suffix] of [["Control.md", ""], ["Plan.md", source]]) {
+    const target = path.join(root, name);
+    fs.writeFileSync(target, original + suffix);
+    const edit = await session.callTool("update-" + name, "files_edit", { path: target, edits });
+    assert.equal(edit.isError, false, name + " " + edit.text);
+    assert.equal(fs.readFileSync(target, "utf8"), updated + suffix);
+  }
 
+  const file = path.join(root, "Plan.md");
   const append = await session.callTool("append-note", "notes_write", { path: "Plan.md", mode: "append", content: "Reviewed." });
   assert.equal(append.isError, false, append.text);
-  const expected = header + revised + source + "\nReviewed.";
+  const expected = updated + source + "\nReviewed.";
   assert.equal(fs.readFileSync(file, "utf8"), expected);
   const unsafe = await session.callTool("embed-remote", "files_edit", {
     path: file, edits: [{ old_text: "Reviewed.", new_text: "![pixel](<https://example.test/pixel.png>)" }],
@@ -1234,6 +1247,11 @@ it("updates an Obsidian table when another section links to a local PDF in angle
   assert.equal(unsafe.isError, true);
   assert.match(unsafe.text, /Do not retry/);
   assert.equal(fs.readFileSync(file, "utf8"), expected);
+
+  resetFileHelper();
+  const reopened = await session.callTool("reopen-plan", "notes_read", { path: "Plan.md" });
+  assert.equal(reopened.isError, false, reopened.text);
+  assert.ok(reopened.text.includes(expected), "A fresh Notes worker must read the saved table and original citation");
 });
 
 it("distinguishes angle-bracketed local Markdown destinations from HTML and unsafe references", async (t) => {

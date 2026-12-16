@@ -14,9 +14,9 @@ import type { EncryptedVaultStore } from "../store/credentials.ts";
 import { BrowserCookieSession, browserCookieSites, clearBrowserCookies } from "./browser-cookies.ts";
 import { BrowserPermissions } from "./browser-permissions.ts";
 import {
-  beginBrowserNavigation, clearResourceNotices, noteBlockedOrigin, requestBrowserFrame, subscribeToFrames,
+  beginBrowserNavigation, clearResourceNotices, executePointerAction, noteBlockedOrigin, pauseBrowserScope, requestBrowserFrame, resumeAgentScope, subscribeToFrames,
   initialBrowserMetrics, sendGuestCommand, revokeBrowserScope, uploadCommand, handleGuestFrame,
-  snapshotCommand, snapshotResult, type BrowserSnapshotAction, type BrowserUpload,
+  snapshotCommand, snapshotResult, type BrowserPointerAction, type BrowserSnapshotAction, type BrowserUpload,
 } from "./browser-actions.ts";
 import { browserAddress, type BrowserNavigation, type BrowserSessionGrant } from "../../shared/browser-navigation.ts";
 import { browserEgressPoolStats, dispatchBrowser } from "../egress/dispatch.ts";
@@ -161,16 +161,7 @@ export class BrowserAuthority {
   }
 
   private pauseScope(scope: ActiveScope, reason: BrowserPauseReason) {
-    if (scope.stopped || (scope.mode === "paused" && scope.pauseReason === reason)) return;
-    if (scope.mode !== "paused") scope.resumeTakeover = scope.mode === "takeover";
-    scope.mode = "paused";
-    scope.pauseReason = reason;
-    scope.modeEpoch++;
-    scope.permissions.resetRequests();
-    scope.refs.clear();
-    scope.latestFrame = null;
-    scope.agentAbort?.abort();
-    this.broadcastState(scope);
+    pauseBrowserScope(scope, reason, () => this.broadcastState(scope));
   }
 
   private recordBlockedOrigin(scope: ActiveScope, origin: string, reason: string, hardDenied: boolean, destination?: string) {
@@ -182,13 +173,15 @@ export class BrowserAuthority {
     if (scope.stopped || scope.closing || scope.abort.signal.aborted) {
       throw new Error("Hosted browser session is closed.");
     }
-    const now = Date.now();
     if (scope.mode === "paused") throw new Error("Hosted browser is paused.");
-    if (!scope.supervisorVisible || now > scope.presenceExpiresAt) {
-      this.pauseScope(scope, !scope.supervisorVisible ? "visibility-lost" : "presence-expired");
-      throw new Error("Supervisor presence expired; hosted browser paused.");
+    if (scope.mode === "takeover") {
+      if (!scope.supervisorVisible || Date.now() > scope.presenceExpiresAt) {
+        this.pauseScope(scope, !scope.supervisorVisible ? "visibility-lost" : "presence-expired");
+        throw new Error("Supervisor presence expired; hosted browser paused.");
+      }
+      return;
     }
-    if (!scope.turnActive && scope.mode !== "takeover") {
+    if (!scope.turnActive) {
       throw new Error("No active browser turn or supervision takeover authorizes network traffic.");
     }
   }
@@ -284,10 +277,13 @@ export class BrowserAuthority {
         this.active.permissions.grant(this.active.scopeId, origin, params.grant);
         this.allowOrigin(this.active, origin);
         this.active.blockedOrigins.delete(origin);
-        this.active.turnActive = true;
-        this.active.lastActivityAt = Date.now();
-        this.broadcastState(this.active);
-        return snapshotOfScope(this.active);
+        const scope = this.active;
+        scope.turnActive = true;
+        scope.lastActivityAt = Date.now();
+        if (!resumeAgentScope(scope, this.presenceTtlMs, () => this.broadcastState(scope), scope.lastActivityAt)) {
+          this.broadcastState(scope);
+        }
+        return snapshotOfScope(scope);
       }
       throw new Error("Another hosted browser session is already active. Stop it before starting a new one.");
     }
@@ -428,10 +424,10 @@ export class BrowserAuthority {
       return;
     }
     void this.saveCookies(scope);
-    if (scope.mode !== "paused") {
+    if (scope.mode === "takeover") {
       if (!scope.supervisorVisible) this.pauseScope(scope, "visibility-lost");
       else if (now > scope.presenceExpiresAt) this.pauseScope(scope, "presence-expired");
-      else if (scope.frameSeq > scope.lastAckedFrameSeq + 15 && now - scope.lastAckedAt > BROWSER_STALE_FRAME_MS) {
+      else if (scope.subscribers.size > 0 && scope.frameSeq > scope.lastAckedFrameSeq + 15 && now - scope.lastAckedAt > BROWSER_STALE_FRAME_MS) {
         this.pauseScope(scope, "stale-frames");
       }
     }
@@ -458,8 +454,12 @@ export class BrowserAuthority {
       scope.lastAckedFrameSeq = params.lastFrameSeq as number;
       scope.lastAckedAt = now;
     }
-    if (scope.supervisorVisible) scope.presenceExpiresAt = now + this.presenceTtlMs;
-    else this.pauseScope(scope, "visibility-lost");
+    if (scope.supervisorVisible) {
+      scope.presenceExpiresAt = now + this.presenceTtlMs;
+      resumeAgentScope(scope, this.presenceTtlMs, () => this.broadcastState(scope), now);
+    } else if (scope.mode === "takeover") {
+      this.pauseScope(scope, "visibility-lost");
+    }
     if (params.requestFrame) requestBrowserFrame(scope);
     return snapshotOfScope(scope);
   }
@@ -526,6 +526,7 @@ export class BrowserAuthority {
       scope.presenceExpiresAt = Date.now() + this.presenceTtlMs;
       scope.mode = "agent";
       scope.pauseReason = null;
+      scope.resumeTakeover = false;
     }
     this.broadcastState(scope);
     if (prev === "takeover") void this.saveCookies(scope);
@@ -647,6 +648,7 @@ export class BrowserAuthority {
       | { op: "navigate"; direction: "back" | "forward" | "reload" }
       | BrowserSnapshotAction
       | { op: "click"; ref: string; origin?: string; docEpoch?: number }
+      | BrowserPointerAction
       | ({ op: "upload" } & BrowserUpload)
       | { op: "type"; ref: string; text: string; clear?: boolean; pressEnter?: boolean; origin?: string; docEpoch?: number }
       | { op: "select"; ref: string; values: string[] }
@@ -655,11 +657,14 @@ export class BrowserAuthority {
     signal?: AbortSignal;
   }): Promise<Record<string, unknown>> {
     const scope = this.assertScope(params.scopeId);
+    resumeAgentScope(scope, this.presenceTtlMs, () => this.broadcastState(scope));
     if (scope.mode !== "agent") {
       throw new Error(
         scope.mode === "takeover"
           ? "The user is currently controlling the browser. Wait until control is handed back."
-          : `Hosted browser is paused (${scope.pauseReason ?? "inactive"}).`,
+          : scope.resumeTakeover
+            ? "The user was controlling the browser when it paused. Wait until they resume and hand control back."
+            : `Hosted browser is paused (${scope.pauseReason ?? "inactive"}).`,
       );
     }
     if (scope.inFlightAgent) throw new Error("Another browser action is already running.");
@@ -670,10 +675,10 @@ export class BrowserAuthority {
     scope.lastActivityAt = Date.now();
     scope.turnActive = true;
 
-    if (!["open", "navigate", "snapshot", "click", "type", "upload", "select", "press", "scroll"].includes(action.op)) {
+    if (!["open", "navigate", "snapshot", "click", "pointer", "type", "upload", "select", "press", "scroll"].includes(action.op)) {
       throw new Error("Unknown browser action.");
     }
-    if (action.op === "upload" || ("origin" in action && action.origin)) {
+    if (action.op === "upload" || action.op === "pointer" || ("origin" in action && action.origin)) {
       if (action.origin !== normalizeOrigin(scope.currentUrl) || scope.docEpoch !== action.docEpoch) throw new Error("The page changed before this action.");
       this.assertLiveSendGrant(scope, new URL(scope.currentUrl), "GET");
     }
@@ -699,7 +704,7 @@ export class BrowserAuthority {
     }
     if (params.grant) {
       const origin = normalizeOrigin(scope.currentUrl);
-      if (params.grant.choice.resources || !["click", "type", "press"].includes(action.op) || !scope.approvedOrigins.has(origin)) throw new Error("Page changed.");
+      if (params.grant.choice.resources || !["click", "pointer", "type", "press"].includes(action.op) || !scope.approvedOrigins.has(origin)) throw new Error("Page changed.");
       scope.permissions.grant(scope.scopeId, origin, params.grant);
       this.broadcastState(scope);
     }
@@ -715,15 +720,12 @@ export class BrowserAuthority {
     const expectedDocEpoch = scope.docEpoch;
 
     const work = (async () => {
-      const payload = action.op === "upload" ? uploadCommand(scope, action) :
-        action.op === "click" || action.op === "type" || action.op === "select" || action.op === "press"
-          ? { ...action, expectedDocEpoch }
-          : history ?? action;
-      const result = await sendGuestCommand<Record<string, unknown>>(scope, payload, {
-        timeoutMs: 30_000,
-        isAgent: true,
-        signal: combinedSignal,
-      });
+      const result = action.op === "pointer"
+        ? await executePointerAction(scope, action, expectedDocEpoch, combinedSignal)
+        : await sendGuestCommand<Record<string, unknown>>(scope, action.op === "upload" ? uploadCommand(scope, action) :
+            action.op === "click" || action.op === "type" || action.op === "select" || action.op === "press"
+              ? { ...action, expectedDocEpoch }
+              : history ?? action, { timeoutMs: 30_000, isAgent: true, signal: combinedSignal });
       applyPageResult(scope, result);
       if (action.op === "snapshot") return snapshotResult(scope, action, result);
       this.broadcastState(scope);
@@ -749,8 +751,11 @@ export class BrowserAuthority {
     this.assertController(scope, params.controllerSessionId);
     scope.supervisorVisible = true;
     scope.presenceExpiresAt = Date.now() + this.presenceTtlMs;
+    resumeAgentScope(scope, this.presenceTtlMs, () => this.broadcastState(scope));
 
-    return subscribeToFrames(scope, params, () => this.pauseScope(scope, "disconnected"));
+    return subscribeToFrames(scope, params, () => {
+      if (scope.mode === "takeover") this.pauseScope(scope, "disconnected");
+    });
   }
 
   async stop(scopeId?: string): Promise<{ stopped: boolean; stopDurationMs: number | null }> {

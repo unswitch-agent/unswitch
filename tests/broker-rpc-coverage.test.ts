@@ -2,13 +2,15 @@
 
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { browserRequestText, listenerProofText } from "../shared/brand.ts";
 import { hmacHex, sha256Hex } from "./helpers/signed-request.ts";
 import { HostPermissions } from "../server/broker/host-permissions.ts";
+import { recordRuntimeReady } from "../server/broker/main.ts";
+import { BrokerSpawner } from "../server/broker/spawner.ts";
 import { showInvisible } from "../server/connectors/review-card.ts";
 import { decideHostWrite } from "../server/files/rules.mjs";
 import { checkNote, foldForDetection, NoteRefused } from "../server/memory/guard.ts";
@@ -33,6 +35,7 @@ import {
   saveElevenLabsKey,
 } from "../server/voice/elevenlabs.ts";
 import { PORT } from "../server/security/gate.ts";
+import { APP_VERSION } from "../server/version.ts";
 import { startTestBroker, type TestBrokerHarness } from "./helpers/broker-harness.ts";
 
 process.env.NODE_ENV = "test";
@@ -244,6 +247,48 @@ describe("Core security, privacy, and protocol regressions", () => {
     assert.equal(isOwnedResetEntry("user-notes.txt"), false);
     assert.equal(isOwnedResetEntry("state.json.keep"), false);
   });
+});
+
+describe("Broker runtime readiness", () => {
+  for (const scenario of ["ready", "blocked", "probe failed", "record unwritable"]) {
+    it(`reports only the first verified launcher check when ${scenario}`, async (t) => {
+      const dataDir = mkdtempSync(join(tmpdir(), "unswitch-runtime-ready-"));
+      const launcherSecret = randomBytes(32).toString("hex");
+      const harness = startTestBroker({ dataDir, launcherSecret, runtimeReady: recordRuntimeReady });
+      t.after(() => {
+        harness.close();
+        rmSync(dataDir, { recursive: true, force: true });
+      });
+      const probe = t.mock.method(BrokerSpawner.prototype, "verifyFileSandbox", async () => {
+        if (scenario === "probe failed") throw new Error("Unavailable");
+        return scenario === "blocked"
+          ? { level: "blocked", engine: "none", detail: "Blocked" }
+          : { level: "os", engine: "macos-seatbelt", detail: "Verified" };
+      });
+      const verify = async (mint: boolean, secret = launcherSecret) => {
+        const nonce = Date.now().toString(16).padStart(12, "0") + randomBytes(24).toString("hex");
+        const proof = hmacHex(secret, `${mint ? "pair" : "check"}:${nonce}`);
+        return harness.client.call<{ ok: boolean }>("sessions.verifyLauncher", {
+          nonce, proof, mint, filesReady: true, pid: -1, port: 1, version: "ignored",
+        });
+      };
+      const marker = join(dataDir, "broker-private", "runtime-ready.json");
+      assert.equal((await verify(false, "wrong-secret")).ok, false);
+      assert.equal((await verify(true)).ok, true);
+      assert.equal(existsSync(marker), false);
+      assert.equal(probe.mock.callCount(), 0);
+
+      if (scenario === "record unwritable") mkdirSync(marker);
+      assert.equal((await verify(false)).ok, true);
+      assert.equal((await verify(false)).ok, true);
+      assert.equal(probe.mock.callCount(), 1);
+      if (scenario === "record unwritable") return;
+      assert.deepEqual(JSON.parse(readFileSync(marker, "utf8")), {
+        pid: process.pid, port: PORT, version: APP_VERSION, filesReady: scenario === "ready",
+      });
+      if (process.platform !== "win32") assert.equal(statSync(marker).mode & 0o777, 0o600);
+    });
+  }
 });
 
 describe("Direct Vault Broker RPC coverage", () => {

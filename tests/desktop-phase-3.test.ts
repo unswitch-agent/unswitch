@@ -1,0 +1,961 @@
+// Phase 3 verification: broker-only macOS fast input helper (`unswitch-input`), Seatbelt confinement,
+// packaged-build integrity checks, short action batches (`desktop_act_batch`), per-action live rechecks,
+// physical vs synthetic input separation, step-budget accounting, mid-drag release, and cross-platform fallback.
+
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHmac } from "node:crypto";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { DesktopAuthority } from "../server/broker/desktop-authority.ts";
+import {
+  executeDesktopBatch,
+  MAX_DESKTOP_BATCH_ACTIONS,
+  parseBatchAction,
+  parseDesktopBatchRequest,
+} from "../server/broker/desktop-batch.ts";
+import { BrokerDesktopInputHelper, type DesktopInputHelperClient, type VerifyWindowResult } from "../server/broker/desktop-input-helper.ts";
+import { verifySnapshotIdentity } from "../server/broker/desktop-inventory.ts";
+import { confirmResultTarget } from "../server/desktop/agent-desktop-parse.ts";
+import { captureRedactedWindow } from "../plugins/fastforward/desktop-review.ts";
+import { HostPermissions } from "../server/broker/host-permissions.ts";
+import { sanitizeSpawnProfile, SpawnRefusedError } from "../server/broker/spawn-policy.ts";
+import {
+  INPUT_HELPER_BINARY_NAME,
+  resolveInputHelperBinary,
+  verifyInputHelperBinary,
+} from "../server/desktop/input-helper-binary.ts";
+import {
+  ALL_MAC_PROFILES,
+  buildDesktopInputMacProfile,
+  wrapDesktopInputCommand,
+} from "../server/security/process-sandbox.ts";
+import { DesktopSessionManager } from "../plugins/fastforward/core/agent-desktop.ts";
+import { desktopTools } from "../plugins/fastforward/desktop-tools.ts";
+import { DEFAULT_FASTFORWARD_SETTINGS, setHostCapabilities } from "../plugins/fastforward/settings.ts";
+import type { PluginContext } from "../server/core/plugins.ts";
+import { envName } from "../shared/brand.ts";
+import type { HostPlatform } from "../shared/host-platform.ts";
+import { startTestBroker } from "./helpers/broker-harness.ts";
+
+process.env.NODE_ENV = "test";
+
+function makeTempDir(prefix: string): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function makeFakeHelper(overrides: Partial<DesktopInputHelperClient> = {}): DesktopInputHelperClient & {
+  calls: { op: string; payload?: unknown }[];
+  cancelCount: number;
+  stopCount: number;
+} {
+  const calls: { op: string; payload?: unknown }[] = [];
+  const baseWindow: VerifyWindowResult = {
+    ok: true,
+    windowId: "4201",
+    pid: 5510,
+    app: "Microsoft Excel",
+    bundleId: "com.microsoft.Excel",
+    title: "Budget.xlsx",
+    focused: true,
+    secureInput: false,
+    dialogCount: 0,
+    bounds: { x: 100, y: 100, width: 1000, height: 700 },
+  };
+  const helper: DesktopInputHelperClient & {
+    calls: { op: string; payload?: unknown }[];
+    cancelCount: number;
+    stopCount: number;
+  } = {
+    available: true,
+    calls,
+    cancelCount: 0,
+    stopCount: 0,
+    async listApps() {
+      calls.push({ op: "listApps" });
+      return {
+        apps: [{ pid: 5510, name: "Microsoft Excel", bundle_id: "com.microsoft.Excel", policy: 0 }],
+        frontmost_pid: 5510,
+        layer0_pids: [5510],
+        all_layer0_pids: [5510],
+        window_owners: { "4201": 5510 },
+        window_bounds: { "4201": baseWindow.bounds },
+      };
+    },
+    async listWindows(opts) {
+      calls.push({ op: "listWindows", payload: opts });
+      return {
+        windows: [
+          {
+            id: "4201",
+            pid: 5510,
+            app: "Microsoft Excel",
+            bundle_id: "com.microsoft.Excel",
+            title: "Budget.xlsx",
+            focused: true,
+            is_focused: true,
+            bounds: baseWindow.bounds,
+          },
+        ],
+      };
+    },
+    async verifyWindow(windowId) {
+      calls.push({ op: "verifyWindow", payload: windowId });
+      return { ...baseWindow, windowId };
+    },
+    async inspectTarget(req) {
+      calls.push({ op: "inspectTarget", payload: req });
+      return {
+        ok: true,
+        role: "AXCell",
+        label: "Cell B2",
+        isButtonLike: false,
+        isCanvasLike: true,
+        isSecure: false,
+        windowTitle: "Budget.xlsx",
+        pid: req.pid,
+      };
+    },
+    async mouseClick(req) {
+      calls.push({ op: "mouseClick", payload: req });
+      return true;
+    },
+    async hover(req) {
+      calls.push({ op: "hover", payload: req });
+      return true;
+    },
+    async drag(req) {
+      calls.push({ op: "drag", payload: req });
+      return true;
+    },
+    async mouseWheel(req) {
+      calls.push({ op: "mouseWheel", payload: req });
+      return true;
+    },
+    async press(req) {
+      calls.push({ op: "press", payload: req });
+      return true;
+    },
+    async focusWindow(req) {
+      calls.push({ op: "focusWindow", payload: req });
+      return true;
+    },
+    async cancelAndRelease() {
+      helper.cancelCount++;
+      calls.push({ op: "cancelAndRelease" });
+    },
+    async stop() {
+      helper.stopCount++;
+      calls.push({ op: "stop" });
+    },
+    ...overrides,
+  };
+  return helper;
+}
+
+async function setupAuthority(opts: {
+  fullControl?: boolean;
+  commitGate?: boolean;
+  inputHelper?: DesktopInputHelperClient;
+  runFallbackCli?: (args: string[], signal: AbortSignal) => Promise<boolean>;
+  readInventory?: (verb: "list-apps" | "list-windows") => Promise<Record<string, unknown>>;
+  hostPlatform?: HostPlatform;
+} = {}) {
+  const dir = makeTempDir("unswitch-p3-auth-");
+  const brokerPriv = path.join(dir, "broker-private");
+  fs.mkdirSync(brokerPriv, { recursive: true });
+  const signMac = (data: string) => createHmac("sha256", "p3-test-key").update(data).digest("hex");
+  const host = new HostPermissions(brokerPriv, () => {}, async () => {}, async () => {}, signMac);
+  await host.setCapabilities(
+    {
+      enabled: true,
+      physical: true,
+      readOnly: false,
+      fullControl: opts.fullControl ?? true,
+      commitGate: opts.commitGate ?? true,
+      blocked: [],
+    },
+    undefined,
+    false,
+  );
+  const authority = new DesktopAuthority(
+    host,
+    dir,
+    opts.readInventory,
+    undefined,
+    undefined,
+    () => undefined,
+    undefined,
+    () => true,
+    undefined,
+    {
+      inputHelper: opts.inputHelper,
+      runFallbackCli: opts.runFallbackCli,
+      hostPlatform: opts.hostPlatform ?? (opts.inputHelper ? "darwin" : undefined),
+    },
+  );
+  const scope = await authority.begin("chat_p3_test", new AbortController().signal, false);
+  return { dir, host, authority, scope, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+}
+
+test("Phase 3: runtime cannot request or spawn the broker-only desktop-input helper", () => {
+  const ctx = {
+    dataDir: process.env.UNSWITCH_DATA_DIR!,
+    findClaude: () => undefined,
+    findAgentDesktop: () => "/usr/local/bin/agent-desktop",
+  };
+  for (const kind of ["desktop-input", "unswitch-input", "input-helper", "fast-input"]) {
+    assert.throws(
+      () => sanitizeSpawnProfile({ kind, args: ["--ping"] }, ctx),
+      SpawnRefusedError,
+      `Runtime spawn kind "${kind}" must be refused`,
+    );
+  }
+  assert.ok(ALL_MAC_PROFILES.includes("desktop-input"), "desktop-input must be registered in ALL_MAC_PROFILES");
+  const profile = buildDesktopInputMacProfile({ dataDir: process.env.UNSWITCH_DATA_DIR!, binaryPath: process.execPath });
+  assert.match(profile, /\(deny network\*\)/);
+  assert.match(profile, /\(deny file-write\*\)/);
+  assert.match(profile, /com\.apple\.pasteboard\.1/);
+  assert.match(profile, /com\.apple\.replayd/);
+  assert.match(profile, /com\.apple\.SecurityServer/);
+});
+
+test("Phase 3: batch parser enforces <=25 actions and rejects commit keys, launches, switches, and bad coords", () => {
+  const validScope = `${"a".repeat(64)}-00000000-0000-0000-0000-000000000001`;
+  assert.equal(MAX_DESKTOP_BATCH_ACTIONS, 25);
+  const tooMany = parseDesktopBatchRequest(
+    {
+      scope: validScope,
+      windowId: "4201",
+      actions: Array.from({ length: 26 }, () => ({ action: "click", x: 0.2, y: 0.2 })),
+    },
+    "darwin",
+  );
+  assert.equal(tooMany.ok, false);
+  if (!tooMany.ok) assert.match(tooMany.reason, /at most 25/);
+  assert.equal(
+    parseDesktopBatchRequest(
+      {
+        scope: validScope,
+        windowId: "4201",
+        actions: Array.from({ length: 25 }, () => ({ action: "click", x: 0.2, y: 0.2, modifiers: ["cmd"] })),
+      },
+      "darwin",
+    ).ok,
+    true,
+  );
+  for (const badKey of ["return", "enter", "space", "cmd+return", "ctrl+return", "cmd+q", "cmd+w"]) {
+    const res = parseBatchAction({ action: "press", keys: badKey }, "darwin");
+    assert.equal(res.ok, false, `Key "${badKey}" must be refused in batch`);
+  }
+  for (const badAction of ["launch", "open_app", "switch_to", "focus_window", "type"]) {
+    const res = parseBatchAction({ action: badAction, app: "Safari" }, "darwin");
+    assert.equal(res.ok, false, `Action "${badAction}" must be refused in batch`);
+  }
+  assert.equal(parseBatchAction({ action: "click", x: 1.2, y: 0.5 }, "darwin").ok, false);
+  assert.equal(parseBatchAction({ action: "click", x: 0.3, y: 0.4, modifiers: ["cmd"] }, "darwin").ok, true);
+  assert.equal(parseBatchAction({ action: "press", keys: "tab" }, "darwin").ok, true);
+  assert.equal(parseBatchAction({ action: "press", keys: "cmd+c" }, "darwin").ok, true);
+});
+
+test("Phase 3: batch stops mid-batch on title change, dialog appearance, focus loss, secure input, physical user input, and commit action", async () => {
+  // 1) Title changes before action #2
+  {
+    let verifyCount = 0;
+    const helper = makeFakeHelper({
+      async verifyWindow(wid) {
+        verifyCount++;
+        return {
+          ok: true,
+          windowId: wid,
+          pid: 5510,
+          app: "Microsoft Excel",
+          bundleId: "com.microsoft.Excel",
+          title: verifyCount === 1 ? "Budget.xlsx" : "Different Sheet.xlsx",
+          focused: true,
+          secureInput: false,
+          dialogCount: 0,
+          bounds: { x: 100, y: 100, width: 1000, height: 700 },
+        };
+      },
+    });
+    const env = await setupAuthority({ inputHelper: helper });
+    try {
+      const res = await env.authority.runBatch(
+        {
+          scope: env.scope,
+          windowId: "4201",
+          actions: [
+            { action: "click", x: 0.2, y: 0.3 },
+            { action: "click", x: 0.4, y: 0.3, modifiers: ["cmd"] },
+            { action: "press", keys: "tab" },
+          ],
+        },
+        new AbortController().signal,
+      );
+      assert.equal(res.ok, false);
+      assert.equal(res.stoppedReason, "title_changed");
+      assert.equal(res.completed.length, 1);
+      assert.equal(res.notRun.length, 2);
+      assert.equal(res.usedFastHelper, true);
+    } finally {
+      env.cleanup();
+    }
+  }
+
+  // 2) Modal dialog / sheet appears before action #2
+  {
+    let verifyCount = 0;
+    const helper = makeFakeHelper({
+      async verifyWindow(wid) {
+        verifyCount++;
+        return {
+          ok: true,
+          windowId: wid,
+          pid: 5510,
+          app: "Microsoft Excel",
+          bundleId: "com.microsoft.Excel",
+          title: "Budget.xlsx",
+          focused: true,
+          secureInput: false,
+          dialogCount: verifyCount === 1 ? 0 : 1,
+          bounds: { x: 100, y: 100, width: 1000, height: 700 },
+        };
+      },
+    });
+    const env = await setupAuthority({ inputHelper: helper });
+    try {
+      const res = await env.authority.runBatch(
+        {
+          scope: env.scope,
+          windowId: "4201",
+          actions: [
+            { action: "click", x: 0.2, y: 0.3 },
+            { action: "click", x: 0.4, y: 0.3 },
+          ],
+        },
+        new AbortController().signal,
+      );
+      assert.equal(res.ok, false);
+      assert.equal(res.stoppedReason, "dialog_appeared");
+      assert.equal(res.completed.length, 1);
+      assert.equal(res.notRun.length, 1);
+    } finally {
+      env.cleanup();
+    }
+  }
+
+  // 3) Physical user input vs synthetic input mid-batch
+  {
+    const envHolder: { authority?: DesktopAuthority } = {};
+    const helper = makeFakeHelper({
+      async mouseClick(req) {
+        // First click finishes; then physical user touches mouse/keyboard before click #2!
+        envHolder.authority?.notePhysicalUserInput();
+        return Boolean(req);
+      },
+    });
+    const env = await setupAuthority({ inputHelper: helper });
+    envHolder.authority = env.authority;
+    try {
+      const res = await env.authority.runBatch(
+        {
+          scope: env.scope,
+          windowId: "4201",
+          actions: [
+            { action: "click", x: 0.2, y: 0.3 },
+            { action: "click", x: 0.4, y: 0.3 },
+          ],
+        },
+        new AbortController().signal,
+      );
+      assert.equal(res.ok, false);
+      assert.equal(res.stoppedReason, "user_input");
+      assert.equal(res.completed.length, 1);
+      assert.equal(res.notRun.length, 1);
+    } finally {
+      env.cleanup();
+    }
+  }
+
+  // 4) Secure Input turns on mid-batch
+  {
+    let verifyCount = 0;
+    const helper = makeFakeHelper({
+      async verifyWindow(wid) {
+        verifyCount++;
+        return {
+          ok: true,
+          windowId: wid,
+          pid: 5510,
+          app: "Microsoft Excel",
+          bundleId: "com.microsoft.Excel",
+          title: "Budget.xlsx",
+          focused: true,
+          secureInput: verifyCount >= 2,
+          dialogCount: 0,
+          bounds: { x: 100, y: 100, width: 1000, height: 700 },
+        };
+      },
+    });
+    const env = await setupAuthority({ inputHelper: helper });
+    try {
+      const res = await env.authority.runBatch(
+        {
+          scope: env.scope,
+          windowId: "4201",
+          actions: [
+            { action: "hover", x: 0.2, y: 0.3 },
+            { action: "click", x: 0.4, y: 0.3 },
+          ],
+        },
+        new AbortController().signal,
+      );
+      assert.equal(res.ok, false);
+      assert.equal(res.stoppedReason, "secure_input");
+      assert.equal(res.completed.length, 1);
+      assert.equal(res.notRun.length, 1);
+    } finally {
+      env.cleanup();
+    }
+  }
+
+  // 5) Commit action ("Send") detected on action #2 -> stopped, NEVER executed
+  {
+    let inspectCount = 0;
+    const helper = makeFakeHelper({
+      async inspectTarget(req) {
+        inspectCount++;
+        if (inspectCount === 2) {
+          return {
+            ok: true,
+            role: "AXButton",
+            label: "Send",
+            isButtonLike: true,
+            isCanvasLike: false,
+            isSecure: false,
+            windowTitle: "Budget.xlsx",
+            pid: req.pid,
+          };
+        }
+        return {
+          ok: true,
+          role: "AXCell",
+          label: "B2",
+          isButtonLike: false,
+          isCanvasLike: true,
+          isSecure: false,
+          windowTitle: "Budget.xlsx",
+          pid: req.pid,
+        };
+      },
+    });
+    const env = await setupAuthority({ inputHelper: helper });
+    try {
+      const res = await env.authority.runBatch(
+        {
+          scope: env.scope,
+          windowId: "4201",
+          actions: [
+            { action: "click", x: 0.2, y: 0.3 },
+            { action: "click", x: 0.8, y: 0.9 },
+          ],
+        },
+        new AbortController().signal,
+      );
+      assert.equal(res.ok, false);
+      assert.equal(res.stoppedReason, "commit_action");
+      assert.equal(res.completed.length, 1);
+      assert.equal(res.notRun.length, 1);
+    } finally {
+      env.cleanup();
+    }
+  }
+});
+
+test("Phase 3: Escape/abort mid-drag releases held inputs, and helper crash falls back cleanly", async () => {
+  // 1) Abort mid-drag invokes cancelAndRelease
+  {
+    const abortCtrl = new AbortController();
+    const helper = makeFakeHelper({
+      async drag(_req, sig) {
+        return await new Promise<boolean>((resolve) => {
+          const onAbort = () => resolve(false);
+          sig?.addEventListener("abort", onAbort, { once: true });
+          setTimeout(() => {
+            void env.authority.abortAndReleaseInputs();
+            abortCtrl.abort();
+          }, 15);
+        });
+      },
+    });
+    const env = await setupAuthority({ inputHelper: helper });
+    try {
+      const res = await env.authority.runBatch(
+        {
+          scope: env.scope,
+          windowId: "4201",
+          actions: [{ action: "drag", x: 0.2, y: 0.2, to_x: 0.6, to_y: 0.6 }],
+        },
+        abortCtrl.signal,
+      );
+      assert.equal(res.ok, false);
+      assert.equal(res.stoppedReason, "aborted");
+      assert.ok(helper.cancelCount >= 1, "abortAndReleaseInputs must release held drag buttons/modifiers");
+    } finally {
+      env.cleanup();
+    }
+  }
+
+  // 2) Helper crash before click falls back cleanly to verified agent-desktop CLI
+  {
+    const fallbackCalls: string[][] = [];
+    const helper = makeFakeHelper({
+      async mouseClick() {
+        return false; // simulate helper crash on dispatch
+      },
+    });
+    const env = await setupAuthority({
+      inputHelper: helper,
+      readInventory: async (verb) =>
+        verb === "list-apps"
+          ? { apps: [{ pid: 5510, name: "Microsoft Excel", bundle_id: "com.microsoft.Excel", policy: 0 }] }
+          : {
+              windows: [
+                {
+                  id: "4201",
+                  pid: 5510,
+                  app: "Microsoft Excel",
+                  bundle_id: "com.microsoft.Excel",
+                  title: "Budget.xlsx",
+                  focused: true,
+                  is_focused: true,
+                  bounds: { x: 100, y: 100, width: 1000, height: 700 },
+                },
+              ],
+            },
+      runFallbackCli: async (args) => {
+        fallbackCalls.push(args);
+        return true;
+      },
+    });
+    try {
+      const res = await env.authority.runBatch(
+        {
+          scope: env.scope,
+          windowId: "4201",
+          actions: [{ action: "click", x: 0.5, y: 0.5 }],
+        },
+        new AbortController().signal,
+      );
+      assert.equal(res.ok, true);
+      assert.equal(res.completed.length, 1);
+      assert.equal(fallbackCalls.length, 1);
+      assert.equal(fallbackCalls[0]?.[1], "mouse-click");
+    } finally {
+      env.cleanup();
+    }
+  }
+});
+
+test("Phase 3: cross-platform Windows/Linux batch path fails closed on uninspected coordinate clicks and runs safe scroll/key batches", async () => {
+  const ran: string[][] = [];
+  const baseWin: VerifyWindowResult = {
+    ok: true,
+    windowId: "win-101",
+    pid: 101,
+    app: "LibreOffice Calc",
+    bundleId: "libreoffice-calc",
+    title: "Sheet1",
+    focused: true,
+    secureInput: false,
+    dialogCount: 0,
+    bounds: { x: 0, y: 0, width: 1200, height: 800 },
+  };
+  const sharedDeps = {
+    hostPlatform: "linux" as const,
+    blockedApps: [] as string[],
+    ownPorts: [31415],
+    commitGateEnabled: true,
+    fullControl: true,
+    hasSessionCommitGrant: () => false,
+    hasSelfSiblingApp: () => false,
+    validateScope: () => undefined,
+    getPhysicalInputSeq: () => 0,
+    isVoiceHeld: () => false,
+    waitWhileVoiceHeld: async () => undefined,
+    verifyWindowFallback: async () => baseWin,
+    inspectTargetFallback: async () => ({ ok: false, errorCode: "UNSUPPORTED_PLATFORM" }),
+    runFallbackCli: async (args: string[]) => {
+      ran.push(args);
+      return true;
+    },
+    signal: new AbortController().signal,
+  };
+
+  // Safe scroll + navigation key batch runs cleanly on Linux/Windows
+  const safeRes = await executeDesktopBatch({
+    ...sharedDeps,
+    req: {
+      scope: "a1b2c3d4e5f6a1b2-00000000-0000-0000-0000-000000000001",
+      windowId: "win-101",
+      actions: [
+        { action: "scroll", x: 0.5, y: 0.5, direction: "down", amount: 5 },
+        { action: "press", keys: "tab" },
+      ],
+    },
+  });
+  assert.equal(safeRes.ok, true);
+  assert.equal(safeRes.completed.length, 2);
+  assert.equal(ran.length, 2);
+
+  // Coordinate click fails closed on Linux/Windows under commitGate (never silently clicks uninspected coords!)
+  const clickRes = await executeDesktopBatch({
+    ...sharedDeps,
+    req: {
+      scope: "a1b2c3d4e5f6a1b2-00000000-0000-0000-0000-000000000001",
+      windowId: "win-101",
+      actions: [{ action: "click", x: 0.5, y: 0.5 }],
+    },
+  });
+  assert.equal(clickRes.ok, false);
+  assert.equal(clickRes.stoppedReason, "commit_action");
+  assert.equal(clickRes.completed.length, 0);
+});
+
+test("Phase 3: desktop_act_batch counts every sub-action against turn step budget, attaches one screenshot, and suppresses cursor-overlay keepalive", async (t) => {
+  const brokerDir = makeTempDir("unswitch-p3-tool-");
+  const harness = startTestBroker({ dataDir: brokerDir, simulateDesktopEscape: true, confirmHostPermission: async () => undefined });
+  t.after(() => {
+    harness.close();
+    fs.rmSync(brokerDir, { recursive: true, force: true });
+  });
+  await harness.client.call("permissions.capabilities", {
+    desktop: { enabled: true, readOnly: false, fullControl: false, commitGate: true, physical: true, blocked: [] },
+    paused: false,
+  });
+  const cursorCalls: string[][] = [];
+  let batchCount = 0;
+  let captureCount = 0;
+  const sessions = new DesktopSessionManager({
+    keepaliveMs: 20,
+    suppressCursorKeepalive: true,
+    locateBinary: () => "/fake/agent-desktop",
+    brokerVerifiesTargets: false,
+    runCommand: async (_bin, args) => {
+      if (args[0] === "cursor-overlay") cursorCalls.push(args);
+      if (args[0] === "session" && args[1] === "start") {
+        return { ok: true, retrySafe: false, needsFreshSnapshot: false, data: { session_id: "sess_1" }, rawStdout: "" };
+      }
+      if (args[0] === "list-windows") {
+        return {
+          ok: true,
+          retrySafe: false,
+          needsFreshSnapshot: false,
+          data: {
+            windows: [
+              {
+                id: "4201",
+                app: "Microsoft Excel",
+                bundle_id: "com.microsoft.Excel",
+                title: "Budget.xlsx",
+                focused: true,
+                bounds: { x: 0, y: 0, width: 1000, height: 700 },
+              },
+            ],
+          },
+          rawStdout: "",
+        };
+      }
+      return { ok: true, retrySafe: false, needsFreshSnapshot: false, data: {}, rawStdout: "" };
+    },
+    runBatch: async (params) => {
+      batchCount++;
+      return {
+        ok: true,
+        windowId: params.windowId,
+        app: "Microsoft Excel",
+        bundleId: "com.microsoft.Excel",
+        windowTitle: "Budget.xlsx",
+        bounds: { x: 0, y: 0, width: 1000, height: 700 },
+        completed: params.actions.map((a, index) => ({ index, action: a.action, detail: a.action })),
+        notRun: [],
+        stoppedReason: "completed",
+        usedFastHelper: true,
+        timings: { totalMs: 18, avgStepMs: 6 },
+      };
+    },
+  });
+
+  const settingsStore: Record<string, unknown> = {
+    computerUseEnabled: true,
+    computerUseAccess: "full-control",
+    fullControlCommitGate: true,
+    allowPhysicalInput: true,
+    paused: false,
+  };
+  setHostCapabilities({
+    desktop: { enabled: true, readOnly: false, fullControl: true, commitGate: true, physical: true, blocked: [] },
+    observer: { prompt: false, typed: false, ghost: false, endpoint: "" },
+    paused: false,
+  });
+  try {
+  const pluginCtx: PluginContext = {
+    userId: "local",
+    locale: "en",
+    getSetting: <T = unknown>(k: string) => settingsStore[k] as T | undefined,
+    setSetting: () => undefined,
+    notifyCatalogChanged: () => undefined,
+  };
+  const tools = desktopTools(pluginCtx, sessions, {
+    nativeCaptureReady: () => true,
+    postActionSettleMs: 0,
+    captureRedacted: async () => {
+      captureCount++;
+      return {
+        jpegBase64: Buffer.from("fake-jpeg").toString("base64"),
+        app: "Microsoft Excel",
+        bundleId: "com.microsoft.Excel",
+        windowTitle: "Budget.xlsx",
+        windowId: "4201",
+        bounds: { x: 0, y: 0, width: 1000, height: 700 },
+        imageWidth: 1000,
+        imageHeight: 700,
+      };
+    },
+  });
+  const listTool = tools.find((t) => t.name === "desktop_list_windows")!;
+  const batchTool = tools.find((t) => t.name === "desktop_act_batch")!;
+  assert.ok(batchTool, "desktop_act_batch must be registered");
+
+  const toolCtx = {
+    runIdentity: {},
+    userId: "local",
+    chatId: "chat_batch_budget",
+    chatTitle: "Batch test",
+    projectId: null,
+    recordPrivate: () => undefined,
+    model: { provider: "google", id: "gemini-4-hydrogen" },
+    memoryAllowed: false,
+    privateDataRead: false,
+    externalUntrustedRead: false,
+    privateSources: new Set<string>(),
+    userRequestText: "",
+    userPromptUrls: [],
+    scheduled: false,
+  };
+  sessions.grantFullControlConsent("chat_batch_budget", "google/gemini-4-hydrogen");
+  await listTool.run({}, toolCtx);
+
+  const out = await batchTool.run(
+    {
+      window_id: "4201",
+      actions: [
+        { action: "click", x: 0.2, y: 0.2 },
+        { action: "click", x: 0.3, y: 0.2, modifiers: ["cmd"] },
+        { action: "click", x: 0.4, y: 0.2, modifiers: ["cmd"] },
+      ],
+    },
+    toolCtx,
+  );
+  assert.equal(batchCount, 1);
+  assert.equal(captureCount, 1, "Batch attaches exactly one redacted post-action screenshot");
+  assert.equal(out.images?.length, 1);
+  assert.equal(sessions.turnStepCount("chat_batch_budget"), 3, "Every sub-action counts against the turn budget");
+  assert.equal(cursorCalls.length, 0, "cursor-overlay keepalive must stay suppressed when configured");
+
+  // Parameter/lookup mistakes return retryable refusals, while blocked-app refusals remain non-retryable.
+  const clickTool = tools.find((t) => t.name === "desktop_click")!;
+  const badParamReview = clickTool.review!({ window_id: "4201" }, toolCtx);
+  assert.equal(badParamReview.outcome, "refuse");
+  if (badParamReview.outcome === "refuse") assert.equal(badParamReview.retryable, true);
+  const unknownWinReview = clickTool.review!({ window_id: "w-unknown-999", x: 0.5, y: 0.5 }, toolCtx);
+  assert.equal(unknownWinReview.outcome, "refuse");
+  if (unknownWinReview.outcome === "refuse") assert.equal(unknownWinReview.retryable, true);
+  const blockedAppReview = clickTool.review!({ app: "Terminal", x: 0.5, y: 0.5 }, toolCtx);
+  assert.equal(blockedAppReview.outcome, "refuse");
+  if (blockedAppReview.outcome === "refuse") assert.notEqual(blockedAppReview.retryable, true);
+
+  // Push turn budget to 198 of 200 (Full Control ceiling) -> a 3-action batch must be refused upfront before running!
+  for (let k = 0; k < 65; k++) {
+    await batchTool.run(
+      {
+        window_id: "4201",
+        actions: [
+          { action: "hover", x: 0.2, y: 0.2 },
+          { action: "hover", x: 0.3, y: 0.2 },
+          { action: "hover", x: 0.4, y: 0.2 },
+        ],
+      },
+      toolCtx,
+    );
+  }
+  assert.equal(sessions.turnStepCount("chat_batch_budget"), 198);
+  await assert.rejects(
+    async () => {
+      await batchTool.run(
+        {
+          window_id: "4201",
+          actions: [
+            { action: "hover", x: 0.2, y: 0.2 },
+            { action: "hover", x: 0.3, y: 0.2 },
+            { action: "hover", x: 0.4, y: 0.2 },
+          ],
+        },
+        toolCtx,
+      );
+    },
+    /safety ceiling/i,
+  );
+  await sessions.endRun("chat_batch_budget");
+  } finally {
+    setHostCapabilities();
+  }
+});
+
+if (process.platform === "darwin") {
+  test("Phase 3 (macOS): unswitch-input compiles, enforces sealed digest & packaged-app fail-closed check, and runs confined under Seatbelt", async () => {
+    const dir = makeTempDir("unswitch-p3-bin-");
+    const appPathVar = envName("APP_PATH");
+    const prevAppPath = process.env[appPathVar];
+    try {
+      const built = await resolveInputHelperBinary(dir);
+      assert.ok(built.path, built.error ?? "unswitch-input must compile cleanly");
+      const binHashFile = path.join(dir, `${INPUT_HELPER_BINARY_NAME}.bin.sha256`);
+      assert.equal(verifyInputHelperBinary(built.path, binHashFile), true);
+
+      // Tampering the sealed digest must fail verification immediately.
+      const fakeDigest = path.join(dir, "tampered.sha256");
+      fs.writeFileSync(fakeDigest, "0".repeat(64) + "\n", { mode: 0o600 });
+      assert.equal(verifyInputHelperBinary(built.path, fakeDigest), false);
+
+      // Packaged-build fail-closed check: pointing UNSWITCH_APP_PATH at an unsigned/tampered bundle refuses to compile or run.
+      const fakeBundle = path.join(dir, "Fake.app");
+      fs.mkdirSync(path.join(fakeBundle, "Contents", "Resources", "runtime"), { recursive: true });
+      fs.copyFileSync(built.path, path.join(fakeBundle, "Contents", "Resources", "runtime", INPUT_HELPER_BINARY_NAME));
+      fs.writeFileSync(path.join(fakeBundle, "Contents", "Resources", "input-helper.sha256"), "0".repeat(64) + "\n");
+      process.env[appPathVar] = fakeBundle;
+      const bundledFail = await resolveInputHelperBinary(path.join(dir, "unused"));
+      assert.equal(bundledFail.path, null, "Tampered packaged bundle must fail closed");
+      if (prevAppPath === undefined) delete process.env[appPathVar];
+      else process.env[appPathVar] = prevAppPath;
+
+      // Run `--ping` and `--release-inputs` inside the real macOS Seatbelt profile.
+      const pingWrapped = wrapDesktopInputCommand(built.path, ["--ping"], { PATH: "/usr/bin:/bin", LANG: "C" }, { dataDir: dir });
+      const pingRun = spawnSync(pingWrapped.command, pingWrapped.args, { env: pingWrapped.env, encoding: "utf8", timeout: 8_000 });
+      assert.equal(pingRun.status, 0, pingRun.stderr);
+      const pingJson = JSON.parse(pingRun.stdout.trim()) as { ok: boolean; tag: number };
+      assert.equal(pingJson.ok, true);
+      assert.equal(pingJson.tag, 0x554e_5357);
+
+      const relWrapped = wrapDesktopInputCommand(built.path, ["--release-inputs"], { PATH: "/usr/bin:/bin", LANG: "C" }, { dataDir: dir });
+      const relRun = spawnSync(relWrapped.command, relWrapped.args, { env: relWrapped.env, encoding: "utf8", timeout: 8_000 });
+      assert.equal(relRun.status, 0, relRun.stderr);
+      assert.equal(JSON.parse(relRun.stdout.trim()).released, true);
+
+      // Start the persistent broker helper under Seatbelt and verify canonical `w-<id>` window IDs.
+      const liveHelper = new BrokerDesktopInputHelper(dir, async () => ({ path: built.path }));
+      try {
+        const listed = await liveHelper.listWindows({});
+        if (listed && Array.isArray(listed.windows)) {
+          for (const win of listed.windows as Array<{ id?: unknown }>) {
+            assert.match(String(win.id ?? ""), /^w-\d+$/, `list_windows must emit canonical macOS w-<id>, got ${String(win.id)}`);
+          }
+        }
+      } finally {
+        await liveHelper.stop();
+      }
+
+      // Verify the Seatbelt profile actually denies network, file writes, and broker vault reads at the kernel level.
+      const vault = path.join(dir, "broker-private");
+      fs.mkdirSync(vault, { recursive: true });
+      const canary = path.join(vault, "canary");
+      fs.writeFileSync(canary, "secret");
+      const listener = net.createServer((s) => s.destroy());
+      await new Promise<void>((r) => listener.listen(0, "127.0.0.1", r));
+      try {
+        const port = (listener.address() as net.AddressInfo).port;
+        const probeProfile = buildDesktopInputMacProfile({ dataDir: dir, binaryPath: process.execPath });
+        const script = `const fs=require("node:fs"), net=require("node:net");
+          const [canary, outPath, port] = process.argv.slice(1);
+          function denied(fn){ try { fn(); return false } catch(e){ return e.code==="EPERM"||e.code==="EACCES" } }
+          if (!denied(()=>fs.readFileSync(canary))) process.exit(2);
+          if (!denied(()=>fs.writeFileSync(outPath, "x"))) process.exit(3);
+          const s = net.connect(Number(port), "127.0.0.1");
+          s.once("connect", ()=>process.exit(4));
+          s.once("error", e=>process.exit(e.code==="EPERM"||e.code==="EACCES" ? 0 : 5));
+        `;
+        const probe = spawnSync(
+          "/usr/bin/sandbox-exec",
+          ["-p", probeProfile, process.execPath, "--disable-sigusr1", "-e", script, canary, path.join(os.tmpdir(), `p3-denied-${process.pid}`), String(port)],
+          { encoding: "utf8", timeout: 8_000 },
+        );
+        assert.equal(probe.status, 0, `desktop-input Seatbelt must deny vault read, file write, and TCP connect: ${probe.stderr}`);
+      } finally {
+        listener.close();
+      }
+    } finally {
+      if (prevAppPath === undefined) delete process.env[appPathVar];
+      else process.env[appPathVar] = prevAppPath;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
+
+test("Phase 3: windowId matching normalizes optional w- prefix and reports same-app window mismatch clearly", async () => {
+  assert.equal(verifySnapshotIdentity({ app: "Microsoft Excel", window: { id: "w-4201" } }, "4201", "Microsoft Excel"), true);
+  assert.equal(verifySnapshotIdentity({ app: "Microsoft Excel", window: { id: "4201" } }, "w-4201", "Microsoft Excel"), true);
+  assert.equal(verifySnapshotIdentity({ app: "Microsoft Excel", window: { id: "w-9999" } }, "w-4201", "Microsoft Excel"), false);
+
+  const confirmed = confirmResultTarget(
+    { app: "Microsoft Excel", bundle_id: "com.microsoft.Excel", window: { id: "w-4201", title: "Book1.xlsx" } },
+    { app: "Microsoft Excel", bundleId: "com.microsoft.Excel", windowId: "4201", windowTitle: "Book1.xlsx" },
+    { extraBlocked: [], ownPorts: [8787] },
+  );
+  assert.equal(confirmed.windowId, "w-4201");
+
+  const sessions = new DesktopSessionManager({ locateBinary: () => "/fake/agent-desktop" });
+  sessions.grantFullControlConsent("chat_win_norm");
+  const settings = { ...DEFAULT_FASTFORWARD_SETTINGS, computerUseEnabled: true, computerUseAccess: "full-control" as const };
+  const okShot = await captureRedactedWindow(
+    sessions,
+    {
+      nativeCaptureReady: () => true,
+      captureRedacted: async () => ({
+        jpegBase64: Buffer.from("fake").toString("base64"),
+        app: "Microsoft Excel",
+        bundleId: "com.microsoft.Excel",
+        windowTitle: "Book1.xlsx",
+        windowId: "w-4201",
+      }),
+    },
+    "chat_win_norm",
+    settings,
+    { app: "Microsoft Excel", bundleId: "com.microsoft.Excel", windowId: "4201", windowTitle: "Book1.xlsx" },
+  );
+  assert.equal(okShot.windowId, "w-4201");
+
+  await assert.rejects(
+    () =>
+      captureRedactedWindow(
+        sessions,
+        {
+          nativeCaptureReady: () => true,
+          captureRedacted: async () => ({
+            jpegBase64: Buffer.from("fake").toString("base64"),
+            app: "Microsoft Excel",
+            bundleId: "com.microsoft.Excel",
+            windowTitle: "Other.xlsx",
+            windowId: "w-9999",
+          }),
+        },
+        "chat_win_norm",
+        settings,
+        { app: "Microsoft Excel", bundleId: "com.microsoft.Excel", windowId: "w-4201", windowTitle: "Book1.xlsx" },
+      ),
+    /A different Microsoft Excel window was captured instead of the requested window/,
+  );
+});

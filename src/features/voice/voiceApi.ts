@@ -49,6 +49,30 @@ export function removeElevenLabsVoiceKey(): Promise<VoiceSettingsStatus> {
   return apiRequest<VoiceSettingsStatus>("DELETE", "/voice/elevenlabs-key");
 }
 
+/** Immediately holds or releases broker desktop action dispatch during voice barge-in. */
+export function setVoiceDesktopHold(
+  chatId: string,
+  held: boolean,
+  opts: { cancelActive?: boolean } = {},
+): Promise<{ ok: true; held: boolean }> {
+  return apiRequest<{ ok: true; held: boolean }>("POST", `/chats/${encodeURIComponent(chatId)}/voice-hold`, {
+    held,
+    ...(opts.cancelActive ? { cancelActive: true } : {}),
+  });
+}
+
+/** Cancels any active desktop action and redirects the running turn with completed-step context. */
+export function redirectVoiceTurn(
+  chatId: string,
+  text: string,
+): Promise<{ ok: true; mode: "steered" | "restarted" | "sent"; completedSteps: string[] }> {
+  return apiRequest<{ ok: true; mode: "steered" | "restarted" | "sent"; completedSteps: string[] }>(
+    "POST",
+    `/chats/${encodeURIComponent(chatId)}/voice-redirect`,
+    { text, viaVoice: true },
+  );
+}
+
 /** Mono 16-bit PCM WAV, the format the runtime expects. */
 export function encodeWav(samples: Float32Array, sampleRate = VOICE_SAMPLE_RATE): ArrayBuffer {
   return encodeWavBytes(samples, sampleRate).buffer;

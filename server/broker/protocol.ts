@@ -77,5 +77,9 @@ export type SandboxSpawnRequest =
       kind: "computer-use";
       args: string[];
       desktopScope?: string;
+      /** Single-use broker-issued token confirming one committing desktop action. */
+      commitToken?: string;
+      /** When paired with a valid `commitToken`, auto-approves further commit pauses for this app in this chat session. */
+      allowSessionCommit?: boolean;
       env?: { AGENT_DESKTOP_SESSION?: string };
     };
