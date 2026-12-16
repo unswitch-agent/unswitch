@@ -242,7 +242,9 @@ export function verifyGuestBundle(directory, opts = {}) {
   return manifest;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// The WSL installer invokes this through the app/current symlink. Node resolves
+// the module URL but preserves the symlink in argv[1].
+if (import.meta.main) {
   const mode = process.argv[2];
   if (mode === "--sealed") {
     verifySealedGuestBundle(process.argv[3], {

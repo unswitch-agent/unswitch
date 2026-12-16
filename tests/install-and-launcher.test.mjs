@@ -992,6 +992,18 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
     assert.equal(installHome("linux", {}, "/home/alex", (p) => p === "/opt/unswitch/app/current/package.json"), "/opt/unswitch/app");
   });
 
+  it("rejects an incomplete WSL guest when the installer invokes the verifier through the current symlink", (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-wsl-verify-"));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const current = path.join(root, "current");
+    fs.symlinkSync(REPO_ROOT, current, process.platform === "win32" ? "junction" : "dir");
+    const guest = path.join(root, "guest");
+    fs.mkdirSync(guest);
+    const verifier = path.join(current, "server", "guest", "verify-bundle.mjs");
+    assert.throws(() => execFileSync(process.execPath, ["--disable-sigusr1", verifier, guest], { stdio: "pipe" }),
+      /guest bundle is missing release\.json/);
+  });
+
   it("install.ps1 pins local WSL2 bootstrap assets, cleans staging, and parses cleanly", () => {
     const installPs1 = fs.readFileSync(path.join(REPO_ROOT, "install.ps1"), "utf8");
     const runtimeDockerfile = fs.readFileSync(path.join(REPO_ROOT, "packaging/windows/wsl-runtime.Dockerfile"), "utf8");
@@ -1012,6 +1024,14 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
     assert.match(installPs1, /mountFsTab=false/);
     assert.match(installPs1, /Ensure-WslConfHardened/);
     assert.match(installPs1, /Assert-WslGondolinReady/);
+    assert.match(installPs1, /cd -P \/opt\/unswitch\/app\/current && exec \/usr\/bin\/node --disable-sigusr1 server\/guest\/verify-bundle\.mjs \/opt\/unswitch\/guest/);
+    const parityChecks = installPs1.split("$parityVerified = Test-WslGuestParity");
+    assert.equal(parityChecks.length, 3);
+    assert.match(parityChecks[1], /if \(-not \$parityVerified -and -not \$bootstrapWslFromBase\)/);
+    assert.match(parityChecks[1], /Sync-WslGuestRuntime -AppArchivePath \$appArchive/);
+    assert.match(parityChecks[1], /Sync-WslGuestRuntime -SourceRef \$srcRef/);
+    assert.match(parityChecks[1], /Assert-WslGondolinReady/);
+    assert.match(parityChecks[2], /^\s+\}\s+if \(-not \$parityVerified\) \{\s+throw/);
     assert.match(installPs1, /--no-remove gocryptfs fuse3/);
     assert.match(runtimeDockerfile, /apt-get install [^\n]*gocryptfs fuse3/);
     assert.match(runtimeDockerfile, /appendWindowsPath=false/);
