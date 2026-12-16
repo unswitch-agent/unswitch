@@ -4,10 +4,12 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import test from "node:test";
 import { parse } from "yaml";
 import { changedFiles, selectLanguages } from "../scripts/ci-codeql.mjs";
 import { importRuntime, runBounded } from "../scripts/ci-wsl.mjs";
+import { checkPiTurn } from "../scripts/smoke-wsl-worker.mjs";
 
 const workflow = name => parse(readFileSync(".github/workflows/" + name + ".yml", "utf8"));
 const { jobs } = workflow("ci");
@@ -67,6 +69,31 @@ test("protected checks retain full platform coverage and independent retry bound
   assert.ok(commands("static-analysis").includes("npm audit --audit-level=high"));
   assert.ok(commands("package-macos").some(cmd => cmd.includes("codesign --verify")));
   assert.ok(jobs.wsl.steps.some(step => step.if === "inputs.release" && step.run?.endsWith("scripts/smoke-wsl-release.mjs")));
+});
+
+test("WSL runs a complete synthetic Pi turn on PRs and releases and fails on early shutdown", async () => {
+  const step = jobs.wsl.steps.find(step => step.run === "node scripts/smoke-wsl-worker.mjs");
+  assert.ok(step && !step.if && step["timeout-minutes"] > 0);
+  const verify = jobs.wsl.steps.findIndex(item => item.run === "node scripts/ci-wsl.mjs verify");
+  assert.ok(verify >= 0 && jobs.wsl.steps.indexOf(step) > verify);
+  const worker = lines => {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    stdout.end(lines.join("\n") + "\n");
+    stderr.end();
+    return { stdin, stdout, stderr, exitCode: 0, shutdownComplete: Promise.resolve() };
+  };
+  const frames = ["UNSWITCH-GUEST/1", 'P{"op":"user"}', 'P{"op":"generate"}', 'P{"op":"done"}'];
+  const child = worker(frames);
+  await checkPiTurn(child);
+  const [open, start, reply] = child.stdin.read().toString().trim().split("\n");
+  assert.equal(open, "P+");
+  assert.equal(start[0], "P");
+  assert.equal(reply[0], "P");
+  assert.equal(JSON.parse(start.slice(1)).op, "start");
+  assert.equal(JSON.parse(reply.slice(1)).op, "reply");
+  await assert.rejects(checkPiTurn(worker(frames.slice(0, -1))), assert.AssertionError);
 });
 
 test("CodeQL covers both sides of renames and defaults to all languages on ambiguous input", () => {

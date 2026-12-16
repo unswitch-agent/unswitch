@@ -193,7 +193,7 @@ jobs:
     needs: guest-linux
     name: Windows WSL2 runtime
     runs-on: windows-latest
-    timeout-minutes: ${{ inputs.release && 22 || 10 }}
+    timeout-minutes: ${{ inputs.release && 28 || 16 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
@@ -212,6 +212,9 @@ jobs:
       - name: Boot the packaged guest and use the policy channel
         timeout-minutes: 4
         run: node scripts/smoke-guest.mjs
+      - name: Run an isolated Pi turn with encrypted WSL storage
+        timeout-minutes: 6
+        run: node scripts/smoke-wsl-worker.mjs
       - if: inputs.release
         run: npm ci --no-audit --no-fund
         env:
