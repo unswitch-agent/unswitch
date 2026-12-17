@@ -26,5 +26,5 @@ git init -q "$source_dir"
 retry_toolchain_setup git -C "$source_dir" fetch --depth 1 https://github.com/earendil-works/gondolin.git "$revision"
 git -C "$source_dir" checkout --detach "$revision"
 retry_toolchain_setup bash "$source_dir/scripts/install-zig.sh" "$zig_ver"
-retry_toolchain_setup rustup toolchain install "$rust_ver" --profile minimal
+retry_toolchain_setup rustup toolchain install "$rust_ver" --profile minimal --no-self-update
 printf 'GONDOLIN_BUILD_SOURCE=%s\nRUSTUP_TOOLCHAIN=%s\n' "$source_dir" "$rust_ver" >> "$GITHUB_ENV"
