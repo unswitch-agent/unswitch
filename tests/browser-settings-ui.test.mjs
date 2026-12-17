@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { JSDOM } from "jsdom";
 import { act, createElement } from "react";
+import { BROWSER_SITE_PERMISSIONS } from "../shared/browser-navigation.ts";
 import { CONSENT_REGISTRY } from "../shared/consent-registry.ts";
 
 it("lists only allowed chats and revokes typing without overwriting site grants or newer chat events", async t => {
@@ -14,7 +15,7 @@ it("lists only allowed chats and revokes typing without overwriting site grants 
   const { BrowserSection } = await import("../src/features/settings/sections/BrowserSection.tsx");
   const { applyServerEvent } = await import("../src/lib/events.ts");
   const { useApp } = await import("../src/lib/store.ts");
-  const { uiCatalog } = await import("../src/locales/index.ts");
+  const { uiCatalog, translate } = await import("../src/locales/index.ts");
   const root = createRoot(document.querySelector("#root"));
   t.after(async () => { await act(async () => root.unmount()); window.close(); });
 
@@ -81,4 +82,55 @@ it("lists only allowed chats and revokes typing without overwriting site grants 
   await act(async () => pending.shift().reply(Response.json({ ok: true })));
   assert.equal(panel(), null);
   assert.deepEqual(useApp.getState().settings.browserSitePermissions, sites);
+
+  await t.test("every site permission has a localized choice, an exact origin and a matching revoke action", async () => {
+    const owner = CONSENT_REGISTRY["browser-site"];
+    const controls = document.querySelector(`[data-consent-control="${owner.settingsUiControlId}"]`);
+    const address = controls.querySelector("input");
+    const menu = controls.querySelector("select");
+    const submit = controls.querySelector('button[type="submit"]');
+    const origin = "https://" + "very-long-site-name-".repeat(3) + "book.example.test";
+    const edit = async (grant, enabled, button, response) => {
+      await act(async () => button.click());
+      assert.ok(button.disabled);
+      assert.equal(pending.length, 1);
+      const { method, path, body, reply } = pending.shift();
+      assert.equal(method + " " + path, owner.revokeEndpoint);
+      assert.deepEqual(body, { ...grant, enabled });
+      await act(async () => reply(response));
+    };
+    for (const locale of ["en", "pt-BR", "bg"]) {
+      await act(async () => useApp.setState(s => ({ settings: { ...s.settings, locale } })));
+      const dict = uiCatalog(locale);
+      assert.deepEqual([...menu.options].map(o => o.value), BROWSER_SITE_PERMISSIONS);
+      for (const permission of BROWSER_SITE_PERMISSIONS) {
+        const grant = { origin, permission };
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set.call(address, origin + "/form");
+          address.dispatchEvent(new window.Event("input", { bubbles: true }));
+          menu.value = permission;
+          menu.dispatchEvent(new window.Event("change", { bubbles: true }));
+        });
+        assert.equal(menu.selectedOptions[0].textContent, dict[`browser.site.${permission}`]);
+        assert.ok(controls.textContent.includes(translate(locale, `browser.site.${permission}Hint`, { site: origin })));
+        assert.ok(!controls.textContent.includes("/form"));
+        if (permission === "actions") {
+          await edit(grant, true, submit, Response.json({ error: "Unchanged" }, { status: 400 }));
+          assert.equal(controls.querySelector('[role="alert"]').textContent, dict["browser.site.error"]);
+          assert.deepEqual(useApp.getState().settings.browserSitePermissions, sites);
+        }
+        await edit(grant, true, submit, Response.json({ sites: [...sites, grant] }));
+        assert.equal(address.value, "");
+        assert.equal(controls.querySelector('[role="alert"]'), null);
+        const remove = [...controls.querySelectorAll("button[aria-describedby]")].find(button => {
+          const row = document.getElementById(button.getAttribute("aria-describedby"));
+          return row.querySelector("bdi").textContent === origin && row.textContent.includes(dict[`browser.site.${permission}`]);
+        });
+        assert.ok(remove);
+        await edit(grant, false, remove, Response.json({ sites }));
+        assert.equal(remove.isConnected, false);
+        assert.deepEqual(useApp.getState().settings.browserSitePermissions, sites);
+      }
+    }
+  });
 });

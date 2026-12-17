@@ -124,7 +124,7 @@ export interface ConnectorTransfer {
 }
 
 export type Review = (
-  | { outcome: "allow"; browserTypingGranted?: boolean; browserSessionGranted?: boolean; browserSiteRootGranted?: boolean; readOnly?: boolean; localOnly?: boolean; disclosureTarget?: () => { app: SourceId; name: string; account?: string; details: unknown } }
+  | { outcome: "allow"; browserTypingGranted?: boolean; browserSessionGranted?: boolean; browserSiteRootGranted?: boolean; browserSiteActionsGranted?: boolean; readOnly?: boolean; localOnly?: boolean; disclosureTarget?: () => { app: SourceId; name: string; account?: string; details: unknown } }
   | { outcome: "refuse"; reason: string; retryable?: boolean }
   | {
       outcome: "ask";

@@ -13,6 +13,7 @@ import {
 import { browserInstructions } from "../plugins/browser/manifest.ts";
 import { browserTools } from "../plugins/browser/tools.ts";
 import { browserAddress } from "../shared/browser-navigation.ts";
+import { resolveCardConsent } from "../shared/consent-registry.ts";
 import { musicInstructions } from "../plugins/music/manifest.ts";
 import { podcastInstructions } from "../plugins/podcast/manifest.ts";
 import { standupInstructions } from "../plugins/standup/manifest.ts";
@@ -364,6 +365,109 @@ describe("Hosted Browser review policy & scheduled lockout", () => {
     assert.equal(effect.card.browserSite?.permission, "typing", "disclosure-only reviews should offer ordinary typing");
   });
 
+  it("keeps unchanged private URLs out of action results and reports actual navigation", async t => {
+    const { _setBrokerClientForTest } = await import("../server/broker/client.ts");
+    const snap = activeBrowser();
+    snap.currentUrl += "invite?id=fixture_246810";
+    const ctx = fakeCtx();
+    const tools = browserTools();
+    let url = snap.currentUrl;
+    const previous = _setBrokerClientForTest({ call: async (method: string) => {
+      if (method === "browser.action") return { url, docEpoch: snap.docEpoch };
+      if (method === "browser.current") return { ...snap, currentUrl: url };
+      throw new Error("Unexpected call " + method);
+    } } as import("../server/broker/client.ts").BrokerClient);
+    browserBridge.updateSnapshot(snap);
+    t.after(() => {
+      browserBridge.updateSnapshot(null);
+      _setBrokerClientForTest(previous);
+    });
+    const click = tools.find(tool => tool.name === "browser_click")!;
+    for (const [name, args] of [
+      ["browser_click", { ref: "@e1" }], ["browser_type", { ref: "@e2", text: "blue" }],
+      ["browser_pointer", { action: "click", x: 42, y: 15 }], ["browser_press", { key: "Enter" }],
+      ["browser_select", { ref: "@e3", values: ["blue"] }],
+    ] as const) {
+      const result = await tools.find(tool => tool.name === name)!.run(args, ctx);
+      assert.doesNotMatch(result.text, /fixture_246810/, name);
+    }
+    url = "https://portal.example.test/next";
+    assert.ok((await click.run({ ref: "@e1" }, ctx)).text.includes(url));
+  });
+
+  it("matches permanent browser choices to the tool, exact origin and approval kind", () => {
+    const card = { app: "browser" as const, kind: "send", tool: "browser_pointer",
+      multipleDestinations: false, verifiedRead: false, hasReusableTarget: true };
+    const site = { origin: "https://portal.example.test", permission: "actions" } as const;
+    const offer = { kind: "browser-site", site } as const;
+    assert.ok(resolveCardConsent(offer, undefined, card)?.canAlways);
+    for (const tool of ["browser_open", "browser_press", "browser_upload", "browser_select", "browser_snapshot", "browser_future"]) {
+      assert.equal(resolveCardConsent(offer, undefined, { ...card, tool }), undefined);
+    }
+    for (const permission of ["access", "resources", "typing"] as const) {
+      assert.equal(resolveCardConsent({ ...offer, site: { ...site, permission } }, undefined, card), undefined);
+    }
+    for (const origin of [site.origin + "/path", "file:///tmp/form", "https://user@portal.example.test"]) {
+      assert.equal(resolveCardConsent({ ...offer, site: { ...site, origin } }, undefined, card), undefined);
+    }
+    assert.equal(resolveCardConsent(offer, undefined, { ...card, app: "web" }), undefined);
+    assert.equal(resolveCardConsent(offer, undefined, { ...card, kind: "delete" }), undefined);
+    assert.equal(resolveCardConsent(undefined, "browser-upload", { ...card, hasReusableTarget: false }), undefined);
+  });
+
+  it("explains ordinary submits and cross-site fields consistently with the offered choices", () => {
+    const snap = activeBrowser();
+    const ctx = fakeCtx();
+    const submit = makeRef({ name: "Submit", isSubmit: true });
+    const click = reviewBrowserClick({ ref: submit.ref }, ctx, submit, snap.currentUrl, snap);
+    assert.equal(click.outcome, "ask");
+    assert.equal(click.request.browserSite?.permission, "actions");
+    assert.match(JSON.stringify(click.request.fields), /submits a form/);
+    const destination = "https://other.example.test";
+    const external = makeRef({ tag: "input", role: "textbox", formActionOrigin: destination });
+    for (const field of [external, submit]) {
+      const type = reviewBrowserType({ ref: field.ref, text: "hello", pressEnter: true }, ctx, field,
+        snap.currentUrl, { ...snap, sessionActions: true });
+      assert.equal(type.outcome, "ask");
+      assert.ok(type.request.noAlways && !type.request.browserSession && !type.request.browserSite);
+      if (field === external) assert.ok(type.request.fields?.some(item => item.value === destination));
+    }
+  });
+
+  it("limits saved actions to an approved exact origin under active supervision", async t => {
+    const { changeBrowserSite } = await import("../server/store/browser-sites.ts");
+    const snap = activeBrowser();
+    const ctx = fakeCtx({ privateDataRead: true });
+    const site = { origin: new URL(snap.currentUrl).origin, permission: "actions" } as const;
+    await changeBrowserSite(LOCAL_USER, site, true);
+    t.after(() => changeBrowserSite(LOCAL_USER, site, false));
+    _reloadFromDiskForTest();
+    const click = (page: BrowserSessionSnapshot, context = ctx, name = "Continue") =>
+      reviewBrowserClick({ ref: "@e1" }, context, makeRef({ name, isSubmit: true }), page.currentUrl, page);
+    assert.equal(click(snap).outcome, "allow");
+    assert.equal(reviewBrowserOpen({ url: snap.currentUrl }, ctx, undefined).outcome, "ask");
+    assert.equal(click(snap, { ...ctx, scheduled: true }).outcome, "ask");
+    for (const page of [
+      { ...snap, chatId: "elsewhere" }, { ...snap, approvedOrigins: [] },
+      { ...snap, mode: "paused" as const }, { ...snap, mode: "takeover" as const },
+    ]) {
+      const result = click(page);
+      assert.equal(result.outcome, "ask");
+      assert.ok(!result.request.browserSite && !result.request.browserSession);
+    }
+    for (const url of ["http://portal.example.test/", "https://other.portal.example.test/"]) {
+      assert.equal(click({ ...snap, currentUrl: url, approvedOrigins: [new URL(url).origin] }).outcome, "ask");
+    }
+    for (const label of ["Buy", "Submit payment", "Send response", "Delete", "Publish"]) {
+      const result = click(snap, ctx, label);
+      assert.equal(result.outcome, "ask");
+      assert.ok(result.request.noAlways && !result.request.browserSession && !result.request.browserSite);
+    }
+    const shortcut = reviewBrowserPress({ key: "Ctrl+Enter" }, ctx, snap.currentUrl, snap);
+    assert.equal(shortcut.outcome, "ask");
+    assert.ok(shortcut.request.noAlways && !shortcut.request.browserSite);
+  });
+
   it("persists ordinary typing across browsers on approved sites for only the selected chat", t => {
     const ctx = fakeCtx({ privateDataRead: true });
     const snap = activeBrowser();
@@ -565,12 +669,14 @@ describe("Hosted Browser review policy & scheduled lockout", () => {
     const askDrag = reviewBrowserPointer({ action: "drag", x: 400, y: 200, toX: 400, toY: 320 }, ctx, url, snap, getRef);
     assert.equal(askDrag.outcome, "ask");
     if (askDrag.outcome === "ask") {
-      assert.equal(askDrag.request.noAlways, true);
-      assert.equal(askDrag.request.oneTimeReason, "browser-committing-action");
+      assert.deepEqual(askDrag.request.browserSite, { origin: "https://portal.example.test", permission: "actions" });
+      assert.equal(askDrag.request.oneTimeReason, undefined);
       assert.equal(askDrag.request.browserSession?.actions, true);
     }
     const askRefDrag = reviewBrowserPointer({ action: "drag", fromRef: "@e1", toRef: "@e2" }, ctx, url, snap, getRef);
     assert.equal(askRefDrag.outcome, "ask");
+    assert.deepEqual(askRefDrag.request.browserSite, askDrag.request.browserSite);
+    assert.deepEqual(askRefDrag.request.browserSession, askDrag.request.browserSession);
 
     // Once sessionActions is enabled on the approved origin, routine pointer gestures are allowed (still hit-tested in broker).
     const sessionSnap = { ...activeBrowser(), currentUrl: url, approvedOrigins: ["https://portal.example.test"], sessionActions: true };

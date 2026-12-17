@@ -768,7 +768,8 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
         new Promise((_, reject) => deadline.addEventListener("abort", () => reject(new Error("Typing asked twice."))))]);
       const submit = session.callTool("submit", "browser_type", { ref: textRef, text: "Third", pressEnter: true });
       const confirm = await waitForCard();
-      assert.ok(!confirm.canAlways);
+      assert.deepEqual(confirm.remember, { kind: "browser-site", site: { origin: grant.origin, permission: "actions" } });
+      assert.ok(!confirm.browserChatTyping);
       assert.ok(session.decide({ partId: confirm.id, decision: "deny", via: "click" }));
       assert.ok((await submit).isError);
       await changeBrowserSite(LOCAL_USER, grant, false);
@@ -810,7 +811,12 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
       for (const args of [{ text: "Routine", pressEnter: true }, { text: "Bearer synthetic-browser-credential-example" }]) {
         const restricted = session.callTool(args.pressEnter ? "enter" : "sensitive", "browser_type", { ref: textRef, ...args });
         const review = await waitForCard();
-        assert.ok(!review.browserChatTyping && !review.canAlways);
+        assert.ok(!review.browserChatTyping);
+        if (args.pressEnter) {
+          assert.deepEqual(review.remember, { kind: "browser-site", site: { origin: grant.origin, permission: "actions" } });
+        } else {
+          assert.ok(!review.canAlways && !review.browserSession);
+        }
         assert.equal(session.decide({ partId: review.id, decision: "approve", via: "click", browserChatTyping: true }), false);
         assert.ok(session.decide({ partId: review.id, decision: "deny", via: "click" }));
         assert.ok((await restricted).isError);

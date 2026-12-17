@@ -9,6 +9,7 @@ import { refreshAccountLabels } from "../connectors/composio/account-labels.ts";
 import { isSealed } from "../store/sealed.ts";
 import { removeChatFiles } from "../store/chat-files.ts";
 import { browserSiteGrants, changeBrowserChatTyping, changeBrowserSite } from "../store/browser-sites.ts";
+import { isBrowserSitePermissionKind } from "../../shared/browser-navigation.ts";
 import { applyWebCommit } from "../store/web-permissions.ts";
 import type { WebPolicyState } from "../security/web-policy-ops.ts";
 import { installedWebConnectors } from "../../shared/web-policy.ts";
@@ -65,7 +66,7 @@ settingsRoutes.patch("/settings/browser-chat-typing", async c => {
 settingsRoutes.patch("/settings/browser-sites", async c => {
   const body = await parseJsonObject(c);
   if (!body || typeof body.origin !== "string" || typeof body.enabled !== "boolean" ||
-      (body.permission !== "access" && body.permission !== "typing" && body.permission !== "resources")) return c.json({ error: "Invalid site permission." }, 400);
+      !isBrowserSitePermissionKind(body.permission)) return c.json({ error: "Invalid site permission." }, 400);
   try {
     await changeBrowserSite(uid, { origin: body.origin, permission: body.permission }, body.enabled);
     return c.json({ sites: browserSiteGrants(uid) });

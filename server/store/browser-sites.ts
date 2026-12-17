@@ -1,4 +1,6 @@
-import { browserAddress, type BrowserSitePermission } from "../../shared/browser-navigation.ts";
+import { browserAddress, browserSessionChoice, isBrowserSitePermissionKind, type BrowserSitePermission } from "../../shared/browser-navigation.ts";
+import { canRememberBrowserResources } from "../../shared/consent-registry.ts";
+import type { ApprovalPart, DecisionBody } from "../../shared/types/chat.ts";
 import { installedWebTargets } from "../../shared/web-policy.ts";
 import { getBrokerClient } from "../broker/client.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
@@ -6,6 +8,21 @@ import { assertPublicHostLiteral } from "../security/ssrf.ts";
 import { evaluateWebRules } from "../security/web-policy-eval.ts";
 import { emit, user } from "./db.ts";
 import { commitPermission } from "./permission-commit.ts";
+
+/** Browser checkboxes are click-only and bounded by the final displayed card. */
+export function validBrowserDecision(card: ApprovalPart | undefined, body: DecisionBody): boolean {
+  if (!(card?.app === "browser" && body.always) && body.browserChatTyping === undefined &&
+      body.rememberBrowserResources === undefined && body.browserSession === undefined) return true;
+  if (card?.app !== "browser" || card.scheduled || body.decision !== "approve" || body.via !== "click") return false;
+  if (body.always && (!card.canAlways || card.remember?.kind !== "browser-site")) return false;
+  if (body.browserChatTyping !== undefined && (body.browserChatTyping !== true || !card.browserChatTyping)) return false;
+  if (body.rememberBrowserResources !== undefined && (body.rememberBrowserResources !== true ||
+      !body.browserSession?.resources || !canRememberBrowserResources(card))) return false;
+  if (body.browserSession === undefined) return true;
+  const choice = browserSessionChoice(body.browserSession);
+  return !!choice && !!card.browserSession &&
+    (!choice.actions || !!card.browserSession.actions) && (!choice.resources || !!card.browserSession.resources);
+}
 
 // A chat can outlive many browser VMs. Keep this revision separate from
 // the chat's project binding, so granting permission doesn't cancel the run.
@@ -28,7 +45,7 @@ export function changeBrowserChatTyping(userId: string, chatId: string, enabled:
 export function browserSiteGrants(userId: string): BrowserSitePermission[] {
   const rows = user(userId).settings.browserSitePermissions;
   if (!Array.isArray(rows)) return [];
-  return rows.filter(row => row && (row.permission === "access" || row.permission === "typing" || row.permission === "resources") &&
+  return rows.filter(row => row && isBrowserSitePermissionKind(row.permission) &&
     typeof row.origin === "string" && browserAddress(row.origin)?.origin === row.origin);
 }
 
@@ -44,7 +61,7 @@ export async function changeBrowserSite(userId: string, site: BrowserSitePermiss
   const { settings, connections } = user(userId);
   const { origin, permission } = site;
   const url = browserAddress(origin);
-  if (!url || url.origin !== origin || !["access", "typing", "resources"].includes(permission)) throw new Error("Invalid browser site.");
+  if (!url || url.origin !== origin || !isBrowserSitePermissionKind(permission)) throw new Error("Invalid browser site.");
   const rows = browserSiteGrants(userId).filter(row => row.origin !== origin || row.permission !== permission);
   if (enabled) {
     assertPublicHostLiteral(url);

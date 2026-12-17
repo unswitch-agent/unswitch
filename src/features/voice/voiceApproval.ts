@@ -35,6 +35,11 @@ export function approvalSpec(part: ApprovalPart): ApprovalSpec {
       chatYesKey: "parts.approval.sendYes",
     };
   }
+  if (part.app === "browser") {
+    return part.remember?.kind === "browser-site" && part.remember.site.permission === "access"
+      ? { questionKey: "voice.approval.open", voiceActionKey: "voice.approval.openWord", chatYesKey: "web.approve.fetch" }
+      : { questionKey: "voice.approval.browser", voiceActionKey: "voice.approval.approve", chatYesKey: "voice.approval.approve" };
+  }
   if (part.app === "uber" && part.kind === "write") {
     return { questionKey: "voice.approval.uberBook", voiceActionKey: "voice.approval.uberBookWord", chatYesKey: "parts.approval.uberBook" };
   }

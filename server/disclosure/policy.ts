@@ -79,7 +79,8 @@ export function applyDisclosureReview(base: Review, effect: OutboundDisclosure, 
   staged?: StagedWebReview): Review {
   if (base.outcome === "refuse" || risk === "low") return base;
   // Ordinary field contents can include private chat context. Confirmed sensitive data still needs review.
-  if (base.outcome === "allow" && (base.browserTypingGranted || base.browserSessionGranted || base.browserSiteRootGranted) && risk !== "high") return base;
+  if (base.outcome === "allow" && risk !== "high" &&
+      (base.browserTypingGranted || base.browserSessionGranted || base.browserSiteRootGranted || base.browserSiteActionsGranted)) return base;
   const request = base.outcome === "ask" ? base.request : effect.card;
   if (staged?.destinationOnly && request.app === "web" && !request.noAlways) {
     const destination = request.webPermissionAlternatives?.find(p => p.kind === staged.destinationOnly);
@@ -130,6 +131,7 @@ export function applyDisclosureReview(base: Review, effect: OutboundDisclosure, 
     ...(preserveRead && base.chatGrant ? { chatGrant: base.chatGrant } : {}),
     ...(preserveActionGrant && base.grant ? { grant: base.grant } : {}),
     ...(preserveActionGrant && base.sensitiveGrants?.length ? { sensitiveGrants: base.sensitiveGrants } : {}),
-    request: buildDisclosedRequest(risk === "high" && request.browserSession ? { ...request, browserSession: undefined } : request, nextFields, detailsPatch, forbidAlways, stripWebPermission),
+    request: buildDisclosedRequest(risk === "high" && (request.browserSession || request.browserSite)
+      ? { ...request, browserSession: undefined, browserSite: undefined } : request, nextFields, detailsPatch, forbidAlways, stripWebPermission),
   };
 }
