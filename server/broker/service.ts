@@ -78,8 +78,9 @@ export interface BrokerServerOptions {
   elevenLabsBaseUrl?: string;
   /** Test-only: fetch implementation for Garmin/Oura/ElevenLabs provider proxies. */
   providerFetch?: typeof fetch;
-  /** Test-only (NODE_ENV=test): fetch implementation for manual update checks. */
+  /** Test-only (NODE_ENV=test): fetch implementations for manual update checks and Composio attachment staging. */
   updateFetch?: typeof fetch;
+  attachmentFetch?: typeof fetch;
   /** Test-only (NODE_ENV=test): allow mcp.saveEndpoint without a signed browser enrollment token. */
   allowUnsignedMcpForTest?: boolean;
   /** Test-only (NODE_ENV=test): inject classifier verdicts into the broker DisclosureReviewer (F91). */
@@ -164,6 +165,7 @@ export class BrokerServer {
         opts.elevenLabsBaseUrl !== undefined ||
         opts.providerFetch !== undefined ||
         opts.updateFetch !== undefined ||
+        opts.attachmentFetch !== undefined ||
         opts.allowUnsignedMcpForTest !== undefined ||
         opts.classifyDisclosureForTest !== undefined ||
         opts.localLlmTestServer !== undefined ||
@@ -325,21 +327,18 @@ export class BrokerServer {
       this.winHostBridge,
       () => this.desktopEscapeReady(),
     );
-    if ((opts.providerFetch !== undefined || opts.elevenLabsBaseUrl !== undefined || opts.updateFetch !== undefined) && process.env.NODE_ENV !== "test") {
+    if ((opts.providerFetch !== undefined || opts.elevenLabsBaseUrl !== undefined || opts.updateFetch !== undefined || opts.attachmentFetch !== undefined) && process.env.NODE_ENV !== "test") {
       throw new Error("BrokerServer test overrides are available only when NODE_ENV is test.");
     }
-    const fixtureFetch: typeof fetch | undefined =
-      opts.providerFetch &&
-      (async (input, init) => {
-        await authorizeProviderSend();
-        return opts.providerFetch!(input, init);
-      });
+    const wrapFetch = (fn?: typeof fetch): typeof fetch | undefined =>
+      fn ? async (input, init) => { await authorizeProviderSend(); return fn(input, init); } : undefined;
+    const fixtureFetch = wrapFetch(opts.providerFetch);
     this.updateFetch = opts.updateFetch;
     this.direct = new DirectAccounts(
       this.vault, this.dataDir,
       fixtureFetch ?? isolatedFetch(this.dataDir, { authorize: (url) => { assertSafeICloudUrl(url.href); } }),
     );
-    this.composio = new BrokerComposio(this.vault, this.dataDir);
+    this.composio = new BrokerComposio(this.vault, this.dataDir, process.env.NODE_ENV === "test" ? wrapFetch(opts.attachmentFetch) : undefined);
     this.signalDevice = new SignalDevice(this.dataDir, this.vault);
     this.telegram = new BrokerTelegram(this.vault, this.dataDir, fixtureFetch);
     this.uber = new BrokerUber(this.vault, this.dataDir);

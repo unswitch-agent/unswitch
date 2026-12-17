@@ -4,8 +4,10 @@ import { parseSafeRecipients } from "../../../shared/mail-address.ts";
 interface TransferFile {
   file_id: string; name: string; mimetype: string; bytes: number; sha256: string;
 }
+export const GOOGLE_DRIVE_FOLDER_ID_RE = /^[a-zA-Z0-9_.-]{1,256}$/;
+
 export interface AttachmentPlan {
-  app: "gmail" | "onedrive";
+  app: "gmail" | "onedrive" | "google-drive";
   chatId: string;
   accountId: string;
   connectedAt: number;

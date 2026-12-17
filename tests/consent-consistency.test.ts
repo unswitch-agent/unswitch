@@ -1005,6 +1005,7 @@ describe("Approval card & scheduled-task consent consistency invariants", () => 
       connectorCatalog(),
       fileTransfer("gmail", noopTransport),
       fileTransfer("onedrive", noopTransport),
+      fileTransfer("google-drive", noopTransport),
     ];
     for (const plugin of Object.values(SERVER_PLUGINS)) {
       if (!plugin.tools) continue;

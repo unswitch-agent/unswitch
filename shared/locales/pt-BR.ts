@@ -124,6 +124,7 @@ export const ptBR = /* @__PURE__ */ Object.assign({ ...labels, ...today }, conne
   "files.uploaded": "Enviado por você",
   "files.generated": "Gerado nesta conversa",
   "files.generatedPodcast": "Podcast gerado nesta conversa",
+  "files.connector": "Baixado de aplicativo conectado",
   "files.new": "Salvar este novo arquivo?",
   "files.file": "Arquivo",
   "files.size": "Tamanho",

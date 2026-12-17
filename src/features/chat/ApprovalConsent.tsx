@@ -99,8 +99,9 @@ export function ApprovalConsent({ approval, today = false }: { approval: Approva
   const name = useApp(s => s.connections.find(c => c.app === owner)?.name ?? s.plugins.find(p => p.id === owner)?.name);
   const receipt = part?.status === "approved";
   const chatTyping = receipt && part.app === "browser" && part.savedBrowserChatTyping;
+  const browserSession = receipt && part.app === "browser" ? part.requestedBrowserSession : undefined;
   const desktopSession = receipt && part.app === "desktop" && part.savedDesktopSession;
-  if (receipt && !chatTyping && !desktopSession && part.savedConsent === undefined) return null; // Older receipts did not record this distinction.
+  if (receipt && !chatTyping && !browserSession && !desktopSession && part.savedConsent === undefined) return null; // Older receipts did not record this distinction.
   const reason = approval.oneTimeReason;
   const scheduled = !today && (!part || part.scheduled);
   // A plain Yes can grant access to this chat while leaving the permanent setting untouched.
@@ -118,7 +119,11 @@ export function ApprovalConsent({ approval, today = false }: { approval: Approva
     text = t("desktop.session.saved", { app: part.desktopSession?.app || t("parts.approval.thisApp") });
   } else if (receipt) {
     const chatOnly = part.savedConsent ? offer && CONSENT_REGISTRY[offer.kind].scope === "chat" : part.readDuration === "chat";
-    text = t(chatOnly ? "parts.permission.chat" : part.savedConsent ? "parts.permission.saved" : "parts.permission.unsaved");
+    text = browserSession && !part.savedConsent ? "" :
+      t(chatOnly ? "parts.permission.chat" : part.savedConsent ? "parts.permission.saved" : "parts.permission.unsaved");
+    if (part.savedConsent && offer?.kind === "browser-site") {
+      text += " " + t(`browser.site.${offer.site.permission}`) + " · " + offer.site.origin;
+    }
     // The signed decision replaces the original alternatives with the saved scope.
     if (part.savedConsent && offer?.kind === "web-scope" && !offer.alternatives.length) {
       text += " " + webApprovalWords(offer.primary, t).always;
@@ -138,7 +143,9 @@ export function ApprovalConsent({ approval, today = false }: { approval: Approva
       data-approval-consent={chatTyping ? "browser-typing-chat" : desktopSession ? "desktop-session" : offer?.kind ?? reason ?? "once"}
       data-approval-owner={chatTyping ? consentControlId("browser-typing-chat")
         : chatRead ? consentControlId(health ? "health-chat" : "account-read-chat") : offer && offerControlId(offer)}>
-      <p>{text}{scheduled && !receipt && <> {t("parts.permission.schedule")}</>}</p>
+      {text && <p>{text}{scheduled && !receipt && <> {t("parts.permission.schedule")}</>}</p>}
+      {browserSession?.actions && <p>{t("browser.session.actionsRequested")}</p>}
+      {browserSession?.resources && part?.browserSession && <p>{t("browser.session.resourcesRequested", { site: part.browserSession.origin })}</p>}
       {location && (part?.status !== "pending" && inRouter
         ? <Link to={location.to} className="inline-block max-w-full py-1 font-medium text-accent underline underline-offset-2">{path}</Link>
         : <p className="font-medium text-ink-2">{path}</p>)}

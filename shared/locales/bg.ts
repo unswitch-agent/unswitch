@@ -124,6 +124,7 @@ export const bg = /* @__PURE__ */ Object.assign({ ...labels, ...today }, connect
   "files.uploaded": "Качено от вас",
   "files.generated": "Създадено в този чат",
   "files.generatedPodcast": "Подкаст, създаден в този чат",
+  "files.connector": "Изтеглено от свързано приложение",
   "files.new": "Да запазя ли този нов файл?",
   "files.file": "Файл",
   "files.size": "Размер",

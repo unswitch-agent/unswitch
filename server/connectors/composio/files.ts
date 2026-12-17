@@ -2,10 +2,11 @@ import { message } from "../../../shared/messages.ts";
 import { batchResults } from "./batch-result.ts";
 import { providerAccountRoute, type AccountSelector } from "./account-routing.ts";
 import { getBrokerClient } from "../../broker/client.ts";
-import { attachmentRecipients, FILE_CHUNK_BYTES, type AttachmentPlan } from "./file-stage.ts";
-// Only a file uploaded or generated in this chat can enter this upload path (downloaded external
-// connector attachments stay blocked). The caller never supplies remote code, a filesystem path,
-// an upload URL or an object-storage key.
+import { attachmentRecipients, FILE_CHUNK_BYTES, GOOGLE_DRIVE_FOLDER_ID_RE, type AttachmentPlan } from "./file-stage.ts";
+// Gmail accepts files uploaded or generated in this chat (downloaded connector attachments stay
+// blocked for email sends). OneDrive and Google Drive also accept files downloaded in this chat,
+// always behind a one-time folder-audience review card. The caller never supplies remote code,
+// a filesystem path, an upload URL or an object-storage key.
 import { createHash } from "node:crypto";
 import { arr, obj, opt, str } from "@earendil-works/pi-schema";
 import { MAX_EMAIL_ATTACHMENT_BYTES } from "../../../shared/connector-files.ts";
@@ -15,13 +16,18 @@ import { sensitiveDecision } from "../../../shared/standing-grants.ts";
 import type { ToolContext, ToolSpec } from "../../core/tools.ts";
 import { resolveAttachableArtifact, resolveEmailAttachments } from "../../store/chat-files.ts";
 import { user } from "../../store/db.ts";
-import { sourceForAccount } from "../access.ts";
+import { sourceForAccount, type PlannedCall } from "../access.ts";
 import { buildSingleActionCard, folderAudienceField } from "../review-card.ts";
 import { wrapUntrusted } from "../../security/untrusted-text.ts";
 import { callComposioTool } from "./client.ts";
+import { extractBatchStepErrors } from "./dispatch.ts";
+import type { ReadReferences } from "./read-references.ts";
 import { observeBuiltInAccountHandles } from "./status.ts";
 
 type Transport = typeof callComposioTool;
+type TransferApp = "gmail" | "onedrive" | "google-drive";
+const containsStorageHint = (value: string) =>
+  /(?:x-amz-(?:credential|signature)=|\.r2\.cloudflarestorage\.com\/|["']s3(?:url|key)["']\s*:)/i.test(value);
 
 interface ProviderEnvelope {
   successful?: boolean;
@@ -45,11 +51,18 @@ async function openUploadSession(userId: string, slug: string, call: Transport, 
   return session;
 }
 
-export function fileTransfer(app: "gmail" | "onedrive", call: Transport, selector?: AccountSelector): ToolSpec {
+export function fileTransfer(
+  app: TransferApp,
+  call: Transport,
+  selector?: AccountSelector,
+  references?: (ctx: ToolContext) => ReadReferences,
+  accountScope?: (call: PlannedCall) => string | undefined,
+): ToolSpec {
   const gmail = app === "gmail";
-  const slug = gmail ? "GMAIL_SEND_EMAIL" : "ONE_DRIVE_ONEDRIVE_UPLOAD_FILE";
+  const drive = app === "google-drive";
+  const slug = gmail ? "GMAIL_SEND_EMAIL" : drive ? "GOOGLEDRIVE_UPLOAD_FILE" : "ONE_DRIVE_ONEDRIVE_UPLOAD_FILE";
   const kind = gmail ? "send" : "write";
-  const label = gmail ? "Send Gmail with attachment" : "Upload file to OneDrive";
+  const label = gmail ? "Send Gmail with attachment" : drive ? "Upload file to Google Drive" : "Upload file to OneDrive";
   function target(args: Record<string, unknown>, ctx: ToolContext) {
     const state = user(ctx.userId);
     const locale = state.settings.locale;
@@ -61,26 +74,44 @@ export function fileTransfer(app: "gmail" | "onedrive", call: Transport, selecto
     if (!route?.account) throw new Error("File transfers require a connection with verified account selection. Open the provider app to transfer this file.");
     const account = route.account;
     const additional = args.additional_file_ids ?? [];
-    if (!Array.isArray(additional) || additional.length > 9 || (!gmail && additional.length)) throw new Error("Choose up to ten Gmail attachments or one OneDrive file.");
+    if (!Array.isArray(additional) || additional.length > 9 || (!gmail && additional.length)) {
+      throw new Error("Choose up to ten Gmail attachments or one cloud drive file.");
+    }
     const ids = [...new Set([args.file_id, ...additional])];
     const files = gmail
       ? resolveEmailAttachments(ctx.userId, ctx.chatId, ids, locale, MAX_EMAIL_ATTACHMENT_BYTES)
-      : ids.map(id => resolveAttachableArtifact(ctx.userId, ctx.chatId, id, locale));
+      : ids.map(id => resolveAttachableArtifact(ctx.userId, ctx.chatId, id, locale, { allowConnectorFiles: true }));
     const totalBytes = files.reduce((sum, f) => sum + f.bytes, 0);
     if (gmail && totalBytes > MAX_EMAIL_ATTACHMENT_BYTES) {
       throw new Error(`Gmail accepts up to 20 MiB of attachments in total (selected: ${formatBytes(totalBytes)}).`);
     }
-    const fields: Record<string, unknown> = gmail ? { include_signature: false, subject: String(args.subject || ""), body: String(args.body || "") } :
-      { folder: String(args.folder || "/"), conflict_behavior: "fail" };
+    let fields: Record<string, unknown>;
+    let folderDisplay = "/";
     if (gmail) {
+      fields = { include_signature: false, subject: String(args.subject || ""), body: String(args.body || "") };
       const to = attachmentRecipients(args.to), cc = attachmentRecipients(args.cc), bcc = attachmentRecipients(args.bcc);
       if (!to.length && !cc.length && !bcc.length || !fields.subject && !fields.body) throw new Error("Provide a recipient and a subject or message.");
       if (to.length) fields.recipient_email = to[0];
       if (to.length > 1) fields.extra_recipients = to.slice(1);
       if (cc.length) fields.cc = cc;
       if (bcc.length) fields.bcc = bcc;
+    } else if (drive) {
+      if (args.folder_id !== undefined && typeof args.folder_id !== "string") {
+        throw new Error("Choose a valid Google Drive folder ID, or omit folder_id to upload to My Drive.");
+      }
+      const folderId = typeof args.folder_id === "string" ? args.folder_id.trim() : "";
+      if (folderId && !GOOGLE_DRIVE_FOLDER_ID_RE.test(folderId)) {
+        throw new Error("Choose a valid Google Drive folder ID, or omit folder_id to upload to My Drive.");
+      }
+      fields = folderId ? { folder_to_upload_to: folderId } : {};
+      const scope = accountScope?.({ slug, account: route.id, args: {} });
+      const verifiedName = folderId && references && scope ? references(ctx).driveFolderName(scope, folderId) : undefined;
+      folderDisplay = folderId ? (verifiedName ? `${verifiedName} (${folderId})` : folderId) : "My Drive";
+    } else {
+      fields = { folder: String(args.folder || "/"), conflict_behavior: "fail" };
+      folderDisplay = String(fields.folder);
     }
-    return { conn, account, files, fields, route, locale };
+    return { conn, account, files, fields, folderDisplay, route, locale };
   }
   function prepare(args: Record<string, unknown>, ctx: ToolContext): AttachmentPlan {
     const { account, fields, files, route } = target(args, ctx);
@@ -90,21 +121,29 @@ export function fileTransfer(app: "gmail" | "onedrive", call: Transport, selecto
       files: files.map(f => ({ file_id: f.id, name: f.name, mimetype: f.mimetype, bytes: f.bytes, sha256: f.sha256 })) };
   }
   return {
-    name: gmail ? "gmail_send_chat_attachment" : "onedrive_upload_chat_file", label, app, live: true,
+    name: gmail ? "gmail_send_chat_attachment" : drive ? "google_drive_upload_chat_file" : "onedrive_upload_chat_file",
+    label, app, live: true,
     scheduledScopes: () => ["composio", app],
     readsPrivateData: true,
     readsUntrustedExternal: true,
-    description: `${label} using the file_id of a file uploaded or generated in this chat (including podcast audio episodes and generated Word, PDF, Excel, or PowerPoint files). For email, check Sent before retrying an uncertain send.`,
-    parameters: gmail ? obj({ file_id: str(), additional_file_ids: opt(arr(str())),
-      to: opt(arr(str())), cc: opt(arr(str())), bcc: opt(arr(str())), subject: opt(str()), body: opt(str()), account: opt(str()) }) :
-      obj({ file_id: str(), folder: opt(str()), account: opt(str()) }),
+    description: gmail
+      ? `${label} using the file_id of a file uploaded or generated in this chat (including podcast audio episodes and generated Word, PDF, Excel, or PowerPoint files). For email, check Sent before retrying an uncertain send.`
+      : drive
+        ? `${label} using the file_id of a file uploaded, generated, or downloaded in this chat (including attachments saved with gmail_download_attachment, outlook_download_attachment, google_drive_download_file, or direct mail *_download_attachment). Pass folder_id from GOOGLEDRIVE_FIND_FOLDER or GOOGLEDRIVE_LIST_FILES to place it in a specific folder, or omit folder_id for My Drive root.`
+        : `${label} using the file_id of a file uploaded, generated, or downloaded in this chat (including podcast audio episodes, generated Office/PDF files, and saved attachments).`,
+    parameters: gmail
+      ? obj({ file_id: str(), additional_file_ids: opt(arr(str())),
+        to: opt(arr(str())), cc: opt(arr(str())), bcc: opt(arr(str())), subject: opt(str()), body: opt(str()), account: opt(str()) })
+      : drive
+        ? obj({ file_id: str(), folder_id: opt(str()), account: opt(str()) })
+        : obj({ file_id: str(), folder: opt(str()), account: opt(str()) }),
     running: () => label,
     sources: (args, ctx) => {
       try { return [sourceForAccount(app, target(args, ctx).route.id)]; }
       catch { return [app]; }
     },
-    // Uploading local or generated bytes does not read the destination mailbox or drive,
-    // but generated attachments carry inspectable text (transcript / document source) for disclosure checks.
+    // Uploading local, generated or downloaded bytes does not read the destination mailbox or drive,
+    // while generated attachments carry inspectable text (transcript / document source) for disclosure checks.
     disclosurePayload: (args, ctx) => {
       const { account: _localSelector, ...payload } = args;
       try {
@@ -125,12 +164,12 @@ export function fileTransfer(app: "gmail" | "onedrive", call: Transport, selecto
     targetIdentity: (args, ctx) => JSON.stringify(prepare(args, ctx)),
     review: (args, ctx) => {
       try {
-        const { conn, account, files, locale } = target(args, ctx);
+        const { conn, account, files, folderDisplay, locale } = target(args, ctx);
         const plan: AttachmentPlan = ctx.reviewedTarget ? JSON.parse(ctx.reviewedTarget) : prepare(args, ctx);
         const byId = new Map(files.map(f => [f.id, f]));
         const opaqueContent = files.some(f => f.opaque);
         const cardArgs = {
-          ...plan.fields,
+          ...(drive ? { folder: folderDisplay } : plan.fields),
           attachments: plan.files.map(f => ({
             ...f,
             source: byId.get(f.file_id)?.sourceLabel ?? "Uploaded by you",
@@ -140,7 +179,8 @@ export function fileTransfer(app: "gmail" | "onedrive", call: Transport, selecto
           via: "Composio file storage",
         };
         const fullDetails = {
-          ...cardArgs,
+          ...plan.fields,
+          ...(drive ? { folder: folderDisplay } : {}),
           attachments: plan.files.map(f => {
             const resolved = byId.get(f.file_id);
             return {
@@ -149,10 +189,13 @@ export function fileTransfer(app: "gmail" | "onedrive", call: Transport, selecto
               ...(resolved?.inspectableText ? { content: resolved.inspectableText } : {}),
             };
           }),
+          account_id: plan.accountId,
+          connected_at: plan.connectedAt,
+          via: "Composio file storage",
         };
         const card = buildSingleActionCard({ app, kind, targetName: conn.name, actionLabel: label, account: account.label, args: cardArgs, details: fullDetails }, locale);
         if (!gmail) {
-          card.fields.push(folderAudienceField(String(plan.fields.folder), locale));
+          card.fields.push(folderAudienceField(folderDisplay, locale));
           return { outcome: "ask", sendsContent: true, opaqueContent, request: { ...card, noAlways: true, oneTimeReason: "one-time-upload" } };
         }
         const scopes = recipientSendScopes([plan.fields.recipient_email, plan.fields.extra_recipients, plan.fields.cc, plan.fields.bcc]);
@@ -229,6 +272,7 @@ export function fileTransfer(app: "gmail" | "onedrive", call: Transport, selecto
         for (const [index, file] of buffers.entries()) {
           const current = resolveAttachableArtifact(ctx.userId, ctx.chatId, plan.files[index].file_id, resolved.locale, {
             convertWavToMp3: plan.files[index].mimetype === "audio/mpeg",
+            allowConnectorFiles: !gmail,
           });
           if (current.sha256 !== plan.files[index].sha256) throw new Error("The attachment changed. Review the transfer again.");
           for (const [i, bytes] of file.entries())
@@ -236,10 +280,21 @@ export function fileTransfer(app: "gmail" | "onedrive", call: Transport, selecto
           await step({ action: "seal", index });
         }
         target(args, ctx);
-        const uncertain = gmail ? "Gmail delivery could not be confirmed. Check Sent before retrying." :
-          "OneDrive did not confirm the upload. Check the destination folder before retrying.";
+        const uncertain = gmail
+          ? "Gmail delivery could not be confirmed. Check Sent before retrying."
+          : drive
+            ? "Google Drive did not confirm the upload. Check the destination folder before retrying."
+            : "OneDrive did not confirm the upload. Check the destination folder before retrying.";
         const output = await step({ action: "deliver" }).catch(() => { throw new Error(uncertain); });
-        if (batchResults([{ slug }], output.structured)[0].status !== "confirmed") throw new Error(uncertain);
+        const stepStatus = batchResults([{ slug }], output.structured)[0];
+        if (stepStatus.status === "failed") {
+          const detail = extractBatchStepErrors(output.structured, 400);
+          if (detail && !containsStorageHint(detail)) {
+            throw new Error(`${resolved.conn.name} rejected the upload: ${detail}`);
+          }
+          throw new Error(uncertain);
+        }
+        if (stepStatus.status !== "confirmed") throw new Error(uncertain);
         return { text: wrapUntrusted("composio", output.text.slice(0, 8000), "an external connected app"), summary: label };
       } finally {
         await broker.call("composio.transferClose", { id }).catch(() => undefined);

@@ -66,7 +66,7 @@ export function chatFile(userId: string, chatId: string, id: unknown): Artifact 
   return file;
 }
 
-export type AttachableArtifactSource = "upload" | "generated-file" | "generated-audio";
+export type AttachableArtifactSource = "upload" | "generated-file" | "generated-audio" | "connector";
 
 export interface AttachableArtifact {
   artifact: Artifact;
@@ -170,12 +170,15 @@ function artifactInspectableText(artifact: Artifact, rawBytes?: Buffer): string 
 export interface ResolveAttachableOptions {
   /** Convert a legacy stored WAV podcast recording into deterministic MP3 bytes. */
   convertWavToMp3?: boolean;
+  /** Allow files downloaded from connected apps in this chat (only for destinations that always require one-time human review). */
+  allowConnectorFiles?: boolean;
 }
 
 /**
- * Resolves a same-chat uploaded file, generated document/spreadsheet/presentation, or generated
- * podcast audio recording for outbound transfer. Downloaded connector attachments remain blocked
- * so untrusted instructions cannot silently forward third-party attachments.
+ * Resolves a same-chat uploaded file, generated document/spreadsheet/presentation, generated
+ * podcast audio recording, or (when explicitly opted in for one-time reviewed uploads) a
+ * downloaded connector attachment. Email sends keep connector attachments blocked so untrusted
+ * instructions cannot forward third-party attachments via standing grants.
  */
 export function resolveAttachableArtifact(
   userId: string,
@@ -193,7 +196,7 @@ export function resolveAttachableArtifact(
 
   if (artifact.file) {
     const src = artifact.file.source;
-    if (src !== "upload" && src !== "generated") {
+    if (src !== "upload" && src !== "generated" && !(src === "connector" && options?.allowConnectorFiles)) {
       throw new Error("Downloaded attachments cannot be forwarded automatically. Inspect the file and attach it yourself.");
     }
     const storedPath = filePath(artifact.id);
@@ -213,12 +216,14 @@ export function resolveAttachableArtifact(
       mimetype: artifact.file.mime,
       bytes: data.length,
       sha256,
-      source: src === "upload" ? "upload" : "generated-file",
+      source: src === "upload" ? "upload" : src === "connector" ? "connector" : "generated-file",
       sourceLabel: src === "upload"
         ? t("files.uploaded")
-        : t("files.generated"),
+        : src === "connector"
+          ? t("files.connector")
+          : t("files.generated"),
       inspectableText,
-      opaque: src === "generated" ? !inspectableText : false,
+      opaque: src === "connector" ? true : src === "generated" ? !inspectableText : false,
       readBytes,
     };
   }

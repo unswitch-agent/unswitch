@@ -70,7 +70,8 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
   const isPaused = active.mode === "paused";
   const blocked = [...active.blockedOrigins].sort((a, b) => resourcePriority(a) - resourcePriority(b));
   const parent = browserAddress(active.currentUrl)?.origin;
-  const canAllowResources = parent && active.approvedOrigins.includes(parent);
+  const approvedSite = parent && active.approvedOrigins.includes(parent) ? parent : undefined;
+  const actionsSaved = !!approvedSite && !!sites?.some(site => site.origin === approvedSite && site.permission === "actions");
   const resourcesAllowed = !!parent && !!active.resourceOrigins?.includes(parent);
   const resourcesSaved = !!sites?.some(site => site.origin === parent && site.permission === "resources");
   const savingPermission = b.pending.includes("permission");
@@ -238,6 +239,7 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
             {t("browser.session.title")}
             {b.chatTyping && <span className="ml-2 text-accent">{t("browser.chatTyping.on")}</span>}
             {active.sessionActions && <span className="ml-2 text-accent">{t("browser.session.actionsOn")}</span>}
+            {actionsSaved && <span className="ml-2 text-accent">{t("browser.site.actionsOn")}</span>}
             {resourcesAllowed && <span className="ml-2 text-accent">{t("browser.session.resourcesOn")}</span>}
           </summary>
           {b.chatTyping !== undefined && (
@@ -259,21 +261,31 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
             <Switch label={t("browser.session.actions")} checked={!!active.sessionActions} disabled={savingPermission}
               onChange={enabled => void b.setPermission("actions", enabled)} />
           </div>
-          {canAllowResources && (
+          {approvedSite && (
+            <div className="mt-2 flex items-start justify-between gap-3">
+              <div className="min-w-0 [overflow-wrap:anywhere]">
+                <p className="font-medium text-ink">{t("browser.site.actions")}</p>
+                <p>{t("browser.site.actionsHint", { site: approvedSite })}</p>
+              </div>
+              <Switch label={t("browser.site.actionsHint", { site: approvedSite })} checked={actionsSaved} disabled={savingPermission}
+                onChange={enabled => void b.setPermission("savedActions", enabled)} />
+            </div>
+          )}
+          {approvedSite && (
             <div className="mt-2 flex items-start justify-between gap-3 pb-1">
               <div className="min-w-0 [overflow-wrap:anywhere]">
-                <p className="font-medium text-ink">{t("browser.session.resources", { site: parent })}</p>
+                <p className="font-medium text-ink">{t("browser.session.resources", { site: approvedSite })}</p>
                 <p>{t("browser.session.resourcesHint")}</p>
               </div>
-              <Switch label={t("browser.session.resources", { site: parent })} checked={resourcesAllowed} disabled={savingPermission}
+              <Switch label={t("browser.session.resources", { site: approvedSite })} checked={resourcesAllowed} disabled={savingPermission}
                 onChange={enabled => void b.setPermission("resources", enabled)} />
             </div>
           )}
-          {canAllowResources && (
+          {approvedSite && (
             <div className="mt-2 flex items-start justify-between gap-3 pb-1">
               <div className="min-w-0 [overflow-wrap:anywhere]">
                 <p className="font-medium text-ink">{t("browser.site.alwaysResources")}</p>
-                <p>{t("browser.site.resourcesHint", { site: parent })}</p>
+                <p>{t("browser.site.resourcesHint", { site: approvedSite })}</p>
               </div>
               <Switch label={t("browser.site.alwaysResources")} checked={resourcesSaved} disabled={savingPermission}
                 onChange={enabled => void b.setPermission("savedResources", enabled)} />
@@ -313,7 +325,7 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
               </span>
               {expanded ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
             </button>
-            {canAllowResources && !resourcesAllowed && blocked.some(row => !row.hardDenied) && (
+            {approvedSite && !resourcesAllowed && blocked.some(row => !row.hardDenied) && (
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <Button size="sm" className="h-auto! min-h-8 max-w-full py-1 whitespace-normal!" disabled={savingPermission}
                   onClick={() => void b.setPermission("resources", true)}>

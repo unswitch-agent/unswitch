@@ -1,11 +1,11 @@
 import { withProviderAuthority } from "./provider-authority.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { MAX_CONNECTOR_FILE_BYTES, MAX_EMAIL_ATTACHMENT_BYTES } from "../../shared/connector-files.ts";
-import { attachmentRecipients, FILE_CHUNK_BYTES, fileStageArgs, type AttachmentPlan, type FileStage } from "../connectors/composio/file-stage.ts";
+import { attachmentRecipients, FILE_CHUNK_BYTES, fileStageArgs, GOOGLE_DRIVE_FOLDER_ID_RE, type AttachmentPlan, type FileStage } from "../connectors/composio/file-stage.ts";
 
 type Provider = (name: string, args: Record<string, unknown>, signal: AbortSignal) => Promise<{ text: string; structured: unknown }>;
 const invalid = () => new Error("Invalid attachment transfer.");
-const slugs = { gmail: "GMAIL_SEND_EMAIL", onedrive: "ONE_DRIVE_ONEDRIVE_UPLOAD_FILE" } as const;
+const slugs = { gmail: "GMAIL_SEND_EMAIL", onedrive: "ONE_DRIVE_ONEDRIVE_UPLOAD_FILE", "google-drive": "GOOGLEDRIVE_UPLOAD_FILE" } as const;
 
 function checkedPlan(raw: unknown): AttachmentPlan {
   const p = raw as AttachmentPlan;
@@ -18,6 +18,12 @@ function checkedPlan(raw: unknown): AttachmentPlan {
   if (p.app === "onedrive") {
     if (Object.keys(fields).some(k => !["folder", "conflict_behavior"].includes(k)) ||
         typeof fields.folder !== "string" || fields.conflict_behavior !== "fail") throw invalid();
+  } else if (p.app === "google-drive") {
+    if (Object.keys(fields).some(k => k !== "folder_to_upload_to") ||
+        (fields.folder_to_upload_to !== undefined &&
+          (typeof fields.folder_to_upload_to !== "string" || !GOOGLE_DRIVE_FOLDER_ID_RE.test(fields.folder_to_upload_to)))) {
+      throw invalid();
+    }
   } else {
     if (typeof fields.subject !== "string" || typeof fields.body !== "string" || (!fields.subject && !fields.body) ||
         fields.include_signature !== false || Object.keys(fields).some(k =>
@@ -111,9 +117,10 @@ export class FileTransfers {
         if (!meta) throw invalid();
         return { name: meta.name, mimetype: meta.mimetype, s3key: f.key };
       });
+      const fileField = plan.app === "gmail" ? "attachment" : plan.app === "google-drive" ? "file_to_upload" : "file";
       return this.provider("COMPOSIO_MULTI_EXECUTE_TOOL", { session_id: session, sync_response_to_workbench: false,
         tools: [{ tool_slug: slugs[plan.app], [plan.selector]: plan.accountId,
-          arguments: { ...plan.fields, [plan.app === "gmail" ? "attachment" : "file"]: refs.length === 1 ? refs[0] : refs } }] }, signal);
+          arguments: { ...plan.fields, [fileField]: refs.length === 1 ? refs[0] : refs } }] }, signal);
     }
     const i = p.index;
     if (typeof i !== "number" || !Number.isInteger(i)) throw invalid();

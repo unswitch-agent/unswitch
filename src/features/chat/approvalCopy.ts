@@ -115,11 +115,15 @@ export function approvalWords(
   const yes = t(chatYesKey);
   const inApp = part.app !== "local-files" && part.app !== "notes";
   if (offer?.kind === "browser-site") {
-    return {
-      yes, no: t("common.cancel"),
-      always: t(offer.site.permission === "access" ? "browser.site.alwaysAccess" : "browser.site.alwaysType", { site: offer.site.origin }),
-    };
+    const labels = {
+      access: "browser.site.alwaysAccess",
+      resources: "browser.site.resourcesHint",
+      typing: "browser.site.alwaysType",
+      actions: "browser.site.actionsHint",
+    } as const satisfies Record<typeof offer.site.permission, MessageKey>;
+    return { yes, no: t("common.cancel"), always: t(labels[offer.site.permission], { site: offer.site.origin }) };
   }
+  if (part.app === "browser") return { yes, no: t("common.cancel"), always: "" };
   if (offer?.kind === "disclosure-trust" || part.disclosureTrustTarget) {
     const target = offer?.kind === "disclosure-trust" ? offer.target : part.disclosureTrustTarget!;
     const no = part.reason === "read-disclosure"

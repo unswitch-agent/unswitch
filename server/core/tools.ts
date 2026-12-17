@@ -124,7 +124,7 @@ export interface ConnectorTransfer {
 }
 
 export type Review = (
-  | { outcome: "allow"; browserTypingGranted?: boolean; browserSessionGranted?: boolean; browserSiteRootGranted?: boolean; readOnly?: boolean; localOnly?: boolean; disclosureTarget?: () => { app: SourceId; name: string; account?: string; details: unknown } }
+  | { outcome: "allow"; browserTypingGranted?: boolean; browserSessionGranted?: boolean; browserSiteRootGranted?: boolean; browserSiteActionsGranted?: boolean; readOnly?: boolean; localOnly?: boolean; disclosureTarget?: () => { app: SourceId; name: string; account?: string; details: unknown } }
   | { outcome: "refuse"; reason: string; retryable?: boolean }
   | {
       outcome: "ask";
@@ -189,6 +189,8 @@ export interface AccountRead {
   /** Only passed for broker-mediated file reads. File labels come from confirmed provider metadata. */
   files?: { name: string; bytes?: number }[];
   temporaryStorage?: boolean;
+  /** True when the temporary download saves an encrypted local copy in this chat's Files library. */
+  savesCopy?: boolean;
   app: AppId;
   /** Absent when the provider cannot identify the account. Only one-time review is possible. */
   accountId?: string;
