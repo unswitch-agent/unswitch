@@ -1,17 +1,24 @@
 # Release Notes
 
-## Unreleased
+## v0.1.7
 
-- **Live Desktop safety.** Changing the saved Google key ends sharing. Only the starting tab receives private review cards. Unidentified controls stay manual even if you allow sending or deleting. If Pause or Stop cannot be confirmed, Unswitch stops renewing the session and warns you to press **Esc** if the indicator remains visible.
+### Experimental Live Desktop
 
-- **Live Desktop in Chrome** keeps verified tab references valid during background refreshes. Live shows the latest action or failure. When you stop, expand **Live Desktop activity** in chat to review the steps and see whether Gemini attempted a switch. Recent voice transcripts stay in the initiating tab.
+Live Desktop is **off by default** on macOS and Windows. Enable it in the Computer Use plugin on the host computer, then start a session from Voice Mode. Ordinary Computer Use and Voice Mode keep their existing permissions.
 
-- **Experimental Live Desktop on macOS and Windows** is a separate, opt-in way to use voice and screen sharing. Each session names the apps Google Gemini Live 1 can see and control. A native indicator stays visible outside the browser. Press **Esc** to stop. Only the initiating tab on your computer can keep the session running.
-- **Live permissions** now let you choose whole apps or specific windows. Detected sends, deletions, payments and posts stop by default. You can allow them for one session. Earlier testers need to confirm Live access again in the plugin settings.
-- **Voice handoff** stops ordinary listening and playback when you open Live setup. Live pauses after five minutes without detected speech. Choose **Resume** to continue.
-- **Desktop isolation** keeps ordinary Computer Use permissions separate. Windows requires verified controls before typing and stops when control inspection fails.
-- **Live model routing** is automatic. Optional delegation uses Google Gemini 4 Hydrogen. Sharing delegated answers with Gemini Live requires a separate choice. Both permissions start off and expire with the session. Ordinary chats keep their model without a desktop recommendation banner.
-- **Key presses on Windows** work in a browser that also has Unswitch open, go to the field that was just filled, and support the bracket keys and Ctrl with an arrow key.
+- **Choose what to share.** Google Gemini Live 1 receives microphone audio, images, window titles, field values and other text from the apps or windows you select. Selecting a browser window includes all its tabs. A sharing indicator stays visible outside the browser. Press **Esc** to stop.
+- **Control what Live can do.** Detected sends, deletions, payments and posts stop by default. You can allow recognized actions for one session. Unidentified controls stay manual. Earlier testers with legacy grants need to confirm Live access again.
+- **Keep reviews private.** Only the starting tab receives full approval cards. Delegating tasks to Gemini 4 Hydrogen and sharing answers back with Gemini Live are separate choices. Both start off and expire with the session.
+- **Switch voice modes.** Opening Live setup stops ordinary listening and playback. Live pauses after five minutes without detected speech. Changing the saved Google key ends sharing. If Pause or Stop cannot be confirmed, Unswitch stops renewing the session and warns you to press **Esc**.
+- **Review activity.** Chrome tab references survive background refreshes when the target still matches. Live shows the latest action or error. After stopping, expand **Live Desktop activity** in chat to check which steps ran. Recent captions stay in the starting tab.
+- **Windows input.** Live verifies controls before typing and supports bracket keys and Ctrl with an arrow key. It can work in a browser with Unswitch open in another window.
+
+### Other improvements
+
+- **Attachments.** Download Gmail and Outlook attachments or Google Drive files into chat. Review the destination and who may have access before uploading a chat file to Google Drive or OneDrive.
+- **Hosted Browser.** Routine actions respect your saved permissions within their approved scope.
+- **PDF forms and OCR.** Fill existing PDF forms in place. If offline text recognition is incomplete, you can choose whether to share the affected pages with the selected vision model.
+- **Windows updates.** Recovery codes display and copy in full. Updates can repair stale WSL workers and avoid a Rust toolchain self-update during guest setup.
 
 ## v0.1.6
 
