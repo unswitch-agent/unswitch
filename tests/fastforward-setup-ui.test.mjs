@@ -1173,7 +1173,7 @@ test("ordinary chats with Computer Use enabled never show an unsolicited model s
   assert.equal(useApp.getState().chats[0].model.id, "gemini-4-pro");
 });
 
-test("Live Desktop Settings only allow enrollment in Full control on a Mac", async (t) => {
+test("Live Desktop Settings only allow enrollment in Full control on a Mac or Windows", async (t) => {
   const { window, cleanup } = setupDom(360);
   const { createRoot } = await import("react-dom/client");
   const { ComputerUseCard } = await import("../plugins/fastforward/settings-panel/CapabilitiesCards.tsx");
@@ -1196,12 +1196,15 @@ test("Live Desktop Settings only allow enrollment in Full control on a Mac", asy
     assert.match(container.textContent, /Choose Full control/);
     await act(async () => toggle.click());
   }
-  for (const platform of ["win32", "linux"]) assert.equal(await render(platform, "full-control"), null);
+  assert.equal(await render("linux", "full-control"), null);
+  assert.ok((await render("win32", "ask-every")).disabled);
   assert.deepEqual(changes, []);
-  const toggle = await render("darwin", "full-control");
-  assert.equal(toggle.disabled, false);
-  await act(async () => toggle.click());
-  assert.deepEqual(changes, [{ liveStreamingEnabled: true }]);
+  for (const platform of ["darwin", "win32"]) {
+    const toggle = await render(platform, "full-control");
+    assert.equal(toggle.disabled, false);
+    await act(async () => toggle.click());
+    assert.deepEqual(changes.splice(0), [{ liveStreamingEnabled: true }]);
+  }
 });
 
 test("Live Desktop names its recipients and binds consent to the apps, delegation and answer sharing", async (t) => {

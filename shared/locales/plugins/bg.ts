@@ -131,7 +131,7 @@ export const bg = {
   "plugin.fastforward.liveSharing": "Споделяне на екрана с Google Gemini",
   "plugin.fastforward.livePaused": "Google Gemini · Споделянето на екрана е на пауза",
   "plugin.fastforward.liveReconnecting": "Google Gemini · Свързване за споделяне на екрана",
-  "plugin.fastforward.liveIndicatorUnavailable": "Live Desktop изисква индикатор за споделяне на екрана и работещ клавиш Esc на този Mac.",
+  "plugin.fastforward.liveIndicatorUnavailable": "Live Desktop изисква индикатор за споделяне на екрана и работещ клавиш Esc на този компютър.",
   "plugin.fastforward.protected": "Активното приложение ({app}) остава блокирано, за да се защити поверителността ви. Превключете към прозорец на обикновено приложение, преди да натиснете бързия клавиш.",
   "plugin.fastforward.protectedApp": "защитено приложение",
   "plugin.fastforward.recordingPermission": "За {app} е нужно разрешение за запис на екрана. Включете го в macOS от „Системни настройки“ → „Поверителност и сигурност“. Ако след актуализация отметката вече е поставена, премахнете приложението с „−“ и го добавете отново. После опитайте пак.",

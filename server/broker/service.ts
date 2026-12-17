@@ -252,6 +252,10 @@ export class BrokerServer {
           this.notifyHostEvent(evt.event);
           return;
         }
+        if (evt.event === "live_indicator_lost") {
+          this.geminiLive?.stopAll("indicator_lost");
+          return;
+        }
         if (evt.event === "fastforward_hotkey") {
           this.notifyHostEvent(evt.event);
           return;
@@ -334,6 +338,7 @@ export class BrokerServer {
       undefined,
       undefined,
       (chatId) => this.geminiLive.desktopScope(chatId),
+      (reason) => { this.geminiLive.stopAll(reason); },
     );
     const fixtureFetch: typeof fetch | undefined =
       opts.providerFetch &&
@@ -593,6 +598,8 @@ export class BrokerServer {
         this.geminiLive.stopAll("channel_closed");
         if (this.winHostBridge?.connected) {
           void this.winHostBridge.setWindowOpacity(1.0).catch(() => undefined);
+          // The runtime that showed the Live pill is gone and cannot hide it.
+          void this.desktopAuthority.setWinLivePill({ active: false }).catch(() => undefined);
         }
         if (this.linuxWindowOpacity.hasTrackedDimmedWindows) {
           void this.linuxWindowOpacity.setOpacity(1.0).catch(() => undefined);

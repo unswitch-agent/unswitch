@@ -105,7 +105,7 @@ async function fixture(t: TestContext, selectedApps: string[], brokerVerifiesTar
   await hooks.onSessionStarted?.(chatId, selectedApps, "glive_fixture", signal);
   const call = (name: string, args: Record<string, unknown> = {}) =>
     hooks.reviewAndExecuteTool(chatId, { id: "call-fixture", name, args }, {
-      signal, selectedApps, canDispatch: () => true, requestLocalApproval: async () => assert.fail("Unexpected approval"),
+      signal, selectedApps, canDispatch: () => true,
     });
   const frame = () => hooks.captureFreshRedactedFrame(chatId, selectedApps, signal);
   return { state, commands, captures, sessions, hooks, call, frame, brokerCalls, declineNext: () => { decline = true; } };
@@ -146,7 +146,6 @@ it("Live refuses actions while paused and fails closed after a host downgrade ev
   const { hooks, call, commands, captures, frame } = await fixture(t, [sheet.app]);
   const paused = await hooks.reviewAndExecuteTool(chatId, { id: "paused", name: "desktop_list_windows", args: {} }, {
     signal: new AbortController().signal, selectedApps: [sheet.app], canDispatch: () => false,
-    requestLocalApproval: async () => assert.fail("Paused Live must not prompt"),
   });
   assert.equal(paused.ok, false);
   setHostCapabilities({
@@ -179,7 +178,55 @@ it("Live reuses only the verified target hint and requires a new matching captur
   assert.equal(captures.length, 4);
 });
 
+function onHost(t: TestContext, platform: "darwin" | "win32") {
+  const before = process.env.UNSWITCH_HOST_PLATFORM;
+  process.env.UNSWITCH_HOST_PLATFORM = platform;
+  t.after(() => {
+    if (before === undefined) delete process.env.UNSWITCH_HOST_PLATFORM;
+    else process.env.UNSWITCH_HOST_PLATFORM = before;
+  });
+}
+
+it("Live frames on Windows come only from the launcher's checked capture of a selected window", async (t) => {
+  onHost(t, "win32");
+  const { state, sessions } = await fixture(t, [sheet.app]);
+  for (const method of ["captureWindowScreenshot", "captureRedactedScreenshot"] as const) {
+    t.mock.method(observerBridge, method, async () => assert.fail("The Mac helper must not be used"));
+  }
+  const bundleId = "app:microsoft excel";
+  const picture = {
+    ok: true as const, jpegBase64: "SAMPLE", app: sheet.app, bundleId: String(sheet.bundle_id), windowId: sheet.id, windowTitle: sheet.title,
+    bounds: { x: 0, y: 0, width: 10, height: 10 }, imageWidth: 10, imageHeight: 10, timingsMs: {},
+  };
+  let reply: typeof picture | { ok: false; errorCode: string } = picture;
+  const captured = t.mock.method(sessions, "captureLiveWindow", async () => reply);
+  const hooks = createFastForwardLiveDesktopHooks({ sessions, indicator, pluginEnabled: () => true, localContext });
+  const frame = () => hooks.captureFreshRedactedFrame(chatId, [sheet.app], new AbortController().signal);
+
+  const shown = await frame();
+  assert.ok(shown.ok);
+  assert.deepEqual([shown.app, shown.windowTitle, shown.redacted], [sheet.app, sheet.title, true]);
+  assert.deepEqual(captured.mock.calls[0]?.arguments.slice(0, 3), [chatId, { windowId: sheet.id, app: sheet.app }, 1280]);
+
+  for (const [errorCode, pauseReason] of [
+    ["WINDOW_COVERED", "window_off_space"], ["REDACTION_INCOMPLETE", "redaction_unverified"], ["SECURE_FIELD_CHANGED", "redaction_unverified"],
+    ["SCREEN_LOCKED", "unavailable"], ["BLOCKED", "blocked_app"],
+  ] as const) {
+    reply = { ok: false, errorCode };
+    assert.deepEqual(await frame(), { ok: false, pauseReason }, errorCode);
+  }
+  // A picture of another app's window is dropped.
+  reply = { ...picture, bundleId };
+  assert.equal((await frame()).ok, false);
+
+  captured.mock.resetCalls();
+  state.reply = () => ok({ windows: [] });
+  assert.equal((await frame()).ok, false);
+  assert.equal(captured.mock.callCount(), 0);
+});
+
 it("Live never substitutes a rolling observer frame when the selected app has no visible window", async (t) => {
+  onHost(t, "darwin");
   const { state, sessions } = await fixture(t, [sheet.app]);
   state.reply = () => ok({ windows: [] });
   t.mock.getter(observerBridge, "isComputerUseCaptureReady", () => true);
@@ -456,6 +503,7 @@ it("Chrome uses broker-attested tab refs only and retries a tab click only when 
 });
 
 it("Live reads Chrome tab A, invalidates its refs, and fills tab B semantically beside a protected tab", async (t) => {
+  onHost(t, "darwin");
   const { state, sessions, call, commands, captures } = await fixture(t, [chrome.app], true);
   const window_id = chrome.id;
   const source = "Directory";
@@ -546,6 +594,33 @@ it("Live reads Chrome tab A, invalidates its refs, and fills tab B semantically 
   assert.equal(captures.length, 0);
 });
 
+it("Live on Windows presses Enter in a browser window beside Unswitch, but never in the Unswitch window", async (t) => {
+  onHost(t, "win32");
+  const { state, call, commands } = await fixture(t, [chrome.app], true);
+  const own = { ...chrome, id: "w-104", title: "Unswitch", focused: false };
+  let title = chrome.title;
+  state.reply = (args) => args[0] === "list-windows"
+    ? ok({ windows: [{ ...chrome, title, focused: true }, own].filter((win) => !args.includes("--window-id") || args.includes(win.id)) })
+    : args[0] === "snapshot"
+      ? ok({ app: chrome.app, window: { id: chrome.id, title }, protected_browser_sibling: true,
+          tree: [{ ref_id: "@a:e1", role: "textfield", name: "Address and search bar" }] })
+      : undefined;
+  const pressed = () => commands.filter((args) => args.includes("press")).map((args) => args.join(" "));
+  const enter = (window_id: string) => call("desktop_press", { window_id, keys: "return" });
+  await call("desktop_list_windows");
+  await call("desktop_snapshot", { window_id: chrome.id });
+  assert.equal((await call("desktop_type", { window_id: chrome.id, ref: "@a:e1", text: "sample search" })).ok, true);
+  const result = await enter(chrome.id);
+  assert.equal(result.ok, true, result.output);
+  assert.deepEqual(pressed(), [`press return --window-id ${chrome.id}`]);
+
+  assert.equal((await enter(own.id)).ok, false);
+  title = "Unswitch";
+  await call("desktop_list_windows");
+  assert.equal((await enter(chrome.id)).ok, false);
+  assert.equal(pressed().length, 1);
+});
+
 it("Live fills several fields in one call, checks every field first and says exactly where it stopped", async (t) => {
   const { state, sessions, hooks, call, commands } = await fixture(t, [sheet.app, chrome.app]);
   const typed: string[] = [];
@@ -610,7 +685,7 @@ it("Live fills several fields in one call, checks every field first and says exa
   const stopped = await hooks.reviewAndExecuteTool(chatId, {
     id: "call-interrupted", name: "desktop_fill_fields",
     args: { window_id: chrome.id, fields: ["@c1:e1", "@c1:e2"].map((ref) => ({ ref, text: "fixture" })) },
-  }, { signal: interrupted.signal, selectedApps: [sheet.app, chrome.app], canDispatch: () => true, requestLocalApproval: async () => false });
+  }, { signal: interrupted.signal, selectedApps: [sheet.app, chrome.app], canDispatch: () => true });
   state.reply = reply;
   assert.equal(stopped.mutated, true);
   assert.equal(typed.length, 1, "nothing is typed after an interruption");

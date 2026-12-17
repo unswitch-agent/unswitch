@@ -1,11 +1,8 @@
 import type { LiveChatSession } from "./live-owner.ts";
-import {
-  buildLiveApprovalCard, type LiveDesktopApprovalRequest, type LiveDesktopBrokerBridge,
-  type LiveDesktopRuntimeHooks,
-} from "./live-stream-tools.ts";
+import type { LiveDesktopBrokerBridge, LiveDesktopRuntimeHooks } from "./live-stream-tools.ts";
 
-/** A non-blocking delegation may ask for a decision while a desktop card is open.
- * Register each hold synchronously and serialize the corresponding broker transitions.
+/** Live itself never asks: starting the session approved its actions. Only a delegated task can open
+ * an approval card, because connected tools follow the user's own permissions. Register each hold synchronously and serialize the corresponding broker transitions.
  * A release can only resume media after the last review closes. */
 export function liveCallApprovals(
   session: LiveChatSession,
@@ -13,7 +10,6 @@ export function liveCallApprovals(
   signal: AbortSignal,
   broker: LiveDesktopBrokerBridge,
   hooks: LiveDesktopRuntimeHooks,
-  canStream: () => boolean,
   publish: () => void,
   stop: (reason: string) => Promise<boolean>,
 ) {
@@ -60,39 +56,10 @@ export function liveCallApprovals(
     return session.approvalQueue;
   };
 
-  const requestLocalApproval = async (req: LiveDesktopApprovalRequest): Promise<boolean> => {
-    if (signal.aborted || !canStream()) return false;
-    const card = buildLiveApprovalCard(req);
-    await setWaiting(true);
-    let approved = false;
-    try {
-      const remaining = card.expiresAt - Date.now();
-      if (signal.aborted || session.abort.signal.aborted || session.paused || !session.approvalPaused || !(remaining > 0)) return false;
-      approved = await new Promise<boolean>((resolve) => {
-        const timer = setTimeout(() => {
-          if (session.pendingApproval?.card.id !== card.id) return;
-          session.pendingApproval = null;
-          publish();
-          resolve(false);
-        }, remaining);
-        timer.unref?.();
-        session.pendingApproval = { card, callId, resolve, timer };
-        publish();
-      });
-    } finally {
-      if (session.pendingApproval?.card.id === card.id) {
-        clearTimeout(session.pendingApproval.timer);
-        session.pendingApproval = null;
-      }
-      await setWaiting(false);
-    }
-    return approved && card.expiresAt > Date.now() && !signal.aborted && canStream();
-  };
-
   const endDelegation = () => {
     // Cancellation or an exception can end a run before its last decision callback.
     ended = true;
     return setWaiting(false);
   };
-  return { requestLocalApproval, setWaiting, endDelegation };
+  return { setWaiting, endDelegation };
 }

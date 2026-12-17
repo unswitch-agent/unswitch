@@ -1,4 +1,4 @@
-import { beginDesktopScope, readLiveActionState, runDesktopBatch } from "./agent-desktop-cli.ts";
+import { beginDesktopScope, captureWinLiveWindow, readLiveActionState, runDesktopBatch, type WinLiveWindowCapture } from "./agent-desktop-cli.ts";
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { MAX_DESKTOP_BATCH_ACTIONS, type DesktopBatchAction, type DesktopBatchResult } from "../../../server/broker/desktop-batch.ts";
@@ -75,6 +75,9 @@ export class DesktopCommandError extends Error {
 
 export const LIVE_PROTECTED_BROWSER =
   "The Unswitch tab is protected. To switch tabs, use desktop_list_windows and desktop_click with another tab's full ref. Do not use keyboard shortcuts.";
+
+/** agent-desktop on Windows sends keys only while the named window holds the focus, so an Unswitch window of the same app cannot receive them. */
+const keysStayInWindow = () => detectHostPlatform() === "win32";
 
 // Typed session-isolated wrapper around Vercel's cross-platform `agent-desktop` CLI (v1.2+ / envelope v2.6).
 // Handles binary discovery, permissions self-check, per-chat session lifecycle with visual cursor overlay,
@@ -726,6 +729,19 @@ export class DesktopSessionManager {
     return readLiveActionState({ scope: entry.scope, windowId }, signal).catch(() => null);
   }
 
+  /** Windows only: one masked picture under the Live grant this chat already holds. Null without one. */
+  async captureLiveWindow(
+    chatId: string,
+    target: { windowId: string; app: string },
+    maxSide: number,
+    signal?: AbortSignal,
+  ): Promise<WinLiveWindowCapture | null> {
+    const entry = this.sessions.get(chatId);
+    const scope = entry && !entry.ended ? entry.scope : this.quietLiveScopes.get(chatId)?.scope;
+    if (!scope || !this.brokerVerifiesTargets || !this.hasLiveDesktopConsent(chatId, target.app)) return null;
+    return captureWinLiveWindow({ scope, ...target, maxSide }, signal);
+  }
+
   async startLiveDesktop(chatId: string, apps: readonly string[], sessionId: string, signal?: AbortSignal): Promise<void> {
     // Never inherit ordinary refs or a broker scope. A failed start leaves no Live grant.
     this.revokeLiveDesktopConsent(chatId);
@@ -1091,7 +1107,7 @@ export class DesktopSessionManager {
     }
     if (isUnswitchWindowTitle(target.windowTitle, policy.ownPorts)) return fail(OWN_WINDOW_REASON);
     if (entry && (entry.selfApps.has(normalizeAppName(target.app)) || entry.protectedBrowserApps.has(normalizeAppName(target.app)))) {
-      if (req.press) return fail(this.hasLiveDesktopConsent(chatId, target.app) && isBrowserApp(target.app, target.bundleId)
+      if (req.press && (target.selfTabActive || !keysStayInWindow())) return fail(this.hasLiveDesktopConsent(chatId, target.app) && isBrowserApp(target.app, target.bundleId)
         ? LIVE_PROTECTED_BROWSER
         : `Keyboard input is blocked while this app shows an ${brandCopy().name} window.`);
       if (!target.windowId) {
@@ -1150,7 +1166,10 @@ export class DesktopSessionManager {
     }
     const hasSelfApp = selfApps.some((app) => normalizeAppName(app) === key);
 
-    if (opts.press && (hasSelfApp || entry?.protectedBrowserApps.has(key) || all.some(w => w.self && (normalizeAppName(w.app) === key || (target.bundleId && w.bundleId === target.bundleId))))) throw new Error(`Keyboard input is blocked while this app shows an ${brandCopy().name} window.`);
+    const keysCouldReachUnswitch = keysStayInWindow()
+      ? all.some(w => w.id === target.windowId && (w.self || w.selfTabActive))
+      : hasSelfApp || entry?.protectedBrowserApps.has(key) || all.some(w => w.self && (normalizeAppName(w.app) === key || (target.bundleId && w.bundleId === target.bundleId)));
+    if (opts.press && keysCouldReachUnswitch) throw new Error(`Keyboard input is blocked while this app shows an ${brandCopy().name} window.`);
     if (target.windowId) {
       const windowId = target.windowId;
       const refuse = (reason: string): never => {

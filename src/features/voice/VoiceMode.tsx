@@ -13,7 +13,7 @@ import { Dialog } from "radix-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import type { MicProblem } from "./capture";
-import { LiveDesktopApprovalCard, LiveDesktopConsentModal, LiveDesktopIndicatorBar } from "./LiveDesktopBar";
+import { LiveDesktopConsentModal, LiveDesktopIndicatorBar } from "./LiveDesktopBar";
 import { useLiveDesktop } from "./useLiveDesktop";
 import { useVoiceSession } from "./useVoiceSession";
 import { VoiceApprovalCard, VoiceConnectCard, VoiceLinkCard } from "./VoiceCards";
@@ -135,7 +135,7 @@ function VoiceSession({
   const micProblem = s.mic !== "on" && s.mic !== "starting" ? MIC_HELP_KEYS[s.mic] : null;
 
   // Pending approvals, connect prompts, and sign-in links always take priority over visuals and artifact overlays.
-  const hasPriorityCard = Boolean(s.approval || s.connect || s.link || live.session.pendingApproval);
+  const hasPriorityCard = Boolean(s.approval || s.connect || s.link);
   const showComposerActions = !live.active && s.ready && !hasPriorityCard;
   const fallbackReason = live.active ? null : s.localFallbackReason ?? s.engine?.fallbackReason ?? null;
   const showFullReply = Boolean(s.lastAssistant && !hasPriorityCard && s.ready && replyDetails.show);
@@ -293,7 +293,7 @@ function VoiceSession({
           session={live.session}
           audioStalled={live.audioStalled}
           busy={live.busy}
-          error={live.session.pendingApproval || live.consentOpen ? null : live.error}
+          error={live.consentOpen ? null : live.error}
           userTranscript={live.userTranscript}
           assistantTranscript={live.assistantTranscript}
           onPause={() => void live.pauseLive()}
@@ -308,16 +308,7 @@ function VoiceSession({
         </p>
       )}
 
-      {live.session.pendingApproval ? (
-        <LiveDesktopApprovalCard
-          key={live.session.pendingApproval.id}
-          approval={live.session.pendingApproval}
-          busy={live.busy}
-          error={live.error}
-          onApprove={() => void live.decideApproval("approve", "click")}
-          onDeny={() => void live.decideApproval("deny", "click")}
-        />
-      ) : s.approval && s.prompt ? (
+      {s.approval && s.prompt ? (
         <VoiceApprovalCard
           key={s.approval.id}
           approval={s.approval}

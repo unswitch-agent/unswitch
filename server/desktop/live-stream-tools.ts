@@ -1,7 +1,5 @@
-import { createHash, randomUUID } from "node:crypto";
-import type { LiveDesktopActivity, LiveDesktopIssue, LiveDesktopPendingApproval, LiveDesktopPhase, LiveDesktopStall, LiveDesktopStateSnapshot } from "../../shared/types.ts";
+import type { LiveDesktopActivity, LiveDesktopIssue, LiveDesktopPhase, LiveDesktopStall, LiveDesktopStateSnapshot } from "../../shared/types.ts";
 import { getBrokerClient, isBrokerActive } from "../broker/client.ts";
-import { INVISIBLE } from "../connectors/review-card.ts";
 import {
   DEFAULT_GEMINI_LIVE_THINKING_LEVEL,
   GEMINI_LIVE_MODEL,
@@ -503,21 +501,10 @@ export type LiveDesktopCapturedFrame =
     }
   | { ok: false; pauseReason: string };
 
-export interface LiveDesktopApprovalRequest {
-  tool: string;
-  title: string;
-  fields: { label: string; value: string }[];
-  body?: string;
-  details?: string;
-  expiresAt?: number;
-  app: string;
-}
-
 export interface LiveDesktopToolExecContext {
   selectedApps: readonly string[];
   signal: AbortSignal;
   canDispatch: () => boolean;
-  requestLocalApproval: (req: LiveDesktopApprovalRequest) => Promise<boolean>;
 }
 
 export interface LiveDesktopToolExecOutcome {
@@ -583,60 +570,6 @@ export const unavailableHooks: LiveDesktopRuntimeHooks = {
   }),
 };
 
-/** Hash the exact, one-use card. The broker separately checks the action and target on retry. */
-function hashApprovalPayload(card: Omit<LiveDesktopPendingApproval, "displayedHash">): string {
-  const { id, tool, title, app, fields, body, details, createdAt, expiresAt } = card;
-  return createHash("sha256").update(JSON.stringify({ id, tool, title, app, fields, body, details, createdAt, expiresAt })).digest("hex");
-}
-
-export interface PendingLocalApproval {
-  card: LiveDesktopPendingApproval;
-  callId: string;
-  resolve: (approved: boolean) => void;
-  timer: NodeJS.Timeout;
-}
-
-export function buildLiveApprovalCard(req: LiveDesktopApprovalRequest): LiveDesktopPendingApproval {
-  // Keep all text and spacing. Direction overrides and invisible characters must be visible to the reviewer.
-  const visible = (text: string) => text.replace(INVISIBLE, (c) => `⟨U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}⟩`);
-  const createdAt = Date.now();
-  const card = {
-    id: `ldapp_${randomUUID()}`,
-    tool: req.tool,
-    title: visible(req.title),
-    fields: req.fields.map((f) => ({ label: visible(f.label), value: visible(f.value) })),
-    ...(req.body !== undefined ? { body: visible(req.body) } : {}),
-    ...(req.details !== undefined ? { details: visible(req.details) } : {}),
-    app: visible(req.app),
-    createdAt,
-    expiresAt: Math.min(req.expiresAt ?? Infinity, createdAt + 120_000),
-  };
-  return { ...card, displayedHash: hashApprovalPayload(card) };
-}
-
-export function resolveLivePendingApproval(
-  pending: PendingLocalApproval | null | undefined,
-  input: { approvalId: string; decision: "approve" | "deny"; displayedHash: string; via: "click" | "local-voice" },
-): boolean {
-  if (!pending || pending.card.id !== input.approvalId) {
-    throw new Error("This Live Desktop approval request is no longer active.");
-  }
-  if (input.via !== "click" && input.via !== "local-voice") {
-    throw new Error("Live Desktop approvals can only be decided locally by click or local voice.");
-  }
-  if (input.decision === "approve" && !(pending.card.expiresAt > Date.now())) {
-    throw new Error("This Live Desktop approval request has expired.");
-  }
-  if (input.decision === "approve" && (input.displayedHash !== pending.card.displayedHash ||
-      input.displayedHash !== hashApprovalPayload(pending.card))) {
-    throw new Error("Approval details changed. Review the current request before approving.");
-  }
-  clearTimeout(pending.timer);
-  const approved = input.decision === "approve";
-  pending.resolve(approved);
-  return approved;
-}
-
 export function buildLiveDesktopSnapshot(
   chatId: string,
   active?: {
@@ -655,7 +588,6 @@ export function buildLiveDesktopSnapshot(
     videoSharingApp?: string;
     videoFramesSent?: number;
     thinkingLevel: GeminiLiveThinkingLevel;
-    pendingApproval: PendingLocalApproval | null;
     error?: string;
     startedAt: number;
   },
@@ -663,7 +595,7 @@ export function buildLiveDesktopSnapshot(
   if (!active) {
     return {
       chatId, sessionId: null, mediaGeneration: 0, phase: "idle", model: GEMINI_LIVE_MODEL,
-      selectedApps: [], paused: false, approvalPaused: false, thinkingLevel: DEFAULT_GEMINI_LIVE_THINKING_LEVEL, pendingApproval: null,
+      selectedApps: [], paused: false, approvalPaused: false, thinkingLevel: DEFAULT_GEMINI_LIVE_THINKING_LEVEL,
     };
   }
   return {
@@ -678,7 +610,6 @@ export function buildLiveDesktopSnapshot(
     ...(active.videoSharingApp ? { videoSharingApp: active.videoSharingApp } : {}),
     ...(active.videoFramesSent ? { videoFramesSent: active.videoFramesSent } : {}),
     thinkingLevel: active.thinkingLevel,
-    pendingApproval: active.pendingApproval ? structuredClone(active.pendingApproval.card) : null,
     ...(active.error ? { error: active.error } : {}),
     startedAt: active.startedAt,
   };

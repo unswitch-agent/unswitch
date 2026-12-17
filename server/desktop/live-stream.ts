@@ -18,7 +18,7 @@ import { LOCAL_USER } from "../store/db.ts";
 import { isBlockedAppName, isBlockedBundleId } from "./guardrails.ts";
 import {
   buildLiveDesktopSnapshot, defaultBrokerBridge, validateLiveDesktopCall,
-  LIVE_DESKTOP_FUNCTION_DECLARATIONS, resolveLivePendingApproval, unavailableHooks,
+  LIVE_DESKTOP_FUNCTION_DECLARATIONS, unavailableHooks,
   type LiveDesktopBrokerBridge, type LiveDesktopRuntimeHooks,
   type LiveDesktopSelectableApp, type LiveDesktopToolExecOutcome,
 } from "./live-stream-tools.ts";
@@ -212,7 +212,6 @@ export class LiveDesktopController {
       view: new LiveViewNotes(),
       calls: new Map(),
       seenIds: new Set(),
-      pendingApproval: null,
       approvalHolds: new Set(),
       approvalQueue: Promise.resolve(),
       delegationActive: false,
@@ -434,7 +433,7 @@ export class LiveDesktopController {
 
   private canStream(session: LiveChatSession): boolean {
     if (this.sessions.get(session.chatId) !== session || !session.frames || session.phase !== "live" ||
-        session.paused || session.approvalPaused || session.approvalHolds.size || session.pendingApproval) return false;
+        session.paused || session.approvalPaused || session.approvalHolds.size) return false;
     if (!this.hooks.isEnabled() || liveChatProblem(session.chatId)) {
       void this.stop(session.chatId, "disabled");
       return false;
@@ -491,9 +490,9 @@ export class LiveDesktopController {
     const blocked = this.hooks.getBlockedApps();
     const outside = target && (!session.selectedAppsLower.has(target.toLowerCase()) ||
       isBlockedAppName(target, blocked) || isBlockedBundleId(target, blocked) || target.toLowerCase().includes("unswitch"));
-    const { requestLocalApproval, setWaiting, endDelegation } = liveCallApprovals(
+    const { setWaiting, endDelegation } = liveCallApprovals(
       session, call.id, signal, this.broker, this.hooks,
-      () => this.canStream(session), () => this.publishState(session.chatId),
+      () => this.publishState(session.chatId),
       (reason) => this.stop(session.chatId, reason),
     );
 
@@ -535,7 +534,6 @@ export class LiveDesktopController {
               selectedApps: session.selectedApps,
               canDispatch: () => this.canStream(session),
               signal,
-              requestLocalApproval,
             });
       }
     } catch (err) {
@@ -627,12 +625,6 @@ export class LiveDesktopController {
     for (const id of ids) {
       session.cancelledIds.add(id);
       session.calls.get(id)?.controller.abort();
-      if (session.pendingApproval?.callId === id) {
-        const pending = session.pendingApproval;
-        clearTimeout(pending.timer);
-        session.pendingApproval = null;
-        pending.resolve(false);
-      }
       const completed = session.completedByCallId.get(id);
       if (completed && !completed.reported) {
         completed.reported = true;
@@ -681,7 +673,7 @@ export class LiveDesktopController {
     if (!session) return { accepted: false, reason: "closed" };
     if (input.sessionId !== session.sessionId) return { accepted: false, reason: "stale_session" };
     if (!this.canStream(session)) {
-      return { accepted: false, reason: session.approvalPaused || session.pendingApproval ? "approval_paused" : "paused" };
+      return { accepted: false, reason: session.approvalPaused ? "approval_paused" : "paused" };
     }
     if (input.mediaGeneration !== session.mediaGeneration) return { accepted: false, reason: "stale_audio" };
     return this.broker.sendAudio(session.sessionId, { dataBase64: input.dataBase64, mimeType: input.mimeType });
@@ -714,17 +706,6 @@ export class LiveDesktopController {
     return this.snapshot(chatId);
   }
 
-  resolveApproval(
-    chatId: string,
-    input: { approvalId: string; decision: "approve" | "deny"; displayedHash: string; via: "click" | "local-voice" },
-  ): { resolved: boolean; approved: boolean } {
-    const session = this.sessions.get(chatId);
-    const approved = resolveLivePendingApproval(session?.pendingApproval, input);
-    if (session) session.pendingApproval = null;
-    this.publishState(chatId);
-    return { resolved: true, approved };
-  }
-
   async stop(chatId: string, reason = "stopped"): Promise<boolean> {
     const session = this.sessions.get(chatId);
     if (!session) {
@@ -752,12 +733,6 @@ export class LiveDesktopController {
     for (const { name, controller, started, recorded } of session.calls.values()) {
       if (started && !recorded) session.history.record(name, { ok: false, issue: "interrupted" });
       controller.abort();
-    }
-    if (session.pendingApproval) {
-      clearTimeout(session.pendingApproval.timer);
-      const pending = session.pendingApproval;
-      session.pendingApproval = null;
-      pending.resolve(false);
     }
     session.phase = "closed";
     if (!session.abort.signal.aborted) {

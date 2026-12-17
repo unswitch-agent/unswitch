@@ -220,20 +220,27 @@ registerDesktopFullControlHook((chatId) => {
   const s = currentSettings(localContext());
   return s.computerUseEnabled && !s.paused && s.computerUseAccess === "full-control" ? desktopSessions.fullControlGrant(chatId) : undefined;
 });
+function setWinLivePill(cue?: { label: string; escHint: string }): Promise<boolean> {
+  return setWinOverlayState({ active: Boolean(cue), style: "liveDesktop", label: cue?.label, keyText: "Esc", hintText: cue?.escHint });
+}
 const liveIndicator = new LiveDesktopIndicator({
   locale: () => user(LOCAL_USER).settings.locale,
-  show: (cue) => observerBridge.setComputerUseOverlay(cue),
+  show: (cue) => detectHostPlatform() === "win32" ? setWinLivePill(cue) : observerBridge.setComputerUseOverlay(cue),
   restore: () => {
-    const state = desktopSessions.activeState;
-    publishComputerUseCue(state.active, state.label);
+    const publish = () => {
+      const state = desktopSessions.activeState;
+      publishComputerUseCue(state.active, state.label);
+    };
+    if (detectHostPlatform() !== "win32") return publish();
+    void setWinLivePill().catch(() => false).then(publish);
   },
   lost: (chatId) => { void liveDesktopController.stop(chatId, "indicator_lost"); },
 });
 registerLiveDesktopRuntimeHooks(
   createFastForwardLiveDesktopHooks({
     sessions: desktopSessions,
-    // Only the macOS helper currently verifies both Live captures and the persistent indicator.
-    pluginEnabled: () => detectHostPlatform() === "darwin" && pluginEnabled(LOCAL_USER),
+    // Live needs a native component that verifies both the captures and the sharing indicator. Linux has none yet.
+    pluginEnabled: () => detectHostPlatform() !== "linux" && pluginEnabled(LOCAL_USER),
     localContext,
     indicator: liveIndicator,
     onSessionActiveChange: (_chatId, active) => {

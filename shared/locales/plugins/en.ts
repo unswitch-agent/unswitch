@@ -128,7 +128,7 @@ export const en = {
   "plugin.fastforward.liveSharing": "Sharing screen with Google Gemini",
   "plugin.fastforward.livePaused": "Google Gemini · Screen sharing paused",
   "plugin.fastforward.liveReconnecting": "Google Gemini · Reconnecting screen sharing",
-  "plugin.fastforward.liveIndicatorUnavailable": "Live Desktop needs the screen sharing indicator and a working Esc key on this Mac.",
+  "plugin.fastforward.liveIndicatorUnavailable": "Live Desktop needs the screen sharing indicator and a working Esc key on this computer.",
   "plugin.fastforward.protected": "The frontmost app ({app}) stays blocked for privacy. Switch to a regular app window before pressing the hotkey.",
   "plugin.fastforward.protectedApp": "protected app",
   "plugin.fastforward.recordingPermission": "Screen Recording permission is required for {app}. Enable it in macOS System Settings → Privacy & Security (if already checked after an update, remove it with “−” and re-add it), then retry.",

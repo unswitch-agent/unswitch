@@ -1,4 +1,5 @@
 import type { DesktopBatchAction, DesktopBatchResult } from "../../../server/broker/desktop-batch.ts";
+import type { DesktopAuthority } from "../../../server/broker/desktop-authority.ts";
 import { isDesktopScope } from "../../../server/broker/desktop-state.ts";
 import { brandCopy, envName } from "../../../shared/brand.ts";
 import { defaultAgentDesktopInstallCommand, detectHostPlatform } from "../../../shared/host-platform.ts";
@@ -32,6 +33,16 @@ export async function runDesktopBatch(
 
 export async function readLiveActionState(params: { scope: string; windowId: string }, signal?: AbortSignal): Promise<LiveActionState | null> {
   return parseLiveActionState(await getBrokerClient().call<unknown>("agentDesktop.liveActionState", params, { signal }));
+}
+
+export type WinLiveWindowCapture = Awaited<ReturnType<DesktopAuthority["captureLiveWindow"]>>;
+
+/** One password-masked picture of a selected Live window. The broker and launcher both recheck it. */
+export async function captureWinLiveWindow(
+  params: { scope: string; windowId: string; app: string; maxSide: number },
+  signal?: AbortSignal,
+): Promise<WinLiveWindowCapture> {
+  return getBrokerClient().call<WinLiveWindowCapture>("agentDesktop.captureLiveWindow", params, { signal });
 }
 
 export async function captureWinWindow(opts: WinCaptureWindowOptions): Promise<WinCaptureWindowResult> {

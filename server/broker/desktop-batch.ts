@@ -24,7 +24,7 @@ import {
   parseKeyCombo,
 } from "../desktop/guardrails.ts";
 import { sameWindowDocument } from "../desktop/window-title.ts";
-import { ALLOWED_POINTER_MODIFIERS, type DesktopCommand, type NormalizedPoint, type PointerModifier } from "./desktop-command.ts";
+import { agentDesktopKey, ALLOWED_POINTER_MODIFIERS, type DesktopCommand, type NormalizedPoint, type PointerModifier } from "./desktop-command.ts";
 import { evaluateDesktopCommit, type CommitElementInspection } from "./desktop-commit-gate.ts";
 import { toScreenXY } from "./desktop-inventory.ts";
 import { isDesktopScope } from "./desktop-state.ts";
@@ -395,7 +395,7 @@ function buildFallbackCliArgs(action: DesktopBatchAction, bounds: WindowBounds, 
       return ["--headed", "mouse-wheel", `--x=${pt.x}`, `--y=${pt.y}`, `--dx=${dx}`, `--dy=${dy}`];
     }
     case "press":
-      return ["--headed", "press", action.keys, "--window-id", windowId];
+      return ["--headed", "press", agentDesktopKey(action.keys), "--window-id", windowId];
   }
 }
 
@@ -660,7 +660,7 @@ export async function executeDesktopBatch(deps: ExecuteDesktopBatchDeps): Promis
           return finish(
             "commit_action",
             i,
-            `Batch stopped before action #${i + 1}${labelHint} because it requires confirmation. Run it individually with desktop_click or desktop_press.`,
+            `Batch stopped before action #${i + 1}${labelHint}. It cannot run in a batch. Check the window, then run it individually with desktop_click or desktop_press.`,
           );
         }
       }
@@ -682,7 +682,7 @@ export async function executeDesktopBatch(deps: ExecuteDesktopBatchDeps): Promis
           return finish("target_blocked", i, "Batch stopped because the drag target is blocked for safety.");
         }
         if (matchDestructivePhrase(cleanText(insp.label ?? "", Infinity))) {
-          return finish("commit_action", i, `Batch stopped before action #${i + 1} because it requires confirmation.`);
+          return finish("commit_action", i, `Batch stopped before action #${i + 1}. It cannot run in a batch. Run it individually.`);
         }
       }
       if (!matchesLiveWindow(await verifyLive())) {

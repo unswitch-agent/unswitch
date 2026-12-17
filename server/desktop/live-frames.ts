@@ -37,7 +37,7 @@ const NO_PICTURE: Record<string, string> = {
   blocked_app: "that app is blocked",
   screen_recording_permission: "macOS Screen Recording permission is missing",
   accessibility_permission: "macOS Accessibility permission is missing",
-  window_off_space: "the selected window is minimized, hidden, or on another macOS Space — bring it forward with desktop_switch_app",
+  window_off_space: "the selected window is minimized, covered, hidden, or on another desktop — bring it forward with desktop_switch_app",
   window_not_found: "no non-Unswitch window is visible for the selected app right now",
 };
 

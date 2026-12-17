@@ -869,7 +869,7 @@ export class HostPermissions {
         powers.push(
           "Allow experimental Live Desktop in Full control? Google (gemini-live-1) receives microphone audio, screenshots up to once a second, " +
           "window titles, field values and off-screen text from apps you select each session. Only detected password fields are masked. " +
-          "Gemini can read, click and type without asking each time. Optional delegation shares tasks, screenshots and tool results with Google Gemini 4 Hydrogen. " +
+          "Gemini can read, click and type without asking, including to send, delete, pay or post. Optional delegation shares tasks, screenshots and tool results with Google Gemini 4 Hydrogen. " +
           "You choose separately whether Gemini Live can receive delegated answers. Press Esc to stop.",
         );
       }

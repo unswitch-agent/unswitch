@@ -55,7 +55,8 @@ export interface WinObservationActivity {
 
 export interface WinOverlayStateOptions {
   active: boolean;
-  style?: "observation" | "computerUse";
+  /** `liveDesktop` replies true only once every screen shows the pill, and no other style can replace it. */
+  style?: "observation" | "computerUse" | "liveDesktop";
   label?: string;
   keyText?: string;
   hintText?: string;
@@ -88,8 +89,51 @@ export interface WinCaptureWindowResult {
   reason?: string;
 }
 
+/** One Live Desktop window, as listed by agent-desktop: `windowId` is the HWND in decimal. */
+export interface WinLiveWindowOptions {
+  windowId: string;
+  /** The window must belong to one of these apps. The launcher checks its process. */
+  apps: string[];
+  extraBlocked: string[];
+  ownPorts: number[];
+}
+
+export interface WinLiveCapture {
+  ok: true;
+  jpegBase64: string;
+  app: string;
+  windowId: string;
+  pid: number;
+  window: string;
+  bounds: { x: number; y: number; width: number; height: number };
+  imageWidth: number;
+  imageHeight: number;
+  timingsMs: { preScanMs?: number; captureMs?: number; postScanMs?: number; encodeMs?: number };
+}
+
+export interface WinLiveInspection {
+  ok: true;
+  app: string;
+  pid: number;
+  windowTitle: string;
+  focused: boolean;
+  dialogOpen: boolean;
+  defaultButtonLabel: string;
+  focusedRole?: string;
+  focusedLabel?: string;
+  focusedIsSecure?: boolean;
+  role?: string;
+  label?: string;
+  isSecure?: boolean;
+  isButtonLike?: boolean;
+  isCanvasLike?: boolean;
+}
+
+export type WinLiveFailure = { ok: false; errorCode: string };
+
 export type WinHostBridgeEvent =
   | { event: "hardware_escape_state" | "hardware_escape"; ready?: boolean }
+  | { event: "live_indicator_lost" }
   | { event: "fastforward_hotkey"; hotkey?: string }
   | { event: "observation_activity"; data: WinObservationActivity };
 
@@ -323,6 +367,8 @@ export class WinHostBridge {
         this.onEvent?.({ event: "hardware_escape_state", ready: parsed.ready === true });
       } else if (frame.event === "hardware_escape") {
         this.onEvent?.({ event: "hardware_escape" });
+      } else if (frame.event === "live_indicator_lost") {
+        this.onEvent?.({ event: "live_indicator_lost" });
       } else if (frame.event === "fastforward_hotkey") {
         this.onEvent?.({
           event: "fastforward_hotkey",
@@ -555,6 +601,58 @@ export class WinHostBridge {
       ...(typeof res.width === "number" ? { width: res.width } : {}),
       ...(typeof res.height === "number" ? { height: res.height } : {}),
       ...(typeof res.reason === "string" ? { reason: res.reason } : {}),
+    };
+  }
+
+  /** A password-masked picture of one window, checked before and after. Refused unless the Live pill is visible. */
+  async captureLiveWindow(opts: WinLiveWindowOptions & { maxSide?: number }, signal?: AbortSignal): Promise<WinLiveCapture | WinLiveFailure> {
+    const res = await this.call("capture_live_window", { ...opts }, { timeoutMs: 8_000, signal });
+    const number = (key: string) => (typeof res[key] === "number" && Number.isFinite(res[key]) ? res[key] : undefined);
+    const text = (key: string) => (typeof res[key] === "string" ? res[key] : undefined);
+    const [jpegBase64, app, windowId, window] = [text("jpegBase64"), text("app"), text("windowId"), text("window")];
+    const [pid, x, y, width, height, imageWidth, imageHeight] =
+      [number("pid"), number("x"), number("y"), number("width"), number("height"), number("imageWidth"), number("imageHeight")];
+    if (
+      res.ok !== true || !jpegBase64 || !app || !windowId || window === undefined || !pid || x === undefined || y === undefined ||
+      !width || !height || !imageWidth || !imageHeight
+    ) {
+      return { ok: false, errorCode: text("errorCode") || "CAPTURE_FAILED" };
+    }
+    return {
+      ok: true, jpegBase64, app, windowId, pid, window, imageWidth, imageHeight,
+      bounds: { x, y, width, height },
+      timingsMs: {
+        preScanMs: number("preScanMs"), captureMs: number("captureMs"), postScanMs: number("postScanMs"), encodeMs: number("encodeMs"),
+      },
+    };
+  }
+
+  /** Names the control at a screen point, the focused control and any dialog's default button. Sends no input. */
+  async inspectLiveWindow(opts: WinLiveWindowOptions & { x?: number; y?: number }, signal?: AbortSignal): Promise<WinLiveInspection | WinLiveFailure> {
+    const res = await this.call("inspect_live_window", { ...opts }, { timeoutMs: 4_000, signal });
+    const text = (key: string) => (typeof res[key] === "string" ? res[key] : undefined);
+    const flag = (key: string) => (typeof res[key] === "boolean" ? res[key] : undefined);
+    const windowTitle = text("windowTitle");
+    const app = text("app");
+    if (res.ok !== true || !app || typeof res.pid !== "number" || windowTitle === undefined) {
+      return { ok: false, errorCode: text("errorCode") || "INSPECTION_FAILED" };
+    }
+    return {
+      ok: true,
+      app,
+      pid: res.pid,
+      windowTitle,
+      focused: res.focused === true,
+      dialogOpen: res.dialogOpen === true,
+      defaultButtonLabel: text("defaultButtonLabel") ?? "",
+      focusedRole: text("focusedRole"),
+      focusedLabel: text("focusedLabel"),
+      focusedIsSecure: flag("focusedIsSecure"),
+      role: text("role"),
+      label: text("label"),
+      isSecure: flag("isSecure"),
+      isButtonLike: flag("isButtonLike"),
+      isCanvasLike: flag("isCanvasLike"),
     };
   }
 

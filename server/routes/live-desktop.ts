@@ -164,30 +164,3 @@ liveDesktopRoutes.post("/chats/:id/live-desktop/stop", async (c) => {
   );
   return c.json({ ok: true, stopped, state: buildLiveDesktopSnapshot(chatId) });
 });
-
-liveDesktopRoutes.post("/chats/:id/live-desktop/approve", async (c) => {
-  const chatId = c.req.param("id");
-  const body = await parseJsonObject(c);
-  if (!matchesSession(c, chatId, body)) return stale(c);
-  if (
-    !body ||
-    typeof body.approvalId !== "string" ||
-    body.allowSession !== undefined ||
-    (body.decision !== "approve" && body.decision !== "deny") ||
-    typeof body.displayedHash !== "string" ||
-    (body.via !== "click" && body.via !== "local-voice")
-  ) {
-    return c.json({ error: "Invalid Live Desktop approval decision." }, 400);
-  }
-  try {
-    const result = liveDesktopController.resolveApproval(chatId, {
-      approvalId: body.approvalId,
-      decision: body.decision,
-      displayedHash: body.displayedHash,
-      via: body.via,
-    });
-    return c.json({ ok: true, ...result });
-  } catch (err) {
-    return c.json({ error: plainError(err, "Approval request is no longer active.") }, 409);
-  }
-});

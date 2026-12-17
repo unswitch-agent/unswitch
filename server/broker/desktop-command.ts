@@ -5,6 +5,13 @@ import { detectHostPlatform, type HostPlatform } from "../../shared/host-platfor
 export type PointerModifier = "cmd" | "shift" | "alt" | "ctrl";
 export type NormalizedPoint = { x: number; y: number };
 
+const AGENT_DESKTOP_KEY_NAMES: Readonly<Record<string, string>> = { bracketleft: "leftbracket", bracketright: "rightbracket" };
+
+/** agent-desktop has its own names for a few keys and refuses ours. */
+export function agentDesktopKey(normalizedKey: string): string {
+  return normalizedKey.split("+").map((part) => AGENT_DESKTOP_KEY_NAMES[part] ?? part).join("+");
+}
+
 export interface DesktopCommand {
   verb: string;
   access: "status" | "session" | "inventory" | "read" | "operate";

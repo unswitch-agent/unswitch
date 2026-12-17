@@ -3,7 +3,6 @@ import type { GeminiLiveThinkingLevel } from "../broker/gemini-live-protocol.ts"
 import type { LiveFrameLoop } from "./live-frames.ts";
 import type { LiveHistory } from "./live-history.ts";
 import type { LiveToolProgress } from "./live-progress.ts";
-import type { PendingLocalApproval } from "./live-stream-tools.ts";
 import type { LiveViewNotes } from "./live-view-notes.ts";
 import type { LiveDesktopPhase, LiveDesktopStreamEvent } from "../../shared/types.ts";
 
@@ -65,7 +64,6 @@ export interface LiveChatSession {
   progress: LiveToolProgress;
   calls: Map<string, { name: string; controller: AbortController; started?: boolean; recorded?: boolean }>;
   seenIds: Set<string>;
-  pendingApproval: PendingLocalApproval | null;
   approvalHolds: Set<string>;
   approvalQueue: Promise<void>;
   delegationActive: boolean;

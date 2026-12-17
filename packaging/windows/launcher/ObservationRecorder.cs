@@ -614,9 +614,10 @@ namespace UnswitchLauncher
                         {
                             SetUnswitchWindowOpacity(1.0);
                             StopObservationWatch();
-                            if (overlayManager != null) overlayManager.UpdateState(false, "observation", "", "", "");
                             KillActiveDesktopProcs(null, null);
+                            // Sharing stops first, then its warning goes away.
                             SendEvent("hardware_escape", new Dictionary<string, object> { { "pressed", true } });
+                            if (overlayManager != null) overlayManager.HideAll();
                         });
                     }
                 }

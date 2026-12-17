@@ -104,19 +104,6 @@ export interface DataImportResponse {
 
 export type LiveDesktopPhase = "idle" | "connecting" | "live" | "paused" | "reconnecting" | "closed";
 
-export interface LiveDesktopPendingApproval {
-  id: string;
-  tool: string;
-  title: string;
-  fields: { label: string; value: string }[];
-  body?: string;
-  details?: string;
-  app: string;
-  expiresAt: number;
-  displayedHash: string;
-  createdAt: number;
-}
-
 export type LiveDesktopStall = "tabs" | "errors" | "repetition" | "steps";
 
 export interface LiveDesktopStateSnapshot {
@@ -135,7 +122,6 @@ export interface LiveDesktopStateSnapshot {
   videoFramesSent?: number;
   stalled?: LiveDesktopStall;
   thinkingLevel: "minimal" | "low" | "medium" | "high";
-  pendingApproval: LiveDesktopPendingApproval | null;
   error?: string;
   startedAt?: number;
 }

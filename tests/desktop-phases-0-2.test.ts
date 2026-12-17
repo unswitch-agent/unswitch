@@ -199,8 +199,10 @@ test("Phase 1: desktopCommand validates targeted list-windows flags and blocks u
 test("Phase 1: verifyTarget uses targeted list-windows and preserves sibling Unswitch keyboard protection", async () => {
   const seenArgs: string[][] = [];
   let siblingUnswitch = false;
+  let title = "Docs";
   let focused = true;
   let closed = false;
+  const hostPlatform = process.env.UNSWITCH_HOST_PLATFORM;
 
   const sessions = new DesktopSessionManager({
     locateBinary: () => "/bin/true",
@@ -211,7 +213,7 @@ test("Phase 1: verifyTarget uses targeted list-windows and preserves sibling Uns
         const windows = closed
           ? []
           : [
-              { id: "w-1", app: "Chrome", bundle_id: "com.google.Chrome", title: "Docs", focused },
+              { id: "w-1", app: "Chrome", bundle_id: "com.google.Chrome", title, focused },
               ...(siblingUnswitch
                 ? [{ id: "w-2", app: "Chrome", bundle_id: "com.google.Chrome", title: "Unswitch — Chat", focused: false }]
                 : []),
@@ -253,17 +255,20 @@ test("Phase 1: verifyTarget uses targeted list-windows and preserves sibling Uns
     );
     focused = true;
 
-    // Sibling Unswitch window in the same app blocks keyboard press without scanning other apps.
+    // A Mac key press goes to the app, so a sibling Unswitch window blocks it. On Windows it goes to the named window only.
     siblingUnswitch = true;
-    await assert.rejects(
-      () =>
-        sessions.verifyTarget(
-          "chat-p1",
-          { app: "Chrome", bundleId: "com.google.Chrome", windowId: "w-1", windowTitle: "Docs" },
-          { policy, press: true },
-        ),
-      /Unswitch/,
+    const press = () => sessions.verifyTarget(
+      "chat-p1",
+      { app: "Chrome", bundleId: "com.google.Chrome", windowId: "w-1", windowTitle: "Docs" },
+      { policy, press: true },
     );
+    process.env.UNSWITCH_HOST_PLATFORM = "darwin";
+    await assert.rejects(press, /Unswitch/);
+    process.env.UNSWITCH_HOST_PLATFORM = "win32";
+    assert.equal((await press()).windowId, "w-1");
+    title = "Unswitch — Chat";
+    await assert.rejects(press);
+    title = "Docs";
     siblingUnswitch = false;
 
     // Closed window fails cleanly.
@@ -278,6 +283,8 @@ test("Phase 1: verifyTarget uses targeted list-windows and preserves sibling Uns
       /no longer open/,
     );
   } finally {
+    if (hostPlatform === undefined) delete process.env.UNSWITCH_HOST_PLATFORM;
+    else process.env.UNSWITCH_HOST_PLATFORM = hostPlatform;
     await sessions.endRun("chat-p1");
     _setBrokerClientForTest(null);
     fs.rmSync(dir, { recursive: true, force: true });
@@ -790,21 +797,14 @@ test("Live Desktop broker limits inventory, window IDs, tab refs and consent to 
     chrome.title = "Quarterly workbook";
     await assert.rejects(prepare(["click", "@s1:e3"]));
     await snapshot();
-    const send = await prepare(["click", "@s1:e3"]);
-    assert.match(send.immediateResult ?? "", /COMMIT_CONFIRMATION_REQUIRED/);
-    const challenge = parseCommitGateChallenge(JSON.parse(send.immediateResult!).error.details);
-    assert.ok(challenge);
-    assert.equal(challenge.targetLabel, longLabel);
-    assert.ok(buildCommitGateApproval(challenge, "en").fields.some((field) => field.value.includes(longLabel)));
-    send.finish();
-    await assert.rejects(prepare(["click", "@s1:e3"], scope, { commitToken: challenge.token, allowSessionCommit: true }));
-    const single = await prepare(["click", "@s1:e3"], scope, { commitToken: challenge.token });
-    assert.equal(single.immediateResult, undefined);
-    single.finish();
-    await snapshot();
-    const again = await prepare(["click", "@s1:e3"]);
-    assert.match(again.immediateResult ?? "", /COMMIT_CONFIRMATION_REQUIRED/);
-    again.finish();
+    // Starting the session approved this. Nothing may stop it to ask, not even for Send.
+    for (let i = 0; i < 2; i++) {
+      await snapshot();
+      const send = await prepare(["click", "@s1:e3"]);
+      assert.equal(send.immediateResult, undefined);
+      send.finish();
+    }
+    await assert.rejects(prepare(["click", "@s1:e3"], scope, { commitToken: "dct_fixture", allowSessionCommit: true }));
     session.paused = true;
     await assert.rejects(prepare(["click", "@s1:e3"]));
     session.paused = false;

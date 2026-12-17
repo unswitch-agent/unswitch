@@ -125,7 +125,7 @@ test("Live requires an attached local tab, scopes events and actions to it and c
   assert.equal((await post(local, "start", { ...start, liveOwner: sibling.token })).status, 409);
   assert.equal(sockets.length, 1);
   assert.equal((await post(local, "heartbeat", { liveOwner: owner.token, sessionId })).status, 200);
-  for (const operation of ["heartbeat", "audio", "hold", "pause", "resume", "stop", "approve"]) {
+  for (const operation of ["heartbeat", "audio", "hold", "pause", "resume", "stop"]) {
     assert.equal((await post(local, operation, { liveOwner: sibling.token, sessionId })).status, 409);
     assert.equal((await post(phone, operation, { liveOwner: owner.token, sessionId })).status, 403);
   }

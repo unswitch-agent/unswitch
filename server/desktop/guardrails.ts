@@ -541,6 +541,8 @@ function isBlockedChordSuperset(
   normalized: string,
   hostPlatform: HostPlatform,
 ): boolean {
+  // Ctrl with an arrow moves by word or cell on Windows. On a Mac it switches desktops.
+  if (hostPlatform === "win32" && /^ctrl\+(shift\+)?(left|right|up|down)$/.test(normalized)) return false;
   if (BLOCKED_KEY_COMBOS.has(normalized)) return true;
   // On Windows and Linux, `cmd` maps to the Windows/Super OS shell modifier (Win+R, Win+X, Super+*, etc.).
   if (hostPlatform !== "darwin" && mods.has("cmd")) return true;

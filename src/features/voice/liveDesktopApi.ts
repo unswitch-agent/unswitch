@@ -82,14 +82,3 @@ export function stopLiveDesktop(chatId: string, sessionId: string, reason = "use
     { sessionId, liveOwner: currentLiveOwner(), reason },
   );
 }
-
-export function decideLiveDesktopApproval(
-  chatId: string,
-  body: { sessionId: string; approvalId: string; decision: "approve" | "deny"; displayedHash: string; via: "click" | "local-voice" },
-): Promise<{ ok: true; resolved: boolean; approved: boolean }> {
-  return apiRequest<{ ok: true; resolved: boolean; approved: boolean }>(
-    "POST",
-    `/chats/${encodeURIComponent(chatId)}/live-desktop/approve`,
-    { ...body, liveOwner: currentLiveOwner() },
-  );
-}

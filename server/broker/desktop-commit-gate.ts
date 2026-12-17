@@ -336,8 +336,8 @@ export function evaluateDesktopCommit(input: EvaluateDesktopCommitInput): Commit
     const pt = screenPoint ?? { x: Math.round((cmd.relPoint?.x ?? 0) * 1000), y: Math.round((cmd.relPoint?.y ?? 0) * 1000) };
     const actionSig = digestParts([cmd.verb, cmd.window ?? "", pt.x, pt.y, cmd.button ?? "", cmd.count ?? 1, cmd.modifiers ?? []]);
 
-    // Fail closed on Windows/Linux until UIA / AT-SPI coordinate hit-testing is added (Rule 7).
-    if (hostPlatform !== "darwin") {
+    // Without a hit test, ask about every coordinate click: Linux, and Windows outside Live Desktop (Rule 7).
+    if (hostPlatform !== "darwin" && !(hostPlatform === "win32" && inspection)) {
       return {
         outcome: "confirm",
         actionKind: "write",

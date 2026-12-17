@@ -44,11 +44,11 @@ Model data-category permissions and the sensitive-data check apply independently
 
 ## Live Desktop
 
-**Experimental · macOS only · off by default.** Use this mode when you want to talk to Gemini while it watches and operates apps on your Mac. It uses continuous cloud streaming and separate session permissions. For local microphone transcription, stay in ordinary Voice Mode.
+**Experimental · macOS and Windows · off by default.** Use this mode when you want to talk to Gemini while it watches and operates apps on your computer. It uses continuous cloud streaming and separate session permissions. For local microphone transcription, stay in ordinary Voice Mode.
 
 ### Start a session
 
-1. Connect a Google Gemini API key. On your Mac, open **Skills & Plugins → Computer Use & Fast-Forward → Details**. Live requires **Full control**, a working global **Esc** key and the native sharing indicator. Enable **Live Desktop (experimental)** and confirm on the Mac.
+1. Connect a Google Gemini API key. On your computer, open **Skills & Plugins → Computer Use & Fast-Forward → Details**. Live requires **Full control**, a working global **Esc** key and the native sharing indicator. Enable **Live Desktop (experimental)** and confirm on that computer.
 2. Open **Voice Mode → Live Desktop** in a local browser tab. Live is unavailable on a paired phone, in external or local-only chats, and in scheduled tasks.
 3. Select the apps, review what Google will receive and start the session. Choose only apps you are comfortable sharing in full. Adding another app requires starting a new session.
 
@@ -58,7 +58,7 @@ Unswitch selects the models automatically and keeps your ordinary chat model unc
 
 | Permission | Data and access |
 | --- | --- |
-| Start Live Desktop | **Gemini Live 1** receives microphone audio, selected app names, up to one image per second, window and tab titles, visible and off-screen text, field values and results of desktop actions. It can read, navigate, click and type in selected apps. |
+| Start Live Desktop | **Gemini Live 1** receives microphone audio, selected app names, up to one image per second, window and tab titles, visible and off-screen text, field values and results of desktop actions. It can read, navigate, click, type and press keys in selected apps, including to send, delete, pay or post, without asking each time. |
 | Allow delegated tasks (optional, off by default) | **Gemini 4 Hydrogen** can receive a task proposed by Gemini Live, a fresh masked screenshot when requested, tool descriptions and task results from permitted sources such as connected apps or shared files. Existing tool permissions still apply. |
 | Share delegated answers (optional, off by default) | **Gemini Live 1** can receive eligible answers after privacy checks. Otherwise it gets a status update, and you can read the answer in chat. Ordinary Voice Mode does not read delegated replies aloud or forward them to ElevenLabs. |
 
@@ -66,17 +66,24 @@ These choices last for one session. The **Always trust** setting for your ordina
 
 **Selecting a browser shares more than the current page.** Other windows and tabs can be read, including content outside the visible area. Live can keep showing the last selected window while another app is in front. If Gmail is open in a shared browser, Gemini can see those messages even with delegation off. Unswitch masks detected password fields in images and blocks protected apps, but other confidential information can be visible.
 
+### On Windows
+
+- Keep part of the window in view. Browsers stop drawing a window that is fully covered, so Live pauses its picture until you bring the window forward.
+- Live pauses if it cannot check a window for password fields. This includes apps running as administrator and apps that do not describe their controls to Windows.
+- Live selects several separate cells with one Ctrl+click at a time. Batches of checked steps are available only on macOS.
+- The picture also pauses on the lock screen and during administrator prompts.
+
 ### Check a tab switch or a refusal
 
 You can ask Live to switch to another named Chrome tab even while the protected Unswitch tab is in front. Name the window if two tabs have the same title. If the tab changed or closed, ask Live to check the current tabs. Refreshing a tab list does not require a new permission.
 
-The Live bar shows the latest action and any problem Unswitch detected. After stopping, expand **Live Desktop activity** in chat. It lists the last 80 steps, times and outcomes. A tab click means Unswitch sent the click. Check that the page you wanted opened. If Gemini never tried a tool, the log says so. A spoken refusal alone does not mean macOS denied access.
+The Live bar shows the latest action and any problem Unswitch detected. After stopping, expand **Live Desktop activity** in chat. It lists the last 80 steps, times and outcomes. A tab click means Unswitch sent the click. Check that the page you wanted opened. If Gemini never tried a tool, the log says so. A spoken refusal alone does not mean your computer denied access.
 
 The activity log omits window titles, page content and screenshots. Recent speech transcripts appear only in the initiating browser tab, in memory. Reloading the page or signing out clears them. Gemini generates the captions and can mishear you.
 
 ### Supervise and stop sharing
 
-- The red indicator on your Mac stays visible while you work in other apps. **Mute** stops microphone sharing. **Pause** suspends the stream and desktop actions. **Stop** or hardware **Esc** ends the session. If the initiating tab disconnects, Live stops when the loss is detected or the short session lease expires. Start again to reconnect after expiry.
-- Routine reads and actions need no extra prompts. Live pauses audio and video for reviews. Detected sends, deletions, payments, publishing and uncertain controls need individual approval. Review the actual destination and content in the app. A website can save or transmit text while it is being typed, and Unswitch cannot recognize every consequential action.
+- The red indicator on your screen stays visible while you work in other apps. **Mute** stops microphone sharing. **Pause** suspends the stream and desktop actions. **Stop** or hardware **Esc** ends the session. If the initiating tab disconnects, Live stops when the loss is detected or the short session lease expires. Start again to reconnect after expiry.
+- Live does not ask again after you start. Gemini can send, delete, pay and post in the selected apps as soon as you ask for it, and it can misunderstand you. Password fields, blocked apps and the Unswitch window stay off limits. Only a delegated task can open an approval card, for a connected tool that you set to ask first. Audio and video pause until you answer it.
 - Speak over Gemini, tap the orb or press **Space** to interrupt playback. On browsers with echo cancellation and AudioWorklet support, a local detector listens during playback. It stops playback before streaming the detected speech. Mute and approval disable this detector.
-- Name the Chrome tab or Excel cell you mean. For a transfer, identify both tabs and the destination fields. Check the result before submitting. If Live pauses after repeated steps or a connection delay, check what already happened before choosing **Resume**. Stopping cannot undo completed actions or recall data already sent.
+- Name the Chrome tab or Excel cell you mean. For a transfer, identify both tabs and the destination fields. Ask Live to stop before submitting if you want to check the result first. If Live pauses after repeated steps or a connection delay, check what already happened before choosing **Resume**. Stopping cannot undo completed actions or recall data already sent.

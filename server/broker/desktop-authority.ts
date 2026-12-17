@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { BRAND, brandCopy, envName, ownPorts } from "../../shared/brand.ts";
 import { detectHostPlatform, type HostPlatform } from "../../shared/host-platform.ts";
 import { buildLinuxLaunchCommand, resolveInstalledLinuxApp } from "./linux-desktop.ts";
-import type { WinHostBridge, WinHostExecResult } from "./win-host-bridge.ts";
+import type { WinHostBridge, WinHostExecResult, WinLiveFailure, WinLiveWindowOptions, WinOverlayStateOptions } from "./win-host-bridge.ts";
 import {
   buildTabStripOnlyTree,
   bundleIdsByPid,
@@ -30,6 +30,7 @@ import {
   type WindowBounds,
 } from "../desktop/agent-desktop-parse.ts";
 import {
+  appDisplayName,
   cleanText,
   isBlockedAppName,
   isBlockedBundleId,
@@ -48,7 +49,7 @@ import { observerChildEnv, resolveObserverBinary } from "../desktop/observer-bin
 import { spawnWrapped, wrapComputerUseCommand, wrapObserverCommand, type WrappedSpawn } from "../security/process-sandbox.ts";
 import { brokerDirectory } from "../store/private.ts";
 import { desktopChatKey, desktopScope, isDesktopScope } from "./desktop-state.ts";
-import { desktopCommand } from "./desktop-command.ts";
+import { agentDesktopKey, desktopCommand } from "./desktop-command.ts";
 import {
   buildCommitGateChallenge,
   CommitTokenStore,
@@ -103,7 +104,6 @@ type ScopeRef = {
   tabLabel?: string;
   tabSwitchOnly?: boolean;
   nativeTab?: NativeTab;
-  liveRestore?: { token: string; expiresAt: number; args: string };
 };
 type LiveDesktopScope = { sessionId: string; selectedApps: readonly string[]; paused: boolean };
 type Scope = {
@@ -120,9 +120,12 @@ type Scope = {
   selfTabWindows: Set<string>;
   selfTabApps: Set<string>;
   session?: string;
+  /** Windows: the field last filled without moving the keyboard focus into it. The next key press belongs there. */
+  filled?: { ref: string; role?: string; label?: string; target: DesktopTarget; until: number };
 };
 const lifetime = 10 * 60_000;
 const inputGrantLifetime = 2 * 60_000;
+const filledFieldLifetime = 60_000;
 const INSPECT_TIMEOUT_MS = 2_500;
 const INSPECT_MAX_BYTES = 32 * 1024;
 const refuse = refuseDesktopTarget;
@@ -277,6 +280,10 @@ export class DesktopAuthority {
   private commitTokens = new CommitTokenStore();
   private sessionCommitApps = new Map<string, { revision: number; apps: Set<string>; expires: number }>();
   private escapeWatched = false;
+  /** Esc stays armed for the whole time the Live pill is shown, including before the first desktop scope. */
+  private liveEscapeHeld = false;
+  /** The launcher can finish calls out of order, so each change to the Live pill waits for the one before. */
+  private livePill: Promise<unknown> = Promise.resolve();
   /** Timestamp until which macOS skips global `list-windows` after `global_window_inventory_unstable` / `TIMEOUT`. */
   private globalWindowsUnstableUntil = 0;
   private physicalInputSeq = 0;
@@ -298,6 +305,7 @@ export class DesktopAuthority {
     private readonly inspectTarget?: (req: InspectTargetRequest, signal: AbortSignal) => Promise<CommitElementInspection>,
     hooks?: DesktopAuthorityTestHooks,
     private readonly getLiveScope?: (chatId: string) => LiveDesktopScope | undefined,
+    private readonly stopLive?: (reason: string) => void,
   ) {
     this.injectedHelper = Boolean(hooks?.inputHelper);
     this.inputHelper = hooks?.inputHelper ?? new BrokerDesktopInputHelper(dataDir);
@@ -440,10 +448,26 @@ export class DesktopAuthority {
   }
   private syncWinEscapeWatch(): void {
     if (!this.winBridge?.connected) return;
-    const active = this.scopes.size > 0;
+    const active = this.scopes.size > 0 || this.liveEscapeHeld;
     if (active === this.escapeWatched) return;
     this.escapeWatched = active;
     void this.winBridge.setEscapeWatch(active).catch(() => undefined);
+  }
+  /** Windows: shows the Live pill only with a working Esc key, so sharing never starts without a way to stop it. */
+  setWinLivePill(state: WinOverlayStateOptions): Promise<boolean> {
+    const change = this.livePill.then(() => this.changeWinLivePill(state));
+    this.livePill = change.catch(() => undefined);
+    return change;
+  }
+  private async changeWinLivePill(state: WinOverlayStateOptions): Promise<boolean> {
+    if (!this.winBridge?.connected) return false;
+    this.liveEscapeHeld = state.active;
+    if (state.active) this.escapeWatched = await this.winBridge.setEscapeWatch(true).catch(() => false);
+    const rendered = await this.winBridge.setOverlayState({ ...state, active: state.active && this.escapeWatched, style: "liveDesktop" }).catch(() => false);
+    if (state.active && rendered) return true;
+    this.liveEscapeHeld = false;
+    this.syncWinEscapeWatch();
+    return false;
   }
   private pruneSessionCommits(now: number, revision: number) {
     for (const [chatKey, entry] of this.sessionCommitApps) {
@@ -951,10 +975,6 @@ export class DesktopAuthority {
           if (entry.target.windowId === windowId && (!keep || key(entry.target) !== key(keep))) scope.refs.delete(existingRef);
         }
       };
-      const restore = ref?.liveRestore;
-      const approvedRetry = restore && restore.token === p.commitToken &&
-        restore.expiresAt > Date.now() && restore.args === JSON.stringify(p.args);
-      if (ref && approvedRetry) delete ref.liveRestore;
 
       const mintBrokerBrowserTabs = (
         winTarget: DesktopTarget,
@@ -1215,7 +1235,10 @@ export class DesktopAuthority {
             )) ||
             (Boolean(w.id) && scope.selfTabWindows.has(w.id!)) ||
             scope.selfTabApps.has(normalizeAppName(w.app));
-          if (hasSelfSibling && (cmd.verb === "press" || (scope.live && cmd.verb === "type") ||
+          // On Windows agent-desktop sends keys only while the named window or field holds the focus,
+          // so another window of the same app, such as Unswitch in a browser, cannot receive them.
+          const keysStayOnTarget = hostPlatform === "win32" && useWinBridge;
+          if (hasSelfSibling && !keysStayOnTarget && (cmd.verb === "press" || (scope.live && cmd.verb === "type") ||
               (cmd.headed && ["type", "set-value", "clear"].includes(cmd.verb)))) {
             return refuse();
           }
@@ -1323,9 +1346,8 @@ export class DesktopAuthority {
         if (
           (cmd.access === "operate" || scope.fullControl) &&
           // A stale Live ref must not silently switch the user back to an old page.
-          // Restore only in the approval round-trip. The commit gate still consumes
-          // the token against the freshly resolved window, element and operation.
-          (!scope.live || afterHostApproval || approvedRetry) &&
+          // Restore only in the host approval round-trip.
+          (!scope.live || afterHostApproval) &&
           browserSelfMatches.length === 1 &&
           approvedSelfWin &&
           ref &&
@@ -1367,8 +1389,22 @@ export class DesktopAuthority {
       if (cmd.verb === "press" && cmd.normalizedKey) {
         const pressAt = args.indexOf("press");
         if (pressAt < 0 || pressAt + 1 >= args.length) return refuse();
-        args[pressAt + 1] = cmd.normalizedKey;
+        args[pressAt + 1] = agentDesktopKey(cmd.normalizedKey);
       }
+      /** A filled field has the text but not the keyboard focus. Without this, Return after a fill goes nowhere. */
+      const focusFilledField = async (win: DesktopTarget): Promise<void> => {
+        const field = scope.filled;
+        if (!field || !win.windowId || field.target.windowId !== win.windowId) return;
+        scope.filled = undefined;
+        if (field.until <= Date.now() || !sameTitle(win.windowTitle, field.target.windowTitle, win.app, win.bundleId)) return;
+        if ((await runHelper(["--headed", "focus", field.ref], 6_000)).res.ok) return;
+        // New text can retire the ref. Look the same field up again, and stop if it is not the only one.
+        if (!field.role || !field.label || /^[-@]/.test(field.label)) return stale("changed");
+        const found = await runHelper(["find", "--role", field.role, "--name", field.label, "--exact", "--limit", "2", "--window-id", win.windowId], 8_000);
+        const matches = Array.isArray(found.res.data?.matches) ? found.res.data.matches as { ref_id?: unknown }[] : [];
+        const again = matches.length === 1 ? matches[0]?.ref_id : undefined;
+        if (typeof again !== "string" || !(await runHelper(["--headed", "focus", again], 6_000)).res.ok) return stale("changed");
+      };
       if (cmd.access === "read" || cmd.access === "operate") {
         target = await resolve();
         valid();
@@ -1538,7 +1574,15 @@ export class DesktopAuthority {
             `--dy=${cmd.wheel.dy}`,
           ];
         }
+        if (useWinBridge && cmd.access === "operate") {
+          if (cmd.verb === "press") {
+            await focusFilledField(target);
+            valid();
+          } else if (cmd.verb !== "focus-window") scope.filled = undefined;
+        }
         if ((scope.live || (scope.fullControl && settings.commitGate)) && cmd.access === "operate") {
+          // The launcher inspects only while the Live pill is visible. Ordinary Full Control still asks about every coordinate click.
+          const inspectsWinLive = Boolean(scope.live) && hostPlatform === "win32" && Boolean(this.winBridge?.connected);
           const runCommitInspection = async (
             liveTarget: DesktopTarget,
             includePoint: boolean,
@@ -1556,6 +1600,9 @@ export class DesktopAuthority {
             };
             if (this.inspectTarget) {
               return this.inspectTarget(req, inspectSignal);
+            }
+            if (inspectsWinLive) {
+              return this.inspectWinLiveTarget(id, liveTarget, includePoint ? pt : undefined, inspectSignal);
             }
             if (hostPlatform !== "darwin") {
               return { ok: false, errorCode: "UNSUPPORTED_PLATFORM" };
@@ -1616,9 +1663,13 @@ export class DesktopAuthority {
             }
             const inspectNeed = needsCommitInspection(cmd, stdinText);
             let inspection: CommitElementInspection | undefined;
-            if (inspectNeed.needed && (this.inspectTarget || hostPlatform === "darwin")) {
+            if (inspectNeed.needed && (this.inspectTarget || hostPlatform === "darwin" || inspectsWinLive)) {
               inspection = await runCommitInspection(liveTarget, inspectNeed.includePoint, gateSignal);
               valid();
+              // Nothing confirms that this click would reach the selected window, so it is not sent.
+              if (scope.live && inspectNeed.includePoint && !inspection.ok) {
+                return stale(inspection.errorCode === "WINDOW_MISMATCH" ? "unfocused" : "changed");
+              }
             }
             const decision = evaluateDesktopCommit({
               cmd,
@@ -1638,9 +1689,10 @@ export class DesktopAuthority {
                 timings: brokerTimings(),
               }) + "\n";
             }
+            // Starting the Live session approved actions in the selected apps, so nothing asks again.
+            if (scope.live) return null;
             const appKey = (liveTarget.bundleId || normalizeAppName(liveTarget.app)).trim().toLowerCase();
-            // In Live, even a second commit in the same app must have its own reviewed token.
-            if (!scope.live && this.hasSessionCommitGrant(scope.chatKey, revision, appKey)) {
+            if (this.hasSessionCommitGrant(scope.chatKey, revision, appKey)) {
               return null;
             }
             const binding = {
@@ -1650,15 +1702,12 @@ export class DesktopAuthority {
               actionSignature: decision.actionSignature,
             };
             if (this.commitTokens.consume(p.commitToken, binding)) {
-              if (!scope.live && p.allowSessionCommit === true) {
+              if (p.allowSessionCommit === true) {
                 this.grantSessionCommit(scope.chatKey, revision, appKey);
               }
               return null;
             }
             const issued = this.commitTokens.issue(binding);
-            if (scope.live && ref && !ref.tabLabel && isBrowserApp(liveTarget.app, liveTarget.bundleId)) {
-              ref.liveRestore = { ...issued, args: JSON.stringify(p.args) };
-            }
             const challenge = buildCommitGateChallenge(decision, issued, liveTarget, cmd.verb);
             return JSON.stringify({
               ok: false,
@@ -2062,6 +2111,9 @@ export class DesktopAuthority {
           }
           return JSON.stringify({ ok: false, error: errorObj, timings: timingsSnapshot }) + "\n";
         }
+        if (useWinBridge && cmd.ref && target && !cmd.headed && ["set-value", "type", "clear"].includes(cmd.verb)) {
+          scope.filled = { ref: cmd.ref, role: ref?.role, label: ref?.label, target, until: Date.now() + filledFieldLifetime };
+        }
         let data = result.data;
         // Only the broker may attest browser tabs. Never trust a CLI-supplied list.
         delete data.safe_tabs;
@@ -2238,6 +2290,76 @@ export class DesktopAuthority {
   }
 
   /**
+   * Reads one selected window through the Windows launcher. Permission is checked before and after,
+   * so nothing read under a grant is returned once that grant is gone.
+   */
+  private async readWinLiveWindow<T extends { ok: true; app: string }>(
+    id: string,
+    target: { windowId: unknown; apps?: readonly string[] },
+    requestSignal: AbortSignal,
+    read: (bridge: WinHostBridge, window: WinLiveWindowOptions, signal: AbortSignal) => Promise<T | WinLiveFailure>,
+  ): Promise<T | WinLiveFailure> {
+    const { windowId } = target;
+    const scope = this.scopes.get(id);
+    const live = scope?.live;
+    if (!scope || !live || !this.winBridge?.connected || typeof windowId !== "string" || !/^(?:w-)?\d{1,10}$/.test(windowId)) return refuse();
+    const signal = AbortSignal.any([requestSignal, scope.abort.signal]);
+    const selected = new Set(live.selectedApps.map(normalizeAppName));
+    const allowed = (app: string) => {
+      const { blocked } = this.host.desktopPolicy;
+      const name = normalizeAppName(app);
+      return Boolean(name) && selected.has(name) && !isBlockedAppName(app, blocked) && !isBlockedBundleId(`app:${name}`, blocked);
+    };
+    const check = () => {
+      signal.throwIfAborted();
+      this.validateLiveScope(scope.chatId, live);
+      if (!this.host.desktopEnabled || this.host.revision !== scope.revision || this.scopes.get(id) !== scope || scope.expires <= Date.now()) refuse();
+    };
+    check();
+    const apps = (target.apps ?? live.selectedApps).map(appDisplayName).filter(allowed);
+    if (!apps.length) return refuse();
+    const result = await read(
+      this.winBridge,
+      { windowId, apps, extraBlocked: this.host.desktopPolicy.blocked, ownPorts: [...ownPorts()] },
+      signal,
+    );
+    check();
+    if (!result.ok) {
+      // The sharing warning is gone while a session is still open, so end the session too.
+      if (result.errorCode === "INDICATOR_NOT_VISIBLE") this.stopLive?.("indicator_lost");
+      return result;
+    }
+    if (!allowed(result.app)) return refuse();
+    scope.expires = Date.now() + lifetime;
+    return result;
+  }
+
+  /** A password-masked picture of one selected Live window on Windows. macOS uses its own signed helper. */
+  async captureLiveWindow(raw: Record<string, unknown>, signal: AbortSignal) {
+    if (!isDesktopScope(raw.scope) || typeof raw.app !== "string") return refuse();
+    const maxSide = typeof raw.maxSide === "number" && Number.isFinite(raw.maxSide) ? raw.maxSide : 1280;
+    const shot = await this.readWinLiveWindow(raw.scope, { windowId: raw.windowId, apps: [raw.app] }, signal,
+      (bridge, window, readSignal) => bridge.captureLiveWindow({ ...window, maxSide }, readSignal));
+    if (!shot.ok) return shot;
+    if (isUnswitchWindowTitle(shot.window, ownPorts())) return { ok: false as const, errorCode: "UNSWITCH_WINDOW" };
+    const { pid: _pid, window: windowTitle, app, ...picture } = shot;
+    return { ...picture, app: appDisplayName(app), bundleId: `app:${normalizeAppName(app)}`, windowTitle };
+  }
+
+  private async inspectWinLiveTarget(
+    scopeId: string,
+    target: DesktopTarget,
+    point: { x: number; y: number } | undefined,
+    signal: AbortSignal,
+  ): Promise<CommitElementInspection> {
+    const found = await this.readWinLiveWindow(scopeId, { windowId: target.windowId, apps: [target.app] }, signal,
+      (bridge, window, readSignal) => bridge.inspectLiveWindow({ ...window, ...point }, readSignal));
+    if (!found.ok) return found;
+    const { app: _app, focused: _focused, dialogOpen: _dialog, focusedIsSecure, isSecure, ...rest } = found;
+    return { ...rest, isSecure: point ? isSecure : focusedIsSecure, focusedIsEditable: rest.focusedRole === "AXTextField" };
+  }
+
+  /**
    * Reads what one selected Live window shows after an action: its title, focus and any dialog.
    * Sends no input and grants nothing. Returns null whenever the window or permission is not certain.
    */
@@ -2246,6 +2368,19 @@ export class DesktopAuthority {
     if (!isDesktopScope(id) || typeof windowId !== "string" || !/^(?:w-)?\d{1,10}$/.test(windowId)) return null;
     const scope = this.scopes.get(id);
     const live = scope?.live;
+    if (scope && live && this.winBridge?.connected) {
+      const found = await this.readWinLiveWindow(id, { windowId }, requestSignal,
+        (bridge, window, signal) => bridge.inspectLiveWindow(window, signal));
+      if (!found.ok || !found.windowTitle || isUnswitchWindowTitle(found.windowTitle, ownPorts())) return null;
+      const passwordFocused = found.focused && found.focusedIsSecure === true;
+      return {
+        title: found.windowTitle,
+        focused: found.focused,
+        dialogOpen: found.dialogOpen,
+        passwordFocused,
+        ...(found.focused && !passwordFocused && found.focusedRole ? { field: { role: found.focusedRole, label: found.focusedLabel ?? "" } } : {}),
+      };
+    }
     if (!scope || !live || !this.useFastHelper()) return null;
     const signal = AbortSignal.any([requestSignal, scope.abort.signal]);
     const readWindow = async () => {
@@ -2511,8 +2646,9 @@ export class DesktopAuthority {
         commitGateEnabled: settings.commitGate,
         fullControl: scope.fullControl,
         hasSessionCommitGrant: (appKey) => this.hasSessionCommitGrant(scope.chatKey, revision, appKey),
-        hasSelfSiblingApp: (appName, winId) =>
-          scope.selfTabWindows.has(winId) || scope.selfTabApps.has(normalizeAppName(appName)),
+        // On Windows keys reach only the named window, as in prepare().
+        hasSelfSiblingApp: (appName, winId) => !(hostPlatform === "win32" && useWinBridge) &&
+          (scope.selfTabWindows.has(winId) || scope.selfTabApps.has(normalizeAppName(appName))),
         validateScope,
         getPhysicalInputSeq: () => this.physicalInputSeq,
         isVoiceHeld: () => this.isVoiceHeld(scope.chatKey),

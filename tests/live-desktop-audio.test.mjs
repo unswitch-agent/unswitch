@@ -375,7 +375,7 @@ test("Live speech to first action and playback, muted boundaries, replacement an
   const chatId = "chat_fixture_live";
   let sessionId = "glive_fixture_01", delayedAudio, failAudio = false;
   const current = (extra = {}) => ({
-    sessionId, chatId, mediaGeneration: 1, phase: "live", thinkingLevel: "minimal", selectedApps: ["Notes"], paused: false, approvalPaused: false, pendingApproval: null,
+    sessionId, chatId, mediaGeneration: 1, phase: "live", thinkingLevel: "minimal", selectedApps: ["Notes"], paused: false, approvalPaused: false,
     historyId: "message-" + sessionId,
     ...extra,
   });
@@ -482,7 +482,7 @@ test("Live speech to first action and playback, muted boundaries, replacement an
   assert.equal(tracks.at(-1).enabled, false);
   await render();
   const oldTrack = tracks.at(-1);
-  await act(async () => emitState({ approvalPaused: true, pendingApproval: { id: "local-only" } }));
+  await act(async () => emitState({ approvalPaused: true }));
   assert.equal(oldTrack.enabled, false);
   await act(async () => emit(audio));
   assert.equal(output.length, 2);
@@ -574,7 +574,7 @@ test("Live speech to first action and playback, muted boundaries, replacement an
   assert.equal(output.length, stoppedAt + 2);
   assert.equal(output.at(-2).source.stopped, true);
   await act(async () => { for (let i = 0; i < 4; i++) monitor(speech); });
-  await act(async () => emitState({ approvalPaused: true, pendingApproval: { id: "new-card" } }));
+  await act(async () => emitState({ approvalPaused: true }));
   assert.equal(tracks.at(-1).enabled, false);
   const duringApproval = requests.length;
   await act(async () => { for (let i = 0; i < 10; i++) monitor(speech); });
@@ -645,25 +645,10 @@ test("Live speech to first action and playback, muted boundaries, replacement an
   assert.equal(output.at(-1).source.stopped, true);
   assert.equal(tracks.at(-1).enabled, true);
   assert.equal(requests.length, beforeManual, "manual interruption never approves, stops the chat or sends a voice hold");
-  const review = {
-    id: "review-1", title: "Send from Notes?", displayedHash: "a".repeat(64),
-    fields: [{ label: "Target", value: "x".repeat(500) + "  end" }],
-    body: "One\nTwo  three", details: "Full details",
-  };
-  await act(async () => emitState({ approvalPaused: true, pendingApproval: review }));
+  // Only a delegated task can pause Live for a decision, and that uses the ordinary approval card.
+  await act(async () => emitState({ approvalPaused: true }));
   assert.equal(tracks.at(-1).enabled, false);
-  assert.equal(dialog.querySelector("dl dd").textContent, review.fields[0].value);
-  assert.deepEqual(Array.from(dialog.querySelectorAll("pre"), (el) => el.textContent), [review.body, review.details]);
-  assert.equal(dialog.querySelector('input[type="checkbox"],[role="checkbox"]'), null);
-  const allow = Array.from(dialog.querySelectorAll("button")).find((el) => el.textContent === "Allow");
-  await act(async () => allow.click());
-  const response = requests.at(-1);
-  assert.equal(response.route, "approve");
-  assert.equal(response.approvalId, review.id);
-  assert.equal(response.displayedHash, review.displayedHash);
-  assert.equal(response.via, "click");
-  assert.equal(response.decision, "approve");
-  assert.equal(Object.hasOwn(response, "allowSession"), false);
+  assert.match(dialog.textContent, /Audio and video paused/);
   await act(async () => {
     emit({ kind: "error", message: "Fixture closed unexpectedly" });
     emitState({ phase: "idle", sessionId: null, historyId: undefined });

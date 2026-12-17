@@ -4,9 +4,10 @@
 
 - **Live Desktop in Chrome** keeps verified tab references valid during background refreshes. Live shows the latest action or failure. When you stop, expand **Live Desktop activity** in chat to review the steps and see whether Gemini attempted a switch. Recent voice transcripts stay in the initiating tab.
 
-- **Experimental Live Desktop on macOS** is a separate, opt-in way to use voice and screen sharing. Each session names the apps Google Gemini Live 1 can see and control. A native indicator stays visible outside the browser. Press **Esc** to stop. Only the initiating tab on your Mac can keep the session running.
-- **Live permissions** cover routine actions in the selected apps. Detected sends, deletions, payments and publishing require individual confirmation. The ordinary Computer Use auto-approve checkbox does not apply. [Review what Google receives and what the checks can miss.](docs/memory-and-voice.md#live-desktop)
+- **Experimental Live Desktop on macOS and Windows** is a separate, opt-in way to use voice and screen sharing. Each session names the apps Google Gemini Live 1 can see and control. A native indicator stays visible outside the browser. Press **Esc** to stop. Only the initiating tab on your computer can keep the session running.
+- **Live permissions** cover every action in the selected apps. After you start a session, Gemini does not stop to ask before it sends, deletes, pays or posts. Password fields, blocked apps and the Unswitch window stay off limits. [Review what Google receives and what Live can do.](docs/memory-and-voice.md#live-desktop)
 - **Live model routing** is automatic. Optional delegation uses Google Gemini 4 Hydrogen. Sharing delegated answers with Gemini Live requires a separate choice. Both permissions start off and expire with the session. Ordinary chats keep their model without a desktop recommendation banner.
+- **Key presses on Windows** work in a browser that also has Unswitch open, go to the field that was just filled, and support the bracket keys and Ctrl with an arrow key.
 
 ## v0.1.6
 

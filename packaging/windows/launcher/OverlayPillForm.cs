@@ -12,6 +12,8 @@ namespace UnswitchLauncher
     {
         private sealed partial class WinHostBridgeHandler
         {
+            private const string LiveStyle = "liveDesktop";
+
             private sealed class OverlayPillForm : Form
             {
                 private string styleMode = "observation";
@@ -39,7 +41,8 @@ namespace UnswitchLauncher
                         pulsePhase += 0.25;
                         Point cursor = Cursor.Position;
                         Rectangle padded = Rectangle.Inflate(this.Bounds, 20, 16);
-                        double targetAlpha = padded.Contains(cursor) ? 0.18 : 0.94;
+                        // The Live sharing warning never fades, even under the pointer.
+                        double targetAlpha = padded.Contains(cursor) && styleMode != LiveStyle ? 0.18 : 0.94;
                         if (Math.Abs(this.Opacity - targetAlpha) > 0.02)
                         {
                             this.Opacity = targetAlpha;
@@ -66,6 +69,13 @@ namespace UnswitchLauncher
                 }
 
                 protected override bool ShowWithoutActivation { get { return true; } }
+
+                /// <summary>Whether the user can see the Live sharing warning on this screen. Call on the UI thread.</summary>
+                public bool IsLiveVisibleOn(Screen screen)
+                {
+                    return !this.IsDisposed && this.IsHandleCreated && this.styleMode == LiveStyle && this.Visible && this.Opacity > 0.9 &&
+                        IsWindowVisible(this.Handle) && !IsWindowCloaked(this.Handle) && screen.Bounds.Contains(this.Bounds);
+                }
 
                 protected override void OnHandleCreated(EventArgs e)
                 {
@@ -100,11 +110,13 @@ namespace UnswitchLauncher
                     using (Font keyFont = new Font("Segoe UI", 8.0f, FontStyle.Bold))
                     using (Font hintFont = new Font("Segoe UI", 8.5f, FontStyle.Regular))
                     {
-                        int statusW = Math.Min(320, Math.Max(80, TextRenderer.MeasureText(statusText, statusFont).Width));
+                        Size statusSize = TextRenderer.MeasureText(statusText, statusFont);
+                        // Who the screen is shared with is never cut short. The screen width still limits the pill below.
+                        int statusW = Math.Max(80, styleMode == LiveStyle ? statusSize.Width : Math.Min(320, statusSize.Width));
                         int keyW = Math.Min(130, TextRenderer.MeasureText(keyText, keyFont).Width + 14);
                         int hintW = string.IsNullOrEmpty(hintText) ? 0 : Math.Min(180, TextRenderer.MeasureText(hintText, hintFont).Width + 4);
                         int totalW = 14 + 14 + 8 + statusW + 10 + 1 + 10 + keyW + (hintW > 0 ? 6 + hintW : 0) + 14;
-                        int pillH = 30;
+                        int pillH = Math.Max(30, statusSize.Height + 8);
                         Rectangle wa = targetScreen != null ? targetScreen.WorkingArea : Screen.PrimaryScreen.WorkingArea;
                         totalW = Math.Min(totalW, Math.Max(180, wa.Width - 32));
                         int x = wa.Left + (wa.Width - totalW) / 2;
@@ -147,7 +159,8 @@ namespace UnswitchLauncher
                         e.Graphics.DrawPath(rim, pill);
                     }
 
-                    Color accent = styleMode == "observation" ? Color.FromArgb(56, 199, 143) : Color.FromArgb(66, 153, 255);
+                    Color accent = styleMode == LiveStyle ? Color.FromArgb(255, 69, 58)
+                        : styleMode == "observation" ? Color.FromArgb(56, 199, 143) : Color.FromArgb(66, 153, 255);
                     double pulse = 0.5 + 0.5 * Math.Sin(pulsePhase);
                     int cy = this.Height / 2;
                     int dotCx = 18;
@@ -187,7 +200,8 @@ namespace UnswitchLauncher
                             e.Graphics.FillRectangle(divBrush, divX, cy - 7, 1, 14);
                         }
 
-                        Rectangle capRect = new Rectangle(keyX, cy - 9, keyCapW, 18);
+                        int capH = Math.Max(18, keySz.Height + 2);
+                        Rectangle capRect = new Rectangle(keyX, cy - capH / 2, keyCapW, capH);
                         using (GraphicsPath capPath = CreateRoundedRect(capRect, 4))
                         using (SolidBrush capBg = new SolidBrush(Color.FromArgb(40, 255, 255, 255)))
                         using (Pen capBorder = new Pen(Color.FromArgb(80, 255, 255, 255), 1f))
@@ -231,7 +245,18 @@ namespace UnswitchLauncher
                 private Thread uiThread;
                 private Control invoker;
                 private readonly List<OverlayPillForm> forms = new List<OverlayPillForm>();
+                private readonly Action liveLost;
+                private System.Windows.Forms.Timer liveTimer;
+                private volatile bool liveActive;
+                private string liveLabel = "";
+                private string liveKey = "";
+                private string liveHint = "";
                 private bool disposed;
+
+                public WindowsOverlayManager(Action liveLost)
+                {
+                    this.liveLost = liveLost;
+                }
 
                 private void EnsureStarted()
                 {
@@ -257,6 +282,8 @@ namespace UnswitchLauncher
                         finally
                         {
                             if (!signaled) ready.Signal();
+                            if (liveTimer != null) liveTimer.Dispose();
+                            liveTimer = null;
                             foreach (OverlayPillForm f in forms)
                             {
                                 try { f.Dispose(); } catch { }
@@ -275,18 +302,145 @@ namespace UnswitchLauncher
                     ready.WaitAndRelease(3000);
                 }
 
-                public bool UpdateState(bool active, string style, string label, string keyText, string hintText)
+                /// <summary>Runs on the UI thread and waits for the answer. A UI thread that does not answer counts as false.</summary>
+                private bool AskUi(Func<bool> question)
+                {
+                    Control host = invoker;
+                    if (host == null || host.IsDisposed || !host.IsHandleCreated) return false;
+                    bool answer = false;
+                    SafeWaitSignal done = new SafeWaitSignal();
+                    try
+                    {
+                        host.BeginInvoke((MethodInvoker)delegate
+                        {
+                            try { answer = question(); }
+                            catch (Exception) { answer = false; }
+                            finally { done.Signal(); }
+                        });
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // The UI thread ended between the check and the call, so no pill is showing.
+                        return false;
+                    }
+                    return done.WaitAndRelease(1500) && answer;
+                }
+
+                private bool RenderLiveOnUi()
+                {
+                    if (disposed || !liveActive) return false;
+                    Screen[] screens = Screen.AllScreens;
+                    if (screens.Length == 0) return false;
+                    MatchScreens(screens);
+                    for (int i = 0; i < screens.Length; i++)
+                    {
+                        forms[i].SetContent(screens[i], LiveStyle, liveLabel, liveKey, liveHint, true);
+                        if (!forms[i].IsLiveVisibleOn(screens[i])) return false;
+                    }
+                    return true;
+                }
+
+                /// <summary>True only after every screen shows the Live warning.</summary>
+                private bool ShowLive(string label, string keyText, string hintText)
                 {
                     lock (sync)
                     {
                         if (disposed) return false;
+                        EnsureStarted();
+                        liveActive = true;
+                    }
+                    bool visible = AskUi(delegate
+                    {
+                        liveLabel = label;
+                        liveKey = keyText;
+                        liveHint = hintText;
+                        if (!RenderLiveOnUi()) return false;
+                        if (liveTimer == null)
+                        {
+                            liveTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+                            liveTimer.Tick += delegate
+                            {
+                                if (!liveActive) return;
+                                bool ok;
+                                try { ok = RenderLiveOnUi(); }
+                                catch (Exception) { ok = false; }
+                                if (ok) return;
+                                HideAllOnUi();
+                                ThreadPool.QueueUserWorkItem(delegate { liveLost(); });
+                            };
+                        }
+                        liveTimer.Start();
+                        return true;
+                    });
+                    if (!visible) HideAll();
+                    return visible;
+                }
+
+                /// <summary>Asks the UI thread each time, so a stuck or closed pill cannot pass as visible.</summary>
+                public bool LiveVisible()
+                {
+                    return liveActive && AskUi(delegate
+                    {
+                        Screen[] screens = Screen.AllScreens;
+                        if (!liveActive || screens.Length == 0 || forms.Count != screens.Length) return false;
+                        for (int i = 0; i < screens.Length; i++)
+                        {
+                            if (!forms[i].IsLiveVisibleOn(screens[i])) return false;
+                        }
+                        return true;
+                    });
+                }
+
+                private void HideAllOnUi()
+                {
+                    liveActive = false;
+                    if (liveTimer != null) liveTimer.Stop();
+                    foreach (OverlayPillForm f in forms)
+                    {
+                        if (!f.IsDisposed) f.SetContent(null, "observation", "", "", "", false);
+                    }
+                }
+
+                public void HideAll()
+                {
+                    liveActive = false;
+                    AskUi(delegate { HideAllOnUi(); return true; });
+                }
+
+                private void MatchScreens(Screen[] screens)
+                {
+                    while (forms.Count < screens.Length)
+                    {
+                        forms.Add(new OverlayPillForm(screens[forms.Count]));
+                    }
+                    while (forms.Count > screens.Length)
+                    {
+                        OverlayPillForm extra = forms[forms.Count - 1];
+                        forms.RemoveAt(forms.Count - 1);
+                        try { extra.Dispose(); } catch { }
+                    }
+                }
+
+                public bool UpdateState(bool active, string style, string label, string keyText, string hintText)
+                {
+                    if (style == LiveStyle)
+                    {
+                        if (active) return ShowLive(label, keyText, hintText);
+                        HideAll();
+                        return false;
+                    }
+                    lock (sync)
+                    {
+                        if (disposed) return false;
+                        // Nothing else may replace or hide the sharing warning while Live is running.
+                        if (liveActive) return active;
                         if (active) EnsureStarted();
                         if (invoker == null || invoker.IsDisposed || !invoker.IsHandleCreated) return false;
                         try
                         {
                             invoker.BeginInvoke((MethodInvoker)delegate
                             {
-                                if (disposed) return;
+                                if (disposed || liveActive) return;
                                 Screen[] screens = Screen.AllScreens;
                                 if (!active)
                                 {
@@ -296,16 +450,7 @@ namespace UnswitchLauncher
                                     }
                                     return;
                                 }
-                                while (forms.Count < screens.Length)
-                                {
-                                    forms.Add(new OverlayPillForm(screens[forms.Count]));
-                                }
-                                while (forms.Count > screens.Length)
-                                {
-                                    OverlayPillForm extra = forms[forms.Count - 1];
-                                    forms.RemoveAt(forms.Count - 1);
-                                    try { extra.Dispose(); } catch { }
-                                }
+                                MatchScreens(screens);
                                 for (int i = 0; i < screens.Length; i++)
                                 {
                                     forms[i].SetContent(screens[i], style, label, keyText, hintText, true);
@@ -328,6 +473,7 @@ namespace UnswitchLauncher
                     {
                         if (disposed) return;
                         disposed = true;
+                        liveActive = false;
                         t = uiThread;
                         ctl = invoker;
                         uiThread = null;

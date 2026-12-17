@@ -1,6 +1,6 @@
 // Stateful hook managing experimental Live Desktop streaming (gemini-live-1) inside Voice Mode.
 // Handles SSE events, 24 kHz PCM playback, 16 kHz mic streaming (local detection only during playback),
-// dedicated selected-app consent dialog, and local-only approval decisions.
+// and the dedicated selected-app consent dialog. Live never asks again after that dialog.
 
 import { subscribeLiveDesktopEvent } from "@/lib/events";
 import { currentLiveOwner, onLiveOwnerLost } from "@/lib/live-owner";
@@ -9,7 +9,6 @@ import { decodePcm16ToFloat32 } from "@shared/pcm16";
 import type { LiveDesktopStateSnapshot, LiveDesktopStreamEvent } from "@shared/types";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  decideLiveDesktopApproval,
   getLiveDesktopApps,
   getLiveDesktopStatus,
   heartbeatLiveDesktop,
@@ -35,11 +34,10 @@ const IDLE_SNAPSHOT = (chatId: string): LiveDesktopStateSnapshot => ({
   paused: false,
   approvalPaused: false,
   thinkingLevel: "low",
-  pendingApproval: null,
 });
 
 function liveMediaAllowed(state: LiveDesktopStateSnapshot) {
-  return state.phase === "live" && !state.paused && !state.approvalPaused && !state.pendingApproval;
+  return state.phase === "live" && !state.paused && !state.approvalPaused;
 }
 
 export interface UseLiveDesktopOptions {
@@ -445,28 +443,6 @@ export function useLiveDesktop(chatId: string | null, opts: UseLiveDesktopOption
     }
   }, [chatId, setSession]);
 
-  const decideApproval = useCallback(
-    async (decision: "approve" | "deny", via: "click" | "local-voice" = "click") => {
-      if (!chatId || !session.pendingApproval || !sessionId) return;
-      setBusy(true);
-      setError(null);
-      try {
-        await decideLiveDesktopApproval(chatId, {
-          sessionId,
-          approvalId: session.pendingApproval.id,
-          decision,
-          displayedHash: session.pendingApproval.displayedHash,
-          via,
-        });
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Approval could not be submitted.");
-      } finally {
-        setBusy(false);
-      }
-    },
-    [chatId, sessionId, session.pendingApproval],
-  );
-
   return {
     available,
     audioStalled,
@@ -489,6 +465,5 @@ export function useLiveDesktop(chatId: string | null, opts: UseLiveDesktopOption
     pauseLive,
     resumeLive,
     stopLive,
-    decideApproval,
   };
 }

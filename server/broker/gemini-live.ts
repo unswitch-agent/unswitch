@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { detectHostPlatform } from "../../shared/host-platform.ts";
 import { isBlockedAppName, isBlockedBundleId } from "../desktop/guardrails.ts";
 import { assertPinnedWsOrigin, PINNED_WS_ORIGINS } from "../security/http-gateway.ts";
 import type { EncryptedVaultStore } from "../store/credentials.ts";
@@ -230,7 +231,7 @@ export class GeminiLiveManager {
 
   private hostEnabled(): boolean {
     const host = this.deps.hostPermissions;
-    return (process.platform === "darwin" || !!this.deps.wsFactory) &&
+    return (detectHostPlatform() !== "linux" || !!this.deps.wsFactory) &&
       host.desktopEnabled && host.desktopPolicy.fullControl && host.desktopPolicy.liveStreaming;
   }
 
@@ -388,6 +389,7 @@ export class GeminiLiveManager {
         systemInstructions: session.systemInstructions,
         functionDeclarations: session.functionDeclarations,
         resumptionHandle: session.resumptionHandle,
+        windows: detectHostPlatform() === "win32",
       }),
     );
 

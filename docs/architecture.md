@@ -88,7 +88,9 @@ The runtime keeps a scoped authorization alive while a connector or model operat
 
 ### Experimental Live Desktop
 
-On macOS, the initiating tab uses a signed local start and renews a short broker lease. [LiveDesktopController](../server/desktop/live-stream.ts) coordinates the native indicator, selected-app capture, microphone, review pauses and tool calls. The [broker](../server/broker/gemini-live.ts) owns the Gemini Live 1 connection. Live audio, transcripts and controls belong to the initiating tab. Provider traffic cannot renew its lease.
+On macOS and Windows, the initiating tab uses a signed local start and renews a short broker lease. [LiveDesktopController](../server/desktop/live-stream.ts) coordinates the native indicator, selected-app capture, microphone, pauses for delegated reviews and tool calls. The [broker](../server/broker/gemini-live.ts) owns the Gemini Live 1 connection. Live audio, transcripts and controls belong to the initiating tab. Provider traffic cannot renew its lease.
+
+On macOS the signed helper takes the pictures, checks the control under a click and shows the indicator. On Windows the tray launcher does the same work ([LiveWindowCapture.cs](../packaging/windows/launcher/LiveWindowCapture.cs)) and the broker reaches it over the signed [host bridge](../server/broker/win-host-bridge.ts). Linux has no such component, so Live is unavailable there.
 
 Direct desktop operations use a restricted set of Live tools with selected-app checks and broker enforcement. Optional Gemini 4 Hydrogen delegation runs a separate task through `RunSession` and its normal tool gate. The task is untrusted model output and is excluded from automatic memory extraction. See the [Live Desktop security model](../SECURITY.md#experimental-live-desktop).
 

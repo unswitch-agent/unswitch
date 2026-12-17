@@ -1,11 +1,11 @@
 // Presentational UI for experimental Live Desktop streaming (gemini-live-1) in Voice Mode.
-// Includes: persistent LIVE indicator bar, dedicated selected-app consent dialog, and local-only approval card.
+// Includes: persistent LIVE indicator bar and dedicated selected-app consent dialog.
 // Zero useEffect calls — pure controlled components for desktop and narrow mobile widths.
 
 import { Button, cn, Spinner, TextInput } from "@/design/ui";
 import { useT } from "@/lib/i18n";
-import type { LiveDesktopPendingApproval, LiveDesktopStateSnapshot } from "@shared/types";
-import { Pause, Play, Radio, ShieldAlert, ShieldCheck, Square } from "lucide-react";
+import type { LiveDesktopStateSnapshot } from "@shared/types";
+import { Pause, Play, Radio, ShieldCheck, Square } from "lucide-react";
 import { useState } from "react";
 import type { LiveDesktopAppOption } from "./liveDesktopApi";
 import { LiveActivityLine } from "./LiveDesktopHistory";
@@ -138,65 +138,6 @@ export function LiveDesktopIndicatorBar({
           {assistantTranscript && <p className="line-clamp-2 text-ink">{assistantTranscript}</p>}
         </div>
       )}
-    </div>
-  );
-}
-
-export function LiveDesktopApprovalCard({
-  approval,
-  busy,
-  error,
-  onApprove,
-  onDeny,
-}: {
-  approval: LiveDesktopPendingApproval;
-  busy: boolean;
-  error: string | null;
-  onApprove: () => void;
-  onDeny: () => void;
-}) {
-  const t = useT();
-  return (
-    <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto overscroll-contain px-4 py-3 sm:px-6">
-      <div className="my-auto w-full max-w-md shrink-0 rounded-2xl border border-line-strong bg-surface p-4 shadow-soft [overflow-wrap:anywhere]">
-        <div className="flex items-start gap-2.5">
-          <ShieldAlert className="mt-0.5 size-5 shrink-0 text-warn" aria-hidden />
-          <div className="min-w-0 flex-1">
-            <h3 className="text-sm font-semibold whitespace-pre-wrap text-ink">{approval.title}</h3>
-            <p className="mt-0.5 text-xs text-ink-3">{t("voice.liveDesktop.localApprovalNote")}</p>
-          </div>
-        </div>
-
-        <dl className="mt-3 space-y-1.5 rounded-xl bg-sunken/70 p-3 text-xs">
-          {approval.fields.map((field, idx) => (
-            <div key={idx} className="flex flex-wrap gap-x-2 whitespace-pre-wrap">
-              <dt className="font-medium text-ink-3">{field.label}:</dt>
-              <dd className="min-w-0 flex-[1_1_9rem] text-ink" dir="auto">{field.value}</dd>
-            </div>
-          ))}
-        </dl>
-
-        {[approval.body, approval.details].map((text, index) => text && (
-          <pre key={index} dir="auto" className="mt-2.5 rounded-xl border border-line bg-sunken/40 p-2.5 font-mono text-xs whitespace-pre-wrap text-ink">
-            {text}
-          </pre>
-        ))}
-
-        {error && (
-          <p role="alert" className="mt-2.5 text-xs text-bad">
-            {error}
-          </p>
-        )}
-
-        <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
-          <Button variant="secondary" disabled={busy} onClick={onDeny}>
-            {t("voice.liveDesktop.deny")}
-          </Button>
-          <Button variant="primary" loading={busy} onClick={onApprove}>
-            {t("voice.liveDesktop.allow")}
-          </Button>
-        </div>
-      </div>
     </div>
   );
 }

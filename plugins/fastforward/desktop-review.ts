@@ -556,23 +556,8 @@ export function makeCommitConfirmer(
   ctx: ToolContext,
   locale?: string,
   signal?: AbortSignal,
-  liveInput?: { keys: string } | { text: string; ref: string },
 ): ((challenge: CommitGateChallenge) => Promise<{ approved: true; allowSession?: boolean } | { approved: false; reason: string }>) | undefined {
   const requestApproval = ctx.requestDesktopCommitApproval;
   if (!requestApproval) return undefined;
-  return (challenge) => {
-    const card = buildCommitGateApproval(challenge, locale);
-    if (liveInput) {
-      const t = translator(locale);
-      if ("keys" in liveInput) {
-        card.fields.push({ label: t("plugin.desktop.keys"), value: liveInput.keys });
-      } else {
-        const text = typedTextCard(liveInput.text, locale);
-        card.fields.push({ label: t("plugin.desktop.field"), value: liveInput.ref }, ...text.fields);
-        card.body = text.body;
-        card.details = text.details;
-      }
-    }
-    return requestApproval(card, signal);
-  };
+  return (challenge) => requestApproval(buildCommitGateApproval(challenge, locale), signal);
 }

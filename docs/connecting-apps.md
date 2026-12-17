@@ -4,7 +4,7 @@ Unswitch separates everyday app connections (built for non-technical users) from
 
 Use **Connections** to search by app, account or purpose. Search stays on this computer. **Connected** shows enabled connections, and **Messaging** and **Meetings** both include Microsoft Teams. Clear your search to discover more services under **Other apps**.
 
-**[Live Desktop](memory-and-voice.md#live-desktop) has separate sharing permissions.** For example, if you share Chrome on your Mac, Google Gemini can see mail in its tabs even if the Gmail connector is off. Enabling delegation lets Gemini 4 Hydrogen use connected tools under their existing permissions. A second choice controls whether eligible answers go back to Gemini Live. Both choices last for one session.
+**[Live Desktop](memory-and-voice.md#live-desktop) has separate sharing permissions.** For example, if you share Chrome on your computer, Google Gemini can see mail in its tabs even if the Gmail connector is off. Enabling delegation lets Gemini 4 Hydrogen use connected tools under their existing permissions. A second choice controls whether eligible answers go back to Gemini Live. Both choices last for one session.
 
 ### Messaging on this computer
 

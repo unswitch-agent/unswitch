@@ -1193,8 +1193,19 @@ describe("Computer Use target resolution and settings migration", () => {
     const known = mgr.resolveTarget("chat_t", { windowId: "w2" }, policy);
     assert.equal(known.ok, true);
     if (known.ok) assert.equal(known.target.app, "Safari");
-    assert.equal(mgr.resolveTarget("chat_t", { windowId: "w2", press: true }, policy).ok, false);
-    assert.equal(mgr.resolveTarget("chat_t", { windowId: "w1", press: true }, policy).ok, true);
+    // A Mac key press goes to the app, so Unswitch in another Safari window blocks it. Windows sends it to the window only.
+    const hostPlatform = process.env.UNSWITCH_HOST_PLATFORM;
+    try {
+      for (const [platform, allowed] of [["darwin", false], ["win32", true]] as const) {
+        process.env.UNSWITCH_HOST_PLATFORM = platform;
+        assert.equal(mgr.resolveTarget("chat_t", { windowId: "w2", press: true }, policy).ok, allowed, platform);
+        assert.equal(mgr.resolveTarget("chat_t", { windowId: "w1", press: true }, policy).ok, true);
+        assert.equal(mgr.resolveTarget("chat_t", { ref: "@s1:e1", press: true }, policy).ok, false, "the Unswitch window takes no keys");
+      }
+    } finally {
+      if (hostPlatform === undefined) delete process.env.UNSWITCH_HOST_PLATFORM;
+      else process.env.UNSWITCH_HOST_PLATFORM = hostPlatform;
+    }
 
     // Another chat's listing does not make the id usable here.
     assert.equal(mgr.resolveTarget("chat_other", { windowId: "w1" }, policy).ok, false);

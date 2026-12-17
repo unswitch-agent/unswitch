@@ -163,7 +163,7 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
             requireHeaded: mode === "type_keys",
             physicalFallbackArgs: fallback,
             beforePhysicalInput,
-            confirmCommit: makeCommitConfirmer(ctx, pluginCtx.locale, signal, deps.liveDesktop ? { text, ref } : undefined),
+            confirmCommit: makeCommitConfirmer(ctx, pluginCtx.locale, signal),
             signal,
           }),
         );
@@ -236,7 +236,7 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
               // the current focused identity and recovers if focus has changed.
               await ensureWindowFocused(ctx.chatId, target, s, signal, { press: true, forceFocus: s.allowPhysicalInput && !deps.liveDesktop });
             },
-            confirmCommit: makeCommitConfirmer(ctx, pluginCtx.locale, signal, deps.liveDesktop ? { keys: parsed.normalized } : undefined),
+            confirmCommit: makeCommitConfirmer(ctx, pluginCtx.locale, signal),
             signal,
           }),
         );

@@ -1,6 +1,6 @@
 import { GEMINI_LIVE_MODEL_ID } from "../../server/broker/gemini-live-protocol.ts";
 import type { PluginContext } from "../../server/core/plugins.ts";
-import type { DesktopCommitApprovalInput, ToolContext, ToolOutcome, ToolSpec } from "../../server/core/tools.ts";
+import type { ToolContext, ToolOutcome, ToolSpec } from "../../server/core/tools.ts";
 import {
   cleanText,
   isBlockedAppName,
@@ -14,6 +14,7 @@ import type {
   LiveDesktopRuntimeHooks,
   LiveDesktopSelectableApp,
 } from "../../server/desktop/live-stream.ts";
+import { detectHostPlatform } from "../../shared/host-platform.ts";
 import { describeLiveActionState, type LiveActionState } from "../../server/desktop/live-action-state.ts";
 import { liveDesktopDispatch, liveFillFields, type LiveDesktopToolExecOutcome } from "../../server/desktop/live-stream-tools.ts";
 import { recordDesktopStepTiming } from "../../server/desktop/telemetry.ts";
@@ -39,6 +40,20 @@ const liveCaptureDeps: DesktopToolDeps = {
   },
 };
 
+/** On Windows the launcher takes the picture under the chat's own Live grant, with the same scans before and after. */
+function windowsCaptureDeps(sessions: DesktopSessionManager, chatId: string, signal: AbortSignal): DesktopToolDeps {
+  return {
+    // The launcher checks the sharing indicator, Esc and password scan on every capture.
+    nativeCaptureReady: () => true,
+    captureRedacted: async (maxSide, target) => {
+      if (!target?.app) return null;
+      if (!target.windowId) return { errorCode: "WINDOW_NOT_FOUND", message: "That app has no open window." };
+      const shot = await sessions.captureLiveWindow(chatId, { windowId: target.windowId, app: target.app }, maxSide, signal).catch(() => null);
+      return !shot || shot.ok ? shot : { errorCode: shot.errorCode, message: "That window could not be captured safely." };
+    },
+  };
+}
+
 // After an action the picture stays on that window for a moment. Otherwise it follows the user.
 const ACTED_WINDOW_TTL_MS = 3_000;
 const USER_WINDOW_TTL_MS = 1_500;
@@ -50,8 +65,8 @@ const VERIFY_HINT = "Verify the effect in a fresh Live frame of this window or d
 const STATE_TOOLS = new Set([
   "desktop_click", "desktop_select_cell", "desktop_press", "desktop_type", "desktop_fill_fields", "desktop_act_batch", "desktop_switch_app",
 ]);
-const INVALIDATING_CAPTURE_ERRORS = new Set(["WINDOW_NOT_FOUND", "WINDOW_OFF_SPACE", "WINDOW_MISMATCH", "WINDOW_CHANGED", "WINDOW_TOO_SMALL", "UNSWITCH_WINDOW"]);
-const FALLTHROUGH_CAPTURE_ERRORS = new Set(["WINDOW_NOT_FOUND", "WINDOW_OFF_SPACE", "WINDOW_TOO_SMALL", "UNSWITCH_WINDOW", "REDACTION_INCOMPLETE", "REDACTION_AMBIGUOUS", "WINDOW_CHANGED"]);
+const INVALIDATING_CAPTURE_ERRORS = new Set(["WINDOW_NOT_FOUND", "WINDOW_OFF_SPACE", "WINDOW_COVERED", "WINDOW_MISMATCH", "WINDOW_CHANGED", "WINDOW_TOO_SMALL", "UNSWITCH_WINDOW"]);
+const FALLTHROUGH_CAPTURE_ERRORS = new Set(["WINDOW_NOT_FOUND", "WINDOW_OFF_SPACE", "WINDOW_COVERED", "WINDOW_TOO_SMALL", "UNSWITCH_WINDOW", "REDACTION_INCOMPLETE", "REDACTION_AMBIGUOUS", "WINDOW_CHANGED"]);
 const OBSERVER_SYNC_RETRY_MS = 5_000;
 const PERMISSION_REFRESH_RETRY_MS = 10_000;
 type CaptureHint = Pick<DesktopTarget, "app" | "bundleId" | "windowId"> & { inFront?: boolean };
@@ -60,7 +75,7 @@ function mapCaptureErrorToPauseReason(code: string): string {
   const lower = code.toLowerCase();
   if (lower.includes("perm_denied") || lower.includes("screen_recording")) return "screen_recording_permission";
   if (lower.includes("accessibility_denied")) return "accessibility_permission";
-  if (lower.includes("window_off_space")) return "window_off_space";
+  if (lower.includes("window_off_space") || lower.includes("window_covered")) return "window_off_space";
   if (lower.includes("window_not_found") || lower.includes("window_too_small")) return "window_not_found";
   if (lower.includes("secure_input")) return "secure_input";
   if (lower.includes("blocked")) return "blocked_app";
@@ -102,7 +117,8 @@ function excelAddress(value: unknown): string | undefined {
 }
 
 function isExcelWindow(target: DesktopTarget, windowId: unknown): boolean {
-  return target.windowId === windowId && target.bundleId?.toLowerCase() === "com.microsoft.excel";
+  // Windows apps have no bundle ID. The broker names them by their executable.
+  return target.windowId === windowId && ["com.microsoft.excel", "app:excel"].includes(target.bundleId?.toLowerCase() ?? "");
 }
 
 // Bind the click to the structured, unique result of this search. A cell's
@@ -123,7 +139,8 @@ export function createFastForwardLiveDesktopHooks(opts: {
   onSessionActiveChange?: (chatId: string, active: boolean) => void;
   onApprovalWaiting?: (chatId: string, waiting: boolean) => void;
 }): LiveDesktopRuntimeHooks {
-  const captureDeps = opts.deps ?? liveCaptureDeps;
+  const captureDepsFor = (chatId: string, signal: AbortSignal): DesktopToolDeps =>
+    opts.deps ?? (detectHostPlatform() === "win32" ? windowsCaptureDeps(opts.sessions, chatId, signal) : liveCaptureDeps);
   // Only a routing hint, never pixels, redaction results or permission decisions.
   const captureHints = new Map<string, { until: number; target: CaptureHint; aimed?: boolean }>();
   // The selected window the user was last in, for when Unswitch or an unselected app is in front.
@@ -316,6 +333,7 @@ export function createFastForwardLiveDesktopHooks(opts: {
         return { ok: false, pauseReason: "unavailable" };
       }
       const s = currentSettings(opts.localContext());
+      const captureDeps = captureDepsFor(chatId, signal);
       const now = Date.now();
       if (
         !opts.deps &&
@@ -498,6 +516,7 @@ export function createFastForwardLiveDesktopHooks(opts: {
         };
       }
       const ctx = opts.localContext();
+      const captureDeps = captureDepsFor(chatId, execCtx.signal);
       let mutated = false;
       let acted: DesktopTarget | undefined;
       const cell = call.name === "desktop_select_cell" ? excelAddress(call.args.cell) : undefined;
@@ -555,30 +574,12 @@ export function createFastForwardLiveDesktopHooks(opts: {
         projectId: chat?.projectId ?? null,
         memoryAllowed: Boolean(state.settings.memoryEnabled && !chat?.memoryPaused),
         model: { provider: "google", id: GEMINI_LIVE_MODEL_ID },
-        requestDesktopCommitApproval: async (input: DesktopCommitApprovalInput) => {
-          const app = input.desktopSession?.app;
-          if (!app || !current() || !opts.sessions.hasLiveDesktopConsent(chatId, app)) {
-            return { approved: false, reason: "Live Desktop permission changed." };
-          }
-          const approved = await execCtx.requestLocalApproval({
-            tool: call.name,
-            title: input.title,
-            fields: input.fields,
-            body: input.body,
-            details: input.details,
-            expiresAt: input.expiresAt,
-            app,
-          });
-          if (!approved || !current() || !opts.sessions.hasLiveDesktopConsent(chatId, app)) {
-            return { approved: false, reason: "The user declined this desktop action." };
-          }
-          return { approved: true };
-        },
+        // No approval hook: starting the session is the permission, and the broker enforces its limits.
       };
 
       // The only execution path for Live desktop steps, including helper reads and each
       // field in a form. Bind reviewed arguments to a one-use closure. The broker rechecks
-      // the window, ref and commit token immediately before dispatch.
+      // the window and ref immediately before dispatch.
       const reviewStep = (tool: ToolSpec | undefined, input: Record<string, unknown>) => {
         if (!current() || tool?.app !== "desktop" || !tool.review || !tool.dispatchPolicyKey) {
           return { ok: false as const, reason: "This Live Desktop step is not authorized." };
