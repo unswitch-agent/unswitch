@@ -1330,15 +1330,11 @@ test("Chrome only attests grouped radios or consecutive siblings of an explicit 
   }
 });
 
-test("Chrome flattened compact tab extraction, safe_tabs header, and guarded --headed click fallback on verified tabs", async t => {
+test("Chrome flattened compact tab extraction excludes Unswitch and leaves page radios intact", async () => {
   const { extractSafeBrowserTabs, pruneUnswitchBrowserChrome } = await import("../server/desktop/agent-desktop-parse.ts");
-  const { SELF_TAB_WINDOW_TITLE } = await import("../server/desktop/guardrails.ts");
-  const { DesktopAuthority } = await import("../server/broker/desktop-authority.ts");
-  const { HostPermissions } = await import("../server/broker/host-permissions.ts");
-  const { spawnWrapped } = await import("../server/security/process-sandbox.ts");
   const policy = { extraBlocked: [], ownPorts: [8787] };
 
-  // 1) Flattened Chrome `--compact` AX tree (no `tablist` wrapper, `role: "radio"` + `subrole: "AXTabButton"`)
+  // Flattened Chrome `--compact` AX tree (no `tablist` wrapper, `role: "radio"` + `subrole: "AXTabButton"`)
   //    extracts non-Unswitch tabs, strips Unswitch tabs & close/new-tab buttons, and ignores page/form radios!
   const flattenedChromeTree = {
     role: "window",
@@ -1383,8 +1379,19 @@ test("Chrome flattened compact tab extraction, safe_tabs header, and guarded --h
   ]);
   assert.doesNotMatch(JSON.stringify(pruned.tree), /@s1:e1|127\.0\.0\.1:8787/);
   assert.match(JSON.stringify(pruned.tree), /@s1:e20/, "page form radio buttons must stay intact");
+});
 
-  // 2) DesktopAuthority: strips --compact in tabStripOnly mode, attaches safe_tabs on normal Chrome snapshots,
+// Only these helper calls launch a real /bin/sh fixture under Seatbelt or bubblewrap.
+// Native Windows uses the launcher bridge. Keep the simulated tab checks on all hosts.
+const shellHelper = {
+  skip: process.platform === "darwin" || process.platform === "linux" ? false : "Requires a sandboxed /bin/sh helper",
+};
+
+test("Chrome safe_tabs header and guarded --headed click fallback on verified tabs", shellHelper, async t => {
+  const { SELF_TAB_WINDOW_TITLE } = await import("../server/desktop/guardrails.ts");
+  const { spawnWrapped } = await import("../server/security/process-sandbox.ts");
+
+  // DesktopAuthority strips --compact in tabStripOnly mode, attaches safe_tabs on normal Chrome snapshots,
   //    and allows --headed click physical fallback on a verified non-Unswitch tab ref (while still blocking Unswitch & page refs).
   const dir = mkdtempSync(join(tmpdir(), "unswitch-chrome-tab-headed-"));
   const adHome = join(dir, "ad-home");
@@ -1763,14 +1770,18 @@ printf '{"ok":true,"command":"snapshot","data":{"app":"Google Chrome","window":{
   await captureInventory();
   emptyNativeStrip = false;
   notesBadge = "(2)";
-  const compactSnap = JSON.parse(await runPrepared(["snapshot", "-i", "--compact", "--window-id", "w-c1"]));
+  await t.test("Compact CLI snapshot retains native tab references after an unread badge changes", shellHelper, async () => {
+    const compactSnap = JSON.parse(await runPrepared(["snapshot", "-i", "--compact", "--window-id", "w-c1"]));
+    assert.equal(compactSnap.ok, true);
+    assert.equal(existsSync(spawnedLog), true, "normal snapshot runs agent-desktop for page DOM");
+    const snapTabs = compactSnap.data.safe_tabs as Array<{ ref_id: string; name: string }>;
+    assert.deepEqual(snapTabs.map((x) => x.name), ["Google Contacts", "(2) Quarterly Notes"]);
+    assert.equal(snapTabs[1]!.ref_id, preSnapNotesRef, "snapshot must preserve the tab ref ID on the same page");
+  });
+  const notesTab: { ref_id: string; name: string } = (await captureInventory()).safe_tabs[0];
+  assert.equal(notesTab.name, "(2) Quarterly Notes");
+  assert.equal(notesTab.ref_id, preSnapNotesRef, "unread badge ticks must preserve the tab ref ID on the same page");
   notesBadge = "";
-  assert.equal(compactSnap.ok, true);
-  assert.equal(existsSync(spawnedLog), true, "normal snapshot runs agent-desktop for page DOM");
-  const snapTabs = compactSnap.data.safe_tabs as Array<{ ref_id: string; name: string }>;
-  assert.deepEqual(snapTabs.map((x) => x.name), ["Google Contacts", "(2) Quarterly Notes"]);
-  const notesTab = snapTabs.find((x) => x.name.includes("Quarterly Notes"))!;
-  assert.equal(notesTab.ref_id, preSnapNotesRef, "snapshot and unread badge ticks must preserve the tab ref ID on the same page");
   assert.equal((await captureInventory()).safe_tabs[0].ref_id, notesTab.ref_id);
   const clickNotes = JSON.parse(await runPrepared(["click", notesTab.ref_id]));
   assert.equal(clickNotes.ok, true);
@@ -1801,16 +1812,18 @@ printf '{"ok":true,"command":"snapshot","data":{"app":"Google Chrome","window":{
   emptyNativeStrip = true;
   await captureInventory();
   await assert.rejects(runPrepared(["click", replacedNotes.ref_id]), /window changed first/i);
-  writeFileSync(join(adHome, "empty-native-strip"), "");
-  const fallback = JSON.parse(await runPrepared(["snapshot", "-i", "--compact", "--window-id", "w-c1"]));
-  assert.equal(fallback.data.ref_count, 1);
-  assert.deepEqual(fallback.data.safe_tabs, [{ ref_id: "@s_strip:e2", name: "Google Contacts" }]);
-  assert.doesNotMatch(JSON.stringify(fallback.data), /@s_strip:e[13]|Private approval|Unswitch/);
-  await assert.rejects(runPrepared(["click", "@s_strip:e3"]));
-  await captureInventory();
-  assert.equal(JSON.parse(await runPrepared(["click", "@s_strip:e2"])).data.clicked, "@s_strip:e2");
-  await assert.rejects(runPrepared(["click", "@s_strip:e2"]), /window changed first/i);
-  assert.equal(selectCalls.length, 3, "use the verified CLI strip when native inventory has no tab");
+  await t.test("CLI fallback exposes only verified tabs when native inventory has no tab", shellHelper, async () => {
+    writeFileSync(join(adHome, "empty-native-strip"), "");
+    const fallback = JSON.parse(await runPrepared(["snapshot", "-i", "--compact", "--window-id", "w-c1"]));
+    assert.equal(fallback.data.ref_count, 1);
+    assert.deepEqual(fallback.data.safe_tabs, [{ ref_id: "@s_strip:e2", name: "Google Contacts" }]);
+    assert.doesNotMatch(JSON.stringify(fallback.data), /@s_strip:e[13]|Private approval|Unswitch/);
+    await assert.rejects(runPrepared(["click", "@s_strip:e3"]));
+    await captureInventory();
+    assert.equal(JSON.parse(await runPrepared(["click", "@s_strip:e2"])).data.clicked, "@s_strip:e2");
+    await assert.rejects(runPrepared(["click", "@s_strip:e2"]), /window changed first/i);
+    assert.equal(selectCalls.length, 3, "use the verified CLI strip when native inventory has no tab");
+  });
   emptyNativeStrip = false;
   const beforeBlock = (await captureInventory()).safe_tabs[0];
   await host.setCapabilities({ blocked: ["Google Chrome"] });

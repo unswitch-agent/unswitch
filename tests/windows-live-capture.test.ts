@@ -75,7 +75,14 @@ test("Windows Live capture masks every password field and refuses whatever it ca
   await refused("INDICATOR_NOT_VISIBLE");
   assert.equal(await bridge.setEscapeWatch(true), true);
 
-  const shot = await capture();
+  // Windows can still be bringing up UI Automation when the form first appears.
+  // Like Live's frame loop, require a fresh, verified capture after each refusal.
+  let shot = await capture();
+  for (let attempt = 0; attempt < 3 && !shot.ok && shot.errorCode === "REDACTION_INCOMPLETE"; attempt++) {
+    assert.deepEqual(shot, { ok: false, errorCode: "REDACTION_INCOMPLETE" });
+    await delay(1_000);
+    shot = await capture();
+  }
   assert.ok(shot.ok, JSON.stringify(shot));
   assert.equal(shot.app, APP);
   assert.equal(shot.windowId, target.windowId);
