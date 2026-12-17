@@ -185,6 +185,9 @@ const desktopSessions = new DesktopSessionManager({
     publishComputerUseCue(state.active, state.label);
   },
 });
+// Live owns separate broker scopes, element references and consent. Ordinary
+// chat cleanup (including the end of a delegated task) must never touch them.
+const liveSessions = new DesktopSessionManager({ liveOnly: true, suppressCursorKeepalive: process.platform === "darwin" });
 registerDesktopReadConsentHooks({
   list: () => desktopSessions.listReadConsents(),
   revoke: (chatId, target) => {
@@ -238,7 +241,7 @@ const liveIndicator = new LiveDesktopIndicator({
 });
 registerLiveDesktopRuntimeHooks(
   createFastForwardLiveDesktopHooks({
-    sessions: desktopSessions,
+    sessions: liveSessions,
     // Live needs a native component that verifies both the captures and the sharing indicator. Linux has none yet.
     pluginEnabled: () => detectHostPlatform() !== "linux" && pluginEnabled(LOCAL_USER),
     localContext,

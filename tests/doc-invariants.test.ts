@@ -107,6 +107,10 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
     const guide = read("docs/memory-and-voice.md").split("## Live Desktop\n")[1];
     assert.ok(guide, "Missing Live Desktop guide");
     for (const text of [security, guide]) {
+      assert.match(text, /unlabeled buttons/i);
+      assert.match(text, /initiating tab|tab that started Live/i);
+      assert.match(text, /removing or replacing/i);
+      assert.match(text, /four seconds/i);
       for (const term of [/macOS/, /Google/, /mic(rophone)? audio/i, /off-screen/i, /indicator/i, /Esc/, /Always trust/i]) {
         assert.match(text, term);
       }

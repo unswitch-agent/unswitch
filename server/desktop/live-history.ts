@@ -21,6 +21,7 @@ export function liveFailureGuidance(step: LiveDesktopActivity): string | undefin
       return step.action === "tab"
         ? "The tab reference changed. No permission was denied. Use desktop_list_windows once to find the intended tab again. Never replay the old click."
         : "The target changed. Inspect the current window before using a new reference. This is not a permission denial.";
+    case "commit": return "Stop here. Leave this step to the user. Do not retry or use another method.";
     case "protected":
       return "This target or shortcut is protected. For another browser tab use desktop_list_windows and its verified tab ref. Never operate the Unswitch tab.";
     case "unselected": return "This app is outside the session. Use only exact selected app names or the listed window and tab refs.";

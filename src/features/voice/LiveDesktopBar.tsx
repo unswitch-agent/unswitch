@@ -40,24 +40,24 @@ export function LiveDesktopIndicatorBar({
     <div
       role="status"
       aria-live="polite"
-      className="mx-3 mb-2 max-h-[38dvh] shrink-0 overflow-y-auto rounded-2xl border border-warn-line bg-warn-soft/50 px-3 py-2.5 [overflow-wrap:anywhere] sm:mx-5"
+      className="mx-3 mb-2 max-h-[38dvh] shrink-0 overflow-y-auto rounded-2xl border border-warn-line bg-warn-soft/50 px-3 py-2 [overflow-wrap:anywhere] sm:mx-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+        <div className="flex min-w-0 grow basis-64 items-center gap-2">
           <span
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[0.6875rem] font-semibold uppercase tracking-wide",
+              "inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[0.6875rem] font-semibold whitespace-nowrap uppercase tracking-wide",
               isPaused ? "bg-sunken text-ink-2" : "bg-bad text-white",
             )}
           >
             <Radio className="size-3" aria-hidden />
             {isPaused ? t("voice.liveDesktop.pausedBadge") : t("voice.liveDesktop.liveBadge")}
           </span>
-          <span className="truncate text-xs font-medium text-ink">
+          <span className="shrink-0 text-xs font-medium text-ink">
             {t("voice.liveDesktop.providerModel")}
           </span>
           {appsText && (
-            <span className="truncate text-xs text-ink-2">· {appsText}</span>
+            <span className="truncate text-xs text-ink-2" title={appsText}>· {appsText}</span>
           )}
         </div>
 
@@ -85,6 +85,9 @@ export function LiveDesktopIndicatorBar({
         </div>
       </div>
 
+      {session.inactivityPaused && (
+        <p className="mt-1.5 text-xs font-medium text-ink">{t("voice.liveDesktop.idlePaused")}</p>
+      )}
       {error && <p role="alert" className="mt-1.5 text-xs text-bad">{error}</p>}
       {session.lastActivity && !session.approvalPaused && (
         <div className="mt-1.5 text-xs" role={session.lastActivity.issue ? "alert" : undefined}>
@@ -157,31 +160,45 @@ export function LiveDesktopConsentModal({
   error: string | null;
   permissionWarning?: string;
   onCancel: () => void;
-  onConfirm: (selectedApps: string[], allowDelegation: boolean, shareResults: boolean) => void;
+  onConfirm: (selectedApps: string[], allowDelegation: boolean, shareResults: boolean, allowCommits?: boolean, windowIds?: string[]) => void;
 }) {
   const t = useT();
+  const [allowCommits, setAllowCommits] = useState(false);
+  const [byWindow, setByWindow] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [customApp, setCustomApp] = useState("");
   const [allowDelegation, setAllowDelegation] = useState(false);
   const [shareResults, setShareResults] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
 
-  const toggleApp = (appName: string) => {
+  const choices = apps.flatMap(({ app, windows }) => (windows ?? []).map(({ id, title }) => ({ app, id, title })));
+  const selectMode = (windows: boolean) => {
+    setByWindow(windows);
+    setSelected([]);
+    setCustomApp("");
+    setAllowCommits(false);
     setConfirmed(false);
-    setSelected((prev) => (prev.includes(appName) ? prev.filter((a) => a !== appName) : [...prev, appName]));
+  };
+  const toggleTarget = (key: string) => {
+    setAllowCommits(false);
+    setConfirmed(false);
+    setSelected((prev) => (prev.includes(key) ? prev.filter((a) => a !== key) : [...prev, key]));
   };
 
-  const effectiveApps = selected.length > 0 ? selected : customApp.trim() ? [customApp.trim()] : [];
-  const canStart = confirmed && effectiveApps.length > 0 && !loadingApps && !busy;
+  const effectiveApps = byWindow
+    ? [...new Set(choices.filter(item => selected.includes(item.id)).map(item => item.app))]
+    : selected.length > 0 ? selected : customApp.trim() ? [customApp.trim()] : [];
+  const targets = byWindow ? choices : apps.map(item => ({ id: item.app, app: item.app, title: item.sampleTitle }));
+  const canStart = confirmed && effectiveApps.length > 0 && effectiveApps.length <= 10 && selected.length <= 32 && !loadingApps && !busy;
 
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={t("voice.liveDesktop.consentTitle")}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-3 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-3 backdrop-blur-xs sm:rounded-[2rem]"
     >
-      <div className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-lg sm:max-h-[90dvh] flex-col overflow-hidden rounded-2xl border border-line-strong bg-surface shadow-overlay">
+      <div className="flex max-h-full w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-line-strong bg-surface shadow-overlay sm:max-h-[min(90dvh,100%)]">
         <header className="flex shrink-0 items-center gap-2 border-b border-line px-4 py-3">
           <ShieldCheck className="size-4 text-warn" aria-hidden />
           <h3 className="text-sm font-semibold text-ink">{t("voice.liveDesktop.consentTitle")}</h3>
@@ -193,10 +210,11 @@ export function LiveDesktopConsentModal({
             <p>{t("voice.liveDesktop.consentBody")}</p>
             <p>{t("voice.liveDesktop.consentControl")}</p>
             <p>{t("voice.liveDesktop.consentHistory")}</p>
+            <p>{t("voice.liveDesktop.idleLimit")}</p>
           </div>
           <div className="space-y-1 rounded-xl border border-warn-line bg-warn-soft/60 px-3 py-2 text-ink">
             <p>{t("voice.liveDesktop.consentLimits")}</p>
-            <p>{t("voice.liveDesktop.consentRisk")}</p>
+            <p>{t(allowCommits ? "voice.liveDesktop.consentRisk" : "voice.liveDesktop.manualCommits")}</p>
           </div>
           {permissionWarning && (
             <p role="alert" className="rounded-xl border border-warn-line bg-warn-soft/60 px-3 py-2 text-ink">
@@ -205,7 +223,18 @@ export function LiveDesktopConsentModal({
           )}
 
           <div>
-            <p className="mb-1.5 font-medium text-ink">{t("voice.liveDesktop.selectAppsLabel")}</p>
+            <div className="mb-1.5 flex flex-wrap items-center gap-2">
+              <p className="flex-1 font-medium text-ink">
+                {t(byWindow ? "voice.liveDesktop.selectWindows" : "voice.liveDesktop.selectAppsLabel")}
+              </p>
+              {choices.length > 0 && (
+                <button type="button" disabled={busy} onClick={() => selectMode(!byWindow)}
+                  className="rounded px-1 py-1 text-xs font-medium text-accent underline underline-offset-2">
+                  {t(byWindow ? "voice.liveDesktop.wholeApps" : "voice.liveDesktop.pickWindows")}
+                </button>
+              )}
+            </div>
+            {byWindow && <p className="mb-2">{t("voice.liveDesktop.windowNote")}</p>}
             {loadingApps ? (
               <div className="flex items-center gap-2 py-2 text-ink-3">
                 <Spinner className="size-3.5" />
@@ -213,23 +242,25 @@ export function LiveDesktopConsentModal({
               </div>
             ) : apps.length > 0 ? (
               <div className="max-h-36 space-y-1 overflow-y-auto rounded-xl border border-line p-2">
-                {apps.map((item) => {
-                  const checked = selected.includes(item.app);
+                {targets.map((item) => {
+                  const checked = selected.includes(item.id);
                   return (
                     <label
-                      key={item.app}
-                      className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-hover"
+                      key={item.id}
+                      className="flex cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 hover:bg-hover"
                     >
                       <input
                         type="checkbox"
                         checked={checked}
-                        onChange={() => toggleApp(item.app)}
-                        className="size-4 rounded border-line-strong accent-accent"
+                        disabled={busy || (!checked && (selected.length >= 32 || (effectiveApps.length >= 10 && !effectiveApps.includes(item.app))))}
+                        onChange={() => toggleTarget(item.id)}
+                        className="mt-0.5 size-4 shrink-0 rounded border-line-strong accent-accent"
                       />
-                      <span className="min-w-0 flex-1 font-medium text-ink [overflow-wrap:anywhere]">{item.app}</span>
-                      {item.sampleTitle && (
-                        <span className="max-w-36 truncate text-ink-3">{item.sampleTitle}</span>
-                      )}
+                      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                        <bdi className="font-medium text-ink">{item.app}</bdi>
+                        {byWindow && <span className="ml-1.5 text-ink-3">#{item.id.replace(/^w-/, "")}</span>}
+                        {item.title && <bdi className="block text-ink-3">{item.title}</bdi>}
+                      </span>
                     </label>
                   );
                 })}
@@ -237,7 +268,8 @@ export function LiveDesktopConsentModal({
             ) : (
               <TextInput
                 value={customApp}
-                onChange={(e) => { setConfirmed(false); setCustomApp(e.target.value); }}
+                disabled={busy}
+                onChange={(e) => { setConfirmed(false); setAllowCommits(false); setCustomApp(e.target.value); }}
                 placeholder={t("voice.liveDesktop.customAppPlaceholder")}
                 aria-label={t("voice.liveDesktop.selectAppsLabel")}
                 className="h-9 text-xs"
@@ -247,6 +279,15 @@ export function LiveDesktopConsentModal({
 
           <fieldset className="space-y-2 rounded-xl border border-line px-3 py-2" disabled={busy}>
             <legend className="px-1 font-medium text-ink">{t("voice.liveDesktop.optional")}</legend>
+            <label className="flex cursor-pointer items-start gap-2">
+              <input
+                type="checkbox"
+                checked={allowCommits}
+                onChange={(e) => { setConfirmed(false); setAllowCommits(e.target.checked); }}
+                className="mt-0.5 size-4 shrink-0 accent-accent"
+              />
+              <span>{t("voice.liveDesktop.allowCommits")}</span>
+            </label>
             <label className="flex cursor-pointer items-start gap-2">
               <input
                 type="checkbox"
@@ -263,6 +304,7 @@ export function LiveDesktopConsentModal({
             {allowDelegation && (
               <div className="ml-6 space-y-2 border-l border-line pl-3">
                 <p>{t("voice.liveDesktop.delegateData")}</p>
+                <p>{t("voice.liveDesktop.delegateScope")}</p>
                 <label className="flex cursor-pointer items-start gap-2">
                   <input
                     type="checkbox"
@@ -303,7 +345,7 @@ export function LiveDesktopConsentModal({
             variant="primary"
             disabled={!canStart}
             loading={busy}
-            onClick={() => onConfirm(effectiveApps, allowDelegation, allowDelegation && shareResults)}
+            onClick={() => onConfirm(effectiveApps, allowDelegation, allowDelegation && shareResults, allowCommits, byWindow ? selected : undefined)}
           >
             {t("voice.liveDesktop.startButton")}
           </Button>

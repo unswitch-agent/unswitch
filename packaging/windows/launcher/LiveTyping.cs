@@ -3,7 +3,11 @@
 // Nothing is typed unless the sharing pill is on screen and the global Escape key is being watched.
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 #if HAS_UIA
 using System.Windows.Automation;
@@ -69,11 +73,12 @@ namespace UnswitchLauncher
             private Dictionary<string, object> TypeLiveText(Dictionary<string, object> args)
             {
                 string problem = LiveSharingProblem();
+                Stopwatch clock = Stopwatch.StartNew();
                 return problem != null ? LiveError(problem)
-                    : liveTypeSlot.Run(LiveTypeTimeoutMs, delegate { return TypeLiveTextOnWorker(args); });
+                    : liveTypeSlot.Run(LiveTypeTimeoutMs, delegate { return TypeLiveTextOnWorker(args, clock); });
             }
 
-            private Dictionary<string, object> TypeLiveTextOnWorker(Dictionary<string, object> args)
+            private Dictionary<string, object> TypeLiveTextOnWorker(Dictionary<string, object> args, Stopwatch clock)
             {
                 string text = args.ContainsKey("text") ? args["text"] as string ?? "" : "";
                 if (text.Length == 0 || text.Length > MaxLiveTypeChars) return LiveError("INVALID_TEXT");
@@ -92,21 +97,21 @@ namespace UnswitchLauncher
                     Thread.Sleep(50);
                 }
                 // Keys go to the focused control of the window in front, so check both last.
+                if (GetForegroundWindow() != window.Hwnd || !IsWindowEnabled(window.Hwnd)) return LiveError("WINDOW_MISMATCH");
                 AutomationElement focused;
                 try
                 {
                     focused = AutomationElement.FocusedElement;
-                    if (focused == null) return LiveError("INSPECTION_FAILED");
+                    if (focused == null || !LiveControlBelongsTo(focused, window.Hwnd)) return LiveError("INSPECTION_FAILED");
                     if (DescribeLiveControl(focused).IsSecure) return LiveError("SECURE_FIELD");
+                    if (!LiveWritableField(focused)) return LiveError("INSPECTION_FAILED");
+                    string expected = args.ContainsKey("focusedId") ? args["focusedId"] as string : null;
+                    if (string.IsNullOrEmpty(expected) || expected != LiveFocusId(focused, window)) return LiveError("WINDOW_MISMATCH");
                 }
                 catch (Exception)
                 {
                     return LiveError("INSPECTION_FAILED");
                 }
-                error = LiveSharingProblem();
-                if (error != null) return LiveError(error);
-                if (!IsLiveWindowInFront(window.Hwnd)) return LiveError("WINDOW_MISMATCH");
-
                 List<LiveInput> keys = new List<LiveInput>();
                 if (args.ContainsKey("toEnd") && args["toEnd"] is bool && (bool)args["toEnd"]) AddLiveChord(keys, VkControl, VkEnd);
                 foreach (char c in text)
@@ -120,6 +125,16 @@ namespace UnswitchLauncher
                     }
                 }
                 LiveInput[] inputs = keys.ToArray();
+                // Inspection can stall or let focus move. Never send a late part to a new control.
+                error = LiveSharingProblem();
+                if (error != null) return LiveError(error);
+                LiveWindowState current;
+                error = ReadLiveWindow(args, out current);
+                if (error != null) return LiveError(error);
+                if (current.Pid != window.Pid || current.Title != window.Title || !focused.Current.HasKeyboardFocus ||
+                    GetForegroundWindow() != window.Hwnd || !IsWindowEnabled(window.Hwnd)) return LiveError("WINDOW_MISMATCH");
+                if (AnyModifierHeld()) return LiveError("KEYS_HELD");
+                if (clock.ElapsedMilliseconds >= LiveTypeTimeoutMs) return LiveError("CAPTURE_TIMEOUT");
                 uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(LiveInput)));
                 if (sent != inputs.Length)
                 {
@@ -178,6 +193,25 @@ namespace UnswitchLauncher
             }
 
 #if HAS_UIA
+            private static string LiveFocusId(AutomationElement element, LiveWindowState window)
+            {
+                int[] id = element.GetRuntimeId();
+                if (id == null || id.Length == 0 || id.Length > 96) return "";
+                // A host can reuse an editor when changing documents. Stop if either identity changes.
+                string identity = window.Pid.ToString(CultureInfo.InvariantCulture) + "." + string.Join(".", id) + ":" + window.Title;
+                using (SHA256 hash = SHA256.Create()) return Convert.ToBase64String(hash.ComputeHash(Encoding.Unicode.GetBytes(identity)));
+            }
+
+            private static bool LiveWritableField(AutomationElement element)
+            {
+                if (!element.Current.IsEnabled || !element.Current.HasKeyboardFocus) return false;
+                object pattern;
+                if (element.TryGetCurrentPattern(ValuePattern.Pattern, out pattern)) return !((ValuePattern)pattern).Current.IsReadOnly;
+                if (!element.TryGetCurrentPattern(TextPattern.Pattern, out pattern)) return false;
+                object readOnly = ((TextPattern)pattern).DocumentRange.GetAttributeValue(TextPattern.IsReadOnlyAttribute);
+                return readOnly is bool && !(bool)readOnly;
+            }
+
             /// <summary>
             /// How to fill the focused box. "plain" can simply be given a new value: every box outside a web page, and an ordinary
             /// page field with text in it. A page box that is empty ("none") or holds formatted text ("rich") needs real keystrokes,

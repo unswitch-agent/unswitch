@@ -15,7 +15,7 @@ import {
   normalizeThinkingLevel,
   parseGeminiLiveServerMessage,
   scrubGeminiLiveSecret,
-  validateSelectedApps,
+  liveWindowAllowed, validateLiveWindowIds, validateSelectedApps,
   type GeminiLiveFunctionDeclaration,
   type GeminiLiveFunctionResponse,
   type GeminiLiveServerEvent,
@@ -58,6 +58,8 @@ export interface GeminiLiveTimingOptions {
 }
 
 export interface GeminiLiveSessionParams {
+  allowCommits?: boolean;
+  windowIds?: string[];
   allowDelegation: boolean;
   shareResults: boolean;
   sessionId?: string;
@@ -79,75 +81,16 @@ async function decodeMessageData(data: unknown): Promise<string> {
 }
 
 function openNativeWebSocket(url: string): GeminiLiveSocket {
-  const ws = new WebSocket(url);
-  const openMap = new WeakMap<() => void, () => void>();
-  const msgMap = new WeakMap<(ev: { data: unknown }) => void, (ev: MessageEvent) => void>();
-  const closeMap = new WeakMap<(ev: { code?: number; reason?: string }) => void, (ev: CloseEvent) => void>();
-  const errMap = new WeakMap<(ev: unknown) => void, (ev: Event) => void>();
-
-  return {
-    get readyState() {
-      return ws.readyState;
-    },
-    send(data: string) {
-      ws.send(data);
-    },
-    close(code?: number, reason?: string) {
-      ws.close(code, reason);
-    },
-    addEventListener(type: "open" | "message" | "close" | "error", listener: unknown) {
-      if (type === "open") {
-        const fn = listener as () => void;
-        const wrapped = () => fn();
-        openMap.set(fn, wrapped);
-        ws.addEventListener("open", wrapped);
-      } else if (type === "message") {
-        const fn = listener as (ev: { data: unknown }) => void;
-        const wrapped = (ev: MessageEvent) => fn({ data: ev.data });
-        msgMap.set(fn, wrapped);
-        ws.addEventListener("message", wrapped);
-      } else if (type === "close") {
-        const fn = listener as (ev: { code?: number; reason?: string }) => void;
-        const wrapped = (ev: CloseEvent) => fn({ code: ev.code, reason: ev.reason });
-        closeMap.set(fn, wrapped);
-        ws.addEventListener("close", wrapped);
-      } else {
-        const fn = listener as (ev: unknown) => void;
-        const wrapped = (ev: Event) => fn(ev);
-        errMap.set(fn, wrapped);
-        ws.addEventListener("error", wrapped);
-      }
-    },
-    removeEventListener(type: "open" | "message" | "close" | "error", listener: unknown) {
-      if (type === "open") {
-        const wrapped = openMap.get(listener as () => void);
-        if (wrapped) ws.removeEventListener("open", wrapped);
-      } else if (type === "message") {
-        const wrapped = msgMap.get(listener as (ev: { data: unknown }) => void);
-        if (wrapped) ws.removeEventListener("message", wrapped);
-      } else if (type === "close") {
-        const wrapped = closeMap.get(listener as (ev: { code?: number; reason?: string }) => void);
-        if (wrapped) ws.removeEventListener("close", wrapped);
-      } else {
-        const wrapped = errMap.get(listener as (ev: unknown) => void);
-        if (wrapped) ws.removeEventListener("error", wrapped);
-      }
-    },
-  };
+  return new WebSocket(url);
 }
 
-interface ActiveLiveSession {
-  allowDelegation: boolean;
+interface ActiveLiveSession extends Omit<GeminiLiveSessionParams, "shareResults"> {
   ownerValid: () => boolean;
+  credentialValid: () => boolean;
   cancelSetup?: () => void;
   sessionId: string;
-  chatId: string;
-  selectedApps: string[];
   selectedAppsLower: Set<string>;
   thinkingLevel: GeminiLiveThinkingLevel;
-  voiceName?: string;
-  systemInstructions?: string;
-  functionDeclarations?: GeminiLiveFunctionDeclaration[];
   apiKey: string;
   emit: (event: GeminiLiveServerEvent) => void;
   socket: GeminiLiveSocket | null;
@@ -211,6 +154,7 @@ export class GeminiLiveManager {
     const hostEnabled = this.hostEnabled();
     const key = await this.readGoogleApiKey().catch(() => null);
     const hasGoogleKey = Boolean(key);
+    for (const session of this.sessions.values()) this.checkCredential(session);
     return {
       available: hostEnabled && hasGoogleKey,
       hostEnabled,
@@ -241,12 +185,20 @@ export class GeminiLiveManager {
     }
   }
 
-  desktopScope(chatId: string): { sessionId: string; selectedApps: readonly string[]; paused: boolean } | undefined {
+  private checkCredential(session: ActiveLiveSession): boolean {
+    if (session.closed) return false;
+    if (session.credentialValid()) return true;
+    this.closeSession(session, "credential_changed");
+    return false;
+  }
+
+  desktopScope(chatId: string): { sessionId: string; selectedApps: readonly string[]; allowCommits?: boolean; windowIds?: readonly string[]; paused: boolean } | undefined {
     for (const session of this.sessions.values()) {
-      if (session.chatId !== chatId || session.closed) continue;
+      if (session.chatId !== chatId || !this.checkCredential(session)) continue;
       return {
         sessionId: session.sessionId,
         selectedApps: session.selectedApps,
+        allowCommits: session.allowCommits, windowIds: session.windowIds,
         paused: this.mediaUnavailable(session) !== undefined,
       };
     }
@@ -256,6 +208,7 @@ export class GeminiLiveManager {
   // Never queue media over a reconnect or across a pause/approval boundary. Keep the final
   // authorization, frame interval check and socket write together in one synchronous turn.
   private mediaUnavailable(session: ActiveLiveSession): string | undefined {
+    if (!this.checkCredential(session)) return "closed";
     if (this.hostConfirming) return "approval_paused";
     if (!this.hostEnabled() || !session.ownerValid()) return "disabled";
     if (session.approvalPaused) return "approval_paused";
@@ -275,7 +228,9 @@ export class GeminiLiveManager {
     if (!chatId || chatId.length > 120) {
       throw new Error("A valid chatId is required for Live Desktop.");
     }
+    const credential = this.deps.vault.bindCredentialStream("google");
     const apiKey = await this.readGoogleApiKey();
+    if (!credential.valid()) throw new Error("The Google sign-in changed. Start Live Desktop again.");
     if (!apiKey) {
       throw new Error("Connect a Google Gemini API key in Settings before starting Live Desktop streaming.");
     }
@@ -304,6 +259,9 @@ export class GeminiLiveManager {
 
     const session: ActiveLiveSession = {
       ownerValid,
+      credentialValid: credential.valid,
+      allowCommits: params.allowCommits === true,
+      windowIds: validateLiveWindowIds(params.windowIds),
       allowDelegation: params.allowDelegation,
       sessionId,
       chatId,
@@ -340,6 +298,8 @@ export class GeminiLiveManager {
       return donePromise;
     }
     signal.addEventListener("abort", onAbort, { once: true });
+    const onCredentialChanged = () => this.closeSession(session, "credential_changed");
+    credential.signal.addEventListener("abort", onCredentialChanged, { once: true });
 
     try {
       await this.connectSocket(session, false);
@@ -353,6 +313,7 @@ export class GeminiLiveManager {
       return await donePromise;
     } finally {
       signal.removeEventListener("abort", onAbort);
+      credential.signal.removeEventListener("abort", onCredentialChanged);
     }
   }
 
@@ -360,7 +321,7 @@ export class GeminiLiveManager {
     if (session.closed) return;
     this.assertHostAllowed();
     await authorizeProviderSend();
-    if (session.closed) return;
+    if (!this.checkCredential(session)) return;
     if (!session.ownerValid()) throw new Error("Live Desktop owner disconnected.");
     this.assertHostAllowed();
 
@@ -375,6 +336,7 @@ export class GeminiLiveManager {
       resumed: Boolean(isReconnect && session.resumptionHandle),
     });
 
+    if (!this.checkCredential(session)) return;
     const ws = this.wsFactory(pinned.href);
     session.socket = ws;
     session.setupComplete = false;
@@ -382,7 +344,7 @@ export class GeminiLiveManager {
 
     const setupPayload = JSON.stringify(
       buildGeminiLiveSetupMessage({
-        allowDelegation: session.allowDelegation,
+        allowDelegation: session.allowDelegation, allowCommits: session.allowCommits,
         selectedApps: session.selectedApps,
         thinkingLevel: session.thinkingLevel,
         voiceName: session.voiceName,
@@ -417,7 +379,7 @@ export class GeminiLiveManager {
 
       session.cancelSetup = () => finishSetup(new Error("Live Desktop session closed."));
       ws.addEventListener("open", () => {
-        if (session.closed || session.socket !== ws) return;
+        if (session.socket !== ws || !this.checkCredential(session)) return;
         if (!session.ownerValid()) return this.closeSession(session, "owner_disconnected");
         try {
           ws.send(setupPayload);
@@ -430,7 +392,7 @@ export class GeminiLiveManager {
       ws.addEventListener("message", (ev) => {
         if (session.closed || session.socket !== ws) return;
         void decodeMessageData(ev.data).then((text) => {
-          if (session.closed || session.socket !== ws || !text) return;
+          if (session.socket !== ws || !text || !this.checkCredential(session)) return;
           if (!session.ownerValid()) return this.closeSession(session, "owner_disconnected");
           const parsed = parseGeminiLiveServerMessage(text, session.sessionId);
           if (parsed.resumptionHandle) session.resumptionHandle = parsed.resumptionHandle;
@@ -515,6 +477,7 @@ export class GeminiLiveManager {
     }
     session.reconnectPromise = this.connectSocket(session, true)
       .catch((err) => {
+        if (session.closed) return;
         const safeMsg = scrubGeminiLiveSecret(err instanceof Error ? err.message : String(err), session.apiKey);
         session.emit({ kind: "error", sessionId: session.sessionId, message: safeMsg });
         this.closeSession(session, "reconnect_failed");
@@ -529,7 +492,7 @@ export class GeminiLiveManager {
   private startIdleMonitor(session: ActiveLiveSession): void {
     const checkInterval = Math.max(25, Math.min(5_000, Math.floor(this.idleCloseMs / 3)));
     session.idleTimer = setInterval(() => {
-      if (session.closed || session.idleClosed || !session.socket) return;
+      if (!this.checkCredential(session) || session.idleClosed || !session.socket) return;
       if (Date.now() - session.lastProviderActivityAt < this.idleCloseMs) return;
       session.idleClosed = true;
       session.paused = true;
@@ -558,7 +521,7 @@ export class GeminiLiveManager {
 
   private getSessionOrThrow(sessionId: string): ActiveLiveSession {
     const session = this.sessions.get(sessionId);
-    if (!session || session.closed) throw new Error("Live Desktop session is not active.");
+    if (!session || !this.checkCredential(session)) throw new Error("Live Desktop session is not active.");
     return session;
   }
 
@@ -600,7 +563,7 @@ export class GeminiLiveManager {
 
   async sendVideoFrame(
     sessionId: string,
-    input: { dataBase64: string; mimeType?: string; app: string; bundleId?: string; redacted: boolean; prePostVerified: boolean },
+    input: { dataBase64: string; mimeType?: string; app: string; windowId?: string; bundleId?: string; redacted: boolean; prePostVerified: boolean },
   ): Promise<{ accepted: boolean; reason?: string }> {
     const session = this.getSessionOrThrow(sessionId);
     const reason = this.mediaUnavailable(session);
@@ -612,6 +575,7 @@ export class GeminiLiveManager {
     const extraBlocked = this.deps.hostPermissions.desktopPolicy.blocked;
     if (
       !app ||
+      !liveWindowAllowed(session.windowIds, input.windowId) ||
       !session.selectedAppsLower.has(app.toLowerCase()) ||
       isBlockedAppName(app, extraBlocked) ||
       isBlockedBundleId(app, extraBlocked) ||
@@ -691,7 +655,7 @@ export class GeminiLiveManager {
     if (this.hostConfirming === pending) return;
     this.hostConfirming = pending;
     for (const session of this.sessions.values()) {
-      if (!session.setupComplete || session.closed) continue;
+      if (!session.setupComplete || !this.checkCredential(session)) continue;
       if (pending && !session.paused && !session.approvalPaused) this.endAudio(session);
       session.emit({
         kind: "state", sessionId: session.sessionId,

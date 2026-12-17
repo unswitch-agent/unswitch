@@ -106,7 +106,7 @@ export function buildDesktopReadTools(rt: DesktopToolRuntime): ToolSpec[] {
           const missing = deps.liveDesktop.selectedApps.filter(
             (app) => !usable.some((w) => w.app.toLowerCase() === app.toLowerCase()),
           );
-          if (missing.length) {
+          if (missing.length && sessions.liveWindowAllowed(ctx.chatId)) {
             // Running apps can have zero visible windows, including minimized documents.
             // Process discovery never grants a window id or permission to launch the app.
             const running = await sessions.listRunningAppsQuiet({ chatId: ctx.chatId, ...verifyOpts(s, signal) });

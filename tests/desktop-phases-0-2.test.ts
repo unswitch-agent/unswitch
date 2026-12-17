@@ -22,6 +22,8 @@ import { desktopChatKey, desktopEraseFilter } from "../server/broker/desktop-sta
 import {
   CommitTokenStore,
   evaluateDesktopCommit,
+  liveActionAllowed,
+  needsCommitInspection,
   parseCommitGateChallenge,
   type CommitElementInspection,
 } from "../server/broker/desktop-commit-gate.ts";
@@ -255,7 +257,7 @@ test("Phase 1: verifyTarget uses targeted list-windows and preserves sibling Uns
     );
     focused = true;
 
-    // A Mac key press goes to the app, so a sibling Unswitch window blocks it. On Windows it goes to the named window only.
+    // Ordinary keyboard protection applies on both platforms, even for a focused sibling.
     siblingUnswitch = true;
     const press = () => sessions.verifyTarget(
       "chat-p1",
@@ -265,7 +267,7 @@ test("Phase 1: verifyTarget uses targeted list-windows and preserves sibling Uns
     process.env.UNSWITCH_HOST_PLATFORM = "darwin";
     await assert.rejects(press, /Unswitch/);
     process.env.UNSWITCH_HOST_PLATFORM = "win32";
-    assert.equal((await press()).windowId, "w-1");
+    await assert.rejects(press, /Unswitch/);
     title = "Unswitch — Chat";
     await assert.rejects(press);
     title = "Docs";
@@ -694,11 +696,34 @@ test("Phase 2: evaluateDesktopCommit enforces multilingual buttons, coordinates,
   );
 });
 
+test("Live consent can cover an identified commit but never ambiguous Return, Space or newline targets", () => {
+  const target = { app: "Google Chrome", windowId: "w-1", windowTitle: "Inbox — Gmail" };
+  const hostPlatform = "darwin";
+  const granted = (cmd: ReturnType<typeof desktopCommand>, inspection: CommitElementInspection, stdinText?: string) => {
+    const input = { cmd, target, hostPlatform, inspection, stdinText } as const;
+    return liveActionAllowed(input, evaluateDesktopCommit(input), true);
+  };
+  for (const key of ["return", "space", "cmd+return", "ctrl+return"]) {
+    const cmd = desktopCommand(["press", key, "--window-id", "w-1"], hostPlatform);
+    assert.ok(needsCommitInspection(cmd, undefined, true).needed);
+    assert.equal(granted(cmd, { ok: false }), false);
+    assert.equal(granted(cmd, { ok: true, focusedRole: "AXButton", focusedLabel: "", defaultButtonLabel: "Send" }), false);
+    assert.equal(granted(cmd, { ok: true, focusedRole: "AXButton", focusedLabel: "Send" }), true);
+  }
+  const edit = { ok: true, focusedRole: "AXTextArea", focusedLabel: "Message" };
+  const enter = desktopCommand(["press", "return", "--window-id", "w-1"], hostPlatform);
+  const type = desktopCommand(["type", "@s1:e1", "--stdin"], hostPlatform);
+  assert.equal(granted(enter, edit), false, "window title alone cannot identify a send");
+  assert.equal(granted(type, edit, "draft\n"), false);
+  assert.equal(granted(type, { ...edit, defaultButtonLabel: "Send" }, "draft\n"), true);
+  assert.equal(granted(type, { ...edit, defaultButtonLabel: "Restart" }, "draft\n"), false);
+});
+
 test("Live Desktop broker limits inventory, window IDs, tab refs and consent to one active session", async () => {
   const dir = makeTempDir("unswitch-live-scope-");
   const host = new HostPermissions(dir, () => {}, async () => {}, async () => {}, TEST_SIGNER);
   await host.setCapabilities({ enabled: true, liveStreaming: true, fullControl: true, physical: true, commitGate: false });
-  const session = { sessionId: "fixture_live", selectedApps: ["Google Chrome"], paused: false };
+  const session = { sessionId: "fixture_live", selectedApps: ["Google Chrome"], windowIds: ["w-101"], allowCommits: true, paused: false };
   let active = false;
   const chrome = { id: "w-101", pid: 3001, app: "Google Chrome", bundle_id: "com.google.Chrome", title: "Unswitch", focused: true };
   const other = { id: "w-102", pid: 3002, app: "Notes", bundle_id: "test.notes", title: "Unselected document", focused: false };
@@ -712,7 +737,11 @@ test("Live Desktop broker limits inventory, window IDs, tab refs and consent to 
     tree: { role: "window", children: [
       { ref_id: "@s1:e1", role: "radio", subrole: "AXTabButton", name: tabName },
       { ref_id: "@s1:e2", role: "radio", subrole: "AXTabButton", name: "Unswitch" },
-      { role: "webarea", children: [{ ref_id: "@s1:e3", role: "button", name: longLabel }] },
+      { role: "webarea", children: [
+        { ref_id: "@s1:e3", role: "button", name: longLabel },
+        { ref_id: "@s1:e5", role: "button", name: "   " },
+        { ref_id: "@s1:e6", role: "AXUnknown", name: "Send" },
+      ] },
     ] },
   });
   // Feed the broker's independent pre-click snapshot through a simulated host on every OS.
@@ -724,7 +753,8 @@ test("Live Desktop broker limits inventory, window IDs, tab refs and consent to 
   try {
     const ordinary = await authority.begin("fixture_chat", signal);
     active = true;
-    const scope = await authority.begin("fixture_chat", signal);
+    await assert.rejects(authority.begin("fixture_chat", signal));
+    const scope = await authority.begin("fixture_chat", signal, false, session.sessionId);
     const prepare = (args: string[], desktopScope = scope, review?: { commitToken: string; allowSessionCommit?: boolean }) => authority.prepare({
       kind: "computer-use", desktopScope, binaryPath: "/bin/true", args, agentDesktopHome: dir, tmpDir: dir,
       ...review,
@@ -739,6 +769,10 @@ test("Live Desktop broker limits inventory, window IDs, tab refs and consent to 
       }
     };
     await assert.rejects(prepare(["list-windows"], ordinary), /target or its permission/);
+    listed.windows.push({ ...chrome, id: "w-103", title: "Unselected browser", focused: false });
+    assert.doesNotMatch(await filter(["list-windows"], listed), /Unselected browser|w-103/);
+    await assert.rejects(prepare(["snapshot", "--window-id", "w-103"]));
+    listed.windows.pop();
     for (const output of [await filter(["list-apps"], apps), await filter(["list-windows"], listed)]) {
       assert.match(output, /Google Chrome/);
       assert.doesNotMatch(output, /Unselected document|w-102|Notes/);
@@ -797,7 +831,18 @@ test("Live Desktop broker limits inventory, window IDs, tab refs and consent to 
     chrome.title = "Quarterly workbook";
     await assert.rejects(prepare(["click", "@s1:e3"]));
     await snapshot();
-    // Starting the session approved this. Nothing may stop it to ask, not even for Send.
+    // A session-wide opt-in covers recognized commits, never an unidentified control.
+    for (const ref of ["@s1:e5", "@s1:e6"]) {
+      await snapshot();
+      const click = await prepare(["click", ref]);
+      try {
+        assert.match(click.immediateResult ?? "", /LIVE_COMMIT_BLOCKED/);
+        assert.equal(click.runRemote, undefined);
+      } finally {
+        click.finish();
+      }
+    }
+    // An explicit per-session grant permits the detected Send without repeated prompts.
     for (let i = 0; i < 2; i++) {
       await snapshot();
       const send = await prepare(["click", "@s1:e3"]);
@@ -1108,6 +1153,32 @@ test("Phase 2: CommitTokenStore rejects expired tokens", () => {
   const binding = { scopeId: "s1", windowKey: "w1", elementSignature: "e1", actionSignature: "a1" };
   const issued = store.issue(binding, 5_000, 10_000);
   assert.equal(store.consume(issued.token, binding, 15_001), false);
+});
+
+test("earlier signed Live grants require fresh host consent without changing ordinary permissions", async t => {
+  const dir = makeTempDir("unswitch-live-consent-");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const prompts: string[] = [];
+  const load = () => new HostPermissions(dir, () => {}, async message => { prompts.push(message); }, async () => {}, TEST_SIGNER);
+  await load().setCapabilities({ enabled: true, fullControl: true, liveStreaming: true, physical: true });
+  const file = path.join(dir, "permissions.json");
+  const { version, machine, generation, payload } = JSON.parse(fs.readFileSync(file, "utf8"));
+  delete payload.liveConsentVersion;
+  const previous = { version, machine, generation, payload };
+  fs.writeFileSync(file, JSON.stringify({ ...previous, mac: TEST_SIGNER(JSON.stringify(previous)) }));
+  const restored = load();
+  assert.equal(restored.desktopPolicy.liveStreaming, false);
+  assert.equal(restored.desktopPolicy.physical, true);
+  assert.equal(restored.desktopPolicy.fullControl, true);
+  await restored.setCapabilities({ commitGate: false });
+  assert.equal(load().desktopPolicy.liveStreaming, false);
+  prompts.length = 0;
+  await restored.setCapabilities({ liveStreaming: true });
+  assert.match(prompts[0]!, /separately authorize sending/);
+  const renewed = load();
+  assert.equal(renewed.desktopPolicy.liveStreaming, true);
+  await renewed.setCapabilities({ liveStreaming: true });
+  assert.equal(prompts.length, 1);
 });
 
 test("Phase 2: HostPermissions defaults commitGate ON, requires host confirmation to opt out, and fails safe on revoke/clear", async () => {

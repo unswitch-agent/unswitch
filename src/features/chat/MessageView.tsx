@@ -1,6 +1,7 @@
 import { cn, Tip } from "@/design/ui";
 import { fileSize } from "@/lib/format";
 import { useT } from "@/lib/i18n";
+import { useReviewParts } from "@/lib/live-reviews";
 import { useApp } from "@/lib/store";
 import type { ActivityPart, ChatMessage, Part } from "@shared/types";
 import { ThinkingPill } from "@unswitch/cards/chrome";
@@ -88,8 +89,8 @@ function formatCompactTokens(tokens: number): string {
 export function AssistantMessage({ message }: { message: ChatMessage }) {
   const t = useT();
   const showTechnicalDetails = useApp((s) => s.settings.showTechnicalDetails);
+  const parts = useReviewParts(message) ?? [];
   if (message.liveDesktop) return <LiveDesktopHistory message={message} />;
-  const parts = message.parts ?? [];
   const streaming = message.status === "streaming";
   const groups = groupParts(parts);
   const last = parts[parts.length - 1];
@@ -97,7 +98,7 @@ export function AssistantMessage({ message }: { message: ChatMessage }) {
     .filter((p) => p.type === "text")
     .map((p) => (p.type === "text" ? p.text : ""))
     .join("\n\n");
-  const waitingOnPerson = parts.some((p) => (p.type === "approval" || p.type === "connect") && p.status === "pending");
+  const waitingOnPerson = parts.some((p) => (p.type === "approval" || p.type === "connect" || p.type === "live-review") && p.status === "pending");
   const stepInProgress = last?.type === "activity" && (last.status === "running" || last.status === "waiting");
   const showThinking = streaming && !waitingOnPerson && !stepInProgress && last?.type !== "text";
 
@@ -131,6 +132,12 @@ export function AssistantMessage({ message }: { message: ChatMessage }) {
               />
             ) : null;
           }
+          case "live-review":
+            return <p key={group.id} className="my-2 text-sm text-ink-2 [overflow-wrap:anywhere]">
+              {group.status === "pending" ? t("voice.liveDesktop.reviewOnHost")
+                : group.status === "connected" ? t("connections.connected")
+                : group.status === "dismissed" ? t("parts.approval.denied") : t(`parts.approval.${group.status}`)}
+            </p>;
           case "approval":
             return <ApprovalCard key={group.id} part={group} chatId={message.chatId} />;
           case "connect":

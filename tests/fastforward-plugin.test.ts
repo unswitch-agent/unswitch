@@ -1193,12 +1193,12 @@ describe("Computer Use target resolution and settings migration", () => {
     const known = mgr.resolveTarget("chat_t", { windowId: "w2" }, policy);
     assert.equal(known.ok, true);
     if (known.ok) assert.equal(known.target.app, "Safari");
-    // A Mac key press goes to the app, so Unswitch in another Safari window blocks it. Windows sends it to the window only.
+    // Ordinary Computer Use protects the whole browser on both platforms.
     const hostPlatform = process.env.UNSWITCH_HOST_PLATFORM;
     try {
-      for (const [platform, allowed] of [["darwin", false], ["win32", true]] as const) {
+      for (const platform of ["darwin", "win32"]) {
         process.env.UNSWITCH_HOST_PLATFORM = platform;
-        assert.equal(mgr.resolveTarget("chat_t", { windowId: "w2", press: true }, policy).ok, allowed, platform);
+        assert.equal(mgr.resolveTarget("chat_t", { windowId: "w2", press: true }, policy).ok, false, platform);
         assert.equal(mgr.resolveTarget("chat_t", { windowId: "w1", press: true }, policy).ok, true);
         assert.equal(mgr.resolveTarget("chat_t", { ref: "@s1:e1", press: true }, policy).ok, false, "the Unswitch window takes no keys");
       }
@@ -1323,6 +1323,7 @@ describe("desktop_wait and the window list", () => {
     let currentLast = { app: "SecretApp", bundleId: "com.example.secret", windowId: "w-secret", windowTitle: "Secrets" };
     const capturedApps: string[] = [];
     const fakeSessions = {
+      hasLiveDesktopConsent: () => false,
       resolveTarget: () => ({ ok: true, target: currentLast }),
       verifyTarget: async (_chatId: string, target: { app: string; bundleId?: string; windowId?: string }) => {
         capturedApps.push(target.app);
@@ -1406,6 +1407,7 @@ describe("desktop_wait and the window list", () => {
         imageHeight: 1066,
       };
       const fakeSessions = {
+        hasLiveDesktopConsent: () => false,
         resolveTarget: () => ({ ok: true, target: excelTarget }),
         verifyTarget: async (_chatId: string, target: typeof excelTarget) => target,
         hasReadConsent: () => false,
@@ -1469,6 +1471,7 @@ describe("desktop_wait and the window list", () => {
       const excelWin = { id: "w-excel", app: "Microsoft Excel", bundleId: "com.microsoft.Excel", title: "Book1.xlsx", selfTabActive: false, bounds: { x: 0, y: 0, width: 1000, height: 800 } };
       const selfWin = { id: "w-self", app: "Google Chrome", bundleId: "com.google.Chrome", title: "Protected", selfTabActive: true };
       const fakeSessions = {
+        hasLiveDesktopConsent: () => false,
         resolveTarget: (_chatId: string, req: { windowId?: string }) => {
           if (req.windowId === "w-self") return { ok: true, target: { app: selfWin.app, bundleId: selfWin.bundleId, windowId: selfWin.id, windowTitle: selfWin.title, selfTabActive: true } };
           return { ok: true, target: { app: excelWin.app, bundleId: excelWin.bundleId, windowId: excelWin.id, windowTitle: excelWin.title, bounds: excelWin.bounds } };
@@ -1624,6 +1627,7 @@ describe("Phase 3 S4, S12, and DD1 regressions", () => {
       const excelTarget = { app: "Microsoft Excel", bundleId: "com.microsoft.Excel", windowId: "w-x", windowTitle: "Book.xlsx" };
       let fallbackCalls = 0;
       const sessions = {
+        hasLiveDesktopConsent: () => false,
         resolveTarget: () => ({ ok: true, target: excelTarget }),
         verifyTarget: async (_chatId: string, t: typeof excelTarget) => t,
         hasReadConsent: () => true,

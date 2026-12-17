@@ -1223,7 +1223,7 @@ test("Live Desktop names its recipients and binds consent to the apps, delegatio
       await (await import("../src/locales/index.ts")).loadCatalog(locale);
       resetStore(useApp, locale);
       root.render(el(LiveDesktopConsentModal, {
-        key: locale, apps: [{ app: "Reader" }, { app: "Notes" }], busy: false, loadingApps: false,
+        key: locale, apps: [{ app: "Reader", windows: [{ id: "w-101", title: "Report" }, { id: "w-102", title: "Second report" }] }, { app: "Notes" }], busy: false, loadingApps: false,
         onConfirm: (...args) => starts.push(args), onCancel: () => {},
       }));
     });
@@ -1232,29 +1232,41 @@ test("Live Desktop names its recipients and binds consent to the apps, delegatio
     assert.equal(container.querySelector("select, [role=combobox], [type=radio]"), null);
     const start = container.querySelector("footer button:last-child");
     assert.ok(start.disabled);
-    assert.equal(boxes().length, 4);
+    assert.equal(boxes().length, 5);
     assert.ok(boxes().every((box) => !box.checked));
     await click(boxes()[0]);
     await click(boxes().at(-1));
     await click(start);
-    assert.deepEqual(starts.at(-1), [["Reader"], false, false]);
-    await click(boxes()[2]);
-    assert.ok(start.disabled);
-    assert.equal(boxes().length, 5);
-    assert.ok(!boxes()[3].checked);
-    await click(boxes()[4]);
-    await click(start);
-    assert.deepEqual(starts.at(-1), [["Reader"], true, false]);
+    assert.deepEqual(starts.at(-1), [["Reader"], false, false, false, undefined]);
     await click(boxes()[3]);
     assert.ok(start.disabled);
-    await click(boxes()[4]);
+    assert.equal(boxes().length, 6);
+    assert.ok(!boxes()[4].checked);
+    await click(boxes()[5]);
     await click(start);
-    assert.deepEqual(starts.at(-1), [["Reader"], true, true]);
+    assert.deepEqual(starts.at(-1), [["Reader"], true, false, false, undefined]);
+    await click(boxes()[4]);
+    assert.ok(start.disabled);
+    await click(boxes()[5]);
+    await click(start);
+    assert.deepEqual(starts.at(-1), [["Reader"], true, true, false, undefined]);
     await click(boxes()[1]);
     assert.ok(start.disabled);
+    await click(boxes()[3]);
+    await click(boxes()[3]);
+    assert.ok(!boxes()[4].checked && start.disabled);
+    await click(container.querySelector('button[type="button"]:not(footer button)'));
+    assert.ok(start.disabled);
+    assert.match(container.textContent, /Second report/);
+    await click(boxes()[0]);
+    await click(boxes().at(-1));
     await click(boxes()[2]);
-    await click(boxes()[2]);
-    assert.ok(!boxes()[3].checked && start.disabled);
+    assert.ok(start.disabled, "granting consequential actions needs a fresh acknowledgement");
+    await click(boxes().at(-1));
+    await click(start);
+    assert.deepEqual(starts.at(-1), [["Reader"], true, false, true, ["w-101"]]);
+    await click(boxes()[1]);
+    assert.ok(start.disabled && !boxes()[2].checked, "changing windows resets the grant");
   }
-  assert.equal(starts.length, 9);
+  assert.equal(starts.length, 12);
 });

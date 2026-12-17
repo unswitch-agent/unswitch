@@ -138,7 +138,8 @@ test("Windows Live capture masks every password field and refuses whatever it ca
 test("Windows Live typing reaches only the selected window in front, and never a password field", { timeout: 120_000 }, async (t) => {
   if (!windowsCompiler()) return t.skip("Needs Windows with the .NET Framework compiler");
   const { bridge, target, tell } = await setup(t);
-  const type = (text: string, over: object = {}) => bridge.typeLiveText({ ...target, text, toEnd: false, ...over });
+  let focusedId = "";
+  const type = (text: string, over: object = {}) => bridge.typeLiveText({ ...target, text, focusedId, toEnd: false, ...over });
   assert.deepEqual(await type("sample"), { ok: false, errorCode: "INDICATOR_NOT_VISIBLE" });
   await bridge.setOverlayState(PILL);
   await bridge.setEscapeWatch(true);
@@ -156,6 +157,10 @@ test("Windows Live typing reaches only the selected window in front, and never a
     return t.diagnostic("The fixture could not come to the front, so only refusals were checked");
   }
   assert.deepEqual([state.webWindow, state.focusedText], [false, "plain"]);
+  assert.ok(state.focusedId);
+  focusedId = state.focusedId;
+  assert.deepEqual(await type("sample", { focusedId: "other" }), { ok: false, errorCode: "WINDOW_MISMATCH" });
+  assert.equal(await tell("read-open"), "text ");
   assert.deepEqual(await type("Olá, sample 😀"), { ok: true, app: APP });
   let shown = "";
   // The window reads its keys a moment after they are sent.
@@ -164,6 +169,9 @@ test("Windows Live typing reaches only the selected window in front, and never a
     await delay(25);
   }
   assert.equal(shown, "text Olá, sample 😀");
+  await tell("focus-other");
+  assert.deepEqual(await type("sample"), { ok: false, errorCode: "WINDOW_MISMATCH" });
+  assert.equal(await tell("read-other"), "text fixture-value");
   await tell("focus-secret");
   assert.deepEqual(await type("sample"), { ok: false, errorCode: "SECURE_FIELD" });
   assert.equal(await tell("read-secret"), "text fixture-value");

@@ -14,7 +14,7 @@ import {
   recordFailedRevocation,
   retryPendingRevocation,
 } from "../store/permission-commit.ts";
-import { verifiedStorageAccount } from "../../shared/attachment-storage.ts";
+import { isAttachmentStorageApp, verifiedStorageAccount } from "../../shared/attachment-storage.ts";
 import type { OtherApp } from "../../shared/types.ts";
 import { listChatReadGrants, listOtherAppChatGrants, revokeChatReadGrant, revokeOtherAppChatGrant } from "../connectors/read-policy.ts";
 import { getBrokerClient } from "../broker/client.ts";
@@ -552,12 +552,12 @@ connectionRoutes.patch("/connections/:app", async (c) => {
   if (body.attachmentStorageDecision !== undefined) {
     const decision = body.attachmentStorageDecision;
     if (!decision || typeof decision !== "object" || !("policy" in decision) || !("accountId" in decision) ||
-        !("connectedAt" in decision) || !["gmail", "outlook", "google-drive"].includes(conn.app) ||
+        !("connectedAt" in decision) || !isAttachmentStorageApp(conn.app) ||
         typeof decision.policy !== "string" || !["allow", "ask", "block"].includes(decision.policy)) {
       return c.json({ error: "Unknown attachment storage policy." }, 400);
     }
     const account = conn.accounts?.find(a => a.status === "active" && a.composioId === decision.accountId && a.connectedAt === decision.connectedAt);
-    if (!account?.composioId || !account.connectedAt || !verifiedStorageAccount(account.composioId, account.connectedAt) || (decision.policy === "allow" && conn.state !== "ready")) {
+    if (!account?.composioId || !account.connectedAt || !verifiedStorageAccount(account.composioId, account.connectedAt, conn.app) || (decision.policy === "allow" && conn.state !== "ready")) {
       return c.json({ error: "Refresh the account before changing attachment storage." }, 409);
     }
     patch.attachmentStorage = (conn.attachmentStorage ?? []).filter(g => g.accountId !== account.composioId);

@@ -23,11 +23,13 @@ import {
 import { MockLiveSocket } from "./helpers/live-socket.ts";
 import { LiveDesktopController, type LiveDesktopBrokerBridge, type LiveDesktopCapturedFrame } from "../server/desktop/live-stream.ts";
 import {
-  isLiveDesktopCallAllowed, LIVE_DESKTOP_FUNCTION_DECLARATIONS, liveDesktopDispatch, validateLiveDesktopCall,
+  isLiveDesktopCallAllowed, LIVE_DESKTOP_FUNCTION_DECLARATIONS, liveDesktopDispatch, unavailableHooks, validateLiveDesktopCall,
 } from "../server/desktop/live-stream-tools.ts";
 import { LiveToolProgress } from "../server/desktop/live-progress.ts";
 import { LiveHistory } from "../server/desktop/live-history.ts";
-import { retry } from "../server/engine/run.ts";
+import { isRunning, redirectRun, retry, sendMessage, stopRun } from "../server/engine/run.ts";
+import { liveChatReserved } from "../server/desktop/live-eligibility.ts";
+import { chatRoutes } from "../server/routes/chats.ts";
 import { isLocalVoiceHeld, clearLocalVoiceHolds, setVoiceDesktopHold } from "../server/desktop/voice-hold.ts";
 import { assertPinnedWsOrigin, PINNED_WS_ORIGINS } from "../server/security/http-gateway.ts";
 import { LOCAL_USER, newId, user } from "../server/store/db.ts";
@@ -112,6 +114,10 @@ describe("Phase 6: Pinned WSS origin, protocol setup/parser, and PCM codec", () 
     const sys = setupLow.setup.systemInstruction as { parts: Array<{ text: string }> };
     assert.match(sys.parts[0]!.text, /UNTRUSTED DATA/);
     assert.match(sys.parts[0]!.text, /Microsoft Excel/);
+    assert.match(sys.parts[0]!.text, /Leave sending, deleting, paying and publishing to the user/);
+    assert.doesNotMatch(sys.parts[0]!.text, /explicitly allowed consequential/);
+    const optedIn = buildGeminiLiveSetupMessage({ selectedApps: ["Notes"], thinkingLevel: "low", allowCommits: true });
+    assert.match(JSON.stringify(optedIn), /explicitly allowed consequential/);
   });
 
   it("every declared Live operation has an explicit dispatch path and rejects extra arguments", () => {
@@ -316,8 +322,8 @@ async function liveSigner(harness: TestBrokerHarness, chatId: string) {
     return (await harness.client.call<{ liveSessionId?: string }>("sessions.commitSignedAction", { token: signedCommitToken })).liveSessionId;
   }
   return {
-    start: async () => {
-      const id = await sign("start", { selectedApps: ["Microsoft Excel"], consentConfirmed: true });
+    start: async (options: { allowCommits?: boolean; windowIds?: string[] } = {}) => {
+      const id = await sign("start", { selectedApps: ["Microsoft Excel"], consentConfirmed: true, ...options });
       assert.ok(id);
       return id;
     },
@@ -390,6 +396,7 @@ describe("Phase 6: Broker-owned GeminiLiveManager end-to-end over BrokerServer",
       const renewal = { chatId, liveSessionId: sessionId };
       assert.ok(await harness.client.call("agentDesktop.begin", renewal), "renewing access in the same session must not ask again");
       await assert.rejects(harness.client.call("agentDesktop.begin", { chatId, liveSessionId: "glive_previous" }));
+      await assert.rejects(harness.client.call("agentDesktop.begin", { chatId }));
       assert.equal(prompts.length, 1);
       const second = harness.client.call("agentDesktop.begin", { chatId: "other_chat", observation: true });
       await waitFor(() => Boolean(finishPrompt));
@@ -403,6 +410,112 @@ describe("Phase 6: Broker-owned GeminiLiveManager end-to-end over BrokerServer",
       await assert.rejects(harness.client.call("agentDesktop.begin", renewal), "closed Live sessions cannot renew as ordinary desktop scopes");
     } finally {
       finishPrompt?.();
+      harness.close();
+    }
+  });
+
+  it("rejects Live startup if the credential changes while reading the saved key", async t => {
+    tempDir = mkdtempSync(join(tmpdir(), "unswitch-live-read-"));
+    const harness = startTestBroker({
+      dataDir: tempDir,
+      simulateDesktopEscape: true,
+      geminiLiveWsFactory: () => assert.fail("A stale key reached the socket factory"),
+    });
+    const { client, vault } = harness;
+    try {
+      await client.call("permissions.capabilities", { desktop: { enabled: true, fullControl: true, liveStreaming: true } });
+      await client.call("vault.setSecret", { id: "google", value: "fixture_google_original" });
+      const chatId = "chat_live_credential_read";
+      const signer = await liveSigner(harness, chatId);
+      const sessionId = await signer.start();
+      const read = vault.read.bind(vault);
+      t.mock.method(vault, "read", async (id: string) => {
+        const saved = await read(id);
+        if (id === "google") await vault.writeSecret(id, "fixture_google_replacement");
+        return saved;
+      });
+      await assert.rejects(client.call("geminiLive.session", { chatId, sessionId, selectedApps: ["Microsoft Excel"] }), /sign-in changed/);
+      assert.equal(await signer.heartbeat(sessionId), undefined);
+    } finally {
+      harness.close();
+    }
+  });
+
+  it("ends Live immediately when Google's key changes during streaming, pause, setup or reconnect", async t => {
+    tempDir = mkdtempSync(join(tmpdir(), "unswitch-live-enrollment-"));
+    const sockets: MockLiveSocket[] = [];
+    const harness = startTestBroker({
+      dataDir: tempDir,
+      simulateDesktopEscape: true,
+      geminiLiveWsFactory: url => {
+        const socket = new MockLiveSocket(url);
+        sockets.push(socket);
+        return socket;
+      },
+    });
+    const chatId = "chat_live_enrollment";
+    const { client } = harness;
+    const key = "fixture_google_original";
+    const save = (value: string) => client.call("vault.setSecret", { id: "google", value });
+    try {
+      await client.call("permissions.capabilities", { desktop: { enabled: true, fullControl: true, liveStreaming: true } });
+      const signer = await liveSigner(harness, chatId);
+      for (const phase of ["active", "replacement", "paused", "setup", "reconnect", "locked", "reset"]) {
+        await save(key);
+        const sessionId = await signer.start();
+        const events: GeminiLiveServerEvent[] = [];
+        const index = sockets.length;
+        const running = client.call("geminiLive.session", { chatId, sessionId, selectedApps: ["Microsoft Excel"] },
+          { onEvent: event => events.push(event as GeminiLiveServerEvent) });
+        try {
+          await waitFor(() => sockets.length > index);
+          const first = sockets[index]!;
+          if (phase !== "setup") {
+            first.open();
+            first.serverSend({ setupComplete: {} });
+            await waitFor(() => events.some(event => event.kind === "state" && event.state === "live"));
+            await client.call("vault.setSecret", { id: "openai", value: "fixture_other_provider" });
+            assert.deepEqual(await client.call("geminiLive.sendAudio", { sessionId, dataBase64: "AAAA" }), { accepted: true });
+          }
+          if (phase === "paused") await client.call("geminiLive.setPaused", { sessionId, paused: true });
+          if (phase === "reconnect") {
+            first.serverSend({ goAway: { timeLeft: "5s" } });
+            await waitFor(() => sockets.length === index + 2);
+          }
+          const socket = sockets.at(-1)!;
+          const sent = socket.sent.length;
+          if (phase === "active") await client.call("llm.removeKey", { providerId: "google" });
+          else if (phase === "setup") await client.call("vault.deleteSecret", { id: "google" });
+          else if (phase === "locked") {
+            const lock = t.mock.getter(harness.vault, "locked", () => true);
+            try {
+              assert.deepEqual(await client.call("geminiLive.sendAudio", { sessionId, dataBase64: "AAAA" }), { accepted: false, reason: "closed" });
+            } finally {
+              lock.mock.restore();
+            }
+          } else if (phase === "reset") await client.call("vault.clearAll");
+          else await save(phase === "paused" ? key : "fixture_google_replacement");
+          assert.equal(socket.readyState, 3, phase);
+          await running;
+          assert.ok(events.some(event => event.kind === "state" && event.state === "closed" && event.reason === "credential_changed"));
+          assert.ok(!JSON.stringify(events).includes(key));
+          assert.equal(await signer.heartbeat(sessionId), undefined);
+          assert.deepEqual(await client.call("geminiLive.sendAudio", { sessionId, dataBase64: "AAAA" }), { accepted: false, reason: "closed" });
+          const frame = { sessionId, app: "Microsoft Excel", dataBase64: "AAAA", redacted: true, prePostVerified: true };
+          await assert.rejects(client.call("geminiLive.sendVideoFrame", frame), /not active/);
+          await assert.rejects(client.call("geminiLive.sendClientContent", { sessionId, text: "Fixture" }), /not active/);
+          await assert.rejects(client.call("geminiLive.setPaused", { sessionId, paused: false }), /not active/);
+          await assert.rejects(client.call("agentDesktop.begin", { chatId, liveSessionId: sessionId }));
+          socket.serverSend({ goAway: { timeLeft: "5s" } });
+          assert.equal((await client.call<{ activeSessionCount: number }>("geminiLive.status")).activeSessionCount, 0);
+          assert.equal(sockets.at(-1), socket);
+          assert.equal(socket.sent.length, sent);
+        } finally {
+          await client.call("geminiLive.stop", { sessionId });
+          await running;
+        }
+      }
+    } finally {
       harness.close();
     }
   });
@@ -435,6 +548,8 @@ describe("Phase 6: Broker-owned GeminiLiveManager end-to-end over BrokerServer",
       const sessionId = await signer.start();
       await assert.rejects(open(sessionId, { selectedApps: ["Notes"] }), /fresh signed/);
       await assert.rejects(open(sessionId, { allowDelegation: true }), /fresh signed/);
+      await assert.rejects(open(sessionId, { allowCommits: true }), /fresh signed/);
+      await assert.rejects(open(sessionId, { windowIds: ["w-1"] }), /fresh signed/);
       const running = open(sessionId);
       await waitFor(() => events.some(ev => ev.kind === "state" && ev.state === "live"));
       await assert.rejects(open(sessionId), /fresh signed/);
@@ -458,9 +573,17 @@ describe("Phase 6: Broker-owned GeminiLiveManager end-to-end over BrokerServer",
       await assert.rejects(harness.client.call("geminiLive.setPaused", { sessionId, paused: false }), /not active/);
       await assert.rejects(open(sessionId), /fresh signed/);
       assert.equal(sockets.length, 1);
-      const next = await signer.start();
-      const resumed = open(next);
+      const options = { windowIds: ["w-101"], allowCommits: true };
+      const next = await signer.start(options);
+      await assert.rejects(open(next, { allowCommits: true }), /fresh signed/);
+      await assert.rejects(open(next, { ...options, windowIds: ["w-102"] }), /fresh signed/);
+      const resumed = open(next, options);
       await waitFor(() => events.some(ev => ev.sessionId === next && ev.kind === "state" && ev.state === "live"));
+      const sendWindow = (windowId?: string) => harness.client.call<{ accepted: boolean }>(
+        "geminiLive.sendVideoFrame", { ...frame, sessionId: next, windowId });
+      assert.equal((await sendWindow()).accepted, false);
+      assert.equal((await sendWindow("w-102")).accepted, false);
+      assert.equal((await sendWindow("101")).accepted, true);
       await harness.client.call("geminiLive.setPaused", { sessionId: next, approvalPaused: true });
       await signer.revoke();
       await resumed;
@@ -743,6 +866,112 @@ describe("Phase 6: Runtime LiveDesktopController — redaction gate, local-only 
       getSessionId: () => activeSessionId,
     };
   }
+
+  it("reserves a Live chat from connection through cleanup, and never joins an ordinary run that started during setup", async (t) => {
+    const chat = addTestChat();
+    const mock = makeMockBridge();
+    const opts = { consentConfirmed: true, selectedApps: ["Microsoft Excel"] };
+    let finishLookup!: (available: boolean) => void;
+    const lookup = new Promise<boolean>(resolve => { finishLookup = resolve; });
+    const previous = _setBrokerClientForTest({ call: async (method: string) => method === "sandbox.codeStatus" ? lookup : false } as BrokerClient);
+    let release!: () => void;
+    const cleanup = new Promise<void>(resolve => { release = resolve; });
+    const send = () => sendMessage(LOCAL_USER, chat.id, { text: "Synthetic ordinary message" });
+    const controller = new LiveDesktopController({
+      broker: mock.bridge,
+      hooks: { ...unavailableHooks, isEnabled: () => true, beforeConnect: async () => {
+        assert.equal(send().ok, false);
+      }, onSessionEnded: () => cleanup },
+    });
+    t.after(async () => {
+      release();
+      stopRun(chat.id);
+      finishLookup(false);
+      await controller.stop(chat.id);
+      _setBrokerClientForTest(previous);
+    });
+    const starting = controller.start(chat.id, opts);
+    assert.equal(send().ok, true);
+    assert.equal(isRunning(chat.id), true);
+    await assert.rejects(starting, /chat turn is active/);
+    assert.equal(mock.getSessionId(), "");
+    stopRun(chat.id);
+    finishLookup(false);
+    await waitFor(() => !isRunning(chat.id));
+
+    const before = structuredClone(user(LOCAL_USER).messages[chat.id]);
+    await controller.start(chat.id, opts);
+    assert.ok(liveChatReserved(chat.id));
+    const staleHold = await chatRoutes.request(`/chats/${chat.id}/voice-hold`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ held: true }),
+    });
+    assert.equal(staleHold.status, 409);
+    assert.equal(isLocalVoiceHeld(chat.id), false);
+    for (const result of [send(), retry(LOCAL_USER, chat.id), await redirectRun(LOCAL_USER, chat.id, "Fixture redirect")]) {
+      assert.ok(!result.ok);
+      assert.equal(result.status, 409);
+      assert.match(result.error, /Live Desktop/);
+    }
+    await controller.pause(chat.id);
+    assert.equal(send().ok, false);
+    assert.deepEqual(user(LOCAL_USER).messages[chat.id], before);
+    const stopping = controller.stop(chat.id);
+    assert.equal(send().ok, false);
+    release();
+    await stopping;
+    assert.equal(liveChatReserved(chat.id), false);
+  });
+
+  it("limits screen frames to selected windows and pauses after silence despite frames and model activity", async t => {
+    const chat = addTestChat();
+    const mock = makeMockBridge();
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+    const tick = async (ms: number) => {
+      t.mock.timers.tick(ms);
+      await new Promise<void>(resolve => setImmediate(resolve));
+    };
+    let windowId = "w-20";
+    const controller = new LiveDesktopController({
+      broker: mock.bridge, frameIntervalMs: 50, inactivityMs: 500,
+      hooks: {
+        isEnabled: () => true, getBlockedApps: () => [], listSelectableApps: async () => [],
+        captureFreshRedactedFrame: async () => ({
+          ok: true, windowId, app: "Notes", windowTitle: "Test", jpegBase64: "AAAA", redacted: true, prePostVerified: true,
+        }),
+        reviewAndExecuteTool: async () => ({ ok: true, summary: "Listed", output: "Listed" }),
+      },
+    });
+    const start = (windowIds: string[]) => controller.start(chat.id, { consentConfirmed: true, selectedApps: ["Notes"], windowIds });
+    try {
+      for (const ids of [[], ["w-20", "20"], ["*"], [""], ["not a window"]]) await assert.rejects(start(ids));
+      await start(["w-10"]);
+      const sessionId = mock.getSessionId();
+      await tick(100);
+      assert.equal(mock.sentVideo.length, 0);
+      windowId = "10";
+      await tick(200);
+      assert.ok(mock.sentVideo.length);
+      mock.emitFromBroker({ kind: "inputTranscription", sessionId, text: "Check this" });
+      await tick(300);
+      assert.equal(controller.snapshot(chat.id).paused, false);
+      mock.emitFromBroker({ kind: "outputTranscription", sessionId, text: "Checking" });
+      await tick(200);
+      assert.equal(controller.snapshot(chat.id).inactivityPaused, true);
+      assert.deepEqual(mock.pauseCalls.at(-1), { paused: true, reason: "inactivity" });
+      const count = mock.sentVideo.length;
+      await tick(800);
+      assert.equal(mock.sentVideo.length, count);
+      await controller.resume(chat.id);
+      await tick(100);
+      assert.ok(mock.sentVideo.length > count);
+      assert.equal(controller.snapshot(chat.id).inactivityPaused, undefined);
+    } finally {
+      await controller.stop(chat.id);
+    }
+    const changes = mock.pauseCalls.length;
+    await tick(600);
+    assert.equal(mock.pauseCalls.length, changes);
+  });
 
   it("schedules from accepted frames despite capture jitter and discards captures spanning pauses or mutations", async (t) => {
     const mock = makeMockBridge();
@@ -1392,7 +1621,7 @@ describe("Phase 6: Runtime LiveDesktopController — redaction gate, local-only 
     }
   });
 
-  it("drops unredacted, blocked-app, and Unswitch frames (0 leaks) and runs a Send click without asking", async () => {
+  it("drops unverified and protected frames and permits Send under a separate session grant", async () => {
     const mock = makeMockBridge();
     const emitted: LiveDesktopStreamEvent[] = [];
     const frames: LiveDesktopCapturedFrame[] = [
@@ -1417,7 +1646,7 @@ describe("Phase 6: Runtime LiveDesktopController — redaction gate, local-only 
     });
 
     const chat = addTestChat();
-    await controller.start(chat.id, { consentConfirmed: true, selectedApps: ["Microsoft Excel"] });
+    await controller.start(chat.id, { consentConfirmed: true, selectedApps: ["Microsoft Excel"], allowCommits: true });
     await waitFor(() => mock.sentVideo.length >= 1);
 
     // Only SAFE_EXCEL ever reached the broker — zero leaks of blocked, Unswitch, or unverified frames!

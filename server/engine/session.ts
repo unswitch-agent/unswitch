@@ -4,6 +4,7 @@ import { changeBrowserChatTyping, changeBrowserSite, validBrowserDecision } from
 import { isLocalOnlyProvider } from "../core/providers.ts";
 import { setPluginReadPolicy } from "../connectors/plugin-consent.ts";
 import { LIVE_DELEGATE_MODEL } from "../desktop/live-models.ts";
+import type { LivePromptListener } from "../desktop/live-agent-bridge.ts";
 import { desktopModelConsent, setHealthReadPolicies } from "../connectors/health-consent.ts";
 import { composioDisclosureBinding, isComposioDisclosureTrusted } from "../connectors/composio/policy.ts";
 import { connectionIsOff, connectionPolicyBinding } from "../connectors/connection-permissions.ts";
@@ -108,8 +109,7 @@ function formatPrivateSources(sources: ReadonlySet<string>, locale: string): str
 }
 
 interface Waiter {
-  kind: "approval" | "connect";
-  app: SourceId;
+  card: ApprovalPart | ConnectPart;
   reserved?: boolean;
   resolve: (decision: DecisionBody | null) => void;
 }
@@ -230,7 +230,7 @@ export interface RunSessionOptions {
   /** Server-internal prompt content override (used by voice barge-in redirection to pass completed-step context while displaying clean spoken text). */
   promptContentOverride?: string;
   /** Optional server-internal callback fired when this run pauses/resumes on any approval or connect card (used by Live Desktop delegation). */
-  onPromptWaiting?: (waiting: boolean) => Promise<void> | void;
+  onPromptWaiting?: LivePromptListener;
   /** Server-owned proposal, with no user intent or prior conversation in the delegated model input. */
   liveDelegation?: { task: string };
 }
@@ -308,7 +308,7 @@ export class RunSession {
   private readonly initialTodayAccess?: string;
   private promptMemories: { note: Memory; revision: number }[] = [];
   private userWaitMs = 0;
-  private readonly onPromptWaiting?: (waiting: boolean) => Promise<void> | void;
+  private readonly onPromptWaiting?: LivePromptListener;
 
   get totalUserWaitMs(): number {
     return this.userWaitMs;
@@ -914,6 +914,11 @@ export class RunSession {
 
   private addPart(message: ChatMessage, part: Part): void {
     if (!this.isLive()) return;
+    // Shared chat reads, exports, message snapshots and part events must all see the
+    // same minimal receipt. The real card stays with the waiter and the owning tab.
+    if (this.liveDelegation && (part.type === "approval" || part.type === "connect")) {
+      part = { type: "live-review", id: part.id, status: part.status };
+    }
     (message.parts ??= []).push(part);
     emit(this.userId, { type: "part.upsert", chatId: this.chatId, messageId: message.id, part });
     save();
@@ -921,6 +926,12 @@ export class RunSession {
 
   private updatePart(message: ChatMessage, part: Part): void {
     if (!this.isLive()) return;
+    if (this.liveDelegation && (part.type === "approval" || part.type === "connect")) {
+      const receipt = message.parts?.find(p => p.id === part.id);
+      if (receipt?.type !== "live-review") return;
+      receipt.status = part.status;
+      part = receipt;
+    }
     emit(this.userId, { type: "part.upsert", chatId: this.chatId, messageId: message.id, part });
     save();
   }
@@ -981,14 +992,18 @@ export class RunSession {
     this.endText();
     const spec = this.adapterCalls.get(callId) ?? this.specs.get(toolName);
     let label = labelOverride ?? spec?.label ?? toolName;
-    if (!labelOverride) {
+    if (!this.liveDelegation && !labelOverride) {
       try {
         label = spec?.running(args ?? {}) ?? label;
       } catch {
         // Keep the generic label if the arguments are not what the tool expects.
       }
     }
-    const part: ActivityPart = { type: "activity", id: newId("part"), tool: toolName, app: spec?.app, label, status: "running", trace: { args: summarizeTraceArgs(args) } };
+    // Tool labels, traces and summaries can repeat private fields before a review
+    // (for example a recipient or the result awaiting model disclosure).
+    const part: ActivityPart = this.liveDelegation
+      ? { type: "activity", id: newId("part"), tool: "live_delegation", label: runtimeMessage(this.state.settings.locale, "label.tool"), status: "running" }
+      : { type: "activity", id: newId("part"), tool: toolName, app: spec?.app, label, status: "running", trace: { args: summarizeTraceArgs(args) } };
     const existingActivities = (this.current.parts ?? []).filter((p) => p.type === "activity").length;
     const persisted = existingActivities < MAX_ACTIVITY_PARTS_PER_MESSAGE;
     this.activities.set(callId, { message: this.current, part, persisted });
@@ -999,11 +1014,13 @@ export class RunSession {
   private setStep(callId: string, patch: Partial<ActivityPart>): void {
     const entry = this.activities.get(callId);
     if (!entry) return;
-    Object.assign(entry.part, patch);
+    if (this.liveDelegation) entry.part.status = patch.status ?? entry.part.status;
+    else Object.assign(entry.part, patch);
     if (entry.persisted) this.updatePart(entry.message, entry.part);
   }
 
-  private waitFor(partId: string, kind: Waiter["kind"], app: SourceId, signal?: AbortSignal, expiresAt?: number): Promise<DecisionBody | null> {
+  private waitFor(card: Waiter["card"], signal?: AbortSignal, expiresAt?: number): Promise<DecisionBody | null> {
+    const partId = card.id;
     return new Promise((resolve) => {
       let expiryTimer: ReturnType<typeof setTimeout> | undefined;
       let added = false;
@@ -1032,7 +1049,7 @@ export class RunSession {
         expiryTimer.unref();
       }
       const wasEmpty = this.waiters.size === 0;
-      this.waiters.set(partId, { kind, app, resolve: done });
+      this.waiters.set(partId, { card, resolve: done });
       added = true;
       if (wasEmpty) {
         notifyPluginsUserPromptWaiting(this.chatId, true);
@@ -1161,12 +1178,13 @@ export class RunSession {
           ? t("chat.access", { connName })
           : t("chat.reconnect", { connName });
       const card: ConnectPart = { type: "connect", id: newId("part"), app: conn.app, reason, status: "pending" };
-      if (this.onPromptWaiting) await this.onPromptWaiting(true);
+      if (this.liveDelegation && !this.onPromptWaiting) return "Live Desktop review unavailable.";
+      if (this.onPromptWaiting) await this.onPromptWaiting(true, { messageId: this.current.id, card });
       if (this.stopped || signal?.aborted) return "Stopped.";
       this.addPart(this.current, card);
       this.setStep(callId, { status: "waiting" });
       if (this.isLive()) touchChat(userId, chat, { waiting: "connection" });
-      const decision = await this.waitFor(card.id, "connect", conn.app, signal);
+      const decision = await this.waitFor(card, signal);
       if (this.onPromptWaiting) await this.onPromptWaiting(false);
       const latestConn = this.connection(spec.app);
       const label = latestConn?.name ?? connName;
@@ -2113,12 +2131,13 @@ export class RunSession {
       return "This turn has shown too many approval requests. Stop and let the user decide how to continue.";
     }
     const cardPolicy = this.providerPolicyBinding(spec, args, context);
-    if (this.onPromptWaiting) await this.onPromptWaiting(true);
+    if (this.liveDelegation && !this.onPromptWaiting) return "Live Desktop review unavailable.";
+    if (this.onPromptWaiting) await this.onPromptWaiting(true, { messageId: this.current.id, card });
     if (this.stopped || signal?.aborted) return "Stopped.";
     this.addPart(this.current, card);
     this.setStep(callId, { status: "waiting" });
     if (this.isLive()) touchChat(userId, chat, { waiting: "approval" });
-    const decision = await this.waitFor(card.id, "approval", card.app, signal, staged?.expires ?? signed?.expires);
+    const decision = await this.waitFor(card, signal, staged?.expires ?? signed?.expires);
     clearReviewPayload(card);
     if (this.onPromptWaiting) await this.onPromptWaiting(false);
     if (this.isLive()) touchChat(userId, chat, { waiting: null });
@@ -2355,15 +2374,15 @@ export class RunSession {
     if (!entry) return;
     const { message, part } = entry;
     const spec = this.adapterCalls.get(callId) ?? this.specs.get(toolName);
-    part.trace = { args: part.trace?.args, result: result.text.slice(0, 4000), durationMs: result.durationMs };
+    if (!this.liveDelegation) part.trace = { args: part.trace?.args, result: result.text.slice(0, 4000), durationMs: result.durationMs };
     if (result.isError) {
       if (part.status !== "blocked") {
         part.status = "error";
-        part.summary = (unwrapUntrustedForDisplay(result.text).split("\n")[0] ?? "").slice(0, 140) || "This step failed";
+        if (!this.liveDelegation) part.summary = (unwrapUntrustedForDisplay(result.text).split("\n")[0] ?? "").slice(0, 140) || "This step failed";
       }
     } else {
       part.status = "done";
-      part.summary = result.details?.summary;
+      if (!this.liveDelegation) part.summary = result.details?.summary;
       if (spec?.app) {
         const conn = this.connection(spec.app);
         if (conn) conn.lastUsedAt = Date.now();
@@ -2766,12 +2785,13 @@ export class RunSession {
     if (this.stopped) return false;
     const waiter = this.waiters.get(body.partId);
     if (!waiter || waiter.reserved) return false;
+    if (this.liveDelegation && waiter.card.type === "approval" && body.via !== "click") return false;
     if ((body.always === true || body.webPermissionKind !== undefined) && body.via !== "click") return false;
-    const card = this.current.parts?.find(p => p.id === body.partId);
+    const card = this.liveDelegation ? waiter.card : this.current.parts?.find(p => p.id === body.partId);
     if (!validBrowserDecision(card?.type === "approval" ? card : undefined, body)) return false;
     if (body.desktopSession !== undefined && (body.desktopSession !== true || body.decision !== "approve" ||
         body.via !== "click" || card?.type !== "approval" || !card.desktopSession)) return false;
-    if (waiter.app === "model-provider" && body.always) {
+    if (waiter.card.app === "model-provider" && body.always) {
       if (body.decision !== "approve" || card?.type !== "approval" || !card.canAlways || !(card.modelDisclosureSensitive || card.modelDisclosureCategories?.length)) return false;
     }
     if (body.decision === "approve" && (body.webPermissionKind !== undefined ||
@@ -2823,7 +2843,7 @@ export class RunSession {
   /** A connection became ready: continue any step in this run that was waiting for it. */
   connectionChanged(app: SourceId): void {
     for (const [partId, waiter] of this.waiters) {
-      if (waiter.kind === "connect" && waiter.app === app) waiter.resolve({ partId, decision: "connected" });
+      if (waiter.card.type === "connect" && waiter.card.app === app) waiter.resolve({ partId, decision: "connected" });
     }
   }
 
@@ -2866,7 +2886,7 @@ export class RunSession {
       if (message.role !== "assistant") continue;
       for (const part of message.parts ?? []) {
         if (part.type === "activity" && (part.status === "running" || part.status === "waiting")) part.status = "blocked";
-        if ((part.type === "approval" || part.type === "connect") && part.status === "pending") {
+        if ((part.type === "approval" || part.type === "connect" || part.type === "live-review") && part.status === "pending") {
           part.status = "expired";
           clearReviewPayload(part);
         }

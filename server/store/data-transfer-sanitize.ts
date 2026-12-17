@@ -495,6 +495,10 @@ function sanitizePart(
       } satisfies MemoryPart;
     }
 
+    case "live-review": {
+      const status = oneOf(rec.status, ["approved", "denied", "connected", "dismissed"] as const) ?? "expired";
+      return { type: "live-review", id, status };
+    }
     case "approval": {
       const validStatuses = ["pending", "approved", "denied", "expired"] as const;
       const rawStatus = oneOf(rec.status, validStatuses) ?? "expired";

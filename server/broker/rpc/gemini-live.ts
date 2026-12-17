@@ -70,7 +70,7 @@ export async function dispatchGeminiLiveRpc(
             selectedApps: Array.isArray(params.selectedApps)
               ? params.selectedApps.filter((v): v is string => typeof v === "string")
               : [],
-            allowDelegation,
+            allowDelegation, allowCommits: grant.allowCommits, windowIds: grant.windowIds,
             shareResults: allowDelegation && params.shareResults === true,
             thinkingLevel: DEFAULT_GEMINI_LIVE_THINKING_LEVEL,
             ...(typeof params.voiceName === "string" ? { voiceName: params.voiceName } : {}),
@@ -100,6 +100,7 @@ export async function dispatchGeminiLiveRpc(
         result: await manager.sendVideoFrame(String(params.sessionId ?? ""), {
           dataBase64: String(params.dataBase64 ?? ""),
           ...(typeof params.mimeType === "string" ? { mimeType: params.mimeType } : {}),
+          ...(typeof params.windowId === "string" ? { windowId: params.windowId } : {}),
           app: String(params.app ?? ""),
           ...(typeof params.bundleId === "string" ? { bundleId: params.bundleId } : {}),
           redacted: params.redacted === true,

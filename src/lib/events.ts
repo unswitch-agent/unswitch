@@ -27,6 +27,7 @@ import type {
 } from "@shared/types";
 import { api, invalidateListenerProof, isUnauthorizedError } from "./api";
 import { replaceLiveOwner } from "./live-owner";
+import { clearLiveReviews, isRetiredLiveSession, receiveLiveReview, retireLiveReview } from "./live-reviews";
 import { clearLiveTranscripts, receiveLiveTranscript } from "./live-transcripts";
 import { dispatchPluginEvent } from "./pluginEvents";
 import { resetBrowserData } from "./storage";
@@ -142,6 +143,7 @@ export function applyServerEvent(event: ServerEvent, set: Setter, get: Getter): 
       replaceLiveOwner(event.liveOwner);
       return;
     case "reset":
+      clearLiveReviews();
       clearLiveTranscripts();
       if (isLocalResetHandled(event.installId)) return;
       // The server keeps the requesting browser's session alive while revoking all other browsers;
@@ -175,6 +177,7 @@ export function applyServerEvent(event: ServerEvent, set: Setter, get: Getter): 
       return;
     case "part.upsert":
       bumpChatEvent(event.chatId);
+      retireLiveReview(event.chatId, event.messageId, event.part);
       set((s) => {
         const next = mapMessage(s.messages[event.chatId], event.messageId, (m) => ({ ...m, parts: upsertPart(m.parts, event.part) }));
         return next ? { messages: { ...s.messages, [event.chatId]: next } } : s;
@@ -239,7 +242,11 @@ export function applyServerEvent(event: ServerEvent, set: Setter, get: Getter): 
     case "plugin.event":
       dispatchPluginEvent(event.pluginId, event.event, event.payload);
       return;
-    case "live.desktop":
+    case "live.desktop": {
+      const id = event.event.kind === "state" ? event.event.state.sessionId : event.event.sessionId;
+      if (id && isRetiredLiveSession(id)) return;
+      receiveLiveReview(event.event);
+      if (event.event.kind === "review") return;
       receiveLiveTranscript(event.event);
       for (const listener of liveDesktopListeners) {
         try {
@@ -249,6 +256,7 @@ export function applyServerEvent(event: ServerEvent, set: Setter, get: Getter): 
         }
       }
       return;
+    }
     case "notes.changed":
       set((s) => ({ notesVersion: s.notesVersion + 1 }));
       return;

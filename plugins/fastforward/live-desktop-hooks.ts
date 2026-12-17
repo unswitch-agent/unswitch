@@ -12,7 +12,6 @@ import {
 import type {
   LiveDesktopCapturedFrame,
   LiveDesktopRuntimeHooks,
-  LiveDesktopSelectableApp,
 } from "../../server/desktop/live-stream.ts";
 import { detectHostPlatform } from "../../shared/host-platform.ts";
 import { describeLiveActionState, type LiveActionState } from "../../server/desktop/live-action-state.ts";
@@ -25,6 +24,7 @@ import { needsUnredactedCapture, OWN_PORTS, sleepAbortable, type DesktopToolDeps
 import { desktopTools } from "./desktop-tools.ts";
 import { observerBridge } from "./observer-bridge.ts";
 import type { LiveDesktopIndicator } from "./live-desktop-indicator.ts";
+import { listLiveDesktopApps } from "./live-desktop-picker.ts";
 import { currentSettings } from "./settings.ts";
 import { targetPolicy } from "./tools/common.ts";
 
@@ -61,6 +61,7 @@ const ACTION_SETTLE_MS = 120;
 const TAB_SETTLE_STEPS = 3;
 const EXPIRED_REF = "That element ref expired, so nothing was done.";
 const VERIFY_HINT = "Verify the effect in a fresh Live frame of this window or desktop_snapshot before reporting success.";
+const COMMIT_BLOCKED = "This session does not allow this action. Leave it for the user to finish manually. Do not retry or use another method.";
 // Pointer moves and scrolls show their effect in the next frame only.
 const STATE_TOOLS = new Set([
   "desktop_click", "desktop_select_cell", "desktop_press", "desktop_type", "desktop_fill_fields", "desktop_act_batch", "desktop_switch_app",
@@ -172,7 +173,8 @@ export function createFastForwardLiveDesktopHooks(opts: {
     if (selectedNorm.length === 0) return [];
     const selectedNormSet = new Set(selectedNorm);
     const cached = optsResolve.bypassCache ? undefined : captureHints.get(chatId);
-    if (cached && Date.now() < cached.until && selectedNormSet.has(normalizeAppName(cached.target.app))) {
+    if (cached && Date.now() < cached.until && selectedNormSet.has(normalizeAppName(cached.target.app)) &&
+      opts.sessions.liveWindowAllowed(chatId, cached.target.windowId)) {
       return [cached.target];
     }
     const listed = await opts.sessions
@@ -214,6 +216,8 @@ export function createFastForwardLiveDesktopHooks(opts: {
       for (const win of matching) pushWindow(win);
     }
 
+    // A missing selected window never authorizes a different window of that app.
+    if (!opts.sessions.liveWindowAllowed(chatId)) return candidates;
     // Voice Mode itself may be in front or a selected app may live on another Space or be temporarily
     // omitted while inventory is busy. Add app-level fallbacks for selected apps not already listed.
     for (const app of selectedClean) {
@@ -242,50 +246,14 @@ export function createFastForwardLiveDesktopHooks(opts: {
       return `Grant macOS ${missing.join(" and ")} permission${appLabel} in System Settings → Privacy & Security so Live Desktop can see your apps.`;
     },
 
-    listSelectableApps: async (chatId, signal): Promise<LiveDesktopSelectableApp[]> => {
-      const s = currentSettings(opts.localContext());
-      const policy = targetPolicy(s);
-      const { usable, running } = await opts.sessions
-        .listWindowsQuiet({ chatId, policy, signal, includeRunning: true })
-        .catch(() => ({ usable: [], running: [] }));
-      const byApp = new Map<string, LiveDesktopSelectableApp>();
-      for (const win of usable) {
-        const app = win.app.trim();
-        if (!app) continue;
-        const key = normalizeAppName(app);
-        if (!key || key.includes("unswitch")) continue;
-        const sampleTitle = !win.selfTabActive && win.title ? win.title.slice(0, 80) : undefined;
-        const existing = byApp.get(key);
-        if (existing) {
-          existing.windowCount++;
-          if (!existing.sampleTitle && sampleTitle) existing.sampleTitle = sampleTitle;
-        } else {
-          byApp.set(key, {
-            app,
-            windowCount: 1,
-            ...(sampleTitle ? { sampleTitle } : {}),
-          });
-        }
-      }
-      for (const item of running) {
-        const app = item.app.trim();
-        if (!app) continue;
-        const key = normalizeAppName(app);
-        if (!key || key.includes("unswitch") || byApp.has(key)) continue;
-        if (key === "finder" || item.bundleId?.toLowerCase() === "com.apple.finder") continue;
-        byApp.set(key, {
-          app,
-          windowCount: 0,
-        });
-      }
-      return [...byApp.values()].sort((a, b) => a.app.localeCompare(b.app));
-    },
+    listSelectableApps: (_chatId, signal) =>
+      listLiveDesktopApps(opts.sessions, targetPolicy(currentSettings(opts.localContext())), signal),
 
     beforeConnect: (chatId, signal) => opts.indicator.start(chatId, signal),
     onSharingState: (chatId, state) => opts.indicator.update(chatId, state),
-    onSessionStarted: async (chatId, selectedApps, sessionId, signal) => {
+    onSessionStarted: async (chatId, selectedApps, sessionId, signal, windowIds) => {
       if (!isEnabled()) throw new Error("Live Desktop requires Computer Use in Full control.");
-      await opts.sessions.startLiveDesktop(chatId, selectedApps, sessionId, signal);
+      await opts.sessions.startLiveDesktop(chatId, selectedApps, sessionId, signal, windowIds);
       signal?.throwIfAborted();
       captureHints.delete(chatId);
       userWindows.delete(chatId);
@@ -372,7 +340,8 @@ export function createFastForwardLiveDesktopHooks(opts: {
       const tryCandidate = async (
         target: CaptureHint,
       ): Promise<{ frame: LiveDesktopCapturedFrame; errorCode?: string; retryable?: boolean }> => {
-        if (signal.aborted || !isEnabled() || !opts.sessions.hasLiveDesktopConsent(chatId, target.app)) {
+        if (signal.aborted || !isEnabled() || !opts.sessions.hasLiveDesktopConsent(chatId, target.app) ||
+          !opts.sessions.liveWindowAllowed(chatId, target.windowId)) {
           return { frame: { ok: false, pauseReason: "unselected_app" } };
         }
         const hintEntry = { until: Date.now() + USER_WINDOW_TTL_MS, target, aimed: cachedEntry?.target === target && cachedEntry.aimed };
@@ -428,6 +397,7 @@ export function createFastForwardLiveDesktopHooks(opts: {
           return { frame: { ok: false, pauseReason: "unselected_app" }, errorCode: "UNSELECTED_APP" };
         }
         if (
+          !opts.sessions.liveWindowAllowed(chatId, raw.windowId) ||
           (target.bundleId && target.bundleId.toLowerCase() !== raw.bundleId.toLowerCase()) ||
           (target.windowId && target.windowId.replace(/^w-/, "") !== raw.windowId.replace(/^w-/, ""))
         ) {
@@ -457,6 +427,7 @@ export function createFastForwardLiveDesktopHooks(opts: {
             jpegBase64: raw.jpegBase64,
             app: resolvedApp,
             bundleId: raw.bundleId,
+            windowId: raw.windowId,
             windowTitle: raw.windowTitle,
             ...(inFront === undefined ? {} : { inFront }),
             redacted: true,
@@ -574,7 +545,7 @@ export function createFastForwardLiveDesktopHooks(opts: {
         projectId: chat?.projectId ?? null,
         memoryAllowed: Boolean(state.settings.memoryEnabled && !chat?.memoryPaused),
         model: { provider: "google", id: GEMINI_LIVE_MODEL_ID },
-        // No approval hook: starting the session is the permission, and the broker enforces its limits.
+        // The broker enforces the session's app, window and consequential action permissions.
       };
 
       // The only execution path for Live desktop steps, including helper reads and each
@@ -680,6 +651,10 @@ export function createFastForwardLiveDesktopHooks(opts: {
             if (!res.isError) continue;
             problem = res.text;
           } catch (err) {
+            if (err instanceof DesktopCommandError && err.code === "LIVE_COMMIT_BLOCKED") {
+              const summary = `Filled ${index} of ${fields.length} fields.`;
+              return { ok: false, isError: true, issue: "commit", mutated, summary, output: `${summary} ${COMMIT_BLOCKED}` };
+            }
             problem = err instanceof Error ? err.message : "The field could not be filled.";
           }
           // An interruption here is reported as a partial result, so fields already filled are never forgotten.
@@ -757,6 +732,10 @@ export function createFastForwardLiveDesktopHooks(opts: {
       try {
         return await runTool();
       } catch (err) {
+        if (err instanceof DesktopCommandError && err.code === "LIVE_COMMIT_BLOCKED") {
+          const summary = mutated ? "Earlier input was sent. The next step is blocked" : "Desktop action blocked";
+          return { ok: false, isError: true, issue: "commit", tabAttempt, mutated, summary, output: `${summary}. ${COMMIT_BLOCKED}` };
+        }
         const notice = err instanceof Error && !execCtx.signal.aborted ? liveTargetNotice(err.message) : undefined;
         if (notice) return moved(LIVE_TARGET_NOTICES[notice], notice);
         if (!mutated && !execCtx.signal.aborted && err instanceof DesktopCommandError) {

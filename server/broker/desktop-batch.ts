@@ -25,7 +25,7 @@ import {
 } from "../desktop/guardrails.ts";
 import { sameWindowDocument } from "../desktop/window-title.ts";
 import { agentDesktopKey, ALLOWED_POINTER_MODIFIERS, type DesktopCommand, type NormalizedPoint, type PointerModifier } from "./desktop-command.ts";
-import { evaluateDesktopCommit, type CommitElementInspection } from "./desktop-commit-gate.ts";
+import { evaluateDesktopCommit, identifiedLiveControl, type CommitElementInspection } from "./desktop-commit-gate.ts";
 import { toScreenXY } from "./desktop-inventory.ts";
 import { isDesktopScope } from "./desktop-state.ts";
 import type { DesktopInputHelperClient, VerifyWindowResult } from "./desktop-input-helper.ts";
@@ -665,7 +665,7 @@ export async function executeDesktopBatch(deps: ExecuteDesktopBatchDeps): Promis
         }
       }
       if (deps.live && screenPoint) {
-        if (!inspection?.ok || (!inspection.role && !inspection.isCanvasLike) || inspection.pid !== live.pid || !sameTitle(live, inspection.windowTitle)) {
+        if (!inspection?.ok || !identifiedLiveControl(inspection) || inspection.pid !== live.pid || !sameTitle(live, inspection.windowTitle)) {
           return finish("target_blocked", i, "Batch stopped because the click target could not be verified.");
         }
         if (!matchesLiveWindow(await verifyLive())) {
@@ -675,7 +675,7 @@ export async function executeDesktopBatch(deps: ExecuteDesktopBatchDeps): Promis
     } else if (deps.live && action.action === "drag" && bounds && helperActive && deps.fastHelper && live.pid) {
       for (const pt of [toScreenXY(bounds, { x: action.x, y: action.y }), toScreenXY(bounds, { x: action.to_x, y: action.to_y })]) {
         const insp = await deps.fastHelper.inspectTarget({ pid: live.pid, bundleId: liveBundle, windowId: req.windowId, x: pt.x, y: pt.y }, signal);
-        if (!insp?.ok || insp.isSecure || (!insp.role && !insp.isCanvasLike) || insp.pid !== live.pid || !sameTitle(live, insp.windowTitle)) {
+        if (!insp?.ok || insp.isSecure || !identifiedLiveControl(insp) || insp.pid !== live.pid || !sameTitle(live, insp.windowTitle)) {
           return finish("target_blocked", i, "Batch stopped because the drag target could not be verified.");
         }
         if (matchBlockedMenuPhrase(cleanText(insp.label ?? "", Infinity), insp.role)) {

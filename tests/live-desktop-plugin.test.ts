@@ -12,6 +12,7 @@ import { buildTabStripOnlyTree } from "../server/desktop/agent-desktop-parse.ts"
 import { SELF_TAB_WINDOW_TITLE } from "../server/desktop/guardrails.ts";
 import { LIVE_TARGET_NOTICES } from "../server/desktop/window-title.ts";
 import { LOCAL_USER } from "../server/store/db.ts";
+import { modelSelectionKey } from "../server/disclosure/model-transfer.ts";
 
 process.env.NODE_ENV = "test";
 
@@ -54,6 +55,7 @@ async function fixture(t: TestContext, selectedApps: string[], brokerVerifiesTar
     batches: 0,
   };
   const sessions = new DesktopSessionManager({
+    liveOnly: true,
     keepaliveMs: 0,
     brokerVerifiesTargets,
     locateBinary: () => "/usr/local/bin/agent-desktop",
@@ -242,21 +244,76 @@ it("Live never substitutes a rolling observer frame when the selected app has no
   assert.equal(buffered.mock.callCount(), 0);
 });
 
-it("Live grants are per-call only and restarting drops refs and implicit window state", async (t) => {
+it("ordinary desktop tools cannot adopt a Live scope even with matching Full Control consent, and restarting drops refs", async (t) => {
   const { sessions, hooks, call } = await fixture(t, [sheet.app]);
   await call("desktop_list_windows");
   await call("desktop_snapshot", { window_id: sheet.id });
   assert.ok(sessions.refInfo(chatId, "@s1:e1"));
   const ordinary = desktopTools(localContext(), sessions).find((spec) => spec.name === "desktop_snapshot");
-  const review = ordinary?.review?.({ window_id: sheet.id }, {
+  assert.ok(ordinary);
+  const ctx = {
     chatId, userId: LOCAL_USER, chatTitle: "Example", projectId: null, memoryAllowed: false,
-    model: { provider: "google", id: GEMINI_LIVE_MODEL_ID },
-  });
-  assert.equal(review?.outcome, "ask");
+    model: { provider: "fixture", id: "ordinary_model" },
+  };
+  assert.equal(ordinary.review?.({ window_id: sheet.id }, ctx).outcome, "refuse");
+  sessions.grantFullControlConsent(chatId, modelSelectionKey(ctx.model));
+  assert.equal(ordinary.review?.({ window_id: sheet.id }, ctx).outcome, "refuse");
+  await assert.rejects(async () => ordinary.run({ window_id: sheet.id }, ctx, new AbortController().signal), /Stop Live Desktop/);
   await hooks.onSessionStarted?.(chatId, [sheet.app], "glive_restarted");
   assert.equal(sessions.refInfo(chatId, "@s1:e1"), undefined);
   assert.equal((await call("desktop_snapshot")).ok, false);
   assert.equal((await call("desktop_snapshot", { window_id: sheet.id })).ok, false);
+  await hooks.onSessionEnded?.(chatId);
+  await assert.rejects(sessions.ensure(chatId), /no longer active/);
+});
+
+it("window sharing lists and switches tabs only in the selected browser window, even when another window has focus", async t => {
+  const { hooks, sessions, call, frame, state, captures, commands } = await fixture(t, [chrome.app], true);
+  const shared = { ...chrome, safe_tabs: [{ ref_id: "@t12345678:e1", name: "Sample calendar" }] };
+  const hidden = { ...chrome, id: "w-113", focused: true, title: "Other document",
+    safe_tabs: [{ ref_id: "@tabcdef12:e1", name: "Hidden tab" }] };
+  state.reply = args => {
+    if (args[0] === "list-windows") return ok({ windows: [hidden, shared] });
+    if (args[0] === "click") return ok({ tab_switched: true });
+  };
+  await hooks.onSessionStarted?.(chatId, [chrome.app], "glive_window", undefined, [chrome.id]);
+  const list = await call("desktop_list_windows");
+  assert.match(list.output, /Sample calendar/);
+  assert.doesNotMatch(list.output, /w-113|Other document|Hidden tab|@tabcdef12/);
+  assert.equal(hooks.aimCapture?.(chatId, hidden.id), false);
+  assert.equal((await call("desktop_snapshot", { window_id: hidden.id })).ok, false);
+  assert.equal((await call("desktop_switch_app", { app: chrome.app })).ok, false);
+  assert.equal((await call("desktop_click", { ref: hidden.safe_tabs[0]!.ref_id })).ok, false);
+  assert.equal(sessions.refInfo(chatId, hidden.safe_tabs[0]!.ref_id), undefined);
+  state.frame = { app: shared.app, bundleId: shared.bundle_id, windowTitle: shared.title, windowId: "102", jpegBase64: "SAMPLE" };
+  assert.equal((await frame()).ok, true);
+  const switched = await call("desktop_click", { ref: shared.safe_tabs[0]!.ref_id });
+  assert.ok(switched.ok, switched.output);
+  assert.equal(commands.filter(args => args.includes("click")).length, 1);
+  assert.equal(commands.some(args => args.includes(hidden.id)), false);
+  // Neither a cached target nor a successful native capture can widen the window grant.
+  state.frame.windowId = hidden.id;
+  assert.equal((await frame()).ok, false);
+  assert.ok(captures.length > 0 && captures.every(candidate => candidate?.windowId === shared.id));
+  state.reply = args => args[0] === "list-windows" ? ok({ windows: [hidden] }) : undefined;
+  const count = captures.length;
+  assert.equal((await frame()).ok, false);
+  assert.equal(captures.length, count, "never fall back to an app-only capture");
+  await assert.rejects(async () => hooks.onSessionStarted?.(chatId, [chrome.app], "glive_empty", undefined, []));
+  assert.equal(sessions.hasLiveDesktopConsent(chatId), false);
+});
+
+it("Live tells the user to finish a blocked commit manually and never retries it through pointer input", async t => {
+  const { call, state, commands } = await fixture(t, [sheet.app], true);
+  state.reply = args => args.includes("click")
+    ? { ...ok({}), ok: false, retrySafe: true, errorCode: "LIVE_COMMIT_BLOCKED", error: { code: "LIVE_COMMIT_BLOCKED", message: "Fixture" } }
+    : undefined;
+  await call("desktop_list_windows");
+  await call("desktop_snapshot", { window_id: sheet.id });
+  const result = await call("desktop_click", { ref: "@s1:e1" });
+  assert.equal(result.issue, "commit");
+  assert.match(result.output, /manually.*Do not retry/);
+  assert.equal(commands.filter(args => args.includes("click")).length, 1);
 });
 
 it("Live follows the inspected window and skips all post-action captures while preserving focus checks", async (t) => {
@@ -336,6 +393,8 @@ it("The picker uses one short-lived broker scope and a separate Live scope follo
   };
   const apps = await hooks.listSelectableApps(null);
   assert.deepEqual(apps.map((app) => app.app), [chrome.app, sheet.app]);
+  assert.deepEqual(apps[0]?.windows, [{ id: chrome.id, title: chrome.title }]);
+  assert.equal(apps[1]?.windows, undefined);
   assert.deepEqual(brokerCalls, ["agentDesktop.begin", "agentDesktop.erase"]);
   state.reply = () => undefined;
   await hooks.onSessionStarted?.(chatId, [sheet.app], "glive_restarted");

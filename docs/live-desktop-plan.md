@@ -67,7 +67,7 @@ Other limits in the code:
 
 | # | Decision | Recommendation |
 | --- | --- | --- |
-| D1 | Should Full Control pause before sending, deleting, paying or publishing? | Yes in ordinary Computer Use, for detected actions, with a host-confirmed opt-out. Live Desktop does not pause. Starting the session is the approval. |
+| D1 | Should Full Control pause before sending, deleting, paying or publishing? | Yes in ordinary Computer Use, for detected actions, with a host-confirmed opt-out. Live blocks detected consequential actions unless explicitly enabled for that session. |
 | D2 | Should the microphone stay open while actions run? | Yes, in Voice Mode with Full Control. Suspend voice streaming during playback. Ordinary Voice Mode turns off the microphone. Live can run local interruption detection on supported browsers. |
 | D3 | Which platform comes first? | macOS. Windows and Linux keep the current path and get the pause and voice changes. |
 | D4 | Should Unswitch stream live audio and video to a cloud model? | Only during an explicitly started Live Desktop session on the host computer. |
@@ -231,12 +231,14 @@ Before expanding the experiment, check these conditions.
 - Offer optional task delegation to Gemini 4 Hydrogen with low reasoning. It receives a model-generated task, an optional screenshot, tool descriptions and authorized results. Keep earlier history, memories, schedules and desktop control out of delegation. Require independent session permission to share eligible answers with Gemini Live. Both options default to off.
 - Scan for password fields before and after each capture. Drop the frame if the window, title, secure fields or secure-input state changed. Do not reuse the observer's buffered frames.
 - Capture the selected window directly. Drop blocked, terminal, Unswitch and unverified targets, including when the active tab changes.
-- Do not ask for approval after the session starts. Session consent covers every action in the selected apps. Say on the start screen that this includes sending, deleting, paying and posting. Refuse what must never run, and refuse a click that cannot be tied to the selected window. Connected tools in a delegated task keep their own approvals, and audio and video pause while one is open.
+- Bind each start to selected apps or individual windows and the current Google credential. End Live when the credential changes. Stop renewing the tab lease until a control request is acknowledged.
+- Block detected sends, deletions, payments and posts unless the user separately authorizes them for this session. Keep unidentified controls manual even with that permission.
+- Pause audio and video for delegated reviews. Send the full request only to the initiating tab and keep just its status and ID in shared chat state.
 - Treat on-screen text as untrusted. It cannot authorize anything.
 
 **Permission, sight and results**
 
-- Cover all reads, actions and scope renewals with the session consent. Check the window and app of every action in the broker.
+- Use a separate Live manager and explicit Live session ID. Check each action against the signed grant. Pause after five minutes without detected speech.
 - Treat a window that moved on as news, not as a failure. Send nothing, return the current page and let the model continue. Do not count it toward the three-failure pause. Pause after six in a row.
 - Request `MEDIA_RESOLUTION_HIGH`. Without it, frames are too coarse to read page text. Compress context at 64,000 tokens down to 32,000. Both raise the cost of a session.
 - Follow the selected window the user is in. If none is in front, keep the one they used last. After an action, stay on that window for 3 seconds.
@@ -277,7 +279,7 @@ These are proposed starting points. Adjust them once Phase 0 has a baseline.
 | Risk | Response |
 | --- | --- |
 | Faster actions make mistakes worse | Phase 2 ships before batches and the fast executor |
-| Text on screen manipulates the model | Commit gate in ordinary Computer Use, blocklist, batch limits, and no approval from screen content. Live has no gate, so its start screen says so |
+| Text on screen manipulates the model | Use the broker commit gate, blocklist and batch limits. Never accept approval from screen content. Explain the residual risk of actions that escape detection or have been authorized up front. |
 | The window changes between check and click | Live recheck at dispatch, and stop on any change |
 | Too many pauses lead people to disable the gate | Measure the pause rate and tune the Return-key rules |
 | A new helper widens the trusted code | Small scope, no network, separate signature, broker-only pipe |

@@ -1,5 +1,5 @@
 import { Hono, type Context } from "hono";
-import { validateSelectedApps } from "../broker/gemini-live-protocol.ts";
+import { validateLiveWindowIds, validateSelectedApps } from "../broker/gemini-live-protocol.ts";
 import { liveChatProblem } from "../desktop/live-eligibility.ts";
 import { liveOwner } from "../desktop/live-owner.ts";
 import { liveDesktopController } from "../desktop/live-stream.ts";
@@ -64,12 +64,13 @@ liveDesktopRoutes.post("/chats/:id/live-desktop/start", async (c) => {
   if (body.consentConfirmed !== true) return c.json({ error: "Confirm sharing on this computer." }, 409);
   try {
     const selectedApps = validateSelectedApps(body.selectedApps);
+    const windowIds = validateLiveWindowIds(body.windowIds);
     await commitSignedBrokerAction(c, true);
     const sessionId = c.get("liveSessionId");
     if (!sessionId || owner.signal.aborted) return stale(c);
     const state = await liveDesktopController.start(chatId, {
       consentConfirmed: true,
-      selectedApps,
+      selectedApps, windowIds, allowCommits: body.allowCommits === true,
       allowDelegation: body.allowDelegation === true,
       shareResults: body.allowDelegation === true && body.shareResults === true,
     }, { owner, sessionId, signal: c.req.raw.signal });

@@ -38,20 +38,25 @@ export class ListedFiles {
   observe(scope: string, call: PlannedCall, data: Record<string, unknown>) {
     const add = (app: FileApp, message: unknown, id: unknown, name: unknown, mime: unknown, size: unknown) => {
       if (!validId(id) || (app !== "google-drive" && !validId(message))) return;
+      const key = JSON.stringify([scope, app, message, id]);
+      const existing = this.items.get(key)?.file;
       const count = typeof size === "string" && /^\d+$/.test(size) ? Number(size) : size;
+      const validBytes = typeof count === "number" && count >= 0 && Number.isSafeInteger(count) ? count : existing?.bytes;
+      const resolvedName = typeof name === "string" && name.trim() ? downloadName(name) : existing?.name ?? "attachment";
+      const resolvedMime = typeof mime === "string" && mime.trim() ? mime.slice(0, 128).toLowerCase() : existing?.mime ?? "";
       const file: ListedFile = {
         app, id, message: typeof message === "string" ? message : undefined,
-        name: downloadName(typeof name === "string" ? name : "attachment"),
-        mime: typeof mime === "string" ? mime.slice(0, 128).toLowerCase() : "",
-        ...(typeof count === "number" && count >= 0 && Number.isSafeInteger(count) ? { bytes: count } : {}),
+        name: resolvedName,
+        mime: resolvedMime,
+        ...(validBytes !== undefined ? { bytes: validBytes } : {}),
       };
-      const key = JSON.stringify([scope, app, message, id]);
       this.items.delete(key);
       this.items.set(key, { file, expires: Date.now() + 15 * 60_000 });
       if (this.items.size > 512) this.items.delete(this.items.keys().next().value!);
     };
     if (call.slug === "GOOGLEDRIVE_LIST_FILES" || call.slug === "GOOGLEDRIVE_FIND_FILE" || call.slug === "GOOGLEDRIVE_GET_FILE_METADATA") {
-      const files = call.slug === "GOOGLEDRIVE_GET_FILE_METADATA" ? [data] : data.files;
+      const container = asRecord(data.response_data) ?? data;
+      const files = call.slug === "GOOGLEDRIVE_GET_FILE_METADATA" ? [container] : container.files ?? data.files;
       if (Array.isArray(files)) for (const raw of files.slice(0, 500)) {
         const f = asRecord(raw);
         if (f && !(typeof f.mimeType === "string" && f.mimeType.startsWith("application/vnd.google-apps."))) add("google-drive", undefined, f.id, f.name, f.mimeType, f.size);
@@ -70,7 +75,17 @@ export class ListedFiles {
     }
     if (!["GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", "GMAIL_FETCH_MESSAGE_BY_THREAD_ID", "GMAIL_FETCH_EMAILS"].includes(call.slug) ||
         effectiveAccountScope("gmail", call.args) !== "me") return;
-    for (const raw of (Array.isArray(data.messages) ? data.messages : [data]).slice(0, 200)) {
+    const container = asRecord(data.response_data) ?? data;
+    const threadMessages = asRecord(container.thread)?.messages;
+    const singleMessage = asRecord(container.message);
+    const rawMessages = Array.isArray(container.messages)
+      ? container.messages
+      : Array.isArray(threadMessages)
+        ? threadMessages
+        : singleMessage
+          ? [singleMessage]
+          : [container];
+    for (const raw of rawMessages.slice(0, 200)) {
       const msg = asRecord(raw);
       if (!msg) continue;
       const id = msg.messageId ?? msg.message_id ?? msg.id;

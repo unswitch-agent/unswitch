@@ -6,7 +6,9 @@
 import type { GeminiLiveFunctionCall } from "../broker/gemini-live-protocol.ts";
 import { cleanText, isBlockedAppName, isBlockedBundleId, isUnswitchWindowTitle } from "./guardrails.ts";
 import type { LiveDesktopRuntimeHooks, LiveDesktopToolExecOutcome } from "./live-stream-tools.ts";
+import { liveWindowAllowed } from "../broker/gemini-live-protocol.ts";
 import { ownPorts } from "../../shared/brand.ts";
+import type { ApprovalPart, ConnectPart } from "../../shared/types.ts";
 
 const OWN_PORTS = ownPorts();
 const MAX_DELEGATED_TASK_CHARS = 4_000;
@@ -18,13 +20,18 @@ export interface LiveDelegatedScreenContext {
   windowTitle: string;
 }
 
+export type LivePromptListener = (
+  waiting: boolean,
+  review?: { messageId: string; card: ApprovalPart | ConnectPart },
+) => Promise<void> | void;
+
 export interface LiveAgentDelegationInput {
   chatId: string;
   task: string;
   selectedApps: readonly string[];
   screen?: LiveDelegatedScreenContext;
   shareResults: boolean;
-  onPromptWaiting: (waiting: boolean) => Promise<void> | void;
+  onPromptWaiting: LivePromptListener;
   signal: AbortSignal;
 }
 
@@ -55,11 +62,12 @@ export async function executeLiveAgentDelegation(opts: {
   chatId: string;
   call: GeminiLiveFunctionCall;
   shareResults: boolean;
+  windowIds?: readonly string[];
   selectedApps: readonly string[];
   hooks: LiveDesktopRuntimeHooks;
   bridge?: LiveAgentBridge | null;
   canDispatch: () => boolean;
-  onPromptWaiting: (waiting: boolean) => Promise<void> | void;
+  onPromptWaiting: LivePromptListener;
   signal: AbortSignal;
 }): Promise<LiveDesktopToolExecOutcome> {
   const bridge = opts.bridge ?? registeredBridge;
@@ -92,7 +100,7 @@ export async function executeLiveAgentDelegation(opts: {
       const blocked = opts.hooks.getBlockedApps();
       const selectedLower = new Set(opts.selectedApps.map((a) => a.toLowerCase()));
       if (
-        frame.ok &&
+        frame.ok && liveWindowAllowed(opts.windowIds, frame.windowId) &&
         frame.redacted === true &&
         frame.prePostVerified === true &&
         selectedLower.has(frame.app.toLowerCase()) &&

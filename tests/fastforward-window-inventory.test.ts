@@ -741,7 +741,7 @@ esac
   // Live can leave the protected tab, transfer text between pages, and use
   // semantic fill. Old refs must never flip the browser back to the source.
   await host.setCapabilities({ enabled: true, readOnly: false, fullControl: true, physical: true, liveStreaming: true });
-  scope = await authority.begin("live_tab_fixture", signal);
+  scope = await authority.begin("live_tab_fixture", signal, false, live.sessionId);
   const liveSnapshot = () => execPrepared(["snapshot", "-i", "--compact", "--window-id", "w-chrome-1"]);
   await liveSnapshot();
   await execPrepared(["click", "@s_unsw:e1"]);
@@ -758,18 +758,13 @@ esac
   assert.equal(readBrowserState().typed, "Sample");
   await assert.rejects(authority.prepare(profile(["press", "cmd+v", "--window-id", "w-chrome-1"]), signal));
   const sendArgs = ["click", "@s_contacts:e12"];
-  const challenge = JSON.parse(await execPrepared(sendArgs));
-  assert.equal(challenge.error.code, "COMMIT_CONFIRMATION_REQUIRED");
+  // Live without explicit commit consent stops here, with no token to replay or restore a tab.
+  const blocked = JSON.parse(await execPrepared(sendArgs));
+  assert.equal(blocked.error.code, "LIVE_COMMIT_BLOCKED");
+  assert.equal(blocked.error.details, undefined);
   setBrowserState("unswitch");
   await assert.rejects(authority.prepare(profile(["set-value", "@s_contacts:e10", "--stdin"]), signal));
   await assert.rejects(authority.prepare({ ...profile(sendArgs), commitToken: "a".repeat(48) }, signal));
-  assert.equal(readBrowserState().activeTab, "unswitch");
-  const retry = await authority.prepare({ ...profile(sendArgs), commitToken: challenge.error.details.token }, signal);
-  assert.equal(readBrowserState().activeTab, "contacts");
-  assert.equal(retry.immediateResult, undefined);
-  retry.finish();
-  setBrowserState("unswitch");
-  await assert.rejects(authority.prepare({ ...profile(sendArgs), commitToken: challenge.error.details.token }, signal));
   assert.equal(readBrowserState().activeTab, "unswitch");
 
   // 10. Tool-layer review() checks: desktop_list_windows highlights [Unswitch tab active]; snapshot(window_id) asks to read Chrome,

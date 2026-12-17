@@ -6,6 +6,7 @@ import type { Review, ToolSpec } from "../../../server/core/tools.ts";
 import { user } from "../../../server/store/db.ts";
 import { permissionRevision } from "../../../server/security/permission-revision.ts";
 import { modelSelectionKey } from "../../../server/disclosure/model-transfer.ts";
+import { liveChatReserved } from "../../../server/desktop/live-eligibility.ts";
 import { isLocalOnlyProvider } from "../../../server/core/providers.ts";
 import { brandCopy } from "../../../shared/brand.ts";
 import { type ADResult, DesktopSessionManager, type DesktopTarget, isBrowserTabRole, LIVE_PROTECTED_BROWSER, type TargetPolicy, WINDOW_NOT_FOCUSED_ERROR } from "../core/agent-desktop.ts";
@@ -350,7 +351,12 @@ export function applyComputerUseGuard(rt: DesktopToolRuntime, specs: ToolSpec[])
     s: FastForwardSettings,
   ): string | undefined => {
     const live = rt.deps.liveDesktop;
-    if (!live) return;
+    if (!live) {
+      if (liveChatReserved(ctx.chatId) || sessions.hasLiveDesktopConsent(ctx.chatId)) {
+        return "Stop Live Desktop before using ordinary Computer Use in this chat.";
+      }
+      return;
+    }
     if (
       ctx.model?.provider !== "google" || ctx.model.id !== GEMINI_LIVE_MODEL_ID ||
       !s.liveStreamingEnabled || s.computerUseAccess !== "full-control" ||

@@ -122,6 +122,7 @@ export const en = /* @__PURE__ */ Object.assign({ ...labels, ...today }, connect
   "files.uploaded": "Uploaded by you",
   "files.generated": "Generated in this chat",
   "files.generatedPodcast": "Generated podcast in this chat",
+  "files.connector": "Downloaded from connected app",
   "files.new": "Save this new file?",
   "files.file": "File",
   "files.size": "Size",

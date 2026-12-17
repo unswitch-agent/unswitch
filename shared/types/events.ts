@@ -1,6 +1,6 @@
 // Runtime status, bootstrap payload, and server-sent event union.
 
-import type { Artifact, Chat, ChatMessage, LiveDesktopActivity, Part } from "./chat.ts";
+import type { ApprovalPart, Artifact, Chat, ChatMessage, ConnectPart, LiveDesktopActivity, Part } from "./chat.ts";
 import type { Connection, FolderGrant, OtherApp, OtherAppStatusResult } from "./connections.ts";
 import type { CustomMcpServer } from "./mcp.ts";
 import type { Memory, MemoryGraph, MemorySearchStatus, MemorySuggestion, Project } from "./memory.ts";
@@ -107,6 +107,7 @@ export type LiveDesktopPhase = "idle" | "connecting" | "live" | "paused" | "reco
 export type LiveDesktopStall = "tabs" | "errors" | "repetition" | "steps";
 
 export interface LiveDesktopStateSnapshot {
+  inactivityPaused?: boolean;
   historyId?: string;
   lastActivity?: LiveDesktopActivity;
   chatId: string;
@@ -128,6 +129,7 @@ export interface LiveDesktopStateSnapshot {
 
 export type LiveDesktopStreamEvent =
   | { kind: "state"; state: LiveDesktopStateSnapshot }
+  | { kind: "review"; chatId: string; sessionId: string; messageId: string; card: ApprovalPart | ConnectPart }
   | { kind: "action"; chatId: string; sessionId: string }
   | { kind: "audio"; chatId: string; sessionId: string; data: string; mimeType: string }
   | { kind: "transcript"; chatId: string; sessionId: string; role: "user" | "assistant"; text: string; finished?: boolean }

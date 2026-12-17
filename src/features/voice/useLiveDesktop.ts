@@ -1,23 +1,25 @@
 // Stateful hook managing experimental Live Desktop streaming (gemini-live-1) inside Voice Mode.
 // Handles SSE events, 24 kHz PCM playback, 16 kHz mic streaming (local detection only during playback),
-// and the dedicated selected-app consent dialog. Live never asks again after that dialog.
+// and the dedicated selected-app consent dialog.
 
 import { subscribeLiveDesktopEvent } from "@/lib/events";
+import { t } from "@/lib/i18n";
 import { currentLiveOwner, onLiveOwnerLost } from "@/lib/live-owner";
+import { isRetiredLiveSession, retireLiveSession } from "@/lib/live-reviews";
 import { useLiveTranscript } from "@/lib/live-transcripts";
 import { decodePcm16ToFloat32 } from "@shared/pcm16";
 import type { LiveDesktopStateSnapshot, LiveDesktopStreamEvent } from "@shared/types";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
+  controlLiveDesktop,
   getLiveDesktopApps,
   getLiveDesktopStatus,
   heartbeatLiveDesktop,
-  pauseLiveDesktop,
-  resumeLiveDesktop,
   sendLiveDesktopAudio,
   setLiveDesktopHold,
   startLiveDesktop,
   stopLiveDesktop,
+  type LiveControl,
   type LiveDesktopAppOption,
 } from "./liveDesktopApi";
 import { MicCapture } from "./capture";
@@ -44,7 +46,7 @@ export interface UseLiveDesktopOptions {
   muted: boolean;
   hasStandardApproval: boolean;
   ensureChatId?: () => Promise<string | null>;
-  onActiveChange?: (active: boolean) => void;
+  onAudioOwnershipChange?: (reserved: boolean) => void;
 }
 
 export function useLiveDesktop(chatId: string | null, opts: UseLiveDesktopOptions) {
@@ -54,7 +56,9 @@ export function useLiveDesktop(chatId: string | null, opts: UseLiveDesktopOption
   const [session, setSnapshot] = useState<LiveDesktopStateSnapshot>(() => IDLE_SNAPSHOT(chatId ?? ""));
   const sessionRef = useRef(session);
   const starting = useRef<AbortController | null>(null);
-  const retired = useRef<string | null>(null);
+  const loadingConsent = useRef<AbortController | null>(null);
+  const heartbeat = useRef<AbortController | null>(null);
+  const confirmedPause = useRef<string | null>(null);
   const [stalledSession, setStalledSession] = useState<string | null>(null);
   const [micGeneration, setMicGeneration] = useState(0);
   const [suspending, setSuspending] = useState(false);
@@ -83,14 +87,15 @@ export function useLiveDesktop(chatId: string | null, opts: UseLiveDesktopOption
     session.phase === "paused" ||
     session.phase === "reconnecting";
 
-  const onActiveChangeRef = useRef(opts.onActiveChange);
-  onActiveChangeRef.current = opts.onActiveChange;
+  const onAudioOwnershipChange = useRef(opts.onAudioOwnershipChange);
+  onAudioOwnershipChange.current = opts.onAudioOwnershipChange;
   const ensureChatIdRef = useRef(opts.ensureChatId);
   ensureChatIdRef.current = opts.ensureChatId;
 
   useLayoutEffect(() => {
-    onActiveChangeRef.current?.(active);
-  }, [active]);
+    // Retain ownership through setup, retries, approval pauses and reconnects.
+    onAudioOwnershipChange.current?.(consentOpen || active);
+  }, [consentOpen, active]);
 
   const stopPlayback = useCallback(() => {
     for (const src of activeSourcesRef.current) {
@@ -218,8 +223,15 @@ export function useLiveDesktop(chatId: string | null, opts: UseLiveDesktopOption
     if (!chatId) return;
     return subscribeLiveDesktopEvent((event: LiveDesktopStreamEvent) => {
       if (event.kind === "state") {
-        if (event.state.chatId !== chatId || !currentLiveOwner() ||
-            (event.state.sessionId && event.state.sessionId === retired.current)) return;
+        const id = event.state.sessionId;
+        const current = sessionRef.current;
+        if (event.state.chatId !== chatId || !currentLiveOwner()) return;
+        // A buffered SSE update cannot acknowledge a pending control, undo a
+        // confirmed pause or bring an abandoned session back to life.
+        if (id && (isRetiredLiveSession(id) || suspendingRef.current ||
+          (id === confirmedPause.current && !event.state.paused) ||
+          (id === current.sessionId && event.state.mediaGeneration < current.mediaGeneration))) return;
+        if (!id && current.sessionId) retireLiveSession(current.sessionId);
         setSession(event.state);
         return;
       }
@@ -245,26 +257,32 @@ export function useLiveDesktop(chatId: string | null, opts: UseLiveDesktopOption
     });
   }, [chatId, playPcm24k, stopPlayback, setSession]);
 
-  const suspendLive = useCallback(async (stop: boolean) => {
-    const original = sessionRef.current;
-    if (!chatId || original.chatId !== chatId || !original.sessionId) return;
+  const controlLive = useCallback(async (action: LiveControl) => {
+    const { chatId: activeChat, sessionId: id } = sessionRef.current;
+    if (!chatId || activeChat !== chatId || !id || suspendingRef.current) return;
+    // Do this inside the click, before any await or React effect. No renewal is
+    // allowed while we don't know whether the broker received this request.
     suspendingRef.current = true;
+    heartbeat.current?.abort();
+    heartbeat.current = null;
+    if (action === "stop") retireLiveSession(id);
     setSuspending(true);
     setBusy(true);
     stopMic();
     stopPlayback();
     try {
-      const res = stop
-        ? await stopLiveDesktop(chatId, original.sessionId)
-        : await pauseLiveDesktop(chatId, original.sessionId);
-      if (res?.state && sessionRef.current === original) setSession(res.state);
-    } catch (err) {
-      // A failed pause or stop must never turn capture back on automatically.
-      if (sessionRef.current.sessionId === original.sessionId) {
-        retired.current = original.sessionId;
-        setSession(IDLE_SNAPSHOT(chatId));
-      }
-      setError(err instanceof Error ? err.message : "Could not pause Live Desktop.");
+      const next = await controlLiveDesktop(chatId, id, action);
+      if (sessionRef.current.sessionId !== id) return;
+      confirmedPause.current = action === "pause" ? id : null;
+      if (action === "resume") setStalledSession(null);
+      setSession(next);
+    } catch {
+      if (sessionRef.current.sessionId !== id) return;
+      retireLiveSession(id);
+      setSession(IDLE_SNAPSHOT(chatId));
+      setError(t("voice.liveDesktop.controlUnconfirmed"));
+      // A second failure still leaves the lease to expire without renewal.
+      void stopLiveDesktop(chatId, id, "control_unconfirmed").catch(() => undefined);
     } finally {
       suspendingRef.current = false;
       setSuspending(false);
@@ -278,34 +296,34 @@ export function useLiveDesktop(chatId: string | null, opts: UseLiveDesktopOption
   useEffect(() => {
     if (!sessionId || !chatId) return;
     if (session.chatId !== chatId) {
-      retired.current = sessionId;
+      retireLiveSession(sessionId);
       setSession(IDLE_SNAPSHOT(chatId));
       void stopLiveDesktop(session.chatId, sessionId, "chat_changed").catch(() => undefined);
       return;
     }
-    const abort = new AbortController();
-    let sending = false;
     const timer = window.setInterval(() => {
-      if (sending || sessionRef.current.sessionId !== sessionId) return;
-      sending = true;
+      if (heartbeat.current || suspendingRef.current || isRetiredLiveSession(sessionId) || sessionRef.current.sessionId !== sessionId) return;
+      const abort = new AbortController();
+      heartbeat.current = abort;
       void heartbeatLiveDesktop(chatId, sessionId, AbortSignal.any([abort.signal, AbortSignal.timeout(4_000)]))
         .catch(() => {
           if (abort.signal.aborted || sessionRef.current.sessionId !== sessionId) return;
-          retired.current = sessionId;
+          retireLiveSession(sessionId);
           starting.current?.abort();
           setSession(IDLE_SNAPSHOT(chatId));
           void stopLiveDesktop(chatId, sessionId, "owner_disconnected").catch(() => undefined);
         })
-        .finally(() => { sending = false; });
+        .finally(() => { if (heartbeat.current === abort) heartbeat.current = null; });
     }, 3_000);
     return () => {
-      abort.abort();
+      heartbeat.current?.abort();
+      heartbeat.current = null;
       window.clearInterval(timer);
     };
   }, [chatId, session.chatId, sessionId, setSession]);
   const mediaGeneration = session.mediaGeneration;
   const audioStalled = Boolean(sessionId && sessionId === stalledSession);
-  const shouldStreamMic = session.chatId === chatId && liveMediaAllowed(session) &&
+  const shouldStreamMic = !consentOpen && session.chatId === chatId && liveMediaAllowed(session) &&
     !opts.muted && !opts.hasStandardApproval && !suspending && !audioStalled;
 
   useLayoutEffect(() => {
@@ -322,7 +340,7 @@ export function useLiveDesktop(chatId: string | null, opts: UseLiveDesktopOption
       stalled: (reason) => {
         console.warn(`[live-desktop] pausing microphone after sustained audio outage (${reason ?? "unknown"})`);
         setStalledSession(sessionId);
-        void suspendLive(false);
+        void controlLive("pause");
       },
     });
     const guard = new LivePlaybackGuard();
@@ -345,15 +363,17 @@ export function useLiveDesktop(chatId: string | null, opts: UseLiveDesktopOption
       }
     });
     return stopMic;
-  }, [chatId, sessionId, mediaGeneration, micGeneration, shouldStreamMic, opts.hasStandardApproval, ensureAudioContext, interrupt, stopMic, stopPlayback, suspendLive]);
+  }, [chatId, sessionId, mediaGeneration, micGeneration, shouldStreamMic, opts.hasStandardApproval, ensureAudioContext, interrupt, stopMic, stopPlayback, controlLive]);
 
   // Always stop an active Live Desktop session when Voice Mode unmounts.
   useEffect(() => {
     return () => {
+      loadingConsent.current?.abort();
       starting.current?.abort();
       stopPlayback();
       const current = sessionRef.current;
       if (current.sessionId) {
+        retireLiveSession(current.sessionId);
         void stopLiveDesktop(current.chatId, current.sessionId, "voice_closed").catch(() => undefined);
       }
       if (audioCtxRef.current && audioCtxRef.current.state !== "closed") {
@@ -363,31 +383,42 @@ export function useLiveDesktop(chatId: string | null, opts: UseLiveDesktopOption
   }, [stopPlayback]);
 
   const openConsentDialog = useCallback(async () => {
+    // Release ordinary audio in the click itself, before any API request or React effect.
+    onAudioOwnershipChange.current?.(true);
+    loadingConsent.current?.abort();
+    const abort = new AbortController();
+    loadingConsent.current = abort;
     setError(null);
     setConsentOpen(true);
+    setApps([]);
     setLoadingApps(true);
     try {
       const [appsRes, statusRes] = await Promise.all([
-        getLiveDesktopApps(chatId),
-        getLiveDesktopStatus(chatId).catch(() => null),
+        getLiveDesktopApps(chatId, abort.signal),
+        getLiveDesktopStatus(chatId, abort.signal).catch(() => null),
       ]);
+      if (abort.signal.aborted) return;
       setApps(appsRes.apps);
       if (statusRes) setPermissionWarning(statusRes.permissionWarning);
     } catch (err) {
-      setApps([]);
+      if (abort.signal.aborted) return;
       setError(err instanceof Error ? err.message : "Could not list open desktop apps.");
     } finally {
-      setLoadingApps(false);
+      if (loadingConsent.current === abort) {
+        loadingConsent.current = null;
+        setLoadingApps(false);
+      }
     }
   }, [chatId]);
 
   const closeConsentDialog = useCallback(() => {
+    loadingConsent.current?.abort();
     setConsentOpen(false);
     setError(null);
   }, []);
 
   const startLive = useCallback(
-    async (selectedApps: string[], allowDelegation: boolean, shareResults: boolean) => {
+    async (selectedApps: string[], allowDelegation: boolean, shareResults: boolean, allowCommits = false, windowIds?: string[]) => {
       if (starting.current) return;
       const abort = new AbortController();
       starting.current = abort;
@@ -405,6 +436,8 @@ export function useLiveDesktop(chatId: string | null, opts: UseLiveDesktopOption
         const res = await startLiveDesktop(targetChatId, {
           consentConfirmed: true,
           selectedApps,
+          allowCommits,
+          ...(windowIds ? { windowIds } : {}),
           allowDelegation,
           shareResults: allowDelegation && shareResults,
         }, abort.signal);
@@ -425,23 +458,9 @@ export function useLiveDesktop(chatId: string | null, opts: UseLiveDesktopOption
     [chatId, ensureAudioContext, setSession],
   );
 
-  const pauseLive = useCallback(() => suspendLive(false), [suspendLive]);
-  const stopLive = useCallback(() => suspendLive(true), [suspendLive]);
-
-  const resumeLive = useCallback(async () => {
-    const original = sessionRef.current;
-    if (!chatId || original.chatId !== chatId || !original.sessionId) return;
-    setBusy(true);
-    try {
-      const res = await resumeLiveDesktop(chatId, original.sessionId);
-      if (res?.state && sessionRef.current === original) setSession(res.state);
-      if (sessionRef.current.sessionId === original.sessionId) setStalledSession(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not resume Live Desktop.");
-    } finally {
-      setBusy(false);
-    }
-  }, [chatId, setSession]);
+  const pauseLive = useCallback(() => controlLive("pause"), [controlLive]);
+  const stopLive = useCallback(() => controlLive("stop"), [controlLive]);
+  const resumeLive = useCallback(() => controlLive("resume"), [controlLive]);
 
   return {
     available,

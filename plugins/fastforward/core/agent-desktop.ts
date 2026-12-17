@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { MAX_DESKTOP_BATCH_ACTIONS, type DesktopBatchAction, type DesktopBatchResult } from "../../../server/broker/desktop-batch.ts";
 import { parseCommitGateChallenge, type CommitGateChallenge } from "../../../server/broker/desktop-commit-gate.ts";
+import { liveWindowAllowed, validateLiveWindowIds } from "../../../server/broker/gemini-live-protocol.ts";
 import type { DesktopModelConsent } from "../../../server/connectors/health-consent.ts";
 import { recordDesktopStepTiming } from "../../../server/desktop/telemetry.ts";
 import { brandCopy, ownPorts } from "../../../shared/brand.ts";
@@ -76,8 +77,8 @@ export class DesktopCommandError extends Error {
 export const LIVE_PROTECTED_BROWSER =
   "The Unswitch tab is protected. To switch tabs, use desktop_list_windows and desktop_click with another tab's full ref. Do not use keyboard shortcuts.";
 
-/** agent-desktop on Windows sends keys only while the named window holds the focus, so an Unswitch window of the same app cannot receive them. */
-const keysStayInWindow = () => detectHostPlatform() === "win32";
+/** Only Windows Live has the separate selected-window checks for a browser hosting Unswitch. */
+const keysStayInWindow = (live: boolean) => live && detectHostPlatform() === "win32";
 
 // Typed session-isolated wrapper around Vercel's cross-platform `agent-desktop` CLI (v1.2+ / envelope v2.6).
 // Handles binary discovery, permissions self-check, per-chat session lifecycle with visual cursor overlay,
@@ -108,6 +109,8 @@ export interface DesktopSessionState {
 }
 
 export interface DesktopSessionManagerOptions {
+  /** A Live manager cannot start ordinary work even after a Live grant is revoked. */
+  liveOnly?: boolean;
   keepaliveMs?: number;
   runCommand?: typeof runADCommand;
   runBatch?: typeof runDesktopBatch;
@@ -184,7 +187,8 @@ export class DesktopSessionManager {
   /** Per-chat Full Control upfront consent (also survives end() until chat/toggle reset). */
   private fullControlConsent = new Map<string, DesktopModelConsent>();
   /** Per-chat Live Desktop selected-app consent granted via the dedicated Live Desktop consent modal. */
-  private liveDesktopConsent = new Map<string, { sessionId: string; apps: Set<string> }>();
+  private liveDesktopConsent = new Map<string, { sessionId: string; apps: Set<string>; windows?: readonly string[] }>();
+  private readonly liveOnly: boolean;
   private readonly keepaliveMs: number;
   private readonly execCommand: typeof runADCommand;
   private readonly execBatch: typeof runDesktopBatch;
@@ -195,6 +199,7 @@ export class DesktopSessionManager {
   private lastEmittedState: { active: boolean; label: string } = { active: false, label: "" };
 
   constructor(opts: DesktopSessionManagerOptions = {}) {
+    this.liveOnly = opts.liveOnly === true;
     this.keepaliveMs = opts.keepaliveMs ?? DEFAULT_CURSOR_KEEPALIVE_MS;
     this.execCommand = opts.runCommand ?? runADCommand;
     this.execBatch = opts.runBatch ?? runDesktopBatch;
@@ -432,6 +437,7 @@ export class DesktopSessionManager {
     opts: { activityLabel?: string } = {},
   ): Promise<{ binary: string; sessionId?: string }> {
     const liveSessionId = this.liveDesktopConsent.get(chatId)?.sessionId;
+    if (this.liveOnly && !liveSessionId) throw new Error("Live Desktop is no longer active.");
     let existing = this.sessions.get(chatId);
     if (existing && existing.expires <= Date.now()) {
       await this.end(chatId);
@@ -725,7 +731,7 @@ export class DesktopSessionManager {
   /** Title, focus and dialog of one Live window. Null when unknown, so callers never read it as proof. */
   async liveActionState(chatId: string, windowId: string, signal?: AbortSignal): Promise<LiveActionState | null> {
     const entry = this.sessions.get(chatId);
-    if (!entry?.scope || entry.ended || !this.brokerVerifiesTargets || !this.hasLiveDesktopConsent(chatId)) return null;
+    if (!entry?.scope || entry.ended || !this.brokerVerifiesTargets || !this.liveWindowAllowed(chatId, windowId)) return null;
     return readLiveActionState({ scope: entry.scope, windowId }, signal).catch(() => null);
   }
 
@@ -738,17 +744,19 @@ export class DesktopSessionManager {
   ): Promise<WinLiveWindowCapture | null> {
     const entry = this.sessions.get(chatId);
     const scope = entry && !entry.ended ? entry.scope : this.quietLiveScopes.get(chatId)?.scope;
-    if (!scope || !this.brokerVerifiesTargets || !this.hasLiveDesktopConsent(chatId, target.app)) return null;
+    if (!scope || !this.brokerVerifiesTargets || !this.hasLiveDesktopConsent(chatId, target.app) ||
+      !this.liveWindowAllowed(chatId, target.windowId)) return null;
     return captureWinLiveWindow({ scope, ...target, maxSide }, signal);
   }
 
-  async startLiveDesktop(chatId: string, apps: readonly string[], sessionId: string, signal?: AbortSignal): Promise<void> {
+  async startLiveDesktop(chatId: string, apps: readonly string[], sessionId: string, signal?: AbortSignal, windowIds?: readonly string[]): Promise<void> {
     // Never inherit ordinary refs or a broker scope. A failed start leaves no Live grant.
     this.revokeLiveDesktopConsent(chatId);
     this.resetTurnSteps(chatId);
     await this.end(chatId);
     signal?.throwIfAborted();
     if (!sessionId) throw new Error("Missing Live Desktop session.");
+    const windows = validateLiveWindowIds(windowIds);
     if (this.brokerVerifiesTargets) {
       const scope = await beginDesktopScope(chatId, signal, false, sessionId);
       if (signal?.aborted) {
@@ -757,10 +765,10 @@ export class DesktopSessionManager {
       }
       this.quietLiveScopes.set(chatId, { scope, expires: Date.now() + SESSION_LIFETIME_MS });
     }
-    this.grantLiveDesktopConsent(chatId, apps, sessionId);
+    this.grantLiveDesktopConsent(chatId, apps, sessionId, windows);
   }
 
-  private grantLiveDesktopConsent(chatId: string, apps: readonly string[], sessionId: string): void {
+  private grantLiveDesktopConsent(chatId: string, apps: readonly string[], sessionId: string, windows?: readonly string[]): void {
     if (!chatId) return;
     const keys = new Set(apps.map((a) => a.trim().toLowerCase()).filter(Boolean));
     if (keys.size === 0) return;
@@ -768,7 +776,13 @@ export class DesktopSessionManager {
       const oldest = this.liveDesktopConsent.keys().next().value;
       if (oldest !== undefined) this.liveDesktopConsent.delete(oldest);
     }
-    this.liveDesktopConsent.set(chatId, { sessionId, apps: keys });
+    this.liveDesktopConsent.set(chatId, { sessionId, apps: keys, windows });
+  }
+
+  /** Passing no window is permitted only for whole-app sharing. */
+  liveWindowAllowed(chatId: string, windowId?: string): boolean {
+    const grant = this.liveDesktopConsent.get(chatId);
+    return Boolean(grant && liveWindowAllowed(grant.windows, windowId));
   }
 
   hasLiveDesktopConsent(chatId: string, app?: string): boolean {
@@ -803,6 +817,7 @@ export class DesktopSessionManager {
     work: (run: (args: string[]) => Promise<ADResult>) => Promise<T>,
   ): Promise<T> {
     const chatId = opts.chatId;
+    if (chatId && this.liveOnly && !this.hasLiveDesktopConsent(chatId)) throw new Error("Live Desktop is no longer active.");
     if (chatId && (this.starting.has(chatId) || this.quietInventory.has(chatId))) {
       throw new Error("Desktop inventory is busy.");
     }
@@ -877,7 +892,14 @@ export class DesktopSessionManager {
       if (needsOwners && apps?.ok && res?.ok) {
         all = parseWindowList(res.data, opts.policy, bundleIdsByPid(apps.data), { allowNonMacFallback });
       }
-      return { usable: all.filter(isUsableWindow), running: this.runningApps(apps, opts.policy) };
+      const usable = all.filter(isUsableWindow);
+      const chatId = opts.chatId;
+      return {
+        usable: chatId && this.hasLiveDesktopConsent(chatId)
+          ? usable.filter(win => this.liveWindowAllowed(chatId, win.id))
+          : usable,
+        running: this.runningApps(apps, opts.policy),
+      };
     });
   }
 
@@ -957,7 +979,7 @@ export class DesktopSessionManager {
     // results independently, including protected browser hints returned by the broker.
     const selected = opts.liveSelectedApps && new Set(opts.liveSelectedApps.map((app) => app.trim().toLowerCase()));
     const inScope = (app: string) => !selected || (selected.has(app.trim().toLowerCase()) && this.hasLiveDesktopConsent(chatId, app));
-    if (selected) all = all.filter((win) => win.app && inScope(win.app));
+    if (selected) all = all.filter((win) => win.app && inScope(win.app) && this.liveWindowAllowed(chatId, win.id));
     const usable = all.filter(isUsableWindow);
     const brokerSelfApps = Array.isArray((res.data as { self_apps?: unknown } | undefined)?.self_apps)
       ? ((res.data as { self_apps: unknown[] }).self_apps).filter((a): a is string => typeof a === "string" && a.trim().length > 0)
@@ -1107,7 +1129,8 @@ export class DesktopSessionManager {
     }
     if (isUnswitchWindowTitle(target.windowTitle, policy.ownPorts)) return fail(OWN_WINDOW_REASON);
     if (entry && (entry.selfApps.has(normalizeAppName(target.app)) || entry.protectedBrowserApps.has(normalizeAppName(target.app)))) {
-      if (req.press && (target.selfTabActive || !keysStayInWindow())) return fail(this.hasLiveDesktopConsent(chatId, target.app) && isBrowserApp(target.app, target.bundleId)
+      const live = this.hasLiveDesktopConsent(chatId, target.app);
+      if (req.press && (target.selfTabActive || !keysStayInWindow(live))) return fail(live && isBrowserApp(target.app, target.bundleId)
         ? LIVE_PROTECTED_BROWSER
         : `Keyboard input is blocked while this app shows an ${brandCopy().name} window.`);
       if (!target.windowId) {
@@ -1119,6 +1142,9 @@ export class DesktopSessionManager {
       const matching = [...(entry?.windows.values() ?? [])].filter(w => normalizeAppName(w.app) === normalizeAppName(target.app));
       if (matching.length !== 1) return fail("Choose a listed window for this keyboard action.", true);
       target = matching[0];
+    }
+    if (this.hasLiveDesktopConsent(chatId) && !this.liveWindowAllowed(chatId, target.windowId)) {
+      return fail("Choose a shared window_id from desktop_list_windows.");
     }
     return { ok: true, target, implicit };
   }
@@ -1166,7 +1192,7 @@ export class DesktopSessionManager {
     }
     const hasSelfApp = selfApps.some((app) => normalizeAppName(app) === key);
 
-    const keysCouldReachUnswitch = keysStayInWindow()
+    const keysCouldReachUnswitch = keysStayInWindow(this.hasLiveDesktopConsent(chatId, target.app))
       ? all.some(w => w.id === target.windowId && (w.self || w.selfTabActive))
       : hasSelfApp || entry?.protectedBrowserApps.has(key) || all.some(w => w.self && (normalizeAppName(w.app) === key || (target.bundleId && w.bundleId === target.bundleId)));
     if (opts.press && keysCouldReachUnswitch) throw new Error(`Keyboard input is blocked while this app shows an ${brandCopy().name} window.`);
@@ -1451,6 +1477,7 @@ export class DesktopSessionManager {
           first.detailKind === "secure_field" ||
           first.detailKind === "focus_unreadable";
         const isCommitRefusal =
+          first.errorCode === "LIVE_COMMIT_BLOCKED" ||
           first.errorCode === "COMMIT_CONFIRMATION_REQUIRED" ||
           first.errorCode === "COMMIT_DENIED" ||
           first.errorCode === "BLOCKED_ACTION";

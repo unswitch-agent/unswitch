@@ -8,6 +8,7 @@ import { notifyPluginsChatDeleted } from "../core/plugins.ts";
 import { knownModel } from "../core/providers.ts";
 import { redirectRun, reserveDecision, retry, sendMessage, stopRun } from "../engine/run.ts";
 import { liveDesktopController } from "../desktop/live-stream.ts";
+import { liveChatReserved } from "../desktop/live-eligibility.ts";
 import { setVoiceDesktopHold } from "../desktop/voice-hold.ts";
 import { deleteArchivedChat } from "../engine/context-archive.ts";
 import { forgetTodayChat } from "../today/store.ts";
@@ -182,6 +183,8 @@ chatRoutes.post("/chats/:id/voice-hold", async (c) => {
   const id = c.req.param("id");
   const state = user(uid);
   if (!findChat(state, id)) return c.json({ error: "That chat no longer exists." }, 404);
+  // Live holds use the owner-bound session and media generation on /live-desktop/hold.
+  if (liveChatReserved(id)) return c.json({ error: "Use Live Desktop controls while this session is active." }, 409);
   const res = await setVoiceDesktopHold(id, raw.held, { cancelActive: raw.cancelActive === true });
   return c.json({ ok: true, held: res.held });
 });

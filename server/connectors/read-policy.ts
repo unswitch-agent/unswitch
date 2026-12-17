@@ -107,14 +107,15 @@ export function planAccountReads(reads: AccountRead[], connections: Connection[]
         : t("connector.read.onceScope");
     const title = t(duration === "chat" ? "connector.read.allowChat" : "connector.read.allowOnce", { app: conn.name });
     const files = group.flatMap(read => read.files ?? []);
-    const fileTitle = t("connector.read.files", { count: files.length, app: conn.name });
+    const savesCopy = group.some(read => read.savesCopy);
+    const fileTitle = t(savesCopy ? "connector.read.downloadFiles" : "connector.read.files", { count: files.length, app: conn.name });
     reviews.push({ outcome: "ask", accountConsent, chatGrant: held ? undefined : chatGrant, chatGrantRevision: chat.readGrantRevisions?.[key] ?? 0, request: {
       app: first.app, kind: "read", account: showInvisible(storage ? first.label : accountScopeLabel(first.label, first.providerScope)!), readDuration: duration, title: files.length ? fileTitle : title,
       ...(staged ? { temporaryStorage: true } : {}),
       ...(!accountConsent ? { noAlways: true, oneTimeReason: "unverified-scope" as const } : {}),
       fields: [
         ...files.map(file => ({ label: t("connector.read.file"), value: showInvisible(file.name) + (file.bytes === undefined ? "" : " · " + formatBytes(file.bytes)), source: "server" as const })),
-        ...(staged ? [{ label: t("connector.read.temporaryCopy"), value: t("connector.read.staged") }] : []),
+        ...(staged ? [{ label: t("connector.read.temporaryCopy"), value: t(savesCopy ? "connector.read.stagedDownload" : "connector.read.staged") }] : []),
         ...(askRead ? [{ label: t("connector.read.permission"), value: scope }] : []),
         ...(askStorage && askRead ? [{ label: t("connector.read.storage"), value: t("connector.read.onceStorage") }] : []),
       ],

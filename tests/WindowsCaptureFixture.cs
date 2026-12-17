@@ -34,6 +34,8 @@ internal static class WindowsCaptureFixture
         form.BackColor = Color.White;
         openField = Field("open-field", 20, 20, Open, false);
         form.Controls.Add(openField);
+        otherField = Field("other-field", 320, 210, Open, false);
+        form.Controls.Add(otherField);
         TextBox secret = Field("secret-field", 20, 80, Secret, true);
         form.Controls.Add(secret);
         Panel group = new Panel { Left = 320, Top = 60, Width = 300, Height = 120, BackColor = Color.White };
@@ -75,6 +77,7 @@ internal static class WindowsCaptureFixture
     }
 
     private static TextBox openField;
+    private static TextBox otherField;
     private static System.Windows.Forms.Timer jitter;
     private static FixtureForm cover;
 
@@ -86,6 +89,8 @@ internal static class WindowsCaptureFixture
         else if (command == "title") form.Text = "Live capture fixture";
         else if (command == "front") form.TopMost = true;
         else if (command == "focus-secret") form.ActiveControl = secret;
+        else if (command == "focus-other") form.ActiveControl = otherField;
+        else if (command == "read-other") Console.Out.WriteLine("text " + otherField.Text);
         else if (command == "focus-open")
         {
             form.ActiveControl = openField;

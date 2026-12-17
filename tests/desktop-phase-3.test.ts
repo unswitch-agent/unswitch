@@ -202,7 +202,7 @@ async function setupAuthority(opts: {
     },
     opts.liveScope,
   );
-  const scope = await authority.begin("chat_p3_test", new AbortController().signal, false);
+  const scope = await authority.begin("chat_p3_test", new AbortController().signal, false, opts.liveScope?.("chat_p3_test")?.sessionId);
   return { dir, host, authority, scope, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
@@ -317,22 +317,23 @@ test("Live Desktop requires Full control and never inherits authority across ses
       const batch = await env.authority.runBatch({ scope: env.scope, windowId: "4201", app: "Microsoft Excel", actions: [step, step] }, signal);
       assert.equal(batch.stoppedReason, "completed");
     }
-    const renewed = await env.authority.begin("chat_p3_test", signal);
+    await assert.rejects(env.authority.begin("chat_p3_test", signal), "a chat ID cannot authorize a Live scope");
+    const renewed = await env.authority.begin("chat_p3_test", signal, false, live.sessionId);
     await prepare(renewed, ["press", "tab", "--window-id", "4201"]);
     assert.deepEqual(prompts, []);
 
     live = { sessionId: "fixture_twice", selectedApps: ["Microsoft Excel"], paused: false };
     await assert.rejects(prepare(renewed, ["press", "tab", "--window-id", "4201"]), "access never carries over to a new session");
-    const next = await env.authority.begin("chat_p3_test", signal);
+    const next = await env.authority.begin("chat_p3_test", signal, false, live.sessionId);
     assert.equal(prompts.length, 0, "the owner already consented before starting Live");
     live = { ...live, paused: true };
-    await assert.rejects(env.authority.begin("chat_p3_test", signal));
+    await assert.rejects(env.authority.begin("chat_p3_test", signal, false, live.sessionId));
     assert.equal(prompts.length, 0, "a paused session is refused, not asked about");
     live = { ...live, paused: false };
     await env.host.setCapabilities({ fullControl: false });
     assert.equal(env.host.desktopPolicy.liveStreaming, false);
     await assert.rejects(prepare(next, ["press", "tab", "--window-id", "4201"]));
-    await assert.rejects(env.authority.begin("chat_p3_test", signal));
+    await assert.rejects(env.authority.begin("chat_p3_test", signal, false, live.sessionId));
     await assert.rejects(env.host.setCapabilities({ liveStreaming: true }), /Full control/);
     await env.host.setCapabilities({ fullControl: true });
     assert.equal(env.host.desktopPolicy.liveStreaming, false, "changing back requires a fresh opt-in");
@@ -392,7 +393,7 @@ test("Live Desktop reports a window's state only for a selected, unblocked windo
 });
 
 test("Live Desktop broker validates selected apps, batch shape and navigation keys before any input", async () => {
-  const live = { sessionId: "fixture_session", selectedApps: ["Microsoft Excel"], paused: false };
+  const live = { sessionId: "fixture_session", selectedApps: ["Microsoft Excel"], paused: false, allowCommits: true };
   const base = makeFakeHelper();
   let inspectOverride: CommitElementInspection | undefined;
   const helper = makeFakeHelper({
@@ -420,8 +421,15 @@ test("Live Desktop broker validates selected apps, batch shape and navigation ke
     await assert.rejects(env.authority.runBatch({ scope: env.scope, windowId: "4201", actions: [click, click] }, signal));
     assert.equal(helper.calls.length, 0);
 
+    // macOS may report an empty hit as a canvas. It must not count as a verified grid cell.
+    for (const role of ["", "AXUnknown", "AXButton"]) {
+      inspectOverride = { ok: true, role, label: "", isCanvasLike: true };
+      assert.equal((await run([click])).completed.length, 0);
+      assert.equal((await run([{ action: "drag", x: 0.2, y: 0.2, to_x: 0.6, to_y: 0.5 }])).completed.length, 0);
+    }
+    assert.equal(helper.calls.some(({ op }) => op === "mouseClick" || op === "drag"), false);
     // Excel multi-cell selection: 1..25 actions including Cmd+click and drag on canvas grid cells.
-    inspectOverride = { ok: true, role: "", isCanvasLike: true, isSecure: false, pid: 5510, windowTitle: "Budget.xlsx" };
+    inspectOverride = { ok: true, role: "AXCell", label: "", isCanvasLike: true, isSecure: false, pid: 5510, windowTitle: "Budget.xlsx" };
     const single = await run([click]);
     assert.equal(single.stoppedReason, "completed");
     const multi = await run([click, ...Array.from({ length: 24 }, () => cmdClick)]);
@@ -450,19 +458,21 @@ test("Live Desktop broker validates selected apps, batch shape and navigation ke
       agentDesktopHome: env.dir, tmpDir: env.dir,
       env: { PATH: "/usr/bin:/bin", HOME: env.dir, TMPDIR: env.dir, AGENT_DESKTOP_HOME: env.dir },
     }, signal);
-    inspectOverride = { ok: true, role: "", isCanvasLike: true, isSecure: false, pid: 5510, windowTitle: "Budget.xlsx" };
+    inspectOverride = { ok: true, role: "AXCell", label: "", isCanvasLike: true, isSecure: false, pid: 5510, windowTitle: "Budget.xlsx" };
     const okDrag = await singleDrag();
     try {
       assert.match(okDrag.immediateResult ?? "", /"ok":true/);
     } finally {
       okDrag.finish();
     }
-    inspectOverride = { ok: true, role: "AXTextField", isSecure: true, pid: 5510, windowTitle: "Budget.xlsx" };
-    const blockedDrag = await singleDrag();
-    try {
-      assert.match(blockedDrag.immediateResult ?? "", /BLOCKED_ACTION/);
-    } finally {
-      blockedDrag.finish();
+    for (const control of [{ role: "AXTextField", isSecure: true }, { role: "AXButton", label: "" }, { role: "", isCanvasLike: true }]) {
+      inspectOverride = { ok: true, ...control };
+      const blockedDrag = await singleDrag();
+      try {
+        assert.match(blockedDrag.immediateResult ?? "", /BLOCKED_ACTION/);
+      } finally {
+        blockedDrag.finish();
+      }
     }
   } finally {
     env.cleanup();

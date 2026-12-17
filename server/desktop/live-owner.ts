@@ -40,6 +40,9 @@ export interface LiveChatSession {
   owner?: LiveOwner;
   chatId: string;
   sessionId: string;
+  windowIds?: readonly string[];
+  inactivityTimer?: NodeJS.Timeout;
+  inactivityPaused?: boolean;
   selectedApps: string[];
   selectedAppsLower: Set<string>;
   allowDelegation: boolean;

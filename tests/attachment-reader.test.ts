@@ -36,9 +36,9 @@ function setup() {
   ] });
   return conn;
 }
-function signedLink() {
+function signedLink(path = "/fixture/gmail/GMAIL_GET_ATTACHMENT/response/attachment.txt") {
   const date = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
-  return stagingOrigin + "/fixture/gmail/GMAIL_GET_ATTACHMENT/response/attachment.txt?" + new URLSearchParams({
+  return stagingOrigin + path + "?" + new URLSearchParams({
     "X-Amz-Algorithm": "AWS4-HMAC-SHA256", "X-Amz-Date": date, "X-Amz-Expires": "900",
     "X-Amz-Credential": "fixture/" + date.slice(0, 8) + "/auto/s3/aws4_request",
     "X-Amz-Signature": "a".repeat(64), "X-Amz-SignedHeaders": "host",
@@ -103,13 +103,79 @@ it("fetches only the signed output of the confirmed download, never follows redi
   }
   assert.equal(sends, 1);
   url = link;
-  for (const send of [async () => Response.redirect("https://example.test"), async () => new Response("tiny"),
+  for (const send of [async () => Response.redirect("https://example.test"), async () => new Response(""),
     async () => new Response("hello", { headers: { "content-length": "30000000" } }), async () => { throw new Error(link); }]) {
     await assert.rejects(downloadListedFile({ ...deps, send }, params, signal), e => e instanceof Error && !e.message.includes("X-Amz-"));
   }
+  // Gmail payload.parts[].body.size can reflect MIME/base64 size larger than decoded bytes.
+  const mimeLarger = await downloadListedFile({ ...deps, send: async () => new Response("ok") }, params, signal);
+  assert.equal(Buffer.from(mimeLarger, "base64").toString(), "ok");
+  // Google Drive file.size is exact and rejects truncated bodies.
+  const driveLink = link.replace("gmail/GMAIL_GET_ATTACHMENT", "googledrive/GOOGLEDRIVE_DOWNLOAD_FILE");
+  registry.observe(fileRoute("ca_drive_primary", "account"), { slug: "GOOGLEDRIVE_LIST_FILES", account: "ca_drive_primary", args: {} }, {
+    files: [{ id, name: "Notes.txt", mimeType: "text/plain", size: "5" }],
+  });
+  await assert.rejects(downloadListedFile({
+    files: registry,
+    call: async () => ({ structured: response("GOOGLEDRIVE_DOWNLOAD_FILE", { downloaded_file_content: { s3url: driveLink } }) }),
+    send: async () => new Response("tiny"),
+  }, { account: "ca_drive_primary", app: "google-drive", selector: "account", id, name: "Notes.txt", mime: "text/plain", bytes: 5 }, signal), /could not verify/i);
   const failed = { ...deps, call: async () => ({ structured: { ...response("GMAIL_GET_ATTACHMENT", { file: { s3url: link } }), successful: false } }) };
   await assert.rejects(downloadListedFile(failed, params, signal));
   assert.equal(sends, 1);
+});
+
+it("preserves signed Gmail keys across storage layouts and checks decoded bytes before fetching", async () => {
+  const registry = new ListedFiles();
+  registry.observe(fileRoute(account, "account"), lookup, metadata);
+  const sent: string[] = [];
+  const download = (link: string, slug = "GMAIL_GET_ATTACHMENT") => downloadListedFile({
+    files: registry,
+    call: async () => ({ structured: response(slug, { file: { s3url: link } }) }),
+    send: async target => {
+      sent.push(String(target));
+      return new Response("hello");
+    },
+  }, params, AbortSignal.timeout(3000));
+
+  // The key starts after the leading slash. Escapes are part of the signature.
+  const maxKey = "/files/" + "%C3%A9".repeat(509);
+  const valid = [
+    "/org/project/GMAIL/gmail_get_attachment/exec_001/attachment.txt",
+    "/files/" + "folder/".repeat(17) + "report%20%231.txt",
+    "/files/" + "x".repeat(300) + "/gmail_report.txt",
+    "/files/fixture/Zoom",
+    "/files/fixture/GMAIL_FETCH_EMAILS",
+    maxKey,
+  ].map(signedLink);
+  for (const link of valid) assert.equal(await download(link), "aGVsbG8=");
+  assert.deepEqual(sent, valid);
+
+  for (const [key, reason] of [
+    [maxKey + "x", "length"],
+    ["/files//attachment.txt", "segment"],
+    ["/files/fixture/", "segment"],
+    ["/files/bad%ZZ", "encoding"],
+    ["/files/%C3", "encoding"],
+    ["/files/a%00b", "encoding"],
+    ["/files/a%09b", "encoding"],
+    ["/files/a%5Cb", "encoding"],
+    ["/files/a%2fb", "encoding"],
+    ["/files/%6Futlook/GMAIL_GET_ATTACHMENT/attachment.txt", "toolkit"],
+    ["/files/one_drive/attachment.txt", "toolkit"],
+    ["/files/gmail/GMAIL_%46ETCH_EMAILS/attachment.txt", "operation"],
+    ["/files/gmail/OUTLOOK_DOWNLOAD_OUTLOOK_ATTACHMENT/attachment.txt", "operation"],
+  ] as const) {
+    await assert.rejects(download(signedLink(key)), (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.ok(error.message.includes(`(link-path-${reason})`), error.message);
+      assert.doesNotMatch(error.message, /files|attachment\.txt|cloudflarestorage|x-amz/i);
+      return true;
+    });
+  }
+  await assert.rejects(download(signedLink("/files/%2e%2e/attachment.txt")), /link-canonical/);
+  await assert.rejects(download(valid[0], "GMAIL_FETCH_EMAILS"), /batch-unconfirmed/);
+  assert.deepEqual(sent, valid);
 });
 
 it("combines mailbox and file review while keeping temporary storage opt-in, revocable and enrollment-bound", async () => {
@@ -271,4 +337,294 @@ it("wipes temporary buffers on partial failure and cancellation", async () => {
   const abort = new AbortController();
   await assert.rejects(readTemporaryFiles([info], async () => { abort.abort(); return cancelled; }, {}, abort.signal));
   assert.ok(cancelled.every(v => !v));
+});
+
+it("downloads a Gmail PDF attachment under Temporary downloads permission and uploads it to a Google Drive folder", async t => {
+  const { createHash } = await import("node:crypto");
+  const { BrokerComposio } = await import("../server/broker/composio.ts");
+  const { readChatFile, removeChatFile } = await import("../server/store/chat-files.ts");
+  resetUser(LOCAL_USER);
+  const state = user(LOCAL_USER);
+  const gmailConn = state.connections.find(c => c.app === "gmail")!;
+  const driveConn = state.connections.find(c => c.app === "google-drive")!;
+  const driveAccount = "ca_drive_primary";
+  const folderId = "folder_fixture_invoices";
+  Object.assign(gmailConn, {
+    state: "ready", access: "ask", readPolicy: "allow", live: true,
+    accounts: [{ id: "work-mail", composioId: account, status: "active", label: "Work Mail", connectedAt: 12 }],
+    attachmentStorage: [{ accountId: account, connectedAt: 12, policy: "allow" }],
+  });
+  Object.assign(driveConn, {
+    state: "ready", access: "write", readPolicy: "allow", disclosurePolicy: "trust", live: true,
+    accounts: [{ id: "work-drive", composioId: driveAccount, status: "active", label: "Work Drive", connectedAt: 24 }],
+  });
+  const pdfBytes = Buffer.from("%PDF-1.4\nfixture invoice bytes\n%%EOF");
+  const pdfMeta = {
+    messageId: message,
+    payload: {
+      parts: [{ filename: "PO_00001_fixture.pdf", mimeType: "application/pdf", body: { attachmentId: id, size: pdfBytes.length } }],
+    },
+    // Attachment list omits size; ListedFiles must retain the exact byte count from payload.parts.
+    attachmentList: [{ attachmentId: id, filename: "PO_00001_fixture.pdf", mimeType: "application/pdf" }],
+  };
+  const uploadedPayloads: Record<string, unknown>[] = [];
+  const uploadedChunks: Buffer[] = [];
+  const provider = async (name: string, args: Record<string, unknown>) => {
+    if (name === "COMPOSIO_SEARCH_TOOLS") return { text: "", structured: { data: { session: { id: "drive_session" } } } };
+    if (name === "COMPOSIO_REMOTE_WORKBENCH") {
+      const code = String(args.code_to_execute);
+      const chunk = /b64decode\("([^"]*)"/.exec(code);
+      if (chunk) uploadedChunks.push(Buffer.from(chunk[1], "base64"));
+      const marker = /USW_[0-9a-f]{32}=/.exec(code);
+      return { text: marker ? marker[0] + "drive-s3-key=END" : "", structured: { successful: true } };
+    }
+    const [step] = args.tools as { tool_slug: string; arguments: Record<string, unknown> }[];
+    if (step.tool_slug === "GMAIL_FETCH_EMAILS") {
+      return { text: "", structured: response(step.tool_slug, { messages: [{ messageId: message, subject: "Invoice" }] }) };
+    }
+    if (step.tool_slug === "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID") {
+      return { text: "", structured: response(step.tool_slug, pdfMeta) };
+    }
+    if (step.tool_slug === "GOOGLEDRIVE_FIND_FOLDER") {
+      return { text: "", structured: response(step.tool_slug, { folders: [{ id: folderId, name: "Invoices" }] }) };
+    }
+    uploadedPayloads.push(args);
+    return { text: "Uploaded to Google Drive", structured: response("GOOGLEDRIVE_UPLOAD_FILE", { id: "drive_file_0001", name: "PO_00001_fixture.pdf" }) };
+  };
+  t.mock.method(BrokerComposio.prototype as unknown as { callProvider: typeof provider }, "callProvider", provider);
+  const broker = startTestBroker();
+  t.after(() => broker.close());
+  const origCall = broker.client.call.bind(broker.client);
+  let readCalls = 0;
+  t.mock.method(broker.client, "call", async (method: string, payload?: Record<string, unknown>, opts?: { signal?: AbortSignal }) => {
+    if (method === "composio.readAttachment") {
+      readCalls++;
+      const req = payload ?? {};
+      assert.equal(req.app, "gmail");
+      assert.equal(req.account, account);
+      assert.equal(req.message, message);
+      assert.equal(req.id, id);
+      assert.equal(req.bytes, pdfBytes.length);
+      return pdfBytes.toString("base64");
+    }
+    return origCall(method, payload, opts);
+  });
+
+  const record = chat();
+  state.chats.push(record);
+  const offered = [
+    { name: batch, inputSchema: { type: "object", properties: { tools: { items: { properties: { account: { type: "string" } } } } } } },
+    { name: "COMPOSIO_SEARCH_TOOLS", inputSchema: { type: "object" } },
+    { name: "COMPOSIO_REMOTE_WORKBENCH", inputSchema: { type: "object" } },
+  ];
+  const tools = composioSpecs(LOCAL_USER, offered, provider);
+  const run = new RunSession(LOCAL_USER, record, { id: "test", name: "Test", provider: "test" }, tools);
+  t.after(() => {
+    run.stop();
+    for (const a of state.artifacts) {
+      if (a.file) removeChatFile(a.id);
+    }
+  });
+
+  // 1. List Gmail inbox, read full message metadata, & find Drive destination folder.
+  const inbox = await run.callTool("inbox", batch, {
+    tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", arguments: { query: "is:unread" } }],
+  }, AbortSignal.timeout(2000));
+  assert.equal(inbox.isError, false, inbox.text);
+  const mailRead = await run.callTool("mail", batch, {
+    tools: [{ tool_slug: "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", arguments: { message_id: message, format: "full" } }],
+  }, AbortSignal.timeout(2000));
+  assert.equal(mailRead.isError, false, mailRead.text);
+  const folderRead = await run.callTool("folder", batch, {
+    tools: [{ tool_slug: "GOOGLEDRIVE_FIND_FOLDER", arguments: { name_exact: "Invoices" } }],
+  }, AbortSignal.timeout(2000));
+  assert.equal(folderRead.isError, false, folderRead.text);
+
+  // 2. Download raw PDF attachment: Temporary downloads = Allow + Reads = Allow -> no approval prompt!
+  const downloaded = await run.callTool("dl", "gmail_download_attachment", { message_id: message, attachment_id: id }, AbortSignal.timeout(2000));
+  assert.equal(downloaded.isError, false, downloaded.text);
+  assert.equal(readCalls, 1);
+  assert.equal(run.current.parts?.filter(p => p.type === "approval").length ?? 0, 0);
+  const savedArtifact = state.artifacts[0];
+  assert.ok(savedArtifact?.file);
+  assert.equal(savedArtifact.file.source, "connector");
+  assert.match(downloaded.text, new RegExp(savedArtifact.id));
+  assert.deepEqual(readChatFile(savedArtifact.id), pdfBytes);
+
+  // 3. Upload downloaded PDF to Google Drive folder via one-time review (supports voice Yes too).
+  const uploadPending = run.callTool("up", "google_drive_upload_chat_file", {
+    file_id: savedArtifact.id,
+    folder_id: folderId,
+  }, AbortSignal.timeout(3000));
+  await setImmediate();
+  const card = run.current.parts?.find((p): p is ApprovalPart => p.type === "approval" && p.status === "pending");
+  assert.ok(card);
+  assert.equal(card.kind, "write");
+  assert.equal(card.canAlways, false);
+  assert.equal(card.oneTimeReason, "one-time-upload");
+  assert.match(JSON.stringify(card.fields), /Invoices \(folder_fixture_invoices\)/);
+  assert.match(card.details!, /Downloaded from connected app/);
+  assert.ok(card.details!.includes(createHash("sha256").update(pdfBytes).digest("hex")));
+  assert.equal(run.decide({ partId: card.id, decision: "approve", via: "voice" }), true);
+  const uploaded = await uploadPending;
+  assert.equal(uploaded.isError, false, uploaded.text);
+  assert.deepEqual(Buffer.concat(uploadedChunks), pdfBytes);
+  assert.deepEqual(uploadedPayloads, [{
+    session_id: "drive_session",
+    sync_response_to_workbench: false,
+    tools: [{
+      tool_slug: "GOOGLEDRIVE_UPLOAD_FILE",
+      account: driveAccount,
+      arguments: {
+        folder_to_upload_to: folderId,
+        file_to_upload: { name: "PO_00001_fixture.pdf", mimetype: "application/pdf", s3key: "drive-s3-key" },
+      },
+    }],
+  }]);
+
+  // 4. Temporary downloads = Ask prompts with download copy; Block refuses cleanly.
+  gmailConn.attachmentStorage = [];
+  const askDownload = run.callTool("dl-ask", "gmail_download_attachment", { message_id: message, attachment_id: id }, AbortSignal.timeout(2000));
+  await setImmediate();
+  const dlCard = run.current.parts?.find((p): p is ApprovalPart => p.type === "approval" && p.status === "pending");
+  assert.ok(dlCard?.temporaryStorage);
+  assert.match(dlCard.title, /Download 1 file from Gmail/);
+  assert.match(JSON.stringify(dlCard.fields), /encrypted copy in this chat/);
+  assert.equal(run.decide({ partId: dlCard.id, decision: "deny" }), true);
+  assert.equal((await askDownload).isError, true);
+
+  gmailConn.attachmentStorage = [{ accountId: account, connectedAt: 12, policy: "block" }];
+  assert.equal((await run.callTool("dl-block", "gmail_download_attachment", { message_id: message, attachment_id: id })).isError, true);
+  assert.equal(readCalls, 1);
+
+  // 5. Cross-run replay of attachment download is rejected.
+  gmailConn.attachmentStorage = [{ accountId: account, connectedAt: 12, policy: "allow" }];
+  const other = new RunSession(LOCAL_USER, record, { id: "test", name: "Test", provider: "test" }, tools);
+  t.after(() => other.stop());
+  assert.equal((await other.callTool("replay", "gmail_download_attachment", { message_id: message, attachment_id: id })).isError, true);
+  assert.equal(readCalls, 1);
+});
+
+it("exposes and runs attachment downloads for Composio toolkit handles (gmail_*, outlook_*, googledrive_*) while rejecting invalid handles", async t => {
+  const { isVerifiedStorageAccountId, verifiedStorageAccount } = await import("../shared/attachment-storage.ts");
+  const { readChatFile, removeChatFile } = await import("../server/store/chat-files.ts");
+
+  // Positive and negative storage account ID checks.
+  assert.equal(verifiedStorageAccount("gmail_work-handle", 12, "gmail"), true);
+  assert.equal(verifiedStorageAccount("outlook_work-handle", 12, "outlook"), true);
+  assert.equal(verifiedStorageAccount("googledrive_work-handle", 12, "google-drive"), true);
+  assert.equal(verifiedStorageAccount("ca_gmail_primary", 12, "gmail"), true);
+  assert.equal(verifiedStorageAccount("googledrive_work-handle", 12, "gmail"), false);
+  assert.equal(verifiedStorageAccount("gmail_work-handle", 12, "google-drive"), false);
+  assert.equal(verifiedStorageAccount("GMAIL_GET_ATTACHMENT", 12, "gmail"), false);
+  assert.equal(verifiedStorageAccount("default:gmail", 12, "gmail"), false);
+  assert.equal(verifiedStorageAccount("acct:alice@example.test", 12, "gmail"), false);
+  assert.equal(verifiedStorageAccount("gmail_", 12, "gmail"), false);
+  assert.equal(verifiedStorageAccount(" gmail_work-handle ", 12, "gmail"), false);
+  assert.equal(isVerifiedStorageAccountId("gmail_work-handle", "outlook"), false);
+
+  resetUser(LOCAL_USER);
+  const state = user(LOCAL_USER);
+  const gmailHandle = "gmail_work-handle";
+  const driveHandle = "googledrive_work-handle";
+  const gmailConn = state.connections.find(c => c.app === "gmail")!;
+  const driveConn = state.connections.find(c => c.app === "google-drive")!;
+  Object.assign(gmailConn, {
+    state: "ready", access: "ask", readPolicy: "allow", live: true,
+    accounts: [{ id: gmailHandle, composioId: gmailHandle, status: "active", label: "work@example.test", connectedAt: 12 }],
+  });
+  Object.assign(driveConn, {
+    state: "ready", access: "write", readPolicy: "allow", live: true,
+    accounts: [{ id: driveHandle, composioId: driveHandle, status: "active", label: "work@example.test", connectedAt: 24 }],
+  });
+
+  // Connections route accepts attachmentStorage updates for toolkit-scoped handles.
+  const patchRes = await connectionRoutes.request("/connections/gmail", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ attachmentStorageDecision: { accountId: gmailHandle, connectedAt: 12, policy: "allow" } }),
+  });
+  assert.equal(patchRes.status, 200);
+  assert.deepEqual(gmailConn.attachmentStorage, [{ accountId: gmailHandle, connectedAt: 12, policy: "allow" }]);
+
+  const pdfBytes = Buffer.from("%PDF-1.4\nhandle fixture\n%%EOF");
+  const encodedMimeSize = Math.ceil(pdfBytes.length * 1.37);
+  const responseDataMeta = {
+    response_data: {
+      id: message,
+      attachmentList: [{ attachmentId: id, filename: "Invoice.pdf", mimeType: "application/pdf", size: encodedMimeSize }],
+    },
+  };
+  const registry = new ListedFiles();
+  const link = signedLink();
+  const broker = startTestBroker();
+  t.after(() => broker.close());
+  t.mock.method(broker.client, "call", async (method: string, payload: Record<string, unknown>) => {
+    assert.equal(method, "composio.readAttachment");
+    return downloadListedFile({
+      files: registry,
+      call: async (slug, args) => {
+        assert.equal(slug, batch);
+        assert.deepEqual(args.tools, [{
+          tool_slug: "GMAIL_GET_ATTACHMENT",
+          account: gmailHandle,
+          arguments: { user_id: "me", message_id: message, attachment_id: id, file_name: "attachment.pdf" },
+        }]);
+        return { structured: response("GMAIL_GET_ATTACHMENT", { file: { s3url: link } }) };
+      },
+      send: async target => {
+        assert.equal(String(target), link);
+        return new Response(pdfBytes);
+      },
+    }, payload, AbortSignal.timeout(2000));
+  });
+
+  // Broker rejects cross-app handle or tool-slug spoofing.
+  await assert.rejects(
+    downloadListedFile({
+      files: registry,
+      call: async () => assert.fail("must not call provider"),
+      send: async () => assert.fail("must not fetch"),
+    }, { ...params, account: driveHandle, app: "gmail" }, AbortSignal.timeout(1000)),
+    /could not verify/i,
+  );
+
+  const offered = [
+    { name: batch, inputSchema: { type: "object", properties: { tools: { items: { properties: { account: { type: "string" } } } } } } },
+    { name: "COMPOSIO_SEARCH_TOOLS", inputSchema: { type: "object" } },
+    { name: "COMPOSIO_REMOTE_WORKBENCH", inputSchema: { type: "object" } },
+  ];
+  const tools = composioSpecs(LOCAL_USER, offered, async (_name, args) => {
+    const [step] = args.tools as { tool_slug: string; arguments: Record<string, unknown> }[];
+    if (step.tool_slug === "GMAIL_FETCH_EMAILS") {
+      return { text: "", structured: response(step.tool_slug, { messages: [{ messageId: message }] }) };
+    }
+    registry.observe(fileRoute(gmailHandle, "account"), { slug: step.tool_slug, account: gmailHandle, args: step.arguments }, responseDataMeta);
+    return { text: "", structured: response(step.tool_slug, responseDataMeta) };
+  });
+
+  // Both Gmail and Google Drive attachment tools MUST be exposed for toolkit handles.
+  const toolNames = new Set(tools.map(spec => spec.name));
+  assert.ok(toolNames.has("gmail_read_attachments"));
+  assert.ok(toolNames.has("gmail_download_attachment"));
+  assert.ok(toolNames.has("google_drive_read_files"));
+  assert.ok(toolNames.has("google_drive_download_file"));
+  assert.ok(toolNames.has("google_drive_upload_chat_file"));
+
+  const record = chat();
+  state.chats.push(record);
+  const run = new RunSession(LOCAL_USER, record, { id: "test", name: "Test", provider: "test" }, tools);
+  t.after(() => {
+    run.stop();
+    for (const a of state.artifacts) {
+      if (a.file) removeChatFile(a.id);
+    }
+  });
+  assert.equal((await run.callTool("inbox", batch, { tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", arguments: { query: "is:unread" } }] })).isError, false);
+  assert.equal((await run.callTool("msg", batch, { tools: [{ tool_slug: "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", arguments: { message_id: message, format: "full" } }] })).isError, false);
+  const dl = await run.callTool("dl", "gmail_download_attachment", { message_id: message, attachment_id: id }, AbortSignal.timeout(2000));
+  assert.equal(dl.isError, false, dl.text);
+  const saved = state.artifacts[0];
+  assert.ok(saved?.file);
+  assert.deepEqual(readChatFile(saved.id), pdfBytes);
 });

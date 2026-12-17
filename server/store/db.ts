@@ -282,7 +282,7 @@ function ensureLoaded(): void {
             scrubbedOnLoad = true;
           }
           if (part.type === "activity" && (part.status === "running" || part.status === "waiting")) part.status = "blocked";
-          if ((part.type === "approval" || part.type === "connect") && part.status === "pending") part.status = "expired";
+          if ((part.type === "approval" || part.type === "connect" || part.type === "live-review") && part.status === "pending") part.status = "expired";
         }
       }
     }

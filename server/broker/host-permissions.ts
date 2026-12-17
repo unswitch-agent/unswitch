@@ -25,7 +25,9 @@ export type HostCapabilities = {
   observer: ObserverPermissions;
   paused: boolean;
 };
-type Permissions = { paused?: boolean; observer?: ObserverPermissions; folders: StoredGrant[]; desktop: boolean; readOnly?: boolean; fullControl?: boolean; commitGate?: boolean; physical?: boolean; liveStreaming?: boolean; blocked?: string[] };
+// Never carry a session-wide action grant across a change in its meaning.
+const LIVE_CONSENT_VERSION = 2;
+type Permissions = { liveConsentVersion?: number; paused?: boolean; observer?: ObserverPermissions; folders: StoredGrant[]; desktop: boolean; readOnly?: boolean; fullControl?: boolean; commitGate?: boolean; physical?: boolean; liveStreaming?: boolean; blocked?: string[] };
 type SignedEnvelope = { version: 1; machine: string; generation?: number; payload: Permissions; mac: string };
 export type HostPolicyMeta = { generation: number; blocked: string[]; readOnly: boolean };
 export type HostPolicyMetaStore = {
@@ -53,7 +55,9 @@ function restrictedHostPolicy(previous: Permissions, next: Permissions): Permiss
     commitGate: previous.commitGate !== false || next.commitGate !== false,
     physical: !readOnly && previous.physical && next.physical,
     liveStreaming: !readOnly && previous.fullControl === true && next.fullControl === true &&
-      previous.liveStreaming === true && next.liveStreaming === true,
+      previous.liveStreaming === true && next.liveStreaming === true &&
+      previous.liveConsentVersion === LIVE_CONSENT_VERSION && next.liveConsentVersion === LIVE_CONSENT_VERSION,
+    liveConsentVersion: LIVE_CONSENT_VERSION,
     blocked: [...new Set([...(previous.blocked ?? []), ...(next.blocked ?? [])])],
     observer: { prompt: old.prompt && after.prompt, typed: old.typed && after.typed, ghost: old.ghost && after.ghost,
       endpoint: old.endpoint === after.endpoint ? old.endpoint : "" } };
@@ -792,7 +796,7 @@ export class HostPermissions {
       commitGate: this.state.commitGate !== false,
       physical: this.state.physical === true,
       liveStreaming: this.state.desktop === true && this.state.readOnly !== true &&
-        this.state.fullControl === true && this.state.liveStreaming === true,
+        this.state.fullControl === true && this.state.liveStreaming === true && this.state.liveConsentVersion === LIVE_CONSENT_VERSION,
       blocked: this.state.blocked ?? [],
     };
   }
@@ -868,8 +872,8 @@ export class HostPermissions {
       if (liveStreaming && (resuming || !this.state.desktop || !old.liveStreaming)) {
         powers.push(
           "Allow experimental Live Desktop in Full control? Google (gemini-live-1) receives microphone audio, screenshots up to once a second, " +
-          "window titles, field values and off-screen text from apps you select each session. Only detected password fields are masked. " +
-          "Gemini can read, click and type without asking, including to send, delete, pay or post. Optional delegation shares tasks, screenshots and tool results with Google Gemini 4 Hydrogen. " +
+          "window titles, field values and off-screen text from apps or windows you select each session. Only detected password fields are masked. " +
+          "Gemini can read, click and type. Each session can separately authorize sending, deleting, paying or posting without confirmation. Optional delegation shares tasks, screenshots and tool results with Google Gemini 4 Hydrogen. " +
           "You choose separately whether Gemini Live can receive delegated answers. Press Esc to stop.",
         );
       }
@@ -880,7 +884,7 @@ export class HostPermissions {
       if (next.ghost && (resuming || !previous.ghost)) powers.push("Read the active text field and insert completions you accept.");
       if (next.endpoint && (resuming || next.endpoint !== previous.endpoint)) powers.push("Send completion context to the local service at " + displayPath(next.endpoint));
       if (powers.length) await this.requestConfirmation(`Allow ${brandCopy().name} to use these features on this computer?\n\n` + powers.join("\n"));
-      return { ...this.state, paused, desktop: enabled, readOnly, fullControl, commitGate, physical, liveStreaming, blocked: [...blocked], observer: next };
+      return { ...this.state, paused, desktop: enabled, readOnly, fullControl, commitGate, physical, liveStreaming, liveConsentVersion: liveStreaming ? LIVE_CONSENT_VERSION : undefined, blocked: [...blocked], observer: next };
     });
   }
   async allowBrowse(root: string) {

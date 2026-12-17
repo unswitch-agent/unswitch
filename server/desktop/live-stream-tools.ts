@@ -433,6 +433,8 @@ export interface LiveDesktopBrokerBridge {
       sessionId: string;
       chatId: string;
       selectedApps: string[];
+      allowCommits?: boolean;
+      windowIds?: string[];
       allowDelegation: boolean;
       shareResults: boolean;
       thinkingLevel: GeminiLiveThinkingLevel;
@@ -446,7 +448,7 @@ export interface LiveDesktopBrokerBridge {
   sendAudio(sessionId: string, input: { dataBase64: string; mimeType?: string }): Promise<{ accepted: boolean; reason?: string }>;
   sendVideoFrame(
     sessionId: string,
-    input: { dataBase64: string; mimeType: string; app: string; bundleId?: string; redacted: boolean; prePostVerified: boolean },
+    input: { dataBase64: string; mimeType: string; app: string; windowId?: string; bundleId?: string; redacted: boolean; prePostVerified: boolean },
   ): Promise<{ accepted: boolean; reason?: string }>;
   sendToolResponse(
     sessionId: string,
@@ -509,6 +511,7 @@ export type LiveDesktopCapturedFrame =
       app: string;
       bundleId?: string;
       windowTitle: string;
+      windowId?: string;
       /** False when the user is in a different window. Absent when that was not checked for this frame. */
       inFront?: boolean;
       redacted: true;
@@ -540,6 +543,7 @@ export interface LiveDesktopSelectableApp {
   app: string;
   windowCount: number;
   sampleTitle?: string;
+  windows?: { id: string; title: string }[];
 }
 
 export type LiveSharingState = "sharing" | "paused" | "reconnecting";
@@ -566,7 +570,7 @@ export interface LiveDesktopRuntimeHooks {
   /** Require a visible native indicator before sending even the initial Live setup. */
   beforeConnect?: (chatId: string, signal: AbortSignal) => Promise<void>;
   onSharingState?: (chatId: string, state: LiveSharingState) => void;
-  onSessionStarted?: (chatId: string, selectedApps: readonly string[], sessionId: string, signal?: AbortSignal) => void | Promise<void>;
+  onSessionStarted?: (chatId: string, selectedApps: readonly string[], sessionId: string, signal?: AbortSignal, windowIds?: readonly string[]) => void | Promise<void>;
   onSessionEnded?: (chatId: string) => void | Promise<void>;
   onApprovalWaiting?: (chatId: string, waiting: boolean) => void;
   onReleaseInputs?: (chatId: string) => Promise<void> | void;
@@ -596,6 +600,7 @@ export function buildLiveDesktopSnapshot(
     selectedApps: readonly string[];
     paused: boolean;
     approvalPaused: boolean;
+    inactivityPaused?: boolean;
     stalled?: LiveDesktopStall;
     historyId?: string;
     lastActivity?: LiveDesktopActivity;
@@ -620,6 +625,7 @@ export function buildLiveDesktopSnapshot(
     phase: active.phase === "live" && !active.hasFrames ? "connecting" : active.phase,
     model: GEMINI_LIVE_MODEL, selectedApps: [...active.selectedApps],
     paused: active.paused, approvalPaused: active.approvalPaused,
+    ...(active.inactivityPaused ? { inactivityPaused: true } : {}),
     ...(active.stalled ? { stalled: active.stalled } : {}),
     ...(active.videoPausedReason ? { videoPausedReason: active.videoPausedReason } : {}),
     ...(active.videoSharingApp ? { videoSharingApp: active.videoSharingApp } : {}),

@@ -95,6 +95,7 @@ export interface EvaluateDesktopCommitInput {
 
 export const COMMIT_TOKEN_TTL_MS = 90_000;
 const MAX_ACTIVE_COMMIT_TOKENS = 64;
+const REF_ACTIVATIONS = new Set(["click", "double-click", "triple-click", "right-click", "select", "mouse-click"]);
 
 const BUTTON_LIKE_ROLES = new Set([
   "button",
@@ -185,19 +186,49 @@ function digestParts(parts: readonly unknown[]): string {
 }
 
 /** Whether broker AX inspection is needed before deciding this command in Full Control. */
-export function needsCommitInspection(cmd: DesktopCommand, stdinText?: string): { needed: boolean; includePoint: boolean } {
+export function needsCommitInspection(cmd: DesktopCommand, stdinText?: string, live = false): { needed: boolean; includePoint: boolean } {
   if (cmd.verb === "mouse-click" && !cmd.ref && cmd.relPoint) {
     return { needed: true, includePoint: true };
   }
   if (cmd.verb === "press") {
     const k = (cmd.normalizedKey ?? "").toLowerCase();
-    if (k === "return" || k === "space") return { needed: true, includePoint: false };
-    return { needed: false, includePoint: false };
+    const needed = k === "return" || k === "space" || (live && (k === "cmd+return" || k === "ctrl+return"));
+    return { needed, includePoint: false };
   }
-  if (cmd.verb === "type" && typeof stdinText === "string" && /[\r\n]/.test(stdinText)) {
+  if ((cmd.verb === "type" || cmd.verb === "type-text") && typeof stdinText === "string" && /[\r\n]/.test(stdinText)) {
     return { needed: true, includePoint: false };
   }
   return { needed: false, includePoint: false };
+}
+
+/** A failed AX hit test can report a canvas without any role. A real cell or
+ * drawing surface has a role, even when it has no text. Buttons also need a label. */
+export function identifiedLiveControl(control: CommitRefMetadata & { isButtonLike?: boolean }): boolean {
+  const role = control.role?.trim();
+  if (!role || /^(?:ax)?(?:unknown|element)$/i.test(role)) return false;
+  if (!control.isButtonLike && !isButtonLikeRole(role)) return true;
+  return /[\p{L}\p{N}]/u.test(control.label ?? "");
+}
+
+/** Live has no per-action card to resolve uncertainty. Even with commit consent,
+ * a generic warning (including one inferred from the app title alone) stays manual. */
+export function liveActionAllowed(input: EvaluateDesktopCommitInput, decision: CommitGateDecision, allowCommits: boolean): boolean {
+  if (decision.outcome === "refuse") return false;
+  if (decision.outcome === "confirm" && (!allowCommits || !decision.matchedPhrase ||
+      (decision.reasonCode !== "destructive_label" && decision.reasonCode !== "commit_key" && decision.reasonCode !== "commit_newline"))) {
+    return false;
+  }
+  const { cmd, refMeta, inspection, stdinText } = input;
+  if (cmd.ref && REF_ACTIVATIONS.has(cmd.verb)) {
+    return Boolean(refMeta && (refMeta.tabSwitchOnly || identifiedLiveControl(refMeta)));
+  }
+  const check = needsCommitInspection(cmd, stdinText, true);
+  if (!check.needed) return true;
+  if (!inspection?.ok || inspection.isSecure) return false;
+  if (check.includePoint) return identifiedLiveControl(inspection);
+  if (matchBlockedMenuPhrase(inspection.focusedLabel, inspection.focusedRole) ||
+      matchBlockedMenuPhrase(inspection.defaultButtonLabel, "AXButton")) return false;
+  return identifiedLiveControl({ role: inspection.focusedRole, label: inspection.focusedLabel });
 }
 
 function evaluateReturnCommit(
@@ -291,10 +322,7 @@ export function evaluateDesktopCommit(input: EvaluateDesktopCommitInput): Commit
   if (refMeta?.tabSwitchOnly) return { outcome: "allow" };
 
   // 1) Ref-based pointer/select interactions (uses broker's own recorded snapshot ref metadata).
-  if (
-    cmd.ref &&
-    ["click", "double-click", "triple-click", "right-click", "select", "mouse-click"].includes(cmd.verb)
-  ) {
+  if (cmd.ref && REF_ACTIVATIONS.has(cmd.verb)) {
     const role = refMeta?.role;
     const label = cleanText(refMeta?.label ?? "", Infinity);
     const optionText = cmd.verb === "select" ? cleanText(cmd.selectOption ?? "", Infinity) : "";
@@ -470,8 +498,8 @@ export function evaluateDesktopCommit(input: EvaluateDesktopCommitInput): Commit
     return { outcome: "allow" };
   }
 
-  // 5) Typed text (`type` via `--stdin`, used by `desktop_type` `mode: "type"` and `mode: "type_keys"`).
-  if (cmd.verb === "type" && typeof stdinText === "string" && /[\r\n]/.test(stdinText)) {
+  // 5) Typed text, including keystrokes sent directly by the Windows Live launcher.
+  if ((cmd.verb === "type" || cmd.verb === "type-text") && typeof stdinText === "string" && /[\r\n]/.test(stdinText)) {
     const stdinDigest = digestParts([stdinText]);
     return evaluateReturnCommit(cmd, target, inspection, "commit_newline", stdinDigest);
   }

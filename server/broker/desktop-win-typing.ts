@@ -1,4 +1,5 @@
 import type { ADResult } from "../desktop/agent-desktop-parse.ts";
+import { scrubCardNumbers } from "../desktop/guardrails.ts";
 import type { LIVE_TARGET_NOTICES } from "../desktop/window-title.ts";
 import type { WinLiveFailure, WinLiveInspection } from "./win-host-bridge.ts";
 
@@ -11,8 +12,10 @@ export const WIN_SNAPSHOT_DEPTH = "50";
 export interface WinTypingHost {
   /** The focused control, read by the launcher. */
   inspect(): Promise<WinLiveInspection | WinLiveFailure>;
-  type(text: string, toEnd: boolean): Promise<{ ok: true } | WinLiveFailure>;
+  type(text: string, toEnd: boolean, focusedId: string): Promise<{ ok: true } | WinLiveFailure>;
   focusRef(ref: string): Promise<ADResult>;
+  /** Check newline commits on the actual destination after changing focus. */
+  checkCommit(): Promise<string | undefined>;
   stale(notice: keyof typeof LIVE_TARGET_NOTICES): never;
 }
 
@@ -20,6 +23,7 @@ export type WinTypingResult =
   /** Not a page editor, so giving the box a new value is enough and replaces what it holds. */
   | { outcome: "set-value" }
   | { outcome: "typed"; chars: number; keptText: boolean }
+  | { outcome: "blocked"; immediateResult: string }
   | { outcome: "failed"; code: string; message: string };
 
 function parts(text: string): string[] {
@@ -56,28 +60,35 @@ export async function typeInWinLiveWindow(
   if (!text || text.length > MAX_TYPED_CHARS || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(text)) {
     return { outcome: "failed", code: "INVALID_ARGS", message: `Type between 1 and ${MAX_TYPED_CHARS} ordinary characters.` };
   }
-  let toEnd = false;
-  let keptText = false;
+  const inspectionFailed = (code = "INSPECTION_FAILED"): WinTypingResult => {
+    if (NOT_IN_FRONT.has(code)) return host.stale("unfocused");
+    return { outcome: "failed", code: "BLOCKED_ACTION", message: FAILURES[code] ?? FAILURES.INSPECTION_FAILED! };
+  };
+  const before = await host.inspect();
+  if (!before.ok) return inspectionFailed(before.errorCode);
+  if (!before.focused || before.dialogOpen) return host.stale("unfocused");
+  if (before.focusedIsSecure) return inspectionFailed("SECURE_FIELD");
   if (field) {
-    const before = await host.inspect();
-    if (!before.ok || !before.webWindow) return { outcome: "set-value" };
     const focused = await host.focusRef(field.ref);
     if (!focused.ok) {
       if (["STALE_REF", "SNAPSHOT_NOT_FOUND", "ELEMENT_NOT_FOUND"].includes(focused.errorCode ?? "")) return host.stale("changed");
-      return { outcome: "set-value" };
+      return inspectionFailed();
     }
-    const now = await host.inspect();
-    if (!now.ok) return { outcome: "set-value" };
-    if (now.focusedIsSecure) return { outcome: "failed", code: "BLOCKED_ACTION", message: FAILURES.SECURE_FIELD! };
-    if (now.focusedText === "plain") return { outcome: "set-value" };
-    keptText = now.focusedText === "rich";
-    // Keep the caret where the user left it. A box that was not in use starts at its beginning, so move to its end.
-    const inUse = before.focused && Boolean(field.label) && before.focusedLabel === field.label;
-    toEnd = keptText && !inUse;
   }
+  const now = field ? await host.inspect() : before;
+  if (!now.ok) return inspectionFailed(now.errorCode);
+  if (!now.focused || now.dialogOpen) return host.stale("unfocused");
+  if (now.focusedIsSecure) return inspectionFailed("SECURE_FIELD");
+  if (now.focusedIsSecure !== false || !now.focusedId || !now.focusedText) return inspectionFailed();
+  if (field?.label && scrubCardNumbers(now.focusedLabel ?? "").trim() !== field.label.trim()) return host.stale("changed");
+  const blocked = await host.checkCommit();
+  if (blocked) return { outcome: "blocked", immediateResult: blocked };
+  if (field && now.focusedText === "plain") return { outcome: "set-value" };
+  const keptText = now.focusedText === "rich";
+  const toEnd = Boolean(field && keptText && now.focusedId !== before.focusedId);
   let typed = 0;
   for (const part of parts(text)) {
-    const sent = await host.type(part, toEnd && typed === 0);
+    const sent = await host.type(part, toEnd && typed === 0, now.focusedId);
     if (!sent.ok) {
       if (typed === 0 && !sent.partial && NOT_IN_FRONT.has(sent.errorCode)) return host.stale("unfocused");
       const reason = FAILURES[sent.errorCode] ?? "The window changed or could not be checked.";

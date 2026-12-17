@@ -1,3 +1,4 @@
+import { liveWindowAllowed } from "../broker/gemini-live-protocol.ts";
 import { ownPorts } from "../../shared/brand.ts";
 import {
   cleanText, isBlockedAppName, isBlockedBundleId, isBrowserApp, isUnswitchWindowTitle, scrubCardNumbers,
@@ -12,6 +13,7 @@ interface FrameSource {
   chatId: string;
   sessionId: string;
   selectedApps: readonly string[];
+  windowIds?: readonly string[];
   selectedAppsLower: ReadonlySet<string>;
   signal: AbortSignal;
   hooks: LiveDesktopRuntimeHooks;
@@ -167,7 +169,7 @@ export class LiveFrameLoop {
     if (!frame.ok) return this.unavailable(frame.pauseReason);
     if (frame.redacted !== true || frame.prePostVerified !== true) return this.unavailable("redaction_unverified");
     const blocked = hooks.getBlockedApps();
-    if (!selectedAppsLower.has(frame.app.toLowerCase())) return this.unavailable("unselected_app");
+    if (!liveWindowAllowed(this.source.windowIds, frame.windowId) || !selectedAppsLower.has(frame.app.toLowerCase())) return this.unavailable("unselected_app");
     if (isUnswitchWindowTitle(frame.windowTitle, OWN_PORTS)) return this.unavailable("unswitch_window");
     if (isBlockedAppName(frame.app, blocked) || isBlockedBundleId(frame.app, blocked) ||
         (frame.bundleId && (isBlockedBundleId(frame.bundleId, blocked) || isBlockedAppName(frame.bundleId, blocked)))) {
@@ -177,6 +179,7 @@ export class LiveFrameLoop {
       dataBase64: frame.jpegBase64,
       mimeType: "image/jpeg",
       app: frame.app,
+      ...(frame.windowId ? { windowId: frame.windowId } : {}),
       ...(frame.bundleId ? { bundleId: frame.bundleId } : {}),
       redacted: true,
       prePostVerified: true,

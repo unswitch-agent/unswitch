@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Duplex } from "node:stream";
-import { validateSelectedApps } from "./gemini-live-protocol.ts";
+import { validateLiveWindowIds, validateSelectedApps } from "./gemini-live-protocol.ts";
 
 const OWNER_TTL_MS = 10_000;
 
@@ -10,6 +10,8 @@ interface Grant {
   owner: string;
   chatId: string;
   apps: string[];
+  windowIds?: string[];
+  allowCommits: boolean;
   allowDelegation: boolean;
   shareResults: boolean;
   claimed: boolean;
@@ -61,6 +63,7 @@ export class LiveOwnerLeases {
     }
     if (operation !== "start" || body.consentConfirmed !== true || this.grants.size >= 16) return;
     const apps = validateSelectedApps(body.selectedApps);
+    const windowIds = validateLiveWindowIds(body.windowIds);
     const id = "glive_" + randomUUID();
     const expire = () => {
       const grant = this.grants.get(id);
@@ -68,7 +71,7 @@ export class LiveOwnerLeases {
       grant.timer = setTimeout(expire, grant.expires - Date.now()).unref();
     };
     this.grants.set(id, {
-      browserId, channel, chatId, owner: body.liveOwner, apps, claimed: false,
+      browserId, channel, chatId, owner: body.liveOwner, apps, windowIds, allowCommits: body.allowCommits === true, claimed: false,
       allowDelegation: body.allowDelegation === true,
       shareResults: body.allowDelegation === true && body.shareResults === true,
       expires: Date.now() + this.ttl,
@@ -83,11 +86,14 @@ export class LiveOwnerLeases {
     const grant = this.grants.get(id);
     if (!grant || grant.claimed || !this.valid(grant) || grant.channel !== channel || grant.chatId !== params.chatId ||
         JSON.stringify(grant.apps) !== JSON.stringify(params.selectedApps) ||
+        JSON.stringify(grant.windowIds) !== JSON.stringify(params.windowIds) ||
+        grant.allowCommits !== (params.allowCommits === true) ||
         grant.allowDelegation !== (params.allowDelegation === true) || grant.shareResults !== (params.shareResults === true)) {
       throw new Error("A fresh signed Live Desktop start on this computer is required.");
     }
     grant.claimed = true;
     return {
+      allowCommits: grant.allowCommits, windowIds: grant.windowIds,
       signal: grant.abort.signal,
       valid: () => this.valid(grant),
       close: () => this.close(id),

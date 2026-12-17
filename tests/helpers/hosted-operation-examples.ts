@@ -125,6 +125,7 @@ export const hostedExamples = {
     ["GOOGLEDRIVE_FIND_FOLDER", "automatic", { name_exact: "Minutes" }], ["GOOGLEDRIVE_GET_FILE_METADATA", "automatic", { fileId: "file-1" }],
     ["GOOGLEDRIVE_DOWNLOAD_FILE", "handoff", { fileId: "file-1" }],
     ["GOOGLEDRIVE_CREATE_PERMISSION", "share", { file_id: "file-1", role: "reader", type: "user", email_address: recipient }],
+    ["GOOGLEDRIVE_UPLOAD_FILE", "handoff", { file_to_upload: { name: "notes.txt", mimetype: "text/plain", s3key: "fixture/notes.txt" } }],
   ],
   "google-docs": [
     ["GOOGLEDOCS_GET_DOCUMENT_BY_ID", "automatic", { id: "doc-1" }], ["GOOGLEDOCS_GET_DOCUMENT_PLAINTEXT", "automatic", { document_id: "doc-1" }],

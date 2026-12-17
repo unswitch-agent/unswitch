@@ -8,8 +8,9 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { messagePlainText } from "../../shared/chat.ts";
 import { message } from "../../shared/messages.ts";
 import { buildVoiceRedirectPrompt, summarizeCompletedDesktopSteps } from "../../shared/voice-barge-in.ts";
-import { liveChatProblem } from "../desktop/live-eligibility.ts";
+import { liveChatProblem, liveChatReserved } from "../desktop/live-eligibility.ts";
 import { LIVE_DELEGATE_MODEL } from "../desktop/live-models.ts";
+import type { LivePromptListener } from "../desktop/live-agent-bridge.ts";
 import { wrapUntrusted } from "../security/untrusted-text.ts";
 import { setVoiceDesktopHold } from "../desktop/voice-hold.ts";
 import { liveTodayScope } from "../today/store.ts";
@@ -281,6 +282,7 @@ export function stopAllRuns(userId: string): number {
 }
 
 export type StartResult = { ok: true } | { ok: false; status: number; error: string };
+const LIVE_CHAT_BUSY = { ok: false, status: 409, error: "Stop Live Desktop before continuing this chat." } as const;
 
 export type RedirectResult =
   | { ok: true; mode: "steered" | "restarted" | "sent"; completedSteps: string[] }
@@ -300,6 +302,7 @@ export async function redirectRun(
   opts: { viaVoice?: boolean } = {},
 ): Promise<RedirectResult> {
   if (isResetting()) return { ok: false, status: 409, error: "Reset is in progress. Try again when it finishes." };
+  if (liveChatReserved(chatId)) return LIVE_CHAT_BUSY;
   const state = user(userId);
   const chat = findChat(state, chatId);
   if (!chat) return { ok: false, status: 404, error: "That chat no longer exists." };
@@ -314,6 +317,7 @@ export async function redirectRun(
 
   // Release any active voice hold and immediately cancel any in-flight desktop action/drag.
   await setVoiceDesktopHold(chatId, false, { cancelActive: true });
+  if (liveChatReserved(chatId)) return LIVE_CHAT_BUSY;
 
   if (active?.steer) {
     const list = (state.messages[chatId] ??= []);
@@ -364,6 +368,7 @@ export function sendMessage(
   opts: RunSessionOptions = {},
 ): StartResult {
   if (isResetting()) return { ok: false, status: 409, error: "Reset is in progress. Try again when it finishes." };
+  if (liveChatReserved(chatId)) return LIVE_CHAT_BUSY;
   const state = user(userId);
   const chat = findChat(state, chatId);
   if (!chat) return { ok: false, status: 404, error: "That chat no longer exists." };
@@ -448,6 +453,7 @@ function assistantHasToolCall(msg: AgentMessage | undefined): boolean {
 
 export function retry(userId: string, chatId: string): StartResult {
   if (isResetting()) return { ok: false, status: 409, error: "Reset is in progress." };
+  if (liveChatReserved(chatId)) return LIVE_CHAT_BUSY;
   const state = user(userId);
   const chat = findChat(state, chatId);
   if (!chat) return { ok: false, status: 404, error: "That chat no longer exists." };
@@ -679,7 +685,7 @@ export async function runDelegatedLiveTurn(opts: {
   chatId: string;
   task: string;
   screen?: { jpegBase64: string; app: string; windowTitle: string };
-  onPromptWaiting: (waiting: boolean) => Promise<void> | void;
+  onPromptWaiting: LivePromptListener;
   signal: AbortSignal;
 }): Promise<{ ok: boolean; answer: string }> {
   const state = user(opts.userId);

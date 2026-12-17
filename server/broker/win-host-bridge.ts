@@ -122,6 +122,8 @@ export interface WinLiveInspection {
   focusedRole?: string;
   focusedLabel?: string;
   focusedIsSecure?: boolean;
+  /** Opaque launcher identity, only issued for a focused writable field. Never sent to a model. */
+  focusedId?: string;
   /** The window shows web pages. */
   webWindow?: boolean;
   /** "plain" takes a new value. An empty or formatted page box needs real keystrokes. The text itself is never reported. */
@@ -652,6 +654,7 @@ export class WinHostBridge {
       focusedRole: text("focusedRole"),
       focusedLabel: text("focusedLabel"),
       focusedIsSecure: flag("focusedIsSecure"),
+      focusedId: text("focusedId"),
       webWindow: flag("webWindow"),
       ...(res.focusedText === "none" || res.focusedText === "plain" || res.focusedText === "rich" ? { focusedText: res.focusedText } : {}),
       role: text("role"),
@@ -662,9 +665,9 @@ export class WinHostBridge {
     };
   }
 
-  /** Types into whatever has the keyboard focus in one window. Refused in a password field, or unless the Live pill is visible. */
+  /** Each chunk requires the exact focused field verified before the first one. */
   async typeLiveText(
-    opts: WinLiveWindowOptions & { text: string; toEnd: boolean },
+    opts: WinLiveWindowOptions & { text: string; toEnd: boolean; focusedId: string },
     signal?: AbortSignal,
   ): Promise<{ ok: true; app: string } | WinLiveFailure> {
     const res = await this.call("type_live_text", { ...opts }, { timeoutMs: 8_000, signal });

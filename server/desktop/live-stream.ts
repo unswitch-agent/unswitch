@@ -4,13 +4,14 @@ import { liveCallApprovals } from "./live-approvals.ts";
 import { LiveToolProgress } from "./live-progress.ts";
 import { LiveHistory, liveFailureGuidance } from "./live-history.ts";
 import { liveOwner, type LiveOwner, type LiveChatSession } from "./live-owner.ts";
-import { liveChatProblem } from "./live-eligibility.ts";
+import { liveChatProblem, releaseLiveChat, reserveLiveChat } from "./live-eligibility.ts";
+import { isRunning } from "../engine/run.ts";
 import { LiveFrameLoop, type LiveView } from "./live-frames.ts";
 import { LiveViewNotes } from "./live-view-notes.ts";
 import { recordDesktopStepTiming } from "./telemetry.ts";
 import type { LiveDesktopStateSnapshot, LiveDesktopStreamEvent } from "../../shared/types.ts";
 import {
-  GEMINI_LIVE_MIN_VIDEO_INTERVAL_MS, normalizeThinkingLevel, validateSelectedApps,
+  GEMINI_LIVE_MIN_VIDEO_INTERVAL_MS, normalizeThinkingLevel, validateLiveWindowIds, validateSelectedApps,
   type GeminiLiveFunctionCall, type GeminiLiveFunctionResponse, type GeminiLiveServerEvent, type GeminiLiveThinkingLevel,
 } from "../broker/gemini-live-protocol.ts";
 import { wrapUntrusted } from "../security/untrusted-text.ts";
@@ -28,6 +29,8 @@ export type { LiveDesktopBrokerBridge, LiveDesktopCapturedFrame, LiveDesktopRunt
 
 export interface LiveDesktopStartOptions {
   consentConfirmed: boolean;
+  allowCommits?: boolean;
+  windowIds?: string[];
   allowDelegation?: boolean;
   shareResults?: boolean;
   selectedApps: string[];
@@ -40,6 +43,7 @@ export interface LiveDesktopControllerOptions {
   hooks?: LiveDesktopRuntimeHooks;
   agentBridge?: LiveAgentBridge;
   emitEvent?: (userId: string, event: LiveDesktopStreamEvent) => void;
+  inactivityMs?: number;
   frameIntervalMs?: number;
 }
 
@@ -50,11 +54,12 @@ export class LiveDesktopController {
   private hooks: LiveDesktopRuntimeHooks;
   private readonly agentBridge?: LiveAgentBridge;
   private readonly emitEvent: (userId: string, event: LiveDesktopStreamEvent) => void;
+  private readonly inactivityMs: number;
   private readonly frameIntervalMs: number;
 
   constructor(opts: LiveDesktopControllerOptions = {}) {
     const isTest = process.env.NODE_ENV === "test";
-    if (!isTest && (opts.broker || opts.agentBridge || opts.emitEvent || opts.frameIntervalMs !== undefined)) {
+    if (!isTest && (opts.broker || opts.agentBridge || opts.emitEvent || opts.inactivityMs !== undefined || opts.frameIntervalMs !== undefined)) {
       throw new Error("LiveDesktopController test overrides are only allowed when NODE_ENV is test.");
     }
     this.broker = opts.broker ?? defaultBrokerBridge;
@@ -64,6 +69,7 @@ export class LiveDesktopController {
       const chatId = event.kind === "state" ? event.state.chatId : event.chatId;
       this.sessions.get(chatId)?.owner?.send(event);
     });
+    this.inactivityMs = opts.inactivityMs ?? 5 * 60_000;
     this.frameIntervalMs = isTest && opts.frameIntervalMs !== undefined
       ? Math.max(20, opts.frameIntervalMs)
       : GEMINI_LIVE_MIN_VIDEO_INTERVAL_MS;
@@ -165,6 +171,7 @@ export class LiveDesktopController {
       throw new Error("Explicit per-session consent is required before starting Live Desktop streaming.");
     }
     const selectedApps = validateSelectedApps(opts.selectedApps, this.hooks.getBlockedApps());
+    const windowIds = validateLiveWindowIds(opts.windowIds);
     const thinkingLevel = normalizeThinkingLevel(opts.thinkingLevel);
     const allowDelegation = opts.allowDelegation === true;
     const shareResults = allowDelegation && opts.shareResults === true;
@@ -196,7 +203,7 @@ export class LiveDesktopController {
       owner: source?.owner,
       chatId,
       sessionId,
-      selectedApps,
+      selectedApps, windowIds,
       allowDelegation, shareResults,
       selectedAppsLower: new Set(selectedApps.map((a) => a.toLowerCase())),
       thinkingLevel,
@@ -222,6 +229,10 @@ export class LiveDesktopController {
       rejectReady,
       readySettled: false,
     };
+    // The broker status check yielded. Recheck and reserve without another await
+    // so a concurrent ordinary send can never share the Live chat.
+    if (isRunning(chatId)) throw new Error("A chat turn is active. Wait for it to finish or stop it before starting Live Desktop.");
+    reserveLiveChat(chatId);
     this.sessions.set(chatId, session);
     const lost = () => {
       if (this.sessions.get(chatId) === session) void this.stop(chatId, "owner_disconnected").catch(() => undefined);
@@ -247,7 +258,7 @@ export class LiveDesktopController {
       {
         sessionId,
         chatId,
-        selectedApps, allowDelegation, shareResults,
+        selectedApps, windowIds, allowCommits: opts.allowCommits === true, allowDelegation, shareResults,
         thinkingLevel,
         ...(opts.voiceName ? { voiceName: opts.voiceName } : {}),
         ...(systemInstructions ? { systemInstructions } : {}),
@@ -282,10 +293,10 @@ export class LiveDesktopController {
     await readyPromise;
     try {
       abort.signal.throwIfAborted();
-      await this.hooks.onSessionStarted?.(chatId, session.selectedApps, sessionId, abort.signal);
+      await this.hooks.onSessionStarted?.(chatId, session.selectedApps, sessionId, abort.signal, windowIds);
       abort.signal.throwIfAborted();
       session.frames = new LiveFrameLoop({
-        chatId, sessionId, selectedApps, selectedAppsLower: session.selectedAppsLower, signal: abort.signal,
+        chatId, sessionId, selectedApps, windowIds, selectedAppsLower: session.selectedAppsLower, signal: abort.signal,
         hooks: this.hooks, broker: this.broker, intervalMs: this.frameIntervalMs,
         canStream: () => !session.progress.stalled && this.canStream(session),
         onStatus: (reason) => {
@@ -308,6 +319,7 @@ export class LiveDesktopController {
       });
       recordDesktopStepTiming({ tool: "live_setup", outcome: "ok", durations: { liveSetupMs: Date.now() - session.startedAt } });
       session.frames.schedule();
+      this.armInactivityPause(session);
       this.publishState(chatId);
       source?.signal.removeEventListener("abort", lost);
       return this.snapshot(chatId);
@@ -386,6 +398,7 @@ export class LiveDesktopController {
         return;
       case "inputTranscription":
       case "outputTranscription":
+        if (event.kind === "inputTranscription" && event.text.trim() && this.canStream(session)) this.armInactivityPause(session);
         this.emitEvent(LOCAL_USER, {
           kind: "transcript",
           chatId: session.chatId,
@@ -515,6 +528,7 @@ export class LiveDesktopController {
               chatId: session.chatId,
               call,
               selectedApps: session.selectedApps,
+              windowIds: session.windowIds,
               shareResults: session.shareResults,
               hooks: this.hooks,
               bridge: this.agentBridge,
@@ -655,6 +669,7 @@ export class LiveDesktopController {
     if (held && (!session.speaking || !isLocalVoiceHeld(chatId))) {
       const stalled = session.progress.stalled;
       session.progress = new LiveToolProgress();
+      this.armInactivityPause(session);
       this.hooks.onInstruction?.(chatId);
       if (stalled) {
         session.frames?.schedule();
@@ -679,9 +694,24 @@ export class LiveDesktopController {
     return this.broker.sendAudio(session.sessionId, { dataBase64: input.dataBase64, mimeType: input.mimeType });
   }
 
+  // Only user speech, starting and explicit resume renew this clock. Silent PCM,
+  // frames, model output, reconnects and tab heartbeats provide no evidence of supervision.
+  private armInactivityPause(session: LiveChatSession): void {
+    clearTimeout(session.inactivityTimer);
+    if (session.paused || session.abort.signal.aborted) return;
+    session.inactivityTimer = setTimeout(() => {
+      if (this.sessions.get(session.chatId) !== session || session.paused) return;
+      void this.pause(session.chatId, "inactivity").catch(() => {
+        if (this.sessions.get(session.chatId) === session) return this.stop(session.chatId, "pause_failed");
+      });
+    }, this.inactivityMs).unref();
+  }
+
   async pause(chatId: string, reason = "user_paused"): Promise<LiveDesktopStateSnapshot> {
     const session = this.sessions.get(chatId);
     if (!session) return this.snapshot(chatId);
+    clearTimeout(session.inactivityTimer);
+    session.inactivityPaused = reason === "inactivity";
     session.paused = true;
     session.view.replying = false;
     session.mediaGeneration++;
@@ -701,6 +731,8 @@ export class LiveDesktopController {
     }
     const state = await this.broker.setPaused(session.sessionId, { paused: false });
     session.paused = state.paused;
+    session.inactivityPaused = false;
+    this.armInactivityPause(session);
     session.frames?.schedule();
     this.publishState(chatId);
     return this.snapshot(chatId);
@@ -729,6 +761,7 @@ export class LiveDesktopController {
   private cleanupSession(session: LiveChatSession, reason: string): void {
     if (this.sessions.get(session.chatId) !== session) return;
     this.sessions.delete(session.chatId);
+    clearTimeout(session.inactivityTimer);
     session.frames?.suspend();
     for (const { name, controller, started, recorded } of session.calls.values()) {
       if (started && !recorded) session.history.record(name, { ok: false, issue: "interrupted" });
@@ -742,7 +775,10 @@ export class LiveDesktopController {
     void Promise.resolve(this.hooks.onReleaseInputs?.(session.chatId)).catch(() => undefined);
     this.hooks.onApprovalWaiting?.(session.chatId, false);
     const closing = Promise.resolve(this.hooks.onSessionEnded?.(session.chatId))
-      .finally(() => { this.closing.delete(session.chatId); });
+      .finally(() => {
+        this.closing.delete(session.chatId);
+        releaseLiveChat(session.chatId);
+      });
     this.closing.set(session.chatId, closing);
     void closing.catch(() => undefined);
     session.owner?.send({ kind: "state", state: this.snapshot(session.chatId) });

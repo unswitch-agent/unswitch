@@ -324,7 +324,14 @@ export interface LinkPart {
   actionLabel?: string;
 }
 
-export type Part = TextPart | ActivityPart | ApprovalPart | ConnectPart | ArtifactPart | MemoryPart | LinkPart;
+/** The private request belongs to the initiating Live tab. Chat only holds this receipt. */
+export interface LiveReviewPart {
+  type: "live-review";
+  id: string;
+  status: ApprovalPart["status"] | ConnectPart["status"];
+}
+
+export type Part = TextPart | ActivityPart | ApprovalPart | ConnectPart | LiveReviewPart | ArtifactPart | MemoryPart | LinkPart;
 
 export type MessageStatus = "streaming" | "done" | "stopped" | "error";
 
@@ -344,7 +351,7 @@ export const LIVE_DESKTOP_ACTIONS = [
   "press", "scroll", "batch", "switchApp", "delegate", "unknown",
 ] as const;
 export const LIVE_DESKTOP_ISSUES = [
-  "unselected", "changed", "protected", "accessibility", "screenRecording", "pointer",
+  "unselected", "changed", "protected", "accessibility", "screenRecording", "pointer", "commit",
   "declined", "invalid", "unavailable", "interrupted", "failed",
 ] as const;
 export const LIVE_DESKTOP_HISTORY_LIMIT = 80;

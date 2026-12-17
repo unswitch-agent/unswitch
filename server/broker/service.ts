@@ -80,8 +80,9 @@ export interface BrokerServerOptions {
   elevenLabsBaseUrl?: string;
   /** Test-only: fetch implementation for Garmin/Oura/ElevenLabs provider proxies. */
   providerFetch?: typeof fetch;
-  /** Test-only (NODE_ENV=test): fetch implementation for manual update checks. */
+  /** Test-only (NODE_ENV=test): fetch implementations for manual update checks and Composio attachment staging. */
   updateFetch?: typeof fetch;
+  attachmentFetch?: typeof fetch;
   /** Test-only (NODE_ENV=test): allow mcp.saveEndpoint without a signed browser enrollment token. */
   allowUnsignedMcpForTest?: boolean;
   /** Test-only (NODE_ENV=test): inject classifier verdicts into the broker DisclosureReviewer (F91). */
@@ -165,7 +166,7 @@ export class BrokerServer {
     if (process.env.NODE_ENV !== "test") {
       const testOnly = [
         opts.vault, opts.spawnPolicy, opts.confirmHostPermission, opts.elevenLabsBaseUrl, opts.providerFetch,
-        opts.updateFetch, opts.allowUnsignedMcpForTest, opts.classifyDisclosureForTest, opts.localLlmTestServer,
+        opts.updateFetch, opts.attachmentFetch, opts.allowUnsignedMcpForTest, opts.classifyDisclosureForTest, opts.localLlmTestServer,
         opts.lanProxyConfig, opts.browserHooks, opts.geminiLiveWsFactory, opts.geminiLiveTiming,
       ];
       if (testOnly.some((v) => v !== undefined)) {
@@ -340,18 +341,15 @@ export class BrokerServer {
       (chatId) => this.geminiLive.desktopScope(chatId),
       (reason) => { this.geminiLive.stopAll(reason); },
     );
-    const fixtureFetch: typeof fetch | undefined =
-      opts.providerFetch &&
-      (async (input, init) => {
-        await authorizeProviderSend();
-        return opts.providerFetch!(input, init);
-      });
+    const wrapFetch = (fn?: typeof fetch): typeof fetch | undefined =>
+      fn ? async (input, init) => { await authorizeProviderSend(); return fn(input, init); } : undefined;
+    const fixtureFetch = wrapFetch(opts.providerFetch);
     this.updateFetch = opts.updateFetch;
     this.direct = new DirectAccounts(
       this.vault, this.dataDir,
       fixtureFetch ?? isolatedFetch(this.dataDir, { authorize: (url) => { assertSafeICloudUrl(url.href); } }),
     );
-    this.composio = new BrokerComposio(this.vault, this.dataDir);
+    this.composio = new BrokerComposio(this.vault, this.dataDir, process.env.NODE_ENV === "test" ? wrapFetch(opts.attachmentFetch) : undefined);
     this.signalDevice = new SignalDevice(this.dataDir, this.vault);
     this.telegram = new BrokerTelegram(this.vault, this.dataDir, fixtureFetch);
     this.uber = new BrokerUber(this.vault, this.dataDir);

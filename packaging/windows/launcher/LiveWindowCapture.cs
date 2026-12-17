@@ -596,14 +596,18 @@ namespace UnswitchLauncher
                     // A click depends on what is under the pointer, not on the focus.
                     if (!atPoint) return LiveError("INSPECTION_FAILED");
                 }
-                // An app can show its page from another process, so the window in front also identifies the focus.
-                if (focused != null && (inFront || (uint)focused.Current.ProcessId == window.Pid))
+                // UIA may return a renderer from another process. Bind it to this exact window.
+                if (!atPoint && focused != null && inFront && LiveControlBelongsTo(focused, window.Hwnd))
                 {
                     LiveControl control = DescribeLiveControl(focused);
                     result["focusedRole"] = control.Role;
                     result["focusedLabel"] = control.Label;
                     result["focusedIsSecure"] = control.IsSecure;
-                    if (!control.IsSecure) result["focusedText"] = LiveTextState(focused);
+                    if (!control.IsSecure && LiveWritableField(focused))
+                    {
+                        result["focusedText"] = LiveTextState(focused);
+                        result["focusedId"] = LiveFocusId(focused, window);
+                    }
                 }
 
                 if (atPoint)
@@ -621,21 +625,18 @@ namespace UnswitchLauncher
                     {
                         return LiveError("WINDOW_MISMATCH");
                     }
-                    // The point is inside the selected window. Many apps draw their own controls and name none of them.
-                    LiveControl control = null;
+                    // A verified canvas may have no label. A missing hit or an inaccessible UIA tree is not a canvas.
+                    LiveControl control;
                     try
                     {
                         AutomationElement hit = AutomationElement.FromPoint(new System.Windows.Point(point.X, point.Y));
-                        if (hit != null) control = DescribeLiveControl(hit);
+                        if (hit == null || !LiveControlBelongsTo(hit, top)) return LiveError("INSPECTION_FAILED");
+                        control = DescribeLiveControl(hit);
+                        if (control.Role == "AXUnknown") return LiveError("INSPECTION_FAILED");
                     }
                     catch (Exception)
                     {
-                        control = null;
-                    }
-                    if (control == null)
-                    {
-                        result["isCanvasLike"] = true;
-                        return result;
+                        return LiveError("INSPECTION_FAILED");
                     }
                     result["role"] = control.Role;
                     result["label"] = control.Label;
@@ -664,6 +665,18 @@ namespace UnswitchLauncher
             }
 
 #if HAS_UIA
+            // Walk only as far as the first native host. A stale provider can point at a different window.
+            private static bool LiveControlBelongsTo(AutomationElement element, IntPtr hwnd)
+            {
+                for (int depth = 0; element != null && depth < 96; depth++)
+                {
+                    int handle = element.Current.NativeWindowHandle;
+                    if (handle != 0) return GetAncestor(new IntPtr(handle), 2) == hwnd;
+                    element = TreeWalker.RawViewWalker.GetParent(element);
+                }
+                return false;
+            }
+
             private sealed class LiveControl
             {
                 public string Role;
@@ -714,7 +727,9 @@ namespace UnswitchLauncher
             {
                 string label = (element.Current.Name ?? "").Trim();
                 if (label.Length == 0) label = (element.Current.HelpText ?? "").Trim();
-                return label.Length > 120 ? label.Substring(0, 120) : label;
+                // The broker needs the full label to classify hidden suffixes before a click.
+                if (label.Length > 16384) throw new InvalidOperationException("Control label is too long to verify.");
+                return label;
             }
 
             /// <summary>Text and icons inside a button are reported as that button, with its label.</summary>
