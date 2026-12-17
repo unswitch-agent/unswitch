@@ -2,7 +2,7 @@
 
 An open-source, minimalistic, local-first experimental personal assistant designed to run on your own computer, be easy to install and use out of the box. Unswitch believes that privacy and security should be built into the tool, easy to manage and open source so it is verifiable.
 
-Unswitch connects to your choice of local offline models or cloud AI providers, integrates with everyday apps (Gmail, Outlook, Calendar, Drive, OneDrive, Slack, Notion, iCloud, Proton Mail, Yahoo Mail, and custom MCP servers), remembers context across chats, supports live local voice, and asks before taking external or destructive actions. It also allows you to easily pair your phone and other devices using Tailscale, a secure vpn solution.
+Unswitch connects to your choice of local offline models or cloud AI providers, integrates with everyday apps (Gmail, Outlook, Calendar, Drive, OneDrive, Slack, Notion, iCloud, Proton Mail, Yahoo Mail, and custom MCP servers), remembers context across chats and supports local voice transcription. You control which actions need approval. You can also pair your phone and other devices using Tailscale.
 
 Learn more and see demos at www.unswitch.com
 
@@ -11,7 +11,8 @@ Learn more and see demos at www.unswitch.com
 - **Local-first data.** Unswitch encrypts chats, transcripts, memories, built-in Notes and saved attachments. Obsidian and external files keep their existing formats. Use full-disk encryption (FileVault, LUKS or BitLocker) and protect exported backups. Cloud models and connected apps can receive conversation context and files according to your permissions.
 - **Today** prepares a morning briefing and tracks decisions, meetings and [background goals](docs/connecting-apps.md#today-and-background-goals). Choose sources and timing, review progress, and enable private alerts on your desktop.
 - **Integrated notes:** Connect your Obsidian, Notion or let Unswitch manage your notes directly, all without leaving the app. Allow your agent to update your to-do lists, notes and anything else that is relevant to you.
-- **Computer use with "fast-forward":** Sometimes it is easier to show than tell. Computer use with fast-forward allows you to demonstrate on screen what task you are trying to complete, and let Unswitch take it from there, using your LLM model of choice (results vary by model).
+- **Computer Use and Fast-Forward.** Demonstrate a task, review the captured context and edit the prompt before asking Unswitch to operate an app.
+- **[Live Desktop](docs/memory-and-voice.md#live-desktop) (experimental, macOS and Windows).** This separate feature is off by default. When you start a session on your computer, Google Gemini receives microphone audio, images and text from the apps or windows you select. You can separately allow sending, deleting, paying or posting for that session. Unidentified controls stay manual. Review delegated requests in the tab that started Live. A native indicator stays visible even outside the browser. Press **Esc** to stop.
 - **Cloud retention.** Unswitch requests Zero Data Retention routing and denies data collection for OpenRouter models. Connected services, including Composio and custom MCP servers, have their own policies. Check provider settings, logs and plan terms before sharing sensitive data.
 - **Human-in-the-loop approvals:** Sending emails or messages, sharing files, deleting items, modifying host folders, and sending sensitive context default to **Ask first** with inspectable review cards. Built-in web search uses DuckDuckGo (with Wikipedia fallback).
 - **Self explanatory:** Don't know how to do a thing? Ask Unswitch and let it guide you.
@@ -132,7 +133,7 @@ npm start
 | **Local Folders & Files** | Share specific host folders as **Read only**, **Ask me before each change** *(default)*, or **Allow changes without asking**. Unswitch also creates Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), PDF, and charts right inside chats (**Files** library). |
 | **Notes & Scheduled Tasks** | Use built-in Markdown **Notes**, connect an Obsidian vault or Notion, and turn any workflow into a recurring **Scheduled task** (Computer Use always stays off in schedules; actions needing approval pause with **Needs approval**). |
 | **Custom MCP (Advanced)** | Attach remote `https://`/loopback Streamable HTTP or offline guest stdio MCP servers under **Settings → Advanced → Custom MCP servers**. |
-| **Remote Phone/Tablet Access** | Generate a 60-second **Tailscale HTTPS** pairing link and QR code (`https://<machine>.<tailnet>.ts.net:<port>`) under **Settings → Privacy and security** or the macOS menu bar (**Generate Pairing Link…**) with zero browser certificate warnings. |
+| **Remote Phone/Tablet Access** | Generate a 60-second **Tailscale HTTPS** pairing link and QR code (`https://<machine>.<tailnet>.ts.net:<port>`) under **Settings → Privacy and security** or the macOS menu bar (**Generate Pairing Link…**). Live Desktop requires the browser on the host computer. |
 
 See [docs/connecting-apps.md](docs/connecting-apps.md) for app permissions, [docs/memory-and-voice.md](docs/memory-and-voice.md) for memory & voice, and [SECURITY.md](SECURITY.md) for the full threat model.
 
@@ -158,7 +159,7 @@ tests/          Automated unit and UI test suite (`npm test`)
 - [Security Policy & Model](SECURITY.md) — Privacy principles, process isolation, vault encryption, and reporting
 - [Architecture Overview](docs/architecture.md) — Processes, trust boundaries, tool gate, and storage
 - [Connecting Apps & Custom MCP](docs/connecting-apps.md) — OAuth, direct connections, shared folders, and schedules
-- [Memory & Local Voice](docs/memory-and-voice.md) — Memory notes, semantic search, Whisper STT, and Kokoro-82M TTS
+- [Memory, Voice Mode and Live Desktop](docs/memory-and-voice.md) — Local speech, memory and what the experimental screen-sharing mode sends to Google
 - [Extending & Customizing](docs/extending.md) — Rebranding, languages, skills, plugins, and providers
 - [Contributing](CONTRIBUTING.md) & [Code of Conduct](CODE_OF_CONDUCT.md)
 - [Third-Party Notices](THIRD_PARTY_NOTICES.md)

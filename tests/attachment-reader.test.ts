@@ -36,9 +36,9 @@ function setup() {
   ] });
   return conn;
 }
-function signedLink() {
+function signedLink(path = "/fixture/gmail/GMAIL_GET_ATTACHMENT/response/attachment.txt") {
   const date = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
-  return stagingOrigin + "/fixture/gmail/GMAIL_GET_ATTACHMENT/response/attachment.txt?" + new URLSearchParams({
+  return stagingOrigin + path + "?" + new URLSearchParams({
     "X-Amz-Algorithm": "AWS4-HMAC-SHA256", "X-Amz-Date": date, "X-Amz-Expires": "900",
     "X-Amz-Credential": "fixture/" + date.slice(0, 8) + "/auto/s3/aws4_request",
     "X-Amz-Signature": "a".repeat(64), "X-Amz-SignedHeaders": "host",
@@ -123,6 +123,59 @@ it("fetches only the signed output of the confirmed download, never follows redi
   const failed = { ...deps, call: async () => ({ structured: { ...response("GMAIL_GET_ATTACHMENT", { file: { s3url: link } }), successful: false } }) };
   await assert.rejects(downloadListedFile(failed, params, signal));
   assert.equal(sends, 1);
+});
+
+it("preserves signed Gmail keys across storage layouts and checks decoded bytes before fetching", async () => {
+  const registry = new ListedFiles();
+  registry.observe(fileRoute(account, "account"), lookup, metadata);
+  const sent: string[] = [];
+  const download = (link: string, slug = "GMAIL_GET_ATTACHMENT") => downloadListedFile({
+    files: registry,
+    call: async () => ({ structured: response(slug, { file: { s3url: link } }) }),
+    send: async target => {
+      sent.push(String(target));
+      return new Response("hello");
+    },
+  }, params, AbortSignal.timeout(3000));
+
+  // The key starts after the leading slash. Escapes are part of the signature.
+  const maxKey = "/files/" + "%C3%A9".repeat(509);
+  const valid = [
+    "/org/project/GMAIL/gmail_get_attachment/exec_001/attachment.txt",
+    "/files/" + "folder/".repeat(17) + "report%20%231.txt",
+    "/files/" + "x".repeat(300) + "/gmail_report.txt",
+    "/files/fixture/Zoom",
+    "/files/fixture/GMAIL_FETCH_EMAILS",
+    maxKey,
+  ].map(signedLink);
+  for (const link of valid) assert.equal(await download(link), "aGVsbG8=");
+  assert.deepEqual(sent, valid);
+
+  for (const [key, reason] of [
+    [maxKey + "x", "length"],
+    ["/files//attachment.txt", "segment"],
+    ["/files/fixture/", "segment"],
+    ["/files/bad%ZZ", "encoding"],
+    ["/files/%C3", "encoding"],
+    ["/files/a%00b", "encoding"],
+    ["/files/a%09b", "encoding"],
+    ["/files/a%5Cb", "encoding"],
+    ["/files/a%2fb", "encoding"],
+    ["/files/%6Futlook/GMAIL_GET_ATTACHMENT/attachment.txt", "toolkit"],
+    ["/files/one_drive/attachment.txt", "toolkit"],
+    ["/files/gmail/GMAIL_%46ETCH_EMAILS/attachment.txt", "operation"],
+    ["/files/gmail/OUTLOOK_DOWNLOAD_OUTLOOK_ATTACHMENT/attachment.txt", "operation"],
+  ] as const) {
+    await assert.rejects(download(signedLink(key)), (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.ok(error.message.includes(`(link-path-${reason})`), error.message);
+      assert.doesNotMatch(error.message, /files|attachment\.txt|cloudflarestorage|x-amz/i);
+      return true;
+    });
+  }
+  await assert.rejects(download(signedLink("/files/%2e%2e/attachment.txt")), /link-canonical/);
+  await assert.rejects(download(valid[0], "GMAIL_FETCH_EMAILS"), /batch-unconfirmed/);
+  assert.deepEqual(sent, valid);
 });
 
 it("combines mailbox and file review while keeping temporary storage opt-in, revocable and enrollment-bound", async () => {

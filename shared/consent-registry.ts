@@ -112,6 +112,7 @@ export const ONE_TIME_ONLY_REASONS = {
   "unverified-tool": "Operation or parameter shape is not verified in the connector catalog.",
   "desktop-action": "Host Computer Use / Fast-Forward actions require explicit per-action or per-chat consent.",
   "desktop-commit-action": "Committing desktop actions require confirmation in Full Control.",
+  "desktop-live-stream": "Experimental Live Desktop streaming requires explicit per-session consent for selected apps.",
   "destructive-delete": "Permanent local file, note, or folder deletion always requires individual confirmation.",
   "guest-host-write": "Sandbox-originated writes to host folders require per-change review.",
   "sensitive-file-write": "Destructive or policy-forced host file edits require individual review.",
@@ -213,7 +214,8 @@ export function resolveCardConsent(
   if (card.kind === "read") return reason === "unverified-scope" ? consent : undefined;
   switch (reason) {
     case "desktop-action":
-    case "desktop-commit-action": return card.app === "desktop" ? consent : undefined;
+    case "desktop-commit-action":
+    case "desktop-live-stream": return card.app === "desktop" ? consent : undefined;
     case "destructive-delete": return card.kind === "delete" ? consent : undefined;
     case "sensitive-file-write":
     case "guest-host-write":
@@ -446,6 +448,20 @@ export const CONSENT_REGISTRY = {
     revokeEndpoint: "PUT /api/voice/settings",
   },
 } as const satisfies Record<ReusableConsentKind, ConsentControlSpec>;
+
+/** Where a reusable setting applies when a background run stops for approval.
+ * Broker-owned web permissions require a fresh, displayed request on a manual run. */
+export function scheduledPermissionMode(offer: RememberOffer) {
+  if (offer.kind === "web-scope" || (offer.kind === "disclosure-trust" && offer.target.kind === "web")) return "manual";
+  if (offer.kind === "health-read-auto") return offer.target.scheduled ? "scheduled" : "unavailable";
+  if (offer.kind === "disclosure-trust" && offer.target.kind === "composio") return offer.target.scheduled ? "scheduled" : "unavailable";
+  if (offer.kind === "folder-write" && !offer.scheduled) return "unavailable";
+  switch (CONSENT_REGISTRY[offer.kind].scheduledBehavior) {
+    case "always-stops": return "unavailable";
+    case "dedicated-setting": return "scheduled";
+    case "reuses-grant": return "shared";
+  }
+}
 
 type DisclosureTrustOwners = {
   [Kind in DisclosureTrustTarget["kind"]]: { settingsOwnerFile: string; settingsUiControlId: string } &

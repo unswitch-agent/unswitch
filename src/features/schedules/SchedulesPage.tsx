@@ -9,7 +9,7 @@ import {
   Switch,
 } from "@/design/ui";
 import { api } from "@/lib/api";
-import { ApprovalConsent } from "@/features/chat/ApprovalConsent";
+import { ScheduleApprovalDetails } from "@/features/chat/ScheduleApprovalDetails";
 import { relativeTime } from "@/lib/format";
 import { type MessageKey, useLocale, useT } from "@/lib/i18n";
 import { attempt, findModel, useApp } from "@/lib/store";
@@ -69,6 +69,7 @@ export function SchedulesPage() {
   const [deleteTarget, setDeleteTarget] = useState<ScheduledTask | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [runningId, setRunningId] = useState<string | null>(null);
+  const [savingId, setSavingId] = useState<string | null>(null);
 
   const scheduleSummary = (spec: ScheduleSpec): string => {
     switch (spec.kind) {
@@ -259,7 +260,7 @@ export function SchedulesPage() {
                     )}
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex max-w-full shrink-0 flex-wrap items-center gap-1.5">
                     <Switch
                       disabled={task.needsProjectSelection || task.needsImportReview}
                       checked={task.enabled}
@@ -271,7 +272,7 @@ export function SchedulesPage() {
                       variant="secondary"
                       icon={<Play className="size-3.5" />}
                       loading={isRunning}
-                      disabled={isRunning || task.needsProjectSelection || task.needsImportReview}
+                      disabled={isRunning || savingId === task.id || task.needsProjectSelection || task.needsImportReview}
                       onClick={() => void runNow(task)}
                     >
                       {t("schedules.runNow")}
@@ -286,26 +287,11 @@ export function SchedulesPage() {
                 </div>
 
                 {task.stoppedFor && task.lastRunStatus === "needs-approval" && (
-                  <section className="mt-3 max-h-60 overflow-auto rounded-xl bg-warn-soft p-3 text-sm [overflow-wrap:anywhere]" tabIndex={0}>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h4 className="font-semibold">{t("schedules.status.needsApproval")}</h4>
-                      {task.stoppedFor.kind && !task.stoppedFor.remember && !task.stoppedFor.oneTimeReason && (
-                        <span className="rounded-full bg-surface/70 px-2 py-0.5 text-xs font-medium text-ink-2">
-                          {task.stoppedFor.kind}
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-0.5 font-medium">{task.stoppedFor.title}</p>
-                    {task.stoppedFor.remember || task.stoppedFor.oneTimeReason ? <ApprovalConsent approval={task.stoppedFor} /> : task.stoppedFor.reason && (
-                      <p className="mt-0.5 text-xs text-ink-2">{task.stoppedFor.reason}</p>
-                    )}
-                    <p className="text-xs text-ink-3">{[task.stoppedFor.remember ? undefined : task.stoppedFor.app, task.stoppedFor.account].filter(Boolean).join(" · ")}</p>
-                    <dl className="mt-1">
-                      {task.stoppedFor.fields.map((field, index) => <div key={index}>
-                        <dt className="font-medium">{field.label}</dt><dd className="whitespace-pre-wrap">{field.value}</dd>
-                      </div>)}
-                    </dl>
-                    <p className="mt-2 text-xs text-ink-2">{t(task.stoppedFor.remember || task.stoppedFor.oneTimeReason ? "parts.permission.rerun" : "schedules.needsApprovalHint")}</p>
+                  <section className="mt-3 rounded-xl bg-warn-soft p-3 text-sm [overflow-wrap:anywhere]">
+                    <ScheduleApprovalDetails key={task.stoppedFor.permissionId} approval={task.stoppedFor}
+                      chatId={task.lastRunChatId} fallback="schedules.needsApprovalHint"
+                      disabled={isRunning || savingId !== null} saving={savingId === task.id}
+                      onSaving={saving => setSavingId(saving ? task.id : null)} />
                   </section>
                 )}
                 <footer className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line/70 pt-2.5 text-xs text-ink-3">
@@ -328,7 +314,9 @@ export function SchedulesPage() {
                           ? t("schedules.status.running")
                           : task.lastRunStatus === "ok"
                             ? t("schedules.status.ok")
-                            : task.lastRunStatus === "needs-approval" ? t("schedules.status.needsApproval") : t("schedules.status.error")}
+                            : task.lastRunStatus === "needs-approval"
+                              ? t(task.stoppedFor?.savedConsent ? "parts.permission.stopped" : "schedules.status.needsApproval")
+                              : t("schedules.status.error")}
                       </StatusPill>
                       {task.lastRunAt && <span>{relativeTime(task.lastRunAt, locale)}</span>}
                     </span>

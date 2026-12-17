@@ -157,6 +157,8 @@ export interface Attachment {
 }
 
 export interface Chat {
+  /** Set only at external conversation creation, independent of its editable title or active run. */
+  externalOrigin?: "telegram" | "signal";
   scheduledTaskId?: string;
   todayRunId?: string;
   id: string;
@@ -322,7 +324,14 @@ export interface LinkPart {
   actionLabel?: string;
 }
 
-export type Part = TextPart | ActivityPart | ApprovalPart | ConnectPart | ArtifactPart | MemoryPart | LinkPart;
+/** The private request belongs to the initiating Live tab. Chat only holds this receipt. */
+export interface LiveReviewPart {
+  type: "live-review";
+  id: string;
+  status: ApprovalPart["status"] | ConnectPart["status"];
+}
+
+export type Part = TextPart | ActivityPart | ApprovalPart | ConnectPart | LiveReviewPart | ArtifactPart | MemoryPart | LinkPart;
 
 export type MessageStatus = "streaming" | "done" | "stopped" | "error";
 
@@ -335,7 +344,33 @@ export interface MessageUsage {
   cost?: number;
 }
 
+// The chat can retain these codes. Never put screen text, tab titles, tool arguments
+// or speech into the shared activity record.
+export const LIVE_DESKTOP_ACTIONS = [
+  "list", "inspect", "look", "find", "selectCell", "click", "tab", "type", "fill",
+  "press", "scroll", "batch", "switchApp", "delegate", "unknown",
+] as const;
+export const LIVE_DESKTOP_ISSUES = [
+  "unselected", "changed", "protected", "accessibility", "screenRecording", "pointer", "commit",
+  "declined", "invalid", "unavailable", "interrupted", "failed",
+] as const;
+export const LIVE_DESKTOP_HISTORY_LIMIT = 80;
+export type LiveDesktopIssue = typeof LIVE_DESKTOP_ISSUES[number];
+export interface LiveDesktopActivity {
+  action: typeof LIVE_DESKTOP_ACTIONS[number];
+  issue?: LiveDesktopIssue;
+  at: number;
+}
+export interface LiveDesktopHistory {
+  steps: LiveDesktopActivity[];
+  omitted: number;
+}
+
 export interface ChatMessage {
+  /** Display-only activity, never a prompt or replayable assistant turn. */
+  liveDesktop?: LiveDesktopHistory;
+  /** A model-authored proposal on the assistant reply. Never a user utterance. */
+  liveDelegation?: { task: string };
   /** Addresses explicitly approved on the assistant-created task card, preserved for retry. */
   scheduleApprovedUrls?: string[];
   id: string;

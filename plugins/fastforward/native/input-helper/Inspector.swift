@@ -61,6 +61,30 @@ struct InspectTargetPayload: Encodable {
     let errorCode: String?
 }
 
+struct BrowserTabPayload: Encodable {
+    let index: Int
+    let title: String
+    let selected: Bool
+    let bounds: RectPayload?
+}
+
+struct ListBrowserTabsPayload: Encodable {
+    let ok: Bool
+    let errorCode: String?
+    let windowId: String?
+    let windowTitle: String
+    let tabs: [BrowserTabPayload]
+}
+
+struct SelectBrowserTabPayload: Encodable {
+    let ok: Bool
+    let selected: Bool
+    let title: String?
+    let windowTitle: String?
+    let method: String?
+    let errorCode: String?
+}
+
 enum Inspector {
     private static let buttonLikeRoles: Set<String> = [
         "AXButton", "AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXLink",
@@ -136,10 +160,13 @@ enum Inspector {
     }
 
     private static func cgWindowInfo(for wid: CGWindowID) -> [String: Any]? {
-        guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], wid) as? [[String: Any]] else {
-            return nil
-        }
-        return list.first
+        let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], wid) as? [[String: Any]]
+        return list?.first { ($0[kCGWindowNumber as String] as? UInt32) == wid }
+    }
+
+    static func ownsWindow(_ wid: CGWindowID, pid: pid_t) -> Bool {
+        guard let info = cgWindowInfo(for: wid) else { return false }
+        return (info[kCGWindowOwnerPID as String] as? Int) == Int(pid)
     }
 
     private static func cgBounds(from info: [String: Any]) -> RectPayload? {
@@ -204,11 +231,18 @@ enum Inspector {
     private static func countModalDialogs(appEl: AXUIElement, axWindows: [AXUIElement], targetWin: AXUIElement?) -> Int {
         var count = 0
         for win in axWindows {
+            if let targetWin, CFEqual(win, targetWin) { continue }
             let role = stringAttr(win, kAXRoleAttribute) ?? ""
             let subrole = stringAttr(win, kAXSubroleAttribute) ?? ""
             let isModal = (copyAttr(win, kAXModalAttribute) as? Bool) == true
             if role == "AXSheet" || dialogSubroles.contains(subrole) || isModal {
-                count += 1
+                if isModal {
+                    count += 1
+                } else if let targetWin, let parentObj = copyAttr(win, kAXParentAttribute), CFGetTypeID(parentObj) == AXUIElementGetTypeID() {
+                    if CFEqual(parentObj as! AXUIElement, targetWin) { count += 1 }
+                } else if targetWin == nil {
+                    count += 1
+                }
             }
         }
         if let targetWin,
@@ -289,7 +323,8 @@ enum Inspector {
         let axTitle = matchedWin.flatMap { stringAttr($0, kAXTitleAttribute) }
         let cgTitle = info[kCGWindowName as String] as? String
         let title = nonEmpty(axTitle) ?? nonEmpty(cgTitle) ?? ""
-        let isFocused = appIsFrontmost && (focusedWinId == wid || (focusedWinId == nil && axWindows.count <= 1))
+        let minimized = matchedWin.flatMap { copyAttr($0, kAXMinimizedAttribute) as? Bool } == true
+        let isFocused = appIsFrontmost && focusedWinId == wid && !minimized
         let dialogCount = countModalDialogs(appEl: appEl, axWindows: axWindows, targetWin: matchedWin)
 
         return VerifyWindowPayload(
@@ -394,7 +429,7 @@ enum Inspector {
             appByPid[app.processIdentifier] = app
         }
 
-        guard let allWin = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+        guard let allWin = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return []
         }
 
@@ -413,11 +448,8 @@ enum Inspector {
         for (idx, w) in allWin.enumerated() {
             let layer = (w[kCGWindowLayer as String] as? Int) ?? -1
             guard layer == 0 else { continue }
-            let alpha = (w[kCGWindowAlpha as String] as? Double) ?? 1.0
-            guard alpha > 0 else { continue }
             guard let pidInt = w[kCGWindowOwnerPID as String] as? Int, pidInt > 0,
-                  let widInt = w[kCGWindowNumber as String] as? UInt32, widInt > 0,
-                  let bounds = cgBounds(from: w), bounds.width >= 50, bounds.height >= 50 else { continue }
+                  let widInt = w[kCGWindowNumber as String] as? UInt32, widInt > 0 else { continue }
             let pid = pid_t(pidInt)
             guard let app = appByPid[pid], app.activationPolicy == .regular else { continue }
             let appName = app.localizedName ?? (w[kCGWindowOwnerName as String] as? String) ?? ""
@@ -426,17 +458,29 @@ enum Inspector {
                appName.lowercased() != want && bid.lowercased() != want {
                 continue
             }
-            let cgTitle = (w[kCGWindowName as String] as? String) ?? ""
-            let isOnscreen = (w[kCGWindowIsOnscreen as String] as? Bool) ?? ((w[kCGWindowIsOnscreen as String] as? Int ?? 0) != 0)
             if seenPidOrder.insert(pid).inserted {
                 pidOrder.append(pid)
             }
+            let alpha = (w[kCGWindowAlpha as String] as? Double) ?? 1.0
+            guard alpha > 0, let bounds = cgBounds(from: w), bounds.width >= 50, bounds.height >= 50 else { continue }
+            let cgTitle = (w[kCGWindowName as String] as? String) ?? ""
+            let isOnscreen = (w[kCGWindowIsOnscreen as String] as? Bool) ?? ((w[kCGWindowIsOnscreen as String] as? Int ?? 0) != 0)
             cgByPid[pid, default: []].append(CGEntry(wid: widInt, bounds: bounds, cgTitle: cgTitle, isOnscreen: isOnscreen, zOrder: idx))
         }
+        // If a named app only has minimized windows, WindowServer may omit its
+        // layer-zero surfaces. Consult that app's AX windows without activating it.
+        if let want = wantAppLower, !want.isEmpty {
+            for app in running where app.activationPolicy == .regular {
+                guard app.localizedName?.lowercased() == want || app.bundleIdentifier?.lowercased() == want else { continue }
+                if seenPidOrder.insert(app.processIdentifier).inserted { pidOrder.append(app.processIdentifier) }
+            }
+        }
 
-        var collected: [(zOrder: Int, focused: Bool, payload: WindowSummaryPayload)] = []
+        var collected: [(zOrder: Int, focused: Bool, isOnscreen: Bool, payload: WindowSummaryPayload)] = []
         for pid in pidOrder {
-            guard let app = appByPid[pid], let winEntries = cgByPid[pid] else { continue }
+            guard let app = appByPid[pid] else { continue }
+            var winEntries = cgByPid[pid] ?? []
+            let listedIds = Set(winEntries.map(\.wid))
             let appName = app.localizedName ?? ""
             let bundleId = app.bundleIdentifier ?? ""
             let appEl = AXUIElementCreateApplication(pid)
@@ -458,6 +502,15 @@ enum Inspector {
                     if let t = nonEmpty(stringAttr(axWin, kAXTitleAttribute)) {
                         axTitleByWid[wid] = t
                     }
+                    // AX supplies the unminimized frame. Never admit an AX-only
+                    // guess without a current WindowServer owner and matching ID.
+                    if !listedIds.contains(wid), role == "AXWindow",
+                       (copyAttr(axWin, kAXMinimizedAttribute) as? Bool) == true,
+                       ownsWindow(wid, pid: pid), let rect = rectAttr(axWin),
+                       rect.width >= 50, rect.height >= 50 {
+                        let bounds = RectPayload(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height)
+                        winEntries.append(CGEntry(wid: wid, bounds: bounds, cgTitle: "", isOnscreen: false, zOrder: allWin.count))
+                    }
                 }
             }
             if let fWid = focusedWinId {
@@ -466,26 +519,38 @@ enum Inspector {
 
             var seenWid = Set<CGWindowID>()
             var keptForPid: [CGEntry] = []
+            var offscreenFallbackCount = 0
             for entry in winEntries {
                 guard seenWid.insert(entry.wid).inserted else { continue }
                 let title = nonEmpty(axTitleByWid[entry.wid]) ?? nonEmpty(entry.cgTitle) ?? ""
                 if !axWidSet.isEmpty {
-                    // Only expose real Accessibility windows (filters out hidden/internal CG backing windows).
-                    guard axWidSet.contains(entry.wid) else { continue }
-                    if !entry.isOnscreen && title.isEmpty && entry.wid != focusedWinId { continue }
+                    // On-screen windows on the current Space must match real AX windows (filters CG backing surfaces).
+                    // Off-screen windows (other Spaces / fullscreen / minimized) are invisible to kAXWindowsAttribute,
+                    // so keep real top-level windows with substantial bounds.
+                    if entry.isOnscreen {
+                        guard axWidSet.contains(entry.wid) else { continue }
+                    } else if !axWidSet.contains(entry.wid) {
+                        guard entry.bounds.width >= 120, entry.bounds.height >= 80, (!title.isEmpty || offscreenFallbackCount < 3) else { continue }
+                        offscreenFallbackCount += 1
+                    }
                 } else {
-                    // AX unavailable or timed out: keep only visible on-screen windows (CGWindowName may be empty without Screen Recording).
-                    guard entry.isOnscreen else { continue }
+                    // AX unavailable, timed out, or app lives on another macOS Space: keep visible windows
+                    // plus real top-level off-Space/minimized windows (bounded so hidden helper panes are excluded).
+                    if !entry.isOnscreen {
+                        guard entry.bounds.width >= 120, entry.bounds.height >= 80, (!title.isEmpty || offscreenFallbackCount < 3) else { continue }
+                        offscreenFallbackCount += 1
+                    }
                 }
                 keptForPid.append(entry)
             }
 
             for entry in keptForPid {
                 let title = nonEmpty(axTitleByWid[entry.wid]) ?? nonEmpty(entry.cgTitle) ?? ""
-                let focused = pid == frontPid && (focusedWinId == entry.wid || (focusedWinId == nil && keptForPid.count == 1))
+                let focused = entry.isOnscreen && pid == frontPid && focusedWinId == entry.wid
                 collected.append((
                     zOrder: entry.zOrder,
                     focused: focused,
+                    isOnscreen: entry.isOnscreen,
                     payload: WindowSummaryPayload(
                         id: "w-\(entry.wid)",
                         pid: Int(pid),
@@ -501,6 +566,7 @@ enum Inspector {
         }
         collected.sort { lhs, rhs in
             if lhs.focused != rhs.focused { return lhs.focused }
+            if lhs.isOnscreen != rhs.isOnscreen { return lhs.isOnscreen }
             return lhs.zOrder < rhs.zOrder
         }
         return collected.map(\.payload)
@@ -662,6 +728,332 @@ enum Inspector {
             windowTitle: liveTitle,
             pid: Int(pid),
             errorCode: nil
+        )
+    }
+
+    private static let browserContentSkipRoles: Set<String> = [
+        "AXWebArea", "AXDocument", "AXTable", "AXOutline",
+        "AXList", "AXGrid", "AXSheet", "AXDialog", "AXSystemDialog",
+        "AXPopover", "AXMenuBar", "AXMenu", "AXForm", "AXStaticText",
+        "AXImage", "AXTextField", "AXTextArea", "AXComboBox",
+    ]
+
+    private struct FoundBrowserTab {
+        let element: AXUIElement
+        let index: Int
+        let title: String
+        let selected: Bool
+        let bounds: CGRect?
+    }
+
+    private static func findAXWindow(appEl: AXUIElement, targetWid: CGWindowID) -> AXUIElement? {
+        if let fObj = copyAttr(appEl, kAXFocusedWindowAttribute),
+           CFGetTypeID(fObj) == AXUIElementGetTypeID() {
+            let fWin = fObj as! AXUIElement
+            if cgWindowNumber(of: fWin) == targetWid {
+                return fWin
+            }
+        }
+        if let axWindows = copyAttr(appEl, kAXWindowsAttribute) as? [AXUIElement] {
+            for win in axWindows {
+                if cgWindowNumber(of: win) == targetWid {
+                    return win
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func isTabElementSelected(_ el: AXUIElement) -> Bool {
+        if (copyAttr(el, kAXSelectedAttribute) as? Bool) == true { return true }
+        if let num = copyAttr(el, kAXValueAttribute) as? NSNumber, num.intValue == 1 { return true }
+        return false
+    }
+
+    private static func findBrowserTabElements(
+        axWindow: AXUIElement,
+        maxNodes: Int = 600,
+        maxDepth: Int = 12,
+        maxDuration: CFAbsoluteTime = 0.5
+    ) -> [FoundBrowserTab] {
+        var queue: [(el: AXUIElement, depth: Int, inTabGroup: Bool)] = [(axWindow, 0, false)]
+        var head = 0
+        var visited = 0
+        let deadline = CFAbsoluteTimeGetCurrent() + maxDuration
+        var found: [FoundBrowserTab] = []
+
+        while head < queue.count && visited < maxNodes && CFAbsoluteTimeGetCurrent() < deadline {
+            let item = queue[head]
+            head += 1
+            visited += 1
+
+            let role = stringAttr(item.el, kAXRoleAttribute) ?? ""
+            let subrole = stringAttr(item.el, kAXSubroleAttribute) ?? ""
+            if item.depth > 0 && (browserContentSkipRoles.contains(role) || browserContentSkipRoles.contains(subrole)) {
+                continue
+            }
+
+            let isExplicitTab = role == "AXTab" || subrole == "AXTabButton"
+            let isTab = isExplicitTab || (item.inTabGroup && role == "AXRadioButton")
+            if isTab {
+                if found.contains(where: { CFEqual($0.element, item.el) }) {
+                    continue
+                }
+                if let enabled = copyAttr(item.el, kAXEnabledAttribute) as? Bool, !enabled {
+                    continue
+                }
+                var title = readableElementLabel(item.el)
+                if title.isEmpty, let kids = copyAttr(item.el, kAXChildrenAttribute) as? [AXUIElement] {
+                    for kid in kids.prefix(6) {
+                        let kidLabel = readableElementLabel(kid)
+                        if !kidLabel.isEmpty {
+                            title = kidLabel
+                            break
+                        }
+                    }
+                }
+                if !title.isEmpty {
+                    found.append(FoundBrowserTab(
+                        element: item.el,
+                        index: found.count,
+                        title: title,
+                        selected: isTabElementSelected(item.el),
+                        bounds: rectAttr(item.el)
+                    ))
+                    if found.count >= 80 { break }
+                }
+                continue
+            }
+
+            if item.depth >= maxDepth { continue }
+            let isTabContainer = role == "AXTabGroup" || role == "AXTabList"
+            let nextInTabGroup = item.inTabGroup || isTabContainer
+            var nextChildren: [AXUIElement] = []
+            if isTabContainer, let axTabs = copyAttr(item.el, kAXTabsAttribute) as? [AXUIElement] {
+                nextChildren.append(contentsOf: axTabs.prefix(120))
+            }
+            if let children = copyAttr(item.el, kAXChildrenAttribute) as? [AXUIElement] {
+                for child in children.prefix(120) {
+                    if !nextChildren.contains(where: { CFEqual($0, child) }) {
+                        nextChildren.append(child)
+                    }
+                }
+            }
+            for child in nextChildren.prefix(140) {
+                queue.append((child, item.depth + 1, nextInTabGroup))
+            }
+        }
+        return found
+    }
+
+    private static func normalizeTabTitle(_ raw: String) -> String {
+        raw.precomposedStringWithCompatibilityMapping
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+            .lowercased()
+    }
+
+    private static func stripTabDecorations(_ normalized: String) -> String {
+        var s = normalized
+        let statusPattern = #"\s[-–—]\s(?:audio playing|audio muted|memory saver|inactive tab|(?:camera or microphone|camera|microphone) recording|high memory usage(?:\s[-–—]\s[\d.,]+\s?[kmg]b)?)$"#
+        if let range = s.range(of: statusPattern, options: .regularExpression) {
+            s.removeSubrange(range)
+        }
+        if let unreadRange = s.range(of: #"^(?:(?:\(\d{1,4}\+?\)|\[\d{1,4}\+?\]|[•●*🔊🔇🔈🔉])\s+)+"#, options: .regularExpression) {
+            s.removeSubrange(unreadRange)
+        }
+        if let inboxRange = s.range(of: #"^(inbox|caixa de entrada)\s+\([\d.,]{1,9}\)"#, options: .regularExpression) {
+            let prefix = s[inboxRange].hasPrefix("caixa") ? "caixa de entrada" : "inbox"
+            s.replaceSubrange(inboxRange, with: prefix)
+        }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func pickCandidate(_ candidates: [FoundBrowserTab], expectedIndex: Int?) -> FoundBrowserTab? {
+        if candidates.count == 1 { return candidates[0] }
+        if candidates.count > 1, let expectedIndex {
+            let byIndex = candidates.filter { $0.index == expectedIndex }
+            if byIndex.count == 1 { return byIndex[0] }
+        }
+        return nil
+    }
+
+    private static func matchBrowserTabElement(_ tabs: [FoundBrowserTab], expectedTitle: String, expectedIndex: Int? = nil) -> FoundBrowserTab? {
+        let want = normalizeTabTitle(expectedTitle)
+        guard !want.isEmpty else { return nil }
+        let exact = tabs.filter { normalizeTabTitle($0.title) == want }
+        if !exact.isEmpty { return pickCandidate(exact, expectedIndex: expectedIndex) }
+
+        let wantStripped = stripTabDecorations(want)
+        if !wantStripped.isEmpty {
+            let strippedMatches = tabs.filter { stripTabDecorations(normalizeTabTitle($0.title)) == wantStripped }
+            if !strippedMatches.isEmpty { return pickCandidate(strippedMatches, expectedIndex: expectedIndex) }
+        }
+
+        let seps = [" - ", " — ", " – "]
+        let wantBase = wantStripped.isEmpty ? want : wantStripped
+        let prefix = tabs.filter { tab in
+            let tn = stripTabDecorations(normalizeTabTitle(tab.title))
+            guard min(tn.count, wantBase.count) >= 4 else { return false }
+            return seps.contains { sep in
+                wantBase.hasPrefix(tn + sep) || tn.hasPrefix(wantBase + sep)
+            }
+        }
+        return pickCandidate(prefix, expectedIndex: expectedIndex)
+    }
+
+    /// Fast top-chrome-only tab scan (~5 ms). Never enters AXWebArea or page DOM.
+    static func listBrowserTabs(pid: pid_t, bundleId: String, windowIdRaw: String) -> ListBrowserTabsPayload {
+        func fail(_ code: String) -> ListBrowserTabsPayload {
+            ListBrowserTabsPayload(ok: false, errorCode: code, windowId: windowIdRaw, windowTitle: "", tabs: [])
+        }
+        guard pid > 0, AXIsProcessTrusted() else { return fail("PERM_DENIED") }
+        guard !IsSecureEventInputEnabled() else { return fail("SECURE_INPUT") }
+        guard let wid = parseWindowId(windowIdRaw) else { return fail("INVALID_WINDOW_ID") }
+        guard ownsWindow(wid, pid: pid) else { return fail("WINDOW_NOT_FOUND") }
+        if !bundleId.isEmpty,
+           let liveBid = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
+           liveBid.lowercased() != bundleId.lowercased() {
+            return fail("BUNDLE_MISMATCH")
+        }
+
+        let appEl = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appEl, 0.4)
+        guard let axWin = findAXWindow(appEl: appEl, targetWid: wid) else {
+            return fail("WINDOW_NOT_FOUND")
+        }
+        let winTitle = nonEmpty(stringAttr(axWin, kAXTitleAttribute)) ?? ""
+        let rawTabs = findBrowserTabElements(axWindow: axWin)
+        let payloads = rawTabs.map { tab in
+            BrowserTabPayload(
+                index: tab.index,
+                title: tab.title,
+                selected: tab.selected,
+                bounds: tab.bounds.map {
+                    RectPayload(x: Double($0.origin.x), y: Double($0.origin.y), width: Double($0.size.width), height: Double($0.size.height))
+                }
+            )
+        }
+        return ListBrowserTabsPayload(
+            ok: true,
+            errorCode: nil,
+            windowId: formatWindowId(wid, template: windowIdRaw),
+            windowTitle: winTitle,
+            tabs: payloads
+        )
+    }
+
+    /// Switches directly to a verified browser tab via AXPress (~20 ms) with guarded physical click fallback.
+    static func selectBrowserTab(
+        pid: pid_t,
+        bundleId: String,
+        windowIdRaw: String,
+        expectedTitle: String,
+        expectedIndex: Int? = nil,
+        allowPhysical: Bool,
+        dispatcher: InputDispatcher
+    ) -> SelectBrowserTabPayload {
+        func fail(_ code: String) -> SelectBrowserTabPayload {
+            SelectBrowserTabPayload(ok: false, selected: false, title: nil, windowTitle: nil, method: nil, errorCode: code)
+        }
+        guard pid > 0, AXIsProcessTrusted() else { return fail("PERM_DENIED") }
+        guard !IsSecureEventInputEnabled() else { return fail("SECURE_INPUT") }
+        guard let wid = parseWindowId(windowIdRaw) else { return fail("INVALID_WINDOW_ID") }
+        let verified = verifyWindow(windowIdRaw: windowIdRaw)
+        guard verified.ok, verified.pid == Int(pid), !verified.secureInput, verified.bounds != nil else {
+            return fail(verified.errorCode ?? "WINDOW_NOT_FOUND")
+        }
+        if !bundleId.isEmpty,
+           let liveBid = verified.bundleId,
+           liveBid.lowercased() != bundleId.lowercased() {
+            return fail("BUNDLE_MISMATCH")
+        }
+
+        let appEl = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appEl, 0.4)
+        guard let axWin = findAXWindow(appEl: appEl, targetWid: wid) else {
+            return fail("WINDOW_NOT_FOUND")
+        }
+        let beforeTitle = nonEmpty(stringAttr(axWin, kAXTitleAttribute)) ?? (verified.title ?? "")
+        let initialTabs = findBrowserTabElements(axWindow: axWin)
+        guard let matched = matchBrowserTabElement(initialTabs, expectedTitle: expectedTitle, expectedIndex: expectedIndex) else {
+            return fail("TAB_NOT_FOUND")
+        }
+        if matched.selected {
+            return SelectBrowserTabPayload(
+                ok: true, selected: true, title: matched.title, windowTitle: beforeTitle,
+                method: "already_selected", errorCode: nil
+            )
+        }
+
+        // Step 1: instant semantic AXPress (usually ~15 ms on macOS Chrome without moving the pointer).
+        _ = AXUIElementPerformAction(matched.element, kAXPressAction as CFString)
+        for _ in 0..<6 {
+            usleep(35_000)
+            let afterTitle = nonEmpty(stringAttr(axWin, kAXTitleAttribute)) ?? beforeTitle
+            if isTabElementSelected(matched.element) || afterTitle != beforeTitle {
+                return SelectBrowserTabPayload(
+                    ok: true, selected: true, title: matched.title, windowTitle: afterTitle,
+                    method: "ax_press", errorCode: nil
+                )
+            }
+        }
+
+        guard allowPhysical else {
+            return fail("PHYSICAL_INPUT_REQUIRED")
+        }
+
+        // Step 2: focus window, re-verify exclusive focus and live tab rect, then click its center.
+        _ = dispatcher.focusWindow(pid: pid, windowId: wid)
+        var focusedWin: VerifyWindowPayload?
+        for _ in 0..<10 {
+            usleep(40_000)
+            let recheck = verifyWindow(windowIdRaw: windowIdRaw)
+            let bundleOk = bundleId.isEmpty || recheck.bundleId?.lowercased() == bundleId.lowercased()
+            if recheck.ok && recheck.pid == Int(pid) && bundleOk && !recheck.secureInput && recheck.focused {
+                focusedWin = recheck
+                break
+            }
+        }
+        guard let liveFocus = focusedWin, let liveBounds = liveFocus.bounds else {
+            return fail("WINDOW_UNFOCUSED")
+        }
+        let liveRect = CGRect(x: liveBounds.x, y: liveBounds.y, width: liveBounds.width, height: liveBounds.height)
+        guard let liveAxWin = findAXWindow(appEl: appEl, targetWid: wid) else {
+            return fail("WINDOW_NOT_FOUND")
+        }
+        let freshTabs = findBrowserTabElements(axWindow: liveAxWin)
+        guard let fresh = matchBrowserTabElement(freshTabs, expectedTitle: expectedTitle, expectedIndex: expectedIndex),
+              let tabRect = fresh.bounds,
+              tabRect.width >= 8, tabRect.height >= 8 else {
+            return fail("TAB_NOT_FOUND")
+        }
+        let cx = tabRect.midX
+        let cy = tabRect.midY
+        // Clamp strictly inside the verified window bounds (avoid clicking the tab's right-edge close button).
+        let safeX = max(tabRect.minX + 8.0, min(tabRect.maxX - 24.0, cx))
+        let clickX = (safeX >= tabRect.minX && safeX <= tabRect.maxX) ? safeX : cx
+        guard liveRect.contains(CGPoint(x: clickX, y: cy)) else {
+            return fail("TAB_OUT_OF_BOUNDS")
+        }
+        guard dispatcher.mouseClick(x: clickX, y: cy, button: "left", count: 1, modifiers: []) else {
+            return fail("CLICK_FAILED")
+        }
+        for _ in 0..<4 {
+            usleep(35_000)
+            let afterTitle = nonEmpty(stringAttr(liveAxWin, kAXTitleAttribute)) ?? beforeTitle
+            if isTabElementSelected(fresh.element) || afterTitle != beforeTitle {
+                return SelectBrowserTabPayload(
+                    ok: true, selected: true, title: fresh.title, windowTitle: afterTitle,
+                    method: "physical_click", errorCode: nil
+                )
+            }
+        }
+        let finalTitle = nonEmpty(stringAttr(liveAxWin, kAXTitleAttribute)) ?? (liveFocus.title ?? beforeTitle)
+        return SelectBrowserTabPayload(
+            ok: true, selected: true, title: fresh.title, windowTitle: finalTitle,
+            method: "physical_click", errorCode: nil
         )
     }
 }

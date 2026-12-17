@@ -9,6 +9,11 @@ export const PINNED_ORIGINS: Record<"garmin-global" | "garmin-cn" | "oura" | "el
   elevenlabs: ["https://api.elevenlabs.io"],
 };
 
+/** Hardcoded allowed WSS origins for broker-owned WebSocket sessions with vault credentials. */
+export const PINNED_WS_ORIGINS: Record<"gemini-live", readonly string[]> = {
+  "gemini-live": ["wss://generativelanguage.googleapis.com"],
+};
+
 /**
  * Verifies that `targetUrl` matches one of the hardcoded allowed origins (exact scheme + host + port)
  * and contains no embedded userinfo credentials. Prevents a compromised runtime from redirecting
@@ -27,6 +32,36 @@ export function assertPinnedOrigin(targetUrl: string, allowedOrigins: readonly s
   const normalizedAllowed = allowedOrigins.map((o) => new URL(o).origin);
   if (!normalizedAllowed.includes(parsed.origin)) {
     throw new Error(`Broker refused to send credentials to unpinned origin ${parsed.origin}.`);
+  }
+  return parsed;
+}
+
+/**
+ * Verifies that `targetUrl` is a `wss:` URL matching one of the hardcoded allowed WSS origins
+ * with no embedded credentials.
+ */
+export function assertPinnedWsOrigin(targetUrl: string, allowedOrigins: readonly string[]): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(targetUrl);
+  } catch {
+    throw new Error("Broker rejected malformed WebSocket URL.");
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("Broker rejected WebSocket URL with embedded credentials.");
+  }
+  if (parsed.protocol !== "wss:") {
+    throw new Error(`Broker refused non-TLS WebSocket protocol ${parsed.protocol}`);
+  }
+  const normalizedAllowed = allowedOrigins.map((o) => {
+    const allowed = new URL(o);
+    if (allowed.protocol !== "wss:") {
+      throw new Error(`Invalid pinned WebSocket origin ${o}.`);
+    }
+    return allowed.origin;
+  });
+  if (!normalizedAllowed.includes(parsed.origin)) {
+    throw new Error(`Broker refused to open WebSocket to unpinned origin ${parsed.origin}.`);
   }
   return parsed;
 }

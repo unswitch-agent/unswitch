@@ -77,7 +77,7 @@ Account discovery updates provider health independently of the user's enabled sw
    - Builds the system prompt (`server/engine/prompt.ts`) combining persona dials, active locale instruction, project instructions, recalled memory notes, active declarative **skills**, and active **plugin** instructions.
    - Resolves the active toolset (`server/tools/resolve.ts`): core artifact/memory/chat-search tools, local file tools (if folders are shared), Composio tools (if signed in), enabled **plugin** tools, and enabled **Custom MCP** tools.
 3. **Model executes** via either the Pi agent loop (`server/engine/pi-runner.ts`) or the local Claude Code subprocess bridge (`server/engine/claude-code/`).
-4. **Every tool call enters `RunSession.gate()`**:
+4. **Each ordinary chat tool call enters `RunSession.gate()`**
    - Emits an `ActivityPart` over SSE so the user sees live progress.
    - Evaluates access rules (`off`, `read`, `ask`, `write` + lasting rules).
    - If approval is required, pauses the promise and emits an `ApprovalPart` card. Execution resumes only after the user explicitly calls `POST /api/chats/:id/decisions`.
@@ -85,6 +85,18 @@ Account discovery updates provider health independently of the user's enabled sw
    - When memory is enabled and not paused for the chat, a lightweight background pass inspects the completed exchange and proposes/records grounded facts (all validated through `server/memory/guard.ts`).
 
 The runtime keeps a scoped authorization alive while a connector or model operation is running. The broker asks the runtime for a fresh decision after connection or credential preparation. For HTTP requests it does so before giving the request to the isolated HTTP worker. Each reply applies to one pending send on the owning private channel. Cancellation, loss of that channel and an expired scope stop pending delivery. The runtime remains trusted to decide which operations have consent. Data already sent to a provider cannot be recalled.
+
+### Experimental Live Desktop
+
+On macOS and Windows, the initiating tab uses a signed local start and renews a short broker lease. [LiveDesktopController](../server/desktop/live-stream.ts) coordinates the native indicator, selected-app capture, microphone, pauses for delegated reviews and tool calls. The [broker](../server/broker/gemini-live.ts) owns the Gemini Live 1 connection. Live audio, transcripts and controls belong to the initiating tab. Provider traffic cannot renew its lease.
+
+On macOS the signed helper takes the pictures, checks the control under a click and shows the indicator. On Windows the tray launcher does the same work ([LiveWindowCapture.cs](../packaging/windows/launcher/LiveWindowCapture.cs)) and the broker reaches it over the signed [host bridge](../server/broker/win-host-bridge.ts). Linux has no such component, so Live is unavailable there.
+
+A dedicated desktop session manager and a chat reservation isolate Live from ordinary runs. The signed grant binds the session ID, apps, optional window IDs and consequential action permission. The broker enforces these choices. Continuous traffic cannot prevent a pause after five minutes without detected speech. Optional Gemini 4 Hydrogen delegation runs a separate task through `RunSession` and its normal tool gate. The task is untrusted model output and is excluded from automatic memory extraction. See the [Live Desktop security model](../SECURITY.md#experimental-live-desktop).
+
+The broker checks the browser lease and the vault credential independently. Changing the saved Google key ends even a paused session. The tab suspends renewal while Stop, Pause or Resume is pending. If a control times out, the tab tries to stop the session and lets its lease expire. An optional session grant covers recognized consequential actions. Unknown controls still require manual completion.
+
+For a delegated review, `RunSession` holds the original card for decision checks. After the broker confirms that media is paused, the [Live approval handler](../server/desktop/live-approvals.ts) sends the card directly to the original owner's event stream. Shared chat state carries only a `live-review` receipt. The initiating tab matches that receipt to the private card in memory. A decision, the end of the review hold or loss of the owner clears the private display.
 
 ## Token & Sign-In Renewal (`server/engine/renewal.ts`)
 

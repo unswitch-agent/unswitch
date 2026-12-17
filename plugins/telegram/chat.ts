@@ -55,7 +55,7 @@ export class TelegramChat {
         state.messages[prior.chat.id]?.at(-1)?.id === prior.last) return prior.chat;
     const now = Date.now();
     const chat: Chat = {
-      id: newId("chat"), title: "Telegram · @" + this.account.username, privateSources: [], projectId: null,
+      id: newId("chat"), externalOrigin: "telegram", title: "Telegram · @" + this.account.username, privateSources: [], projectId: null,
       createdAt: now, updatedAt: now, model: null, thinkingEffort: null, pinned: false,
       memoryPaused: true, running: false, waiting: null, preview: "",
     };

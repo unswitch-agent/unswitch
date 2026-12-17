@@ -78,14 +78,22 @@ it("runs unmocked BrokerComposio + RunSession + FileTransfers end-to-end across 
     | "r2-file"
     | "r2-downloaded"
     | "r2-nested-url"
+    | "r2-org-project-path"
+    | "r2-no-response-path"
+    | "r2-opaque-uuid-path"
     | "inline-base64"
     | "r2-401"
     | "missing-url"
     | "bad-path"
+    | "bad-slug-path"
+    | "bad-encoded-slash"
+    | "bad-double-slash"
     | "bad-origin"
+    | "bad-dup-query"
     | "offloaded-preview"
     | "pause-for-revoke";
   let attachmentMode: AttachmentMode = "r2-file";
+  let expectedFetchUrl = link;
   let r2FetchCount = 0;
   let resumeR2: (() => void) | undefined;
   let r2Started: (() => void) | undefined;
@@ -95,7 +103,7 @@ it("runs unmocked BrokerComposio + RunSession + FileTransfers end-to-end across 
   const broker = startTestBroker({
     attachmentFetch: async (input, init) => {
       r2FetchCount++;
-      assert.equal(String(input), link);
+      assert.equal(String(input), expectedFetchUrl);
       assert.equal(init?.method, "GET");
       assert.equal(init?.credentials, "omit");
       assert.equal(init?.redirect, "error");
@@ -186,6 +194,21 @@ it("runs unmocked BrokerComposio + RunSession + FileTransfers end-to-end across 
           if (attachmentMode === "r2-nested-url") {
             return { index, tool_slug: step.tool_slug, response: { successful: true, data: { data: { file: { s3_url: link } } } } };
           }
+          if (attachmentMode === "r2-org-project-path") {
+            const url = signedR2Link("/org_fixture/proj_fixture/gmail/GMAIL_GET_ATTACHMENT/response/attachment.pdf");
+            expectedFetchUrl = url;
+            return { index, tool_slug: step.tool_slug, response: { successful: true, data: { file: { s3url: url } } } };
+          }
+          if (attachmentMode === "r2-no-response-path") {
+            const url = signedR2Link("/org_fixture/gmail/GMAIL_GET_ATTACHMENT/exec_001/attachment.pdf");
+            expectedFetchUrl = url;
+            return { index, tool_slug: step.tool_slug, response: { successful: true, data: { file: { s3url: url } } } };
+          }
+          if (attachmentMode === "r2-opaque-uuid-path") {
+            const url = signedR2Link("/files/0193f1a0-aaaa-7bbb-cccc-dddddddddddd/attachment%20copy.pdf").replace("Expires=900", "Expires=604800");
+            expectedFetchUrl = url;
+            return { index, tool_slug: step.tool_slug, response: { successful: true, data: { file: { s3url: url } } } };
+          }
           if (attachmentMode === "inline-base64") {
             return { index, tool_slug: step.tool_slug, response: { successful: true, data: { data: pdfBytes.toString("base64url"), size: pdfBytes.length } } };
           }
@@ -195,12 +218,25 @@ it("runs unmocked BrokerComposio + RunSession + FileTransfers end-to-end across 
           if (attachmentMode === "bad-path") {
             return { index, tool_slug: step.tool_slug, response: { successful: true, data: { file: { s3url: signedR2Link("/org_fixture/outlook/GMAIL_GET_ATTACHMENT/response/attachment.pdf") } } } };
           }
+          if (attachmentMode === "bad-slug-path") {
+            return { index, tool_slug: step.tool_slug, response: { successful: true, data: { file: { s3url: signedR2Link("/org_fixture/gmail/GOOGLEDRIVE_DOWNLOAD_FILE/response/attachment.pdf") } } } };
+          }
+          if (attachmentMode === "bad-encoded-slash") {
+            return { index, tool_slug: step.tool_slug, response: { successful: true, data: { file: { s3url: signedR2Link("/org_fixture/gmail%2F..%2Fsecret/attachment.pdf") } } } };
+          }
+          if (attachmentMode === "bad-double-slash") {
+            return { index, tool_slug: step.tool_slug, response: { successful: true, data: { file: { s3url: signedR2Link("/org_fixture//attachment.pdf") } } } };
+          }
           if (attachmentMode === "bad-origin") {
             return { index, tool_slug: step.tool_slug, response: { successful: true, data: { file: { s3url: link.replace(stagingOrigin, "https://other.example.test") } } } };
+          }
+          if (attachmentMode === "bad-dup-query") {
+            return { index, tool_slug: step.tool_slug, response: { successful: true, data: { file: { s3url: `${link}&x-amz-expires=1` } } } };
           }
           if (attachmentMode === "offloaded-preview") {
             return { index, tool_slug: step.tool_slug, response: { successful: true, data_preview: { file: { name: "attachment.pdf" } } } };
           }
+          expectedFetchUrl = link;
           return { index, tool_slug: step.tool_slug, response: { successful: true, data: { file: { name: "attachment.pdf", mimetype: "application/pdf", s3url: link } } } };
         }
         if (step.tool_slug === "GOOGLEDRIVE_UPLOAD_FILE") {
@@ -263,26 +299,44 @@ it("runs unmocked BrokerComposio + RunSession + FileTransfers end-to-end across 
   assert.equal((await run.callTool("dl3", "gmail_download_attachment", { message_id: messageId, attachment_id: freshAttId }, AbortSignal.timeout(3000))).isError, false);
   assert.equal(r2FetchCount, 3);
 
+  for (const [id, mode] of [
+    ["dl-org-proj", "r2-org-project-path"],
+    ["dl-no-resp", "r2-no-response-path"],
+    ["dl-uuid", "r2-opaque-uuid-path"],
+  ] as const) {
+    attachmentMode = mode;
+    const res = await run.callTool(id, "gmail_download_attachment", { message_id: messageId, attachment_id: freshAttId }, AbortSignal.timeout(3000));
+    assert.equal(res.isError, false, res.text);
+  }
+  assert.equal(r2FetchCount, 6);
+
   attachmentMode = "inline-base64";
   const dl4 = await run.callTool("dl4", "gmail_download_attachment", { message_id: messageId, attachment_id: freshAttId }, AbortSignal.timeout(3000));
   assert.equal(dl4.isError, false, dl4.text);
-  assert.equal(r2FetchCount, 3);
-  assert.deepEqual(readChatFile(state.artifacts[3].id), pdfBytes);
+  assert.equal(r2FetchCount, 6);
+  assert.deepEqual(readChatFile(state.artifacts[state.artifacts.length - 1].id), pdfBytes);
 
   // 3. Failure stages emit ONLY closed-set ASCII codes (zero URLs, hostnames, or X-Amz params).
+  expectedFetchUrl = link;
   const failureCases: [AttachmentMode, RegExp][] = [
     ["r2-401", /could not verify the temporary file \(http-status-401\)/i],
     ["missing-url", /could not verify the temporary file \(missing-s3url\)/i],
-    ["bad-path", /could not verify the temporary file \(link-path\)/i],
+    ["bad-path", /could not verify the temporary file \(link-path-toolkit\)/i],
+    ["bad-slug-path", /could not verify the temporary file \(link-path-operation\)/i],
+    ["bad-encoded-slash", /could not verify the temporary file \(link-path-encoding\)/i],
+    ["bad-double-slash", /could not verify the temporary file \(link-path-segment\)/i],
     ["bad-origin", /could not verify the temporary file \(link-origin\)/i],
+    ["bad-dup-query", /could not verify the temporary file \(link-query\)/i],
     ["offloaded-preview", /could not verify the temporary file \(batch-confirmed\)/i],
   ];
   for (const [mode, expected] of failureCases) {
     attachmentMode = mode;
+    const before: number = r2FetchCount;
     const res = await run.callTool(`fail-${mode}`, "gmail_download_attachment", { message_id: messageId, attachment_id: freshAttId }, AbortSignal.timeout(3000));
     assert.equal(res.isError, true);
     assert.match(res.text, expected);
-    assert.doesNotMatch(res.text, /X-Amz-|cloudflarestorage|example\.test/i);
+    assert.equal(r2FetchCount, before + (mode === "r2-401" ? 1 : 0));
+    assert.doesNotMatch(res.text, /X-Amz-|cloudflarestorage|example\.test|org_fixture|attachment\.pdf/i);
   }
 
   // 4. Upload the downloaded PDF into Google Drive via unmocked FileTransfers (voice one-time confirmation).

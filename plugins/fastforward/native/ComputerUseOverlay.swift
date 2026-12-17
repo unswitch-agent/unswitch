@@ -1,7 +1,6 @@
 // Non-activating, click-through, screenshot- and Accessibility-invisible macOS status pill
-// shown while Computer Use is actively operating on the desktop.
-// Placed compactly below the menu bar and dims automatically if the user's pointer approaches it,
-// so it never blocks clicks, focus, Accessibility trees, or screenshots.
+// shown while Computer Use operates the desktop or a Live Desktop session is open.
+// The Live indicator stays legible even when the pointer is near it.
 import AppKit
 import Foundation
 
@@ -14,6 +13,7 @@ private final class NonActivatingCuePanel: NSPanel {
 enum CueStyle {
     case computerUse
     case observation
+    case liveDesktop
 }
 
 @MainActor
@@ -33,7 +33,7 @@ private final class ComputerUseCueView: NSView {
     private static let hintFont = NSFont.systemFont(ofSize: 11, weight: .regular)
 
     private var maxStatusWidth: CGFloat {
-        style == .observation ? 360 : 210
+        style == .computerUse ? 210 : 360
     }
 
     private static let maxKeyWidth: CGFloat = 110
@@ -67,13 +67,16 @@ private final class ComputerUseCueView: NSView {
         capsule.lineWidth = 1.0
         capsule.stroke()
 
-        let accent: NSColor = style == .observation
-            ? NSColor(calibratedRed: 0.220, green: 0.780, blue: 0.560, alpha: 1.0) // subtle emerald for local-only observation
-            : NSColor(calibratedRed: 0.259, green: 0.600, blue: 1.0, alpha: 1.0) // #4299FF for Computer Use
+        let accent: NSColor
+        switch style {
+        case .liveDesktop: accent = .systemRed
+        case .observation: accent = NSColor(calibratedRed: 0.220, green: 0.780, blue: 0.560, alpha: 1.0)
+        case .computerUse: accent = NSColor(calibratedRed: 0.259, green: 0.600, blue: 1.0, alpha: 1.0)
+        }
         let pulse = CGFloat(0.5 + 0.5 * sin(pulsePhase))
         let midY = bounds.midY
 
-        // 1. Live pulsing blue activity dot
+        // 1. Pulsing activity dot
         let dotCenterX: CGFloat = 18
         let haloRadius: CGFloat = 4.2 + pulse * 2.6
         let haloRect = CGRect(
@@ -179,6 +182,13 @@ final class ComputerUseOverlay {
     private var escKeyText = "Esc"
     private var escSuffixText = "to stop"
     private var pulsePhase: Double = 0
+
+    var liveDesktopVisible: Bool {
+        visible && style == .liveDesktop && !entries.isEmpty && entries.count == NSScreen.screens.count
+            && entries.allSatisfy { $0.panel.isVisible && $0.panel.frame.intersects($0.screen.frame) }
+    }
+
+    var liveDesktopLost: Bool { visible && style == .liveDesktop && !liveDesktopVisible }
 
     init() {
         screenObserver = NotificationCenter.default.addObserver(
@@ -299,6 +309,7 @@ final class ComputerUseOverlay {
             let y = floor(vis.maxY - size.height - yOffset)
             let frame = CGRect(x: x, y: y, width: clampedW, height: size.height)
             entry.panel.setFrame(frame, display: false)
+            if style == .liveDesktop { entry.panel.alphaValue = 0.96 }
             entry.view.frame = CGRect(origin: .zero, size: frame.size)
             entry.view.needsDisplay = true
             entry.panel.orderFrontRegardless()
@@ -325,7 +336,7 @@ final class ComputerUseOverlay {
             entry.view.needsDisplay = true
             // Automatically dim out of the way if the user moves their real pointer near the pill.
             let near = entry.panel.frame.insetBy(dx: -20, dy: -16).contains(mouse)
-            let targetAlpha: CGFloat = near ? 0.16 : 0.96
+            let targetAlpha: CGFloat = near && style != .liveDesktop ? 0.16 : 0.96
             let current = entry.panel.alphaValue
             if abs(current - targetAlpha) > 0.02 {
                 entry.panel.alphaValue = current + (targetAlpha - current) * 0.35

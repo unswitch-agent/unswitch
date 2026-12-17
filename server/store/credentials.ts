@@ -46,6 +46,7 @@ export class EncryptedVaultStore implements CredentialStore {
   private readonly removalsFile: string;
   private readonly removals = { credentials: new Set<string>(), blobs: new Set<string>() };
   private readonly writerGenerations = new Map<string, object>();
+  private readonly credentialStreams = new Map<string, AbortController>();
   private readonly rowRemovals = new Map<string, Set<string>>();
   private removeOuraTokens = false;
   private masterKey: Buffer | null = null;
@@ -149,6 +150,7 @@ export class EncryptedVaultStore implements CredentialStore {
         const msg = err instanceof Error ? err.message : String(err);
         // Fail closed on keyring errors even before vault.enc exists so the vault reports locked cleanly without crashing startup.
         this.vaultLocked = true;
+        this.revokeCredentialStreams();
         this.lockReason = msg;
         this.masterKey = null;
         this.payload = { credentials: {}, blobs: {} };
@@ -222,6 +224,7 @@ export class EncryptedVaultStore implements CredentialStore {
         const msg = err instanceof Error ? err.message : String(err);
         console.error("[vault] could not decrypt vault.enc; locking vault to prevent credential loss:", scrubLogMessage(msg));
         this.vaultLocked = true;
+        this.revokeCredentialStreams();
         this.lockReason = `Could not decrypt vault.enc (${msg}).`;
         this.payload = { credentials: {}, blobs: {} };
         if (this.status) {
@@ -304,6 +307,7 @@ export class EncryptedVaultStore implements CredentialStore {
         if (this.enrolling.getStore()?.id === providerId) {
           this.writerGenerations.delete("credential:" + providerId);
         }
+        this.revokeCredentialStreams(providerId);
       }
       return this.payload.credentials[providerId];
     });
@@ -318,6 +322,7 @@ export class EncryptedVaultStore implements CredentialStore {
     for (const id of credentials) {
       this.enrollments.delete(id);
       this.writerGenerations.delete("credential:" + id);
+      this.revokeCredentialStreams(id);
     }
     for (const id of blobs) this.invalidateBlobEnrollment(id);
     this.removeRecords(credentials, blobs);
@@ -348,6 +353,29 @@ export class EncryptedVaultStore implements CredentialStore {
     };
   }
 
+  /** A persistent socket also needs immediate revocation while it is paused or waiting for input.
+   * Bind before reading the secret. Even writing the same value starts a new record lifetime. */
+  bindCredentialStream(id: string) {
+    const check = this.bindCredentialEnrollment(id);
+    const controller = this.credentialStreams.get(id) ?? new AbortController();
+    this.credentialStreams.set(id, controller);
+    return {
+      signal: controller.signal,
+      valid: () => {
+        if (controller.signal.aborted || this.locked) return false;
+        try { check(); return true; } catch { return false; }
+      },
+    };
+  }
+
+  private revokeCredentialStreams(id?: string): void {
+    for (const [provider, controller] of this.credentialStreams) {
+      if (id !== undefined && provider !== id) continue;
+      this.credentialStreams.delete(provider);
+      controller.abort();
+    }
+  }
+
   invalidateBlobEnrollment(id: string) { this.writerGenerations.delete("blob:" + id); }
 
   eraseBlobs(blobs: readonly string[]) {
@@ -362,6 +390,7 @@ export class EncryptedVaultStore implements CredentialStore {
    */
   clearKeepKeysState(): void {
     this.ensureInit();
+    this.revokeCredentialStreams();
     const creds = Object.keys(this.payload.credentials).filter((id) =>
       KEEP_KEYS_CLEAR_CREDENTIAL_PREFIXES.some((prefix) => id.startsWith(prefix)),
     );
@@ -444,6 +473,7 @@ export class EncryptedVaultStore implements CredentialStore {
   async forgetCredentials(): Promise<void> {
     this.enrollments.clear();
     this.writerGenerations.clear();
+    this.revokeCredentialStreams();
     this.ensureInit();
     this.removeRecords(Object.keys(this.payload.credentials),
       Object.keys(this.payload.blobs).filter(id => id !== BROWSER_SESSIONS_KEY && !id.startsWith("policy:")));

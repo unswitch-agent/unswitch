@@ -22,6 +22,8 @@ import { desktopChatKey, desktopEraseFilter } from "../server/broker/desktop-sta
 import {
   CommitTokenStore,
   evaluateDesktopCommit,
+  liveActionAllowed,
+  needsCommitInspection,
   parseCommitGateChallenge,
   type CommitElementInspection,
 } from "../server/broker/desktop-commit-gate.ts";
@@ -62,8 +64,8 @@ function makeTempDir(prefix: string): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
-function makeTestWinBridgeIfNeeded(): WinHostBridge | undefined {
-  if (detectProcessSandboxEngine() !== "none") return undefined;
+function makeTestWinBridgeIfNeeded(readSnapshot?: () => object): WinHostBridge | undefined {
+  if (!readSnapshot && detectProcessSandboxEngine() !== "none") return undefined;
   const secret = "ab".repeat(32);
   const hostToBroker = new PassThrough();
   const brokerToHost = new PassThrough();
@@ -77,7 +79,12 @@ function makeTestWinBridgeIfNeeded(): WinHostBridge | undefined {
       nl = buf.indexOf("\n");
       if (!line.startsWith(WIN_HOST_PREFIX)) continue;
       const req = JSON.parse(line.slice(WIN_HOST_PREFIX.length)) as WinHostRequestFrame;
-      const body = JSON.stringify({ ready: true, ok: true });
+      const snapshot = readSnapshot && req.op === "agent_desktop_exec" && JSON.parse(req.body).args[0] === "snapshot"
+        ? JSON.stringify({ ok: true, command: "snapshot", data: readSnapshot() })
+        : undefined;
+      const body = JSON.stringify(snapshot
+        ? { code: 0, stdoutB64: Buffer.from(snapshot).toString("base64") }
+        : { ready: true, ok: true });
       const mac = signWinHostReply(secret, req.id, true, body);
       hostToBroker.write(JSON.stringify({ type: "reply", id: req.id, ok: true, body, mac }) + "\n");
     }
@@ -194,8 +201,10 @@ test("Phase 1: desktopCommand validates targeted list-windows flags and blocks u
 test("Phase 1: verifyTarget uses targeted list-windows and preserves sibling Unswitch keyboard protection", async () => {
   const seenArgs: string[][] = [];
   let siblingUnswitch = false;
+  let title = "Docs";
   let focused = true;
   let closed = false;
+  const hostPlatform = process.env.UNSWITCH_HOST_PLATFORM;
 
   const sessions = new DesktopSessionManager({
     locateBinary: () => "/bin/true",
@@ -206,7 +215,7 @@ test("Phase 1: verifyTarget uses targeted list-windows and preserves sibling Uns
         const windows = closed
           ? []
           : [
-              { id: "w-1", app: "Chrome", bundle_id: "com.google.Chrome", title: "Docs", focused },
+              { id: "w-1", app: "Chrome", bundle_id: "com.google.Chrome", title, focused },
               ...(siblingUnswitch
                 ? [{ id: "w-2", app: "Chrome", bundle_id: "com.google.Chrome", title: "Unswitch — Chat", focused: false }]
                 : []),
@@ -248,17 +257,20 @@ test("Phase 1: verifyTarget uses targeted list-windows and preserves sibling Uns
     );
     focused = true;
 
-    // Sibling Unswitch window in the same app blocks keyboard press without scanning other apps.
+    // Ordinary keyboard protection applies on both platforms, even for a focused sibling.
     siblingUnswitch = true;
-    await assert.rejects(
-      () =>
-        sessions.verifyTarget(
-          "chat-p1",
-          { app: "Chrome", bundleId: "com.google.Chrome", windowId: "w-1", windowTitle: "Docs" },
-          { policy, press: true },
-        ),
-      /Unswitch/,
+    const press = () => sessions.verifyTarget(
+      "chat-p1",
+      { app: "Chrome", bundleId: "com.google.Chrome", windowId: "w-1", windowTitle: "Docs" },
+      { policy, press: true },
     );
+    process.env.UNSWITCH_HOST_PLATFORM = "darwin";
+    await assert.rejects(press, /Unswitch/);
+    process.env.UNSWITCH_HOST_PLATFORM = "win32";
+    await assert.rejects(press, /Unswitch/);
+    title = "Unswitch — Chat";
+    await assert.rejects(press);
+    title = "Docs";
     siblingUnswitch = false;
 
     // Closed window fails cleanly.
@@ -273,6 +285,8 @@ test("Phase 1: verifyTarget uses targeted list-windows and preserves sibling Uns
       /no longer open/,
     );
   } finally {
+    if (hostPlatform === undefined) delete process.env.UNSWITCH_HOST_PLATFORM;
+    else process.env.UNSWITCH_HOST_PLATFORM = hostPlatform;
     await sessions.endRun("chat-p1");
     _setBrokerClientForTest(null);
     fs.rmSync(dir, { recursive: true, force: true });
@@ -682,6 +696,174 @@ test("Phase 2: evaluateDesktopCommit enforces multilingual buttons, coordinates,
   );
 });
 
+test("Live consent can cover an identified commit but never ambiguous Return, Space or newline targets", () => {
+  const target = { app: "Google Chrome", windowId: "w-1", windowTitle: "Inbox — Gmail" };
+  const hostPlatform = "darwin";
+  const granted = (cmd: ReturnType<typeof desktopCommand>, inspection: CommitElementInspection, stdinText?: string) => {
+    const input = { cmd, target, hostPlatform, inspection, stdinText } as const;
+    return liveActionAllowed(input, evaluateDesktopCommit(input), true);
+  };
+  for (const key of ["return", "space", "cmd+return", "ctrl+return"]) {
+    const cmd = desktopCommand(["press", key, "--window-id", "w-1"], hostPlatform);
+    assert.ok(needsCommitInspection(cmd, undefined, true).needed);
+    assert.equal(granted(cmd, { ok: false }), false);
+    assert.equal(granted(cmd, { ok: true, focusedRole: "AXButton", focusedLabel: "", defaultButtonLabel: "Send" }), false);
+    assert.equal(granted(cmd, { ok: true, focusedRole: "AXButton", focusedLabel: "Send" }), true);
+  }
+  const edit = { ok: true, focusedRole: "AXTextArea", focusedLabel: "Message" };
+  const enter = desktopCommand(["press", "return", "--window-id", "w-1"], hostPlatform);
+  const type = desktopCommand(["type", "@s1:e1", "--stdin"], hostPlatform);
+  assert.equal(granted(enter, edit), false, "window title alone cannot identify a send");
+  assert.equal(granted(type, edit, "draft\n"), false);
+  assert.equal(granted(type, { ...edit, defaultButtonLabel: "Send" }, "draft\n"), true);
+  assert.equal(granted(type, { ...edit, defaultButtonLabel: "Restart" }, "draft\n"), false);
+});
+
+test("Live Desktop broker limits inventory, window IDs, tab refs and consent to one active session", async () => {
+  const dir = makeTempDir("unswitch-live-scope-");
+  const host = new HostPermissions(dir, () => {}, async () => {}, async () => {}, TEST_SIGNER);
+  await host.setCapabilities({ enabled: true, liveStreaming: true, fullControl: true, physical: true, commitGate: false });
+  const session = { sessionId: "fixture_live", selectedApps: ["Google Chrome"], windowIds: ["w-101"], allowCommits: true, paused: false };
+  let active = false;
+  const chrome = { id: "w-101", pid: 3001, app: "Google Chrome", bundle_id: "com.google.Chrome", title: "Unswitch", focused: true };
+  const other = { id: "w-102", pid: 3002, app: "Notes", bundle_id: "test.notes", title: "Unselected document", focused: false };
+  const listed = { windows: [chrome, other] };
+  const apps = { apps: listed.windows.map((w) => ({ pid: w.pid, name: w.app, bundle_id: w.bundle_id, policy: 0 })) };
+  const longLabel = "Example ".repeat(40) + "Send";
+  let tabName = "Quarterly workbook";
+  const snapshotData = () => ({
+    app: chrome.app, window: { id: chrome.id, title: chrome.title },
+    safe_tabs: [{ ref_id: "@s1:evil", name: "Bogus tab" }],
+    tree: { role: "window", children: [
+      { ref_id: "@s1:e1", role: "radio", subrole: "AXTabButton", name: tabName },
+      { ref_id: "@s1:e2", role: "radio", subrole: "AXTabButton", name: "Unswitch" },
+      { role: "webarea", children: [
+        { ref_id: "@s1:e3", role: "button", name: longLabel },
+        { ref_id: "@s1:e5", role: "button", name: "   " },
+        { ref_id: "@s1:e6", role: "AXUnknown", name: "Send" },
+      ] },
+    ] },
+  });
+  // Feed the broker's independent pre-click snapshot through a simulated host on every OS.
+  const bridge = makeTestWinBridgeIfNeeded(snapshotData);
+  const authority = new DesktopAuthority(host, dir, async (verb) => verb === "list-apps" ? apps : listed,
+    undefined, undefined, undefined, bridge, undefined, undefined, { hostPlatform: "darwin" },
+    () => active ? session : undefined);
+  const signal = new AbortController().signal;
+  try {
+    const ordinary = await authority.begin("fixture_chat", signal);
+    active = true;
+    await assert.rejects(authority.begin("fixture_chat", signal));
+    const scope = await authority.begin("fixture_chat", signal, false, session.sessionId);
+    const prepare = (args: string[], desktopScope = scope, review?: { commitToken: string; allowSessionCommit?: boolean }) => authority.prepare({
+      kind: "computer-use", desktopScope, binaryPath: "/bin/true", args, agentDesktopHome: dir, tmpDir: dir,
+      ...review,
+      env: { PATH: "/usr/bin:/bin", HOME: dir, TMPDIR: dir, AGENT_DESKTOP_HOME: dir },
+    }, signal);
+    const filter = async (args: string[], data: object) => {
+      const prep = await prepare(args);
+      try {
+        return prep.filter!(JSON.stringify({ ok: true, command: args[0], data }), 0);
+      } finally {
+        prep.finish();
+      }
+    };
+    await assert.rejects(prepare(["list-windows"], ordinary), /target or its permission/);
+    listed.windows.push({ ...chrome, id: "w-103", title: "Unselected browser", focused: false });
+    assert.doesNotMatch(await filter(["list-windows"], listed), /Unselected browser|w-103/);
+    await assert.rejects(prepare(["snapshot", "--window-id", "w-103"]));
+    listed.windows.pop();
+    for (const output of [await filter(["list-apps"], apps), await filter(["list-windows"], listed)]) {
+      assert.match(output, /Google Chrome/);
+      assert.doesNotMatch(output, /Unselected document|w-102|Notes/);
+    }
+    for (const denied of [
+      ["snapshot", "--window-id", "w-102"], ["press", "tab", "--window-id", "w-102"],
+      ["launch", "--activate", "--", "Google Chrome"], ["screenshot", "--window-id", "w-101"],
+      ["press", "tab", "--window-id", "w-101"],
+    ]) await assert.rejects(prepare(denied), /target or its permission/);
+    const snapshot = () => filter(["snapshot", "--window-id", "w-101"], snapshotData());
+    const tabs = await snapshot();
+    assert.match(tabs, /Quarterly workbook/);
+    assert.doesNotMatch(tabs, /Bogus tab|@s1:e2|@s1:e3|Send/);
+    for (const ref of ["@s1:e2", "@s1:e3", "@s1:evil"]) await assert.rejects(prepare(["click", ref]));
+    tabName = "Another document";
+    await assert.rejects(prepare(["click", "@s1:e1"]), /window changed/);
+    tabName = "Quarterly workbook";
+    for (const [delivery, retry] of [[undefined, true], ["delivered_unverified", false], ["partial", false]] as const) {
+      await snapshot();
+      const click = await prepare(["click", "@s1:e1"]);
+      const output = click.filter!(JSON.stringify({ ok: false, error: {
+        code: "ACTION_NOT_SUPPORTED", ...(delivery ? { disposition: { delivery, retry: "safe" } } : {}),
+      } }), 1);
+      click.finish();
+      assert.equal(output.includes('"retry":"safe"'), retry);
+      if (!retry) await assert.rejects(prepare(["click", "@s1:e1"]));
+    }
+    for (const kind of ["modal_pending", "identity_unproven"]) {
+      await snapshot();
+      const click = await prepare(["click", "@s1:e1"]);
+      const output = click.filter!(JSON.stringify({ ok: false, error: {
+        code: "ACTION_NOT_SUPPORTED", details: { kind }, disposition: { delivery: "not_delivered", retry: "safe" },
+      } }), 1);
+      click.finish();
+      assert.doesNotMatch(output, /"retry":"safe"/);
+    }
+    chrome.title = "Quarterly workbook";
+    const page = await snapshot();
+    assert.doesNotMatch(page, /Bogus tab/);
+    assert.equal(JSON.parse(page).data.protected_browser_sibling, true);
+    chrome.title = "Quarterly workbook - Google Chrome";
+    const findField = (title: string) => filter(["find", "--window-id", "w-101", "--role", "textfield"], {
+      app: chrome.app, window: { id: chrome.id, title },
+      matches: [{ ref_id: "@s2:e4", role: "textfield", name: "Project" }],
+    });
+    const field = JSON.parse(await findField("Quarterly workbook"));
+    assert.equal(field.data.window.title, chrome.title);
+    assert.equal(field.data.protected_browser_sibling, true);
+    await assert.rejects(findField("Quarterly workbook - Another sheet"));
+    const fill = await prepare(["set-value", "@s2:e4", "--stdin"]);
+    fill.finish();
+    for (const denied of [
+      ["type", "@s2:e4", "--stdin"], ["--headed", "set-value", "@s2:e4", "--stdin"],
+      ["press", "cmd+v", "--window-id", chrome.id],
+    ]) await assert.rejects(prepare(denied));
+    chrome.title = "Quarterly workbook";
+    await assert.rejects(prepare(["click", "@s1:e3"]));
+    await snapshot();
+    // A session-wide opt-in covers recognized commits, never an unidentified control.
+    for (const ref of ["@s1:e5", "@s1:e6"]) {
+      await snapshot();
+      const click = await prepare(["click", ref]);
+      try {
+        assert.match(click.immediateResult ?? "", /LIVE_COMMIT_BLOCKED/);
+        assert.equal(click.runRemote, undefined);
+      } finally {
+        click.finish();
+      }
+    }
+    // An explicit per-session grant permits the detected Send without repeated prompts.
+    for (let i = 0; i < 2; i++) {
+      await snapshot();
+      const send = await prepare(["click", "@s1:e3"]);
+      assert.equal(send.immediateResult, undefined);
+      send.finish();
+    }
+    await assert.rejects(prepare(["click", "@s1:e3"], scope, { commitToken: "dct_fixture", allowSessionCommit: true }));
+    session.paused = true;
+    await assert.rejects(prepare(["click", "@s1:e3"]));
+    session.paused = false;
+    const pending = await prepare(["find", "--window-id", "w-101", "--role", "button"]);
+    active = false;
+    assert.throws(() => pending.validate());
+    pending.finish();
+    await assert.rejects(prepare(["list-windows"]));
+  } finally {
+    bridge?.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("Phase 2: DesktopAuthority single-use commit tokens bind to live window/element/scope, reject reuse/change/expiry, and enforce stdin newlines", async () => {
   const dir = makeTempDir("unswitch-p2-auth-");
   const host = new HostPermissions(dir, () => {}, async () => {}, async () => {}, TEST_SIGNER);
@@ -971,6 +1153,32 @@ test("Phase 2: CommitTokenStore rejects expired tokens", () => {
   const binding = { scopeId: "s1", windowKey: "w1", elementSignature: "e1", actionSignature: "a1" };
   const issued = store.issue(binding, 5_000, 10_000);
   assert.equal(store.consume(issued.token, binding, 15_001), false);
+});
+
+test("earlier signed Live grants require fresh host consent without changing ordinary permissions", async t => {
+  const dir = makeTempDir("unswitch-live-consent-");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const prompts: string[] = [];
+  const load = () => new HostPermissions(dir, () => {}, async message => { prompts.push(message); }, async () => {}, TEST_SIGNER);
+  await load().setCapabilities({ enabled: true, fullControl: true, liveStreaming: true, physical: true });
+  const file = path.join(dir, "permissions.json");
+  const { version, machine, generation, payload } = JSON.parse(fs.readFileSync(file, "utf8"));
+  delete payload.liveConsentVersion;
+  const previous = { version, machine, generation, payload };
+  fs.writeFileSync(file, JSON.stringify({ ...previous, mac: TEST_SIGNER(JSON.stringify(previous)) }));
+  const restored = load();
+  assert.equal(restored.desktopPolicy.liveStreaming, false);
+  assert.equal(restored.desktopPolicy.physical, true);
+  assert.equal(restored.desktopPolicy.fullControl, true);
+  await restored.setCapabilities({ commitGate: false });
+  assert.equal(load().desktopPolicy.liveStreaming, false);
+  prompts.length = 0;
+  await restored.setCapabilities({ liveStreaming: true });
+  assert.match(prompts[0]!, /separately authorize sending/);
+  const renewed = load();
+  assert.equal(renewed.desktopPolicy.liveStreaming, true);
+  await renewed.setCapabilities({ liveStreaming: true });
+  assert.equal(prompts.length, 1);
 });
 
 test("Phase 2: HostPermissions defaults commitGate ON, requires host confirmation to opt out, and fails safe on revoke/clear", async () => {

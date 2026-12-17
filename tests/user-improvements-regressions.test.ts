@@ -293,7 +293,7 @@ describe("User improvements regression suite", () => {
     assert.equal(press.review!({ keys: "Command+Q", app: "Safari" }, toolCtx).outcome, "refuse");
   });
 
-  it("#1 (E2E): real sendMessage + RunSession + fastForwardPlugin + DesktopAuthority shows strictly 1 approval and 0 host popups in text & voice", { skip: process.platform !== "darwin", timeout: 120_000 }, async (t) => {
+  it("#1 (E2E): real sendMessage + RunSession + fastForwardPlugin + DesktopAuthority shows strictly 1 approval and 0 host popups in text & voice", { skip: process.platform !== "darwin", timeout: 300_000 }, async (t) => {
     const dir = mkdtempSync(join(tmpdir(), "unswitch-cu-e2e-"));
     const binary = join(dir, "agent-desktop");
     writeFileSync(binary, `#!/bin/sh
@@ -388,6 +388,9 @@ esac
 
     hostPrompts = 0;
 
+    // onBrokerReady may cold-compile the macOS observer (up to 175s).
+    // Keep the original two-minute deadline for all three approval scenarios together.
+    const scenarioSignal = AbortSignal.any([t.signal, AbortSignal.timeout(120_000)]);
     const model = { provider: "openai-cu-e2e-test", id: "gpt-4o", name: "GPT-4o E2E" };
     registerModelProvider({
       id: model.provider,
@@ -407,21 +410,21 @@ esac
         let reviewedNext: string | undefined;
 
         const initCtx = contextFor(transcript);
-        assert.equal(await run.reviewModelDisclosure(initCtx, t.signal), null);
+        assert.equal(await run.reviewModelDisclosure(initCtx, scenarioSignal), null);
         reviewedNext = run.modelTransferBinding(initCtx);
         run.recordSentTurnMessages(initCtx.messages as never);
 
         const step = async (id: string, name: string, args: Record<string, unknown>, expectError = false) => {
-          const result = await run.callTool(id, name, args, t.signal);
+          const result = await run.callTool(id, name, args, scenarioSignal);
           let contextReviewed = false;
           const base = { role: "toolResult", toolCallId: id, toolName: name, timestamp: Date.now() };
-          const { content, isError } = await modelToolResult(run, name, result, t.signal, async (outgoing, meta) => {
+          const { content, isError } = await modelToolResult(run, name, result, scenarioSignal, async (outgoing, meta) => {
             contextReviewed = true;
             const context = contextFor([...transcript, { ...base, ...outgoing }]);
             // Matches Pi runner: `context` has no `.tool` field; `name` is passed via `toolNameOverride`.
             const blocked = await run.reviewModelDisclosure(
               context,
-              t.signal,
+              scenarioSignal,
               Boolean(result.images?.length),
               meta.categories,
               undefined,
@@ -435,7 +438,7 @@ esac
           });
           if (!contextReviewed && name.startsWith("desktop_") && hasDesktopFullControlConsent(run.chatId)) {
             const context = contextFor([...transcript, { ...base, content, isError }]);
-            assert.equal(await run.reviewModelDisclosure(context, t.signal, false, undefined, undefined, false, name), null);
+            assert.equal(await run.reviewModelDisclosure(context, scenarioSignal, false, undefined, undefined, false, name), null);
             reviewedNext = run.modelTransferBinding(context);
           }
           const text = content.map((p) => (p.type === "text" ? p.text : "")).join("");
@@ -443,7 +446,7 @@ esac
           transcript.push({ ...base, content, isError });
           const nextGenCtx = contextFor(transcript);
           if (reviewedNext !== run.modelTransferBinding(nextGenCtx)) {
-            assert.equal(await run.reviewModelDisclosure(nextGenCtx, t.signal), null);
+            assert.equal(await run.reviewModelDisclosure(nextGenCtx, scenarioSignal), null);
           }
           run.recordSentTurnMessages(nextGenCtx.messages);
           reviewedNext = undefined;
@@ -554,6 +557,7 @@ esac
     await fastForwardPlugin.onToggle?.(pluginContextFor(LOCAL_USER, "fastforward"), false);
     assert.equal(hasDesktopFullControlConsent("cu_e2e_voice"), false);
     assert.equal(hasDesktopFullControlConsent("cu_e2e_memory"), false);
+    scenarioSignal.throwIfAborted();
   });
 
   it("#2: Native Computer Use overlay reasserts front across space/app switches and observer-bridge respawns on activate", () => {
@@ -899,12 +903,12 @@ esac
     assert.deepEqual(openrouterGeminiRec?.model, { provider: "openrouter", id: "google/gemini-4-hydrogen" });
     assert.equal(openrouterGeminiRec?.thinkingEffort, "low");
 
-    const openaiRec = recommendComputerUseModel({ provider: "openai", id: "gpt-6.1-terra" }, infoList);
-    assert.deepEqual(openaiRec?.model, { provider: "openai", id: "gpt-6.1-sol" });
+    const openaiRec = recommendComputerUseModel({ provider: "openai", id: "gpt-6.1-sol" }, infoList);
+    assert.deepEqual(openaiRec?.model, { provider: "openai", id: "gpt-6.1-terra" });
     assert.equal(openaiRec?.thinkingEffort, "low");
 
     const openrouterGptRec = recommendComputerUseModel({ provider: "openrouter", id: "~openai/gpt-sol-latest" }, infoList);
-    assert.deepEqual(openrouterGptRec?.model, { provider: "openrouter", id: "~openai/gpt-sol-latest" });
+    assert.deepEqual(openrouterGptRec?.model, { provider: "openrouter", id: "openai/gpt-6.1-terra" });
     assert.equal(openrouterGptRec?.thinkingEffort, "low");
 
     const anthropicRec = recommendComputerUseModel({ provider: "anthropic", id: "claude-opus-5-5" }, infoList);

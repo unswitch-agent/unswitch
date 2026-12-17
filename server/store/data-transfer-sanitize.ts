@@ -5,6 +5,10 @@
 import { downloadName } from "../../shared/connector-files.ts";
 import {
   THINKING_EFFORTS,
+  LIVE_DESKTOP_ACTIONS,
+  LIVE_DESKTOP_ISSUES,
+  LIVE_DESKTOP_HISTORY_LIMIT,
+  type LiveDesktopHistory,
   VISUAL_HUES,
   type ActivityPart,
   type ActivityStatus,
@@ -101,6 +105,7 @@ export function exportProject(p: Project): Project {
 
 export function exportChat(c: Chat): Chat {
   return {
+    ...(c.externalOrigin ? { externalOrigin: c.externalOrigin } : {}),
     id: c.id,
     title: c.title,
     projectId: c.projectId,
@@ -356,6 +361,7 @@ export function planChatImports(
     const chat: Chat = {
       id,
       title: safeCleanLine(rec.title, 80, "Imported chat"),
+      ...(rec.externalOrigin === "telegram" || rec.externalOrigin === "signal" ? { externalOrigin: rec.externalOrigin } : {}),
       projectId,
       createdAt,
       updatedAt,
@@ -489,6 +495,10 @@ function sanitizePart(
       } satisfies MemoryPart;
     }
 
+    case "live-review": {
+      const status = oneOf(rec.status, ["approved", "denied", "connected", "dismissed"] as const) ?? "expired";
+      return { type: "live-review", id, status };
+    }
     case "approval": {
       const validStatuses = ["pending", "approved", "denied", "expired"] as const;
       const rawStatus = oneOf(rec.status, validStatuses) ?? "expired";
@@ -550,6 +560,22 @@ function sanitizePart(
   }
 }
 
+function sanitizeLiveHistory(raw: unknown): LiveDesktopHistory | undefined {
+  const history = asRecord(raw);
+  if (!history || !Array.isArray(history.steps)) return;
+  const omitted = typeof history.omitted === "number" && Number.isSafeInteger(history.omitted) && history.omitted >= 0
+    ? history.omitted : 0;
+  const steps: LiveDesktopHistory["steps"] = [];
+  for (const item of history.steps.slice(-LIVE_DESKTOP_HISTORY_LIMIT)) {
+    const step = asRecord(item);
+    const action = oneOf(step?.action, LIVE_DESKTOP_ACTIONS);
+    const issue = oneOf(step?.issue, LIVE_DESKTOP_ISSUES);
+    if (!step || !action || (step.issue !== undefined && !issue)) continue;
+    steps.push({ action, at: safeTimestamp(step.at, 0), ...(issue ? { issue } : {}) });
+  }
+  return { steps, omitted };
+}
+
 export function sanitizeMessagesForChat(
   rawList: unknown,
   chatId: string,
@@ -567,6 +593,11 @@ export function sanitizeMessagesForChat(
     }
     const id = typeof rec.id === "string" && rec.id.trim() ? rec.id.slice(0, 80) : newId("msg");
     const createdAt = safeTimestamp(rec.createdAt, now);
+    const liveDesktop = rec.role === "assistant" ? sanitizeLiveHistory(rec.liveDesktop) : undefined;
+    if (liveDesktop) {
+      out.push({ id, chatId, createdAt, role: "assistant", status: "done", liveDesktop });
+      continue;
+    }
     const attachments = Array.isArray(rec.attachments)
       ? rec.attachments.map((a) => sanitizeAttachment(a, artifactIdMap)).filter((a): a is Attachment => a !== null)
       : undefined;
@@ -579,6 +610,7 @@ export function sanitizeMessagesForChat(
     const status: MessageStatus | undefined = rawStatus === "streaming" ? "stopped" : rawStatus;
     const model = sanitizeModelInfo(rec.model);
     const usage = sanitizeUsage(rec.usage);
+    const proposal = rec.role === "assistant" ? asRecord(rec.liveDelegation) : undefined;
     const errRec = asRecord(rec.error);
     const error =
       errRec && typeof errRec.title === "string" && typeof errRec.detail === "string"
@@ -598,6 +630,7 @@ export function sanitizeMessagesForChat(
       ...(typeof rec.text === "string" ? { text: rec.text } : {}),
       ...(attachments?.length ? { attachments } : {}),
       ...(rec.viaVoice === true ? { viaVoice: true } : {}),
+      ...(typeof proposal?.task === "string" ? { liveDelegation: { task: proposal.task.slice(0, 4_000) } } : {}),
       ...(parts ? { parts } : {}),
       ...(model ? { model } : {}),
       ...(usage ? { usage } : {}),

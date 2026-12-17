@@ -246,6 +246,7 @@ export function verifiedSessionId(c: Context): string | undefined {
 const pendingSignedCommits = new WeakMap<Context, string>();
 
 type SignedActionOutcome = {
+  liveSessionId?: string;
   uberConnection?: UberConnection;
   uberSignIn?: string;
   webCommit?: WebPolicyCommit;
@@ -257,6 +258,7 @@ type SignedActionOutcome = {
 };
 
 function applySignedActionOutcome(c: Context, outcome: SignedActionOutcome): void {
+  if (outcome.liveSessionId) c.set("liveSessionId", outcome.liveSessionId);
   if (outcome.uberSignIn) c.set("uberSignIn", outcome.uberSignIn);
   if (outcome.uberConnection) c.set("uberConnection", outcome.uberConnection);
   if (outcome.webCommit) {
@@ -321,6 +323,7 @@ export function isRouteOwnedSignedCommit(method: string, pathname: string): bool
       pathname === "/api/plugins/browser/fill-login" ||
       pathname === "/api/plugins/uber/connection" ||
       pathname === "/api/session/pair" ||
+      /^\/api\/chats\/[a-zA-Z0-9_-]+\/live-desktop\/(start|heartbeat)$/.test(pathname) ||
       /^\/api\/chats\/[a-zA-Z0-9_-]+\/decisions$/.test(pathname)
     );
   }
@@ -509,19 +512,19 @@ export async function clearPairingTokens() {
 
 const TICKET_TTL_MS = 30_000;
 const MAX_TICKETS = 64;
-const tickets = new Map<string, { expires: number; session: string; isHttps: boolean }>();
+const tickets = new Map<string, { expires: number; session: string; isHttps: boolean; browserId?: string }>();
 
 const AUDIO_TICKET_TTL_MS = 10 * 60_000;
 const MAX_AUDIO_TICKETS = 128;
 const audioTickets = new Map<string, { expires: number; session: string; artifactId: string; isHttps: boolean }>();
 
 /** A single-use ticket, valid for 30 seconds, for opening the event stream (an EventSource cannot set headers). */
-export function mintStreamTicket(cookieToken: string, isHttps = false): string {
+export function mintStreamTicket(cookieToken: string, isHttps = false, browserId?: string): string {
   const now = Date.now();
   for (const [hash, { expires }] of tickets) if (expires <= now) tickets.delete(hash);
   while (tickets.size >= MAX_TICKETS) tickets.delete(tickets.keys().next().value as string);
   const ticket = randomBytes(32).toString("hex");
-  tickets.set(sha256Hex(ticket), { expires: now + TICKET_TTL_MS, session: sha256Hex(cookieToken), isHttps });
+  tickets.set(sha256Hex(ticket), { expires: now + TICKET_TTL_MS, session: sha256Hex(cookieToken), isHttps, browserId });
   return ticket;
 }
 
@@ -538,7 +541,9 @@ function redeemStreamTicket(ticket: string, c: Context, isHttps: boolean): boole
   const hash = sha256Hex(ticket);
   const expires = tickets.get(hash);
   tickets.delete(hash);
-  return expires !== undefined && expires.expires > Date.now() && expires.isHttps === isHttps && matchTicketCookie(c, expires.session, isHttps);
+  if (!expires || expires.expires <= Date.now() || expires.isHttps !== isHttps || !matchTicketCookie(c, expires.session, isHttps)) return false;
+  if (expires.browserId) verifiedSessionIds.set(c, expires.browserId);
+  return true;
 }
 
 /**

@@ -16,6 +16,14 @@ export type DesktopTimingStage =
   | "disclosureMs"
   | "modelTtftMs"
   | "modelTotalMs"
+  | "liveSetupMs"
+  | "liveQueueMs"
+  | "liveToolMs"
+  | "liveResultMs"
+  | "liveActionIntervalMs"
+  | "liveActionToFrameMs"
+  | "liveFrameIntervalMs"
+  | "liveTurnMs"
   | "totalMs";
 
 export const DESKTOP_TIMING_STAGES: readonly DesktopTimingStage[] = [
@@ -33,6 +41,14 @@ export const DESKTOP_TIMING_STAGES: readonly DesktopTimingStage[] = [
   "disclosureMs",
   "modelTtftMs",
   "modelTotalMs",
+  "liveSetupMs",
+  "liveQueueMs",
+  "liveToolMs",
+  "liveResultMs",
+  "liveActionIntervalMs",
+  "liveActionToFrameMs",
+  "liveFrameIntervalMs",
+  "liveTurnMs",
   "totalMs",
 ];
 

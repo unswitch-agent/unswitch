@@ -67,7 +67,7 @@ export function ApprovalPermissionChoice({ part, label, value, onChange, disable
     return (
       <div className="text-sm text-ink-2">
         <span className="min-w-0 [overflow-wrap:anywhere]">
-          {t("sensitive.remember", { account: part.account ?? "" })}
+          {label}
           <span className="block">{offer.scopes.map((scope) => sensitiveLabel(scope, locale)).join(" · ")}</span>
         </span>
       </div>
@@ -104,9 +104,7 @@ export function ApprovalPermissionChoice({ part, label, value, onChange, disable
   return (
     <Checkbox disabled={disabled} checked={value === true} onChange={onChange}>
       <span className="min-w-0 [overflow-wrap:anywhere]">
-        {offer.kind === "folder-write"
-          ? t(offer.scheduled ? "folders.rememberScheduled" : "folders.remember", { path: offer.path })
-          : label}
+        {label}
       </span>
     </Checkbox>
   );

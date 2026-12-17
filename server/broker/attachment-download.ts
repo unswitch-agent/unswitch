@@ -5,13 +5,15 @@ import { boundedBody } from "../connectors/bounded-http.ts";
 import type { AccountSelector } from "../connectors/composio/account-routing.ts";
 import { batchResults } from "../connectors/composio/batch-result.ts";
 import { downloadOperations, fileArguments, type FileApp, type ListedFiles } from "../connectors/composio/listed-files.ts";
+import { isCatalogOperation } from "../connectors/composio/operations.ts";
+import { builtInToolkitApp } from "../connectors/composio/toolkits.ts";
 import { isolatedFetch } from "../egress/dispatch.ts";
 import { authorizeProviderSend } from "./provider-authority.ts";
 
 // Exact Composio staging bucket, not the multi-tenant R2 suffix. See ComposioHQ/composio#3477.
 // Changes to bucket ownership, response shape or signing protocol require fresh verification.
 export const stagingOrigin = "https://temp.4d4f16c61d89ec64e760039c4ec50717.r2.cloudflarestorage.com";
-const toolkit = { gmail: "gmail", outlook: "outlook", "google-drive": "googledrive" };
+const downloadSlugs = new Set<string>(Object.values(downloadOperations));
 
 type DownloadFailureStage =
   | "params-invalid"
@@ -27,7 +29,11 @@ type DownloadFailureStage =
   | "link-type"
   | "link-origin"
   | "link-canonical"
-  | "link-path"
+  | "link-path-encoding"
+  | "link-path-length"
+  | "link-path-segment"
+  | "link-path-toolkit"
+  | "link-path-operation"
   | "link-query"
   | "link-time"
   | "fetch-error"
@@ -62,6 +68,35 @@ function safeKeyList(value: unknown): string {
   return `[${keys.join(",")}]`;
 }
 
+// The confirmed batch row binds the operation. Composio can use opaque keys or
+// add prefixes. Reject conflicting directory markers without changing
+// the signed request. R2 limits the entire decoded key to 1,024 bytes.
+function checkStagingPath(pathname: string, app: FileApp) {
+  let key: string;
+  try {
+    key = decodeURIComponent(pathname.slice(1));
+  } catch {
+    throw new DownloadCheckError("link-path-encoding");
+  }
+  if (/%2f/i.test(pathname) || /[\\\x00-\x1f\x7f]/.test(key)) {
+    throw new DownloadCheckError("link-path-encoding");
+  }
+  if (Buffer.byteLength(key) > 1024) throw new DownloadCheckError("link-path-length");
+  const segments = key.split("/");
+  if (segments.some(segment => !segment || segment === "." || segment === "..")) {
+    throw new DownloadCheckError("link-path-segment");
+  }
+  // A file itself can be named after an app or operation.
+  for (const segment of segments.slice(0, -1)) {
+    const owner = builtInToolkitApp(segment);
+    if (owner && owner !== app) throw new DownloadCheckError("link-path-toolkit");
+    const slug = segment.toUpperCase();
+    if (slug !== downloadOperations[app] && (downloadSlugs.has(slug) || isCatalogOperation(slug))) {
+      throw new DownloadCheckError("link-path-operation");
+    }
+  }
+}
+
 function checkedLink(raw: unknown, app: FileApp) {
   if (typeof raw !== "string" || raw.length > 8192 || /[\\#\s]/.test(raw)) {
     throw new DownloadCheckError("link-type", `type=${typeof raw}`);
@@ -79,10 +114,17 @@ function checkedLink(raw: unknown, app: FileApp) {
     throw new DownloadCheckError("link-origin", `https=${schemeOk} r2=${r2Suffix}`);
   }
   const url = new URL(raw);
-  const parts = url.pathname.split("/");
   const query = url.searchParams;
-  const date = query.get("X-Amz-Date") ?? "";
-  const expires = Number(query.get("X-Amz-Expires"));
+  const queryByLower = new Map<string, string>();
+  for (const [k, v] of query.entries()) {
+    const lower = k.toLowerCase();
+    if (queryByLower.has(lower)) {
+      throw new DownloadCheckError("link-query", "dup-key");
+    }
+    queryByLower.set(lower, v);
+  }
+  const date = queryByLower.get("x-amz-date") ?? "";
+  const expires = Number(queryByLower.get("x-amz-expires"));
   const stamp = Date.parse(date.replace(/^(\d{4})(\d{2})(\d{2})T(\d\d)(\d\d)(\d\d)Z$/, "$1-$2-$3T$4:$5:$6Z"));
   if (url.origin !== stagingOrigin || url.username || url.password) {
     throw new DownloadCheckError("link-origin", "origin-or-userinfo");
@@ -90,32 +132,20 @@ function checkedLink(raw: unknown, app: FileApp) {
   if (url.href !== raw) {
     throw new DownloadCheckError("link-canonical", "href-normalized");
   }
-  const seg1Ok = /^[\w.-]{1,180}$/.test(parts[1] ?? "") && parts[1] !== "." && parts[1] !== "..";
-  const toolkitOk = (parts[2] ?? "").toLowerCase() === toolkit[app];
-  const slugOk = (parts[3] ?? "").toUpperCase() === downloadOperations[app];
-  const responseOk = parts[4] === "response";
-  const leafOk = Boolean(parts[5]);
-  const encodedPathOk = !/%(?:2f|5c|00|0d|0a)/i.test(url.pathname);
-  if (!seg1Ok || !toolkitOk || !slugOk || !responseOk || !leafOk || !encodedPathOk) {
-    throw new DownloadCheckError(
-      "link-path",
-      `segs=${parts.length - 1} p1=${seg1Ok} tk=${toolkitOk} slug=${slugOk} resp=${responseOk} leaf=${leafOk} enc=${encodedPathOk}`,
-    );
-  }
-  const uniqueKeys = new Set(query.keys()).size === query.size;
-  const algOk = query.get("X-Amz-Algorithm") === "AWS4-HMAC-SHA256";
-  const signedHeadersOk = query.get("X-Amz-SignedHeaders") === "host";
-  const sigOk = /^[0-9a-f]{64}$/i.test(query.get("X-Amz-Signature") ?? "");
-  const credOk = /^[\w-]+\/\d{8}\/[\w-]+\/s3\/aws4_request$/.test(query.get("X-Amz-Credential") ?? "");
-  if (!uniqueKeys || !algOk || !signedHeadersOk || !sigOk || !credOk) {
+  checkStagingPath(url.pathname, app);
+  const algOk = queryByLower.get("x-amz-algorithm") === "AWS4-HMAC-SHA256";
+  const signedHeadersOk = (queryByLower.get("x-amz-signedheaders") ?? "").toLowerCase() === "host";
+  const sigOk = /^[0-9a-f]{64}$/i.test(queryByLower.get("x-amz-signature") ?? "");
+  const credOk = /^[\w-]+\/\d{8}\/[\w-]+\/s3\/aws4_request$/.test(queryByLower.get("x-amz-credential") ?? "");
+  if (!algOk || !signedHeadersOk || !sigOk || !credOk) {
     throw new DownloadCheckError(
       "link-query",
-      `uniq=${uniqueKeys} alg=${algOk} hdr=${signedHeadersOk} sig=${sigOk} cred=${credOk}`,
+      `alg=${algOk} hdr=${signedHeadersOk} sig=${sigOk} cred=${credOk}`,
     );
   }
   const dateOk = /^\d{8}T\d{6}Z$/.test(date) && Number.isFinite(stamp);
-  const notFuture = stamp <= Date.now() + 60_000;
-  const expiresOk = Number.isInteger(expires) && expires > 0 && expires <= 86400;
+  const notFuture = stamp <= Date.now() + 5 * 60_000;
+  const expiresOk = Number.isInteger(expires) && expires > 0 && expires <= 604_800;
   const notExpired = stamp + expires * 1000 > Date.now();
   if (!dateOk || !notFuture || !expiresOk || !notExpired) {
     throw new DownloadCheckError(

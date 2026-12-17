@@ -3,7 +3,7 @@ import { Button, Card, Notice, RadioCard, Segmented, Select, Spinner, StatusPill
 import { EFFORT_LABEL_KEY } from "@/features/chat/ModelPicker";
 import { useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
-import { FastForward, Lock, Monitor, Plus, Shield, ShieldCheck, Sparkles, Trash2, X } from "lucide-react";
+import { FastForward, Lock, Monitor, Plus, Radio, Shield, ShieldCheck, Sparkles, Trash2, X } from "lucide-react";
 import { RadioGroup } from "radix-ui";
 import { useId, useState } from "react";
 import {
@@ -12,6 +12,7 @@ import {
   resolveComputerUseSelection,
 } from "../core/computer-use-model";
 import type { ComputerUseAccess, FastForwardHotkey, FastForwardStatus } from "../settings";
+import { ComputerUseTimings } from "./ComputerUseTimings";
 import type { FastForwardReadyModel, SaveFastForwardPatch } from "./types";
 
 export function ComputerUseCard({
@@ -29,6 +30,7 @@ export function ComputerUseCard({
 }) {
   const t = useT();
   const cuModelSelectId = useId();
+  const cuEscalationSelectId = useId();
   const providers = useApp((st) => st.providers);
   const defaultModel = useApp((st) => st.settings.defaultModel);
   const s = status.settings;
@@ -36,6 +38,16 @@ export function ComputerUseCard({
   const recommendedCu = recommendComputerUseModel(defaultModel, providers);
   const resolvedCu = resolveComputerUseSelection(s, defaultModel, providers);
   const selectedCuModelKey = s.computerUseModel ? `${s.computerUseModel.provider}:${s.computerUseModel.id}` : "";
+  const selectedEscalationKey = s.computerUseEscalationModel
+    ? `${s.computerUseEscalationModel.provider}:${s.computerUseEscalationModel.id}`
+    : "";
+  const isLocalDefault = defaultModel?.provider === "local";
+  const cloudReadyModels = readyModels.filter(
+    (m) =>
+      m.provider !== "local" &&
+      !(resolvedCu && m.provider === resolvedCu.model.provider && m.id === resolvedCu.model.id),
+  );
+  const googleReady = readyModels.some((m) => m.provider === "google");
   const cuTargetInfo = resolvedCu
     ? readyModels.find((m) => m.provider === resolvedCu.model.provider && m.id === resolvedCu.model.id)?.info
     : undefined;
@@ -185,6 +197,35 @@ export function ComputerUseCard({
                 />
               </div>
             )}
+
+            {!isLocalDefault && cloudReadyModels.length > 0 && (
+              <div>
+                <label htmlFor={cuEscalationSelectId} className="block text-sm font-medium text-ink">
+                  {t("fastforward.cuEscalationLabel")}
+                </label>
+                <p className="mb-1.5 text-[0.8125rem] leading-relaxed text-ink-3">{t("fastforward.cuEscalationHint")}</p>
+                <Select
+                  id={cuEscalationSelectId}
+                  value={selectedEscalationKey}
+                  onChange={(v) => {
+                    if (busy) return;
+                    if (!v) return void onSavePatch({ computerUseEscalationModel: null });
+                    const picked = cloudReadyModels.find((m) => m.key === v);
+                    if (picked) {
+                      void onSavePatch({ computerUseEscalationModel: { provider: picked.provider, id: picked.id } });
+                    }
+                  }}
+                  aria-label={t("fastforward.cuEscalationLabel")}
+                >
+                  <option value="">{t("fastforward.cuEscalationNone")}</option>
+                  {cloudReadyModels.map((m) => (
+                    <option key={m.key} value={m.key}>
+                      {m.label}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            )}
           </div>
 
           <div className="flex items-start justify-between gap-3">
@@ -204,6 +245,31 @@ export function ComputerUseCard({
               disabled={busy}
             />
           </div>
+
+          {status.platform !== "linux" && (
+            <div className="flex items-start justify-between gap-3 rounded-xl border border-line bg-sunken/50 px-3 py-2.5">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Radio className="size-3.5 text-accent" aria-hidden />
+                  <p className="text-sm font-medium text-ink">{t("fastforward.liveStreamTitle")}</p>
+                </div>
+                <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-ink-3">{t("fastforward.liveStreamDesc")}</p>
+                {s.computerUseAccess !== "full-control" ? (
+                  <p className="mt-1 text-xs text-warn">{t("fastforward.liveStreamNeedsFullControl")}</p>
+                ) : !googleReady && (
+                  <p className="mt-1 text-xs text-warn">{t("fastforward.liveStreamNeedsGoogle")}</p>
+                )}
+              </div>
+              <Switch
+                checked={s.liveStreamingEnabled}
+                onChange={(v) => void onSavePatch({ liveStreamingEnabled: v })}
+                label={t("fastforward.liveStreamTitle")}
+                disabled={busy || s.computerUseAccess !== "full-control"}
+              />
+            </div>
+          )}
+
+          <ComputerUseTimings />
         </div>
       )}
     </Card>

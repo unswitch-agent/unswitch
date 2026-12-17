@@ -12,13 +12,14 @@ import { safeExternalUrl } from "@/lib/safeUrl";
 import { attempt, useApp } from "@/lib/store";
 import type { ActivityPart, ApprovalPart, ArtifactPart, ChatMessage, ConnectPart, LinkPart, MemoryPart } from "@shared/types";
 import { ToolCallRow } from "@unswitch/cards/chrome";
-import { BarChart3, Brain, Check, CircleAlert, CircleSlash, FileText, Globe, Hourglass, Play, ShieldAlert, Undo2, X } from "lucide-react";
+import { BarChart3, Brain, Check, CircleAlert, CircleSlash, FileText, Globe, Hourglass, Play, Undo2, X } from "lucide-react";
 import { useState } from "react";
 import { Link, useInRouterContext } from "react-router";
 import { resolveApprovalPresentation } from "./approvalPresentation";
 import { ApprovalCardBody } from "./ApprovalCardBody";
 import { ApprovalConsent } from "./ApprovalConsent";
 import { ApprovalPermissionChoice } from "./ApprovalPermissionChoice";
+import { ScheduleApprovalDetails } from "./ScheduleApprovalDetails";
 import { useAudioUrl } from "./useAudioUrl";
 
 // ---------- Progress steps ----------
@@ -543,7 +544,7 @@ export function ErrorNote({ message }: { message: ChatMessage }) {
             {t("parts.error.checkModel")}
           </Button>
         )}
-        {today ? <ErrorNavButton to="/today" label={t("nav.today")} /> : <Button
+        {message.liveDelegation ? null : today ? <ErrorNavButton to="/today" label={t("nav.today")} /> : <Button
           size="sm"
           variant={manualRun ? "primary" : "secondary"}
           icon={manualRun ? <Play className="size-3.5" aria-hidden /> : undefined}
@@ -563,9 +564,9 @@ export function ScheduleApprovalNote({ message }: { message: ChatMessage }) {
   const t = useT();
   const today = useApp((s) => s.chats.find(c => c.id === message.chatId)?.todayRunId);
   const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
   const approval = message.stoppedFor;
   if (!approval) return null;
-  const scope = [approval.remember ? undefined : approval.app, approval.account].filter(Boolean).join(" · ");
   const isFolderApproval = approval.app === "local-files" || approval.app === "notes";
   const hasConsent = Boolean(approval.remember || approval.oneTimeReason);
   const runManually = async () => {
@@ -579,37 +580,14 @@ export function ScheduleApprovalNote({ message }: { message: ChatMessage }) {
   return (
     <section
       role="status"
-      aria-label={t("schedules.status.needsApproval")}
+      aria-label={t(approval.savedConsent ? "parts.permission.stopped" : "schedules.status.needsApproval")}
       className="my-2 rounded-2xl border border-warn/30 bg-warn-soft p-4 text-sm [overflow-wrap:anywhere]"
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <ShieldAlert className="size-4 shrink-0 text-warn" aria-hidden />
-        <h4 className="font-semibold text-ink">{t("schedules.status.needsApproval")}</h4>
-        {approval.kind && !hasConsent && (
-          <span className="rounded-full bg-surface/75 px-2 py-0.5 text-xs font-medium text-ink-2">
-            {approval.kind}
-          </span>
-        )}
-      </div>
-      <p className="mt-1 font-medium text-ink">{approval.title}</p>
-      {hasConsent ? <ApprovalConsent approval={approval} today={Boolean(today)} />
-        : approval.reason && <p className="mt-0.5 text-xs text-ink-2">{approval.reason}</p>}
-      {scope && <p className="mt-0.5 text-xs text-ink-3">{scope}</p>}
-      {approval.fields.length > 0 && (
-        <dl className="mt-2 max-h-56 space-y-1 overflow-y-auto rounded-xl bg-surface/65 p-2.5 text-xs">
-          {approval.fields.map((field, index) => (
-            <div key={index}>
-              <dt className="font-medium text-ink">{field.label}</dt>
-              <dd className="whitespace-pre-wrap text-ink-2">{field.value}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
-      <p className="mt-2.5 rounded-xl bg-surface/75 px-3 py-2 text-xs leading-relaxed text-ink-2">
-        {t(today ? "today.reviewHint" : hasConsent ? "parts.permission.rerun" : isFolderApproval ? "parts.scheduleApproval.folderHint" : "parts.scheduleApproval.hint")}
-      </p>
+      <ScheduleApprovalDetails key={approval.permissionId} approval={approval} chatId={message.chatId}
+        fallback={isFolderApproval ? "parts.scheduleApproval.folderHint" : "parts.scheduleApproval.hint"}
+        disabled={busy} saving={saving} onSaving={setSaving} />
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        {today ? <ErrorNavButton to="/today" label={t("nav.today")} /> : <Button size="sm" variant="primary" loading={busy} disabled={busy} icon={<Play className="size-3.5" aria-hidden />} onClick={() => void runManually()}>
+        {message.liveDelegation ? null : today ? <ErrorNavButton to="/today" label={t("nav.today")} /> : <Button size="sm" variant="primary" loading={busy} disabled={busy || saving} icon={<Play className="size-3.5" aria-hidden />} onClick={() => void runManually()}>
           {t("parts.error.runManually")}
         </Button>}
         {!hasConsent && (isFolderApproval ? (

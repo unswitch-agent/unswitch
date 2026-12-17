@@ -16,6 +16,7 @@ import type { EncryptedVaultStore } from "../../store/credentials.ts";
 import type { BrowserAuthority } from "../browser-authority.ts";
 import { applyBrowserLogin } from "../browser-logins.ts";
 import type { BrowserSessions } from "../browser-sessions.ts";
+import { LiveOwnerLeases } from "../live-owner-leases.ts";
 import type { DirectAccounts } from "../direct-accounts.ts";
 import { sameSecret } from "../protocol.ts";
 import type { TailscaleHttpsManager } from "../tailscale.ts";
@@ -24,6 +25,7 @@ import type { BrokerWebPolicyOwner } from "../web-policy-owner.ts";
 const EMPTY_BODY_HASH = createHash("sha256").update("").digest("hex");
 
 type DeferredActionResult = {
+  liveSessionId?: string;
   uberConnection?: UberConnection;
   uberSignIn?: string;
   webCommit?: WebPolicyCommit;
@@ -35,6 +37,7 @@ type DeferredActionResult = {
 };
 
 export interface SignedActionDeps {
+  liveOwnerTimeoutMs?: number;
   uber: BrokerUber;
   vault: EncryptedVaultStore;
   browser: BrowserAuthority;
@@ -62,9 +65,13 @@ export class BrokerSignedActionGate {
   private pendingDriveUninstalls = new Map<string, number>();
   private pendingMcpEnrollments = new Map<string, { url: string; expires: number; channel: Duplex }>();
 
-  constructor(private readonly deps: SignedActionDeps) {}
+  readonly liveOwners: LiveOwnerLeases;
+  constructor(private readonly deps: SignedActionDeps) {
+    this.liveOwners = new LiveOwnerLeases(id => deps.sessions.hasLiveSession(id), deps.liveOwnerTimeoutMs);
+  }
 
   resetAll(): void {
+    this.liveOwners.revoke(() => true);
     this.signedCommitResetGen++;
     this.signedCommits.clear();
     this.pendingDriveUninstalls.clear();
@@ -78,6 +85,7 @@ export class BrokerSignedActionGate {
   }
 
   cleanupChannel(channel: Duplex): void {
+    this.liveOwners.revoke((_id, owner) => owner === channel);
     for (const [token, entry] of this.signedCommits) {
       if (entry.channel === channel) this.signedCommits.delete(token);
     }
@@ -87,6 +95,7 @@ export class BrokerSignedActionGate {
   }
 
   pruneRevokedSignedCommits(): void {
+    this.liveOwners.revoke(id => !this.deps.sessions.hasLiveSession(id));
     const now = Date.now();
     for (const [token, entry] of this.signedCommits) {
       if (
@@ -213,7 +222,13 @@ export class BrokerSignedActionGate {
       const rawBody = hasVerifiedBody ? String(params.signedBody) : "";
       deferredAction = () => this.deps.webPolicy.editWebPolicy(methodStr, pathname, rawBody) ?? {};
     } else if (hasVerifiedBody && params.method === "POST") {
-      if (pathname === "/api/settings/browser-cookies") {
+      const live = /^\/api\/chats\/([a-zA-Z0-9_-]+)\/live-desktop\/(start|heartbeat)$/.exec(pathname);
+      if (live) {
+        const browserId = verified.sessionId;
+        if (!browserId || params.transport !== "http" || params.deferCommit !== true) return verifiedPublic;
+        const raw = params.signedBody as string;
+        deferredAction = () => ({ liveSessionId: this.liveOwners.commit(browserId, channel, live[1]!, live[2]!, raw) });
+      } else if (pathname === "/api/settings/browser-cookies") {
         if (!verified.sessionId || params.deferCommit !== true) return { valid: false, extended: false };
         const raw = params.signedBody as string;
         deferredAction = async () => {

@@ -375,7 +375,7 @@ namespace UnswitchLauncher
                 this.hookProcDelegate = EscapeHookCallback;
                 this.obsMouseHookDelegate = MouseHookCallback;
                 this.obsKeyboardHookDelegate = ObsKeyboardHookCallback;
-                this.overlayManager = new WindowsOverlayManager();
+                this.overlayManager = new WindowsOverlayManager(delegate { SendEvent("live_indicator_lost", null); });
             }
 
             public void Dispose()
@@ -610,6 +610,18 @@ namespace UnswitchLauncher
                         {
                             SendReply(id, true, CaptureWindowJpeg(args));
                         }
+                    }
+                    else if (op == "capture_live_window")
+                    {
+                        SendReply(id, true, CaptureLiveWindow(args));
+                    }
+                    else if (op == "inspect_live_window")
+                    {
+                        SendReply(id, true, InspectLiveWindow(args));
+                    }
+                    else if (op == "type_live_text")
+                    {
+                        SendReply(id, true, TypeLiveText(args));
                     }
                     else if (op == "observation_watch")
                     {

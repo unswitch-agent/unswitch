@@ -41,6 +41,7 @@ export interface ToolContext {
   /** Where that private data came from ("gmail", "local-files", "mcp:<server id>", "other:<toolkit>", ...). */
   readonly privateSources?: ReadonlySet<string>;
   /** Normalized http(s) URLs that appeared verbatim in the user's own prompt for this turn. */
+  readonly liveDelegation?: boolean;
   readonly userPromptUrls?: readonly string[];
   readonly userRequestText?: string;
   /** Server-observed operation target captured before approval. */

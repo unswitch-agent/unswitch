@@ -91,13 +91,15 @@ export async function dispatchDesktopAndPermissionsRpc(
         return { handled: true, result: { rendered: false } };
       }
       if (!deps.winHostBridge?.connected) return { handled: true, result: { rendered: false } };
-      const rendered = await deps.winHostBridge.setOverlayState({
+      const pill = {
         active,
-        style: params.style === "computerUse" ? "computerUse" : "observation",
         label: typeof params.label === "string" ? params.label.slice(0, 120) : "",
         keyText: typeof params.keyText === "string" ? params.keyText.slice(0, 40) : "",
         hintText: typeof params.hintText === "string" ? params.hintText.slice(0, 80) : "",
-      });
+      };
+      const rendered = params.style === "liveDesktop"
+        ? await deps.desktopAuthority.setWinLivePill(pill)
+        : await deps.winHostBridge.setOverlayState({ ...pill, style: params.style === "computerUse" ? "computerUse" : "observation" });
       return { handled: true, result: { rendered } };
     }
     case "agentDesktop.setWindowOpacity": {
@@ -171,9 +173,13 @@ export async function dispatchDesktopAndPermissionsRpc(
       };
     }
     case "agentDesktop.begin":
-      return { handled: true, result: deps.desktopAuthority.begin(params.chatId, signal, params.observation === true) };
+      return { handled: true, result: deps.desktopAuthority.begin(params.chatId, signal, params.observation === true, params.liveSessionId) };
     case "agentDesktop.actBatch":
       return { handled: true, result: await deps.desktopAuthority.runBatch(params, signal) };
+    case "agentDesktop.captureLiveWindow":
+      return { handled: true, result: await deps.desktopAuthority.captureLiveWindow(params, signal) };
+    case "agentDesktop.liveActionState":
+      return { handled: true, result: await deps.desktopAuthority.liveActionState(params, signal) };
     case "agentDesktop.setVoiceHold":
       return {
         handled: true,
@@ -196,6 +202,7 @@ export async function dispatchDesktopAndPermissionsRpc(
         }
         if (reset) {
           await deps.winHostBridge.setWindowOpacity(1.0).catch(() => undefined);
+          await deps.desktopAuthority.setWinLivePill({ active: false });
         }
       }
       if (reset && deps.linuxWindowOpacity?.hasTrackedDimmedWindows) {
@@ -237,8 +244,8 @@ export async function dispatchDesktopAndPermissionsRpc(
         (!desktop ||
           typeof desktop !== "object" ||
           Array.isArray(desktop) ||
-          Object.keys(desktop).some((k) => !["enabled", "physical", "readOnly", "fullControl", "commitGate", "blocked"].includes(k)) ||
-          [desktop.enabled, desktop.physical, desktop.readOnly, desktop.fullControl, desktop.commitGate].some(
+          Object.keys(desktop).some((k) => !["enabled", "physical", "readOnly", "fullControl", "commitGate", "liveStreaming", "blocked"].includes(k)) ||
+          [desktop.enabled, desktop.physical, desktop.readOnly, desktop.fullControl, desktop.commitGate, desktop.liveStreaming].some(
             (v) => v !== undefined && typeof v !== "boolean",
           ))
       ) {

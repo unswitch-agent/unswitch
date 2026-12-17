@@ -215,17 +215,23 @@ export interface DesktopFullControlGrantView {
   chatId: string;
   chatTitle: string;
   destination?: string;
+  destinations?: readonly string[];
 }
 
 interface DesktopReadConsentHooks {
   list: () => { chatId: string; targets: { id: string; label: string }[] }[];
   revoke: (chatId: string, target?: string) => boolean;
-  listFullControl?: () => { chatId: string; destination?: string }[];
+  listFullControl?: () => { chatId: string; destination?: string; destinations?: readonly string[] }[];
   revokeFullControl?: (chatId: string) => boolean;
 }
 
 let desktopHooks: DesktopReadConsentHooks | null = null;
-export interface DesktopModelConsent { id: string; destination?: string }
+export interface DesktopModelConsent {
+  id: string;
+  destination?: string;
+  /** Exact approved model pair when a secondary escalation model was explicitly listed on the Full Control card. */
+  destinations?: readonly string[];
+}
 type DesktopFullControlHook = (chatId: string) => DesktopModelConsent | undefined;
 let desktopFullControlHook: DesktopFullControlHook | null = null;
 
@@ -245,7 +251,11 @@ export function hasDesktopFullControlConsent(chatId: string): boolean {
 
 export function desktopModelConsent(chatId: string, destination: string): string | undefined {
   const grant = desktopFullControlHook?.(chatId);
-  return grant?.destination === destination ? grant.id : undefined;
+  if (!grant) return undefined;
+  if (grant.destinations?.length) {
+    return grant.destinations.includes(destination) ? grant.id : undefined;
+  }
+  return grant.destination === destination ? grant.id : undefined;
 }
 
 export function listDesktopReadGrants(userId: string): DesktopReadGrantView[] {
@@ -333,7 +343,12 @@ export function listDesktopFullControlGrants(userId: string): DesktopFullControl
   for (const entry of desktopHooks.listFullControl()) {
     const chatTitle = chats.get(entry.chatId);
     if (chatTitle === undefined) continue;
-    out.push({ chatId: entry.chatId, chatTitle, destination: entry.destination });
+    out.push({
+      chatId: entry.chatId,
+      chatTitle,
+      destination: entry.destination,
+      ...(entry.destinations?.length ? { destinations: entry.destinations } : {}),
+    });
   }
   return out;
 }

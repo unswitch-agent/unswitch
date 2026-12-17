@@ -35,6 +35,7 @@ import { RunSession } from "../server/engine/session.ts";
 import { _setCatalogSemanticProviderForTest } from "../server/memory/search.ts";
 import { addMemory } from "../server/memory/store.ts";
 import { APP_IDENTITY } from "../server/models/pi-models.ts";
+import { EXTRA_GOOGLE_MODELS } from "../server/models/google-models.ts";
 import { chatRoutes } from "../server/routes/chats.ts";
 import { settingsRoutes } from "../server/routes/settings.ts";
 import { LOCAL_USER, messagesForStorage, resetUser, user } from "../server/store/db.ts";
@@ -371,6 +372,62 @@ describe("Context compaction, prompt caching, and tool archival", () => {
     const runShort = await runWithCacheSetting("short", "pi-cache-short");
     assert.equal(runShort.res.failure, null);
     assert.equal(capturedOptions[1]?.cacheRetention, "short");
+  });
+
+  it("isolates a Live handoff from the chat's history, model, reasoning and cache", async t => {
+    resetUser(LOCAL_USER);
+    registerPiProviders();
+    const state = user(LOCAL_USER);
+    const chat = makeChat("live-handoff", { thinkingEffort: "high" });
+    state.chats.push(chat);
+    state.transcripts[chat.id] = [{ role: "user", content: "Excluded earlier conversation", timestamp: 1 }];
+    state.settings.promptCacheRetention = "long";
+    const fake = createFakeGuestHandle();
+    const previous = _setBrokerClientForTest({
+      call: async () => ({ ready: true, auth: "key" }),
+      spawnSandboxed: async () => fake,
+    } as unknown as BrokerClientType);
+    t.after(() => _setBrokerClientForTest(previous));
+    fake.on("hostLine", (line: string) => {
+      if (!line.startsWith("P{")) return;
+      const frame = JSON.parse(line.slice(1));
+      if (frame.op === "start") {
+        assert.deepEqual(frame.messages, []);
+        fake.sendFrame("P", { op: "user" });
+        fake.sendFrame("P", { op: "generate" });
+      } else if (frame.op === "reply") fake.sendFrame("P", { op: "done" });
+    });
+    fake.sendRaw("UNSWITCH-GUEST/1");
+    const model = EXTRA_GOOGLE_MODELS.find(m => m.id === "gemini-4-hydrogen")!;
+    const task = "Summarize this page";
+    const session = new RunSession(LOCAL_USER, chat, model, [], { liveDelegation: { task } });
+    session.begin();
+    const sent: string[] = [];
+    const result = await runPiTurn({
+      identity: APP_IDENTITY, resolveModel: () => model, checkAuth: async () => true, isOAuth: async () => false,
+      streamFn: (_m, context, opts) => {
+        sent.push(JSON.stringify(context));
+        assert.equal(opts?.reasoning, "low");
+        assert.equal(opts?.cacheRetention, "none");
+        assert.notEqual(opts?.sessionId, chat.id);
+        const stream = createAssistantMessageEventStream();
+        stream.end({
+          role: "assistant", content: [{ type: "text", text: "Done." }], api: model.api, provider: model.provider, model: model.id,
+          usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+          stopReason: "stop", timestamp: Date.now(),
+        });
+        return stream;
+      },
+    }, "google", model.id, { session, setSteer: () => {}, refreshTools: async () => {} }, {
+      type: "prompt", content: task, request: "", images: [{ data: "private-picture", mimeType: "image/jpeg" }],
+    });
+    session.finish("done");
+    assert.equal(result.failure, null);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0]!, /model-generated.*Summarize this page.*private-picture/);
+    assert.doesNotMatch(sent[0]!, /Excluded earlier conversation|<turn-context>/);
+    assert.deepEqual(state.transcripts[chat.id], [{ role: "user", content: "Excluded earlier conversation", timestamp: 1 }]);
   });
 
   it("keeps resolveBackgroundModel strictly on the same provider across all providers", () => {

@@ -5,7 +5,6 @@ import type { DesktopTarget } from "../core/agent-desktop.ts";
 import { cleanText, matchBlockedMenuPhrase, matchConsentPhrase, matchDestructivePhrase, normalizeAppName } from "../../../server/desktop/guardrails.ts";
 import {
   attachPostActionScreenshot,
-  formatActionOutcome,
   inferActionKind,
   judgeDesktopAction,
   makeCommitConfirmer,
@@ -140,6 +139,7 @@ export function buildDesktopPointerTools(rt: DesktopToolRuntime): ToolSpec[] {
     targetFields,
     verifyOpts,
     focusBeforePhysicalInput,
+    formatActionOutcome,
     checkRefBlocked,
     verifyRefTarget,
   } = rt;
@@ -199,7 +199,7 @@ export function buildDesktopPointerTools(rt: DesktopToolRuntime): ToolSpec[] {
           if (appArg && target?.app && normalizeAppName(appArg) !== normalizeAppName(target.app)) {
             return { outcome: "refuse", reason: `Element ${cleanText(ref, 40)} belongs to ${cleanText(target.app, 60)}, not ${cleanText(appArg, 60)}.`, retryable: true };
           }
-          const isTabRef = ["tab", "axtab", "radiobutton", "axradiobutton"].includes((meta?.role ?? "").toLowerCase());
+          const isTabRef = Boolean(meta?.tabLabel);
           if (target?.selfTabActive && (!isTabRef || action !== "click" || modifiers.length > 0)) {
             return { outcome: "refuse", reason: selfTabSwitchHint(target) };
           }
@@ -364,19 +364,24 @@ export function buildDesktopPointerTools(rt: DesktopToolRuntime): ToolSpec[] {
         // Preserve exact semantic/ref CLI for plain ref clicks without modifiers (click, double_click, right_click).
         if (ref && modifiers.length === 0 && action !== "triple_click") {
           const subcmd = action === "double_click" ? "double-click" : action === "right_click" ? "right-click" : "click";
+          const isTabClick = subcmd === "click" && Boolean(meta?.tabLabel);
           const res = await withSuppressedSyntheticInput(12_000, () =>
             sessions.act(ctx.chatId, [subcmd, ref], {
               cursorLabel: `${subcmd === "click" ? "Click" : subcmd === "double-click" ? "Double-click" : "Right-click"} ${meta!.label || ""}`.trim(),
               allowPhysicalInput: s.allowPhysicalInput,
               requireHeaded: subcmd === "double-click",
-              physicalFallbackArgs: target.selfTabActive ? undefined : [subcmd, ref],
-              beforePhysicalInput: focusBeforePhysicalInput(ctx.chatId, target, s, signal),
+              physicalFallbackArgs: isTabClick || !target.selfTabActive ? [subcmd, ref] : undefined,
+              // A verified tab fallback requires the broker's targeted focus and
+              // live tab lookup. Ordinary focus may target the protected tab.
+              beforePhysicalInput: isTabClick && (target.selfTabActive || deps.liveDesktop)
+                ? undefined
+                : focusBeforePhysicalInput(ctx.chatId, target, s, signal),
               confirmCommit: makeCommitConfirmer(ctx, pluginCtx.locale, signal),
               signal,
             }),
           );
-          if (res.ok && subcmd === "click" && ["tab", "axtab", "radiobutton", "axradiobutton"].includes(meta!.role.toLowerCase())) {
-            sessions.clearWindowSelfTabActive(ctx.chatId, target.windowId);
+          if (isTabClick && (res.ok || deps.liveDesktop)) {
+            sessions.invalidateBrowserPage(ctx.chatId, target, res.ok);
           }
           return attachPostActionScreenshot(
             sessions,

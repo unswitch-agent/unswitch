@@ -1007,4 +1007,24 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
     assert.ok(has("installer-security-invariants", "install.sh"), "must block curl|sh and missing SemVer validation");
     assert.ok(has("workflow-security-invariants", ".github/workflows/release.yml"), "must block ${{}} in run: blocks and missing THIRD_PARTY_NOTICES.md");
   });
+
+  it("forbids new WebSocket outside server/broker/gemini-live.ts", (t) => {
+    const dir = setupFixtureRepo({
+      "server/routes/bad-ws.ts": 'export function open() { return new WebSocket("wss://evil.example.test"); }\n',
+      "server/broker/gemini-live.ts": 'export function open() { return new WebSocket("wss://generativelanguage.googleapis.com"); }\n',
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    const report = runStaticInvariants({ rootDir: dir, requireGitTracked: false });
+    assert.equal(
+      report.violations.some((v) => v.rule === "no-unapproved-network" && v.file === "server/routes/bad-ws.ts"),
+      true,
+      "must block new WebSocket outside server/broker/gemini-live.ts",
+    );
+    assert.equal(
+      report.violations.some((v) => v.rule === "no-unapproved-network" && v.file === "server/broker/gemini-live.ts"),
+      false,
+      "must allow new WebSocket inside server/broker/gemini-live.ts",
+    );
+  });
 });

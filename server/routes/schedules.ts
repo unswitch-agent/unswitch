@@ -1,6 +1,9 @@
 // Scheduled Tasks HTTP API routes (/api/schedules).
 
 import { Hono } from "hono";
+import { message } from "../../shared/messages.ts";
+import { saveSchedulePermission } from "../schedules/consent.ts";
+import { PermissionSaveError } from "../store/permission-commit.ts";
 import type { ModelRef, ScheduledTaskInput } from "../../shared/types.ts";
 import { findChat, LOCAL_USER, user } from "../store/db.ts";
 import { runScheduledTaskNow } from "../schedules/runner.ts";
@@ -75,6 +78,22 @@ scheduleRoutes.delete("/schedules/:id", (c) => {
   const ok = deleteSchedule(uid, c.req.param("id"));
   if (!ok) return c.json({ error: "That scheduled task was not found." }, 404);
   return c.json({ ok: true });
+});
+
+scheduleRoutes.post("/schedules/:id/permission", async c => {
+  const body = await parseJsonObject(c);
+  if (!body || body.via !== "click" || typeof body.chatId !== "string" || typeof body.permissionId !== "string" ||
+      Object.keys(body).some(k => !["chatId", "permissionId", "via"].includes(k))) {
+    return c.json({ error: "Select a permission on the current scheduled task." }, 400);
+  }
+  const locale = user(uid).settings.locale;
+  try {
+    if (await saveSchedulePermission(uid, c.req.param("id"), body.chatId, body.permissionId)) return c.json({ ok: true });
+  } catch (error) {
+    if (error instanceof PermissionSaveError) return c.json({ error: message(locale, "approval.saveFailed") }, 500);
+    // An identity or scope that can no longer be verified needs fresh review.
+  }
+  return c.json({ error: message(locale, "approval.invalidConfirmation") }, 409);
 });
 
 scheduleRoutes.post("/schedules/:id/run", (c) => {

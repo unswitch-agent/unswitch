@@ -88,7 +88,7 @@ function permissionLocation(offer: RememberOffer, name: string, account: string 
   }
 }
 
-/** A stop is a read-only snapshot. Only the live card can ever submit a decision. */
+/** A scheduled permission receipt records a setting change, not approval of the stopped action. */
 export function ApprovalConsent({ approval, today = false }: { approval: Approval; today?: boolean }) {
   const t = useT();
   const inRouter = useInRouterContext();
@@ -98,6 +98,7 @@ export function ApprovalConsent({ approval, today = false }: { approval: Approva
   const owner = target?.kind === "plugin" ? target.pluginId : target?.kind === "connection" ? target.app : approval.app;
   const name = useApp(s => s.connections.find(c => c.app === owner)?.name ?? s.plugins.find(p => p.id === owner)?.name);
   const receipt = part?.status === "approved";
+  const savedSchedule = !part && approval.savedConsent;
   const chatTyping = receipt && part.app === "browser" && part.savedBrowserChatTyping;
   const browserSession = receipt && part.app === "browser" ? part.requestedBrowserSession : undefined;
   const desktopSession = receipt && part.app === "desktop" && part.savedDesktopSession;
@@ -128,6 +129,8 @@ export function ApprovalConsent({ approval, today = false }: { approval: Approva
     if (part.savedConsent && offer?.kind === "web-scope" && !offer.alternatives.length) {
       text += " " + webApprovalWords(offer.primary, t).always;
     }
+  } else if (savedSchedule) {
+    text = t("parts.permission.saved");
   } else if (target?.kind === "plugin") {
     text = isLookupDisclosurePlugin(target.pluginId)
       ? t(lookupTrustLabels(target.pluginId).hint, { name: target.label })
@@ -143,7 +146,7 @@ export function ApprovalConsent({ approval, today = false }: { approval: Approva
       data-approval-consent={chatTyping ? "browser-typing-chat" : desktopSession ? "desktop-session" : offer?.kind ?? reason ?? "once"}
       data-approval-owner={chatTyping ? consentControlId("browser-typing-chat")
         : chatRead ? consentControlId(health ? "health-chat" : "account-read-chat") : offer && offerControlId(offer)}>
-      {text && <p>{text}{scheduled && !receipt && <> {t("parts.permission.schedule")}</>}</p>}
+      {text && <p>{text}{scheduled && !receipt && !savedSchedule && <> {t("parts.permission.schedule")}</>}</p>}
       {browserSession?.actions && <p>{t("browser.session.actionsRequested")}</p>}
       {browserSession?.resources && part?.browserSession && <p>{t("browser.session.resourcesRequested", { site: part.browserSession.origin })}</p>}
       {location && (part?.status !== "pending" && inRouter

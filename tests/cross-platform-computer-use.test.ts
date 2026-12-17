@@ -9,6 +9,7 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import { checkWinBridgeContract, readWindowsLauncherSources } from "../scripts/win-bridge-contract-check.ts";
+import { compileBridgeHarness, windowsCompiler } from "./helpers/windows-launcher.ts";
 import { defaultAgentDesktopInstallCommand, detectHostPlatform } from "../shared/host-platform.ts";
 import { ownPorts } from "../shared/brand.ts";
 import {
@@ -544,12 +545,7 @@ test(
     t.skip("Windows-only compiled Launcher.cs bridge test");
     return;
   }
-  const sysRoot = process.env.SystemRoot || process.env.WINDIR || "C:\\Windows";
-  const cscPath = [
-    path.join(sysRoot, "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe"),
-    path.join(sysRoot, "Microsoft.NET", "Framework", "v4.0.30319", "csc.exe"),
-  ].find((p) => fs.existsSync(p));
-  if (!cscPath) {
+  if (!windowsCompiler()) {
     t.skip(".NET Framework 4 csc.exe not available");
     return;
   }
@@ -559,113 +555,7 @@ test(
   const brokerDir = path.join(tmpRoot, "broker");
   fs.mkdirSync(appDataDir, { recursive: true });
   fs.mkdirSync(brokerDir, { recursive: true });
-
-  const harnessCsPath = path.join(tmpRoot, "BridgeHarness.cs");
-  const harnessExePath = path.join(tmpRoot, "BridgeHarness.exe");
-  fs.writeFileSync(
-    harnessCsPath,
-    `using System;
-using System.Reflection;
-
-public static class BridgeHarness
-{
-    [STAThread]
-    public static int Main(string[] args)
-    {
-        if (args.Length == 1 && args[0] == "--check-recovery")
-        {
-            WindowsRecoveryChecks.Run();
-            return 0;
-        }
-        if (args.Length < 2) return 2;
-        Console.InputEncoding = System.Text.Encoding.UTF8;
-        Console.OutputEncoding = System.Text.Encoding.UTF8;
-        string secret = args[0];
-        string appData = args[1];
-        Type handlerType = typeof(UnswitchLauncher.Program).GetNestedType("WinHostBridgeHandler", BindingFlags.NonPublic);
-        if (handlerType == null) return 3;
-        object outLock = new object();
-        Action<string> writeLine = delegate(string line)
-        {
-            lock (outLock)
-            {
-                Console.Out.WriteLine(line);
-                Console.Out.Flush();
-            }
-        };
-        Action<string> log = delegate(string msg)
-        {
-            Console.Error.WriteLine(msg);
-        };
-        using (IDisposable handler = (IDisposable)Activator.CreateInstance(handlerType, new object[] { secret, appData, writeLine, log }))
-        {
-            MethodInfo handleLine = handlerType.GetMethod("HandleLine", BindingFlags.Public | BindingFlags.Instance);
-            FieldInfo prefixField = handlerType.GetField("FramePrefix", BindingFlags.Public | BindingFlags.Static);
-            string prefix = (string)prefixField.GetValue(null);
-            string line;
-            while ((line = Console.In.ReadLine()) != null)
-            {
-                if (!line.StartsWith(prefix, StringComparison.Ordinal)) continue;
-                handleLine.Invoke(handler, new object[] { line.Substring(prefix.Length) });
-            }
-        }
-        return 0;
-    }
-}
-`,
-  );
-
-  const cscDir = path.dirname(cscPath);
-  const uiaClient = path.join(cscDir, "WPF", "UIAutomationClient.dll");
-  const uiaTypes = path.join(cscDir, "WPF", "UIAutomationTypes.dll");
-  const winBase = path.join(cscDir, "WPF", "WindowsBase.dll");
-  const launcherFiles = readWindowsLauncherSources(process.cwd())!.files;
-  const cscArgs = [
-    "/nologo",
-    "/target:exe",
-    "/main:BridgeHarness",
-    `/out:${harnessExePath}`,
-    "/r:System.dll",
-    "/r:System.Drawing.dll",
-    "/r:System.Security.dll",
-    "/r:System.Windows.Forms.dll",
-    "/r:System.Web.Extensions.dll",
-    ...(fs.existsSync(uiaClient) && fs.existsSync(uiaTypes)
-      ? [
-          `/r:${uiaClient}`,
-          `/r:${uiaTypes}`,
-          ...(fs.existsSync(winBase) ? [`/r:${winBase}`] : []),
-          "/define:HAS_UIA",
-        ]
-      : []),
-    ...launcherFiles,
-    path.resolve("tests/WindowsRecoveryChecks.cs"),
-    harnessCsPath,
-  ];
-  await new Promise<void>((resolve, reject) => {
-    const proc = spawn(cscPath, cscArgs, { stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    proc.stdout?.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
-    });
-    proc.stderr?.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString("utf8");
-    });
-    const timer = setTimeout(() => {
-      proc.kill();
-      reject(new Error(`csc.exe timed out after 120s\n${stdout}\n${stderr}`));
-    }, 120_000);
-    proc.once("error", (err) => {
-      clearTimeout(timer);
-      reject(new Error(`csc.exe spawn error: ${err.message}\n${stdout}\n${stderr}`));
-    });
-    proc.once("close", (code) => {
-      clearTimeout(timer);
-      if (code === 0) resolve();
-      else reject(new Error(`csc.exe exited with code ${code}:\n${stdout}\n${stderr}`));
-    });
-  });
+  const harnessExePath = await compileBridgeHarness(tmpRoot);
 
   await t.test("Windows shows and copies every recovery character before requiring confirmation", () => {
     execFileSync(harnessExePath, ["--check-recovery"], { timeout: 15_000 });

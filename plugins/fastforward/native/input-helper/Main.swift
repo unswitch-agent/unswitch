@@ -223,6 +223,37 @@ struct InputHelperMain {
             let res = Inspector.inspectTarget(pid: pid, bundleId: bundleId, windowIdRaw: windowId, point: pt)
             emitEncodableReply(id: id, ok: res.ok, payload: res)
 
+        case "list_browser_tabs":
+            let pid = pid_t((msg["pid"] as? NSNumber)?.intValue ?? 0)
+            let bundleId = (msg["bundleId"] as? String) ?? ""
+            guard let windowId = msg["windowId"] as? String, !windowId.isEmpty else {
+                emitJSON(["reply": id, "ok": false, "error": "INVALID_WINDOW_ID"])
+                return
+            }
+            let res = Inspector.listBrowserTabs(pid: pid, bundleId: bundleId, windowIdRaw: windowId)
+            emitEncodableReply(id: id, ok: res.ok, payload: res)
+
+        case "select_browser_tab":
+            let pid = pid_t((msg["pid"] as? NSNumber)?.intValue ?? 0)
+            let bundleId = (msg["bundleId"] as? String) ?? ""
+            guard let windowId = msg["windowId"] as? String, !windowId.isEmpty,
+                  let title = msg["title"] as? String, !title.isEmpty else {
+                emitJSON(["reply": id, "ok": false, "error": "INVALID_TAB_REQUEST"])
+                return
+            }
+            let allowPhysical = (msg["allowPhysical"] as? Bool) == true
+            let tabIndex = (msg["tabIndex"] as? NSNumber)?.intValue
+            let res = Inspector.selectBrowserTab(
+                pid: pid,
+                bundleId: bundleId,
+                windowIdRaw: windowId,
+                expectedTitle: title,
+                expectedIndex: tabIndex,
+                allowPhysical: allowPhysical,
+                dispatcher: dispatcher
+            )
+            emitEncodableReply(id: id, ok: res.ok, payload: res)
+
         case "mouse_click":
             guard let x = (msg["x"] as? NSNumber)?.doubleValue,
                   let y = (msg["y"] as? NSNumber)?.doubleValue else {

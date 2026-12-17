@@ -95,6 +95,7 @@ for (const group of Object.values(actions)) {
   }
 }
 const allCatalogSlugs = [...verifiedReads, ...declaredChanges.keys()];
+export const isCatalogOperation = (slug: string) => verifiedReads.has(slug) || declaredChanges.has(slug);
 
 /** True when a candidate toolkit ID is a word-boundary prefix of any declared built-in catalog operation. */
 export function shadowsCatalogOperation(toolkitId: string): boolean {

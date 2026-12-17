@@ -1,5 +1,18 @@
 # Release Notes
 
+## Unreleased
+
+- **Live Desktop safety.** Changing the saved Google key ends sharing. Only the starting tab receives private review cards. Unidentified controls stay manual even if you allow sending or deleting. If Pause or Stop cannot be confirmed, Unswitch stops renewing the session and warns you to press **Esc** if the indicator remains visible.
+
+- **Live Desktop in Chrome** keeps verified tab references valid during background refreshes. Live shows the latest action or failure. When you stop, expand **Live Desktop activity** in chat to review the steps and see whether Gemini attempted a switch. Recent voice transcripts stay in the initiating tab.
+
+- **Experimental Live Desktop on macOS and Windows** is a separate, opt-in way to use voice and screen sharing. Each session names the apps Google Gemini Live 1 can see and control. A native indicator stays visible outside the browser. Press **Esc** to stop. Only the initiating tab on your computer can keep the session running.
+- **Live permissions** now let you choose whole apps or specific windows. Detected sends, deletions, payments and posts stop by default. You can allow them for one session. Earlier testers need to confirm Live access again in the plugin settings.
+- **Voice handoff** stops ordinary listening and playback when you open Live setup. Live pauses after five minutes without detected speech. Choose **Resume** to continue.
+- **Desktop isolation** keeps ordinary Computer Use permissions separate. Windows requires verified controls before typing and stops when control inspection fails.
+- **Live model routing** is automatic. Optional delegation uses Google Gemini 4 Hydrogen. Sharing delegated answers with Gemini Live requires a separate choice. Both permissions start off and expire with the session. Ordinary chats keep their model without a desktop recommendation banner.
+- **Key presses on Windows** work in a browser that also has Unswitch open, go to the field that was just filled, and support the bracket keys and Ctrl with an arrow key.
+
 ## v0.1.6
 
 - **Faster Computer Use & broker commit gate** adds a broker-owned macOS input helper (`unswitch-input`) under its own offline, zero-write Seatbelt profile, up to 25-action single-window non-commit batches (`desktop_act_batch`) with live per-step verification, single-action redacted post-action screenshots, exact `CGWindowID` redaction disambiguation for multi-window apps, and a default-on broker commit gate that pauses before sending, deleting, paying, or publishing.
