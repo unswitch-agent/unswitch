@@ -10,6 +10,7 @@ import {
   cleanText,
   isBlockedAppName,
   isBlockedBundleId,
+  isTextEntryRole,
   isUnswitchWindowTitle,
   normalizeAppName,
   scrubCardNumbers,
@@ -220,19 +221,37 @@ export function parseADResult(stdout: string, exitCode: number): ADResult {
   };
 }
 
-/** Renders an accessibility tree snapshot into compact indented lines (max 350 lines, depth <= 60) with card scrubbing. */
+const OFF_SCREEN = " [off-screen]";
+
+/** Browsers clip a scrolled-out element to a sliver at the edge of the page, so a sliver does not count as visible. */
+function overlaps(bounds: WindowBounds, view: WindowBounds): boolean {
+  const width = Math.min(bounds.x + bounds.width, view.x + view.width) - Math.max(bounds.x, view.x);
+  const height = Math.min(bounds.y + bounds.height, view.y + view.height) - Math.max(bounds.y, view.y);
+  return width > 2 && height > 2;
+}
+
+/**
+ * Renders an accessibility tree snapshot into compact indented lines (max 350 lines plus any text boxes after them, depth <= 60) with card scrubbing.
+ * With `view`, refs outside that window area are marked, because the tree also lists what is scrolled out of sight.
+ */
 export function renderSnapshotTree(
   tree: ADNode | ADNode[] | undefined,
-  opts: { maxLines?: number; maxDepth?: number } = {},
+  opts: { maxLines?: number; maxDepth?: number; view?: WindowBounds; fullRefLabels?: boolean } = {},
 ): { lines: string[]; refMap: Map<string, { role: string; label: string; secure: boolean; disabled: boolean; readonly: boolean }> } {
   const maxLines = opts.maxLines ?? 350;
   const maxDepth = opts.maxDepth ?? 60;
   const lines: string[] = [];
   const refMap = new Map<string, { role: string; label: string; secure: boolean; disabled: boolean; readonly: boolean }>();
+  let visible = 0;
 
   const visit = (node: ADNode, depth: number) => {
-    if (lines.length >= maxLines || depth > maxDepth) return;
+    if (lines.length >= maxLines + 20 || depth > maxDepth) return;
     const role = String(node.role ?? "element");
+    // A chat box usually comes last, after the whole conversation.
+    if (lines.length >= maxLines && !(isTextEntryRole(role) && (node.ref_id || node.ref))) {
+      if (Array.isArray(node.children)) for (const child of node.children) visit(child, depth + 1);
+      return;
+    }
     const states = Array.isArray(node.states) ? node.states.map((s) => String(s).toLowerCase()) : [];
     const secure = /secure|password/i.test(role) || states.includes("secure") || states.includes("protected");
     const disabled = states.includes("disabled") || states.includes("unavailable");
@@ -244,7 +263,10 @@ export function renderSnapshotTree(
 
     const refId = typeof node.ref_id === "string" && node.ref_id ? node.ref_id : typeof node.ref === "string" && node.ref ? node.ref : undefined;
     if (refId) {
-      refMap.set(refId, { role, label, secure, disabled, readonly });
+      // The broker needs the entire verified label for classification, token binding and local review.
+      // Keep the model-facing lines compact irrespective of the broker option.
+      const refLabel = opts.fullRefLabels ? scrubCardNumbers(String(rawLabel)) : label;
+      refMap.set(refId, { role, label: refLabel, secure, disabled, readonly });
     }
 
     const indent = "  ".repeat(Math.min(depth, 24));
@@ -265,8 +287,11 @@ export function renderSnapshotTree(
         : node.subtree_truncated
           ? " [truncated]"
           : "";
+    const bounds = opts.view && refId ? parseWindowBounds(node.bounds) : undefined;
+    const hidden = Boolean(opts.view && bounds && !overlaps(bounds, opts.view));
+    if (bounds && !hidden) visible++;
 
-    lines.push(`${indent}${refPart}${role}${labelPart ? ` ${labelPart}` : ""}${valPart}${statePart ? ` [${statePart}]` : ""}${cutPart}`);
+    lines.push(`${indent}${refPart}${role}${labelPart ? ` ${labelPart}` : ""}${valPart}${statePart ? ` [${statePart}]` : ""}${cutPart}${hidden ? OFF_SCREEN : ""}`);
 
     if (Array.isArray(node.children)) {
       for (const child of node.children) visit(child, depth + 1);
@@ -279,6 +304,8 @@ export function renderSnapshotTree(
     visit(tree, 0);
   }
 
+  // Nothing visible at all means the window moved or the positions are unusable, so claim nothing.
+  if (opts.view && visible === 0) return { lines: lines.map((line) => line.replace(/ \[off-screen\]$/, "")), refMap };
   return { lines, refMap };
 }
 
@@ -316,6 +343,7 @@ export interface ListedWindow {
   self: boolean;
   selfTabActive?: boolean;
   bounds?: WindowBounds;
+  safeTabs?: SafeBrowserTab[];
 }
 
 export function parseWindowBounds(raw: unknown): WindowBounds | undefined {
@@ -388,30 +416,23 @@ export function parseWindowList(
   for (const item of raw) {
     if (!item || typeof item !== "object") continue;
     const w = item as ADWindowInfo & {
-      app_name?: unknown;
-      bundleId?: unknown;
-      app_id?: unknown;
-      wm_class?: unknown;
-      process_name?: unknown;
-      exe?: unknown;
-      is_focused?: unknown;
-      self_tab_active?: unknown;
+      app_name?: unknown; bundleId?: unknown; app_id?: unknown; wm_class?: unknown;
+      process_name?: unknown; exe?: unknown; is_focused?: unknown; self_tab_active?: unknown; safe_tabs?: unknown;
     };
     const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
     const id = typeof w.id === "string" || typeof w.id === "number" ? String(w.id).trim() : "";
     const app = text(w.app) ?? text(w.app_name);
-    const explicitId =
-      (w.pid && owners?.get(w.pid)) ||
-      text(w.bundle_id) ||
-      text(w.bundleId) ||
-      text(w.app_id) ||
-      text(w.wm_class) ||
-      text(w.process_name) ||
-      text(w.exe);
+    const explicitId = (w.pid && owners?.get(w.pid)) || text(w.bundle_id) || text(w.bundleId) ||
+      text(w.app_id) || text(w.wm_class) || text(w.process_name) || text(w.exe);
     const bundleId = explicitId || (opts?.allowNonMacFallback && app ? `app:${normalizeAppName(app)}` : undefined);
     const title = typeof w.title === "string" ? w.title : undefined;
     const bounds = parseWindowBounds(w.bounds);
     const pid = typeof w.pid === "number" && Number.isSafeInteger(w.pid) && w.pid > 0 ? w.pid : undefined;
+    const safeTabs = Array.isArray(w.safe_tabs)
+      ? (w.safe_tabs as Array<{ ref_id?: unknown; name?: unknown }>)
+          .filter((t): t is { ref_id: string; name: string } => typeof t?.ref_id === "string" && QUALIFIED_REF_RE.test(t.ref_id) && typeof t?.name === "string" && Boolean(t.name.trim()) && !isUnswitchWindowTitle(t.name, policy.ownPorts))
+          .map((t) => ({ refId: t.ref_id, name: scrubCardNumbers(cleanText(t.name, 120)) }))
+      : [];
     out.push({
       id: id || undefined,
       app,
@@ -423,6 +444,7 @@ export function parseWindowList(
       self: isUnswitchWindowTitle(title, policy.ownPorts),
       ...(w.self_tab_active === true ? { selfTabActive: true } : {}),
       ...(bounds ? { bounds } : {}),
+      ...(safeTabs.length ? { safeTabs } : {}),
     });
   }
   return out;
@@ -496,36 +518,26 @@ export interface SafeBrowserTab {
 }
 
 const QUALIFIED_REF_RE = /^@[A-Za-z0-9:_-]{1,100}$/;
-const PAGE_CONTENT_ROLES = new Set(["webarea", "axwebarea", "document", "axdocument", "tabpanel", "axtabpanel"]);
+const browserRole = (role?: string) => String(role ?? "").trim().toLowerCase().replace(/^ax/, "").replace(/[_ -]/g, "");
+const PAGE_CONTENT_ROLES = new Set(["webarea", "document", "tabpanel", "page"]);
 const SKIP_NON_TAB_CONTAINERS = new Set([
-  ...PAGE_CONTENT_ROLES,
-  "dialog",
-  "alertdialog",
-  "sheet",
-  "popover",
-  "alert",
-  "menu",
-  "menubar",
-  "main",
-  "article",
-  "navigation",
-  "banner",
-  "complementary",
-  "contentinfo",
-  "region",
-  "search",
-  "table",
-  "outline",
-  "listbox",
-  "tree",
-  "grid",
+  ...PAGE_CONTENT_ROLES, "dialog", "alertdialog", "systemdialog", "sheet", "popover", "alert",
+  "form", "menu", "menubar", "main", "article", "navigation", "banner", "complementary",
+  "contentinfo", "region", "search", "table", "outline", "listbox", "tree", "grid",
 ]);
-const TAB_CONTAINER_ROLES = new Set(["tablist", "tabgroup", "axtabgroup"]);
-const TAB_DIRECT_ROLES = new Set(["tab", "axtab"]);
-const TAB_RADIO_ROLES = new Set(["radiobutton", "axradiobutton"]);
-const CHROME_PRUNE_ROLES = new Set(["tab", "axtab", "radiobutton", "axradiobutton", "menuitem", "button"]);
+const TAB_CONTAINER_ROLES = new Set(["tablist", "tabgroup"]);
+const TAB_DIRECT_ROLES = new Set(["tab", "tabitem", "tabbutton"]);
+const TAB_RADIO_ROLES = new Set(["radiobutton", "radio"]);
+const CHROME_PRUNE_ROLES = new Set([...TAB_DIRECT_ROLES, ...TAB_RADIO_ROLES, "menuitem", "button"]);
 const TAB_UTILITY_LABEL_RE =
   /^(new tab|close(?: tab)?|search tabs|tab search|all tabs|list all tabs|mute(?: tab| site)?|unmute(?: tab| site)?|pin(?: tab)?|unpin(?: tab)?|reload|refresh|back|forward)$/i;
+
+export const isBrowserTabUtilityLabel = (label: string): boolean => TAB_UTILITY_LABEL_RE.test(label);
+
+export function isBrowserTabRole(role?: string, subrole?: string): boolean {
+  const r = browserRole(role);
+  return TAB_DIRECT_ROLES.has(r) || TAB_RADIO_ROLES.has(r) || browserRole(subrole) === "tabbutton";
+}
 
 function nodeRefId(node: ADNode): string | undefined {
   const raw = typeof node.ref_id === "string" ? node.ref_id : typeof node.ref === "string" ? node.ref : "";
@@ -554,6 +566,44 @@ function isTabSelected(node: ADNode, states: readonly string[]): boolean {
   return states.includes("selected") || states.includes("checked") || String(node.value ?? "").trim() === "1";
 }
 
+function isUnavailableTab(states: readonly string[]): boolean {
+  return states.some((state) => ["disabled", "unavailable", "secure", "protected"].includes(state));
+}
+
+// Chrome compact snapshots can flatten a tab group. A plain radio then needs
+// an explicit tab in the same uninterrupted run of sibling radios and tabs.
+function browserTabNodes(tree: ADNode | ADNode[] | undefined): Set<ADNode> {
+  const tabs = new Set<ADNode>();
+  const visit = (siblings: ADNode[], depth: number, inTabContainer: boolean) => {
+    if (depth > 24) return;
+    let anchored = false;
+    const pending: ADNode[] = [];
+    for (const node of siblings) {
+      const role = browserRole(node?.role);
+      const subrole = browserRole(node?.subrole);
+      const skipped = SKIP_NON_TAB_CONTAINERS.has(role) || SKIP_NON_TAB_CONTAINERS.has(subrole);
+      const explicit = TAB_DIRECT_ROLES.has(role) || subrole === "tabbutton";
+      if (!skipped && (explicit || TAB_RADIO_ROLES.has(role))) {
+        if (explicit) {
+          anchored = true;
+          for (const radio of pending) tabs.add(radio);
+          pending.length = 0;
+        }
+        if (anchored || inTabContainer) tabs.add(node);
+        else pending.push(node);
+        continue;
+      }
+      anchored = false;
+      pending.length = 0;
+      if (!skipped && Array.isArray(node?.children)) {
+        visit(node.children, depth + 1, inTabContainer || TAB_CONTAINER_ROLES.has(role));
+      }
+    }
+  };
+  if (tree) visit(Array.isArray(tree) ? tree : [tree], 0, false);
+  return tabs;
+}
+
 /**
  * Extracts ONLY safe non-Unswitch browser tab items from a browser window's AX tree while
  * discarding the entire web page (`webarea`/`document`), toolbar controls, and any Unswitch tab.
@@ -567,47 +617,17 @@ export function extractSafeBrowserTabs(
   const out: SafeBrowserTab[] = [];
   const seenRefs = new Set<string>();
 
-  const visit = (node: ADNode, depth: number, inTabContainer: boolean) => {
-    if (depth > 12 || out.length >= 120) return;
-    const role = String(node.role ?? "").toLowerCase();
-    if (SKIP_NON_TAB_CONTAINERS.has(role)) return;
-
-    const isTab = TAB_DIRECT_ROLES.has(role) || (inTabContainer && TAB_RADIO_ROLES.has(role));
-    if (isTab) {
-      const refId = nodeRefId(node);
-      const states = nodeStates(node);
-      const disabled = states.includes("disabled") || states.includes("unavailable");
-      const selected = isTabSelected(node, states);
-      const rawLabel = nodeRawLabel(node);
-      const cleanLabel = scrubCardNumbers(cleanText(rawLabel, 120));
-      if (
-        refId &&
-        !seenRefs.has(refId) &&
-        !disabled &&
-        (!excludeSelected || !selected) &&
-        cleanLabel &&
-        !nodeMentionsUnswitch(node, policy) &&
-        !TAB_UTILITY_LABEL_RE.test(cleanLabel)
-      ) {
-        seenRefs.add(refId);
-        out.push({ refId, name: cleanLabel });
-      }
-      // Never descend into tab child controls (such as Close or Mute buttons).
-      return;
+  for (const node of browserTabNodes(tree)) {
+    if (out.length >= 120) break;
+    const refId = nodeRefId(node);
+    const states = nodeStates(node);
+    const cleanLabel = scrubCardNumbers(cleanText(nodeRawLabel(node), 120));
+    if (refId && !seenRefs.has(refId) && !isUnavailableTab(states) &&
+        (!excludeSelected || !isTabSelected(node, states)) && cleanLabel &&
+        !nodeMentionsUnswitch(node, policy) && !TAB_UTILITY_LABEL_RE.test(cleanLabel)) {
+      seenRefs.add(refId);
+      out.push({ refId, name: cleanLabel });
     }
-
-    const nextInTabContainer = inTabContainer || TAB_CONTAINER_ROLES.has(role);
-    if (Array.isArray(node.children)) {
-      for (const child of node.children) {
-        if (child && typeof child === "object") visit(child, depth + 1, nextInTabContainer);
-      }
-    }
-  };
-
-  if (Array.isArray(tree)) {
-    for (const item of tree) if (item && typeof item === "object") visit(item, 0, false);
-  } else if (tree && typeof tree === "object") {
-    visit(tree, 0, false);
   }
   return out;
 }
@@ -644,15 +664,16 @@ export function pruneUnswitchBrowserChrome(
 ): { tree: ADNode | ADNode[] | undefined; prunedUnswitchTab: boolean; safeTabRefs: Map<string, string> } {
   let prunedUnswitchTab = false;
   const safeTabRefs = new Map<string, string>();
+  const tabs = browserTabNodes(tree);
 
   const transform = (node: ADNode, depth: number, inTabContainer: boolean): ADNode | null => {
     if (depth > 60) return node;
-    const role = String(node.role ?? "").toLowerCase();
+    const role = browserRole(node.role);
     // Inside web page content of a verified non-Unswitch tab: preserve page DOM as-is.
     if (PAGE_CONTENT_ROLES.has(role)) return node;
 
-    const isTab = TAB_DIRECT_ROLES.has(role) || (inTabContainer && TAB_RADIO_ROLES.has(role));
-    if (depth > 0 && (isTab || CHROME_PRUNE_ROLES.has(role) || inTabContainer) && nodeMentionsUnswitch(node, policy)) {
+    const isTab = tabs.has(node);
+    if ((isTab || CHROME_PRUNE_ROLES.has(role) || inTabContainer) && nodeMentionsUnswitch(node, policy)) {
       prunedUnswitchTab = true;
       return null;
     }
@@ -660,9 +681,8 @@ export function pruneUnswitchBrowserChrome(
     if (isTab) {
       const refId = nodeRefId(node);
       const states = nodeStates(node);
-      const disabled = states.includes("disabled") || states.includes("unavailable");
       const cleanLabel = scrubCardNumbers(cleanText(nodeRawLabel(node), 120));
-      if (refId && !disabled && cleanLabel && !TAB_UTILITY_LABEL_RE.test(cleanLabel)) {
+      if (refId && !isUnavailableTab(states) && cleanLabel && !TAB_UTILITY_LABEL_RE.test(cleanLabel)) {
         safeTabRefs.set(refId, cleanLabel);
       }
     }
@@ -707,8 +727,8 @@ export function pruneUnswitchBrowserFindMatches(
       continue;
     }
     const node = item as ADNode;
-    const role = String(node.role ?? "").toLowerCase();
-    const isTabRole = TAB_DIRECT_ROLES.has(role) || TAB_RADIO_ROLES.has(role);
+    const role = browserRole(node.role);
+    const isTabRole = isBrowserTabRole(role, node.subrole);
     if ((isTabRole || role === "menuitem") && nodeMentionsUnswitch(node, policy)) {
       prunedUnswitchTab = true;
       continue;

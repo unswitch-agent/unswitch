@@ -96,7 +96,7 @@ it("checks the same attachment quota when committing an upload or tool result", 
   await chatRoutes.request(`/chats/${chat.id}`, { method: "DELETE" });
 });
 
-for (const app of ["gmail", "onedrive"] as const) {
+for (const app of ["gmail", "onedrive", "google-drive"] as const) {
   it(`carries the selected bytes through review into the ${app} action, binds its account and keeps the file after chat deletion`, async t => {
     const chat = await (await chatRoutes.request("/chats", { method: "POST" })).json() as Chat;
     const bytes = Buffer.alloc(300_000, 0xb1);
@@ -131,12 +131,15 @@ for (const app of ["gmail", "onedrive"] as const) {
         return { text: marker ? marker[0] + "fixture-key=END" : "", structured: { successful: true } };
       }
       assert.deepEqual(Buffer.concat(chunks), bytes);
-      const slug = app === "gmail" ? "GMAIL_SEND_EMAIL" : "ONE_DRIVE_ONEDRIVE_UPLOAD_FILE";
+      const slug = app === "gmail" ? "GMAIL_SEND_EMAIL" : app === "google-drive" ? "GOOGLEDRIVE_UPLOAD_FILE" : "ONE_DRIVE_ONEDRIVE_UPLOAD_FILE";
+      const fileField = app === "gmail" ? "attachment" : app === "google-drive" ? "file_to_upload" : "file";
       const [step] = args.tools as { tool_slug: string; account?: string; connected_account_id?: string; arguments: Record<string, unknown> }[];
       assert.equal(step.tool_slug, slug);
       assert.equal(step[selector] ?? remoteDefault, "ca_fixture");
-      assert.deepEqual(step.arguments[app === "gmail" ? "attachment" : "file"], { name: "sample.bin", mimetype: "application/octet-stream", s3key: "fixture-key" });
-      assert.equal(step.arguments[app === "gmail" ? "recipient_email" : "conflict_behavior"], app === "gmail" ? "user@example.test" : "fail");
+      assert.deepEqual(step.arguments[fileField], { name: "sample.bin", mimetype: "application/octet-stream", s3key: "fixture-key" });
+      if (app === "gmail") assert.equal(step.arguments.recipient_email, "user@example.test");
+      else if (app === "google-drive") assert.equal(step.arguments.folder_to_upload_to, "folder_fixture_invoices");
+      else assert.equal(step.arguments.conflict_behavior, "fail");
       return { text: "Delivered", structured: { data: { results: [{ tool_slug: slug, response: { successful: true } }] } } };
     };
     t.mock.method(BrokerComposio.prototype as unknown as { callProvider: typeof transfer }, "callProvider", transfer);
@@ -147,7 +150,11 @@ for (const app of ["gmail", "onedrive"] as const) {
     chat.readGrants = [legacy];
     const tool = fileTransfer(app, transfer, selector);
     const session = new RunSession(LOCAL_USER, chat, { provider: "test", id: "test", name: "Test" }, [tool]);
-    const args = { file_id: file.id, to: ["user@example.test"], subject: "Fixture", body: "Testing" };
+    const args = app === "gmail"
+      ? { file_id: file.id, to: ["user@example.test"], subject: "Fixture", body: "Testing" }
+      : app === "google-drive"
+        ? { file_id: file.id, folder_id: "folder_fixture_invoices" }
+        : { file_id: file.id };
     const unpinnedTool = fileTransfer(app, transfer);
     const unpinned = new RunSession(LOCAL_USER, chat, { provider: "test", id: "test", name: "Test" }, [unpinnedTool]);
     for (const fields of [args, { ...args, account: "Test account" }]) {
@@ -157,7 +164,25 @@ for (const app of ["gmail", "onedrive"] as const) {
     }
     unpinned.stop();
     const connectorFile = storeChatFile(user(LOCAL_USER), chat.id, file.title, "text/plain", Buffer.from("fixture"), "connector");
-    assert.equal((await session.callTool("connector", tool.name, { ...args, file_id: connectorFile.id })).isError, true);
+    if (app === "gmail") {
+      assert.equal((await session.callTool("connector", tool.name, { ...args, file_id: connectorFile.id })).isError, true);
+    } else {
+      // Cloud drive uploads accept downloaded connector files behind mandatory one-time review (and stop unattended runs).
+      const connPending = session.callTool("connector", tool.name, { ...args, file_id: connectorFile.id }, AbortSignal.timeout(1500));
+      await setImmediate();
+      const connCard = session.current.parts?.find(p => p.type === "approval" && p.status === "pending");
+      assert.ok(connCard && connCard.type === "approval");
+      assert.equal(connCard.canAlways, false);
+      assert.match(connCard.details!, /Downloaded from connected app/);
+      session.decide({ partId: connCard.id, decision: "deny" });
+      assert.equal((await connPending).isError, true);
+      const unattended = new RunSession(LOCAL_USER, { ...chat, scheduledTaskId: "sched-upload" }, { provider: "test", id: "test", name: "Test" }, [tool], { unattended: true });
+      try {
+        const stopped = await unattended.callTool("sched-connector", tool.name, { ...args, file_id: connectorFile.id });
+        assert.equal(stopped.isError, true);
+        assert.ok(unattended.stoppedFor);
+      } finally { unattended.stop(); }
+    }
     const generatedBytes = Buffer.from("generated fixture body");
     const generatedFile = storeChatFile(user(LOCAL_USER), chat.id, "generated.txt", "text/plain", generatedBytes, "generated");
     const generatedPending = session.callTool("generated", tool.name, { ...args, file_id: generatedFile.id }, AbortSignal.timeout(1500));
@@ -170,6 +195,9 @@ for (const app of ["gmail", "onedrive"] as const) {
     assert.equal((await generatedPending).isError, true);
     assert.deepEqual(calls, []);
     assert.ok((await session.callTool("missing", tool.name, { ...args, file_id: "missing" })).isError);
+    if (app === "google-drive") {
+      assert.ok((await session.callTool("bad-folder", tool.name, { file_id: file.id, folder_id: "../escape" })).isError);
+    }
     conn.access = "read";
     assert.ok((await session.callTool("read-only", tool.name, args)).isError);
     conn.access = "write";
@@ -185,6 +213,7 @@ for (const app of ["gmail", "onedrive"] as const) {
       assert.match(card.details!, /sample.bin/);
       assert.ok(card.details!.includes(createHash("sha256").update(bytes).digest("hex")));
       if (app === "onedrive") assert.equal(JSON.parse(card.details!).conflict_behavior, "fail");
+      if (app === "google-drive") assert.equal(JSON.parse(card.details!).folder_to_upload_to, "folder_fixture_invoices");
       assert.deepEqual(calls, []);
       remoteDefault = "ca_changed_independently";
       session.decide({ partId: card.id, decision });

@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { SERVER_PLUGINS } from "../plugins/index.ts";
 import { DESKTOP_GRANT_CLASSES } from "../server/broker/desktop-authority.ts";
+import { GEMINI_LIVE_MODEL } from "../server/broker/gemini-live-protocol.ts";
+import { LIVE_DELEGATE_MODEL } from "../server/desktop/live-models.ts";
 import { ENV_FILE_SETTING_SUFFIXES } from "../server/env.ts";
 import { KEEP_KEYS_CLEAR_CREDENTIAL_PREFIXES, KEEP_KEYS_RESET_BLOBS } from "../server/store/vault-paths.ts";
 import { BUILT_IN_SCHEDULE_IDS, PLUGIN_IDS, type BuiltInScheduleId, type PluginId } from "../shared/capabilities.ts";
@@ -88,6 +90,30 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
         cuSection.includes("`" + cls + "`"),
         `SECURITY.md Section 6 must document Computer Use grant class \`${cls}\` (F101)`,
       );
+    }
+  });
+
+  it("documents experimental Live Desktop separately from local dictation and ordinary Computer Use", () => {
+    const security = read("SECURITY.md").split("#### Experimental Live Desktop")[1]?.split("\n### ")[0];
+    assert.ok(security, "Missing Live Desktop security boundary");
+    for (const id of [GEMINI_LIVE_MODEL.replace(/^models\//, ""), LIVE_DELEGATE_MODEL.id]) {
+      assert.ok(security.includes(`\`${id}\``), `Live Desktop security section must name ${id}`);
+    }
+    for (const path of ["README.md", "plugins/fastforward/README.md"]) {
+      const doc = read(path);
+      assert.ok(doc.includes("docs/memory-and-voice.md#live-desktop"), `${path} must link to the Live sharing guide`);
+      assert.doesNotMatch(doc, /nothing watches your screen continuously/i);
+    }
+    const guide = read("docs/memory-and-voice.md").split("## Live Desktop\n")[1];
+    assert.ok(guide, "Missing Live Desktop guide");
+    for (const text of [security, guide]) {
+      assert.match(text, /unlabeled buttons/i);
+      assert.match(text, /initiating tab|tab that started Live/i);
+      assert.match(text, /removing or replacing/i);
+      assert.match(text, /four seconds/i);
+      for (const term of [/macOS/, /Google/, /mic(rophone)? audio/i, /off-screen/i, /indicator/i, /Esc/, /Always trust/i]) {
+        assert.match(text, term);
+      }
     }
   });
 

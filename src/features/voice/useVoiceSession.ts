@@ -1,4 +1,5 @@
 import { sendApproval } from "@/lib/disclosureDecision";
+import { reviewMessages, useReviewMessages } from "@/lib/live-reviews";
 import { toAttachment } from "@/lib/attachments";
 import { rememberApproval, type RememberChoice } from "@/lib/webApproval";
 import { clearDecisionAction, recordDecisionAction } from "@/lib/decisionGuard";
@@ -8,17 +9,18 @@ import { hasArtifactRenderer } from "@/lib/pluginUi";
 import { readString, STORAGE_KEYS, writeString } from "@/lib/storage";
 import { attempt, useApp } from "@/lib/store";
 import type { ChatMessage, ConnectPart, LinkPart } from "@shared/types";
-import type { VoiceLocalFallbackReason, VoiceStatus } from "@shared/voice";
+import type { VoiceLocalFallbackReason } from "@shared/voice";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { type ListenMode, MicCapture, MicError, type MicProblem } from "./capture";
 import { SpeechPlayer } from "./player";
 import { useDesktopBargeIn } from "./useDesktopBargeIn";
 import { detailsNotice, SpeechSegmenter, toSpokenSentences } from "@shared/voice-speech";
-import { prepareVoice, saveVoiceSettings, transcribe, voiceStatus } from "./voiceApi";
+import { saveVoiceSettings, transcribe } from "./voiceApi";
 import { approvalPrompt, pendingReview, spokenDecision, type VoiceDecision } from "./voiceApproval";
 import { compatibleVoicesFor, pickVoiceForLocale, resolveVoiceLocale, voiceKeyFor } from "./voiceSelection";
 import type { Phase } from "./VoiceOrb";
+import { useVoiceEngine } from "./useVoiceEngine";
 import { useVoiceVisuals } from "./useVoiceVisuals";
 
 const EMPTY: ChatMessage[] = [];
@@ -46,7 +48,7 @@ export function useVoiceSession(voiceFor: string) {
   const newChatOptions = useApp(s => isNew ? s.voiceNewChatOptions : undefined);
   const projectId = voiceFor.startsWith("new:") ? voiceFor.slice(4) : null;
   const chat = useApp((s) => (chatId ? s.chats.find((c) => c.id === chatId) : undefined));
-  const messages = useApp((s) => (chatId ? (s.messages[chatId] ?? EMPTY) : EMPTY));
+  const messages = useReviewMessages(useApp((s) => (chatId ? (s.messages[chatId] ?? EMPTY) : EMPTY)));
   const review = useMemo(() => pendingReview(messages), [messages]);
   const featureReview = useApp(s => s.featureReview);
   const approval = review?.approval ?? featureReview?.card;
@@ -55,6 +57,9 @@ export function useVoiceSession(voiceFor: string) {
   const [dismissedLinkId, setDismissedLinkId] = useState<string | null>(null);
   const prevSetupOtherRef = useRef<{ id: string } | null>(null);
   const [mediaPlaying, setMediaPlaying] = useState(false);
+  const [liveOwnsAudio, setLiveOwnsAudio] = useState(false);
+  const reserved = useRef(false);
+  const releaseAudio = useRef<(() => void) | null>(null);
   const [detailsMessageId, setDetailsMessageId] = useState<string | null>(null);
   const [visible, setVisible] = useState(() => !document.hidden);
   const [submitted, setSubmitted] = useState<string | null>(null);
@@ -64,8 +69,8 @@ export function useVoiceSession(voiceFor: string) {
   const prompt = useMemo(() => approval && approvalPrompt(approval, (key, vars) => t(key, vars, locale), locale), [approval, locale]);
   const navigate = useNavigate();
 
-  const [engine, setEngine] = useState<VoiceStatus | null>(null);
-  const [engineNote, setEngineNote] = useState<string | null>(null);
+  const alive = useRef(true);
+  const { engine, engineNote, refresh, prepare } = useVoiceEngine(locale, alive);
   const [mic, setMic] = useState<MicState>("starting");
   const [micAttempt, setMicAttempt] = useState(0);
   const [suspended, setSuspended] = useState(false);
@@ -85,8 +90,6 @@ export function useVoiceSession(voiceFor: string) {
   const [note, setNote] = useState<string | null>(null);
   const [localFallbackReason, setLocalFallbackReason] = useState<VoiceLocalFallbackReason | null>(null);
   const [trustingElevenLabs, setTrustingElevenLabs] = useState(false);
-  const ttsProviderPref = useApp((s) => s.settings.voice?.ttsProvider);
-  const elevenVoicePref = useApp((s) => s.settings.voice?.elevenLabsVoiceId);
   const [speechLanguage, setSpeechLanguage] = useState(() => readString(`${STORAGE_KEYS.voice}.inputLanguage`) || "default");
   const voiceLocale = resolveVoiceLocale(speechLanguage, locale);
   const [voice, setVoice] = useState(() => readString(voiceKeyFor(voiceLocale)));
@@ -105,7 +108,6 @@ export function useVoiceSession(voiceFor: string) {
   const busyRef = useRef(false);
   const mayListen = useRef(false);
   const pending = useRef<AbortController | null>(null);
-  const alive = useRef(true);
   const {
     bargeInMuted,
     setBargeInMuted,
@@ -131,50 +133,12 @@ export function useVoiceSession(voiceFor: string) {
     };
   }, []);
 
-  // ---------- The engine: on disk, in memory, or needing its one-time download ----------
-
-  const refresh = useCallback(async () => {
-    try {
-      const status = await voiceStatus();
-      if (alive.current) {
-        setEngine(status);
-        setEngineNote(null);
-      }
-      return status;
-    } catch {
-      if (alive.current) setEngineNote(t("voice.runtimeError"));
-      return null;
-    }
-  }, []);
-
-  const prepare = useCallback(async () => {
-    try {
-      const status = await prepareVoice();
-      if (alive.current) setEngine(status);
-    } catch (err) {
-      if (alive.current) setEngineNote(err instanceof Error ? err.message : t("voice.couldNotStart"));
-    }
-  }, []);
-
   const compatibleVoices = useMemo(() => compatibleVoicesFor(engine, voiceLocale), [engine, voiceLocale]);
-
-  useEffect(() => {
-    void refresh().then((status) => {
-      if (status?.stage === "idle") void prepare();
-    });
-  }, [refresh, prepare, locale, ttsProviderPref, elevenVoicePref]);
 
   useEffect(() => {
     if (!engine) return;
     setVoice(pickVoiceForLocale(voiceLocale, engine));
   }, [voiceLocale, engine]);
-
-  const stage = engine?.stage;
-  useEffect(() => {
-    if (stage !== "downloading" && stage !== "loading") return;
-    const timer = window.setInterval(() => void refresh(), 700);
-    return () => window.clearInterval(timer);
-  }, [stage, refresh]);
 
   // Audio belongs to the card (or ordinary conversation) on screen when capture started.
   // Dropping the partial clip and transcription together prevents an answer crossing that boundary.
@@ -200,6 +164,31 @@ export function useVoiceSession(voiceFor: string) {
     };
   }, [voiceFor, approval?.id, muted, suspended, modalOpen, locale, micAttempt, speechLanguage, invalidateBargeIn]);
 
+  // The click reserves audio synchronously. Even if the engine or getUserMedia finishes
+  // later, ordinary capture must stay closed until both consent and Live have ended.
+  const onLiveAudioOwnershipChange = useCallback((owned: boolean) => {
+    if (owned === reserved.current) return;
+    reserved.current = owned;
+    setLiveOwnsAudio(owned);
+    if (!owned) return;
+    mayListen.current = false;
+    releaseAudio.current?.();
+    pending.current?.abort();
+    pending.current = null;
+    busyRef.current = false;
+    invalidateBargeIn();
+    if (turn.current) turn.current.interrupted = true;
+    setSpeaking(false);
+    setHearing(false);
+    setLevel(0);
+    setMic("starting");
+    setSuspended(false);
+    setTranscribing(false);
+    setSending(false);
+    setAwaitingReply(false);
+    setCaption("");
+  }, [invalidateBargeIn]);
+
   useEffect(() => {
     if (!mediaPlaying) return;
     pending.current?.abort();
@@ -224,11 +213,12 @@ export function useVoiceSession(voiceFor: string) {
   function stillDisplayed(partId: string | undefined) {
     const state = useApp.getState();
     if (!alive.current || document.hidden || state.connectApp || state.modelDialog || state.paletteOpen || state.setupOtherApp || state.voiceFor !== voiceFor) return false;
-    const displayed = chatId ? pendingReview(state.messages[chatId] ?? EMPTY) : undefined;
+    const displayed = chatId ? pendingReview(reviewMessages(state.messages[chatId] ?? EMPTY)) : undefined;
     return (displayed?.approval.id ?? state.featureReview?.card.id) === partId;
   }
 
   async function decide(choice: VoiceDecision, remember: RememberChoice = false, via: "voice" | "click" = "click") {
+    if (via === "voice" && review?.message.liveDelegation) return;
     if (!approval || !stillDisplayed(approval.id) || submitting.current === approval.id) return;
     recordDecisionAction(approval.id);
     submitting.current = approval.id;
@@ -307,13 +297,14 @@ export function useVoiceSession(voiceFor: string) {
             : speechLanguage;
       ({ text } = await transcribe(audio, abort.signal, lang));
     } catch (err) {
+      if (pending.current !== abort) return;
       if (mode === "barge-in") releaseBargeInHold();
       if (!abort.signal.aborted && alive.current) setNote(err instanceof Error ? err.message : t("voice.transcribeError"));
       if (alive.current) setTranscribing(false);
       busyRef.current = false;
       return;
     }
-    if (!alive.current) return;
+    if (!alive.current || pending.current !== abort) return;
     if (mode === "barge-in") {
       setTranscribing(false);
       busyRef.current = false;
@@ -356,8 +347,10 @@ export function useVoiceSession(voiceFor: string) {
       if (abort.signal.aborted || !stillDisplayed(undefined)) return;
       await sendUtterance(text, abort.signal);
     } finally {
-      busyRef.current = false;
-      if (alive.current) setTranscribing(false);
+      if (pending.current === abort) {
+        busyRef.current = false;
+        if (alive.current) setTranscribing(false);
+      }
     }
   };
 
@@ -377,7 +370,7 @@ export function useVoiceSession(voiceFor: string) {
       const id = await useApp.getState().send(chatId, text, {
         ...newChatOptions, viaVoice: true, projectId, attachments, signal,
       });
-      if (!alive.current || useApp.getState().voiceFor !== voiceFor) return;
+      if (pending.current?.signal !== signal || !alive.current || useApp.getState().voiceFor !== voiceFor) return;
       if (!id) {
         setAwaitingReply(false);
         if (!signal.aborted && stillDisplayed(undefined)) {
@@ -398,7 +391,7 @@ export function useVoiceSession(voiceFor: string) {
         if (alive.current && turn.current === sentTurn) setAwaitingReply(false);
       }, 6000);
     } finally {
-      if (alive.current) setSending(false);
+      if (pending.current?.signal === signal && alive.current) setSending(false);
     }
   }
 
@@ -412,7 +405,7 @@ export function useVoiceSession(voiceFor: string) {
     try {
       await sendUtterance(failedMessage, abort.signal);
     } finally {
-      busyRef.current = false;
+      if (pending.current === abort) busyRef.current = false;
     }
   }
 
@@ -420,7 +413,7 @@ export function useVoiceSession(voiceFor: string) {
 
   const ready = Boolean(engine?.ready);
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || liveOwnsAudio || reserved.current) return;
     let cancelled = false;
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     const ctx = new Ctx();
@@ -483,8 +476,10 @@ export function useVoiceSession(voiceFor: string) {
     const onState = () => !cancelled && setSuspended(ctx.state !== "running");
     ctx.addEventListener("statechange", onState);
 
-    return () => {
+    const release = () => {
+      if (cancelled) return;
       cancelled = true;
+      releaseAudio.current = null;
       ctx.removeEventListener("statechange", onState);
       window.clearTimeout(echoTail);
       capture.stop();
@@ -494,11 +489,13 @@ export function useVoiceSession(voiceFor: string) {
       ctxRef.current = null;
       void ctx.close().catch(() => undefined);
     };
-  }, [ready, micAttempt, engine?.provider, invalidateBargeIn, onBargeInStart, onBargeInDiscard]);
+    releaseAudio.current = release;
+    return release;
+  }, [ready, liveOwnsAudio, micAttempt, engine?.provider, invalidateBargeIn, onBargeInStart, onBargeInDiscard]);
 
   // Only the current card owns the prompt. Stop it if a button, another tab or a locale change replaces it,
   // without cancelling post-decision replies enqueued after `decide()` clears the card.
-  const speech = prompt?.speech;
+  const speech = liveOwnsAudio || review?.message.liveDelegation ? undefined : prompt?.speech;
   useEffect(() => {
     const player = playerRef.current;
     if (!player || !speech || !approval?.id || submitting.current === approval.id) return;
@@ -512,7 +509,7 @@ export function useVoiceSession(voiceFor: string) {
 
   // ---------- The reply and its review cards ----------
 
-  const lastAssistant = useMemo(() => [...messages].reverse().find((m) => m.role === "assistant"), [messages]);
+  const lastAssistant = useMemo(() => [...messages].reverse().find((m) => m.role === "assistant" && !m.liveDesktop), [messages]);
   const latestMessage = messages[messages.length - 1];
   const parts = lastAssistant?.parts ?? [];
   const connect = parts.find((p): p is ConnectPart => p.type === "connect" && p.status === "pending");
@@ -587,7 +584,9 @@ export function useVoiceSession(voiceFor: string) {
     const current = turn.current;
     if (!current || !player) return;
     for (const message of messages) {
-      if (message.role !== "assistant" || current.earlierMessages.has(message.id)) continue;
+      // Only the Live bridge may relay a delegated answer, after its separate grant and privacy check.
+      // This also protects a second tab with ordinary Voice Mode or ElevenLabs enabled.
+      if (message.role !== "assistant" || message.liveDesktop || message.liveDelegation || current.earlierMessages.has(message.id)) continue;
       setAwaitingReply(false);
       let segmenter = current.segmenters.get(message.id);
       if (!segmenter) {
@@ -624,7 +623,7 @@ export function useVoiceSession(voiceFor: string) {
         player.enqueue(t("voice.spoken.error"), localeRef.current);
       }
     }
-    if (connect && !approval && engine?.provider !== "none" && !current.announced.has(connect.id)) {
+    if (connect && !lastAssistant?.liveDelegation && !approval && engine?.provider !== "none" && !current.announced.has(connect.id)) {
       current.announced.add(connect.id);
       player.enqueue(t("voice.spoken.connect", { reason: connect.reason }), localeRef.current);
     }
@@ -642,7 +641,7 @@ export function useVoiceSession(voiceFor: string) {
   );
   const bargeInActive = Boolean(desktopRunning && !bargeInMuted && !awaitingReply && !connect);
   const listenMode: ListenMode | null =
-    !ready || mic !== "on" || !visible || modalOpen || mediaPlaying || suspended || muted || transcribing || sending || speaking
+    !ready || mic !== "on" || !visible || modalOpen || mediaPlaying || liveOwnsAudio || suspended || muted || transcribing || sending || speaking
       ? null
       : approval
         ? decisionBusy
@@ -732,6 +731,8 @@ export function useVoiceSession(voiceFor: string) {
     lastAssistant,
     detailsOnScreen: Boolean(lastAssistant && detailsMessageId === lastAssistant.id),
     setMediaPlaying,
+    mediaPlaying,
+    onLiveAudioOwnershipChange,
     chatId,
     engine,
     engineNote,

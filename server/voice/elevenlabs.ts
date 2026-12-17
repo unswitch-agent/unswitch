@@ -345,7 +345,7 @@ export function elevenLabsPluginDisclosure(pluginId: (typeof ELEVENLABS_DISCLOSU
       return (pluginId !== "podcast" || bucket?.quality === "hyper") &&
         isElevenLabsDisclosureTrusted(bucket, enrollmentFor(reviewedTarget));
     },
-    applyTrust: async (userId, reviewedTarget) => {
+    applyTrust: async (userId, reviewedTarget, current) => {
       const state = user(userId);
       const bucket = state.pluginSettings[pluginId];
       const revision = extensionEnrollment(userId, pluginId);
@@ -353,7 +353,7 @@ export function elevenLabsPluginDisclosure(pluginId: (typeof ELEVENLABS_DISCLOSU
       const enrollment = enrollmentFor(reviewedTarget);
       // A key can change in the vault independently of runtime settings. Never
       // attach an old card's decision to whichever credential happens to be live.
-      if (!enrollment || enrollment === "missing" || enrollment !== await elevenLabsEnrollment() ||
+      if (!enrollment || enrollment === "missing" || enrollment !== await elevenLabsEnrollment() || (current && !current()) ||
           user(userId) !== state || state.pluginSettings[pluginId] !== bucket ||
           extensionEnrollment(userId, pluginId) !== revision || setupAttempts.get(state) !== setup ||
           (pluginId === "podcast" && bucket?.quality !== "hyper")) {

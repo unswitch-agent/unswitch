@@ -195,9 +195,11 @@ export function updateSchedule(
     stored.enabled !== task.enabled ||
     stored.prompt !== task.prompt ||
     stored.projectId !== task.projectId ||
+    stored.model?.id !== task.model?.id || stored.model?.provider !== task.model?.provider ||
     withdrewDestination
   ) {
     invalidatePendingSends(stored);
+    if (task.stoppedFor?.permissionId) task.stoppedFor = { ...task.stoppedFor, permissionId: undefined };
   }
   commitPermission(stored, task, {
     enabled: fallbackEnabled,

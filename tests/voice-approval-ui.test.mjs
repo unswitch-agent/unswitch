@@ -694,6 +694,21 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
     await waitFor(() => cloudReplies.at(-1)?.text === final);
     assert.equal(cloudReplies.at(-1).chatId, chatId);
     assert.equal(cloudReplies.at(-1).messageId, "reply-pt");
+    if (locale === "en") {
+      const before = [cloudReplies.length, deviceSpoken.length, spoken.length];
+      const delegated = {
+        id: "live-private", chatId, role: "assistant", liveDelegation: { task: "Check the fixture inbox" },
+        parts: [{ type: "text", id: "private-answer", text: "Private delegated answer." }],
+      };
+      for (const status of ["streaming", "done"]) {
+        await act(async () => {
+          state.set({ chats: [{ ...chat, running: status === "streaming" }], messages: { [chatId]: [{ ...delegated, status }] } });
+        });
+        await act(async () => delay(100));
+      }
+      assert.deepEqual([cloudReplies.length, deviceSpoken.length, spoken.length], before,
+        "Ordinary Voice Mode must never speak a delegated response or forward it to ElevenLabs");
+    }
     await act(async () => root.render(null));
   }
   // Privacy fallback during a cloud reply displays a hint and clears on the next ElevenLabs reply.

@@ -114,6 +114,26 @@ function pageScope(account: string, call: PlannedCall): string {
 export class ReadReferences {
   readonly files = new ListedFiles();
   private readonly issued = new Map<string, Set<string>>();
+  private readonly driveFolders = new Map<string, { name: string; expires: number }>();
+
+  driveFolderName(account: string | undefined, folderId: string): string | undefined {
+    if (!account) return undefined;
+    const entry = this.driveFolders.get(JSON.stringify([account, folderId]));
+    if (!entry || Date.now() >= entry.expires) return undefined;
+    return entry.name;
+  }
+
+  private recordDriveFolder(account: string, item: unknown, forceFolder = false) {
+    const rec = object(item);
+    const id = rec?.id;
+    const name = rec?.name;
+    if (typeof id !== "string" || !id || id.length > 256 || typeof name !== "string" || !name.trim()) return;
+    if (!forceFolder && rec?.mimeType !== "application/vnd.google-apps.folder") return;
+    const key = JSON.stringify([account, id]);
+    this.driveFolders.delete(key);
+    this.driveFolders.set(key, { name: name.trim().slice(0, 200), expires: Date.now() + 15 * 60_000 });
+    if (this.driveFolders.size > 512) this.driveFolders.delete(this.driveFolders.keys().next().value!);
+  }
 
   private record(scope: string, value: unknown) {
     if (typeof value !== "string" || !value.length || value.length > 4096) return;
@@ -300,7 +320,9 @@ export class ReadReferences {
         break;
       case "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID":
       case "GMAIL_FETCH_MESSAGE_BY_THREAD_ID": {
-        const msgs = Array.isArray(data.messages) ? data.messages : [data];
+        const container = object(data.response_data) ?? data;
+        const threadMsgs = object(container.thread)?.messages;
+        const msgs = Array.isArray(container.messages) ? container.messages : Array.isArray(threadMsgs) ? threadMsgs : [container];
         for (const msgRaw of msgs.slice(0, 200)) {
           const msg = object(msgRaw);
           if (!msg) continue;
@@ -320,10 +342,18 @@ export class ReadReferences {
       case "GOOGLEDRIVE_FIND_FILE":
       case "GOOGLEDRIVE_LIST_FILES":
         linkItems(data.files, ["GOOGLEDRIVE_GET_FILE_METADATA"], ["file_id", "fileid"]);
+        if (Array.isArray(data.files)) for (const item of data.files.slice(0, 500)) this.recordDriveFolder(account, item, false);
         break;
-      case "GOOGLEDRIVE_FIND_FOLDER":
-        linkItems(data.folders ?? data.files, ["GOOGLEDRIVE_LIST_FILES", "GOOGLEDRIVE_FIND_FILE", "GOOGLEDRIVE_GET_FILE_METADATA"], ["folder_id", "folderid", "file_id", "fileid"]);
+      case "GOOGLEDRIVE_GET_FILE_METADATA":
+        this.recordDriveFolder(account, data, false);
         break;
+      case "GOOGLEDRIVE_FIND_FOLDER": {
+        const container = object(data.response_data) ?? data;
+        const folders = container.folders ?? container.files ?? data.folders ?? data.files;
+        linkItems(folders, ["GOOGLEDRIVE_LIST_FILES", "GOOGLEDRIVE_FIND_FILE", "GOOGLEDRIVE_FIND_FOLDER", "GOOGLEDRIVE_GET_FILE_METADATA"], ["folder_id", "folderid", "parent_folder_id", "file_id", "fileid"]);
+        if (Array.isArray(folders)) for (const item of folders.slice(0, 500)) this.recordDriveFolder(account, item, true);
+        break;
+      }
       case "ONE_DRIVE_ONEDRIVE_LIST_ITEMS":
       case "ONE_DRIVE_LIST_FOLDER_CHILDREN":
         linkItems(data.value, ["ONE_DRIVE_GET_ITEM", "ONE_DRIVE_LIST_FOLDER_CHILDREN"], ["item_id"]);

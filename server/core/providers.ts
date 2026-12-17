@@ -32,6 +32,8 @@ export interface TurnRequest {
   content: string;
   request: string;
   voice?: boolean;
+  /** Optional RAM-only images for the current prompt turn (never persisted to disk or transcripts). */
+  images?: CompleteImageBlock[];
 }
 
 export interface TurnRunnerContext {

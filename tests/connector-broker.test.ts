@@ -118,12 +118,28 @@ it("binds attachment bytes and destination to the creating channel, and consumes
     await assert.rejects(harness.client.call("composio.transferBegin", { plan: { ...plan, fields }, session: "fixture", chunks: [[hash]] }), /invalid/i);
   }
   const mail = { subject: "Reviewed", body: "See attached.", include_signature: false, recipient_email: "reader@example.test" };
-  for (const [app, fields] of [["onedrive", plan.fields], ["gmail", mail]] as const) {
+  const driveFields = { folder_to_upload_to: "folder_fixture_123" };
+  for (const [app, fields] of [["onedrive", plan.fields], ["google-drive", driveFields], ["gmail", mail]] as const) {
     for (const selector of [undefined, "default"]) {
       await assert.rejects(harness.client.call("composio.transferBegin", {
         plan: { ...plan, app, fields, selector }, session: "fixture", chunks: [[hash]]
       }), /invalid/i);
     }
+  }
+  const driveId = await harness.client.call<string>("composio.transferBegin", {
+    plan: { ...plan, app: "google-drive", fields: driveFields }, session: "fixture", chunks: [[hash]],
+  });
+  await step(driveId, "write", { index: 0, offset: 0, encoded: data.toString("base64") });
+  await step(driveId, "seal", { index: 0 });
+  await step(driveId, "deliver");
+  assert.deepEqual(wire.at(-1), { session_id: "fixture", sync_response_to_workbench: false,
+    tools: [{ tool_slug: "GOOGLEDRIVE_UPLOAD_FILE", connected_account_id: "ca_work", arguments: { folder_to_upload_to: "folder_fixture_123",
+      file_to_upload: { name: "example.txt", mimetype: "text/plain", s3key: "synthetic-key" } } }] });
+  await harness.client.call("composio.transferClose", { id: driveId });
+  for (const badDrive of [{ folder_to_upload_to: "../escape" }, { folder_to_upload_to: "" }, { folder_id: "folder_fixture_123" }, { file_to_upload: {} }]) {
+    await assert.rejects(harness.client.call("composio.transferBegin", {
+      plan: { ...plan, app: "google-drive", fields: badDrive }, session: "fixture", chunks: [[hash]],
+    }), /invalid/i);
   }
   for (const fields of [{ ...mail, body: {} }, { ...mail, recipient_email: [] }, { ...mail, cc: "cc@example.test" },
     { ...mail, recipient_email: undefined }, { ...mail, extra_recipients: [{ address: "another@example.test" }] }]) {

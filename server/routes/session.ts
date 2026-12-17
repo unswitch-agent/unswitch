@@ -11,6 +11,7 @@ import { connectSignedIn } from "../connectors/composio/oauth.ts";
 import { getObservedOtherAppStatuses } from "../connectors/composio/status.ts";
 import { listExtensions } from "../core/plugins.ts";
 import { listProviders } from "../core/providers.ts";
+import { attachLiveOwner } from "../desktop/live-owner.ts";
 import { signInAttention, warmSignIns } from "../engine/renewal.ts";
 import { sandboxStatus } from "../files/sandbox/index.ts";
 import { memorySearchStatus } from "../memory/search.ts";
@@ -212,7 +213,7 @@ export const launcherRoutes = new Hono();
 launcherRoutes.post("/launcher-pair", (c) => handleLauncherPair(c));
 
 // The page calls this with a signed v2 proof header, then opens the event stream with the ticket.
-sessionRoutes.post("/events/ticket", (c) => c.json({ ticket: mintStreamTicket(cookieOf(c), resolveRequestOrigin(c).isHttps) }));
+sessionRoutes.post("/events/ticket", (c) => c.json({ ticket: mintStreamTicket(cookieOf(c), resolveRequestOrigin(c).isHttps, verifiedSessionId(c)) }));
 
 sessionRoutes.get("/bootstrap", async (c) => {
   warmSignIns();
@@ -232,17 +233,28 @@ sessionRoutes.get("/events", (c) => {
   return streamSSE(c, async (stream) => {
     warmSignIns();
     let open = true;
-    const queue: ServerEvent[] = [{ type: "hello" }];
+    const queue: ServerEvent[] = [];
     let wake: (() => void) | null = null;
-    const unsubscribe = subscribe(uid, (event) => {
+    const enqueue = (event: ServerEvent) => {
+      if (!open) return;
       // A dropped event would leave this tab stale. Reconnect with a new ticket and resync.
       if (queue.length >= MAX_SSE_QUEUE) return close();
       queue.push(event);
       wake?.();
+    };
+    // Live media and approval cards have exactly one recipient and never use the shared chat bus.
+    const browserId = verifiedSessionId(c);
+    const owner = browserId && !resolveRequestOrigin(c).isHttps
+      ? attachLiveOwner(browserId, event => enqueue({ type: "live.desktop", event }))
+      : undefined;
+    queue.push({ type: "hello", liveOwner: owner?.token });
+    const unsubscribe = subscribe(uid, (event) => {
+      if (event.type !== "live.desktop" && event.type !== "hello") enqueue(event);
     });
     const close = () => {
       if (!open) return;
       open = false;
+      owner?.close();
       queue.length = 0;
       unsubscribe();
       wake?.();

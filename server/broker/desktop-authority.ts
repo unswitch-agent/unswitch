@@ -1,16 +1,20 @@
 import { execFile, type ChildProcess } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { promisify } from "node:util";
 import { BRAND, brandCopy, envName, ownPorts } from "../../shared/brand.ts";
 import { detectHostPlatform, type HostPlatform } from "../../shared/host-platform.ts";
+import { liveWindowAllowed } from "./gemini-live-protocol.ts";
 import { buildLinuxLaunchCommand, resolveInstalledLinuxApp } from "./linux-desktop.ts";
-import type { WinHostBridge, WinHostExecResult } from "./win-host-bridge.ts";
+import { typeInWinLiveWindow, WIN_SNAPSHOT_DEPTH } from "./desktop-win-typing.ts";
+import type { WinHostBridge, WinHostExecResult, WinLiveFailure, WinLiveWindowOptions, WinOverlayStateOptions } from "./win-host-bridge.ts";
 import {
   buildTabStripOnlyTree,
   bundleIdsByPid,
   confirmResultTarget,
   extractSafeBrowserTabs,
+  isBrowserTabUtilityLabel,
   isUsableWindow,
   locateAgentDesktopOnHost,
   matchBrowserTab,
@@ -22,41 +26,55 @@ import {
   renderSnapshotTree,
   scrubbedAgentDesktopEnv,
   type ADNode,
+  type ADResult,
   type DesktopTarget,
   type SafeBrowserTab,
   type WindowBounds,
 } from "../desktop/agent-desktop-parse.ts";
 import {
+  appDisplayName,
+  cleanText,
   isBlockedAppName,
   isBlockedBundleId,
   isBrowserApp,
+  isTextEntryRole,
   isUnswitchWindowTitle,
+  matchBlockedMenuPhrase,
+  matchDestructivePhrase,
   normalizeAppName,
+  scrubCardNumbers,
   SELF_TAB_WINDOW_TITLE,
 } from "../desktop/guardrails.ts";
+import type { LiveActionState } from "../desktop/live-action-state.ts";
+import { LIVE_TARGET_NOTICES, sameWindowDocument } from "../desktop/window-title.ts";
 import { MAX_STANDARD_BODY_BYTES } from "../security/http-gateway.ts";
 import { observerChildEnv, resolveObserverBinary } from "../desktop/observer-binary.ts";
 import { spawnWrapped, wrapComputerUseCommand, wrapObserverCommand, type WrappedSpawn } from "../security/process-sandbox.ts";
 import { brokerDirectory } from "../store/private.ts";
-import { desktopChatKey, desktopScope } from "./desktop-state.ts";
-import { desktopCommand } from "./desktop-command.ts";
+import { desktopChatKey, desktopScope, isDesktopScope } from "./desktop-state.ts";
+import { agentDesktopKey, desktopCommand } from "./desktop-command.ts";
 import {
   buildCommitGateChallenge,
   CommitTokenStore,
   commitWindowKey,
   evaluateDesktopCommit,
+  identifiedLiveControl,
+  liveActionAllowed,
   needsCommitInspection,
   type CommitElementInspection,
   type InspectTargetRequest,
 } from "./desktop-commit-gate.ts";
 import {
   executeDesktopBatch,
+  isLiveBatchAllowed,
   parseDesktopBatchRequest,
   type DesktopBatchResult,
 } from "./desktop-batch.ts";
 import {
   BrokerDesktopInputHelper,
+  type BrowserTabItem,
   type DesktopInputHelperClient,
+  type ListBrowserTabsResult,
   type VerifyWindowResult,
 } from "./desktop-input-helper.ts";
 import type { HostPermissions } from "./host-permissions.ts";
@@ -82,9 +100,27 @@ import {
 export { inventoryError, isExclusivelyFocused };
 
 type Profile = Extract<ApprovedSpawn, { kind: "computer-use" }>;
-type ScopeRef = { target: DesktopTarget; readonly: boolean; role?: string; label?: string; tabLabel?: string; tabSwitchOnly?: boolean };
+type NativeTab = { pid: number; index: number; fingerprint: string; tabLabel: string };
+type ScopeRef = {
+  target: DesktopTarget;
+  readonly: boolean;
+  role?: string;
+  label?: string;
+  tabLabel?: string;
+  tabSwitchOnly?: boolean;
+  nativeTab?: NativeTab;
+};
+type LiveDesktopScope = {
+  sessionId: string;
+  selectedApps: readonly string[];
+  windowIds?: readonly string[];
+  allowCommits?: boolean;
+  paused: boolean;
+};
 type Scope = {
+  chatId: string;
   chatKey: string;
+  live?: LiveDesktopScope;
   observation: boolean;
   abort: AbortController;
   fullControl: boolean;
@@ -95,9 +131,12 @@ type Scope = {
   selfTabWindows: Set<string>;
   selfTabApps: Set<string>;
   session?: string;
+  /** Windows: the field last filled without moving the keyboard focus into it. The next key press belongs there. */
+  filled?: { ref: string; role?: string; label?: string; target: DesktopTarget; until: number };
 };
 const lifetime = 10 * 60_000;
 const inputGrantLifetime = 2 * 60_000;
+const filledFieldLifetime = 60_000;
 const INSPECT_TIMEOUT_MS = 2_500;
 const INSPECT_MAX_BYTES = 32 * 1024;
 const refuse = refuseDesktopTarget;
@@ -193,6 +232,17 @@ const key = desktopTargetKey;
 const equalApp = equalDesktopApp;
 const exec = promisify(execFile);
 
+// Older agent-desktop versions omit disposition when a browser does not support
+// AXPress. Only a broker-identified tab may use this narrowly scoped fallback.
+function canRetryDesktopInput(result: ADResult, verifiedTab: boolean): boolean {
+  if (result.delivery !== undefined && result.delivery !== "not_delivered") return false;
+  if (result.disposition?.retry !== undefined && !result.retrySafe) return false;
+  if (["post_action_verification", "secure_field", "focus_unreadable", "identity_unproven", "modal_pending"].includes(result.detailKind ?? "")) return false;
+  if (result.retrySafe) return true;
+  return verifiedTab && (result.errorCode === "ACTION_NOT_SUPPORTED" ||
+    (result.delivery === "not_delivered" && (result.errorCode === "ACTION_FAILED" || result.errorCode === "POLICY_DENIED")));
+}
+
 /** Splits `operate` verbs into distinct grant classes so benign focus/clicks never silently authorize typing, key chords, or launching. */
 export const DESKTOP_GRANT_CLASSES = ["screenshot", "read", "launch", "focus", "input", "interact"] as const;
 function grantClass(verb: string, access: string): { kind: (typeof DESKTOP_GRANT_CLASSES)[number]; ttl: number; actionText: string } {
@@ -200,7 +250,7 @@ function grantClass(verb: string, access: string): { kind: (typeof DESKTOP_GRANT
   if (access === "read") return { kind: "read", ttl: lifetime, actionText: "read" };
   if (verb === "launch") return { kind: "launch", ttl: inputGrantLifetime, actionText: "launch" };
   if (verb === "focus-window") return { kind: "focus", ttl: lifetime, actionText: "focus" };
-  if (["type", "set-value", "clear", "press"].includes(verb)) return { kind: "input", ttl: inputGrantLifetime, actionText: "type or press keys in" };
+  if (["type", "type-text", "set-value", "clear", "press"].includes(verb)) return { kind: "input", ttl: inputGrantLifetime, actionText: "type or press keys in" };
   return { kind: "interact", ttl: lifetime, actionText: "click and interact with" };
 }
 
@@ -241,6 +291,10 @@ export class DesktopAuthority {
   private commitTokens = new CommitTokenStore();
   private sessionCommitApps = new Map<string, { revision: number; apps: Set<string>; expires: number }>();
   private escapeWatched = false;
+  /** Esc stays armed for the whole time the Live pill is shown, including before the first desktop scope. */
+  private liveEscapeHeld = false;
+  /** The launcher can finish calls out of order, so each change to the Live pill waits for the one before. */
+  private livePill: Promise<unknown> = Promise.resolve();
   /** Timestamp until which macOS skips global `list-windows` after `global_window_inventory_unstable` / `TIMEOUT`. */
   private globalWindowsUnstableUntil = 0;
   private physicalInputSeq = 0;
@@ -261,6 +315,8 @@ export class DesktopAuthority {
     private readonly isEscapeReady?: () => boolean,
     private readonly inspectTarget?: (req: InspectTargetRequest, signal: AbortSignal) => Promise<CommitElementInspection>,
     hooks?: DesktopAuthorityTestHooks,
+    private readonly getLiveScope?: (chatId: string) => LiveDesktopScope | undefined,
+    private readonly stopLive?: (reason: string) => void,
   ) {
     this.injectedHelper = Boolean(hooks?.inputHelper);
     this.inputHelper = hooks?.inputHelper ?? new BrokerDesktopInputHelper(dataDir);
@@ -403,10 +459,26 @@ export class DesktopAuthority {
   }
   private syncWinEscapeWatch(): void {
     if (!this.winBridge?.connected) return;
-    const active = this.scopes.size > 0;
+    const active = this.scopes.size > 0 || this.liveEscapeHeld;
     if (active === this.escapeWatched) return;
     this.escapeWatched = active;
     void this.winBridge.setEscapeWatch(active).catch(() => undefined);
+  }
+  /** Windows: shows the Live pill only with a working Esc key, so sharing never starts without a way to stop it. */
+  setWinLivePill(state: WinOverlayStateOptions): Promise<boolean> {
+    const change = this.livePill.then(() => this.changeWinLivePill(state));
+    this.livePill = change.catch(() => undefined);
+    return change;
+  }
+  private async changeWinLivePill(state: WinOverlayStateOptions): Promise<boolean> {
+    if (!this.winBridge?.connected) return false;
+    this.liveEscapeHeld = state.active;
+    if (state.active) this.escapeWatched = await this.winBridge.setEscapeWatch(true).catch(() => false);
+    const rendered = await this.winBridge.setOverlayState({ ...state, active: state.active && this.escapeWatched, style: "liveDesktop" }).catch(() => false);
+    if (state.active && rendered) return true;
+    this.liveEscapeHeld = false;
+    this.syncWinEscapeWatch();
+    return false;
   }
   private pruneSessionCommits(now: number, revision: number) {
     for (const [chatKey, entry] of this.sessionCommitApps) {
@@ -449,8 +521,26 @@ export class DesktopAuthority {
     this.pruneSessionCommits(now, revision);
     this.syncWinEscapeWatch();
   }
-  async begin(chatId: unknown, signal: AbortSignal, observation = false) {
+  // Bind even ordinary scopes to the absence of a Live session. The broker owns the
+  // selected-app array and replaces it when a session is replaced, even if IDs repeat.
+  private validateLiveScope(chatId: string, expected: LiveDesktopScope | undefined): void {
+    const current = this.getLiveScope?.(chatId);
+    if (
+      current?.sessionId !== expected?.sessionId ||
+      current?.selectedApps !== expected?.selectedApps ||
+      current?.windowIds !== expected?.windowIds || current?.allowCommits !== expected?.allowCommits ||
+      (current && (current.paused || !current.selectedApps.length ||
+        !this.host.desktopPolicy.fullControl || !this.host.desktopPolicy.liveStreaming))
+    ) refuse();
+  }
+  async begin(chatId: unknown, signal: AbortSignal, observation = false, liveSessionId?: unknown) {
     if (typeof chatId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(chatId)) return refuse();
+    const live = this.getLiveScope?.(chatId);
+    // Mode is explicit in both directions. Ordinary scopes cannot silently
+    // acquire Live authority, even with Full Control for the very same chat.
+    if (liveSessionId !== live?.sessionId) return refuse();
+    if (live && observation) return refuse();
+    this.validateLiveScope(chatId, live);
     const now = Date.now();
     const revision = this.host.revision;
     this.pruneScopes(now, revision);
@@ -463,6 +553,7 @@ export class DesktopAuthority {
       this.host.desktopEnabled &&
       this.host.desktopPolicy.fullControl &&
       !this.host.desktopPolicy.readOnly;
+    if (live && !fullControl) return refuse();
     if (!fullControl) {
       const prompt = observation
         ? `Allow ${brandCopy().name} to observe open non-blocked windows in memory until you stop Fast-Forward?\n\nYou will review all captured text before anything is sent.`
@@ -485,9 +576,12 @@ export class DesktopAuthority {
       }
       this.checkEscape?.(fullControl);
     }
+    this.validateLiveScope(chatId, live);
     const id = desktopScope(chatId);
     this.scopes.set(id, {
+      chatId,
       chatKey: desktopChatKey(chatId),
+      live,
       observation,
       abort: new AbortController(),
       fullControl,
@@ -595,15 +689,29 @@ export class DesktopAuthority {
       const now = Date.now();
       this.pruneScopes(now, revision);
       const scope = this.scopes.get(id);
-      if (!scope) return refuse();
+      if (!scope || (scope.live && p.allowSessionCommit)) return refuse();
       const signal = AbortSignal.any([requestSignal, scope.abort.signal]);
       if (scope.observation && !["list-apps", "list-windows", "snapshot"].includes(cmd.verb)) return refuse();
+      const cleanup = (cmd.verb === "session" && p.args[1] === "end") || (cmd.verb === "cursor-overlay" && p.args[1] === "disable");
+      const windowSelected = (windowId?: string) => liveWindowAllowed(scope.live?.windowIds, windowId);
+      const appSelected = (app: string) => !scope.live || scope.live.selectedApps.some((selected) => selected.toLowerCase() === app.trim().toLowerCase());
       const valid = () => {
         signal.throwIfAborted();
+        if (!cleanup) this.validateLiveScope(scope.chatId, scope.live);
         if (!scope.observation) this.checkEscape?.(scope.fullControl);
         if (this.host.revision !== revision || !(scope.observation ? this.host.observerPolicy.prompt : this.host.desktopEnabled) || this.scopes.get(id) !== scope || scope.expires <= Date.now()) refuse();
       };
       valid();
+      if (scope.live && !cleanup) scope.expires = Date.now() + lifetime;
+      // The permission still holds, only the window moved on. Say so instead of asking for a new review.
+      const stale = (notice: keyof typeof LIVE_TARGET_NOTICES): never => {
+        if (scope.live) throw new Error(LIVE_TARGET_NOTICES[notice]);
+        return refuse();
+      };
+      const sameTitle = (first: string | undefined, second: string | undefined, app: string, bundleId?: string) =>
+        first === second || Boolean(scope.live && sameWindowDocument(first, second, app, isBrowserApp(app, bundleId)));
+      if (scope.live && (["launch", "screenshot", "wait"].includes(cmd.verb) || (cmd.app && !appSelected(cmd.app)))) return refuse();
+      if (cmd.verb === "type-text" && !(scope.live && hostPlatform === "win32" && this.winBridge?.connected)) return refuse();
       if (p.env.AGENT_DESKTOP_SESSION && p.env.AGENT_DESKTOP_SESSION !== scope.session) refuse();
       if (cmd.verb === "session" && p.args[1] === "end" && p.args[2] !== scope.session) refuse();
       const settings = this.host.desktopPolicy;
@@ -684,7 +792,11 @@ export class DesktopAuthority {
           // Targeted focus/window recheck for a closed or non-running target must not fall back to scanning all open apps.
           return { ok: true, data: { windows: [] } };
         }
-        if (!selected.length) {
+        if (!selected.length && scope.live && cmd.verb === "list-windows") {
+          // Discovery can be scoped before the slow per-app AX sweep. Keep the
+          // regular inventory for independent focus checks during dispatch.
+          selected = apps.filter((app) => appSelected(app.name) && isAllowedApp(app));
+        } else if (!selected.length) {
           const onScreen = layer0Pids.size > 0
             ? apps.filter((a) => layer0Pids.has(a.pid))
             : apps.filter((a) => a.policy === 0);
@@ -805,7 +917,7 @@ export class DesktopAuthority {
         // unrelated background process churns. Fast-path targeted lookups directly to the target app
         // (skipping the global probe whenever a target is known) and fast-fail global sweeps to per-app `list-windows --app <name>`.
         if (process.platform === "darwin" && !useWinBridge && appsData) {
-          if (hasTargetedAppMatch(appsData, targetHint)) {
+          if ((scope.live && cmd.verb === "list-windows") || hasTargetedAppMatch(appsData, targetHint)) {
             const targeted = await listWindowsPerApp(appsData, targetHint);
             if (targeted.ok) return targeted.data;
             throw new Error(inventoryError("list-windows", targeted.errorCode));
@@ -860,20 +972,118 @@ export class DesktopAuthority {
       };
       const ref = cmd.ref ? scope.refs.get(cmd.ref) : undefined;
       const toRefEntry = cmd.toRef ? scope.refs.get(cmd.toRef) : undefined;
+      // A protected-window snapshot may have obtained its strip from the CLI
+      // when the native helper could not see any tabs. Recheck via the same source.
+      const cliOnlyTab = Boolean(scope.live && ref?.tabSwitchOnly && !ref.nativeTab);
       const prior = ref?.target;
       const toPrior = toRefEntry?.target;
-      if (ref?.readonly && ["set-value", "type", "clear"].includes(cmd.verb)) refuse();
+      if ((prior && !appSelected(prior.app)) || (toPrior && !appSelected(toPrior.app))) refuse();
+      if (ref?.readonly && ["set-value", "type", "type-text", "clear"].includes(cmd.verb)) refuse();
+      if (cmd.verb === "type-text" && cmd.ref && !isTextEntryRole(ref?.role ?? "")) refuse();
       if (ref?.tabSwitchOnly && cmd.verb !== "click") refuse();
       if (toRefEntry?.tabSwitchOnly) refuse();
-      if (cmd.ref && !prior) refuse();
-      if (cmd.toRef && !toPrior) refuse();
+      // The scope and host grant are current. Missing refs require a fresh
+      // observation, regardless of which helper issued them.
+      if ((cmd.ref && !prior) || (cmd.toRef && !toPrior)) return stale("changed");
       if (prior && toPrior && key(prior) !== key(toPrior)) refuse();
+      const clearWindowRefs = (windowId: string, keep?: DesktopTarget) => {
+        for (const [existingRef, entry] of scope.refs) {
+          if (entry.target.windowId === windowId && (!keep || key(entry.target) !== key(keep))) scope.refs.delete(existingRef);
+        }
+      };
+
+      const mintBrokerBrowserTabs = (
+        winTarget: DesktopTarget,
+        rawTabs: readonly BrowserTabItem[],
+        opts: { pid: number; excludeSelected: boolean; registerInScope: boolean; reuseExisting?: boolean },
+      ): (SafeBrowserTab & { nativeTab: NativeTab })[] => {
+        // Live capture refreshes window inventory in the same scope between a tool
+        // listing the tabs and its next click, and snapshots inspect the active page.
+        // Preserve ref IDs across both when the scan verifies the same process, window,
+        // and document — even if a background tab's unread count or status badge changed.
+        const reusableByHash = new Map<string, string>();
+        const reusableList: Array<{ id: string; index: number; tabLabel: string }> = [];
+        const shouldReuse = scope.live && (opts.registerInScope || opts.reuseExisting === true);
+        if (shouldReuse) {
+          for (const [id, meta] of scope.refs) {
+            if (!meta.nativeTab || meta.target.windowId !== winTarget.windowId) continue;
+            if (opts.registerInScope) scope.refs.delete(id);
+            if (
+              meta.nativeTab.pid === opts.pid &&
+              meta.target.app === winTarget.app &&
+              meta.target.bundleId === winTarget.bundleId &&
+              sameTitle(meta.target.windowTitle, winTarget.windowTitle, winTarget.app, winTarget.bundleId)
+            ) {
+              reusableByHash.set(meta.nativeTab.fingerprint, id);
+              reusableList.push({ id, index: meta.nativeTab.index, tabLabel: meta.nativeTab.tabLabel });
+            }
+          }
+        }
+        const usedIds = new Set<string>();
+        const claimReusableId = (tab: BrowserTabItem, cleanName: string, fingerprint: string): string | undefined => {
+          const exact = reusableByHash.get(fingerprint);
+          if (exact && !usedIds.has(exact)) {
+            usedIds.add(exact);
+            return exact;
+          }
+          const sameIndexDoc = reusableList.find(
+            (item) =>
+              !usedIds.has(item.id) &&
+              item.index === tab.index &&
+              sameWindowDocument(item.tabLabel, cleanName, winTarget.app, true),
+          );
+          if (sameIndexDoc) {
+            usedIds.add(sameIndexDoc.id);
+            return sameIndexDoc.id;
+          }
+          const docMatches = reusableList.filter(
+            (item) => !usedIds.has(item.id) && sameWindowDocument(item.tabLabel, cleanName, winTarget.app, true),
+          );
+          if (docMatches.length === 1) {
+            usedIds.add(docMatches[0]!.id);
+            return docMatches[0]!.id;
+          }
+          return undefined;
+        };
+        const safeTabs: (SafeBrowserTab & { nativeTab: NativeTab })[] = [];
+        const prefix = `t${randomBytes(4).toString("hex")}`;
+        for (const tab of rawTabs) {
+          if (safeTabs.length >= 80) break;
+          const cleanName = scrubCardNumbers(cleanText(tab.title, 120));
+          if (!cleanName) continue;
+          if (isUnswitchWindowTitle(tab.title, policy.ownPorts) || isUnswitchWindowTitle(cleanName, policy.ownPorts)) {
+            if (winTarget.windowId) scope.selfTabWindows.add(winTarget.windowId);
+            scope.selfTabApps.add(normalizeAppName(winTarget.app));
+            continue;
+          }
+          if (isBrowserTabUtilityLabel(cleanName)) continue;
+          if (opts.excludeSelected && tab.selected) continue;
+          if (opts.registerInScope && scope.refs.size >= 4096) break;
+          // Compare the full title locally, not the scrubbed and clipped display label.
+          const fingerprint = createHash("sha256").update(JSON.stringify([tab.index, tab.title])).digest("hex");
+          const nativeTab: NativeTab = { pid: opts.pid, index: tab.index, fingerprint, tabLabel: cleanName };
+          const refId = claimReusableId(tab, cleanName, fingerprint) ?? `@${prefix}:e${safeTabs.length + 1}`;
+          safeTabs.push({ refId, name: cleanName, nativeTab });
+          if (opts.registerInScope) {
+            scope.refs.set(refId, {
+              target: winTarget,
+              readonly: true,
+              tabSwitchOnly: true,
+              nativeTab,
+              role: "tab",
+              label: cleanName,
+              tabLabel: cleanName,
+            });
+          }
+        }
+        return safeTabs;
+      };
 
       const buildWindowListPayload = (parsed: ReturnType<typeof parseWindowList>) => {
         const usable: Record<string, unknown>[] = [];
         const selfAppSet = new Set<string>();
         for (const w of parsed) {
-          if (w.blocked || !w.app || !w.bundleId) continue;
+          if (w.blocked || !w.app || !w.bundleId || !appSelected(w.app) || !windowSelected(w.id)) continue;
           if (w.self) {
             selfAppSet.add(w.app);
             // Multi-tab browsers may host Unswitch in one tab alongside other user tabs:
@@ -921,11 +1131,15 @@ export class DesktopAuthority {
         appName: string,
         excludeSelected: boolean,
       ): Promise<SafeBrowserTab | null> => {
-        const snap = await runHelper(["snapshot", "-i", "--compact", "--timeout-ms", "8000", "--app", appName, "--window-id", windowId], 12000);
+        const snap = await runHelper(["snapshot", "-i", "--timeout-ms", "8000", "--app", appName, "--window-id", windowId], 12000);
         if (snap.code !== 0 || !snap.res.ok || !snap.res.data) return null;
         if (!verifySnapshotIdentity(snap.res.data, windowId, appName)) return null;
         const rawTree = (snap.res.data.tree ?? snap.res.data.nodes ?? snap.res.data.root) as ADNode | ADNode[] | undefined;
         const tabs = extractSafeBrowserTabs(rawTree, policy, { excludeSelected });
+        if (scope.live) {
+          const matches = tabs.filter((tab) => sameWindowDocument(expectedTitle, tab.name, appName, true));
+          return matches.length === 1 ? matches[0]! : null;
+        }
         return matchBrowserTab(tabs, expectedTitle, appName, policy);
       };
 
@@ -940,8 +1154,24 @@ export class DesktopAuthority {
         }
         const matchedTab = await findLiveBrowserTab(windowId, expectedTitle, appName, true);
         if (!matchedTab) return null;
-        const clicked = await runHelper(["click", matchedTab.refId], 8000);
-        if (clicked.code !== 0 || !clicked.res.ok) return null;
+        let clicked = await runHelper(["click", matchedTab.refId], 8000);
+        if (clicked.code !== 0 || !clicked.res.ok) {
+          if (!settings.physical || !canRetryDesktopInput(clicked.res, true)) return null;
+          if (this.useFastHelper()) {
+            const liveWin = (await windows({ app: appName, windowId })).find((w) =>
+              !w.blocked && w.id === windowId && w.app === appName && w.bundleId === bundleId);
+            if (!liveWin?.pid) return null;
+            valid();
+            await this.inputHelper.focusWindow({ pid: liveWin.pid, windowId }, signal).catch(() => false);
+          }
+          const retryTab = await findLiveBrowserTab(windowId, expectedTitle, appName, true);
+          if (!retryTab) return null;
+          const refreshed = await windows({ app: appName, windowId });
+          const focused = refreshed.find((win) => !win.blocked && win.id === windowId && win.bundleId === bundleId && win.app === appName);
+          if (!focused || !isExclusivelyFocused(refreshed, focused)) return null;
+          clicked = await runHelper(["--headed", "click", retryTab.refId], 8000);
+          if (clicked.code !== 0 || !clicked.res.ok) return null;
+        }
         for (let attempt = 0; attempt < 8; attempt++) {
           valid();
           const refreshed = await windows({ app: appName, windowId });
@@ -985,7 +1215,7 @@ export class DesktopAuthority {
       let tabStripOnly = false;
       let rewrittenRef: string | undefined;
       let targetPid: number | undefined;
-      const resolve = async (): Promise<DesktopTarget> => {
+      const resolve = async (afterHostApproval = false): Promise<DesktopTarget> => {
         tabStripOnly = false;
         rewrittenRef = undefined;
         targetPid = undefined;
@@ -999,11 +1229,20 @@ export class DesktopAuthority {
           && (!w.app || normalizeAppName(w.app) === normalizeAppName(cmd.app!) || w.bundleId === cmd.app))) refuse();
         const matches = listed.filter(isUsableWindow).filter(w => w.id && w.bundleId && (!cmd.window || cmd.window === w.id)
           && (!cmd.app || equalApp(cmd.app, w))
-          && (!prior || (w.id === prior.windowId && w.bundleId === prior.bundleId && w.title === prior.windowTitle))
+          && (!prior || (w.id === prior.windowId && w.bundleId === prior.bundleId && sameTitle(w.title, prior.windowTitle, w.app, w.bundleId)))
           && (!toPrior || (w.id === toPrior.windowId && w.bundleId === toPrior.bundleId && w.title === toPrior.windowTitle)));
         const w = matches[0];
-        if (matches.length === 1 && w) {
-          if ((cmd.headed || cmd.requiresFocus) && cmd.verb !== "focus-window" && !isExclusivelyFocused(listed, w)) return refuse();
+        // Keep the full inventory for exclusive-focus checks. Apply the Live
+        // selection to resolved targets, including the tab-only exceptions below.
+        if (w && (!appSelected(w.app) || !windowSelected(w.id))) return refuse();
+        const isVerifiedSafeTabHeadedClick =
+          cmd.headed &&
+          cmd.verb === "click" &&
+          Boolean(ref?.tabLabel) &&
+          !isUnswitchWindowTitle(ref!.tabLabel!, policy.ownPorts) &&
+          Boolean(w && isBrowserApp(w.app, w.bundleId));
+        if (matches.length === 1 && w && !isVerifiedSafeTabHeadedClick) {
+          if ((cmd.headed || cmd.requiresFocus) && cmd.verb !== "focus-window" && !isExclusivelyFocused(listed, w)) return stale("unfocused");
           const hasSelfSibling =
             listed.some(other => other.self && (
               (!other.app && !other.bundleId) ||
@@ -1012,7 +1251,10 @@ export class DesktopAuthority {
             )) ||
             (Boolean(w.id) && scope.selfTabWindows.has(w.id!)) ||
             scope.selfTabApps.has(normalizeAppName(w.app));
-          if ((cmd.verb === "press" || (cmd.headed && ["type", "set-value", "clear"].includes(cmd.verb))) && hasSelfSibling) {
+          // Only the Windows Live scope may target a verified sibling of the protected window.
+          const keysStayOnTarget = scope.live && hostPlatform === "win32" && useWinBridge;
+          if (hasSelfSibling && !keysStayOnTarget && (cmd.verb === "press" || (scope.live && cmd.verb === "type") ||
+              (cmd.headed && ["type", "set-value", "clear"].includes(cmd.verb)))) {
             return refuse();
           }
           targetPid = w.pid;
@@ -1028,6 +1270,7 @@ export class DesktopAuthority {
             w.id &&
             w.app &&
             w.bundleId &&
+            appSelected(w.app) && windowSelected(w.id) &&
             isBrowserApp(w.app, w.bundleId) &&
             (!cmd.window || cmd.window === w.id) &&
             (!cmd.app || equalApp(cmd.app, { app: w.app, bundleId: w.bundleId })) &&
@@ -1050,13 +1293,15 @@ export class DesktopAuthority {
           scope.selfTabWindows.add(selfBrowserWin.id!);
           scope.selfTabApps.add(normalizeAppName(selfBrowserWin.app!));
           tabStripOnly = true;
+          targetPid = selfBrowserWin.pid;
           return { app: selfBrowserWin.app!, bundleId: selfBrowserWin.bundleId, windowId: selfBrowserWin.id, windowTitle: SELF_TAB_WINDOW_TITLE };
         }
 
         // 2) Clicking a verified non-Unswitch browser tab ref (leaves the Unswitch tab or switches tabs cleanly).
+        //    Allows both headless AXPress and guarded `--headed` physical click fallback (when Chrome ignores AXPress),
+        //    always re-verifying the live non-Unswitch tab ref before dispatch.
         if (
           cmd.verb === "click" &&
-          !cmd.headed &&
           ref?.tabLabel &&
           !isUnswitchWindowTitle(ref.tabLabel, policy.ownPorts) &&
           prior?.windowId &&
@@ -1064,16 +1309,43 @@ export class DesktopAuthority {
           isBrowserApp(prior.app, prior.bundleId)
         ) {
           const liveWin = listed.find((w) => !w.blocked && w.id === prior.windowId && w.bundleId === prior.bundleId && w.app);
-          if (!liveWin || !liveWin.app || !liveWin.id || !liveWin.bundleId) return refuse();
+          if (!liveWin || !liveWin.app || !liveWin.id || !liveWin.bundleId || !appSelected(liveWin.app) || !windowSelected(liveWin.id)) return refuse();
+          if (scope.live && liveWin.app !== prior.app) return refuse();
+          const liveTitle = liveWin.self ? SELF_TAB_WINDOW_TITLE : liveWin.title;
+          if (scope.live && !sameTitle(liveTitle, prior.windowTitle, liveWin.app, liveWin.bundleId)) return stale("changed");
           if (liveWin.self) {
             scope.selfTabWindows.add(liveWin.id);
             scope.selfTabApps.add(normalizeAppName(liveWin.app));
           }
-          if (liveWin.self && prior.windowTitle === SELF_TAB_WINDOW_TITLE) {
+          targetPid = liveWin.pid;
+          if (!cliOnlyTab && liveWin.pid && this.useFastHelper() && this.inputHelper.selectBrowserTab) {
+            return {
+              app: liveWin.app,
+              bundleId: liveWin.bundleId,
+              windowId: liveWin.id,
+              windowTitle: liveWin.self ? SELF_TAB_WINDOW_TITLE : liveWin.title,
+            };
+          }
+          if (cmd.headed && !isExclusivelyFocused(listed, liveWin)) {
+            valid();
+            if (liveWin.pid && this.useFastHelper()) {
+              await this.inputHelper.focusWindow({ pid: liveWin.pid, windowId: liveWin.id }, signal).catch(() => false);
+            } else {
+              await runHelper(["--headed", "focus-window", "--window-id", liveWin.id], 5000).catch(() => null);
+            }
+          }
+          if (!cliOnlyTab && !cmd.headed && liveWin.self && prior.windowTitle === SELF_TAB_WINDOW_TITLE) {
             return { app: liveWin.app, bundleId: liveWin.bundleId, windowId: liveWin.id, windowTitle: SELF_TAB_WINDOW_TITLE };
           }
           const matchedTab = await findLiveBrowserTab(liveWin.id, ref.tabLabel, liveWin.app, liveWin.self);
-          if (!matchedTab) return refuse();
+          if (!matchedTab) return stale("changed");
+          if (scope.live && cmd.headed) {
+            const refreshed = await windows({ app: liveWin.app, windowId: liveWin.id });
+            const focused = refreshed.find((win) => !win.blocked && win.id === liveWin.id && win.bundleId === liveWin.bundleId &&
+              win.app === liveWin.app && win.pid === liveWin.pid && sameTitle(win.title, liveWin.title, liveWin.app!, liveWin.bundleId));
+            if (!focused) return stale("changed");
+            if (!isExclusivelyFocused(refreshed, focused)) return stale("unfocused");
+          }
           rewrittenRef = matchedTab.refId;
           return {
             app: liveWin.app,
@@ -1088,6 +1360,9 @@ export class DesktopAuthority {
         const approvedSelfWin = browserSelfMatches[0];
         if (
           (cmd.access === "operate" || scope.fullControl) &&
+          // A stale Live ref must not silently switch the user back to an old page.
+          // Restore only in the host approval round-trip.
+          (!scope.live || afterHostApproval) &&
           browserSelfMatches.length === 1 &&
           approvedSelfWin &&
           ref &&
@@ -1096,12 +1371,13 @@ export class DesktopAuthority {
           prior.windowTitle !== SELF_TAB_WINDOW_TITLE &&
           !isUnswitchWindowTitle(prior.windowTitle, policy.ownPorts) &&
           !["press", "mouse-click", "drag", "hover", "mouse-wheel"].includes(cmd.verb) &&
+          !(scope.live && cmd.verb === "type") &&
           !(cmd.headed && ["type", "set-value", "clear"].includes(cmd.verb))
         ) {
           scope.selfTabWindows.add(approvedSelfWin.id!);
           scope.selfTabApps.add(normalizeAppName(approvedSelfWin.app!));
           const restored = await restoreApprovedBrowserTab(approvedSelfWin.id!, prior.windowTitle, approvedSelfWin.app!, approvedSelfWin.bundleId!);
-          if (!restored) return refuse();
+          if (!restored || !appSelected(restored.window.app)) return refuse();
           if ((cmd.headed || cmd.requiresFocus) && cmd.verb !== "focus-window" && !isExclusivelyFocused(restored.listed, restored.window)) {
             return refuse();
           }
@@ -1114,20 +1390,42 @@ export class DesktopAuthority {
           };
         }
 
+        // The ref's window is still open and allowed, but shows another page or document.
+        const moved = scope.live && prior && listed.find((w) => w.id === prior.windowId && w.bundleId === prior.bundleId);
+        if (moved && !moved.blocked && moved.app && appSelected(moved.app)) return stale("changed");
         return refuse();
       };
       let target: DesktopTarget | undefined;
       let targetBounds: WindowBounds | undefined;
       let screenPoint: { x: number; y: number } | undefined;
       let checkStdin: StdinGateChecker | undefined;
+      let nativeBrowserTabs: ListBrowserTabsResult | null = null;
       let args = [...p.args];
       if (cmd.verb === "press" && cmd.normalizedKey) {
         const pressAt = args.indexOf("press");
         if (pressAt < 0 || pressAt + 1 >= args.length) return refuse();
-        args[pressAt + 1] = cmd.normalizedKey;
+        args[pressAt + 1] = agentDesktopKey(cmd.normalizedKey);
       }
+      /** A filled field has the text but not the keyboard focus. Without this, Return after a fill goes nowhere. */
+      const focusFilledField = async (win: DesktopTarget): Promise<void> => {
+        const field = scope.filled;
+        if (!field || !win.windowId || field.target.windowId !== win.windowId) return;
+        scope.filled = undefined;
+        if (field.until <= Date.now() || !sameTitle(win.windowTitle, field.target.windowTitle, win.app, win.bundleId)) return;
+        if (!settings.physical) return refuse();
+        if ((await runHelper(["--headed", "focus", field.ref], 6_000)).res.ok) return;
+        // New text can retire the ref. Look the same field up again, and stop if it is not the only one.
+        if (!field.role || !field.label || /^[-@]/.test(field.label)) return stale("changed");
+        const found = await runHelper(["find", "--role", field.role, "--name", field.label, "--exact", "--limit", "2", "--window-id", win.windowId], 8_000);
+        const matches = Array.isArray(found.res.data?.matches) ? found.res.data.matches as { ref_id?: unknown }[] : [];
+        const again = matches.length === 1 ? matches[0]?.ref_id : undefined;
+        if (typeof again !== "string" || !(await runHelper(["--headed", "focus", again], 6_000)).res.ok) return stale("changed");
+      };
       if (cmd.access === "read" || cmd.access === "operate") {
         target = await resolve();
+        valid();
+        if (!appSelected(target.app) || !windowSelected(target.windowId)) return refuse();
+        if (ref?.nativeTab && ref.nativeTab.pid !== targetPid) return stale("changed");
         targetBounds = target.bounds;
         const cls = grantClass(cmd.verb, cmd.access);
         const permission = JSON.stringify([cls.kind, key({ ...target, bounds: undefined }), !!cmd.headed]);
@@ -1142,10 +1440,74 @@ export class DesktopAuthority {
           const minutes = Math.round(cls.ttl / 60_000);
           await this.host.confirmDesktop(`Allow this ${brandCopy().name} conversation to ${cls.actionText} the following target for up to ${minutes} minutes?\n\n` + label, scope.observation);
           valid();
-          const recheck = await resolve();
+          const recheck = await resolve(true);
           if (key({ ...recheck, bounds: undefined }) !== key({ ...target, bounds: undefined })) refuse();
           targetBounds = recheck.bounds ?? targetBounds;
           scope.grants.set(permission, Date.now() + cls.ttl);
+        }
+        // Fast native macOS top-chrome tab strip for browser windows showing Unswitch (~5 ms, zero Unswitch DOM walk).
+        if (
+          tabStripOnly &&
+          cmd.verb === "snapshot" &&
+          target.windowId &&
+          targetPid &&
+          this.useFastHelper() &&
+          this.inputHelper.listBrowserTabs
+        ) {
+          const fastTabs = await this.inputHelper
+            .listBrowserTabs({ pid: targetPid, bundleId: target.bundleId, windowId: target.windowId }, signal)
+            .catch(() => null);
+          valid();
+          // A successful but empty native scan is inconclusive. The regular snapshot
+          // below also enforces tabStripOnly and never exposes the protected page.
+          if (fastTabs?.ok && (!scope.live || fastTabs.tabs.length)) {
+            clearWindowRefs(target.windowId);
+            const safeTabs = mintBrokerBrowserTabs(target, fastTabs.tabs, {
+              pid: targetPid,
+              excludeSelected: true,
+              registerInScope: true,
+            });
+            const immediateResult = JSON.stringify({
+              ok: true,
+              command: "snapshot",
+              data: {
+                app: target.app,
+                window: { id: target.windowId, title: SELF_TAB_WINDOW_TITLE },
+                snapshot_id: `tab_${randomBytes(4).toString("hex")}`,
+                complete: true,
+                ref_count: safeTabs.length,
+                ...(safeTabs.length ? { safe_tabs: safeTabs.map((t) => ({ ref_id: t.refId, name: t.name })) } : {}),
+                tree: buildTabStripOnlyTree(safeTabs),
+              },
+              timings: brokerTimings(),
+            }) + "\n";
+            return {
+              wrapped: remoteWrapped(args),
+              runRemote: undefined as RemoteDesktopRunner | undefined,
+              checkStdin: undefined as StdinGateChecker | undefined,
+              finish,
+              validate: valid,
+              filter: undefined,
+              immediateResult,
+            };
+          }
+        }
+        // Prefetch native top-chrome tabs (~5 ms) on normal browser snapshots so `--compact` flattening
+        // never hides Chrome's tab strip or causes the agent to loop inspecting windows.
+        if (
+          cmd.verb === "snapshot" &&
+          !tabStripOnly &&
+          !cmd.ref &&
+          target.windowId &&
+          targetPid &&
+          isBrowserApp(target.app, target.bundleId) &&
+          this.useFastHelper() &&
+          this.inputHelper.listBrowserTabs
+        ) {
+          nativeBrowserTabs = await this.inputHelper
+            .listBrowserTabs({ pid: targetPid, bundleId: target.bundleId, windowId: target.windowId }, signal)
+            .catch(() => null);
+          valid();
         }
         const pointerCoordVerb = ["mouse-click", "hover", "drag", "mouse-wheel"].includes(cmd.verb);
         if (!pointerCoordVerb) {
@@ -1167,7 +1529,10 @@ export class DesktopAuthority {
         if (tabStripOnly) {
           const skelAt = args.indexOf("--skeleton");
           if (skelAt >= 0) args.splice(skelAt, 1);
+          const compactAt = args.indexOf("--compact");
+          if (compactAt >= 0) args.splice(compactAt, 1);
         }
+        if (hostPlatform === "win32" && cmd.verb === "snapshot" && !scope.observation && !args.includes("--skeleton")) args.push("--max-depth", WIN_SNAPSHOT_DEPTH);
         if (rewrittenRef && cmd.ref) {
           const refAt = args.indexOf(cmd.ref);
           if (refAt >= 0) args[refAt] = rewrittenRef;
@@ -1226,22 +1591,35 @@ export class DesktopAuthority {
             `--dy=${cmd.wheel.dy}`,
           ];
         }
-        if (scope.fullControl && settings.commitGate && cmd.access === "operate") {
+        if (useWinBridge && cmd.access === "operate") {
+          if (cmd.verb === "press") {
+            await focusFilledField(target);
+            valid();
+          } else if (cmd.verb !== "focus-window") scope.filled = undefined;
+        }
+        if ((scope.live || (scope.fullControl && settings.commitGate)) && cmd.access === "operate") {
+          // The launcher inspects only while the Live pill is visible. Ordinary Full Control still asks about every coordinate click.
+          const inspectsWinLive = Boolean(scope.live) && hostPlatform === "win32" && Boolean(this.winBridge?.connected);
           const runCommitInspection = async (
             liveTarget: DesktopTarget,
             includePoint: boolean,
             inspectSignal: AbortSignal,
+            pointOverride?: { x: number; y: number },
           ): Promise<CommitElementInspection> => {
+            const pt = pointOverride ?? screenPoint;
             const req: InspectTargetRequest = {
               pid: targetPid ?? 0,
               bundleId: liveTarget.bundleId,
               appName: liveTarget.app,
               windowTitle: liveTarget.windowTitle,
               bounds: targetBounds ?? liveTarget.bounds,
-              ...(includePoint && screenPoint ? { x: screenPoint.x, y: screenPoint.y } : {}),
+              ...(includePoint && pt ? { x: pt.x, y: pt.y } : {}),
             };
             if (this.inspectTarget) {
               return this.inspectTarget(req, inspectSignal);
+            }
+            if (inspectsWinLive) {
+              return this.inspectWinLiveTarget(id, liveTarget, includePoint ? pt : undefined, inspectSignal);
             }
             if (hostPlatform !== "darwin") {
               return { ok: false, errorCode: "UNSUPPORTED_PLATFORM" };
@@ -1276,13 +1654,47 @@ export class DesktopAuthority {
             stdinText?: string,
             gateSignal: AbortSignal = signal,
           ): Promise<string | null> => {
-            const inspectNeed = needsCommitInspection(cmd, stdinText);
+            if (scope.live && cmd.verb === "drag") {
+              const dragBounds = targetBounds ?? liveTarget.bounds;
+              if (!cmd.fromRelPoint || !cmd.toRelPoint || !dragBounds) {
+                return JSON.stringify({ ok: false, error: { code: "BLOCKED_ACTION", message: "Drag requires normalized window coordinates." }, timings: brokerTimings() }) + "\n";
+              }
+              for (const pt of [toScreenXY(dragBounds, cmd.fromRelPoint), toScreenXY(dragBounds, cmd.toRelPoint)]) {
+                const insp = await runCommitInspection(liveTarget, true, gateSignal, pt);
+                valid();
+                if (!insp.ok || insp.isSecure || !identifiedLiveControl(insp) || (targetPid && insp.pid !== targetPid) ||
+                    (insp.windowTitle && !sameTitle(liveTarget.windowTitle, insp.windowTitle, liveTarget.app, liveTarget.bundleId))) {
+                  return JSON.stringify({ ok: false, error: { code: "BLOCKED_ACTION", message: "Refused drag because target could not be verified." }, timings: brokerTimings() }) + "\n";
+                }
+                const label = cleanText(insp.label ?? "", Infinity);
+                const blocked = matchBlockedMenuPhrase(label, insp.role);
+                if (blocked) {
+                  return JSON.stringify({ ok: false, error: { code: "BLOCKED_ACTION", message: `Action "${blocked}" is blocked for safety.` }, timings: brokerTimings() }) + "\n";
+                }
+                const phrase = matchDestructivePhrase(label);
+                if (phrase) {
+                  return JSON.stringify({ ok: false, error: { code: "BLOCKED_ACTION", message: `Refused dragging onto "${phrase}" in Live Desktop.` }, timings: brokerTimings() }) + "\n";
+                }
+              }
+              return null;
+            }
+            const inspectNeed = needsCommitInspection(cmd, stdinText, Boolean(scope.live));
             let inspection: CommitElementInspection | undefined;
-            if (inspectNeed.needed && (this.inspectTarget || hostPlatform === "darwin")) {
+            if ((inspectNeed.needed || (inspectsWinLive && cmd.verb === "press")) &&
+                (this.inspectTarget || hostPlatform === "darwin" || inspectsWinLive)) {
               inspection = await runCommitInspection(liveTarget, inspectNeed.includePoint, gateSignal);
               valid();
+              // Nothing confirms that this click would reach the selected window, so it is not sent.
+              if (scope.live && (inspectNeed.includePoint || inspectsWinLive) && !inspection.ok) {
+                return stale(inspection.errorCode === "WINDOW_MISMATCH" ? "unfocused" : "changed");
+              }
+              if (inspectsWinLive && (inspection.pid !== targetPid ||
+                  !sameTitle(inspection.windowTitle, liveTarget.windowTitle, liveTarget.app, liveTarget.bundleId))) return stale("changed");
+              if (inspectsWinLive && !inspectNeed.includePoint && inspection.isSecure) {
+                return JSON.stringify({ ok: false, error: { code: "BLOCKED_ACTION", message: "Refused keyboard input in a secure field." } }) + "\n";
+              }
             }
-            const decision = evaluateDesktopCommit({
+            const input = {
               cmd,
               target: liveTarget,
               hostPlatform,
@@ -1291,8 +1703,8 @@ export class DesktopAuthority {
               stdinText,
               inspection,
               screenPoint,
-            });
-            if (decision.outcome === "allow") return null;
+            };
+            const decision = evaluateDesktopCommit(input);
             if (decision.outcome === "refuse") {
               return JSON.stringify({
                 ok: false,
@@ -1300,6 +1712,16 @@ export class DesktopAuthority {
                 timings: brokerTimings(),
               }) + "\n";
             }
+            // Live never inherits an ordinary session's app grants, tokens or disabled gate.
+            // Never translate a prompt for an unknown control into automatic consent.
+            if (scope.live) {
+              if (liveActionAllowed(input, decision, scope.live.allowCommits === true)) return null;
+              return JSON.stringify({
+                ok: false, error: { code: "LIVE_COMMIT_BLOCKED", message: "Leave this step for the user to complete manually." },
+                timings: brokerTimings(),
+              }) + "\n";
+            }
+            if (decision.outcome === "allow") return null;
             const appKey = (liveTarget.bundleId || normalizeAppName(liveTarget.app)).trim().toLowerCase();
             if (this.hasSessionCommitGrant(scope.chatKey, revision, appKey)) {
               return null;
@@ -1328,7 +1750,7 @@ export class DesktopAuthority {
               timings: brokerTimings(),
             }) + "\n";
           };
-          if (cmd.verb === "type") {
+          if (cmd.verb === "type" || cmd.verb === "type-text") {
             const initialWindowKey = commitWindowKey(target);
             checkStdin = async (stdinBuf, stdinSignal) => {
               valid();
@@ -1360,9 +1782,147 @@ export class DesktopAuthority {
           await this.waitWhileVoiceHeld(scope.chatKey, signal);
           valid();
         }
+        if (cmd.verb === "type-text") {
+          const win = target;
+          const checkCommit = checkStdin;
+          checkStdin = async (stdinBuf, stdinSignal) => {
+            if (!checkCommit) return refuse();
+            const actionAbort = new AbortController();
+            const untrackAction = this.trackActionAbort(scope.chatKey, actionAbort);
+            const typeSignal = AbortSignal.any([signal, stdinSignal, actionAbort.signal]);
+            const window = { windowId: win.windowId, apps: [win.app] };
+            try {
+              const result = await typeInWinLiveWindow({
+                checkCommit: async () => {
+                  const gate = await checkCommit(stdinBuf, typeSignal);
+                  return gate.ok ? undefined : gate.immediateResult;
+                },
+                inspect: async () => {
+                  const found = await this.readWinLiveWindow(id, window, typeSignal, (bridge, target, readSignal) => bridge.inspectLiveWindow(target, readSignal));
+                  if (found.ok && (found.pid !== targetPid || !sameTitle(found.windowTitle, win.windowTitle, win.app, win.bundleId))) return stale("changed");
+                  return found;
+                },
+                type: (text, toEnd, focusedId) => this.readWinLiveWindow(id, window, typeSignal, (bridge, win, readSignal) => bridge.typeLiveText({ ...win, text, toEnd, focusedId }, readSignal)),
+                focusRef: async (fieldRef) => (await runHelper(["--headed", "focus", fieldRef], 6_000)).res,
+                stale,
+              }, stdinBuf.toString("utf8"), cmd.ref ? { ref: cmd.ref, label: ref?.label } : undefined);
+              valid();
+              if (result.outcome === "blocked") return { ok: false as const, immediateResult: result.immediateResult };
+              if (result.outcome === "set-value") {
+                args = ["set-value", cmd.ref!, "--stdin"];
+                return { ok: true as const };
+              }
+              const reply = result.outcome === "typed"
+                ? { ok: true, command: cmd.verb, data: { app: win.app, window_id: win.windowId, typed: result.chars, kept_text: result.keptText } }
+                : { ok: false, error: { code: result.code, message: result.message } };
+              return { ok: false as const, immediateResult: JSON.stringify({ ...reply, timings: brokerTimings() }) + "\n" };
+            } finally {
+              untrackAction();
+            }
+          };
+        }
+        // Fast native macOS browser tab switch (~25 ms via AXPress with guarded physical click fallback).
+        if (
+          !cliOnlyTab &&
+          cmd.verb === "click" &&
+          ref?.tabLabel &&
+          !isUnswitchWindowTitle(ref.tabLabel, policy.ownPorts) &&
+          target?.windowId &&
+          targetPid &&
+          isBrowserApp(target.app, target.bundleId) &&
+          this.useFastHelper() &&
+          this.inputHelper.selectBrowserTab
+        ) {
+          const actionAbort = new AbortController();
+          const untrackAction = this.trackActionAbort(scope.chatKey, actionAbort);
+          const dispatchSignal = AbortSignal.any([signal, actionAbort.signal]);
+          try {
+            const tabRes = await this.inputHelper.selectBrowserTab(
+              {
+                pid: targetPid,
+                bundleId: target.bundleId,
+                windowId: target.windowId,
+                title: ref.tabLabel,
+                ...(typeof ref.nativeTab?.index === "number" ? { tabIndex: ref.nativeTab.index } : {}),
+                allowPhysical: settings.physical,
+              },
+              dispatchSignal,
+            );
+            valid();
+            if (tabRes?.ok && tabRes.selected) {
+              if (tabRes.title && isUnswitchWindowTitle(tabRes.title, policy.ownPorts)) return refuse();
+              clearWindowRefs(target.windowId);
+              const immediateResult = JSON.stringify({
+                ok: true,
+                command: "click",
+                data: {
+                  fast: true,
+                  tab_switched: true,
+                  app: target.app,
+                  window_id: target.windowId,
+                  ...(tabRes.windowTitle && !isUnswitchWindowTitle(tabRes.windowTitle, policy.ownPorts)
+                    ? { window_title: tabRes.windowTitle }
+                    : {}),
+                },
+                timings: brokerTimings(),
+              }) + "\n";
+              return {
+                wrapped: remoteWrapped(args),
+                runRemote: undefined as RemoteDesktopRunner | undefined,
+                checkStdin: undefined as StdinGateChecker | undefined,
+                finish,
+                validate: valid,
+                filter: undefined,
+                immediateResult,
+              };
+            }
+            if (tabRes && !tabRes.ok) {
+              if (process.env.NODE_ENV !== "test") {
+                console.warn("[computer-use] selectBrowserTab failed:", tabRes.errorCode ?? "unknown");
+              }
+              if (scope.live && (tabRes.errorCode === "TAB_NOT_FOUND" || tabRes.errorCode === "WINDOW_UNFOCUSED")) {
+                return stale(tabRes.errorCode === "WINDOW_UNFOCUSED" ? "unfocused" : "changed");
+              }
+              if (tabRes.errorCode === "PHYSICAL_INPUT_REQUIRED" && ref.nativeTab) {
+                const immediateResult = JSON.stringify({
+                  ok: false,
+                  error: {
+                    code: scope.live ? "PHYSICAL_INPUT_REQUIRED" : "POLICY_DENIED",
+                    message: 'Switching this browser tab requires physical input (--headed), which is turned off in Settings.',
+                  },
+                  timings: brokerTimings(),
+                }) + "\n";
+                return {
+                  wrapped: remoteWrapped(args),
+                  runRemote: undefined as RemoteDesktopRunner | undefined,
+                  checkStdin: undefined as StdinGateChecker | undefined,
+                  finish,
+                  validate: valid,
+                  filter: undefined,
+                  immediateResult,
+                };
+              }
+            }
+          } finally {
+            untrackAction();
+          }
+        }
+        // Broker-minted `@t...` refs do not exist in agent-desktop; map via live tab scan if falling back.
+        if (cmd.verb === "click" && cmd.ref && ref?.nativeTab && ref.tabLabel && target?.windowId) {
+          const fallbackTab = await findLiveBrowserTab(
+            target.windowId,
+            ref.tabLabel,
+            target.app,
+            target.windowTitle === SELF_TAB_WINDOW_TITLE,
+          );
+          if (!fallbackTab) return stale("changed");
+          const refAt = args.indexOf(cmd.ref);
+          if (refAt >= 0) args[refAt] = fallbackTab.refId;
+        }
         if (
           cmd.access === "operate" &&
           target?.windowId &&
+          settings.physical &&
           this.useFastHelper() &&
           (cmd.verb === "focus-window" ||
             cmd.verb === "press" ||
@@ -1381,12 +1941,33 @@ export class DesktopAuthority {
               liveWin?.ok &&
               !liveWin.secureInput &&
               liveWin.app &&
+              appSelected(liveWin.app) &&
               normalizeAppName(liveWin.app) === normalizeAppName(target.app) &&
               (!target.bundleId || !liveWin.bundleId || liveWin.bundleId.toLowerCase() === target.bundleId.toLowerCase()) &&
+              (!scope.live || (
+                liveWin.dialogCount === 0 && liveWin.windowId === target.windowId &&
+                liveWin.pid && liveWin.pid === targetPid && liveWin.bundleId &&
+                (!target.windowTitle || sameTitle(liveWin.title, target.windowTitle, target.app, target.bundleId)) &&
+                (!pointerCoordVerb || (
+                  targetBounds && liveWin.bounds &&
+                  targetBounds.x === liveWin.bounds.x && targetBounds.y === liveWin.bounds.y &&
+                  targetBounds.width === liveWin.bounds.width && targetBounds.height === liveWin.bounds.height
+                ))
+              )) &&
               !isBlockedAppName(liveWin.app, settings.blocked) &&
               !isBlockedBundleId(liveWin.bundleId, settings.blocked) &&
               !isUnswitchWindowTitle(liveWin.title, policy.ownPorts) &&
-              (cmd.verb === "focus-window" || (liveWin.focused && (liveWin.title ?? "") === (target.windowTitle ?? "")));
+              (cmd.verb === "focus-window" || (liveWin.focused && sameTitle(liveWin.title ?? "", target.windowTitle ?? "", target.app, target.bundleId)));
+            if (scope.live && !liveOk) {
+              const sameWindow = liveWin?.ok && !liveWin.secureInput && liveWin.windowId === target.windowId &&
+                liveWin.pid && liveWin.pid === targetPid && liveWin.app && appSelected(liveWin.app) &&
+                normalizeAppName(liveWin.app) === normalizeAppName(target.app) &&
+                liveWin.bundleId && liveWin.bundleId.toLowerCase() === target.bundleId?.toLowerCase() &&
+                !isBlockedAppName(liveWin.app, settings.blocked) && !isBlockedBundleId(liveWin.bundleId, settings.blocked);
+              if (!sameWindow) return refuse();
+              if (liveWin.dialogCount !== 0) return stale("dialog");
+              return stale(cmd.verb !== "focus-window" && !liveWin.focused ? "unfocused" : "changed");
+            }
             if (liveOk && liveWin) {
               let dispatched = false;
               const liveBounds = liveWin.bounds ?? targetBounds;
@@ -1442,7 +2023,7 @@ export class DesktopAuthority {
                   immediateResult,
                 };
               }
-              if (dispatchSignal.aborted) {
+              if (dispatchSignal.aborted || scope.live) {
                 throw new Error("Desktop operation was stopped.");
               }
             }
@@ -1484,7 +2065,7 @@ export class DesktopAuthority {
           };
         }
       }
-      if (cmd.verb === "list-windows" && process.platform === "darwin" && !useWinBridge && !this.readInventory) {
+      if (cmd.verb === "list-windows" && (process.platform === "darwin" || this.useFastHelper()) && !useWinBridge && !this.readInventory) {
         const appsData = await inventory("list-apps");
         const owners = bundleIdsByPid(appsData);
         const listHint = cmd.app || cmd.window ? { app: cmd.app, windowId: cmd.window } : undefined;
@@ -1492,10 +2073,56 @@ export class DesktopAuthority {
           const raw = await inventory("list-windows", appsData, listHint);
           valid();
           const parsed = parseWindowList(raw, policy, owners);
+          const payload = buildWindowListPayload(parsed);
+          if (scope.live && this.useFastHelper() && this.inputHelper.listBrowserTabs) {
+            const pidById = new Map<string, number>();
+            for (const item of parsed) {
+              if (item.id && item.pid) pidById.set(item.id, item.pid);
+            }
+            for (const row of payload.windows) {
+              const wid = typeof row.id === "string" ? row.id : "";
+              const appName = typeof row.app === "string" ? row.app : "";
+              const bundleId = typeof row.bundle_id === "string" ? row.bundle_id : "";
+              const pid = wid ? pidById.get(wid) : undefined;
+              if (!wid || !pid || !appName || !isBrowserApp(appName, bundleId)) continue;
+              const tabRes = await this.inputHelper
+                .listBrowserTabs({ pid, bundleId, windowId: wid }, signal)
+                .catch(() => null);
+              valid();
+              if (!tabRes?.ok) continue;
+              const winTarget: DesktopTarget = {
+                app: appName,
+                bundleId,
+                windowId: wid,
+                windowTitle: typeof row.title === "string" ? row.title : "",
+                ...(row.self_tab_active === true ? { selfTabActive: true } : {}),
+              };
+              if (!tabRes.tabs.length) {
+                for (const [existingId, existingMeta] of scope.refs) {
+                  if (!existingMeta.nativeTab || existingMeta.target.windowId !== wid) continue;
+                  if (
+                    existingMeta.nativeTab.pid !== pid ||
+                    !sameTitle(existingMeta.target.windowTitle, winTarget.windowTitle, appName, bundleId)
+                  ) {
+                    scope.refs.delete(existingId);
+                  }
+                }
+                continue;
+              }
+              const safeTabs = mintBrokerBrowserTabs(winTarget, tabRes.tabs, {
+                pid,
+                excludeSelected: true,
+                registerInScope: true,
+              });
+              if (safeTabs.length) {
+                row.safe_tabs = safeTabs.map((t) => ({ ref_id: t.refId, name: t.name }));
+              }
+            }
+          }
           const immediateResult = JSON.stringify({
             ok: true,
             command: "list-windows",
-            data: buildWindowListPayload(parsed),
+            data: payload,
             timings: brokerTimings(),
           }) + "\n";
           return {
@@ -1532,6 +2159,13 @@ export class DesktopAuthority {
       const filter = (output: string, code: number) => {
         valid();
         const result = parseADResult(output, code);
+        const tabClick = cmd.verb === "click" && Boolean(ref?.tabLabel);
+        const safeRetry = canRetryDesktopInput(result, tabClick && !cmd.headed);
+        // A tab change invalidates the previous document even if Chrome later
+        // recycles its title. Keep the ref only for a safe physical retry.
+        if (scope.live && tabClick && prior?.windowId && (result.ok || cmd.headed || !safeRetry)) {
+          clearWindowRefs(prior.windowId);
+        }
         if (!result.ok || !result.data) {
           if (result.errorCode === "INTERNAL") {
             console.warn("[computer-use]", cmd.verb, "INTERNAL (exit", code, ")");
@@ -1539,13 +2173,21 @@ export class DesktopAuthority {
           const message = desktopErrorMessage(cmd.verb, cmd.access, result.errorCode);
           const errorObj: Record<string, unknown> = { code: result.errorCode ?? "FAILED", message };
           // Forward only allowlisted enum retry metadata so --headed fallback works without leaking raw helper text.
-          if (result.retrySafe) errorObj.disposition = { retry: "safe" };
+          if (safeRetry) {
+            errorObj.disposition = { retry: "safe" };
+          }
           if (typeof result.detailKind === "string" && SAFE_DETAIL_KINDS.has(result.detailKind)) {
             errorObj.details = { kind: result.detailKind };
           }
           return JSON.stringify({ ok: false, error: errorObj, timings: timingsSnapshot }) + "\n";
         }
+        if (useWinBridge && cmd.ref && target && !cmd.headed && ["set-value", "type", "clear"].includes(cmd.verb)) {
+          scope.filled = { ref: cmd.ref, role: ref?.role, label: ref?.label, target, until: Date.now() + filledFieldLifetime };
+        }
         let data = result.data;
+        // Only the broker may attest browser tabs. Never trust a CLI-supplied list.
+        delete data.safe_tabs;
+        delete data.protected_browser_sibling;
         if (cmd.verb === "list-windows") {
           const parsed = parseWindowList(data, policy, owners, { allowNonMacFallback: hostPlatform !== "darwin" });
           data = buildWindowListPayload(parsed);
@@ -1556,6 +2198,7 @@ export class DesktopAuthority {
                   (a) =>
                     typeof a?.name === "string" &&
                     a.name.trim() &&
+                    appSelected(a.name) &&
                     !isBlockedBundleId(a?.bundle_id, settings.blocked) &&
                     !isBlockedAppName(a.name, settings.blocked),
                 )
@@ -1569,12 +2212,10 @@ export class DesktopAuthority {
           } else if (typeof data.session_id === "string") scope.session = data.session_id;
           else if (typeof data.id === "string") scope.session = data.id;
         } else if (target && tabStripOnly && cmd.verb === "snapshot") {
-          if (!target.windowId || !verifySnapshotIdentity(data, target.windowId, target.app)) refuse();
+          if (!target.windowId || !verifySnapshotIdentity(data, target.windowId, target.app)) return refuse();
           const rawTree = (data.tree ?? data.nodes ?? data.root) as ADNode | ADNode[] | undefined;
           const safeTabs = extractSafeBrowserTabs(rawTree, policy, { excludeSelected: true });
-          for (const [existingRef, entry] of scope.refs) {
-            if (entry.target.windowId === target.windowId) scope.refs.delete(existingRef);
-          }
+          clearWindowRefs(target.windowId);
           for (const tab of safeTabs) {
             if (scope.refs.size < 4096) {
               scope.refs.set(tab.refId, { target, readonly: true, tabSwitchOnly: true, tabLabel: tab.name });
@@ -1586,6 +2227,7 @@ export class DesktopAuthority {
             ...(typeof data.snapshot_id === "string" ? { snapshot_id: data.snapshot_id } : {}),
             complete: true,
             ref_count: safeTabs.length,
+            ...(scope.live && safeTabs.length ? { safe_tabs: safeTabs.map((t) => ({ ref_id: t.refId, name: t.name })) } : {}),
             tree: buildTabStripOnlyTree(safeTabs),
           };
         } else if (target && ["screenshot", "snapshot", "find"].includes(cmd.verb)) {
@@ -1595,9 +2237,18 @@ export class DesktopAuthority {
           const confirmed = confirmResultTarget(data, target, policy, {
             requireWindowId: cmd.verb === "snapshot" && !cmd.ref && Boolean(target.windowId),
           });
-          if (key(confirmed) !== key(target)) refuse();
           const isBrowser = isBrowserApp(confirmed.app, confirmed.bundleId);
+          if (scope.live && sameTitle(confirmed.windowTitle, target.windowTitle, confirmed.app, confirmed.bundleId)) {
+            confirmed.windowTitle = target.windowTitle;
+            if (data.window && typeof data.window === "object") data.window = { ...data.window, title: target.windowTitle };
+            else if (typeof data.window === "string") data.window = target.windowTitle;
+          }
+          if (key(confirmed) !== key(target)) {
+            if (key({ ...confirmed, windowTitle: target.windowTitle }) === key(target)) stale("changed");
+            refuse();
+          }
           let safeTabRefs = new Map<string, string>();
+          const mintedTabSwitchRefs = new Map<string, NativeTab>();
           if (isBrowser && cmd.verb === "snapshot") {
             const treeKey = data.tree !== undefined ? "tree" : data.nodes !== undefined ? "nodes" : data.root !== undefined ? "root" : null;
             if (treeKey) {
@@ -1607,6 +2258,24 @@ export class DesktopAuthority {
               if (pruned.prunedUnswitchTab) {
                 if (confirmed.windowId) scope.selfTabWindows.add(confirmed.windowId);
                 scope.selfTabApps.add(normalizeAppName(confirmed.app));
+              }
+              if (safeTabRefs.size === 0 && targetPid && nativeBrowserTabs?.ok && nativeBrowserTabs.tabs.length > 0) {
+                const minted = mintBrokerBrowserTabs(confirmed, nativeBrowserTabs.tabs, {
+                  pid: targetPid,
+                  excludeSelected: false,
+                  registerInScope: false,
+                  reuseExisting: true,
+                });
+                for (const tab of minted) {
+                  safeTabRefs.set(tab.refId, tab.name);
+                  mintedTabSwitchRefs.set(tab.refId, tab.nativeTab);
+                }
+              }
+              if (safeTabRefs.size > 0) {
+                data = {
+                  ...data,
+                  safe_tabs: [...safeTabRefs.entries()].map(([ref_id, name]) => ({ ref_id, name })),
+                };
               }
             }
           } else if (isBrowser && cmd.verb === "find") {
@@ -1620,13 +2289,14 @@ export class DesktopAuthority {
               }
             }
           }
-          if (cmd.verb === "snapshot" && !cmd.ref && confirmed.windowId) {
-            for (const [existingRef, entry] of scope.refs) {
-              if (entry.target.windowId === confirmed.windowId) scope.refs.delete(existingRef);
-            }
+          if (isBrowser && scope.selfTabApps.has(normalizeAppName(confirmed.app)) && cmd.verb !== "screenshot") {
+            data.protected_browser_sibling = true;
           }
+          if (cmd.verb === "snapshot" && !cmd.ref && confirmed.windowId) clearWindowRefs(confirmed.windowId);
+          // A targeted find can be the first inspection of a newly active tab.
+          if (scope.live && isBrowser && cmd.verb === "find" && confirmed.windowId) clearWindowRefs(confirmed.windowId, confirmed);
           const tree = data.tree ?? data.matches ?? data.elements ?? data.nodes ?? data.root;
-          for (const [refId, meta] of renderSnapshotTree(tree as ADNode[]).refMap) {
+          for (const [refId, meta] of renderSnapshotTree(tree as ADNode[], { fullRefLabels: true }).refMap) {
             if (meta.secure || meta.disabled) {
               scope.refs.delete(refId);
             } else if (scope.refs.size < 4096) {
@@ -1637,6 +2307,18 @@ export class DesktopAuthority {
                 role: meta.role,
                 label: meta.label,
                 ...(tabLabel ? { tabLabel } : {}),
+              });
+            }
+          }
+          for (const [refId, tabLabel] of safeTabRefs) {
+            if (!scope.refs.has(refId) && scope.refs.size < 4096) {
+              scope.refs.set(refId, {
+                target: confirmed,
+                readonly: true,
+                ...(mintedTabSwitchRefs.has(refId) ? { tabSwitchOnly: true, nativeTab: mintedTabSwitchRefs.get(refId) } : {}),
+                role: "tab",
+                label: tabLabel,
+                tabLabel,
               });
             }
           }
@@ -1678,7 +2360,147 @@ export class DesktopAuthority {
   }
 
   /**
-   * Executes a validated short batch of up to 5 non-commit actions in one verified window.
+   * Reads one selected window through the Windows launcher. Permission is checked before and after,
+   * so nothing read under a grant is returned once that grant is gone.
+   */
+  private async readWinLiveWindow<T extends { ok: true; app: string }>(
+    id: string,
+    target: { windowId: unknown; apps?: readonly string[] },
+    requestSignal: AbortSignal,
+    read: (bridge: WinHostBridge, window: WinLiveWindowOptions, signal: AbortSignal) => Promise<T | WinLiveFailure>,
+  ): Promise<T | WinLiveFailure> {
+    const { windowId } = target;
+    const scope = this.scopes.get(id);
+    const live = scope?.live;
+    if (!scope || !live || !this.winBridge?.connected || typeof windowId !== "string" || !/^(?:w-)?\d{1,10}$/.test(windowId)) return refuse();
+    const signal = AbortSignal.any([requestSignal, scope.abort.signal]);
+    if (!liveWindowAllowed(live.windowIds, windowId)) return refuse();
+    const selected = new Set(live.selectedApps.map(normalizeAppName));
+    const allowed = (app: string) => {
+      const { blocked } = this.host.desktopPolicy;
+      const name = normalizeAppName(app);
+      return Boolean(name) && selected.has(name) && !isBlockedAppName(app, blocked) && !isBlockedBundleId(`app:${name}`, blocked);
+    };
+    const check = () => {
+      signal.throwIfAborted();
+      this.validateLiveScope(scope.chatId, live);
+      if (!this.host.desktopEnabled || this.host.revision !== scope.revision || this.scopes.get(id) !== scope || scope.expires <= Date.now()) refuse();
+    };
+    check();
+    const apps = (target.apps ?? live.selectedApps).map(appDisplayName).filter(allowed);
+    if (!apps.length) return refuse();
+    const result = await read(
+      this.winBridge,
+      { windowId, apps, extraBlocked: this.host.desktopPolicy.blocked, ownPorts: [...ownPorts()] },
+      signal,
+    );
+    check();
+    if (!result.ok) {
+      // The sharing warning is gone while a session is still open, so end the session too.
+      if (result.errorCode === "INDICATOR_NOT_VISIBLE") this.stopLive?.("indicator_lost");
+      return result;
+    }
+    if (!allowed(result.app)) return refuse();
+    scope.expires = Date.now() + lifetime;
+    return result;
+  }
+
+  /** A password-masked picture of one selected Live window on Windows. macOS uses its own signed helper. */
+  async captureLiveWindow(raw: Record<string, unknown>, signal: AbortSignal) {
+    if (!isDesktopScope(raw.scope) || typeof raw.app !== "string") return refuse();
+    const maxSide = typeof raw.maxSide === "number" && Number.isFinite(raw.maxSide) ? raw.maxSide : 1280;
+    const shot = await this.readWinLiveWindow(raw.scope, { windowId: raw.windowId, apps: [raw.app] }, signal,
+      (bridge, window, readSignal) => bridge.captureLiveWindow({ ...window, maxSide }, readSignal));
+    if (!shot.ok) return shot;
+    if (isUnswitchWindowTitle(shot.window, ownPorts())) return { ok: false as const, errorCode: "UNSWITCH_WINDOW" };
+    const { pid: _pid, window: windowTitle, app, ...picture } = shot;
+    return { ...picture, app: appDisplayName(app), bundleId: `app:${normalizeAppName(app)}`, windowTitle };
+  }
+
+  private async inspectWinLiveTarget(
+    scopeId: string,
+    target: DesktopTarget,
+    point: { x: number; y: number } | undefined,
+    signal: AbortSignal,
+  ): Promise<CommitElementInspection> {
+    const found = await this.readWinLiveWindow(scopeId, { windowId: target.windowId, apps: [target.app] }, signal,
+      (bridge, window, readSignal) => bridge.inspectLiveWindow({ ...window, ...point }, readSignal));
+    if (!found.ok) return found;
+    if (point
+      ? !found.role || found.role === "AXUnknown" || found.isSecure === undefined ||
+        found.isButtonLike === undefined || found.isCanvasLike === undefined
+      : !found.focused || !found.focusedRole || found.focusedIsSecure === undefined) {
+      return { ok: false, errorCode: "INSPECTION_FAILED" };
+    }
+    const { app: _app, focused: _focused, dialogOpen: _dialog, focusedId: _focusedId, focusedIsSecure, isSecure, ...rest } = found;
+    return { ...rest, isSecure: point ? isSecure : focusedIsSecure, focusedIsEditable: rest.focusedRole === "AXTextField" };
+  }
+
+  /**
+   * Reads what one selected Live window shows after an action: its title, focus and any dialog.
+   * Sends no input and grants nothing. Returns null whenever the window or permission is not certain.
+   */
+  async liveActionState(raw: Record<string, unknown>, requestSignal: AbortSignal): Promise<LiveActionState | null> {
+    const { scope: id, windowId } = raw;
+    if (!isDesktopScope(id) || typeof windowId !== "string" || !/^(?:w-)?\d{1,10}$/.test(windowId)) return null;
+    const scope = this.scopes.get(id);
+    const live = scope?.live;
+    if (!liveWindowAllowed(live?.windowIds, windowId)) return null;
+    if (scope && live && this.winBridge?.connected) {
+      const found = await this.readWinLiveWindow(id, { windowId }, requestSignal,
+        (bridge, window, signal) => bridge.inspectLiveWindow(window, signal));
+      if (!found.ok || !found.windowTitle || isUnswitchWindowTitle(found.windowTitle, ownPorts())) return null;
+      const passwordFocused = found.focused && found.focusedIsSecure === true;
+      return {
+        title: found.windowTitle,
+        focused: found.focused,
+        dialogOpen: found.dialogOpen,
+        passwordFocused,
+        ...(found.focused && !passwordFocused && found.focusedRole ? { field: { role: found.focusedRole, label: found.focusedLabel ?? "" } } : {}),
+      };
+    }
+    if (!scope || !live || !this.useFastHelper()) return null;
+    const signal = AbortSignal.any([requestSignal, scope.abort.signal]);
+    const readWindow = async () => {
+      signal.throwIfAborted();
+      this.validateLiveScope(scope.chatId, live);
+      const win = await this.inputHelper.verifyWindow(windowId, signal);
+      signal.throwIfAborted();
+      this.validateLiveScope(scope.chatId, live);
+      const { blocked } = this.host.desktopPolicy;
+      const app = win?.app?.trim().toLowerCase();
+      if (
+        !win?.ok || !win.pid || !win.title || !app || !this.host.desktopEnabled ||
+        this.host.revision !== scope.revision || this.scopes.get(id) !== scope || scope.expires <= Date.now() ||
+        !live.selectedApps.some((selected) => selected.toLowerCase() === app) ||
+        isBlockedAppName(win.app, blocked) || isBlockedBundleId(win.bundleId, blocked) ||
+        isUnswitchWindowTitle(win.title, ownPorts())
+      ) return null;
+      return { ...win, pid: win.pid, title: win.title };
+    };
+    const first = await readWindow();
+    if (!first) return null;
+    const inspect = first.focused && !first.secureInput;
+    const found = inspect
+      ? await this.inputHelper.inspectTarget({ pid: first.pid, bundleId: first.bundleId, windowId }, signal)
+      : null;
+    // The focused field was read after the window. Report it only if that window is still the same and in front.
+    const win = inspect ? await readWindow() : first;
+    if (!win) return null;
+    const role = found?.ok && win.focused && !win.secureInput && win.pid === first.pid && win.title === first.title
+      ? found.focusedRole
+      : undefined;
+    return {
+      title: win.title,
+      focused: win.focused,
+      dialogOpen: win.dialogCount > 0,
+      passwordFocused: win.focused && win.secureInput,
+      ...(role ? { field: { role, label: found?.focusedLabel ?? "" } } : {}),
+    };
+  }
+
+  /**
+   * Executes a validated batch in one verified window. Live uses a smaller, native-only subset.
    * Uses the broker-only macOS fast input helper when available and falls back cleanly to
    * `agent-desktop` (including on Windows and Linux) with identical per-action live checks.
    */
@@ -1698,6 +2520,12 @@ export class DesktopAuthority {
     this.pruneScopes(now, revision);
     const scope = this.scopes.get(id);
     if (!scope || scope.observation) return refuse();
+    this.validateLiveScope(scope.chatId, scope.live);
+    if (scope.live && (!liveWindowAllowed(scope.live.windowIds, req.windowId) || !isLiveBatchAllowed(req, scope.live.selectedApps))) return refuse();
+    if (scope.live) scope.expires = now + lifetime;
+    if (scope.live && (hostPlatform !== "darwin" || !this.useFastHelper())) {
+      throw new Error("Verified Live Desktop batches are unavailable. Use individual actions.");
+    }
     const settings = this.host.desktopPolicy;
     if (!this.host.desktopEnabled || settings.readOnly || !settings.physical) return refuse();
 
@@ -1712,6 +2540,7 @@ export class DesktopAuthority {
 
     const validateScope = () => {
       signal.throwIfAborted();
+      this.validateLiveScope(scope.chatId, scope.live);
       this.checkEscape?.(scope.fullControl);
       if (
         this.host.revision !== revision ||
@@ -1791,6 +2620,7 @@ export class DesktopAuthority {
 
     const verifyWindowFallback = async (windowId: string, stepSignal: AbortSignal): Promise<VerifyWindowResult | null> => {
       validateScope();
+      if (scope.live) return null;
       let rawApps: Record<string, unknown> | undefined;
       let rawWins: Record<string, unknown> | undefined;
       if (this.readInventory) {
@@ -1862,9 +2692,7 @@ export class DesktopAuthority {
           ? (await this.inputHelper.verifyWindow(req.windowId, signal)) ?? (await verifyWindowFallback(req.windowId, signal))
           : await verifyWindowFallback(req.windowId, signal);
         validateScope();
-        if (!preCheck?.ok || !preCheck.app) {
-          return refuse();
-        }
+        if (!preCheck?.ok || !preCheck.app) return refuse();
         const preTarget: DesktopTarget = {
           app: preCheck.app,
           bundleId: preCheck.bundleId,
@@ -1873,8 +2701,7 @@ export class DesktopAuthority {
         };
         const cls = grantClass("mouse-click", "operate");
         const permission = JSON.stringify([cls.kind, key({ ...preTarget, bounds: undefined }), true]);
-        const grantExp = scope.grants.get(permission) ?? 0;
-        if (grantExp <= Date.now()) {
+        if ((scope.grants.get(permission) ?? 0) <= Date.now()) {
           if (scope.grants.size >= 128) refuse();
           const lines: string[] = [`App: ${clipDialogField(preTarget.app, 80)}`];
           if (preTarget.bundleId) lines.push(`Bundle ID: ${clipDialogField(preTarget.bundleId, 80)}`);
@@ -1890,14 +2717,16 @@ export class DesktopAuthority {
       }
       return await executeDesktopBatch({
         req,
+        live: Boolean(scope.live),
         hostPlatform,
         blockedApps: settings.blocked,
         ownPorts: ownPorts(),
         commitGateEnabled: settings.commitGate,
         fullControl: scope.fullControl,
         hasSessionCommitGrant: (appKey) => this.hasSessionCommitGrant(scope.chatKey, revision, appKey),
-        hasSelfSiblingApp: (appName, winId) =>
-          scope.selfTabWindows.has(winId) || scope.selfTabApps.has(normalizeAppName(appName)),
+        // On Windows keys reach only the named window, as in prepare().
+        hasSelfSiblingApp: (appName, winId) => !(hostPlatform === "win32" && useWinBridge) &&
+          (scope.selfTabWindows.has(winId) || scope.selfTabApps.has(normalizeAppName(appName))),
         validateScope,
         getPhysicalInputSeq: () => this.physicalInputSeq,
         isVoiceHeld: () => this.isVoiceHeld(scope.chatKey),

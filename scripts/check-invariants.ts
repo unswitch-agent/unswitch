@@ -125,6 +125,10 @@ const APPROVED_GLOBAL_FETCH_FILES = new Set([
   "src/lib/api.ts",
 ]);
 
+const APPROVED_WEBSOCKET_FILES = new Set([
+  "server/broker/gemini-live.ts",
+]);
+
 const APPROVED_AMBIENT_SECRET_FILES = new Set([
   "server/env.ts",
   "server/security/launch-environment.mjs",
@@ -793,10 +797,29 @@ export function runStaticInvariants(options: StaticInvariantOptions = {}): Stati
                 }
               }
             }
-            if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "Function") {
+            if (ts.isNewExpression(node)) {
+              const expr = node.expression;
               const line = sf.getLineAndCharacterOfPosition(node.getStart()).line + 1;
-              metrics.dangerousHtmlOrEval++;
-              violations.push({ rule: "ratchet-checks", file: relPath, line, message: "Forbidden new Function() call." });
+              if (ts.isIdentifier(expr) && expr.text === "Function") {
+                metrics.dangerousHtmlOrEval++;
+                violations.push({ rule: "ratchet-checks", file: relPath, line, message: "Forbidden new Function() call." });
+              }
+              if (
+                ((ts.isIdentifier(expr) && expr.text === "WebSocket") ||
+                  (ts.isPropertyAccessExpression(expr) &&
+                    expr.name.text === "WebSocket" &&
+                    (expr.expression.getText(sf) === "globalThis" ||
+                      expr.expression.getText(sf) === "global" ||
+                      expr.expression.getText(sf) === "window"))) &&
+                !APPROVED_WEBSOCKET_FILES.has(relPath)
+              ) {
+                violations.push({
+                  rule: "no-unapproved-network",
+                  file: relPath,
+                  line,
+                  message: "Unapproved WebSocket connection outside broker allowlist.",
+                });
+              }
             }
             if (ts.isJsxAttribute(node) && ts.isIdentifier(node.name) && node.name.text === "dangerouslySetInnerHTML") {
               const line = sf.getLineAndCharacterOfPosition(node.getStart()).line + 1;
@@ -924,6 +947,12 @@ export function runStaticInvariants(options: StaticInvariantOptions = {}): Stati
       for (const m of code.matchAll(/(?:^|[^.\w$])(?:globalThis\s*\.\s*|global\s*\.\s*)?fetch\s*\(/gm)) {
         const line = code.slice(0, m.index ?? 0).split("\n").length;
         violations.push({ rule: "no-unapproved-network", file: relPath, line, message: "Unapproved global fetch() call in JS/MJS file." });
+      }
+    }
+    if (!APPROVED_WEBSOCKET_FILES.has(relPath)) {
+      for (const m of code.matchAll(/\bnew\s+(?:globalThis\s*\.\s*|global\s*\.\s*|window\s*\.\s*)?WebSocket\s*\(/g)) {
+        const line = code.slice(0, m.index ?? 0).split("\n").length;
+        violations.push({ rule: "no-unapproved-network", file: relPath, line, message: "Unapproved WebSocket connection outside broker allowlist." });
       }
     }
     for (const m of code.matchAll(/\beval\s*\(|\bnew\s+Function\s*\(/g)) {

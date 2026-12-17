@@ -67,6 +67,7 @@ import type {
   SignInState,
   VerifyResult,
 } from "../../shared/types.ts";
+import { currentLiveOwner } from "./live-owner.ts";
 import { downloadBlob } from "./download.ts";
 import { proofKey, proofMarker, removeProof, saveProof, upgradeProof } from "./browserProof.ts";
 
@@ -508,7 +509,7 @@ export const api = {
   send: (id: string, body: SendMessageBody) => apiRequest<{ ok: boolean }>("POST", `/chats/${encodeURIComponent(id)}/messages`, body),
   retry: (id: string) => apiRequest<{ ok: boolean }>("POST", `/chats/${encodeURIComponent(id)}/retry`),
   stop: (id: string) => apiRequest<{ ok: boolean }>("POST", `/chats/${encodeURIComponent(id)}/stop`),
-  decide: (id: string, body: DecisionBody, signal?: AbortSignal) => apiRequest<{ ok: boolean }>("POST", `/chats/${encodeURIComponent(id)}/decisions`, body, signal),
+  decide: (id: string, body: DecisionBody, signal?: AbortSignal) => apiRequest<{ ok: boolean }>("POST", `/chats/${encodeURIComponent(id)}/decisions`, { ...body, liveOwner: currentLiveOwner() }, signal),
   draftScheduleFromChat: (chatId: string, signal?: AbortSignal) =>
     apiRequest<ScheduleDraftResult>("POST", `/chats/${encodeURIComponent(chatId)}/schedule-draft`, {}, signal),
 
@@ -636,6 +637,8 @@ export const api = {
   deleteSchedule: (id: string) => apiRequest<{ ok: boolean }>("DELETE", `/schedules/${encodeURIComponent(id)}`),
   runScheduleNow: (id: string) =>
     apiRequest<{ task: ScheduledTask; chat: Chat }>("POST", `/schedules/${encodeURIComponent(id)}/run`),
+  saveSchedulePermission: (id: string, chatId: string, permissionId: string) =>
+    apiRequest<{ ok: true }>("POST", `/schedules/${encodeURIComponent(id)}/permission`, { chatId, permissionId, via: "click" }),
 
   autostart: () => apiRequest<AutostartStatus>("GET", "/system/autostart"),
   checkUpdate: () => apiRequest<UpdateCheckResult>("POST", "/system/check-update", {}),

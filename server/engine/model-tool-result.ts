@@ -40,7 +40,7 @@ export async function modelToolResult(session: RunSession, name: string, result:
   const privateTool = toolReadsPrivateData(spec, name);
   if (!(result.didReadPrivate || result.images?.length || (privateTool && session.privateDataRead) ||
       (result.isError && spec?.live && privateTool)) &&
-      (modelDisclosureRules(session.state).sensitive === "trust" || !session.modelIdentifierMatch({ tool: name, ...outgoing }))) return outgoing;
+      ((!session.liveDelegation && modelDisclosureRules(session.state).sensitive === "trust") || !session.modelIdentifierMatch({ tool: name, ...outgoing }))) return outgoing;
   if (result.isError && spec?.live && privateTool && !session.privateDataRead)
     return { isError: true, content: [{ type: "text", text: "The tool could not complete this request." }] };
   const specSource = spec?.sources

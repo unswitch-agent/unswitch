@@ -262,8 +262,11 @@ describe("Shared ElevenLabs key lifecycle, Standup Comedy, and Music Generator p
     assert.deepEqual(owners.sort(), scheduledAudio.map(test => test.id).sort(), "Add scheduled grant, reuse, revocation and replacement tests for this plugin");
   });
 
+  // These scenarios open the real encrypted vault. On Windows a single synchronous
+  // DPAPI PowerShell call can take up to 30s, before any approval is exercised.
+  const scheduledAudioTimeout = process.platform === "win32" ? 60_000 : 10_000;
   for (const { id: pluginId, args } of scheduledAudio) {
-    it(`Run now saves only the reviewed ${pluginId} disclosure for future scheduled chats`, { timeout: 10_000 }, async t => {
+    it(`Run now saves only the reviewed ${pluginId} disclosure for future scheduled chats`, { timeout: scheduledAudioTimeout }, async t => {
       registerBuiltInPlugins();
       const state = resetUser(LOCAL_USER);
       let sends = 0;

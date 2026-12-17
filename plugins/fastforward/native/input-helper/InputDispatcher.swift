@@ -336,29 +336,39 @@ final class InputDispatcher {
     }
 
     func focusWindow(pid: pid_t, windowId: UInt32?) -> Bool {
-        guard pid > 0, AXIsProcessTrusted() else { return false }
-        guard let app = NSRunningApplication(processIdentifier: pid) else { return false }
-        let activated = app.activate(options: [.activateAllWindows])
+        guard pid > 0, let targetId = windowId, AXIsProcessTrusted(),
+              !IsSecureEventInputEnabled(), !isCancelled(),
+              Inspector.ownsWindow(targetId, pid: pid),
+              let app = NSRunningApplication(processIdentifier: pid) else { return false }
         let appEl = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(appEl, 0.35)
-        if let targetId = windowId,
-           let axWindows = Inspector.copyAttr(appEl, kAXWindowsAttribute) as? [AXUIElement] {
-            for win in axWindows {
-                if let winNum = Inspector.cgWindowNumber(of: win), winNum == targetId {
-                    AXUIElementSetAttributeValue(win, kAXMainAttribute as CFString, kCFBooleanTrue)
-                    AXUIElementPerformAction(win, kAXRaiseAction as CFString)
-                    break
+        AXUIElementSetMessagingTimeout(appEl, 0.15)
+        // Activation may bring an off-Space window into AX. Only restore and
+        // raise the exact window requested by the broker, never a sibling.
+        _ = app.activate(options: [])
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.8
+        var raised = false
+        repeat {
+            guard !isCancelled(), !IsSecureEventInputEnabled() else { return false }
+            if !raised, let windows = Inspector.copyAttr(appEl, kAXWindowsAttribute) as? [AXUIElement],
+               let win = windows.first(where: { Inspector.cgWindowNumber(of: $0) == targetId }) {
+                guard Inspector.ownsWindow(targetId, pid: pid), !isCancelled() else { return false }
+                if (Inspector.copyAttr(win, kAXMinimizedAttribute) as? Bool) == true {
+                    guard AXUIElementSetAttributeValue(win, kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .success else { return false }
                 }
+                AXUIElementSetAttributeValue(win, kAXMainAttribute as CFString, kCFBooleanTrue)
+                AXUIElementPerformAction(win, kAXRaiseAction as CFString)
+                raised = true
             }
-        }
-        // Wait briefly for macOS activation to settle so immediately-following clicks/screenshots see focus.
-        for _ in 0..<12 {
-            if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
-                return true
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+               let focused = Inspector.copyAttr(appEl, kAXFocusedWindowAttribute),
+               CFGetTypeID(focused) == AXUIElementGetTypeID(),
+               Inspector.cgWindowNumber(of: focused as! AXUIElement) == targetId,
+               (Inspector.copyAttr(focused as! AXUIElement, kAXMinimizedAttribute) as? Bool) != true {
+                return !isCancelled() && Inspector.ownsWindow(targetId, pid: pid)
             }
             usleep(15_000)
-        }
-        return activated || NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        return false
     }
 
     private func virtualKeyCode(for key: String) -> CGKeyCode? {

@@ -387,12 +387,13 @@ export function isMcpDisclosureTrusted(server: CustomMcpServer, reviewedCredenti
 }
 
 /** Persists `disclosurePolicy: "trust"` for an enabled custom MCP server via its owning module. */
-export async function setMcpDisclosureTrust(userId: string, serverId: string): Promise<boolean> {
+export async function setMcpDisclosureTrust(userId: string, serverId: string, current?: () => boolean): Promise<boolean> {
   const initial = user(userId).mcpServers.find((s) => s.id === serverId);
   if (!initial || !initial.enabled || editing.has(serverId)) return false;
   const enrollment = initial.transport === "http" ? ((await mcpCredentialIdentity(initial.id)) ?? "none") : undefined;
   const server = user(userId).mcpServers.find((s) => s.id === serverId);
   if (!server || !server.enabled || editing.has(serverId)) return false;
+  if (current && !current()) return false;
   if (server.transport === "http" && server.hasAuth && enrollment === "none") return false;
   if (server.disclosurePolicy === "trust" && server.disclosureTrustEnrollment === enrollment) return false;
   commitPermission(

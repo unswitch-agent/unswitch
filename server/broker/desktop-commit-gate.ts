@@ -95,6 +95,7 @@ export interface EvaluateDesktopCommitInput {
 
 export const COMMIT_TOKEN_TTL_MS = 90_000;
 const MAX_ACTIVE_COMMIT_TOKENS = 64;
+const REF_ACTIVATIONS = new Set(["click", "double-click", "triple-click", "right-click", "select", "mouse-click"]);
 
 const BUTTON_LIKE_ROLES = new Set([
   "button",
@@ -185,19 +186,49 @@ function digestParts(parts: readonly unknown[]): string {
 }
 
 /** Whether broker AX inspection is needed before deciding this command in Full Control. */
-export function needsCommitInspection(cmd: DesktopCommand, stdinText?: string): { needed: boolean; includePoint: boolean } {
+export function needsCommitInspection(cmd: DesktopCommand, stdinText?: string, live = false): { needed: boolean; includePoint: boolean } {
   if (cmd.verb === "mouse-click" && !cmd.ref && cmd.relPoint) {
     return { needed: true, includePoint: true };
   }
   if (cmd.verb === "press") {
     const k = (cmd.normalizedKey ?? "").toLowerCase();
-    if (k === "return" || k === "space") return { needed: true, includePoint: false };
-    return { needed: false, includePoint: false };
+    const needed = k === "return" || k === "space" || (live && (k === "cmd+return" || k === "ctrl+return"));
+    return { needed, includePoint: false };
   }
-  if (cmd.verb === "type" && typeof stdinText === "string" && /[\r\n]/.test(stdinText)) {
+  if ((cmd.verb === "type" || cmd.verb === "type-text") && typeof stdinText === "string" && /[\r\n]/.test(stdinText)) {
     return { needed: true, includePoint: false };
   }
   return { needed: false, includePoint: false };
+}
+
+/** A failed AX hit test can report a canvas without any role. A real cell or
+ * drawing surface has a role, even when it has no text. Buttons also need a label. */
+export function identifiedLiveControl(control: CommitRefMetadata & { isButtonLike?: boolean }): boolean {
+  const role = control.role?.trim();
+  if (!role || /^(?:ax)?(?:unknown|element)$/i.test(role)) return false;
+  if (!control.isButtonLike && !isButtonLikeRole(role)) return true;
+  return /[\p{L}\p{N}]/u.test(control.label ?? "");
+}
+
+/** Live has no per-action card to resolve uncertainty. Even with commit consent,
+ * a generic warning (including one inferred from the app title alone) stays manual. */
+export function liveActionAllowed(input: EvaluateDesktopCommitInput, decision: CommitGateDecision, allowCommits: boolean): boolean {
+  if (decision.outcome === "refuse") return false;
+  if (decision.outcome === "confirm" && (!allowCommits || !decision.matchedPhrase ||
+      (decision.reasonCode !== "destructive_label" && decision.reasonCode !== "commit_key" && decision.reasonCode !== "commit_newline"))) {
+    return false;
+  }
+  const { cmd, refMeta, inspection, stdinText } = input;
+  if (cmd.ref && REF_ACTIVATIONS.has(cmd.verb)) {
+    return Boolean(refMeta && (refMeta.tabSwitchOnly || identifiedLiveControl(refMeta)));
+  }
+  const check = needsCommitInspection(cmd, stdinText, true);
+  if (!check.needed) return true;
+  if (!inspection?.ok || inspection.isSecure) return false;
+  if (check.includePoint) return identifiedLiveControl(inspection);
+  if (matchBlockedMenuPhrase(inspection.focusedLabel, inspection.focusedRole) ||
+      matchBlockedMenuPhrase(inspection.defaultButtonLabel, "AXButton")) return false;
+  return identifiedLiveControl({ role: inspection.focusedRole, label: inspection.focusedLabel });
 }
 
 function evaluateReturnCommit(
@@ -226,7 +257,7 @@ function evaluateReturnCommit(
         reasonCode,
         matchedPhrase: focusedPhrase,
         elementRole: inspection.focusedRole,
-        targetLabel: cleanText(inspection.focusedLabel ?? "", 80),
+        targetLabel: inspection.focusedLabel,
         elementSignature: digestParts(["focused", inspection.focusedRole ?? "", inspection.focusedLabel ?? "", effectiveTitle ?? ""]),
         actionSignature: baseActionSig,
       };
@@ -239,7 +270,7 @@ function evaluateReturnCommit(
         reasonCode,
         matchedPhrase: defaultBtnPhrase,
         elementRole: "AXButton",
-        targetLabel: cleanText(inspection.defaultButtonLabel ?? "", 80),
+        targetLabel: inspection.defaultButtonLabel,
         elementSignature: digestParts(["default-button", inspection.defaultButtonLabel ?? "", effectiveTitle ?? ""]),
         actionSignature: baseActionSig,
       };
@@ -261,7 +292,7 @@ function evaluateReturnCommit(
       outcome: "confirm",
       actionKind: "send",
       reasonCode,
-      targetLabel: cleanText(effectiveTitle || target.app, 80),
+      targetLabel: effectiveTitle || target.app,
       elementSignature: digestParts(["messaging-app", target.bundleId ?? target.app, effectiveTitle ?? ""]),
       actionSignature: baseActionSig,
     };
@@ -271,7 +302,7 @@ function evaluateReturnCommit(
       outcome: "confirm",
       actionKind: "send",
       reasonCode,
-      targetLabel: cleanText(effectiveTitle || target.app, 80),
+      targetLabel: effectiveTitle || target.app,
       elementSignature: digestParts(["commit-web", target.bundleId ?? target.app, effectiveTitle ?? ""]),
       actionSignature: baseActionSig,
     };
@@ -291,20 +322,17 @@ export function evaluateDesktopCommit(input: EvaluateDesktopCommitInput): Commit
   if (refMeta?.tabSwitchOnly) return { outcome: "allow" };
 
   // 1) Ref-based pointer/select interactions (uses broker's own recorded snapshot ref metadata).
-  if (
-    cmd.ref &&
-    ["click", "double-click", "triple-click", "right-click", "select", "mouse-click"].includes(cmd.verb)
-  ) {
+  if (cmd.ref && REF_ACTIVATIONS.has(cmd.verb)) {
     const role = refMeta?.role;
-    const label = cleanText(refMeta?.label ?? "", 120);
-    const optionText = cmd.verb === "select" ? cleanText(cmd.selectOption ?? "", 120) : "";
+    const label = cleanText(refMeta?.label ?? "", Infinity);
+    const optionText = cmd.verb === "select" ? cleanText(cmd.selectOption ?? "", Infinity) : "";
     const blocked = matchBlockedMenuPhrase(label, role) ?? (optionText ? matchBlockedMenuPhrase(optionText, "menuitem") : null);
     if (blocked) {
       return { outcome: "refuse", reason: `Action "${blocked}" is blocked for safety.` };
     }
     const phrase = matchDestructivePhrase(label) ?? (optionText ? matchDestructivePhrase(optionText) : null);
-    const actionSig = digestParts([cmd.verb, cmd.ref, optionText, cmd.button ?? "", cmd.count ?? 1, cmd.modifiers ?? []]);
-    const elemSig = digestParts(["ref", cmd.ref, role ?? "", label]);
+    const actionSig = digestParts([cmd.verb, cmd.ref, cmd.selectOption ?? "", cmd.button ?? "", cmd.count ?? 1, cmd.modifiers ?? []]);
+    const elemSig = digestParts(["ref", cmd.ref, role ?? "", refMeta?.label ?? ""]);
     if (phrase) {
       return {
         outcome: "confirm",
@@ -312,7 +340,7 @@ export function evaluateDesktopCommit(input: EvaluateDesktopCommitInput): Commit
         reasonCode: "destructive_label",
         matchedPhrase: phrase,
         elementRole: role,
-        targetLabel: label || optionText || cmd.ref,
+        targetLabel: refMeta?.label || cmd.selectOption || cmd.ref,
         elementSignature: elemSig,
         actionSignature: actionSig,
       };
@@ -336,8 +364,8 @@ export function evaluateDesktopCommit(input: EvaluateDesktopCommitInput): Commit
     const pt = screenPoint ?? { x: Math.round((cmd.relPoint?.x ?? 0) * 1000), y: Math.round((cmd.relPoint?.y ?? 0) * 1000) };
     const actionSig = digestParts([cmd.verb, cmd.window ?? "", pt.x, pt.y, cmd.button ?? "", cmd.count ?? 1, cmd.modifiers ?? []]);
 
-    // Fail closed on Windows/Linux until UIA / AT-SPI coordinate hit-testing is added (Rule 7).
-    if (hostPlatform !== "darwin") {
+    // Without a hit test, ask about every coordinate click: Linux, and Windows outside Live Desktop (Rule 7).
+    if (hostPlatform !== "darwin" && !(hostPlatform === "win32" && inspection)) {
       return {
         outcome: "confirm",
         actionKind: "write",
@@ -360,13 +388,13 @@ export function evaluateDesktopCommit(input: EvaluateDesktopCommitInput): Commit
     if (inspection.isSecure) {
       return { outcome: "refuse", reason: "Refused clicking a password or secure field." };
     }
-    const label = cleanText(inspection.label ?? "", 120);
+    const label = cleanText(inspection.label ?? "", Infinity);
     const role = inspection.role;
     const blocked = matchBlockedMenuPhrase(label, role);
     if (blocked) {
       return { outcome: "refuse", reason: `Action "${blocked}" is blocked for safety.` };
     }
-    const elemSig = digestParts(["coord-ax", target.windowId ?? "", pt.x, pt.y, role ?? "", label]);
+    const elemSig = digestParts(["coord-ax", target.windowId ?? "", pt.x, pt.y, role ?? "", inspection.label ?? ""]);
     const phrase = matchDestructivePhrase(label);
     if (phrase) {
       return {
@@ -375,7 +403,7 @@ export function evaluateDesktopCommit(input: EvaluateDesktopCommitInput): Commit
         reasonCode: "destructive_label",
         matchedPhrase: phrase,
         elementRole: role,
-        targetLabel: label,
+        targetLabel: inspection.label,
         elementSignature: elemSig,
         actionSignature: actionSig,
       };
@@ -397,7 +425,7 @@ export function evaluateDesktopCommit(input: EvaluateDesktopCommitInput): Commit
 
   // 3) Drag onto a destructive target ref (e.g. Trash / Delete drop target).
   if (cmd.verb === "drag" && cmd.toRef && toRefMeta) {
-    const label = cleanText(toRefMeta.label ?? "", 120);
+    const label = cleanText(toRefMeta.label ?? "", Infinity);
     const phrase = matchDestructivePhrase(label);
     if (phrase) {
       return {
@@ -406,8 +434,8 @@ export function evaluateDesktopCommit(input: EvaluateDesktopCommitInput): Commit
         reasonCode: "destructive_label",
         matchedPhrase: phrase,
         elementRole: toRefMeta.role,
-        targetLabel: label || cmd.toRef,
-        elementSignature: digestParts(["drag-to", cmd.toRef, toRefMeta.role ?? "", label]),
+        targetLabel: toRefMeta.label || cmd.toRef,
+        elementSignature: digestParts(["drag-to", cmd.toRef, toRefMeta.role ?? "", toRefMeta.label ?? ""]),
         actionSignature: digestParts(["drag", cmd.ref ?? cmd.fromRelPoint ?? "", cmd.toRef]),
       };
     }
@@ -423,7 +451,7 @@ export function evaluateDesktopCommit(input: EvaluateDesktopCommitInput): Commit
         actionKind: "send",
         reasonCode: "commit_key",
         matchedPhrase: keyNorm,
-        targetLabel: cleanText(target.windowTitle || target.app, 80),
+        targetLabel: target.windowTitle || target.app,
         elementSignature: digestParts(["chord", target.windowId ?? "", target.windowTitle ?? ""]),
         actionSignature: digestParts(["press", keyNorm, cmd.window ?? ""]),
       };
@@ -438,7 +466,7 @@ export function evaluateDesktopCommit(input: EvaluateDesktopCommitInput): Commit
           return { outcome: "refuse", reason: `Action "${blocked}" is blocked for safety.` };
         }
         if (isButtonLikeRole(inspection.focusedRole)) {
-          const label = cleanText(inspection.focusedLabel ?? "", 120);
+          const label = cleanText(inspection.focusedLabel ?? "", Infinity);
           const phrase = matchDestructivePhrase(label);
           const actionSig = digestParts(["press", "space", cmd.window ?? ""]);
           if (phrase) {
@@ -448,8 +476,8 @@ export function evaluateDesktopCommit(input: EvaluateDesktopCommitInput): Commit
               reasonCode: "commit_key",
               matchedPhrase: phrase,
               elementRole: inspection.focusedRole,
-              targetLabel: label,
-              elementSignature: digestParts(["space-focused", inspection.focusedRole ?? "", label]),
+              targetLabel: inspection.focusedLabel,
+              elementSignature: digestParts(["space-focused", inspection.focusedRole ?? "", inspection.focusedLabel ?? ""]),
               actionSignature: actionSig,
             };
           }
@@ -470,8 +498,8 @@ export function evaluateDesktopCommit(input: EvaluateDesktopCommitInput): Commit
     return { outcome: "allow" };
   }
 
-  // 5) Typed text (`type` via `--stdin`, used by `desktop_type` `mode: "type"` and `mode: "type_keys"`).
-  if (cmd.verb === "type" && typeof stdinText === "string" && /[\r\n]/.test(stdinText)) {
+  // 5) Typed text, including keystrokes sent directly by the Windows Live launcher.
+  if ((cmd.verb === "type" || cmd.verb === "type-text") && typeof stdinText === "string" && /[\r\n]/.test(stdinText)) {
     const stdinDigest = digestParts([stdinText]);
     return evaluateReturnCommit(cmd, target, inspection, "commit_newline", stdinDigest);
   }

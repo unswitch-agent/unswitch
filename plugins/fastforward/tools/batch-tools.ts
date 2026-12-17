@@ -164,8 +164,11 @@ export function buildDesktopBatchTools(rt: DesktopToolRuntime): ToolSpec[] {
           ? result.notRun.map((c) => `  - #${c.index + 1}: ${c.detail}`).join("\n")
           : "  (none)";
 
+        const verifyHint = deps.liveDesktop
+          ? ""
+          : `Check the attached screenshot: if more items or rows remain for the user's request, issue another desktop_act_batch right away (keep modifiers like ["cmd"] on the first click of follow-up batches so earlier selections stay selected).`;
         const header = result.ok
-          ? `Executed ${result.completed.length}/${actions.length} action${result.completed.length === 1 ? "" : "s"} in ${result.app || target.app}. Check the attached screenshot: if more items or rows remain for the user's request, issue another desktop_act_batch right away (keep modifiers like ["cmd"] on the first click of follow-up batches so earlier selections stay selected).`
+          ? `Executed ${result.completed.length}/${actions.length} action${result.completed.length === 1 ? "" : "s"} in ${result.app || target.app}. ${verifyHint}`
           : `Batch stopped early (${result.stoppedReason}) after ${result.completed.length}/${actions.length} action${actions.length === 1 ? "" : "s"} in ${result.app || target.app}.${result.stoppedMessage ? ` ${result.stoppedMessage}` : ""}`;
 
         const body = `${header}\nCompleted:\n${completedLines}\nDid not run:\n${notRunLines}`;
@@ -178,6 +181,10 @@ export function buildDesktopBatchTools(rt: DesktopToolRuntime): ToolSpec[] {
           ...(result.windowTitle ? { windowTitle: result.windowTitle } : {}),
           ...(result.bounds ? { bounds: result.bounds } : {}),
         };
+        if (deps.liveDesktop) {
+          if (result.completed.length) deps.liveDesktop.onDispatched(updatedTarget, result.completed.length);
+          return { text: body, summary, isError: !result.ok };
+        }
         return attachPostActionScreenshot(
           sessions,
           deps,

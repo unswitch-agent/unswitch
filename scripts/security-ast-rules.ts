@@ -97,6 +97,7 @@ const VALID_ONE_TIME_REASONS = new Set<string>(Object.keys(ONE_TIME_ONLY_REASONS
 const REASON_SOURCES: Partial<Record<OneTimeOnlyReason, string>> = {
   "desktop-action": "desktop",
   "desktop-commit-action": "desktop",
+  "desktop-live-stream": "desktop",
   "memory-mutation": "memory",
   "schedule-mutation": "schedules",
   "today-goal": "today",

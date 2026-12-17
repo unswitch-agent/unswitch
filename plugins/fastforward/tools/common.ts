@@ -1,16 +1,20 @@
 import { translator } from "../../../shared/messages.ts";
 import { ALLOWED_POINTER_MODIFIERS, ALLOWED_SURFACES, type PointerModifier } from "../../../server/broker/desktop-command.ts";
+import { GEMINI_LIVE_MODEL_ID } from "../../../server/broker/gemini-live-protocol.ts";
 import { type PluginContext } from "../../../server/core/plugins.ts";
 import type { Review, ToolSpec } from "../../../server/core/tools.ts";
 import { user } from "../../../server/store/db.ts";
 import { permissionRevision } from "../../../server/security/permission-revision.ts";
 import { modelSelectionKey } from "../../../server/disclosure/model-transfer.ts";
+import { liveChatReserved } from "../../../server/desktop/live-eligibility.ts";
+import { isLocalOnlyProvider } from "../../../server/core/providers.ts";
 import { brandCopy } from "../../../shared/brand.ts";
-import { type ADResult, DesktopSessionManager, type DesktopTarget, type TargetPolicy, WINDOW_NOT_FOCUSED_ERROR } from "../core/agent-desktop.ts";
+import { type ADResult, DesktopSessionManager, type DesktopTarget, isBrowserTabRole, LIVE_PROTECTED_BROWSER, type TargetPolicy, WINDOW_NOT_FOCUSED_ERROR } from "../core/agent-desktop.ts";
 import { cleanText, isUnswitchWindowTitle } from "../../../server/desktop/guardrails.ts";
 import { currentSettings, type FastForwardSettings } from "../settings.ts";
 import {
   type DesktopToolDeps,
+  formatActionOutcome,
   OWN_PORTS,
   sleepAbortable,
   textArg,
@@ -92,7 +96,7 @@ export function createDesktopToolRuntime(
   const t = translator(pluginCtx.locale);
   const computerUseOffReason = "Computer Use is paused or turned off in Settings, so desktop tools cannot run.";
 
-  const selfTabSwitchHint = (target: DesktopTarget) =>
+  const selfTabSwitchHint = (target: DesktopTarget) => deps.liveDesktop ? LIVE_PROTECTED_BROWSER :
     `${cleanText(target.app, 60)}${target.windowId ? ` window ${target.windowId}` : ""} is currently showing the ${brandCopy().name} tab, which is protected. Call desktop_snapshot with window_id "${target.windowId ?? ""}" and click one of the other open tabs first.`;
 
   const targetFields = (target: DesktopTarget): { label: string; value: string }[] => [
@@ -111,7 +115,7 @@ export function createDesktopToolRuntime(
   const formatFocusError = (focus: ADResult): Error => {
     const code = focus.errorCode ? ` (${focus.errorCode})` : "";
     const detail = focus.error?.message?.trim() || "window focus did not succeed";
-    if (focus.errorCode === "POLICY_DENIED") {
+    if (!deps.liveDesktop && focus.errorCode === "POLICY_DENIED") {
       return new Error(
         `Could not focus the selected window: ${detail}${code} Do not retry blindly — verify "Allow pointer & keyboard control" is enabled in Skills → Computer Use & Fast-Forward or ask the user to bring the window forward.`,
       );
@@ -207,7 +211,7 @@ export function createDesktopToolRuntime(
     if (meta.disabled) {
       return { meta, target: undefined, blockedReason: `Element ${ref} (${meta.label || meta.role}) is disabled and cannot be operated.` };
     }
-    if (["tab", "axtab", "radiobutton", "axradiobutton", "menuitem"].includes(meta.role.toLowerCase()) && isUnswitchWindowTitle(meta.label, OWN_PORTS)) {
+    if ((isBrowserTabRole(meta.role) || meta.role.toLowerCase() === "menuitem") && isUnswitchWindowTitle(meta.label, OWN_PORTS)) {
       return { meta, target: undefined, blockedReason: `Computer Use cannot switch to or operate ${brandCopy().name}’s own browser tab.` };
     }
     // Blocklist and Unswitch-window checks run on what the harness recorded for the ref's window;
@@ -231,6 +235,10 @@ export function createDesktopToolRuntime(
     allowLast: true,
   });
 
+  const liveAppAllowed = (chatId: string, app: string) =>
+    Boolean(deps.liveDesktop?.selectedApps.some((name) => name.toLowerCase() === app.toLowerCase())) &&
+    sessions.hasLiveDesktopConsent(chatId, app);
+
   const reviewRead = (
     chatId: string,
     s: FastForwardSettings,
@@ -246,6 +254,11 @@ export function createDesktopToolRuntime(
       (!opts.allowSelfTabStrip || Boolean(textArg(args.root)) || (args.surface !== undefined && String(args.surface) !== "window"))
     ) {
       return { outcome: "refuse", reason: selfTabSwitchHint(target) };
+    }
+    if (deps.liveDesktop) {
+      return liveAppAllowed(chatId, target.app)
+        ? { outcome: "allow" }
+        : { outcome: "refuse", reason: "Choose an app selected for this Live Desktop session." };
     }
     if (
       sessions.hasReadConsent(chatId, target.app, target.bundleId) ||
@@ -284,6 +297,10 @@ export function createDesktopToolRuntime(
     const resolved = sessions.resolveTarget(chatId, readTargetArgs(args), targetPolicy(s));
     if (!resolved.ok) throw new Error(resolved.reason);
     const verified = await sessions.verifyTarget(chatId, resolved.target, verifyOpts(s, signal));
+    if (deps.liveDesktop) {
+      if (!liveAppAllowed(chatId, verified.app)) throw new Error("The target is outside this Live Desktop session.");
+      return verified;
+    }
     const hasFullControl = s.computerUseAccess === "full-control" && (sessions.hasFullControlConsent?.(chatId) ?? false);
     if (!hasFullControl && !sessions.hasReadConsent(chatId, verified.app, verified.bundleId) && !sessions.hasReadConsent(chatId, resolved.target.app, resolved.target.bundleId)) {
       throw new Error(`Read permission for ${cleanText(verified.app, 60)} is no longer active. Review the request again.`);
@@ -303,8 +320,10 @@ export function createDesktopToolRuntime(
     verifyOpts,
     ensureWindowFocused,
     focusBeforePhysicalInput,
+    formatActionOutcome: (verb: string, target: string, res: ADResult) => formatActionOutcome(verb, target, res, Boolean(deps.liveDesktop)),
     checkRefBlocked,
     verifyRefTarget,
+    liveAppAllowed,
     reviewRead,
     recordReadApproval,
     authorizeRead,
@@ -325,9 +344,91 @@ const MUTATING_DESKTOP_TOOLS = new Set([
 export function applyComputerUseGuard(rt: DesktopToolRuntime, specs: ToolSpec[]): ToolSpec[] {
   const { sessions, getSettings, t, computerUseOffReason } = rt;
 
+  const liveTargetError = (
+    name: string,
+    args: Record<string, unknown>,
+    ctx: Parameters<NonNullable<ToolSpec["review"]>>[1],
+    s: FastForwardSettings,
+  ): string | undefined => {
+    const live = rt.deps.liveDesktop;
+    if (!live) {
+      if (liveChatReserved(ctx.chatId) || sessions.hasLiveDesktopConsent(ctx.chatId)) {
+        return "Stop Live Desktop before using ordinary Computer Use in this chat.";
+      }
+      return;
+    }
+    if (
+      ctx.model?.provider !== "google" || ctx.model.id !== GEMINI_LIVE_MODEL_ID ||
+      !s.liveStreamingEnabled || s.computerUseAccess !== "full-control" ||
+      !live.selectedApps.length || !live.selectedApps.every((app) => sessions.hasLiveDesktopConsent(ctx.chatId, app))
+    ) return "The Live Desktop session is no longer authorized.";
+    if (name === "desktop_list_windows") return;
+
+    // Resolve all supplied identifiers together. A ref or implicit last target must
+    // not inherit permission from an unrelated app argument or earlier chat grant.
+    const app = textArg(args.app);
+    const resolved = sessions.resolveTarget(
+      ctx.chatId,
+      {
+        app,
+        windowId: textArg(args.window_id),
+        ref: textArg(args.ref) ?? textArg(args.root),
+        allowLast: true,
+        allowNoWindow: name === "desktop_switch_app",
+        press: name === "desktop_press" || (name === "desktop_type" && !textArg(args.ref)),
+      },
+      targetPolicy(s),
+    );
+    if (!resolved.ok && resolved.reason === LIVE_PROTECTED_BROWSER) return LIVE_PROTECTED_BROWSER;
+    if (!resolved.ok || (app && !rt.liveAppAllowed(ctx.chatId, app)) || !rt.liveAppAllowed(ctx.chatId, resolved.target.app)) {
+      return "Choose a matching selected app and window or ref from desktop_list_windows or desktop_snapshot.";
+    }
+  };
+
+  const activeEscalationModel = (
+    ctx: Parameters<NonNullable<ToolSpec["review"]>>[1],
+    s: FastForwardSettings,
+  ) => {
+    const esc = s.computerUseEscalationModel;
+    if (!ctx.model || !esc) return null;
+    if (ctx.model.provider === "google" && ctx.model.id === GEMINI_LIVE_MODEL_ID) return null;
+    // Local-only chats stay strictly offline and never pair with a cloud escalation model.
+    if (
+      ctx.model.provider === "local" ||
+      esc.provider === "local" ||
+      isLocalOnlyProvider(ctx.model.provider) ||
+      isLocalOnlyProvider(esc.provider)
+    ) {
+      return null;
+    }
+    if (esc.provider === ctx.model.provider && esc.id === ctx.model.id) return null;
+    return esc;
+  };
+
+  const fullControlGrantMatches = (
+    ctx: Parameters<NonNullable<ToolSpec["review"]>>[1],
+    s: FastForwardSettings,
+  ): boolean => {
+    if (!sessions.hasFullControlConsent?.(ctx.chatId)) return false;
+    if (!ctx.model) return true;
+    const grant = sessions.fullControlGrant(ctx.chatId);
+    if (!grant) return false;
+    const activeKey = modelSelectionKey(ctx.model);
+    const esc = activeEscalationModel(ctx, s);
+    if (esc) {
+      const escKey = modelSelectionKey(esc);
+      return Boolean(
+        grant.destinations?.length === 2 &&
+          grant.destinations.includes(activeKey) &&
+          grant.destinations.includes(escKey),
+      );
+    }
+    return grant.destination === activeKey || Boolean(grant.destinations?.includes(activeKey));
+  };
+
   const reviewFullControlStart = (ctx: Parameters<NonNullable<ToolSpec["review"]>>[1], s: FastForwardSettings): Review | null => {
-    if (s.computerUseAccess !== "full-control" || (sessions.hasFullControlConsent?.(ctx.chatId) &&
-        (!ctx.model || sessions.fullControlGrant(ctx.chatId)?.destination === modelSelectionKey(ctx.model)))) return null;
+    if (s.computerUseAccess !== "full-control" || fullControlGrantMatches(ctx, s)) return null;
+    const escalation = activeEscalationModel(ctx, s);
     return {
       outcome: "ask",
       request: {
@@ -336,6 +437,7 @@ export function applyComputerUseGuard(rt: DesktopToolRuntime, specs: ToolSpec[])
         title: t("plugin.desktop.fullControl"),
         fields: [
           ...(ctx.model ? [{ label: t("plugin.desktop.model"), value: ctx.model.provider + " / " + ctx.model.id }] : []),
+          ...(escalation ? [{ label: t("plugin.desktop.escalationModel"), value: escalation.provider + " / " + escalation.id }] : []),
           {
             label: t("plugin.desktop.scope"),
             value: t("plugin.desktop.scopeDetails"),
@@ -389,6 +491,7 @@ export function applyComputerUseGuard(rt: DesktopToolRuntime, specs: ToolSpec[])
         s.computerUseEnabled,
         s.paused,
         s.computerUseAccess,
+        s.liveStreamingEnabled,
         s.fullControlCommitGate,
         s.allowPhysicalInput,
         s.extraBlockedBundleIds,
@@ -398,8 +501,18 @@ export function applyComputerUseGuard(rt: DesktopToolRuntime, specs: ToolSpec[])
     review: (args, ctx) => {
       const s = getSettings();
       if (!s.computerUseEnabled || s.paused) return { outcome: "refuse", reason: computerUseOffReason };
+      const liveError = liveTargetError(spec.name, args, ctx, s);
+      if (liveError) return { outcome: "refuse", reason: liveError };
       const inner = spec.review ? spec.review(args, ctx) : ({ outcome: "allow" } as const);
       if (inner.outcome === "refuse") return inner;
+      // A Live session covers ordinary actions in selected apps. An unexpected review
+      // requirement cannot be turned into an allow or into an ordinary chat grant.
+      if (rt.deps.liveDesktop) {
+        if (inner.outcome === "ask" && (!MUTATING_DESKTOP_TOOLS.has(spec.name) || inner.request.oneTimeReason !== "desktop-action")) {
+          return { outcome: "refuse", reason: "This action is outside the Live Desktop approval." };
+        }
+        return { outcome: "allow" };
+      }
       if (s.computerUseAccess === "full-control") {
         const fullControlCard = reviewFullControlStart(ctx, s);
         if (fullControlCard) return fullControlCard;
@@ -421,7 +534,12 @@ export function applyComputerUseGuard(rt: DesktopToolRuntime, specs: ToolSpec[])
     onApprove: (args, ctx) => {
       const s = getSettings();
       if (s.computerUseAccess === "full-control") {
-        sessions.grantFullControlConsent?.(ctx.chatId, ctx.model && modelSelectionKey(ctx.model));
+        const escalation = activeEscalationModel(ctx, s);
+        sessions.grantFullControlConsent?.(
+          ctx.chatId,
+          ctx.model && modelSelectionKey(ctx.model),
+          escalation ? modelSelectionKey(escalation) : undefined,
+        );
       } else if (s.computerUseAccess === "ask-every" && ctx.desktopSessionApproved && MUTATING_DESKTOP_TOOLS.has(spec.name)) {
         const target = resolveActionSessionTarget(ctx.chatId, spec.name, (args ?? {}) as Record<string, unknown>, s);
         if (target) sessions.grantSessionActionConsent?.(ctx.chatId, target.app, target.bundleId);
@@ -431,6 +549,8 @@ export function applyComputerUseGuard(rt: DesktopToolRuntime, specs: ToolSpec[])
     run: async (args, ctx, signal) => {
       const s = getSettings();
       if (!s.computerUseEnabled || s.paused) throw new Error(computerUseOffReason);
+      const liveError = liveTargetError(spec.name, args, ctx, s);
+      if (liveError) throw new Error(liveError);
       if (MUTATING_DESKTOP_TOOLS.has(spec.name) && s.computerUseAccess === "read-only") {
         throw new Error("Computer Use is set to Read only in Settings, so desktop actions cannot run.");
       }

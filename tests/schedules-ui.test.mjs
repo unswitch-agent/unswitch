@@ -387,6 +387,125 @@ describe("SchedulesPage timeout configuration and readable error display", () =>
     assert.ok((document.body.textContent ?? "").includes("Turn into scheduled task"));
   });
 
+  it("saves only the latest Google Slides lookup permission from chat or Scheduled tasks without retrying", async t => {
+    const window = setupDom();
+    const { Tooltip } = await import("radix-ui");
+    const { MemoryRouter } = await import("react-router");
+    const { createRoot } = await import("react-dom/client");
+    const { useApp } = await import("../src/lib/store.ts");
+    const { translate, loadCatalog } = await import("../src/locales/index.ts");
+    const { SchedulesPage } = await import("../src/features/schedules/SchedulesPage.tsx");
+    const { ScheduleApprovalNote } = await import("../src/features/chat/Parts.tsx");
+    const previous = useApp.getState();
+    const root = createRoot(document.querySelector("#root"));
+    t.after(async () => {
+      await act(async () => root.unmount());
+      useApp.setState(previous);
+      window.close();
+    });
+
+    const chatId = "chat_slides";
+    const stop = {
+      title: "Allow this lookup to send these details to Google Slides?",
+      app: "google-slides", kind: "read", account: "slides@example.test",
+      fields: [{ label: "Presentation", value: "deck_fixture_".repeat(48) }],
+      remember: { kind: "disclosure-trust", target: { kind: "connection", app: "google-slides", label: "Google Slides" } },
+      permissionId: "permission_demo",
+    };
+    const task = {
+      id: "sch_slides", name: "Check slides", prompt: "Review today's presentation",
+      schedule: { kind: "daily", time: "07:30" }, model: null, projectId: null,
+      enabled: true, nextRunAt: null, runCount: 1, lastRunStatus: "needs-approval",
+      lastRunChatId: chatId, stoppedFor: stop,
+    };
+    const writes = [];
+    let release;
+    t.mock.method(globalThis, "fetch", async (url, init) => {
+      writes.push([init.method, url, JSON.parse(init.body)]);
+      return new Promise(resolve => { release = resolve; });
+    });
+    const box = () => document.querySelector('input[type="checkbox"]');
+    const button = text => [...document.querySelectorAll("button")].find(b => b.textContent === text);
+    for (const locale of ["en", "pt-BR", "bg"]) {
+      await loadCatalog(locale);
+      const tr = translate.bind(null, locale);
+      for (const width of [1280, 360, 320]) {
+        window.innerWidth = width;
+        window.innerHeight = width < 640 ? 320 : 800;
+        for (const chat of [true, false]) {
+          const key = [locale, width, chat].join("-");
+          const render = async (current, messageStop = current.stoppedFor, today = false) => {
+            await act(async () => {
+              useApp.setState({
+                settings: { ...previous.settings, locale }, schedules: [current],
+                chats: [{ id: chatId, scheduledTaskId: task.id, todayRunId: today ? "today_run" : undefined }],
+                connections: [{ app: stop.app, name: "Google Slides" }],
+              });
+              const card = chat ? el(ScheduleApprovalNote, { message: { chatId, stoppedFor: messageStop } }) : el(SchedulesPage);
+              root.render(el(Tooltip.Provider, null, el(MemoryRouter, {}, el("main", { key }, card))));
+            });
+          };
+          const before = writes.length;
+          if (chat) {
+            await render({ ...task, lastRunChatId: "new_chat" });
+            assert.equal(box(), null, "old run");
+            await render({ ...task, lastRunStatus: "running" });
+            assert.equal(box(), null, "already running");
+            await render(task, { ...stop, permissionId: "replaced" });
+            assert.equal(box(), null, "old permission");
+            await render(task, stop, true);
+            assert.equal(box(), null, "Today");
+          }
+          for (const patch of [{ needsImportReview: true }, { needsProjectSelection: true }, { stoppedFor: { ...stop, permissionId: undefined } }]) {
+            await render({ ...task, ...patch });
+            assert.equal(box(), null, "no grant from an imported, incomplete or historical stop");
+          }
+          await render(task);
+          assert.equal(box().checked, false, key);
+          assert.ok(box().closest("label").textContent.includes(tr("disclosure.trustServiceAlways", { name: "Google Slides" })));
+          assert.ok(box().closest("label").textContent.includes(tr("parts.permission.allAccounts")));
+          assert.ok(document.querySelector('a[href="/connections?details=google-slides"]'));
+          assert.ok(button(tr("parts.permission.save")).disabled);
+          await act(async () => box().click());
+          const permissionId = "next_" + key;
+          await render({ ...task, stoppedFor: { ...stop, permissionId } });
+          assert.equal(box().checked, false, "replacement permission must clear a previous choice");
+          await act(async () => box().click());
+          assert.equal(writes.length, before, "rendering and checking never save");
+          const save = button(tr("parts.permission.save"));
+          const retry = button(tr(chat ? "parts.error.runManually" : "schedules.runNow"));
+          assert.equal(save.disabled, false);
+          await act(async () => save.click());
+          assert.ok(save.disabled && box().disabled && retry.disabled);
+          assert.deepEqual(writes.slice(before), [["POST", "/api/schedules/sch_slides/permission", { chatId, permissionId, via: "click" }]]);
+          const failure = width === 360 && locale === "en" ? (chat ? 409 : 500) : null;
+          await act(async () => release(failure ? Response.json({ error: "Could not save" }, { status: failure }) : Response.json({ ok: true })));
+          assert.equal(retry.disabled, false);
+          if (failure) {
+            if (failure === 409) {
+              assert.equal(box(), null);
+              assert.ok(document.body.textContent.includes(tr("parts.permission.rerun")));
+            } else assert.equal(save.disabled, false);
+            assert.equal(useApp.getState().toasts.at(-1).text, "Could not save");
+            assert.ok(!document.body.textContent.includes(tr("parts.permission.saved")));
+          } else {
+            assert.equal(box(), null);
+            assert.equal(useApp.getState().toasts.at(-1).text, tr("parts.permission.saved"));
+            assert.ok(document.body.textContent.includes(tr("parts.permission.saved")));
+          }
+          await render({ ...task, stoppedFor: { ...stop, savedConsent: true, permissionId: undefined } });
+          assert.equal(box(), null);
+          assert.equal(document.querySelector("h4").textContent, tr("parts.permission.stopped"));
+          assert.ok(document.body.textContent.includes(tr("parts.permission.saved")));
+          assert.ok(!document.body.textContent.includes(tr("schedules.status.needsApproval")));
+          assert.equal(document.querySelector('p[role="status"]').textContent, tr("parts.permission.savedStop"));
+          assert.ok(!document.body.textContent.includes(tr("parts.permission.schedule")));
+          assert.equal(writes.length, before + 1, "saving must never run the task");
+        }
+      }
+    }
+  });
+
   it("renders first-run, permission and error hints across desktop and mobile and links to the right podcast settings", async (t) => {
     const window = setupDom();
     const { Tooltip } = await import("radix-ui");

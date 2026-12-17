@@ -36,7 +36,7 @@ fi
 . "$BUNDLE_LIB"
 
 VERSION="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$APP_ROOT/package.json" | head -n 1)"
-VERSION="${VERSION:-0.1.6}"
+VERSION="${VERSION:-0.1.7}"
 
 NODE_BIN=""
 for candidate in \

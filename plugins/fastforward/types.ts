@@ -40,7 +40,9 @@ export interface FastForwardSettings {
   computerUseAccess: ComputerUseAccess;
   fullControlCommitGate: boolean;
   allowPhysicalInput: boolean;
+  liveStreamingEnabled: boolean;
   computerUseModel: ModelRef | null;
+  computerUseEscalationModel: ModelRef | null;
   computerUseThinkingEffort: ThinkingEffort;
 
   // Fast-Forward Prompt Preparation settings (RAM-only — never persisted to disk)
@@ -79,4 +81,10 @@ export interface FastForwardStatus {
   observingNativeOverlay?: boolean;
   hostBridge?: { required: boolean; connected: boolean };
   linuxSession?: { available: boolean; backend: "wayland" | "x11" | "none"; atSpiAvailable: boolean };
+}
+
+/** Local step timings. Durations and tool names only, never window titles, text or app names. */
+export interface ComputerUseTimingReport {
+  summary: Record<string, { count: number; medianMs: number; p95Ms: number; maxMs: number } | undefined>;
+  steps: { ts: number; tool: string; outcome: string; durations: Record<string, number | undefined> }[];
 }

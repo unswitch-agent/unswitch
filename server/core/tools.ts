@@ -41,6 +41,7 @@ export interface ToolContext {
   /** Where that private data came from ("gmail", "local-files", "mcp:<server id>", "other:<toolkit>", ...). */
   readonly privateSources?: ReadonlySet<string>;
   /** Normalized http(s) URLs that appeared verbatim in the user's own prompt for this turn. */
+  readonly liveDelegation?: boolean;
   readonly userPromptUrls?: readonly string[];
   readonly userRequestText?: string;
   /** Server-observed operation target captured before approval. */
@@ -124,7 +125,7 @@ export interface ConnectorTransfer {
 }
 
 export type Review = (
-  | { outcome: "allow"; browserTypingGranted?: boolean; browserSessionGranted?: boolean; browserSiteRootGranted?: boolean; readOnly?: boolean; localOnly?: boolean; disclosureTarget?: () => { app: SourceId; name: string; account?: string; details: unknown } }
+  | { outcome: "allow"; browserTypingGranted?: boolean; browserSessionGranted?: boolean; browserSiteRootGranted?: boolean; browserSiteActionsGranted?: boolean; readOnly?: boolean; localOnly?: boolean; disclosureTarget?: () => { app: SourceId; name: string; account?: string; details: unknown } }
   | { outcome: "refuse"; reason: string; retryable?: boolean }
   | {
       outcome: "ask";
@@ -189,6 +190,8 @@ export interface AccountRead {
   /** Only passed for broker-mediated file reads. File labels come from confirmed provider metadata. */
   files?: { name: string; bytes?: number }[];
   temporaryStorage?: boolean;
+  /** True when the temporary download saves an encrypted local copy in this chat's Files library. */
+  savesCopy?: boolean;
   app: AppId;
   /** Absent when the provider cannot identify the account. Only one-time review is possible. */
   accountId?: string;

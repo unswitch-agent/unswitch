@@ -350,6 +350,8 @@ voiceRoutes.post("/speak", async (c) => {
       if (!chat || chat.waiting) return "waiting";
       if (!evidence.allowed()) return "evidence";
       const message = state.messages[chat.id]?.find(m => m.id === body.messageId && m.role === "assistant");
+      // Delegated replies can only be relayed through Live's per-session answer grant.
+      if (message?.liveDelegation) return "evidence";
       if (!message?.parts) return "sentence-mismatch";
       const markdown = message.parts.filter(part => part.type === "text").map(part => part.text).join("\n\n");
       const closed = message.parts.at(-1)?.type !== "text";

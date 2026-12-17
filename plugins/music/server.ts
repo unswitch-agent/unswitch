@@ -191,7 +191,7 @@ export const musicPlugin: BuiltInHarnessPlugin = {
         );
         const sizeNote = recording.bytes > MAX_EMAIL_ATTACHMENT_BYTES
           ? ` Its file size (${formatBytes(recording.bytes)} MP3) exceeds the 20 MiB email attachment limit.`
-          : ` To attach it to an email or upload it, pass file_id "${art.id}" to gmail_send_chat_attachment, direct mail *_send, or onedrive_upload_chat_file.`;
+          : ` To attach it to an email or upload it, pass file_id "${art.id}" to gmail_send_chat_attachment, direct mail *_send, google_drive_upload_chat_file, or onedrive_upload_chat_file.`;
         const adjustedNote = recording.retriedWithSuggestion
           ? " ElevenLabs adjusted the prompt phrasing automatically to satisfy its copyright filter."
           : "";

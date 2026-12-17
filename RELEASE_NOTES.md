@@ -1,5 +1,25 @@
 # Release Notes
 
+## v0.1.7
+
+### Experimental Live Desktop
+
+Live Desktop is **off by default** on macOS and Windows. Enable it in the Computer Use plugin on the host computer, then start a session from Voice Mode. Ordinary Computer Use and Voice Mode keep their existing permissions.
+
+- **Choose what to share.** Google Gemini Live 1 receives microphone audio, images, window titles, field values and other text from the apps or windows you select. Selecting a browser window includes all its tabs. A sharing indicator stays visible outside the browser. Press **Esc** to stop.
+- **Control what Live can do.** Detected sends, deletions, payments and posts stop by default. You can allow recognized actions for one session. Unidentified controls stay manual. Earlier testers with legacy grants need to confirm Live access again.
+- **Keep reviews private.** Only the starting tab receives full approval cards. Delegating tasks to Gemini 4 Hydrogen and sharing answers back with Gemini Live are separate choices. Both start off and expire with the session.
+- **Switch voice modes.** Opening Live setup stops ordinary listening and playback. Live pauses after five minutes without detected speech. Changing the saved Google key ends sharing. If Pause or Stop cannot be confirmed, Unswitch stops renewing the session and warns you to press **Esc**.
+- **Review activity.** Chrome tab references survive background refreshes when the target still matches. Live shows the latest action or error. After stopping, expand **Live Desktop activity** in chat to check which steps ran. Recent captions stay in the starting tab.
+- **Windows input.** Live verifies controls before typing and supports bracket keys and Ctrl with an arrow key. It can work in a browser with Unswitch open in another window.
+
+### Other improvements
+
+- **Attachments.** Download Gmail and Outlook attachments or Google Drive files into chat. Review the destination and who may have access before uploading a chat file to Google Drive or OneDrive.
+- **Hosted Browser.** Routine actions respect your saved permissions within their approved scope.
+- **PDF forms and OCR.** Fill existing PDF forms in place. If offline text recognition is incomplete, you can choose whether to share the affected pages with the selected vision model.
+- **Windows updates.** Recovery codes display and copy in full. Updates can repair stale WSL workers and avoid a Rust toolchain self-update during guest setup.
+
 ## v0.1.6
 
 - **Faster Computer Use & broker commit gate** adds a broker-owned macOS input helper (`unswitch-input`) under its own offline, zero-write Seatbelt profile, up to 25-action single-window non-commit batches (`desktop_act_batch`) with live per-step verification, single-action redacted post-action screenshots, exact `CGWindowID` redaction disambiguation for multi-window apps, and a default-on broker commit gate that pauses before sending, deleting, paying, or publishing.

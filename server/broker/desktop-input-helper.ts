@@ -30,11 +30,43 @@ export interface VerifyWindowResult {
   bounds?: WindowBounds;
 }
 
+export interface BrowserTabItem {
+  index: number;
+  title: string;
+  selected: boolean;
+  bounds?: WindowBounds;
+}
+
+export interface ListBrowserTabsResult {
+  ok: boolean;
+  errorCode?: string;
+  windowId?: string;
+  windowTitle: string;
+  tabs: BrowserTabItem[];
+}
+
+export interface SelectBrowserTabResult {
+  ok: boolean;
+  selected: boolean;
+  title?: string;
+  windowTitle?: string;
+  method?: string;
+  errorCode?: string;
+}
+
 export interface DesktopInputHelperClient {
   readonly available: boolean;
   listApps(signal?: AbortSignal): Promise<Record<string, unknown> | null>;
   listWindows(opts: { app?: string; windowId?: string }, signal?: AbortSignal): Promise<Record<string, unknown> | null>;
   verifyWindow(windowId: string, signal?: AbortSignal): Promise<VerifyWindowResult | null>;
+  listBrowserTabs?(
+    req: { pid: number; bundleId?: string; windowId: string },
+    signal?: AbortSignal,
+  ): Promise<ListBrowserTabsResult | null>;
+  selectBrowserTab?(
+    req: { pid: number; bundleId?: string; windowId: string; title: string; tabIndex?: number; allowPhysical: boolean },
+    signal?: AbortSignal,
+  ): Promise<SelectBrowserTabResult | null>;
   inspectTarget(
     req: { pid: number; bundleId?: string; windowId?: string; x?: number; y?: number },
     signal?: AbortSignal,
@@ -478,6 +510,78 @@ export class BrokerDesktopInputHelper implements DesktopInputHelperClient {
       { timeoutMs: 2_000, signal },
     );
     return res?.focused === true;
+  }
+
+  async listBrowserTabs(
+    req: { pid: number; bundleId?: string; windowId: string },
+    signal?: AbortSignal,
+  ): Promise<ListBrowserTabsResult | null> {
+    const raw = await this.call(
+      "list_browser_tabs",
+      {
+        pid: req.pid,
+        ...(req.bundleId ? { bundleId: req.bundleId } : {}),
+        windowId: req.windowId,
+      },
+      { timeoutMs: 1_500, signal },
+    );
+    if (!raw || typeof raw.ok !== "boolean") return null;
+    const rawTabs = Array.isArray(raw.tabs) ? raw.tabs : [];
+    const tabs: BrowserTabItem[] = [];
+    for (const item of rawTabs) {
+      if (!item || typeof item !== "object") continue;
+      const t = item as Record<string, unknown>;
+      if (typeof t.title !== "string" || !t.title.trim()) continue;
+      const rb = t.bounds && typeof t.bounds === "object" ? (t.bounds as Record<string, unknown>) : null;
+      const bounds: WindowBounds | undefined =
+        rb &&
+        typeof rb.x === "number" &&
+        typeof rb.y === "number" &&
+        typeof rb.width === "number" &&
+        typeof rb.height === "number"
+          ? { x: rb.x, y: rb.y, width: rb.width, height: rb.height }
+          : undefined;
+      tabs.push({
+        index: typeof t.index === "number" ? t.index : tabs.length,
+        title: t.title,
+        selected: t.selected === true,
+        ...(bounds ? { bounds } : {}),
+      });
+    }
+    return {
+      ok: raw.ok,
+      ...(typeof raw.errorCode === "string" ? { errorCode: raw.errorCode } : {}),
+      ...(typeof raw.windowId === "string" ? { windowId: raw.windowId } : {}),
+      windowTitle: typeof raw.windowTitle === "string" ? raw.windowTitle : "",
+      tabs,
+    };
+  }
+
+  async selectBrowserTab(
+    req: { pid: number; bundleId?: string; windowId: string; title: string; tabIndex?: number; allowPhysical: boolean },
+    signal?: AbortSignal,
+  ): Promise<SelectBrowserTabResult | null> {
+    const raw = await this.call(
+      "select_browser_tab",
+      {
+        pid: req.pid,
+        ...(req.bundleId ? { bundleId: req.bundleId } : {}),
+        windowId: req.windowId,
+        title: req.title,
+        ...(typeof req.tabIndex === "number" ? { tabIndex: req.tabIndex } : {}),
+        allowPhysical: req.allowPhysical,
+      },
+      { timeoutMs: 2_500, signal, mutatesInput: req.allowPhysical },
+    );
+    if (!raw || typeof raw.ok !== "boolean") return null;
+    return {
+      ok: raw.ok,
+      selected: raw.selected === true,
+      ...(typeof raw.title === "string" ? { title: raw.title } : {}),
+      ...(typeof raw.windowTitle === "string" ? { windowTitle: raw.windowTitle } : {}),
+      ...(typeof raw.method === "string" ? { method: raw.method } : {}),
+      ...(typeof raw.errorCode === "string" ? { errorCode: raw.errorCode } : {}),
+    };
   }
 
   async cancelAndRelease(opts: { hardKill?: boolean } = {}): Promise<void> {

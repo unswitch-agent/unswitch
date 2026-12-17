@@ -5,6 +5,13 @@ import { detectHostPlatform, type HostPlatform } from "../../shared/host-platfor
 export type PointerModifier = "cmd" | "shift" | "alt" | "ctrl";
 export type NormalizedPoint = { x: number; y: number };
 
+const AGENT_DESKTOP_KEY_NAMES: Readonly<Record<string, string>> = { bracketleft: "leftbracket", bracketright: "rightbracket" };
+
+/** agent-desktop has its own names for a few keys and refuses ours. */
+export function agentDesktopKey(normalizedKey: string): string {
+  return normalizedKey.split("+").map((part) => AGENT_DESKTOP_KEY_NAMES[part] ?? part).join("+");
+}
+
 export interface DesktopCommand {
   verb: string;
   access: "status" | "session" | "inventory" | "read" | "operate";
@@ -136,6 +143,14 @@ export function desktopCommand(input: string[], hostPlatform: HostPlatform = det
     } else if (args.length) reject();
     return { verb, access: "operate", ref, headed };
   }
+  // Keystrokes for Live Desktop on Windows. The broker sends them itself, so agent-desktop never sees this verb.
+  if (verb === "type-text") {
+    const [key, at, stdin, ...rest] = args;
+    if (!headed || stdin !== "--stdin" || rest.length || !at) reject();
+    if (key === "--ref" && refPattern.test(at!)) return { verb, access: "operate", ref: at, headed: true, requiresFocus: true };
+    if (key === "--window-id" && value(at)) return { verb, access: "operate", window: at, headed: true, requiresFocus: true };
+    return reject();
+  }
   if (verb === "mouse-click") {
     if (!headed) reject();
     const seen = new Set<string>();
@@ -262,7 +277,7 @@ export function desktopCommand(input: string[], hostPlatform: HostPlatform = det
     return { verb, access: "operate", window: args[2], headed, normalizedKey: parsed.normalized, requiresFocus: true };
   }
   const filters: Record<string, readonly string[]> = {
-    snapshot: ["-i","--compact","--timeout-ms","--skeleton","--root","--surface","--window-id","--app"],
+    snapshot: ["-i","--compact","--include-bounds","--timeout-ms","--skeleton","--root","--surface","--window-id","--app"],
     find: ["--root","--surface","--role","--name","--text","--value","--native-id","--exact","--timeout-ms","--limit","--window-id","--app"],
     "focus-window": ["--window-id","--app"], screenshot: ["--window-id","--app"],
     wait: ["--app","--element","--text","--predicate","--window"],
@@ -273,7 +288,7 @@ export function desktopCommand(input: string[], hostPlatform: HostPlatform = det
   while (args.length) {
     const key = args.shift()!;
     if (!allowedFilterFlags!.includes(key) || flags.has(key)) reject();
-    if (["-i","--compact","--skeleton","--exact"].includes(key)) { flags.set(key, ""); continue; }
+    if (["-i","--compact","--include-bounds","--skeleton","--exact"].includes(key)) { flags.set(key, ""); continue; }
     const v = args.shift() ?? "";
     if (key === "--root" || key === "--element") { if (!refPattern.test(v)) reject(); }
     else if (!value(v)) reject();

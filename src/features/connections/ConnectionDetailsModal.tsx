@@ -1,4 +1,4 @@
-import { verifiedStorageAccount } from "../../../shared/attachment-storage.ts";
+import { isAttachmentStorageApp, verifiedStorageAccount } from "../../../shared/attachment-storage.ts";
 import { hasStandingGrant, isStandingGrantKind, sameStandingGrant, standingGrant } from "../../../shared/standing-grants.ts";
 import type { AccessLevel, ActionKind, AppId, ConnectedAccount, Connection } from "@shared/types";
 import { Check, ExternalLink, Pencil, Plus, RefreshCw, Trash2, TriangleAlert, Unplug, X } from "lucide-react";
@@ -314,19 +314,22 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
           })}
         </section>
 
-        {["gmail", "outlook", "google-drive"].includes(conn.app) && accounts.map(account => {
-          const accountId = account.composioId, connectedAt = account.connectedAt;
-          if (!accountId || !connectedAt || account.status !== "active" || !verifiedStorageAccount(accountId, connectedAt)) return null;
-          const title = t("connections.attachmentStorage.title", { name: account.alias || account.label });
-          const rule = conn.attachmentStorage?.find(g => g.accountId === accountId && g.connectedAt === connectedAt);
-          return <section key={accountId} data-consent-control={consentControlId("attachment-storage")} className="min-w-0 [overflow-wrap:anywhere]">
-            <SectionTitle hint={t("connections.attachmentStorage.hint")}>{title}</SectionTitle>
-            <Choices<"allow" | "ask" | "block"> label={title} value={rule?.policy ?? "ask"}
-              options={(["ask", "allow", "block"] as const).map(value => ({ value, label: t(`connections.attachmentStorage.${value}`) }))}
-              onChange={value => void attempt(() => api.setAttachmentStorage(conn.app, accountId, connectedAt, value)).then(updated => updated && applyConnection(updated))}
-              disabled={!linked || busy} />
-          </section>;
-        })}
+        {isAttachmentStorageApp(conn.app) && (() => {
+          const storageApp = conn.app;
+          return accounts.map(account => {
+            const accountId = account.composioId, connectedAt = account.connectedAt;
+            if (!accountId || !connectedAt || account.status !== "active" || !verifiedStorageAccount(accountId, connectedAt, storageApp)) return null;
+            const title = t("connections.attachmentStorage.title", { name: account.alias || account.label });
+            const rule = conn.attachmentStorage?.find(g => g.accountId === accountId && g.connectedAt === connectedAt);
+            return <section key={accountId} data-consent-control={consentControlId("attachment-storage")} className="min-w-0 [overflow-wrap:anywhere]">
+              <SectionTitle hint={t("connections.attachmentStorage.hint")}>{title}</SectionTitle>
+              <Choices<"allow" | "ask" | "block"> label={title} value={rule?.policy ?? "ask"}
+                options={(["ask", "allow", "block"] as const).map(value => ({ value, label: t(`connections.attachmentStorage.${value}`) }))}
+                onChange={value => void attempt(() => api.setAttachmentStorage(storageApp, accountId, connectedAt, value)).then(updated => updated && applyConnection(updated))}
+                disabled={!linked || busy} />
+            </section>;
+          });
+        })()}
 
         <section data-consent-control={disclosureTrustControlId("connection")}>
           <SectionTitle hint={t("disclosure.sensitiveCheckHint")}>{t("disclosure.sensitiveCheck")}</SectionTitle>

@@ -4,13 +4,17 @@ import { AssistantMessage } from "@/features/chat/MessageView";
 import { ArtifactIcon } from "@/design/icons";
 import { ErrorBoundary } from "@/design/ErrorBoundary";
 import { Button, cn, IconButton, Spinner } from "@/design/ui";
+import { api } from "@/lib/api";
 import { type MessageKey, useT } from "@/lib/i18n";
 import { hasArtifactRenderer, PluginArtifactVoice, PluginComposerActions, PluginSidePanels } from "@/lib/pluginUi";
 import { useApp } from "@/lib/store";
-import { BarChart3, ChevronLeft, ChevronRight, CircleAlert, EyeOff, Keyboard, Maximize2, Mic, MicOff, Minimize2, Paperclip, Square, X } from "lucide-react";
+import { BarChart3, ChevronLeft, ChevronRight, CircleAlert, EyeOff, Keyboard, Maximize2, Mic, MicOff, Minimize2, Paperclip, Radio, Square, X } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router";
 import type { MicProblem } from "./capture";
+import { LiveDesktopConsentModal, LiveDesktopIndicatorBar } from "./LiveDesktopBar";
+import { useLiveDesktop } from "./useLiveDesktop";
 import { useVoiceSession } from "./useVoiceSession";
 import { VoiceApprovalCard, VoiceConnectCard, VoiceLinkCard } from "./VoiceCards";
 import { type Phase, VoiceOrb } from "./VoiceOrb";
@@ -54,6 +58,7 @@ function VoiceSession({
   onArtifactOverlayChange: (open: boolean) => void;
 }) {
   const t = useT();
+  const navigate = useNavigate();
   const s = useVoiceSession(voiceFor);
   const plugins = useApp(state => state.plugins);
   const picker = useRef<HTMLInputElement>(null);
@@ -67,6 +72,35 @@ function VoiceSession({
   const [detailsOpen, setDetailsOpen] = useState(replyDetails.autoOpen);
   const autoOpenDetails = replyDetails.autoOpen;
   const setMediaPlaying = s.setMediaPlaying;
+  const ensureLiveChatId = useCallback(async (): Promise<string | null> => {
+    if (s.chatId) return s.chatId;
+    const projectId = voiceFor.startsWith("new:") ? voiceFor.slice(4) : null;
+    const newOpts = useApp.getState().voiceNewChatOptions;
+    let created = await api.createChat(projectId);
+    if (newOpts?.model || newOpts?.thinkingEffort) {
+      // A failed local-only selection must never fall through to a cloud default.
+      created = await api.patchChat(created.id, {
+        ...(newOpts.model ? { model: newOpts.model } : {}),
+        ...(newOpts.thinkingEffort ? { thinkingEffort: newOpts.thinkingEffort } : {}),
+      });
+    }
+    const store = useApp.getState();
+    store.set({
+      chats: store.chats.some((c) => c.id === created.id) ? store.chats : [created, ...store.chats],
+      loaded: { ...store.loaded, [created.id]: true },
+      messages: { ...store.messages, [created.id]: store.messages[created.id] ?? [] },
+      voiceFor: created.id,
+      voiceNewChatOptions: undefined,
+    });
+    navigate(`/chat/${created.id}`);
+    return created.id;
+  }, [s.chatId, voiceFor, navigate]);
+  const live = useLiveDesktop(s.chatId, {
+    muted: s.muted || s.mediaPlaying || s.speaking,
+    hasStandardApproval: Boolean(s.approval),
+    ensureChatId: ensureLiveChatId,
+    onAudioOwnershipChange: s.onLiveAudioOwnershipChange,
+  });
 
   useEffect(() => {
     setDetailsOpen(autoOpenDetails);
@@ -80,10 +114,14 @@ function VoiceSession({
     setMediaPlaying(anyPlaying);
   }, [setMediaPlaying]);
 
-  const label = s.suspended && s.mic === "on" ? t("voice.tapToStart") : s.phase === "ready" && s.hasSpoken ? t("voice.yourTurn") : t(PHASE_KEY[s.phase]);
-  const line = s.phase === "speaking" || s.phase === "ready" || s.phase === "muted" || (s.engine?.provider === "none" && !s.transcribing)
+  const liveSpeaking = live.speaking && !s.speaking;
+  const livePaused = live.active && (live.session.phase === "paused" || live.session.paused || live.session.approvalPaused);
+  const orbPhase = livePaused ? "muted" : liveSpeaking ? "speaking" : s.phase;
+  const label = livePaused ? t("voice.liveDesktop.pausedBadge") : liveSpeaking ? t("voice.phase.speaking")
+    : s.suspended && s.mic === "on" ? t("voice.tapToStart") : s.phase === "ready" && s.hasSpoken ? t("voice.yourTurn") : t(PHASE_KEY[s.phase]);
+  const line = !live.active && (s.phase === "speaking" || s.phase === "ready" || s.phase === "muted" || (s.engine?.provider === "none" && !s.transcribing))
     ? s.caption : "";
-  const hint = s.phase === "thinking"
+  const hint = !liveSpeaking && s.phase === "thinking"
     ? s.bargeInHolding
       ? t("voice.bargeIn.holding")
       : s.step?.type === "activity"
@@ -95,15 +133,18 @@ function VoiceSession({
             : ""
     : "";
   const showBargeInToggle = Boolean(s.desktopRunning && s.ready && s.mic === "on" && !s.approval && !s.speaking);
-  const micProblem = s.mic !== "on" && s.mic !== "starting" ? MIC_HELP_KEYS[s.mic] : null;
+  const audioAvailable = live.active || (s.ready && s.mic === "on");
+  const micProblem = !live.active && s.mic !== "on" && s.mic !== "starting" ? MIC_HELP_KEYS[s.mic] : null;
 
   // Pending approvals, connect prompts, and sign-in links always take priority over visuals and artifact overlays.
   const hasPriorityCard = Boolean(s.approval || s.connect || s.link);
-  const showFullReply = Boolean(s.lastAssistant && !hasPriorityCard && s.ready && replyDetails.show);
+  const showComposerActions = !live.active && s.ready && !hasPriorityCard;
+  const fallbackReason = live.active ? null : s.localFallbackReason ?? s.engine?.fallbackReason ?? null;
+  const showFullReply = Boolean(s.lastAssistant && !hasPriorityCard && (live.active || s.ready) && replyDetails.show);
   const showCaption = Boolean(line) && !(showFullReply && detailsOpen && s.phase !== "speaking");
   const showArtifactOverlay = hasOpenArtifact && !hasPriorityCard;
-  const showVisualStage = Boolean(s.ready && !micProblem && s.mic === "on" && !hasPriorityCard && s.activeVisual && !s.visualHidden);
-  const canRestoreVisual = Boolean(s.ready && !micProblem && s.mic === "on" && !hasPriorityCard && s.visuals.length > 0 && s.visualHidden);
+  const showVisualStage = Boolean(audioAvailable && !hasPriorityCard && s.activeVisual && !s.visualHidden);
+  const canRestoreVisual = Boolean(audioAvailable && !hasPriorityCard && s.visuals.length > 0 && s.visualHidden);
   const stageMode: StageMode = showVisualStage && s.visualExpanded ? "expanded" : s.approval || showVisualStage || showArtifactOverlay ? "stage" : "none";
 
   useEffect(() => {
@@ -118,11 +159,29 @@ function VoiceSession({
     onArtifactOverlayChange(showArtifactOverlay);
   }, [showArtifactOverlay, onArtifactOverlayChange]);
 
-  const orbPress = s.suspended ? s.resumeAudio : s.phase === "speaking" ? s.interrupt : undefined;
-  const orbPressLabel = s.suspended ? t("voice.startVoice") : t("voice.stopSpeaking");
+  const orbPress = liveSpeaking ? live.interrupt : s.suspended ? s.resumeAudio : s.phase === "speaking" ? s.interrupt : undefined;
+  const orbPressLabel = liveSpeaking && s.muted ? t("voice.interruptHint")
+    : !liveSpeaking && s.suspended ? t("voice.startVoice") : t("voice.stopSpeaking");
+  const interruptLive = live.interrupt;
+  useEffect(() => {
+    if (!liveSpeaking || hasPriorityCard || showArtifactOverlay || live.consentOpen || s.mediaPlaying) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.code !== "Space" || event.defaultPrevented || event.repeat || event.isComposing ||
+          event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      // Leave Space to focused controls, editors, other panels and any nested dialogs.
+      const target = event.target === window ? document.activeElement : event.target;
+      const sheet = contentRef.current?.closest('[role="dialog"]');
+      if (!sheet || (target !== sheet && target !== document.body && target !== contentRef.current)) return;
+      event.preventDefault();
+      interruptLive();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [liveSpeaking, hasPriorityCard, showArtifactOverlay, live.consentOpen, s.mediaPlaying, interruptLive]);
 
   function approvalStatus() {
     if (s.decisionBusy) return t("voice.approval.submitting");
+    if (live.active) return t("voice.liveDesktop.localApprovalNote");
     if (s.suspended && s.mic === "on") return <Button onClick={s.resumeAudio}>{t("voice.tapToStart")}</Button>;
     if (micProblem) return <>{t(micProblem.title)} <Button onClick={s.retryMic}>{t("common.tryAgain")}</Button></>;
     if (s.muted) return t("voice.phase.muted");
@@ -157,7 +216,7 @@ function VoiceSession({
       <header className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 py-1 pr-2 pl-4 sm:pl-5">
         <div className="flex min-w-0 items-center gap-2">
           <Dialog.Title className="text-sm font-medium text-ink-2">{t("voice.title")}</Dialog.Title>
-          {(s.engine?.provider === "elevenlabs" || s.localFallbackReason || s.engine?.fallbackReason) && (() => {
+          {!live.active && (s.engine?.provider === "elevenlabs" || s.localFallbackReason || s.engine?.fallbackReason) && (() => {
             const activeFallback = s.localFallbackReason ?? s.engine?.fallbackReason ?? null;
             const badgeLabel = activeFallback === "privacy"
               ? t("voice.localPrivacyBadge")
@@ -177,6 +236,16 @@ function VoiceSession({
               </span>
             );
           })()}
+          {live.available && !live.active && !s.approval && (
+            <button
+              type="button"
+              onClick={() => void live.openConsentDialog()}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-warn-line bg-warn-soft/70 px-3 text-xs font-semibold text-ink transition-colors hover:brightness-95"
+            >
+              <Radio className="size-3.5 text-warn" aria-hidden />
+              <span>{t("voice.liveDesktop.launchButton")}</span>
+            </button>
+          )}
           {canRestoreVisual && (
             <button
               type="button"
@@ -189,7 +258,7 @@ function VoiceSession({
           )}
         </div>
         <div className="flex flex-wrap items-center justify-end gap-1">
-          {!s.approval && (
+          {!live.active && !s.approval && (
             <select aria-label={t("voice.inputLanguage")} title={t("voice.inputLanguage")} value={s.speechLanguage}
               onChange={e => s.chooseSpeechLanguage(e.target.value)} className="h-10 max-w-28 rounded-lg border border-line bg-surface px-1 text-xs text-ink">
               <option value="default">{t("voice.inputDefault")}</option>
@@ -199,7 +268,7 @@ function VoiceSession({
               ))}
             </select>
           )}
-          {s.ready && s.engine && s.compatibleVoices.length > 1 && (
+          {!live.active && s.ready && s.engine && s.compatibleVoices.length > 1 && (
             <select
               value={s.voice || s.compatibleVoices[0]?.id || ""}
               onChange={(e) => s.chooseVoice(e.target.value)}
@@ -221,6 +290,26 @@ function VoiceSession({
         </div>
       </header>
 
+      {live.active && (
+        <LiveDesktopIndicatorBar
+          session={live.session}
+          audioStalled={live.audioStalled}
+          busy={live.busy}
+          error={live.consentOpen ? null : live.error}
+          userTranscript={live.userTranscript}
+          assistantTranscript={live.assistantTranscript}
+          onPause={() => void live.pauseLive()}
+          onResume={() => void live.resumeLive()}
+          onStop={() => void live.stopLive()}
+        />
+      )}
+
+      {!live.active && !live.consentOpen && live.error && (
+        <p role="alert" className="mx-3 mb-2 max-h-20 overflow-y-auto rounded-xl bg-warn-soft px-3 py-2 text-xs text-bad [overflow-wrap:anywhere]">
+          {live.error}
+        </p>
+      )}
+
       {s.approval && s.prompt ? (
         <VoiceApprovalCard
           key={s.approval.id}
@@ -238,11 +327,11 @@ function VoiceSession({
             {s.connect && s.chatId ? <VoiceConnectCard connect={s.connect} chatId={s.chatId} /> : s.link && <VoiceLinkCard link={s.link} onDismiss={s.link.otherApp ? s.dismissLink : undefined} />}
           </div>
         </div>
-      ) : !s.ready ? (
+      ) : !s.ready && !live.active ? (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6">
           <VoiceSetup engine={s.engine} note={s.engineNote} onDownload={() => void s.prepare()} onRetry={() => void s.refresh()} />
         </div>
-      ) : micProblem ? (
+      ) : micProblem && !liveSpeaking ? (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 text-center">
           <span className="grid size-16 place-items-center rounded-full bg-warn-soft text-warn" aria-hidden>
             <MicOff className="size-7" />
@@ -258,7 +347,7 @@ function VoiceSession({
           {/* Compact top voice bar (folded into the visual header when expanded to maximize chart area) */}
           {!s.visualExpanded && (
             <div className="mb-2.5 flex shrink-0 items-center gap-3 rounded-2xl border border-line bg-sunken/70 px-3 py-2">
-              <VoiceOrb phase={s.phase} level={s.level} onPress={orbPress} pressLabel={orbPressLabel} compact />
+              <VoiceOrb phase={orbPhase} level={s.level} onPress={orbPress} pressLabel={orbPressLabel} compact />
               <div className="min-w-0 flex-1" aria-live="polite">
                 <div className="flex items-center gap-2">
                   <span className="truncate text-sm font-semibold text-ink" role="status">
@@ -268,13 +357,13 @@ function VoiceSession({
                 </div>
                 {showCaption ? (
                   <p className="line-clamp-2 text-xs leading-snug text-ink-2 sm:text-[0.8125rem]">{line}</p>
-                ) : !line && s.phase === "speaking" ? (
+                ) : !line && orbPhase === "speaking" ? (
                   <p className="truncate text-xs text-ink-3">{t("voice.interruptHint")}</p>
                 ) : !line && !showFullReply && s.phase === "ready" && !s.suspended ? (
                   <p className="truncate text-xs text-ink-3">{t("voice.startTalkingHint")}</p>
                 ) : null}
                 <VoiceFallbackNotice
-                  reason={s.localFallbackReason ?? s.engine?.fallbackReason ?? null}
+                  reason={fallbackReason}
                   trusting={s.trustingElevenLabs}
                   onTrust={() => void s.trustElevenLabs()}
                   compact
@@ -290,7 +379,7 @@ function VoiceSession({
           >
             <header className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2 sm:px-4">
               {s.visualExpanded ? (
-                <VoiceOrb phase={s.phase} level={s.level} onPress={orbPress} pressLabel={orbPressLabel} compact />
+                <VoiceOrb phase={orbPhase} level={s.level} onPress={orbPress} pressLabel={orbPressLabel} compact />
               ) : (
                 <ArtifactIcon kind={s.activeVisual.kind} size="xs" />
               )}
@@ -298,7 +387,7 @@ function VoiceSession({
                 <h3 className="truncate text-sm font-semibold text-ink">{s.activeVisual.title}</h3>
                 {s.visualExpanded && (
                   <p className="truncate text-xs text-ink-3" aria-live="polite">
-                    {line || hint || label}
+                    {liveSpeaking ? t("voice.interruptHint") : line || hint || label}
                   </p>
                 )}
               </div>
@@ -363,19 +452,19 @@ function VoiceSession({
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto overscroll-contain px-6">
-          <div className="flex flex-1 flex-col items-center justify-center">
-            {s.mic === "starting" ? (
+          <div className={cn("flex flex-1 flex-col items-center justify-center", live.active && !liveSpeaking && "[@media(max-height:30rem)]:hidden")}>
+            {s.mic === "starting" && !live.active && !live.consentOpen ? (
               <div className="flex flex-col items-center text-ink-3" role="status">
                 <Spinner className="size-6" />
                 <p className="mt-3 text-sm">{t("voice.waitingMic")}</p>
               </div>
             ) : (
               <>
-                <VoiceOrb phase={s.phase} level={s.level} onPress={orbPress} pressLabel={orbPressLabel} />
+                <VoiceOrb phase={orbPhase} level={s.level} onPress={orbPress} pressLabel={orbPressLabel} />
                 <p className="mt-4 font-display text-2xl text-ink" role="status" aria-live="polite">
                   {label}
                 </p>
-                {s.phase === "speaking" && <p className="mt-1 text-[0.8125rem] text-ink-3">{t("voice.interruptHint")}</p>}
+                {orbPhase === "speaking" && <p className="mt-1 text-[0.8125rem] text-ink-3">{t("voice.interruptHint")}</p>}
                 {showBargeInToggle && (
                   <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
                     {!s.bargeInMuted && !s.muted && (
@@ -408,9 +497,9 @@ function VoiceSession({
             {showCaption && <p className={cn("max-w-sm text-[1.0625rem] leading-relaxed", s.phase === "speaking" ? "text-ink" : "text-ink-2")}>{line}</p>}
             {hint && <p className="mt-1.5 max-w-sm text-sm text-ink-3">{hint}</p>}
 
-            {s.phase === "ready" && !line && !showFullReply && s.mic === "on" && !s.suspended && <p className="max-w-xs text-[0.9375rem] text-ink-3">{t("voice.startTalkingHint")}</p>}
+            {orbPhase === "ready" && !line && !showFullReply && s.mic === "on" && !s.suspended && <p className="max-w-xs text-[0.9375rem] text-ink-3">{t("voice.startTalkingHint")}</p>}
             <VoiceFallbackNotice
-              reason={s.localFallbackReason ?? s.engine?.fallbackReason ?? null}
+              reason={fallbackReason}
               trusting={s.trustingElevenLabs}
               onTrust={() => void s.trustElevenLabs()}
             />
@@ -435,13 +524,17 @@ function VoiceSession({
           <AssistantMessage message={s.lastAssistant} />
         </details>
       )}
-      <footer className={cn("shrink-0 px-6", s.approval ? "py-2" : showVisualStage ? "pt-3 pb-3.5" : "pt-4 pb-5")}>
-        {s.failedMessage && !hasPriorityCard && (
+      <footer className={cn(
+        "shrink-0",
+        live.active ? "px-3 py-2 sm:px-6" : "px-6",
+        !live.active && (s.approval ? "py-2" : showVisualStage ? "pt-3 pb-3.5" : "pt-4 pb-5"),
+      )}>
+        {!live.active && s.failedMessage && !hasPriorityCard && (
           <div className="mb-2 flex flex-wrap items-center justify-center gap-2 text-sm" role="alert">
             {t("voice.sendError")} <Button onClick={() => void s.retrySend()}>{t("common.tryAgain")}</Button>
           </div>
         )}
-        {s.files.length > 0 && !hasPriorityCard && (
+        {!live.active && s.files.length > 0 && !hasPriorityCard && (
           <ul aria-label={t("chat.attachedFiles")} className="mx-auto mb-2 max-h-16 max-w-md overflow-y-auto px-1 text-sm">
             {s.files.map((file, index) => <li key={index} className="flex items-center gap-1">
               <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{file.name}</span>
@@ -452,10 +545,10 @@ function VoiceSession({
           </ul>
         )}
         <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-4">
-          <div className={s.ready && !hasPriorityCard ? "contents" : "hidden"} inert={!s.ready || hasPriorityCard}>
+          <div className={showComposerActions ? "contents" : "hidden"} inert={!showComposerActions}>
             <PluginComposerActions draftKey={voiceFor} enabledPluginIds={new Set(plugins.filter(p => p.state === "ready").map(p => p.id))} />
           </div>
-          {s.ready && !hasPriorityCard && (
+          {showComposerActions && (
             <>
               <input type="file" ref={picker} hidden multiple onChange={event => {
                 const selected = Array.from(event.currentTarget.files ?? []);
@@ -477,16 +570,16 @@ function VoiceSession({
           ) : (
             <button
               type="button"
-              aria-label={s.muted ? t("voice.unmuteMic") : t("voice.muteMic")}
+              aria-label={livePaused ? t("voice.phase.muted") : s.muted ? t("voice.unmuteMic") : t("voice.muteMic")}
               aria-pressed={s.muted}
-              disabled={!s.ready || s.mic !== "on"}
+              disabled={!audioAvailable || livePaused}
               onClick={() => s.setMuted((m) => !m)}
               className={cn(
                 "grid size-16 place-items-center rounded-full shadow-float transition-colors disabled:opacity-40",
-                s.muted ? "bg-sunken text-ink-2" : "bg-accent text-accent-ink",
+                livePaused || s.muted ? "bg-sunken text-ink-2" : "bg-accent text-accent-ink",
               )}
             >
-              {s.muted ? <MicOff className="size-6" /> : <Mic className="size-6" />}
+              {livePaused || s.muted ? <MicOff className="size-6" /> : <Mic className="size-6" />}
             </button>
           )}
           <button type="button" aria-label={t("voice.endVoice")} onClick={onClose} className={SIDE_BUTTON}>
@@ -494,7 +587,7 @@ function VoiceSession({
           </button>
         </div>
         <p id="voice-note" className={cn("mt-3 text-center text-xs leading-relaxed text-ink-3", s.approval ? "sr-only" : showVisualStage && "sr-only sm:not-sr-only")}>
-          {t("voice.footerNote")}
+          {live.active ? t("voice.liveDesktop.footer") : t("voice.footerNote")}
         </p>
       </footer>
       {showArtifactOverlay && <ArtifactPanel overlay />}
@@ -502,6 +595,17 @@ function VoiceSession({
         <PluginSidePanels
           enabledPluginIds={new Set(plugins.filter((p) => p.state === "ready").map((p) => p.id))}
           overlay
+        />
+      )}
+      {live.consentOpen && (
+        <LiveDesktopConsentModal
+          apps={live.apps}
+          loadingApps={live.loadingApps}
+          busy={live.busy}
+          error={live.error}
+          permissionWarning={live.permissionWarning}
+          onCancel={live.closeConsentDialog}
+          onConfirm={live.startLive}
         />
       )}
     </div>

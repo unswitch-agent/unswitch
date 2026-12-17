@@ -1,0 +1,50 @@
+// Drives the real launcher bridge over stdin/stdout. Compiled with the launcher sources in Windows tests.
+using System;
+using System.Reflection;
+
+public static class BridgeHarness
+{
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        if (args.Length == 1 && args[0] == "--check-recovery")
+        {
+            WindowsRecoveryChecks.Run();
+            return 0;
+        }
+        if (args.Length < 2) return 2;
+        // Without a byte order mark: .NET would also send it to every program the launcher starts, ahead of the text to type.
+        Console.InputEncoding = new System.Text.UTF8Encoding(false);
+        Console.OutputEncoding = System.Text.Encoding.UTF8;
+        string secret = args[0];
+        string appData = args[1];
+        Type handlerType = typeof(UnswitchLauncher.Program).GetNestedType("WinHostBridgeHandler", BindingFlags.NonPublic);
+        if (handlerType == null) return 3;
+        object outLock = new object();
+        Action<string> writeLine = delegate(string line)
+        {
+            lock (outLock)
+            {
+                Console.Out.WriteLine(line);
+                Console.Out.Flush();
+            }
+        };
+        Action<string> log = delegate(string msg)
+        {
+            Console.Error.WriteLine(msg);
+        };
+        using (IDisposable handler = (IDisposable)Activator.CreateInstance(handlerType, new object[] { secret, appData, writeLine, log }))
+        {
+            MethodInfo handleLine = handlerType.GetMethod("HandleLine", BindingFlags.Public | BindingFlags.Instance);
+            FieldInfo prefixField = handlerType.GetField("FramePrefix", BindingFlags.Public | BindingFlags.Static);
+            string prefix = (string)prefixField.GetValue(null);
+            string line;
+            while ((line = Console.In.ReadLine()) != null)
+            {
+                if (!line.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                handleLine.Invoke(handler, new object[] { line.Substring(prefix.Length) });
+            }
+        }
+        return 0;
+    }
+}

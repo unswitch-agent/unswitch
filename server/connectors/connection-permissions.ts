@@ -2,8 +2,15 @@ import { savePermissions, type UserState } from "../store/db.ts";
 import type { AppId, ConnectedAccount, Connection, ConnectionState } from "../../shared/types.ts";
 import { liveAttachmentStorage, sameStorage } from "../../shared/attachment-storage.ts";
 import { liveAccountReadGrants, sameAccountRead, sameStandingGrant } from "../../shared/standing-grants.ts";
-import { invalidatePendingSends } from "../security/permission-revision.ts";
+import { invalidatePendingSends, permissionRevision } from "../security/permission-revision.ts";
 import { commitPermission } from "../store/permission-commit.ts";
+
+/** Bind live and scheduled reviews to the same policy and account enrollments. */
+export function connectionPolicyBinding(c: Connection) {
+  return [c.app, permissionRevision(c), c.state, c.userDisabled, c.access, c.disconnected, c.uninstalled,
+    c.standing, c.attachmentStorage, c.disclosurePolicy, c.readPolicy, c.readPolicyRevision, c.accountReadGrants,
+    c.accounts?.map(a => [a.id, a.composioId, a.connectedAt, a.readRevision, a.status, a.alias, a.label])];
+}
 
 export function connectionIsOff(conn: Connection): boolean {
   return Boolean(conn.userDisabled || conn.uninstalled || conn.disconnected || conn.state === "disabled");

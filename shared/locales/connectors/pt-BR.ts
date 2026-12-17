@@ -146,6 +146,10 @@ export const ptBR = {
   "connector.read.blocked": "Os downloads temporários estão bloqueados para esta conta.",
   "connector.read.chatScope": "Leituras desta conta durante esta conversa.",
   "connector.read.downloadBlocked": "Download temporário bloqueado. Confira a conta em Conexões.",
+  "connector.read.downloadFiles": {
+    one: "Baixar {count} arquivo de {app}?",
+    other: "Baixar {count} arquivos de {app}?",
+  },
   "connector.read.file": "Arquivo",
   "connector.read.files": {
     one: "Ler {count} arquivo de {app}?",
@@ -156,6 +160,7 @@ export const ptBR = {
   "connector.read.permission": "Permissão",
   "connector.read.scopeNotConfirmed": "Somente esta solicitação. O escopo da conta não pôde ser confirmado.",
   "connector.read.staged": "O Composio armazena estes arquivos no Cloudflare R2 por 24 horas. A leitura local não salva cópias em Arquivos.",
+  "connector.read.stagedDownload": "O Composio armazena este arquivo no Cloudflare R2 por 24 horas. O Unswitch salva uma cópia criptografada nos Arquivos desta conversa.",
   "connector.read.storage": "Armazenamento",
   "connector.read.temporaryCopy": "Cópia temporária",
 
@@ -179,7 +184,7 @@ export const ptBR = {
   "connector.refusal.slackMedia": "Os blocos ou anexos do Slack incluem uma URL remota de imagem ou mídia, então o provedor pode buscar conteúdo externo depois da revisão. Remova a URL de mídia remota e tente novamente, ou conclua no aplicativo do provedor.",
   "connector.refusal.slackPreviews": "As pré-visualizações de links ou mídia do Slack estão ativadas, então o provedor pode buscar conteúdo externo depois da revisão. Tente novamente com unfurl_links: false e unfurl_media: false (ou omita esses campos), ou conclua no aplicativo do provedor.",
   "connector.refusal.slackStringified": "O Slack não aceita blocks ou attachments em string porque o provedor pode buscar conteúdo externo em URLs incorporadas depois da revisão. Envie texto simples ou blocos estruturados sem URLs de imagem remotas e tente novamente, ou conclua no aplicativo do provedor.",
-  "connector.refusal.useAttachments": "Use a ferramenta de anexos da conversa para enviar um arquivo ao Gmail ou OneDrive, ou revise o arquivo no aplicativo do provedor.",
+  "connector.refusal.useAttachments": "Use a ferramenta de anexos da conversa para Gmail, Google Drive ou OneDrive, ou revise no aplicativo do provedor.",
   "connector.refusal.useTool": "Use {tool} com os arquivos listados pela conta. Não use links externos.",
 
   "connector.review.account": "Conta",

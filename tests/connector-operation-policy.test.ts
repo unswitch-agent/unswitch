@@ -984,6 +984,7 @@ it("honors calendar publication permission only for status events with automatic
 
 it("refuses generic file delivery before any read, grant or member of a mixed batch", async () => {
   for (const [app, slug, read] of [["onedrive", "ONE_DRIVE_ONEDRIVE_UPLOAD_FILE", "ONE_DRIVE_GET_ROOT"],
+    ["google-drive", "GOOGLEDRIVE_UPLOAD_FILE", "GOOGLEDRIVE_LIST_FILES"],
     ["gmail", "GMAIL_SEND_EMAIL", "GMAIL_GET_PROFILE"], ["outlook", "OUTLOOK_SEND_EMAIL", "OUTLOOK_LIST_MESSAGES"]] as const) {
     const { conn, delivered, session, step } = hostedFixture(app);
     conn.readPolicy = "chat";
@@ -993,7 +994,9 @@ it("refuses generic file delivery before any read, grant or member of a mixed ba
       const run = session(scheduled);
       try {
         const file = { name: "notes.txt", mimetype: "text/plain", s3key: "fixture/uploaded" };
-        const fields = app === "onedrive" ? { file, conflict_behavior: "replace" } : { attachment: file };
+        const fields = app === "onedrive" ? { file, conflict_behavior: "replace" }
+          : app === "google-drive" ? { file_to_upload: file, folder_to_upload_to: "folder-team" }
+          : { attachment: file };
         const out = await run.callTool("file", batch, { tools: [step(read, {}), step(slug, fields)] }, AbortSignal.timeout(1500));
         assert.ok(out.isError);
         assert.deepEqual(cards(run), []);
@@ -1407,6 +1410,7 @@ it("requires effect-changing examples for advertised audience and parent control
     GOOGLECALENDAR_CREATE_EVENT: { visibility: [["private", "write"], ["default", "write"], ["public", "share"], ["future", "handoff"]] },
     GOOGLECALENDAR_PATCH_EVENT: { visibility: [["public", "handoff"], ["private", "handoff"]] },
     GOOGLEDRIVE_CREATE_PERMISSION: { allow_file_discovery: [[true, "share"], [false, "share"]] },
+    GOOGLEDRIVE_UPLOAD_FILE: { folder_to_upload_to: [["folder-personal", "handoff"], ["folder-team", "handoff"]] },
     OUTLOOK_MOVE_MESSAGE: { destination_id: [["inbox", "handoff"], ["archive", "handoff"], ["DeletedItems", "handoff"], ["other", "handoff"]] },
     GOOGLESHEETS_CREATE_GOOGLE_SHEET1: { folder_id: [["personal", "handoff"], ["team", "handoff"]],
       folder_name: [["Personal", "handoff"], ["Team", "handoff"]] },
@@ -1415,7 +1419,7 @@ it("requires effect-changing examples for advertised audience and parent control
     ONE_DRIVE_UPDATE_DRIVE_ITEM_METADATA: { parent_reference_id: [["personal", "handoff"], ["team", "handoff"]],
       parent_reference_drive_id: [["own", "handoff"], ["shared", "handoff"]] },
   };
-  const audienceOrParent = /^(?:visibility|audience|public|ispublic|sharing(scope|type)|allowfilediscovery|folder(?:id|name)?|destination(?:id|folder)?|(?:new)?parent(?:reference)?(?:drive)?id|parentreference)$/;
+  const audienceOrParent = /^(?:visibility|audience|public|ispublic|sharing(scope|type)|allowfilediscovery|folder(?:id|name|touploadto)?|destination(?:id|folder)?|(?:new)?parent(?:reference)?(?:drive)?id|parentreference)$/;
   for (const [slug, params] of Object.entries(hostedParameterContracts)) {
     if (!Object.values(actions).some(group => Object.values(group).flat().includes(slug))) continue;
     const fields = Object.values(params).join(" ").split(" ").filter(f => audienceOrParent.test(f.replaceAll("_", "").toLowerCase()));

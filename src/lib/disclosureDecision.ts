@@ -17,7 +17,7 @@ export async function sendApproval(chatId: string, part: ApprovalPart, body: Omi
   if (part.app !== "browser") return api.decide(chatId, request);
 
   const pending = () => useApp.getState().messages[chatId]?.some(m =>
-    m.parts?.some(p => p.type === "approval" && p.id === part.id && p.status === "pending"));
+    m.parts?.some(p => (p.type === "approval" || p.type === "live-review") && p.id === part.id && p.status === "pending"));
   const refresh = () => useApp.getState().loadChat(chatId, AbortSignal.timeout(6_000));
   const timeout = AbortSignal.timeout(12_000);
   const response = await api.decide(chatId, request, timeout).catch(error => {

@@ -49,7 +49,10 @@ it("focuses and freshly verifies a recorded window before keyboard input", async
   const press = tools.find(t => t.name === "desktop_press")!, wait = tools.find(t => t.name === "desktop_wait")!;
   const list = () => sessions.listWindows(ctx.chatId, { policy: { extraBlocked: [], ownPorts: [] }, record: true });
   const args = { window_id: "w1", keys: "tab" };
+  const hostPlatform = process.env.UNSWITCH_HOST_PLATFORM;
   try {
+    // On a Mac, a window of the same app that shows Unswitch blocks key presses.
+    process.env.UNSWITCH_HOST_PLATFORM = "darwin";
     await list();
     await press.run(args, ctx);
     const keyOps = commands
@@ -71,6 +74,8 @@ it("focuses and freshly verifies a recorded window before keyboard input", async
       assert.equal(tool.review!({ window_id: "w1", surface: "menu-bar-extras" }, ctx).outcome, "refuse");
     }
   } finally {
+    if (hostPlatform === undefined) delete process.env.UNSWITCH_HOST_PLATFORM;
+    else process.env.UNSWITCH_HOST_PLATFORM = hostPlatform;
     await sessions.endRun(ctx.chatId);
     setHostCapabilities({
       desktop: { enabled: false, readOnly: false, physical: false, blocked: [] },

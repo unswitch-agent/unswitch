@@ -6,7 +6,7 @@
   "does": [
     "Executa o Chromium com sandbox Linux próprio dentro de uma VM Gondolin descartável e somente leitura.",
     "Transmite a tela ao vivo no computador e no celular com Assumir controle, pausa por ausência e Parar imediato.",
-    "Permite aprovar ações comuns por sessão e autorizar uma página aprovada a carregar recursos de outros sites.",
+    "Aprove ações comuns por sessão ou salve a permissão para um site. Autorize recursos de terceiros separadamente.",
     "Aplica as proteções dos conectores e os bloqueios das Políticas da Web a cada solicitação.",
     "Anexe arquivos com aprovação e preencha logins salvos ao assumir o controle."
   ],

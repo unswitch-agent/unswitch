@@ -8,6 +8,10 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { messagePlainText } from "../../shared/chat.ts";
 import { message } from "../../shared/messages.ts";
 import { buildVoiceRedirectPrompt, summarizeCompletedDesktopSteps } from "../../shared/voice-barge-in.ts";
+import { liveChatProblem, liveChatReserved } from "../desktop/live-eligibility.ts";
+import { LIVE_DELEGATE_MODEL } from "../desktop/live-models.ts";
+import type { LivePromptListener } from "../desktop/live-agent-bridge.ts";
+import { wrapUntrusted } from "../security/untrusted-text.ts";
 import { setVoiceDesktopHold } from "../desktop/voice-hold.ts";
 import { liveTodayScope } from "../today/store.ts";
 import type { Attachment, Chat, ChatMessage, DecisionBody, SendMessageBody, SourceId } from "../../shared/types.ts";
@@ -278,6 +282,7 @@ export function stopAllRuns(userId: string): number {
 }
 
 export type StartResult = { ok: true } | { ok: false; status: number; error: string };
+const LIVE_CHAT_BUSY = { ok: false, status: 409, error: "Stop Live Desktop before continuing this chat." } as const;
 
 export type RedirectResult =
   | { ok: true; mode: "steered" | "restarted" | "sent"; completedSteps: string[] }
@@ -297,6 +302,7 @@ export async function redirectRun(
   opts: { viaVoice?: boolean } = {},
 ): Promise<RedirectResult> {
   if (isResetting()) return { ok: false, status: 409, error: "Reset is in progress. Try again when it finishes." };
+  if (liveChatReserved(chatId)) return LIVE_CHAT_BUSY;
   const state = user(userId);
   const chat = findChat(state, chatId);
   if (!chat) return { ok: false, status: 404, error: "That chat no longer exists." };
@@ -311,6 +317,7 @@ export async function redirectRun(
 
   // Release any active voice hold and immediately cancel any in-flight desktop action/drag.
   await setVoiceDesktopHold(chatId, false, { cancelActive: true });
+  if (liveChatReserved(chatId)) return LIVE_CHAT_BUSY;
 
   if (active?.steer) {
     const list = (state.messages[chatId] ??= []);
@@ -361,6 +368,7 @@ export function sendMessage(
   opts: RunSessionOptions = {},
 ): StartResult {
   if (isResetting()) return { ok: false, status: 409, error: "Reset is in progress. Try again when it finishes." };
+  if (liveChatReserved(chatId)) return LIVE_CHAT_BUSY;
   const state = user(userId);
   const chat = findChat(state, chatId);
   if (!chat) return { ok: false, status: 404, error: "That chat no longer exists." };
@@ -445,12 +453,16 @@ function assistantHasToolCall(msg: AgentMessage | undefined): boolean {
 
 export function retry(userId: string, chatId: string): StartResult {
   if (isResetting()) return { ok: false, status: 409, error: "Reset is in progress." };
+  if (liveChatReserved(chatId)) return LIVE_CHAT_BUSY;
   const state = user(userId);
   const chat = findChat(state, chatId);
   if (!chat) return { ok: false, status: 404, error: "That chat no longer exists." };
   if (chat.todayRunId) return { ok: false, status: 409, error: message(state.settings.locale, "today.review") };
   if (runs.has(chatId)) return { ok: false, status: 409, error: "This chat is already working." };
   const list = state.messages[chatId] ?? [];
+  if (list.at(-1)?.liveDelegation || list.at(-1)?.liveDesktop) {
+    return { ok: false, status: 409, error: "Start a new Live Desktop request to retry this task." };
+  }
   const lastUser = [...list].reverse().find((m) => m.role === "user");
   if (!lastUser) return { ok: false, status: 400, error: "There is nothing to retry." };
   try {
@@ -521,10 +533,10 @@ async function execute(
   mode: TurnRequest,
   opts: RunSessionOptions = {},
   pendingAttachments?: Attachment[],
-): Promise<void> {
+): Promise<ChatMessage> {
   const state = user(userId);
   const chatId = chat.id;
-  let ref: ModelRef | null | undefined = effectiveChatModel(state, chat);
+  let ref: ModelRef | null | undefined = opts.liveDelegation ? LIVE_DELEGATE_MODEL : effectiveChatModel(state, chat);
   const info = ref ? modelInfoFor(ref) : { provider: "none", id: "none", name: "No model" };
   const session = new RunSession(userId, chat, info, [], { ...opts, requestText: mode.request });
   let resolveDone = () => {};
@@ -556,17 +568,23 @@ async function execute(
     }
     ref ??= await raceWithStop(session, firstConnectedModel());
     if (ref) Object.assign(info, modelInfoFor(ref));
+    if (!session.liveDelegation && mode.images?.length) {
+      session.recordPromptSource("desktop", true);
+    }
     if (session.stopped) throw new Error("Stopped.");
     if (!session.externalChat && !chat.todayRunId) workspace = await raceWithStop(session, codeSession(session)).catch(() => undefined);
     if (session.stopped) throw new Error("Stopped.");
     session.setPhase("loading-tools");
     const refreshTools = async () => {
-      const next = await toolsFor(userId, chat, { unattended: session.unattended });
+      const next = await toolsFor(userId, session.liveDelegation ? { ...chat, memoryPaused: true } : chat, { unattended: session.unattended });
       if (workspace && (!session.scheduled || canScheduleTool(state, workspace.tool))) next.push(workspace.tool);
       session.specs.clear();
       for (const spec of next) {
-        // A message from outside the app must not drive the host desktop.
-        if (session.externalChat && (spec.app === "desktop" || (spec.pluginId && getPlugin(spec.pluginId)?.manifest.desktopModelGrant))) continue;
+        if ((session.externalChat || session.liveDelegation) &&
+            (spec.app === "desktop" || (spec.pluginId && getPlugin(spec.pluginId)?.manifest.desktopModelGrant))) continue;
+        // A handoff is a single task. It cannot read old conversations, write memories or schedule future work.
+        if (session.liveDelegation && (spec.scheduledConnector === "memory" || spec.name.startsWith("schedules_") ||
+            spec.name === "search_tool_output" || spec.name === "read_chat_file")) continue;
         session.specs.set(spec.name, spec);
       }
     };
@@ -574,14 +592,14 @@ async function execute(
     if (session.stopped) throw new Error("Stopped.");
     const adapter = ref ? getModelProvider(ref.provider) : undefined;
     if (!ref || !adapter) {
-      if (attachmentsPrepared) rememberRequest(state, chatId, mode);
+      if (!session.liveDelegation && attachmentsPrepared) rememberRequest(state, chatId, mode);
       noModel = true;
     } else {
       providerName = adapter.displayName;
       session.setPhase("waiting-for-model", info.name);
       enteredTurn = true;
       const result = await adapter.runTurn(
-        { session, setSteer: (fn) => (run.steer = session.externalChat ? undefined : fn), refreshTools },
+        { session, setSteer: (fn) => (run.steer = session.externalChat || session.liveDelegation ? undefined : fn), refreshTools },
         mode,
         ref.id,
       );
@@ -605,7 +623,7 @@ async function execute(
   }
 
   const answered = session.spokenText();
-  if (!enteredTurn && !noModel && attachmentsPrepared && (session.stopped || signIn || failure)) {
+  if (!session.liveDelegation && !enteredTurn && !noModel && attachmentsPrepared && (session.stopped || signIn || failure)) {
     rememberRequest(state, chatId, mode);
   }
   if (session.stopped) {
@@ -643,7 +661,7 @@ async function execute(
   } else if (ref) {
     session.finish("done");
     notifyRunCompleted({ userId, chatId, status: "done" });
-    if (session.scheduled || session.externalChat) return;
+    if (session.scheduled || session.externalChat || session.liveDelegation) return session.current;
     void reviewExchange(
       userId,
       chat,
@@ -657,5 +675,39 @@ async function execute(
         for (const suggestion of review.suggested) session.noteSuggested(suggestion);
       })
       .catch((err) => console.warn("[memory] note-taking skipped:", scrubLogMessage(err)));
+  }
+  return session.current;
+}
+
+/** Run exactly one model-authored proposal. Its screenshot and task prompt never enter user history. */
+export async function runDelegatedLiveTurn(opts: {
+  userId: string;
+  chatId: string;
+  task: string;
+  screen?: { jpegBase64: string; app: string; windowTitle: string };
+  onPromptWaiting: LivePromptListener;
+  signal: AbortSignal;
+}): Promise<{ ok: boolean; answer: string }> {
+  const state = user(opts.userId);
+  const chat = findChat(state, opts.chatId);
+  const task = opts.task.trim();
+  if (!chat || isResetting() || liveChatProblem(opts.chatId) || !task || runs.has(opts.chatId) || opts.signal.aborted) {
+    return { ok: false, answer: "" };
+  }
+  const content = wrapUntrusted("live-delegation", JSON.stringify({
+    task,
+    ...(opts.screen ? { app: opts.screen.app, windowTitle: opts.screen.windowTitle } : {}),
+  }), "Gemini Live, a model observing potentially untrusted apps");
+  const onAbort = () => stopRun(opts.chatId);
+  opts.signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    const reply = await execute(opts.userId, chat, {
+      type: "prompt", content, request: "",
+      ...(opts.screen ? { images: [{ data: opts.screen.jpegBase64, mimeType: "image/jpeg" as const }] } : {}),
+    }, { liveDelegation: { task }, onPromptWaiting: opts.onPromptWaiting });
+    const ok = !opts.signal.aborted && reply.status === "done" && !reply.error && state.messages[chat.id]?.includes(reply);
+    return { ok: Boolean(ok), answer: ok ? messagePlainText(reply).trim() : "" };
+  } finally {
+    opts.signal.removeEventListener("abort", onAbort);
   }
 }

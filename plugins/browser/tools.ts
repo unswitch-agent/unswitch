@@ -8,6 +8,7 @@ import { getBrokerClient } from "../../server/broker/client.ts";
 import { showInvisible } from "../../server/connectors/review-card.ts";
 import type { ToolContext, ToolSpec } from "../../server/core/tools.ts";
 import { wrapUntrusted } from "../../server/security/untrusted-text.ts";
+import { permissionRevision } from "../../server/security/permission-revision.ts";
 import { user } from "../../server/store/db.ts";
 import {
   allowedForSession,
@@ -50,24 +51,47 @@ function activeScopeOrThrow(ctx: ToolContext): BrowserSessionSnapshot {
 
 function permissionKey(ctx: ToolContext) {
   const snap = browserBridge.getSnapshotForChat(ctx.chatId);
-  return JSON.stringify([snap?.scopeId, snap?.permissionRevision]);
+  return JSON.stringify([snap?.scopeId, snap?.permissionRevision, permissionRevision(user(ctx.userId).settings)]);
+}
+
+function pageTarget(args: Record<string, unknown>, ctx: ToolContext) {
+  const snap = activeScopeOrThrow(ctx);
+  const refs = [args.ref, args.fromRef, args.toRef].map(ref =>
+    typeof ref === "string" ? browserBridge.getCachedRef(ctx.chatId, ref.trim()) : undefined);
+  return JSON.stringify([snap.scopeId, snap.modeEpoch, snap.docEpoch, snap.currentUrl, snap.permissionRevision, snap.viewport, refs]);
 }
 
 async function syncSnapshot(ctx: ToolContext, scopeId: string, signal?: AbortSignal) {
   const current = await getBrokerClient().call<BrowserSessionSnapshot | null>("browser.current", { chatId: ctx.chatId }, { signal }).catch(() => null);
-  if (current?.scopeId === scopeId) browserBridge.updateSnapshot(current);
+  if (current?.scopeId === scopeId && browserBridge.getSnapshotForChat(ctx.chatId)?.scopeId === scopeId) {
+    browserBridge.updateSnapshot(current);
+  }
 }
 
 async function pageAction(ctx: ToolContext, snap: BrowserSessionSnapshot, action: Record<string, unknown>, signal?: AbortSignal) {
-  const result = await getBrokerClient().call<Record<string, unknown>>("browser.action", {
-    scopeId: snap.scopeId, grant: ctx.browserGrant,
-    action: { ...action, origin: new URL(snap.currentUrl).origin, docEpoch: snap.docEpoch },
-    ...(snap.sessionActions ? { sessionRevision: snap.permissionRevision } : {}),
-  }, { signal });
-  if (ctx.browserGrant || snap.mode !== "agent" || result.docEpoch !== snap.docEpoch || result.url !== snap.currentUrl) {
-    await syncSnapshot(ctx, snap.scopeId, signal);
+  let result: Record<string, unknown> | undefined;
+  try {
+    result = await getBrokerClient().call<Record<string, unknown>>("browser.action", {
+      scopeId: snap.scopeId, grant: ctx.browserGrant,
+      action: { ...action, origin: new URL(snap.currentUrl).origin, docEpoch: snap.docEpoch },
+      ...(snap.sessionActions ? { sessionRevision: snap.permissionRevision } : {}),
+    }, { signal });
+    return result;
+  } finally {
+    // The broker may have accepted the grant before a hit test or guest command
+    // failed. Reconcile even after cancellation, without replaying the action.
+    if (ctx.browserGrant || (!result && snap.sessionActions)) {
+      await syncSnapshot(ctx, snap.scopeId, AbortSignal.timeout(2_000));
+    } else if (result && (snap.mode !== "agent" || result.docEpoch !== snap.docEpoch || result.url !== snap.currentUrl)) {
+      await syncSnapshot(ctx, snap.scopeId, signal);
+    }
   }
-  return result;
+}
+
+// Avoid sending the same private invitation or sign-in URL back to the model
+// on every interaction. A real navigation still goes through result review.
+function navigationNotice(snap: BrowserSessionSnapshot, result: Record<string, unknown>) {
+  return typeof result.url === "string" && result.url !== snap.currentUrl ? ` Current URL: ${result.url}` : "";
 }
 
 const snapshotParameters = obj({
@@ -284,6 +308,7 @@ export function browserTools(): ToolSpec[] {
       readsUntrustedExternal: true,
       recheckBeforeRun: true,
       dispatchPolicyKey: permissionKey,
+      targetIdentity: pageTarget,
       description: "Click a visible @eN element reference from the latest browser_snapshot. Raw coordinates are not allowed for agent clicks.",
       parameters: obj({
         ref: str({ description: "Exact @eN reference returned by browser_snapshot." }),
@@ -299,7 +324,7 @@ export function browserTools(): ToolSpec[] {
         const ref = String(args.ref ?? "").trim();
         const result = await pageAction(ctx, snap, { op: "click", ref }, signal);
         return {
-          text: wrapUntrusted("web-page", `Clicked ${ref}. Current URL: ${String(result.url ?? snap.currentUrl)}`),
+          text: wrapUntrusted("web-page", `Clicked ${ref}.${navigationNotice(snap, result)}`),
           summary: `Clicked ${ref}`,
         };
       },
@@ -315,6 +340,7 @@ export function browserTools(): ToolSpec[] {
       readsUntrustedExternal: true,
       recheckBeforeRun: true,
       dispatchPolicyKey: permissionKey,
+      targetIdentity: pageTarget,
       description:
         "Click or drag custom non-ARIA widgets (such as drag-to-paint availability grids, custom sliders, or canvas controls) using exact viewport pixel coordinates from browser_snapshot(includeScreenshot: true, includeLayout: true), or drag between two @eN refs (fromRef -> toRef). Always prefer browser_click(@eN) for standard buttons and links; sensitive, submit, cross-origin, password, file, download, and CAPTCHA targets are refused here.",
       parameters: obj({
@@ -359,7 +385,7 @@ export function browserTools(): ToolSpec[] {
         return {
           text: wrapUntrusted(
             "web-page",
-            `${desc}. Current URL: ${String(result.url ?? snap.currentUrl)}. Call browser_snapshot(includeScreenshot: true) to verify the updated widget state.`,
+            `${desc}.${navigationNotice(snap, result)}\nCall browser_snapshot(includeScreenshot: true) to verify the updated widget state.`,
           ),
           summary: desc,
         };
@@ -376,11 +402,7 @@ export function browserTools(): ToolSpec[] {
       readsUntrustedExternal: true,
       recheckBeforeRun: true,
       dispatchPolicyKey: ctx => JSON.stringify([permissionKey(ctx), browserChatTyping(ctx.userId, ctx.chatId)]),
-      targetIdentity: (args, ctx) => {
-        const snap = activeScopeOrThrow(ctx);
-        return JSON.stringify([snap.scopeId, snap.modeEpoch, snap.docEpoch, snap.currentUrl,
-          browserBridge.getCachedRef(ctx.chatId, String(args.ref ?? "").trim())]);
-      },
+      targetIdentity: pageTarget,
       description: "Type text into a non-password @eN input field from browser_snapshot. Password fields are refused.",
       parameters: obj({
         ref: str({ description: "Exact @eN input reference from browser_snapshot." }),
@@ -396,7 +418,7 @@ export function browserTools(): ToolSpec[] {
         try { origin = new URL(currentUrl).origin; } catch { /* Blank page. */ }
         const text = typeof args.text === "string" ? args.text : "";
         const field = browserBridge.getCachedRef(ctx.chatId, String(args.ref ?? "").trim());
-        const { sessionEligible, canRemember } = browserTypingOptions(args, field, origin);
+        const { offer } = browserTypingOptions(args, field, origin, ctx, snap);
         const t = translator(user(ctx.userId).settings.locale);
         return {
           destination: origin,
@@ -407,9 +429,7 @@ export function browserTools(): ToolSpec[] {
           card: {
             kind: "send",
             app: "browser",
-            ...(canRemember ? { browserSite: { origin, permission: "typing" as const } } :
-              { noAlways: true, oneTimeReason: "browser-committing-action" as const }),
-            browserSession: sessionEligible ? sessionOffer(ctx, origin, snap) : undefined,
+            ...offer,
             title: t("plugin.browser.typeOn", { host: hostLabel(currentUrl) }),
             fields: [{ label: t("plugin.browser.page"), value: currentUrl, source: "server" }],
             body: showInvisible(text),
@@ -429,7 +449,7 @@ export function browserTools(): ToolSpec[] {
           text: String(args.text ?? ""), clear: args.clear === true, pressEnter: args.pressEnter === true,
         }, signal);
         return {
-          text: wrapUntrusted("web-page", `Typed into ${ref}. Current URL: ${String(result.url ?? snap.currentUrl)}`),
+          text: wrapUntrusted("web-page", `Typed into ${ref}.${navigationNotice(snap, result)}`),
           summary: `Typed into ${ref}`,
         };
       },
@@ -469,7 +489,7 @@ export function browserTools(): ToolSpec[] {
           await syncSnapshot(ctx, snap.scopeId, signal);
         }
         return {
-          text: wrapUntrusted("web-page", `Selected option(s) on ${ref}. Current URL: ${String(result.url ?? snap.currentUrl)}`),
+          text: wrapUntrusted("web-page", `Selected option(s) on ${ref}.${navigationNotice(snap, result)}`),
           summary: `Selected on ${ref}`,
         };
       },
@@ -485,6 +505,7 @@ export function browserTools(): ToolSpec[] {
       readsUntrustedExternal: true,
       recheckBeforeRun: true,
       dispatchPolicyKey: permissionKey,
+      targetIdentity: pageTarget,
       description: "Press a keyboard key in the hosted browser (navigation keys run immediately; Enter/shortcuts follow the session approval setting).",
       parameters: obj({
         key: str({ description: "Key name such as Tab, ArrowDown, PageDown, Escape, or Enter." }),
@@ -498,7 +519,7 @@ export function browserTools(): ToolSpec[] {
         const snap = activeScopeOrThrow(ctx);
         const result = await pageAction(ctx, snap, { op: "press", key: String(args.key ?? "") }, signal);
         return {
-          text: wrapUntrusted("web-page", `Pressed key. Current URL: ${String(result.url ?? snap.currentUrl)}`),
+          text: wrapUntrusted("web-page", `Pressed key.${navigationNotice(snap, result)}`),
           summary: "Pressed key",
         };
       },

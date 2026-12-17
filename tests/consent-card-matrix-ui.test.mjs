@@ -167,6 +167,30 @@ it("renders interactive remember controls on every RememberOffer kind (including
     label: "Mercury MCP",
   });
 
+  // Exercise the actual gate. The pointer review used to offer session access
+  // that the subsequent card builder silently stripped.
+  const { registerBuiltInPlugins } = await import("../plugins/index.ts");
+  const { browserBridge } = await import("../plugins/browser/session-bridge.ts");
+  const { browserTools } = await import("../plugins/browser/tools.ts");
+  registerBuiltInPlugins();
+  const browserChat = { id: "matrix-ui", title: "Browser", projectId: null, createdAt: 1, updatedAt: 1,
+    model: null, pinned: false, memoryPaused: false, running: false, waiting: null, preview: "" };
+  const actionOrigin = "https://product-catalog-and-scheduling-portal.example.test";
+  state.chats.push(browserChat);
+  state.enabledExtensions.browser = true;
+  browserBridge.updateSnapshot({
+    scopeId: "scope_demo", chatId: browserChat.id, mode: "agent", modeEpoch: 1, docEpoch: 1, permissionRevision: 3,
+    currentUrl: actionOrigin + "/form", approvedOrigins: [actionOrigin], viewport: { width: 1280, height: 800 },
+  });
+  const browserRun = new RunSession(LOCAL_USER, browserChat, { provider: "test", id: "fixture", name: "Fixture" }, browserTools());
+  t.after(() => { browserRun.stop(); browserBridge.updateSnapshot(null); });
+  const pointerGate = browserRun.gate("grid", "browser_pointer", { action: "click", x: 20, y: 75 }, t.signal);
+  const pointer = structuredClone(await waitForCard(browserRun));
+  assert.deepEqual(pointer.remember, { kind: "browser-site", site: { origin: actionOrigin, permission: "actions" } });
+  assert.deepEqual(pointer.browserSession, { scopeId: "scope_demo", origin: actionOrigin, revision: 3, actions: true });
+  assert.ok(browserRun.decide({ partId: pointer.id, decision: "deny", via: "click" }));
+  await pointerGate;
+
   // Include every RememberOffer kind plus canonical one-time cards.
   const site = "https://docs.example.test:8443";
   const pageUrl = site + "/" + "article-".repeat(22) + "briefing";
@@ -355,6 +379,17 @@ it("renders interactive remember controls on every RememberOffer kind (including
     await act(async () => new Promise((r) => setTimeout(r, 10)));
   }
 
+  async function renderScheduledStop(part, actionable) {
+    const { app, account, kind, title, fields, remember, oneTimeReason } = part;
+    const stoppedFor = { app, account, kind, title, fields, remember, oneTimeReason,
+      ...(actionable ? { permissionId: "permission_" + part.id } : {}) };
+    const chatId = "matrix-ui";
+    await act(async () => {
+      useApp.setState({ schedules: [{ id: "task_matrix", lastRunStatus: "needs-approval", lastRunChatId: chatId, stoppedFor }] });
+    });
+    await renderAndSettle(el(ScheduleApprovalNote, { message: { chatId, stoppedFor } }));
+  }
+
   for (const [locale, dict] of [["en", en], ["pt-BR", ptBR], ["bg", bg]]) {
     const tFn = translate.bind(null, locale);
     await act(async () => {
@@ -505,12 +540,30 @@ it("renders interactive remember controls on every RememberOffer kind (including
         assert.equal(info().dataset.approvalOwner, consentControlId(health ? "health-chat" : "account-read-chat"));
         assert.equal(info().querySelector("a")?.getAttribute("href"), "/connections?chatPermissions=" + (health ? "health" : "reads"));
       }
+      // Only a current server-issued permission can be saved without a fresh run.
+      const { remember } = part;
+      const liveOnly = ["browser-site", "other-app-chat", "web-scope"].includes(expectedKind) ||
+        target?.kind === "web" || ["signal", "telegram", "uber"].includes(part.app);
+      await renderScheduledStop(part, !liveOnly);
+      const scheduledChoice = document.querySelector('input[type="checkbox"]');
+      if (liveOnly) {
+        assert.equal(scheduledChoice, null, label);
+        if (part.app === "web") assert.ok(document.body.textContent.includes(dict["parts.permission.rememberOnRun"]));
+      } else {
+        assert.equal(scheduledChoice?.checked, false, label + " must start unchecked");
+        const copy = scheduledChoice.closest("label").textContent;
+        assert.ok(copy.includes(pres.alwaysChoiceLabel || pres.secondaryAlwaysButtonLabel), label);
+        const scheduledOnly = ["folder-write", "health-read-auto"].includes(expectedKind) || target?.kind === "composio";
+        const hint = scheduledOnly ? "parts.permission.scheduledOnly" :
+          target?.kind === "connection" ? "parts.permission.allAccounts" : "parts.permission.allRuns";
+        assert.ok(copy.includes(dict[hint]), label);
+        assert.ok([...document.querySelectorAll("button")].some(b => b.textContent === dict["parts.permission.save"] && b.disabled));
+      }
       if (settings) {
-        const { app, account, kind, title, fields, remember } = part;
-        await renderAndSettle(el(ScheduleApprovalNote, { message: { chatId: "matrix-ui", stoppedFor: { app, account, kind, title, fields, remember } } }));
+        await renderScheduledStop(part, false);
         assert.equal(info().textContent, explanation);
         assert.equal(info().querySelector("a")?.getAttribute("href"), settings);
-        assert.equal(document.querySelector('input[type="checkbox"],[role="radio"]'), null, "Stops cannot grant stale access");
+        assert.equal(document.querySelector('input[type="checkbox"],[role="radio"]'), null, "Snapshots alone cannot grant stale access");
         assert.ok(document.body.textContent.includes(dict["parts.permission.rerun"]));
         for (const savedConsent of [true, false, undefined]) {
           const selected = webChoice && [remember.primary, ...remember.alternatives].find(scope => scope.kind === webChoice);
@@ -566,6 +619,48 @@ it("renders interactive remember controls on every RememberOffer kind (including
         assert.equal(choice.rememberBrowserResources, opening ? true : undefined);
         assert.ok(!choice.always);
       }
+    }
+
+    const actionPrompt = approvalPrompt(pointer, tFn, locale);
+    const actionLabel = tFn("browser.site.actionsHint", { site: actionOrigin });
+    assert.equal(actionPrompt.question, dict["voice.approval.browser"]);
+    assert.equal(spokenDecision(actionPrompt.approve, actionPrompt), "approve");
+    assert.equal(spokenDecision(actionPrompt.deny, actionPrompt), "deny");
+    assert.equal(spokenDecision(actionLabel, actionPrompt), undefined);
+    assert.ok(!actionPrompt.speech.includes(actionOrigin));
+    for (const voice of [false, true]) {
+      for (const mode of ["once", "session", "site", "both", "deny"]) {
+        let clicked;
+        const card = voice ? el(VoiceApprovalCard, { approval: pointer, prompt: actionPrompt, busy: false, status: "Listening",
+          onDecide: (decision, remember) => { clicked = { decision, ...rememberApproval(remember) }; } })
+          : el(ApprovalCard, { part: pointer, chatId: "matrix-ui" });
+        const key = [locale, pointer.id, voice, mode].join("-");
+        await renderAndSettle(el("div", { key, "data-decision-view": key }, card));
+        const boxes = [...document.querySelectorAll('input[type="checkbox"]')];
+        assert.deepEqual(boxes.map(b => b.checked), [false, false]);
+        assert.ok(boxes[0].closest("label").textContent.includes(dict["browser.session.actions"]));
+        assert.equal(boxes[1].closest("label").textContent, actionLabel);
+        if (["session", "both", "deny"].includes(mode)) await act(async () => boxes[0].click());
+        if (["site", "both", "deny"].includes(mode)) await act(async () => boxes[1].click());
+        const pres = resolveApprovalPresentation(pointer, undefined, tFn);
+        const label = mode === "deny" ? (voice ? actionPrompt.deny : pres.noLabel) : (voice ? actionPrompt.approve : pres.yesLabel);
+        const button = [...document.querySelectorAll("button")].find(b => b.textContent === label);
+        const choice = await clickDecision(button, pointer, key, voice ? () => clicked : undefined);
+        assert.equal(choice.decision, mode === "deny" ? "deny" : "approve");
+        assert.equal(choice.always, mode === "site" || mode === "both" ? true : undefined);
+        assert.deepEqual(choice.browserSession, mode === "session" || mode === "both" ? { actions: true } : undefined);
+        assert.equal(choice.browserChatTyping, undefined);
+      }
+    }
+    for (const savedConsent of [false, true]) {
+      await renderAndSettle(el(ApprovalCard, { chatId: "matrix-ui", part: {
+        ...pointer, status: "approved", savedConsent, requestedBrowserSession: { actions: true },
+      } }));
+      const receipt = document.querySelector('[data-approval-consent="browser-site"]');
+      assert.ok(receipt.textContent.includes(dict["browser.session.actionsRequested"]));
+      assert.ok(!receipt.textContent.includes(dict["parts.permission.unsaved"]));
+      assert.equal(receipt.textContent.includes(actionOrigin), savedConsent);
+      assert.equal(receipt.querySelector("a").getAttribute("href"), "/settings?section=browser");
     }
 
     // Typing can be granted independently for the chat, VM session and exact site.
@@ -689,6 +784,10 @@ it("renders interactive remember controls on every RememberOffer kind (including
       assert.ok(document.body.textContent.includes(once));
       assert.equal(document.querySelector('input[type="checkbox"],[role="radio"]'), null);
       assert.equal(document.querySelectorAll("button").length, 2, "Only Yes and No are allowed");
+      await renderScheduledStop(part, false);
+      assert.ok(document.body.textContent.includes(once));
+      assert.equal(document.querySelector('input[type="checkbox"],[role="radio"]'), null);
+      assert.ok(!document.body.textContent.includes(dict["parts.permission.rememberOnRun"]));
     }
 
     const { preview, cancelPreview } = uberFixture();

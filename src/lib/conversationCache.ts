@@ -1,5 +1,6 @@
 import type { Chat, ChatMessage, ModelRef, Project, ThinkingEffort } from "@shared/types";
 import { editDrafts } from "./browserData";
+import { clearLiveTranscripts } from "./live-transcripts";
 
 interface ConversationState {
   drafts: Record<string, string>;
@@ -28,6 +29,7 @@ export class ConversationCache {
   }
 
   reset() {
+    clearLiveTranscripts();
     this.active.clear();
     this.privateDrafts.clear();
   }
@@ -47,6 +49,7 @@ export class ConversationCache {
     if (!keys.length) return {};
     const gone = new Set(keys);
     for (const key of gone) {
+      clearLiveTranscripts(key);
       this.privateDrafts.delete(key);
       this.active.delete(key);
     }

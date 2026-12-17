@@ -72,7 +72,7 @@ export const actions: Partial<Record<AppId, Record<string, string[]>>> = {
   },
   zoom: { change: ["ZOOM_CREATE_A_MEETING"] },
   outlook: { send: ["OUTLOOK_SEND_EMAIL"], change: ["OUTLOOK_UPDATE_EMAIL", "OUTLOOK_MOVE_MESSAGE", "OUTLOOK_CREATE_DRAFT", "OUTLOOK_UPDATE_DRAFT"], delete: ["OUTLOOK_PERMANENT_DELETE_MESSAGE"] },
-  "google-drive": { share: ["GOOGLEDRIVE_CREATE_PERMISSION"] },
+  "google-drive": { share: ["GOOGLEDRIVE_CREATE_PERMISSION"], change: ["GOOGLEDRIVE_UPLOAD_FILE"] },
   notion: { change: ["NOTION_UPDATE_PAGE", "NOTION_UPDATE_ROW_DATABASE"] },
   onedrive: { share: ["ONE_DRIVE_INVITE_USER_TO_ITEM", "ONE_DRIVE_CREATE_LINK"], change: ["ONE_DRIVE_ONEDRIVE_UPLOAD_FILE", "ONE_DRIVE_MOVE_ITEM", "ONE_DRIVE_UPDATE_DRIVE_ITEM_METADATA"] },
   "google-calendar": { invite: ["GOOGLECALENDAR_CREATE_EVENT"], change: ["GOOGLECALENDAR_PATCH_EVENT"] },
@@ -95,6 +95,7 @@ for (const group of Object.values(actions)) {
   }
 }
 const allCatalogSlugs = [...verifiedReads, ...declaredChanges.keys()];
+export const isCatalogOperation = (slug: string) => verifiedReads.has(slug) || declaredChanges.has(slug);
 
 /** True when a candidate toolkit ID is a word-boundary prefix of any declared built-in catalog operation. */
 export function shadowsCatalogOperation(toolkitId: string): boolean {
@@ -256,7 +257,11 @@ export function unsupportedDeliveryDetail(slug: string, args: Record<string, unk
   }
   if (slug === "GMAIL_GET_ATTACHMENT" || slug === "GOOGLEDRIVE_DOWNLOAD_FILE" ||
       /^OUTLOOK_(?:GET|LIST|DOWNLOAD)_.*ATTACHMENT/.test(slug) && slug !== "OUTLOOK_LIST_OUTLOOK_ATTACHMENTS") {
-    const tool = slug.startsWith("GMAIL_") ? "gmail_read_attachments" : slug.startsWith("OUTLOOK_") ? "outlook_read_attachments" : "google_drive_read_files";
+    const tool = slug.startsWith("GMAIL_")
+      ? "gmail_read_attachments or gmail_download_attachment"
+      : slug.startsWith("OUTLOOK_")
+        ? "outlook_read_attachments or outlook_download_attachment"
+        : "google_drive_read_files or google_drive_download_file";
     return { reason: t("connector.refusal.useTool", { tool }) };
   }
   if (slug === "OUTLOOK_LIST_OUTLOOK_ATTACHMENTS" && (args.response_detail !== "minimal" ||
@@ -267,7 +272,7 @@ export function unsupportedDeliveryDetail(slug: string, args: Record<string, unk
   // A parent change can grant access to people absent from the request. The hosted tool
   // cannot condition the change on the destination's reviewed access list.
   const folderProvider = /^(ONE_DRIVE|OUTLOOK|GOOGLEDRIVE|GOOGLESHEETS|NOTION)_/.exec(slug)?.[1];
-  if (folderProvider && !isCatalogRead(slug) && slug !== "ONE_DRIVE_ONEDRIVE_UPLOAD_FILE" &&
+  if (folderProvider && !isCatalogRead(slug) && slug !== "ONE_DRIVE_ONEDRIVE_UPLOAD_FILE" && slug !== "GOOGLEDRIVE_UPLOAD_FILE" &&
       (/(?:^|_)(?:MOVE|COPY)(?:_|$)/.test(slug) ||
        ["parentReference", "parent_reference", "parent_reference_id", "parent_reference_drive_id", "folder_id", "folder_name", "destination_id"]
          .some(field => Object.hasOwn(args, field)))) {
@@ -298,7 +303,7 @@ export function unsupportedDeliveryDetail(slug: string, args: Record<string, unk
       reason: t("connector.refusal.calendarDecline"),
     };
   }
-  if (slug === "ONE_DRIVE_ONEDRIVE_UPLOAD_FILE" || hasStagedFile(args) || /^(GMAIL|OUTLOOK)_/.test(slug) &&
+  if (slug === "ONE_DRIVE_ONEDRIVE_UPLOAD_FILE" || slug === "GOOGLEDRIVE_UPLOAD_FILE" || hasStagedFile(args) || /^(GMAIL|OUTLOOK)_/.test(slug) &&
       (Object.hasOwn(args, "attachment") || Object.hasOwn(args, "attachments"))) {
     return {
       reason: t("connector.refusal.useAttachments"),

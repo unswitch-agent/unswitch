@@ -94,6 +94,7 @@ struct IncomingCommand: Decodable {
     let kind: String?
     let kinds: [String]?
     let active: Bool?
+    let liveDesktop: Bool?
     let label: String?
     let escHint: String?
     let windowId: UInt32?
@@ -832,6 +833,25 @@ enum AXHelper {
         "AXOutline",
         "AXGrid",
         "AXSpreadsheet",
+        "AXLayoutArea",
+    ]
+
+    // Native spreadsheet grid and Ribbon containers host thousands of plain cells/formatting buttons, never NSSecureTextField password inputs.
+    // Dialogs (AXSheet/AXDialog), popovers, AXWebArea sign-in panes, and kAXFocusedUIElementAttribute are still fully scanned.
+    private static let spreadsheetGridRoles: Set<String> = [
+        "AXTable",
+        "AXGrid",
+        "AXSpreadsheet",
+        "AXLayoutArea",
+        "AXOutline",
+        "AXRow",
+        "AXCell",
+        "AXTabGroup",
+    ]
+
+    private static let spreadsheetAppBundleIds: Set<String> = [
+        "com.microsoft.excel",
+        "com.apple.iwork.numbers",
     ]
 
     private static func copyFirstNonEmptyChildren(_ element: AXUIElement, attrs: CFArray) -> [AXUIElement]? {
@@ -899,7 +919,7 @@ enum AXHelper {
         abs(a.size.height - b.size.height) <= tol
     }
 
-    private static func titlesLooselyMatch(_ a: String, _ b: String) -> Bool {
+    static func titlesLooselyMatch(_ a: String, _ b: String) -> Bool {
         let na = a.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let nb = b.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !na.isEmpty, !nb.isEmpty else { return false }
@@ -1125,7 +1145,7 @@ enum AXHelper {
             )
         }
 
-        let scan = collectSecureFieldRects(appElement: appEl, root: chosenWin, windowFrame: resolvedFrame)
+        let scan = collectSecureFieldRects(appElement: appEl, root: chosenWin, windowFrame: resolvedFrame, bundleId: bundleId)
         return FrontmostWindowInfo(
             title: resolvedTitle,
             frame: resolvedFrame,
@@ -1149,6 +1169,7 @@ enum AXHelper {
         windowID: CGWindowID? = nil,
         windowTitle: String?,
         windowFrame: CGRect?,
+        bundleId: String? = nil,
         maxNodes: Int = 1500,
         maxDuration: TimeInterval = 0.35,
         maxDepth: Int = 28,
@@ -1213,6 +1234,7 @@ enum AXHelper {
             appElement: appEl,
             root: chosenWin,
             windowFrame: windowFrame,
+            bundleId: bundleId,
             maxNodes: maxNodes,
             maxDuration: maxDuration,
             maxDepth: maxDepth,
@@ -1230,6 +1252,7 @@ enum AXHelper {
         root: Node?,
         windowFrame: CGRect?,
         adapter: SecureScanAdapter<Node>,
+        bundleId: String? = nil,
         maxNodes: Int = 1500,
         maxDuration: TimeInterval = 0.35,
         maxDepth: Int = 28,
@@ -1322,6 +1345,13 @@ enum AXHelper {
                 continue
             }
 
+            if depth > 0,
+               let bid = bundleId?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+               spreadsheetAppBundleIds.contains(bid),
+               spreadsheetGridRoles.contains(info.role) {
+                continue
+            }
+
             // Browser documents (Chromium, WebKit, Gecko) can expose thousands of deeply nested DOM
             // nodes under `AXWebArea`. When the browser supports `AXUIElementsForSearchPredicate`,
             // query all text fields in-process (including `AXSecureTextField` / `<input type="password">`)
@@ -1369,6 +1399,7 @@ enum AXHelper {
         appElement: AXUIElement? = nil,
         root: AXUIElement?,
         windowFrame: CGRect?,
+        bundleId: String? = nil,
         maxNodes: Int = 1500,
         maxDuration: TimeInterval = 0.35,
         maxDepth: Int = 28,
@@ -1407,8 +1438,10 @@ enum AXHelper {
                     predicate as CFDictionary,
                     &value
                 )
+                // WebKit and Chromium return `.noValue` when the page has zero text fields.
+                if err == .noValue { return [] }
                 guard err == .success else { return nil }
-                return value as? [AXUIElement]
+                return (value as? [AXUIElement]) ?? []
             }
         )
         return scanSecureNodes(
@@ -1416,6 +1449,7 @@ enum AXHelper {
             root: root,
             windowFrame: windowFrame,
             adapter: adapter,
+            bundleId: bundleId,
             maxNodes: maxNodes,
             maxDuration: maxDuration,
             maxDepth: maxDepth,
@@ -1433,7 +1467,9 @@ enum AXHelper {
             if !current {
                 AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue)
             }
-            return
+            if !NativeGuardrails.isChromium(bundleId) {
+                return
+            }
         }
         if NativeGuardrails.isChromium(bundleId) {
             var enhSettable = DarwinBoolean(false)
@@ -1499,21 +1535,30 @@ enum AXHelper {
     }
 
     /** Looks up the live AX title of the matching window for `pid` without scanning other apps. */
-    static func matchingWindowTitle(pid: pid_t, windowTitle: String?, windowFrame: CGRect?) -> String? {
+    static func matchingWindowTitle(pid: pid_t, windowID: CGWindowID? = nil, windowTitle: String?, windowFrame: CGRect?) -> String? {
         guard pid > 0, AXIsProcessTrusted() else { return nil }
         let appEl = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appEl, 0.1)
         if let axWindows = copyAttr(appEl, kAXWindowsAttribute) as? [AXUIElement], !axWindows.isEmpty {
             let candidates = axWindows.map { win in
-                (item: win, title: stringAttr(win, kAXTitleAttribute) ?? "", frame: rectAttr(win))
+                (item: win, windowID: cgWindowNumber(of: win), title: stringAttr(win, kAXTitleAttribute) ?? "", frame: rectAttr(win))
             }
-            if case .matched(let win) = selectMatchingWindow(candidates: candidates, targetTitle: windowTitle, targetFrame: windowFrame) {
+            if case .matched(let win) = selectMatchingWindowWithID(
+                candidates: candidates,
+                targetWindowID: windowID,
+                targetTitle: windowTitle,
+                targetFrame: windowFrame
+            ) {
                 return (stringAttr(win, kAXTitleAttribute) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             }
         }
         if let focusedObj = copyAttr(appEl, kAXFocusedWindowAttribute),
            CFGetTypeID(focusedObj) == AXUIElementGetTypeID() {
             let win = focusedObj as! AXUIElement
+            let focusedWid = cgWindowNumber(of: win)
+            if let targetWid = windowID, targetWid != 0, let focusedWid, focusedWid != targetWid {
+                return nil
+            }
             if let wf = windowFrame, let ff = rectAttr(win), !framesWithinTolerance(ff, wf, tol: 8) {
                 return nil
             }

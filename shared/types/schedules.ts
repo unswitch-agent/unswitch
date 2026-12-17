@@ -29,8 +29,12 @@ export interface ScheduleSpec {
 export type ScheduleRunStatus = "idle" | "running" | "ok" | "error" | "needs-approval";
 
 export interface ScheduleApproval {
-  /** Informational only. Rerunning manually always makes a fresh authorization decision. */
+  /** Describes the scope. A snapshot alone can never authorize a grant or run an action. */
   remember?: RememberOffer;
+  /** Opaque reference to a separate, server-verified permission for the latest stop. */
+  permissionId?: string;
+  /** Historical receipt. The stopped action was not executed. */
+  savedConsent?: true;
   oneTimeReason?: OneTimeOnlyReason;
   readDuration?: "chat" | "once";
   temporaryStorage?: boolean;
