@@ -936,6 +936,13 @@ function Assert-WslGondolinReady([string] $ErrorMessage = 'Unswitch WSL 2 isolat
     Write-Host '==> Verified Unswitch WSL 2 isolation and guest runtime'
 }
 
+function Test-WslGuestParity {
+    # Resolve current before starting Node so older tagged verifiers also run their CLI check.
+    $verify = 'cd -P /opt/unswitch/app/current && exec /usr/bin/node --disable-sigusr1 server/guest/verify-bundle.mjs /opt/unswitch/guest'
+    $result = Invoke-WslCapture @('-d', 'Unswitch', '-u', 'unswitch', '--exec', '/bin/sh', '-ec', $verify)
+    return ($result.ExitCode -eq 0)
+}
+
 function Sync-WslGuestRuntime([string] $AppArchivePath = '', [string] $SourceRef = '') {
     Write-Host '==> Building and sealing Unswitch WSL 2 guest runtime'
     $modeArg = if ($AppArchivePath) { '__STDIN__' } elseif ($SourceRef) { $SourceRef } else { '__HEAD__' }
@@ -1436,33 +1443,24 @@ mv "$stage" "$publish"
         Invoke-WslScript -User 'unswitch' -Script ($storageGuard + "`n" + $installShellScript) -ScriptArgs @($relVer, $installMode) -StdinFile $appArchive -ErrorMessage 'Failed installing Unswitch inside WSL 2'
     }
 
-    if (($installMode -eq 'local-repo' -or $FromSource) -and -not $bootstrapWslFromBase) {
-        $checkRes = Invoke-WslCapture @('-d', 'Unswitch', '-u', 'unswitch', '--exec', '/usr/bin/node', '--disable-sigusr1', '/opt/unswitch/app/current/server/guest/verify-bundle.mjs', '/opt/unswitch/guest')
-        $parityOk = ($checkRes.ExitCode -eq 0)
-        if (-not $parityOk) {
+    if ($installMode -ne 'archive') {
+        $parityVerified = Test-WslGuestParity
+        if (-not $parityVerified -and -not $bootstrapWslFromBase) {
             Write-Host '==> Guest bundle differs from installed source; refreshing WSL 2 guest runtime'
-            if ($FromSource) {
-                $srcGuestArchive = Join-Path $scratch 'from-source-src.tar.gz'
-                $psiPack = New-Object System.Diagnostics.ProcessStartInfo
-                $psiPack.FileName = $wslExe
-                $psiPack.Arguments = '-d Unswitch -u unswitch --exec /bin/tar -czf - --exclude=.git --exclude=node_modules -C /opt/unswitch/app/current .'
-                $psiPack.UseShellExecute = $false
-                $psiPack.RedirectStandardOutput = $true
-                $psiPack.CreateNoWindow = $true
-                $pPack = [System.Diagnostics.Process]::Start($psiPack)
-                try {
-                    $fsPack = [System.IO.File]::Create($srcGuestArchive)
-                    try { $pPack.StandardOutput.BaseStream.CopyTo($fsPack) } finally { $fsPack.Dispose() }
-                    $pPack.WaitForExit()
-                    if ($pPack.ExitCode -ne 0) { throw "Failed packing source for guest refresh (exit $($pPack.ExitCode))." }
-                } finally { $pPack.Dispose() }
-                Sync-WslGuestRuntime -AppArchivePath $srcGuestArchive
-            } else {
+            if ($installMode -eq 'local-repo') {
                 Sync-WslGuestRuntime -AppArchivePath $appArchive
+            } else {
+                # As during bootstrap, build from the trusted upstream, never the writable WSL app tree.
+                $srcRef = if ($Version) { $Version } else { '__HEAD__' }
+                Sync-WslGuestRuntime -SourceRef $srcRef
             }
             & $wslExe --terminate Unswitch
             if ($LASTEXITCODE -ne 0) { throw 'Failed terminating Unswitch WSL 2 distribution after guest refresh.' }
             Assert-WslGondolinReady 'Unswitch WSL 2 isolation readiness check failed after guest refresh'
+            $parityVerified = Test-WslGuestParity
+        }
+        if (-not $parityVerified) {
+            throw 'The rebuilt WSL 2 guest does not match the installed app. Rerun setup from the same Unswitch source.'
         }
     }
 
