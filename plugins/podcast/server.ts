@@ -189,7 +189,7 @@ export const podcastPlugin: BuiltInHarnessPlugin = {
         );
         const sizeNote = recording.bytes > MAX_EMAIL_ATTACHMENT_BYTES
           ? ` Its file size (${formatBytes(recording.bytes)} ${recording.format.toUpperCase()}) exceeds the 20 MiB email attachment limit; split longer episodes into shorter parts before emailing.`
-          : ` To attach it to an email or upload it, pass file_id "${art.id}" to gmail_send_chat_attachment, direct mail *_send, or onedrive_upload_chat_file.`;
+          : ` To attach it to an email or upload it, pass file_id "${art.id}" to gmail_send_chat_attachment, direct mail *_send, google_drive_upload_chat_file, or onedrive_upload_chat_file.`;
         return {
           text: `The podcast "${title}" is recorded: ${formatDuration(recording.seconds)}, ${script.length} turns, ${formatBytes(recording.bytes)} ${recording.format.toUpperCase()} (file_id: ${art.id}). It is shown to the user as an audio file they can play and save.${sizeNote} Continue with any remaining steps the user requested; in your reply, do not paste the script unless asked, and say in a sentence or two what the episode covers.`,
           summary: `Podcast ready, ${formatDuration(recording.seconds)}`,

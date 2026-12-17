@@ -59,9 +59,11 @@ export class BrokerComposio {
   private readonly send: typeof fetch;
   private readonly files = new ListedFiles();
   private readonly sendAttachment: typeof fetch;
-  constructor(private readonly vault: EncryptedVaultStore, dataDir?: string) {
+  constructor(private readonly vault: EncryptedVaultStore, dataDir?: string, attachmentFetch?: typeof fetch) {
     this.send = createComposioFetch(dataDir);
-    this.sendAttachment = attachmentTransport(dataDir ?? DATA_DIR);
+    this.sendAttachment = attachmentFetch && process.env.NODE_ENV === "test"
+      ? attachmentFetch
+      : attachmentTransport(dataDir ?? DATA_DIR);
   }
   // Composio MCP client (inside broker)
   private composioClient: McpClient | null = null;

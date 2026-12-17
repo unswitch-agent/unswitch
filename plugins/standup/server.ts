@@ -175,7 +175,7 @@ export const standupPlugin: BuiltInHarnessPlugin = {
         );
         const sizeNote = recording.bytes > MAX_EMAIL_ATTACHMENT_BYTES
           ? ` Its file size (${formatBytes(recording.bytes)} MP3) exceeds the 20 MiB email attachment limit.`
-          : ` To attach it to an email or upload it, pass file_id "${art.id}" to gmail_send_chat_attachment, direct mail *_send, or onedrive_upload_chat_file.`;
+          : ` To attach it to an email or upload it, pass file_id "${art.id}" to gmail_send_chat_attachment, direct mail *_send, google_drive_upload_chat_file, or onedrive_upload_chat_file.`;
         return {
           text: `The standup comedy act "${title}" is recorded: ${formatDuration(recording.seconds)}, ${lines.length} lines, ${formatBytes(recording.bytes)} MP3 (file_id: ${art.id}). It is shown to the user as an audio file they can play and save.${sizeNote} Continue with any remaining steps the user requested; in your reply, do not paste the full script unless asked, and summarize the set in a sentence or two.`,
           summary: `Standup act ready, ${formatDuration(recording.seconds)}`,

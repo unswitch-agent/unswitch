@@ -588,12 +588,12 @@ export function composioSpecs(userId: string, offered: Awaited<ReturnType<typeof
   const batch = tools.find(t => t.name === "COMPOSIO_MULTI_EXECUTE_TOOL");
   const selector = providerAccountSelector(batch?.inputSchema);
   const canTransfer = batch && offered.some(t => t.name === "COMPOSIO_REMOTE_WORKBENCH") && tools.some(t => t.name === "COMPOSIO_SEARCH_TOOLS");
-  const transferReady = (app: "gmail" | "onedrive") => {
+  const transferReady = (app: "gmail" | "onedrive" | "google-drive") => {
     const conn = user(userId).connections.find(c => c.app === app);
     return Boolean(conn && !connectionIsOff(conn) && conn.state === "ready" && conn.access !== "read");
   };
   const transfers = canTransfer
-    ? (["gmail", "onedrive"] as const).filter(transferReady).map(app => fileTransfer(app, call, selector))
+    ? (["gmail", "onedrive", "google-drive"] as const).filter(transferReady).map(app => fileTransfer(app, call, selector, references, accountScope))
     : [];
   const readers = hostedFileReaders(userId, selector, references, accountScope);
   return [connectorCatalog(call, discovered), composioFindApp(call), ...readers, ...transfers, ...tools.map((tool): ToolSpec => ({

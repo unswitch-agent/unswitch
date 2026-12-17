@@ -588,7 +588,9 @@ export function createReadConsentAudit(violations: SecurityRuleViolation[]) {
     if (file === "server/connectors/composio/catalog.ts" && tool === "connector_catalog" && isPublic) return;
     if (file === "server/connectors/composio/lookup.ts" && tool === "composio_find_app") return;
     if (file === "server/connectors/composio/files.ts" && name && ts.isConditionalExpression(name) &&
-        literal(name.whenTrue) === "gmail_send_chat_attachment" && literal(name.whenFalse) === "onedrive_upload_chat_file") return;
+        literal(name.whenTrue) === "gmail_send_chat_attachment" && ts.isConditionalExpression(name.whenFalse) &&
+        literal(name.whenFalse.whenTrue) === "google_drive_upload_chat_file" &&
+        literal(name.whenFalse.whenFalse) === "onedrive_upload_chat_file") return;
     if (file === "server/connectors/direct/mail.ts" && name && ts.isTemplateExpression(name) &&
         name.head.text === "" && name.templateSpans.length === 1 && name.templateSpans[0]?.literal.text === "_send" && call(review, "reviewDirectAction")) return;
     if (file === "server/connectors/composio/read-files.ts" && call(reads, "plan") && field(obj, "targetIdentity")) return;

@@ -64,7 +64,7 @@ async function createOffice(ctx: ToolContext, source: OfficeSource, format: Offi
   save();
   emit(ctx.userId, { type: "artifact", artifact: file });
   return { artifactId: file.id, summary: filename + " ready",
-    text: `Created ${filename} (${bytes.length} bytes) in this chat, ready to download. The file_id is ${file.id}. For an explicitly requested shared folder use files_save_artifact with this ID; to email or upload it, pass file_id "${file.id}" to gmail_send_chat_attachment, direct mail *_send, or onedrive_upload_chat_file.` };
+    text: `Created ${filename} (${bytes.length} bytes) in this chat, ready to download. The file_id is ${file.id}. For an explicitly requested shared folder use files_save_artifact with this ID; to email or upload it, pass file_id "${file.id}" to gmail_send_chat_attachment, direct mail *_send, google_drive_upload_chat_file, or onedrive_upload_chat_file.` };
 }
 
 const ENTITY_TYPES: EntityType[] = ["person", "organization", "project", "place", "event", "topic", "thing"];

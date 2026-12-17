@@ -143,6 +143,10 @@ export const en = {
   "connector.read.blocked": "Temporary file downloads are blocked for this account in Connections.",
   "connector.read.chatScope": "Reads from this account for this chat.",
   "connector.read.downloadBlocked": "Temporary download blocked. Check the account in Connections.",
+  "connector.read.downloadFiles": {
+    one: "Download {count} file from {app}?",
+    other: "Download {count} files from {app}?",
+  },
   "connector.read.file": "File",
   "connector.read.files": {
     one: "Read {count} file from {app}?",
@@ -153,6 +157,7 @@ export const en = {
   "connector.read.permission": "Permission",
   "connector.read.scopeNotConfirmed": "This request only. The provider has not supplied a stable account ID or scope.",
   "connector.read.staged": "Composio stores these files in Cloudflare R2 for 24 hours. Local reading leaves no copy in Files.",
+  "connector.read.stagedDownload": "Composio stores this file in Cloudflare R2 for 24 hours. Unswitch saves an encrypted copy in this chat’s Files.",
   "connector.read.storage": "Storage",
   "connector.read.temporaryCopy": "Temporary copy",
 
@@ -176,7 +181,7 @@ export const en = {
   "connector.refusal.slackMedia": "Slack blocks or attachments include a remote image or media URL, so the provider could fetch external content after review. Remove the remote media URL and retry, or finish in the provider app.",
   "connector.refusal.slackPreviews": "Slack link or media previews are enabled, so the provider could fetch external content after review. Retry with unfurl_links: false and unfurl_media: false (or omit them), or finish in the provider app.",
   "connector.refusal.slackStringified": "Slack cannot accept stringified blocks or attachments because the provider could fetch external content from embedded URLs after review. Pass plain text or structured blocks without remote image URLs and retry, or finish in the provider app.",
-  "connector.refusal.useAttachments": "Use the chat attachment tool for Gmail or OneDrive, or review the file in the provider app.",
+  "connector.refusal.useAttachments": "Use the chat attachment tool for Gmail, Google Drive or OneDrive, or review the file in the provider app.",
   "connector.refusal.useTool": "Use {tool} with files listed by the account. Do not fetch links or install packages.",
 
   "connector.review.account": "Account",
