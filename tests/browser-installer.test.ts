@@ -1,17 +1,19 @@
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import zlib from "node:zlib";
-import { BrowserGuestInstaller } from "../server/broker/browser-guest-installer.ts";
+import { BrowserGuestInstaller, resolveBrowserBuildTools } from "../server/broker/browser-guest-installer.ts";
 import { DirectAccounts } from "../server/broker/direct-accounts.ts";
 import { BrokerWebPolicyOwner } from "../server/broker/web-policy-owner.ts";
 import { DisclosureReviewer } from "../server/disclosure/service.ts";
 import {
   buildBrowserBuildBwrapArgs,
   buildBrowserBuildMacProfile,
+  wrapBrowserBuildCommand,
 } from "../server/security/process-sandbox.ts";
 import { EncryptedVaultStore } from "../server/store/credentials.ts";
 
@@ -197,6 +199,59 @@ test("BrowserGuestInstaller directs native Windows to WSL2 without fetching an i
 });
 
 const supportedHost = { skip: process.platform === "win32" ? "Image installation runs inside WSL2" : false };
+
+test("offline browser setup extracts the base guest under Library/Application Support and rejects missing or empty helpers", supportedHost, t => {
+  let tools: ReturnType<typeof resolveBrowserBuildTools>;
+  try {
+    tools = resolveBrowserBuildTools();
+  } catch (err) {
+    if (process.env.CI && process.platform === "linux") throw err;
+    return t.skip("Requires the browser image tools e2fsprogs and lz4.");
+  }
+  const root = fs.realpathSync(makeTempDir("unswitch-browser-setup-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const dataDir = path.join(root, "Library", "Application Support", 'Browser "Fixture"');
+  const baseBundleDir = path.join(root, "Base guest");
+  const image = path.join(baseBundleDir, "image");
+  const source = path.join(root, "rootfs");
+  const bin = path.join(source, "usr", "bin");
+  const helpers = ["sandboxd", "sandboxfs", "sandboxssh", "sandboxingress"];
+  fs.mkdirSync(bin, { recursive: true });
+  fs.mkdirSync(image, { recursive: true });
+  for (const name of helpers) fs.writeFileSync(path.join(bin, name), Buffer.from(name + "\0\xff", "latin1"));
+  fs.writeFileSync(path.join(source, "init"), "# The host's settings when it sends them\n");
+  // Stop after extracting the daemons and /init, before building a full Chromium image.
+  fs.writeFileSync(path.join(image, "initramfs.cpio.lz4"),
+    execFileSync(tools.lz4Path, ["-z", "-c"], { input: "invalid cpio fixture" }));
+  const run = () => {
+    execFileSync(tools.mke2fsPath, ["-q", "-F", "-t", "ext4", "-d", source, path.join(image, "rootfs.ext4"), "16M"]);
+    const workDir = path.join(dataDir, "browser-guest", "browser-install-fixture");
+    fs.mkdirSync(workDir, { recursive: true });
+    const cfg = path.join(workDir, "config.json");
+    fs.writeFileSync(cfg, JSON.stringify({ ...tools, baseBundleDir, workDir, outDir: path.join(workDir, "out") }));
+    const wrapped = wrapBrowserBuildCommand(path.resolve("server/guest/browser-image-assembler.mjs"), [cfg],
+      { LANG: "C", PATH: "/usr/bin:/bin" }, { ...tools, workDir, dataDir, baseBundleDir });
+    const result = spawnSync(wrapped.command, wrapped.args, { cwd: workDir, env: wrapped.env, encoding: "utf8" });
+    if (result.error) throw result.error;
+    assert.equal(result.status, 1, result.stderr);
+    return { workDir, stderr: result.stderr };
+  };
+  const assembled = run();
+  assert.match(assembled.stderr, /not found in base initramfs/);
+  for (const name of helpers) {
+    const helper = path.join(assembled.workDir, "helpers", name);
+    assert.deepEqual(fs.readFileSync(helper), fs.readFileSync(path.join(bin, name)));
+    fs.accessSync(helper, fs.constants.X_OK);
+  }
+  assert.match(fs.readFileSync(path.join(assembled.workDir, "init", "rootfsInit"), "utf8"), /unprivileged_userns_clone/);
+  for (const missing of [false, true]) {
+    fs.rmSync(assembled.workDir, { recursive: true });
+    const daemon = path.join(bin, "sandboxd");
+    if (missing) fs.unlinkSync(daemon);
+    else fs.truncateSync(daemon);
+    assert.match(run().stderr, /Failed to extract \/usr\/bin\/sandboxd from base guest image/);
+  }
+});
 
 test("BrowserGuestInstaller installs a verified prebuilt archive atomically, verifies checksums, and supports removal", supportedHost, async () => {
   const tmpDir = makeTempDir("unswitch-browser-installer-ok-");
