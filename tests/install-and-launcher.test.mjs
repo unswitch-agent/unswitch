@@ -1020,6 +1020,7 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
     assert.match(installPs1, /if\s*\(-not\s+\$needWslImport\)[\s\S]*pkill/);
     assert.match(installPs1, /if\s*\(\$createdNewWslDistro\)[\s\S]*--unregister\s+Unswitch/);
     assert.match(installPs1, /\$assetStage\s*=\s*Join-Path\s+\$appData/);
+    assert.match(installPs1, /rustup toolchain install 1\.95\.0 --profile minimal --no-self-update/);
     assert.match(installPs1, /appendWindowsPath=false/);
     assert.match(installPs1, /mountFsTab=false/);
     assert.match(installPs1, /Ensure-WslConfHardened/);
@@ -1737,7 +1738,7 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
         { env: { PATH: rustupBin, HOME: rustupHome, TMPDIR: tmp, UNSWITCH_SKIP_AGENT_DESKTOP: "1" }, stdio: ["ignore", "pipe", "pipe"] },
       );
       assert.equal(fs.existsSync(rustupPacmanLog), false, "pacman must not be invoked when only rustup toolchain is needed");
-      assert.match(fs.readFileSync(rustupCmdLog, "utf8"), /rustup toolchain install 1\.95\.0 --profile minimal/);
+      assert.match(fs.readFileSync(rustupCmdLog, "utf8"), /rustup toolchain install 1\.95\.0 --profile minimal --no-self-update/);
 
       // Case 4: Debian/Ubuntu (`apt-get`) installs `rustup` + `build-essential` + `libsecret-tools` instead of old apt `rustc`.
       const aptBin = path.join(tmp, "apt-bin");
@@ -1774,7 +1775,7 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
       assert.match(aptInvocations, /apt-get update/);
       assert.match(aptInvocations, /apt-get install -y .*build-essential/);
       assert.match(aptInvocations, /apt-get install -y .*rustup/);
-      assert.match(fs.readFileSync(aptRustupLog, "utf8"), /rustup toolchain install 1\.95\.0 --profile minimal/);
+      assert.match(fs.readFileSync(aptRustupLog, "utf8"), /rustup toolchain install 1\.95\.0 --profile minimal --no-self-update/);
 
       // Case 5: Real interactive PTY prompt — declining ("n") aborts before pacman/npm; accepting ("y") installs.
       const pythonBin = findSystemTool("python3");

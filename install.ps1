@@ -1013,7 +1013,7 @@ if ! command -v rustup >/dev/null 2>&1; then
 fi
 export RUSTUP_HOME="$work/rustup"
 export CARGO_HOME="$work/cargo"
-rustup toolchain install 1.95.0 --profile minimal
+rustup toolchain install 1.95.0 --profile minimal --no-self-update
 export RUSTUP_TOOLCHAIN=1.95.0
 export XDG_CACHE_HOME="$work/xdg-cache"
 
