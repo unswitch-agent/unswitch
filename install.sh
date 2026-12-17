@@ -830,7 +830,7 @@ ensure_dependencies() {
     echo "" >&2
     echo "Planned installation steps:" >&2
     [ "$can_run_pkgs" -eq 1 ] && echo "  - $pkg_cmd" >&2
-    [ "$NEED_RUSTUP_SETUP" -eq 1 ] && echo "  - rustup toolchain install 1.95.0 --profile minimal" >&2
+    [ "$NEED_RUSTUP_SETUP" -eq 1 ] && echo "  - rustup toolchain install 1.95.0 --profile minimal --no-self-update" >&2
     [ "$NEED_ZIG_SETUP" -eq 1 ] && echo "  - Install verified Zig 0.17.0 into ${ZIG_INSTALL_ROOT:-$HOME/.cache/gondolin/zig} (Ed25519 minisign + SHA-256 verified)" >&2
   fi
   if [ "$NEED_XCODE_CLT" -eq 1 ]; then
@@ -872,7 +872,7 @@ ensure_dependencies() {
     if [ "$NEED_RUSTUP_SETUP" -eq 1 ]; then
       if command -v rustup >/dev/null 2>&1; then
         echo "==> Installing Rust 1.95.0 toolchain via rustup"
-        rustup toolchain install 1.95.0 --profile minimal
+        rustup toolchain install 1.95.0 --profile minimal --no-self-update
         if ! rustup show active-toolchain >/dev/null 2>&1; then
           rustup default 1.95.0 >/dev/null 2>&1 || true
         fi
@@ -917,7 +917,7 @@ ensure_dependencies() {
         echo "  macOS:         brew install e2fsprogs lz4 rust cmake" >&2
       fi
       if ! has_modern_rust; then
-        echo "  Rust >= 1.85:  https://rustup.rs (or run: rustup toolchain install 1.95.0 --profile minimal)" >&2
+        echo "  Rust >= 1.85:  https://rustup.rs (or run: rustup toolchain install 1.95.0 --profile minimal --no-self-update)" >&2
       fi
       if [ "$DEFERRED_ZIG_INSTALL" -ne 1 ] && ! has_zig_017; then
         echo "  Zig 0.17.0:    re-run install.sh interactively (or with --yes) to install verified Zig 0.17.0 automatically" >&2
