@@ -1,4 +1,4 @@
-import { browserAddress, type BrowserLoginInfo, type BrowserSitePermission } from "@shared/browser-navigation";
+import { BROWSER_SITE_PERMISSIONS, browserAddress, isBrowserSitePermissionKind, type BrowserLoginInfo, type BrowserSitePermission } from "@shared/browser-navigation";
 import type { Chat } from "@shared/types";
 import { Cookie, Globe, KeyRound, MessageSquare, Plus } from "lucide-react";
 import { useState } from "react";
@@ -43,29 +43,27 @@ function SitePermissions() {
           <TextInput aria-label={t("browser.navigation.address")} placeholder="https://example.com" required
             className="min-w-0 flex-[2_1_13rem]" inputMode="url" spellCheck={false} autoCapitalize="none"
             value={address} onChange={e => { setAddress(e.target.value); setFailed(false); }} />
-          <Select aria-label={t("browser.site.permissions")} value={permission} className="min-w-0 flex-[1_1_11rem]"
-            onChange={value => setPermission(value === "typing" || value === "resources" ? value : "access")}>
-            <option value="access">{t("browser.site.access")}</option>
-            <option value="resources">{t("browser.site.resources")}</option>
-            <option value="typing">{t("browser.site.typing")}</option>
+          <Select aria-label={t("browser.site.permissions")} value={permission} className="min-w-0 flex-[1_1_15rem]"
+            onChange={value => { if (isBrowserSitePermissionKind(value)) setPermission(value); }}>
+            {BROWSER_SITE_PERMISSIONS.map(kind => <option key={kind} value={kind}>{t(`browser.site.${kind}`)}</option>)}
           </Select>
           <Button type="submit" variant="primary" disabled={busy || !origin}><Plus className="size-4" />{t("common.add")}</Button>
         </div>
         <p className="text-xs text-ink-2 [overflow-wrap:anywhere]">
           {address && !origin ? t("browser.navigation.invalid") :
-            t(permission === "resources" ? "browser.site.resourcesHint" : permission === "typing" ? "browser.site.typeHint" : "browser.site.accessHint", { site: origin ?? t("browser.site.thisSite") })}
+            t(`browser.site.${permission}Hint`, { site: origin ?? t("browser.site.thisSite") })}
         </p>
       </form>
       {failed && <Notice tone="bad">{t("browser.site.error")}</Notice>}
       {!sites.length && <p className="text-sm text-ink-3">{t("browser.site.empty")}</p>}
-      {sites.map(site => (
+      {sites.map((site, index) => (
         <div key={site.origin + site.permission} className="flex flex-wrap items-center gap-3 border-t border-line pt-3">
           <Globe className="size-4 text-ink-3" aria-hidden />
-          <div className="min-w-0 flex-1 text-sm [overflow-wrap:anywhere]">
+          <div id={`browser-site-${index}`} className="min-w-0 flex-1 text-sm [overflow-wrap:anywhere]">
             <bdi className="font-medium">{site.origin}</bdi>
             <p className="text-xs text-ink-2">{t(`browser.site.${site.permission}`)}</p>
           </div>
-          <Button size="sm" disabled={busy} onClick={() => void change(site, false)}>{t("common.remove")}</Button>
+          <Button size="sm" aria-describedby={`browser-site-${index}`} disabled={busy} onClick={() => void change(site, false)}>{t("common.remove")}</Button>
         </div>
       ))}
     </Card>

@@ -619,16 +619,18 @@ export function useBrowserPanel() {
     await setBrowserChatTyping(chat, enabled, signal);
   });
 
-  const setPermission = (kind: "actions" | "resources" | "savedResources", enabled: boolean) => runCommand("permission", async signal => {
+  const setPermission = (kind: "actions" | "resources" | "savedResources" | "savedActions", enabled: boolean) => runCommand("permission", async signal => {
     if (!active) return;
     const origin = kind === "actions" ? "" : new URL(active.currentUrl).origin;
-    if (kind === "savedResources") {
+    if (kind === "savedResources" || kind === "savedActions") {
       const current = storeState.active;
       if (!current || current.docEpoch !== docEpoch || current.currentUrl !== active.currentUrl ||
           !current.approvedOrigins.includes(origin) || current.permissionRevision !== active.permissionRevision) {
         throw new Error(t("browser.site.error"));
       }
-      await setBrowserSitePermission({ origin, permission: "resources" }, enabled, AbortSignal.any([signal, AbortSignal.timeout(12_000)]));
+      const permission = kind === "savedActions" ? "actions" : "resources";
+      await setBrowserSitePermission({ origin, permission }, enabled, AbortSignal.any([signal, AbortSignal.timeout(12_000)]));
+      if (permission === "actions") return;
       void fetchBrowserStatus().catch(() => {});
     } else {
       const updated = await postBrowserJson<BrowserSessionView>("/session-permission", {

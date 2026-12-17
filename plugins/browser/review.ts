@@ -57,6 +57,28 @@ export function allowedForSession(ctx: ToolContext, snap: BrowserSessionSnapshot
     snap.sessionActions && snap.approvedOrigins.includes(origin);
 }
 
+// Page actions share one eligibility decision for both the initial review and
+// any disclosure card. A saved action grant never authorizes opening a site.
+function approvedPage(ctx: ToolContext, snap: BrowserSessionSnapshot | undefined, origin: string) {
+  return !ctx.scheduled && snap?.chatId === ctx.chatId && snap.mode === "agent" &&
+    snap.approvedOrigins.includes(origin) && httpTarget(snap.currentUrl)?.origin === origin;
+}
+
+function actionGrant(ctx: ToolContext, snap: BrowserSessionSnapshot | undefined, origin: string) {
+  if (!approvedPage(ctx, snap, origin)) return;
+  if (snap?.sessionActions) return { outcome: "allow", browserSessionGranted: true } as const;
+  if (browserSiteGranted(ctx.userId, origin, "actions")) {
+    return { outcome: "allow", browserSiteActionsGranted: true } as const;
+  }
+}
+
+function actionOffer(ctx: ToolContext, snap: BrowserSessionSnapshot | undefined, origin: string, eligible = true) {
+  const browserSession = eligible && approvedPage(ctx, snap, origin) ? sessionOffer(ctx, origin, snap) : undefined;
+  return browserSession
+    ? { browserSession, browserSite: { origin, permission: "actions" as const } }
+    : { browserSession, noAlways: true as const, oneTimeReason: "browser-committing-action" as const };
+}
+
 export function reviewBrowserOpen(
   args: Record<string, unknown>,
   ctx: ToolContext,
@@ -160,19 +182,20 @@ export function reviewBrowserClick(
   const needsApproval = Boolean(destructive || consent || refMeta.isSubmit || crossOriginForm || crossOriginHref);
   const routineSubmit = refMeta.isSubmit && /^submit(?: form)?$/i.test(label.trim());
   const sessionEligible = (!destructive || routineSubmit) && !crossOriginForm && !crossOriginHref;
-  if (sessionEligible && allowedForSession(ctx, snap, currentOrigin)) return { outcome: "allow", browserSessionGranted: true };
+  const grant = sessionEligible && actionGrant(ctx, snap, currentOrigin);
+  if (grant) return grant;
 
   if (!needsApproval) {
     return { outcome: "allow" };
   }
 
   const t = translator(user(ctx.userId).settings.locale);
-  const reasonText = destructive
+  const reasonText = destructive && !routineSubmit
     ? t("plugin.browser.sensitiveControl", { phrase: destructive })
-    : consent
-      ? t("plugin.browser.confirmControl", { phrase: consent })
-      : crossOriginHref || crossOriginForm
-        ? t("plugin.browser.anotherOrigin")
+    : crossOriginHref || crossOriginForm
+      ? t("plugin.browser.anotherOrigin")
+      : consent && !routineSubmit
+        ? t("plugin.browser.confirmControl", { phrase: consent })
         : t("plugin.browser.submitsForm");
 
   return {
@@ -180,9 +203,7 @@ export function reviewBrowserClick(
     request: {
       kind: "send",
       app: "browser",
-      noAlways: true,
-      oneTimeReason: "browser-committing-action",
-      browserSession: sessionEligible ? sessionOffer(ctx, currentOrigin, snap) : undefined,
+      ...actionOffer(ctx, snap, currentOrigin, sessionEligible),
       title: t("plugin.browser.click", { label: showInvisible(label).slice(0, 60) }),
       fields: [
         { label: t("plugin.browser.control"), value: `${refMeta.role || refMeta.tag} · ${showInvisible(label)}`, source: "server" },
@@ -199,15 +220,19 @@ export function reviewBrowserClick(
 // approval card to an otherwise routine (e.g. short, non-private) entry.
 export function browserTypingOptions(
   args: Record<string, unknown>, field: BrowserElementRef | undefined, origin: string,
+  ctx: ToolContext, snap: BrowserSessionSnapshot | undefined,
 ) {
   const text = typeof args.text === "string" ? args.text : "";
   const pressEnter = args.pressEnter === true;
   const multiline = field?.tag === "textarea" || (field?.tag !== "input" && field?.role === "textbox");
   const risky = matchRiskyTypedText(multiline ? text.replace(/[\r\n]+/g, " ") : text);
-  const sessionEligible = !!field && !field.isPassword && !field.isFileInput && !field.readonly && !field.disabled &&
+  const sessionEligible = !!field && !field.isSubmit && !field.isPassword && !field.isFileInput && !field.readonly && !field.disabled &&
     !risky && (!field.formActionOrigin || field.formActionOrigin === origin);
-  const canRemember = sessionEligible && !pressEnter && !field.isSubmit;
-  return { risky, sessionEligible, canRemember };
+  const canRemember = sessionEligible && !pressEnter;
+  const offer = canRemember && !ctx.scheduled && (!snap || approvedPage(ctx, snap, origin))
+    ? { browserSite: { origin, permission: "typing" as const }, browserSession: sessionOffer(ctx, origin, snap) }
+    : actionOffer(ctx, snap, origin, sessionEligible);
+  return { risky, sessionEligible, canRemember, offer };
 }
 
 export function reviewBrowserType(
@@ -239,12 +264,12 @@ export function reviewBrowserType(
   const target = validateBrowserOpenUrl(currentUrl);
   if (!target.ok) return { outcome: "refuse", reason: target.reason };
   const origin = target.url.origin;
-  const { risky, sessionEligible, canRemember } = browserTypingOptions(args, refMeta, origin);
-  if (sessionEligible && allowedForSession(ctx, snap, origin)) return { outcome: "allow", browserSessionGranted: true };
-  const approvedPage = !ctx.scheduled && snap?.chatId === ctx.chatId && snap.mode === "agent" &&
-    snap.currentUrl === currentUrl && snap.approvedOrigins.includes(origin);
-  if (canRemember && !ctx.scheduled && (browserSiteGranted(ctx.userId, origin, "typing") ||
-      (approvedPage && browserChatTyping(ctx.userId, ctx.chatId).allowed))) {
+  const { risky, sessionEligible, canRemember, offer } = browserTypingOptions(args, refMeta, origin, ctx, snap);
+  const grant = sessionEligible && actionGrant(ctx, snap, origin);
+  if (grant) return grant;
+  if (canRemember && !ctx.scheduled && (!snap || approvedPage(ctx, snap, origin)) &&
+      (browserSiteGranted(ctx.userId, origin, "typing") ||
+      (snap?.currentUrl === currentUrl && browserChatTyping(ctx.userId, ctx.chatId).allowed))) {
     return { outcome: "allow", browserTypingGranted: true };
   }
   const needsApproval = Boolean(!canRemember || ctx.privateDataRead || text.length > 200);
@@ -259,13 +284,15 @@ export function reviewBrowserType(
     request: {
       kind: "send",
       app: "browser",
-      browserSession: sessionEligible ? sessionOffer(ctx, origin, snap) : undefined,
-      ...(canRemember ? { browserSite: { origin, permission: "typing" as const } } :
-        { noAlways: true, oneTimeReason: "browser-committing-action" as const }),
+      ...offer,
       title: t(pressEnter ? "plugin.browser.typeSubmit" : "plugin.browser.type", { label: showInvisible(label).slice(0, 50) }),
       fields: [
         { label: t("plugin.browser.field"), value: `${refMeta.role || refMeta.tag} · ${showInvisible(label)}`, source: "server" },
         { label: t("plugin.browser.page"), value: currentUrl || "about:blank", source: "server" },
+        ...(refMeta.formActionOrigin && refMeta.formActionOrigin !== origin ? [
+          { label: t("plugin.browser.formDestination"), value: refMeta.formActionOrigin, source: "server" as const },
+          { label: t("plugin.browser.supervision"), value: t("plugin.browser.anotherOrigin"), source: "server" as const },
+        ] : []),
         ...(pressEnter ? [{ label: t("plugin.browser.submit"), value: t("plugin.browser.pressEnter"), source: "server" as const }] : []),
         ...(risky ? [{ label: t("plugin.browser.notice"), value: t(...risky), source: "server" as const }] : []),
       ],
@@ -293,18 +320,20 @@ export function reviewBrowserPress(
     return { outcome: "refuse", reason: t(parsed.reason, { key: parsed.normalized }) };
   }
   const origin = httpTarget(currentUrl)?.origin ?? "";
-  if (allowedForSession(ctx, snap, origin)) return { outcome: "allow", browserSessionGranted: true };
   if (!parsed.risky && !parsed.submits) {
     return { outcome: "allow" };
   }
+  // A standalone key has no verified element or form destination. It can
+  // follow session permission, but never a saved permission for this site.
+  if (snap?.sessionActions && approvedPage(ctx, snap, origin)) return { outcome: "allow", browserSessionGranted: true };
   return {
     outcome: "ask",
     request: {
       kind: "send",
       app: "browser",
       noAlways: true,
-      oneTimeReason: "browser-committing-action",
-      browserSession: sessionOffer(ctx, origin, snap),
+      oneTimeReason: "browser-key",
+      browserSession: approvedPage(ctx, snap, origin) ? sessionOffer(ctx, origin, snap) : undefined,
       title: t("plugin.browser.pressKey", { key: parsed.normalized }),
       fields: [
         { label: t("plugin.browser.key"), value: parsed.normalized, source: "server" },
@@ -367,7 +396,8 @@ export function reviewBrowserPointer(
       const destructive = matchDestructivePhrase(meta.name || meta.role || meta.tag);
       if (destructive) return { outcome: "refuse", reason: `Sensitive control (“${destructive}”) cannot be dragged.` };
     }
-    if (allowedForSession(ctx, snap, origin)) return { outcome: "allow", browserSessionGranted: true };
+    const grant = actionGrant(ctx, snap, origin);
+    if (grant) return grant;
     const fromLabel = showInvisible(fromMeta.name || fromMeta.role || fromMeta.tag).slice(0, 40);
     const toLabel = showInvisible(toMeta.name || toMeta.role || toMeta.tag).slice(0, 40);
     return {
@@ -375,9 +405,7 @@ export function reviewBrowserPointer(
       request: {
         kind: "send",
         app: "browser",
-        noAlways: true,
-        oneTimeReason: "browser-committing-action",
-        browserSession: sessionOffer(ctx, origin, snap),
+        ...actionOffer(ctx, snap, origin),
         title: t("plugin.browser.pointerDrag", { host }),
         fields: [
           { label: t("plugin.browser.control"), value: `${fromLabel} → ${toLabel}`, source: "server" },
@@ -394,7 +422,8 @@ export function reviewBrowserPointer(
   if (!inBounds(args.x, args.y) || (action === "drag" && !inBounds(args.toX, args.toY))) {
     return { outcome: "refuse", reason: `Provide integer viewport coordinates inside ${width}x${height} from browser_snapshot(includeScreenshot: true, includeLayout: true).` };
   }
-  if (allowedForSession(ctx, snap, origin)) return { outcome: "allow", browserSessionGranted: true };
+  const grant = actionGrant(ctx, snap, origin);
+  if (grant) return grant;
   const coordText = action === "drag"
     ? `(${String(args.x)}, ${String(args.y)}) → (${String(args.toX)}, ${String(args.toY)})`
     : `(${String(args.x)}, ${String(args.y)})`;
@@ -403,9 +432,7 @@ export function reviewBrowserPointer(
     request: {
       kind: "send",
       app: "browser",
-      noAlways: true,
-      oneTimeReason: "browser-committing-action",
-      browserSession: sessionOffer(ctx, origin, snap),
+      ...actionOffer(ctx, snap, origin),
       title: t(action === "drag" ? "plugin.browser.pointerDrag" : "plugin.browser.pointerClick", { host }),
       fields: [
         { label: t("plugin.browser.coordinates"), value: coordText, source: "server" },

@@ -1,6 +1,6 @@
 import { message as runtimeMessage, translator, type RuntimeMessageKey } from "../../shared/messages.ts";
-import { browserSessionChoice, type BrowserSessionGrant } from "../../shared/browser-navigation.ts";
-import { changeBrowserChatTyping, changeBrowserSite } from "../store/browser-sites.ts";
+import { browserToolPolicy, isBrowserPageAction, type BrowserSessionGrant } from "../../shared/browser-navigation.ts";
+import { changeBrowserChatTyping, changeBrowserSite, validBrowserDecision } from "../store/browser-sites.ts";
 import { isLocalOnlyProvider } from "../core/providers.ts";
 import { setPluginReadPolicy } from "../connectors/plugin-consent.ts";
 import { LIVE_DELEGATE_MODEL } from "../desktop/live-models.ts";
@@ -1262,13 +1262,18 @@ export class RunSession {
     const trustedDisclosure = this.isDisclosureTrusted(spec, review, target);
     const targetApp = review.outcome === "ask" ? (review.request.app ?? spec.app) : spec.app;
     const external = !(review.outcome === "allow" && review.localOnly) && spec.live;
+    // Element references, viewport coordinates and snapshot filters stay in
+    // the VM. A full private-evidence buffer must not turn them into sends.
+    const browserPolicy = browserToolPolicy(spec.name, spec, targetApp);
+    const browserControl = (browserPolicy === "action" || browserPolicy === "key" || browserPolicy === "control") &&
+      !review.sendsContent && !review.transfers && !review.opaqueContent;
     const isExternalConnector =
       spec.app === "composio" ||
       spec.app === "mcp" ||
       targetApp === "composio" ||
       targetApp === "mcp" ||
       Boolean(this.connection(targetApp)) ||
-      Boolean(spec.pluginId && getPlugin(spec.pluginId)?.manifest.externalDestination && !spec.outboundDisclosure);
+      Boolean(spec.pluginId && getPlugin(spec.pluginId)?.manifest.externalDestination && !spec.outboundDisclosure && !browserControl);
     const actualConnection = this.connection(spec.app);
     let content: unknown;
     if (spec.disclosurePayload) {
@@ -1943,6 +1948,7 @@ export class RunSession {
     const healthReadTarget = !request.noAlways && "healthReadTarget" in request ? request.healthReadTarget : undefined;
     const canRememberAction = request.kind !== "read" && !highRiskKind && Boolean(grant || spec.onAlways || request.folderPermission);
     const resolvedApp = request.app ?? spec.app ?? "local-files";
+    const browserPolicy = browserToolPolicy(spec.name, spec, resolvedApp);
     const rememberOffer = ((): RememberOffer | undefined => {
       if (modelGrant) return { kind: "model-disclosure", scope: modelGrant };
       if (request.noAlways) return undefined;
@@ -1963,8 +1969,7 @@ export class RunSession {
             : disclosureTrustTarget;
         return { kind: "disclosure-trust", target };
       }
-      if (request.browserSite && !this.scheduled &&
-          spec.name === (request.browserSite.permission === "typing" ? "browser_type" : "browser_open")) {
+      if (request.browserSite && browserPolicy && !this.scheduled && acceptBrowserGrant) {
         return { kind: "browser-site", site: request.browserSite };
       }
       if (webPermission) {
@@ -2004,9 +2009,9 @@ export class RunSession {
       hasReusableTarget: Boolean(request.disclosureTrustTarget || request.webPermission || request.chatGrantTarget || grant || sensitiveGrants?.length),
     });
     const browserSession = !this.scheduled && acceptBrowserGrant &&
-      ["browser_open", "browser_click", "browser_type", "browser_press"].includes(spec.name) ? request.browserSession : undefined;
+      (browserPolicy === "open" || isBrowserPageAction(browserPolicy)) ? request.browserSession : undefined;
     const desktopSession = !this.scheduled && resolvedApp === "desktop" ? request.desktopSession : undefined;
-    const offerChatTyping = spec.name === "browser_type" && spec.pluginId === resolvedApp &&
+    const offerChatTyping = browserPolicy === "typing" &&
       canAllowBrowserChatTyping(resolvedApp, rememberOffer, browserSession);
     const rawAccount = request.account ?? shown?.account;
     const signed = !staged ? request.signedReview : undefined;
@@ -2132,11 +2137,11 @@ export class RunSession {
       let savedConsent = false;
       try {
         checkDisclosure?.();
-        if (rememberOffer?.kind === "browser-site" && rememberOffer.site.permission === "typing" && (remember || rememberTyping)) {
+        if (isBrowserPageAction(browserPolicy) && (remember || rememberTyping || decision.browserSession)) {
           const tool = this.specs.get(spec.name);
           if (!tool?.targetIdentity || !context.reviewedTarget ||
               await this.resolveToolTarget(tool, args, signal, approvedReads) !== context.reviewedTarget) {
-            throw new Error("The browser field changed.");
+            throw new Error("The browser target changed.");
           }
           checkDisclosure?.();
         }
@@ -2184,6 +2189,7 @@ export class RunSession {
         }
         if (browserSession && decision.browserSession && decision.via === "click") {
           const { scopeId, origin, revision } = browserSession;
+          card.requestedBrowserSession = decision.browserSession;
           acceptBrowserGrant?.({ scopeId, origin, revision, choice: decision.browserSession,
             ...(decision.rememberBrowserResources && decision.browserSession.resources && canRememberBrowserResources(card) ?
               { rememberResources: true } : {}) });
@@ -2258,7 +2264,7 @@ export class RunSession {
               const current = tool?.review?.(args ?? {}, context);
               // A short field may have needed a card only at disclosure review.
               const requestNow = current?.outcome === "ask" ? current.request :
-                current?.outcome === "allow" && spec.name === "browser_type" ? tool?.outboundDisclosure?.(args ?? {}, context)?.card : undefined;
+                current?.outcome === "allow" && browserPolicy === "typing" ? tool?.outboundDisclosure?.(args ?? {}, context)?.card : undefined;
               if (requestNow?.browserSite?.origin !== rememberOffer.site.origin ||
                   requestNow.browserSite.permission !== rememberOffer.site.permission ||
                   (rememberTyping && requestNow.browserSession?.scopeId !== browserSession?.scopeId)) {
@@ -2762,18 +2768,9 @@ export class RunSession {
     if (!waiter || waiter.reserved) return false;
     if ((body.always === true || body.webPermissionKind !== undefined) && body.via !== "click") return false;
     const card = this.current.parts?.find(p => p.id === body.partId);
-    if (body.browserChatTyping !== undefined && (body.browserChatTyping !== true || body.decision !== "approve" ||
-        body.via !== "click" || card?.type !== "approval" || !card.browserChatTyping)) return false;
+    if (!validBrowserDecision(card?.type === "approval" ? card : undefined, body)) return false;
     if (body.desktopSession !== undefined && (body.desktopSession !== true || body.decision !== "approve" ||
         body.via !== "click" || card?.type !== "approval" || !card.desktopSession)) return false;
-    if (body.rememberBrowserResources !== undefined && (body.rememberBrowserResources !== true || !body.browserSession?.resources ||
-        card?.type !== "approval" || !canRememberBrowserResources(card))) return false;
-    if (body.browserSession !== undefined) {
-      const choice = browserSessionChoice(body.browserSession);
-      if (body.decision !== "approve" || body.via !== "click" || !choice || card?.type !== "approval" ||
-          !card.browserSession || (choice.actions && !card.browserSession.actions) ||
-          (choice.resources && !card.browserSession.resources)) return false;
-    }
     if (waiter.app === "model-provider" && body.always) {
       if (body.decision !== "approve" || card?.type !== "approval" || !card.canAlways || !(card.modelDisclosureSensitive || card.modelDisclosureCategories?.length)) return false;
     }

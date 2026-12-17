@@ -223,6 +223,8 @@ export interface ApprovalPreview {
 export interface ApprovalPart {
   /** Optional controls for the current Hosted Browser VM, independent of saved site permissions. */
   browserSession?: import("../browser-navigation.ts").BrowserSessionOffer;
+  /** Requested by click. The broker applies this only on dispatch to the reviewed scope. */
+  requestedBrowserSession?: import("../browser-navigation.ts").BrowserSessionChoice;
   browserChatTyping?: true;
   savedBrowserChatTyping?: true;
   /** Optional click-only session auto-approve offer on Computer Use approval cards. */

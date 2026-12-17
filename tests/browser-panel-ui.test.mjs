@@ -91,7 +91,9 @@ it("reviews blocked assets and sends plain text only in takeover, with no implic
       ...(body.kind === "actions" ? { sessionActions: body.enabled } : { resourceOrigins: body.enabled ? [body.origin] : [] }) };
     if (path === "browser-sites") {
       assert.equal(options.method, "PATCH");
-      active = { ...active, permissionRevision: active.permissionRevision + 1, resourceOrigins: body.enabled ? [body.origin] : [] };
+      if (body.permission === "resources") {
+        active = { ...active, permissionRevision: active.permissionRevision + 1, resourceOrigins: body.enabled ? [body.origin] : [] };
+      }
       return Response.json({ sites: body.enabled ? [{ origin: body.origin, permission: body.permission }] : [] });
     }
     if (path === "takeover") active = { ...active, mode: body.mode, modeEpoch: active.modeEpoch + 1, resumeTakeover: false };
@@ -159,8 +161,23 @@ it("reviews blocked assets and sends plain text only in takeover, with no implic
     scopeId: "demo", origin: "", revision: 0, kind: "actions", enabled: true,
   } });
   assert.match(document.querySelector("summary").textContent, /Actions allowed/);
+  const savedActions = () => document.querySelector('[role="switch"][aria-label^="Always let AI click"]');
+  assert.equal(savedActions().getAttribute("aria-checked"), "false");
+  assert.ok(savedActions().getAttribute("aria-label").includes("https://portal.example.test"));
+  const actionGrant = { origin: "https://portal.example.test", permission: "actions" };
+  await act(async () => savedActions().click());
+  assert.deepEqual(commands().at(-1), { path: "browser-sites", body: { ...actionGrant, enabled: true } });
+  assert.equal(savedActions().getAttribute("aria-checked"), "true");
+  assert.match(document.querySelector("summary").textContent, /Actions allowed this session.*Actions saved for this site/);
   await changeActions();
   assert.equal(commands().at(-1).body.enabled, false);
+  assert.doesNotMatch(document.querySelector("summary").textContent, /Actions allowed this session/);
+  assert.match(document.querySelector("summary").textContent, /Actions saved for this site/);
+  assert.equal(savedActions().getAttribute("aria-checked"), "true");
+  await act(async () => savedActions().click());
+  assert.deepEqual(commands().at(-1), { path: "browser-sites", body: { ...actionGrant, enabled: false } });
+  assert.doesNotMatch(document.querySelector("summary").textContent, /Actions saved for this site/);
+  assert.equal(savedActions().getAttribute("aria-checked"), "false");
   await click("Review blocked sites");
   await click("Allow site resources for session");
   assert.deepEqual(commands().at(-1), { path: "session-permission", body: {

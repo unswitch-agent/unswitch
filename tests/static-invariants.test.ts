@@ -580,6 +580,52 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
     assert.ok(has("plugins/fastforward/tools/read-tools.ts", "reviewRead"));
   });
 
+  it("checks every hosted browser tool against its policy and rejects a second session allowlist", t => {
+    const tool = (name: string, fields = "") => `{ name: "${name}", app: "browser", pluginId: "browser", readsPrivateData: false,
+      parameters: {}, running: () => "", run() {}, review, ${fields} }`;
+    const binding = "recheckBeforeRun: true, dispatchPolicyKey, targetIdentity";
+    const dir = setupFixtureRepo({
+      "shared/browser-navigation.ts": [
+        'export const BROWSER_TOOL_POLICIES = { browser_click: "action", browser_pointer: "action", browser_press: "key",',
+        '  browser_type: "typing", browser_open: "open", browser_snapshot: "control", browser_stale: "payload" } as const;',
+        'export const browserToolPolicy = name => BROWSER_TOOL_POLICIES[name];',
+      ].join("\n"),
+      "plugins/browser/tools.ts": "export const tools = [" + [
+        tool("browser_click", "recheckBeforeRun: true, dispatchPolicyKey"),
+        tool("browser_pointer", binding),
+        tool("browser_press", "recheckBeforeRun: false, targetIdentity"),
+        tool("browser_type", binding + ", outboundDisclosure: undefined"),
+        tool("browser_open", "recheckBeforeRun: true, dispatchPolicyKey"),
+        tool("browser_snapshot"),
+        tool("browser_new", binding),
+      ].join(",\n") + "];",
+      "plugins/browser/review.ts": [
+        'export function reviewBrowserPointer() {',
+        '  return { outcome: "ask", request: { app: "browser", kind: "send", noAlways: true, oneTimeReason: "browser-committing-action" } };',
+        '}',
+      ].join("\n"),
+      "server/engine/session.ts": [
+        'import { browserToolPolicy } from "../../shared/browser-navigation.ts";',
+        'class Session { ask(spec, request) {',
+        '  const policy = browserToolPolicy(spec.name);',
+        '  const browserSession = policy && ["browser_click", "browser_type", "browser_press"].includes(spec.name) ? request.browserSession : undefined;',
+        '  const card = { type: "approval", ...(browserSession ? { browserSession } : {}) };',
+        '} }',
+      ].join("\n"),
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const hits = runStaticInvariants({ rootDir: dir, requireGitTracked: false }).violations.filter(v => v.rule === "read-consent-contract");
+    const messages = hits.map(v => v.message).join("\n");
+    assert.match(messages, /browser_click.*targetIdentity/);
+    assert.match(messages, /browser_press.*recheckBeforeRun.*dispatchPolicyKey/);
+    for (const name of ["browser_type", "browser_open"]) assert.match(messages, new RegExp(name + ".*outboundDisclosure"));
+    assert.match(messages, /browser_new.*BROWSER_TOOL_POLICIES/);
+    assert.match(messages, /Missing reviewed browser tool.*browser_stale/);
+    assert.match(messages, /browserSession.*browserToolPolicy/);
+    assert.match(messages, /actionOffer.*session and site choices/);
+    assert.doesNotMatch(messages, /browser_pointer|browser_snapshot/);
+  });
+
   it("requires direct, hosted, MCP and web tools to use their own review and Settings paths", t => {
     const tool = 'export const spec = { name: "fixture", app: "mcp", parameters: {}, running: () => "", run() {}, accountReads: () => [], review: () => ({ outcome: "allow" }) };';
     const dir = setupFixtureRepo({

@@ -18,7 +18,7 @@ import {
   initialBrowserMetrics, sendGuestCommand, revokeBrowserScope, uploadCommand, handleGuestFrame,
   snapshotCommand, snapshotResult, type BrowserPointerAction, type BrowserSnapshotAction, type BrowserUpload,
 } from "./browser-actions.ts";
-import { browserAddress, type BrowserNavigation, type BrowserSessionGrant } from "../../shared/browser-navigation.ts";
+import { browserAddress, browserToolPolicy, isBrowserPageAction, type BrowserNavigation, type BrowserSessionGrant } from "../../shared/browser-navigation.ts";
 import { browserEgressPoolStats, dispatchBrowser } from "../egress/dispatch.ts";
 import { launchBrowserGuest, type BrowserGuestHandle, type BrowserImageStatus } from "../guest/browser-launch.ts";
 import { spawnWrapped, wrapEgressWorkerCommand } from "../security/process-sandbox.ts";
@@ -704,7 +704,8 @@ export class BrowserAuthority {
     }
     if (params.grant) {
       const origin = normalizeOrigin(scope.currentUrl);
-      if (params.grant.choice.resources || !["click", "pointer", "type", "press"].includes(action.op) || !scope.approvedOrigins.has(origin)) throw new Error("Page changed.");
+      const policy = browserToolPolicy("browser_" + action.op);
+      if (params.grant.choice.resources || !isBrowserPageAction(policy) || !scope.approvedOrigins.has(origin)) throw new Error("Page changed.");
       scope.permissions.grant(scope.scopeId, origin, params.grant);
       this.broadcastState(scope);
     }

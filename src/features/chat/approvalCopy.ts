@@ -105,8 +105,15 @@ export function rememberLabel(
       return t("sensitive.remember", { account: part.account || name });
     case "model-disclosure":
       return t("disclosure.allowBackground");
-    case "browser-site":
-      return t(offer.site.permission === "access" ? "browser.site.alwaysAccess" : "browser.site.alwaysType", { site: offer.site.origin });
+    case "browser-site": {
+      const labels = {
+        access: "browser.site.alwaysAccess",
+        resources: "browser.site.resourcesHint",
+        typing: "browser.site.alwaysType",
+        actions: "browser.site.actionsHint",
+      } as const satisfies Record<typeof offer.site.permission, MessageKey>;
+      return t(labels[offer.site.permission], { site: offer.site.origin });
+    }
     case "other-app-chat":
       return offer.target.account
         ? t("parts.approval.allowOtherAppAccountChat", { name: offer.target.label, account: offer.target.account })
@@ -162,7 +169,7 @@ export function approvalWords(
   const yes = t(chatYesKey);
   const always = rememberLabel(offer, part, name, t);
   const inApp = part.app !== "local-files" && part.app !== "notes";
-  if (offer?.kind === "browser-site") {
+  if (part.app === "browser") {
     return { yes, no: t("common.cancel"), always };
   }
   if (offer?.kind === "disclosure-trust" || offer?.kind === "other-app-chat") {

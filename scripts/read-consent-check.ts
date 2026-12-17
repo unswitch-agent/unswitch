@@ -39,6 +39,7 @@ const hostedAdapter = "server/connectors/composio/index.ts";
 const reviewCard = "server/connectors/review-card.ts";
 const directGate = "server/connectors/direct/store.ts";
 const session = "server/engine/session.ts";
+const browserRegistry = "shared/browser-navigation.ts";
 const webTools = "server/tools/web.ts";
 const webFields = /^webPermission(?:Alternatives)?$/;
 const reviewedScopes = {
@@ -66,8 +67,8 @@ const oneTimeOwners: Readonly<Record<string, readonly OneTimeOnlyReason[]>> = {
   "plugins/uber/actions.ts": ["ungrantable-action"],
   "plugins/telegram/chat.ts": ["ungrantable-action"],
   "plugins/browser/upload.ts": ["browser-upload"],
-  "plugins/browser/review.ts": ["browser-committing-action"],
-  "plugins/browser/tools.ts": ["browser-origin-navigation", "browser-committing-action", "browser-takeover"],
+  "plugins/browser/review.ts": ["browser-committing-action", "browser-key"],
+  "plugins/browser/tools.ts": ["browser-origin-navigation", "browser-takeover"],
   "plugins/fastforward/server.ts": ["desktop-action"],
   "plugins/fastforward/desktop-review.ts": ["desktop-action"],
   "plugins/fastforward/client-state.tsx": ["desktop-action"],
@@ -283,6 +284,26 @@ function localConstant(node: ts.Node): ts.Node | undefined {
   }
 }
 
+// Follow the offer that actually reaches the approval card. An unrelated policy
+// lookup must not hide a second list of tool names that omits e.g. pointer actions.
+function forwardsBrowserSession(engine: ts.SourceFile): boolean {
+  const policy = namedImport(engine, session, browserRegistry, "browserToolPolicy");
+  if (!policy) return false;
+  const hardcoded = (node: ts.Node) => literal(node)?.startsWith("browser_") === true;
+  const usesPolicy = (value?: ts.Node) => contains(value, n => ts.isCallExpression(n) &&
+    ts.isIdentifier(n.expression) && n.expression.text === policy && n.arguments[0]?.getText() === "spec.name") &&
+    !contains(value, hardcoded);
+  return contains(engine, card => ts.isObjectLiteralExpression(card) && literal(field(card, "type")) === "approval" &&
+    enclosingFunction(card) === "ask" && !contains(card, hardcoded) && contains(card, obj => {
+      if (!ts.isObjectLiteralExpression(obj)) return false;
+      const prop = field(obj, "browserSession");
+      if (!prop) return false;
+      const offer = localConstant(ts.isShorthandPropertyAssignment(prop) ? prop.name : prop);
+      return contains(offer, n => ts.isPropertyAccessExpression(n) && n.name.text === "browserSession") &&
+        !contains(offer, hardcoded) && (usesPolicy(offer) || contains(offer, n => ts.isIdentifier(n) && usesPolicy(localConstant(n))));
+    }));
+}
+
 function webScopePair(obj: ts.ObjectLiteralExpression, sf: ts.SourceFile): BuiltInConnectorId | undefined {
   if (literal(field(obj, "app")) !== "web" || literal(field(obj, "kind")) !== "send" ||
       obj.properties.some(ts.isSpreadAssignment) || field(obj, "noAlways") || field(obj, "oneTimeReason")) return;
@@ -383,6 +404,7 @@ export function createReadConsentAudit(violations: SecurityRuleViolation[]) {
   const files = new Map<string, ts.SourceFile>();
   const readers = new Set<string>();
   const web = new Set<string>();
+  const browserTools = new Map<string, { file: string; obj: ts.ObjectLiteralExpression }>();
   let hostedPlanner = false;
 
   function report(file: string, message: string, node?: ts.Node) {
@@ -449,6 +471,8 @@ export function createReadConsentAudit(violations: SecurityRuleViolation[]) {
       const owners: readonly string[] = oneTimeOwners[file] ?? [];
       if (!owners.length || (once && (!exceptions.length || exceptions.some(r => !owners.includes(r))))) {
         report(file, "A one-time exception must be issued by its registered policy owner. Do not override noAlways in an adapter.", obj);
+      } else if (exceptions.includes("browser-committing-action") && enclosingFunction(obj) !== "actionOffer") {
+        report(file, "Route browser actions through actionOffer so eligible controls retain session and site choices.", obj);
       }
     }
     // A desktop receiver prompt selects which chat will handle an existing review.
@@ -509,9 +533,14 @@ export function createReadConsentAudit(violations: SecurityRuleViolation[]) {
         if (file === "plugins/fastforward/tools/read-tools.ts" && tool !== "desktop_list_windows" && !call(review, "reviewRead")) fail("Desktop observations must use reviewRead.");
       } else if (family === "browser") {
         // Uploads read only specifically selected local files and always require a per-batch review.
-        if (!review || (!isPublic && !(file === "plugins/browser/upload.ts" && tool === "browser_upload" && contains(review, n => literal(n) === "browser-upload")))) {
+        if (!present(review) || (!isPublic && !(file === "plugins/browser/upload.ts" && tool === "browser_upload" && contains(review, n => literal(n) === "browser-upload")))) {
           fail("Browser tools need a review and may not introduce an unclassified private read.");
         }
+        if (!tool || browserTools.has(tool) || obj.properties.some(ts.isSpreadAssignment) ||
+            literal(field(obj, "app")) !== id || literal(field(obj, "pluginId")) !== id) {
+          return fail("Bind each browser tool explicitly to its unique name, app and pluginId without overrides.");
+        }
+        browserTools.set(tool, { file, obj });
       } else {
         if (!isPublic) fail("Generation plugins must explicitly declare readsPrivateData: false or register a private read policy.");
         // A generator can send a private script without reading an account.
@@ -671,6 +700,33 @@ export function createReadConsentAudit(violations: SecurityRuleViolation[]) {
       const guard = namedImport(engine, session, policyRegistry, "resolveCardConsent");
       const guarded = guard && contains(engine, n => ts.isMethodDeclaration(n) && n.name.getText() === "ask" && hasFinalConsentGuard(n, guard));
       if (!guarded) report(session, "Resolve final approval and scheduled stop permissions with resolveCardConsent before publishing the card.");
+    }
+    const browser = registry(browserRegistry, "BROWSER_TOOL_POLICIES");
+    if (browser && (!engine || !forwardsBrowserSession(engine))) {
+      report(session, "Forward browserSession to the approval card through browserToolPolicy(spec.name) without a separate tool list.");
+    }
+    for (const [tool, { file, obj }] of browserTools) {
+      const kind = browser && literal(field(browser, tool));
+      if (!kind || !["open", "action", "typing", "key", "control", "payload"].includes(kind)) {
+        report(file, "Classify " + tool + " in BROWSER_TOOL_POLICIES before exposing it.", obj);
+        continue;
+      }
+      const pageAction = kind === "action" || kind === "typing" || kind === "key";
+      if (pageAction && !present(field(obj, "targetIdentity"))) {
+        report(file, tool + " must bind targetIdentity to the reviewed browser page or control.", obj);
+      }
+      if ((pageAction || kind === "open") &&
+          (field(obj, "recheckBeforeRun")?.kind !== ts.SyntaxKind.TrueKeyword || !present(field(obj, "dispatchPolicyKey")))) {
+        report(file, tool + " must recheckBeforeRun and bind dispatchPolicyKey to revocable browser permissions.", obj);
+      }
+      if ((kind === "typing" || kind === "open") && !present(field(obj, "outboundDisclosure"))) {
+        report(file, tool + " must declare outboundDisclosure for the reviewed text or URL.", obj);
+      }
+    }
+    for (const p of browser?.properties ?? []) {
+      if (ts.isSpreadAssignment(p) || !browserTools.has(literal(p.name) ?? p.name.getText())) {
+        report(browserRegistry, "Missing reviewed browser tool for " + p.getText() + ".", p);
+      }
     }
     if (plugins.some(id => hasPolicy(pluginFamilies[id as PluginId]))) {
       requireControl("PluginReadPermissionsControl", "plugin-read-auto");

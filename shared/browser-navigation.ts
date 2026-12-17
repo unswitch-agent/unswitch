@@ -22,7 +22,39 @@ export function browserAddress(input: string): URL | undefined {
   return target;
 }
 
-export type BrowserSitePermission = { origin: string; permission: "access" | "typing" | "resources" };
+export const BROWSER_SITE_PERMISSIONS = ["access", "resources", "typing", "actions"] as const;
+export type BrowserSitePermission = { origin: string; permission: typeof BROWSER_SITE_PERMISSIONS[number] };
+export function isBrowserSitePermissionKind(value: unknown): value is BrowserSitePermission["permission"] {
+  return BROWSER_SITE_PERMISSIONS.some(kind => kind === value);
+}
+
+// Action and control arguments are local browser instructions. URLs and typed
+// text have explicit disclosure payloads. Selections and uploads retain the
+// generic outbound checks. Unknown tools get no reusable browser privileges.
+export const BROWSER_TOOL_POLICIES = {
+  browser_open: "open",
+  browser_click: "action",
+  browser_pointer: "action",
+  browser_press: "key",
+  browser_type: "typing",
+  browser_select: "payload",
+  browser_upload: "payload",
+  browser_snapshot: "control",
+  browser_scroll: "control",
+  browser_navigate: "control",
+  browser_request_takeover: "control",
+  browser_close: "control",
+} as const;
+
+export function browserToolPolicy(tool: string, owner?: { pluginId?: string; app?: string }, target?: string) {
+  if (owner && (owner.pluginId !== "browser" || owner.app !== "browser" || target !== "browser")) return;
+  if (Object.hasOwn(BROWSER_TOOL_POLICIES, tool)) return BROWSER_TOOL_POLICIES[tool as keyof typeof BROWSER_TOOL_POLICIES];
+}
+
+export function isBrowserPageAction(policy: ReturnType<typeof browserToolPolicy>) {
+  return policy === "action" || policy === "typing" || policy === "key";
+}
+
 // Options live only in the supervised VM. The approval supplies the scope and origin.
 export type BrowserSessionChoice = { actions?: true; resources?: true };
 export type BrowserSessionOffer = BrowserSessionChoice & { origin: string; scopeId: string | null; revision: number };

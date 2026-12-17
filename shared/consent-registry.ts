@@ -1,3 +1,4 @@
+import { browserAddress, browserToolPolicy } from "./browser-navigation.ts";
 import type { SensitiveScope } from "./sensitive-changes.ts";
 import type { AppId, HealthProvider, SourceId } from "./types/connections.ts";
 import { BUILT_IN_CONNECTORS, isBuiltInConnector, type BuiltInConnectorId, type ModelDisclosureCategory, type WebPermission } from "./types/settings.ts";
@@ -129,7 +130,8 @@ export const ONE_TIME_ONLY_REASONS = {
   "online-ocr": "Sending an image to an online model for text recognition requires approval for that image.",
   "browser-origin-navigation": "Navigation containing sensitive data requires one-time approval.",
   "browser-upload": "Each batch of browser file uploads requires review of the files and site.",
-  "browser-committing-action": "Sensitive browser actions require review. Routine form actions can be approved for the current session.",
+  "browser-committing-action": "Sensitive controls and cross-origin actions cannot receive permanent approval.",
+  "browser-key": "A standalone key can activate a different focused control. Only the session can be approved.",
   "browser-takeover": "Handing browser control to the user pauses the assistant until control is returned.",
 } as const;
 
@@ -172,6 +174,16 @@ export function resolveCardConsent(
   }
   if (offer) {
     if (offer.kind === "web-scope") return undefined;
+    if (offer.kind === "browser-site") {
+      const policy = browserToolPolicy(card.tool);
+      const { permission, origin } = offer.site;
+      if (card.app !== "browser" || card.kind !== "send" || browserAddress(origin)?.origin !== origin) return undefined;
+      // Third-party resources are a separate opt-in on the opening card.
+      if (permission === "access" && policy === "open") return consent;
+      if (permission === "typing" && policy === "typing") return consent;
+      if (permission === "actions" && (policy === "action" || policy === "typing")) return consent;
+      return undefined;
+    }
     if (offer.kind === "plugin-read-auto" &&
         (offer.target.pluginId !== card.app || !PLUGIN_READ_POLICIES[offer.target.pluginId].some(k => k === offer.target.policyKey))) return undefined;
     if (offer.kind === "health-read-auto" && offer.target.provider !== card.app) return undefined;
@@ -215,10 +227,14 @@ export function resolveCardConsent(
     case "unknown-model-source": return card.app === "model-provider" ? consent : undefined;
     case "online-ocr": return card.app === "model-provider" && card.kind === "send" && card.tool === "online_ocr" &&
       !card.multipleDestinations ? consent : undefined;
-    case "browser-origin-navigation":
-    case "browser-upload":
-    case "browser-committing-action":
-    case "browser-takeover": return card.app === "browser" ? consent : undefined;
+    case "browser-origin-navigation": return card.app === "browser" && card.tool === "browser_open" ? consent : undefined;
+    case "browser-upload": return card.app === "browser" && card.tool === "browser_upload" ? consent : undefined;
+    case "browser-key": return card.app === "browser" && browserToolPolicy(card.tool) === "key" ? consent : undefined;
+    case "browser-committing-action": {
+      const policy = browserToolPolicy(card.tool);
+      return card.app === "browser" && (policy === "action" || policy === "typing") ? consent : undefined;
+    }
+    case "browser-takeover": return card.app === "browser" && card.tool === "browser_request_takeover" ? consent : undefined;
     case "account-read-policy":
     case "read-disclosure":
     case undefined: return undefined;
