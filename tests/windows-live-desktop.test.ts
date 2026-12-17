@@ -56,6 +56,7 @@ async function setup(t: TestContext) {
   const launcher = {
     capture: (): object | Promise<object> => PICTURE,
     inspect: (): object | Promise<object> => CONTROL,
+    type: (_text: string): object | Promise<object> => ({ ok: true, app: "EXCEL.exe" }),
     tool: (_args: string[]): { ok: boolean } | undefined => undefined,
     escape: true,
     calls: [] as LauncherCall[],
@@ -63,6 +64,7 @@ async function setup(t: TestContext) {
   const answer = async (op: string, args: Record<string, unknown>): Promise<object> => {
     if (op === "capture_live_window") return launcher.capture();
     if (op === "inspect_live_window") return launcher.inspect();
+    if (op === "type_live_text") return launcher.type(String(args.text));
     if (op === "escape_watch") return { ready: launcher.escape && args.active === true };
     if (op === "overlay_state") return { rendered: args.active };
     if (op !== "agent_desktop_exec") return { ok: true };
@@ -104,8 +106,23 @@ async function setup(t: TestContext) {
       prep.finish();
     }
   };
+  /** Keystrokes, from the broker's checks to the launcher. A box that takes a new value instead reports the command that sets it. */
+  const type = async (desktopScope: string, text: string, at = ["--window-id", "w-4201"]) => {
+    const prep = await authority.prepare({
+      kind: "computer-use", desktopScope, binaryPath: "agent-desktop", agentDesktopHome: dir, tmpDir: dir, env: {}, args: ["--headed", "type-text", ...at, "--stdin"],
+    }, signal);
+    try {
+      assert.ok(prep.checkStdin && prep.runRemote);
+      const gate = await prep.checkStdin(Buffer.from(text), signal);
+      if (!gate.ok) return JSON.parse(gate.immediateResult) as { ok: boolean; data?: object; error?: { code: string; message: string } };
+      await prep.runRemote(Buffer.from(text), signal);
+      return (launcher.calls.at(-1)!.args.args as string[]).join(" ");
+    } finally {
+      prep.finish();
+    }
+  };
   return {
-    allow, authority, begin, launcher, run, state, windows,
+    allow, authority, begin, launcher, run, state, type, windows,
     live: () => begin({ sessionId: "fixture_live", selectedApps: ["EXCEL.EXE"], paused: false }),
     capture: (scope: string, over: object = {}) => authority.captureLiveWindow({ scope, windowId: "w-4201", app: "EXCEL.EXE", ...over }, signal),
     click: async (scope: string) => {
@@ -265,6 +282,99 @@ test("a key press after filling a field on Windows goes to that field", async (t
   assert.deepEqual(sent(), [press("leftbracket")]);
 });
 
+test("Live on Windows types at the keyboard focus of a selected window without any control", async (t) => {
+  const { allow, begin, launcher, live, state, type, windows } = await setup(t);
+  const scope = await live();
+  const typed = () => launcher.calls.splice(0).filter((call) => call.op === "type_live_text").map(({ args }) => args);
+  const text = "First line\r\nsecond 😀 ".padEnd(400, "x");
+  const result = await type(scope, text);
+  assert.ok(typeof result === "object" && result.ok, JSON.stringify(result));
+  const parts = typed();
+  assert.equal(parts.map((part) => part.text).join(""), text.replace("\r\n", "\n"));
+  assert.ok(parts.length === 3 && parts.every((part) => String(part.text).length <= 200 && part.windowId === "w-4201" && part.toEnd === false));
+  assert.deepEqual(parts[0]!.apps, ["EXCEL"]);
+  assert.doesNotMatch(JSON.stringify(result), /second|xxx/, "typed text is never echoed");
+
+  // A stop between two parts leaves the rest untyped.
+  const session = state.live!;
+  launcher.type = () => { state.live = undefined; return { ok: true, app: "EXCEL.exe" }; };
+  await assert.rejects(type(scope, text), refused);
+  assert.equal(typed().length, 1);
+  state.live = session;
+
+  for (const [errorCode, code] of [["SECURE_FIELD", "BLOCKED_ACTION"], ["INPUT_BLOCKED", "ACTION_FAILED"], ["INSPECTION_FAILED", "ACTION_FAILED"]]) {
+    launcher.type = () => ({ ok: false, errorCode });
+    const failed = await type(scope, "sample");
+    assert.ok(typeof failed === "object" && !failed.ok);
+    assert.equal(failed.error?.code, code);
+    assert.match(failed.error!.message, /Nothing was typed/);
+  }
+  launcher.type = () => ({ ok: false, errorCode: "WINDOW_MISMATCH" });
+  await assert.rejects(type(scope, "sample"), new RegExp(LIVE_TARGET_NOTICES.unfocused));
+  launcher.type = (part) => part.startsWith("First") ? { ok: true, app: "EXCEL.exe" } : { ok: false, errorCode: "WINDOW_MISMATCH" };
+  const cut = await type(scope, text);
+  assert.ok(typeof cut === "object");
+  assert.match(cut.error!.message, /About 160 of 399 characters were typed/);
+
+  // Never outside Live, in another app, in a window behind, with control characters or without pointer and keyboard control.
+  typed();
+  const control = await type(scope, "a\u001b[2J");
+  assert.ok(typeof control === "object" && !control.ok);
+  await assert.rejects(type(scope, "sample", ["--window-id", "w-77"]), refused);
+  windows[0]!.focused = false;
+  await assert.rejects(type(scope, "sample"), new RegExp(LIVE_TARGET_NOTICES.unfocused));
+  windows[0]!.focused = true;
+  const ordinary = await begin();
+  await assert.rejects(type(ordinary, "sample"), refused);
+  await allow(["app:excel"]);
+  await assert.rejects(type(await live(), "sample"));
+  assert.deepEqual(typed(), []);
+});
+
+test("Live on Windows types into page editors, and sets the value of every other box", async (t) => {
+  const { launcher, live, run, type, windows } = await setup(t);
+  const excel = windows[0]!;
+  let focusOk = true;
+  launcher.tool = (args) => {
+    const verb = args.find((arg) => !arg.startsWith("--"))!;
+    if (verb.startsWith("list-")) return undefined;
+    if (verb === "focus" && !focusOk) return { ok: false, command: verb, error: { code: "STALE_REF", message: "gone" } } as { ok: boolean };
+    const data = verb === "snapshot"
+      ? { app: excel.app, window: { id: excel.id, title: excel.title }, tree: [{ ref_id: "@s1:e1", role: "textfield", name: "Message" }] } : {};
+    return { ok: true, command: verb, data } as { ok: boolean };
+  };
+  const scope = await live();
+  await run(scope, ["snapshot", "-i", "--window-id", "w-4201"]);
+  const snapshot = launcher.calls.findLast((call) => call.op === "agent_desktop_exec")!.args.args as string[];
+  assert.deepEqual(snapshot.slice(-2), ["--max-depth", "50"], "web apps nest their boxes deeper than the tool's default of 10");
+
+  const fill = async (...states: object[]) => {
+    launcher.calls.length = 0;
+    launcher.inspect = () => ({ ...CONTROL, webWindow: true, focusedRole: "AXTextField", focusedIsSecure: false, ...(states.length > 1 ? states.shift() : states[0]) });
+    const result = await type(scope, "sample", ["--ref", "@s1:e1"]);
+    return { result, sent: launcher.calls.filter((call) => call.op === "type_live_text").map(({ args }) => args.toEnd) };
+  };
+  const setValue = "set-value @s1:e1 --stdin";
+  assert.deepEqual(await fill({ focusedText: "plain" }), { result: setValue, sent: [] });
+  // A native app is never brought into this: no focus change, no keystrokes.
+  assert.deepEqual(await fill({ webWindow: false, focusedText: "none" }), { result: setValue, sent: [] });
+  assert.equal(launcher.calls.some((call) => (call.args.args as string[] | undefined)?.includes("focus")), false);
+
+  const empty = await fill({ focusedText: "none" });
+  assert.deepEqual(empty.sent, [false]);
+  // Formatted text may be a whole document, so it is kept. The caret moves only if the user was not already there.
+  const kept = await fill({ focusedLabel: "Other" }, { focusedText: "rich", focusedLabel: "Message" });
+  assert.deepEqual(kept.sent, [true]);
+  assert.equal((kept.result as { data: { kept_text: boolean } }).data.kept_text, true);
+  assert.deepEqual((await fill({ focusedText: "rich", focusedLabel: "Message" })).sent, [false]);
+
+  const secret = await fill({ focusedIsSecure: true });
+  assert.deepEqual(secret.sent, []);
+  assert.equal((secret.result as { error: { code: string } }).error.code, "BLOCKED_ACTION");
+  focusOk = false;
+  await assert.rejects(fill({ focusedText: "none" }), new RegExp(LIVE_TARGET_NOTICES.changed));
+});
+
 test("keys reach a Windows browser window that has Unswitch in another window, but not the Unswitch window", async (t) => {
   const { begin, launcher, run, windows } = await setup(t);
   windows.splice(0, windows.length,
@@ -321,6 +431,10 @@ test("Gemini is told to use Ctrl on Windows and is not offered macOS-only batche
   assert.doesNotMatch(windows, /desktop_act_batch/);
   assert.doesNotMatch(windows.replace("Never use cmd or the Windows key", ""), /\bcmd\b/i);
   assert.match(windows, /ctrl\+c/);
+  // Only the Windows launcher can type without a field ref. Both are told to use the mouse before giving up.
+  assert.match(windows, /desktop_type with window_id, x, y and text/);
+  assert.match(mac, /MISSING CONTROL RULE/);
+  assert.doesNotMatch(mac, /desktop_type with window_id|only without ref/);
 });
 
 test("the Windows sharing pill needs a working Esc key and keeps it armed until the pill is gone", async (t) => {

@@ -190,6 +190,8 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
   - If an approval card appears during Live, it belongs to a delegated task that uses a connected app. It follows that app's permission under **Connections**. Audio and video pause until you answer.
   - On Windows, keep part of the window in view. Live pauses its picture when a window is fully covered, when the screen is locked, and when an app runs as administrator or does not let Unswitch check for password fields.
   - Live follows the selected window you are using. Bring the page you mean to the front, or ask Live to look again.
+  - If an app does not describe its buttons or text boxes, Live uses the mouse and keyboard from the picture. On Windows it can also click a spot and type there. On a Mac, typing still needs a text box that the app describes.
+  - When Live types into a formatted box that already has text, such as a chat box or document, it adds to it. To replace the text, ask Live to select everything first.
   - For Chrome, name the destination tab. Live uses verified browser tabs and keeps the Unswitch tab protected. If two titles match, identify the window or choose the tab yourself.
   - Check the latest step in the Live bar. After stopping, expand **Live Desktop activity** in chat for recent actions and errors. If a tab changed, ask Live to check the current tabs. If Gemini never called a tool, Unswitch received no action to run. Check for a specific permission warning before changing Settings.
   - Chat keeps the last 80 action types, times and outcomes per Live session. Recent speech transcripts stay in memory in the initiating tab until reload or sign-out.

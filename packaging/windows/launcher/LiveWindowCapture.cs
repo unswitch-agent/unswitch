@@ -575,6 +575,7 @@ namespace UnswitchLauncher
                 string error = ReadLiveWindow(args, out window);
                 if (error != null) return LiveError(error);
 #if HAS_UIA
+                bool inFront = IsLiveWindowInFront(window.Hwnd);
                 Dictionary<string, object> result = new Dictionary<string, object>
                 {
                     { "ok", true },
@@ -583,7 +584,8 @@ namespace UnswitchLauncher
                     { "windowTitle", window.Title },
                     // An open modal dialog disables the window that owns it.
                     { "dialogOpen", !IsWindowEnabled(window.Hwnd) },
-                    { "focused", GetAncestor(GetForegroundWindow(), 3) == GetAncestor(window.Hwnd, 3) },
+                    { "focused", inFront },
+                    { "webWindow", IsLiveWebWindow(window.Hwnd) },
                     { "defaultButtonLabel", DefaultButtonLabel(window.Hwnd) },
                 };
                 AutomationElement focused = null;
@@ -594,12 +596,14 @@ namespace UnswitchLauncher
                     // A click depends on what is under the pointer, not on the focus.
                     if (!atPoint) return LiveError("INSPECTION_FAILED");
                 }
-                if (focused != null && (uint)focused.Current.ProcessId == window.Pid)
+                // An app can show its page from another process, so the window in front also identifies the focus.
+                if (focused != null && (inFront || (uint)focused.Current.ProcessId == window.Pid))
                 {
                     LiveControl control = DescribeLiveControl(focused);
                     result["focusedRole"] = control.Role;
                     result["focusedLabel"] = control.Label;
                     result["focusedIsSecure"] = control.IsSecure;
+                    if (!control.IsSecure) result["focusedText"] = LiveTextState(focused);
                 }
 
                 if (atPoint)
@@ -617,10 +621,22 @@ namespace UnswitchLauncher
                     {
                         return LiveError("WINDOW_MISMATCH");
                     }
-                    // The point is inside the selected window. Without a role, the control there could not be named.
-                    AutomationElement hit = AutomationElement.FromPoint(new System.Windows.Point(point.X, point.Y));
-                    if (hit == null) return result;
-                    LiveControl control = DescribeLiveControl(hit);
+                    // The point is inside the selected window. Many apps draw their own controls and name none of them.
+                    LiveControl control = null;
+                    try
+                    {
+                        AutomationElement hit = AutomationElement.FromPoint(new System.Windows.Point(point.X, point.Y));
+                        if (hit != null) control = DescribeLiveControl(hit);
+                    }
+                    catch (Exception)
+                    {
+                        control = null;
+                    }
+                    if (control == null)
+                    {
+                        result["isCanvasLike"] = true;
+                        return result;
+                    }
                     result["role"] = control.Role;
                     result["label"] = control.Label;
                     result["isSecure"] = control.IsSecure;

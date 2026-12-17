@@ -1,9 +1,10 @@
 import { num, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
-import type { ToolSpec } from "../../../server/core/tools.ts";
+import type { ToolContext, ToolSpec } from "../../../server/core/tools.ts";
 import {
   cleanText,
   isBlockedAppName,
   isBlockedBundleId,
+  isTextEntryRole,
   isUnswitchWindowTitle,
   matchDestructivePhrase,
   matchRiskyTypedText,
@@ -20,7 +21,13 @@ import {
   typedTextCard,
   withSuppressedSyntheticInput,
 } from "../desktop-review.ts";
-import { type DesktopToolRuntime, OWN_PORTS, rejectFlagLike, targetPolicy, validateNonFlagFields } from "./common.ts";
+import { detectHostPlatform } from "../../../shared/host-platform.ts";
+import type { FastForwardSettings } from "../settings.ts";
+import { type DesktopToolRuntime, formatNorm, OWN_PORTS, parseNormalizedPair, rejectFlagLike, targetPolicy, validateNonFlagFields } from "./common.ts";
+
+const CLICK_FOCUS_SETTLE_MS = 150;
+/** How Live tells Gemini that a page editor kept what it already held. */
+const KEPT_TEXT_NOTE = " This box already had text, which was kept. To replace it, press ctrl+a there and type again.";
 
 function parseTypeRequest(args: Record<string, unknown>):
   | { ok: true; value: { mode: string; ref: string; text: string } }
@@ -48,6 +55,18 @@ function waitFlagFieldsError(args: Record<string, unknown>): string | null {
   ]);
 }
 
+/** Live only: text for whatever is at a point of a window, or has its keyboard focus, when no element ref exists. */
+function parseTypeAtRequest(args: Record<string, unknown>):
+  | { ok: true; value: { text: string; point?: { x: number; y: number } } }
+  | { ok: false; reason: string } {
+  const text = typeof args.text === "string" ? args.text : "";
+  if (!text) return { ok: false, reason: "Provide text to type." };
+  if (!textArg(args.window_id)) return { ok: false, reason: "Provide an element ref, or a window_id from desktop_list_windows with x and y." };
+  const point = parseNormalizedPair(args.x, args.y);
+  if (!point.ok) return point;
+  return { ok: true, value: { text, ...(point.present ? { point: { x: point.x, y: point.y } } : {}) } };
+}
+
 export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpec[] {
   const {
     pluginCtx,
@@ -68,6 +87,42 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
     authorizeRead,
   } = rt;
 
+  /** Mouse and keyboard only: click the spot, then type there. Needs no element ref, so it works in apps that expose no controls. */
+  const typeAt = async (args: Record<string, unknown>, ctx: ToolContext, s: FastForwardSettings, signal?: AbortSignal) => {
+    const request = parseTypeAtRequest(args);
+    if (!request.ok) throw new Error(request.reason);
+    if (detectHostPlatform() !== "win32") throw new Error("Typing without an element ref is available on Windows only. Use a ref from desktop_find.");
+    const { text, point } = request.value;
+    const policy = { ...verifyOpts(s, signal), press: true };
+    const resolved = sessions.resolveTarget(ctx.chatId, { app: textArg(args.app), windowId: textArg(args.window_id), press: true }, policy.policy);
+    if (!resolved.ok) throw new Error(resolved.reason);
+    const target = await sessions.verifyTarget(ctx.chatId, resolved.target, policy);
+    const place = point ? `${target.app} (${formatNorm(point.x)}, ${formatNorm(point.y)})` : target.app;
+    const input = {
+      cursorLabel: `Type in ${target.app}`,
+      allowPhysicalInput: s.allowPhysicalInput,
+      requireHeaded: true,
+      beforePhysicalInput: focusBeforePhysicalInput(ctx.chatId, target, s, signal, { press: true }),
+      signal,
+    };
+    return withSuppressedSyntheticInput(16_000 + text.length * 10, async () => {
+      if (point) {
+        const spot = `${formatNorm(point.x)},${formatNorm(point.y)}`;
+        const clicked = await sessions.act(ctx.chatId, ["mouse-click", "--window-id", target.windowId!, "--rel-xy", spot], input);
+        formatActionOutcome("Clicked", place, clicked);
+        // From here on a failure is reported as a click that was sent, never as nothing done.
+        deps.liveDesktop?.onDispatched(target, 1);
+        await sleepAbortable(CLICK_FOCUS_SETTLE_MS, signal);
+      }
+      const res = await sessions.act(ctx.chatId, ["type-text", "--window-id", target.windowId!, "--stdin"], {
+        ...input,
+        ...(point ? { beforePhysicalInput: undefined } : {}),
+        stdinText: text,
+      });
+      return attachPostActionScreenshot(sessions, deps, ctx.chatId, s, target, formatActionOutcome("Typed at the keyboard focus in", place, res), signal);
+    });
+  };
+
   return [
     {
       name: "desktop_type",
@@ -84,6 +139,12 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
       running: (a) => (a?.mode === "clear" ? `Clearing ${cleanText(String(a?.ref ?? "field"), 24)}` : `Typing into ${cleanText(String(a?.ref ?? "field"), 24)}`),
       review: (args, ctx) => {
         const s = getSettings();
+        if (deps.liveDesktop && !textArg(args.ref)) {
+          const request = parseTypeAtRequest(args);
+          if (!request.ok) return { outcome: "refuse", reason: request.reason };
+          const resolved = sessions.resolveTarget(ctx.chatId, { app: textArg(args.app), windowId: textArg(args.window_id), press: true }, targetPolicy(s));
+          return resolved.ok ? { outcome: "allow" } : { outcome: "refuse", reason: resolved.reason };
+        }
         const parsed = parseTypeRequest(args);
         if (!parsed.ok) return { outcome: "refuse", reason: parsed.reason };
         const { mode, ref, text } = parsed.value;
@@ -127,6 +188,7 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
       },
       run: async (args, ctx, signal) => {
         const s = getSettings();
+        if (deps.liveDesktop && !textArg(args.ref)) return typeAt(args, ctx, s, signal);
         const parsed = parseTypeRequest(args);
         if (!parsed.ok) throw new Error(parsed.reason);
         const { mode, ref, text } = parsed.value;
@@ -154,20 +216,25 @@ export function buildDesktopKeyboardAndAppTools(rt: DesktopToolRuntime): ToolSpe
         const allowPhysicalFallback = !deps.liveDesktop ||
           sessions.resolveTarget(ctx.chatId, { ref, press: true }, targetPolicy(s)).ok;
         const fallback = allowPhysicalFallback ? ["type", ref, "--stdin"] : undefined;
+        // Page editors ignore a value that was set for them. The broker decides between that and real keystrokes.
+        const keystrokes = Boolean(deps.liveDesktop) && mode === "fill" && detectHostPlatform() === "win32" &&
+          s.allowPhysicalInput && allowPhysicalFallback && isTextEntryRole(meta.role);
 
         const res = await withSuppressedSyntheticInput(estimatedMs, () =>
-          sessions.act(ctx.chatId, cli, {
+          sessions.act(ctx.chatId, keystrokes ? ["type-text", "--ref", ref, "--stdin"] : cli, {
             cursorLabel: `Type in ${meta.label || "field"}`.trim(),
             stdinText: text,
             allowPhysicalInput: s.allowPhysicalInput,
-            requireHeaded: mode === "type_keys",
+            requireHeaded: keystrokes || mode === "type_keys",
             physicalFallbackArgs: fallback,
             beforePhysicalInput,
             confirmCommit: makeCommitConfirmer(ctx, pluginCtx.locale, signal),
             signal,
           }),
         );
-        return attachPostActionScreenshot(sessions, deps, ctx.chatId, s, target, formatActionOutcome("Entered text in", meta.label || ref, res), signal);
+        const outcome = formatActionOutcome("Entered text in", meta.label || ref, res);
+        if (res.data?.kept_text === true) outcome.text += KEPT_TEXT_NOTE;
+        return attachPostActionScreenshot(sessions, deps, ctx.chatId, s, target, outcome, signal);
       },
     },
 

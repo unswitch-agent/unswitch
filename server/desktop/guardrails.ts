@@ -636,3 +636,8 @@ export function validateLocalLlmUrl(raw: string, ports: readonly number[] = ownP
   }
   return url.href;
 }
+
+/** A box the user can type in, whatever the platform calls it. */
+export function isTextEntryRole(role: string): boolean {
+  return /^(?:AX)?(?:text(?:field|area|box)|searchfield|combobox)$/i.test(role.trim());
+}

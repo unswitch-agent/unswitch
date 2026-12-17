@@ -100,16 +100,19 @@ export const LIVE_DESKTOP_FUNCTION_DECLARATIONS = [
   },
   {
     name: "desktop_type",
-    description: "Fill one destination field directly using its current tab's qualified ref. No clipboard, focus click or key shortcut needed.",
+    description:
+      "Enter text. With ref: fill that field directly, no clipboard, focus click or key shortcut needed. Without ref, for a box you can see but desktop_find does not list: give window_id with x and y to click that spot and type there, or window_id alone to type where the keyboard focus is.",
     parameters: {
       type: "OBJECT",
       properties: {
         app: { type: "STRING", description: "Selected app name." },
         window_id: { type: "STRING", description: "Window id from desktop_list_windows." },
         ref: { type: "STRING", description: "Full qualified element ref of the field, including the snapshot prefix." },
+        x: { type: "NUMBER", description: "Normalized x coordinate (0.0 to 1.0) of the box, only without ref." },
+        y: { type: "NUMBER", description: "Normalized y coordinate (0.0 to 1.0) of the box, only without ref." },
         text: { type: "STRING", description: "Text to type." },
       },
-      required: ["ref", "text"],
+      required: ["text"],
     },
   },
   {
@@ -347,6 +350,14 @@ function validateClickArgs(args: Record<string, unknown>): string | undefined {
   return undefined;
 }
 
+function validateTypeArgs(args: Record<string, unknown>): string | undefined {
+  const [hasX, hasY] = [Object.hasOwn(args, "x"), Object.hasOwn(args, "y")];
+  if (Object.hasOwn(args, "ref")) return hasX || hasY ? "desktop_type takes either ref or x and y, not both." : undefined;
+  if (!Object.hasOwn(args, "window_id")) return "desktop_type requires a field ref, or a window_id with x and y of the box.";
+  if ((hasX || hasY) && !(inUnit(args.x) && inUnit(args.y))) return "desktop_type requires both x and y in 0..1.";
+  return undefined;
+}
+
 /** The fields of a validated desktop_fill_fields call, or undefined when a field repeats. */
 export function liveFillFields(args: Record<string, unknown>): { ref: string; text: string }[] | undefined {
   if (!Array.isArray(args.fields)) return;
@@ -379,6 +390,10 @@ export function validateLiveDesktopCall(call: GeminiLiveFunctionCall): { ok: tru
   }
   if (call.name === "desktop_click") {
     const err = validateClickArgs(call.args);
+    if (err) return { ok: false, reason: err };
+  }
+  if (call.name === "desktop_type") {
+    const err = validateTypeArgs(call.args);
     if (err) return { ok: false, reason: err };
   }
   if (call.name === "desktop_fill_fields" && !liveFillFields(call.args)) {

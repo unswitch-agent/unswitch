@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import test, { type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { WinHostBridge, type WinHostBridgeEvent } from "../server/broker/win-host-bridge.ts";
 import { evaluateDesktopCommit } from "../server/broker/desktop-commit-gate.ts";
 import { desktopCommand } from "../server/broker/desktop-command.ts";
@@ -132,6 +133,40 @@ test("Windows Live capture masks every password field and refuses whatever it ca
   await bridge.setEscapeWatch(true);
   await bridge.setOverlayState({ active: false, style: "liveDesktop" });
   await refused("INDICATOR_NOT_VISIBLE");
+});
+
+test("Windows Live typing reaches only the selected window in front, and never a password field", { timeout: 120_000 }, async (t) => {
+  if (!windowsCompiler()) return t.skip("Needs Windows with the .NET Framework compiler");
+  const { bridge, target, tell } = await setup(t);
+  const type = (text: string, over: object = {}) => bridge.typeLiveText({ ...target, text, toEnd: false, ...over });
+  assert.deepEqual(await type("sample"), { ok: false, errorCode: "INDICATOR_NOT_VISIBLE" });
+  await bridge.setOverlayState(PILL);
+  await bridge.setEscapeWatch(true);
+  await tell("focus-open");
+  for (const text of ["", "a\u0007", "x".repeat(201)]) assert.deepEqual(await type(text), { ok: false, errorCode: "INVALID_TEXT" });
+  assert.deepEqual(await type("sample", { apps: ["other"] }), { ok: false, errorCode: "WINDOW_MISMATCH" });
+
+  await tell("activate");
+  const state = await bridge.inspectLiveWindow(target);
+  assert.ok(state.ok);
+  if (!state.focused) {
+    // Windows lets a program take the front only in some situations. Behind another window, nothing may be typed.
+    assert.deepEqual(await type("sample"), { ok: false, errorCode: "WINDOW_MISMATCH" });
+    assert.equal(await tell("read-open"), "text ");
+    return t.diagnostic("The fixture could not come to the front, so only refusals were checked");
+  }
+  assert.deepEqual([state.webWindow, state.focusedText], [false, "plain"]);
+  assert.deepEqual(await type("Olá, sample 😀"), { ok: true, app: APP });
+  let shown = "";
+  // The window reads its keys a moment after they are sent.
+  for (let i = 0; i < 40 && shown !== "text Olá, sample 😀"; i++) {
+    shown = await tell("read-open");
+    await delay(25);
+  }
+  assert.equal(shown, "text Olá, sample 😀");
+  await tell("focus-secret");
+  assert.deepEqual(await type("sample"), { ok: false, errorCode: "SECURE_FIELD" });
+  assert.equal(await tell("read-secret"), "text fixture-value");
 });
 
 test("Windows click inspection names the control that would be clicked and never a password field's contents", { timeout: 120_000 }, async (t) => {

@@ -143,6 +143,14 @@ export function desktopCommand(input: string[], hostPlatform: HostPlatform = det
     } else if (args.length) reject();
     return { verb, access: "operate", ref, headed };
   }
+  // Keystrokes for Live Desktop on Windows. The broker sends them itself, so agent-desktop never sees this verb.
+  if (verb === "type-text") {
+    const [key, at, stdin, ...rest] = args;
+    if (!headed || stdin !== "--stdin" || rest.length || !at) reject();
+    if (key === "--ref" && refPattern.test(at!)) return { verb, access: "operate", ref: at, headed: true, requiresFocus: true };
+    if (key === "--window-id" && value(at)) return { verb, access: "operate", window: at, headed: true, requiresFocus: true };
+    return reject();
+  }
   if (verb === "mouse-click") {
     if (!headed) reject();
     const seen = new Set<string>();

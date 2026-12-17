@@ -622,6 +622,7 @@ it("Live on Windows presses Enter in a browser window beside Unswitch, but never
 });
 
 it("Live fills several fields in one call, checks every field first and says exactly where it stopped", async (t) => {
+  onHost(t, "darwin");
   const { state, sessions, hooks, call, commands } = await fixture(t, [sheet.app, chrome.app]);
   const typed: string[] = [];
   let fail: Record<string, ADResult> = {};
@@ -842,4 +843,41 @@ it("Live falls through from an uncapturable or Unswitch-only first selected app 
   if (f3.ok) assert.equal(f3.app, sheet.app);
   assert.deepEqual(tried.map((x) => x.app), [chrome.app, sheet.app]);
   assert.ok(sessions && hooks);
+});
+
+it("Live on Windows types at a point when no control is listed, and says what it did if it stops after the click", async (t) => {
+  onHost(t, "win32");
+  const { state, call, commands } = await fixture(t, [sheet.app]);
+  let failure: ADResult | undefined;
+  const texts: (string | undefined)[] = [];
+  state.reply = (args, stdin) => {
+    if (args[0] === "list-windows") return ok({ windows: [{ ...sheet, focused: true }] });
+    if (args[0] === "find") return ok({ app: sheet.app, matches: [] });
+    if (!args.includes("type-text")) return;
+    texts.push(stdin);
+    return failure;
+  };
+  await call("desktop_list_windows");
+  const missing = await call("desktop_find", { window_id: sheet.id, role: "textfield" });
+  assert.match(missing.output, /If you can see it, use its x and y/);
+  assert.equal(commands.filter((args) => args[0] === "find").length, 2, "a page may describe its controls only from the second time it is asked");
+
+  const input = () => commands.splice(0).filter((args) => args.includes("mouse-click") || args.includes("type-text")).map((args) => args.join(" "));
+  input();
+  const typed = await call("desktop_type", { window_id: sheet.id, x: 0.5, y: 0.92, text: "fixture text" });
+  assert.equal(typed.ok, true, typed.output);
+  assert.equal(typed.mutated, true);
+  assert.deepEqual(input(), [`--headed mouse-click --window-id ${sheet.id} --rel-xy 0.5,0.92`, `--headed type-text --window-id ${sheet.id} --stdin`]);
+  assert.deepEqual(texts, ["fixture text"]);
+  assert.doesNotMatch(typed.output + typed.summary, /fixture text/);
+
+  assert.equal((await call("desktop_type", { window_id: sheet.id, text: "fixture text" })).ok, true);
+  assert.deepEqual(input(), [`--headed type-text --window-id ${sheet.id} --stdin`]);
+
+  failure = { ...ok({}), ok: false, errorCode: "BLOCKED_ACTION", error: { code: "BLOCKED_ACTION", message: "Refused typing into a password or secure field." } };
+  const refused = await call("desktop_type", { window_id: sheet.id, x: 0.5, y: 0.92, text: "fixture text" });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.mutated, true);
+  assert.match(refused.output, /password or secure field/);
+  assert.equal((await call("desktop_type", { window_id: other.id, x: 0.5, y: 0.5, text: "fixture text" })).ok, false);
 });

@@ -161,6 +161,12 @@ describe("Phase 6: Pinned WSS origin, protocol setup/parser, and PCM codec", () 
     assert.ok(!allowed("desktop_switch_app", { app: "Notes", action: "open_app" }));
     assert.ok(!allowed("desktop_type", { text: "fixture" }));
     assert.ok(allowed("desktop_type", { ref: "@s1:e1", text: "fixture" }));
+    assert.ok(allowed("desktop_type", { window_id: "w-1", x: 0.5, y: 0.9, text: "fixture" }));
+    assert.ok(allowed("desktop_type", { window_id: "w-1", text: "fixture" }));
+    assert.ok(!allowed("desktop_type", { window_id: "w-1", x: 0.5, text: "fixture" }));
+    assert.ok(!allowed("desktop_type", { window_id: "w-1", x: 0.5, y: 900, text: "fixture" }));
+    assert.ok(!allowed("desktop_type", { x: 0.5, y: 0.9, text: "fixture" }));
+    assert.ok(!allowed("desktop_type", { window_id: "w-1", ref: "@s1:e1", x: 0.5, y: 0.9, text: "fixture" }));
     assert.ok(!allowed("desktop_screenshot", { app: "Notes" }));
     assert.ok(allowed("desktop_snapshot", { window_id: "w-1", include_all: true }));
     assert.ok(!allowed("desktop_snapshot", { window_id: "w-1", include_screenshot: true }));

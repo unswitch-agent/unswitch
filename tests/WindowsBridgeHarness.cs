@@ -13,7 +13,8 @@ public static class BridgeHarness
             return 0;
         }
         if (args.Length < 2) return 2;
-        Console.InputEncoding = System.Text.Encoding.UTF8;
+        // Without a byte order mark: .NET would also send it to every program the launcher starts, ahead of the text to type.
+        Console.InputEncoding = new System.Text.UTF8Encoding(false);
         Console.OutputEncoding = System.Text.Encoding.UTF8;
         string secret = args[0];
         string appData = args[1];

@@ -71,6 +71,8 @@ These choices last for one session. The **Always trust** setting for your ordina
 - Keep part of the window in view. Browsers stop drawing a window that is fully covered, so Live pauses its picture until you bring the window forward.
 - Live pauses if it cannot check a window for password fields. This includes apps running as administrator and apps that do not describe their controls to Windows.
 - Live selects several separate cells with one Ctrl+click at a time. Batches of checked steps are available only on macOS.
+- If the picture shows a text box or button that the app does not describe, Live can click that spot and type there. On a Mac it can click there, but typing needs a text box the app describes.
+- In formatted boxes on web pages, such as chat boxes and online documents, Live presses real keys so the page notices. It adds to text already there. Ask it to select everything first if you want to replace it.
 - The picture also pauses on the lock screen and during administrator prompts.
 
 ### Check a tab switch or a refusal

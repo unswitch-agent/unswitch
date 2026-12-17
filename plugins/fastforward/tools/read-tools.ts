@@ -12,9 +12,12 @@ import {
   captureUnredactedScreenshot,
   formatScreenshotSummary,
   needsUnredactedCapture,
+  sleepAbortable,
   textArg,
 } from "../desktop-review.ts";
 import { type DesktopToolRuntime, targetPolicy, validateNonFlagFields } from "./common.ts";
+
+const EMPTY_FIND_RETRY_MS = 700;
 
 function findFlagFieldsError(args: Record<string, unknown>): string | null {
   return validateNonFlagFields([
@@ -274,11 +277,17 @@ export function buildDesktopReadTools(rt: DesktopToolRuntime): ToolSpec[] {
         if (nativeId) cli.push("--native-id", nativeId);
         if (surface && !root) cli.push("--surface", surface);
         if (args.exact === true) cli.push("--exact");
-        const res = await sessions.run(ctx.chatId, cli, {
+        const search = () => sessions.run(ctx.chatId, cli, {
           timeoutMs: 14_000,
           signal,
           activityLabel: `Searching ${cleanText(target.app, 28)}`,
         });
+        let res = await search();
+        // A page describes its controls only after something first asks for them, so an empty first answer is not final.
+        if (deps.liveDesktop && res.ok && Array.isArray(res.data?.matches) && !res.data.matches.length) {
+          await sleepAbortable(EMPTY_FIND_RETRY_MS, signal);
+          res = await search();
+        }
         if (!res.ok) {
           const hint =
             res.errorCode === "TIMEOUT"
@@ -310,7 +319,7 @@ export function buildDesktopReadTools(rt: DesktopToolRuntime): ToolSpec[] {
         return {
           text: lines.length
             ? wrapUntrusted("desktop", `Matches (${lines.length}):\n${lines.join("\n")}`, `desktop app "${confirmed.app}"`)
-            : `No matching elements were found.${rolesHint}`,
+            : `No matching elements were found.${rolesHint}${deps.liveDesktop ? " If you can see it, use its x and y in a fresh picture with desktop_click instead." : ""}`,
           summary: lines.length ? `Found ${lines.length} desktop match${lines.length === 1 ? "" : "es"}` : "No desktop matches",
         };
       },

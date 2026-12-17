@@ -122,6 +122,10 @@ export interface WinLiveInspection {
   focusedRole?: string;
   focusedLabel?: string;
   focusedIsSecure?: boolean;
+  /** The window shows web pages. */
+  webWindow?: boolean;
+  /** "plain" takes a new value. An empty or formatted page box needs real keystrokes. The text itself is never reported. */
+  focusedText?: "none" | "plain" | "rich";
   role?: string;
   label?: string;
   isSecure?: boolean;
@@ -129,7 +133,7 @@ export interface WinLiveInspection {
   isCanvasLike?: boolean;
 }
 
-export type WinLiveFailure = { ok: false; errorCode: string };
+export type WinLiveFailure = { ok: false; errorCode: string; partial?: boolean };
 
 export type WinHostBridgeEvent =
   | { event: "hardware_escape_state" | "hardware_escape"; ready?: boolean }
@@ -648,11 +652,27 @@ export class WinHostBridge {
       focusedRole: text("focusedRole"),
       focusedLabel: text("focusedLabel"),
       focusedIsSecure: flag("focusedIsSecure"),
+      webWindow: flag("webWindow"),
+      ...(res.focusedText === "none" || res.focusedText === "plain" || res.focusedText === "rich" ? { focusedText: res.focusedText } : {}),
       role: text("role"),
       label: text("label"),
       isSecure: flag("isSecure"),
       isButtonLike: flag("isButtonLike"),
       isCanvasLike: flag("isCanvasLike"),
+    };
+  }
+
+  /** Types into whatever has the keyboard focus in one window. Refused in a password field, or unless the Live pill is visible. */
+  async typeLiveText(
+    opts: WinLiveWindowOptions & { text: string; toEnd: boolean },
+    signal?: AbortSignal,
+  ): Promise<{ ok: true; app: string } | WinLiveFailure> {
+    const res = await this.call("type_live_text", { ...opts }, { timeoutMs: 8_000, signal });
+    if (res.ok === true && typeof res.app === "string") return { ok: true, app: res.app };
+    return {
+      ok: false,
+      errorCode: typeof res.errorCode === "string" && res.errorCode ? res.errorCode : "TYPE_FAILED",
+      ...(res.partial === true ? { partial: true } : {}),
     };
   }
 

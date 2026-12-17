@@ -25,13 +25,15 @@ internal static class WindowsCaptureFixture
     {
         if (args.Length == 2 && args[0] == "--pixels") return Pixels(args[1]);
         SetProcessDPIAware();
+        Console.OutputEncoding = new System.Text.UTF8Encoding(false);
         FixtureForm form = new FixtureForm();
         form.Text = "Live capture fixture";
         form.StartPosition = FormStartPosition.Manual;
         form.Location = new Point(120, 120);
         form.ClientSize = new Size(640, 420);
         form.BackColor = Color.White;
-        form.Controls.Add(Field("open-field", 20, 20, Open, false));
+        openField = Field("open-field", 20, 20, Open, false);
+        form.Controls.Add(openField);
         TextBox secret = Field("secret-field", 20, 80, Secret, true);
         form.Controls.Add(secret);
         Panel group = new Panel { Left = 320, Top = 60, Width = 300, Height = 120, BackColor = Color.White };
@@ -72,6 +74,7 @@ internal static class WindowsCaptureFixture
         };
     }
 
+    private static TextBox openField;
     private static System.Windows.Forms.Timer jitter;
     private static FixtureForm cover;
 
@@ -83,6 +86,14 @@ internal static class WindowsCaptureFixture
         else if (command == "title") form.Text = "Live capture fixture";
         else if (command == "front") form.TopMost = true;
         else if (command == "focus-secret") form.ActiveControl = secret;
+        else if (command == "focus-open")
+        {
+            form.ActiveControl = openField;
+            openField.Clear();
+        }
+        else if (command == "activate") form.Activate();
+        else if (command == "read-open") Console.Out.WriteLine("text " + openField.Text);
+        else if (command == "read-secret") Console.Out.WriteLine("text " + secret.Text);
         else if (command == "point-send") Print(send.PointToScreen(new Point(send.Width / 2, send.Height / 2)));
         else if (command == "point-secret") Print(secret.PointToScreen(new Point(secret.Width / 2, secret.Height / 2)));
         else if (command == "jitter")

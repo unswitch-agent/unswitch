@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { BRAND, brandCopy, envName, ownPorts } from "../../shared/brand.ts";
 import { detectHostPlatform, type HostPlatform } from "../../shared/host-platform.ts";
 import { buildLinuxLaunchCommand, resolveInstalledLinuxApp } from "./linux-desktop.ts";
+import { typeInWinLiveWindow, WIN_SNAPSHOT_DEPTH } from "./desktop-win-typing.ts";
 import type { WinHostBridge, WinHostExecResult, WinLiveFailure, WinLiveWindowOptions, WinOverlayStateOptions } from "./win-host-bridge.ts";
 import {
   buildTabStripOnlyTree,
@@ -239,7 +240,7 @@ function grantClass(verb: string, access: string): { kind: (typeof DESKTOP_GRANT
   if (access === "read") return { kind: "read", ttl: lifetime, actionText: "read" };
   if (verb === "launch") return { kind: "launch", ttl: inputGrantLifetime, actionText: "launch" };
   if (verb === "focus-window") return { kind: "focus", ttl: lifetime, actionText: "focus" };
-  if (["type", "set-value", "clear", "press"].includes(verb)) return { kind: "input", ttl: inputGrantLifetime, actionText: "type or press keys in" };
+  if (["type", "type-text", "set-value", "clear", "press"].includes(verb)) return { kind: "input", ttl: inputGrantLifetime, actionText: "type or press keys in" };
   return { kind: "interact", ttl: lifetime, actionText: "click and interact with" };
 }
 
@@ -697,6 +698,7 @@ export class DesktopAuthority {
       const sameTitle = (first: string | undefined, second: string | undefined, app: string, bundleId?: string) =>
         first === second || Boolean(scope.live && sameWindowDocument(first, second, app, isBrowserApp(app, bundleId)));
       if (scope.live && (["launch", "screenshot", "wait"].includes(cmd.verb) || (cmd.app && !appSelected(cmd.app)))) return refuse();
+      if (cmd.verb === "type-text" && !(scope.live && hostPlatform === "win32" && this.winBridge?.connected)) return refuse();
       if (p.env.AGENT_DESKTOP_SESSION && p.env.AGENT_DESKTOP_SESSION !== scope.session) refuse();
       if (cmd.verb === "session" && p.args[1] === "end" && p.args[2] !== scope.session) refuse();
       const settings = this.host.desktopPolicy;
@@ -1516,6 +1518,7 @@ export class DesktopAuthority {
           const compactAt = args.indexOf("--compact");
           if (compactAt >= 0) args.splice(compactAt, 1);
         }
+        if (hostPlatform === "win32" && cmd.verb === "snapshot" && !scope.observation && !args.includes("--skeleton")) args.push("--max-depth", WIN_SNAPSHOT_DEPTH);
         if (rewrittenRef && cmd.ref) {
           const refAt = args.indexOf(cmd.ref);
           if (refAt >= 0) args[refAt] = rewrittenRef;
@@ -1750,6 +1753,34 @@ export class DesktopAuthority {
         if (cmd.access === "operate" && this.isVoiceHeld(scope.chatKey)) {
           await this.waitWhileVoiceHeld(scope.chatKey, signal);
           valid();
+        }
+        if (cmd.verb === "type-text") {
+          const win = target;
+          checkStdin = async (stdinBuf, stdinSignal) => {
+            const actionAbort = new AbortController();
+            const untrackAction = this.trackActionAbort(scope.chatKey, actionAbort);
+            const typeSignal = AbortSignal.any([signal, stdinSignal, actionAbort.signal]);
+            const window = { windowId: win.windowId, apps: [win.app] };
+            try {
+              const result = await typeInWinLiveWindow({
+                inspect: () => this.readWinLiveWindow(id, window, typeSignal, (bridge, win, readSignal) => bridge.inspectLiveWindow(win, readSignal)),
+                type: (text, toEnd) => this.readWinLiveWindow(id, window, typeSignal, (bridge, win, readSignal) => bridge.typeLiveText({ ...win, text, toEnd }, readSignal)),
+                focusRef: async (fieldRef) => (await runHelper(["--headed", "focus", fieldRef], 6_000)).res,
+                stale,
+              }, stdinBuf.toString("utf8"), cmd.ref ? { ref: cmd.ref, label: ref?.label } : undefined);
+              valid();
+              if (result.outcome === "set-value") {
+                args = ["set-value", cmd.ref!, "--stdin"];
+                return { ok: true as const };
+              }
+              const reply = result.outcome === "typed"
+                ? { ok: true, command: cmd.verb, data: { app: win.app, window_id: win.windowId, typed: result.chars, kept_text: result.keptText } }
+                : { ok: false, error: { code: result.code, message: result.message } };
+              return { ok: false as const, immediateResult: JSON.stringify({ ...reply, timings: brokerTimings() }) + "\n" };
+            } finally {
+              untrackAction();
+            }
+          };
         }
         // Fast native macOS browser tab switch (~25 ms via AXPress with guarded physical click fallback).
         if (

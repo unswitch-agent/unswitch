@@ -10,6 +10,7 @@ import {
   cleanText,
   isBlockedAppName,
   isBlockedBundleId,
+  isTextEntryRole,
   isUnswitchWindowTitle,
   normalizeAppName,
   scrubCardNumbers,
@@ -230,7 +231,7 @@ function overlaps(bounds: WindowBounds, view: WindowBounds): boolean {
 }
 
 /**
- * Renders an accessibility tree snapshot into compact indented lines (max 350 lines, depth <= 60) with card scrubbing.
+ * Renders an accessibility tree snapshot into compact indented lines (max 350 lines plus any text boxes after them, depth <= 60) with card scrubbing.
  * With `view`, refs outside that window area are marked, because the tree also lists what is scrolled out of sight.
  */
 export function renderSnapshotTree(
@@ -244,8 +245,13 @@ export function renderSnapshotTree(
   let visible = 0;
 
   const visit = (node: ADNode, depth: number) => {
-    if (lines.length >= maxLines || depth > maxDepth) return;
+    if (lines.length >= maxLines + 20 || depth > maxDepth) return;
     const role = String(node.role ?? "element");
+    // A chat box usually comes last, after the whole conversation.
+    if (lines.length >= maxLines && !(isTextEntryRole(role) && (node.ref_id || node.ref))) {
+      if (Array.isArray(node.children)) for (const child of node.children) visit(child, depth + 1);
+      return;
+    }
     const states = Array.isArray(node.states) ? node.states.map((s) => String(s).toLowerCase()) : [];
     const secure = /secure|password/i.test(role) || states.includes("secure") || states.includes("protected");
     const disabled = states.includes("disabled") || states.includes("unavailable");

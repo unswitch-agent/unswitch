@@ -619,6 +619,10 @@ namespace UnswitchLauncher
                     {
                         SendReply(id, true, InspectLiveWindow(args));
                     }
+                    else if (op == "type_live_text")
+                    {
+                        SendReply(id, true, TypeLiveText(args));
+                    }
                     else if (op == "observation_watch")
                     {
                         bool active = args.ContainsKey("active") && args["active"] is bool && (bool)args["active"];

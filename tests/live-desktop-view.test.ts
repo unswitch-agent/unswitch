@@ -48,6 +48,15 @@ it("marks elements outside the visible window, and claims nothing when positions
   assert.ok(renderSnapshotTree([node("@s1:e1", 2000), node("@s1:e2", 2400)], { view }).lines.every((line) => !line.includes("off-screen")));
 });
 
+it("lists a text box even after a page too long to list in full", () => {
+  const rows = Array.from({ length: 900 }, (_, i): ADNode => ({ ref_id: `@s1:e${i}`, role: "link", name: `Message ${i}` }));
+  const boxes = Array.from({ length: 40 }, (_, i): ADNode => ({ role: "group", children: [{ ref_id: `@s1:b${i}`, role: "textfield", name: `Box ${i}` }] }));
+  const { lines, refMap } = renderSnapshotTree([...rows, ...boxes]);
+  assert.equal(lines.length, 370);
+  assert.match(lines[350]!, /@s1:b0 textfield "Box 0"/);
+  assert.ok(refMap.has("@s1:b0") && !refMap.has("@s1:e350"));
+});
+
 it("treats an unexpected window state as unknown and describes a valid one without field contents", () => {
   for (const raw of [undefined, null, {}, [], "ok", { title: "Page" }, { title: "", focused: true, dialogOpen: false, passwordFocused: false },
     { title: "Page", focused: "yes", dialogOpen: false, passwordFocused: false }]) {

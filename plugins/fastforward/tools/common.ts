@@ -369,7 +369,7 @@ export function applyComputerUseGuard(rt: DesktopToolRuntime, specs: ToolSpec[])
         ref: textArg(args.ref) ?? textArg(args.root),
         allowLast: true,
         allowNoWindow: name === "desktop_switch_app",
-        press: name === "desktop_press",
+        press: name === "desktop_press" || (name === "desktop_type" && !textArg(args.ref)),
       },
       targetPolicy(s),
     );
