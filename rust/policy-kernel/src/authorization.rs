@@ -87,3 +87,23 @@ fn exact_snapshot() {
         2
     ));
 }
+
+#[test]
+fn incomplete_snapshot() {
+    let empty = Snapshot {
+        action: String::new(),
+        target: String::new(),
+        accounts: String::new(),
+        policy: String::new(),
+        disclosure: String::new(),
+        schedule: String::new(),
+        mode: Mode::Interactive,
+    };
+    let check = Check {
+        approved: empty.clone(),
+        live: empty,
+        now: 1,
+        expires: 2,
+    };
+    assert!(!check.allowed());
+}
