@@ -130,7 +130,7 @@ export async function modelTransferDecision(
   const current = modelDisclosureRules(state);
   const policy = modelDisclosureBinding(state);
   const changed = policy !== binding;
-  // Explicit Hydrogen consent covers delegated app/file results for this turn only.
+  // Explicit delegation consent covers app/file results for this turn only.
   // It neither inherits nor changes the chat provider's permissions.
   const missing = categories.filter(category => options.liveDelegation ? category === "memory" : current[category] !== "allow");
   return { risk, missing, unknown, changed, needsReview: changed || unknown || missing.length > 0 || risk !== "low",

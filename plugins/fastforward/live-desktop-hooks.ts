@@ -124,11 +124,13 @@ function isExcelWindow(target: DesktopTarget, windowId: unknown): boolean {
 
 // Bind the click to the structured, unique result of this search. A cell's
 // value, rendered text or an earlier ref cannot identify the address.
-function cellRef(node: ADNode, address: string): string | undefined {
+function cellRef(node: ADNode, address: string, byName: boolean): string | undefined {
   const ref = node.ref_id ?? node.ref;
   if (!ref || !/^@[a-z0-9_-]+:e\d+$/i.test(ref) || !/^(?:AX)?cell$/i.test(node.role ?? "")) return;
-  const id = "native_id" in node ? node.native_id : node.name ?? node.title ?? node.label;
-  return excelAddress(id) === address ? ref : undefined;
+  const id = "native_id" in node ? node.native_id : undefined;
+  const name = node.name ?? node.title ?? node.label;
+  if (byName && (excelAddress(name) !== address || excelAddress(node.value) === address)) return;
+  return excelAddress(id ?? name) === address ? ref : undefined;
 }
 
 export function createFastForwardLiveDesktopHooks(opts: {
@@ -491,7 +493,8 @@ export function createFastForwardLiveDesktopHooks(opts: {
       let mutated = false;
       let acted: DesktopTarget | undefined;
       const cell = call.name === "desktop_select_cell" ? excelAddress(call.args.cell) : undefined;
-      let matchedCell: string | undefined;
+      const cellLookup: { node?: ADNode | null; target?: DesktopTarget } = {};
+      let batchIssue: LiveDesktopToolExecOutcome["issue"];
       const rememberTarget = ({ app, windowId, bundleId }: DesktopTarget) => {
         if (execCtx.signal.aborted || !opts.sessions.hasLiveDesktopConsent(chatId, app)) return;
         if (windowId) captureHints.set(chatId, { until: Date.now() + ACTED_WINDOW_TTL_MS, target: { app, windowId, bundleId }, aimed: true });
@@ -502,8 +505,13 @@ export function createFastForwardLiveDesktopHooks(opts: {
         liveDesktop: {
           selectedApps: execCtx.selectedApps,
           onInspected: rememberTarget,
-          onSingleMatch: (node, target) => {
-            if (cell && isExcelWindow(target, call.args.window_id)) matchedCell = cellRef(node, cell);
+          onCellLookup: cell ? (node, target) => {
+            cellLookup.node = node;
+            cellLookup.target = target;
+          } : undefined,
+          onBatchStopped: reason => {
+            if (reason === "control_unverified") batchIssue = "unverifiedControl";
+            if (reason === "commit_action") batchIssue = "commit";
           },
           onDispatched: (target, completed) => {
             if (completed <= 0) return;
@@ -686,21 +694,41 @@ export function createFastForwardLiveDesktopHooks(opts: {
           const find = tools.find((tool) => tool.name === "desktop_find");
           const windowId = String(toolArgs.window_id);
           const resolved = opts.sessions.resolveTarget(chatId, { windowId }, targetPolicy(currentSettings(ctx)));
-          const args = { window_id: windowId, role: "cell", native_id: cell };
-          const lookup = cell && resolved.ok && isExcelWindow(resolved.target, windowId) && reviewStep(find, args);
-          if (!lookup || !lookup.ok) {
-            return { ok: false, isError: true, summary: "Cell lookup refused", output: "Choose one A1 address and a listed, selected Excel window." };
+          if (!cell || !resolved.ok || !isExcelWindow(resolved.target, windowId)) {
+            return { ok: false, isError: true, issue: "invalid", summary: "Cell lookup refused", output: "Choose one A1 address and a listed, selected Excel window." };
           }
-          execCtx.signal.throwIfAborted();
-          const result = await lookup.run();
-          execCtx.signal.throwIfAborted();
-          if (result.isError || !matchedCell) {
+          let matchedCell: string | undefined;
+          // Excel can expose A1 addresses as names instead of AXIdentifiers. Only
+          // a confirmed empty ID search permits another read, never another click.
+          for (const key of ["native_id", "name"]) {
+            const lookup = reviewStep(find, { window_id: windowId, role: "cell", [key]: cell, exact: true });
+            if (!lookup.ok) return { ok: false, isError: true, issue: "invalid", summary: "Cell lookup refused", output: lookup.reason };
+            execCtx.signal.throwIfAborted();
+            const result = await lookup.run();
+            execCtx.signal.throwIfAborted();
+            if (result.isError) return { ok: false, isError: true, summary: result.summary, output: result.text };
+            const { node, target } = cellLookup;
+            if (target && (!isExcelWindow(target, windowId) ||
+                !sameWindowDocument(resolved.target.windowTitle, target.windowTitle, target.app, false))) {
+              return { ok: false, isError: true, targetChanged: true, issue: "changed", summary: "Excel window changed", output: LIVE_TARGET_NOTICES.changed };
+            }
+            if (node === null) continue;
+            if (node) matchedCell = cellRef(node, cell, key === "name");
+            break;
+          }
+          if (!matchedCell) {
             return {
-              ok: false, isError: true, summary: "No unique Excel cell found",
-              output: "No exact accessible cell was found. Nothing was clicked. Check the Name Box or the matching fresh frame.",
+              ok: false, isError: true, issue: "cellNotFound", summary: "No unique Excel cell found",
+              output: "No unique accessible cell was found. Nothing was clicked. Confirm the address and visibility with the user.",
             };
           }
           toolArgs.ref = matchedCell;
+          if (call.args.add_to_selection === true) {
+            if (cellLookup.node?.states?.includes("selected")) {
+              return { ok: true, mutated: false, summary: "Cell already selected", output: "Already selected. No click was needed." };
+            }
+            toolArgs.modifiers = [detectHostPlatform() === "win32" ? "ctrl" : "cmd"];
+          }
         }
         const step = reviewStep(spec, toolArgs);
         if (!step.ok) return { ok: false, output: step.reason, summary: step.reason, isError: true,
@@ -722,6 +750,7 @@ export function createFastForwardLiveDesktopHooks(opts: {
         }
         return {
           ok: !res.isError,
+          issue: batchIssue,
           output: mutated && !res.isError ? await withState(res.text) : res.text,
           summary: res.summary,
           mutated,
@@ -732,6 +761,10 @@ export function createFastForwardLiveDesktopHooks(opts: {
       try {
         return await runTool();
       } catch (err) {
+        if (err instanceof DesktopCommandError && err.code === "LIVE_CONTROL_UNVERIFIED") {
+          const summary = "Live could not verify the control";
+          return { ok: false, isError: true, issue: "unverifiedControl", mutated, summary, output: `${summary}. This click was not sent. Do not retry.` };
+        }
         if (err instanceof DesktopCommandError && err.code === "LIVE_COMMIT_BLOCKED") {
           const summary = mutated ? "Earlier input was sent. The next step is blocked" : "Desktop action blocked";
           return { ok: false, isError: true, issue: "commit", tabAttempt, mutated, summary, output: `${summary}. ${COMMIT_BLOCKED}` };

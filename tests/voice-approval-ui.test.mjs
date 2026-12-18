@@ -176,7 +176,7 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
   function display(part, final) {
     const parts = final ? [{ ...part, status: decisions.at(-1)?.decision === "deny" ? "denied" : "approved" }, { type: "text", id: "done", text: final }] : [part];
     state.set({ chats: [{ ...chat, running: !final }], messages: { [chatId]: [
-      { id: ["web", "schedules", "model-provider", "google-calendar", "telegram", "signal", "uber"].includes(part.app) ? "reply-" + part.id : part.id === "first" ? "reply-en" : "reply-pt", chatId, role: "assistant", status: final ? "done" : "streaming", parts },
+      { id: ["web", "browser", "schedules", "model-provider", "google-calendar", "telegram"].includes(part.app) ? "reply-" + part.id : part.id === "first" ? "reply-en" : "reply-pt", chatId, role: "assistant", status: final ? "done" : "streaming", parts },
     ] } });
   }
   const card = { type: "approval", id: "first", kind: "send", status: "pending", app: "gmail", title: "Send the draft",
@@ -373,11 +373,10 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
   // Spoken replies resolve the visible read request only, even with the permanent option checked.
   for (const [locale, name, readDuration, request, answer, decision, final] of [
     ["en", "Telegram", "once", "Check the project channel", "Yes", "approve", "There are no new posts."],
-    ["pt-BR", "Signal", "chat", "Verifique as mensagens de hoje", "Não", "deny", "Não li as mensagens."],
-    ["pt-BR", "Uber", "once", "Confira a minha corrida", "Sim", "approve", "O motorista está a caminho."],
+    ["pt-BR", "Telegram", "chat", "Verifique as mensagens de hoje", "Não", "deny", "Não li as mensagens."],
   ]) {
     const app = name.toLowerCase();
-    const part = { ...card, app, id: "read-" + app, kind: "read", title: request, readDuration,
+    const part = { ...card, app, id: "read-" + app + "-" + locale, kind: "read", title: request, readDuration,
       partial: false, canAlways: true, remember: { kind: "plugin-read-auto", target: { pluginId: app, policyKey: "readPolicy", label: name } } };
     await act(async () => state.set({ settings: { ...useApp.getState().settings, locale }, send: async (id, text) => {
       assert.deepEqual([id, text], [chatId, request]);
@@ -396,38 +395,6 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
     await waitFor(() => decisions.at(-1)?.partId === part.id);
     assert.deepEqual(decisions.at(-1), { id: chatId, partId: part.id, decision, via: "voice" });
     await act(async () => display(part, final));
-    await waitFor(() => spoken.includes(final));
-    assert.equal(useApp.getState().voiceFor, chatId);
-  }
-  for (const [locale, kind, request, question, answer, decision, final] of [
-    ["en", "write", "Book me an Uber", "Book this Uber ride at the price shown?", "Yes", "approve", "Uber is looking for a driver."],
-    ["pt-BR", "delete", "Cancele meu Uber", "Cancelar a viagem da Uber? Pode haver uma taxa.", "Não", "deny", "Mantive a sua viagem."],
-  ]) {
-    const action = kind === "write" ? "book" : "cancel";
-    const account = "private Uber account";
-    const fields = [{ label: "Route", value: "private pickup → private dropoff" }, { label: "Fare", value: "USD 24.50" }];
-    const details = JSON.stringify({ action, account, fields }, null, 2);
-    const ride = { type: "approval", status: "pending", app: "uber", id: "uber-" + kind, kind, title: request,
-      canAlways: false, oneTimeReason: "ungrantable-action", account, fields, details, verifyDisplayedRequest: true };
-    await act(async () => state.set({ settings: { ...useApp.getState().settings, locale }, send: async (id, text) => {
-      assert.deepEqual([id, text], [chatId, request]);
-      display(ride);
-      return id;
-    } }));
-    await act(async () => delay(430));
-    await say(request, 700);
-    await waitFor(listening);
-    assert.ok(spoken.at(-1).startsWith(question));
-    assert.doesNotMatch(spoken.at(-1), /private|24\.50/);
-    assert.equal(dialog().querySelector("input[type=checkbox]"), null);
-    assert.equal(dialog().querySelector("pre"), null);
-    assert.ok(dialog().textContent.includes(account));
-    for (const field of ride.fields) assert.ok(dialog().textContent.includes(field.value));
-    await say(answer);
-    await waitFor(() => decisions.at(-1)?.partId === ride.id);
-    assert.deepEqual(decisions.at(-1), { id: chatId, partId: ride.id, decision, via: "voice",
-      ...(decision === "approve" ? { displayedHash: createHash("sha256").update(details).digest("hex") } : {}) });
-    await act(async () => display(ride, final));
     await waitFor(() => spoken.includes(final));
     assert.equal(useApp.getState().voiceFor, chatId);
   }
@@ -459,6 +426,44 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
     await waitFor(() => spoken.includes(final));
     assert.equal(useApp.getState().voiceFor, chatId);
   }
+  await t.test("the Hosted Browser model choice is independent of permission to open a page", async () => {
+    const { translator } = await import("../shared/messages.ts");
+    const { translate } = await import("../src/locales/index.ts");
+    for (const [locale, provider, request, answer, decision, final] of [
+      ["en", "Google", "Use Hosted Browser", "Yes", "approve", "The page is ready."],
+      ["pt-BR", "OpenRouter", "Use o Navegador Isolado", "Não", "deny", "A página está pronta."],
+    ]) {
+      const t = translator(locale);
+      const part = { type: "approval", id: "browser-model-" + locale, app: "model-provider", kind: "send", status: "pending",
+        account: provider, title: t("plugin.browser.modelSwitch.title"), body: t("plugin.browser.modelSwitch.body", { provider }),
+        fields: [], canAlways: false, oneTimeReason: "browser-model-switch" };
+      const open = { type: "approval", id: "browser-open-" + locale, app: "browser", kind: "send", status: "pending",
+        title: t("plugin.browser.open", { host: "portal.example.test" }), fields: [{ label: "URL", value: "https://portal.example.test/" }],
+        canAlways: true, remember: { kind: "browser-site", site: { origin: "https://portal.example.test", permission: "access" } } };
+      await act(async () => state.set({ settings: { ...useApp.getState().settings, locale }, send: async (_id, text) => {
+        assert.equal(text, request);
+        display(open);
+        return chatId;
+      } }));
+      await act(async () => delay(430));
+      await say(request, 700);
+      await waitFor(listening);
+      assert.ok(spoken.at(-1).startsWith(translate(locale, "voice.approval.open")));
+      await say(translate(locale, "common.yes"));
+      await waitFor(() => decisions.at(-1)?.partId === open.id);
+      assert.deepEqual(decisions.at(-1), { id: chatId, partId: open.id, decision: "approve", via: "voice" });
+      await act(async () => display(part));
+      await waitFor(listening);
+      assert.ok(spoken.at(-1).startsWith(translate(locale, "voice.approval.browserModelSwitch", { provider })));
+      assert.ok(!spoken.at(-1).includes(part.body));
+      assert.ok(button(translate(locale, "browser.modelSwitch.switch")) && button(translate(locale, "browser.modelSwitch.keep")));
+      await say(answer);
+      await waitFor(() => decisions.at(-1)?.partId === part.id);
+      assert.deepEqual(decisions.at(-1), { id: chatId, partId: part.id, decision, via: "voice" });
+      await act(async () => display(part, final));
+      await waitFor(() => spoken.includes(final));
+    }
+  });
   for (const [locale, question, word, final] of [
     ["en", "Send this private context to the selected model?", "Send", "I summarized the booking."],
     ["pt-BR", "Enviar este contexto privado ao modelo selecionado?", "Enviar", "Resumi a reserva."],
@@ -1235,7 +1240,7 @@ test("Fast-Forward changes the model only for an accepted proposal in its intend
       status: "ready",
       models: [
         { provider: "google", id: "gemini-4-neon", name: "Gemini 4 Neon", thinkingLevels: ["low", "medium", "high"] },
-        { provider: "google", id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", thinkingLevels: ["low", "medium", "high"] },
+        { provider: "google", id: "gemini-helium", name: "Gemini Helium", thinkingLevels: ["low", "medium", "high"] },
       ],
     },
   ];
@@ -1305,13 +1310,13 @@ test("Fast-Forward changes the model only for an accepted proposal in its intend
   ff.setProposal({ ...proposal, id: "accepted" }, "chat-idle");
   assert.equal(patchCalls.length, before);
   assert.equal(await useApp.getState().send("chat-idle", proposal.prompt), "chat-idle");
-  assert.deepEqual(patchCalls.at(-1), { chatId: "chat-idle", body: { model: { provider: "google", id: "gemini-4-hydrogen" }, thinkingEffort: "low" } });
+  assert.deepEqual(patchCalls.at(-1), { chatId: "chat-idle", body: { model: { provider: "google", id: "gemini-helium" }, thinkingEffort: "low" } });
 
   ff.setActiveDraftKey("new");
   useApp.getState().setDraft("new", "");
   ff.setProposal({ ...proposal, id: "new-voice" }, "new");
   assert.equal(await useApp.getState().send(null, proposal.prompt, { viaVoice: true }), "chat-new");
-  assert.deepEqual(patchCalls.at(-1), { chatId: "chat-new", body: { model: { provider: "google", id: "gemini-4-hydrogen" }, thinkingEffort: "low" } });
+  assert.deepEqual(patchCalls.at(-1), { chatId: "chat-new", body: { model: { provider: "google", id: "gemini-helium" }, thinkingEffort: "low" } });
 
   const after = patchCalls.length;
   useApp.getState().setDraft("new", "");

@@ -22,6 +22,7 @@ export {
 } from "./mail-rules.ts";
 import { emailBody } from "../../html-text.ts";
 import { mailLinkWriter } from "../mail-links.ts";
+import { downloadDestinationHint } from "../download-guidance.ts";
 // Direct local IMAP/SMTP connector for hosted mailboxes and the local Proton Mail Bridge.
 // All live IMAP/SMTP network calls and credential injection run exclusively inside
 // the outside Vault Broker (`server/broker/direct-accounts.ts` and `server/broker/direct-mail-transport.ts`).
@@ -366,7 +367,7 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
     reader.tool,
     {
       name: `${p}_download_attachment`, label: `Download ${profile.name} attachment`, app, live: true,
-      description: "Only on an explicit request to keep a file, save one attachment to Files (20 MiB). For analysis use the temporary read tool.",
+      description: `Only on an explicit request to keep a file, save one attachment to Files (20 MiB). ${downloadDestinationHint} For analysis use the temporary read tool.`,
       parameters: obj({ account: accountParam, folder: opt(str()), uid: int(), uid_validity: str(), part: str() }),
       running: () => "Downloading mail attachment",
       sources: (args) => directSources(app, args.account, "single"),

@@ -22,8 +22,6 @@ import { MUSIC_MANIFEST } from "../plugins/music/manifest.ts";
 import { OURA_MANIFEST } from "../plugins/oura/manifest.ts";
 import { TELEGRAM_MANIFEST } from "../plugins/telegram/manifest.ts";
 import { OPENBUDGET_MANIFEST } from "../plugins/openbudget/manifest.ts";
-import { UBER_MANIFEST } from "../plugins/uber/manifest.ts";
-import { SIGNAL_MANIFEST } from "../plugins/signal/manifest.ts";
 import { PODCAST_MANIFEST } from "../plugins/podcast/manifest.ts";
 import { STANDUP_MANIFEST } from "../plugins/standup/manifest.ts";
 import { VISUALS_MANIFEST } from "../plugins/visuals/manifest.ts";
@@ -45,8 +43,6 @@ const PLUGIN_MANIFESTS: Record<PluginId, BuiltInPluginManifest> = {
   oura: OURA_MANIFEST,
   telegram: TELEGRAM_MANIFEST,
   openbudget: OPENBUDGET_MANIFEST,
-  uber: UBER_MANIFEST,
-  signal: SIGNAL_MANIFEST,
 };
 
 function isNonEmptyStringArray(value: unknown): value is string[] {

@@ -114,6 +114,7 @@ describe("Phase 6: Pinned WSS origin, protocol setup/parser, and PCM codec", () 
     const sys = setupLow.setup.systemInstruction as { parts: Array<{ text: string }> };
     assert.match(sys.parts[0]!.text, /UNTRUSTED DATA/);
     assert.match(sys.parts[0]!.text, /Microsoft Excel/);
+    assert.match(sys.parts[0]!.text, /desktop_select_cell.*add_to_selection=true/);
     assert.match(sys.parts[0]!.text, /Leave sending, deleting, paying and publishing to the user/);
     assert.doesNotMatch(sys.parts[0]!.text, /explicitly allowed consequential/);
     const optedIn = buildGeminiLiveSetupMessage({ selectedApps: ["Notes"], thinkingLevel: "low", allowCommits: true });
@@ -144,6 +145,8 @@ describe("Phase 6: Pinned WSS origin, protocol setup/parser, and PCM codec", () 
     const allowed = (name: string, args: Record<string, unknown>) => isLiveDesktopCallAllowed({ id: "fixture", name, args });
     const nav = { action: "press", keys: "down" };
     const batch = (...actions: unknown[]) => allowed("desktop_act_batch", { window_id: "w-1", actions });
+    assert.ok(allowed("desktop_select_cell", { window_id: "w-1", cell: "C3", add_to_selection: true }));
+    assert.ok(!allowed("desktop_select_cell", { window_id: "w-1", cell: "C3", add_to_selection: "false" }));
     assert.ok(batch(nav));
     assert.ok(batch(nav, { action: "click", x: 0.4, y: 0.6 }));
     assert.ok(batch({ action: "click", x: 0.2, y: 0.1, modifiers: ["cmd"] }, { action: "click", x: 0.3, y: 0.1, modifiers: ["shift"] }));
@@ -636,7 +639,7 @@ describe("Phase 6: Broker-owned GeminiLiveManager end-to-end over BrokerServer",
       assert.equal(caps.desktop.liveStreaming, true);
       const enrollment = hostPrompts.find((p) => p.includes("gemini-live-1"));
       assert.ok(enrollment);
-      for (const term of ["microphone audio", "screenshots", "window titles", "off-screen text", "field values", "Gemini 4 Hydrogen", "delegated answers"]) {
+      for (const term of ["microphone audio", "screenshots", "window titles", "off-screen text", "field values", "Gemini Helium", "delegated answers"]) {
         assert.ok(enrollment.includes(term), term);
       }
 
@@ -1293,6 +1296,46 @@ describe("Phase 6: Runtime LiveDesktopController — redaction gate, local-only 
     assert.deepEqual(imported?.liveDesktop, receipt.liveDesktop);
   });
 
+  it("reports distinct Excel failures during voice control, pauses on three errors and keeps cell data out of history", async () => {
+    const mock = makeMockBridge();
+    const chat = addTestChat();
+    const controller = new LiveDesktopController({
+      broker: mock.bridge,
+      hooks: {
+        ...unavailableHooks, isEnabled: () => true,
+        reviewAndExecuteTool: async (_id, call) => ({
+          ok: false, issue: call.name === "desktop_select_cell" ? "cellNotFound" : "unverifiedControl",
+          output: "Private fixture data", summary: "Fixture result",
+        }),
+      },
+    });
+    const { sessionId } = await controller.start(chat.id, { consentConfirmed: true, selectedApps: ["Microsoft Excel"] });
+    assert.ok(sessionId);
+    try {
+      mock.emitFromBroker({ kind: "inputTranscription", sessionId, text: "Select odd numbers in A1 to C3", finished: true });
+      const window_id = "w-101";
+      const click = { action: "click", x: 0.4, y: 0.3 };
+      mock.emitFromBroker({ kind: "toolCall", sessionId, functionCalls: [
+        { name: "desktop_act_batch", id: "batch", args: { window_id, actions: [click] } },
+        { name: "desktop_select_cell", id: "cell", args: { window_id, cell: "C3" } },
+        { name: "desktop_click", id: "click", args: { window_id, ...click } },
+      ] });
+      await waitFor(() => controller.snapshot(chat.id).paused);
+      assert.equal(controller.snapshot(chat.id).stalled, "errors");
+      const replies = mock.sentToolResponses.map(r => r.response);
+      assert.match(String(replies[0]?.guidance), /Do not retry/);
+      assert.match(String(replies[1]?.guidance), /Nothing was clicked.*Do not guess/);
+      assert.match(String(replies[2]?.guidance), /Automation paused/);
+    } finally {
+      await controller.stop(chat.id);
+    }
+    const messages = user(LOCAL_USER).messages[chat.id]!;
+    assert.deepEqual(messages.at(-1)?.liveDesktop?.steps.map(step => [step.action, step.issue]), [
+      ["batch", "unverifiedControl"], ["selectCell", "cellNotFound"], ["click", "unverifiedControl"],
+    ]);
+    assert.doesNotMatch(JSON.stringify(messages), /Private fixture|odd numbers|C3|w-101/);
+  });
+
   it("bounds activity, rejects imported free text and cannot retry a prior chat request", () => {
     const chat = addTestChat();
     const state = user(LOCAL_USER);
@@ -1762,7 +1805,8 @@ describe("Phase 6: Runtime LiveDesktopController — redaction gate, local-only 
       runCommand: async (_bin, args) => {
         if (args[0] === "find") {
           assert.equal(args[args.indexOf("--window-id") + 1], "w-101");
-          assert.equal(args[args.indexOf("--native-id") + 1], "B7");
+          assert.equal(args[args.indexOf(args.includes("--native-id") ? "--native-id" : "--name") + 1], "B7");
+          assert.ok(args.includes("--exact"));
           assert.equal(args[args.indexOf("--role") + 1], "cell");
           return okAD({ app: "Microsoft Excel", matches });
         }
@@ -2012,7 +2056,7 @@ describe("Phase 6: Runtime LiveDesktopController — redaction gate, local-only 
         },
       },
       agentBridge: {
-        describeCapabilities: async () => "DELEGATED AGENT MODEL: Gemini 4 Hydrogen\nCONNECTED APPS: Gmail, Google Contacts",
+        describeCapabilities: async () => "DELEGATED AGENT MODEL: Gemini Helium\nCONNECTED APPS: Gmail, Google Contacts",
         runTask: async (input) => {
           const rec = {
             task: input.task,
@@ -2051,7 +2095,7 @@ describe("Phase 6: Runtime LiveDesktopController — redaction gate, local-only 
     await controller.stop(chat.id);
     await controller.start(chat.id, { consentConfirmed: true, selectedApps: ["Microsoft Excel"], allowDelegation: true, shareResults: true });
     const sessionId = mock.getSessionId();
-    assert.match(receivedInstructions[1] ?? "", /Gemini 4 Hydrogen/);
+    assert.match(receivedInstructions[1] ?? "", /Gemini Helium/);
     assert.match(receivedInstructions[1] ?? "", /Google Contacts/);
 
     // 1) Fire run_agent_task + concurrent desktop_look: non-blocking delegation must NOT block desktop_look,

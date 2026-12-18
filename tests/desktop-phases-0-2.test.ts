@@ -741,6 +741,7 @@ test("Live Desktop broker limits inventory, window IDs, tab refs and consent to 
         { ref_id: "@s1:e3", role: "button", name: longLabel },
         { ref_id: "@s1:e5", role: "button", name: "   " },
         { ref_id: "@s1:e6", role: "AXUnknown", name: "Send" },
+        { ref_id: "@s1:e7", role: "AXUnknown", name: "B7" },
       ] },
     ] },
   });
@@ -832,11 +833,13 @@ test("Live Desktop broker limits inventory, window IDs, tab refs and consent to 
     await assert.rejects(prepare(["click", "@s1:e3"]));
     await snapshot();
     // A session-wide opt-in covers recognized commits, never an unidentified control.
-    for (const ref of ["@s1:e5", "@s1:e6"]) {
+    for (const [ref, code] of [
+      ["@s1:e5", "LIVE_COMMIT_BLOCKED"], ["@s1:e6", "LIVE_COMMIT_BLOCKED"], ["@s1:e7", "LIVE_CONTROL_UNVERIFIED"],
+    ] as const) {
       await snapshot();
       const click = await prepare(["click", ref]);
       try {
-        assert.match(click.immediateResult ?? "", /LIVE_COMMIT_BLOCKED/);
+        assert.equal(JSON.parse(click.immediateResult ?? "{}").error.code, code);
         assert.equal(click.runRemote, undefined);
       } finally {
         click.finish();

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { CHAT_READ_PLUGINS, PLUGIN_READ_POLICIES, type ChatReadPlugin, type PluginReadPolicyKey, type ReadPolicyPlugin } from "../../shared/consent-registry.ts";
+import { CHAT_READ_PLUGINS, validPluginReadScope, type ChatReadPlugin, type PluginReadPolicyKey, type ReadPolicyPlugin } from "../../shared/consent-registry.ts";
 import { translator } from "../../shared/messages.ts";
 import type { ReadPolicy } from "../../shared/types/connections.ts";
 import { commitPluginSettings, extensionEnrollment, publishExtensions } from "../core/plugins.ts";
@@ -7,7 +7,7 @@ import type { ApprovalRequest, Review, ToolContext } from "../core/tools.ts";
 import { user } from "../store/db.ts";
 import { commitPermission } from "../store/permission-commit.ts";
 
-const labels = { signal: "Signal", telegram: "Telegram", uber: "Uber", openbudget: "OpenBudget" } as const satisfies Record<ReadPolicyPlugin, string>;
+const labels = { telegram: "Telegram", openbudget: "OpenBudget" } as const satisfies Record<ReadPolicyPlugin, string>;
 
 // An open Settings panel can outlive the device or account it displayed. Rotate
 // its opaque version on every permission change, account replacement or restart.
@@ -29,26 +29,19 @@ export function matchesReadVersion(uid: string, id: ReadPolicyPlugin, policy: Re
   return typeof version === "string" && !!user(uid).pluginSettings[id] && version === readPolicyVersion(uid, id);
 }
 
-// A new account, collection period or linked device cannot inherit a saved choice.
+// A new account or collection period cannot inherit a saved choice.
 // OpenBudget already binds both scopes to its verified vault enrollment.
 function chatReadIdentity(uid: string, id: ChatReadPlugin) {
   const s = user(uid).pluginSettings[id];
-  if (id === "uber" && (typeof s?.enrollment !== "string" || !s.enrollment)) return undefined;
-  if (id === "signal" || id === "uber") {
-    if (typeof s?.accountId === "string" && s.accountId) return JSON.stringify([id, s.accountId, s.enrollment]);
-  } else if (typeof s?.enrollment === "string" && s.enrollment && typeof s.readSince === "number" && Number.isSafeInteger(s.readSince) && s.readSince > 0) {
+  if (typeof s?.enrollment === "string" && s.enrollment && typeof s.readSince === "number" && Number.isSafeInteger(s.readSince) && s.readSince > 0) {
     return JSON.stringify([id, s.enrollment, s.readSince]);
   }
   return undefined;
 }
 
-function validScope(id: ReadPolicyPlugin, key: PluginReadPolicyKey) {
-  return Object.hasOwn(PLUGIN_READ_POLICIES, id) && PLUGIN_READ_POLICIES[id].some(scope => scope === key);
-}
-
 export function pluginReadPolicy(uid: string, id: ReadPolicyPlugin, key: PluginReadPolicyKey = "readPolicy"): ReadPolicy {
   const s = user(uid).pluginSettings[id];
-  if (!s || !validScope(id, key)) return "each";
+  if (!s || !validPluginReadScope(id, key)) return "each";
   if (id !== "openbudget") {
     if (!s.readIdentity || s.readIdentity !== chatReadIdentity(uid, id)) return "each";
     if (s[key] === "chat" && typeof s.readGrantId === "string" && s.readGrantId) return "chat";
@@ -86,7 +79,7 @@ export function revokePluginReads(uid: string, id: ChatReadPlugin) {
 }
 
 export function setPluginReadPolicy(uid: string, id: ReadPolicyPlugin, policy: ReadPolicy, key: PluginReadPolicyKey = "readPolicy") {
-  if (!validScope(id, key)) throw new Error("Unknown plugin read scope.");
+  if (!validPluginReadScope(id, key)) throw new Error("Unknown plugin read scope.");
   if (id === "openbudget") {
     if (policy === "chat") throw new Error("Unsupported OpenBudget read policy.");
     const next = { [key]: policy };

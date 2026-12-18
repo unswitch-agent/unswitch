@@ -46,6 +46,7 @@ async function setup(t, { voice = false, width = 1440, height = 900 } = {}) {
   const partId = "part_review_" + (voice ? "voice" : "chat");
   const receipt = { id: partId, type: "live-review", status: "pending" };
   const message = { id: messageId, chatId, createdAt: 1, role: "assistant", status: "streaming",
+    model: { provider: "google", id: "gemini-helium", name: "Gemini Helium" },
     liveDelegation: { task: "Summarize the sample results" }, parts: [receipt] };
   const card = { id: partId, type: "approval", status: "pending", app: "model-provider", kind: "send",
     title: "Review fixture transfer", fields: [{ label: "Destination", value: "fixture-destination" }],
@@ -120,6 +121,7 @@ test("other clients get a non-actionable receipt and only the matching paused ow
   const { card, hello, hold, review, update, refresh, section, checkPrivate, requests } = await setup(t);
   function privateOnly() {
     assert.ok(document.body.textContent.includes(placeholder));
+    assert.match(document.body.textContent, /Gemini Helium · Delegated by Gemini Live/);
     assert.doesNotMatch(document.body.textContent, /fixture-picture-|fixture-destination|fixture-last-line/);
     assert.equal(document.querySelector("section button"), null);
     assert.ok(!section(), "the private review must be absent");

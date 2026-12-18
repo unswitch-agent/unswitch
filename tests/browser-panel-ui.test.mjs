@@ -108,6 +108,35 @@ it("reviews blocked assets and sends plain text only in takeover, with no implic
     window.close();
   });
   await act(async () => root.render(el(Tooltip.Provider, null, el(BrowserPanel))));
+  await t.test("mobile model reviews temporarily minimize the browser and preserve the active stream", async () => {
+    const narrow = Object.assign(new window.EventTarget(), { matches: false });
+    window.matchMedia = () => narrow;
+    const setReview = (id, chatId = chat.id) => act(async () => useApp.setState({ messages: id ? {
+      [chatId]: [{ role: "assistant", parts: [{ id, type: "approval", app: "model-provider", status: "pending",
+        ...(id === "switch" ? { oneTimeReason: "browser-model-switch" } : {}) }] }],
+    } : {} }));
+    const canvas = () => document.querySelector("canvas");
+    const streamBefore = stream;
+    await setReview("switch");
+    assert.ok(canvas(), "wide layouts keep the browser alongside the chat");
+    await act(async () => { narrow.matches = true; narrow.dispatchEvent(new window.Event("change")); });
+    assert.equal(canvas(), null);
+    assert.match(document.body.textContent, /Show Hosted Browser.*Stop/);
+    await act(async () => [...document.querySelectorAll("button")].find(b => b.textContent === "Show Hosted Browser").click());
+    assert.ok(canvas(), "the user can still inspect the browser");
+    await setReview("disclosure");
+    assert.equal(canvas(), null, "the next model sharing decision also needs to be visible");
+    await setReview(null);
+    assert.ok(canvas());
+    await setReview("switch", other.id);
+    assert.ok(canvas(), "an unrelated chat cannot minimize this browser");
+    await act(async () => document.querySelector('button[aria-label="Minimize browser view"]').click());
+    await setReview("switch");
+    await setReview(null);
+    assert.equal(canvas(), null, "manual minimization survives a review");
+    assert.equal(stream, streamBefore);
+    await act(async () => [...document.querySelectorAll("button")].find(b => b.textContent === "Show Hosted Browser").click());
+  });
   const canvas = document.querySelector("canvas");
   // Status and frame recovery may run between any user actions.
   const commands = () => requests.filter(r => !["status", "stream", "heartbeat"].includes(r.path));

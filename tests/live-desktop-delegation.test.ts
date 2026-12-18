@@ -18,8 +18,10 @@ test("Live offers no undeclared capability, app inventory or delegated desktop p
     allowDelegation, selectedApps: ["Reader"], thinkingLevel: "minimal",
     functionDeclarations: LIVE_DESKTOP_FUNCTION_DECLARATIONS, systemInstructions: "CONNECTED APPS: Fixture Mail",
   }));
-  assert.doesNotMatch(setup(false), /run_agent_task|Fixture Mail|Hydrogen/);
-  assert.match(setup(true), /run_agent_task/);
+  assert.doesNotMatch(setup(false), /run_agent_task|Fixture Mail|Helium/);
+  const enabled = setup(true);
+  assert.match(enabled, /Google Gemini Helium via run_agent_task/);
+  assert.match(enabled, /Ask Google Gemini Helium to run a task/);
   assert.equal(isLiveDesktopCallAllowed({
     id: "bad", name: "run_agent_task", args: { task: "Read", allow_desktop_control: true },
   }), false);
@@ -41,7 +43,7 @@ test("Live proposals never prove user intent, including after a failed capture. 
   const url = "https://directory.example/public";
   const task = "Read " + url;
   const answer = "The fixture has blue tulips.";
-  const model = { provider: "google", id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" };
+  const model = { provider: "google", id: "gemini-helium", name: "Gemini Helium" };
   const seen: { modelId: string; session: RunSession; hasPicture: boolean; request: string; content: string }[] = [];
   let failed = false;
   let deltas = 0;
@@ -67,7 +69,9 @@ test("Live proposals never prove user intent, including after a failed capture. 
     },
   });
   registerLiveDesktopAgentBridge();
-  assert.doesNotMatch(await getLiveAgentBridge()!.describeCapabilities(chat.id) ?? "", /Gmail|CONNECTED APPS/i);
+  const capabilities = await getLiveAgentBridge()!.describeCapabilities(chat.id) ?? "";
+  assert.match(capabilities, /Google Gemini Helium/);
+  assert.doesNotMatch(capabilities, /Gmail|CONNECTED APPS/i);
   const run = (shareResults: boolean, includeScreen?: boolean, capture = false) => executeLiveAgentDelegation({
     chatId: chat.id, selectedApps: ["Reader"], shareResults, signal: new AbortController().signal,
     canDispatch: () => true,
@@ -100,7 +104,7 @@ test("Live proposals never prove user intent, including after a failed capture. 
   assert.ok(state.messages[chat.id]!.every(m => m.role === "assistant" && m.liveDelegation?.task === task));
   const restored = sanitizeMessagesForChat(state.messages[chat.id], chat.id, new Map(), new Map(), new Set());
   assert.equal(restored.length, 3);
-  assert.ok(restored.every(m => m.role === "assistant" && m.liveDelegation?.task === task));
+  assert.ok(restored.every(m => m.role === "assistant" && m.liveDelegation?.task === task && m.model?.id === model.id));
   assert.equal(chat.title, "New chat");
   assert.equal(retry(LOCAL_USER, chat.id).ok, false);
   assert.equal((await run(true, true, true)).output, answer);

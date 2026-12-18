@@ -1,10 +1,11 @@
 import { translator } from "../../shared/messages.ts";
 import type { FileTarget } from "./target.mjs";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { arr, int, obj, opt, str } from "@earendil-works/pi-schema";
 import { OFFICE_MIME, officeFormat } from "../../shared/office.ts";
-import type { FolderGrant, SourceId } from "../../shared/types.ts";
-import { attachmentText, ocrFallback, onlineOcrParameter, readPdfDocument } from "../documents/attachment.ts";
+import type { Artifact, FolderGrant, SourceId } from "../../shared/types.ts";
+import { attachmentText, matchesAttachmentType, ocrFallback, onlineOcrParameter, readPdfDocument, validateAttachmentCopy } from "../documents/attachment.ts";
 import { MAX_PDF_EXTRACT_BYTES, pdfPaginationHint } from "../documents/pdf.ts";
 import { pdfFormTools } from "../tools/pdf-forms.ts";
 import { chatFile, readChatFile } from "../store/chat-files.ts";
@@ -13,7 +14,7 @@ import { registerToolProvider, type ApprovalRequest, type Review, type ToolConte
 import { user } from "../store/db.ts";
 import { wrapUntrusted } from "../security/untrusted-text.ts";
 import { folderWriteOffer, icloudPolicyError, resolveShared, usableGrants, type EffectiveFolderGrant } from "./grants.ts";
-import { decideHostWrite, MAX_HOST_WRITE_BYTES, norm, OFFICE_BINARY_TYPES } from "./rules.mjs";
+import { artifactWriteLimit, decideHostWrite, MAX_HOST_WRITE_BYTES, norm, OFFICE_BINARY_TYPES } from "./rules.mjs";
 import { sharedNotesRoot } from "./notes-roots.ts";
 import { fileRequest, sandboxAllowsFiles } from "./sandbox/index.ts";
 
@@ -161,32 +162,70 @@ export function reviewedFile(targetPath: string, ctx: { reviewedTarget?: string 
   return target;
 }
 
-async function sharedFileIdentity(args: { path: string; edits?: FileEditOp[] }, ctx: { userId: string; scheduled?: boolean }) {
+type SaveArtifactArgs = { file_id: string; path: string };
+
+// Rechecks can reuse a successful inspection of identical bytes. Permission and destination checks always run.
+const validatedCopies = new WeakMap<Artifact, string>();
+
+function artifactSource(args: SaveArtifactArgs, ctx: ToolContext) {
+  const file = chatFile(ctx.userId, ctx.chatId, args.file_id);
+  const meta = file.file!;
+  const attachment = meta.source === "upload" || meta.source === "connector";
+  const generated = officeFormat(file);
+  const format = attachment ? path.extname(file.title).slice(1).toLowerCase() : generated;
+  const limit = format && artifactWriteLimit(format);
+  if (!format || !limit || (attachment
+    ? file.kind !== "file" || !matchesAttachmentType(format, meta.mime)
+    : !generated || meta.mime !== OFFICE_MIME[generated])) {
+    throw new Error("Choose a supported PDF, Office, JPEG, PNG, TXT, CSV or TSV file from this chat.");
+  }
+  if (meta.bytes > limit) throw new Error(`Use the download button for files larger than ${limit / 1024 ** 2} MiB.`);
+  const state = user(ctx.userId);
+  const target = resolveShared(state, args.path, "write", { scheduled: ctx.scheduled });
+  if (path.extname(target.path).toLowerCase() !== "." + format) throw new Error(`Use a filename ending in .${format}.`);
+  const sha256 = meta.sha256 ?? createHash("sha256").update(readChatFile(file.id)).digest("hex");
+  const artifact = { id: file.id, title: file.title, source: meta.source, format, mime: meta.mime, bytes: meta.bytes, sha256 };
+  return { state, file, target, attachment, artifact };
+}
+
+function artifactBytes(artifact: ReturnType<typeof artifactSource>["artifact"]) {
+  const payload = readChatFile(artifact.id);
+  if (payload.length !== artifact.bytes || createHash("sha256").update(payload).digest("hex") !== artifact.sha256) {
+    throw new Error("The file changed. Review it again.");
+  }
+  return payload;
+}
+
+async function artifactIdentity(args: SaveArtifactArgs, ctx: ToolContext) {
   try {
-    const state = user(ctx.userId);
+    const { state, file, target, attachment, artifact } = artifactSource(args, ctx);
     const sched = { scheduled: ctx.scheduled };
-    const target = resolveShared(state, args.path, "write", sched);
-    return JSON.stringify(
-      await fileRequest<FileTarget>(usableGrants(state, "read", sched), "inspect", { path: target.path, edits: args.edits }, undefined, undefined, sched),
-    );
+    const stat = await fileRequest<FileTarget>(usableGrants(state, "read", sched), "inspect", { path: target.path }, undefined, undefined, sched);
+    if (!stat.exists && attachment) {
+      const bytes = artifactBytes(artifact);
+      const key = JSON.stringify(artifact);
+      if (validatedCopies.get(file) !== key) {
+        await validateAttachmentCopy(bytes, artifact.format);
+        validatedCopies.set(file, key);
+      }
+    }
+    return JSON.stringify({ ...stat, artifact });
   } catch (err) {
     return JSON.stringify({ inspectError: err instanceof Error ? err.message : "That file cannot be inspected." });
   }
 }
 
-function officeDestination(a: { file_id: string; path: string }, ctx: { userId: string; chatId: string; reviewedTarget?: string; scheduled?: boolean }) {
-  const state = user(ctx.userId);
-  const file = chatFile(ctx.userId, ctx.chatId, a.file_id);
-  const format = officeFormat(file);
-  if (!format || file.file?.mime !== OFFICE_MIME[format]) throw new Error("Choose a document, workbook or presentation created in this chat.");
-  const target = resolveShared(state, a.path, "write", { scheduled: ctx.scheduled });
-  if (path.extname(target.path).toLowerCase() !== "." + format) throw new Error(`Use a filename ending in .${format}.`);
-  if (file.file.bytes > 8 * 1024 * 1024) throw new Error("Use the download button for files larger than 8 MiB.");
-  const stat = reviewedFile(target.path, ctx);
+function artifactDestination(args: SaveArtifactArgs, ctx: ToolContext) {
+  const { state, file, target, attachment, artifact } = artifactSource(args, ctx);
+  const stat: FileTarget & { artifact?: unknown } = reviewedFile(target.path, ctx);
   if (stat.exists) throw new Error("That filename already exists. Choose a new name to save this copy.");
+  const key = JSON.stringify(artifact);
+  if (JSON.stringify(stat.artifact) !== key || (attachment && validatedCopies.get(file) !== key)) {
+    throw new Error("The file changed. Review it again.");
+  }
   const decision = decideHostWrite({ ...target, notesRoot: stat.notesRoot ?? sharedNotesRoot(state), allowOfficeBinary: true });
   if (decision.outcome === "refuse") throw new Error(decision.reason);
-  return { state, file, target, decision };
+  return { state, file, target, decision, artifact };
 }
 
 export interface ResolvedFolderWrite {
@@ -614,19 +653,19 @@ export function buildFolderTools(adapter: FolderToolsAdapter): ToolSpec[] {
 
 const SAVE_ARTIFACT_TOOL: ToolSpec = {
   name: "files_save_artifact",
-  label: "Save a generated file",
+  label: "Save a file from this chat",
   app: "local-files",
   live: true,
   readsPrivateData: true,
   readsUntrustedExternal: false,
-  description: "Save an existing Word, Excel, PowerPoint or PDF artifact created in this chat as a new file in a writable shared folder. Use its file_id and an absolute path with the matching extension.",
+  description: "Save a generated file or original attachment from this chat by file_id to a new absolute shared path with matching extension. PDF, DOCX, XLSX, PPTX, JPG/JPEG, PNG ≤8 MiB. UTF-8 TXT, CSV, TSV ≤2 MiB. Attachments must be passive and formula-free.",
   parameters: obj({ file_id: str(), path: str() }),
   running: (a) => `Saving ${path.basename(String(a.path ?? ""))}`,
   recheckBeforeRun: true,
-  targetIdentity: sharedFileIdentity,
+  targetIdentity: artifactIdentity,
   review: (a, ctx) => {
     try {
-      const { state, target, file, decision } = officeDestination(a, ctx);
+      const { state, target, file, decision } = artifactDestination(a, ctx);
       if (decision.outcome === "allow") return decision;
       const t = translator(state.settings.locale);
       return {
@@ -650,9 +689,9 @@ const SAVE_ARTIFACT_TOOL: ToolSpec = {
   },
   run: async (a, ctx) => {
     const sched = { scheduled: ctx.scheduled };
-    const { state, file, target } = officeDestination(a, ctx);
-    const payload = readChatFile(file.id);
-    await fileRequest(usableGrants(state, "read", sched), "saveOffice", { path: target.path, base64: payload.toString("base64"), expected: ctx.reviewedTarget }, undefined, undefined, sched);
+    const { state, artifact, target } = artifactDestination(a, ctx);
+    const payload = artifactBytes(artifact);
+    await fileRequest(usableGrants(state, "read", sched), "saveArtifact", { path: target.path, base64: payload.toString("base64"), expected: ctx.reviewedTarget }, undefined, undefined, sched);
     return { text: `Saved ${target.path} (${formatBytes(payload.length)}).`, summary: `Saved ${path.basename(target.path)}` };
   },
 };
@@ -700,8 +739,8 @@ const CORE_LOCAL_TOOLS = buildFolderTools({
   showTruncatedInSummary: true,
   missingEditReason: "That file does not exist yet. Use files_write to create it.",
   officeBinaryRefusal: {
-    review: "Create that format with the built-in document tools, then use files_save_artifact.",
-    run: "Use files_save_artifact to save a generated Office file or PDF.",
+    review: "Use files_save_artifact with a PDF or Office file from this chat.",
+    run: "Use files_save_artifact with a PDF or Office file from this chat.",
   },
   writeTooLargeRunReason: "That file is too large to save this way (the limit is 2 MB). Save it in smaller parts, or tell the user.",
   listEmptyRoot: (userId, opts) => {

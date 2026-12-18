@@ -12,7 +12,7 @@ import type { SecurityRuleViolation } from "./security-ast-rules.ts";
 type PrivateReader = "chat-policy" | "split-policy";
 type Family = PrivateReader | "health" | "desktop" | "browser" | "generation";
 const pluginFamilies = {
-  telegram: "chat-policy", signal: "chat-policy", uber: "chat-policy", openbudget: "split-policy",
+  telegram: "chat-policy", openbudget: "split-policy",
   garmin: "health", oura: "health",
   fastforward: "desktop", browser: "browser",
   music: "generation", podcast: "generation", standup: "generation", visuals: "generation",
@@ -65,7 +65,6 @@ const oneTimeOwners: Readonly<Record<string, readonly OneTimeOnlyReason[]>> = {
   "server/connectors/mcp.ts": ["unverified-tool"],
   "server/tools/index.ts": ["memory-mutation"],
   "server/tools/web.ts": ["custom-http-request"],
-  "plugins/uber/actions.ts": ["ungrantable-action"],
   "plugins/telegram/chat.ts": ["ungrantable-action"],
   "plugins/browser/upload.ts": ["browser-upload"],
   "plugins/browser/review.ts": ["browser-committing-action", "browser-key"],
@@ -390,17 +389,6 @@ function present(node: ts.Node | undefined) {
   return !!node && node.kind !== ts.SyntaxKind.NullKeyword && node.getText() !== "undefined";
 }
 
-function asksRideOnce(value: ts.Node): boolean {
-  if (!ts.isObjectLiteralExpression(value) || value.properties.some(ts.isSpreadAssignment) ||
-      literal(field(value, "outcome")) !== "ask") return false;
-  const request = field(value, "request");
-  return !!request && ts.isObjectLiteralExpression(request) && !request.properties.some(ts.isSpreadAssignment) &&
-    field(request, "noAlways")?.kind === ts.SyntaxKind.TrueKeyword &&
-    literal(field(request, "detailsFormat")) === "json" &&
-    present(field(request, "details")) && present(field(request, "signedReview")) &&
-    literal(field(request, "oneTimeReason")) === "ungrantable-action";
-}
-
 export function createReadConsentAudit(violations: SecurityRuleViolation[]) {
   const files = new Map<string, ts.SourceFile>();
   const readers = new Set<string>();
@@ -506,14 +494,6 @@ export function createReadConsentAudit(violations: SecurityRuleViolation[]) {
         const app = field(obj, "app");
         if (!app || literal(ts.isIdentifier(app) ? declaration(sf, app.text) : app) !== id) fail("Bind ToolSpec.app to its own read policy plugin.");
         const identity = field(obj, "targetIdentity");
-        // Only these two tools spend a previously reviewed preview. Looking up
-        // a ride, a fare or an account still requires the private read gate.
-        if (file === "plugins/uber/actions.ts" && (tool === "uber_book" || tool === "uber_cancel")) {
-          if (!isPublic || reads || !present(identity) || obj.properties.some(ts.isSpreadAssignment) || !returnsReview(review, locals, asksRideOnce)) {
-            fail("Uber booking and cancellation must bind targetIdentity, require signed one-time approval and perform no private lookup.");
-          }
-          return;
-        }
         const gate = namedImport(sf, file, pluginGate, "reviewPluginRead");
         if (!gate || !returnsPluginGate(review, gate, locals, sf, id, family)) fail("Private plugin ToolSpec.review must return reviewPluginRead for its own plugin and scope or refuse.");
         if (field(obj, "readsPrivateData")?.kind !== ts.SyntaxKind.TrueKeyword || !present(identity)) {

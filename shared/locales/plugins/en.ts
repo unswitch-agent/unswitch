@@ -19,6 +19,8 @@ export const en = {
   "plugin.browser.formDestination": "Form destination",
   "plugin.browser.immediateAccess": "The page can read these files immediately, before you submit the form.",
   "plugin.browser.key": "Key",
+  "plugin.browser.modelSwitch.title": "Switch this chat to Gemini Helium?",
+  "plugin.browser.modelSwitch.body": "We recommend Helium for Hosted Browser. Switching now shares chat history and tool results with {provider} under your usual sharing rules.",
   "plugin.browser.notice": "Notice",
   "plugin.browser.open": "Open {host} in Hosted Browser",
   "plugin.browser.origin": "Origin",

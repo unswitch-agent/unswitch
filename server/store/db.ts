@@ -30,6 +30,7 @@ import type {
 } from "../../shared/types.ts";
 import { isStateBackup, privateDir, recoverPermissionFile, scrubLogMessage, stagePermissionFile, writePrivate } from "./private.ts";
 import { defaultPersonality, defaultSettings, defaultSetup, seedConnections } from "./seed.ts";
+import { RETIRED_PLUGIN_IDS } from "./retired-plugins.ts";
 
 import { defaultDataDir, DATA_DIR } from "./data-dir.ts";
 import { retainedTranscript } from "./transcript-privacy.ts";
@@ -428,6 +429,22 @@ function migrate(state: UserState, legacy: boolean): void {
   }
   state.enabledExtensions ??= {};
   state.pluginSettings ??= {};
+  for (const id of RETIRED_PLUGIN_IDS) {
+    for (const settings of [state.enabledExtensions, state.pluginSettings, state.settings.scheduledConnectors]) {
+      if (settings && Object.hasOwn(settings, id)) {
+        delete settings[id];
+        scrubbedOnLoad = true;
+      }
+    }
+  }
+  for (const chat of state.chats) {
+    if (!chat.readGrants?.length) continue;
+    const grants = chat.readGrants.filter(key => !RETIRED_PLUGIN_IDS.some(id => key.startsWith(`plugin-read:${id}:`)));
+    if (grants.length !== chat.readGrants.length) {
+      chat.readGrants = grants;
+      scrubbedOnLoad = true;
+    }
+  }
 
   state.settings.memorySearch ??= false;
   state.settings.locale = normalizeLocale(state.settings.locale);

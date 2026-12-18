@@ -326,6 +326,25 @@ export function useBrowserPanel() {
   const mode = active?.mode ?? null;
   const modeEpoch = active?.modeEpoch ?? 0;
 
+  // Below the split-pane breakpoint the browser covers chat. Reveal model
+  // reviews without dropping the stream or changing manual minimization.
+  const reviewId = useApp(s => active && s.messages[active.chatId]?.findLast(m => m.role === "assistant")?.parts?.find(
+    part => part.type === "approval" && part.status === "pending" && part.app === "model-provider",
+  )?.id);
+  const [reviewMinimized, setReviewMinimized] = useState(false);
+  const minimized = state.minimized || reviewMinimized;
+  useLayoutEffect(() => {
+    if (!reviewId || !viewId || mode === "takeover") return;
+    const narrow = window.matchMedia("(width < 80rem)");
+    const sync = () => setReviewMinimized(narrow.matches);
+    sync();
+    narrow.addEventListener("change", sync);
+    return () => {
+      narrow.removeEventListener("change", sync);
+      setReviewMinimized(false);
+    };
+  }, [reviewId, viewId, mode]);
+
   const docEpoch = active?.docEpoch ?? 0;
   const currentUrl = active?.currentUrl;
 
@@ -356,7 +375,7 @@ export function useBrowserPanel() {
   }, [active?.filePicker?.id, mode]);
 
   useLayoutEffect(() => {
-    if (!scopeId || !ownsView || mode !== "takeover" || state.minimized || reloading) return;
+    if (!scopeId || !ownsView || mode !== "takeover" || minimized || reloading) return;
     const input = createInputQueue(
       (events, signal) => postBrowserJson("/input", { scopeId, modeEpoch, docEpoch, seq: ++inputSeqRef.current, events }, signal),
       () => useApp.getState().toast(t("browser.takeover.inputFailed"), "bad"),
@@ -366,7 +385,7 @@ export function useBrowserPanel() {
       input.dispose();
       queue.current = null;
     };
-  }, [scopeId, ownsView, mode, modeEpoch, docEpoch, state.minimized, reloading]);
+  }, [scopeId, ownsView, mode, modeEpoch, docEpoch, minimized, reloading]);
 
   // Signed `fetch()` SSE stream for live JPEG frames & broker state updates.
   useEffect(() => {
@@ -536,19 +555,19 @@ export function useBrowserPanel() {
     rendererRef.current?.advance();
   }, [docEpoch, modeEpoch]);
 
-  // Manual minimization keeps the stream but replaces its canvas.
+  // Minimization keeps the stream but replaces its canvas.
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || state.minimized || !viewId) return;
+    if (!canvas || minimized || !viewId) return;
     const restore = () => rendererRef.current?.restore();
     restore();
     canvas.addEventListener("contextrestored", restore);
     return () => canvas.removeEventListener("contextrestored", restore);
-  }, [state.minimized, viewId]);
+  }, [minimized, viewId]);
 
   // Priority Escape key handler when panel is open and no dialog is focused.
   useEffect(() => {
-    if (!viewId || state.minimized) return;
+    if (!viewId || minimized) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && mode !== "takeover" && !document.querySelector('[role="dialog"]')) {
         e.preventDefault();
@@ -557,7 +576,7 @@ export function useBrowserPanel() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [viewId, mode, state.minimized]);
+  }, [viewId, mode, minimized]);
 
   const queueInput = (item: InputEventItem, immediate = false) => queue.current?.enqueue([item], immediate);
 
@@ -702,15 +721,16 @@ export function useBrowserPanel() {
     if (noticesRef.current) noticesRef.current.scrollTop = 0;
   });
 
-  const toggleMinimized = useCallback((minimized: boolean) => {
-    if (!minimized && !ownsView) moveHere();
-    setStore({ minimized });
+  const toggleMinimized = useCallback((next: boolean) => {
+    if (!next && !ownsView) moveHere();
+    setReviewMinimized(false);
+    setStore({ minimized: next });
   }, [ownsView, moveHere]);
 
   return {
     active,
     takeoverPending: state.takeoverPending,
-    minimized: state.minimized || !ownsView,
+    minimized: minimized || !ownsView,
     reconnect,
     pending,
     streamError: state.streamError,

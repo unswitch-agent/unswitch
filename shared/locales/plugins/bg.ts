@@ -22,6 +22,8 @@ export const bg = {
   "plugin.browser.formDestination": "Адрес за изпращане на формуляра",
   "plugin.browser.immediateAccess": "Страницата може да прочете тези файлове веднага, още преди да изпратите формуляра.",
   "plugin.browser.key": "Клавиш",
+  "plugin.browser.modelSwitch.title": "Да сменя ли модела в този чат с Gemini Helium?",
+  "plugin.browser.modelSwitch.body": "Препоръчваме Helium за Хостван браузър. При смяна {provider} получава историята и резултатите от инструментите според разрешенията ви.",
   "plugin.browser.notice": "Забележка",
   "plugin.browser.open": "Отваряне на {host} в Хоствания браузър",
   "plugin.browser.origin": "Уеб източник",

@@ -1477,6 +1477,7 @@ export class DesktopSessionManager {
           first.detailKind === "secure_field" ||
           first.detailKind === "focus_unreadable";
         const isCommitRefusal =
+          first.errorCode === "LIVE_CONTROL_UNVERIFIED" ||
           first.errorCode === "LIVE_COMMIT_BLOCKED" ||
           first.errorCode === "COMMIT_CONFIRMATION_REQUIRED" ||
           first.errorCode === "COMMIT_DENIED" ||

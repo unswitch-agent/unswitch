@@ -24,6 +24,10 @@ export interface ApprovalSpec {
   chatYesKey: MessageKey;
 }
 
+export function isBrowserModelSwitch(part: ApprovalPart) {
+  return part.app === "model-provider" && part.kind === "send" && part.oneTimeReason === "browser-model-switch";
+}
+
 /** Single shared classification table driving both text chat buttons (`approvalCopy.ts`) and voice prompts/recognition. */
 export function approvalSpec(part: ApprovalPart): ApprovalSpec {
   if (part.reason === "desktop-receiver") {
@@ -40,13 +44,6 @@ export function approvalSpec(part: ApprovalPart): ApprovalSpec {
     return part.remember?.kind === "browser-site" && isBrowserOpenPermission(part.remember.site.permission)
       ? { questionKey: "voice.approval.open", voiceActionKey: "voice.approval.openWord", chatYesKey: "web.approve.fetch" }
       : { questionKey: "voice.approval.browser", voiceActionKey: "voice.approval.approve", chatYesKey: "voice.approval.approve" };
-  }
-  if (part.app === "uber" && part.kind === "write") {
-    return { questionKey: "voice.approval.uberBook", voiceActionKey: "voice.approval.uberBookWord", chatYesKey: "parts.approval.uberBook" };
-  }
-  if (part.app === "uber" && part.kind === "delete") {
-    // “Cancel” could also mean dismiss the card. Only accept a clear approval.
-    return { questionKey: "voice.approval.uberCancel", voiceActionKey: "voice.approval.approve", chatYesKey: "parts.approval.uberCancel" };
   }
   if (part.app === "today" && part.kind === "write") {
     return { questionKey: "voice.approval.goal", voiceActionKey: "voice.approval.approve", chatYesKey: "voice.approval.approve" };
@@ -99,6 +96,9 @@ export function approvalSpec(part: ApprovalPart): ApprovalSpec {
     case "invite":
       return { questionKey: "voice.approval.invite", voiceActionKey: "parts.approval.sendYes", chatYesKey: "parts.approval.sendYes" };
     case "send":
+      if (isBrowserModelSwitch(part)) {
+        return { questionKey: "voice.approval.browserModelSwitch", voiceActionKey: "voice.approval.switchWord", chatYesKey: "browser.modelSwitch.switch" };
+      }
       if (part.app === "model-provider" && part.oneTimeReason === "online-ocr") {
         return { questionKey: "voice.approval.onlineOcr", voiceActionKey: "parts.approval.sendYes", chatYesKey: "parts.approval.sendYes" };
       }
@@ -131,7 +131,10 @@ export function approvalPrompt(part: ApprovalPart, t: Translate, locale = "en") 
   const approve = t("common.yes");
   const deny = t("common.no");
   const scopes = part.actionScopes ?? part.sensitiveScopes ?? [];
-  let question = t(questionKey, { count: part.actionCount ?? 1 });
+  // Never speak arbitrary account labels or the card payload.
+  let question = isBrowserModelSwitch(part)
+    ? t(questionKey, { provider: part.account === "Google" || part.account === "OpenRouter" ? part.account : t("voice.approval.providerShown") })
+    : t(questionKey, { count: part.actionCount ?? 1 });
   if (scopes.length) {
     const effects = [...new Set(scopes.map(scope => sensitiveEffectLabel(scope.effect, locale)))];
     // Never read opaque/model-supplied `scope.target` IDs aloud (`F261`); only trusted `spokenTarget` may be spoken.

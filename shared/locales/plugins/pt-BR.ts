@@ -22,6 +22,8 @@ export const ptBR = {
   "plugin.browser.formDestination": "Destino do formulário",
   "plugin.browser.immediateAccess": "O site poderá ler os arquivos imediatamente.",
   "plugin.browser.key": "Tecla",
+  "plugin.browser.modelSwitch.title": "Trocar o modelo desta conversa para o Gemini Helium?",
+  "plugin.browser.modelSwitch.body": "Sugerimos o Helium no Navegador Isolado. A troca envia o histórico e resultados das ferramentas ao {provider} conforme suas permissões.",
   "plugin.browser.notice": "Aviso",
   "plugin.browser.open": "Abrir {host} no navegador isolado",
   "plugin.browser.origin": "Origem",

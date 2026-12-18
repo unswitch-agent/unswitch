@@ -8,7 +8,7 @@ import { brandCopy } from "../../../shared/brand.ts";
 import { messagePlainText } from "../../../shared/chat.ts";
 import { clampEffortForModel, DEFAULT_THINKING_EFFORT, type ChatMessage, type ThinkingEffort } from "../../../shared/types.ts";
 import type { BrokerChildHandle } from "../../broker/client.ts";
-import type { CompleteOptions, TurnRequest, TurnResult, TurnRunnerContext } from "../../core/providers.ts";
+import { getModelProvider, type ModelProviderAdapter, type CompleteOptions, type TurnRequest, type TurnResult, type TurnRunnerContext } from "../../core/providers.ts";
 import { abortableDelay } from "../../core/delay.ts";
 import { attachJsonLineReader } from "../../workers/framing.mjs";
 import { save } from "../../store/db.ts";
@@ -113,6 +113,7 @@ function buildPrompt(session: RunSession, turn: ClaudeCodeTurn): ModelPromptPart
 interface Attempt {
   failure?: string;
   signedOut?: boolean;
+  browserProvider?: ModelProviderAdapter;
 }
 
 const TURN_INACTIVITY_TIMEOUT_MS = 5 * 60_000;
@@ -132,28 +133,12 @@ async function runOnce(
   const readyApps = new Set(session.state.connections.filter((c) => c.state === "ready").map((c) => c.app));
   let activeMcpCalls = 0;
   let bumpInactivity = () => {};
-  registerActiveRun(authToken, {
-    session,
-    abort,
-    queue: Promise.resolve(),
-    calls: new Map(),
-    readyApps,
-    reviewedTools: JSON.stringify(outgoing.tools),
-    refreshTools,
-    onToolActivity: (phase) => {
-      if (phase === "start") activeMcpCalls++;
-      else activeMcpCalls = Math.max(0, activeMcpCalls - 1);
-      bumpInactivity();
-    },
-  });
-
   const appName = brandCopy().name;
   const ours = new Set(outgoing.tools.map(({ name }) => `${TOOL_PREFIX}${name}`));
   const allowed = new Set<string>(ours);
   const freshId = randomUUID();
   const model = knownClaudeCodeModel(turn.modelId);
   if (!model) {
-    unregisterActiveRun(authToken);
     return Promise.resolve({ failure: "That Claude model is not available here. Pick another model for this chat." });
   }
   const effort = turn.thinkingEffort && turn.thinkingEffort !== "off" ? turn.thinkingEffort : undefined;
@@ -184,6 +169,29 @@ async function runOnce(
       unregisterActiveRun(authToken);
       resolve(session.stopped ? {} : attempt);
     };
+
+    registerActiveRun(authToken, {
+      session, abort, queue: Promise.resolve(), calls: new Map(), readyApps,
+      reviewedTools: JSON.stringify(outgoing.tools), refreshTools,
+      onToolActivity: (phase) => {
+        if (phase === "start") activeMcpCalls++;
+        else activeMcpCalls = Math.max(0, activeMcpCalls - 1);
+        bumpInactivity();
+      },
+      onBrowserStart: async (sessionActive, signal) => {
+        const browserProvider = await session.offerBrowserModelSwitch(sessionActive, signal, async target => {
+          const provider = getModelProvider(target.provider);
+          if (!provider) throw new Error("The offered model is unavailable.");
+          await ensureSignedIn(provider.id);
+          return provider;
+        });
+        if (!browserProvider) return false;
+        // Revoke the old tool bridge before releasing its queued calls or starting Helium.
+        done({ browserProvider });
+        child?.kill();
+        return true;
+      },
+    });
 
     const failClosed = (message: string) => {
       localFailure = failure = message;
@@ -224,7 +232,7 @@ async function runOnce(
 
         attachJsonLineReader(child.stdout!, (line) => {
           bumpInactivity();
-          if (failure || !line.trim()) return;
+          if (settled || failure || !line.trim()) return;
           const event = parseJsonObject(line);
           if (!event) return;
 
@@ -319,7 +327,7 @@ async function runOnce(
   }));
 }
 
-export async function runClaudeCode(session: RunSession, turn: ClaudeCodeTurn, refreshTools?: () => Promise<void>): Promise<{ failure?: string }> {
+export async function runClaudeCode(session: RunSession, turn: ClaudeCodeTurn, refreshTools?: () => Promise<void>): Promise<Attempt> {
   if (!isClaudeCodeLinked()) return { failure: "Claude Code is not connected. Connect Claude Code in Settings, then try again." };
   await ensureSignedIn("claude-code");
   let status = await claudeCodeStatus();
@@ -353,7 +361,7 @@ export async function runClaudeCode(session: RunSession, turn: ClaudeCodeTurn, r
   }
   if (session.stopped) return {};
   if (attempt.signedOut) throw claudeCodeRefused(attempt.failure ?? "Claude Code is not signed in.");
-  return attempt.failure ? { failure: attempt.failure } : {};
+  return attempt;
 }
 
 export async function runClaudeCodeTurn(ctx: TurnRunnerContext, mode: TurnRequest, modelId: string): Promise<TurnResult> {
@@ -373,6 +381,7 @@ export async function runClaudeCodeTurn(ctx: TurnRunnerContext, mode: TurnReques
   const thinkingEffort = clampEffortForModel(desiredEffort, supported);
 
   const bundled = await turnPrompt(session, mode.request, mode.voice);
+  const originalReply = session.current;
   const result = await runClaudeCode(session, {
     prompt: mode.content,
     systemPrompt: bundled.systemPrompt,
@@ -380,6 +389,13 @@ export async function runClaudeCodeTurn(ctx: TurnRunnerContext, mode: TurnReques
     modelId,
     thinkingEffort,
   }, ctx.refreshTools);
+  if (result.browserProvider && !session.stopped) {
+    // The original request is already in the transcript. Only send step names and statuses
+    // from the CLI, never its arguments, unreviewed results, or hidden conversation.
+    const browserProgress = (originalReply.parts ?? []).flatMap(part =>
+      part.type === "activity" && /^[\w.-]{1,128}$/.test(part.tool) ? [{ tool: part.tool, status: part.status }] : []);
+    return result.browserProvider.runTurn(ctx, { ...mode, type: "continue", content: "", browserProgress }, session.info.id);
+  }
   const said = session.spokenText();
   if (!result.failure && !session.stopped) {
     if (mode.type === "prompt" && mode.content.trim()) session.recordModelHistoryText("user", mode.content);

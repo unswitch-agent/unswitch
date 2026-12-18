@@ -8,7 +8,7 @@ import { ApprovalPermissionChoice } from "@/features/chat/ApprovalPermissionChoi
 import type { RememberChoice } from "@/lib/webApproval";
 import { useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
-import type { approvalPrompt, VoiceDecision } from "./voiceApproval";
+import { isBrowserModelSwitch, type approvalPrompt, type VoiceDecision } from "./voiceApproval";
 import { useState, type ReactNode } from "react";
 import type { ApprovalPart, ConnectPart, LinkPart } from "@shared/types";
 
@@ -25,6 +25,7 @@ export function VoiceApprovalCard({ approval, prompt, busy, status, onDecide, ex
   const [remember, setRemember] = useState<RememberChoice>(false);
   const connection = useApp((s) => s.connections.find((c) => c.app === approval.app));
   const presentation = resolveApprovalPresentation(approval, connection, tr);
+  const switchModel = isBrowserModelSwitch(approval);
   // Only button decisions carry the selected scope.
   // Spoken voice commands never opt into permanent grants (enforced in useVoiceSession and server-side).
   return (
@@ -61,9 +62,9 @@ export function VoiceApprovalCard({ approval, prompt, busy, status, onDecide, ex
           <p className="text-sm font-medium text-ink">{prompt.question}</p>
           <div role="status" className="mb-2 text-sm text-ink-2">{status}</div>
           <div className="flex flex-wrap justify-center gap-2">
-            <Button disabled={busy} onClick={e => acceptDecisionClick(e.currentTarget, approval.id) && onDecide("deny")}>{prompt.deny}</Button>
+            <Button disabled={busy} onClick={e => acceptDecisionClick(e.currentTarget, approval.id) && onDecide("deny")}>{switchModel ? presentation.noLabel : prompt.deny}</Button>
             <Button variant="primary" disabled={busy} onClick={e => acceptDecisionClick(e.currentTarget, approval.id) && onDecide("approve", presentation.showPermissionChoice && remember)}>
-              {prompt.approve}
+              {switchModel ? presentation.yesLabel : prompt.approve}
             </Button>
             {presentation.secondaryAlwaysButtonLabel ? (
               <Button

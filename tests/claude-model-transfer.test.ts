@@ -6,13 +6,23 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
+import { Hono } from "hono";
+import { browserBridge } from "../plugins/browser/session-bridge.ts";
+import { browserTools } from "../plugins/browser/tools.ts";
+import { registerBuiltInPlugins } from "../plugins/index.ts";
 import { _setBrokerClientForTest, type BrokerClient } from "../server/broker/client.ts";
 import type { ClaudeInvocation } from "../server/broker/claude-invocation.ts";
+import { getModelProvider } from "../server/core/providers.ts";
 import { setClaudeCodeLinked } from "../server/engine/claude-code/auth.ts";
-import { runClaudeCode } from "../server/engine/claude-code/runner.ts";
+import { MCP_SERVER, TOOL_PREFIX } from "../server/engine/claude-code/cli.ts";
+import { claudeCodeMcp, registerActiveRun, unregisterActiveRun } from "../server/engine/claude-code/mcp-server.ts";
+import { runClaudeCode, runClaudeCodeTurn } from "../server/engine/claude-code/runner.ts";
+import { registerPiProviders } from "../server/engine/models.ts";
 import { RunSession } from "../server/engine/session.ts";
-import { LOCAL_USER, user } from "../server/store/db.ts";
-import type { ApprovalPart } from "../shared/types.ts";
+import { PORT } from "../server/security/gate.ts";
+import { LOCAL_USER, resetUser, subscribe, user } from "../server/store/db.ts";
+import type { ApprovalPart, Chat } from "../shared/types.ts";
+import { deferred } from "./helpers/deferred.ts";
 
 test("Claude receives the exact reviewed application input on each attempt, with explicit history and no opaque resume", async t => {
   const dir = mkdtempSync(join(tmpdir(), "claude-input-fixture-"));
@@ -79,9 +89,6 @@ test("Claude receives the exact reviewed application input on each attempt, with
 });
 
 test("Claude's tool bridge withholds a private diagnostic until the user approves its exact contents", async t => {
-  const { Hono } = await import("hono");
-  const { registerActiveRun, unregisterActiveRun, claudeCodeMcp } = await import("../server/engine/claude-code/mcp-server.ts");
-  const { PORT } = await import("../server/security/gate.ts");
   const session = new RunSession(LOCAL_USER, { id: "diagnostic", title: "Review", model: null, createdAt: 1, updatedAt: 1,
     projectId: null, privateSources: [], running: false, memoryPaused: false, preview: "", pinned: false, waiting: null },
     { provider: "claude-code", id: "sonnet", name: "Claude" }, [{
@@ -108,9 +115,6 @@ test("Claude's tool bridge withholds a private diagnostic until the user approve
 });
 
 test("Claude returns repeated ordinary tool results under standing model permissions and retains mandatory review", { timeout: 5000 }, async t => {
-  const { Hono } = await import("hono");
-  const { registerActiveRun, unregisterActiveRun, claudeCodeMcp } = await import("../server/engine/claude-code/mcp-server.ts");
-  const { PORT } = await import("../server/security/gate.ts");
   const state = user(LOCAL_USER);
   const prior = state.settings.modelDisclosure;
   state.settings.modelDisclosure = { memory: "allow", files: "allow", tools: "allow", sensitive: "trust" };
@@ -155,6 +159,127 @@ test("Claude returns repeated ordinary tool results under standing model permiss
   assert.match((await trustHeld).result.content[0].text, /BEGIN PRIVATE KEY/);
   assert.equal(user(LOCAL_USER).settings.modelDisclosure?.sensitive, "trust");
 });
+
+for (const decision of ["approve", "deny"] as const) {
+  test(`Claude Code handles a Hosted Browser model switch without replaying navigation (${decision})`, { timeout: 5_000 }, async t => {
+    registerBuiltInPlugins();
+    registerPiProviders();
+    const state = resetUser(LOCAL_USER);
+    const original = { provider: "claude-code", id: "sonnet" };
+    const task = "Open the portal and check the hours.";
+    const chat: Chat = {
+      id: "claude-browser-" + decision, title: "Browser", model: original, createdAt: 1, updatedAt: 1,
+      projectId: null, privateSources: [], running: false, memoryPaused: true, preview: "", pinned: false, waiting: null,
+    };
+    state.chats.push(chat);
+    state.messages[chat.id] = [{ role: "user", id: "request", chatId: chat.id, text: task, createdAt: 1 }];
+    state.enabledExtensions.browser = true;
+    const origin = "https://portal.example.test";
+    const active = { chatId: chat.id, scopeId: "scope_fixture", approvedOrigins: [origin], currentUrl: origin, mode: "agent" };
+    state.settings.browserSitePermissions = [{ origin, permission: "access" }];
+    state.settings.modelDisclosure = { memory: "allow", files: "allow", tools: "allow", sensitive: "trust" };
+    const started = deferred<{ token: string; complete: () => void }>();
+    const events: string[] = [];
+    const previous = _setBrokerClientForTest({
+      call: async (method: string) => {
+        if (method === "llm.checkAuth") return { ready: true, auth: "key" };
+        if (method === "browser.begin") return active;
+        if (method === "browser.action") {
+          events.push("navigate");
+          return { url: origin, status: 200, title: "Private page fixture" };
+        }
+        if (method === "browser.status") return { active };
+        return {};
+      },
+      spawnSandboxed: async ({ invocation }: { invocation: ClaudeInvocation }) => {
+        const child = Object.assign(new EventEmitter(), {
+          stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
+          kill() { events.push("kill"); child.emit("close", null); },
+        });
+        child.stdin.resume();
+        child.stdin.once("end", () => {
+          if (invocation.action !== "turn") {
+            child.stdout.write(invocation.action === "version" ? "1.0.0" : '{"loggedIn":true}');
+            child.emit("close", 0);
+            return;
+          }
+          events.push("claude");
+          child.stdout.write(JSON.stringify({
+            type: "system", subtype: "init", session_id: invocation.session,
+            tools: [TOOL_PREFIX + "browser_open"], mcp_servers: [{ name: MCP_SERVER, status: "connected" }],
+          }) + "\n");
+          started.resolve({ token: invocation.bridgeToken, complete() {
+            child.stdout.write('{"type":"result","subtype":"success"}\n');
+            child.emit("close", 0);
+          } });
+        });
+        return child;
+      },
+    } as unknown as BrokerClient);
+    const session = new RunSession(LOCAL_USER, chat, { ...original, name: "Claude" }, browserTools(), { requestText: task });
+    const offered = deferred<ApprovalPart>();
+    const unsubscribe = subscribe(LOCAL_USER, event => {
+      if (event.type === "part.upsert" && event.part.type === "approval" && event.part.status === "pending") offered.resolve(event.part);
+    });
+    t.after(async () => {
+      unsubscribe();
+      session.stop();
+      browserBridge.updateSnapshot(null);
+      await setClaudeCodeLinked(false);
+      _setBrokerClientForTest(previous);
+    });
+    const google = getModelProvider("google")!;
+    const handoff = t.mock.method(google, "runTurn", async () => {
+      events.push("helium");
+      return { failure: null };
+    });
+    await setClaudeCodeLinked(true);
+    session.begin();
+    const turn = runClaudeCodeTurn({ session, setSteer: () => {}, refreshTools: async () => {} },
+      { type: "prompt", content: task, request: task }, original.id);
+    const cli = await Promise.race([started.promise, turn.then(() => undefined)]);
+    assert.ok(cli);
+    const app = new Hono().route("/mcp", claudeCodeMcp);
+    const host = "127.0.0.1:" + PORT;
+    const call = async () => app.request("http://" + host + "/mcp/" + cli.token, {
+      method: "POST", headers: { host, "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "browser_open", arguments: { url: origin } } }),
+    });
+    const request = call();
+    const card = await Promise.race([offered.promise, request.then(() => undefined)]);
+    assert.ok(card);
+    assert.equal(card.oneTimeReason, "browser-model-switch");
+    assert.deepEqual(events, ["claude", "navigate"]);
+    assert.ok(session.decide({ partId: card.id, decision, via: "click" }));
+    const response = await (await request).text();
+    if (decision === "approve") {
+      assert.equal(JSON.parse(response).error.code, -32603);
+      assert.doesNotMatch(response, /Private page fixture/);
+      assert.equal((await turn).failure, null);
+      assert.deepEqual(events, ["claude", "navigate", "kill", "helium"]);
+      assert.equal(handoff.mock.callCount(), 1);
+      const [context, mode, id] = handoff.mock.calls[0].arguments;
+      assert.ok(context && mode);
+      assert.equal(context.session, session);
+      assert.equal(id, "gemini-helium");
+      assert.equal(mode.type, "continue");
+      assert.equal(mode.content, "");
+      assert.deepEqual(mode.browserProgress, [{ tool: "browser_open", status: "done" }]);
+      assert.doesNotMatch(JSON.stringify(mode), /Private page fixture|portal\.example\.test/);
+      assert.deepEqual(chat.model, { provider: "google", id });
+    } else {
+      assert.match(response, /Private page fixture/);
+      cli.complete();
+      assert.equal((await turn).failure, null);
+      assert.equal(handoff.mock.callCount(), 0);
+      assert.deepEqual(events, ["claude", "navigate"]);
+      assert.deepEqual(chat.model, original);
+    }
+    assert.equal((await call()).status, 404);
+    assert.equal(state.transcripts[chat.id].length, 1);
+    assert.partialDeepStrictEqual(state.transcripts[chat.id], [{ role: "user", content: task }]);
+  });
+}
 
 test("fresh-turn requests parse and removed resume field is rejected", async () => {
   const { parseClaudeInvocation, claudeCommand } = await import("../server/broker/claude-invocation.ts");

@@ -106,7 +106,9 @@ export function AssistantMessage({ message }: { message: ChatMessage }) {
     <div className="min-w-0">
       {message.liveDelegation && (
         <div className="mb-3 rounded-xl border border-line bg-sunken/60 p-3">
-          <p className="text-xs font-medium text-ink-3">{t("voice.liveDesktop.delegatedBy")}</p>
+          <p className="text-xs font-medium text-ink-3 [overflow-wrap:anywhere]">
+            {message.model?.name && <>{message.model.name} · </>}{t("voice.liveDesktop.delegatedBy")}
+          </p>
           <p className="mt-1 whitespace-pre-wrap text-sm text-ink-2 [overflow-wrap:anywhere]">{message.liveDelegation.task}</p>
         </div>
       )}

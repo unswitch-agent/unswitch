@@ -11,7 +11,6 @@ import { Hono } from "hono";
 import { browserRequestText, REQUEST_KEY_HEADER } from "../shared/brand.ts";
 import { hmacHex, listenerProofFor, sha256Hex } from "./helpers/signed-request.ts";
 import { buildMacProfile, SANDBOX_SIGNAL_RULES } from "../server/files/sandbox/macos.ts";
-import { buildSignalMacProfile } from "../server/security/signal-sandbox.ts";
 import { ALL_MAC_PROFILES, buildBrowserBuildMacProfile, buildCalendarMacProfile, buildEgressWorkerMacProfile, buildClaudeCodeMacProfile, buildComputerUseMacProfile,
   buildDesktopInputMacProfile, buildRuntimeMacProfile, buildGuestMacProfile, buildMlWorkerMacProfile, type MacProfileName } from "../server/security/process-sandbox.ts";
 import { sanitizeLaunchEnvironment } from "../server/security/launch-environment.mjs";
@@ -53,7 +52,6 @@ test("R6 provider discovery ignores ambient credentials and the production vault
 
 test("R7 all host profiles confine signals, writes and access to Keychain", () => {
   const profiles: Record<MacProfileName, string> = {
-    signal: buildSignalMacProfile(own, process.execPath, work),
     guest: buildGuestMacProfile(own, process.execPath, work),
     runtime: buildRuntimeMacProfile({ dataDir }),
     files: buildMacProfile([], path.resolve("server/files/worker.mjs"), [dataDir]),

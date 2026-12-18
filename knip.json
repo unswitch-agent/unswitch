@@ -6,7 +6,6 @@
     "server/index.ts",
     "server/broker/main.ts",
     "server/broker/claude-relay.mjs",
-    "server/broker/uber-worker.mjs",
     "server/disclosure/worker.ts",
     "server/documents/worker.mjs",
     "server/egress/http-worker.mjs",

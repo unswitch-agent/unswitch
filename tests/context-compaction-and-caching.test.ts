@@ -5,6 +5,8 @@ import { describe, it } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { createAssistantMessageEventStream, normalizeContext, type Api, type AssistantMessage, type Message, type Model } from "@earendil-works/pi-ai";
 import { registerBuiltInPlugins } from "../plugins/index.ts";
+import { browserBridge } from "../plugins/browser/session-bridge.ts";
+import { browserTools } from "../plugins/browser/tools.ts";
 import { PODCAST_MANIFEST } from "../plugins/podcast/manifest.ts";
 import { VISUALS_MANIFEST } from "../plugins/visuals/manifest.ts";
 import { _setBrokerClientForTest, type BrokerClient as BrokerClientType } from "../server/broker/client.ts";
@@ -35,10 +37,10 @@ import { RunSession } from "../server/engine/session.ts";
 import { _setCatalogSemanticProviderForTest } from "../server/memory/search.ts";
 import { addMemory } from "../server/memory/store.ts";
 import { APP_IDENTITY } from "../server/models/pi-models.ts";
-import { EXTRA_GOOGLE_MODELS } from "../server/models/google-models.ts";
+import { buildGoogleProvider } from "../server/models/google-models.ts";
 import { chatRoutes } from "../server/routes/chats.ts";
 import { settingsRoutes } from "../server/routes/settings.ts";
-import { LOCAL_USER, messagesForStorage, resetUser, user } from "../server/store/db.ts";
+import { LOCAL_USER, messagesForStorage, resetUser, subscribe, user } from "../server/store/db.ts";
 import { TOOLS } from "../server/tools/index.ts";
 import type { Chat, Memory } from "../shared/types.ts";
 
@@ -398,8 +400,15 @@ describe("Context compaction, prompt caching, and tool archival", () => {
       } else if (frame.op === "reply") fake.sendFrame("P", { op: "done" });
     });
     fake.sendRaw("UNSWITCH-GUEST/1");
-    const model = EXTRA_GOOGLE_MODELS.find(m => m.id === "gemini-4-hydrogen")!;
+    const models = buildGoogleProvider().getModels();
+    const model = models.find(m => m.id === "gemini-helium");
+    const hydrogen = models.find(m => m.id === "gemini-4-hydrogen");
+    assert.ok(model && hydrogen);
     const task = "Summarize this page";
+    assert.throws(
+      () => new RunSession(LOCAL_USER, chat, hydrogen, [], { liveDelegation: { task } }),
+      /Live delegation model changed/,
+    );
     const session = new RunSession(LOCAL_USER, chat, model, [], { liveDelegation: { task } });
     session.begin();
     const sent: string[] = [];
@@ -429,6 +438,98 @@ describe("Context compaction, prompt caching, and tool archival", () => {
     assert.doesNotMatch(sent[0]!, /Excluded earlier conversation|<turn-context>/);
     assert.deepEqual(state.transcripts[chat.id], [{ role: "user", content: "Excluded earlier conversation", timestamp: 1 }]);
   });
+
+  for (const decision of ["approve", "deny"] as const) {
+    it(`offers Helium once on a saved site's first open and continues the running task after ${decision}`, async t => {
+      resetUser(LOCAL_USER);
+      registerBuiltInPlugins();
+      registerPiProviders();
+      const state = user(LOCAL_USER);
+      const chat = makeChat("browser-handoff-" + decision);
+      state.chats.push(chat);
+      state.enabledExtensions.browser = true;
+      const origin = "https://portal.example.test";
+      state.settings.browserSitePermissions = [{ origin, permission: "access" }];
+      state.settings.modelDisclosure = { tools: "allow", sensitive: "trust" };
+      const active = { chatId: chat.id, scopeId: "scope_fixture", approvedOrigins: [origin], currentUrl: origin, mode: "agent" };
+      const fake = createFakeGuestHandle();
+      let navigations = 0;
+      const previous = _setBrokerClientForTest({
+        call: async (method: string) => {
+          if (method === "llm.checkAuth") return { ready: true, auth: "key" };
+          if (method === "browser.begin") return active;
+          if (method === "browser.action") { navigations++; return { url: origin, status: 200 }; }
+          if (method === "browser.status") return { active };
+          return {};
+        },
+        spawnSandboxed: async () => fake,
+      } as unknown as BrokerClientType);
+      const original = makeModel();
+      const helium = buildGoogleProvider().getModels().find(m => m.id === "gemini-helium");
+      assert.ok(helium);
+      const task = "Visit the portal twice";
+      const session = new RunSession(LOCAL_USER, chat, original, browserTools(), { requestText: task });
+      const reviewed = t.mock.method(session, "reviewModelDisclosure");
+      const cards: string[] = [];
+      const unsubscribe = subscribe(LOCAL_USER, event => {
+        if (event.type !== "part.upsert" || event.part.type !== "approval" || event.part.status !== "pending") return;
+        const card = event.part;
+        cards.push(card.oneTimeReason ?? card.app);
+        queueMicrotask(() => session.decide({ partId: card.id, decision, via: "click" }));
+      });
+      t.after(() => { unsubscribe(); session.stop(); browserBridge.updateSnapshot(null); _setBrokerClientForTest(previous); });
+      session.begin();
+      let toolId = "";
+      fake.on("hostLine", (line: string) => {
+        if (!line.startsWith("P{")) return;
+        const frame = JSON.parse(line.slice(1));
+        if (frame.op === "start") {
+          fake.sendFrame("P", { op: "user" });
+          fake.sendFrame("P", { op: "generate" });
+        } else if (frame.op === "reply" && frame.value.stopReason === "toolUse") {
+          toolId = frame.value.content[0].id;
+          fake.sendFrame("P", { op: "tool", id: toolId });
+        } else if (frame.op === "reply" && frame.value.role === "assistant") {
+          fake.sendFrame("P", { op: "done" });
+        } else if (frame.op === "reply") {
+          fake.sendFrame("P", { op: "toolEnd", id: toolId });
+          fake.sendFrame("P", { op: "generate" });
+        }
+      });
+      fake.sendRaw("UNSWITCH-GUEST/1");
+      const dispatched: string[] = [];
+      const result = await runPiTurn({
+        identity: APP_IDENTITY, resolveModel: (_, id) => id === helium.id ? helium : original,
+        checkAuth: async () => true, isOAuth: async () => false,
+        streamFn: (model, context) => {
+          assert.deepEqual(reviewed.mock.calls.at(-1)?.arguments[0], context);
+          assert.equal(session.ctx.model?.id, model.id);
+          dispatched.push(model.id);
+          const done = dispatched.length === 3;
+          const stream = createAssistantMessageEventStream();
+          stream.end({
+            ...makeAssistantToolCall("", "", "browser_open"), model: model.id, provider: model.provider, api: model.api,
+            content: done ? [{ type: "text", text: "Done." }] :
+              [{ type: "toolCall", id: "open_" + dispatched.length, name: "browser_open", arguments: { url: origin } }],
+            stopReason: done ? "stop" : "toolUse",
+          });
+          return stream;
+        },
+      }, original.provider, original.id, { session, setSteer: () => {}, refreshTools: async () => {} },
+      { type: "prompt", content: task, request: task });
+      session.finish("done");
+      const next = decision === "approve" ? helium : original;
+      assert.equal(result.failure, null);
+      assert.deepEqual(cards, ["browser-model-switch"]);
+      assert.deepEqual(dispatched, [original.id, next.id, next.id]);
+      assert.equal(navigations, 2);
+      assert.equal(chat.model?.id, next.id);
+      assert.equal(session.list[0]?.model?.id, original.id);
+      assert.equal(session.current.model?.id, next.id);
+      assert.deepEqual((state.transcripts[chat.id] as Message[]).map(m => m.role),
+        ["user", "assistant", "toolResult", "assistant", "toolResult", "assistant"]);
+    });
+  }
 
   it("keeps resolveBackgroundModel strictly on the same provider across all providers", () => {
     resetUser(LOCAL_USER);

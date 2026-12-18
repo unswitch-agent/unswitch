@@ -13,6 +13,7 @@ import { availableFileBytes, storeChatFile } from "../../store/chat-files.ts";
 import { emit, save, user } from "../../store/db.ts";
 import { sourceForAccount, type PlannedCall } from "../access.ts";
 import { connectionIsOff } from "../connection-permissions.ts";
+import { downloadDestinationHint } from "../download-guidance.ts";
 import { providerAccountRoute, type AccountSelector } from "./account-routing.ts";
 import { downloadOperations, fileArguments, type FileApp, type ListedFile } from "./listed-files.ts";
 import type { ReadReferences } from "./read-references.ts";
@@ -138,7 +139,7 @@ function hostedFileDownloader(app: FileApp, selector: AccountSelector,
   const identity = (args: Record<string, unknown>, ctx: ToolContext) => JSON.stringify(plan(args, ctx));
   return {
     app, name, scheduledConnector: "composio", label: drive ? "Download Drive file" : "Download email attachment", live: true,
-    description: `Download one file (up to 20 MiB) listed by ${listing} in this run on a verified account and save it into this chat's Files, returning a file_id you can also pass to google_drive_upload_chat_file or onedrive_upload_chat_file. Composio stores a temporary copy for 24 hours. Use ${drive ? "google_drive_read_files" : app + "_read_attachments"} instead when you only need to read text.`,
+    description: `Download one file (up to 20 MiB) listed by ${listing} in this run on a verified account into this chat's Files. ${downloadDestinationHint} Composio stores a temporary copy for 24 hours. Use ${drive ? "google_drive_read_files" : app + "_read_attachments"} instead when you only need to read text.`,
     parameters: drive
       ? obj({ account: opt(str()), file_id: str() })
       : obj({ account: opt(str()), message_id: str(), attachment_id: str() }),
@@ -182,7 +183,7 @@ function hostedFileDownloader(app: FileApp, selector: AccountSelector,
           ...(ctx.scheduled ? { citationKeys: [JSON.stringify([p.file.message, p.file.id])] } : {}),
           text: wrapUntrusted(
             "attachment",
-            `Saved ${artifact.title} (${formatBytes(artifact.file!.bytes)}) in this chat, ready to download or upload. The file_id is ${artifact.id}. Pass this file_id to google_drive_upload_chat_file or onedrive_upload_chat_file to upload it to cloud storage.`,
+            `Saved ${artifact.title} (${formatBytes(artifact.file!.bytes)}) in this chat, ready to download or upload. The file_id is ${artifact.id}.`,
             "a file from a connected account",
           ),
           summary: "Attachment saved to chat",

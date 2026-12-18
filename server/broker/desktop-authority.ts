@@ -61,6 +61,7 @@ import {
   identifiedLiveControl,
   liveActionAllowed,
   needsCommitInspection,
+  unverifiedLiveClick,
   type CommitElementInspection,
   type InspectTargetRequest,
 } from "./desktop-commit-gate.ts";
@@ -1716,10 +1717,10 @@ export class DesktopAuthority {
             // Never translate a prompt for an unknown control into automatic consent.
             if (scope.live) {
               if (liveActionAllowed(input, decision, scope.live.allowCommits === true)) return null;
-              return JSON.stringify({
-                ok: false, error: { code: "LIVE_COMMIT_BLOCKED", message: "Leave this step for the user to complete manually." },
-                timings: brokerTimings(),
-              }) + "\n";
+              const error = unverifiedLiveClick(input, decision)
+                ? { code: "LIVE_CONTROL_UNVERIFIED", message: "Live could not identify the control. Nothing was clicked." }
+                : { code: "LIVE_COMMIT_BLOCKED", message: "Leave this step for the user to complete manually." };
+              return JSON.stringify({ ok: false, error, timings: brokerTimings() }) + "\n";
             }
             if (decision.outcome === "allow") return null;
             const appKey = (liveTarget.bundleId || normalizeAppName(liveTarget.app)).trim().toLowerCase();

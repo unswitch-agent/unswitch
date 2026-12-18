@@ -109,7 +109,7 @@ providerRoutes.get("/providers/:id/models", async (c) => {
   } catch {
     // Fall back to curated + catalog list when offline; runtime calls still enforce ZDR on the wire.
   }
-  return c.json(all);
+  return c.json(filterOpenRouterZdrModels(all, new Set()));
 });
 
 providerRoutes.post("/providers/:id/verify", async (c) => {

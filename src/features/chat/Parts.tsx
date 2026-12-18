@@ -1,4 +1,5 @@
 import { accessLabel } from "@/features/connections/shared";
+import { isBrowserModelSwitch } from "@/features/voice/voiceApproval";
 import { sendApproval } from "@/lib/disclosureDecision";
 import { acceptDecisionClick } from "@/lib/decisionGuard";
 import { ErrorBoundary } from "@/design/ErrorBoundary";
@@ -97,6 +98,12 @@ export function ApprovalCard({ part, chatId }: { part: ApprovalPart; chatId: str
   };
 
   if (part.status !== "pending") {
+    if (isBrowserModelSwitch(part)) {
+      return <p className="py-1 text-[0.8125rem] text-ink-3">
+        {part.status === "approved" ? t("browser.modelSwitch.switched") : t("browser.modelSwitch.kept")}
+        {part.status === "approved" && part.account && <> · <bdi>{part.account}</bdi></>}
+      </p>;
+    }
     const text = part.status === "approved" ? t("parts.approval.approved") : part.status === "denied" ? t("parts.approval.denied") : t("parts.approval.expired");
     return (
       <div className="min-w-0 py-1 text-[0.8125rem] text-ink-3">
@@ -126,7 +133,9 @@ export function ApprovalCard({ part, chatId }: { part: ApprovalPart; chatId: str
             <p className="text-[0.8125rem] break-words [overflow-wrap:anywhere] text-ink-3">{t("parts.approval.onComputer")}</p>
           )}
         </div>
-        <span className="max-w-[42%] shrink-0 rounded-full bg-warn-soft px-2.5 py-1 text-center text-xs font-medium text-warn">{t("parts.approval.needsOk")}</span>
+        {isBrowserModelSwitch(part)
+          ? <span className="max-w-[42%] shrink-0 rounded-full bg-sunken px-2.5 py-1 text-center text-xs font-medium text-ink-2">{t("common.optional")}</span>
+          : <span className="max-w-[42%] shrink-0 rounded-full bg-warn-soft px-2.5 py-1 text-center text-xs font-medium text-warn">{t("parts.approval.needsOk")}</span>}
       </header>
 
       <ApprovalCardBody part={part} />

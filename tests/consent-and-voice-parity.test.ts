@@ -13,7 +13,8 @@ import { _setBrokerClientForTest } from "../server/broker/client.ts";
 import { pluginReadPolicy, reviewPluginRead, setPluginReadPolicy } from "../server/connectors/plugin-consent.ts";
 import { registerDesktopReadConsentHooks } from "../server/connectors/health-consent.ts";
 import { connectionRoutes } from "../server/routes/connections.ts";
-import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
+import { _reloadFromDiskForTest, flushIfDirty, LOCAL_USER, resetUser, save, user } from "../server/store/db.ts";
+import { modelCategoriesForSource } from "../server/store/model-context.ts";
 import { DEFAULT_ELEVENLABS_VOICE, ELEVENLABS_SECRET_ID } from "../server/voice/elevenlabs.ts";
 import { voiceRoutes } from "../server/voice/index.ts";
 import { voiceReplyDetails } from "../src/features/voice/voiceReply.ts";
@@ -331,7 +332,37 @@ describe("Server & shared consent registry, voice reply details, Desktop Full Co
     assert.equal(promptRes.headers.get("X-Voice-Fallback-Reason"), null);
   });
 
-  it("lists and revokes each plugin read grant separately without disclosing enrollment or account identifiers", async (t) => {
+  it("retires old messaging and ride permissions on upgrade while preserving chat privacy and active plugins", t => {
+    const state = resetUser(LOCAL_USER);
+    t.after(() => resetUser(LOCAL_USER));
+    const chat = makeChat("historical");
+    chat.externalOrigin = "signal";
+    chat.readGrants = ["plugin-read:signal:old", "plugin-read:uber:old", "plugin-read:telegram:valid"];
+    state.chats.push(chat);
+    for (const id of ["signal", "uber", "telegram"]) {
+      state.enabledExtensions[id] = true;
+      state.pluginSettings[id] = { enrollment: "fixture", readPolicy: "allow" };
+    }
+    state.settings.scheduledConnectors = { signal: true, uber: false, openbudget: true };
+    save();
+    flushIfDirty();
+    _reloadFromDiskForTest();
+    const reloaded = user(LOCAL_USER);
+    for (const id of ["signal", "uber"]) {
+      assert.equal(reloaded.enabledExtensions[id], undefined);
+      assert.equal(reloaded.pluginSettings[id], undefined);
+      assert.equal(reloaded.settings.scheduledConnectors?.[id], undefined);
+      assert.deepEqual(modelCategoriesForSource(id), ["tools"]);
+    }
+    assert.equal(reloaded.enabledExtensions.telegram, true);
+    assert.equal(reloaded.pluginSettings.telegram.enrollment, "fixture");
+    assert.equal(reloaded.settings.scheduledConnectors?.openbudget, true);
+    const savedChat = reloaded.chats.find(c => c.id === chat.id);
+    assert.equal(savedChat?.externalOrigin, "signal");
+    assert.deepEqual(savedChat?.readGrants, ["plugin-read:telegram:valid"]);
+  });
+
+  it("lists and revokes Telegram grants without disclosing the enrollment", async (t) => {
     const uid = LOCAL_USER;
     resetUser(uid);
     t.after(() => resetUser(uid));
@@ -339,51 +370,36 @@ describe("Server & shared consent registry, voice reply details, Desktop Full Co
     const chat = makeChat("messaging");
     state.chats.push(chat);
     const ctx = { userId: uid, chatId: chat.id, chatTitle: chat.title, memoryAllowed: false, projectId: null };
-    const read = (id: "signal" | "telegram" | "uber") => reviewPluginRead(ctx, id, { title: "Read data", fields: [] });
-    state.pluginSettings.signal = { accountId: "fixture-account" };
+    const read = () => reviewPluginRead(ctx, "telegram", { title: "Read data", fields: [] });
+    assert.throws(() => setPluginReadPolicy(uid, "telegram", "allow"), /connect/i);
     state.pluginSettings.telegram = { enrollment: "fixture-bot", readSince: 123 };
-    state.pluginSettings.uber = { accountId: "fixture-rider" };
-    assert.throws(() => setPluginReadPolicy(uid, "uber", "allow"), /connect/i);
-    state.pluginSettings.uber.enrollment = "fixture-enrollment";
-    for (const id of ["signal", "telegram", "uber"] as const) {
-      assert.equal(read(id).outcome, "ask");
-      setPluginReadPolicy(uid, id, "chat");
-      const review = read(id);
-      assert.ok(review.outcome === "ask" && review.chatGrant);
-      (chat.readGrants ??= []).push(review.chatGrant);
-      assert.equal(read(id).outcome, "allow");
-    }
+    assert.equal(read().outcome, "ask");
+    setPluginReadPolicy(uid, "telegram", "chat");
+    const review = read();
+    assert.ok(review.outcome === "ask" && review.chatGrant);
+    (chat.readGrants ??= []).push(review.chatGrant);
+    assert.equal(read().outcome, "allow");
     const path = "/connections/chat-reads";
     const list = async () => (await (await connectionRoutes.request(path)).json()).connectorReads;
     const grants = await list();
-    assert.equal(grants.length, 3);
-    assert.doesNotMatch(JSON.stringify(grants), /fixture-account|fixture-bot|fixture-rider|fixture-enrollment/);
+    assert.equal(grants.length, 1);
+    assert.doesNotMatch(JSON.stringify(grants), /fixture-bot/);
     const revoke = async (grantKey: string) => (await connectionRoutes.request(path, {
       method: "DELETE", headers: { "content-type": "application/json" },
       body: JSON.stringify({ kind: "connector", chatId: chat.id, grantKey }),
     })).json();
-    assert.equal(grants[2].appName, "Uber");
-    assert.deepEqual(await revoke(grants[2].grantKey), { ok: true });
-    assert.equal(read("uber").outcome, "ask");
-    setPluginReadPolicy(uid, "uber", "allow");
-    assert.equal(read("uber").outcome, "allow");
-    state.pluginSettings.uber.accountId = "replacement-rider";
-    assert.equal(read("uber").outcome, "ask");
-    setPluginReadPolicy(uid, "uber", "allow");
-    state.pluginSettings.uber.enrollment = "replacement-enrollment";
-    assert.equal(read("uber").outcome, "ask");
-    assert.deepEqual(await revoke(grants[1].grantKey), { ok: true });
-    assert.equal(read("telegram").outcome, "ask");
-    assert.equal(read("signal").outcome, "allow");
-    assert.deepEqual(await list(), [grants[0]]);
-    state.pluginSettings.signal.accountId = "replacement-account";
-    assert.equal(pluginReadPolicy(uid, "signal"), "each");
-    assert.equal(read("signal").outcome, "ask");
+    assert.equal(grants[0].appName, "Telegram");
+    assert.deepEqual(await revoke(grants[0].grantKey), { ok: true });
+    assert.equal(read().outcome, "ask");
     assert.deepEqual(await list(), []);
+    setPluginReadPolicy(uid, "telegram", "allow");
+    assert.equal(read().outcome, "allow");
+    state.pluginSettings.telegram.enrollment = "replacement-enrollment";
+    assert.equal(read().outcome, "ask");
     setPluginReadPolicy(uid, "telegram", "allow");
     state.pluginSettings.telegram.readSince = 456;
     assert.equal(pluginReadPolicy(uid, "telegram"), "each");
-    assert.equal(read("telegram").outcome, "ask");
+    assert.equal(read().outcome, "ask");
     assert.throws(() => setPluginReadPolicy(uid, "telegram", "allow", "investmentReadPolicy"));
   });
 

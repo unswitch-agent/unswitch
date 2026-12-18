@@ -10,6 +10,7 @@ import {
   type GeminiLiveThinkingLevel,
 } from "../broker/gemini-live-protocol.ts";
 import { LIVE_BATCH_ACTIONS, LIVE_BATCH_KEYS, LIVE_BATCH_MAX, LIVE_BATCH_MIN, LIVE_BATCH_MODIFIERS } from "./live-batch-policy.ts";
+import { LIVE_DELEGATE_DISPLAY_NAME } from "./live-models.ts";
 
 const LIVE_FILL_MAX = 8;
 
@@ -46,7 +47,7 @@ export const LIVE_DESKTOP_FUNCTION_DECLARATIONS = [
   },
   {
     name: "desktop_find",
-    description: "Find qualified element refs. For an Excel cell use its window_id, role cell and native_id such as B7.",
+    description: "Find qualified element refs. To select an Excel cell by address, use desktop_select_cell.",
     parameters: {
       type: "OBJECT",
       properties: {
@@ -69,6 +70,7 @@ export const LIVE_DESKTOP_FUNCTION_DECLARATIONS = [
       properties: {
         window_id: { type: "STRING", description: "Exact Excel window id from desktop_list_windows." },
         cell: { type: "STRING", description: "One A1 address such as B7, without a range or sheet name." },
+        add_to_selection: { type: "BOOLEAN", description: "Modifier-click one unselected cell to keep earlier selections. Repeating toggles it off." },
       },
       required: ["window_id", "cell"],
     },
@@ -174,7 +176,7 @@ export const LIVE_DESKTOP_FUNCTION_DECLARATIONS = [
   {
     name: "desktop_act_batch",
     description:
-      'Run 1–25 sequential non-commit pointer, drag, scroll, or navigation-key actions in one verified window. Ideal for multi-cell Excel selection (click first cell, then click with modifiers: ["cmd"] for remaining cells; chain batches keeping modifiers: ["cmd"] on follow-up batches). Stops on changes. No typing, commit keys, or app switches.',
+      'Run 1–25 sequential non-commit pointer, drag, scroll, or navigation-key actions in one verified window. For Excel, prefer desktop_select_cell for known addresses. For visible cells, keep modifiers: ["cmd"] after the first click, including follow-up batches. Stops on changes. No typing, commit keys, or app switches.',
     parameters: {
       type: "OBJECT",
       properties: {
@@ -225,7 +227,7 @@ export const LIVE_DESKTOP_FUNCTION_DECLARATIONS = [
   {
     name: "run_agent_task",
     description:
-      "Ask Google Gemini 4 Hydrogen to run a task using Unswitch tools, subject to their permissions. Use include_screen only when the task needs a fresh picture.",
+      `Ask ${LIVE_DELEGATE_DISPLAY_NAME} to run a task using Unswitch tools, subject to their permissions. Use include_screen only when the task needs a fresh picture.`,
     behavior: "NON_BLOCKING",
     parameters: {
       type: "OBJECT",

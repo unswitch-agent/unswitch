@@ -209,6 +209,21 @@ describe("encrypted secret vault and cross-platform keyring", () => {
     }
   });
 
+  it("retires obsolete plugin sign-ins on upgrade without clearing another account", t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-retired-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const open = () => new EncryptedVaultStore(dir, { backendOverride: "file" });
+    const store = open();
+    for (const id of ["signal:device", "uber:profile", "telegram:bot"]) store.writeBlob(id, { enrollment: "fixture" });
+    for (const attempt of [1, 2]) {
+      const next = open();
+      assert.equal(next.locked, false, "Vault should open on launch " + attempt);
+      assert.equal(next.readBlob("signal:device"), undefined);
+      assert.equal(next.readBlob("uber:profile"), undefined);
+      assert.deepEqual(next.readBlob("telegram:bot"), { enrollment: "fixture" });
+    }
+  });
+
   it("forgets orphaned credentials from every namespace and preserves browser sessions across restart", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-forget-"));
     const options = { backendOverride: "file" };

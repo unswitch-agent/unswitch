@@ -9,6 +9,7 @@ import { basename, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { promisify } from "node:util";
 import { showInvisible } from "../connectors/review-card.ts";
+import { LIVE_DELEGATE_DISPLAY_NAME } from "../desktop/live-models.ts";
 import { inside } from "../files/paths.ts";
 import { verifyFolder } from "../files/picker.ts";
 import { readBrokerRecord, writeBrokerRecord } from "../store/broker-records.ts";
@@ -969,7 +970,7 @@ export class HostPermissions {
         powers.push(
           "Allow experimental Live Desktop in Full control? Google (gemini-live-1) receives microphone audio, screenshots up to once a second, " +
           "window titles, field values and off-screen text from apps or windows you select each session. Only detected password fields are masked. " +
-          "Gemini can read, click and type. Each session can separately authorize sending, deleting, paying or posting without confirmation. Optional delegation shares tasks, screenshots and tool results with Google Gemini 4 Hydrogen. " +
+          `Gemini can read, click and type. Each session can separately authorize sending, deleting, paying or posting without confirmation. Optional delegation shares tasks, screenshots and tool results with ${LIVE_DELEGATE_DISPLAY_NAME}. ` +
           "You choose separately whether Gemini Live can receive delegated answers. Press Esc to stop.",
         );
       }

@@ -7,6 +7,7 @@ import { isRecord } from "../../shared/record.ts";
 import type { ModelInfo } from "../../shared/types.ts";
 
 export const OPENROUTER_ZDR_ENDPOINTS_URL = "https://openrouter.ai/api/v1/endpoints/zdr";
+export const OPENROUTER_HELIUM_ID = "google/gemini-helium";
 export const OPENROUTER_ZDR_ROUTING = Object.freeze({
   zdr: true,
   data_collection: "deny",
@@ -73,7 +74,7 @@ const OPENROUTER_GEMINI_4_INPUT_LIMITS: Model<"openai-completions">["inputLimits
   },
 };
 
-/** Latest Gemini 4 models on OpenRouter added on top of Pi's bundled catalog until upstream includes them. */
+/** Latest Gemini models on OpenRouter added on top of Pi's bundled catalog until upstream includes them. */
 export const EXTRA_OPENROUTER_MODELS: readonly Model<"openai-completions">[] = [
   {
     type: "chat",
@@ -102,6 +103,22 @@ export const EXTRA_OPENROUTER_MODELS: readonly Model<"openai-completions">[] = [
     thinkingLevelMap: OPENROUTER_GEMINI_4_THINKING_LEVELS,
     input: ["text", "image"],
     cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 0 },
+    contextWindow: 1_048_576,
+    maxTokens: 65_536,
+    compat: OPENROUTER_GEMINI_4_COMPAT,
+    inputLimits: OPENROUTER_GEMINI_4_INPUT_LIMITS,
+  },
+  {
+    type: "chat",
+    id: OPENROUTER_HELIUM_ID,
+    name: "Google: Gemini Helium",
+    api: "openai-completions",
+    provider: "openrouter",
+    baseUrl: "https://openrouter.ai/api/v1",
+    reasoning: true,
+    thinkingLevelMap: { ...OPENROUTER_GEMINI_4_THINKING_LEVELS, minimal: "minimal", xhigh: "xhigh" },
+    input: ["text", "image"],
+    cost: { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 },
     contextWindow: 1_048_576,
     maxTokens: 65_536,
     compat: OPENROUTER_GEMINI_4_COMPAT,
@@ -172,7 +189,8 @@ export function extractOpenRouterZdrIds(body: unknown): Set<string> {
  * respects `provider: { zdr: true, data_collection: "deny" }` at routing time).
  */
 export function filterOpenRouterZdrModels(models: readonly ModelInfo[], zdrIds: ReadonlySet<string>): ModelInfo[] {
-  if (zdrIds.size === 0) return [...models];
+  // Helium can launch on Google before OpenRouter has an eligible endpoint.
+  if (zdrIds.size === 0) return models.filter(m => m.id !== OPENROUTER_HELIUM_ID);
   const entries = [...zdrIds];
   return models.filter((m) => {
     const raw = m.id.toLowerCase();

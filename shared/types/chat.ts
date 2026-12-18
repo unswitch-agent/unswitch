@@ -352,7 +352,7 @@ export const LIVE_DESKTOP_ACTIONS = [
 ] as const;
 export const LIVE_DESKTOP_ISSUES = [
   "unselected", "changed", "protected", "accessibility", "screenRecording", "pointer", "commit",
-  "declined", "invalid", "unavailable", "interrupted", "failed",
+  "declined", "invalid", "unavailable", "interrupted", "failed", "unverifiedControl", "cellNotFound",
 ] as const;
 export const LIVE_DESKTOP_HISTORY_LIMIT = 80;
 export type LiveDesktopIssue = typeof LIVE_DESKTOP_ISSUES[number];

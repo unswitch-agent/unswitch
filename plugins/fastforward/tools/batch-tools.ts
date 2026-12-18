@@ -183,6 +183,7 @@ export function buildDesktopBatchTools(rt: DesktopToolRuntime): ToolSpec[] {
         };
         if (deps.liveDesktop) {
           if (result.completed.length) deps.liveDesktop.onDispatched(updatedTarget, result.completed.length);
+          if (!result.ok) deps.liveDesktop.onBatchStopped?.(result.stoppedReason);
           return { text: body, summary, isError: !result.ok };
         }
         return attachPostActionScreenshot(

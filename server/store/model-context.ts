@@ -1,4 +1,5 @@
 import { commitPermission } from "./permission-commit.ts";
+import { RETIRED_PLUGIN_IDS } from "./retired-plugins.ts";
 import { invalidatePendingSends, permissionRevision } from "../security/permission-revision.ts";
 // Single shared permission store for sending private data categories to the selected chat model:
 //   - "memory": saved memory & personal/project instructions
@@ -30,6 +31,7 @@ const pluginToolSources = PLUGIN_IDS.flatMap((id) => {
 const toolSources = new Set<string>([
   ...APP_IDS,
   ...pluginToolSources,
+  ...RETIRED_PLUGIN_IDS,
   "composio",
   "connector_catalog",
   "mcp",

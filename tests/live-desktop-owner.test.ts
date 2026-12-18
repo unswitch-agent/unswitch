@@ -181,7 +181,7 @@ test("Live requires an attached local tab, scopes events and actions to it and c
 
 test("a delegated model review with a screenshot reaches only the owning tab, even during chat reloads", { timeout: 20_000 }, async t => {
   const { chatId, sockets, state, local, phone, owner, sibling, remote, post, start } = await liveFixture(t);
-  const model = { provider: "google", id: "gemini-4-hydrogen", name: "Fixture" };
+  const model = { provider: "google", id: "gemini-helium", name: "Gemini Helium" };
   const resultMarker = "fixture-private-review-result";
   const shared: string[] = [];
   const unsubscribe = subscribe(LOCAL_USER, event => shared.push(JSON.stringify(event)));

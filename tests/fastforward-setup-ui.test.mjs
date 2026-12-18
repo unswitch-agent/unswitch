@@ -1161,12 +1161,12 @@ test("ordinary chats with Computer Use enabled never show an unsolicited model s
     cleanup();
   });
   const model = { provider: "google", id: "gemini-4-pro", name: "Gemini 4 Pro" };
-  const hydrogen = { provider: "google", id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" };
+  const helium = { provider: "google", id: "gemini-helium", name: "Gemini Helium" };
   useFastForward.setState({ computerUseEnabled: true, paused: false, inferring: false, proposal: null });
   useApp.setState({
     chats: [{ id: "ordinary", model }], drafts: { ordinary: "Please summarize this paragraph." },
     settings: { ...app.settings, defaultModel: model },
-    providers: [{ id: "google", name: "Google", status: "ready", models: [model, hydrogen] }],
+    providers: [{ id: "google", name: "Google", status: "ready", models: [model, helium] }],
   });
   await act(async () => root.render(el(PluginComposerBanners, { draftKey: "ordinary", enabledPluginIds: new Set(["fastforward"]) })));
   assert.equal(container.textContent, "");
@@ -1228,7 +1228,7 @@ test("Live Desktop names its recipients and binds consent to the apps, delegatio
       }));
     });
     assert.match(container.textContent, /Google.*Gemini Live 1/s);
-    assert.match(container.textContent, /Gemini 4 Hydrogen/);
+    assert.match(container.textContent, /Gemini Helium/);
     assert.equal(container.querySelector("select, [role=combobox], [type=radio]"), null);
     const start = container.querySelector("footer button:last-child");
     assert.ok(start.disabled);
@@ -1239,6 +1239,7 @@ test("Live Desktop names its recipients and binds consent to the apps, delegatio
     await click(start);
     assert.deepEqual(starts.at(-1), [["Reader"], false, false, false, undefined]);
     await click(boxes()[3]);
+    assert.doesNotMatch(container.textContent, /Hydrogen/);
     assert.ok(start.disabled);
     assert.equal(boxes().length, 6);
     assert.ok(!boxes()[4].checked);

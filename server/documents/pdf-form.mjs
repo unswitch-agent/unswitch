@@ -1,7 +1,7 @@
 // Only loaded by the offline document worker. PDF.js appends a revision to the
 // original PDF, so printed page contents and unrelated form controls stay intact.
 import { AnnotationEditorType, Util } from "pdfjs-dist/legacy/build/pdf.mjs";
-import { safeNoteContent } from "../files/binary-inspectors.mjs";
+import { passivePdfCopy, safeNoteContent } from "../files/binary-inspectors.mjs";
 import { hasPdfHeader, loadOfflinePdf, MAX_PDF_EXTRACT_BYTES, MAX_PDF_PAGES_PER_CALL } from "./pdf-extract.mjs";
 
 class FormError extends Error {}
@@ -199,27 +199,41 @@ async function fill(doc, { fields = [], placements = [] }) {
 
 export async function processPdfForm(bytes, msg) {
   let task;
+  const copying = msg.op === "validate-pdf-copy";
   try {
     if (bytes.length > MAX_PDF_EXTRACT_BYTES || !hasPdfHeader(bytes)) throw new FormError("Invalid or oversized PDF.");
-    task = loadOfflinePdf(new Uint8Array(bytes));
+    if (copying && (!/^%PDF-(?:1\.[0-7]|2\.0)\s/.test(bytes.subarray(0, 10).toString("latin1")) ||
+        !/%%EOF[\t\r\n\f ]*$/.test(bytes.subarray(-1024).toString("latin1")))) {
+      throw new FormError("This PDF is incomplete or has unsupported trailing data.");
+    }
+    task = loadOfflinePdf(new Uint8Array(bytes), copying);
     const doc = await task.promise;
     if (msg.op === "inspect-pdf-form") return await inspect(doc, msg);
     const { info } = await doc.getMetadata();
-    // SigFlags alone can indicate an empty signature widget on an unsigned form.
-    if (info.EncryptFilterName || info.IsXFAPresent || bytes.includes("/ByteRange") || (await doc.getSignatures())?.length) {
+    if (info.EncryptFilterName || info.IsXFAPresent) {
+      throw new FormError("Use an unlocked standard PDF without XFA.");
+    }
+    // An exact copy preserves signatures. Editing a signed document would invalidate them.
+    if (!copying && (bytes.includes("/ByteRange") || (await doc.getSignatures())?.length)) {
       throw new FormError("Use an unsigned, unlocked standard PDF without XFA.");
     }
     // The original is retained, so reject active content rather than carrying it into a generated file.
     // PDF.js hasJSActions() also flags blank signatures whose actions property
     // is absent. Test actual catalog and field actions instead.
-    if (!safeNoteContent("pdf", bytes) || await doc.getJSActions() ||
+    const passive = copying ? passivePdfCopy(bytes, (await doc.getOpenAction())?.has("dest") === true) : safeNoteContent("pdf", bytes);
+    if (!passive || await doc.getJSActions() ||
         (await doc.getFieldObjects())?.values().some(group => group.some(field => field.actions))) {
       throw new FormError("This PDF contains active or unsupported content. Request a passive copy.");
+    }
+    if (copying) {
+      if ((await doc.getAttachments())?.size) throw new FormError("Choose a PDF without embedded files.");
+      await doc.getPage(1);
+      return { ok: true, passive: true };
     }
     return await fill(doc, msg);
   } catch (err) {
     const error = err instanceof FormError ? err.message : err?.name === "PasswordException"
-      ? "The PDF is password-protected." : "This PDF could not be processed. Check that it is a valid, supported form.";
+      ? "The PDF is password-protected." : copying ? "This PDF could not be verified." : "This PDF could not be processed. Check that it is a valid, supported form.";
     return { ok: false, error };
   } finally {
     await task?.destroy();

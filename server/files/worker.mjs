@@ -13,6 +13,7 @@ import net from "node:net";
 import path from "node:path";
 import { attachJsonLineReader, DEFAULT_MAX_FRAME_BYTES, encodeJsonLine } from "../workers/framing.mjs";
 import {
+  artifactWriteLimit,
   assertNoteMovePermissions,
   bestGrant,
   decideHostWrite,
@@ -27,7 +28,6 @@ import {
   isSecretFile,
   MAX_HOST_WRITE_BYTES,
   norm,
-  OFFICE_BINARY_TYPES,
   realTarget,
   SECRET_DIRS,
 } from "./rules.mjs";
@@ -622,15 +622,22 @@ const ops = {
     return { hits, complete: hits.length < maxResults && visited <= 8000 };
   },
 
-  saveOffice({ path: target, base64, expected }) {
+  saveArtifact({ path: target, base64, expected }) {
     const file = check(target, "write");
-    if (!OFFICE_BINARY_TYPES.has(path.extname(file).slice(1).toLowerCase()) || typeof base64 !== "string" || base64.length > 4 * Math.ceil((8 * 1024 * 1024) / 3)) {
+    const ext = path.extname(file).slice(1).toLowerCase();
+    const limit = artifactWriteLimit(ext);
+    if (!limit || typeof base64 !== "string" || base64.length > 4 * Math.ceil(limit / 3)) {
       throw new Error("Invalid document format or size.");
     }
-    const payload = Buffer.from(base64, "base64");
     const snapshot = fileTarget(file);
     if (snapshot.exists) throw new Error("That file already exists.");
-    if (expected !== undefined && !sameFileTarget(snapshot, expected)) throw new Error("The destination changed. Review it again.");
+    if (!sameFileTarget(snapshot, expected)) throw new Error("The destination changed. Review it again.");
+    const { artifact } = JSON.parse(expected);
+    const payload = Buffer.from(base64, "base64");
+    if (artifact?.format !== ext || !payload.length || payload.length > limit || payload.length !== artifact.bytes ||
+        createHash("sha256").update(payload).digest("hex") !== artifact.sha256) {
+      throw new Error("The file changed. Review it again.");
+    }
     requireChange(file, { content: payload, allowOfficeBinary: true });
     fs.mkdirSync(path.dirname(file), { recursive: true });
     // Re-check after creating parent folders in case a symlink was introduced.

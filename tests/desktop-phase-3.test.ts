@@ -392,6 +392,62 @@ test("Live Desktop reports a window's state only for a selected, unblocked windo
   }
 });
 
+test("Live Desktop distinguishes missing controls from blocked clicks and only sends verified Excel selections", async (t) => {
+  const live = { sessionId: "fixture_cells", selectedApps: ["Microsoft Excel"], paused: false };
+  let hit: Partial<CommitElementInspection> = {};
+  const base = makeFakeHelper();
+  const helper = makeFakeHelper({
+    async inspectTarget(req) {
+      return { ...await base.inspectTarget(req), ok: true, ...hit };
+    },
+  });
+  const env = await setupAuthority({ liveScope: () => live, inputHelper: helper });
+  t.after(env.cleanup);
+  const signal = new AbortController().signal;
+  const single = async () => {
+    const prep = await env.authority.prepare({
+      kind: "computer-use", desktopScope: env.scope, binaryPath: "/bin/true",
+      args: ["--headed", "mouse-click", "--window-id", "4201", "--rel-xy", "0.5,0.5", "--modifiers", "cmd"],
+      agentDesktopHome: env.dir, tmpDir: env.dir,
+      env: { PATH: "/usr/bin:/bin", HOME: env.dir, TMPDIR: env.dir, AGENT_DESKTOP_HOME: env.dir },
+    }, signal);
+    prep.finish();
+    assert.ok(prep.immediateResult);
+    return JSON.parse(prep.immediateResult);
+  };
+  const click = { action: "click", x: 0.5, y: 0.5, modifiers: ["cmd"] };
+  const batch = () => env.authority.runBatch({
+    scope: env.scope, windowId: "4201", app: "Microsoft Excel", actions: [click, click],
+  }, signal);
+  for (const [control, code, reason] of [
+    [{ role: "", label: "" }, "LIVE_CONTROL_UNVERIFIED", "control_unverified"],
+    [{ role: "AXUnknown" }, "LIVE_CONTROL_UNVERIFIED", "control_unverified"],
+    [{ role: "element" }, "LIVE_CONTROL_UNVERIFIED", "control_unverified"],
+    [{ role: "AXButton", label: "" }, "LIVE_COMMIT_BLOCKED", "commit_action"],
+    [{ role: "", label: "", isButtonLike: true }, "LIVE_COMMIT_BLOCKED", "commit_action"],
+    [{ role: "AXUnknown", label: "Send" }, "LIVE_COMMIT_BLOCKED", "commit_action"],
+    [{ role: "AXTextField", isSecure: true }, "BLOCKED_ACTION", "target_blocked"],
+  ] as const) {
+    hit = control;
+    assert.equal((await single()).error.code, code);
+    const stopped = await batch();
+    assert.equal(stopped.stoppedReason, reason);
+    assert.equal(stopped.completed.length, 0);
+    assert.equal(stopped.notRun.length, 2);
+    assert.doesNotMatch(stopped.stoppedMessage ?? "", /individually|desktop_click|desktop_press/);
+  }
+  for (const invalidWindow of [{ ok: false }, { role: "", pid: 991 }, { role: "", windowTitle: "Another.xlsx" }]) {
+    hit = invalidWindow;
+    assert.equal((await batch()).stoppedReason, "target_blocked");
+  }
+  assert.equal(helper.calls.some(c => c.op === "mouseClick"), false);
+  hit = { role: "AXCell", label: "" };
+  assert.equal((await single()).ok, true);
+  assert.equal((await batch()).completed.length, 2);
+  assert.deepEqual(helper.calls.filter(c => c.op === "mouseClick").map(c => c.payload),
+    Array.from({ length: 3 }, () => ({ x: 600, y: 450, button: "left", count: 1, modifiers: ["cmd"] })));
+});
+
 test("Live Desktop broker validates selected apps, batch shape and navigation keys before any input", async () => {
   const live = { sessionId: "fixture_session", selectedApps: ["Microsoft Excel"], paused: false, allowCommits: true };
   const base = makeFakeHelper();
@@ -450,6 +506,7 @@ test("Live Desktop broker validates selected apps, batch shape and navigation ke
     inspectOverride = { ok: true, role: "AXButton", label: "Delete", isSecure: false, pid: 5510, windowTitle: "Budget.xlsx" };
     const destructiveDrag = await run([{ action: "drag", x: 0.2, y: 0.2, to_x: 0.6, to_y: 0.5 }]);
     assert.equal(destructiveDrag.stoppedReason, "commit_action");
+    assert.doesNotMatch(destructiveDrag.stoppedMessage ?? "", /individually|desktop_click|desktop_press/);
 
     // Single-action Live drag also works on Excel canvas and refuses secure/destructive targets.
     const singleDrag = () => env.authority.prepare({

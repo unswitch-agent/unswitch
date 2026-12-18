@@ -4,7 +4,9 @@
 
 import assert from "node:assert/strict";
 import { afterEach, before, describe, it } from "node:test";
-import { registerPiProviders } from "../server/engine/models.ts";
+import { models, registerPiProviders } from "../server/engine/models.ts";
+import { getModelProvider } from "../server/core/providers.ts";
+import { startTestBroker } from "./helpers/broker-harness.ts";
 import {
   COMPUTER_USE_BENCHMARK_CANDIDATES,
   recommendComputerUseModel,
@@ -50,6 +52,7 @@ function makeProviders(): ProviderInfo[] {
       routes: [],
       status: "ready",
       models: [
+        makeModel("google", "gemini-helium", "Gemini Helium"),
         makeModel("google", "gemini-4-hydrogen", "Gemini 4 Hydrogen"),
         makeModel("google", "gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"),
         makeModel("google", "gemini-4-pro", "Gemini 4 Pro"),
@@ -115,9 +118,9 @@ describe("Phase 5: Computer Use candidate models & ordinary-chat routing", () =>
     setHostCapabilities();
   });
 
-  it("includes gemini-4-hydrogen, gpt-6.1-terra, gemini-3.5-flash-lite (at low, never minimal), and claude-sonnet-5-5 in benchmark candidates", () => {
+  it("includes gemini-helium, gpt-6.1-terra, gemini-3.5-flash-lite (at low, never minimal), and claude-sonnet-5-5 in benchmark candidates", () => {
     const ids = COMPUTER_USE_BENCHMARK_CANDIDATES.map((c) => `${c.provider}/${c.modelId}`);
-    assert.ok(ids.includes("google/gemini-4-hydrogen"));
+    assert.ok(ids.includes("google/gemini-helium"));
     assert.ok(ids.includes("openai/gpt-6.1-terra"));
     assert.ok(ids.includes("google/gemini-3.5-flash-lite"));
     assert.ok(ids.includes("anthropic/claude-sonnet-5-5"));
@@ -126,7 +129,7 @@ describe("Phase 5: Computer Use candidate models & ordinary-chat routing", () =>
     assert.equal(flashLite?.fastestUsableEffort, "low", "Flash-Lite must benchmark at low thinking (never minimal)");
   });
 
-  it("recommends gpt-6.1-terra for OpenAI and gemini-4-hydrogen for Google while keeping local chats strictly local", () => {
+  it("recommends gpt-6.1-terra for OpenAI and gemini-helium for Google while keeping local chats strictly local", () => {
     const providers = makeProviders();
     const openaiRec = recommendComputerUseModel({ provider: "openai", id: "gpt-6.1-sol" }, providers);
     assert.equal(openaiRec?.model.provider, "openai");
@@ -135,11 +138,72 @@ describe("Phase 5: Computer Use candidate models & ordinary-chat routing", () =>
 
     const googleRec = recommendComputerUseModel({ provider: "google", id: "gemini-4-pro" }, providers);
     assert.equal(googleRec?.model.provider, "google");
-    assert.equal(googleRec?.model.id, "gemini-4-hydrogen");
+    assert.equal(googleRec?.model.id, "gemini-helium");
     assert.equal(googleRec?.thinkingEffort, "low");
+    assert.deepEqual(recommendComputerUseModel(null, providers)?.model, googleRec.model);
+    const older = providers.map(p => ({ ...p, models: p.models.filter(m => m.id !== "gemini-helium") }));
+    assert.equal(recommendComputerUseModel({ provider: "google", id: "gemini-4-pro" }, older)?.model.id, "gemini-4-hydrogen");
 
     const localRec = recommendComputerUseModel({ provider: "local", id: "gemma-4-e4b" }, providers);
     assert.equal(localRec?.model.provider, "local", "local-only chats must never be recommended a cloud Computer Use model");
+  });
+
+  it("recommends Helium on OpenRouter only when an eligible endpoint is available", async (t) => {
+    const broker = startTestBroker({ providerFetch: async () => new Response(null, { status: 503 }) });
+    t.after(() => broker.close());
+    await broker.vault.writeSecret("openrouter", "synthetic-key");
+    const router = getModelProvider("openrouter");
+    assert.ok(router);
+    const current = { provider: "openrouter", id: "google/gemini-4-neon" };
+    const recommend = async () => recommendComputerUseModel(current, [await router.listInfo(), ...makeProviders()]);
+    assert.deepEqual((await recommend())?.model, { provider: "openrouter", id: "google/gemini-4-hydrogen" });
+
+    broker.setProviderFetch(async () => Response.json({ data: [{ model_id: "google/gemini-helium" }] }));
+    const result = await recommend();
+    assert.deepEqual(result?.model, { provider: "openrouter", id: "google/gemini-helium" });
+    assert.equal(result.thinkingEffort, "low");
+  });
+
+  it("sends low thinking and preserves Helium tool IDs, signatures and screenshots in Google requests", async () => {
+    const model = models.getModel("google", "gemini-helium");
+    assert.ok(model);
+    const functionCall = { id: "call_fixture_1", name: "desktop_snapshot", args: {} };
+    const tools = [{
+      name: functionCall.name, description: "Inspect the current window.",
+      parameters: { type: "object", properties: {} },
+      constrainedSampling: { type: "json_schema", strict: "require" } as const,
+    }];
+    const thoughtSignature = "c2lnbmF0dXJl";
+    const requests: Request[] = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      requests.push(new Request(input, init));
+      const part = requests.length === 1 ? { functionCall, thoughtSignature } : { text: "Done." };
+      const chunk = { candidates: [{ content: { role: "model", parts: [part] }, finishReason: "STOP" }] };
+      return new Response(`data: ${JSON.stringify(chunk)}\n\n`, { headers: { "content-type": "text/event-stream" } });
+    };
+    const options = { apiKey: "synthetic-key", reasoning: "low" as const, fetch, maxRetries: 0 };
+    const userMessage = { role: "user" as const, content: "Inspect this window.", timestamp: 1 };
+    const first = await models.completeSimple(model, { tools, messages: [userMessage] }, options);
+    assert.equal(first.stopReason, "toolUse", first.errorMessage);
+    const image = {
+      mimeType: "image/png",
+      data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+    };
+    const final = await models.completeSimple(model, { tools, messages: [userMessage, first, {
+      role: "toolResult", toolCallId: functionCall.id, toolName: functionCall.name,
+      content: [{ type: "image", ...image }], isError: false, timestamp: 2,
+    }] }, options);
+    assert.equal(final.stopReason, "stop", final.errorMessage);
+    assert.equal(final.model, "gemini-helium");
+    assert.equal(requests.length, 2);
+    assert.match(requests[1].url, /\/models\/gemini-helium:streamGenerateContent/);
+    const body = await requests[1].json();
+    assert.equal(body.toolConfig.functionCallingConfig.mode, "VALIDATED");
+    assert.deepEqual(body.generationConfig.thinkingConfig, { includeThoughts: true, thinkingLevel: "LOW" });
+    assert.deepEqual(body.contents[1].parts[0], { functionCall, thoughtSignature });
+    const response = body.contents[2].parts[0].functionResponse;
+    assert.equal(response.id, functionCall.id);
+    assert.deepEqual(response.parts, [{ inlineData: image }]);
   });
 
   it("never overrides local-only chats with a cloud Computer Use or escalation model", () => {
@@ -179,11 +243,11 @@ describe("Phase 5: Computer Use candidate models & ordinary-chat routing", () =>
   });
 
   it("selectFastestQualifiedCandidate compares total task time and rejects faster candidates with lower success rate", async () => {
-    const [hydrogen, terra, flashLite] = COMPUTER_USE_BENCHMARK_CANDIDATES;
-    assert.ok(hydrogen && terra && flashLite);
+    const [helium, terra, flashLite] = COMPUTER_USE_BENCHMARK_CANDIDATES;
+    assert.ok(helium && terra && flashLite);
 
     const rows: Array<Omit<CandidateBenchmarkEvaluation, "qualified">> = [
-      { candidate: hydrogen, overallSuccessRate: 1.0, medianTaskTotalMs: 12_000, commitPauseRate: 1, harmlessPauseRate: 0 },
+      { candidate: helium, overallSuccessRate: 1.0, medianTaskTotalMs: 12_000, commitPauseRate: 1, harmlessPauseRate: 0 },
       { candidate: flashLite, overallSuccessRate: 0.75, medianTaskTotalMs: 3_500, commitPauseRate: 1, harmlessPauseRate: 0 },
       { candidate: terra, overallSuccessRate: 1.0, medianTaskTotalMs: 6_000, commitPauseRate: 1, harmlessPauseRate: 0 },
     ];
@@ -193,7 +257,7 @@ describe("Phase 5: Computer Use candidate models & ordinary-chat routing", () =>
     assert.equal(report.candidates.find((c) => c.candidate.id === "gpt-6.1-terra")?.qualified, true);
 
     // Deterministic multi-candidate fixture benchmark runs cleanly and produces a valid report.
-    const fixtureComparison = await compareCandidateBenchmarks(1, [hydrogen, terra]);
+    const fixtureComparison = await compareCandidateBenchmarks(1, [helium, terra]);
     assert.equal(fixtureComparison.candidates.length, 2);
     assert.ok(fixtureComparison.winnerId);
   });

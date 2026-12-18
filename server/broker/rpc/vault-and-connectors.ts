@@ -12,10 +12,6 @@ import { clearRuntimeLogs } from "../../store/private.ts";
 import { VAULT_PRIVATE_FILES } from "../../store/vault-paths.ts";
 import type { BrokerComposio } from "../composio.ts";
 import type { BrokerTelegram } from "../telegram.ts";
-import type { SignalDevice } from "../signal-device.ts";
-import { SignalCli } from "../signal-cli.ts";
-import type { BrokerUber } from "../uber.ts";
-import { UberCliError } from "../../connectors/uber-operations.ts";
 import type { BrokerOpenBudget } from "../openbudget.ts";
 import { hasExplicitVerifyCredentials, type DirectAccounts } from "../direct-accounts.ts";
 import { isDirectMailApp } from "../direct-mail-transport.ts";
@@ -38,9 +34,7 @@ export interface VaultAndConnectorRpcDeps {
   proxies: ProviderProxies;
   composio: BrokerComposio;
   telegram: BrokerTelegram;
-  signalDevice: SignalDevice;
   openBudget: BrokerOpenBudget;
-  uber: BrokerUber;
   direct: DirectAccounts;
   hostPermissions: HostPermissions;
   webPolicy: BrokerWebPolicyOwner;
@@ -163,9 +157,7 @@ export async function dispatchVaultAndConnectorsRpc(
       const evicted = deps.httpMcp.detach();
       deps.proxies.clear();
       deps.telegram.close();
-      deps.uber.close();
       try {
-        await deps.signalDevice.disconnect();
         await deps.vault.forgetCredentials();
         for (const name of VAULT_PRIVATE_FILES) {
           try {
@@ -235,21 +227,6 @@ export async function dispatchVaultAndConnectorsRpc(
     case "composio.signOut":
       return { handled: true, result: await deps.composio.composioSignOut() };
 
-    case "signal.status":
-      return { handled: true, result: deps.signalDevice.status() };
-    case "signal.link":
-      return { handled: true, result: await deps.signalDevice.link(ctx.emitEvent, ctx.abort.signal) };
-    case "signal.resume":
-      return { handled: true, result: await deps.signalDevice.resume(params.enrollment, params.accountId, ctx.abort.signal) };
-    case "signal.disconnect":
-      return { handled: true, result: await deps.signalDevice.disconnect() };
-    case "http.signalAccounts":
-      return { handled: true, result: await new SignalCli(deps.dataDir).discover(ctx.abort.signal) };
-    case "http.signalRead":
-      return { handled: true, result: params.enrollment === undefined
-        ? await new SignalCli(deps.dataDir).read(params, ctx.abort.signal)
-        : await deps.signalDevice.read(params, ctx.abort.signal) };
-
     case "telegram.status":
       return { handled: true, result: deps.telegram.status() };
     case "telegram.start":
@@ -263,25 +240,6 @@ export async function dispatchVaultAndConnectorsRpc(
     case "telegram.disconnect":
       return { handled: true, result: deps.telegram.disconnect() };
 
-    case "uber.status":
-      return { handled: true, result: deps.uber.status() };
-    case "uber.disconnect":
-      return { handled: true, result: deps.uber.disconnect() };
-    case "uber.prepare":
-    case "uber.signIn":
-    case "uber.call":
-      try {
-        if (method === "uber.prepare") {
-          const result = await deps.uber.prepare(ctx.abort.signal, percent => ctx.emitEvent({ percent }));
-          return { handled: true, result };
-        }
-        if (method === "uber.signIn") {
-          return { handled: true, result: await deps.uber.signIn(params.token, ctx.channel, ctx.abort.signal) };
-        }
-        return { handled: true, result: await deps.uber.call(params, ctx.abort.signal) };
-      } catch (error) {
-        throw error instanceof UberCliError ? error : new UberCliError("failed");
-      }
     case "openbudget.status":
       return { handled: true, result: deps.openBudget.status() };
     case "openbudget.start":

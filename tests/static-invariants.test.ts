@@ -475,15 +475,15 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
   it("checks each external reader against the scanned lookup registry, capability and its own revoke route", t => {
     const dir = setupFixtureRepo({
       "shared/capabilities.ts": [
-        'export const PLUGIN_IDS = ["signal", "openbudget", "garmin", "oura", "music"] as const;',
-        'export const PLUGIN_CAPABILITY_META = { signal: { externalDestination: false }, openbudget: { externalDestination: true },',
+        'export const PLUGIN_IDS = ["telegram", "openbudget", "garmin", "oura", "music"] as const;',
+        'export const PLUGIN_CAPABILITY_META = { telegram: { externalDestination: false }, openbudget: { externalDestination: true },',
         '  garmin: { externalDestination: true }, oura: { externalDestination: true }, music: { externalDestination: false } };',
       ].join("\n"),
       "shared/consent-registry.ts": [
-        'export const PLUGIN_READ_POLICIES = { signal: ["readPolicy"], openbudget: ["readPolicy", "investmentReadPolicy"] };',
-        'export const LOOKUP_DISCLOSURE_PLUGINS = ["signal", "garmin", "garmin", "oura", "music", "stale"] as const;',
+        'export const PLUGIN_READ_POLICIES = { telegram: ["readPolicy"], openbudget: ["readPolicy", "investmentReadPolicy"] };',
+        'export const LOOKUP_DISCLOSURE_PLUGINS = ["telegram", "garmin", "garmin", "oura", "music", "stale"] as const;',
         'export const DISCLOSURE_TRUST_OWNERS = { plugin: { revokeEndpoints: {',
-        '  signal: ["DELETE", "/plugins/signal/disclosure"], openbudget: ["DELETE", "/plugins/signal/disclosure"],',
+        '  telegram: ["DELETE", "/plugins/telegram/disclosure"], openbudget: ["DELETE", "/plugins/telegram/disclosure"],',
         '  garmin: ["POST", "/plugins/garmin/disclosure"] } } } as const;',
       ].join("\n"),
     });
@@ -492,24 +492,24 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
     const messages = hits.map(v => v.message).join("\n");
     for (const id of ["garmin", "music", "stale"]) assert.match(messages, new RegExp("LOOKUP_DISCLOSURE_PLUGINS.*Check " + id));
     assert.match(messages, /Register openbudget in LOOKUP_DISCLOSURE_PLUGINS/);
-    assert.match(messages, /externalDestination for signal/);
+    assert.match(messages, /externalDestination for telegram/);
     for (const id of ["garmin", "oura", "openbudget"]) assert.ok(messages.includes("DELETE disclosure revocation route for " + id));
-    assert.ok(!messages.includes("DELETE disclosure revocation route for signal"));
+    assert.ok(!messages.includes("DELETE disclosure revocation route for telegram"));
   });
 
   it("rejects private read cards and bypasses in every plugin family, even when a planner import or a sibling tool is valid", t => {
     const tool = (fields: string, name = "fixture") => `{ name: "${name}", parameters: {}, running: () => "", run() {}, ${fields} }`;
     const dir = setupFixtureRepo({
-      "shared/capabilities.ts": 'export const PLUGIN_IDS = ["signal", "telegram", "openbudget", "uber", "garmin", "music", "browser", "fastforward", "future"] as const;',
-      "shared/consent-registry.ts": 'export const PLUGIN_READ_POLICIES = { telegram: ["readPolicy"], uber: ["readPolicy"], openbudget: ["readPolicy", "investmentReadPolicy"] } as const;',
-      "plugins/signal/server.ts": [
+      "shared/capabilities.ts": 'export const PLUGIN_IDS = ["telegram", "openbudget", "garmin", "music", "browser", "fastforward", "future"] as const;',
+      "shared/consent-registry.ts": 'export const PLUGIN_READ_POLICIES = { openbudget: ["readPolicy", "investmentReadPolicy"] } as const;',
+      "plugins/telegram/reads.ts": [
         'import { reviewPluginRead as plan } from "../../server/connectors/plugin-consent.ts";',
-        'const validReview = () => plan(ctx, "signal", request);',
+        'const validReview = () => plan(ctx, "telegram", request);',
         'export const tools = [',
-        tool('readsPrivateData: true, targetIdentity: identity, review: () => validReview(), app: "signal"') + ',',
-        tool('readsPrivateData: true, targetIdentity: identity, review: () => { plan(ctx, "signal", request); return { outcome: "allow" }; }') + ',',
-        tool('readsPrivateData: true, targetIdentity: identity, review: () => plan(ctx, "telegram", request)') + ',',
-        tool('readsPrivateData: false, review: () => plan(ctx, "signal", request)') + ',',
+        tool('readsPrivateData: true, targetIdentity: identity, review: () => validReview(), app: "telegram"') + ',',
+        tool('readsPrivateData: true, targetIdentity: identity, review: () => { plan(ctx, "telegram", request); return { outcome: "allow" }; }') + ',',
+        tool('readsPrivateData: true, targetIdentity: identity, review: () => plan(ctx, "openbudget", request)') + ',',
+        tool('readsPrivateData: false, review: () => plan(ctx, "telegram", request)') + ',',
         '];',
       ].join("\n"),
       "plugins/telegram/server.ts": [
@@ -520,18 +520,6 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
       "plugins/telegram/client.tsx": [
         'import { PluginReadPermissionsControl } from "@/features/connections/PluginReadPermissionsControl";',
         'export const Settings = () => <PluginReadPermissionsControl value={status.readPolicy} onChange={change} />;',
-      ].join("\n"),
-      "plugins/uber/actions.ts": [
-        'function reviewAction() { if (bad) return { outcome: "refuse" }; return { outcome: "ask", request: { noAlways: true, oneTimeReason: "ungrantable-action", detailsFormat: "json", details, signedReview } }; }',
-        'export const tools = [',
-        tool('app: "uber", readsPrivateData: false, targetIdentity: identity, review: () => reviewAction()', "uber_book") + ',',
-        tool('app: "uber", readsPrivateData: false, targetIdentity: identity, review: () => bad ? { outcome: "allow" } : reviewAction()', "uber_book") + ',',
-        tool('app: "uber", readsPrivateData: false, targetIdentity: identity, review: () => ({ outcome: "ask", request: { noAlways: true, oneTimeReason: "ungrantable-action" } })', "uber_cancel") + ',',
-        tool('app: "uber", readsPrivateData: false, review: () => reviewAction()', "uber_cancel") + ',',
-        tool('app: "uber", readsPrivateData: false, targetIdentity: identity, review: () => reviewAction(), ...other', "uber_cancel") + ',',
-        tool('app: "uber", readsPrivateData: false, targetIdentity: identity, review: () => ({ outcome: "ask", request: { noAlways: true, oneTimeReason: "ungrantable-action", detailsFormat: "json", details, signedReview: undefined } })', "uber_book") + ',',
-        tool('app: "uber", readsPrivateData: true, targetIdentity: identity, review: () => reviewAction()', "uber_status") + ',',
-        '];',
       ].join("\n"),
       "plugins/openbudget/server.ts": [
         'import { reviewPluginRead } from "../../server/connectors/plugin-consent.ts";',
@@ -556,9 +544,9 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
     const hits = violations.filter(v => v.rule === "read-consent-contract");
     const has = (file: string, reason: string) => hits.some(v => v.file === file && v.message.includes(reason));
     assert.ok(has("shared/capabilities.ts", "future"));
-    assert.ok(has("shared/consent-registry.ts", "signal"));
-    assert.deepEqual(hits.filter(v => v.file === "plugins/signal/server.ts" && v.message.includes("return reviewPluginRead")).map(v => v.line), [5, 6]);
-    assert.ok(has("plugins/signal/server.ts", "targetIdentity"));
+    assert.ok(has("shared/consent-registry.ts", "telegram"));
+    assert.deepEqual(hits.filter(v => v.file === "plugins/telegram/reads.ts" && v.message.includes("return reviewPluginRead")).map(v => v.line), [5, 6]);
+    assert.ok(has("plugins/telegram/reads.ts", "targetIdentity"));
     assert.ok(has("plugins/telegram/server.ts", "one-off account read"));
     assert.ok(has("plugins/telegram/server.ts", "PATCH /permissions"));
     assert.ok(has("plugins/telegram/server.ts", "readVersion"));
@@ -568,8 +556,6 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
     assert.ok(has("plugins/telegram/client.tsx", "Render PluginReadPermissionsControl"));
     assert.ok(has("plugins/openbudget/server.ts", "return reviewPluginRead"));
     assert.ok(has("plugins/openbudget/client.tsx", "Render PluginReadPermissionsControl"));
-    assert.deepEqual(hits.filter(v => v.file === "plugins/uber/actions.ts" && v.message.includes("one-time approval")).map(v => v.line), [4, 5, 6, 7, 8]);
-    assert.ok(has("plugins/uber/actions.ts", "return reviewPluginRead"));
     assert.ok(has("src/features/connections/PluginReadPermissionsControl.tsx", "each, chat and allow"));
     assert.ok(has("server/engine/session.ts", "setPluginReadPolicy"));
     assert.ok(has("plugins/garmin/server.ts", "withHealthGate"));

@@ -65,7 +65,7 @@ const DISCLOSURE_PRECHECK_ALLOWED_IMPORTS = new Set([
 ]);
 
 const DIRECT_ERASE_HELPER_NAMES = new Set(["eraseCredentials", "eraseBlobs", "eraseDirectAccounts"]);
-const RESTRICTED_BROKER_VAULT_DELETE_RPCS = new Set(["vault.deleteSecret", "composio.signOut", "openbudget.disconnect", "uber.disconnect", "telegram.disconnect", "signal.disconnect"]);
+const RESTRICTED_BROKER_VAULT_DELETE_RPCS = new Set(["vault.deleteSecret", "composio.signOut", "openbudget.disconnect", "telegram.disconnect"]);
 const ALLOWED_RAW_VAULT_DELETE_FILES = new Set(["server/index.ts"]);
 
 const PROTECTED_REVIEW_CAST_TYPES: Readonly<Record<string, string>> = {
@@ -105,6 +105,7 @@ const REASON_SOURCES: Partial<Record<OneTimeOnlyReason, string>> = {
   "guest-host-write": "local-files",
   "unknown-model-source": "model-provider",
   "online-ocr": "model-provider",
+  "browser-model-switch": "model-provider",
   "browser-origin-navigation": "browser",
   "browser-upload": "browser",
   "browser-committing-action": "browser",
@@ -573,7 +574,7 @@ export function inspectTsSecurityNode(
       for (const reason of extractOneTimeReasons(oneTimeReasonExpr) ?? []) {
         const owner = REASON_SOURCES[reason as OneTimeOnlyReason];
         if ((app && owner && app !== owner) || (kind && reason === "destructive-delete" && kind !== "delete") ||
-            (kind && reason === "online-ocr" && kind !== "send") ||
+            (kind && (reason === "online-ocr" || reason === "browser-model-switch") && kind !== "send") ||
             (kind && (reason === "account-read-policy" || reason === "read-disclosure") && kind !== "read") ||
             field(node, "noAlways")?.kind === ts.SyntaxKind.FalseKeyword) {
           violations.push({ rule: "approval-reason-scope", file: relPath, line,

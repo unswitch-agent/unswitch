@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { SERVER_PLUGINS } from "../plugins/index.ts";
+import { isConnectorRequest } from "../server/broker/connector-requests.ts";
+import { PLUGIN_READ_POLICIES, isLookupDisclosurePlugin } from "../shared/consent-registry.ts";
 import { TOOLKIT } from "../server/connectors/composio/toolkits.ts";
 import { pluginContextFor } from "../server/core/plugins.ts";
 import type { ToolSpec } from "../server/core/tools.ts";
@@ -76,8 +78,20 @@ describe("Built-in connector, plugin, schedule default, and ToolSpec uniformity"
     assert.equal(typeof SERVER_PLUGINS.music.disclosure?.applyTrust, "function");
     assert.equal(PLUGIN_CAPABILITY_META.garmin.externalDestination, true);
     assert.equal(PLUGIN_CAPABILITY_META.oura.externalDestination, true);
-    assert.equal(PLUGIN_CAPABILITY_META.uber.externalDestination, true);
-    assert.equal(PLUGIN_CAPABILITY_META.uber.modelDisclosureCategory, "tools");
+    assert.equal(PLUGIN_CAPABILITY_META.telegram.externalDestination, true);
+    assert.equal(PLUGIN_CAPABILITY_META.telegram.modelDisclosureCategory, "tools");
+  });
+
+  it("does not register retired plugins, their permissions or their broker calls", () => {
+    for (const id of ["signal", "uber"]) {
+      for (const registry of [SERVER_PLUGINS, PLUGIN_READ_POLICIES, SCHEDULE_DEFAULTS]) {
+        assert.equal(Object.hasOwn(registry, id), false);
+      }
+      assert.equal(isLookupDisclosurePlugin(id), false);
+    }
+    assert.equal(isConnectorRequest("http.signalRead", {}), false);
+    assert.equal(isConnectorRequest("uber.call", {}), false);
+    assert.equal(isConnectorRequest("telegram.poll", {}), true);
   });
 
   it("covers all schedule defaults and keeps interactive plugins locked off", () => {
@@ -87,7 +101,7 @@ describe("Built-in connector, plugin, schedule default, and ToolSpec uniformity"
       assert.equal(Object.hasOwn(SCHEDULE_DEFAULTS, id), true, `Missing SCHEDULE_DEFAULTS entry for ${id}`);
     }
 
-    for (const id of ["desktop", "fastforward", "browser", "signal", "telegram", "uber"]) {
+    for (const id of ["desktop", "fastforward", "browser", "telegram"]) {
       assert.equal(isScheduledCapabilityLocked(id), true);
       assert.equal(scheduledConnectorEnabled({ [id]: true }, id), false);
     }
@@ -129,7 +143,7 @@ describe("Built-in connector, plugin, schedule default, and ToolSpec uniformity"
       ...(SERVER_PLUGINS.standup.tools?.(pluginContextFor(LOCAL_USER, "standup")) ?? []),
       ...(SERVER_PLUGINS.music.tools?.(pluginContextFor(LOCAL_USER, "music")) ?? []),
       ...(SERVER_PLUGINS.visuals.tools?.(pluginContextFor(LOCAL_USER, "visuals")) ?? []),
-      ...(SERVER_PLUGINS.uber.tools?.(pluginContextFor(LOCAL_USER, "uber")) ?? []),
+      ...(SERVER_PLUGINS.telegram.tools?.(pluginContextFor(LOCAL_USER, "telegram")) ?? []),
     ];
     assert.ok(pluginTools.length > 0);
     for (const spec of pluginTools) {

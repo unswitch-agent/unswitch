@@ -201,13 +201,26 @@ export function needsCommitInspection(cmd: DesktopCommand, stdinText?: string, l
   return { needed: false, includePoint: false };
 }
 
+function missingLiveRole(role: string | undefined): boolean {
+  const name = role?.trim();
+  return !name || /^(?:ax)?(?:unknown|element)$/i.test(name);
+}
+
 /** A failed AX hit test can report a canvas without any role. A real cell or
  * drawing surface has a role, even when it has no text. Buttons also need a label. */
 export function identifiedLiveControl(control: CommitRefMetadata & { isButtonLike?: boolean }): boolean {
-  const role = control.role?.trim();
-  if (!role || /^(?:ax)?(?:unknown|element)$/i.test(role)) return false;
-  if (!control.isButtonLike && !isButtonLikeRole(role)) return true;
+  if (missingLiveRole(control.role)) return false;
+  if (!control.isButtonLike && !isButtonLikeRole(control.role)) return true;
   return /[\p{L}\p{N}]/u.test(control.label ?? "");
+}
+
+/** Explain a refused click only. A commit warning or an ambiguous button stays blocked. */
+export function unverifiedLiveClick(input: EvaluateDesktopCommitInput, decision: CommitGateDecision): boolean {
+  if (decision.outcome !== "allow") return false;
+  const { cmd, refMeta, inspection } = input;
+  if (cmd.ref) return REF_ACTIVATIONS.has(cmd.verb) && !refMeta?.tabSwitchOnly && missingLiveRole(refMeta?.role);
+  return cmd.verb === "mouse-click" && inspection?.ok === true && !inspection.isSecure &&
+    !inspection.isButtonLike && missingLiveRole(inspection.role);
 }
 
 /** Live has no per-action card to resolve uncertainty. Even with commit consent,

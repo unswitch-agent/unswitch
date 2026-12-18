@@ -1,5 +1,17 @@
 # Release Notes
 
+## v0.1.10
+
+**Upgrade notice.** Unswitch no longer supports Uber or Signal. Upgrading clears their settings and saved permissions. When the vault unlocks, Unswitch removes both connection records from its vault. Existing chats, encrypted Signal archives and external Uber CLI profiles are preserved. If you linked Unswitch to Signal, you can remove that device in Signal on your phone.
+
+- **Excel in Live Desktop.** Select nonadjacent cells by address without typing into the sheet. On macOS, Live can now identify more cells when Excel reports an unclear click target. Live explains when it cannot verify a control or find a unique cell.
+- **Computer Use and Live Desktop.** Gemini Helium is now the recommended Google model for Computer Use. Gemini Live 1 continues to run the voice session and delegates tasks to Helium when you allow it. Your saved Computer Use model stays the same.
+- **Hosted Browser.** When Gemini Helium is available, you can switch this chat to it as a browser session starts. You can also keep your current model and continue browsing. Your default model stays the same.
+- **Saving attachments.** Save eligible uploads and downloads unchanged to a new file in a shared folder under its existing permissions. The limits are 8 MiB for supported PDFs, Office documents and images, and 2 MiB for text, CSV and TSV files. Attachments with macros or spreadsheet formulas stay in chat.
+- **Shared folders on Mac.** Folders stay connected when macOS renumbers the startup disk. Use **Check access** in Settings to reconnect an older grant while keeping chat and scheduled permissions.
+- **Excel workbooks.** Generated spreadsheets can include native formulas and number formats. Imported text stays literal.
+- **Model connections.** Clearer error messages help diagnose provider failures, and a fix prevents stalled TLS connections during setup.
+
 ## v0.1.9
 
 - **Direct email.** Connect multiple mailboxes in **Connections → IMAP / SMTP**. Give each one a label, then choose which account to search, organize or send from. Gmail uses a Google app password. Direct Microsoft sign-in requires a build configured for it.
@@ -47,7 +59,7 @@ Live Desktop is **off by default** on macOS and Windows. Enable it in the Comput
 - **Chat errors** now distinguish a local worker that could not start from a model request that failed. OpenRouter errors show more detail when available, including rate limits, access denials and interrupted replies.
 - **Obsidian** stays connected when an unrelated shared folder loses access. Reconnect shows progress and reports whether Unswitch could read the vault. It also explains missing permission, timeouts and unavailable file isolation.
 - **Streaming replies** reveal Markdown more smoothly, respect reduced motion and let you scroll back to read earlier text.
-- **Uber** verifies your rider account in one sign-in window. If Uber declines access to rides, your account stays linked.
+- **Uber** added single-window sign-in and kept accounts linked when ride access was unavailable.
 - **Website reading** now finishes processing buffered responses when an HTTPS connection closes cleanly.
 
 ## v0.1.4
@@ -56,7 +68,7 @@ Live Desktop is **off by default** on macOS and Windows. Enable it in the Comput
 - Assign a goal by voice, in chat or from **Today → New goal**. Follow progress, review drafts, give direction or pause work. A goal can send to one specified email address or update a specific note when your existing permissions allow it.
 - Choose private desktop alerts on each supported browser. Paired devices share the same read, snooze and dismissal state. Today is available in English, Brazilian Portuguese and Bulgarian.
 - **OpenBudget** adds optional, read-only access to balances and transactions across linked US bank and card accounts. Review its [setup and permissions](plugins/openbudget/README.md) before connecting.
-- **Uber** adds an optional plugin for fare estimates, trip status and explicitly approved on-demand rides, with guided browser sign-in and clearer error recovery. Review its [setup and permissions](plugins/uber/README.md) before connecting.
+- **Uber** was introduced as an optional plugin for fare estimates, trip status and explicitly approved on-demand rides.
 - **Visuals & structured response cards (`@unswitch/cards`)** expands the Visuals plugin with change summaries, recommendations, interactive decision forms, editable drafts, progress trackers, cited findings, clause reviews, radial gauges and comparison bars—plus upgraded thinking and tool-activity chrome across chat, voice and Markdown/PDF exports.
 - **Encrypted local storage** protects local app state at rest and reconciles runtime storage safely across restarts, including improved Windows DPAPI reliability.
 - **Connections & privacy hardening** finds existing Composio accounts before starting sign-in, lets you refresh or pick healthy accounts, and extracts published event metadata from JavaScript-only event pages.

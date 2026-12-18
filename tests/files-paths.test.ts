@@ -1,6 +1,7 @@
 import { fileTarget, withReviewedFile } from "../server/files/target.mjs";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -1121,7 +1122,9 @@ it("the worker enforces note content, types and permissions through ordinary fil
     assert.equal(fs.statSync(imported).mode & 0o777, 0o644);
   }
   assert.ok((await run("write", { path: path.join(root, "ideas.canvas"), content: "{}" })).ok);
-  assert.equal((await run("saveOffice", { path: path.join(root, "fixture.docx"), base64: Buffer.from("text").toString("base64") })).ok, false);
+  const document = path.join(root, "fixture.docx");
+  const expected = JSON.stringify({ ...fileTarget(document), artifact: { format: "docx", bytes: 4, sha256: createHash("sha256").update("text").digest("hex") } });
+  assert.equal((await run("saveArtifact", { path: document, base64: Buffer.from("text").toString("base64"), expected })).ok, false);
 });
 
 it("reviewedFile tolerates OS case/NFC normalization and surfaces inspectError on files_write/files_edit without opaque gate errors", async (t) => {
