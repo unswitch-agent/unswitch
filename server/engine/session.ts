@@ -2697,8 +2697,16 @@ export class RunSession {
       dispatched = true;
       try {
         try {
+          // This tool's own read reservation advances the revision. Bind subsequent
+          // broker requests after that reservation, before giving control to the adapter.
+          const outgoing = reviewed.provenance === undefined ? undefined : this.disclosureProvenance();
+          const checkOutgoing = () => {
+            reviewed.checkDisclosure?.();
+            if (outgoing !== undefined && outgoing !== this.disclosureProvenance())
+              throw new Error("The chat context changed. Review the outgoing request again.");
+          };
           out = await this.withProviderPolicy(spec, args, context, signal, reviewed.accounts, reviewed.expires,
-            () => spec.run(args ?? {}, context, signal), false, reviewed.checkDisclosure, reviewed.directEffect);
+            () => spec.run(args ?? {}, context, signal), false, checkOutgoing, reviewed.directEffect);
         } finally {
           if (operation === "action") settleTodayAction(this.state, this.chat, out?.confirmedAction === true && !out.isError);
         }

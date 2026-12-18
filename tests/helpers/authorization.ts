@@ -4,7 +4,7 @@ import type { Chat, ConnectedAccount } from "../../shared/types.ts";
 import type { ToolSpec, ApprovalRequest } from "../../server/core/tools.ts";
 import { RunSession } from "../../server/engine/session.ts";
 import { LOCAL_USER, resetUser } from "../../server/store/db.ts";
-import { reconcileAccountGrants, setConnectionEnabled } from "../../server/connectors/connection-permissions.ts";
+import { commitConnectionPolicy, reconcileAccountGrants, setConnectionEnabled } from "../../server/connectors/connection-permissions.ts";
 import type { ItfTrace } from "./quint-itf.ts";
 
 export interface AuthorizationStep extends Record<string, unknown> {
@@ -13,7 +13,7 @@ export interface AuthorizationStep extends Record<string, unknown> {
   accepted: boolean;
 }
 
-export function authorizationFixture() {
+export function authorizationFixture(disclosure = false) {
   const state = resetUser(LOCAL_USER);
   const gmail = state.connections.find(c => c.app === "gmail")!;
   const home: ConnectedAccount = { id: "home", label: "Home", connectedAt: 1, status: "active" };
@@ -25,17 +25,21 @@ export function authorizationFixture() {
   const account = () => gmail.accounts![0];
   const request: ApprovalRequest = { app: "gmail", kind: "write", title: "Update fixture", noAlways: true,
     oneTimeReason: "ungrantable-action", fields: [{ label: "Item", value: "fixture" }] };
+  let destination = "fixture@example.test";
   const tool: ToolSpec = {
+    targetIdentity: () => destination,
+    outboundDisclosure: disclosure ? () => ({ destination, outgoing: "fixture", card: request }) : undefined,
     app: "gmail", name: "fixture_update", label: "Update", description: "Update fixture", parameters: {},
     running: () => "Updating", review: () => ({ outcome: "ask", request }),
     accountReads: () => [{ app: "gmail", accountId: account().id, connectedAt: account().connectedAt,
       label: account().label, providerScope: "me", operation: "read", args: {} }],
     run: () => {
-      deliveries.push(account().id);
+      deliveries.push(account().id + "/" + destination);
       return { text: "Updated", summary: "Updated" };
     },
   };
   const session = new RunSession(LOCAL_USER, chat, { provider: "fixture", id: "fixture", name: "Fixture" }, [tool]);
+  if (disclosure) session.recordPromptSource("notes");
   const enroll = (accounts: ConnectedAccount[]) => {
     reconcileAccountGrants(gmail, accounts);
     gmail.accounts = accounts;
@@ -55,14 +59,19 @@ export function authorizationFixture() {
       case "returnHome":
       case "reconnect": enroll([]); enroll([{ ...home }]); break;
       case "revokeRestore": setConnectionEnabled(gmail, false); setConnectionEnabled(gmail, true); break;
+      case "newSource": session.recordPromptSource("local-files"); break;
+      case "sameSource": session.recordPromptSource("notes", false, "additional fixture"); break;
+      case "untrusted": session.recordPromptSource("notes", true); break;
+      case "redirect": destination = "other@example.test"; break;
+      case "withdrawTrust": commitConnectionPolicy(gmail, { disclosurePolicy: "ask" }); break;
       default: assert.fail("Unknown event " + op);
     }
   }
   return { session, tool, deliveries, approve, change };
 }
 
-export async function replayAuthorization(trace: ItfTrace<AuthorizationStep>) {
-  const { session, tool, deliveries, approve, change } = authorizationFixture();
+export async function replayAuthorization(trace: ItfTrace<AuthorizationStep>, disclosure = false) {
+  const { session, tool, deliveries, approve, change } = authorizationFixture(disclosure);
   try {
     for (const [step, state] of trace.states.entries()) {
       const op = state.lastAction;
@@ -73,7 +82,7 @@ export async function replayAuthorization(trace: ItfTrace<AuthorizationStep>) {
         const result = await session.execute("one", tool.name, {});
         assert.equal(!result.isError, state.accepted, result.text);
       } else change(op);
-      assert.deepEqual(deliveries, Array(state.deliveries).fill("home"), "step " + step + " " + op);
+      assert.deepEqual(deliveries, Array(state.deliveries).fill("home/fixture@example.test"), "step " + step + " " + op);
     }
   } finally {
     session.stop();

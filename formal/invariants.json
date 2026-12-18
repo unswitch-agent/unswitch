@@ -89,5 +89,27 @@
     "kani": [
       "proof_current_authorization"
     ]
+  },
+  {
+    "file": "disclosure_authorization.qnt",
+    "invariants": [
+      "singleUse",
+      "currentDisclosure",
+      "exactTarget",
+      "currentTrust"
+    ],
+    "required": [
+      "unchangedTest",
+      "addedTest",
+      "sameSourceTest",
+      "untrustedTest",
+      "targetTest",
+      "trustTest",
+      "independentTest"
+    ],
+    "runtime": "tests/disclosure-authorization.test.ts",
+    "kani": [
+      "proof_current_authorization"
+    ]
   }
 ]
