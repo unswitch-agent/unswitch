@@ -37,7 +37,7 @@ Running `npm ci` / `npm install` automatically activates the repo's `.githooks/p
 
 ### Policy kernel changes
 
-Edit host file and Note rules in `server/files/rules.mjs`. The build generates Rust tables from that registry and rebuilds the WebAssembly module and SHA-256 digest. For byte-for-byte checks and updates to the shipped module, use the CI compiler host (Apple Silicon macOS, `aarch64-apple-darwin`). Linux builds with the same Rust version can produce different bytes. All supported hosts run the application tests against the committed module.
+Edit host file and Note rules in `server/files/rules.mjs` and declarative connector policy tables in `shared/connector-policy-tables.mjs`. The build generates Rust tables (`host_rules.generated.rs` and `connector_rules.generated.rs`) from those registries and rebuilds the WebAssembly module and SHA-256 digest. For byte-for-byte checks and updates to the shipped module, use the CI compiler host (Apple Silicon macOS, `aarch64-apple-darwin`). Linux builds with the same Rust version can produce different bytes. All supported hosts run the application tests against the committed module.
 
 ```bash
 rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
@@ -57,7 +57,7 @@ npm run verify:policy-kernel
 npm run check:formal
 ```
 
-Kani checks the specific Rust properties and bounds in `rust/policy-kernel/src/kani_proofs.rs`. Quint runs deterministic scenarios and samples bounded traces of the models in `formal/quint/`. Keep the runtime tests for the JavaScript bridge, persistence failures and recovery in sync with these models.
+Kani checks the specific Rust properties and bounds in `rust/policy-kernel/src/kani_proofs.rs`. Quint runs deterministic scenarios, samples bounded traces of the models in `formal/quint/`, and verifies committed normalized ITF traces under `formal/quint/traces/` (which `tests/quint-trace-replay.test.ts` replays against the real TypeScript and WASM implementations on every host without Quint installed). After intentionally updating a Quint model, regenerate traces with `npm run check:formal -- --update-traces`. Keep the runtime tests for the JavaScript bridge, persistence failures and recovery in sync with these models.
 
 ## Code Organization Principles
 

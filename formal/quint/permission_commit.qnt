@@ -19,6 +19,7 @@ module permission_commit {
   var txRuntimeFailed: bool
   var txRevokeOk: bool
   var lastError: str
+  var lastAction: str
 
   action init = all {
     rtMemPerm' = "baseline",
@@ -33,6 +34,7 @@ module permission_commit {
     txRuntimeFailed' = false,
     txRevokeOk' = false,
     lastError' = "none",
+    lastAction' = "init",
   }
 
   // --- Increase transaction (`commitWithHostApproval({ isIncrease: true, ... })`) ---
@@ -44,6 +46,7 @@ module permission_commit {
     txStep' = 1,
     txRuntimeFailed' = false,
     lastError' = "none",
+    lastAction' = "startIncrease",
     rtMemPerm' = rtMemPerm,
     rtDiskPerm' = rtDiskPerm,
     rtCheckpoint' = rtCheckpoint,
@@ -62,6 +65,7 @@ module permission_commit {
     txKind' = txKind,
     txRuntimeFailed' = txRuntimeFailed,
     lastError' = lastError,
+    lastAction' = "increaseApplyBrokerOk",
     rtMemPerm' = rtMemPerm,
     rtDiskPerm' = rtDiskPerm,
     rtCheckpoint' = rtCheckpoint,
@@ -77,6 +81,7 @@ module permission_commit {
     txKind' = "idle",
     txStep' = 0,
     lastError' = "broker_apply_failed",
+    lastAction' = "increaseApplyBrokerFail",
     brokerGrant' = brokerGrant,
     txRuntimeFailed' = txRuntimeFailed,
     rtMemPerm' = rtMemPerm,
@@ -98,6 +103,7 @@ module permission_commit {
     brokerGrant' = brokerGrant,
     txRuntimeFailed' = txRuntimeFailed,
     lastError' = lastError,
+    lastAction' = "increaseStageRuntimeOk",
     rtMemPerm' = rtMemPerm,
     rtDiskPerm' = rtDiskPerm,
     rtHasGrant' = rtHasGrant,
@@ -116,6 +122,7 @@ module permission_commit {
     brokerGrant' = brokerGrant,
     txRuntimeFailed' = true,
     lastError' = lastError,
+    lastAction' = "increaseStageRuntimeFail",
     rtDiskPerm' = rtDiskPerm,
     rtHasGrant' = rtHasGrant,
     vaultHasCred' = vaultHasCred,
@@ -138,6 +145,7 @@ module permission_commit {
     brokerGrant' = brokerGrant,
     txRuntimeFailed' = txRuntimeFailed,
     lastError' = lastError,
+    lastAction' = "planRuntimeOk",
     rtHasGrant' = rtHasGrant,
     vaultHasCred' = vaultHasCred,
     withdrawResult' = withdrawResult,
@@ -156,6 +164,7 @@ module permission_commit {
     brokerGrant' = brokerGrant,
     txRuntimeFailed' = true,
     lastError' = if (planning) "planning_failed" else "runtime_save_failed",
+    lastAction' = "rollbackRuntime",
     rtHasGrant' = rtHasGrant,
     vaultHasCred' = vaultHasCred,
     withdrawResult' = withdrawResult,
@@ -171,6 +180,7 @@ module permission_commit {
     txKind' = "idle",
     txStep' = 0,
     lastError' = "none",
+    lastAction' = "increasePersistRuntimeOk",
     brokerGrant' = brokerGrant,
     txRuntimeFailed' = txRuntimeFailed,
     rtHasGrant' = rtHasGrant,
@@ -186,6 +196,7 @@ module permission_commit {
     txKind' = "idle",
     txStep' = 0,
     lastError' = "runtime_save_failed",
+    lastAction' = "increaseRollbackBrokerOk",
     rtMemPerm' = rtMemPerm,
     rtDiskPerm' = rtDiskPerm,
     rtCheckpoint' = rtCheckpoint,
@@ -202,6 +213,7 @@ module permission_commit {
     txKind' = "idle",
     txStep' = 0,
     lastError' = "reconcile_required",
+    lastAction' = "increaseRollbackBrokerFail",
     brokerGrant' = brokerGrant,
     rtMemPerm' = rtMemPerm,
     rtDiskPerm' = rtDiskPerm,
@@ -221,6 +233,7 @@ module permission_commit {
     txStep' = 1,
     txRuntimeFailed' = false,
     lastError' = "none",
+    lastAction' = "startDecrease",
     rtMemPerm' = rtMemPerm,
     rtDiskPerm' = rtDiskPerm,
     rtCheckpoint' = rtCheckpoint,
@@ -243,6 +256,7 @@ module permission_commit {
     brokerGrant' = brokerGrant,
     txRuntimeFailed' = txRuntimeFailed,
     lastError' = lastError,
+    lastAction' = "decreaseStageOk",
     rtHasGrant' = rtHasGrant,
     vaultHasCred' = vaultHasCred,
     withdrawResult' = withdrawResult,
@@ -262,6 +276,7 @@ module permission_commit {
     rtDiskPerm' = rtDiskPerm,
     brokerGrant' = brokerGrant,
     lastError' = lastError,
+    lastAction' = "decreaseStageFail",
     rtHasGrant' = rtHasGrant,
     vaultHasCred' = vaultHasCred,
     withdrawResult' = withdrawResult,
@@ -279,6 +294,7 @@ module permission_commit {
     txKind' = txKind,
     brokerGrant' = brokerGrant,
     lastError' = lastError,
+    lastAction' = "decreasePersistOk",
     rtHasGrant' = rtHasGrant,
     vaultHasCred' = vaultHasCred,
     withdrawResult' = withdrawResult,
@@ -292,6 +308,7 @@ module permission_commit {
     txKind' = "idle",
     txStep' = 0,
     lastError' = if (txRuntimeFailed) "runtime_save_failed" else "none",
+    lastAction' = "decreaseBrokerOk",
     rtMemPerm' = rtMemPerm,
     rtDiskPerm' = rtDiskPerm,
     rtCheckpoint' = rtCheckpoint,
@@ -308,6 +325,7 @@ module permission_commit {
     txKind' = "idle",
     txStep' = 0,
     lastError' = if (txRuntimeFailed) "reconcile_required" else "broker_revoke_failed",
+    lastAction' = "decreaseBrokerFail",
     brokerGrant' = brokerGrant,
     rtMemPerm' = rtMemPerm,
     rtDiskPerm' = rtDiskPerm,
@@ -328,6 +346,7 @@ module permission_commit {
     txRevokeOk' = false,
     withdrawResult' = "none",
     lastError' = "none",
+    lastAction' = "startWithdraw",
     rtMemPerm' = rtMemPerm,
     rtDiskPerm' = rtDiskPerm,
     rtCheckpoint' = rtCheckpoint,
@@ -352,6 +371,7 @@ module permission_commit {
     withdrawResult' = withdrawResult,
     txRuntimeFailed' = txRuntimeFailed,
     lastError' = lastError,
+    lastAction' = "withdrawRevokeRuntimeOk",
   }
 
   action withdrawRevokeRuntimeFail = all {
@@ -369,6 +389,7 @@ module permission_commit {
     withdrawResult' = withdrawResult,
     txRuntimeFailed' = txRuntimeFailed,
     lastError' = lastError,
+    lastAction' = "withdrawRevokeRuntimeFail",
   }
 
   action withdrawEraseVaultOk = all {
@@ -379,6 +400,7 @@ module permission_commit {
     txStep' = 0,
     withdrawResult' = if (txRevokeOk) "succeeded" else "errored",
     lastError' = if (txRevokeOk) "none" else "revoke_failed",
+    lastAction' = "withdrawEraseVaultOk",
     rtMemPerm' = rtMemPerm,
     rtDiskPerm' = rtDiskPerm,
     rtCheckpoint' = rtCheckpoint,
@@ -395,6 +417,7 @@ module permission_commit {
     txStep' = 0,
     withdrawResult' = "errored",
     lastError' = if (txRevokeOk) "vault_erase_failed" else "aggregate_error",
+    lastAction' = "withdrawEraseVaultFail",
     vaultHasCred' = vaultHasCred,
     rtMemPerm' = rtMemPerm,
     rtDiskPerm' = rtDiskPerm,
@@ -425,6 +448,7 @@ module permission_commit {
       txRevokeOk' = false,
       withdrawResult' = if (txKind == "withdraw") "errored" else withdrawResult,
       lastError' = "crashed",
+      lastAction' = "crashAndRestart",
       brokerGrant' = brokerGrant,
       rtHasGrant' = rtHasGrant,
       vaultHasCred' = vaultHasCred,

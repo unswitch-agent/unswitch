@@ -10,6 +10,12 @@ pub mod permission_commit;
 #[forbid(unsafe_code)]
 pub mod host_write;
 
+#[forbid(unsafe_code)]
+pub mod connector_access;
+
+#[forbid(unsafe_code)]
+pub mod host_permissions;
+
 #[cfg(target_arch = "wasm32")]
 pub mod wasm_abi;
 

@@ -63,3 +63,151 @@ export type WasmHostWriteDecision =
   | { outcome: "refuse"; reason: string };
 
 export function wasmDecideHostWrite(input: WasmHostWriteInput): WasmHostWriteDecision;
+
+export type WasmActionKind = "send" | "share" | "delete" | "invite" | "write";
+
+export function wasmClassifyActionName(input: {
+  slug: string;
+  known_app: boolean | null;
+  prefix: number;
+  args_mention_guests: boolean;
+}): WasmActionKind | null;
+
+export function wasmIsLastingAction(input: {
+  slug: string;
+  known_app: boolean | null;
+  resolved_kind_is_read: boolean;
+}): boolean;
+
+export interface WasmAccountSpec {
+  id: string;
+  composio_id: string | null;
+  status: string;
+  connected_at: number | null;
+}
+
+export interface WasmStandingGrantSpec {
+  kind: WasmActionKind;
+  account_id: string;
+  connected_at: number;
+  sensitive_effect: string | null;
+  sensitive_target: string | null;
+}
+
+export type WasmBuiltinVerdictOutcome =
+  | "refuse-not-installed"
+  | "refuse-disabled"
+  | "refuse-disconnected"
+  | "refuse-policy-deny"
+  | "refuse-unknown-field"
+  | "ask-unverified-unknown-content"
+  | "refuse-read-only-unverified"
+  | { "ask-unverified": { outbound: boolean } }
+  | "ask-search-text-outbound"
+  | "allow-inspect-read"
+  | "allow"
+  | "refuse-read-only"
+  | "sensitive-allow"
+  | { "sensitive-ask": { outbound: boolean } }
+  | "ask-outbound"
+  | "ask";
+
+export interface WasmBuiltinConnectorInput {
+  app: string;
+  connector: string;
+  conn_status: "not-installed" | "disabled" | "disconnected" | "ready";
+  access: "read" | "ask" | "write";
+  trusted_disclosure: boolean;
+  review_actions: readonly WasmActionKind[];
+  accounts: readonly WasmAccountSpec[];
+  saved_standing: readonly WasmStandingGrantSpec[];
+  account_selector: string | null;
+  declared_known: boolean;
+  declared_is_read: boolean;
+  coverage: "verified" | "unknown-field" | "unknown-content" | "other";
+  policy_hard_deny: boolean;
+  policy_mention_warning: boolean;
+  kind: WasmActionKind | null;
+  reviews_search_text: boolean;
+  has_any_seen: boolean;
+  has_cross_source_seen: boolean;
+  sensitive_scopes: readonly { effect: string; target: string | null }[] | null;
+  lasting: boolean;
+  has_alternate_account: boolean;
+}
+
+export interface WasmBuiltinConnectorOutput {
+  outcome: WasmBuiltinVerdictOutcome;
+  sensitive_allowed: boolean;
+  sensitive_missing: WasmStandingGrantSpec[];
+}
+
+export function wasmEvaluateBuiltinConnector(input: WasmBuiltinConnectorInput): WasmBuiltinConnectorOutput;
+
+export type WasmOtherAppVerdictOutcome =
+  | "refuse-search-account-selector"
+  | "refuse-web-deny"
+  | "refuse-other-off"
+  | "refuse-other-read-only"
+  | { "ask-unknown-toolkit": { outbound: boolean } }
+  | "refuse-other-apps-full"
+  | "allow-other-chat"
+  | { "ask-unverified-other": { outbound: boolean } }
+  | "ask-search-outbound"
+  | { "allow-search": { inspect_read: boolean } };
+
+export interface WasmOtherAppInput {
+  explicit_read: boolean;
+  has_account_selector: boolean;
+  web_hard_deny: boolean;
+  web_mention_warning: boolean;
+  restrictive_access: "none" | "off" | "read";
+  has_toolkit: boolean;
+  other_apps_full: boolean;
+  saved_exists: boolean;
+  saved_is_ask: boolean;
+  saved_seen_positive: boolean;
+  is_composio_search: boolean;
+  lasting: boolean;
+  kind: WasmActionKind | null;
+  trusted_disclosure: boolean;
+  unprompted_addr: boolean;
+  cross_source: boolean;
+  carries_private_data: boolean;
+  live_delegation: boolean;
+  has_chat_grant: boolean;
+  reviews_search_text: boolean;
+}
+
+export function wasmEvaluateOtherApp(input: WasmOtherAppInput): WasmOtherAppVerdictOutcome;
+
+export interface WasmFolderGrant {
+  path: string;
+  mode: "read" | "write";
+  dev: string;
+  ino: string;
+  volume_uuid?: string;
+  inactive?: boolean;
+  source: "shared" | "icloud";
+}
+
+export interface WasmHostPermissionsValue {
+  live_consent_version?: number;
+  paused?: boolean;
+  observer?: { prompt: boolean; typed: boolean; ghost: boolean; endpoint: string };
+  folders: WasmFolderGrant[];
+  desktop: boolean;
+  read_only?: boolean;
+  full_control?: boolean;
+  commit_gate?: boolean;
+  physical?: boolean;
+  live_streaming?: boolean;
+  blocked?: string[];
+}
+
+export function wasmIntersectHostPermissions(input: {
+  previous: WasmHostPermissionsValue;
+  next: WasmHostPermissionsValue;
+  is_win32: boolean;
+  case_insensitive_fs: boolean;
+}): WasmHostPermissionsValue;

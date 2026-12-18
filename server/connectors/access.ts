@@ -1,3 +1,4 @@
+import { VERIFIED_SEARCH_READS_LIST } from "../../shared/connector-policy-tables.mjs";
 import { message } from "../../shared/messages.ts";
 import { displayOtherAppName, formatOtherAppName } from "../../shared/format.ts";
 import { commitPermission } from "../store/permission-commit.ts";
@@ -7,9 +8,15 @@ import { documentBatchPolicy } from "./composio/document-contract.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
 import { parameterCoverage, invalidParameterFields } from "./composio/parameters.ts";
 import { hostedChangeScopes } from "./composio/sensitive-changes.ts";
-import { publishesSensitiveChange, type SensitiveScope } from "../../shared/sensitive-changes.ts";
+import type { SensitiveChange, SensitiveScope } from "../../shared/sensitive-changes.ts";
 import type { SensitiveGrant } from "../../shared/types.ts";
-import { changeAllowedWithoutReview, sensitiveDecision } from "../../shared/standing-grants.ts";
+import {
+  wasmClassifyActionName,
+  wasmEvaluateBuiltinConnector,
+  wasmEvaluateOtherApp,
+  wasmIsLastingAction,
+  type WasmStandingGrantSpec,
+} from "../security/policy-kernel.mjs";
 // What the assistant may do in each connected app, decided one action at a time.
 //
 // Every app has an access level the person chooses:
@@ -67,57 +74,7 @@ export function sourceForSlug(slug: string, accountId?: string, known?: readonly
 
 const tidy = (id: string) => formatOtherAppName(id);
 
-// ---------- What kind of action is it ----------
-
-const DELETE = [
-  "DELETE", "DELETES", "TRASH", "TRASHES", "REMOVE", "REMOVES", "CANCEL", "CANCELS", "EMPTY", "EMPTIES",
-  "PURGE", "PURGES", "REVOKE", "REVOKES", "ARCHIVE", "ARCHIVES", "CLEAR", "CLEARS", "UNSHARE", "UNSHARES",
-  "DESTROY", "DESTROYS", "WIPE", "WIPES", "ERASE", "ERASES",
-];
-const SEND = [
-  "SEND", "SENDS", "REPLY", "FORWARD", "FORWARDS", "POST", "PUBLISH", "PUBLISHES",
-  "SCHEDULE", "SCHEDULES", "BROADCAST", "BROADCASTS", "NOTIFY", "NOTIFIES",
-];
-const SHARE = ["SHARE", "SHARING", "GRANT", "GRANTS", "TRANSFER", "TRANSFERS"];
-const SHARE_THING = ["PERMISSION", "PERMISSIONS", "COLLABORATOR", "COLLABORATORS", "LINK", "ACL", "ACCESS", "MEMBER", "MEMBERS", "PUBLIC", "ANYONE"];
-const INVITE = ["INVITE", "INVITES"];
-const INVITE_THING = ["ATTENDEE", "ATTENDEES", "GUEST", "GUESTS"];
-/** Verbs that only read, whoever named the tool. */
-const READ = ["GET", "LIST", "FIND", "SEARCH", "READ", "RETRIEVE", "DOWNLOAD", "CHECK", "LOOKUP", "COUNT", "VIEW", "SHOW", "DESCRIBE", "PREVIEW"];
-const CHANGE = [
-  "CREATE", "UPDATE", "PATCH", "INSERT", "ADD", "SET", "MAKE", "MODIFY", "MOVE", "COPY", "RENAME", "UPLOAD", "APPEND", "EDIT", "REPLACE", "MARK", "LABEL", "DRAFT", "IMPORT", "MERGE",
-  "ENABLE", "DISABLE", "ACCEPT", "DECLINE", "RESPOND", "RSVP", "JOIN", "LEAVE", "WATCH", "STOP", "RESTORE", "UNTRASH", "STAR", "UNSTAR", "PIN", "UNPIN", "WRITE", "SAVE", "SUBMIT",
-  "RUN", "EXECUTE", "EXEC", "EVAL", "SHELL", "SPAWN", "BASH", "SH", "CMD", "COMMAND", "TERMINAL", "SCRIPT", "CODE", "TRIGGER", "BATCH", "QUICK", "DUPLICATE", "COMPLETE", "REOPEN", "ASSIGN", "INVOKE",
-  "KILL", "DROP", "TERMINATE", "TRUNCATE", "ALTER", "RESET", "RESTART", "REBOOT", "SHUTDOWN", "DEPLOY", "FOLLOW", "UNFOLLOW", "SUBSCRIBE", "UNSUBSCRIBE", "REREQUEST", "RERUN", "REDELIVER", "VOID", "REFUND", "CAPTURE", "CLOSE", "LOCK", "UNLOCK", "BLOCK", "UNBLOCK", "MUTE", "UNMUTE", "PAUSE", "RESUME", "CONFIRM", "DISCONNECT", "TRANSITION", "INSTALL", "UNINSTALL", "CHECKOUT", "PAY", "PURCHASE", "BUY", "SELL", "APPROVE", "REJECT", "NAVIGATE", "CLICK",
-];
-/** Things that keep acting after the chat is over. These always ask. */
-const LASTING = [
-  "FILTER", "FILTERS", "FORWARDING", "RULE", "RULES", "VACATION", "AUTOREPLY", "AUTORESPONDER", "WEBHOOK", "WEBHOOKS", "DELEGATE", "DELEGATES", "SETTINGS", "SENDAS", "SUBSCRIPTION", "SUBSCRIPTIONS", "AUTOMATION", "WORKFLOW",
-  "WATCH", "ALIAS", "ALIASES", "HOOK", "HOOKS", "TRIGGER", "TRIGGERS",
-];
-/** Words that join two actions in one name: "find_and_kill_process" does more than find. */
-const JOINERS = ["AND", "THEN", "OR", "PLUS"];
-
-const ALL_VERBS = new Set([...DELETE, ...SEND, ...SHARE, ...INVITE, ...READ, ...CHANGE]);
-
-/** Splits snake_case, kebab-case, camelCase, and PascalCase names into uppercase words, in order. */
-function wordsOf(slug: string): string[] {
-  const split = slug.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2");
-  return split.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
-}
-
-/** The dictionary form of a verb written in the third person ("ARCHIVES", "PUBLISHES", "COPIES"), when this file knows it. */
-function baseVerb(word: string): string | undefined {
-  for (const candidate of [word, word.replace(/IES$/, "Y"), word.replace(/ES$/, ""), word.replace(/S$/, "")]) {
-    if (ALL_VERBS.has(candidate)) return candidate;
-  }
-  return undefined;
-}
-
-/** Only the first action word can establish a read. */
-function leadingVerb(words: string[], prefix: number): string | undefined {
-  return words[prefix] && baseVerb(words[prefix]);
-}
+export const VERIFIED_SEARCH_READS = new Set(VERIFIED_SEARCH_READS_LIST);
 
 export interface NameTrust {
   /** The operation belongs to a listed provider and uses the trusted operation catalog. */
@@ -133,16 +90,6 @@ export function trustForSlug(slug: string, known?: readonly string[]): NameTrust
 }
 
 /**
- * The name to read verbs from. A Composio name (one judged with `trustForSlug`) is upper case by
- * definition, so it is put in that form first: its capital letters carry no meaning, and reading
- * them as word breaks would let "GMAIL_rEPLY_TO_ThREAD" pass as "TH READ". A custom MCP tool name
- * is left as written, because there the capitals are the word breaks ("getPage").
- */
-function nameAsWritten(slug: string, trust: NameTrust): string {
-  return trust.knownApp === undefined ? slug : slug.toUpperCase();
-}
-
-/**
  * What kind of change an action makes, or null when its name clearly says it only reads.
  * Anything not recognised counts as a change ("write"): unknown is never assumed to be safe.
  *
@@ -152,8 +99,6 @@ function nameAsWritten(slug: string, trust: NameTrust): string {
  * the name is treated as coming from an unknown author (a custom MCP server): "fetch" and
  * "query" are not reads, and a name that joins two actions ("find_and_kill") is a change.
  */
-export const VERIFIED_SEARCH_READS = new Set(["COMPOSIO_SEARCH_FETCH_URL_CONTENT", "COMPOSIO_SEARCH_WEB", "COMPOSIO_SEARCH_TAVILY_SEARCH"]);
-
 export function reviewKind(slug: string, args: Record<string, unknown> = {}, trust: NameTrust = {}): ActionKind | null {
   if (trust.prefix === 2 && VERIFIED_SEARCH_READS.has(slug.toUpperCase())) return null;
   if (trust.knownApp) {
@@ -162,32 +107,22 @@ export function reviewKind(slug: string, args: Record<string, unknown> = {}, tru
     const nested = documentBatchPolicy(slug.toUpperCase(), args);
     if (nested) return nested.kind;
   }
-  const list = wordsOf(nameAsWritten(slug, trust));
-  // "SEND_AS" names a mail identity, not the act of sending: GMAIL_LIST_SEND_AS only reads.
-  const words = new Set(list.filter((w, i) => !(w === "SEND" && list[i + 1] === "AS")));
-  const lead = leadingVerb(list, trust.prefix ?? 0);
-  for (const word of words) { const base = baseVerb(word); if (base) words.add(base); }
-  const has = (verbs: string[]) => verbs.some((w) => words.has(w)) || (lead !== undefined && lead !== "SEND" && verbs.includes(lead));
-  const changes = has(CHANGE);
-  if (has(DELETE)) return "delete";
-  if (has(SEND)) return "send";
-  if (has(SHARE) || (has(SHARE_THING) && changes)) return "share";
-  if (has(INVITE) || (has(INVITE_THING) && changes)) return "invite";
-  if ((words.has("EVENT") || words.has("EVENTS") || words.has("MEETING")) && changes && /attendee|invitee|guest|participant/.test(JSON.stringify(args).toLowerCase())) return "invite";
-
-  const reads = lead !== undefined && READ.includes(lead);
-  // "check_out_branch" and "check_in_guest" change something although CHECK alone reads.
-  const paired = list.some((w, i) => w === "CHECK" && (list[i + 1] === "OUT" || list[i + 1] === "IN"));
-  const joined = list.some((w) => JOINERS.includes(w));
-  if (!trust.knownApp && reads && !changes && !paired && !joined) return null;
-  return "write";
+  const argsMentionGuests = /attendee|invitee|guest|participant/.test(JSON.stringify(args).toLowerCase());
+  return wasmClassifyActionName({
+    slug,
+    known_app: trust.knownApp ?? null,
+    prefix: trust.prefix ?? 0,
+    args_mention_guests: argsMentionGuests,
+  });
 }
 
 /** Whether the action sets up something that keeps working afterwards (a rule, a filter, forwarding). */
 export function isLasting(slug: string, trust: NameTrust = {}): boolean {
-  const list = wordsOf(nameAsWritten(slug, trust));
-  const sendAs = list.some((w, i) => w === "SEND" && list[i + 1] === "AS");
-  return (sendAs || LASTING.some((w) => list.includes(w))) && reviewKind(slug, {}, trust) !== null;
+  return wasmIsLastingAction({
+    slug,
+    known_app: trust.knownApp ?? null,
+    resolved_kind_is_read: reviewKind(slug, {}, trust) === null,
+  });
 }
 
 // ---------- Apps without a dedicated page ----------
@@ -612,114 +547,182 @@ export function judge(userId: string, calls: PlannedCall[], opts: JudgeOptions =
     }
     const resolvedAcctId = app ? opts.resolveAccountId?.(app, call.account) : call.account?.trim() || undefined;
     const targetSource = sourceForSlug(call.slug, resolvedAcctId, state.knownComposioToolkits, call.args);
-    // A document or database edit can publish data gathered from another source or another account.
-    const discloses = disclosesPrivateContext(kind, targetSource, seen);
+    const hasCrossSourceSeen = seen.some((source) => source !== targetSource);
     if (app) {
       const conn = state.connections.find((c) => c.app === app);
       const appName = conn?.name ?? tidy(app);
       const base = { ...call, app, appName, kind, lasting };
-      if (!conn || conn.uninstalled) return { ...base, verdict: "refuse", reason: `${appName} is not installed in ${appTitle}. The user can connect it under Connections.` };
-      if (conn.userDisabled || conn.state === "disabled") return { ...base, verdict: "refuse", reason: `${appName} is turned off in ${appTitle}. The user can turn it back on under Connections.` };
-      if (conn.disconnected || conn.state !== "ready") return { ...base, verdict: "refuse", reason: `${appName} is not connected in ${appTitle}. The user can connect or reconnect it under Connections.` };
-      const access: AccessLevel = conn.access ?? "ask";
-      const trustedDisclosure = conn.disclosurePolicy === "trust";
-      const declared = catalogEffect(call.slug.toUpperCase(), call.args);
-      const coverage = parameterCoverage(call.slug.toUpperCase(), call.args);
-      if (declared === undefined || coverage !== "verified") {
-        const policyCheck = inspectWebPolicyAddresses(userId, call.args, ["GET", "POST"]);
-        if (policyCheck.hardDeny) return { ...base, verdict: "refuse", reason: policyCheck.hardDeny };
-        if (kind === null && declared === null && coverage === "unknown-field") {
-          const badFields = invalidParameterFields(call.slug.toUpperCase(), call.args);
-          const suffix = badFields.length ? ` (${badFields.join(", ")})` : "";
-          return {
-            ...base,
-            kind: null,
-            verdict: "refuse",
-            retryable: true,
-            reason: `${call.slug} received an unrecognized argument field${suffix}. Check the tool schema and fix unknown parameters before retrying.`,
-          };
-        }
-        if (kind === null && coverage === "unknown-content") return { ...base, verdict: "ask", outbound: true, unverified: true };
-        if (access === "read") return { ...base, verdict: "refuse", reason: `${appName} is read only. Choose a verified read from the connector catalog.` };
-        return { ...base, kind: kind ?? "write", unverified: true, ...(policyCheck.mentionWarning ? { outbound: true } : {}), verdict: "ask" };
+      const connStatus = !conn || conn.uninstalled
+        ? "not-installed"
+        : conn.userDisabled || conn.state === "disabled"
+          ? "disabled"
+          : conn.disconnected || conn.state !== "ready"
+            ? "disconnected"
+            : "ready";
+      const access: AccessLevel = conn?.access ?? "ask";
+      const trustedDisclosure = conn?.disclosurePolicy === "trust";
+      const declared = connStatus === "ready" ? catalogEffect(call.slug.toUpperCase(), call.args) : undefined;
+      const coverage = connStatus === "ready" ? parameterCoverage(call.slug.toUpperCase(), call.args) : "other";
+      const needsPolicyCheck = connStatus === "ready" && (declared === undefined || coverage !== "verified");
+      const policyCheck = needsPolicyCheck ? inspectWebPolicyAddresses(userId, call.args, ["GET", "POST"]) : {};
+      const shouldReviewSearchText = connStatus === "ready" && !needsPolicyCheck && !kind && !trustedDisclosure &&
+        reviewsSearchText(targetSource, call.args, opts.userRequestText, (key, value) => {
+          const fromUser = (word: string | number) => appearsAsUserPhrase(word, opts.userRequestText);
+          if (routineReadArgument(call.slug, key, value, fromUser, (k, v) => opts.issuedReference?.(call, k, v) === true) || opts.publishedControl?.(call, key, value)) return true;
+          if (typeof value !== "string") return false;
+          if ((call.slug === "GMAIL_FETCH_EMAILS" || call.slug === "GMAIL_LIST_MESSAGES" || call.slug === "GMAIL_LIST_THREADS") &&
+            (key === "query" || key === "q") &&
+            scopedGmailQuery(value, sender => fromUser(sender) || opts.knownGmailSender?.(call, sender) === true)) return true;
+          return opts.issuedReference?.(call, key.toLowerCase(), value) === true;
+        });
+      const scopes = connStatus === "ready" && !needsPolicyCheck && kind !== null && access !== "read"
+        ? hostedChangeScopes(call.slug, call.args, kind)
+        : undefined;
+      const altAccount = connStatus === "ready" && !needsPolicyCheck && kind !== null && access !== "read"
+        ? hasAlternateAccount(app, call.args)
+        : false;
+      const savedStanding: WasmStandingGrantSpec[] = (conn?.standing ?? []).map((g) => ({
+        kind: g.kind,
+        account_id: g.accountId,
+        connected_at: g.connectedAt,
+        sensitive_effect: g.sensitive?.effect ?? null,
+        sensitive_target: g.sensitive?.target ?? null,
+      }));
+      const evalResult = wasmEvaluateBuiltinConnector({
+        app,
+        connector: conn?.connector ?? "composio",
+        conn_status: connStatus,
+        access,
+        trusted_disclosure: trustedDisclosure,
+        review_actions: conn?.reviewActions ?? [],
+        accounts: (conn?.accounts ?? []).map((a) => ({
+          id: a.id,
+          composio_id: a.composioId ?? null,
+          status: a.status,
+          connected_at: typeof a.connectedAt === "number" && Number.isSafeInteger(a.connectedAt) ? a.connectedAt : null,
+        })),
+        saved_standing: savedStanding,
+        account_selector: resolvedAcctId ?? call.account ?? null,
+        declared_known: declared !== undefined,
+        declared_is_read: declared === null,
+        coverage,
+        policy_hard_deny: Boolean(policyCheck.hardDeny),
+        policy_mention_warning: Boolean(policyCheck.mentionWarning),
+        kind,
+        reviews_search_text: shouldReviewSearchText,
+        has_any_seen: seen.length > 0,
+        has_cross_source_seen: hasCrossSourceSeen,
+        sensitive_scopes: scopes !== undefined ? scopes.map((s) => ({ effect: s.effect, target: s.target })) : null,
+        lasting,
+        has_alternate_account: altAccount,
+      });
+      const { outcome } = evalResult;
+      if (outcome === "refuse-not-installed") return { ...base, verdict: "refuse", reason: `${appName} is not installed in ${appTitle}. The user can connect it under Connections.` };
+      if (outcome === "refuse-disabled") return { ...base, verdict: "refuse", reason: `${appName} is turned off in ${appTitle}. The user can turn it back on under Connections.` };
+      if (outcome === "refuse-disconnected") return { ...base, verdict: "refuse", reason: `${appName} is not connected in ${appTitle}. The user can connect or reconnect it under Connections.` };
+      if (outcome === "refuse-policy-deny") return { ...base, verdict: "refuse", reason: policyCheck.hardDeny ?? "The destination address could not be verified." };
+      if (outcome === "refuse-unknown-field") {
+        const badFields = invalidParameterFields(call.slug.toUpperCase(), call.args);
+        const suffix = badFields.length ? ` (${badFields.join(", ")})` : "";
+        return {
+          ...base,
+          kind: null,
+          verdict: "refuse",
+          retryable: true,
+          reason: `${call.slug} received an unrecognized argument field${suffix}. Check the tool schema and fix unknown parameters before retrying.`,
+        };
       }
-      if (!kind && !trustedDisclosure && reviewsSearchText(targetSource, call.args, opts.userRequestText, (key, value) => {
-        const fromUser = (word: string | number) => appearsAsUserPhrase(word, opts.userRequestText);
-        if (routineReadArgument(call.slug, key, value, fromUser, (k, v) => opts.issuedReference?.(call, k, v) === true) || opts.publishedControl?.(call, key, value)) return true;
-        if (typeof value !== "string") return false;
-        if ((call.slug === "GMAIL_FETCH_EMAILS" || call.slug === "GMAIL_LIST_MESSAGES" || call.slug === "GMAIL_LIST_THREADS") &&
-          (key === "query" || key === "q") &&
-          scopedGmailQuery(value, sender => fromUser(sender) || opts.knownGmailSender?.(call, sender) === true)) return true;
-        return opts.issuedReference?.(call, key.toLowerCase(), value) === true;
-      })) return seen.some(source => source !== targetSource)
-        ? { ...base, verdict: "ask", outbound: true } : { ...base, verdict: "allow", inspectRead: true };
-      if (!kind) return { ...base, verdict: "allow" };
-      if (access === "read") return { ...base, verdict: "refuse", reason: `${appName} is set to read only in ${appTitle}, so nothing was changed there. The user can change that under Connections.` };
-      const scopes = hostedChangeScopes(call.slug, call.args, kind);
-      if (scopes !== undefined) {
-        const decision = hasAlternateAccount(app, call.args) ? { allowed: false, missing: [] }
-          : sensitiveDecision(conn, resolvedAcctId ?? call.account, scopes);
-        const sensitive = { scopes, ...decision };
-        const publishes = publishesSensitiveChange(scopes);
-        const outbound = !trustedDisclosure && (discloses || publishes && seen.length > 0);
-        return { ...base, sensitive, outbound, verdict: decision.allowed && !outbound ? "allow" : "ask" };
+      if (outcome === "ask-unverified-unknown-content") return { ...base, verdict: "ask", outbound: true, unverified: true };
+      if (outcome === "refuse-read-only-unverified") return { ...base, verdict: "refuse", reason: `${appName} is read only. Choose a verified read from the connector catalog.` };
+      if (typeof outcome === "object" && "ask-unverified" in outcome) {
+        return { ...base, kind: kind ?? "write", unverified: true, ...(outcome["ask-unverified"].outbound ? { outbound: true } : {}), verdict: "ask" };
       }
-      if (discloses && !trustedDisclosure) return { ...base, verdict: "ask", outbound: true };
-      if (lasting || hasAlternateAccount(app, call.args)) return { ...base, verdict: "ask" };
-      if (changeAllowedWithoutReview(conn, kind, resolvedAcctId ?? call.account)) return { ...base, verdict: "allow" };
+      if (outcome === "ask-search-text-outbound") return { ...base, verdict: "ask", outbound: true };
+      if (outcome === "allow-inspect-read") return { ...base, verdict: "allow", inspectRead: true };
+      if (outcome === "allow") return { ...base, verdict: "allow" };
+      if (outcome === "refuse-read-only") return { ...base, verdict: "refuse", reason: `${appName} is set to read only in ${appTitle}, so nothing was changed there. The user can change that under Connections.` };
+      if (outcome === "sensitive-allow" || (typeof outcome === "object" && "sensitive-ask" in outcome)) {
+        const missing: SensitiveGrant[] = evalResult.sensitive_missing.map((m) => ({
+          kind: m.kind,
+          accountId: m.account_id,
+          connectedAt: m.connected_at,
+          sensitive: { effect: m.sensitive_effect as SensitiveChange, target: m.sensitive_target },
+        }));
+        const sensitive = { scopes: scopes ?? [], allowed: evalResult.sensitive_allowed, missing };
+        const outbound = outcome === "sensitive-allow" ? false : outcome["sensitive-ask"].outbound;
+        return { ...base, sensitive, outbound, verdict: outcome === "sensitive-allow" ? "allow" : "ask" };
+      }
+      if (outcome === "ask-outbound") return { ...base, verdict: "ask", outbound: true };
       return { ...base, verdict: "ask" };
     }
     const explicitRead = VERIFIED_SEARCH_READS.has(call.slug.toUpperCase());
-    if (explicitRead && call.account) {
-      return { ...call, kind, lasting, appName: toolkit?.id ?? "Composio", verdict: "refuse", retryable: true, reason: "Search tools do not accept an account selector." };
-    }
-    const webCheck = inspectWebPolicyAddresses(userId, call.args, explicitRead ? ["GET"] : ["GET", "POST"]);
-    if (webCheck.hardDeny) return { ...call, kind, lasting, appName: toolkit?.id ?? "Composio", verdict: "refuse", reason: webCheck.hardDeny };
+    const webCheck = explicitRead && call.account ? {} : inspectWebPolicyAddresses(userId, call.args, explicitRead ? ["GET"] : ["GET", "POST"]);
     const scopes = toolkitPermissionScopes(call.slug, state.knownComposioToolkits, state.otherApps);
     const restrictive = state.otherApps.find(entry => scopes.includes("other:" + entry.id) &&
       (entry.access === "off" || (entry.access === "read" && !explicitRead)));
-    if (restrictive) return { ...call, other: restrictive.id, appName: restrictive.name, kind, lasting, verdict: "refuse",
-      reason: restrictive.access === "off"
-        ? `${restrictive.name} is turned off in ${appTitle}.`
-        : message(state.settings.locale, "connector.refusal.readOnly") };
-    if (!toolkit) return { ...call, kind, lasting, appName: "Composio", unverified: true, ...(webCheck.mentionWarning ? { outbound: true } : {}), verdict: "ask" };
     // Keep judge() pure: never mutate or persist state.otherApps while evaluating a batch that may be refused.
-    const savedOther = state.otherApps.find((a) => a.id === toolkit.id);
-    if (!savedOther && state.otherApps.length >= MAX_OTHER_APPS) {
-      return { ...call, kind, lasting, appName: toolkit.id, verdict: "refuse", reason: "The Other apps permission list is full. Remove an unused entry in Connections." };
-    }
+    const savedOther = toolkit ? state.otherApps.find((a) => a.id === toolkit.id) : undefined;
     const entry: OtherApp = savedOther ?? {
-      id: toolkit.id,
-      name: toolkit.id === "composio_search" ? "Composio Search" : tidy(toolkit.id),
+      id: toolkit?.id ?? "",
+      name: toolkit?.id === "composio_search" ? "Composio Search" : tidy(toolkit?.id ?? ""),
       access: "ask",
       seenAt: 0,
     };
-    const base = { ...call, other: entry.id, appName: displayOtherAppName(entry), kind, lasting };
-    if (!explicitRead) {
-      const trustedDisclosure = entry.disclosurePolicy === "trust";
-      const unpromptedAddr = !trustedDisclosure && addressesNeedReview(call.args, opts);
-      const crossSource = !trustedDisclosure && seen.some((source) => source !== targetSource);
-      const outbound = Boolean(webCheck.mentionWarning || unpromptedAddr || crossSource);
-      const eligibleForChat = Boolean(
-        savedOther &&
-        savedOther.access === "ask" &&
-        savedOther.seenAt > 0 &&
-        savedOther.id !== "composio_search" &&
-        !lasting &&
-        (kind === null || kind === "write") &&
-        !outbound,
-      );
-      if (eligibleForChat && opts.chatId && hasOtherAppChatGrant(state, opts.chatId, savedOther!, call.account)) {
-        return { ...base, unverified: true, otherChatAllowed: true, verdict: "allow" };
-      }
-      return { ...base, unverified: true, ...(outbound ? { outbound: true } : {}), verdict: "ask" };
-    }
-    // Only VERIFIED_SEARCH_READS reach here (kind === null). Review any unprompted address, connector mention, or private context unless trusted.
-    if (webCheck.mentionWarning) return { ...base, verdict: "ask", outbound: true };
     const trustedDisclosure = entry.disclosurePolicy === "trust";
-    if ((opts.liveDelegation || !trustedDisclosure) && addressesNeedReview(call.args, opts)) return { ...base, verdict: "ask", outbound: true };
-    const carriesPrivateData = seen.some((source) => otherAppIdFromSource(source) !== entry.id);
-    if (!trustedDisclosure && carriesPrivateData) return { ...base, verdict: "ask", outbound: true };
-    return { ...base, verdict: "allow", inspectRead: !trustedDisclosure && reviewsSearchText("other:" + entry.id, call.args, opts.userRequestText) };
+    const blockedEarlier = (explicitRead && Boolean(call.account)) || Boolean(webCheck.hardDeny) || Boolean(restrictive) || !toolkit || (!savedOther && state.otherApps.length >= MAX_OTHER_APPS);
+    const unpromptedAddr = !blockedEarlier && (!explicitRead ? !trustedDisclosure : (opts.liveDelegation || !trustedDisclosure)) && addressesNeedReview(call.args, opts);
+    const carriesPrivateData = !blockedEarlier && explicitRead && seen.some((source) => otherAppIdFromSource(source) !== entry.id);
+    const hasChatGrant = Boolean(
+      !blockedEarlier && !explicitRead && savedOther && opts.chatId && hasOtherAppChatGrant(state, opts.chatId, savedOther, call.account),
+    );
+    const searchReview = !blockedEarlier && explicitRead && !trustedDisclosure && reviewsSearchText("other:" + entry.id, call.args, opts.userRequestText);
+    const otherOutcome = wasmEvaluateOtherApp({
+      explicit_read: explicitRead,
+      has_account_selector: Boolean(call.account),
+      web_hard_deny: Boolean(webCheck.hardDeny),
+      web_mention_warning: Boolean(webCheck.mentionWarning),
+      restrictive_access: restrictive ? (restrictive.access === "off" ? "off" : "read") : "none",
+      has_toolkit: Boolean(toolkit),
+      other_apps_full: state.otherApps.length >= MAX_OTHER_APPS,
+      saved_exists: Boolean(savedOther),
+      saved_is_ask: savedOther?.access === "ask",
+      saved_seen_positive: Boolean(savedOther && savedOther.seenAt > 0),
+      is_composio_search: savedOther?.id === "composio_search",
+      lasting,
+      kind,
+      trusted_disclosure: trustedDisclosure,
+      unprompted_addr: unpromptedAddr,
+      cross_source: hasCrossSourceSeen,
+      carries_private_data: carriesPrivateData,
+      live_delegation: Boolean(opts.liveDelegation),
+      has_chat_grant: hasChatGrant,
+      reviews_search_text: searchReview,
+    });
+    if (otherOutcome === "refuse-search-account-selector") {
+      return { ...call, kind, lasting, appName: toolkit?.id ?? "Composio", verdict: "refuse", retryable: true, reason: "Search tools do not accept an account selector." };
+    }
+    if (otherOutcome === "refuse-web-deny") return { ...call, kind, lasting, appName: toolkit?.id ?? "Composio", verdict: "refuse", reason: webCheck.hardDeny ?? "The destination address could not be verified." };
+    if (otherOutcome === "refuse-other-off" && restrictive) {
+      return { ...call, other: restrictive.id, appName: restrictive.name, kind, lasting, verdict: "refuse", reason: `${restrictive.name} is turned off in ${appTitle}.` };
+    }
+    if (otherOutcome === "refuse-other-read-only" && restrictive) {
+      return { ...call, other: restrictive.id, appName: restrictive.name, kind, lasting, verdict: "refuse", reason: message(state.settings.locale, "connector.refusal.readOnly") };
+    }
+    if (typeof otherOutcome === "object" && "ask-unknown-toolkit" in otherOutcome) {
+      return { ...call, kind, lasting, appName: "Composio", unverified: true, ...(otherOutcome["ask-unknown-toolkit"].outbound ? { outbound: true } : {}), verdict: "ask" };
+    }
+    if (otherOutcome === "refuse-other-apps-full") {
+      return { ...call, kind, lasting, appName: toolkit?.id ?? "Composio", verdict: "refuse", reason: "The Other apps permission list is full. Remove an unused entry in Connections." };
+    }
+    const base = { ...call, other: entry.id, appName: displayOtherAppName(entry), kind, lasting };
+    if (otherOutcome === "allow-other-chat") return { ...base, unverified: true, otherChatAllowed: true, verdict: "allow" };
+    if (typeof otherOutcome === "object" && "ask-unverified-other" in otherOutcome) {
+      return { ...base, unverified: true, ...(otherOutcome["ask-unverified-other"].outbound ? { outbound: true } : {}), verdict: "ask" };
+    }
+    if (otherOutcome === "ask-search-outbound") return { ...base, verdict: "ask", outbound: true };
+    if (typeof otherOutcome === "object" && "allow-search" in otherOutcome) {
+      return { ...base, verdict: "allow", inspectRead: otherOutcome["allow-search"].inspect_read };
+    }
+    return { ...base, unverified: true, verdict: "ask" };
   });
 }

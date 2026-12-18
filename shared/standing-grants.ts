@@ -1,11 +1,12 @@
+import { CALENDAR_INVITE_SENSITIVE_ONLY_APPS, STANDING_GRANT_KINDS } from "./connector-policy-tables.mjs";
 import { sensitiveChanges, supportsWholeAccount, validSensitiveScope, type SensitiveScope } from "./sensitive-changes.ts";
 import type { AccountReadGrant, ActionKind, AppId, Connection, SensitiveGrant, StandingGrant } from "./types.ts";
 
 /** Action-wide standing grant kinds. Sensitive changes always need their own explicit scope. */
-export const isStandingGrantKind = (kind: ActionKind): boolean => kind === "write" || kind === "invite";
+export const isStandingGrantKind = (kind: ActionKind): boolean => STANDING_GRANT_KINDS.includes(kind);
 
 function isCalendarInviteSensitiveOnly(app: AppId, kind: ActionKind): boolean {
-  return kind === "invite" && (app === "google-calendar" || app === "icloud-calendar" || app === "caldav-calendar");
+  return kind === "invite" && CALENDAR_INVITE_SENSITIVE_ONLY_APPS.includes(app);
 }
 
 const PLACEHOLDER_ACCOUNT_ID = /^(?:default|acct|alias):/;

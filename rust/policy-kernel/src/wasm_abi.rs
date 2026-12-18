@@ -6,6 +6,11 @@ use std::slice;
 
 use serde::Deserialize;
 
+use crate::connector_access::{
+    classify_action_name, evaluate_builtin_connector, evaluate_other_app, is_lasting_action,
+    ActionKind, BuiltinConnectorInput, OtherAppInput,
+};
+use crate::host_permissions::{intersect_host_permissions, HostPermissionsIntersectInput};
 use crate::host_write::{
     decide_host_write_core, is_auto_run_or_script, is_secret_file_pure, HostWriteInput,
 };
@@ -152,6 +157,101 @@ pub extern "C" fn is_auto_run_or_script_wasm(ptr: *const u8, len: usize) -> i32 
     } else {
         0
     }
+}
+
+#[derive(Deserialize)]
+struct ClassifyActionInput {
+    slug: String,
+    known_app: Option<bool>,
+    prefix: usize,
+    args_mention_guests: bool,
+}
+
+#[derive(Deserialize)]
+struct IsLastingInput {
+    slug: String,
+    known_app: Option<bool>,
+    resolved_kind_is_read: bool,
+}
+
+#[no_mangle]
+pub extern "C" fn classify_action_name_wasm(ptr: *const u8, len: usize) -> *mut u8 {
+    let out = match read_input_bytes(ptr, len)
+        .and_then(|b| serde_json::from_slice::<ClassifyActionInput>(b).ok())
+    {
+        Some(input) => {
+            let kind: Option<ActionKind> = classify_action_name(
+                &input.slug,
+                input.known_app,
+                input.prefix,
+                input.args_mention_guests,
+            );
+            serde_json::to_vec(&kind).unwrap_or_else(|_| br#""write""#.to_vec())
+        }
+        None => br#""write""#.to_vec(),
+    };
+    write_result(&out)
+}
+
+#[no_mangle]
+pub extern "C" fn is_lasting_action_wasm(ptr: *const u8, len: usize) -> i32 {
+    let Some(input) = read_input_bytes(ptr, len)
+        .and_then(|b| serde_json::from_slice::<IsLastingInput>(b).ok())
+    else {
+        return 1;
+    };
+    if is_lasting_action(&input.slug, input.known_app, input.resolved_kind_is_read) {
+        1
+    } else {
+        0
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn evaluate_builtin_connector_wasm(ptr: *const u8, len: usize) -> *mut u8 {
+    let out = match read_input_bytes(ptr, len)
+        .and_then(|b| serde_json::from_slice::<BuiltinConnectorInput>(b).ok())
+    {
+        Some(input) => {
+            let decision = evaluate_builtin_connector(&input);
+            serde_json::to_vec(&decision).unwrap_or_else(|_| {
+                br#"{"outcome":"refuse-read-only","sensitive_allowed":false,"sensitive_missing":[]}"#.to_vec()
+            })
+        }
+        None => {
+            br#"{"outcome":"refuse-read-only","sensitive_allowed":false,"sensitive_missing":[]}"#.to_vec()
+        }
+    };
+    write_result(&out)
+}
+
+#[no_mangle]
+pub extern "C" fn evaluate_other_app_wasm(ptr: *const u8, len: usize) -> *mut u8 {
+    let out = match read_input_bytes(ptr, len)
+        .and_then(|b| serde_json::from_slice::<OtherAppInput>(b).ok())
+    {
+        Some(input) => {
+            let decision = evaluate_other_app(&input);
+            serde_json::to_vec(&decision).unwrap_or_else(|_| br#""refuse-web-deny""#.to_vec())
+        }
+        None => br#""refuse-web-deny""#.to_vec(),
+    };
+    write_result(&out)
+}
+
+#[no_mangle]
+pub extern "C" fn intersect_host_permissions_wasm(ptr: *const u8, len: usize) -> *mut u8 {
+    let out = match read_input_bytes(ptr, len)
+        .and_then(|b| serde_json::from_slice::<HostPermissionsIntersectInput>(b).ok())
+    {
+        Some(input) => {
+            let intersected = intersect_host_permissions(&input);
+            serde_json::to_vec(&intersected).unwrap_or_default()
+        }
+        // Signal failure to the broker so it preserves both blocklists.
+        None => Vec::new(),
+    };
+    write_result(&out)
 }
 
 #[no_mangle]

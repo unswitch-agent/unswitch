@@ -24,6 +24,7 @@ module vault_removal_journal {
   type Disk = { creds: str -> bool, gens: str -> int, journal: Set[str] }
   var previousDisk: Disk
   var previouslyLocked: bool
+  var lastAction: { op: str, cred: str }
   val disk = { creds: diskVaultCreds, gens: diskVaultGens, journal: diskJournalCreds }
   action rememberDisk = all {
     previousDisk' = disk,
@@ -44,6 +45,7 @@ module vault_removal_journal {
     previousDisk' = { creds: CREDS.mapBy(c => true), gens: CREDS.mapBy(c => 1), journal: Set() },
     previouslyLocked' = false,
     minGenByCred' = CREDS.mapBy(c => 1),
+    lastAction' = { op: "init", cred: "" },
   }
 
   // Startup initialization (`ensureInit`): loads vault.enc and replays `pending-removals.json`.
@@ -62,6 +64,7 @@ module vault_removal_journal {
     pendingErased' = pendingErased,
     rememberDisk,
     minGenByCred' = minGenByCred,
+    lastAction' = { op: "ensureInitOk", cred: "" },
   }
 
   // Keyring failure or decryption failure locks the vault fail-closed without touching disk.
@@ -79,6 +82,7 @@ module vault_removal_journal {
     pendingErased' = pendingErased,
     rememberDisk,
     minGenByCred' = minGenByCred,
+    lastAction' = { op: "ensureInitLocked", cred: "" },
   }
 
   // Step 1 of `eraseCredentials` / `removeRecords`: mask in memory and flush `pending-removals.json`.
@@ -98,6 +102,7 @@ module vault_removal_journal {
     nextGen' = nextGen,
     rememberDisk,
     minGenByCred' = minGenByCred,
+    lastAction' = { op: "eraseWriteJournal", cred: c },
   }
 
   // Step 2 of `finishRemovals`: persist updated `vault.enc` while journal still remains on disk.
@@ -117,6 +122,7 @@ module vault_removal_journal {
     pendingErased' = pendingErased,
     rememberDisk,
     minGenByCred' = minGenByCred,
+    lastAction' = { op: "finishRemovalsPersistVault", cred: "" },
   }
 
   // Step 3 of `finishRemovals`: unlink `pending-removals.json` once `vault.enc` no longer has those keys.
@@ -137,6 +143,7 @@ module vault_removal_journal {
     pendingErased' = pendingErased,
     rememberDisk,
     minGenByCred' = minGenByCred,
+    lastAction' = { op: "finishRemovalsUnlinkJournal", cred: "" },
   }
 
   // `modify` finishes a pending removal for the same credential before reenrollment.
@@ -157,6 +164,7 @@ module vault_removal_journal {
     initialized' = initialized,
     vaultLocked' = vaultLocked,
     rememberDisk,
+    lastAction' = { op: "modifySuccess", cred: c },
   }
 
   // Simulated `modify` persistence failure: rolls back memory and keeps pending deletions intact.
@@ -175,6 +183,7 @@ module vault_removal_journal {
     pendingErased' = pendingErased,
     rememberDisk,
     minGenByCred' = minGenByCred,
+    lastAction' = { op: "modifyPersistFail", cred: "" },
   }
 
   // Attempted write/erase while vault is locked must fail without touching disk or memory.
@@ -193,6 +202,7 @@ module vault_removal_journal {
     nextGen' = nextGen,
     pendingErased' = pendingErased,
     minGenByCred' = minGenByCred,
+    lastAction' = { op: "lockedWriteRejected", cred: "" },
   }
 
   // Process crash between any disk operations; restart clears in-memory state and re-runs `ensureInit`.
@@ -209,6 +219,7 @@ module vault_removal_journal {
     pendingErased' = pendingErased,
     rememberDisk,
     minGenByCred' = minGenByCred,
+    lastAction' = { op: "crashProcess", cred: "" },
   }
 
   action step = any {
@@ -266,6 +277,7 @@ module vault_removal_journal {
       nextGen' = nextGen,
       pendingErased' = pendingErased,
       minGenByCred' = minGenByCred,
+      lastAction' = { op: "negativeControl", cred: "C2" },
     })
     .expect(not(lockedVaultNeverWrites))
 

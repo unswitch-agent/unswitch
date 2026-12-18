@@ -22,6 +22,7 @@ module account_recovery {
   var retained: Set[str] // Actual enrollments, even when the provider inventory is unavailable.
   var checked: bool      // The listener opens only after the startup check runs.
   var consented: Set[str]
+  var lastAction: { op: str, app: str, health: str, flag: bool }
 
   // A fresh user needs full recovery. A catalog migration seeds only missing rows
   // and preserves consent and grants on surviving rows.
@@ -46,6 +47,7 @@ module account_recovery {
       retained' = accounts,
       checked' = false,
       consented' = surviving,
+      lastAction' = { op: "boot", app: "", health: "", flag: full },
     }
   }
 
@@ -84,6 +86,7 @@ module account_recovery {
     retained' = retained,
     checked' = true,
     consented' = consented,
+    lastAction' = { op: "recoverAccountsStep", app: "", health: "", flag: false },
   }
 
   // When signed in to the hosted provider the startup check has no per-app inventory.
@@ -105,6 +108,7 @@ module account_recovery {
       retained' = retained,
       checked' = true,
       consented' = consented,
+      lastAction' = { op: "recoverMissingConnectorsStep", app: "", health: "", flag: false },
     }
   }
 
@@ -120,6 +124,7 @@ module account_recovery {
     hostedSignedIn' = hostedSignedIn,
     retained' = retained,
     consented' = consented,
+    lastAction' = { op: "retryUnlocked", app: "", health: "", flag: false },
   }
 
   // A failed commit preserves the marker and any restriction. Releasing a hold must wait for persistence.
@@ -139,6 +144,7 @@ module account_recovery {
       retained' = retained,
       checked' = checked,
       consented' = consented,
+      lastAction' = { op: "resolveHosted", app: HOSTED, health: "", flag: persistOk },
     }
   }
 
@@ -159,6 +165,7 @@ module account_recovery {
       preserveRecovery,
       conns' = conns.set(a, { ...row, userDisabled: off, state: if (off and health == "ready") "disabled" else health }),
       consented' = consented,
+      lastAction' = { op: "reportHealth", app: a, health: health, flag: false },
     }
   }
 
@@ -174,6 +181,7 @@ module account_recovery {
         state: if (isEnabled) "ready" else "disabled",
       }),
       consented' = if (isEnabled) consented.union(Set(a)) else consented.exclude(Set(a)),
+      lastAction' = { op: "setEnabled", app: a, health: "", flag: isEnabled },
     }
   }
 
@@ -182,8 +190,9 @@ module account_recovery {
     all {
       preserveRecovery,
       not(vaultLocked),
-      conns' = conns.set(a, { ...row, activeEpoch: row.activeEpoch + 1, grantEpoch: 0, readClock: row.readClock + 1 }),
+      conns' = conns.set(a, { ...row, activeEpoch: row.activeEpoch + 1, grantEpoch: 0, readClock: if (row.activeEpoch > 0) row.readClock + 1 else row.readClock }),
       consented' = consented,
+      lastAction' = { op: "replaceAccount", app: a, health: "", flag: false },
     }
   }
 
@@ -197,6 +206,7 @@ module account_recovery {
       row.activeEpoch > 0,
       conns' = conns.set(a, { ...row, grantEpoch: row.activeEpoch }),
       consented' = consented,
+      lastAction' = { op: "issueGrant", app: a, health: "", flag: false },
     }
   }
 

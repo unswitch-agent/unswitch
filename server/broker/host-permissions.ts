@@ -15,6 +15,7 @@ import { verifyFolder } from "../files/picker.ts";
 import { readBrokerRecord, writeBrokerRecord } from "../store/broker-records.ts";
 import { pickEnv } from "./child-env.ts";
 import { sameSecret } from "./protocol.ts";
+import { wasmIntersectHostPermissions, type WasmHostPermissionsValue } from "../security/policy-kernel.mjs";
 
 type Grant = { path: string; mode: "read" | "write" };
 type FolderPin = { dev: string; ino: string; volumeUuid?: string };
@@ -51,32 +52,96 @@ export type HostPolicyMetaStore = {
   write: (meta: HostPolicyMeta) => void;
 };
 export const HOST_POLICY_META_KEY = "policy:host-meta:v1";
+function toWasmHostPermissions(p: Permissions): WasmHostPermissionsValue {
+  const obs = p.observer ?? noObserver();
+  return {
+    live_consent_version: p.liveConsentVersion,
+    paused: p.paused,
+    observer: { prompt: obs.prompt, typed: obs.typed, ghost: obs.ghost, endpoint: obs.endpoint },
+    folders: p.folders.map(g => ({
+      path: g.path,
+      mode: g.mode,
+      dev: g.dev,
+      ino: g.ino,
+      ...(g.volumeUuid !== undefined ? { volume_uuid: g.volumeUuid } : {}),
+      ...(g.inactive !== undefined ? { inactive: g.inactive } : {}),
+      source: g.source,
+    })),
+    desktop: p.desktop,
+    read_only: p.readOnly,
+    full_control: p.fullControl,
+    commit_gate: p.commitGate,
+    physical: p.physical,
+    live_streaming: p.liveStreaming,
+    blocked: p.blocked ? [...p.blocked] : undefined,
+  };
+}
+
+function fromWasmHostPermissions(w: WasmHostPermissionsValue): Permissions {
+  const obs = w.observer;
+  if (!obs || typeof obs.endpoint !== "string" || w.live_consent_version !== LIVE_CONSENT_VERSION ||
+      [obs.prompt, obs.typed, obs.ghost, w.paused, w.desktop, w.read_only, w.full_control, w.commit_gate,
+        w.physical, w.live_streaming].some(value => typeof value !== "boolean") ||
+      !Array.isArray(w.blocked) || w.blocked.some(item => typeof item !== "string") ||
+      !Array.isArray(w.folders) || w.folders.some(g =>
+        !["read", "write"].includes(g.mode) || !["shared", "icloud"].includes(g.source) ||
+        [g.path, g.dev, g.ino].some(value => typeof value !== "string" || !value) ||
+        (g.inactive !== undefined && typeof g.inactive !== "boolean") ||
+        (g.volume_uuid !== undefined && typeof g.volume_uuid !== "string"))) {
+    throw new Error("Invalid host permission intersection.");
+  }
+  return {
+    folders: w.folders.map(g => ({
+      path: g.path,
+      mode: g.mode,
+      dev: g.dev,
+      ino: g.ino,
+      ...(g.volume_uuid !== undefined ? { volumeUuid: g.volume_uuid } : {}),
+      ...(g.inactive !== undefined ? { inactive: g.inactive } : {}),
+      source: g.source,
+    })),
+    paused: Boolean(w.paused),
+    desktop: Boolean(w.desktop),
+    readOnly: Boolean(w.read_only),
+    fullControl: Boolean(w.full_control),
+    commitGate: w.commit_gate !== false,
+    physical: Boolean(w.physical),
+    liveStreaming: Boolean(w.live_streaming),
+    liveConsentVersion: w.live_consent_version ?? LIVE_CONSENT_VERSION,
+    blocked: w.blocked ? [...w.blocked] : [],
+    observer: { prompt: Boolean(obs.prompt), typed: Boolean(obs.typed), ghost: Boolean(obs.ghost), endpoint: obs.endpoint },
+  };
+}
+
 /** Retain only overlapping host authority when a confirmed change cannot be saved. */
 function restrictedHostPolicy(previous: Permissions, next: Permissions): Permissions {
-  const folders: StoredGrant[] = [];
-  for (const old of previous.folders) {
-    const match = next.folders.find(g => g.source === old.source && g.path === old.path && samePin(g, old));
-    if (match) folders.push({ ...old, inactive: old.inactive || match.inactive, mode: old.mode === "read" ? "read" : match.mode });
+  const result = fromWasmHostPermissions(wasmIntersectHostPermissions({
+    previous: toWasmHostPermissions(previous),
+    next: toWasmHostPermissions(next),
+    is_win32: process.platform === "win32",
+    case_insensitive_fs: process.platform === "darwin" || process.platform === "win32",
+  }));
+  if ([...(previous.blocked ?? []), ...(next.blocked ?? [])].some(app => !result.blocked?.includes(app))) {
+    throw new Error("Host policy lost blocked applications.");
   }
-  // A nested read-only scope also restricts its writable parent. Keep both sets of fences.
-  for (const g of [...previous.folders, ...next.folders]) {
-    if (!g.inactive && g.mode === "read" && folders.some(p => !p.inactive && p.mode === "write" && inside(p.path, g.path)) &&
-        !folders.some(p => !p.inactive && p.mode === "read" && p.path === g.path && samePin(p, g))) folders.push(g);
-  }
-  const old = previous.observer ?? noObserver(), after = next.observer ?? noObserver();
-  const readOnly = previous.readOnly || next.readOnly;
-  return { folders, paused: previous.paused || next.paused, desktop: previous.desktop && next.desktop,
-    readOnly,
-    fullControl: !readOnly && previous.fullControl !== false && next.fullControl !== false,
-    commitGate: previous.commitGate !== false || next.commitGate !== false,
-    physical: !readOnly && previous.physical && next.physical,
-    liveStreaming: !readOnly && previous.fullControl === true && next.fullControl === true &&
-      previous.liveStreaming === true && next.liveStreaming === true &&
-      previous.liveConsentVersion === LIVE_CONSENT_VERSION && next.liveConsentVersion === LIVE_CONSENT_VERSION,
+  return result;
+}
+
+/** Pure JS fail-closed restriction used only if the WASM policy kernel is unavailable during recovery. */
+function failClosedRestricted(previous: Permissions, next?: Permissions): Permissions {
+  const blocked = [...new Set([...(previous.blocked ?? []), ...(next?.blocked ?? [])])];
+  return {
+    ...empty(),
+    paused: true,
+    readOnly: true,
+    fullControl: false,
+    commitGate: true,
+    physical: false,
+    liveStreaming: false,
     liveConsentVersion: LIVE_CONSENT_VERSION,
-    blocked: [...new Set([...(previous.blocked ?? []), ...(next.blocked ?? [])])],
-    observer: { prompt: old.prompt && after.prompt, typed: old.typed && after.typed, ghost: old.ghost && after.ghost,
-      endpoint: old.endpoint === after.endpoint ? old.endpoint : "" } };
+    observer: noObserver(),
+    ...(blocked.length ? { blocked } : {}),
+  };
 }
 
 const empty = (): Permissions => ({ folders: [], desktop: false });
@@ -635,7 +700,12 @@ export class HostPermissions {
     if (tombstone.scope === "desktop") {
       return { ...loaded, paused: false, desktop: false, physical: false, liveStreaming: false, observer: noObserver() };
     }
-    return restrictedHostPolicy(loaded, tombstone.permissions!);
+    try {
+      return restrictedHostPolicy(loaded, tombstone.permissions!);
+    } catch {
+      // Fail closed if WASM is unavailable during startup tombstone recovery.
+      return failClosedRestricted(loaded, tombstone.permissions);
+    }
   }
   private writeMonotonicTombstone(scope: "desktop" | "all" | "restricted", restricted?: Permissions): void {
     const existing = this.readTombstone();
@@ -669,7 +739,11 @@ export class HostPermissions {
     if (existing.exists && existing.scope === "desktop") {
       merged = { ...merged, paused: false, desktop: false, physical: false, liveStreaming: false, observer: noObserver() };
     } else if (existing.exists && existing.scope === "restricted" && existing.permissions) {
-      merged = restrictedHostPolicy(existing.permissions, merged);
+      try {
+        merged = restrictedHostPolicy(existing.permissions, merged);
+      } catch {
+        merged = failClosedRestricted(existing.permissions, merged);
+      }
     }
     writeBrokerRecord(this.tombstoneFile, JSON.stringify({ scope: "restricted", permissions: merged, at: Date.now() }));
   }
@@ -757,10 +831,31 @@ export class HostPermissions {
     await this.restrictFolders(desired);
     return this.folderModes();
   }
+  private intersectOrRevoke(next: Permissions): Permissions {
+    try {
+      return restrictedHostPolicy(this.state, next);
+    } catch (error) {
+      // A failed intersection must never reactivate the pre-change grant.
+      this.state = failClosedRestricted(this.state, next);
+      this.revision++;
+      this.observerRevision++;
+      this.policySavePending = true;
+      try {
+        this.persist(this.state);
+      } catch (saveError) {
+        try {
+          this.writeMonotonicTombstone("restricted", this.state);
+        } catch (recordError) {
+          throw new AggregateError([error, saveError, recordError], "Host restrictions could not be recorded.");
+        }
+      }
+      throw error;
+    }
+  }
   private async restrictFolders(desired: StoredGrant[]) {
     // An unmatched nested read-only grant may be the only fence on a writable ancestor.
     // Use the same monotonic intersection as recovery from a failed host-policy write.
-    const { folders } = restrictedHostPolicy(this.state, { ...this.state, folders: desired });
+    const { folders } = this.intersectOrRevoke({ ...this.state, folders: desired });
     const unchanged = folders.length === this.state.folders.length && folders.every(g =>
       this.state.folders.some(old => old.source === g.source && old.path === g.path && old.mode === g.mode &&
         samePin(old, g) && old.inactive === g.inactive));
@@ -786,7 +881,7 @@ export class HostPermissions {
       this.revision++;
       await this.invalidate();
       const next = await update();
-      const restrictions = restrictedHostPolicy(this.state, next);
+      const restrictions = this.intersectOrRevoke(next);
       this.policySavePending = true;
       try {
         commitPermissionChange(this.state, next, restrictions, () => this.persist(next));

@@ -756,3 +756,23 @@ it("bounds and deduplicates async folder pinning and preserves TOCTOU revision c
   for (const resolve of releaseQueue.splice(0)) resolve();
   await assert.rejects(pendingCheck, /host permission change is in progress/i);
 });
+
+it("retains host revocation across a failed kernel intersection and restart", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "host-revoke-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let locked = false;
+  const open = () => new HostPermissions(dir, () => {}, async () => {}, async () => {},
+    data => locked ? null : testSignMac(data));
+  const host = open();
+  await host.setCapabilities({ enabled: true, blocked: ["fixture-old"] });
+  locked = true;
+  const decode = t.mock.method(TextDecoder.prototype, "decode", () => { throw new Error("fixture kernel failure"); });
+  await assert.rejects(host.setCapabilities({ enabled: false, blocked: ["fixture-new"] }), /fixture kernel failure/);
+  decode.mock.restore();
+  locked = false;
+  for (const current of [host, open()]) {
+    assert.equal(current.desktopEnabled, false);
+    assert.equal(current.desktopPolicy.readOnly, true);
+    assert.deepEqual(current.desktopPolicy.blocked, ["fixture-old", "fixture-new"]);
+  }
+});

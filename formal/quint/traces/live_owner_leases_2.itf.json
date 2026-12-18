@@ -1,0 +1,1122 @@
+{
+  "#meta": {
+    "format": "ITF",
+    "format-description": "https://apalache-mc.org/docs/adr/015adr-trace.html",
+    "source": "formal/quint/live_owner_leases.qnt",
+    "status": "ok"
+  },
+  "vars": [
+    "leases",
+    "now",
+    "nextId",
+    "authenticated",
+    "destroyedChannels",
+    "claimCounts",
+    "invalidHeartbeatExtended",
+    "lastAction"
+  ],
+  "states": [
+    {
+      "#meta": {
+        "index": 0
+      },
+      "authenticated": {
+        "#set": [
+          "b1",
+          "b2"
+        ]
+      },
+      "claimCounts": {
+        "#map": []
+      },
+      "destroyedChannels": {
+        "#set": []
+      },
+      "invalidHeartbeatExtended": false,
+      "lastAction": {
+        "allowCommits": false,
+        "allowDelegation": false,
+        "browser": "",
+        "channel": "",
+        "chat": "",
+        "consent": false,
+        "id": {
+          "#bigint": "0"
+        },
+        "op": "init",
+        "owner": "",
+        "reqShare": false
+      },
+      "leases": {
+        "#map": []
+      },
+      "nextId": {
+        "#bigint": "1"
+      },
+      "now": {
+        "#bigint": "0"
+      }
+    },
+    {
+      "#meta": {
+        "index": 1
+      },
+      "authenticated": {
+        "#set": [
+          "b1",
+          "b2"
+        ]
+      },
+      "claimCounts": {
+        "#map": []
+      },
+      "destroyedChannels": {
+        "#set": [
+          "ch2"
+        ]
+      },
+      "invalidHeartbeatExtended": false,
+      "lastAction": {
+        "allowCommits": false,
+        "allowDelegation": false,
+        "browser": "",
+        "channel": "ch2",
+        "chat": "",
+        "consent": false,
+        "id": {
+          "#bigint": "0"
+        },
+        "op": "destroyChannel",
+        "owner": "",
+        "reqShare": false
+      },
+      "leases": {
+        "#map": []
+      },
+      "nextId": {
+        "#bigint": "1"
+      },
+      "now": {
+        "#bigint": "0"
+      }
+    },
+    {
+      "#meta": {
+        "index": 2
+      },
+      "authenticated": {
+        "#set": [
+          "b1",
+          "b2"
+        ]
+      },
+      "claimCounts": {
+        "#map": []
+      },
+      "destroyedChannels": {
+        "#set": [
+          "ch2"
+        ]
+      },
+      "invalidHeartbeatExtended": false,
+      "lastAction": {
+        "allowCommits": true,
+        "allowDelegation": false,
+        "browser": "b2",
+        "channel": "ch1",
+        "chat": "c2",
+        "consent": false,
+        "id": {
+          "#bigint": "0"
+        },
+        "op": "requestLease",
+        "owner": "o2",
+        "reqShare": false
+      },
+      "leases": {
+        "#map": []
+      },
+      "nextId": {
+        "#bigint": "1"
+      },
+      "now": {
+        "#bigint": "0"
+      }
+    },
+    {
+      "#meta": {
+        "index": 3
+      },
+      "authenticated": {
+        "#set": [
+          "b1",
+          "b2"
+        ]
+      },
+      "claimCounts": {
+        "#map": []
+      },
+      "destroyedChannels": {
+        "#set": [
+          "ch2"
+        ]
+      },
+      "invalidHeartbeatExtended": false,
+      "lastAction": {
+        "allowCommits": false,
+        "allowDelegation": false,
+        "browser": "",
+        "channel": "",
+        "chat": "",
+        "consent": false,
+        "id": {
+          "#bigint": "0"
+        },
+        "op": "tickAndPrune",
+        "owner": "",
+        "reqShare": false
+      },
+      "leases": {
+        "#map": []
+      },
+      "nextId": {
+        "#bigint": "1"
+      },
+      "now": {
+        "#bigint": "4"
+      }
+    },
+    {
+      "#meta": {
+        "index": 4
+      },
+      "authenticated": {
+        "#set": [
+          "b1",
+          "b2"
+        ]
+      },
+      "claimCounts": {
+        "#map": []
+      },
+      "destroyedChannels": {
+        "#set": [
+          "ch2"
+        ]
+      },
+      "invalidHeartbeatExtended": false,
+      "lastAction": {
+        "allowCommits": false,
+        "allowDelegation": false,
+        "browser": "",
+        "channel": "ch2",
+        "chat": "",
+        "consent": false,
+        "id": {
+          "#bigint": "0"
+        },
+        "op": "destroyChannel",
+        "owner": "",
+        "reqShare": false
+      },
+      "leases": {
+        "#map": []
+      },
+      "nextId": {
+        "#bigint": "1"
+      },
+      "now": {
+        "#bigint": "4"
+      }
+    },
+    {
+      "#meta": {
+        "index": 5
+      },
+      "authenticated": {
+        "#set": [
+          "b1",
+          "b2"
+        ]
+      },
+      "claimCounts": {
+        "#map": []
+      },
+      "destroyedChannels": {
+        "#set": [
+          "ch2"
+        ]
+      },
+      "invalidHeartbeatExtended": false,
+      "lastAction": {
+        "allowCommits": false,
+        "allowDelegation": false,
+        "browser": "",
+        "channel": "",
+        "chat": "",
+        "consent": false,
+        "id": {
+          "#bigint": "0"
+        },
+        "op": "tickAndPrune",
+        "owner": "",
+        "reqShare": false
+      },
+      "leases": {
+        "#map": []
+      },
+      "nextId": {
+        "#bigint": "1"
+      },
+      "now": {
+        "#bigint": "8"
+      }
+    },
+    {
+      "#meta": {
+        "index": 6
+      },
+      "authenticated": {
+        "#set": [
+          "b1"
+        ]
+      },
+      "claimCounts": {
+        "#map": []
+      },
+      "destroyedChannels": {
+        "#set": [
+          "ch2"
+        ]
+      },
+      "invalidHeartbeatExtended": false,
+      "lastAction": {
+        "allowCommits": false,
+        "allowDelegation": false,
+        "browser": "b2",
+        "channel": "",
+        "chat": "",
+        "consent": false,
+        "id": {
+          "#bigint": "0"
+        },
+        "op": "deauthBrowser",
+        "owner": "",
+        "reqShare": false
+      },
+      "leases": {
+        "#map": []
+      },
+      "nextId": {
+        "#bigint": "1"
+      },
+      "now": {
+        "#bigint": "8"
+      }
+    },
+    {
+      "#meta": {
+        "index": 7
+      },
+      "authenticated": {
+        "#set": [
+          "b1"
+        ]
+      },
+      "claimCounts": {
+        "#map": []
+      },
+      "destroyedChannels": {
+        "#set": [
+          "ch2"
+        ]
+      },
+      "invalidHeartbeatExtended": false,
+      "lastAction": {
+        "allowCommits": false,
+        "allowDelegation": false,
+        "browser": "",
+        "channel": "",
+        "chat": "",
+        "consent": false,
+        "id": {
+          "#bigint": "0"
+        },
+        "op": "tickAndPrune",
+        "owner": "",
+        "reqShare": false
+      },
+      "leases": {
+        "#map": []
+      },
+      "nextId": {
+        "#bigint": "1"
+      },
+      "now": {
+        "#bigint": "12"
+      }
+    },
+    {
+      "#meta": {
+        "index": 8
+      },
+      "authenticated": {
+        "#set": [
+          "b1"
+        ]
+      },
+      "claimCounts": {
+        "#map": []
+      },
+      "destroyedChannels": {
+        "#set": [
+          "ch2"
+        ]
+      },
+      "invalidHeartbeatExtended": false,
+      "lastAction": {
+        "allowCommits": false,
+        "allowDelegation": false,
+        "browser": "b2",
+        "channel": "",
+        "chat": "",
+        "consent": false,
+        "id": {
+          "#bigint": "0"
+        },
+        "op": "deauthBrowser",
+        "owner": "",
+        "reqShare": false
+      },
+      "leases": {
+        "#map": []
+      },
+      "nextId": {
+        "#bigint": "1"
+      },
+      "now": {
+        "#bigint": "12"
+      }
+    },
+    {
+      "#meta": {
+        "index": 9
+      },
+      "authenticated": {
+        "#set": []
+      },
+      "claimCounts": {
+        "#map": []
+      },
+      "destroyedChannels": {
+        "#set": [
+          "ch2"
+        ]
+      },
+      "invalidHeartbeatExtended": false,
+      "lastAction": {
+        "allowCommits": false,
+        "allowDelegation": false,
+        "browser": "b1",
+        "channel": "",
+        "chat": "",
+        "consent": false,
+        "id": {
+          "#bigint": "0"
+        },
+        "op": "deauthBrowser",
+        "owner": "",
+        "reqShare": false
+      },
+      "leases": {
+        "#map": []
+      },
+      "nextId": {
+        "#bigint": "1"
+      },
+      "now": {
+        "#bigint": "12"
+      }
+    },
+    {
+      "#meta": {
+        "index": 10
+      },
+      "authenticated": {
+        "#set": []
+      },
+      "claimCounts": {
+        "#map": []
+      },
+      "destroyedChannels": {
+        "#set": [
+          "ch2"
+        ]
+      },
+      "invalidHeartbeatExtended": false,
+      "lastAction": {
+        "allowCommits": false,
+        "allowDelegation": false,
+        "browser": "b1",
+        "channel": "",
+        "chat": "",
+        "consent": false,
+        "id": {
+          "#bigint": "0"
+        },
+        "op": "revokeBrowser",
+        "owner": "",
+        "reqShare": false
+      },
+      "leases": {
+        "#map": []
+      },
+      "nextId": {
+        "#bigint": "1"
+      },
+      "now": {
+        "#bigint": "12"
+      }
+    },
+    {
+      "#meta": {
+        "index": 11
+      },
+      "authenticated": {
+        "#set": []
+      },
+      "claimCounts": {
+        "#map": []
+      },
+      "destroyedChannels": {
+        "#set": [
+          "ch2"
+        ]
+      },
+      "invalidHeartbeatExtended": false,
+      "lastAction": {
+        "allowCommits": false,
+        "allowDelegation": false,
+        "browser": "b2",
+        "channel": "",
+        "chat": "",
+        "consent": false,
+        "id": {
+          "#bigint": "0"
+        },
+        "op": "deauthBrowser",
+        "owner": "",
+        "reqShare": false
+      },
+      "leases": {
+        "#map": []
+      },
+      "nextId": {
+        "#bigint": "1"
+      },
+      "now": {
+        "#bigint": "12"
+      }
+    },
+    {
+      "#meta": {
+        "index": 12
+      },
+      "authenticated": {
+        "#set": []
+      },
+      "claimCounts": {
+        "#map": []
+      },
+      "destroyedChannels": {
+        "#set": [
+          "ch2"
+        ]
+      },
+      "invalidHeartbeatExtended": false,
+      "lastAction": {
+        "allowCommits": false,
+        "allowDelegation": false,
+        "browser": "b1",
+        "channel": "",
+        "chat": "",
+        "consent": false,
+        "id": {
+          "#bigint": "0"
+        },
+        "op": "deauthBrowser",
+        "owner": "",
+        "reqShare": false
+      },
+      "leases": {
+        "#map": []
+      },
+      "nextId": {
+        "#bigint": "1"
+      },
+      "now": {
+        "#bigint": "12"
+      }
+    },
+    {
+      "#meta": {
+        "index": 13
+      },
+      "authenticated": {
+        "#set": []
+      },
+      "claimCounts": {
+        "#map": []
+      },
+      "destroyedChannels": {
+        "#set": [
+          "ch2"
+        ]
+      },
+      "invalidHeartbeatExtended": false,
+      "lastAction": {
+        "allowCommits": false,
+        "allowDelegation": false,
+        "browser": "",
+        "channel": "ch2",
+        "chat": "",
+        "consent": false,
+        "id": {
+          "#bigint": "0"
+        },
+        "op": "destroyChannel",
+        "owner": "",
+        "reqShare": false
+      },
+      "leases": {
+        "#map": []
+      },
+      "nextId": {
+        "#bigint": "1"
+      },
+      "now": {
+        "#bigint": "12"
+      }
+    },
+    {
+      "#meta": {
+        "index": 14
+      },
+      "authenticated": {
+        "#set": []
+      },
+      "claimCounts": {
+        "#map": []
+      },
+      "destroyedChannels": {
+        "#set": [
+          "ch2"
+        ]
+      },
+      "invalidHeartbeatExtended": false,
+      "lastAction": {
+        "allowCommits": false,
+        "allowDelegation": false,
+        "browser": "b2",
+        "channel": "",
+        "chat": "",
+        "consent": false,
+        "id": {
+          "#bigint": "0"
+        },
+        "op": "deauthBrowser",
+        "owner": "",
+        "reqShare": false
+      },
+      "leases": {
+        "#map": []
+      },
+      "nextId": {
+        "#bigint": "1"
+      },
+      "now": {
+        "#bigint": "12"
+      }
+    },
+    {
+      "#meta": {
+        "index": 15
+      },
+      "authenticated": {
+        "#set": []
+      },
+      "claimCounts": {
+        "#map": []
+      },
+      "destroyedChannels": {
+        "#set": [
+          "ch1",
+          "ch2"
+        ]
+      },
+      "invalidHeartbeatExtended": false,
+      "lastAction": {
+        "allowCommits": false,
+        "allowDelegation": false,
+        "browser": "",
+        "channel": "ch1",
+        "chat": "",
+        "consent": false,
+        "id": {
+          "#bigint": "0"
+        },
+        "op": "destroyChannel",
+        "owner": "",
+        "reqShare": false
+      },
+      "leases": {
+        "#map": []
+      },
+      "nextId": {
+        "#bigint": "1"
+      },
+      "now": {
+        "#bigint": "12"
+      }
+    },
+    {
+      "#meta": {
+        "index": 16
+      },
+      "authenticated": {
+        "#set": []
+      },
+      "claimCounts": {
+        "#map": []
+      },
+      "destroyedChannels": {
+        "#set": [
+          "ch1",
+          "ch2"
+        ]
+      },
+      "invalidHeartbeatExtended": false,
+      "lastAction": {
+        "allowCommits": false,
+        "allowDelegation": false,
+        "browser": "b1",
+        "channel": "",
+        "chat": "",
+        "consent": false,
+        "id": {
+          "#bigint": "0"
+        },
+        "op": "deauthBrowser",
+        "owner": "",
+        "reqShare": false
+      },
+      "leases": {
+        "#map": []
+      },
+      "nextId": {
+        "#bigint": "1"
+      },
+      "now": {
+        "#bigint": "12"
+      }
+    },
+    {
+      "#meta": {
+        "index": 17
+      },
+      "authenticated": {
+        "#set": []
+      },
+      "claimCounts": {
+        "#map": []
+      },
+      "destroyedChannels": {
+        "#set": [
+          "ch1",
+          "ch2"
+        ]
+      },
+      "invalidHeartbeatExtended": false,
+      "lastAction": {
+        "allowCommits": false,
+        "allowDelegation": false,
+        "browser": "b1",
+        "channel": "",
+        "chat": "",
+        "consent": false,
+        "id": {
+          "#bigint": "0"
+        },
+        "op": "deauthBrowser",
+        "owner": "",
+        "reqShare": false
+      },
+      "leases": {
+        "#map": []
+      },
+      "nextId": {
+        "#bigint": "1"
+      },
+      "now": {
+        "#bigint": "12"
+      }
+    },
+    {
+      "#meta": {
+        "index": 18
+      },
+      "authenticated": {
+        "#set": []
+      },
+      "claimCounts": {
+        "#map": []
+      },
+      "destroyedChannels": {
+        "#set": [
+          "ch1",
+          "ch2"
+        ]
+      },
+      "invalidHeartbeatExtended": false,
+      "lastAction": {
+        "allowCommits": false,
+        "allowDelegation": false,
+        "browser": "",
+        "channel": "",
+        "chat": "",
+        "consent": false,
+        "id": {
+          "#bigint": "0"
+        },
+        "op": "tickAndPrune",
+        "owner": "",
+        "reqShare": false
+      },
+      "leases": {
+        "#map": []
+      },
+      "nextId": {
+        "#bigint": "1"
+      },
+      "now": {
+        "#bigint": "16"
+      }
+    },
+    {
+      "#meta": {
+        "index": 19
+      },
+      "authenticated": {
+        "#set": []
+      },
+      "claimCounts": {
+        "#map": []
+      },
+      "destroyedChannels": {
+        "#set": [
+          "ch1",
+          "ch2"
+        ]
+      },
+      "invalidHeartbeatExtended": false,
+      "lastAction": {
+        "allowCommits": false,
+        "allowDelegation": false,
+        "browser": "",
+        "channel": "ch1",
+        "chat": "",
+        "consent": false,
+        "id": {
+          "#bigint": "0"
+        },
+        "op": "destroyChannel",
+        "owner": "",
+        "reqShare": false
+      },
+      "leases": {
+        "#map": []
+      },
+      "nextId": {
+        "#bigint": "1"
+      },
+      "now": {
+        "#bigint": "16"
+      }
+    },
+    {
+      "#meta": {
+        "index": 20
+      },
+      "authenticated": {
+        "#set": []
+      },
+      "claimCounts": {
+        "#map": []
+      },
+      "destroyedChannels": {
+        "#set": [
+          "ch1",
+          "ch2"
+        ]
+      },
+      "invalidHeartbeatExtended": false,
+      "lastAction": {
+        "allowCommits": false,
+        "allowDelegation": false,
+        "browser": "",
+        "channel": "",
+        "chat": "",
+        "consent": false,
+        "id": {
+          "#bigint": "0"
+        },
+        "op": "tickAndPrune",
+        "owner": "",
+        "reqShare": false
+      },
+      "leases": {
+        "#map": []
+      },
+      "nextId": {
+        "#bigint": "1"
+      },
+      "now": {
+        "#bigint": "20"
+      }
+    },
+    {
+      "#meta": {
+        "index": 21
+      },
+      "authenticated": {
+        "#set": []
+      },
+      "claimCounts": {
+        "#map": []
+      },
+      "destroyedChannels": {
+        "#set": [
+          "ch1",
+          "ch2"
+        ]
+      },
+      "invalidHeartbeatExtended": false,
+      "lastAction": {
+        "allowCommits": false,
+        "allowDelegation": false,
+        "browser": "",
+        "channel": "ch2",
+        "chat": "",
+        "consent": false,
+        "id": {
+          "#bigint": "0"
+        },
+        "op": "destroyChannel",
+        "owner": "",
+        "reqShare": false
+      },
+      "leases": {
+        "#map": []
+      },
+      "nextId": {
+        "#bigint": "1"
+      },
+      "now": {
+        "#bigint": "20"
+      }
+    },
+    {
+      "#meta": {
+        "index": 22
+      },
+      "authenticated": {
+        "#set": []
+      },
+      "claimCounts": {
+        "#map": []
+      },
+      "destroyedChannels": {
+        "#set": [
+          "ch1",
+          "ch2"
+        ]
+      },
+      "invalidHeartbeatExtended": false,
+      "lastAction": {
+        "allowCommits": false,
+        "allowDelegation": false,
+        "browser": "b2",
+        "channel": "",
+        "chat": "",
+        "consent": false,
+        "id": {
+          "#bigint": "0"
+        },
+        "op": "revokeBrowser",
+        "owner": "",
+        "reqShare": false
+      },
+      "leases": {
+        "#map": []
+      },
+      "nextId": {
+        "#bigint": "1"
+      },
+      "now": {
+        "#bigint": "20"
+      }
+    },
+    {
+      "#meta": {
+        "index": 23
+      },
+      "authenticated": {
+        "#set": []
+      },
+      "claimCounts": {
+        "#map": []
+      },
+      "destroyedChannels": {
+        "#set": [
+          "ch1",
+          "ch2"
+        ]
+      },
+      "invalidHeartbeatExtended": false,
+      "lastAction": {
+        "allowCommits": false,
+        "allowDelegation": false,
+        "browser": "b1",
+        "channel": "",
+        "chat": "",
+        "consent": false,
+        "id": {
+          "#bigint": "0"
+        },
+        "op": "deauthBrowser",
+        "owner": "",
+        "reqShare": false
+      },
+      "leases": {
+        "#map": []
+      },
+      "nextId": {
+        "#bigint": "1"
+      },
+      "now": {
+        "#bigint": "20"
+      }
+    },
+    {
+      "#meta": {
+        "index": 24
+      },
+      "authenticated": {
+        "#set": []
+      },
+      "claimCounts": {
+        "#map": []
+      },
+      "destroyedChannels": {
+        "#set": [
+          "ch1",
+          "ch2"
+        ]
+      },
+      "invalidHeartbeatExtended": false,
+      "lastAction": {
+        "allowCommits": false,
+        "allowDelegation": false,
+        "browser": "",
+        "channel": "ch2",
+        "chat": "",
+        "consent": false,
+        "id": {
+          "#bigint": "0"
+        },
+        "op": "destroyChannel",
+        "owner": "",
+        "reqShare": false
+      },
+      "leases": {
+        "#map": []
+      },
+      "nextId": {
+        "#bigint": "1"
+      },
+      "now": {
+        "#bigint": "20"
+      }
+    },
+    {
+      "#meta": {
+        "index": 25
+      },
+      "authenticated": {
+        "#set": []
+      },
+      "claimCounts": {
+        "#map": [
+          [
+            {
+              "#bigint": "1"
+            },
+            {
+              "#bigint": "0"
+            }
+          ]
+        ]
+      },
+      "destroyedChannels": {
+        "#set": [
+          "ch1",
+          "ch2"
+        ]
+      },
+      "invalidHeartbeatExtended": false,
+      "lastAction": {
+        "allowCommits": false,
+        "allowDelegation": false,
+        "browser": "b2",
+        "channel": "ch1",
+        "chat": "c2",
+        "consent": true,
+        "id": {
+          "#bigint": "1"
+        },
+        "op": "requestLease",
+        "owner": "o2",
+        "reqShare": false
+      },
+      "leases": {
+        "#map": [
+          [
+            {
+              "#bigint": "1"
+            },
+            {
+              "aborted": false,
+              "allowCommits": false,
+              "allowDelegation": false,
+              "browserId": "b2",
+              "channelId": "ch1",
+              "chatId": "c2",
+              "claimed": false,
+              "expiresAt": {
+                "#bigint": "30"
+              },
+              "ownerId": "o2",
+              "shareResults": false
+            }
+          ]
+        ]
+      },
+      "nextId": {
+        "#bigint": "2"
+      },
+      "now": {
+        "#bigint": "20"
+      }
+    }
+  ]
+}

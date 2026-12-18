@@ -81,3 +81,23 @@ export function wasmIsAutoRunOrScript(target, isWin32) {
 export function wasmDecideHostWrite(input) {
   return callJson("decide_host_write_wasm", input);
 }
+
+export function wasmClassifyActionName(input) {
+  return callJson("classify_action_name_wasm", input);
+}
+
+export function wasmIsLastingAction(input) {
+  return callIntWithBytes("is_lasting_action_wasm", encoder.encode(JSON.stringify(input)));
+}
+
+export function wasmEvaluateBuiltinConnector(input) {
+  return callJson("evaluate_builtin_connector_wasm", input);
+}
+
+export function wasmEvaluateOtherApp(input) {
+  return callJson("evaluate_other_app_wasm", input);
+}
+
+export function wasmIntersectHostPermissions(input) {
+  return callJson("intersect_host_permissions_wasm", input);
+}

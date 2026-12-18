@@ -71,8 +71,14 @@ git ls-files --error-unmatch server/boot.mjs server/start.ts server/index.ts \
   server/security/permission-change.ts server/security/permission-revision.ts server/security/sealed-binary.ts \
   server/security/policy-kernel.mjs server/security/policy-kernel.d.mts \
   server/security/policy-kernel.wasm server/security/policy-kernel.sha256 \
+  shared/connector-policy-tables.mjs shared/connector-policy-tables.d.mts \
   scripts/build-policy-kernel.mjs scripts/generate-policy-rules.mjs scripts/check-formal.mjs \
-  rust/Cargo.lock rust/Cargo.toml rust/policy-kernel/Cargo.toml rust/policy-kernel/src/host_rules.generated.rs \
+  rust/Cargo.lock rust/Cargo.toml rust/policy-kernel/Cargo.toml \
+  rust/policy-kernel/src/host_rules.generated.rs rust/policy-kernel/src/connector_rules.generated.rs \
+  tests/helpers/quint-itf.ts tests/helpers/quint-replay-drivers.ts tests/quint-trace-replay.test.ts \
+  tests/policy-kernel-verdicts-differential.test.ts \
+  formal/quint/traces/permission_commit_0.itf.json formal/quint/traces/vault_removal_journal_0.itf.json \
+  formal/quint/traces/account_recovery_0.itf.json formal/quint/traces/live_owner_leases_0.itf.json \
   server/security/text-scan.ts \
   server/store/permission-commit.ts server/voice/g2p-shared.mjs server/voice/g2p-shared.d.mts \
   shared/review-json.ts shared/sensitive-changes.ts shared/voice-speech.ts \
