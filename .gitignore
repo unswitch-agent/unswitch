@@ -11,6 +11,8 @@ out/
 .vite/
 .cache/
 coverage/
+rust/target/
+target/
 *.tsbuildinfo
 
 # Unswitch user data, state, vaults, local indexes, audio & ML models

@@ -44,6 +44,7 @@
     "check:pii": "node scripts/pii-guard.mjs --repo",
     "check:unused": "knip --no-progress",
     "check": "npm run lint && npm run check:arch && npm run check:installers && npm run check-locales && npm run typecheck && npm run typecheck:strict-core && npm run check:unused",
+    "check:formal": "node scripts/check-formal.mjs",
     "prepare": "node scripts/install-git-hooks.mjs",
     "test": "tsx --no-cache --import ./tests/setup-env.mjs --test tests/*.test.ts tests/*.test.mjs",
     "reset-data": "tsx --no-cache scripts/reset-data.ts",
@@ -54,6 +55,9 @@
     "prefetch-voice-models": "node scripts/prefetch-voice-models.mjs",
     "new-skill": "tsx --no-cache scripts/new-skill.ts",
     "build:reviewer": "cmake -S server/disclosure -B server/disclosure/build/cmake -DCMAKE_BUILD_TYPE=Release && cmake --build server/disclosure/build/cmake --config Release --target disclosure-reviewer --parallel 4 && cmake --install server/disclosure/build/cmake --prefix server/disclosure/build --component reviewer --config Release",
+    "build:policy-kernel": "node scripts/build-policy-kernel.mjs",
+    "check:policy-kernel": "cargo test --manifest-path rust/Cargo.toml --offline && node scripts/build-policy-kernel.mjs --check",
+    "verify:policy-kernel": "cargo kani --manifest-path rust/Cargo.toml -p unswitch-policy",
     "build:local-llm": "cmake -S server/local-llm -B server/local-llm/build/cmake -DCMAKE_BUILD_TYPE=Release && cmake --build server/local-llm/build/cmake --config Release --target llama-server --parallel 4 && cmake --install server/local-llm/build/cmake --prefix server/local-llm/build --component local-llm --config Release",
     "build:guest": "node packaging/guest/build.mjs",
     "build:browser-guest": "node packaging/browser-guest/build.mjs"

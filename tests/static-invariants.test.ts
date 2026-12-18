@@ -804,6 +804,44 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
     );
   });
 
+  it("checks embedded WASM home paths in the working tree, staged bytes and intermediate commits", (t) => {
+    for (const prefix of ["/Users/", "/home/", "D:\\Users\\"]) {
+      const embedded = "x" + prefix + "7fixturebuilder" + prefix.slice(-1) + "lib.rs\0";
+      assert.equal(scanTextForPii(embedded, "kernel.wasm").length, 1);
+    }
+    const dir = setupFixtureRepo({}, { gitInit: true });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir });
+    const script = path.resolve("scripts/pii-guard.mjs");
+    const check = (leaked: boolean, ...args: string[]) => {
+      const result = spawnSync(process.execPath, [script, ...args], { cwd: dir, encoding: "utf8" });
+      assert.equal(result.status, leaked ? 1 : 0, `${args.join(" ")}: ${result.stderr}`);
+      if (leaked) {
+        assert.match(result.stderr, /no-pii-in-repo.*kernel\.wasm/);
+        assert.ok(!(result.stdout + result.stderr).includes("fixturebuilder"));
+      }
+    };
+    const writeWasm = (source: string) => {
+      // WASM header followed by an unnamed custom section containing an ASCII source path.
+      const header = Buffer.from("\0asm\x01\0\0\0");
+      const section = Buffer.from([0, source.length + 1, 0]);
+      fs.writeFileSync(path.join(dir, "kernel.wasm"), Buffer.concat([header, section, Buffer.from(source)]));
+    };
+
+    writeWasm("/Users/" + "fixturebuilder/.cargo/registry/lib.rs");
+    git("add", "kernel.wasm");
+    check(true, "--repo");
+    writeWasm("/cargo/registry/lib.rs");
+    check(true, "--staged"); // The index still contains the original bytes.
+    git("commit", "-q", "-m", "Add binary fixture");
+    git("add", "kernel.wasm");
+    check(false, "--staged");
+    git("commit", "-q", "-m", "Remap build paths");
+    check(false, "--repo");
+    check(false, "--range", "HEAD~1..HEAD");
+    check(true, "--range", "HEAD~2..HEAD");
+  });
+
   it("catches intermediate PR commit PII, commit-message leaks, fallback secrets, and non-noreply author emails", (t) => {
     // 1. Unit checks on diff, commit message, secret fallback, and path guards.
     const fakeKey = "sk-" + "proj-" + "Xy9Kp2Mn4Qr7St1Uv8Wx3Yz5";
