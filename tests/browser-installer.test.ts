@@ -68,7 +68,7 @@ function makeFixtureBundleArchive(): { archive: Buffer; sha256: string; size: nu
     },
   });
   const release = JSON.stringify({
-    version: 9,
+    version: 10,
     platform: process.platform,
     arch: process.arch,
     chromiumVersion: "145.0.7632.116-r0",

@@ -69,6 +69,7 @@ examples:
   - How do I upload photos or save a website login in Hosted Browser?
   - What happens if I switch to Gemini Helium when Hosted Browser starts?
   - Why does Hosted Browser ask about a private link after I allowed the site?
+  - Why is a page still connecting after I allowed site resources?
   - How do I stay signed in or clear cookies and site data?
   - How can I fill out a form without approving every text field?
   - How do I allow routine browser actions for one session or save them for a site?
@@ -180,8 +181,10 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
   - To reuse permission on one site across chats, choose the option to always allow routine actions on the card for a click, drag or form submission. You can also switch on **Routine actions** for the current site in the live panel. This covers ordinary typing and routine form submissions. Standalone Enter and shortcuts act on the focused control, so you can approve them once or for the session. Check the displayed site carefully. A subdomain or a switch between HTTP and HTTPS needs its own approval.
   - To let this page load content from other sites across chats, select the resource option on the opening card and check **Always allow site resources**. You can also choose it under **Session permissions** or when reviewing blocked sites. Other sites may receive data. This does not approve opening them directly.
   - **Stop** ends session permissions. Remove a saved choice under **Settings → Browser → Site permissions**. Permission to open the site and permission for that site to load third-party content are separate.
-- **A Hosted Browser page is blank, looks unstyled or shows several errors before sign-in**
-  - Choose **Allow site resources for session** to allow the current site’s dependencies together. Reload to retry blocked requests.
+- **A Hosted Browser page is still connecting, blank or missing styles before sign-in**
+  - Check **Session permissions** for the current site. If scripts or other page requests are blocked, **Allow site resources for session** lets the site load them together. If **Resources allowed** is already shown, you don’t need to grant it again.
+  - Allowing resources covers future requests. On a page that’s safe to reopen, use **Reload page** to retry earlier requests, including on routes after `#`. With a one-time link, check whether the action went through before trying again.
+  - If **Opening another site needs approval** appears, expand **Review blocked sites** and check the destination. Only choose **Allow for session** if you trust that exact site. A loading message alone doesn’t mean a site was blocked.
   - Under **Take control**, blocked scripts and styles appear above the page. **Allow & reload** grants the listed site access for this session and reopens the page. Check the domain first. Unsaved entries may be lost.
   - Open **Review blocked sites** to see which origins requested stylesheets, scripts, fonts or images. Choose **Allow for session** or **Always allow** for an origin you trust. **Always allow & reload** also retries the page. Web Policies and connector blocks still apply.
   - Choose **Reload page** (or **Take control & reload**) before entering information. This reopens the current address without resubmitting a form. Unsaved entries may be lost.

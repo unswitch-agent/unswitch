@@ -198,6 +198,16 @@ async function boot() {
 
   // Attribute dependencies to the main page through the private control pipe.
   // No proxy header, page-provided Referer or DOM value can grant site access.
+  const resourceIds = new WeakMap();
+  let nextResourceId = 1;
+  const endResource = request => {
+    const requestId = resourceIds.get(request);
+    if (requestId === undefined) return;
+    resourceIds.delete(request);
+    send({ op: "page_resource_end", requestId });
+  };
+  page.on("requestfinished", endResource);
+  page.on("requestfailed", endResource);
   page.on("request", request => {
     try {
       const frame = request.frame();
@@ -216,7 +226,9 @@ async function boot() {
       // A CORS preflight uses the requesting frame's origin, which can differ
       // from the top-level site whose resource permission is being checked.
       const source = /^https?:/.test(frame.url()) ? new URL(frame.url()).origin : undefined;
-      send({ op: "page_resource", parent, source, url: url.href, method: request.method() });
+      const requestId = nextResourceId++;
+      resourceIds.set(request, requestId);
+      send({ op: "page_resource", requestId, parent, source, url: url.href, method: request.method() });
     } catch {
       // Browser background requests without a frame never inherit a page grant.
     }
@@ -316,18 +328,20 @@ function documentStatus(initialResponse) {
 
 async function settleNavigation(initialUrl, deadline) {
   const remaining = ms => Math.max(1, Math.min(ms, deadline - Date.now()));
-  await page.waitForLoadState("load", { timeout: remaining(2_500) }).catch(() => {});
-  const needsRedirectWait = await page.evaluate(() => {
-    if (document.querySelector('meta[http-equiv="refresh" i]')) return true;
-    const text = (document.body?.innerText || "").slice(0, 800);
-    return /verifying (?:your )?browser|forwarded automatically|redirecting|please wait while we verify/i.test(text);
-  }).catch(() => false);
   const beforeUrl = page.url() || initialUrl;
-  // Detect a redirect separately from waiting for its page. A slow stylesheet
-  // or a redirect during the probe must not leave us reporting "Loading".
+  await page.waitForLoadState("load", { timeout: remaining(2_500) }).catch(() => {});
+  // Give a deferred redirect or an app's loading screen a chance to appear.
   await page.waitForURL(u => u.href !== beforeUrl, {
-    timeout: remaining(needsRedirectWait ? 4_500 : 250), waitUntil: "commit",
+    timeout: remaining(250), waitUntil: "commit",
   }).catch(() => {});
+  // Some invitation pages redeem a link asynchronously and replace the
+  // message in place. Others change the URL before the form is ready.
+  // Observe both without re-opening the link or waiting on unrelated traffic.
+  await page.waitForFunction(() => {
+    if (document.readyState === "loading" || document.querySelector('meta[http-equiv="refresh" i]')) return false;
+    const text = (document.body?.innerText || "").slice(0, 800).trim();
+    return !/verifying (?:your )?browser|forwarded automatically|redirecting|please wait while we verify|\bconnecting\s+you\s+now\b|^(?:connecting|loading)[.…\s]*$/i.test(text);
+  }, undefined, { polling: 100, timeout: remaining(6_000) }).then(handle => handle.dispose()).catch(() => {});
   if (page.url() !== beforeUrl || page.url() !== initialUrl) {
     await page.waitForLoadState("load", { timeout: remaining(5_000) }).catch(() => {});
   }
@@ -354,6 +368,26 @@ async function emitFreshFrame(required = false) {
   }
 }
 
+// Chromium treats goto(currentURL + fragment) as an in-page jump, even
+// when the fragment is unchanged. Replace this history entry twice so the
+// site sees a fresh GET with the original route from the first script.
+// Native reload could resend a POST. Never give the site the target URL
+// as script input, or leave an intermediate blank page in Back history.
+async function reopenFragment(url, deadline) {
+  let response;
+  for (const target of ["about:blank", url]) {
+    [response] = await Promise.all([
+      page.waitForNavigation({ waitUntil: "domcontentloaded", timeout: Math.max(1, deadline - Date.now()) }),
+      page.evaluate(next => {
+        if (next !== "about:blank" && location.href !== "about:blank") throw new Error("The page changed before reload.");
+        location.replace(next);
+      }, target),
+    ]);
+    if (target === "about:blank" && page.url() !== target) throw new Error("The page changed before reload.");
+  }
+  return response;
+}
+
 async function handleCommand(cmd) {
   if (!page || !cdp) throw new Error("Browser not ready.");
   const op = cmd.op;
@@ -378,7 +412,10 @@ async function handleCommand(cmd) {
     }
     clearPicker();
     docEpoch++;
-    const response = await page.goto(rawUrl, { waitUntil: "domcontentloaded", timeout: 25_000 });
+    if (cmd.reload && page.url() !== rawUrl) throw new Error("The page changed before reload.");
+    const response = cmd.reload && rawUrl.includes("#")
+      ? await reopenFragment(rawUrl, Date.now() + 25_000)
+      : await page.goto(rawUrl, { waitUntil: "domcontentloaded", timeout: 25_000 });
     await settleNavigation(rawUrl, deadline);
     clearPicker();
     docEpoch++;

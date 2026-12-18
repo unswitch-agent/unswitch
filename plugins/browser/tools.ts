@@ -30,7 +30,35 @@ function hostLabel(rawUrl: string): string {
   try { return new URL(rawUrl).hostname.replace(/^www\./, ""); } catch { return "web page"; }
 }
 
-function navigationFailure(status: unknown, url: string, blockedNote = "") {
+// Use only the broker's state for this result. A previous page's blocked
+// requests or another approved site's resource permission can be misleading.
+function permissionNote(snap: BrowserSessionSnapshot, current: BrowserSessionSnapshot | null | undefined, result: Record<string, unknown>) {
+  if (current?.scopeId !== snap.scopeId || current.chatId !== snap.chatId ||
+      current.docEpoch !== result.docEpoch || current.currentUrl !== result.url) return "";
+  const origin = httpTarget(current.currentUrl)?.origin;
+  const blocked = current.blockedOrigins ?? [];
+  const lines: string[] = [];
+  if (origin && current.approvedOrigins.includes(origin)) {
+    if (current.resourceOrigins?.includes(origin)) lines.push(`Site resources already allowed for ${origin}.`);
+    else if (blocked.some(row => !row.hardDenied && !row.navigation && row.resourceParent === origin)) {
+      lines.push(`Site resources are off for ${origin}.`);
+    }
+  }
+  if (blocked.length) {
+    // A blocked destination can otherwise disappear behind fonts or images.
+    const first = blocked.toSorted((a, b) => Number(!!b.navigation) - Number(!!a.navigation)).slice(0, 6);
+    lines.push(`Blocked sites (${blocked.length}):`);
+    for (const row of first) {
+      const kind = row.hardDenied ? "denied by Web Policy"
+        : row.navigation ? "page destination needs separate approval"
+        : row.resourceParent && row.resourceParent === origin ? "page resource" : "unapproved request";
+      lines.push(`${row.origin} [${kind}]`);
+    }
+  } else if (lines.length) lines.push("No blocked sites reported.");
+  return lines.length ? "\n" + lines.join("\n") : "";
+}
+
+function navigationFailure(status: unknown, url: string, permissions: string) {
   if (typeof status !== "number" || !Number.isInteger(status) || status < 400 || status > 599) return;
   // A redirect may have consumed a signed invitation before the connection
   // failed. Keep the URL, query tokens and page title out of the failure.
@@ -40,7 +68,7 @@ function navigationFailure(status: unknown, url: string, blockedNote = "") {
     : "Use browser_snapshot to inspect the page before taking further action.";
   return {
     isError: true, summary,
-    text: `${guidance}\n${wrapUntrusted("web-page", summary + (status === 403 ? blockedNote : ""))}`,
+    text: `${guidance}\n${wrapUntrusted("web-page", summary + (status === 403 ? permissions : ""))}`,
   };
 }
 
@@ -66,6 +94,7 @@ async function syncSnapshot(ctx: ToolContext, scopeId: string, signal?: AbortSig
   const current = await getBrokerClient().call<BrowserSessionSnapshot | null>("browser.current", { chatId: ctx.chatId }, { signal }).catch(() => null);
   if (current?.scopeId === scopeId && browserBridge.getSnapshotForChat(ctx.chatId)?.scopeId === scopeId) {
     browserBridge.updateSnapshot(current);
+    return current;
   }
 }
 
@@ -116,7 +145,7 @@ function snapshotOptions(args: Record<string, unknown>) {
   };
 }
 
-function formatSnapshotForModel(result: Record<string, unknown>, includeLayout = false): string {
+function formatSnapshotForModel(result: Record<string, unknown>, permissions: string, includeLayout = false): string {
   const url = String(result.url ?? "");
   const title = String(result.title ?? "");
   const elements = Array.isArray(result.elements) ? (result.elements as BrowserElementRef[]) : [];
@@ -125,7 +154,7 @@ function formatSnapshotForModel(result: Record<string, unknown>, includeLayout =
     ? (result.viewport as { width?: number; height?: number }) : undefined;
   const lines = [
     ...(result.dialogText ? ["Dialog text:", String(result.dialogText), ""] : []),
-    `URL: ${url}`,
+    `URL: ${url}${permissions}`,
     ...(title ? [`Title: ${title}`] : []),
     ...(includeLayout && vp?.width && vp?.height ? [`Viewport: ${vp.width}x${vp.height}`] : []),
     ...(result.hasCaptchaSignal ? ["Notice: Possible CAPTCHA or anti-bot challenge detected. Call browser_request_takeover instead of attempting to bypass it."] : []),
@@ -246,18 +275,15 @@ export function browserTools(): ToolSpec[] {
         if (refreshed.active) browserBridge.updateSnapshot(refreshed.active);
         const finalUrl = String(nav.url ?? url.href);
         const title = String(nav.title ?? "");
-        const blocked = refreshed.active?.blockedOrigins ?? [];
-        const blockedNote = blocked.length
-          ? `\nBlocked unapproved origins (${blocked.length}): ${blocked.slice(0, 6).map((b) => `${b.origin}${b.hardDenied ? " [denied]" : ""}`).join(", ")}`
-          : "";
-        return navigationFailure(nav.status, finalUrl, blockedNote) ?? {
+        const permissions = permissionNote(snap, refreshed.active, nav);
+        return navigationFailure(nav.status, finalUrl, permissions) ?? {
           ...(!current && refreshed.active?.scopeId === snap.scopeId ? {
             newBrowserSessionActive: async () => {
               const { active } = await getBrokerClient().call<{ active: BrowserSessionSnapshot | null }>("browser.status", {}, { signal });
               return active?.chatId === ctx.chatId && active.scopeId === snap.scopeId;
             },
           } : {}),
-          text: wrapUntrusted("web-page", `Opened ${finalUrl}${title ? `\nTitle: ${title}` : ""}${blockedNote}\nCall browser_snapshot to inspect controls.`),
+          text: wrapUntrusted("web-page", `Opened ${finalUrl}${title ? `\nTitle: ${title}` : ""}${permissions}\nCall browser_snapshot to inspect controls.`),
           summary: `Opened ${hostLabel(finalUrl)}`,
         };
       },
@@ -294,16 +320,13 @@ export function browserTools(): ToolSpec[] {
         const expectedModeEpoch = typeof result.modeEpoch === "number" ? result.modeEpoch : snap.modeEpoch;
         if (refreshed.active?.scopeId === snap.scopeId && refreshed.active.modeEpoch === expectedModeEpoch &&
             refreshed.active.docEpoch === result.docEpoch) browserBridge.cacheRefs(snap.scopeId, elements);
-        const blocked = refreshed.active?.blockedOrigins ?? snap.blockedOrigins ?? [];
-        const blockedNote = blocked.length
-          ? `\n\nBlocked unapproved origins (${blocked.length}): ${blocked.slice(0, 6).map((b) => `${b.origin}${b.hardDenied ? " [denied]" : ""}`).join(", ")}`
-          : "";
+        const permissions = permissionNote(snap, refreshed.active, result);
         const images =
           typeof result.screenshotBase64 === "string" && result.screenshotBase64.length
             ? [{ data: result.screenshotBase64, mimeType: "image/jpeg" as const }]
             : undefined;
         return {
-          text: formatSnapshotForModel(result, options.includeLayout === true) + (blockedNote ? `\n${wrapUntrusted("web-page", blockedNote.trim())}` : ""),
+          text: formatSnapshotForModel(result, permissions, options.includeLayout === true),
           summary: `Inspected ${hostLabel(String(result.url ?? snap.currentUrl))}`,
           ...(images ? { images } : {}),
         };
@@ -588,10 +611,11 @@ export function browserTools(): ToolSpec[] {
           { signal },
         );
         browserBridge.clearRefs(snap.scopeId);
-        await syncSnapshot(ctx, snap.scopeId, signal);
+        const refreshed = await syncSnapshot(ctx, snap.scopeId, signal);
         const finalUrl = String(result.url ?? snap.currentUrl);
-        return navigationFailure(result.status, finalUrl) ?? {
-          text: wrapUntrusted("web-page", `Navigated ${direction}. Current URL: ${finalUrl}`),
+        const permissions = permissionNote(snap, refreshed, result);
+        return navigationFailure(result.status, finalUrl, permissions) ?? {
+          text: wrapUntrusted("web-page", `Navigated ${direction}. Current URL: ${finalUrl}${permissions}`),
           summary: `Navigated ${direction}`,
         };
       },

@@ -9,6 +9,7 @@ interface Page {
 }
 
 interface FrameRequest {
+  requestId?: number;
   key: string;
   source: string;
   preflighted: boolean;
@@ -16,6 +17,12 @@ interface FrameRequest {
 }
 
 const FRAME_REQUEST_TTL_MS = 2_500;
+const QUEUED_REQUEST_TTL_MS = 20_000;
+const MAX_FRAME_REQUESTS = 512;
+
+function matchDeadline(requestId?: number) {
+  return Date.now() + (requestId === undefined ? FRAME_REQUEST_TTL_MS : QUEUED_REQUEST_TTL_MS);
+}
 
 // Match Playwright's frame-owned requests on the VM control pipe with the
 // corresponding proxy request. Either pipe can arrive first. Matches are
@@ -28,6 +35,8 @@ export class BrowserPermissions {
   private epoch = 0;
   private nextParent?: string;
   private readonly seen: FrameRequest[] = [];
+  private readonly liveIds = new Set<number>();
+  private lastRequestId = 0;
   private readonly waiting = new Set<{ accepts: (row: FrameRequest) => boolean; done: (row?: FrameRequest) => void }>();
 
   constructor(saved: string[] = []) {
@@ -57,6 +66,7 @@ export class BrowserPermissions {
     this.epoch++;
     this.nextParent = undefined;
     this.seen.length = 0;
+    this.liveIds.clear();
     for (const item of this.waiting) item.done();
   }
 
@@ -93,16 +103,32 @@ export class BrowserPermissions {
     const key = JSON.stringify([msg.parent, msg.method, msg.url]);
     const source = msg.source ?? msg.parent;
     if (typeof source !== "string" || httpTarget(source)?.origin !== source) return;
-    const row = { key, source, preflighted: false, until: Date.now() + FRAME_REQUEST_TTL_MS };
+    // Chromium can queue a dependency behind other connections long before
+    // it reaches the proxy. Extend the window only for requests whose end
+    // the guest tracks. IDs increase across documents for the life of the VM.
+    const { requestId } = msg;
+    if (requestId !== undefined) {
+      if (typeof requestId !== "number" || !Number.isSafeInteger(requestId) || requestId <= this.lastRequestId) return;
+      this.lastRequestId = requestId;
+      if (this.liveIds.size >= MAX_FRAME_REQUESTS) this.endRequest(this.liveIds.values().next().value);
+      this.liveIds.add(requestId);
+    }
+    const row = { requestId, key, source, preflighted: false, until: matchDeadline(requestId) };
     for (const item of this.waiting) {
       if (item.accepts(row)) return item.done(row);
     }
     this.remember(row);
   }
 
+  endRequest(requestId: unknown) {
+    if (typeof requestId !== "number" || !this.liveIds.delete(requestId)) return;
+    const index = this.seen.findIndex(row => row.requestId === requestId);
+    if (index !== -1) this.seen.splice(index, 1);
+  }
+
   private remember(row: FrameRequest) {
     const now = Date.now();
-    while (this.seen.length >= 512 || (this.seen.length && this.seen[0]!.until <= now)) this.seen.shift();
+    while (this.seen.length >= MAX_FRAME_REQUESTS || (this.seen.length && this.seen[0]!.until <= now)) this.seen.shift();
     this.seen.push(row);
   }
 
@@ -129,7 +155,7 @@ export class BrowserPermissions {
       if (this.waiting.size >= 256) return;
       signal = await new Promise<FrameRequest | undefined>(resolve => {
         // Chromium's preflight may reach the proxy well before the VM reports
-        // the underlying fetch. Use the same deadline whichever arrives first.
+        // the underlying fetch. An unmatched proxy request has no guest ID.
         const waitMs = requested ? FRAME_REQUEST_TTL_MS : 1_000;
         const entry = {
           accepts: (row: FrameRequest) => accepts(row) && Date.now() < now + waitMs,
@@ -144,15 +170,16 @@ export class BrowserPermissions {
       });
       if (!signal) return;
     }
-    const live = () => this.epoch === epoch && this.parent(page) === parent;
+    const { source, requestId } = signal;
+    const live = () => this.epoch === epoch && this.parent(page) === parent &&
+      (requestId === undefined || this.liveIds.has(requestId));
     // A slow OPTIONS response should not consume the POST's matching window.
     // Only a successful preflight can release that single follow-up request.
-    const { source } = signal;
     let released = false;
     return { live, preflightSucceeded: requested ? () => {
       if (released || !live()) return;
       released = true;
-      this.remember({ key, source, preflighted: true, until: Date.now() + FRAME_REQUEST_TTL_MS });
+      this.remember({ requestId, key, source, preflighted: true, until: matchDeadline(requestId) });
     } : undefined };
   }
 }
