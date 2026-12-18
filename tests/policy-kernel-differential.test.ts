@@ -21,13 +21,25 @@ import {
   SECRET_NESTED_DIRS,
   SECRET_NESTED_FILES,
   SECRET_PREFIX_BASENAMES,
+  AGENT_NOTE_PREFIXES,
+  AUTO_RUN_BASENAMES,
   AUTO_RUN_DIRS,
+  AUTO_RUN_NESTED_PATHS,
   BUNDLE_DIR,
+  BUNDLE_EXTENSIONS,
+  GIT_HOOKS,
+  HOST_WRITE_TYPES,
+  NOTE_FILE_TYPES,
+  OFFICE_BINARY_TYPES,
+  SCRIPT_EXTENSIONS,
+  TEXT_MARKUP_TYPES,
+  TOOL_CONFIG_NAMES,
+  WINDOWS_RESERVED_STEMS,
   PRIVATE_KEY_ALGORITHMS,
   type HostWriteOptions,
 } from "../server/files/rules.mjs";
 import { commitPermissionChange } from "../server/security/permission-change.ts";
-import { isPolicyKernelLoaded, wasmPlanPermissionCommit } from "../server/security/policy-kernel.mjs";
+import { isPolicyKernelLoaded, wasmDecideHostWrite, wasmIsAutoRunOrScript, wasmIsSecretFile, wasmPlanPermissionCommit } from "../server/security/policy-kernel.mjs";
 import { isPrivateOrReservedIp } from "../server/security/ssrf.ts";
 import { evaluateWebRules } from "../server/security/web-policy-eval.ts";
 import type { AppId } from "../shared/types.ts";
@@ -224,6 +236,8 @@ function refIsAutoRun(target: string): boolean {
   if (refHasUnsafe(target)) return true;
   const segs = foldedSegments(target);
   const base = segs.at(-1) ?? "";
+  if (AUTO_RUN_BASENAMES.includes(base)) return true;
+  if (segs.at(-2) === "hooks" && GIT_HOOKS.includes(base.replace(/\.sample$/, ""))) return true;
   if (base === "activate" && segs.at(-2) === "bin") return true;
   if (/(?:^|[-_.])(?:requirements|constraints)(?:[-_.].*)?\.txt$/.test(base)) return true;
   if (/^(claude|agents?|gemini|qwen|crush|warp|opencode|iflow|codebuddy|replit|copilot-instructions|skill|instructions)(\.[a-z0-9_-]+)*\.md$/.test(base)) return true;
@@ -395,7 +409,7 @@ describe("Rust/WASM Policy Kernel differential tests", () => {
       "vite.config.ts", "requirements-dev.txt", "run.sh", "CON.md", "note .md", "note.md.",
       "ﬂake.nix", "ﬁle.md", "ß.txt", "groß.md", "report\u202e.md", "zero\u200b.md",
       ".git/config", "bare.git/credentials", ".aws/config", ".curſor/hooks.md", "bin/activate",
-      "my.workflow/step.md",
+      "my.workflow/step.md", "hooks/pre-commit.sample", "hooks/pre-commit.txt", "hooks/readme.md", "package.json",
     ];
 
     fc.assert(
@@ -405,12 +419,7 @@ describe("Rust/WASM Policy Kernel differential tests", () => {
         (name, prefix) => {
           const target = `/tmp/shared/${prefix}${name}`;
           assert.equal(isSecretFile(target), refIsSecretFile(target), `isSecretFile mismatch on ${target}`);
-          // Skip AUTO_RUN_BASENAMES / GIT_HOOKS in refIsAutoRun when checking pure dynamic regexes, or verify exact known set:
-          if (!prefix && !name.includes("/")) {
-            // Check consistent boolean output & explicit cases
-            const auto = isAutoRunOrScript(target);
-            if (refIsAutoRun(target)) assert.equal(auto, true, `expected auto-run true for ${target}`);
-          }
+          assert.equal(isAutoRunOrScript(target), refIsAutoRun(target), `isAutoRunOrScript mismatch on ${target}`);
         },
       ),
       { numRuns: NUM_RUNS },
@@ -437,21 +446,99 @@ describe("Rust/WASM Policy Kernel differential tests", () => {
             externalUntrustedRead,
             existingTarget,
           });
-          if (rel === "bad.sh" || rel === ".env" || rel === "CON.md" || rel === "note\u202e.md") {
-            assert.equal(d.outcome, "refuse");
-          }
-          if (!directory && rel === "report.docx" && operation === "write") {
-            assert.equal(d.outcome, "refuse");
-          }
-          if (externalUntrustedRead && (operation === "delete" || operation === "rename" || (operation === "write" && existingTarget))) {
-            assert.notEqual(d.outcome, "allow");
-          }
-          assert.equal(foldName("ﬁ"), "fi");
-          assert.equal(foldName("ſ"), "s");
-          assert.equal(foldName("ß"), "ss");
+          const blocked = refIsSecretFile(rel) || refIsAutoRun(rel) || rel === "CON.md";
+          const refuse = blocked || (directory ? operation !== "mkdir" && !empty : operation === "write" && rel === "report.docx");
+          const review = externalUntrustedRead && (operation === "delete" || operation === "rename" || (operation === "write" && existingTarget));
+          assert.equal(d.outcome, refuse ? "refuse" : review ? "ask" : "allow", `${operation} ${target}`);
         },
       ),
       { numRuns: NUM_RUNS },
     );
+    assert.equal(foldName("ﬁ"), "fi");
+    assert.equal(foldName("ſ"), "s");
+    assert.equal(foldName("ß"), "ss");
+  });
+
+  it("protects every registered secret and auto-run family on both Windows and POSIX", () => {
+    const secrets = [
+      ...SECRET_BASENAMES, ...Array.from(SECRET_DIRS, (dir) => `${dir}/readme.txt`),
+      ...SECRET_EXTENSIONS.map((ext) => `key.${ext}`),
+      ...SECRET_BACKUP_EXTENSIONS.map((ext) => `token.json.${ext}`),
+      ...SECRET_KEY_SUFFIX_EXTENSIONS.map((ext) => `prod.${ext}-old`),
+      ...SECRET_PREFIX_BASENAMES.map((prefix) => `${prefix}.v2`),
+      ...PRIVATE_KEY_ALGORITHMS.map((alg) => `id_${alg}~`),
+      ...SECRET_NESTED_DIRS.map((parts) => `${parts.join("/")}/readme.txt`),
+      ...SECRET_NESTED_FILES.map(({ parents, file }) => [...parents, file].join("/").replace("*", "plug") + " copy 2"),
+      "service_account_prod.json", "service-account-prod.json", "client_secret1.json", "local-credentials-dev.json",
+      "local-firebase_adminsdk.json", "local-firebase-adminsdk.json", "local.tfvars.json", "project.git/config.bak",
+    ];
+    const scripts = [
+      ...AUTO_RUN_BASENAMES, ...Array.from(AUTO_RUN_DIRS, (dir) => `${dir}/readme.txt`),
+      ...AUTO_RUN_NESTED_PATHS.map((parts) => parts.join("/")),
+      ...GIT_HOOKS.map((hook) => `hooks/${hook}.sample`),
+      ...SCRIPT_EXTENSIONS.map((ext) => `run.${ext}`),
+      ...AGENT_NOTE_PREFIXES.map((name) => `${name}.local.md`),
+      ...TOOL_CONFIG_NAMES.map((tool) => `${tool}.config.json`),
+      ...BUNDLE_EXTENSIONS.map((ext) => `bundle.${ext}/note.md`),
+    ];
+    for (const windows of [false, true]) {
+      const target = (rel: string) => windows ? path.win32.join("C:\\shared", rel) : path.posix.join("/shared", rel);
+      for (const rel of secrets) assert.equal(wasmIsSecretFile(target(rel.toUpperCase()), windows, false), true, rel);
+      for (const rel of scripts) assert.equal(wasmIsAutoRunOrScript(target(rel.toUpperCase()), windows), true, rel);
+      for (const rel of [...SAFE_ENV_TEMPLATES, "id_rsa.pub", "gh/sub/hosts.yml", "test-service-account.json", ".obsidian/plugins/data.json"]) {
+        assert.equal(wasmIsSecretFile(target(rel), windows, false), false, rel);
+      }
+      for (const rel of ["hooks/pre-commit.txt", ".github/docs/file.md", "agentslocal.md", "app.config.json"]) {
+        assert.equal(wasmIsAutoRunOrScript(target(rel), windows), false, rel);
+      }
+    }
+    assert.equal(wasmIsSecretFile("sub\\.ssh\\note.md", false, false), false);
+    assert.equal(wasmIsSecretFile("sub\\.ssh\\note.md", true, false), true);
+    assert.equal(wasmIsSecretFile("repo/config.old", false, true), true);
+    assert.equal(wasmIsSecretFile("repo/config.old", false, false), false);
+  });
+
+  it("uses the exact host and Notes file types and keeps Office publishing behind document tools", () => {
+    const root = path.resolve("/tmp/shared");
+    const grant = { path: root, mode: "write", writePolicy: "never" } as const;
+    const allTypes = new Set([...HOST_WRITE_TYPES, ...NOTE_FILE_TYPES, ...OFFICE_BINARY_TYPES, "js", "json", "unknown"]);
+    for (const notes of [true, false]) {
+      for (const ext of allTypes) {
+        const info = { grant, path: path.join(root, `report.${ext.toUpperCase()}`), notesRoot: notes ? root : undefined };
+        const allowed = (notes ? NOTE_FILE_TYPES : HOST_WRITE_TYPES).has(ext);
+        const office = OFFICE_BINARY_TYPES.has(ext);
+        assert.equal(decideHostWrite(info).outcome, allowed && !office ? "allow" : "refuse", ext);
+        assert.equal(decideHostWrite({ ...info, allowOfficeBinary: true }).outcome, allowed ? "allow" : "refuse", ext);
+        if (office) {
+          assert.equal(decideHostWrite({ ...info, operation: "rename", sourcePath: "note.txt" }).outcome, "refuse");
+          assert.equal(decideHostWrite({ ...info, operation: "rename", sourcePath: `old.${ext}` }).outcome, "allow");
+        }
+      }
+    }
+    for (const ext of TEXT_MARKUP_TYPES) {
+      const info = { grant, path: path.join(root, `report.${ext}`), content: "![image](https://files.example.test/img.png)" };
+      assert.equal(decideHostWrite(info).outcome, "ask");
+    }
+    const note = { grant, notesRoot: root, path: path.join(root, "note.md") };
+    assert.equal(decideHostWrite({ ...note, content: "![image](https://files.example.test/img.png)" }).outcome, "refuse");
+    assert.equal(decideHostWrite({ ...note, content: "![image](img.png)" }).outcome, "allow");
+    assert.equal(decideHostWrite({ ...note, existingMode: 0o755 }).outcome, "refuse");
+    assert.equal(decideHostWrite({ ...note, grant: { ...grant, mode: "read" } }).outcome, "refuse");
+  });
+
+  it("blocks Windows reserved device stems, hidden and bundle ancestors, and alternate streams", () => {
+    const check = (relative: string) => wasmDecideHostWrite({
+      target: path.win32.join("C:\\shared", relative), relative_name: relative, is_win32: true,
+      grant_mode: "write", write_policy: "never", operation: "write", allow_untrusted_updates: false,
+      directory: false, empty: false, existing_mode: 0, notes: false, allow_office_binary: false,
+      source_path: null, external_untrusted_read: false, existing_target: false, inside_git_storage: false,
+      has_content: false, note_content_safe: true, has_active_or_remote_markup: false,
+    }).outcome;
+    for (const stem of WINDOWS_RESERVED_STEMS) assert.equal(check(`notes\\${stem.toUpperCase()}.md`), "refuse");
+    for (const name of ["sub\\NUL.txt\\file.md", "sub\\COM¹.md", "a.\\note.md", "a \\note.md", "a\\.git\\note.md", "a.app\\note.md", "file.txt:stream.md"]) {
+      assert.equal(check(name), "refuse", name);
+    }
+    assert.equal(check("notes\\COM10.md"), "allow");
+    assert.equal(check("notes\\report.md"), "allow");
   });
 });

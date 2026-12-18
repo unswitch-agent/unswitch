@@ -1,184 +1,37 @@
 //! Pure path, secret-file, auto-run/script, and host-write rules matching `server/files/rules.mjs`.
 
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use unicode_normalization::UnicodeNormalization;
 
-/// Exact Unicode `\p{Cc}` and `\p{Default_Ignorable_Code_Point}` ranges from Node 24 ICU.
-pub fn is_unsafe_path_char(ch: char) -> bool {
-    let cp = ch as u32;
-    matches!(
-        cp,
-        0x0000..=0x001f
-            | 0x007f..=0x009f
-            | 0x00ad
-            | 0x034f
-            | 0x061c
-            | 0x115f..=0x1160
-            | 0x17b4..=0x17b5
-            | 0x180b..=0x180f
-            | 0x200b..=0x200f
-            | 0x202a..=0x202e
-            | 0x2060..=0x206f
-            | 0x3164
-            | 0xfe00..=0xfe0f
-            | 0xfeff
-            | 0xffa0
-            | 0xfff0..=0xfff8
-            | 0x1bca0..=0x1bca3
-            | 0x1d173..=0x1d17a
-            | 0xe0000..=0xe0fff
-    )
-}
+include!("host_rules.generated.rs");
 
 pub fn has_unsafe_path_chars(p: &str) -> bool {
     p.chars().any(is_unsafe_path_char)
 }
 
-fn slashes(p: &str, is_win32: bool) -> String {
-    if is_win32 {
-        p.replace('\\', "/")
-    } else {
-        p.to_string()
-    }
+fn path_parts(p: &str, is_win32: bool) -> impl DoubleEndedIterator<Item = &str> {
+    p.split(move |c| c == '/' || (is_win32 && c == '\\'))
+        .filter(|s| !s.is_empty())
 }
 
-pub fn fold_name(name: &str) -> String {
-    if name.is_ascii() {
-        return name
-            .bytes()
-            .filter(|&b| b > 0x1f && b != 0x7f)
-            .map(|b| b.to_ascii_lowercase() as char)
-            .collect();
+pub fn fold_name(name: &str) -> Cow<'_, str> {
+    // Ordinary lower-case ASCII filenames can borrow the input without allocating.
+    if name.bytes().all(|b| b.is_ascii() && !b.is_ascii_control()) {
+        return if name.bytes().any(|b| b.is_ascii_uppercase()) {
+            Cow::Owned(name.to_ascii_lowercase())
+        } else {
+            Cow::Borrowed(name)
+        };
     }
     let s1: String = name.nfkc().filter(|&ch| !is_unsafe_path_char(ch)).collect();
     let s2 = s1.to_lowercase().to_uppercase().to_lowercase();
-    s2.nfkc().collect()
+    Cow::Owned(s2.nfkc().collect())
 }
 
-pub fn folded_segments(p: &str, is_win32: bool) -> Vec<String> {
-    let slashed = slashes(p, is_win32);
-    slashed
-        .split('/')
-        .filter(|s| !s.is_empty())
-        .map(fold_name)
-        .collect()
+pub fn folded_segments(p: &str, is_win32: bool) -> Vec<Cow<'_, str>> {
+    path_parts(p, is_win32).map(fold_name).collect()
 }
-
-const SAFE_ENV_TEMPLATES: &[&str] = &[
-    ".env.example",
-    ".env.sample",
-    ".env.template",
-    ".env.dist",
-    ".env.defaults",
-];
-
-const SECRET_DIRS: &[&str] = &[
-    ".ssh",
-    ".aws",
-    ".gnupg",
-    ".kube",
-    ".azure",
-    ".1password",
-    ".docker",
-    ".password-store",
-];
-
-const SECRET_BACKUP_EXTENSIONS: &[&str] = &[
-    "bak", "old", "orig", "backup", "save", "tmp", "copy", "swp", "swo",
-];
-
-const SECRET_KEY_SUFFIX_EXTENSIONS: &[&str] = &[
-    "key", "pem", "p12", "pfx", "ppk", "p8", "jks", "jceks", "der",
-];
-
-const SECRET_EXTENSIONS: &[&str] = &[
-    "pem", "key", "p12", "pfx", "jks", "jceks", "der", "keystore", "kdbx", "kdb", "pkcs12",
-    "pkcs8", "bks", "tfvars", "tfstate", "ppk", "p8", "age", "gpg", "asc", "ovpn", "keytab",
-];
-
-const SECRET_PREFIX_BASENAMES: &[&str] = &["terraform.tfstate", "kubeconfig"];
-
-const SECRET_BASENAMES: &[&str] = &[
-    ".envrc",
-    ".vault-token",
-    ".npmrc",
-    ".netrc",
-    ".pypirc",
-    ".git-credentials",
-    ".htpasswd",
-    ".htdigest",
-    ".pgpass",
-    ".pg_service.conf",
-    ".my.cnf",
-    ".s3cfg",
-    ".boto",
-    ".dockercfg",
-    ".terraformrc",
-    "terraform.rc",
-    ".rclone.conf",
-    "rclone.conf",
-    ".smbcredentials",
-    "gradle.properties",
-    "keystore.properties",
-    "pip.conf",
-    "nuget.config",
-    "wg0.conf",
-    "_netrc",
-    "fish_history",
-    "env.production",
-    "sftp-config.json",
-    ".secrets",
-    ".credentials",
-    ".token",
-    ".tokens",
-    ".bash_history",
-    ".zsh_history",
-    ".sh_history",
-    ".python_history",
-    ".psql_history",
-    ".mysql_history",
-    ".node_repl_history",
-    ".rediscli_history",
-    "credentials",
-    "credentials.json",
-    "credentials.csv",
-    "credentials.yml",
-    "credentials.yaml",
-    "credentials.yml.enc",
-    "credentials.yaml.enc",
-    "credentials.ini",
-    "credentials.properties",
-    "credentials.xml",
-    "credentials.toml",
-    ".yarnrc.yml",
-    "config.worktree",
-    ".dev.vars",
-    "service-account.json",
-    "service_account.json",
-    "key.json",
-    "sa.json",
-    "secrets.json",
-    "secret.json",
-    "secrets.yml",
-    "secret.yml",
-    "secrets.yaml",
-    "secret.yaml",
-    "secrets.toml",
-    "secrets.ini",
-    "secrets.env",
-    "auth.json",
-    "token.json",
-    "tokens.json",
-    "kubeconfig",
-    "terraform.tfstate",
-    "terraform.tfstate.backup",
-    "vault.enc",
-    "vault.key",
-    "vault.key.dpapi",
-    "composio-connect.json",
-    "session-secret",
-    ".dockerconfigjson",
-];
 
 fn strip_one_backup_suffix(s: &str) -> &str {
     if let Some(stem) = s.strip_suffix('~') {
@@ -219,7 +72,7 @@ fn before_paren_prefix(s: &str) -> Option<&str> {
     s.strip_suffix(" (")
 }
 
-fn strip_backup_suffixes(name: &str) -> String {
+fn strip_backup_suffixes(name: &str) -> &str {
     let mut cur = name;
     for _ in 0..4 {
         let next = strip_one_backup_suffix(cur);
@@ -228,28 +81,28 @@ fn strip_backup_suffixes(name: &str) -> String {
         }
         cur = next;
     }
-    cur.to_string()
+    cur
 }
 
-fn matches_nested_file(segments: &[String], stripped: &str) -> bool {
-    let len = segments.len();
-    if stripped == "data.json"
-        && len > 3
-        && segments[len - 4] == ".obsidian"
-        && segments[len - 3] == "plugins"
-    {
-        return true;
-    }
-    if stripped == "hosts.yml" && len > 1 && segments[len - 2] == "gh" {
-        return true;
-    }
-    if stripped == "settings.xml" && len > 1 && segments[len - 2] == ".m2" {
-        return true;
-    }
-    if stripped == "credentials" && len > 1 && segments[len - 2] == ".gem" {
-        return true;
-    }
-    false
+fn contains_path(segments: &[Cow<'_, str>], patterns: &[&[&str]]) -> bool {
+    patterns.iter().any(|pattern| {
+        segments
+            .windows(pattern.len())
+            .any(|window| window == *pattern)
+    })
+}
+
+fn matches_nested_file(segments: &[Cow<'_, str>], stripped: &str) -> bool {
+    let directories = &segments[..segments.len() - 1];
+    SECRET_NESTED_FILES.iter().any(|&(parents, file)| {
+        stripped == file
+            && directories.len() >= parents.len()
+            && directories
+                .iter()
+                .rev()
+                .zip(parents.iter().rev())
+                .all(|(segment, &parent)| parent == "*" || segment == parent)
+    })
 }
 
 fn matches_env_file(name: &str) -> bool {
@@ -283,7 +136,7 @@ fn matches_private_key_name(name: &str) -> bool {
     let Some(rest) = name.strip_prefix("id_") else {
         return false;
     };
-    for alg in ["rsa", "ed25519", "ecdsa", "dsa"] {
+    for &alg in PRIVATE_KEY_ALGORITHMS {
         if let Some(after) = rest.strip_prefix(alg) {
             if after.is_empty() || matches!(after.as_bytes()[0], b'.' | b'~' | b'_' | b'-') {
                 return true;
@@ -345,55 +198,55 @@ fn matches_secret_ext(name: &str) -> bool {
 }
 
 fn matches_secret_json(name: &str) -> bool {
-    if name.ends_with(".tfvars.json") {
+    if SECRET_JSON_EXACT_SUFFIXES
+        .iter()
+        .any(|suffix| name.ends_with(suffix))
+    {
         return true;
     }
     let Some(stem) = name.strip_suffix(".json") else {
         return false;
     };
-    stem.starts_with("service-account")
-        || stem.starts_with("service_account")
-        || stem.contains("credentials")
-        || stem.starts_with("client_secret")
-        || stem.contains("firebase-adminsdk")
-        || stem.contains("firebase_adminsdk")
+    SECRET_JSON_PREFIXES
+        .iter()
+        .any(|prefix| stem.starts_with(prefix))
+        || SECRET_JSON_FRAGMENTS
+            .iter()
+            .any(|fragment| stem.contains(fragment))
 }
 
 pub fn is_secret_file_pure(target: &str, is_win32: bool, inside_git_storage: bool) -> bool {
-    if has_unsafe_path_chars(target) {
-        return true;
-    }
-    let segments = folded_segments(target, is_win32);
-    if segments.is_empty() {
-        return false;
-    }
-    let base = &segments[segments.len() - 1];
-    let stripped = strip_backup_suffixes(base);
+    has_unsafe_path_chars(target)
+        || is_secret_path(&folded_segments(target, is_win32), inside_git_storage)
+}
 
-    if SECRET_DIRS.contains(&base.as_str()) {
+fn is_secret_path(segments: &[Cow<'_, str>], inside_git_storage: bool) -> bool {
+    let Some(base) = segments.last().map(AsRef::as_ref) else {
+        return false;
+    };
+    let stripped = strip_backup_suffixes(base);
+    let is_backup = stripped != base;
+
+    if segments
+        .iter()
+        .any(|segment| SECRET_DIRS.contains(&segment.as_ref()))
+        || contains_path(segments, SECRET_NESTED_DIRS)
+    {
         return true;
     }
-    for i in 0..segments.len().saturating_sub(1) {
-        if SECRET_DIRS.contains(&segments[i].as_str()) {
-            return true;
-        }
-        if (segments[i] == ".git" || segments[i].ends_with(".git"))
-            && (stripped == "config" || stripped == "credentials")
-        {
-            return true;
-        }
-        if i + 2 <= segments.len() && segments[i] == ".config" && segments[i + 1] == "gcloud" {
-            return true;
-        }
-    }
-    if (stripped == "config" || stripped == "credentials") && inside_git_storage {
+    if SECRET_GIT_BASENAMES.contains(&stripped)
+        && (inside_git_storage
+            || segments[..segments.len() - 1]
+                .iter()
+                .any(|s| s.ends_with(".git")))
+    {
         return true;
     }
-    if matches_nested_file(&segments, &stripped) {
+    if matches_nested_file(segments, stripped) {
         return true;
     }
-    if (matches_env_file(base) || matches_env_file(&stripped))
-        && !SAFE_ENV_TEMPLATES.contains(&base.as_str())
+    if (matches_env_file(base) || (is_backup && matches_env_file(stripped)))
+        && !SAFE_ENV_TEMPLATES.contains(&base)
     {
         return true;
     }
@@ -403,203 +256,35 @@ pub fn is_secret_file_pure(target: &str, is_win32: bool, inside_git_storage: boo
     {
         return true;
     }
-    if SECRET_BASENAMES.contains(&base.as_str()) || SECRET_BASENAMES.contains(&stripped.as_str()) {
+    if SECRET_BASENAMES.contains(&base) || (is_backup && SECRET_BASENAMES.contains(&stripped)) {
         return true;
     }
-    if matches_wireguard_conf(&stripped) {
+    if matches_wireguard_conf(stripped) {
         return true;
     }
-    if (matches_private_key_name(base) || matches_private_key_name(&stripped))
+    if (matches_private_key_name(base) || (is_backup && matches_private_key_name(stripped)))
         && !base.ends_with(".pub")
         && !stripped.ends_with(".pub")
     {
         return true;
     }
-    if (matches_any_sk_name(base) || matches_any_sk_name(&stripped))
+    if (matches_any_sk_name(base) || (is_backup && matches_any_sk_name(stripped)))
         && !base.ends_with(".pub")
         && !stripped.ends_with(".pub")
     {
         return true;
     }
-    if matches_secret_key_with_suffix(&stripped) {
+    if matches_secret_key_with_suffix(stripped) {
         return true;
     }
-    if matches_secret_ext(base) || matches_secret_ext(&stripped) {
+    if matches_secret_ext(base) || (is_backup && matches_secret_ext(stripped)) {
         return true;
     }
-    if matches_secret_json(base) || matches_secret_json(&stripped) {
+    if matches_secret_json(base) || (is_backup && matches_secret_json(stripped)) {
         return true;
     }
     false
 }
-
-const AUTO_RUN_DIRS: &[&str] = &[
-    ".husky",
-    ".vscode",
-    ".claude",
-    ".cursor",
-    ".idea",
-    ".obsidian",
-    ".devcontainer",
-    ".githooks",
-    ".circleci",
-    ".zed",
-    ".windsurf",
-    ".codex",
-    ".gemini",
-    ".direnv",
-    ".clinerules",
-    ".continue",
-    ".roo",
-    ".kiro",
-    ".amazonq",
-    ".aider",
-    ".opencode",
-    ".goose",
-    ".gitlab",
-];
-
-const AUTO_RUN_BASENAMES: &[&str] = &[
-    ".envrc",
-    ".gitattributes",
-    ".gitmodules",
-    ".mcp.json",
-    "claude.md",
-    "agents.md",
-    "gemini.md",
-    ".cursorrules",
-    ".windsurfrules",
-    ".clinerules",
-    "jenkinsfile",
-    "flake.nix",
-    "project.pbxproj",
-    "package.json",
-    "makefile",
-    "gnumakefile",
-    "bsdmakefile",
-    "justfile",
-    ".justfile",
-    "procfile",
-    "rakefile",
-    "gemfile",
-    "pyproject.toml",
-    "setup.py",
-    "cargo.toml",
-    "build.rs",
-    "cmakelists.txt",
-    "dockerfile",
-    "docker-compose.yml",
-    "docker-compose.yaml",
-    "compose.yml",
-    "compose.yaml",
-    "mise.toml",
-    ".mise.toml",
-    "mise.local.toml",
-    ".mise.local.toml",
-    "taskfile.yml",
-    "taskfile.yaml",
-    "deno.json",
-    "deno.jsonc",
-    "bunfig.toml",
-    ".pre-commit-config.yaml",
-    ".yarnrc",
-    ".yarnrc.yml",
-    ".gitconfig",
-    ".bashrc",
-    ".bash_profile",
-    ".zshrc",
-    ".zshenv",
-    ".zprofile",
-    ".zlogin",
-    ".profile",
-    ".gitlab-ci.yml",
-    ".gdbinit",
-    ".lldbinit",
-    ".vimrc",
-    ".exrc",
-    ".rprofile",
-    "agents.override.md",
-    "opencode.json",
-    "opencode.jsonc",
-    ".aider.conf.yml",
-    ".aider.conf.yaml",
-    ".goosehints",
-    ".rules",
-    "tox.ini",
-    "setup.cfg",
-    "lefthook.yml",
-    ".lefthook.yml",
-    "lefthook-local.yml",
-    ".overcommit.yml",
-    "turbo.json",
-    "nx.json",
-    "pnpm-workspace.yaml",
-    "brewfile",
-    "vagrantfile",
-    "tiltfile",
-    "earthfile",
-    "containerfile",
-    "skaffold.yaml",
-    "devbox.json",
-    ".devcontainer.json",
-    "shell.nix",
-    "default.nix",
-    ".bazelrc",
-    "build.gradle",
-    "build.gradle.kts",
-    "settings.gradle",
-    "settings.gradle.kts",
-    "pom.xml",
-    "gradlew",
-    "mvnw",
-    "composer.json",
-    "azure-pipelines.yml",
-    "bitbucket-pipelines.yml",
-    ".travis.yml",
-    "netlify.toml",
-    "vercel.json",
-    "fly.toml",
-    "head",
-    "config",
-    "packed-refs",
-    "fetch_head",
-    "orig_head",
-];
-
-const GIT_HOOKS: &[&str] = &[
-    "applypatch-msg",
-    "pre-applypatch",
-    "post-applypatch",
-    "pre-commit",
-    "pre-merge-commit",
-    "prepare-commit-msg",
-    "commit-msg",
-    "post-commit",
-    "pre-rebase",
-    "post-checkout",
-    "post-merge",
-    "pre-push",
-    "pre-receive",
-    "update",
-    "proc-receive",
-    "post-receive",
-    "post-update",
-    "reference-transaction",
-    "push-to-checkout",
-    "pre-auto-gc",
-    "post-rewrite",
-    "sendemail-validate",
-    "fsmonitor-watchman",
-    "post-index-change",
-];
-
-const SCRIPT_EXTENSIONS: &[&str] = &[
-    "sh", "bash", "zsh", "fish", "command", "tool", "plist", "bat", "cmd", "ps1", "psm1", "psd1",
-    "vbs", "vbe", "jse", "wsh", "scr", "url", "applescript", "scpt", "py", "pth", "rb", "pl", "js",
-    "mjs", "cjs", "ts", "mts", "cts", "php", "lua", "jar", "desktop", "service", "reg", "hta",
-    "wsf", "lnk", "code-workspace", "mk", "exe", "msi", "dll", "msc", "chm", "xll", "xlsm", "docm",
-    "terminal", "mobileconfig", "action",
-];
 
 fn is_requirements_or_constraints_txt(base: &str) -> bool {
     let Some(stem) = base.strip_suffix(".txt") else {
@@ -609,11 +294,9 @@ fn is_requirements_or_constraints_txt(base: &str) -> bool {
         let mut idx = 0usize;
         while let Some(pos) = stem[idx..].find(kw) {
             let start = idx + pos;
-            let before_ok =
-                start == 0 || matches!(stem.as_bytes()[start - 1], b'-' | b'_' | b'.');
+            let before_ok = start == 0 || matches!(stem.as_bytes()[start - 1], b'-' | b'_' | b'.');
             let end = start + kw.len();
-            let after_ok =
-                end == stem.len() || matches!(stem.as_bytes()[end], b'-' | b'_' | b'.');
+            let after_ok = end == stem.len() || matches!(stem.as_bytes()[end], b'-' | b'_' | b'.');
             if before_ok && after_ok {
                 return true;
             }
@@ -642,23 +325,7 @@ fn matches_agent_notes(base: &str) -> bool {
     let Some(stem) = base.strip_suffix(".md") else {
         return false;
     };
-    const PREFIXES: &[&str] = &[
-        "claude",
-        "agents",
-        "agent",
-        "gemini",
-        "qwen",
-        "crush",
-        "warp",
-        "opencode",
-        "iflow",
-        "codebuddy",
-        "replit",
-        "copilot-instructions",
-        "skill",
-        "instructions",
-    ];
-    for p in PREFIXES {
+    for &p in AGENT_NOTE_PREFIXES {
         if let Some(rest) = stem.strip_prefix(p) {
             if is_dotted_suffix_segments(rest) {
                 return true;
@@ -700,11 +367,7 @@ fn matches_containerfile(base: &str) -> bool {
 }
 
 fn matches_tool_config(base: &str) -> bool {
-    const TOOLS: &[&str] = &[
-        "vite", "webpack", "next", "nuxt", "rollup", "esbuild", "vitest", "jest", "eslint",
-        "prettier", "babel", "postcss", "tailwind",
-    ];
-    for tool in TOOLS {
+    for &tool in TOOL_CONFIG_NAMES {
         if let Some(after_tool) = base.strip_prefix(tool) {
             if let Some(ext) = after_tool.strip_prefix(".config.") {
                 return !ext.is_empty()
@@ -725,15 +388,16 @@ fn matches_script_ext(base: &str) -> bool {
 }
 
 fn is_bundle_dir(seg: &str) -> bool {
-    seg.ends_with(".workflow") || seg.ends_with(".app") || seg.ends_with(".action")
+    seg.rsplit_once('.')
+        .is_some_and(|(_, ext)| BUNDLE_EXTENSIONS.contains(&ext))
 }
 
 pub fn is_auto_run_or_script(target: &str, is_win32: bool) -> bool {
-    if has_unsafe_path_chars(target) {
-        return true;
-    }
-    let segments = folded_segments(target, is_win32);
-    let base = segments.last().map(String::as_str).unwrap_or("");
+    has_unsafe_path_chars(target) || is_auto_run_path(&folded_segments(target, is_win32))
+}
+
+fn is_auto_run_path(segments: &[Cow<'_, str>]) -> bool {
+    let base = segments.last().map(AsRef::as_ref).unwrap_or("");
     if base == "activate" && segments.len() >= 2 && segments[segments.len() - 2] == "bin" {
         return true;
     }
@@ -752,43 +416,14 @@ pub fn is_auto_run_or_script(target: &str, is_win32: bool) -> bool {
     if matches_tool_config(base) || matches_script_ext(base) {
         return true;
     }
-    if segments.iter().any(|s| AUTO_RUN_DIRS.contains(&s.as_str())) {
+    if segments.iter().any(|s| AUTO_RUN_DIRS.contains(&s.as_ref())) {
         return true;
     }
-    for i in 0..segments.len().saturating_sub(1) {
-        let cur = segments[i].as_str();
-        let next = segments[i + 1].as_str();
-        if cur == ".github"
-            && (next == "workflows" || next == "actions" || next == "copilot-instructions.md")
-        {
-            return true;
-        }
-        if cur == ".cargo" && (next == "config.toml" || next == "config") {
-            return true;
-        }
-        if is_bundle_dir(cur) {
-            return true;
-        }
-    }
-    false
+    contains_path(segments, AUTO_RUN_NESTED_PATHS)
+        || segments[..segments.len().saturating_sub(1)]
+            .iter()
+            .any(|s| is_bundle_dir(s))
 }
-
-const HOST_WRITE_TYPES: &[&str] = &[
-    "md", "txt", "csv", "tsv", "pdf", "docx", "xlsx", "pptx", "png", "jpg", "jpeg", "gif", "webp",
-    "heic", "avif", "bmp", "tiff", "mp3", "m4a", "wav", "mp4", "mov",
-];
-
-const NOTE_FILE_TYPES: &[&str] = &[
-    "md", "txt", "canvas", "png", "jpg", "jpeg", "gif", "webp", "heic", "avif", "pdf", "docx",
-    "xlsx", "pptx", "csv",
-];
-
-const OFFICE_BINARY_TYPES: &[&str] = &["docx", "xlsx", "pptx", "pdf"];
-
-const WINDOWS_RESERVED_STEMS: &[&str] = &[
-    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
-    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
-];
 
 fn is_windows_reserved(seg: &str) -> bool {
     let stem = seg.split('.').next().unwrap_or("");
@@ -951,7 +586,11 @@ pub fn decide_host_write_core(input: &HostWriteInput) -> HostWriteDecision {
         return sandbox_only();
     }
 
-    let segments = folded_segments(&input.relative_name, input.is_win32);
+    // Fold each path once. All path predicates inspect the same segments.
+    let target_segments = folded_segments(&input.target, input.is_win32);
+    let relative_segments = (input.relative_name != input.target)
+        .then(|| folded_segments(&input.relative_name, input.is_win32));
+    let segments = relative_segments.as_deref().unwrap_or(&target_segments);
     let bad_segment = segments.iter().enumerate().any(|(i, s)| {
         s.starts_with('.')
             || s.ends_with('.')
@@ -961,7 +600,6 @@ pub fn decide_host_write_core(input: &HostWriteInput) -> HostWriteDecision {
             || is_bundle_dir(s)
     });
 
-    let target_segments = folded_segments(&input.target, input.is_win32);
     let in_git_folder = input.inside_git_storage
         || target_segments.iter().any(|s| s == ".git")
         || target_segments[..target_segments.len().saturating_sub(1)]
@@ -970,12 +608,12 @@ pub fn decide_host_write_core(input: &HostWriteInput) -> HostWriteDecision {
 
     let has_unsafe_or_blocked_path = segments.is_empty()
         || bad_segment
-        || is_auto_run_or_script(&input.relative_name, input.is_win32)
-        || is_auto_run_or_script(&input.target, input.is_win32)
-        || is_secret_file_pure(&input.target, input.is_win32, input.inside_git_storage)
-        || in_git_folder;
+        || in_git_folder
+        || is_auto_run_path(&target_segments)
+        || (relative_segments.is_some() && is_auto_run_path(segments))
+        || is_secret_path(&target_segments, input.inside_git_storage);
 
-    let last = segments.last().map(String::as_str).unwrap_or("");
+    let last = segments.last().map(AsRef::as_ref).unwrap_or("");
     let ext = path_ext_lower(last);
     let allowed_types = if input.notes {
         NOTE_FILE_TYPES
@@ -983,17 +621,12 @@ pub fn decide_host_write_core(input: &HostWriteInput) -> HostWriteDecision {
         HOST_WRITE_TYPES
     };
     let ext_is_office_binary = OFFICE_BINARY_TYPES.contains(&ext);
-    let rename_changes_ext_to_office = if input.operation == "rename" {
-        if let Some(src) = &input.source_path {
-            let src_segs = folded_segments(src, input.is_win32);
-            let src_ext = path_ext_lower(src_segs.last().map(String::as_str).unwrap_or(""));
-            ext_is_office_binary && ext != src_ext
-        } else {
-            false
-        }
-    } else {
-        false
-    };
+    let rename_changes_ext_to_office = ext_is_office_binary
+        && input.operation == "rename"
+        && input.source_path.as_deref().is_some_and(|src| {
+            let base = path_parts(src, input.is_win32).next_back().unwrap_or("");
+            path_ext_lower(&fold_name(base)) != ext
+        });
 
     let op = match input.operation.as_str() {
         "rename" => HostWriteOp::Rename,
@@ -1015,7 +648,7 @@ pub fn decide_host_write_core(input: &HostWriteInput) -> HostWriteDecision {
         ext_allowed: allowed_types.contains(&ext),
         ext_is_office_binary,
         rename_changes_ext_to_office,
-        ext_is_text_markup: ext == "md" || ext == "txt" || ext == "csv",
+        ext_is_text_markup: TEXT_MARKUP_TYPES.contains(&ext),
         has_unsafe_or_blocked_path,
         dir_ends_with_git: last.ends_with(".git"),
         has_content: input.has_content,
@@ -1049,11 +682,23 @@ mod tests {
     #[test]
     fn secret_and_autorun_rules() {
         assert!(is_secret_file_pure("/tmp/shared/.env", false, false));
-        assert!(!is_secret_file_pure("/tmp/shared/.env.example", false, false));
-        assert!(is_secret_file_pure("/tmp/shared/.env.example.bak", false, false));
+        assert!(!is_secret_file_pure(
+            "/tmp/shared/.env.example",
+            false,
+            false
+        ));
+        assert!(is_secret_file_pure(
+            "/tmp/shared/.env.example.bak",
+            false,
+            false
+        ));
         assert!(is_secret_file_pure("/tmp/shared/id_rsa", false, false));
         assert!(!is_secret_file_pure("/tmp/shared/id_rsa.pub", false, false));
-        assert!(is_secret_file_pure("/tmp/shared/service-account-prod.json", false, false));
+        assert!(is_secret_file_pure(
+            "/tmp/shared/service-account-prod.json",
+            false,
+            false
+        ));
         assert!(is_auto_run_or_script("/tmp/shared/CLAUDE.local.md", false));
         assert!(is_auto_run_or_script("/tmp/shared/deploy.sh", false));
         assert!(is_auto_run_or_script("/tmp/shared/ﬂake.nix", false));

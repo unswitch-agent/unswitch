@@ -1,14 +1,16 @@
-// Formal model of startup account recovery, userDisabled precedence, and same-ID account
-// replacement (`server/connectors/connection-permissions.ts`).
+// Startup account reconciliation and account replacement in
+// server/connectors/connection-permissions.ts and server/store/db.ts.
 module account_recovery {
-  pure val APPS = Set("gmail", "icloud")
+  pure val HOSTED = "gmail"
+  pure val DIRECT = "icloud-mail"
+  pure val APPS = Set(HOSTED, DIRECT)
 
   type ConnRow = {
-    state: str,          // "ready" | "disabled" | "needs_setup"
+    state: str,
     userDisabled: bool,
     recoveryHold: bool,
-    activeEpoch: int,    // 0 if no active account; increments on enrollment/replacement
-    grantEpoch: int,     // epoch bound to saved standing/read/storage grants (0 = none)
+    activeEpoch: int,
+    grantEpoch: int,  // 0 means no grant. Each replacement gets a new epoch, even for the same ID.
     readClock: int,
   }
 
@@ -16,215 +18,248 @@ module account_recovery {
   var checkRetainedAccounts: bool
   var checkRetainedConnectors: Set[str]
   var vaultLocked: bool
-  var retainedInVault: str -> bool
-  var explicitUserEnable: str -> bool
+  var hostedSignedIn: bool
+  var retained: Set[str] // Actual enrollments, even when the provider inventory is unavailable.
+  var checked: bool      // The listener opens only after the startup check runs.
+  var consented: Set[str]
 
-  action init = all {
-    conns' = APPS.mapBy(a => {
-      state: "ready",
-      userDisabled: false,
-      recoveryHold: false,
-      activeEpoch: 1,
-      grantEpoch: 1,
-      readClock: 1,
-    }),
-    checkRetainedAccounts' = true,
-    checkRetainedConnectors' = Set("gmail", "icloud"),
-    vaultLocked' = false,
-    retainedInVault' = APPS.mapBy(a => true),
-    explicitUserEnable' = APPS.mapBy(a => false),
+  // A fresh user needs full recovery. A catalog migration seeds only missing rows
+  // and preserves consent and grants on surviving rows.
+  action boot(full: bool, missing: Set[str], accounts: Set[str], signedIn: bool, locked: bool): bool = {
+    val surviving = if (full) Set() else APPS.exclude(missing)
+    all {
+      conns' = APPS.mapBy(a => {
+        val saved = a.in(surviving) and a.in(accounts)
+        {
+          state: if (saved) "ready" else "needs-setup",
+          userDisabled: false,
+          recoveryHold: false,
+          activeEpoch: if (saved) 1 else 0,
+          grantEpoch: if (saved) 1 else 0,
+          readClock: if (saved) 1 else 0,
+        }
+      }),
+      checkRetainedAccounts' = full,
+      checkRetainedConnectors' = if (full) Set() else missing,
+      vaultLocked' = locked,
+      hostedSignedIn' = (signedIn or HOSTED.in(accounts)),
+      retained' = accounts,
+      checked' = false,
+      consented' = surviving,
+    }
   }
 
-  // `recoverAccountPolicy` when `checkRetainedAccounts == true` (e.g. fresh/damaged state file).
+  action init = {
+    nondet full = oneOf(Set(true, false))
+    nondet missing = oneOf(Set(Set(DIRECT), Set(HOSTED), APPS))
+    nondet accounts = oneOf(APPS.powerset())
+    nondet signedIn = oneOf(Set(true, false))
+    nondet locked = oneOf(Set(true, false))
+    boot(full, missing, accounts, signedIn, locked)
+  }
+
+  pure def disable(row: ConnRow, hold: bool): ConnRow =
+    { ...row, userDisabled: true, recoveryHold: hold, state: if (row.state == "ready") "disabled" else row.state }
+
+  // Only a tentative hold can be released by an empty inventory. Explicit Off survives.
+  pure def recoveryDecision(row: ConnRow, unknown: bool, present: bool): ConnRow =
+    if (unknown) {
+      if (row.userDisabled or row.state == "disabled") row else disable(row, true)
+    } else if (present) disable(row, false)
+    else if (row.recoveryHold) {
+      { ...row, userDisabled: false, recoveryHold: false, state: if (row.state == "disabled") "needs-setup" else row.state }
+    } else row
+
   action recoverAccountsStep = all {
+    not(checked),
     checkRetainedAccounts,
     conns' = APPS.mapBy(a => {
       val row = conns.get(a)
-      val affected = vaultLocked or retainedInVault.get(a)
-      if (affected) {
-        ...row,
-        userDisabled: true,
-        state: if (row.state == "ready") "disabled" else row.state,
-      } else row
+      if (vaultLocked or a.in(retained) or (a == HOSTED and hostedSignedIn)) disable(row, false) else row
     }),
-    checkRetainedAccounts' = if (vaultLocked) true else false,
-    checkRetainedConnectors' = if (vaultLocked) checkRetainedConnectors else Set(),
+    checkRetainedAccounts' = vaultLocked,
+    checkRetainedConnectors' = Set(),
+    hostedSignedIn' = (vaultLocked and hostedSignedIn),
     vaultLocked' = vaultLocked,
-    retainedInVault' = retainedInVault,
-    explicitUserEnable' = explicitUserEnable,
+    retained' = retained,
+    checked' = true,
+    consented' = consented,
   }
 
-  // `recoverAccountPolicy` when `checkRetainedConnectors` is non-empty.
-  action recoverMissingConnectorsStep = all {
-    not(checkRetainedAccounts),
-    checkRetainedConnectors != Set(),
-    conns' = APPS.mapBy(a => {
-      val row = conns.get(a)
-      if (not(a.in(checkRetainedConnectors))) row
-      else if (vaultLocked) {
-        ...row,
-        userDisabled: true,
-        recoveryHold: false,
-        state: if (row.state == "ready") "disabled" else row.state,
-      } else if (retainedInVault.get(a)) {
-        ...row,
-        userDisabled: true,
-        recoveryHold: false,
-        state: if (row.state == "ready") "disabled" else row.state,
-      } else if (row.recoveryHold) {
-        {
-          ...row,
-          userDisabled: false,
-          recoveryHold: false,
-          state: if (row.state == "disabled") "needs_setup" else row.state,
-        }
-      } else row
-    }),
-    checkRetainedConnectors' = if (vaultLocked) checkRetainedConnectors else Set(),
-    checkRetainedAccounts' = checkRetainedAccounts,
-    vaultLocked' = vaultLocked,
-    retainedInVault' = retainedInVault,
-    explicitUserEnable' = explicitUserEnable,
-  }
-
-  // `resolveRetainedHostedConnector` for a specific connector when provider reports status.
-  action resolveHosted = {
-    nondet a = oneOf(APPS)
+  // When signed in to the hosted provider the startup check has no per-app inventory.
+  // Direct enrollments are known as soon as the vault is available.
+  action recoverMissingConnectorsStep = {
+    val unresolved = checkRetainedConnectors.filter(a => vaultLocked or (a == HOSTED and hostedSignedIn))
     all {
+      not(checked),
       not(checkRetainedAccounts),
-      a.in(checkRetainedConnectors),
-      not(vaultLocked),
-      val row = conns.get(a)
-      val hasRetained = retainedInVault.get(a)
-      val nextRow = if (hasRetained) {
-        { ...row, userDisabled: true, recoveryHold: false, state: if (row.state == "ready") "disabled" else row.state }
-      } else if (row.recoveryHold) {
-        { ...row, userDisabled: false, recoveryHold: false, state: if (row.state == "disabled") "needs_setup" else row.state }
-      } else row
-      all {
-        conns' = conns.set(a, nextRow),
-        checkRetainedConnectors' = checkRetainedConnectors.exclude(Set(a)),
-        checkRetainedAccounts' = checkRetainedAccounts,
-        vaultLocked' = vaultLocked,
-        retainedInVault' = retainedInVault,
-        explicitUserEnable' = explicitUserEnable,
-      }
-    }
-  }
-
-  // `reportConnectionHealth`: discovery health must never clear `userDisabled`.
-  action reportHealth = {
-    nondet a = oneOf(APPS)
-    nondet health = oneOf(Set("ready", "needs_setup"))
-    val row = conns.get(a)
-    val nextState = if (row.userDisabled and health == "ready") "disabled" else health
-    all {
-      conns' = conns.set(a, { ...row, state: nextState }),
-      checkRetainedAccounts' = checkRetainedAccounts,
-      checkRetainedConnectors' = checkRetainedConnectors,
+      checkRetainedConnectors != Set(),
+      conns' = APPS.mapBy(a => {
+        val row = conns.get(a)
+        if (a.in(checkRetainedConnectors)) recoveryDecision(row, a.in(unresolved), a.in(retained)) else row
+      }),
+      checkRetainedConnectors' = unresolved,
+      checkRetainedAccounts' = false,
+      hostedSignedIn' = hostedSignedIn,
       vaultLocked' = vaultLocked,
-      retainedInVault' = retainedInVault,
-      explicitUserEnable' = explicitUserEnable,
+      retained' = retained,
+      checked' = true,
+      consented' = consented,
     }
   }
 
-  // `setConnectionEnabled`: explicit user toggle clears `recoveryHold` and sets `userDisabled`.
-  action setEnabled = {
-    nondet a = oneOf(APPS)
-    nondet isEnabled = oneOf(Set(true, false))
+  // Retry saved markers after a restart with an unlocked vault.
+  action retryUnlocked = all {
+    checked,
+    vaultLocked,
+    vaultLocked' = false,
+    checked' = false,
+    conns' = conns,
+    checkRetainedAccounts' = checkRetainedAccounts,
+    checkRetainedConnectors' = checkRetainedConnectors,
+    hostedSignedIn' = hostedSignedIn,
+    retained' = retained,
+    consented' = consented,
+  }
+
+  // A failed commit preserves the marker and any restriction. Releasing a hold must wait for persistence.
+  action resolveHosted(persistOk: bool): bool = {
+    val present = HOSTED.in(retained)
+    val row = conns.get(HOSTED)
     all {
+      checked,
       not(checkRetainedAccounts),
-      not(a.in(checkRetainedConnectors)),
-      val row = conns.get(a)
-      all {
-        conns' = conns.set(a, {
-          ...row,
-          userDisabled: not(isEnabled),
-          recoveryHold: false,
-          state: if (isEnabled) "ready" else "disabled",
-        }),
-        explicitUserEnable' = explicitUserEnable.set(a, isEnabled),
-        checkRetainedAccounts' = checkRetainedAccounts,
-        checkRetainedConnectors' = checkRetainedConnectors,
-        vaultLocked' = vaultLocked,
-        retainedInVault' = retainedInVault,
-      }
+      HOSTED.in(checkRetainedConnectors),
+      not(vaultLocked),
+      conns' = if (present or persistOk) conns.set(HOSTED, recoveryDecision(row, false, present)) else conns,
+      checkRetainedConnectors' = if (persistOk) checkRetainedConnectors.exclude(Set(HOSTED)) else checkRetainedConnectors,
+      checkRetainedAccounts' = checkRetainedAccounts,
+      hostedSignedIn' = hostedSignedIn,
+      vaultLocked' = vaultLocked,
+      retained' = retained,
+      checked' = checked,
+      consented' = consented,
     }
   }
 
-  // `reconcileAccountGrants`: replaces active account (even with identical ID) at a new epoch
-  // and strips all standing/read/storage grants bound to the superseded epoch.
-  action replaceAccount = {
-    nondet a = oneOf(APPS)
+  action preserveRecovery = all {
+    checked,
+    checked' = checked,
+    checkRetainedAccounts' = checkRetainedAccounts,
+    checkRetainedConnectors' = checkRetainedConnectors,
+    hostedSignedIn' = hostedSignedIn,
+    vaultLocked' = vaultLocked,
+    retained' = retained,
+  }
+
+  action reportHealth(a: str, health: str): bool = {
     val row = conns.get(a)
-    val nextEpoch = row.activeEpoch + 1
+    val off = row.userDisabled or row.state == "disabled"
     all {
+      preserveRecovery,
+      conns' = conns.set(a, { ...row, userDisabled: off, state: if (off and health == "ready") "disabled" else health }),
+      consented' = consented,
+    }
+  }
+
+  action setEnabled(a: str, isEnabled: bool): bool = {
+    val row = conns.get(a)
+    all {
+      preserveRecovery,
+      row.state == "disabled" or row.state == "ready",
       conns' = conns.set(a, {
         ...row,
-        activeEpoch: nextEpoch,
-        grantEpoch: 0,
-        readClock: row.readClock + 1,
+        userDisabled: not(isEnabled),
+        recoveryHold: false,
+        state: if (isEnabled) "ready" else "disabled",
       }),
-      checkRetainedAccounts' = checkRetainedAccounts,
-      checkRetainedConnectors' = checkRetainedConnectors,
-      vaultLocked' = vaultLocked,
-      retainedInVault' = retainedInVault,
-      explicitUserEnable' = explicitUserEnable,
+      consented' = if (isEnabled) consented.union(Set(a)) else consented.exclude(Set(a)),
     }
   }
 
-  // Granting a permission binds it strictly to the current active account epoch.
-  action issueGrant = {
-    nondet a = oneOf(APPS)
+  action replaceAccount(a: str): bool = {
     val row = conns.get(a)
     all {
+      preserveRecovery,
+      not(vaultLocked),
+      conns' = conns.set(a, { ...row, activeEpoch: row.activeEpoch + 1, grantEpoch: 0, readClock: row.readClock + 1 }),
+      consented' = consented,
+    }
+  }
+
+  action issueGrant(a: str): bool = {
+    val row = conns.get(a)
+    all {
+      preserveRecovery,
+      not(vaultLocked),
       row.state == "ready",
       not(row.userDisabled),
       row.activeEpoch > 0,
       conns' = conns.set(a, { ...row, grantEpoch: row.activeEpoch }),
-      checkRetainedAccounts' = checkRetainedAccounts,
-      checkRetainedConnectors' = checkRetainedConnectors,
-      vaultLocked' = vaultLocked,
-      retainedInVault' = retainedInVault,
-      explicitUserEnable' = explicitUserEnable,
+      consented' = consented,
     }
   }
 
-  action toggleVaultLock = {
-    nondet locked = oneOf(Set(true, false))
-    all {
-      vaultLocked' = locked,
-      conns' = conns,
-      checkRetainedAccounts' = checkRetainedAccounts,
-      checkRetainedConnectors' = checkRetainedConnectors,
-      retainedInVault' = retainedInVault,
-      explicitUserEnable' = explicitUserEnable,
+  action step = {
+    nondet a = oneOf(APPS)
+    nondet health = oneOf(Set("ready", "needs-setup", "needs-attention"))
+    nondet choice = oneOf(Set(true, false))
+    any {
+      recoverAccountsStep,
+      recoverMissingConnectorsStep,
+      retryUnlocked,
+      resolveHosted(choice),
+      reportHealth(a, health),
+      setEnabled(a, choice),
+      replaceAccount(a),
+      issueGrant(a),
     }
   }
 
-  action step = any {
-    recoverAccountsStep,
-    recoverMissingConnectorsStep,
-    resolveHosted,
-    reportHealth,
-    setEnabled,
-    replaceAccount,
-    issueGrant,
-    toggleVaultLock,
-  }
-
-  // Invariant 1: After account recovery runs (or when vault is locked during recovery),
-  // retained accounts stay disabled until explicit user re-enable.
   val noUnconsentedRetainedAccountActive =
-    not(checkRetainedAccounts) implies APPS.forall(a =>
-      (retainedInVault.get(a) and not(explicitUserEnable.get(a))) implies conns.get(a).state != "ready"
+    checked implies APPS.forall(a =>
+      ((a.in(retained) or a.in(checkRetainedConnectors) or checkRetainedAccounts) and not(a.in(consented)))
+        implies (conns.get(a).userDisabled and conns.get(a).state != "ready")
     )
 
-  // Invariant 2: Superseded enrollments never retain grants from an older epoch.
   val replacedAccountInvalidatesGrants =
     APPS.forall(a => conns.get(a).grantEpoch > 0 implies conns.get(a).grantEpoch == conns.get(a).activeEpoch)
 
-  // Invariant 3: Provider health updates never flip a userDisabled connection back to ready.
   val healthNeverOverridesUserDisabled =
     APPS.forall(a => conns.get(a).userDisabled implies conns.get(a).state != "ready")
+
+  run lockedFreshRecoveryTest = boot(true, APPS, APPS, true, true)
+    .then(recoverAccountsStep)
+    .expect(checkRetainedAccounts and noUnconsentedRetainedAccountActive)
+    .then(retryUnlocked)
+    .then(recoverAccountsStep)
+    .expect(not(checkRetainedAccounts) and not(hostedSignedIn) and noUnconsentedRetainedAccountActive)
+
+  run missingRowsTest = boot(false, APPS, APPS, true, true)
+    .then(recoverMissingConnectorsStep)
+    .expect(checkRetainedConnectors == APPS and APPS.forall(a => conns.get(a).recoveryHold))
+    .then(retryUnlocked)
+    .then(recoverMissingConnectorsStep)
+    .expect(checkRetainedConnectors == Set(HOSTED) and not(conns.get(DIRECT).recoveryHold))
+    .then(resolveHosted(true))
+    .then(reportHealth(HOSTED, "ready"))
+    .expect(checkRetainedConnectors == Set() and not(conns.get(HOSTED).recoveryHold) and noUnconsentedRetainedAccountActive)
+
+  run emptyInventoryTest = boot(false, Set(HOSTED), Set(DIRECT), true, false)
+    .then(recoverMissingConnectorsStep)
+    .expect(conns.get(DIRECT).state == "ready" and conns.get(HOSTED).recoveryHold)
+    .then(resolveHosted(false))
+    .expect(checkRetainedConnectors == Set(HOSTED) and conns.get(HOSTED).recoveryHold)
+    .then(resolveHosted(true))
+    .expect(checkRetainedConnectors == Set() and not(conns.get(HOSTED).userDisabled) and not(conns.get(HOSTED).recoveryHold))
+    .then(replaceAccount(DIRECT))
+    .expect(conns.get(DIRECT).grantEpoch == 0 and conns.get(DIRECT).readClock == 2)
+
+  run explicitOffTest = boot(false, Set(HOSTED), Set(), true, false)
+    .then(recoverMissingConnectorsStep)
+    .then(reportHealth(HOSTED, "ready"))
+    .then(setEnabled(HOSTED, false))
+    .then(resolveHosted(true))
+    .then(reportHealth(HOSTED, "ready"))
+    .expect(checkRetainedConnectors == Set() and conns.get(HOSTED).state == "disabled" and conns.get(HOSTED).userDisabled)
 }

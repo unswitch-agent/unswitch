@@ -71,8 +71,17 @@ function runQuint(bin, args) {
 }
 
 const quintBin = resolveQuintBin();
-const maxSamples = process.env.QUINT_MAX_SAMPLES || "1000";
-const maxSteps = process.env.QUINT_MAX_STEPS || "25";
+function positiveLimit(name, fallback) {
+  const raw = process.env[name] ?? String(fallback);
+  if (!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(Number(raw))) {
+    throw new Error(`${name} must be a positive integer.`);
+  }
+  return raw;
+}
+
+const maxSamples = positiveLimit("QUINT_MAX_SAMPLES", 1000);
+const maxSteps = positiveLimit("QUINT_MAX_STEPS", 25);
+const seed = process.env.QUINT_SEED || "0x51a7";
 
 for (const spec of SPECS) {
   const absPath = path.join(QUINT_DIR, spec.file);
@@ -80,20 +89,22 @@ for (const spec of SPECS) {
     console.error(`Missing Quint specification: ${absPath}`);
     process.exit(1);
   }
-  console.log(`Typechecking formal/quint/${spec.file}...`);
-  runQuint(quintBin, ["typecheck", absPath]);
-
-  for (const inv of spec.invariants) {
-    console.log(`  Verifying invariant ${inv} (${maxSamples} traces x ${maxSteps} steps)...`);
-    runQuint(quintBin, [
-      "run",
-      "--backend=typescript",
-      `--max-samples=${maxSamples}`,
-      `--max-steps=${maxSteps}`,
-      `--invariant=${inv}`,
-      absPath,
-    ]);
-  }
+  console.log(`Testing formal/quint/${spec.file}...`);
+  // quint test typechecks the spec and fails if no deterministic scenarios match.
+  console.log(runQuint(quintBin, ["test", absPath, "--backend=typescript", "--max-samples=1", `--seed=${seed}`]).trim());
+  console.log(`  Sampling up to ${maxSamples} traces of ${maxSteps} steps with seed ${seed}`);
+  console.log(`  Checking ${spec.invariants.join(", ")}`);
+  runQuint(quintBin, [
+    "run",
+    absPath,
+    "--backend=typescript",
+    `--seed=${seed}`,
+    `--max-samples=${maxSamples}`,
+    `--max-steps=${maxSteps}`,
+    "--invariants",
+    ...spec.invariants,
+  ]);
 }
 
-console.log(`Verified ${SPECS.length} Quint specifications (${SPECS.reduce((n, s) => n + s.invariants.length, 0)} invariants).`);
+const count = SPECS.reduce((n, s) => n + s.invariants.length, 0);
+console.log(`Quint scenarios passed. Bounded simulation found no violations of ${count} invariants across ${SPECS.length} models.`);

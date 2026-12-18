@@ -127,7 +127,7 @@ pub struct WebRuleMatch {
 pub fn evaluate_web_decision_core(
     connector_matched: bool,
     request_is_read: bool,
-    rules: &[WebRuleMatch],
+    rules: impl IntoIterator<Item = WebRuleMatch>,
 ) -> WebCoreOutcome {
     if connector_matched {
         return WebCoreOutcome::ConnectorDeny;
@@ -181,10 +181,10 @@ fn fold_lower(s: &str) -> String {
 pub fn matches_service(hostname: &str, pathname: &str, target: &str) -> bool {
     let mut iter = target.split('/');
     let host = iter.next().unwrap_or("");
-    let parts: Vec<&str> = iter.collect();
     if !matches_host_pattern(hostname, host) {
         return false;
     }
+    let parts: Vec<&str> = iter.collect();
     if parts.is_empty() {
         return true;
     }
@@ -226,25 +226,18 @@ pub fn matches_service(hostname: &str, pathname: &str, target: &str) -> bool {
 }
 
 pub fn evaluate_web_rules(input: &WebEvalInput) -> WebEvalDecision {
-    for service in &input.services {
+    let connector = input.services.iter().find(|service| {
         let removed_match = input.removed.iter().any(|item| {
             item.strip_prefix(service.app.as_str())
                 .and_then(|rest| rest.strip_prefix(':'))
                 == Some(service.target.as_str())
         });
-        if removed_match {
-            continue;
-        }
-        if matches_service(&input.hostname, &input.pathname, &service.target) {
-            return WebEvalDecision::Deny {
-                reason: ["Use the ", &service.name, " connector for this destination."].concat(),
-                source: "connector".to_string(),
-            };
-        }
-    }
+        !removed_match && matches_service(&input.hostname, &input.pathname, &service.target)
+    });
 
     let request_is_read = input.method == "GET" || input.method == "HEAD";
-    let rule_matches: Vec<WebRuleMatch> = input
+    // Leave matching lazy so connector denials skip user rules entirely.
+    let rule_matches = input
         .rules
         .iter()
         .filter(|rule| rule.access == "read" || rule.access == "write")
@@ -259,12 +252,11 @@ pub fn evaluate_web_rules(input: &WebEvalInput) -> WebEvalDecision {
                 is_read: rule.access == "read",
                 is_deny: rule.decision == "deny",
             }
-        })
-        .collect();
+        });
 
-    match evaluate_web_decision_core(false, request_is_read, &rule_matches) {
+    match evaluate_web_decision_core(connector.is_some(), request_is_read, rule_matches) {
         WebCoreOutcome::ConnectorDeny => WebEvalDecision::Deny {
-            reason: "Use the configured connector for this destination.".to_string(),
+            reason: ["Use the ", connector.map_or("configured", |s| &s.name), " connector for this destination."].concat(),
             source: "connector".to_string(),
         },
         WebCoreOutcome::UserDeny => WebEvalDecision::Deny {

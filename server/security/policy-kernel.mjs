@@ -22,6 +22,7 @@ function callIntWithBytes(fnName, inputBytes) {
   const exports = loadExports();
   const len = inputBytes.length;
   const ptr = len > 0 ? exports.alloc(len) : 0;
+  if (len && !ptr) throw new Error("Policy kernel input allocation failed.");
   try {
     if (len > 0) {
       new Uint8Array(exports.memory.buffer, ptr, len).set(inputBytes);
@@ -35,19 +36,18 @@ function callIntWithBytes(fnName, inputBytes) {
 function callJson(fnName, payload) {
   const exports = loadExports();
   const inputBytes = encoder.encode(JSON.stringify(payload));
-  const inPtr = inputBytes.length > 0 ? exports.alloc(inputBytes.length) : 0;
+  const inPtr = exports.alloc(inputBytes.length);
+  if (!inPtr) throw new Error("Policy kernel input allocation failed.");
   let outPtr = 0;
   let outLen = 0;
   try {
-    if (inputBytes.length > 0) {
-      new Uint8Array(exports.memory.buffer, inPtr, inputBytes.length).set(inputBytes);
-    }
+    new Uint8Array(exports.memory.buffer, inPtr, inputBytes.length).set(inputBytes);
     outPtr = exports[fnName](inPtr, inputBytes.length);
     outLen = exports.last_result_len();
-    const copy = new Uint8Array(exports.memory.buffer, outPtr, outLen).slice();
-    return JSON.parse(decoder.decode(copy));
+    if (!outPtr || !outLen) throw new Error("Policy kernel returned no result.");
+    return JSON.parse(decoder.decode(new Uint8Array(exports.memory.buffer, outPtr, outLen)));
   } finally {
-    if (inputBytes.length > 0) exports.dealloc(inPtr, inputBytes.length);
+    exports.dealloc(inPtr, inputBytes.length);
     if (outPtr !== 0 && outLen > 0) exports.dealloc(outPtr, outLen);
   }
 }

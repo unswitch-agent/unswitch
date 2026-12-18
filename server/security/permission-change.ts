@@ -16,18 +16,6 @@ export function commitPermissionChange<T extends object>(owner: T, next: Partial
       else delete owner[key];
     }
   };
-  const applyPlan = (persistOk: boolean) => {
-    const plan = wasmPlanPermissionCommit({ keys: keySpecs, persist_ok: persistOk });
-    for (let i = 0; i < keys.length; i++) {
-      const key = keys[i]!;
-      const disp = plan.dispositions[i];
-      if (disp === "apply-next") owner[key] = next[key]!;
-      else if (disp === "apply-restriction") owner[key] = restrictions[key]!;
-      else if (disp === "keep-initial") owner[key] = previous.get(key)!;
-      else if (disp === "delete") delete owner[key];
-    }
-    return plan.committed;
-  };
   let finish: ((commit: boolean) => void) | undefined;
   try {
     if (prepare) {
@@ -35,13 +23,32 @@ export function commitPermissionChange<T extends object>(owner: T, next: Partial
       finish = prepare();
       restore();
     }
-    Object.assign(owner, next);
+    // Get the proposed success plan before exposing any increase. A broken or
+    // incompatible kernel must never leave a partial grant in memory or on disk.
+    const plan = wasmPlanPermissionCommit({ keys: keySpecs, persist_ok: true });
+    if (plan?.committed !== true || !Array.isArray(plan.dispositions) ||
+        plan.dispositions.length !== keys.length || keySpecs.some((spec, i) =>
+          plan.dispositions[i] !== (spec.has_next ? "apply-next" : spec.had_initial ? "keep-initial" : "keep-absent"))) {
+      throw new Error("Invalid permission commit plan.");
+    }
+    for (const [i, key] of keys.entries()) {
+      if (plan.dispositions[i] === "apply-next") owner[key] = next[key]!;
+    }
     persist();
-    applyPlan(true);
     finish?.(true);
   } catch (error) {
-    applyPlan(false);
-    finish?.(false);
+    // The module itself may be unavailable. Recovery cannot depend on another
+    // call into WASM, and the restrictive checkpoint must always be finalized.
+    try {
+      try {
+        restore();
+        Object.assign(owner, restrictions);
+      } finally {
+        finish?.(false);
+      }
+    } catch (recoveryError) {
+      throw new AggregateError([error, recoveryError], "Permission change and recovery failed.");
+    }
     throw error;
   }
 }

@@ -111,10 +111,10 @@ module permission_commit {
     txStep == 2,
     rtMemPerm' = "restricted",
     rtCheckpoint' = "none",
-    txStep' = 4,
+    txStep' = 5,
     txKind' = txKind,
     brokerGrant' = brokerGrant,
-    txRuntimeFailed' = txRuntimeFailed,
+    txRuntimeFailed' = true,
     lastError' = lastError,
     rtDiskPerm' = rtDiskPerm,
     rtHasGrant' = rtHasGrant,
@@ -123,9 +123,48 @@ module permission_commit {
     txRevokeOk' = txRevokeOk,
   }
 
+  // Both directions first stage a restrictive checkpoint. Only a valid WASM
+  // plan allows the synchronous tentative assignment used by savePermissions.
+  val planning = (txKind == "increase" and txStep == 3) or (txKind == "decrease" and txStep == 2)
+  val persisting = (txKind == "increase" and txStep == 4) or (txKind == "decrease" and txStep == 3)
+
+  action planRuntimeOk = all {
+    planning,
+    rtMemPerm' = if (txKind == "increase") "widened" else "restricted",
+    txStep' = txStep + 1,
+    txKind' = txKind,
+    rtDiskPerm' = rtDiskPerm,
+    rtCheckpoint' = rtCheckpoint,
+    brokerGrant' = brokerGrant,
+    txRuntimeFailed' = txRuntimeFailed,
+    lastError' = lastError,
+    rtHasGrant' = rtHasGrant,
+    vaultHasCred' = vaultHasCred,
+    withdrawResult' = withdrawResult,
+    txRevokeOk' = txRevokeOk,
+  }
+
+  // A missing or invalid plan and a failed save take the same JS rollback.
+  // finish(false) restores the staged file without calling the kernel again.
+  action rollbackRuntime = all {
+    planning or persisting,
+    rtMemPerm' = "restricted",
+    rtDiskPerm' = rtCheckpoint,
+    rtCheckpoint' = "none",
+    txStep' = if (txKind == "increase") 5 else 4,
+    txKind' = txKind,
+    brokerGrant' = brokerGrant,
+    txRuntimeFailed' = true,
+    lastError' = if (planning) "planning_failed" else "runtime_save_failed",
+    rtHasGrant' = rtHasGrant,
+    vaultHasCred' = vaultHasCred,
+    withdrawResult' = withdrawResult,
+    txRevokeOk' = txRevokeOk,
+  }
+
   action increasePersistRuntimeOk = all {
     txKind == "increase",
-    txStep == 3,
+    txStep == 4,
     rtMemPerm' = "widened",
     rtDiskPerm' = "widened",
     rtCheckpoint' = "none",
@@ -140,26 +179,9 @@ module permission_commit {
     txRevokeOk' = txRevokeOk,
   }
 
-  action increasePersistRuntimeFail = all {
-    txKind == "increase",
-    txStep == 3,
-    rtMemPerm' = "restricted",
-    rtCheckpoint' = "none",
-    txStep' = 4,
-    txKind' = txKind,
-    brokerGrant' = brokerGrant,
-    txRuntimeFailed' = txRuntimeFailed,
-    lastError' = lastError,
-    rtDiskPerm' = rtDiskPerm,
-    rtHasGrant' = rtHasGrant,
-    vaultHasCred' = vaultHasCred,
-    withdrawResult' = withdrawResult,
-    txRevokeOk' = txRevokeOk,
-  }
-
   action increaseRollbackBrokerOk = all {
     txKind == "increase",
-    txStep == 4,
+    txStep == 5,
     brokerGrant' = false,
     txKind' = "idle",
     txStep' = 0,
@@ -176,7 +198,7 @@ module permission_commit {
 
   action increaseRollbackBrokerFail = all {
     txKind == "increase",
-    txStep == 4,
+    txStep == 5,
     txKind' = "idle",
     txStep' = 0,
     lastError' = "reconcile_required",
@@ -235,7 +257,7 @@ module permission_commit {
     rtMemPerm' = "restricted",
     rtCheckpoint' = "none",
     txRuntimeFailed' = true,
-    txStep' = 3,
+    txStep' = 4,
     txKind' = txKind,
     rtDiskPerm' = rtDiskPerm,
     brokerGrant' = brokerGrant,
@@ -248,31 +270,12 @@ module permission_commit {
 
   action decreasePersistOk = all {
     txKind == "decrease",
-    txStep == 2,
+    txStep == 3,
     rtMemPerm' = "restricted",
     rtDiskPerm' = "restricted",
     rtCheckpoint' = "none",
     txRuntimeFailed' = false,
-    txStep' = 3,
-    txKind' = txKind,
-    brokerGrant' = brokerGrant,
-    lastError' = lastError,
-    rtHasGrant' = rtHasGrant,
-    vaultHasCred' = vaultHasCred,
-    withdrawResult' = withdrawResult,
-    txRevokeOk' = txRevokeOk,
-  }
-
-  // When `savePermissions` fails after `stagePermissionRecovery`, `finish(false)` runs
-  // `recoverPermissionFile` which renames `.rollback` over `stateFile()`, persisting `"restricted"`.
-  action decreasePersistFail = all {
-    txKind == "decrease",
-    txStep == 2,
-    rtMemPerm' = "restricted",
-    rtDiskPerm' = if (rtCheckpoint != "none") rtCheckpoint else rtDiskPerm,
-    rtCheckpoint' = "none",
-    txRuntimeFailed' = true,
-    txStep' = 3,
+    txStep' = 4,
     txKind' = txKind,
     brokerGrant' = brokerGrant,
     lastError' = lastError,
@@ -284,7 +287,7 @@ module permission_commit {
 
   action decreaseBrokerOk = all {
     txKind == "decrease",
-    txStep == 3,
+    txStep == 4,
     brokerGrant' = false,
     txKind' = "idle",
     txStep' = 0,
@@ -301,7 +304,7 @@ module permission_commit {
 
   action decreaseBrokerFail = all {
     txKind == "decrease",
-    txStep == 3,
+    txStep == 4,
     txKind' = "idle",
     txStep' = 0,
     lastError' = if (txRuntimeFailed) "reconcile_required" else "broker_revoke_failed",
@@ -403,7 +406,7 @@ module permission_commit {
   }
 
   // --- Arbitrary crash & restart recovery (`recoverPermissionFile` + startup reconciliation) ---
-  // Note: Quint verification uncovered that `noUnpersistedIncrease` across a pre-checkpoint
+  // For shared folders, `noUnpersistedIncrease` across a pre-checkpoint
   // disk failure (`decreaseStageFail`) followed by crash+restart relies on startup reconciliation:
   // `reconcileFoldersWithBroker` (`server/index.ts:120`) enforces this for shared folders;
   // `icloud-drive` still fails closed at the broker via `brokerGrant == false` (`host-permissions.ts`),
@@ -435,14 +438,14 @@ module permission_commit {
     increaseStageRuntimeOk,
     increaseStageRuntimeFail,
     increasePersistRuntimeOk,
-    increasePersistRuntimeFail,
+    planRuntimeOk,
+    rollbackRuntime,
     increaseRollbackBrokerOk,
     increaseRollbackBrokerFail,
     startDecrease,
     decreaseStageOk,
     decreaseStageFail,
     decreasePersistOk,
-    decreasePersistFail,
     decreaseBrokerOk,
     decreaseBrokerFail,
     startWithdraw,
@@ -453,16 +456,50 @@ module permission_commit {
     crashAndRestart,
   }
 
-  // Invariant 1: Runtime memory never holds an unpersisted or unconfirmed permission increase.
+  // Invariant 1: No unpersisted or unconfirmed increase survives a transaction.
   val noUnpersistedIncrease =
     (txKind == "idle") implies (rtMemPerm == "widened" implies (rtDiskPerm == "widened" and brokerGrant))
 
-  // Invariant 2: When a permission save fails while idle, no unconfirmed increase survives in memory,
-  // and a failed decrease leaves restrictions enforced in memory.
+  // Invariant 2: Restrictions apply immediately on any runtime failure, even if broker rollback fails.
   val restrictionsSurviveFailure =
-    (txKind == "idle" and lastError == "runtime_save_failed") implies (rtMemPerm == "restricted")
+    txRuntimeFailed implies (rtMemPerm == "restricted" and rtCheckpoint == "none")
 
   // Invariant 3: A completed withdrawal never reports success unless both runtime and vault erased ownership.
   val withdrawalConsistentOrErrored =
     (withdrawResult == "succeeded") implies (not(rtHasGrant) and not(vaultHasCred))
+
+  run invalidPlanTest = init
+    .then(startIncrease)
+    .then(increaseApplyBrokerOk)
+    .then(increaseStageRuntimeOk)
+    .expect(planning and rtCheckpoint == "restricted" and rtMemPerm == "baseline")
+    .then(rollbackRuntime)
+    .expect(lastError == "planning_failed" and txRuntimeFailed and restrictionsSurviveFailure and rtDiskPerm == "restricted")
+    .then(increaseRollbackBrokerFail)
+    .expect(lastError == "reconcile_required" and restrictionsSurviveFailure and noUnpersistedIncrease)
+
+  run saveFailureTest = init
+    .then(startIncrease)
+    .then(increaseApplyBrokerOk)
+    .then(increaseStageRuntimeOk)
+    .then(planRuntimeOk)
+    .expect(persisting and rtMemPerm == "widened" and rtDiskPerm == "baseline")
+    .then(rollbackRuntime)
+    .then(increaseRollbackBrokerOk)
+    .expect(not(brokerGrant) and restrictionsSurviveFailure and rtDiskPerm == "restricted")
+
+  run revokeWithInvalidPlanTest = init
+    .then(startIncrease)
+    .then(increaseApplyBrokerOk)
+    .then(increaseStageRuntimeOk)
+    .then(planRuntimeOk)
+    .then(increasePersistRuntimeOk)
+    .expect(rtMemPerm == "widened" and noUnpersistedIncrease)
+    .then(startDecrease)
+    .then(decreaseStageOk)
+    .then(rollbackRuntime)
+    .expect(lastError == "planning_failed" and txRuntimeFailed and restrictionsSurviveFailure)
+    .then(decreaseBrokerOk)
+    .then(crashAndRestart)
+    .expect(not(brokerGrant) and rtMemPerm == "restricted" and rtDiskPerm == "restricted")
 }

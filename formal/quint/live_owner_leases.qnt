@@ -54,6 +54,11 @@ module live_owner_leases {
     nondet allowCommits = oneOf(Set(true, false))
     nondet allowDelegation = oneOf(Set(true, false))
     nondet reqShare = oneOf(Set(true, false))
+    requestLease(b, ch, own, chat, consent, allowCommits, allowDelegation, reqShare)
+  }
+
+  action requestLease(b: str, ch: str, own: str, chat: str, consent: bool,
+                      allowCommits: bool, allowDelegation: bool, reqShare: bool): bool = {
     if (not(consent) or leases.keys().size() >= MAX_GRANTS) {
       // Refused start leaves leases unchanged.
       all {
@@ -98,30 +103,25 @@ module live_owner_leases {
       nondet ch = oneOf(CHANNELS)
       nondet own = oneOf(OWNERS)
       nondet chat = oneOf(CHATS)
-      val g = leases.get(id)
-      val matches = g.browserId == b and g.channelId == ch and g.ownerId == own and g.chatId == chat
-      if (isLeaseValid(g, now, authenticated, destroyedChannels) and matches) {
-        all {
-          leases' = leases.set(id, { ...g, expiresAt: now + TTL }),
-          invalidHeartbeatExtended' = (invalidHeartbeatExtended or not(matches)),
-          now' = now,
-          nextId' = nextId,
-          authenticated' = authenticated,
-          destroyedChannels' = destroyedChannels,
-          claimCounts' = claimCounts,
-        }
-      } else {
-        all {
-          leases' = leases,
-          invalidHeartbeatExtended' = invalidHeartbeatExtended,
-          now' = now,
-          nextId' = nextId,
-          authenticated' = authenticated,
-          destroyedChannels' = destroyedChannels,
-          claimCounts' = claimCounts,
-        }
-      }
+      heartbeat(id, b, ch, own, chat)
     },
+  }
+
+  action heartbeat(id: int, b: str, ch: str, own: str, chat: str): bool = {
+    val g = leases.get(id)
+    val matches = g.browserId == b and g.channelId == ch and g.ownerId == own and g.chatId == chat
+    val valid = isLeaseValid(g, now, authenticated, destroyedChannels)
+    val expiration = if (valid and matches) now + TTL else g.expiresAt
+    all {
+      leases' = leases.set(id, { ...g, expiresAt: expiration }),
+      invalidHeartbeatExtended' = (invalidHeartbeatExtended or
+        (expiration > g.expiresAt and (not(matches) or not(valid)))),
+      now' = now,
+      nextId' = nextId,
+      authenticated' = authenticated,
+      destroyedChannels' = destroyedChannels,
+      claimCounts' = claimCounts,
+    }
   }
 
   action claimLease = all {
@@ -237,4 +237,21 @@ module live_owner_leases {
   // Invariant 4: Active leases never exceed 16.
   val boundedGrants =
     leases.keys().size() <= MAX_GRANTS
+
+  run heartbeatTest = init
+    .then(requestLease("b1", "ch1", "o1", "c1", true, false, false, true))
+    .expect(not(leases.get(1).shareResults))
+    .then(tickAndPrune)
+    .then(heartbeat(1, "b1", "ch1", "o2", "c1"))
+    .expect(leases.get(1).expiresAt == TTL and onlyOwningTabExtends)
+    .then(heartbeat(1, "b1", "ch1", "o1", "c1"))
+    .expect(leases.get(1).expiresAt == now + TTL)
+    .then(3.reps(i => tickAndPrune))
+    .expect(leases.keys() == Set())
+
+  run leaseLimitTest = init
+    .then(MAX_GRANTS.reps(i => requestLease("b1", "ch1", "o1", "c1", true, false, true, true)))
+    .expect(leases.keys().size() == MAX_GRANTS)
+    .then(requestLease("b2", "ch2", "o2", "c2", true, true, true, true))
+    .expect(boundedGrants and nextId == MAX_GRANTS + 1)
 }

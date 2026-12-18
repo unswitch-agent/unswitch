@@ -17,8 +17,18 @@ module vault_removal_journal {
 
   // Ghost variables verifying invariants across crashes and replacements.
   var pendingErased: Set[str]
-  var wroteWhileLocked: bool
   var minGenByCred: str -> int
+
+  // Observe each transition independently of the action's lock guard. Include both
+  // entering the locked state and leaving it on a crash in the disk comparison.
+  type Disk = { creds: str -> bool, gens: str -> int, journal: Set[str] }
+  var previousDisk: Disk
+  var previouslyLocked: bool
+  val disk = { creds: diskVaultCreds, gens: diskVaultGens, journal: diskJournalCreds }
+  action rememberDisk = all {
+    previousDisk' = disk,
+    previouslyLocked' = vaultLocked,
+  }
 
   action init = all {
     diskVaultCreds' = CREDS.mapBy(c => true),
@@ -31,7 +41,8 @@ module vault_removal_journal {
     vaultLocked' = false,
     nextGen' = 2,
     pendingErased' = Set(),
-    wroteWhileLocked' = false,
+    previousDisk' = { creds: CREDS.mapBy(c => true), gens: CREDS.mapBy(c => 1), journal: Set() },
+    previouslyLocked' = false,
     minGenByCred' = CREDS.mapBy(c => 1),
   }
 
@@ -49,7 +60,7 @@ module vault_removal_journal {
     vaultLocked' = vaultLocked,
     nextGen' = nextGen,
     pendingErased' = pendingErased,
-    wroteWhileLocked' = wroteWhileLocked,
+    rememberDisk,
     minGenByCred' = minGenByCred,
   }
 
@@ -66,30 +77,27 @@ module vault_removal_journal {
     diskJournalCreds' = diskJournalCreds,
     nextGen' = nextGen,
     pendingErased' = pendingErased,
-    wroteWhileLocked' = wroteWhileLocked,
+    rememberDisk,
     minGenByCred' = minGenByCred,
   }
 
   // Step 1 of `eraseCredentials` / `removeRecords`: mask in memory and flush `pending-removals.json`.
-  action eraseWriteJournal = {
-    nondet c = oneOf(CREDS)
-    all {
-      initialized,
-      not(vaultLocked),
-      memCreds.get(c),
-      memCreds' = memCreds.set(c, false),
-      memGens' = memGens.set(c, 0),
-      memRemovals' = memRemovals.union(Set(c)),
-      diskJournalCreds' = diskJournalCreds.union(Set(c)),
-      pendingErased' = pendingErased.union(Set(c)),
-      diskVaultCreds' = diskVaultCreds,
-      diskVaultGens' = diskVaultGens,
-      initialized' = initialized,
-      vaultLocked' = vaultLocked,
-      nextGen' = nextGen,
-      wroteWhileLocked' = wroteWhileLocked,
-      minGenByCred' = minGenByCred,
-    }
+  action eraseWriteJournal(c: str): bool = all {
+    initialized,
+    not(vaultLocked),
+    memCreds.get(c),
+    memCreds' = memCreds.set(c, false),
+    memGens' = memGens.set(c, 0),
+    memRemovals' = memRemovals.union(Set(c)),
+    diskJournalCreds' = diskJournalCreds.union(Set(c)),
+    pendingErased' = pendingErased.union(Set(c)),
+    diskVaultCreds' = diskVaultCreds,
+    diskVaultGens' = diskVaultGens,
+    initialized' = initialized,
+    vaultLocked' = vaultLocked,
+    nextGen' = nextGen,
+    rememberDisk,
+    minGenByCred' = minGenByCred,
   }
 
   // Step 2 of `finishRemovals`: persist updated `vault.enc` while journal still remains on disk.
@@ -107,7 +115,7 @@ module vault_removal_journal {
     vaultLocked' = vaultLocked,
     nextGen' = nextGen,
     pendingErased' = pendingErased,
-    wroteWhileLocked' = wroteWhileLocked,
+    rememberDisk,
     minGenByCred' = minGenByCred,
   }
 
@@ -127,59 +135,53 @@ module vault_removal_journal {
     vaultLocked' = vaultLocked,
     nextGen' = nextGen,
     pendingErased' = pendingErased,
-    wroteWhileLocked' = wroteWhileLocked,
+    rememberDisk,
     minGenByCred' = minGenByCred,
   }
 
-  // `modify` (or `writeBlob` flushing pending removals first): requires `not(vaultLocked)` and
-  // flushes any pending removal for `c` before rotating generation and persisting `vault.enc`.
-  action modifySuccess = {
-    nondet c = oneOf(CREDS)
-    all {
-      initialized,
-      not(vaultLocked),
-      not(c.in(memRemovals)) or (diskJournalCreds.forall(k => not(memCreds.get(k)))),
-      memCreds' = memCreds.set(c, true),
-      memGens' = memGens.set(c, nextGen),
-      minGenByCred' = minGenByCred.set(c, nextGen),
-      diskVaultCreds' = memCreds.set(c, true),
-      diskVaultGens' = memGens.set(c, nextGen),
-      diskJournalCreds' = Set(),
-      memRemovals' = Set(),
-      pendingErased' = pendingErased.exclude(Set(c)),
-      nextGen' = nextGen + 1,
-      initialized' = initialized,
-      vaultLocked' = vaultLocked,
-      wroteWhileLocked' = wroteWhileLocked,
-    }
+  // `modify` finishes a pending removal for the same credential before reenrollment.
+  // An unrelated write can persist a masked record but leaves the journal intact.
+  action modifySuccess(c: str): bool = all {
+    initialized,
+    not(vaultLocked),
+    not(c.in(memRemovals)),
+    memCreds' = memCreds.set(c, true),
+    memGens' = memGens.set(c, nextGen),
+    minGenByCred' = minGenByCred.set(c, memGens.get(c) + 1),
+    diskVaultCreds' = memCreds.set(c, true),
+    diskVaultGens' = memGens.set(c, nextGen),
+    diskJournalCreds' = diskJournalCreds,
+    memRemovals' = memRemovals,
+    pendingErased' = pendingErased.exclude(Set(c)),
+    nextGen' = nextGen + 1,
+    initialized' = initialized,
+    vaultLocked' = vaultLocked,
+    rememberDisk,
   }
 
   // Simulated `modify` persistence failure: rolls back memory and keeps pending deletions intact.
-  action modifyPersistFail = {
-    nondet c = oneOf(CREDS)
-    all {
-      initialized,
-      not(vaultLocked),
-      memCreds' = memCreds,
-      memGens' = memGens,
-      memRemovals' = memRemovals,
-      diskVaultCreds' = diskVaultCreds,
-      diskVaultGens' = diskVaultGens,
-      diskJournalCreds' = diskJournalCreds,
-      initialized' = initialized,
-      vaultLocked' = vaultLocked,
-      nextGen' = nextGen,
-      pendingErased' = pendingErased,
-      wroteWhileLocked' = wroteWhileLocked,
-      minGenByCred' = minGenByCred,
-    }
+  action modifyPersistFail = all {
+    initialized,
+    not(vaultLocked),
+    memCreds' = memCreds,
+    memGens' = memGens,
+    memRemovals' = memRemovals,
+    diskVaultCreds' = diskVaultCreds,
+    diskVaultGens' = diskVaultGens,
+    diskJournalCreds' = diskJournalCreds,
+    initialized' = initialized,
+    vaultLocked' = vaultLocked,
+    nextGen' = nextGen,
+    pendingErased' = pendingErased,
+    rememberDisk,
+    minGenByCred' = minGenByCred,
   }
 
   // Attempted write/erase while vault is locked must fail without touching disk or memory.
   action lockedWriteRejected = all {
     initialized,
     vaultLocked,
-    wroteWhileLocked' = wroteWhileLocked,
+    rememberDisk,
     diskVaultCreds' = diskVaultCreds,
     diskVaultGens' = diskVaultGens,
     diskJournalCreds' = diskJournalCreds,
@@ -205,17 +207,17 @@ module vault_removal_journal {
     diskJournalCreds' = diskJournalCreds,
     nextGen' = nextGen,
     pendingErased' = pendingErased,
-    wroteWhileLocked' = wroteWhileLocked,
+    rememberDisk,
     minGenByCred' = minGenByCred,
   }
 
   action step = any {
     ensureInitOk,
     ensureInitLocked,
-    eraseWriteJournal,
+    { nondet c = oneOf(CREDS) eraseWriteJournal(c) },
     finishRemovalsPersistVault,
     finishRemovalsUnlinkJournal,
-    modifySuccess,
+    { nondet c = oneOf(CREDS) modifySuccess(c) },
     modifyPersistFail,
     lockedWriteRejected,
     crashProcess,
@@ -228,9 +230,52 @@ module vault_removal_journal {
 
   // Invariant 2: Locked vaults never mutate memory or disk state.
   val lockedVaultNeverWrites =
-    not(wroteWhileLocked) and (vaultLocked implies CREDS.forall(c => not(memCreds.get(c))))
+    ((previouslyLocked or vaultLocked) implies disk == previousDisk) and
+    (vaultLocked implies (memRemovals == Set() and CREDS.forall(c => not(memCreds.get(c)) and memGens.get(c) == 0)))
 
   // Invariant 3: Replacing or writing a credential strictly rotates its active generation.
   val generationRotatesOnReplace =
     initialized implies CREDS.forall(c => memCreds.get(c) implies memGens.get(c) >= minGenByCred.get(c))
+
+  run lockedJournalTest = init
+    .then(ensureInitOk)
+    .then(eraseWriteJournal("C1"))
+    .then(crashProcess)
+    .then(ensureInitLocked)
+    .expect(vaultLocked and lockedVaultNeverWrites and diskJournalCreds == Set("C1"))
+    .then(lockedWriteRejected)
+    .expect(previouslyLocked and lockedVaultNeverWrites)
+    .then(crashProcess)
+    .expect(previouslyLocked and lockedVaultNeverWrites)
+    .then(ensureInitOk)
+    .expect(removedNeverResurrectsAfterJournal and not(memCreds.get("C1")) and memCreds.get("C2"))
+
+  // Negative control outside step. Changing only the journal while locked must trip the invariant.
+  run lockedMutationDetectedTest = init
+    .then(ensureInitLocked)
+    .then(all {
+      rememberDisk,
+      diskJournalCreds' = Set("C2"),
+      diskVaultCreds' = diskVaultCreds,
+      diskVaultGens' = diskVaultGens,
+      memCreds' = memCreds,
+      memGens' = memGens,
+      memRemovals' = memRemovals,
+      initialized' = initialized,
+      vaultLocked' = vaultLocked,
+      nextGen' = nextGen,
+      pendingErased' = pendingErased,
+      minGenByCred' = minGenByCred,
+    })
+    .expect(not(lockedVaultNeverWrites))
+
+  run replacementTest = init
+    .then(ensureInitOk)
+    .then(eraseWriteJournal("C1"))
+    .then(modifySuccess("C2"))
+    .expect(diskJournalCreds == Set("C1") and memGens.get("C2") > 1 and generationRotatesOnReplace)
+    .then(finishRemovalsPersistVault)
+    .then(finishRemovalsUnlinkJournal)
+    .then(modifySuccess("C1"))
+    .expect(diskJournalCreds == Set() and memGens.get("C1") > 1 and generationRotatesOnReplace)
 }

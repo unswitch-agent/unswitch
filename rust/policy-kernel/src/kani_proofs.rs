@@ -122,7 +122,7 @@ fn proof_web_policy_deny_dominates_allow() {
     kani::assume(has_matching_deny);
 
     assert_eq!(
-        evaluate_web_decision_core(false, request_is_read, &rules),
+        evaluate_web_decision_core(false, request_is_read, rules),
         WebCoreOutcome::UserDeny
     );
 }
@@ -132,7 +132,7 @@ fn proof_web_policy_connector_overrides_user_allow() {
     let request_is_read: bool = kani::any();
     let rules = [any_rule(), any_rule(), any_rule()];
     assert_eq!(
-        evaluate_web_decision_core(true, request_is_read, &rules),
+        evaluate_web_decision_core(true, request_is_read, rules),
         WebCoreOutcome::ConnectorDeny
     );
 }
@@ -145,7 +145,7 @@ fn proof_web_policy_read_write_isolated() {
         r.is_read = !request_is_read;
     }
     assert_eq!(
-        evaluate_web_decision_core(false, request_is_read, &rules),
+        evaluate_web_decision_core(false, request_is_read, rules),
         WebCoreOutcome::Review
     );
 }

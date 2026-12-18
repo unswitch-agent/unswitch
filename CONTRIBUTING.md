@@ -35,6 +35,30 @@ npm run build         # Verifies the production Vite bundle
 
 Running `npm ci` / `npm install` automatically activates the repo's `.githooks/pre-commit` and `.githooks/pre-push` guards (via `core.hooksPath = .githooks`) to catch PII, accidental screenshots/dumps, and secrets before commits leave your machine. Maintainers can additionally enforce GitHub noreply commit emails locally with `git config --local unswitch.requireNoreplyEmail true`.
 
+### Policy kernel changes
+
+Edit host file and Note rules in `server/files/rules.mjs`. The build generates Rust tables from that registry and rebuilds the WebAssembly module and SHA-256 digest. Use the same compiler as CI so the bytes are reproducible.
+
+```bash
+rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
+export RUSTUP_TOOLCHAIN=1.100.1
+cargo fetch --manifest-path rust/Cargo.toml --locked
+npm run build:policy-kernel
+npm run check:policy-kernel
+```
+
+Commit the generated tables, WASM and digest with their source changes. To run the additional CI checks locally, install Kani and Quint once.
+
+```bash
+cargo install --locked kani-verifier --version 0.68.0
+cargo kani setup
+npm install -g @informalsystems/quint@0.35.0
+npm run verify:policy-kernel
+npm run check:formal
+```
+
+Kani checks the specific Rust properties and bounds in `rust/policy-kernel/src/kani_proofs.rs`. Quint runs deterministic scenarios and samples bounded traces of the models in `formal/quint/`. Keep the runtime tests for the JavaScript bridge, persistence failures and recovery in sync with these models.
+
 ## Code Organization Principles
 
 1. **Keep core generic.** Domain-specific capabilities belong in `skills/` (zero-code workflows) or `plugins/` (code-backed `HarnessPlugin` modules), not hardcoded inside `server/` or `src/`.

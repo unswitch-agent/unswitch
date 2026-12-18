@@ -39,7 +39,9 @@ export function norm(p, caseInsensitive = CASE_INSENSITIVE_FS) {
  * that a path is inside a shared folder (use `inside()` for that).
  */
 export function foldName(name) {
-  return String(name).normalize("NFKC").replace(INVISIBLE_OR_BIDI_RE, "").toLowerCase().toUpperCase().toLowerCase().normalize("NFKC");
+  const raw = String(name);
+  if (!/[^\x20-\x7e]/.test(raw)) return raw.toLowerCase();
+  return raw.normalize("NFKC").replace(INVISIBLE_OR_BIDI_RE, "").toLowerCase().toUpperCase().toLowerCase().normalize("NFKC");
 }
 
 /** The names along a path, each folded with `foldName`. Split first, so folding cannot add a separator. */
@@ -139,6 +141,7 @@ export const SECRET_EXTENSIONS = [
   "tfvars", "tfstate", "ppk", "p8", "age", "gpg", "asc", "ovpn", "keytab",
 ];
 export const SECRET_PREFIX_BASENAMES = ["terraform.tfstate", "kubeconfig"];
+export const SECRET_GIT_BASENAMES = ["config", "credentials"];
 export const PRIVATE_KEY_ALGORITHMS = ["rsa", "ed25519", "ecdsa", "dsa"];
 export const SECRET_NESTED_DIRS = [[".config", "gcloud"]];
 export const SECRET_NESTED_FILES = [
@@ -247,9 +250,8 @@ export const SECRET_BASENAMES = new Set([
  */
 export function isSecretFile(target) {
   const raw = String(target);
-  const segs = foldedSegments(raw);
-  const base = segs.at(-1) ?? "";
-  const maybeGitConfig = base.startsWith("config") || base.startsWith("credentials");
+  const base = foldName(path.basename(raw));
+  const maybeGitConfig = SECRET_GIT_BASENAMES.some((name) => base.startsWith(name));
   return wasmIsSecretFile(raw, process.platform === "win32", maybeGitConfig && insideGitStorage(raw));
 }
 
@@ -313,8 +315,59 @@ export const AUTO_RUN_DIRS = new Set([
   ".gitlab",
 ]);
 
+// These tables also generate the Rust worker's policy via scripts/generate-policy-rules.mjs.
+export const AUTO_RUN_NESTED_PATHS = [
+  [".github", "workflows"], [".github", "actions"], [".github", "copilot-instructions.md"],
+  [".cargo", "config.toml"], [".cargo", "config"],
+];
+export const AUTO_RUN_BASENAMES = [
+  ".envrc", ".gitattributes", ".gitmodules", ".mcp.json", "claude.md", "agents.md", "gemini.md",
+  ".cursorrules", ".windsurfrules", ".clinerules", "jenkinsfile", "flake.nix", "project.pbxproj",
+  "package.json", "makefile", "gnumakefile", "bsdmakefile", "justfile", ".justfile", "procfile",
+  "rakefile", "gemfile", "pyproject.toml", "setup.py", "cargo.toml", "build.rs", "cmakelists.txt",
+  "dockerfile", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml", "mise.toml",
+  ".mise.toml", "mise.local.toml", ".mise.local.toml", "taskfile.yml", "taskfile.yaml", "deno.json",
+  "deno.jsonc", "bunfig.toml", ".pre-commit-config.yaml", ".yarnrc", ".yarnrc.yml", ".gitconfig",
+  ".bashrc", ".bash_profile", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".profile", ".gitlab-ci.yml",
+  ".gdbinit", ".lldbinit", ".vimrc", ".exrc", ".rprofile", "agents.override.md", "opencode.json",
+  "opencode.jsonc", ".aider.conf.yml", ".aider.conf.yaml", ".goosehints", ".rules", "tox.ini",
+  "setup.cfg", "lefthook.yml", ".lefthook.yml", "lefthook-local.yml", ".overcommit.yml", "turbo.json",
+  "nx.json", "pnpm-workspace.yaml", "brewfile", "vagrantfile", "tiltfile", "earthfile", "containerfile",
+  "skaffold.yaml", "devbox.json", ".devcontainer.json", "shell.nix", "default.nix", ".bazelrc",
+  "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "pom.xml", "gradlew",
+  "mvnw", "composer.json", "azure-pipelines.yml", "bitbucket-pipelines.yml", ".travis.yml",
+  "netlify.toml", "vercel.json", "fly.toml", "head", "config", "packed-refs", "fetch_head", "orig_head",
+];
+export const GIT_HOOKS = [
+  "applypatch-msg", "pre-applypatch", "post-applypatch", "pre-commit", "pre-merge-commit",
+  "prepare-commit-msg", "commit-msg", "post-commit", "pre-rebase", "post-checkout", "post-merge",
+  "pre-push", "pre-receive", "update", "proc-receive", "post-receive", "post-update",
+  "reference-transaction", "push-to-checkout", "pre-auto-gc", "post-rewrite", "sendemail-validate",
+  "fsmonitor-watchman", "post-index-change",
+];
+export const SCRIPT_EXTENSIONS = [
+  "sh", "bash", "zsh", "fish", "command", "tool", "plist", "bat", "cmd", "ps1", "psm1", "psd1", "vbs",
+  "vbe", "jse", "wsh", "scr", "url", "applescript", "scpt", "py", "pth", "rb", "pl", "js", "mjs", "cjs",
+  "ts", "mts", "cts", "php", "lua", "jar", "desktop", "service", "reg", "hta", "wsf", "lnk",
+  "code-workspace", "mk", "exe", "msi", "dll", "msc", "chm", "xll", "xlsm", "docm", "terminal",
+  "mobileconfig", "action",
+];
+export const AGENT_NOTE_PREFIXES = [
+  "claude", "agents", "agent", "gemini", "qwen", "crush", "warp", "opencode", "iflow", "codebuddy",
+  "replit", "copilot-instructions", "skill", "instructions",
+];
+export const TOOL_CONFIG_NAMES = [
+  "vite", "webpack", "next", "nuxt", "rollup", "esbuild", "vitest", "jest", "eslint", "prettier", "babel",
+  "postcss", "tailwind",
+];
+export const WINDOWS_RESERVED_STEMS = [
+  "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+  "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+];
+
 // Everything inside an Automator workflow, action, or application bundle is part of something that runs.
-export const BUNDLE_DIR = /\.(workflow|app|action)$/;
+export const BUNDLE_EXTENSIONS = ["workflow", "app", "action"];
+export const BUNDLE_DIR = new RegExp(`\\.(${BUNDLE_EXTENSIONS.join("|")})$`);
 
 /**
  * True when writing this file could cause code to execute automatically (shell/interpreted scripts,
@@ -328,6 +381,7 @@ export function isAutoRunOrScript(target) {
 // Shared by every host adapter and by the dependency-free, OS-confined file worker.
 export const HOST_WRITE_TYPES = new Set("md txt csv tsv pdf docx xlsx pptx png jpg jpeg gif webp heic avif bmp tiff mp3 m4a wav mp4 mov".split(" "));
 export const NOTE_FILE_TYPES = new Set("md txt canvas png jpg jpeg gif webp heic avif pdf docx xlsx pptx csv".split(" "));
+export const TEXT_MARKUP_TYPES = ["md", "txt", "csv"];
 export const OFFICE_BINARY_TYPES = new Set(["docx", "xlsx", "pptx", "pdf"]);
 export const MAX_HOST_WRITE_BYTES = 2 * 1024 * 1024;
 // Only formats with a matching offline copy validator can be published from chat.
@@ -336,7 +390,6 @@ export function artifactWriteLimit(ext) {
   if (OFFICE_BINARY_TYPES.has(ext) || ["jpg", "jpeg", "png"].includes(ext)) return 8 * 1024 * 1024;
   return 0;
 }
-const WINDOWS_RESERVED_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/;
 
 export function assertNoteMovePermissions(mode, sameVault) {
   if (mode & 0o7111) throw new Error("Notes cannot move executable files or files with special permission bits.");
@@ -364,7 +417,7 @@ function isSafeLocalNoteRef(rawValue) {
   const segs = foldedSegments(normalized);
   if (
     !segs.length ||
-    segs.some((s) => s === "." || s === ".." || s.startsWith(".") || s.includes(":") || WINDOWS_RESERVED_RE.test(s) || BUNDLE_DIR.test(s))
+    segs.some((s) => s === "." || s === ".." || s.startsWith(".") || s.includes(":") || WINDOWS_RESERVED_STEMS.includes(s.split(".", 1)[0]) || BUNDLE_DIR.test(s))
   ) {
     return false;
   }
@@ -392,13 +445,13 @@ export function decideHostWrite({
   const notes = Boolean(notesRoot && inside(notesRoot, target));
   const baseRoot = grant?.path && inside(grant.path, target) ? grant.path : notes ? notesRoot : null;
   const name = baseRoot ? path.relative(baseRoot, target) : target;
-  const segments = foldedSegments(name);
-  const ext = !directory && segments.length ? path.extname(segments.at(-1)).slice(1) : "";
+  // The kernel handles the path. Only content inspectors need the extension here.
+  const ext = !directory && content !== undefined ? path.extname(foldName(path.basename(name))).slice(1) : "";
   const allowedNoteType = !directory && notes && NOTE_FILE_TYPES.has(ext);
   const noteContentSafe =
     allowedNoteType && content !== undefined ? safeNoteContent(ext, content, isSafeLocalNoteRef) : true;
   let hasActiveOrRemoteMarkup = false;
-  if (!notes && !directory && content !== undefined && (ext === "md" || ext === "txt" || ext === "csv")) {
+  if (!notes && !directory && content !== undefined && TEXT_MARKUP_TYPES.includes(ext)) {
     const text = Buffer.isBuffer(content) ? content.toString("utf8") : String(content);
     hasActiveOrRemoteMarkup = hasRemoteMarkdownImage(text) || hasActiveHtmlTag(text);
   }

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { syncPolicyRules } from "./generate-policy-rules.mjs";
 import { scanTextForPii } from "./pii-guard.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -52,6 +53,7 @@ function sha256Hex(buf) {
 }
 
 const checkOnly = process.argv.includes("--check");
+syncPolicyRules(checkOnly);
 
 execFileSync(
   resolveCargoBin(),

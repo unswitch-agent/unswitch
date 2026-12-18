@@ -74,6 +74,33 @@ jobs:
           for file in install.sh scripts/prepare-guest-toolchains.sh packaging/linux/install-icon.sh packaging/mac/bundle-lib.sh packaging/mac/build.sh packaging/mac/check-minos.sh packaging/mac/install-icon.sh packaging/qemu/build-deps.sh packaging/qemu/build.sh packaging/windows/build-wsl-runtime.sh; do bash -n "$file"; done
           shellcheck -S error install.sh scripts/prepare-guest-toolchains.sh .githooks/pre-commit .githooks/pre-push scripts/check-committed-files.sh packaging/linux/install-icon.sh packaging/mac/bundle-lib.sh packaging/mac/build.sh packaging/mac/check-minos.sh packaging/mac/install-icon.sh packaging/qemu/build-deps.sh packaging/qemu/build.sh packaging/windows/build-wsl-runtime.sh packaging/windows/wsl-controller packaging/windows/unswitch-wsl-start
 
+  policy-verification:
+    if: github.event_name != 'schedule'
+    name: Verify policy kernel and permission models
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22.24.0'
+      - name: Prepare the pinned Rust compiler and locked dependencies
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown --no-self-update
+          rustup default 1.100.1
+          cargo fetch --manifest-path rust/Cargo.toml --locked
+      - name: Check native tests, generated rules, shipped WASM bytes and digest
+        run: npm run check:policy-kernel
+      - name: Run the Quint scenarios and sample protocol traces
+        run: |
+          npm install --prefix "$RUNNER_TEMP/quint" --ignore-scripts --no-audit --no-fund @informalsystems/quint@0.35.0
+          UNSWITCH_QUINT_BIN="$RUNNER_TEMP/quint/node_modules/.bin/quint" npm run check:formal
+      - name: Verify the Rust policy proofs
+        run: |
+          cargo install --locked kani-verifier --version 0.68.0
+          cargo kani setup
+          npm run verify:policy-kernel
+
   guest-linux:
     name: Build Gondolin on ubuntu-24.04
     runs-on: ubuntu-24.04
@@ -377,7 +404,7 @@ jobs:
   verdict:
     name: CI verdict
     if: always() && github.event_name != 'schedule'
-    needs: [secrets, static-analysis, guest-linux, guest-macos, test-linux, test-windows, wsl, test-macos, package-macos, windows, macos]
+    needs: [secrets, static-analysis, policy-verification, guest-linux, guest-macos, test-linux, test-windows, wsl, test-macos, package-macos, windows, macos]
     runs-on: ubuntu-latest
     steps:
       - name: Require every CI and release check to have succeeded
@@ -386,7 +413,7 @@ jobs:
         shell: node {0}
         run: |
           const jobs = JSON.parse(process.env.RESULTS);
-          const required = ["secrets", "static-analysis", "guest-linux", "guest-macos", "test-linux",
+          const required = ["secrets", "static-analysis", "policy-verification", "guest-linux", "guest-macos", "test-linux",
             "test-windows", "wsl", "test-macos", "package-macos", "windows", "macos"];
           const failed = required.filter(name => jobs[name]?.result !== "success");
           if (failed.length || Object.keys(jobs).length !== required.length) {

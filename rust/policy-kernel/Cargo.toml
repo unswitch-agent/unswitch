@@ -3,7 +3,7 @@ name = "unswitch-policy"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "Formally verified policy kernel for Unswitch (SSRF, web rules, permission commits, and host write rules)."
+description = "Unswitch policy decisions for network access, permission commits and host file writes."
 
 [lib]
 crate-type = ["cdylib", "rlib"]
