@@ -94,6 +94,8 @@ jobs:
           cargo fetch --manifest-path rust/Cargo.toml --locked
       - name: Check native tests, generated rules, shipped WASM bytes and digest
         run: npm run check:policy-kernel
+      - name: Require detection of curated security regressions
+        run: npm run check:mutations
       - name: Run the Quint scenarios and sample protocol traces
         run: |
           npm install --prefix "$RUNNER_TEMP/quint" --ignore-scripts --no-audit --no-fund @informalsystems/quint@0.35.0
