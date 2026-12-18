@@ -36,7 +36,8 @@ import {
 import { pdfFormTools } from "./pdf-forms.ts";
 import { attachmentFormat, attachmentText, ocrFallback, onlineOcrParameter, readPdfDocument } from "../documents/attachment.ts";
 import { hasPdfMagic, isPdfAttachment, pdfPaginationHint } from "../documents/pdf.ts";
-import { OFFICE_MIME, officeName, type OfficeFormat, type OfficeSource } from "../../shared/office.ts";
+import { OFFICE_MIME, officeName, SPREADSHEET_FORMATS, type OfficeFormat, type OfficeSource } from "../../shared/office.ts";
+import { spreadsheetPreview } from "../documents/spreadsheet.mjs";
 import type { EntityType, PresentationMeta, PresentationThemeOverride, Slide } from "../../shared/types.ts";
 import { chatFile, readChatFile, storeChatFile } from "../store/chat-files.ts";
 import { emit, save, user } from "../store/db.ts";
@@ -56,15 +57,19 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 async function createOffice(ctx: ToolContext, source: OfficeSource, format: OfficeFormat, signal?: AbortSignal) {
   if (typeof source.title !== "string" || !source.title.trim()) throw new Error("Provide a title for the file.");
   const filename = officeName(source.title, format);
-  const preview = { ...source, title: filename.slice(0, -(format.length + 1)) };
+  const input = { ...source, title: filename.slice(0, -(format.length + 1)) };
   const { renderOffice } = await import("../documents/render.ts");
-  const bytes = await renderOffice(preview, format, signal);
+  const bytes = await renderOffice(input, format, signal);
   signal?.throwIfAborted();
+  const preview = format === "xlsx" ? spreadsheetPreview(input) : input;
   const file = storeChatFile(user(ctx.userId), ctx.chatId, filename, OFFICE_MIME[format], bytes, "generated", preview);
   save();
   emit(ctx.userId, { type: "artifact", artifact: file });
+  const formulaInfo = input.formulas?.length ? " Excel will calculate the formulas on open." : "";
+  const literalInfo = input.rows?.some(row => row.some(value => value.startsWith("=")))
+    ? " Cells beginning with = in rows were saved as literal text. For calculations, leave those cells blank and use formulas." : "";
   return { artifactId: file.id, summary: filename + " ready",
-    text: `Created ${filename} (${bytes.length} bytes) in this chat, ready to download. The file_id is ${file.id}. For an explicitly requested shared folder use files_save_artifact with this ID; to email or upload it, pass file_id "${file.id}" to gmail_send_chat_attachment, direct mail *_send, google_drive_upload_chat_file, or onedrive_upload_chat_file.` };
+    text: `Created ${filename} (${bytes.length} bytes) in this chat, ready to download.${formulaInfo}${literalInfo} The file_id is ${file.id}. For an explicitly requested shared folder use files_save_artifact with this ID; to email or upload it, pass file_id "${file.id}" to gmail_send_chat_attachment, direct mail *_send, google_drive_upload_chat_file, or onedrive_upload_chat_file.` };
 }
 
 const ENTITY_TYPES: EntityType[] = ["person", "organization", "project", "place", "event", "topic", "thing"];
@@ -388,11 +393,21 @@ export const TOOLS: ToolSpec[] = [
     label: "Create spreadsheet",
     readsPrivateData: false,
     readsUntrustedExternal: false,
-    description: "Create a downloadable Excel workbook (.xlsx) locally. Provide column headers and rows of cell values. Ordinary numbers are numeric cells and formulas are stored as text.",
+    description: "Create a downloadable Excel workbook (.xlsx) locally. Use formulas for live calculations and formats for percentages and dates. Excel recalculates on open. No folder access needed.",
     parameters: obj({ title: str(), columns: arr(str(), { description: "Column headers." }),
-      rows: arr(arr(str()), { description: "Rows of values matching the columns." }) }),
+      rows: arr(arr(str()), { description: "Data starts in row 2. Plain decimals become numbers. Strings starting with = stay text. Leave formula targets blank or omit trailing cells." }),
+      formulas: opt(arr(obj({
+        range: str({ description: "A cell (C5), vertical range (C2:C4) or column (C for all data rows). Targets must be blank and cannot overlap." }),
+        formula: str({ description: "Same-sheet Excel formula, e.g. =SUM(B2:B4) or =IFERROR(B{row}/$B$5,0). {row} expands to the target row. Use English functions and commas. No external links." }),
+      }), { description: "Native formulas. Use arithmetic, comparisons and common functions such as SUM, IF, IFERROR, ABS, ROUND and AVERAGE." })),
+      formats: opt(arr(obj({
+        column: str({ description: "Column letter, e.g. C." }),
+        format: oneOf([...SPREADSHEET_FORMATS], { description: "date uses YYYY-MM-DD inputs. percent displays 0.15 as 15.00%. number and usd show two decimals." }),
+      }))),
+    }),
     running: (a) => `Building ${quote(a.title)}`,
-    run: (a, ctx, signal) => createOffice(ctx, { kind: "spreadsheet", title: a.title, columns: a.columns, rows: a.rows }, "xlsx", signal),
+    run: (a, ctx, signal) => createOffice(ctx, { kind: "spreadsheet", title: a.title, columns: a.columns, rows: a.rows,
+      formulas: a.formulas, formats: a.formats }, "xlsx", signal),
   },
   {
     name: "search_tool_output",

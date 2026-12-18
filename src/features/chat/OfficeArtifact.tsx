@@ -64,12 +64,13 @@ export function OfficeDownloads({ artifact }: { artifact: Artifact }) {
 
 function Sheet({ artifact }: { artifact: Artifact }) {
   const columns = artifact.columns ?? [];
+  const rowNumber = "sticky left-0 w-10 border-r border-b border-line bg-sunken px-2 text-center text-xs font-normal text-ink-3 tabular-nums";
   return (
     <div className="relative h-full overflow-auto">
       <table className="w-max min-w-full border-separate border-spacing-0 text-sm">
         <thead>
           <tr>
-            <th className="sticky top-0 left-0 z-20 w-10 border-r border-b border-line bg-sunken" aria-hidden />
+            <th scope="row" className={cn(rowNumber, "top-0 z-20")}>1</th>
             {columns.map((c, i) => (
               <th key={i} scope="col" className="sticky top-0 z-10 border-r border-b border-line bg-sunken px-3.5 py-2.5 text-left text-[0.8125rem] font-semibold whitespace-nowrap text-ink">
                 {c}
@@ -79,13 +80,18 @@ function Sheet({ artifact }: { artifact: Artifact }) {
         </thead>
         <tbody>
           {(artifact.rows ?? []).map((row, r) => (
-            <tr key={r}>
-              <td className="sticky left-0 border-r border-b border-line bg-sunken px-2 text-center text-xs text-ink-3">{r + 1}</td>
-              {columns.map((_, c) => (
-                <td key={c} className={cn("border-r border-b border-line px-3.5 py-2.5 whitespace-nowrap text-ink", /^[+-]?[\d.,]+%?$/.test(row[c] ?? "") && "text-right tabular-nums")}>
-                  {row[c] ?? ""}
-                </td>
-              ))}
+            <tr key={r} className="align-top">
+              <th scope="row" className={cn(rowNumber, "pt-3")}>{r + 2}</th>
+              {columns.map((_, c) => {
+                const value = row[c] ?? "";
+                return (
+                  <td key={c} className={cn(
+                    "border-r border-b border-line px-3.5 py-2.5 text-ink",
+                    value.startsWith("=") ? "max-w-[min(28rem,70vw)] whitespace-pre-wrap [overflow-wrap:anywhere]" : "whitespace-nowrap",
+                    /^[+-]?[\d.,]+%?$/.test(value) && "text-right tabular-nums",
+                  )}>{value}</td>
+                );
+              })}
             </tr>
           ))}
         </tbody>

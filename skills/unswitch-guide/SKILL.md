@@ -260,6 +260,9 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
 - **Filling out a PDF without changing its layout**
   - Use the original PDF in this chat or a shared folder. Follow the PDF skill's `forms.md` guide to inspect fields and printed blanks, then return a filled copy in chat. The original stays unchanged.
   - If the PDF is signed, encrypted, contains active content, or uses XFA, ask for an unsigned, unlocked standard PDF. Never rebuild the form from extracted text.
+- **Excel calculations appear as text**
+  - Use `create_spreadsheet` with `formulas` for live calculations and `formats` for percentages or dates. See the `xlsx` skill for examples. Formula strings in `rows` stay literal. The chat preview shows the expressions and Excel calculates them on open.
+  - For a requested shared folder, save the new workbook with `files_save_artifact`. **Ask me before each change** supports this. Keep the current permissions and the requested Excel format.
 - **Cannot read or save a local file on the computer (including PDFs):**
   - *Why:* Unswitch reads PDFs attached in chat, downloaded into a chat, or stored in shared folders and **iCloud Drive** inside an offline sandboxed document worker (up to 20 MiB per PDF). On pages without selectable text, offline English and Portuguese OCR can read up to four scanned pages per call. Check numbers and names against the original. For host folders, Unswitch can only open folders you explicitly share, and **Read only** folders cannot be modified; scripts, executables, and dotfiles cannot be written on the host.
   - *How to fix:* For host folders, open **Settings → Privacy and security → Folders on this computer** to share a folder or switch its mode between **Read only**, **Ask me before each change**, and **Allow changes without asking**. Ask for an unlocked copy of a password-protected PDF. If a scan remains unclear after the OCR steps above, ask for a clearer copy.

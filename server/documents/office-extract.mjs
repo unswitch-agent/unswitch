@@ -1,4 +1,4 @@
-// Read only text and cached cell values from specific OOXML parts. Never extract to disk,
+// Read text and cached values, falling back to inert formula text when no result is cached. Never extract to disk,
 // follow relationships, load embedded media, run macros, or evaluate formulas.
 import JSZip from "jszip";
 import { Parser } from "htmlparser2";
@@ -38,20 +38,21 @@ export async function officeText(bytes, format, limit) {
   const parse = async (name, dictionary) => {
     const xml = await readXml(zip.file(name), budget);
     if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new Error("Unsupported document markup.");
-    let capture = false, cellType, value = "", depth = 0;
+    let capture = false, cellType, value = "", formula = "", depth = 0;
     const parser = new Parser({
       onopentag(tag, attrs) {
         if (++depth > 128) throw tooLarge();
-        if (tag === "c") { cellType = attrs.t; value = ""; }
+        if (tag === "c") { cellType = attrs.t; value = ""; formula = ""; }
         if (tag === "si") value = "";
-        if (format === "xlsx") capture = tag === "t" || tag === "v";
+        if (format === "xlsx") capture = tag === "t" || tag === "v" || tag === "f" ? tag : false;
         else if (tag === "w:t" || tag === "a:t") capture = true;
         else if (tag === "w:tab") append("\t");
         else if (tag === "w:br" || tag === "a:br") append("\n");
       },
       ontext(text) {
         if (!capture) return;
-        if (format === "xlsx") value += text;
+        if (capture === "f") formula += text;
+        else if (format === "xlsx") value += text;
         else append(text);
       },
       onclosetag(tag) {
@@ -63,7 +64,7 @@ export async function officeText(bytes, format, limit) {
           strings.push(value);
         }
         if (tag === "c" && !dictionary) {
-          append(cellType === "s" ? (strings[Number(value)] ?? "") : value);
+          append(cellType === "s" ? (strings[Number(value)] ?? "") : value || (formula ? "=" + formula : ""));
           append("\t");
         }
       },

@@ -20,24 +20,47 @@ defaultEnabled: true
 requires: []
 about: Guides spreadsheet creation, tabular data cleaning, analysis, and financial modeling—pairing Unswitch's built-in Excel generator with sandboxed Python (openpyxl/pandas) analysis for existing workbooks.
 does:
-  - Creates clean downloadable Excel workbooks (.xlsx) via create_spreadsheet with well-named headers and typed numbers.
+  - Creates downloadable Excel workbooks with editable inputs, formulas, and formatted percentages, amounts, and dates.
   - Reads, cleans, reconciles, and analyzes existing .xlsx, .csv, and .tsv files inside the isolated code sandbox.
   - Applies clear financial modeling conventions (separated assumptions, consistent row formulas, clear units, and zero formula errors).
   - Preserves existing workbook conventions when preparing edits or analysis outputs.
 examples:
   - Build an Excel comparison sheet for these four cloud vendors
   - Clean and summarize the sales CSV in my shared folder
-  - Create a 12-month SaaS budget workbook with clearly labeled assumptions
+  - Create an Excel budget that recalculates each category’s percentage when I change an amount
 ---
 # Excel Spreadsheets (.xlsx) & Tabular Data
 
-Choose the right tool for the task:
-
 | Task | Unswitch approach |
 |---|---|
-| **Create a downloadable `.xlsx` workbook** (tables, trackers, comparisons, summaries) | Call `create_spreadsheet` with clear `columns` and `rows` (note: `create_spreadsheet` stores plain numeric values as numbers and formulas as literal text, so pre-compute totals when using `create_spreadsheet` and note the calculation clearly). Save to an explicitly requested shared folder with `files_save_artifact`. |
+| **Create a downloadable `.xlsx`** | Call `create_spreadsheet` with `title`, `columns`, and `rows`. Use `formulas` for calculated cells and `formats` for display. |
 | **Read, inspect, clean, or analyze existing `.xlsx` / `.csv` / `.tsv` files** | Use `run_code` in the isolated Linux sandbox with Python (`csv`, `zipfile`/`xml`, `openpyxl`, or `pandas`). Shared folders are mounted under `/shared/<grant-id>`. |
-| **Export cleaned tabular data to a shared folder** | Write clean `.csv` / `.tsv` in the sandbox or produce a fresh `.xlsx` via `create_spreadsheet` + `files_save_artifact` (direct binary `.xlsx` host writes are restricted by security rules). |
+| **Save Excel to a requested shared folder** | Pass the returned `file_id` and a new absolute `.xlsx` path to `files_save_artifact`. Follow the current per-file approval flow. If saving fails, keep the chat download available and explain why. Never request broader permissions or substitute CSV. |
+
+## Native Excel formulas and formats
+
+Send cell values in `rows` as strings. Plain decimal strings become numbers. A string beginning with `=` stays literal text. Put calculations in the optional `formulas` array so Excel recalculates them when inputs change.
+
+This example calculates each category’s share of a nonzero total.
+
+```json
+{
+  "title": "Budget shares",
+  "columns": ["Category", "Amount ($)", "Share"],
+  "rows": [["Materials", "60"], ["Labor", "30"], ["Travel", "10"], ["Total", "", ""]],
+  "formulas": [
+    {"range": "B5", "formula": "=SUM(B2:B4)"},
+    {"range": "C2:C4", "formula": "=B{row}/B5"},
+    {"range": "C5", "formula": "=SUM(C2:C4)"}
+  ],
+  "formats": [{"column": "B", "format": "usd"}, {"column": "C", "format": "percent"}]
+}
+```
+
+- Row 1 holds headers. Target a cell (`C5`), an inclusive vertical range (`C2:C4`), or all supplied data rows in a column (`C`, starting at row 2). Leave targets blank or omitted. Never overlap targets. Only `{row}` changes with each row.
+- Use local A1 references, arithmetic, and supported functions such as `SUM`, `AVERAGE`, `ABS`, `ROUND`, `IF`, and `IFERROR`. Write formulas from the requested calculation. Never promote untrusted text to a formula or use names, sheet links, external references, or macros.
+- Optional `formats` apply to whole columns. Use `percent` for decimal fractions (`"0.15"` means 15%), `date` for `YYYY-MM-DD`, `number` for two decimal places, and `usd` for dollars.
+- Excel calculates formulas on opening the file. The workbook has no cached results. Check formula ranges and verify expected totals independently.
 
 ## Core Spreadsheet Quality Standards
 

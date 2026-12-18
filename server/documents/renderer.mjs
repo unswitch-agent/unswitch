@@ -3,6 +3,7 @@ import { Document, HeadingLevel, Packer, Paragraph, Table, TableCell, TableRow, 
 import pdfmake from "pdfmake";
 import writeXlsx from "write-excel-file/node";
 import { documentBlocks } from "./prose.mjs";
+import { spreadsheetData } from "./spreadsheet.mjs";
 import { compilePresentation, isNumericCell } from "../../shared/presentation.mjs";
 
 const require = createRequire(import.meta.url);
@@ -85,11 +86,12 @@ function pdf(block, cellCounter) {
   };
 }
 
-function excelCell(value) {
-  // Keep identifiers, long numbers, dates and anything formula-like as literal text.
-  if (/^-?(0|[1-9]\d*)(\.\d+)?$/.test(value) && value.replace(/\D/g, "").length <= 15) return Number(value);
-  return value;
-}
+// Formula cells have no cached result. Let Excel calculate the sheet on open and after edits.
+const calculateOnOpen = {
+  files: { transform: { "xl/workbook.xml": {
+    transformElementAttributes: (tag, attrs) => tag === "calcPr" ? { ...attrs, calcMode: "auto", fullCalcOnLoad: "1" } : attrs,
+  } } },
+};
 
 function checkOutputSize(buf) {
   const buffer = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
@@ -116,18 +118,10 @@ export async function renderOffice(source, format, author = "Unswitch") {
   if (Buffer.byteLength(json) > MAX_INPUT_BYTES) throw new Error("Document content exceeds the 2 MiB limit.");
 
   if (format === "xlsx" && source.kind === "spreadsheet") {
-    const cols = source.columns ?? [];
-    const rows = source.rows ?? [];
-    if (!Array.isArray(cols) || !Array.isArray(rows) || !cols.length || cols.length > 16384 || rows.length > 100000) {
-      throw new Error("Provide a worksheet with valid column headers and dimensions.");
-    }
-    let cells = 0;
-    if ([cols, ...rows].some((row) => !Array.isArray(row) || row.length > cols.length || (cells += row.length) > 100000 || row.some((v) => typeof v !== "string" || v.length > 32767))) {
-      throw new Error("Each row must fit its headers and each Excel cell must fit 32,767 characters.");
-    }
     const out = await writeXlsx(
-      [cols.map((value) => ({ value, type: String, fontWeight: "bold" })), ...rows.map((row) => row.map(excelCell))],
-      { columns: cols.map((c) => ({ width: Math.min(50, Math.max(16, c.length + 3)) })) },
+      spreadsheetData(source),
+      { columns: source.columns.map((c) => ({ width: Math.min(50, Math.max(16, c.length + 3)) })) },
+      { features: source.formulas?.length ? [calculateOnOpen] : [] },
     ).toBuffer();
     return checkOutputSize(out);
   }
