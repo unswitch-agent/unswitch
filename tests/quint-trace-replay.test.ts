@@ -164,6 +164,8 @@ function replayLiveLeaseTrace(t: TestContext, states: LiveLeaseState[]): void {
         channels.get(a.channel)!.destroy();
       } else if (a.op === "tickAndPrune") {
         t.mock.timers.tick(4_000);
+      } else {
+        assert.fail("Unexpected lease action " + a.op);
       }
     }
   } finally {

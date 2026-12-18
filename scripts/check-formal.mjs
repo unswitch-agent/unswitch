@@ -12,41 +12,7 @@ const TRACE_SEED = "0x51a7";
 const TRACE_COUNT = 5;
 const TRACE_STEPS = 25;
 
-const SPECS = [
-  {
-    file: "permission_commit.qnt",
-    invariants: [
-      "noUnpersistedIncrease",
-      "restrictionsSurviveFailure",
-      "withdrawalConsistentOrErrored",
-    ],
-  },
-  {
-    file: "vault_removal_journal.qnt",
-    invariants: [
-      "removedNeverResurrectsAfterJournal",
-      "lockedVaultNeverWrites",
-      "generationRotatesOnReplace",
-    ],
-  },
-  {
-    file: "account_recovery.qnt",
-    invariants: [
-      "noUnconsentedRetainedAccountActive",
-      "replacedAccountInvalidatesGrants",
-      "healthNeverOverridesUserDisabled",
-    ],
-  },
-  {
-    file: "live_owner_leases.qnt",
-    invariants: [
-      "singleClaimOnly",
-      "onlyOwningTabExtends",
-      "shareResultsRequiresDelegation",
-      "boundedGrants",
-    ],
-  },
-];
+const SPECS = JSON.parse(fs.readFileSync(path.join(ROOT, "formal/invariants.json"), "utf8"));
 
 function resolveQuintBin() {
   const configured = process.env.UNSWITCH_QUINT_BIN?.trim();
@@ -143,7 +109,11 @@ try {
       ...spec.invariants,
     ]);
     if (updateTraces) fs.mkdirSync(TRACES_DIR, { recursive: true });
-    for (let i = 0; i < TRACE_COUNT; i++) {
+    for (const test of spec.required) {
+      runQuint(quintBin, ["test", absPath, "--backend=typescript", "--max-samples=1", "--seed=" + TRACE_SEED,
+        "--match=^" + test + "$", "--out-itf=" + path.join(tmpDir, modName + "_" + test + ".itf.json")]);
+    }
+    for (const i of [...Array(TRACE_COUNT).keys(), ...spec.required]) {
       const genPath = path.join(tmpDir, `${modName}_${i}.itf.json`);
       if (!fs.existsSync(genPath)) {
         throw new Error(`Expected Quint to emit ${genPath}`);
@@ -172,7 +142,7 @@ try {
 }
 
 const count = SPECS.reduce((n, s) => n + s.invariants.length, 0);
-const traceTotal = SPECS.length * TRACE_COUNT;
+const traceTotal = SPECS.reduce((n, spec) => n + TRACE_COUNT + spec.required.length, 0);
 console.log(
   `Quint scenarios passed. Bounded simulation found no violations of ${count} invariants across ${SPECS.length} models (${traceTotal} ITF traces ${updateTraces ? "updated" : "verified"}).`,
 );

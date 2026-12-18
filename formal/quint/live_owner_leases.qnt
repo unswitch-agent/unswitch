@@ -149,6 +149,11 @@ module live_owner_leases {
       nondet id = oneOf(leases.keys())
       nondet ch = oneOf(CHANNELS)
       nondet chat = oneOf(CHATS)
+      claim(id, ch, chat)
+    },
+  }
+
+  action claim(id: int, ch: str, chat: str): bool = {
       val g = leases.get(id)
       val canClaim = not(g.claimed) and isLeaseValid(g, now, authenticated, destroyedChannels) and
         g.channelId == ch and g.chatId == chat
@@ -175,7 +180,6 @@ module live_owner_leases {
           lastAction' = { op: "claimLease", id: id, browser: "", channel: ch, owner: "", chat: chat, consent: false, allowCommits: false, allowDelegation: false, reqShare: false },
         }
       }
-    },
   }
 
   action revokeBrowser = {
@@ -279,4 +283,13 @@ module live_owner_leases {
     .expect(leases.keys().size() == MAX_GRANTS)
     .then(requestLease("b2", "ch2", "o2", "c2", true, true, true, true))
     .expect(boundedGrants and nextId == MAX_GRANTS + 1)
+
+  run ownerClaimTest = init
+    .then(requestLease("b1", "ch1", "o1", "c1", true, false, true, true))
+    .then(tickAndPrune)
+    .then(heartbeat(1, "b1", "ch1", "o1", "c1"))
+    .expect(leases.get(1).expiresAt > TTL)
+    .then(claim(1, "ch1", "c1"))
+    .then(claim(1, "ch1", "c1"))
+    .expect(leases.get(1).claimed and claimCounts.get(1) == 1)
 }

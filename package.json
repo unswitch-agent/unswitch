@@ -39,7 +39,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
     "typecheck:strict-core": "tsc -p tsconfig.strict-core.json --noEmit",
     "lint": "oxlint --deny-warnings",
-    "check:arch": "node --import tsx scripts/check-invariants.ts && node scripts/generate-policy-rules.mjs --check",
+    "check:arch": "node --import tsx scripts/check-invariants.ts && node scripts/generate-policy-rules.mjs --check && node scripts/check-policy-evidence.mjs",
     "check:installers": "node scripts/sync-installers.mjs --check",
     "check:pii": "node scripts/pii-guard.mjs --repo",
     "check:unused": "knip --no-progress",

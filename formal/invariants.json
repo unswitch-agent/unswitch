@@ -1,0 +1,56 @@
+[
+  {
+    "file": "permission_commit.qnt",
+    "invariants": [
+      "noUnpersistedIncrease",
+      "restrictionsSurviveFailure",
+      "withdrawalConsistentOrErrored"
+    ],
+    "required": [
+      "successfulLifecycleTest",
+      "invalidPlanTest",
+      "saveFailureTest"
+    ],
+    "runtime": "tests/quint-trace-replay.test.ts",
+    "kani": [
+      "proof_permission_commit_fail_closed"
+    ]
+  },
+  {
+    "file": "vault_removal_journal.qnt",
+    "invariants": [
+      "removedNeverResurrectsAfterJournal",
+      "lockedVaultNeverWrites",
+      "generationRotatesOnReplace"
+    ],
+    "required": [
+      "lockedJournalTest"
+    ],
+    "runtime": "tests/quint-trace-replay.test.ts"
+  },
+  {
+    "file": "account_recovery.qnt",
+    "invariants": [
+      "noUnconsentedRetainedAccountActive",
+      "replacedAccountInvalidatesGrants",
+      "healthNeverOverridesUserDisabled"
+    ],
+    "required": [
+      "lockedFreshRecoveryTest"
+    ],
+    "runtime": "tests/quint-trace-replay.test.ts"
+  },
+  {
+    "file": "live_owner_leases.qnt",
+    "invariants": [
+      "singleClaimOnly",
+      "onlyOwningTabExtends",
+      "shareResultsRequiresDelegation",
+      "boundedGrants"
+    ],
+    "required": [
+      "ownerClaimTest"
+    ],
+    "runtime": "tests/quint-trace-replay.test.ts"
+  }
+]
