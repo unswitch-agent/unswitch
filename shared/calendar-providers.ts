@@ -81,7 +81,7 @@ function davMailUrl(url: URL, email?: string): string {
     url.pathname = url.pathname.slice(0, suffix.index);
   }
   if (/\/users(?:\/|$)/.test(url.pathname)) throw new Error("Enter the DavMail site or the matching calendar address.");
-  const user = encodeURIComponent(account).replace("%40", "@");
+  const user = encodeURIComponent(account).replaceAll("%40", "@");
   url.pathname = url.pathname.replace(/\/+$/, "") + `/users/${user}/calendar/`;
   return parseCalendarAddress(url.href).href;
 }

@@ -58,7 +58,7 @@ it("builds a DavMail calendar from a gateway and email, preserving its site and 
   const email = "Work+Team@example.test";
   for (const site of ["https://exchange.example.test/", "https://exchange.example.test/dept/dav/"]) {
     const endpoint = site + "users/work%2Bteam@example.test/calendar/";
-    for (const raw of [site, site.slice(0, -1), endpoint, endpoint.slice(0, -1), endpoint.replace("@", "%40")]) {
+    for (const raw of [site, site.slice(0, -1), endpoint, endpoint.slice(0, -1), endpoint.replaceAll("@", "%40")]) {
       assert.equal(resolveCalendarUrl("outlook", raw, email), endpoint);
       const profile = serverSettings(app, { email, password, calendarProvider: "outlook", caldavUrl: raw });
       assert.ok("caldavUrl" in profile);
@@ -66,6 +66,8 @@ it("builds a DavMail calendar from a gateway and email, preserving its site and 
       assert.deepEqual(serverSettings(app, profile, true), profile);
     }
     assert.throws(() => resolveCalendarUrl("outlook", endpoint, "other@example.test"));
+    assert.throws(() => resolveCalendarUrl("outlook", site + "users/work%2Bteam%40%40example.test/calendar/", email));
+    assert.throws(() => resolveCalendarUrl("outlook", site, "work+team@@example.test"));
     assert.throws(() => resolveCalendarUrl("outlook", site + "users/other@example.test/contacts", email));
     assert.throws(() => resolveCalendarUrl("outlook", site));
     assert.throws(() => resolveCalendarUrl("outlook", undefined, email));
