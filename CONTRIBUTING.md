@@ -37,7 +37,7 @@ Running `npm ci` / `npm install` automatically activates the repo's `.githooks/p
 
 ### Policy kernel changes
 
-Edit host file and Note rules in `server/files/rules.mjs`. The build generates Rust tables from that registry and rebuilds the WebAssembly module and SHA-256 digest. Use the same compiler as CI so the bytes are reproducible.
+Edit host file and Note rules in `server/files/rules.mjs`. The build generates Rust tables from that registry and rebuilds the WebAssembly module and SHA-256 digest. For byte-for-byte checks and updates to the shipped module, use the CI compiler host (Apple Silicon macOS, `aarch64-apple-darwin`). Linux builds with the same Rust version can produce different bytes. All supported hosts run the application tests against the committed module.
 
 ```bash
 rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown

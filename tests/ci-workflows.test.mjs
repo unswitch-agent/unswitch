@@ -45,6 +45,8 @@ test("PR and release verdict rejects each missing, skipped, failed or cancelled 
 test("PR and release checks rebuild the shipped policy with locked dependencies and run the proofs", () => {
   const policy = commands("policy-verification").join("\n");
   assert.ok(jobs.verdict.needs.includes("policy-verification"));
+  assert.match(jobs["policy-verification"]["runs-on"], /^macos-\d+$/);
+  assert.match(policy, /host: aarch64-apple-darwin/);
   assert.match(policy, /rustup toolchain install \d+\.\d+\.\d+ .*--target wasm32-unknown-unknown/);
   assert.match(policy, /cargo fetch --manifest-path rust\/Cargo.toml --locked[\s\S]*npm run check:policy-kernel/);
   assert.match(policy, /npm run check:formal/);
