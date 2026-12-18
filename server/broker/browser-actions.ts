@@ -329,7 +329,11 @@ export function noteBlockedOrigin(
       scope.permissions.resources.has(parent)) return;
   const previous = blocked.get(origin);
   if (!previous && blocked.size >= BROWSER_MAX_BLOCKED_ORIGINS) {
-    const oldest = blocked.keys().next().value;
+    // Keep blocked destinations visible through a burst of asset failures.
+    // When all slots are destinations, only a new destination can displace one.
+    const asset = [...blocked.values()].find(row => !row.navigation);
+    if (!asset && destination !== "document") return;
+    const oldest = asset?.origin ?? blocked.keys().next().value;
     if (oldest !== undefined) blocked.delete(oldest);
   }
   const resources = [...(previous?.resources ?? [])];
@@ -338,6 +342,7 @@ export function noteBlockedOrigin(
   }
   blocked.set(origin, {
     origin, resources,
+    ...(destination === "document" || previous?.navigation ? { navigation: true } : {}),
     resourceParent: previous && previous.resourceParent !== parent ? undefined : parent,
     reason: previous?.hardDenied && !hardDenied ? previous.reason : reason,
     hardDenied: previous?.hardDenied || hardDenied,
@@ -372,12 +377,14 @@ export function handleGuestFrame(scope: ActiveScope, msg: Record<string, unknown
   }
   if (scope.stopped) return;
   if (msg.op === "page_navigation") {
+    scope.navigationEpoch++;
     scope.permissions.beginDocument(scope, msg.origin);
     // A link or sign-in redirect can start a new document without an agent action.
     if (typeof msg.origin === "string" && scope.approvedOrigins.has(msg.origin)) scope.blockedOrigins.clear();
     return;
   }
   if (msg.op === "page_resource") return scope.permissions.note(scope, msg);
+  if (msg.op === "page_resource_end") return scope.permissions.endRequest(msg.requestId);
   if (msg.op === "state") {
     if (Number.isInteger(msg.docEpoch) && (msg.docEpoch as number) !== scope.docEpoch) {
       scope.docEpoch = msg.docEpoch as number;

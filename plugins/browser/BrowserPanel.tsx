@@ -21,6 +21,7 @@ import { BrowserToolbar } from "./BrowserToolbar";
 import { useBrowserPanel, type BrowserBlockedOriginView } from "./useBrowserSession";
 
 function resourcePriority(item: BrowserBlockedOriginView) {
+  if (item.navigation) return -1;
   if (item.resources.includes("style")) return 0;
   if (item.resources.includes("script")) return 1;
   return item.resources.length ? 2 : 3;
@@ -77,9 +78,12 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
   const savingPermission = b.pending.includes("permission");
   const savingChatTyping = b.pending.includes("chatTyping");
   const pageAssetsBlocked = blocked.some((item) => item.resources.length > 0);
-  const critical = blocked.some((item) => resourcePriority(item) < 2 && !item.hardDenied);
-  const expanded = b.blockedOpen ?? ((isTakeover || isPaused) && critical);
+  const destinationBlocked = blocked.some(item => item.navigation && !item.hardDenied);
+  const critical = blocked.some(item => !item.navigation && resourcePriority(item) < 2 && !item.hardDenied);
+  const expanded = b.blockedOpen ?? (destinationBlocked || ((isTakeover || isPaused) && critical));
   const canReload = /^https?:\/\//i.test(active.currentUrl);
+  const offerReload = (item: BrowserBlockedOriginView) =>
+    isTakeover && canReload && !item.navigation && !item.hardDenied && resourcePriority(item) < 2;
   const statusTone = isTakeover ? "warn" : isPaused ? "bad" : "ok";
   const statusLabel = isTakeover
     ? t("browser.status.takeover")
@@ -321,11 +325,11 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
             >
               <span className="inline-flex items-center gap-1.5">
                 <ShieldAlert className="size-3.5 shrink-0 text-warn" aria-hidden />
-                {t(critical ? "browser.blocked.critical" : pageAssetsBlocked ? "browser.blocked.assets" : "browser.blocked.summary", { count: blocked.length })}
+                {t(destinationBlocked ? "browser.blocked.navigation" : critical ? "browser.blocked.critical" : pageAssetsBlocked ? "browser.blocked.assets" : "browser.blocked.summary", { count: blocked.length })}
               </span>
               {expanded ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
             </button>
-            {approvedSite && !resourcesAllowed && blocked.some(row => !row.hardDenied) && (
+            {approvedSite && !resourcesAllowed && blocked.some(row => !row.hardDenied && !row.navigation && row.resourceParent === approvedSite) && (
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <Button size="sm" className="h-auto! min-h-8 max-w-full py-1 whitespace-normal!" disabled={savingPermission}
                   onClick={() => void b.setPermission("resources", true)}>
@@ -351,14 +355,16 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
                       {item.resources.length > 0 && (
                         <p className="text-[0.6875rem] text-ink-2">{item.resources.map((kind) => t(`browser.blocked.${kind}`)).join(" · ")}</p>
                       )}
-                      {isTakeover && canReload && !item.hardDenied && resourcePriority(item) < 2 && (
+                      {offerReload(item) && (
                         <p className="text-[0.6875rem] text-ink-3">{t("browser.blocked.sessionHint")}</p>
                       )}
-                      {(item.hardDenied || !item.resources.length) && <p className="text-[0.6875rem] text-ink-3">{item.reason}</p>}
+                      {item.navigation && !item.hardDenied
+                        ? <p className="text-[0.6875rem] text-ink-3">{t("browser.blocked.navigationHint")}</p>
+                        : (item.hardDenied || !item.resources.length) && <p className="text-[0.6875rem] text-ink-3">{item.reason}</p>}
                     </div>
                     {item.hardDenied ? (
                       <StatusPill tone="bad">{t("browser.blocked.denied")}</StatusPill>
-                    ) : isTakeover && canReload && resourcePriority(item) < 2 ? (
+                    ) : offerReload(item) ? (
                       <Button size="sm" variant="primary" disabled={b.busy || b.pending.includes(item.origin)} onClick={() => void b.navigate({ direction: "reload" }, item.origin)}>
                         {t("browser.blocked.allowReload")}
                       </Button>
@@ -368,11 +374,11 @@ export function BrowserPanel({ overlay = false }: SidePanelSlotProps) {
                       </Button>
                     )}
                     {!item.hardDenied && (
-                      <Button size="sm" variant="secondary" disabled={b.pending.includes(item.origin) || (b.busy && isTakeover && canReload && resourcePriority(item) < 2)} onClick={() => {
-                        if (isTakeover && canReload && resourcePriority(item) < 2) void b.navigate({ direction: "reload" }, item.origin, true);
+                      <Button size="sm" variant="secondary" disabled={b.pending.includes(item.origin) || (b.busy && offerReload(item))} onClick={() => {
+                        if (offerReload(item)) void b.navigate({ direction: "reload" }, item.origin, true);
                         else void b.approveOrigin(item.origin, true);
                       }}>
-                        {t(isTakeover && canReload && resourcePriority(item) < 2 ? "browser.site.alwaysReload" : "browser.site.always")}
+                        {t(offerReload(item) ? "browser.site.alwaysReload" : "browser.site.always")}
                       </Button>
                     )}
                   </li>

@@ -67,6 +67,7 @@ function activeBrowser(): BrowserSessionSnapshot {
     mode: "agent",
     modeEpoch: 1,
     docEpoch: 1,
+    navigationEpoch: 1,
     pauseReason: null,
     turnActive: true,
     currentUrl: "https://portal.example.test/",

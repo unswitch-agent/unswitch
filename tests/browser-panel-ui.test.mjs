@@ -49,10 +49,10 @@ it("reviews blocked assets and sends plain text only in takeover, with no implic
   const { useApp } = await import("../src/lib/store.ts");
   let active = {
     scopeId: "demo", chatId: "browser-chat", currentUrl: "https://portal.example.test/sign-in", mode: "agent", modeEpoch: 1, docEpoch: 3,
-    viewport: { width: 1280, height: 800 }, approvedOrigins: ["https://portal.example.test"],
+    viewport: { width: 1280, height: 800 }, navigationEpoch: 1, approvedOrigins: ["https://portal.example.test"],
     blockedOrigins: [
       { origin: "https://blocked.example.test", reason: "Policy", hardDenied: true, resources: ["image"] },
-      { origin: "https://assets.example.test", reason: "Review", hardDenied: false, resources: ["style", "script"] },
+      { origin: "https://assets.example.test", resourceParent: "https://portal.example.test", reason: "Review", hardDenied: false, resources: ["style", "script"] },
     ],
   };
   const chat = { id: active.chatId, title: "Portal" };
@@ -98,7 +98,8 @@ it("reviews blocked assets and sends plain text only in takeover, with no implic
     }
     if (path === "takeover") active = { ...active, mode: body.mode, modeEpoch: active.modeEpoch + 1, resumeTakeover: false };
     if (path === "approve-origin") active = { ...active, blockedOrigins: active.blockedOrigins.filter(b => b.origin !== body.origin) };
-    if (path === "navigate") active = { ...active, docEpoch: active.docEpoch + 1, currentUrl: body.url ?? active.currentUrl };
+    if (path === "navigate") active = { ...active, navigationEpoch: active.navigationEpoch + 1,
+      docEpoch: active.docEpoch + 1, currentUrl: body.url ?? active.currentUrl };
     if (path === "input") return Response.json({ accepted: true });
     return Response.json(active);
   });
@@ -207,12 +208,24 @@ it("reviews blocked assets and sends plain text only in takeover, with no implic
   assert.deepEqual(commands().at(-1), { path: "browser-sites", body: { ...actionGrant, enabled: false } });
   assert.doesNotMatch(document.querySelector("summary").textContent, /Actions saved for this site/);
   assert.equal(savedActions().getAttribute("aria-checked"), "false");
+  const assets = active.blockedOrigins;
+  const destination = { origin: "https://next.example.test", navigation: true, hardDenied: false, resources: [] };
+  active = { ...active, blockedOrigins: [destination] };
+  await act(async () => handleBrowserPluginEvent("session", { active }));
+  assert.match(document.body.textContent, /Opening another site needs approval/);
+  assert.match(document.querySelector("li").textContent, /next\.example\.test.*Site resources don’t cover opening this site/);
+  assert.doesNotMatch(document.body.textContent, /Allow site resources for session/);
+  active = { ...active, blockedOrigins: [...assets, destination] };
+  await act(async () => handleBrowserPluginEvent("session", { active }));
   await click("Review blocked sites");
   await click("Allow site resources for session");
   assert.deepEqual(commands().at(-1), { path: "session-permission", body: {
     scopeId: "demo", origin: "https://portal.example.test", revision: 2, kind: "resources", enabled: true,
   } });
   assert.match(document.querySelector("summary").textContent, /Resources allowed/);
+  assert.match(document.querySelector("li").textContent, /next\.example\.test/, "a destination still needs approval");
+  active = { ...active, blockedOrigins: assets };
+  await act(async () => handleBrowserPluginEvent("session", { active }));
   assert.ok(!requests.some(r => r.path === "navigate"));
   const savedResources = () => document.querySelector('[role="switch"][aria-label="Always allow site resources"]');
   assert.equal(savedResources().getAttribute("aria-checked"), "false");
@@ -302,6 +315,13 @@ it("reviews blocked assets and sends plain text only in takeover, with no implic
   await click("Review blocked sites");
   await click("Always allow");
   assert.deepEqual(commands().at(-1).body, { scopeId: "demo", origin: "https://images.example.test", remember: true });
+  active = { ...active, docEpoch: active.docEpoch + 1 };
+  await act(async () => handleBrowserPluginEvent("session", { active }));
+  assert.match(document.body.textContent, /Reload to retry blocked requests/, "DOM readiness must not dismiss the reload hint");
+  active = { ...active, navigationEpoch: active.navigationEpoch + 1, blockedOrigins: [{ ...destination, resources: ["style"] }] };
+  await act(async () => handleBrowserPluginEvent("session", { active }));
+  assert.doesNotMatch(document.body.textContent, /Reload to retry blocked requests|Allow & reload/);
+  assert.match(document.querySelector("li").textContent, /Allow for session/);
   await click("Hand back");
   assert.equal(useApp.getState().voiceSuspendedByPlugin, false);
   assert.equal(await paste("late"), false);

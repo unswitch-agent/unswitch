@@ -230,6 +230,8 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
     let signInRequest = "";
     let submittedResponses = 0;
     let interruptedReads = 0;
+    let invitationReads = 0;
+    const routeRequests: string[] = [];
 
     const portalHttp = http.createServer((req, res) => {
       const urlPath = (req.url ?? "/").split("?")[0];
@@ -253,6 +255,22 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
           "set-cookie": "hop2=ok; Path=/; Max-Age=1200; Domain=example.test; Secure",
         });
         res.end();
+        return;
+      }
+      if (urlPath === "/review") {
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end(`<form method="post" action="/queued?state=fixture%2Broute${surveyRoute.replaceAll("&", "&amp;")}">
+          <button>Open survey</button></form>`);
+        return;
+      }
+      if (urlPath === "/queued") {
+        routeRequests.push(req.method + " " + req.url);
+        res.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" });
+        // More deferred scripts than Chromium's HTTP/1.1 connection limit.
+        // The last scripts have to queue until the first responses arrive.
+        const scripts = Array.from({ length: 8 }, (_, i) =>
+          `<script defer src="https://assets.example.test/queued-${i}.js"></script>`).join("");
+        res.end(`<body>Waiting for scripts<script>window.ready = 0; window.route = location.hash</script>${scripts}</body>`);
         return;
       }
       if (urlPath === "/return") {
@@ -359,6 +377,16 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
         res.end("<!doctype html><title>Help</title><main>Help portal</main>");
         return;
       }
+      if (urlPath === "/connecting") {
+        invitationReads++;
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end(`<!doctype html><title>Invitation</title><main>Connecting you now…</main>
+          <script>setTimeout(() => {
+            document.querySelector("main").innerHTML = "<button>Review invitation</button>";
+            document.title = "Invitation ready";
+          }, 900)</script>`);
+        return;
+      }
       if (urlPath === "/forward") {
         res.writeHead(200, { "content-type": "text/html" });
         res.end(`<!doctype html><title>Redirecting</title><p>Redirecting...</p>
@@ -462,6 +490,12 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
 
     const assetsHttp = http.createServer((req, res) => {
       assetRequests.push(req.url ?? "");
+      if (req.url?.startsWith("/queued-")) {
+        res.writeHead(200, { "content-type": "application/javascript" });
+        setTimeout(() => res.end(`if (++window.ready === 8 && window.route === ${JSON.stringify(surveyRoute)})
+          document.body.textContent = "All scripts ready";`), /queued-[0-5]/.test(req.url) ? 2800 : 0);
+        return;
+      }
       if (req.url === "/data") {
         apiMethods.push(req.method ?? "");
         if (req.method === "POST") req.on("data", chunk => { redeemed += chunk.toString(); });
@@ -992,6 +1026,42 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
     assert.match(interrupted.text, /HTTP 502/);
     assert.doesNotMatch(interrupted.text, /fixture-private|interrupted|Opened/);
     assert.equal(interruptedReads, 3);
+
+    // An invitation can finish loading after the initial document goes idle,
+    // with neither a redirect nor a second request for the one-time link.
+    const connected = await toolMap.get("browser_open")!.run({ url: site + "/connecting" }, ctx);
+    assert.match(connected.text, /Title: Invitation ready/);
+    const invitation = await toolMap.get("browser_snapshot")!.run({}, ctx);
+    assert.match(invitation.text, /\[button\] Review invitation/);
+    assert.equal(invitationReads, 1);
+
+    // Approving page dependencies must not replay the POST. An explicit
+    // reload has to fetch the document again, including for hash routes.
+    await toolMap.get("browser_open")!.run({ url: site + "/review" }, ctx);
+    const review = await toolMap.get("browser_snapshot")!.run({}, ctx);
+    const survey = /(@e\d+)\s+\[button\] Open survey/.exec(review.text)?.[1];
+    assert.ok(survey);
+    await toolMap.get("browser_click")!.run({ ref: survey }, ctx);
+    const blockedPage = await toolMap.get("browser_snapshot")!.run({}, ctx);
+    assert.match(blockedPage.text, /Waiting for scripts/);
+    assert.match(blockedPage.text, /assets\.example\.test/);
+    const resourcePermission = (enabled: boolean) => post("session-permission", { kind: "resources", enabled, origin: site,
+      revision: browserBridge.getSnapshotForChat(ctx.chatId)!.permissionRevision });
+    await resourcePermission(true);
+    assert.deepEqual(routeRequests, ["POST /queued?state=fixture%2Broute"]);
+    assert.ok(!assetRequests.some(url => url.startsWith("/queued-")));
+    const retry = await toolMap.get("browser_navigate")!.run({ direction: "reload" }, ctx);
+    assert.ok(!retry.isError, retry.text);
+    assert.deepEqual(routeRequests, ["POST /queued?state=fixture%2Broute", "GET /queued?state=fixture%2Broute"]);
+    const loaded = await toolMap.get("browser_snapshot")!.run({}, ctx);
+    assert.match(loaded.text, /All scripts ready/);
+    const recovered = browserBridge.getSnapshotForChat(ctx.chatId)!;
+    assert.equal(recovered.currentUrl, site + "/queued?state=fixture%2Broute" + surveyRoute);
+    assert.deepEqual(recovered.blockedOrigins, []);
+    assert.ok(!recovered.approvedOrigins.includes("https://assets.example.test"));
+    await resourcePermission(false);
+    await toolMap.get("browser_navigate")!.run({ direction: "back" }, ctx);
+    assert.equal(browserBridge.getSnapshotForChat(ctx.chatId)!.currentUrl, site + "/review");
 
     // A confirmation at the end of a long page must be readable and reviewable
     // without scrolling, clicking a background link, or submitting the form.

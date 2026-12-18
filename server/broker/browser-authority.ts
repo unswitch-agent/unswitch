@@ -326,6 +326,7 @@ export class BrowserAuthority {
         mode: "agent",
         modeEpoch: 1,
         docEpoch: readyInfo.docEpoch,
+        navigationEpoch: 0,
         pauseReason: null,
         turnActive: true,
         supervisorVisible: true,
@@ -545,7 +546,7 @@ export class BrowserAuthority {
     const target = browserAddress(scope.currentUrl);
     if (!target || target.href !== scope.currentUrl) throw new Error("Invalid browser address.");
     this.assertLiveSendGrant(scope, target, "GET");
-    return { op: "open", url: target.href };
+    return { op: "open", url: target.href, reload: true };
   }
 
   async navigatePage(params: {

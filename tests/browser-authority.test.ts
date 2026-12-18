@@ -579,6 +579,104 @@ describe("BrowserAuthority security invariants (Gate 1)", () => {
     assert.equal(await permissions.match(page, req), undefined);
   });
 
+  it("allows a queued dependency once and discards completed or cancelled requests before they reach the proxy", async t => {
+    const parent = "https://portal.example.test";
+    const cdn = "assets.example.test";
+    const url = "https://" + cdn + "/app.js";
+    const { authority, rig, dispatched } = makeAuthority();
+    await authority.begin({ chatId: "chat_queue", initialOrigin: parent, savedResources: [parent] });
+    rig.sendGuest({ op: "state", url: parent + "/connect", docEpoch: 2 });
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+    const note = (requestId: number) => rig.sendGuest({ op: "page_resource", requestId, parent, method: "GET", url });
+    const request = async () => {
+      const reply = rig.sendProxyRequest({
+        scheme: "https", tunnelHost: cdn, tunnelPort: 443, tlsServerName: cdn, authorityHost: cdn,
+        method: "GET", url, headers: { "sec-fetch-dest": "script", referer: parent + "/" },
+      });
+      await new Promise(resolve => setImmediate(resolve));
+      t.mock.timers.tick(1_000);
+      return (await reply).status;
+    };
+    note(1);
+    note(2);
+    rig.sendGuest({ op: "page_resource_end", requestId: 1 });
+    t.mock.timers.tick(6_000);
+    assert.equal(await request(), 200, "ending a cached request leaves the other identical URL queued");
+    assert.equal(await request(), 403, "a live ID cannot authorize the same request twice");
+    rig.sendGuest({ op: "page_resource_end", requestId: 2 });
+    note(2);
+    note(3);
+    rig.sendGuest({ op: "page_resource_end", requestId: 3 });
+    assert.equal(await request(), 403, "ended and reused IDs cannot authorize a request");
+    assert.deepEqual(dispatched, [url]);
+    assert.deepEqual(authority.status().active?.approvedOrigins, [parent]);
+    await authority.stop();
+  });
+
+  it("ties queued preflight and send grants to the same live request and document", async t => {
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+    const parent = "https://portal.example.test";
+    const page = { currentUrl: parent, approvedOrigins: new Set([parent]), stopped: false };
+    const permissions = new BrowserPermissions([parent]);
+    const url = "https://api.example.test/connect";
+    const post = { method: "POST", url, headers: { origin: parent } };
+    const options = { method: "OPTIONS", url, headers: { origin: parent, "access-control-request-method": "POST" } };
+    const note = (requestId: number) => permissions.note(page, { parent, requestId, ...post });
+    const pending = permissions.match(page, options);
+    note(1);
+    const cancelled = await pending;
+    assert.ok(cancelled?.preflightSucceeded);
+    permissions.endRequest(1);
+    assert.equal(cancelled.live(), false);
+    cancelled.preflightSucceeded();
+    const stale = permissions.match(page, post);
+    t.mock.timers.tick(1_000);
+    assert.equal(await stale, undefined);
+    note(2);
+    t.mock.timers.tick(5_000);
+    const grant = await permissions.match(page, options);
+    assert.ok(grant?.preflightSucceeded);
+    grant.preflightSucceeded();
+    t.mock.timers.tick(5_000);
+    const send = await permissions.match(page, post);
+    assert.ok(send && send.live());
+    permissions.endRequest(2);
+    assert.equal(send.live(), false, "cancellation also revokes a matched request awaiting dispatch");
+    note(3);
+    permissions.beginDocument(page, parent);
+    permissions.updateUrl(page, parent);
+    const navigated = permissions.match(page, post);
+    t.mock.timers.tick(1_000);
+    assert.equal(await navigated, undefined);
+    note(4);
+    permissions.update("resources", parent, false);
+    permissions.update("resources", parent, true);
+    const revoked = permissions.match(page, post);
+    t.mock.timers.tick(1_000);
+    assert.equal(await revoked, undefined);
+  });
+
+  it("bounds the queued request window and evicts the oldest outstanding IDs", async t => {
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+    const parent = "https://portal.example.test";
+    const page = { currentUrl: parent, approvedOrigins: new Set([parent]), stopped: false };
+    const permissions = new BrowserPermissions([parent]);
+    const request = (id: number) => ({ method: "GET", url: "https://assets.example.test/" + id, headers: {} });
+    const match = async (id: number) => {
+      const result = permissions.match(page, request(id));
+      t.mock.timers.tick(1_000);
+      return result;
+    };
+    for (let requestId = 1; requestId <= 513; requestId++) permissions.note(page, { parent, requestId, ...request(requestId) });
+    assert.equal(await match(1), undefined);
+    assert.ok((await match(2))?.live());
+    permissions.note(page, { parent, ...request(514) });
+    t.mock.timers.tick(3_000);
+    assert.equal(await match(514), undefined, "a signal without lifecycle tracking keeps its short deadline");
+    t.mock.timers.tick(20_000);
+    assert.equal(await match(513), undefined, "a missing end event cannot leave a queued request authorized indefinitely");
+  });
+
   it("keeps an approved SPA's fetch through history edits and nested-frame CORS without trusting those hosts", async () => {
     const parent = "https://portal.example.test";
     const frame = "https://signin.example.test";
@@ -1177,6 +1275,48 @@ describe("BrowserAuthority security invariants (Gate 1)", () => {
     await cancelled;
     assert.equal(rig.killed, true);
     assert.equal(authority.status().active, null);
+  });
+
+  it("recognizes plain HTTP navigation hints on blocked requests and redirects without granting access", async () => {
+    const host = "links.example.test";
+    const origin = "http://" + host;
+    const denied = "https://denied.example.test";
+    const { authority, rig, dispatched } = makeAuthority({
+      denyOrigin: denied,
+      dispatch: async url => ({
+        status: 302, headers: ["location", (url.endsWith("/denied") ? denied : "https://next.example.test") + "/form"], bodyBase64: "",
+      }),
+    });
+    const { scopeId } = await authority.begin({ chatId: "chat_http", initialOrigin: origin, controllerSessionId: "sess_http" });
+    rig.sendGuest({ op: "state", url: origin + "/", docEpoch: 2 });
+    const html = { accept: "text/html,application/xhtml+xml" };
+    const request = async (target: string, headers: Record<string, string>, path = "/") => {
+      const result = await rig.sendProxyRequest({
+        scheme: "http", tunnelHost: target, tunnelPort: 80, tlsServerName: null, authorityHost: target,
+        method: "GET", url: "http://" + target + path, headers,
+      });
+      assert.equal(result.status, 403);
+    };
+    await request("direct.example.test", html);
+    await request("mode.example.test", { "sec-fetch-mode": "navigate" });
+    await request(host, html, "/redirect");
+    await request(host, html, "/denied");
+    await request("frame.example.test", { ...html, "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe" });
+    await request("fetch.example.test", { ...html, "sec-fetch-mode": "cors" });
+    await request("script.example.test", { ...html, "sec-fetch-dest": "script" });
+    await request("api.example.test", { accept: "application/json" });
+    const notices = authority.status().active!.blockedOrigins;
+    assert.equal(notices.length, 8);
+    assert.deepEqual(notices.filter(row => row.navigation).map(row => row.origin), [
+      "http://direct.example.test", "http://mode.example.test", "https://next.example.test", denied,
+    ]);
+    assert.equal(notices.find(row => row.origin === denied)?.hardDenied, true);
+    const enabled = authority.setSessionPermission({
+      scopeId, controllerSessionId: "sess_http", kind: "resources", origin, enabled: true, revision: 0,
+    });
+    assert.equal(enabled.blockedOrigins.filter(row => row.navigation).length, 4);
+    assert.deepEqual(enabled.approvedOrigins, [origin]);
+    assert.deepEqual(dispatched, [origin + "/redirect", origin + "/denied"]);
   });
 
   it("keeps a failed HTTP invitation private on the 502 page and retries only from the toolbar with its fragment intact", async () => {

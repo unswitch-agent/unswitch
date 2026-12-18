@@ -2761,6 +2761,8 @@ export const ptBR = {
   "browser.navigation.allow": "Permitir e abrir",
   "browser.navigation.invalid": "Digite um endereço HTTP ou HTTPS público sem credenciais ou porta personalizada.",
   "browser.navigation.failed": "Não foi possível navegar. Confira o endereço, as Políticas da Web e os sites bloqueados.",
+  "browser.blocked.navigation": "É preciso autorizar a abertura de outro site. Ver sites bloqueados ({count})",
+  "browser.blocked.navigationHint": "A permissão para recursos não inclui abrir este site. Só permita se confiar no destino.",
   "browser.blocked.critical": "Estilos ou scripts bloqueados podem deixar a página em branco. Ver sites bloqueados ({count})",
   "browser.blocked.allowReload": "Permitir e recarregar",
   "browser.blocked.sessionHint": "Permita nesta sessão ou sempre. Recarregar pode apagar dados não salvos.",
