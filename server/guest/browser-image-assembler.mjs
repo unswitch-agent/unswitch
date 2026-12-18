@@ -45,7 +45,11 @@ function extractCpioFile(buf, targetName) {
 }
 
 function dumpExt4File(debugfsPath, ext4Path, guestPath, destPath) {
-  execFileSync(debugfsPath, ["-R", `dump ${guestPath} ${destPath}`, ext4Path], {
+  // debugfs parses -R itself and can exit successfully after a usage error.
+  // Keep host directories (including macOS "Application Support") out of
+  // that command. Both the guest path and output filename are fixed below.
+  execFileSync(debugfsPath, ["-R", `dump ${guestPath} ${path.basename(destPath)}`, ext4Path], {
+    cwd: path.dirname(destPath),
     stdio: ["ignore", "pipe", "pipe"],
     maxBuffer: 4 * 1024 * 1024,
   });

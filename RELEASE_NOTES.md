@@ -1,5 +1,9 @@
 # Release Notes
 
+## v0.1.8
+
+Hosted Browser setup now works when the installation path contains spaces, including the default macOS `Application Support` folder. If setup failed while extracting `/usr/bin/sandboxd`, update Unswitch and select **Retry setup** in Hosted Browser.
+
 ## v0.1.7
 
 ### Experimental Live Desktop

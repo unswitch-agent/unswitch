@@ -113,7 +113,7 @@ jobs:
           done
           delay=5
           for i in 1 2 3; do
-            if sudo apt-get update && sudo apt-get install -y bubblewrap qemu-system-x86 qemu-utils openssl; then break; fi
+            if sudo apt-get update && sudo apt-get install -y bubblewrap qemu-system-x86 qemu-utils openssl e2fsprogs lz4; then break; fi
             if [ "$i" -eq 3 ]; then exit 1; fi
             echo "apt-get install failed (attempt $i/3), retrying in ${delay}s..." >&2
             sleep "$delay"
