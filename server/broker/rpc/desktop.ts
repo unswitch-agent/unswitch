@@ -224,6 +224,11 @@ export async function dispatchDesktopAndPermissionsRpc(
     }
     case "permissions.folders":
       return { handled: true, result: deps.hostPermissions.folderModes() };
+    case "permissions.reconnectFolder": {
+      const { path, mode } = params;
+      if (typeof path !== "string" || (mode !== "read" && mode !== "write")) throw new Error("Invalid folder permission.");
+      return { handled: true, result: await deps.hostPermissions.reconnectFolder(path, mode) };
+    }
     case "permissions.restrictSharedFolders": {
       if (!Array.isArray(params.folders)) throw new Error("Invalid shared folder policy.");
       const folders = params.folders.map((item: unknown) => {

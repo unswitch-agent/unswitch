@@ -12,7 +12,7 @@ import { isSealed } from "../../store/sealed.ts";
 import { sealedNoteRequest } from "../../notes/sealed.ts";
 import { findObsidianRoot, sharedNotesRoot } from "../notes-roots.ts";
 import { icloudRestrictedRoots, scheduledRestrictedRoots } from "../restricted-roots.ts";
-import { alwaysDenied, deniedForBuiltinNotes, realTarget } from "../paths.ts";
+import { alwaysDenied, deniedForBuiltinNotes, inside, realTarget } from "../paths.ts";
 import { probeLocalFileSandbox, selectFileSandboxDriver } from "./local-probe.ts";
 import type { GrantSpec, SandboxDriver, SandboxStatus } from "./types.ts";
 
@@ -180,6 +180,17 @@ export async function probeSandbox(testDriver?: SandboxDriver, opts?: { local?: 
   }
 }
 
+/** The broker verifies every requested root. Only ask for trees touched by this operation. */
+function grantsForOperation(grants: FolderGrant[], op: string, args: object): FolderGrant[] {
+  const { path, root, from, to, dest } = args as Record<string, unknown>;
+  if (op === "search" && !root) return grants;
+  const targets = op === "search" ? [root] : op === "rename" ? [from, to] : op === "workspaceCommit" ? [path, dest] : [path];
+  const owners = grants.filter(g => targets.some(target => typeof target === "string" && inside(g.path, target)));
+  // Keep each enclosing tree intact. Even writable nested shares protect roots
+  // from moves and deletions, and read-only shares restrict writable parents.
+  return grants.filter(g => owners.some(owner => inside(owner.path, g.path)));
+}
+
 /** Runs one file operation in the confined helper. Throws when OS sandboxing is required and unavailable. */
 export async function fileRequest<T>(
   grants: FolderGrant[],
@@ -199,7 +210,7 @@ export async function fileRequest<T>(
   const sched = scheduled ? scheduledRestrictedRoots(currentUser) : { disabled: [], readOnly: [] };
   const extraDenied = [...icloud.disabled, ...sched.disabled];
   const readOnlyRoots = [...icloud.readOnly, ...sched.readOnly];
-  grants = grants.filter(g => !g.requiresReauthorization);
+  grants = grantsForOperation(grants.filter(g => !g.requiresReauthorization), op, args);
   const key = JSON.stringify([grants.map((g) => [g.path, g.mode]), notesRoot, extraDenied, readOnlyRoots]);
   const pool = scheduled ? scheduledHelpers : interactiveHelpers;
   const pooled = acquirePooledHelper(pool, key, () => new Helper(grants, notesRoot, { extraDenied, readOnlyRoots }));

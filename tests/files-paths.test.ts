@@ -794,6 +794,51 @@ it("the worker verifies the reviewed identity before publishing a write or edit"
   assert.equal(fs.statSync(file).mode & 0o111, executeBits);
 });
 
+it("isolates file operations from a replaced sibling share while keeping nested and multi-folder checks", { skip: process.platform === "win32" }, async t => {
+  const { startTestBroker } = await import("./helpers/broker-harness.ts");
+  const { fileRequest, probeSandbox, resetFileHelper } = await import("../server/files/sandbox/index.ts");
+  const { usableGrants } = await import("../server/files/grants.ts");
+  const broker = startTestBroker();
+  const base = realTarget(fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-shares-")));
+  t.after(() => { resetFileHelper(); broker.close(); fs.rmSync(base, { recursive: true, force: true }); });
+  const status = await probeSandbox();
+  assert.equal(status.level, "os", status.detail);
+
+  const userId = "share-isolation";
+  const state = user(userId);
+  const drive = path.join(base, "My Drive"), other = path.join(base, "My Drive Backup");
+  const locked = path.join(drive, "Read only"), nested = path.join(drive, "Archive");
+  for (const dir of [drive, other, locked, nested]) {
+    fs.mkdirSync(dir);
+    const mode = dir === locked ? "read" : "write";
+    await broker.client.call("permissions.folder", { path: dir, mode });
+    const name = path.basename(dir);
+    state.folders.push({ id: name, name, path: dir, mode, writePolicy: "ask", addedAt: 1,
+      ...(dir === nested ? { scheduledPolicy: "off" as const } : {}) });
+  }
+  fs.renameSync(other, path.join(base, "Old"));
+  fs.mkdirSync(other);
+  const request = <T>(op: string, args: object, scheduled = false) =>
+    fileRequest<T>(usableGrants(state, "read", { scheduled }), op, args, undefined, undefined, { scheduled, userId });
+  const file = path.join(drive, "Invoices", "report.txt");
+  const expected = JSON.stringify(await request("inspect", { path: file }));
+  await request("write", { path: file, content: "fixture", expected });
+  assert.equal((await request<{ text: string }>("read", { path: file })).text, "fixture");
+  const result = await request<{ hits: { path: string }[] }>("search", { root: drive, query: "report" });
+  assert.deepEqual(result.hits.map(hit => hit.path), [file]);
+
+  await assert.rejects(request("write", { path: path.join(locked, "report.txt"), content: "x" }), /reading only/i);
+  await assert.rejects(request("list", { path: nested }, true), /never available/i);
+  await assert.rejects(request("remove", { path: nested }), /shared root/i);
+  await assert.rejects(request("list", { path: other }), /replaced/i);
+  await assert.rejects(request("search", { query: "report" }), /replaced/i);
+  const dest = path.join(other, "report.txt");
+  await assert.rejects(request("rename", { from: file, to: dest }), /replaced/i);
+  await assert.rejects(request("workspaceCommit", { op: "rename", path: file, dest }), /replaced/i);
+  assert.equal(fs.readFileSync(file, "utf8"), "fixture");
+  assert.equal(fs.existsSync(dest), false);
+});
+
 it("binds a chat approval to the document inspected by the sandboxed file worker", async (t) => {
   const { startTestBroker } = await import("./helpers/broker-harness.ts");
   const broker = startTestBroker();

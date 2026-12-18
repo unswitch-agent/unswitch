@@ -127,6 +127,7 @@ In **Връзки**, distinguish **Първо питане** (Ask first) from **
    - Create, edit or delete encrypted **Saved logins** for HTTPS sites. Fill a focused field using the key icon during manual control.
 8. **Privacy and security** (`Privacidade e segurança`)
    - **Folders on this computer** (`Pastas neste computador`): Enroll shared folders and set **Read only**, **Ask me before each change**, or **Allow changes without asking**.
+     - Select **Check access** (`Verificar acesso` / `Проверка на достъпа`) to verify a folder after a restart. Confirm on the computer running Unswitch if prompted.
    - **Local privacy check** (`Verificação local de privacidade`): Download or check status of the offline 2.7 GB privacy check model.
    - **Keychain-protected secret vault** status and link to **Manage in Connections**.
    - **Show technical details in chats** expands tool details and model connection diagnostics by default. It also shows per-reply token counts and prompt-cache hit rates. You can always expand **Technical details** (*Detalhes técnicos*, *Технически подробности*) on a connection error card when available.

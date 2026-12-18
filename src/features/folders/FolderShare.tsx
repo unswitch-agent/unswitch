@@ -3,15 +3,15 @@ import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
 import type { FolderGrant, FolderListing } from "@shared/types";
-import { ChevronRight, CornerLeftUp, FolderClosed, FolderPlus, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
+import { ChevronRight, CornerLeftUp, FolderClosed, FolderPlus, RefreshCw, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 export type FolderPermissionMode = "read" | "ask" | "never";
 
 export function FolderPermission({ value, label, onChange }: { value: FolderPermissionMode; label: string; onChange: (v: FolderPermissionMode) => void }) {
   const t = useT();
-  return <label className="block w-full text-sm">
-    <span className="block font-semibold">{label}</span>
+  return <label className="block w-full min-w-0 text-sm">
+    <span className="block font-semibold [overflow-wrap:anywhere]">{label}</span>
     <select className="mt-1 min-h-11 w-full rounded-lg border border-line bg-surface px-2" value={value} onChange={e => onChange(e.target.value as FolderPermissionMode)}>
       <option value="read">{t("folders.modeRead")}</option>
       <option value="ask">{t("folders.askBeforeChange")}</option>
@@ -200,8 +200,17 @@ export function FolderShare({ compact }: { compact?: boolean }) {
   const folders = useApp((s) => s.folders);
   const runtime = useApp((s) => s.runtime);
   const [picking, setPicking] = useState(false);
+  const [checking, setChecking] = useState<string | null>(null);
 
-
+  const checkAccess = async (id: string) => {
+    setChecking(id);
+    const next = await attempt(() => api.reconnectFolder(id));
+    setChecking(null);
+    if (next) {
+      useApp.getState().set({ folders: next });
+      useApp.getState().toast(t("folders.accessConfirmed"), "ok");
+    }
+  };
   const patch = async (id: string, change: Partial<Pick<FolderGrant, "mode" | "writePolicy">>) => {
     const next = await attempt(() => api.patchFolder(id, change));
     if (next) useApp.getState().set({ folders: next });
@@ -245,20 +254,39 @@ export function FolderShare({ compact }: { compact?: boolean }) {
                     <FolderClosed className="size-5" />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate font-semibold text-ink">{f.name}</p>
+                    <p id={`folder-name-${f.id}`} className="truncate font-semibold text-ink">{f.name}</p>
                     <PathText path={f.path} />
                   </div>
-                  <IconButton label={t("folders.stopSharing", { name: f.name })} onClick={() => void remove(f.id)}>
+                  <IconButton label={t("folders.stopSharing", { name: f.name })} disabled={checking !== null} onClick={() => void remove(f.id)}>
                     <Trash2 className="size-4.5" />
                   </IconButton>
                 </div>
-                <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-3 sm:pl-13">
-                  {f.requiresReauthorization ? <p className="text-sm text-ink-2">{t("folders.reauthorize")}</p> : <FolderPermission label={t("folders.accessAria", { name: f.name })} value={f.mode === "read" ? "read" : f.writePolicy} onChange={v => void patch(f.id, folderPermissionPatch(v))} />}
-                </div>
+                <fieldset disabled={checking !== null} className="mt-3 min-w-0 sm:pl-13">
+                  {f.requiresReauthorization ? <p className="text-sm text-ink-2">{t("folders.reauthorize")}</p> : (
+                    <>
+                      <FolderPermission label={t("folders.accessAria", { name: f.name })} value={f.mode === "read" ? "read" : f.writePolicy} onChange={v => void patch(f.id, folderPermissionPatch(v))} />
+                      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="-ml-3 min-h-11"
+                          icon={<RefreshCw className="size-4" aria-hidden />}
+                          aria-describedby={`folder-name-${f.id}`}
+                          disabled={sandboxBlocked}
+                          loading={checking === f.id}
+                          onClick={() => void checkAccess(f.id)}
+                        >
+                          {t("folders.checkAccess")}
+                        </Button>
+                        {checking === f.id && <span role="status" className="text-sm text-ink-2">{t("folders.checkingAccess")}</span>}
+                      </div>
+                    </>
+                  )}
+                </fieldset>
               </li>
             ))}
           </ul>
-          <Button className="mt-3" disabled={sandboxBlocked} icon={<FolderPlus className="size-4" />} onClick={() => setPicking(true)}>
+          <Button className="mt-3" disabled={sandboxBlocked || checking !== null} icon={<FolderPlus className="size-4" />} onClick={() => setPicking(true)}>
             {t("folders.shareAnother")}
           </Button>
         </>

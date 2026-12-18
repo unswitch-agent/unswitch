@@ -44,6 +44,7 @@
   "examples": [
     "Como recebo um resumo da manhã e crio um objetivo em Hoje?",
     "Como reviso uma tarefa importada antes de executá-la?",
+    "Como reconecto uma pasta compartilhada após reiniciar meu Mac?",
     "O modelo da conversa pode ler as datas que o OCR offline não reconheceu em uma imagem?",
     "Por que a conexão com o modelo falhou depois que uma etapa deu certo?",
     "Como uso Salvar permissão para que uma tarefa agendada não peça a mesma aprovação de novo?",

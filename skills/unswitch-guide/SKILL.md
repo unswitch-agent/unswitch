@@ -56,6 +56,7 @@ examples:
   - Why did the model connection fail after a step succeeded?
   - Why couldn't my scheduled task create or email a podcast?
   - Where do I enable a plugin or change an app's permissions?
+  - How do I reconnect a shared folder after restarting my Mac?
   - How do I set up Computer Use, agent-desktop, and Fast-Forward?
   - How can Live Desktop switch Chrome tabs or select one Excel cell?
   - What does Live Desktop share with Google Gemini and how do I stop sharing?
@@ -263,6 +264,9 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
 - **Excel calculations appear as text**
   - Use `create_spreadsheet` with `formulas` for live calculations and `formats` for percentages or dates. See the `xlsx` skill for examples. Formula strings in `rows` stay literal. The chat preview shows the expressions and Excel calculates them on open.
   - For a requested shared folder, save the new workbook with `files_save_artifact`. **Ask me before each change** supports this. Keep the current permissions and the requested Excel format.
+- **A shared folder stopped working after a restart**
+  - Open **Settings → Privacy and security → Folders on this computer**. Find the folder by its full path and choose **Check access**. If Unswitch asks for confirmation, verify the path and permissions on the computer running Unswitch before confirming. This keeps the current chat and scheduled permissions.
+  - If the folder moved or was replaced, or access is off, review the new location before removing the old entry and sharing the folder again.
 - **Cannot read or save a local file on the computer (including PDFs):**
   - *Why:* Unswitch reads PDFs attached in chat, downloaded into a chat, or stored in shared folders and **iCloud Drive** inside an offline sandboxed document worker (up to 20 MiB per PDF). On pages without selectable text, offline English and Portuguese OCR can read up to four scanned pages per call. Check numbers and names against the original. For host folders, Unswitch can only open folders you explicitly share, and **Read only** folders cannot be modified; scripts, executables, and dotfiles cannot be written on the host.
   - *How to fix:* For host folders, open **Settings → Privacy and security → Folders on this computer** to share a folder or switch its mode between **Read only**, **Ask me before each change**, and **Allow changes without asking**. Ask for an unlocked copy of a password-protected PDF. If a scan remains unclear after the OCR steps above, ask for a clearer copy.

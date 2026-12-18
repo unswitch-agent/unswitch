@@ -3,7 +3,9 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
-import { addVerifiedFolder, reconcileFoldersWithBroker, restrictHostFolders } from "../server/files/grants.ts";
+import { addVerifiedFolder, patchFolder, reconcileFoldersWithBroker, removeFolder, restrictHostFolders } from "../server/files/grants.ts";
+import { folderRoutes } from "../server/routes/folders.ts";
+import { permissionRevision } from "../server/security/permission-revision.ts";
 import { LOCAL_USER, user } from "../server/store/db.ts";
 import { commitWithHostApproval } from "../server/store/permission-commit.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
@@ -60,4 +62,49 @@ it("startup narrows excess grants without adding access or clearing a previous r
   assert.ok(!grant(narrowed)?.requiresReauthorization);
   reconcileFoldersWithBroker(LOCAL_USER, [...approved, { path: pending, mode: "write" }]);
   assert.equal(grant(pending)?.requiresReauthorization, true);
+});
+
+it("checks the existing folder in Settings, confirming a changed disk without resetting chat or schedule choices", async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "unswitch-folder-check-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const path = join(root, "My Drive");
+  mkdirSync(path);
+  let current: { dev: string; ino: string; volumeUuid?: string } = { dev: "21", ino: "500" };
+  let allow = true;
+  const prompts: string[] = [];
+  const broker = startTestBroker({
+    dataDir: root,
+    hostPinFolder: async () => ({ ...current }),
+    confirmHostPermission: async message => {
+      prompts.push(message);
+      if (!allow) throw new Error("Declined");
+    },
+  });
+  t.after(() => broker.close());
+  await broker.client.call("permissions.folder", { path, mode: "write" });
+  const grant = addVerifiedFolder(LOCAL_USER, path, "write", "never").find(g => g.path === path);
+  assert.ok(grant);
+  t.after(() => removeFolder(LOCAL_USER, grant.id));
+  patchFolder(LOCAL_USER, grant.id, { scheduledPolicy: "off" });
+  const previous = { ...grant }, revision = permissionRevision(grant);
+  const check = () => folderRoutes.request(`/folders/${grant.id}/reconnect`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path: root, mode: "read", scheduledPolicy: "never" }),
+  });
+  current = { dev: "22", ino: "500", volumeUuid: "00000000-0000-4000-8000-000000000004" };
+  allow = false;
+  assert.equal((await check()).status, 400);
+  allow = true;
+  assert.equal((await check()).status, 200);
+  assert.equal(prompts.length, 3);
+  assert.ok(prompts[2]?.includes(path));
+  assert.match(prompts[2]!, /read and change/);
+  assert.ok(permissionRevision(grant) > revision);
+  assert.deepEqual(grant, previous);
+  current.dev = "23";
+  assert.equal((await check()).status, 200);
+  assert.equal(prompts.length, 3);
+  await broker.client.call("permissions.folder", { path, mode: null });
+  assert.equal((await check()).status, 400);
+  assert.equal(prompts.length, 3);
 });
