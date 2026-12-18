@@ -4,29 +4,11 @@ Unswitch separates everyday app connections (built for non-technical users) from
 
 Use **Connections** to search by app, account or purpose. Search stays on this computer. **Connected** shows enabled connections, and **Messaging** and **Meetings** both include Microsoft Teams. Clear your search to discover more services under **Other apps**.
 
-**[Live Desktop](memory-and-voice.md#live-desktop) has separate sharing permissions.** For example, if you share Chrome on your computer, Google Gemini can see mail in its tabs even if the Gmail connector is off. Enabling delegation lets Gemini 4 Hydrogen use connected tools under their existing permissions. A second choice controls whether eligible answers go back to Gemini Live. Both choices last for one session.
+**[Live Desktop](memory-and-voice.md#live-desktop) has separate sharing permissions.** For example, if you share Chrome on your computer, Google Gemini can see mail in its tabs even if the Gmail connector is off. Enabling delegation lets Gemini Helium use connected tools under their existing permissions. A second choice controls whether eligible answers go back to Gemini Live. Both choices last for one session.
 
 ### Messaging on this computer
 
-Choose **Connections → Messaging** and add Signal or Telegram. Both are optional. In **Details**, choose **Ask every time** (default), **Ask once per chat** or **Always allow**. For Telegram, turn on **Collect new messages** first. Turning it off resets the read permission. Approved content can go to your chosen model and remain in chat history. Neither plugin can run on a schedule.
-
-#### Signal
-
-1. Go to **Connections → Messaging → Add Signal** and choose **Install and link Signal**. Unswitch downloads and verifies a private copy of the unofficial signal-cli 0.14.11 and its Java runtime. Setup runs inside Unswitch.
-2. On your phone, open **Signal → Settings → [Linked devices](https://support.signal.org/hc/en-us/articles/360007320551-Linked-Devices)**. Choose the option to link a device, scan the QR code shown in Unswitch and confirm on your phone. Keep the code private.
-3. Once linked, try “Which Signal chats have recent messages?” Review the account and filters in Unswitch before approving each read.
-
-The linked client connects directly to Signal and receives events while it runs. It keeps up to 1,000 recent events or 8 MiB in memory, whichever comes first. Restarting the client clears this buffer. Unswitch can read recent text only. It skips edits, disappearing messages and view-once content. It cannot send Signal messages or import your full history.
-
-**Use a trusted computer.** The client keeps its device keys and configuration on a private encrypted volume while linked. Protect the computer and its backups. **Disconnect** stops the private client and deletes its local device profile. Also remove Unswitch under **Linked devices** on your phone. Approved results already saved in chat remain there.
-
-**Already running signal-cli?** Choose **Use an existing signal-cli service → Find linked accounts**, select an account and choose **Connect**. This optional route uses an existing signal-cli 0.14.11 or later service. Its recent event buffer spans all accounts since the service started. Local software can use the service without a password, including to send messages. Keep it on the loopback address shown below.
-
-```sh
-signal-cli daemon --http=127.0.0.1:8080 --sse-keepalive-interval=1 --no-receive-stdout --ignore-attachments
-```
-
-Disconnecting this kind of connection leaves the separate service and its linked device intact.
+Choose **Connections → Messaging → Add Telegram** to chat with Unswitch through a dedicated bot. Telegram is unavailable in scheduled tasks.
 
 #### Telegram
 
@@ -34,7 +16,7 @@ Disconnecting this kind of connection leaves the separate service and its linked
 2. Choose **Get pairing link**. Keep it private. Whoever uses it can control Unswitch as the paired user. Open the link with your own Telegram account and tap **Start** within five minutes. Return to Unswitch, select **Finish pairing**, and verify the paired user. If anything looks wrong, disconnect and revoke the token with BotFather.
 3. Keep Unswitch running and text the bot privately. Only direct, unforwarded texts from that account received within five minutes can start requests. Use `/new` to start a new conversation. Prompts go to your configured model. Saved chat permissions apply, including actions you previously allowed. Computer Use and the code workspace are unavailable. Reviews, including sensitive replies, happen inside Unswitch. If the local sensitive data reviewer is unavailable, even a routine reply needs approval. Requests time out after ten minutes. A text sent during a review starts a separate turn if it is still fresh. It cannot approve the pending action. Bot chats lack end-to-end encryption.
 
-**Collect new messages** is off by default. Enable it only with permission from the participants. Add the bot to a group or channel or enable [Secretary Mode](https://core.telegram.org/bots/features#business-bots) in BotFather and select private chats in Telegram. What arrives depends on Telegram permissions and bot privacy settings. Ask “Which Telegram chats have new messages?” Unswitch keeps at most 100 new texts across these chats in memory for up to 24 hours. Turning collection off clears this buffer. It leaves existing Unswitch conversations intact. The bot cannot import your personal inbox history.
+**Collect new messages** is off by default. Enable it only with permission from the participants. Add the bot to a group or channel or enable [Secretary Mode](https://core.telegram.org/bots/features#business-bots) in BotFather and select private chats in Telegram. What arrives depends on Telegram permissions and bot privacy settings. Ask “Which Telegram chats have new messages?” Unswitch keeps at most 100 new texts across these chats in memory for up to 24 hours. In **Details**, choose **Ask every time** (default), **Ask once per chat** or **Always allow** for reads. Approved content can reach your chosen model and remain in chat history. Turning collection off clears this buffer and resets the read permission. It leaves existing Unswitch conversations intact. The bot cannot import your personal inbox history.
 
 ### Bank accounts and investments
 

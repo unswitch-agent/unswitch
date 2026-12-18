@@ -5,7 +5,7 @@ import { isLocalOnlyProvider } from "../core/providers.ts";
 import { setPluginReadPolicy } from "../connectors/plugin-consent.ts";
 import { LIVE_DELEGATE_MODEL } from "../desktop/live-models.ts";
 import type { LivePromptListener } from "../desktop/live-agent-bridge.ts";
-import { desktopModelConsent, setHealthReadPolicies } from "../connectors/health-consent.ts";
+import { desktopModelConsent, hasDesktopFullControlConsent, setHealthReadPolicies } from "../connectors/health-consent.ts";
 import { composioDisclosureBinding, isComposioDisclosureTrusted } from "../connectors/composio/policy.ts";
 import { connectionIsOff, connectionPolicyBinding } from "../connectors/connection-permissions.ts";
 import { directAuthorization } from "../connectors/direct/authorization.ts";
@@ -19,6 +19,7 @@ import type { Exposure } from "../../shared/disclosure.ts";
 import { createHash } from "node:crypto";
 import { recordDesktopStepTiming } from "../desktop/telemetry.ts";
 import { STALE_TOOL_IMAGE_NOTE } from "./compaction.ts";
+import { hostedBrowserModel } from "./browser-model.ts";
 import { onlineOcrForRun } from "./online-ocr.ts";
 import { assessDisclosure, applyDisclosureReview, type StagedWebReview } from "../disclosure/policy.ts";
 import { resolveSingleUntrustedTarget, restrictDisclosureTrust } from "../disclosure/targets.ts";
@@ -119,6 +120,7 @@ export interface SystemPromptSection { text: string; source?: "profile" | "conne
 export interface ModelPromptPart { text: string; tool?: string; historyRole?: "assistant" | "user"; sectionSource?: SystemPromptSection["source"] }
 
 export interface ToolResultInfo {
+  newBrowserSessionActive?: ToolOutcome["newBrowserSessionActive"];
   modelCallId?: string;
   httpResponse?: InspectedResponse;
   isError: boolean;
@@ -301,7 +303,7 @@ export class RunSession {
   private textPart: TextPart | null = null;
   private stopHandlers: (() => void)[] = [];
   private readonly projectCurrent: () => boolean;
-  private readonly initialModelSelection: string;
+  private boundModelSelection: string;
   private readonly startGeneration: number;
   private readonly existedInStore: boolean;
   private readonly historyRevision: number;
@@ -311,6 +313,8 @@ export class RunSession {
   private userWaitMs = 0;
   private readonly onPromptWaiting?: LivePromptListener;
 
+  get info(): ModelInfo { return this.activeModel; }
+
   get totalUserWaitMs(): number {
     return this.userWaitMs;
   }
@@ -318,7 +322,7 @@ export class RunSession {
   constructor(
     readonly userId: string,
     readonly chat: Chat,
-    readonly info: ModelInfo,
+    private activeModel: ModelInfo,
     specs: ToolSpec[],
     options: RunSessionOptions = {},
   ) {
@@ -328,7 +332,7 @@ export class RunSession {
     this.todayRunId = chat.todayRunId;
     const todayScope = this.todayRunId && liveTodayScope(this.state, chat);
     if (todayScope) this.initialTodayAccess = todayAccessBinding(this.state, todayScope);
-    this.initialModelSelection = this.selectedModelKey();
+    this.boundModelSelection = this.selectedModelKey();
     this.existedInStore = Boolean(findChat(this.state, chat.id));
     this.list = this.state.messages[chat.id] ??= [];
     this.historyRevision = permissionRevision(this.list);
@@ -424,7 +428,7 @@ export class RunSession {
       },
     };
     Object.defineProperties(ctxBase, {
-      model: { enumerable: true, get: () => ({ provider: info.provider, id: info.id }) },
+      model: { enumerable: true, get: () => ({ provider: this.info.provider, id: this.info.id }) },
       // Looked up each time it is read, so pausing memory mid-answer takes effect on the next step.
       memoryAllowed: { enumerable: true, get: () => !this.liveDelegation && state.settings.memoryEnabled && !chat.memoryPaused && this.allowsScheduledConnector("memory") },
       privateDataRead: { enumerable: true, get: () => this.privateDataRead },
@@ -902,7 +906,7 @@ export class RunSession {
     touchChat(this.userId, this.chat, { running: true, waiting: null, updatedAt: Date.now() });
   }
 
-  /** A steering message was picked up: close this answer and start a new one below it. */
+  /** Start a new answer after steering or an approved model change, preserving prior attribution. */
   nextMessage(): void {
     if (!this.isLive()) return;
     this.current.status = "done";
@@ -1747,7 +1751,7 @@ export class RunSession {
     if (this.liveDelegation) return undefined;
     const selected = effectiveChatModel(this.state, this.chat);
     const key = modelSelectionKey(selected);
-    if (this.initialModelSelection !== key || (selected && this.modelDestination !== key)) return undefined;
+    if (this.boundModelSelection !== key || (selected && this.modelDestination !== key)) return undefined;
     return desktopModelConsent(this.chatId, this.modelDestination);
   }
 
@@ -1854,8 +1858,10 @@ export class RunSession {
     const revision = this.disclosureProvenance();
     const t = translator(this.state.settings.locale);
     const changedMessage = t("disclosure.stopped");
+    const reviewedDestination = this.modelDestination;
     const contextChanged = () =>
-      this.stopped || signal?.aborted || !this.isLive() || !this.promptCurrent() || this.initialModelSelection !== this.selectedModelKey() || revision !== this.disclosureProvenance();
+      reviewedDestination !== this.modelDestination ||
+      this.stopped || signal?.aborted || !this.isLive() || !this.promptCurrent() || this.boundModelSelection !== this.selectedModelKey() || revision !== this.disclosureProvenance();
     // Strictly offline local models never leave the device; check live context/selection only
     // while retaining privateSources & disclosureEvidence in case the chat later switches to cloud.
     if (isLocalOnlyProvider(this.info.provider)) {
@@ -1892,7 +1898,7 @@ export class RunSession {
           this.pendingPrivateReads > 0, signal, categories, unknown: unknownCategory, mandatoryMatch, liveDelegation: Boolean(this.liveDelegation) });
     if (projection.covered && grant !== this.desktopGrant()) return changedMessage;
     const policyChanged = () => modelDisclosureBinding(this.state) !== decision.policy;
-    if (decision.changed || policyChanged() || this.initialModelSelection !== this.selectedModelKey()) return changedMessage;
+    if (decision.changed || policyChanged() || this.boundModelSelection !== this.selectedModelKey()) return changedMessage;
     const { risk, missing } = decision;
     if (decision.needsReview) {
       const sourceLabels = formatPrivateSources(new Set(effectiveSources), this.state.settings.locale);
@@ -1927,7 +1933,7 @@ export class RunSession {
       }
       const blocked = await this.ask(newId("model"), { name: "model_input", app: "model-provider",
         onAlways: () => {
-          if (!remember || policyChanged() || this.initialModelSelection !== this.selectedModelKey() || !this.isLive() || this.stopped || signal?.aborted || revision !== this.disclosureProvenance()) return;
+          if (!remember || policyChanged() || this.boundModelSelection !== this.selectedModelKey() || !this.isLive() || this.stopped || signal?.aborted || revision !== this.disclosureProvenance()) return;
           if (remember === "sensitive") setModelDisclosureSensitive(this.userId, "trust");
           else setModelDisclosureCategories(this.userId, remember, "allow");
         } }, {}, review, signal, this.ctx, undefined, remember);
@@ -1938,6 +1944,50 @@ export class RunSession {
     if (projection.covered) this.usedDesktopGrant ??= grant;
     if (projection.envelope) this.reviewedModelEnvelope = projection.envelope;
     return null;
+  }
+
+  /** The browser is already open. Declining or losing the offer must leave that tool result intact. */
+  async offerBrowserModelSwitch<T>(
+    sessionActive: () => Promise<boolean>,
+    signal: AbortSignal,
+    prepare: (target: ModelInfo) => Promise<T>,
+  ): Promise<T | undefined> {
+    const eligible = () => !this.stopped && !signal.aborted && this.isLive() && this.promptCurrent() &&
+      !this.scheduled && !this.unattended && !this.liveDelegation && !this.externalChat && !this.todayRunId &&
+      !this.usedDesktopGrant && !hasDesktopFullControlConsent(this.chatId) && this.boundModelSelection === this.selectedModelKey();
+    if (!eligible() || this.cardsShown >= MAX_CARDS_PER_TURN) return;
+    const target = await hostedBrowserModel(this.info);
+    if (!target || !eligible()) return;
+    const checkDestination = this.modelDestinationCheck();
+    const t = translator(this.state.settings.locale);
+    const provider = target.provider === "google" ? "Google" : "OpenRouter";
+    let prepared: T | undefined;
+    const blocked = await this.ask(newId("model"), {
+      name: "browser_model_switch", app: "model-provider",
+      onApprove: async () => {
+        // Bind the decision to exactly the displayed provider, even if the preferred route has changed.
+        checkDestination();
+        if (!eligible()) throw new Error("The browser session changed.");
+        const ready = await hostedBrowserModel(this.info);
+        if (!eligible() || modelSelectionKey(ready) !== modelSelectionKey(target)) throw new Error("The offered model is unavailable.");
+        prepared = await prepare(target);
+        if (!await sessionActive() || !eligible()) throw new Error("The browser session changed.");
+        checkDestination();
+        this.activeModel = target;
+        this.boundModelSelection = modelSelectionKey(target);
+        touchChat(this.userId, this.chat, { model: { provider: target.provider, id: target.id } });
+      },
+    }, {}, {
+      outcome: "ask",
+      request: {
+        app: "model-provider", kind: "send", noAlways: true, oneTimeReason: "browser-model-switch",
+        account: provider, title: t("plugin.browser.modelSwitch.title"),
+        body: t("plugin.browser.modelSwitch.body", { provider }), fields: [],
+      },
+    }, signal);
+    if (blocked) return;
+    this.nextMessage();
+    return prepared;
   }
 
   private stopForApproval(callId: string, approval: ScheduleApproval): string {
@@ -2226,7 +2276,8 @@ export class RunSession {
               desktopSessionApproved: { value: true, enumerable: true, configurable: true },
             }) as ToolContext)
           : context;
-        spec.onApprove?.(args ?? {}, approveCtx);
+        const approval = spec.onApprove?.(args ?? {}, approveCtx);
+        if (approval) await approval;
         // The box is honoured only where it was offered, whatever the browser sent.
         // Permanent grants require an explicit on-screen click (`via: "click"`), never voice or omitted `via`.
         if ((remember || rememberTyping) && rememberOffer) {
@@ -2481,10 +2532,11 @@ export class RunSession {
 
   /** A subscription turn can gain new, reviewed tool results while its provider connection stays open. */
   modelDestinationCheck() {
+    const destination = this.modelDestination;
     const revision = permissionRevision(this.state.settings);
     return () => {
       if (!this.isLive() || this.stopped || !this.promptCurrent() || (this.usedDesktopGrant && this.usedDesktopGrant !== this.desktopGrant()) || revision !== permissionRevision(this.state.settings) ||
-          this.initialModelSelection !== this.selectedModelKey()) throw new Error("The model or sharing permissions changed. Review the request again.");
+          destination !== this.modelDestination || this.boundModelSelection !== this.selectedModelKey()) throw new Error("The model or sharing permissions changed. Review the request again.");
     };
   }
 
@@ -2716,6 +2768,8 @@ export class RunSession {
         else if (didReadPrivate) { this.exposureRevision++; }
       }
       return {
+        ...(out.newBrowserSessionActive && !out.isError && browserToolPolicy(toolName, spec, spec.app) === "open"
+          ? { newBrowserSessionActive: out.newBrowserSessionActive } : {}),
         isError: out.isError === true,
         text: out.text,
         httpResponse: out.httpResponse,
@@ -2780,6 +2834,7 @@ export class RunSession {
     return {
       text: result.text,
       ...(grant ? { modelCallId } : {}),
+      ...(result.newBrowserSessionActive ? { newBrowserSessionActive: result.newBrowserSessionActive } : {}),
       images: result.images,
       isError: result.isError,
       ...(result.localRefusal ? { localRefusal: true } : {}),

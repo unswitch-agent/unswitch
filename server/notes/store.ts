@@ -359,7 +359,7 @@ export async function getNotesWorkspaceAsync(userId: string): Promise<NotesWorks
       if (!sandboxAllowsFiles() || reason === "File sandbox verification failed.") {
         return { ...workspace, vaultIssue: "sandbox" };
       }
-      if (/^(Remove this folder and add it again in Settings to authorize access: |The shared folder (was replaced|moved)\.)/.test(reason)) {
+      if (/^(Remove this folder and add it again in Settings to authorize access: |The shared folder (was replaced|moved)\.|The shared folder needs confirmation|The shared folder's disk could not be verified)/.test(reason)) {
         return { ...workspace, vaultIssue: "permission" };
       }
       if (/^(macOS is waiting for permission|Could not verify folder .* in time\.|The file helper did not start in time\.|That took too long and was stopped\.)/.test(reason)) {

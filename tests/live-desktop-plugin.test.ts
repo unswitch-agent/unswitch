@@ -7,6 +7,7 @@ import { createFastForwardLiveDesktopHooks } from "../plugins/fastforward/live-d
 import { observerBridge } from "../plugins/fastforward/observer-bridge.ts";
 import { setHostCapabilities } from "../plugins/fastforward/settings.ts";
 import { _setBrokerClientForTest, BrokerClient } from "../server/broker/client.ts";
+import type { DesktopBatchStopReason } from "../server/broker/desktop-batch.ts";
 import { GEMINI_LIVE_MODEL_ID } from "../server/broker/gemini-live-protocol.ts";
 import { buildTabStripOnlyTree } from "../server/desktop/agent-desktop-parse.ts";
 import { SELF_TAB_WINDOW_TITLE } from "../server/desktop/guardrails.ts";
@@ -52,6 +53,7 @@ async function fixture(t: TestContext, selectedApps: string[], brokerVerifiesTar
     reply: (_args: readonly string[], _stdinText?: string): ADResult | undefined => undefined,
     frame: { app: sheet.app, windowTitle: sheet.title, windowId: sheet.id, bundleId: sheet.bundle_id, jpegBase64: "SAMPLE" },
     completed: 1,
+    stoppedReason: "focus_changed" as DesktopBatchStopReason,
     batches: 0,
   };
   const sessions = new DesktopSessionManager({
@@ -79,7 +81,7 @@ async function fixture(t: TestContext, selectedApps: string[], brokerVerifiesTar
       return {
         ok: state.completed === 2, windowId: sheet.id, app: sheet.app,
         completed: steps.slice(0, state.completed), notRun: steps.slice(state.completed),
-        stoppedReason: state.completed === 2 ? "completed" : "focus_changed",
+        stoppedReason: state.completed === 2 ? "completed" : state.stoppedReason,
         usedFastHelper: true, timings: { totalMs: 1 },
       };
     },
@@ -303,6 +305,85 @@ it("window sharing lists and switches tabs only in the selected browser window, 
   assert.equal(sessions.hasLiveDesktopConsent(chatId), false);
 });
 
+for (const host of ["darwin", "win32"] as const) it(`Live selects non-adjacent Excel cells by ID or exact name without toggling a selection off on ${host}`, async t => {
+  onHost(t, host);
+  const { call, state, commands } = await fixture(t, [sheet.app], true);
+  const win = host === "win32" ? { ...sheet, bundle_id: "app:excel" } : sheet;
+  const cells = [
+    { name: "A1", value: "3", role: "cell", native_id: "A1", ref_id: "@s1:e1" },
+    { name: "B1", value: "4", role: "cell", ref_id: "@s1:e2" },
+    { name: "C1", value: "-7", role: "AXCell", ref_id: "@s2:e3" },
+  ];
+  let selected = false;
+  const searches: string[] = [];
+  state.reply = args => {
+    if (args[0] === "list-windows") return ok({ windows: [win] });
+    if (args[0] !== "find") return;
+    assert.ok(args.includes("--exact"));
+    assert.equal(args[args.indexOf("--window-id") + 1], sheet.id);
+    const flag = args.includes("--native-id") ? "--native-id" : "--name";
+    const address = args[args.indexOf(flag) + 1];
+    searches.push(`${flag} ${address}`);
+    const matches = cells.filter(cell => (flag === "--name" ? cell.name : cell.native_id) === address);
+    return ok({ matches: selected ? matches.map(cell => ({ ...cell, states: ["selected"] })) : matches, complete: true });
+  };
+  await call("desktop_list_windows");
+  const select = (cell: string, add_to_selection: boolean) => call("desktop_select_cell", { window_id: sheet.id, cell, add_to_selection });
+  const first = await select("A1", false);
+  assert.equal(first.mutated, true, first.output);
+  const next = await select("C1", true);
+  assert.equal(next.mutated, true, next.output);
+  assert.deepEqual(searches, ["--native-id A1", "--native-id C1", "--name C1"]);
+  selected = true;
+  const repeat = await select("C1", true);
+  assert.equal(repeat.ok, true);
+  assert.equal(repeat.mutated, false);
+  const inputs = commands.filter(args => args.some(arg => ["click", "mouse-click", "type", "press"].includes(arg)));
+  assert.deepEqual(inputs, [["click", "@s1:e1"], ["--headed", "mouse-click", "--ref", "@s2:e3", "--modifiers", host === "win32" ? "ctrl" : "cmd"]]);
+});
+
+it("Live never broadens an ambiguous, protected or incomplete Excel search and never targets a value or another workbook", async t => {
+  const { call, state, commands } = await fixture(t, [sheet.app], true);
+  await call("desktop_list_windows");
+  const cell = { role: "cell", name: "B2", ref_id: "@s2:e1" };
+  const select = () => call("desktop_select_cell", { window_id: sheet.id, cell: "B2" });
+  for (const data of [
+    { matches: [cell, { ...cell, ref_id: "@s2:e2" }] }, { matches: [], complete: false }, { matches: [], truncated: true },
+    { matches: [{ ...cell, states: ["disabled"] }] }, { matches: [{ ...cell, states: ["protected"] }] },
+    { matches: [{ ...cell, subtree_truncated: true }] }, { matches: [{ ...cell, native_id: "B20" }] },
+  ]) {
+    state.reply = args => args[0] === "find" ? ok(data) : undefined;
+    assert.equal((await select()).issue, "cellNotFound");
+  }
+  assert.ok(!commands.some(args => args[0] === "find" && args.includes("--name")));
+  for (const data of [
+    { matches: [{ ...cell, name: "B20", value: "B2" }] }, { matches: [{ ...cell, value: "B2" }] },
+    { matches: [{ ...cell, native_id: "C4" }] },
+    { matches: [cell], complete: false }, { matches: [cell, { ...cell, ref_id: "@s2:e2" }] },
+  ]) {
+    state.reply = args => args[0] === "find" ? ok(args.includes("--native-id") ? { matches: [], complete: true } : data) : undefined;
+    assert.equal((await select()).issue, "cellNotFound");
+  }
+  state.reply = args => args[0] === "find" ? ok(args.includes("--native-id")
+    ? { matches: [], complete: true } : { matches: [cell], window: { id: sheet.id, title: "Other.xlsx" } }) : undefined;
+  assert.equal((await select()).issue, "changed");
+  assert.ok(!commands.some(args => args.some(arg => ["click", "mouse-click", "type", "press"].includes(arg))));
+});
+
+it("Live identifies an unverifiable click separately from a prohibited commit and never retries through pointer input", async t => {
+  const { call, state, commands } = await fixture(t, [sheet.app], true);
+  const code = "LIVE_CONTROL_UNVERIFIED";
+  state.reply = args => args.includes("click")
+    ? { ...ok({}), ok: false, retrySafe: true, errorCode: code, error: { code, message: "Fixture" } } : undefined;
+  await call("desktop_list_windows");
+  await call("desktop_snapshot", { window_id: sheet.id });
+  const result = await call("desktop_click", { ref: "@s1:e1" });
+  assert.equal(result.issue, "unverifiedControl");
+  assert.equal(result.mutated, false);
+  assert.match(result.output, /Do not retry/);
+  assert.equal(commands.filter(args => args.includes("click") || args.includes("mouse-click")).length, 1);
+});
+
 it("Live tells the user to finish a blocked commit manually and never retries it through pointer input", async t => {
   const { call, state, commands } = await fixture(t, [sheet.app], true);
   state.reply = args => args.includes("click")
@@ -351,15 +432,22 @@ it("Live reports partial progress and stops without generating intermediate imag
   assert.equal(partial.mutated, true);
   assert.match(partial.output, /focus_changed.*1\/2/);
   assert.match(partial.output, /Did not run:\s+- #2: Hover/);
+  state.stoppedReason = "control_unverified";
+  const unverified = await batch();
+  assert.equal(unverified.issue, "unverifiedControl");
+  assert.equal(unverified.mutated, true);
+  assert.match(unverified.output, /control_unverified.*1\/2/);
+  state.stoppedReason = "commit_action";
   state.completed = 0;
   const stopped = await batch();
+  assert.equal(stopped.issue, "commit");
   assert.equal(stopped.ok, false);
   assert.equal(stopped.mutated, false);
   state.completed = 2;
   const complete = await batch();
   assert.equal(complete.ok, true);
   assert.equal(complete.mutated, true);
-  assert.equal(state.batches, 3);
+  assert.equal(state.batches, 4);
   assert.equal(captures.length, 0);
 });
 

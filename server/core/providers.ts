@@ -10,7 +10,7 @@ import { user } from "../store/db.ts";
 // run loop, background note-taker, reset) talks to this registry rather than hardcoding
 // provider IDs.
 
-import type { Chat, ModelInfo, ModelRef, ProviderInfo, SignInState, VerifyResult } from "../../shared/types.ts";
+import type { ActivityPart, Chat, ModelInfo, ModelRef, ProviderInfo, SignInState, VerifyResult } from "../../shared/types.ts";
 import { assessDisclosure } from "../disclosure/policy.ts";
 import type { Exposure } from "../../shared/disclosure.ts";
 import { abortableDelay, RetryableProviderStreamError } from "../models/stream-errors.ts";
@@ -34,6 +34,8 @@ export interface TurnRequest {
   voice?: boolean;
   /** Optional RAM-only images for the current prompt turn (never persisted to disk or transcripts). */
   images?: CompleteImageBlock[];
+  /** Server-only status recap when continuing a CLI browser task without its private tool transcript. */
+  browserProgress?: Pick<ActivityPart, "tool" | "status">[];
 }
 
 export interface TurnRunnerContext {

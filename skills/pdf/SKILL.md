@@ -42,6 +42,7 @@ For an existing form, inspect the original PDF and fill a copy. Never recreate i
 | **Fill a PDF in a shared folder** | Use `files_inspect_pdf_form` and `files_fill_pdf_form` with the absolute `path`. Save the returned copy to a new path with `files_save_artifact` only if requested. |
 | **Read an attached or downloaded chat `.pdf`** | Attached chat PDFs have their text extracted automatically in the prompt (inside an offline OS-confined worker). Use `read_chat_file` with `file_id`, `start_page`, and `end_page` for remaining pages or connector-downloaded PDFs. |
 | **Read a `.pdf` in a shared folder or iCloud Drive** | Call `files_read` or `icloud_drive_read` directly (with optional `start_page` / `end_page`). |
+| **Save an original PDF in a requested shared folder** | For an uploaded or downloaded PDF, pass the original chat `file_id` and a new absolute `.pdf` path to `files_save_artifact`. Passive PDFs up to 8 MiB follow the folder's existing approval rules. Never recreate the file. |
 | **Create a clean new `.pdf`** (reports, briefs, memos, summaries) | Call `create_document` with `format: "pdf"` and clean Markdown. Save to an explicitly requested shared folder with `files_save_artifact`. |
 | **Extract complex tables or merge/split/rotate/watermark** | Run Python (`pypdf`, `pdfplumber`, `reportlab`) or Node (`pdf-lib`) inside `run_code`. Shared folders appear under `/shared/<grant-id>`. Direct host writes of `.pdf` binaries are restricted. |
 

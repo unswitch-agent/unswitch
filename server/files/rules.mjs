@@ -544,9 +544,15 @@ export const HOST_WRITE_TYPES = new Set("md txt csv tsv pdf docx xlsx pptx png j
 export const NOTE_FILE_TYPES = new Set("md txt canvas png jpg jpeg gif webp heic avif pdf docx xlsx pptx csv".split(" "));
 export const OFFICE_BINARY_TYPES = new Set(["docx", "xlsx", "pptx", "pdf"]);
 export const MAX_HOST_WRITE_BYTES = 2 * 1024 * 1024;
+// Only formats with a matching offline copy validator can be published from chat.
+export function artifactWriteLimit(ext) {
+  if (["txt", "csv", "tsv"].includes(ext)) return MAX_HOST_WRITE_BYTES;
+  if (OFFICE_BINARY_TYPES.has(ext) || ["jpg", "jpeg", "png"].includes(ext)) return 8 * 1024 * 1024;
+  return 0;
+}
 const WINDOWS_RESERVED_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/;
 const sandboxOnly = { outcome: "refuse", reason: "This kind of file can only be changed inside the code sandbox." };
-const officeToolOnly = { outcome: "refuse", reason: "Create that format with the built-in document tools, then use files_save_artifact." };
+const officeToolOnly = { outcome: "refuse", reason: "Use files_save_artifact with a PDF or Office file from this chat." };
 
 export function assertNoteMovePermissions(mode, sameVault) {
   if (mode & 0o7111) throw new Error("Notes cannot move executable files or files with special permission bits.");

@@ -305,7 +305,7 @@ function ConnectionList({ connections }: { connections: Connection[] }) {
     }
   };
   const live = useApp((s) => Boolean(s.runtime?.composioConnected));
-  const { apps, saved, networks, messengers, web, discovery, filters } = useConnectionDirectory(connections);
+  const { apps, saved, telegram, web, discovery, filters } = useConnectionDirectory(connections);
   const directConnections = sortConnectionsForDisplay(apps.filter((c) => c.connector !== "composio"));
   const composioConnections = sortConnectionsForDisplay(apps.filter((c) => c.connector === "composio"));
   const permissions = useRef<HTMLHeadingElement>(null);
@@ -325,12 +325,10 @@ function ConnectionList({ connections }: { connections: Connection[] }) {
       <div className="space-y-6">
         <DirectoryFilters {...filters} />
 
-        {networks.length > 0 && (
+        {telegram && (
           <section>
             <SectionTitle hint={t("connections.directory.messengersHint")}>{t("connections.directory.messengers")}</SectionTitle>
-            <Card className="divide-y divide-line">
-              {networks.map((network) => <MessengerRow key={network} network={network} status={messengers[network]} />)}
-            </Card>
+            <Card><MessengerRow status={telegram} /></Card>
           </section>
         )}
 

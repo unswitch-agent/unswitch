@@ -608,7 +608,7 @@ esac
     assert.equal(orInfo.models[0]?.recommended, true);
     assert.ok(orInfo.models.some((m) => m.id === "google/gemini-4-carbon"));
     assert.ok(orInfo.models.some((m) => m.id === "google/gemini-4-hydrogen"));
-    for (const id of ["google/gemini-4-neon", "google/gemini-4-carbon", "google/gemini-4-hydrogen"]) {
+    for (const id of ["google/gemini-4-neon", "google/gemini-4-carbon", "google/gemini-helium", "google/gemini-4-hydrogen"]) {
       const orEntry = models.getModel("openrouter", id) as { api: string; compat?: { openRouterRouting?: unknown } } | undefined;
       assert.ok(orEntry && orEntry.api === "openai-completions", `Expected ${id} in OpenRouter registry`);
       assert.deepEqual(orEntry.compat?.openRouterRouting, { zdr: true, data_collection: "deny" });
@@ -896,7 +896,7 @@ esac
 
     // 1. Recommendation matrix across main providers
     const googleRec = recommendComputerUseModel({ provider: "google", id: "gemini-4-neon" }, infoList);
-    assert.deepEqual(googleRec?.model, { provider: "google", id: "gemini-4-hydrogen" });
+    assert.deepEqual(googleRec?.model, { provider: "google", id: "gemini-helium" });
     assert.equal(googleRec?.thinkingEffort, "low");
 
     const openrouterGeminiRec = recommendComputerUseModel({ provider: "openrouter", id: "google/gemini-4-neon" }, infoList);
@@ -973,7 +973,7 @@ esac
       { provider: "google", id: "gemini-4-neon" },
       disconnectedOverrideProviders,
     );
-    assert.deepEqual(fallbackResolved?.model, { provider: "google", id: "gemini-4-hydrogen" });
+    assert.deepEqual(fallbackResolved?.model, { provider: "google", id: "gemini-helium" });
     assert.equal(fallbackResolved?.thinkingEffort, "medium");
     assert.equal(fallbackResolved?.recommended, true);
 
@@ -1073,7 +1073,7 @@ esac
       proposal: { computerUseSelection?: { model: { provider: string; id: string }; thinkingEffort: string | null; recommended: boolean } };
     };
     await inferReq;
-    assert.deepEqual(proposal.computerUseSelection?.model, { provider: "google", id: "gemini-4-hydrogen" });
+    assert.deepEqual(proposal.computerUseSelection?.model, { provider: "google", id: "gemini-helium" });
     assert.equal(proposal.computerUseSelection?.thinkingEffort, "low");
     assert.equal(proposal.computerUseSelection?.recommended, true);
   });

@@ -441,6 +441,10 @@ test("Live speech to first action and playback, muted boundaries, replacement an
   assert.equal(live.assistantTranscript, "Checking Chrome.");
   assert.match(document.body.textContent, /Switch tabs/);
   assert.match(document.body.textContent, /Checking Chrome\./);
+  await act(async () => emitState({ lastActivity: { at: 1, action: "selectCell", issue: "cellNotFound" } }));
+  assert.match(document.querySelector('[role="alert"]').textContent, /accessible Excel cell.*Nothing was clicked.*address.*visible/);
+  await act(async () => emitState({ lastActivity: { at: 1, action: "click", issue: "unverifiedControl" } }));
+  assert.match(document.querySelector('[role="alert"]').textContent, /verify the target.*manually.*permissions unchanged/);
   await act(async () => emitState({ lastActivity: { at: 1, action: "tab", issue: "changed" } }));
   assert.match(document.querySelector('[role="alert"]').textContent, /window or tab changed/i);
   assert.doesNotMatch(document.querySelector('[role="alert"]').textContent, /permission/i);

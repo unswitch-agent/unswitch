@@ -601,6 +601,80 @@ it("translates normalized window-relative coordinates strictly inside live bound
   }, signal));
 });
 
+it("accepts a renumbered volume only with the same saved UUID and directory ID, including read-only fences", async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "unswitch-volume-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const store = join(root, "broker-private"), path = join(root, "My Drive"), fence = join(path, "Private");
+  mkdirSync(store);
+  mkdirSync(fence, { recursive: true });
+  const original = "00000000-0000-4000-8000-000000000001";
+  const parent = { dev: "12", ino: "101", volumeUuid: original };
+  const child: { dev: string; ino: string; volumeUuid?: string } = { ...parent, ino: "102" };
+  let prompts = 0;
+  const reopen = () => new HostPermissions(store, () => {}, async () => { prompts++; }, undefined, testSignMac,
+    undefined, 0, undefined, { pinFolder: async folder => ({ ...(folder === path ? parent : child) }) });
+  const host = reopen();
+  const request = [{ path, mode: "write" as const }];
+  await host.setFolder(path, "write");
+  await host.setFolder(fence, "read", "icloud");
+  assert.equal(prompts, 2);
+
+  parent.dev = child.dev = "13";
+  const rebooted = reopen();
+  assert.deepEqual(await rebooted.checkFoldersAsync(request), [...request, { path: fence, mode: "read" }]);
+  await rebooted.allowBrowse(path);
+  await rebooted.driveAccess("read");
+  await rebooted.setFolder(path, "write");
+  assert.equal(prompts, 2);
+
+  child.dev = "12"; // A different volume can reuse the old device number and inode.
+  child.volumeUuid = "00000000-0000-4000-8000-000000000002";
+  await assert.rejects(rebooted.checkFoldersAsync(request), /disk could not be verified/);
+  await assert.rejects(rebooted.driveAccess("read"), /verify the iCloud folder/);
+  delete child.volumeUuid;
+  await assert.rejects(rebooted.checkFoldersAsync(request), /disk could not be verified/);
+  child.volumeUuid = original;
+  parent.ino = "103";
+  await assert.rejects(rebooted.checkFoldersAsync(request), /replaced/);
+  await assert.rejects(rebooted.reconnectFolder(path, "write"), /replaced/);
+  assert.equal(prompts, 2);
+});
+
+it("never refreshes a legacy pin in the background or accepts a switch during host confirmation", async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "unswitch-legacy-pin-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const path = join(root, "Share");
+  mkdirSync(path);
+  let current: { dev: string; ino: string; volumeUuid?: string } = { dev: "31", ino: "301" };
+  const prompts: string[] = [];
+  let swap = false;
+  const reopen = () => new HostPermissions(root, () => {}, async message => {
+    prompts.push(message);
+    if (swap) current = { ...current, dev: "33" };
+  }, undefined, testSignMac, undefined, 0, undefined, { pinFolder: async () => ({ ...current }) });
+  const request = [{ path, mode: "read" as const }];
+  await reopen().setFolder(path, "read");
+  current = { dev: "32", ino: "301" };
+  const host = reopen();
+  await assert.rejects(host.checkFoldersAsync(request), /disk could not be verified/);
+  await assert.rejects(host.reconnectFolder(path, "read"), /disk could not be verified/);
+  current.volumeUuid = "00000000-0000-4000-8000-000000000003";
+  await host.restrictSharedFolders(request);
+  await assert.rejects(host.checkFoldersAsync(request), /Check access/);
+  await assert.rejects(host.reconnectFolder(path, "write"), /authorize access/);
+  assert.equal(prompts.length, 1);
+  swap = true;
+  await assert.rejects(host.reconnectFolder(path, "read"), /selected folder changed/);
+  await assert.rejects(reopen().checkFoldersAsync(request), /Check access/);
+  swap = false;
+  await host.reconnectFolder(path, "read");
+  assert.equal(prompts.length, 3);
+  assert.equal(prompts[2]?.split("\n\n").at(-1), JSON.stringify(path));
+  current.dev = "34";
+  assert.deepEqual(await reopen().checkFoldersAsync(request), request);
+  await assert.rejects(reopen().checkFoldersAsync([{ path, mode: "write" }]), /Settings/);
+});
+
 it("bounds and deduplicates async folder pinning and preserves TOCTOU revision checks", async (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "unswitch-async-pin-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));

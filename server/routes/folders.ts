@@ -5,6 +5,8 @@ import { SCHEDULED_FOLDER_POLICIES, type FolderGrant, type FolderListing, type S
 import { getBrokerClient } from "../broker/client.ts";
 import { addVerifiedFolder, enrollSharedFolder, patchFolder, removeFolder, restrictHostFolders, withFolderLock } from "../files/grants.ts";
 import { inside } from "../files/paths.ts";
+import { resetFileHelper } from "../files/sandbox/index.ts";
+import { invalidatePendingSends } from "../security/permission-revision.ts";
 import { LOCAL_USER, user } from "../store/db.ts";
 import { commitWithHostApproval } from "../store/permission-commit.ts";
 import { parseJsonObject, plainError } from "./validation.ts";
@@ -38,6 +40,24 @@ folderRoutes.post("/folders", async (c) => {
       return c.json(result);
     } catch (err) {
       return c.json({ error: plainError(err) }, 400);
+    }
+  });
+});
+
+folderRoutes.post("/folders/:id/reconnect", async (c) => {
+  const id = c.req.param("id");
+  return withFolderLock(async () => {
+    const grant = user(uid).folders.find(g => g.id === id);
+    if (!grant) return c.json({ error: "That folder is no longer shared." }, 404);
+    if (grant.requiresReauthorization) return c.json({ error: "Remove this folder and add it again to authorize access." }, 400);
+    try {
+      invalidatePendingSends(grant);
+      await getBrokerClient().call("permissions.reconnectFolder", { path: grant.path, mode: grant.mode });
+      return c.json(user(uid).folders);
+    } catch (err) {
+      return c.json({ error: plainError(err) }, 400);
+    } finally {
+      resetFileHelper();
     }
   });
 });

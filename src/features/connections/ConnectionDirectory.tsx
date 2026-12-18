@@ -7,7 +7,7 @@ import { CategoryPill } from "@/design/CategoryPill";
 import { Button, EmptyState, IconButton, TextInput } from "@/design/ui";
 import { type MessageKey, useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
-import { useMessengers } from "./MessengerRow";
+import { useTelegramConnection } from "./MessengerRow";
 import { isOtherAppEnabled } from "./OtherAppsSection";
 
 const categories = {
@@ -59,7 +59,7 @@ export function useConnectionDirectory(connections: Connection[]) {
   const otherApps = useApp((s) => s.otherApps);
   const statuses = useApp((s) => s.otherAppStatuses);
   const live = useApp((s) => Boolean(s.runtime?.composioConnected));
-  const messengers = useMessengers();
+  const telegram = useTelegramConnection();
   const tokens = foldSearchText(query).split(/\s+/).filter(Boolean);
   const counts: Record<Category, number> = { all: 0, connected: 0, messages: 0, meetings: 0, mail: 0, files: 0, web: 0, other: 0 };
   const include = (groups: Purpose[], connected: boolean, ...fields: (string | undefined)[]) => {
@@ -80,15 +80,14 @@ export function useConnectionDirectory(connections: Connection[]) {
     const status = live && isOtherAppEnabled(app) ? statuses[app.id] : undefined;
     return include(["other"], status?.status === "active", displayOtherAppName(app), app.id, "Composio", ...status?.accounts ?? []);
   });
-  const available = (["signal", "telegram"] as const).filter((id) => messengers[id].plugin);
-  const networks = available.filter((id) =>
-    include(["messages"], messengers[id].accounts.length > 0, id, t(`connections.description.${id}`), ...messengers[id].accounts));
+  const showTelegram = telegram.plugin && include(["messages"], Boolean(telegram.account),
+    telegram.plugin.name, t("connections.description.telegram"), telegram.account);
   const web = BUILT_IN_CONNECTOR_IDS.filter((id) =>
     include(["web"], false, t(`web.connectors.${id}`), t(`web.connectors.${id}Desc`)));
-  const total = connections.length + otherApps.length + available.length + BUILT_IN_CONNECTOR_IDS.length;
+  const total = connections.length + otherApps.length + (telegram.plugin ? 1 : 0) + BUILT_IN_CONNECTOR_IDS.length;
   const discovery = !tokens.length && (category === "all" || category === "other");
   return {
-    apps, saved, networks, messengers, web, discovery,
+    apps, saved, telegram: showTelegram ? telegram : undefined, web, discovery,
     filters: { query, setQuery, category, setCategory, counts, total, empty: !counts[category] && !discovery },
   };
 }

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, readdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, it } from "node:test";
+import { after, before, it, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import JSZip from "jszip";
 import type { Artifact, Chat } from "../shared/types.ts";
@@ -12,13 +12,14 @@ import { RunSession } from "../server/engine/session.ts";
 import { artifactRoutes } from "../server/routes/artifacts.ts";
 import { chatRoutes } from "../server/routes/chats.ts";
 import { projectRoutes } from "../server/routes/projects.ts";
-import { chatFile, readChatFile } from "../server/store/chat-files.ts";
+import { chatFile, readChatFile, removeChatFile, resolveAttachableArtifact, storeChatFile, writeRestoredChatFile } from "../server/store/chat-files.ts";
 import { attachmentText } from "../server/documents/attachment.ts";
 import { LOCAL_USER, user } from "../server/store/db.ts";
 import { toolsFor } from "../server/tools/resolve.ts";
-import { addVerifiedFolder, patchFolder } from "../server/files/grants.ts";
-import { _setSandboxStatusForTest, resetFileHelper } from "../server/files/sandbox/index.ts";
+import { addVerifiedFolder, patchFolder, removeFolder } from "../server/files/grants.ts";
+import { _setSandboxStatusForTest, probeSandbox, resetFileHelper, sandboxStatus } from "../server/files/sandbox/index.ts";
 import { startTestBroker, type TestBrokerHarness } from "./helpers/broker-harness.ts";
+import { assemblePdf } from "./helpers/pdf.ts";
 
 process.env.NODE_ENV = "test";
 
@@ -273,6 +274,163 @@ confinedOffice("saves the actual bytes to a reviewed shared path, preserving an 
     if (previousEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = previousEnv;
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+async function attachmentSaver(t: TestContext, writePolicy: "ask" | "never" = "ask") {
+  const previous = sandboxStatus();
+  const dir = mkdtempSync(join(tmpdir(), "unswitch-attachments-"));
+  t.after(() => {
+    resetFileHelper();
+    _setSandboxStatusForTest(previous);
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const status = await probeSandbox();
+  assert.equal(status.level, "os", status.detail);
+  const root = await harness.client.call<string>("permissions.folder", { path: dir, mode: "write" });
+  const grant = addVerifiedFolder(LOCAL_USER, root, "write", writePolicy).find(g => g.path === root)!;
+  t.after(async () => {
+    await harness.client.call("permissions.folder", { path: root, mode: null });
+    removeFolder(LOCAL_USER, grant.id);
+  });
+  const chat = await newChat();
+  const state = user(LOCAL_USER);
+  const session = new RunSession(LOCAL_USER, chat, model, await toolsFor(LOCAL_USER, chat));
+  t.after(() => session.stop());
+  let sequence = 0;
+  const save = (file: Artifact, name: string) => session.callTool("save-" + ++sequence, "files_save_artifact",
+    { file_id: file.id, path: join(root, name) }, AbortSignal.timeout(15_000));
+  return { root, grant, chat, state, session, save };
+}
+
+confinedOffice("saves an original email PDF by same-chat file_id with folder approval and rejects unsafe copies", async t => {
+  const { root, grant, chat, state, session, save } = await attachmentSaver(t);
+  // Mail downloads have no document preview or PDF form marker.
+  const invoice = (number: number, catalogExtra = "", extraObjects: string[] = []) => {
+    const text = `BT /F1 12 Tf 40 720 Td (Invoice ${number}) Tj ET`;
+    return assemblePdf([
+      `<< /Type /Catalog /Pages 2 0 R ${catalogExtra} >>`,
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+      `<< /Length ${text.length} >>\nstream\n${text}\nendstream`,
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+      ...extraObjects,
+    ]);
+  };
+  const original = invoice(101);
+  const email = storeChatFile(state, chat.id, "invoice.pdf", OFFICE_MIME.pdf, original, "connector");
+  for (const changed of [false, true]) {
+    const file = changed ? storeChatFile(state, chat.id, "changed.pdf", OFFICE_MIME.pdf, original, "connector") : email;
+    const name = changed ? "changed-copy.pdf" : "invoice-copy.pdf";
+    const pending = save(file, name);
+    const completed = pending.then(result => ({ result }));
+    while (!session.chat.waiting) {
+      const early = await Promise.race([delay(10, null), completed]);
+      if (early) assert.fail(early.result.text);
+    }
+    const card = session.current.parts?.find(p => p.type === "approval" && p.status === "pending");
+    assert.ok(card?.type === "approval" && card.fields.some(f => f.value === file.title));
+    assert.ok(card.fields.some(f => f.value === join(root, name)));
+    assert.equal(existsSync(join(root, name)), false);
+    if (changed) {
+      removeChatFile(file.id);
+      writeRestoredChatFile(file.id, invoice(102));
+    }
+    assert.equal(session.decide({ partId: card.id, decision: "approve", always: true, via: "voice" }), false);
+    assert.ok(session.decide({ partId: card.id, decision: "approve", via: changed ? "click" : "voice" }));
+    const saved = await pending;
+    assert.equal(saved.isError, changed, saved.text);
+  }
+  assert.equal(grant.writePolicy, "ask");
+  assert.deepEqual(readFileSync(join(root, "invoice-copy.pdf")), original);
+  assert.throws(() => resolveAttachableArtifact(LOCAL_USER, chat.id, email.id), /cannot be forwarded/i);
+
+  patchFolder(LOCAL_USER, grant.id, { writePolicy: "never" });
+  // A PDF can request a page view on open without running an action.
+  const view = invoice(103, "/OpenAction [3 0 R /Fit]");
+  const upload = storeChatFile(state, chat.id, "upload.PDF", "application/octet-stream", view, "upload");
+  const copied = await save(upload, "upload-copy.pdf");
+  assert.equal(copied.isError, false, copied.text);
+  assert.deepEqual(readFileSync(join(root, "upload-copy.pdf")), view);
+
+  const unknown = storeChatFile(state, chat.id, "unknown.pdf", OFFICE_MIME.pdf, original, "connector");
+  delete unknown.file!.source;
+  const foreign = storeChatFile(state, (await newChat()).id, "other.pdf", OFFICE_MIME.pdf, original, "connector");
+  const fake = storeChatFile(state, chat.id, "fake.pdf", OFFICE_MIME.pdf, Buffer.from("%PDF-1.4\nno document\n%%EOF\n"), "connector");
+  const wrongMime = storeChatFile(state, chat.id, "plain.pdf", "text/plain", original, "connector");
+  const active = storeChatFile(state, chat.id, "active.pdf", OFFICE_MIME.pdf,
+    invoice(104, "/OpenAction << /S /JavaScript /JS (void 0) >>"), "connector");
+  const embedded = storeChatFile(state, chat.id, "embedded.pdf", OFFICE_MIME.pdf,
+    invoice(105, "/Names << /EmbeddedFiles << /Names [(terms.txt) 6 0 R] >> >>", [
+      "<< /Type /Filespec /F (terms.txt) /EF << /F 7 0 R >> >>",
+      "<< /Type /EmbeddedFile /Length 5 >>\nstream\nterms\nendstream",
+    ]), "connector");
+  for (const [file, name, reason] of [
+    [upload, "invoice-copy.pdf", /already exists/i], [email, "wrong.docx", /\.pdf/i], [foreign, "foreign.pdf", /this chat/i],
+    [unknown, "unknown.pdf", /file|PDF/i], [fake, "fake.pdf", /PDF/i], [wrongMime, "plain.pdf", /file|PDF/i],
+    [active, "active.pdf", /PDF/i], [embedded, "embedded.pdf", /PDF/i],
+  ] as const) {
+    const refused = await save(file, name);
+    assert.equal(refused.isError, true, name + " " + refused.text);
+    assert.match(refused.text, reason);
+  }
+  assert.deepEqual(readdirSync(root).sort(), ["invoice-copy.pdf", "upload-copy.pdf"]);
+  assert.deepEqual(readFileSync(join(root, "invoice-copy.pdf")), original);
+});
+
+confinedOffice("copies original image, text and Office attachments without conversion or extension changes", async t => {
+  const { root, chat, state, save } = await attachmentSaver(t, "never");
+  const { default: sharp } = await import("sharp");
+  const { renderOffice } = await import("../server/documents/renderer.mjs");
+  const image = sharp({ create: { width: 32, height: 16, channels: 3, background: "teal" } });
+  const png = await image.clone().png().toBuffer();
+  const jpeg = await image.clone().jpeg().toBuffer();
+  const docx = await renderOffice({ kind: "document", title: "Letter", markdown: "Reunião" }, "docx");
+  const xlsx = await renderOffice({ kind: "spreadsheet", title: "Ledger", columns: ["Value"], rows: [["12.50"]] }, "xlsx");
+  const pptx = await renderOffice({ kind: "presentation", title: "Slides", slides: [{ title: "Summary", bullets: ["Example"] }] }, "pptx");
+  const expected: string[] = [];
+  for (const [name, mime, bytes] of [
+    ["photo.jpg", "image/jpeg", jpeg], ["scan.jpeg", "image/jpeg", jpeg], ["chart.png", "image/png", png],
+    ["notes.txt", "text/plain", Buffer.from("Reunião — ação\r\n")],
+    ["ledger.csv", "text/csv", Buffer.from('Item,Value\r\n"Fee, annual",-12.50\r\nCredit,+9.25\r\n')],
+    ["ledger.tsv", "text/tab-separated-values", Buffer.from("Item\tValue\nFee\t-9.25\nRefund\t+1.00\n")],
+    ["letter.docx", OFFICE_MIME.docx, docx], ["ledger.xlsx", OFFICE_MIME.xlsx, xlsx], ["slides.pptx", OFFICE_MIME.pptx, pptx],
+  ] as const) {
+    for (const source of ["upload", "connector"] as const) {
+      const file = storeChatFile(state, chat.id, name, mime, bytes, source);
+      const destination = source + "-" + name;
+      const result = await save(file, destination);
+      assert.equal(result.isError, false, destination + " " + result.text);
+      assert.deepEqual(readFileSync(join(root, destination)), bytes);
+      expected.push(destination);
+    }
+  }
+
+  const archive = await new JSZip().file("readme.txt", "fixture").generateAsync({ type: "nodebuffer" });
+  const macro = await JSZip.loadAsync(docx);
+  macro.file("word/vbaProject.bin", "fixture");
+  const embedded = await JSZip.loadAsync(pptx);
+  embedded.file("ppt/embeddings/report.xlsx", xlsx);
+  for (const [name, mime, bytes, destination = name] of [
+    ["changed.jpg", "image/jpeg", jpeg, "changed.png"], ["renamed.png", "image/png", jpeg],
+    ["mismatch.png", "image/jpeg", png], ["truncated.jpg", "image/jpeg", jpeg.subarray(0, 32)],
+    ["binary.txt", "text/plain", Buffer.from([0, 1, 2])], ["invalid.txt", "text/plain", Buffer.from([0xff, 0xfe])],
+    ["formula.csv", "text/csv", Buffer.from('Item,Value\nFee,"=1+2"\n')],
+    ["formula.tsv", "text/tab-separated-values", Buffer.from("Item\tValue\nFee\t+SUM(1,2)\n")],
+    ["program.exe", "application/octet-stream", Buffer.from("MZ fixture")], ["archive.zip", "application/zip", archive],
+    ["drawing.svg", "image/svg+xml", Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')],
+    ["macro.docm", "application/vnd.ms-word.document.macroEnabled.12", docx], ["fake.docx", OFFICE_MIME.docx, archive],
+    ["hidden.docx", OFFICE_MIME.docx, await macro.generateAsync({ type: "nodebuffer" })],
+    ["embedded.pptx", OFFICE_MIME.pptx, await embedded.generateAsync({ type: "nodebuffer" })],
+    ["large.txt", "text/plain", Buffer.alloc(2 * 1024 ** 2 + 1, "x")],
+    ["large.png", "image/png", Buffer.concat([png], 8 * 1024 ** 2 + 1)],
+  ] as const) {
+    const file = storeChatFile(state, chat.id, name, mime, bytes, "connector");
+    const result = await save(file, destination);
+    assert.equal(result.isError, true, name + " " + result.text);
+    if (name === "large.txt") assert.match(result.text, /2 (?:MiB|MB)/);
+    if (name === "large.png") assert.match(result.text, /8 (?:MiB|MB)/);
+  }
+  assert.deepEqual(readdirSync(root).sort(), expected.sort());
 });
 
 confinedOffice("creates themed, multi-layout presentations with charts, tables, metrics, timelines, quotes, and speaker notes", async () => {

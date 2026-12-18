@@ -3,6 +3,7 @@
 import { GEMINI_LIVE_MODEL } from "../broker/gemini-live-protocol.ts";
 import { registerLiveAgentBridge, type LiveAgentDelegationInput, type LiveAgentDelegationResult } from "../desktop/live-agent-bridge.ts";
 import { liveChatProblem } from "../desktop/live-eligibility.ts";
+import { LIVE_DELEGATE_DISPLAY_NAME } from "../desktop/live-models.ts";
 import { chatDisclosureEvidence } from "../disclosure/model-transfer.ts";
 import { assessDisclosure } from "../disclosure/policy.ts";
 import { findChat, LOCAL_USER, user } from "../store/db.ts";
@@ -49,7 +50,7 @@ async function runLiveDelegatedTask(input: LiveAgentDelegationInput): Promise<Li
 export function registerLiveDesktopAgentBridge(): void {
   registerLiveAgentBridge({
     // No connection names, account identifiers or tool inventory in Live setup.
-    describeCapabilities: async () => "Delegated tasks use Google Gemini 4 Hydrogen. No desktop, chat history, memories or schedules.",
+    describeCapabilities: async () => `Delegated tasks use ${LIVE_DELEGATE_DISPLAY_NAME}. No desktop, chat history, memories or schedules.`,
     runTask: runLiveDelegatedTask,
   });
 }

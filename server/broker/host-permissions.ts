@@ -9,6 +9,7 @@ import { basename, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { promisify } from "node:util";
 import { showInvisible } from "../connectors/review-card.ts";
+import { LIVE_DELEGATE_DISPLAY_NAME } from "../desktop/live-models.ts";
 import { inside } from "../files/paths.ts";
 import { verifyFolder } from "../files/picker.ts";
 import { readBrokerRecord, writeBrokerRecord } from "../store/broker-records.ts";
@@ -16,7 +17,22 @@ import { pickEnv } from "./child-env.ts";
 import { sameSecret } from "./protocol.ts";
 
 type Grant = { path: string; mode: "read" | "write" };
-type StoredGrant = Grant & { inactive?: boolean; source: "shared" | "icloud"; dev: string; ino: string };
+type FolderPin = { dev: string; ino: string; volumeUuid?: string };
+type StoredGrant = Grant & FolderPin & { inactive?: boolean; source: "shared" | "icloud" };
+
+// macOS can renumber a mounted disk at boot. Once a volume was identified,
+// never fall back to its old device number (which another disk could reuse).
+function matchesPin(saved: FolderPin, current: FolderPin) {
+  return saved.ino === current.ino && (saved.volumeUuid === undefined
+    ? saved.dev === current.dev
+    : saved.volumeUuid === current.volumeUuid);
+}
+
+// Policy intersections and the two samples around a prompt must agree on
+// every field, including whether a stable identity was available.
+function samePin(a: FolderPin, b: FolderPin) {
+  return a.dev === b.dev && a.ino === b.ino && a.volumeUuid === b.volumeUuid;
+}
 export type ObserverPermissions = { prompt: boolean; typed: boolean; ghost: boolean; endpoint: string };
 const noObserver = (): ObserverPermissions => ({ prompt: false, typed: false, ghost: false, endpoint: "" });
 export type DesktopSettings = { enabled: boolean; readOnly?: boolean; fullControl?: boolean; commitGate?: boolean; physical?: boolean; liveStreaming?: boolean; blocked?: string[] };
@@ -39,13 +55,13 @@ export const HOST_POLICY_META_KEY = "policy:host-meta:v1";
 function restrictedHostPolicy(previous: Permissions, next: Permissions): Permissions {
   const folders: StoredGrant[] = [];
   for (const old of previous.folders) {
-    const match = next.folders.find(g => g.source === old.source && g.path === old.path && g.dev === old.dev && g.ino === old.ino);
+    const match = next.folders.find(g => g.source === old.source && g.path === old.path && samePin(g, old));
     if (match) folders.push({ ...old, inactive: old.inactive || match.inactive, mode: old.mode === "read" ? "read" : match.mode });
   }
   // A nested read-only scope also restricts its writable parent. Keep both sets of fences.
   for (const g of [...previous.folders, ...next.folders]) {
     if (!g.inactive && g.mode === "read" && folders.some(p => !p.inactive && p.mode === "write" && inside(p.path, g.path)) &&
-        !folders.some(p => !p.inactive && p.mode === "read" && p.path === g.path && p.dev === g.dev && p.ino === g.ino)) folders.push(g);
+        !folders.some(p => !p.inactive && p.mode === "read" && p.path === g.path && samePin(p, g))) folders.push(g);
   }
   const old = previous.observer ?? noObserver(), after = next.observer ?? noObserver();
   const readOnly = previous.readOnly || next.readOnly;
@@ -67,6 +83,17 @@ const empty = (): Permissions => ({ folders: [], desktop: false });
 const run = promisify(execFile);
 const displayPath = (value: string) => JSON.stringify(showInvisible(value));
 const CANCEL_COOLDOWN_MS = 15_000;
+
+function verifyPin(saved: StoredGrant, current: FolderPin) {
+  if (matchesPin(saved, current)) return;
+  if (saved.ino === current.ino) {
+    if (saved.source === "shared" && saved.volumeUuid === undefined && current.volumeUuid) {
+      throw new Error(`The shared folder needs confirmation after a disk change. In Settings → Folders on this computer, choose Check access for ${displayPath(basename(saved.path))}.`);
+    }
+    throw new Error("The shared folder's disk could not be verified. Check that the original disk is connected and try again.");
+  }
+  throw new Error("The shared folder was replaced. Remove and add it again in Settings.");
+}
 
 const ZENITY_WAYLAND_ENV: ReadonlySet<string> = new Set([
   "PATH", "HOME", "LANG", "LANGUAGE", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
@@ -355,14 +382,61 @@ const realpathNativeAsync: (path: string) => Promise<string> =
     ? promisify(realpath.native)
     : realpathPromises;
 
-function pin(folder: string) {
+// Only the boot Data volume stays mounted for the broker's lifetime. A
+// removable disk or a mount inside CloudStorage must never inherit its UUID.
+const DATA_VOLUME = "/System/Volumes/Data";
+const diskInfoArgs = ["info", "-plist", DATA_VOLUME];
+const diskInfoOptions = { timeout: 2_000, env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" }, encoding: "utf8" } as const;
+type DataVolume = { dev: bigint; uuid: string };
+let dataVolume: DataVolume | undefined;
+let probingVolume: Promise<DataVolume | undefined> | undefined;
+
+function parseDataVolume(dev: bigint, plist: string): DataVolume | undefined {
+  const uuid = /<key>VolumeUUID<\/key>\s*<string>([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})<\/string>/i.exec(plist)?.[1];
+  if (uuid && /<key>MountPoint<\/key>\s*<string>\/System\/Volumes\/Data<\/string>/.test(plist)) {
+    dataVolume = { dev, uuid: uuid.toUpperCase() };
+  }
+  return dataVolume;
+}
+
+async function bootDataVolume() {
+  if (process.platform !== "darwin" || dataVolume) return dataVolume;
+  probingVolume ??= (async () => {
+    try {
+      const st = await lstatAsync(DATA_VOLUME, { bigint: true });
+      const { stdout } = await run("/usr/sbin/diskutil", diskInfoArgs, diskInfoOptions);
+      return parseDataVolume(st.dev, stdout);
+    } catch {
+      // Unidentified volumes retain strict device checks. Retry on the next request.
+      return undefined;
+    } finally {
+      probingVolume = undefined;
+    }
+  })();
+  return probingVolume;
+}
+
+function folderPin(st: { dev: bigint; ino: bigint }, volume?: DataVolume): FolderPin {
+  return { dev: String(st.dev), ino: String(st.ino), ...(volume?.dev === st.dev ? { volumeUuid: volume.uuid } : {}) };
+}
+
+function pin(folder: string): FolderPin {
   if (realpathSync.native(folder) !== folder) throw new Error("The shared folder moved. Remove it and add it again in Settings.");
   const st = lstatSync(folder, { bigint: true });
   if (!st.isDirectory()) throw new Error("Select an existing folder.");
-  return { dev: String(st.dev), ino: String(st.ino) };
+  if (process.platform === "darwin" && !dataVolume) {
+    try {
+      const data = lstatSync(DATA_VOLUME, { bigint: true });
+      parseDataVolume(data.dev, execFileSync("/usr/sbin/diskutil", diskInfoArgs, { ...diskInfoOptions, stdio: ["ignore", "pipe", "ignore"] }));
+    } catch {
+      // Same fail-closed fallback as the asynchronous check.
+    }
+  }
+  return folderPin(st, dataVolume);
 }
 
-async function defaultPinAsync(folder: string): Promise<{ dev: string; ino: string }> {
+async function defaultPinAsync(folder: string): Promise<FolderPin> {
+  const volume = await bootDataVolume();
   let resolved: string;
   try {
     resolved = await realpathNativeAsync(folder);
@@ -375,11 +449,11 @@ async function defaultPinAsync(folder: string): Promise<{ dev: string; ino: stri
   if (resolved !== folder) throw new Error("The shared folder moved. Remove it and add it again in Settings.");
   const st = await lstatAsync(folder, { bigint: true });
   if (!st.isDirectory()) throw new Error("Select an existing folder.");
-  return { dev: String(st.dev), ino: String(st.ino) };
+  return folderPin(st, volume);
 }
 
-type FolderPinFn = (folder: string) => Promise<{ dev: string; ino: string }>;
-const inFlightFolderPins = new WeakMap<FolderPinFn, Map<string, Promise<{ dev: string; ino: string }>>>();
+type FolderPinFn = (folder: string) => Promise<FolderPin>;
+const inFlightFolderPins = new WeakMap<FolderPinFn, Map<string, Promise<FolderPin>>>();
 
 /**
  * Verifies a shared folder asynchronously off the broker event loop, deduplicated per folder path
@@ -388,7 +462,7 @@ const inFlightFolderPins = new WeakMap<FolderPinFn, Map<string, Promise<{ dev: s
 export async function pinFolderBounded(
   folder: string,
   opts?: { timeoutMs?: number; pinImpl?: FolderPinFn },
-): Promise<{ dev: string; ino: string }> {
+): Promise<FolderPin> {
   const timeoutMs = opts?.timeoutMs ?? DEFAULT_FOLDER_PIN_TIMEOUT_MS;
   const impl = opts?.pinImpl ?? defaultPinAsync;
   let byFolder = inFlightFolderPins.get(impl);
@@ -423,7 +497,7 @@ export async function pinFolderBounded(
 
 export interface HostPermissionsOptions {
   onDesktopConfirmation?: (pending: boolean) => void;
-  pinFolder?: (folder: string) => Promise<{ dev: string; ino: string }>;
+  pinFolder?: FolderPinFn;
   pinTimeoutMs?: number;
 }
 
@@ -689,7 +763,7 @@ export class HostPermissions {
     const { folders } = restrictedHostPolicy(this.state, { ...this.state, folders: desired });
     const unchanged = folders.length === this.state.folders.length && folders.every(g =>
       this.state.folders.some(old => old.source === g.source && old.path === g.path && old.mode === g.mode &&
-        old.dev === g.dev && old.ino === g.ino && old.inactive === g.inactive));
+        samePin(old, g) && old.inactive === g.inactive));
     if (!unchanged || this.policySavePending) await this.change(async () => ({ ...this.state, folders }));
   }
   /** Roll back a failed vault commit without prompting for fresh access or replacing old pins. */
@@ -760,11 +834,34 @@ export class HostPermissions {
       done();
     }
   }
-  private pinAsync(folder: string): Promise<{ dev: string; ino: string }> {
+  private pinAsync(folder: string): Promise<FolderPin> {
     return pinFolderBounded(folder, {
       timeoutMs: this.options?.pinTimeoutMs,
       pinImpl: this.options?.pinFolder,
     });
+  }
+  /** Settings can bind an existing grant to the boot volume without changing its path or mode. */
+  async reconnectFolder(path: string, mode: Grant["mode"]) {
+    if (this.changing) throw new Error("A host permission change is in progress.");
+    const rev = this.revision;
+    const saved = this.state.folders.find(g => g.source === "shared" && !g.inactive && g.path === path && g.mode === mode);
+    if (!saved) throw new Error("Remove this folder and add it again in Settings to authorize access.");
+    const before = await this.pinAsync(path);
+    if (this.changing || this.revision !== rev) throw new Error("A host permission change is in progress.");
+    if (saved.volumeUuid === undefined && before.volumeUuid && saved.ino === before.ino) {
+      await this.change(async () => {
+        if (saved.dev !== before.dev) {
+          const access = mode === "write" ? "read and change" : "read";
+          await this.requestConfirmation(`The disk number changed. Allow ${brandCopy().name} to continue to ${access} files here with the existing chat and scheduled permissions?\n\n${displayPath(path)}`);
+        }
+        if (!samePin(before, await this.pinAsync(path))) throw new Error("The selected folder changed.");
+        return { ...this.state, folders: this.state.folders.map(g => g === saved ? { ...saved, ...before } : g) };
+      });
+    } else {
+      verifyPin(saved, before);
+    }
+    // Verify any additional owners and nested read-only protections too.
+    await this.checkFoldersAsync([{ path, mode }]);
   }
   async setFolder(input: string, mode: Grant["mode"] | null, source: StoredGrant["source"] = "shared") {
     const folder = mode ? verifyFolder(input) : input;
@@ -776,11 +873,11 @@ export class HostPermissions {
         if (folders.length >= 128) throw new Error("Remove a shared folder before adding another.");
         if (mode === "write" && folders.some(g => !g.inactive && g.mode === "read" && inside(g.path, folder))) throw new Error("This folder is inside a read-only shared folder.");
         if (mode === "read" && folders.some(g => !g.inactive && g.mode === "write" && inside(folder, g.path))) throw new Error("A writable shared folder is already inside this folder. Remove or change it to read-only first.");
-        if (!existing || existing.inactive || existing.dev !== before.dev || existing.ino !== before.ino || existing.mode !== mode) {
+        if (!existing || existing.inactive || !matchesPin(existing, before) || existing.mode !== mode) {
           await this.requestConfirmation(`Allow ${brandCopy().name} to ` + (mode === "write" ? "read and change" : "read") + " files in this folder?\n\n" + displayPath(folder));
         }
         const after = await this.pinAsync(folder);
-        if (before.dev !== after.dev || before.ino !== after.ino) throw new Error("The selected folder changed.");
+        if (!samePin(before, after)) throw new Error("The selected folder changed.");
         folders.push({ path: folder, mode, source, ...before });
       } else if (existing?.mode === "read" && folders.some(g => g.mode === "write" && inside(g.path, folder))) {
         await this.requestConfirmation("Remove read-only protection from this folder? Its enclosing folder allows changes.\n\n" + displayPath(folder));
@@ -873,7 +970,7 @@ export class HostPermissions {
         powers.push(
           "Allow experimental Live Desktop in Full control? Google (gemini-live-1) receives microphone audio, screenshots up to once a second, " +
           "window titles, field values and off-screen text from apps or windows you select each session. Only detected password fields are masked. " +
-          "Gemini can read, click and type. Each session can separately authorize sending, deleting, paying or posting without confirmation. Optional delegation shares tasks, screenshots and tool results with Google Gemini 4 Hydrogen. " +
+          `Gemini can read, click and type. Each session can separately authorize sending, deleting, paying or posting without confirmation. Optional delegation shares tasks, screenshots and tool results with ${LIVE_DELEGATE_DISPLAY_NAME}. ` +
           "You choose separately whether Gemini Live can receive delegated answers. Press Esc to stop.",
         );
       }
@@ -893,7 +990,7 @@ export class HostPermissions {
       if (g.inactive || !inside(g.path, root)) continue;
       try {
         const identity = await this.pinAsync(g.path);
-        if (identity.dev === g.dev && identity.ino === g.ino) return;
+        if (matchesPin(g, identity)) return;
       } catch {
         // Ignore inaccessible or timed-out folders when checking existing browse grants.
       }
@@ -918,7 +1015,7 @@ export class HostPermissions {
       const drives = this.state.folders.filter(g => g.source === "icloud");
       const verifyDrive = async (g: StoredGrant) => {
         const current = await this.pinAsync(g.path);
-        if (g.dev !== current.dev || g.ino !== current.ino) throw new Error("The iCloud folder was replaced. Remove it and add it again.");
+        if (!matchesPin(g, current)) throw new Error("Could not verify the iCloud folder. Remove it and add it again.");
         if (mode === "write" && this.state.folders.some(other => other.source === "shared" && other.mode === "read" && inside(other.path, g.path))) {
           throw new Error("This iCloud folder is inside a read-only shared folder.");
         }
@@ -977,14 +1074,14 @@ export class HostPermissions {
       if (!owners.length || (g.mode === "write" && this.state.folders.some(f => !f.inactive && f.mode === "read" && inside(f.path, g.path)))) throw new Error("Remove this folder and add it again in Settings to authorize access: " + g.path);
       const current = await this.pinAsync(g.path);
       if (this.changing || this.revision !== rev) throw new Error("A host permission change is in progress.");
-      if (owners.some(owner => owner.ino !== current.ino || owner.dev !== current.dev)) throw new Error("The shared folder was replaced. Remove and add it again in Settings.");
+      for (const owner of owners) verifyPin(owner, current);
       if (accepted.get(g.path)?.mode !== "read") accepted.set(g.path, g);
     }
     for (const fence of this.state.folders) {
       if (!fence.inactive && fence.mode === "read" && request.some(g => g.mode === "write" && inside(g.path, fence.path))) {
         const current = await this.pinAsync(fence.path);
         if (this.changing || this.revision !== rev) throw new Error("A host permission change is in progress.");
-        if (fence.ino !== current.ino || fence.dev !== current.dev) throw new Error("A read-only shared folder was replaced. Review your shared folders in Settings.");
+        verifyPin(fence, current);
         accepted.set(fence.path, { path: fence.path, mode: "read" });
       }
     }
@@ -997,13 +1094,13 @@ export class HostPermissions {
       const owners = this.state.folders.filter(f => !f.inactive && f.path === g.path);
       if (!owners.length || (g.mode === "write" && this.state.folders.some(f => !f.inactive && f.mode === "read" && inside(f.path, g.path)))) throw new Error("Remove this folder and add it again in Settings to authorize access: " + g.path);
       const current = pin(g.path);
-      if (owners.some(owner => owner.ino !== current.ino || owner.dev !== current.dev)) throw new Error("The shared folder was replaced. Remove and add it again in Settings.");
+      for (const owner of owners) verifyPin(owner, current);
       if (accepted.get(g.path)?.mode !== "read") accepted.set(g.path, g);
     }
     for (const fence of this.state.folders) {
       if (!fence.inactive && fence.mode === "read" && request.some(g => g.mode === "write" && inside(g.path, fence.path))) {
         const current = pin(fence.path);
-        if (fence.ino !== current.ino || fence.dev !== current.dev) throw new Error("A read-only shared folder was replaced. Review your shared folders in Settings.");
+        verifyPin(fence, current);
         accepted.set(fence.path, { path: fence.path, mode: "read" });
       }
     }

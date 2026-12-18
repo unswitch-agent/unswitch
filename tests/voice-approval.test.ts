@@ -25,8 +25,6 @@ const cases: [Partial<ApprovalPart>, keyof typeof en][] = [
   [{ app: "schedules", kind: "write" }, "voice.approval.createSchedule"],
   [{ app: "today", kind: "write" }, "voice.approval.goal"],
   [{ app: "schedules", kind: "delete" }, "voice.approval.deleteSchedule"],
-  [{ app: "uber", kind: "write" }, "voice.approval.uberBook"],
-  [{ app: "uber", kind: "delete" }, "voice.approval.uberCancel"],
   [{ kind: "send", reason: "unverified-tool" }, "voice.approval.custom"],
   [{ app: "model-provider", kind: "send", oneTimeReason: "online-ocr" }, "voice.approval.onlineOcr"],
   [{ kind: "send", actionCount: 3 }, "voice.approval.batch"],

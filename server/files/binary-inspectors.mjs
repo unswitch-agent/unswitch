@@ -2,7 +2,7 @@
 // Zero external dependencies; plain ESM.
 
 import path from "node:path";
-import { inflateRawSync, inflateSync } from "node:zlib";
+import { crc32, inflateRawSync, inflateSync } from "node:zlib";
 import { hasActiveNoteSyntax, safeCanvasObject } from "./note-inspectors.mjs";
 
 const PASSIVE_OOXML_EXTENSIONS = new Set([
@@ -48,13 +48,184 @@ function decodeXmlEntities(raw) {
     .replace(/&(amp|lt|gt|quot|apos);/gi, (_m, n) => ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" })[n.toLowerCase()] ?? "");
 }
 
+// Attachments come from outside the app. Require one unambiguous ZIP layout,
+// including the streaming data descriptors used by the spreadsheet renderer.
+function attachmentEntry(bytes, offset, local, data, size, rawSize, flags, name, regions) {
+  if (flags & ~0x080e || bytes.readUInt16LE(offset + 34) || bytes.readUInt16LE(offset + 32) ||
+      bytes.readUInt16LE(offset + 30) || bytes.readUInt16LE(local + 28) ||
+      !/^(?:\[content_types\]\.xml|[a-z0-9_.-]+(?:\/[a-z0-9_.-]+)*\/?)$/.test(name)) return false;
+  const kind = bytes.readUInt16LE(offset + 40) & 0xf000;
+  if (kind && kind !== (name.endsWith("/") ? 0x4000 : 0x8000)) return false;
+  const crc = bytes.readUInt32LE(offset + 16);
+  const matches = pos => bytes.readUInt32LE(pos) === crc && bytes.readUInt32LE(pos + 4) === size && bytes.readUInt32LE(pos + 8) === rawSize;
+  let end = data + size;
+  if (flags & 8) {
+    if (!bytes.subarray(local + 14, local + 26).every(b => b === 0) && !matches(local + 14)) return false;
+    if (bytes.readUInt32LE(end) === 0x08074b50) end += 4;
+    if (!matches(end)) return false;
+    end += 12;
+  } else if (!matches(local + 14)) return false;
+  regions.push([local, end]);
+  return !name.endsWith("/") || crc === 0;
+}
+
+const OFFICE_NS = "http://schemas.openxmlformats.org";
+const OFFICE_REL = OFFICE_NS + "/officeDocument/2006/relationships/";
+const OFFICE_TYPE = "application/vnd.openxmlformats-officedocument.";
+const ATTACHMENT_FORMATS = {
+  docx: { family: "wordprocessingml", type: "document", root: "document", body: "body" },
+  xlsx: { family: "spreadsheetml", type: "sheet", root: "workbook", body: "sheets", ref: "sheet", part: "worksheet", child: "worksheet", content: "sheetData" },
+  pptx: { family: "presentationml", type: "presentation", root: "presentation", body: "sldIdLst", ref: "sldId", part: "slide", child: "sld", content: "cSld" },
+};
+const INTERNAL_RELATIONS = new Set([
+  "officeDocument", "extended-properties", "custom-properties", "styles", "settings", "fontTable", "numbering",
+  "header", "footer", "footnotes", "endnotes", "webSettings", "comments", "theme", "themeOverride", "image",
+  "worksheet", "sharedStrings", "table", "drawing", "chart", "slideMaster", "slideLayout", "slide", "notesSlide",
+  "notesMaster", "handoutMaster", "presProps", "viewProps", "tableStyles", "commentAuthors",
+]);
+
+// Parse a deliberately narrow UTF-8 XML subset. Inspect every element (including
+// alternate content) by local name, regardless of the chosen namespace prefix.
+function attachmentMarkup(text, name, ext, pkg) {
+  const types = name === "[content_types].xml", rels = name.endsWith(".rels");
+  const part = { children: new Set(), refs: [], links: new Map() };
+  const open = /<((?:[\w.-]+:)?[\w.-]+)/y;
+  const attribute = /\s+((?:[\w.-]+:)?[\w.-]+)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/y;
+  const end = /\s*(\/?)>/y;
+  const stack = [];
+  const declaration = /^\uFEFF?(?:<\?xml\s+version=["']1\.0["'](?:\s+encoding=["']utf-?8["'])?(?:\s+standalone=["'](?:yes|no)["'])?\s*\?>)?/i.exec(text);
+  let i = declaration[0].length;
+  while (i < text.length) {
+    const start = text.indexOf("<", i);
+    if ((!stack.length || types || rels) && text.slice(i, start < 0 ? text.length : start).trim()) return false;
+    if (start < 0) break;
+    if (text.startsWith("</", start)) {
+      const close = text.indexOf(">", start);
+      if (close < 0 || text.slice(start + 2, close).trimEnd() !== stack.pop()) return false;
+      i = close + 1;
+      continue;
+    }
+    open.lastIndex = start;
+    const tag = open.exec(text)?.[1];
+    if (!tag || stack.length > 128) return false;
+    const local = tag.split(":").pop();
+    if (/^(?:instrText|delInstrText|fldSimple|fldChar|object|binData|script|subDoc|mailMerge|DDE\w*|external\w*|connection\w*|queryTable\w*|ole\w*|macro\w*|control\w*)$/i.test(local)) return false;
+    if (ext === "xlsx" && /^(?:f|definedName|\w*formula\d*|fmla\w*|calcChain|dataTable|cfvo)$/i.test(local)) return false;
+    const attrs = new Map();
+    let pos = open.lastIndex;
+    for (;;) {
+      attribute.lastIndex = pos;
+      const a = attribute.exec(text);
+      if (!a) break;
+      if (attrs.has(a[1]) || /(?:^|:)(?:action|macro|href|src|onAction|instr)$/i.test(a[1]) ||
+          (ext === "xlsx" && /(?:^|:)(?:formula\w*|fmla\w*|refersTo)$/i.test(a[1]))) return false;
+      attrs.set(a[1], a[2] ?? a[3]);
+      pos = attribute.lastIndex;
+    }
+    end.lastIndex = pos;
+    const terminator = end.exec(text);
+    if (!terminator) return false;
+    if (!stack.length) {
+      if (part.root) return false;
+      part.root = local;
+      part.namespace = attrs.get(tag.includes(":") ? "xmlns:" + tag.split(":")[0] : "xmlns");
+    } else if (types) {
+      if (stack.length !== 1 || !["Default", "Override"].includes(local)) return false;
+      const override = local === "Override";
+      const key = attrs.get(override ? "PartName" : "Extension")?.toLowerCase();
+      const mime = attrs.get("ContentType");
+      if (!key || !mime || override !== key.startsWith("/") || pkg.types.has(key)) return false;
+      pkg.types.set(key, mime);
+    } else if (rels) {
+      if (stack.length !== 1 || local !== "Relationship" || (attrs.get("TargetMode") ?? "Internal") !== "Internal") return false;
+      const id = attrs.get("Id"), type = attrs.get("Type"), target = attrs.get("Target");
+      if (!id || part.links.has(id) || !target || !/^\/?[\w.-]+(?:\/[\w.-]+)*$/.test(target)) return false;
+      const rel = type?.startsWith(OFFICE_REL) ? type.slice(OFFICE_REL.length) : "";
+      if (!INTERNAL_RELATIONS.has(rel) && type !== OFFICE_NS + "/package/2006/relationships/metadata/core-properties" &&
+          type !== OFFICE_NS + "/package/2006/relationships/metadata/thumbnail") return false;
+      const base = path.posix.dirname(path.posix.dirname(name));
+      const dest = path.posix.normalize(target.startsWith("/") ? target.slice(1) : path.posix.join(base, target)).toLowerCase();
+      part.links.set(id, { rel, dest });
+    } else {
+      if (stack.length === 1) part.children.add(local);
+      const format = ATTACHMENT_FORMATS[ext];
+      if (local === format.ref && stack.length === 2 && stack[1].split(":").pop() === format.body) {
+        part.refs.push(attrs.get("r:id"));
+      }
+    }
+    if (!terminator[1]) stack.push(tag);
+    i = end.lastIndex;
+  }
+  if (stack.length || !part.root) return false;
+  if (types && (part.root !== "Types" || part.namespace !== OFFICE_NS + "/package/2006/content-types")) return false;
+  if (rels && (part.root !== "Relationships" || part.namespace !== OFFICE_NS + "/package/2006/relationships")) return false;
+  pkg.parts.set(name, part);
+  return true;
+}
+
+function attachmentStructure(pkg, document, ext, start) {
+  let cursor = 0;
+  for (const [local, end] of pkg.regions.sort((a, b) => a[0] - b[0])) {
+    if (cursor !== local) return false;
+    cursor = end;
+  }
+  if (cursor !== start) return false;
+  const { parts, types } = pkg;
+  const format = ATTACHMENT_FORMATS[ext];
+  const namespace = OFFICE_NS + "/" + format.family + "/2006/main";
+  const mime = OFFICE_TYPE + format.family + ".";
+  const main = parts.get(document);
+  if (main?.root !== format.root || main.namespace !== namespace || !main.children.has(format.body) ||
+      types.get("/" + document) !== mime + format.type + ".main+xml") return false;
+  const roots = [...(parts.get("_rels/.rels")?.links.values() ?? [])].filter(link => link.rel === "officeDocument");
+  if (roots.length !== 1 || roots[0].dest !== document) return false;
+  // Every payload must belong to the document graph. A valid document cannot
+  // serve as a wrapper around unrelated ZIP members.
+  const reachable = new Set(["[content_types].xml"]);
+  const pending = ["_rels/.rels"];
+  for (const name of pending) {
+    reachable.add(name);
+    for (const { dest } of parts.get(name).links.values()) {
+      if (!parts.has(dest) || dest.endsWith(".rels") || dest === "[content_types].xml") return false;
+      if (reachable.has(dest)) continue;
+      reachable.add(dest);
+      const rels = path.posix.join(path.posix.dirname(dest), "_rels", path.posix.basename(dest) + ".rels");
+      if (parts.has(rels)) pending.push(rels);
+    }
+  }
+  if (reachable.size !== parts.size) return false;
+  for (const [name, part] of parts) {
+    if (name === "[content_types].xml") continue;
+    const type = types.get("/" + name) ?? types.get(name.split(".").pop());
+    if (name.endsWith(".rels")) {
+      if (type !== "application/vnd.openxmlformats-package.relationships+xml") return false;
+    } else if (part.image) {
+      if (type !== part.image && !(type === "image/jpg" && part.image === "image/jpeg")) return false;
+    } else if (!/^application\/vnd\.openxmlformats-(?:officedocument\.[\w.-]+|package\.core-properties)\+xml$/.test(type) ||
+        (name !== document && type.endsWith(".main+xml"))) return false;
+  }
+  if (!format.ref) return true;
+  const links = parts.get(document.replace("/", "/_rels/") + ".rels")?.links;
+  return main.refs.length > 0 && main.refs.every(id => {
+    const link = links?.get(id);
+    if (link?.rel !== format.part || types.get("/" + link.dest) !== mime + format.part + "+xml") return false;
+    const child = parts.get(link.dest);
+    return child?.root === format.child && child.namespace === namespace && child.children.has(format.content);
+  });
+}
+
+export function passiveOfficeAttachment(bytes, ext) {
+  if (!Buffer.isBuffer(bytes) || !Object.hasOwn(ATTACHMENT_FORMATS, ext)) return false;
+  return passiveOfficePackage(bytes, ext, { regions: [], parts: new Map(), types: new Map() });
+}
+
 // Inspect the ZIP directory and its matching local headers without extracting user files.
-function passiveOfficePackage(bytes, ext) {
+function passiveOfficePackage(bytes, ext, attachment) {
   const document = { docx: "word/document.xml", pptx: "ppt/presentation.xml", xlsx: "xl/workbook.xml" }[ext];
   if (!document || bytes.length < 22) return false;
   try {
     const end = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
-    if (end < 0 || end + 22 + bytes.readUInt16LE(end + 20) !== bytes.length ||
+    if (end < 0 || (attachment && end + 22 !== bytes.length) || end + 22 + bytes.readUInt16LE(end + 20) !== bytes.length ||
         bytes.readUInt32LE(end + 4) !== 0) return false;
     const count = bytes.readUInt16LE(end + 10), start = bytes.readUInt32LE(end + 16);
     if (!count || count > 4096 || bytes.readUInt16LE(end + 8) !== count || start + bytes.readUInt32LE(end + 12) !== end) return false;
@@ -71,8 +242,12 @@ function passiveOfficePackage(bytes, ext) {
       const nameBytes = bytes.subarray(offset + 46, offset + 46 + length);
       if (!nameBytes.equals(bytes.subarray(local + 30, local + 30 + length))) return false;
       const name = nameBytes.toString("utf8").toLowerCase();
-      if (seen.has(name) || /[\\\x00-\x1f%:]|(^|\/)\.\.?(\/|$)|^\/|vbaproject|activex|\/embeddings\/|\/externallinks\/|\/querytables\/|\/customxml\/|\/webextensions\/|(^|\/)connections\.xml$|altchunk|afchunk/i.test(name)) return false;
+      // PptxGenJS emits an empty embeddings directory even for plain text slides.
+      const emptyEmbeddings = attachment && ext === "pptx" && name === "ppt/embeddings/";
+      if (seen.has(name) || (!emptyEmbeddings && /[\\\x00-\x1f%:]|(^|\/)\.\.?(\/|$)|^\/|vbaproject|activex|\/embeddings\/|\/externallinks\/|\/querytables\/|\/customxml\/|\/webextensions\/|(^|\/)connections\.xml$|altchunk|afchunk/i.test(name))) return false;
       seen.add(name);
+      const data = local + 30 + length + bytes.readUInt16LE(local + 28);
+      if (attachment && !attachmentEntry(bytes, offset, local, data, size, rawSize, flags, name, attachment.regions)) return false;
       const isDirEntry = name.endsWith("/");
       if (isDirEntry) {
         if (size !== 0 || rawSize !== 0) return false;
@@ -81,21 +256,39 @@ function passiveOfficePackage(bytes, ext) {
       }
       const entryExt = name === "_rels/.rels" || name.endsWith("/.rels") ? "rels" : path.extname(name).slice(1);
       if (!PASSIVE_OOXML_EXTENSIONS.has(entryExt)) return false;
-      const data = local + 30 + length + bytes.readUInt16LE(local + 28);
       if (data + size > start) return false;
-      if (name === "[content_types].xml" || entryExt === "rels" || entryExt === "xml" || entryExt === "vml") {
+      if (attachment || name === "[content_types].xml" || entryExt === "rels" || entryExt === "xml" || entryExt === "vml") {
         const isMetadata = name === "[content_types].xml" || entryExt === "rels";
         const partCap = isMetadata ? 512 * 1024 : 2 * 1024 * 1024;
         inflated += rawSize;
         if (rawSize > partCap || inflated > 8 * 1024 * 1024) return false;
         const compressed = bytes.subarray(data, data + size);
-        const xml = method === 8 ? inflateRawSync(compressed, { maxOutputLength: partCap }) : compressed;
+        let xml = compressed;
+        if (method === 8) {
+          const result = inflateRawSync(compressed, { maxOutputLength: partCap, info: true });
+          if (attachment && result.engine.bytesWritten !== size) return false;
+          xml = result.buffer;
+        }
         if (xml.length !== rawSize) return false;
+        if (attachment) {
+          if (crc32(xml) !== bytes.readUInt32LE(offset + 16)) return false;
+          if (entryExt !== "xml" && entryExt !== "rels") {
+            const image = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif" }[entryExt];
+            if (!image || !safeNoteContent(entryExt, xml) ||
+                (image === "image/png" && xml.subarray(-12).toString("hex") !== "0000000049454e44ae426082") ||
+                (image === "image/jpeg" && xml.subarray(-2).toString("hex") !== "ffd9") ||
+                (image === "image/gif" && xml.at(-1) !== 0x3b)) return false;
+            attachment.parts.set(name, { image });
+            offset += 46 + length;
+            continue;
+          }
+        }
         if (xml.includes(0) || (xml.length >= 2 && ((xml[0] === 0xfe && xml[1] === 0xff) || (xml[0] === 0xff && xml[1] === 0xfe)))) return false;
         const text = xml.toString("utf8");
         if (!Buffer.from(text, "utf8").equals(xml)) return false;
         const stripped = stripXmlCommentsAndCdata(text);
         if (stripped === null) return false;
+        if (attachment && (text.includes("<![CDATA[") || !attachmentMarkup(stripped, name, ext, attachment))) return false;
         const activeXmlKeywords = /<!DOCTYPE|<!ENTITY|macroenabled|vbaproject|activex|oleobject|attachedtemplate|macrosheet|webextension/i;
         if (activeXmlKeywords.test(text) || activeXmlKeywords.test(stripped)) return false;
         if (isMetadata && /&#/.test(text)) return false;
@@ -157,12 +350,20 @@ function passiveOfficePackage(bytes, ext) {
       }
       offset += 46 + length + bytes.readUInt16LE(offset + 30) + bytes.readUInt16LE(offset + 32);
     }
-    return offset === end && seen.has(document) && contentTypes.includes("/" + document) &&
+    return offset === end && seen.has(document) && (!attachment || attachmentStructure(attachment, document, ext, start)) && contentTypes.includes("/" + document) &&
       /application\/vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|presentationml\.presentation|spreadsheetml\.sheet)\.main\+xml/i.test(contentTypes);
   } catch { return false; }
 }
 
 export function safeNoteContent(ext, content, isSafeLocalRef) {
+  return passiveContent(ext, content, isSafeLocalRef);
+}
+
+export function passivePdfCopy(bytes, opensAtPage) {
+  return passiveContent("pdf", bytes, undefined, { opensAtPage });
+}
+
+function passiveContent(ext, content, isSafeLocalRef, pdfCopy) {
   const bytes = Buffer.isBuffer(content) ? content : Buffer.from(content);
   if (["md", "txt", "csv", "canvas"].includes(ext)) {
     const text = bytes.toString("utf8");
@@ -245,8 +446,13 @@ export function safeNoteContent(ext, content, isSafeLocalRef) {
       return out;
     };
     const activePdfRe = /\/(?:JavaScript|JS|Launch|OpenAction|AA|SubmitForm|ImportData|GoToR|GoToE|RichMedia|XFA)(?=[\x00\s/<([\]{})%]|$)/i;
-    const hasActivePdfKey = (raw) =>
-      activePdfRe.test(decodePdfNames(raw)) || activePdfRe.test(decodePdfNames(sanitizePdfSyntax(raw, false)));
+    const active = raw => {
+      const names = decodePdfNames(raw);
+      if (pdfCopy && /\/(?:EmbeddedFiles?|FileAttachment|EF)(?=[\x00\s/<([\]{})%]|$)/i.test(names)) return true;
+      // Only exempt a direct initial page view confirmed by PDF.js. Action dictionaries stay blocked.
+      return activePdfRe.test(pdfCopy?.opensAtPage ? names.replace(/\/OpenAction(?=\s*\[)/g, " ") : names);
+    };
+    const hasActivePdfKey = raw => active(raw) || active(sanitizePdfSyntax(raw, false));
     const pdfRaw = bytes.toString("latin1");
     if (hasActivePdfKey(pdfRaw)) return false;
     const pdfCleanDecoded = decodePdfNames(sanitizePdfSyntax(pdfRaw, true));

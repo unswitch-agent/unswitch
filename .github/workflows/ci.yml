@@ -261,6 +261,8 @@ jobs:
           "$RUNNER_TEMP/check-native-policy"
           swiftc -warnings-as-errors plugins/fastforward/native/RecorderWindowTarget.swift tests/RecorderWindowTargetChecks.swift -o "$RUNNER_TEMP/check-target"
           "$RUNNER_TEMP/check-target"
+          swiftc -warnings-as-errors plugins/fastforward/native/input-helper/{Inspector,InputDispatcher}.swift tests/ExcelCellHitChecks.swift -o "$RUNNER_TEMP/check-excel-hit"
+          "$RUNNER_TEMP/check-excel-hit"
       - name: Verify guest source parity
         run: node --input-type=module -e "import {verifyGuestBundle} from './server/guest/verify-bundle.mjs'; verifyGuestBundle('server/guest/build/'+process.platform+'-'+process.arch)"
       - name: Boot the packaged guest and use the policy channel

@@ -3,7 +3,8 @@
 //
 // Security invariant: cached state from NSWorkspace notifications only accelerates app metadata
 // lookups — every dispatch runs a direct live check via CGWindowListCopyWindowInfo (single window ID),
-// NSWorkspace.shared.frontmostApplication, and targeted AXUIElement on the target PID only.
+// NSWorkspace.shared.frontmostApplication, and targeted AXUIElement on the target PID.
+// Excel recovery checks the topmost hit at one point before examining any cell.
 import AppKit
 import ApplicationServices
 import Carbon
@@ -572,6 +573,91 @@ enum Inspector {
         return collected.map(\.payload)
     }
 
+    struct ExcelHit {
+        let role: String
+        let subrole: String
+        let label: String
+        let bounds: CGRect?
+        let actionable: Bool
+    }
+
+    /// An app hit can miss Excel cells or stop at an unknown presentation child.
+    /// Only the topmost hit and its own ancestors are eligible. Never search behind it.
+    static func verifiedExcelCell<Node>(
+        at point: CGPoint, pid: pid_t, frontPid: pid_t?, frontBundle: String?,
+        windowId: CGWindowID, focusedWindowId: CGWindowID?, windowBounds: CGRect?, appHit: Node?,
+        topHit: () -> Node?, same: (Node, Node) -> Bool,
+        inspect: (Node) -> ExcelHit?, parent: (Node) -> Node?
+    ) -> (cell: Node, label: String)? {
+        func containsPoint(_ bounds: CGRect?) -> Bool {
+            guard let bounds, !bounds.isInfinite, bounds.width > 0, bounds.height > 0 else { return false }
+            return bounds.contains(point)
+        }
+        guard frontPid == pid, frontBundle?.lowercased() == "com.microsoft.excel",
+              windowId == focusedWindowId, containsPoint(windowBounds), var node = topHit() else { return nil }
+        if let appHit, !same(appHit, node) { return nil }
+        var label = ""
+        for _ in 0...4 {
+            guard let hit = inspect(node), hit.subrole != "AXSecureTextField" else { return nil }
+            // Never discard a child label that the broker needs to check for destructive actions.
+            if !hit.label.isEmpty {
+                guard label.isEmpty || label == hit.label else { return nil }
+                label = hit.label
+            }
+            if hit.role == "AXCell" {
+                guard containsPoint(hit.bounds) else { return nil }
+                return (node, label)
+            }
+            guard !hit.actionable,
+                  ["", "AXUnknown", "AXElement", "AXGroup", "AXStaticText", "AXImage", "AXGenericElement"].contains(hit.role),
+                  let next = parent(node) else { return nil }
+            node = next
+        }
+        return nil
+    }
+
+    private static func excelHit(_ element: AXUIElement, pid: pid_t, windowId: CGWindowID) -> ExcelHit? {
+        var owner: pid_t = 0
+        guard AXUIElementGetPid(element, &owner) == .success, owner == pid,
+              let window = copyAttr(element, kAXWindowAttribute), CFGetTypeID(window) == AXUIElementGetTypeID(),
+              cgWindowNumber(of: window as! AXUIElement) == windowId,
+              copyAttr(element, kAXEnabledAttribute) as? Bool != false else { return nil }
+        let role = stringAttr(element, kAXRoleAttribute) ?? ""
+        var actions: CFArray?
+        if role != "AXCell", AXUIElementCopyActionNames(element, &actions) != .success || actions == nil { return nil }
+        return ExcelHit(
+            role: role, subrole: stringAttr(element, kAXSubroleAttribute) ?? "",
+            label: readableElementLabel(element), bounds: role == "AXCell" ? rectAttr(element) : nil,
+            actionable: (actions.map(CFArrayGetCount) ?? 0) > 0
+        )
+    }
+
+    private static func recoverExcelCell(
+        at point: CGPoint, pid: pid_t, app: AXUIElement, windowId: CGWindowID, window: AXUIElement, hit: AXUIElement?
+    ) -> (cell: AXUIElement, label: String)? {
+        guard ownsWindow(windowId, pid: pid), let front = NSWorkspace.shared.frontmostApplication,
+              let focused = copyAttr(app, kAXFocusedWindowAttribute), CFGetTypeID(focused) == AXUIElementGetTypeID()
+        else { return nil }
+        return verifiedExcelCell(
+            at: point, pid: pid, frontPid: front.processIdentifier, frontBundle: front.bundleIdentifier,
+            windowId: windowId, focusedWindowId: cgWindowNumber(of: focused as! AXUIElement),
+            windowBounds: rectAttr(window), appHit: hit,
+            topHit: {
+                let system = AXUIElementCreateSystemWide()
+                AXUIElementSetMessagingTimeout(system, 0.1)
+                var element: AXUIElement?
+                guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &element) == .success else { return nil }
+                return element
+            },
+            same: { CFEqual($0, $1) },
+            inspect: { excelHit($0, pid: pid, windowId: windowId) },
+            parent: {
+                guard let p = copyAttr($0, kAXParentAttribute), CFGetTypeID(p) == AXUIElementGetTypeID() else { return nil }
+                return (p as! AXUIElement)
+            }
+        )
+    }
+
     static func inspectTarget(
         pid: pid_t,
         bundleId: String,
@@ -656,8 +742,21 @@ enum Inspector {
         }
 
         var hit: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(appEl, Float(pt.x), Float(pt.y), &hit) == .success,
-              let start = hit else {
+        if AXUIElementCopyElementAtPosition(appEl, Float(pt.x), Float(pt.y), &hit) != .success { hit = nil }
+        var startPid: pid_t = 0
+        if let hit, AXUIElementGetPid(hit, &startPid) != .success || startPid != pid {
+            return fail("WINDOW_MISMATCH")
+        }
+        var role = hit.flatMap { stringAttr($0, kAXRoleAttribute) } ?? ""
+        var recoveredLabel: String?
+        if ["", "AXUnknown", "AXElement"].contains(role), bundleId.lowercased() == "com.microsoft.excel",
+           let wid = targetWid, let win = chosenWin,
+           let recovered = recoverExcelCell(at: pt, pid: pid, app: appEl, windowId: wid, window: win, hit: hit) {
+            hit = recovered.cell
+            role = "AXCell"
+            recoveredLabel = recovered.label
+        }
+        guard let start = hit else {
             return InspectTargetPayload(
                 ok: true, found: false, role: "", subrole: "", label: "",
                 isButtonLike: false, isCanvasLike: true, isSecure: false,
@@ -667,14 +766,9 @@ enum Inspector {
             )
         }
 
-        var startPid: pid_t = 0
-        if AXUIElementGetPid(start, &startPid) != .success || startPid != pid {
-            return fail("WINDOW_MISMATCH")
-        }
-
-        var bestRole = stringAttr(start, kAXRoleAttribute) ?? ""
+        var bestRole = role
         var bestSubrole = stringAttr(start, kAXSubroleAttribute) ?? ""
-        var bestLabel = readableElementLabel(start)
+        var bestLabel = recoveredLabel ?? readableElementLabel(start)
         var isSecure = bestSubrole == "AXSecureTextField"
         var isButtonLike = buttonLikeRoles.contains(bestRole)
 

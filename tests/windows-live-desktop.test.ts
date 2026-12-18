@@ -271,6 +271,34 @@ test("Windows Live refuses keyboard input when focus cannot be verified, includi
   assert.equal((await press("return")).ok, true);
 });
 
+test("Live Excel Ctrl-click uses the cell's current bounds and stops when its ref expires", async (t) => {
+  const { launcher, live, run, windows } = await setup(t);
+  const excel = windows[0]!;
+  const cell = { ref_id: "@s1:e7", role: "cell", name: "B7" };
+  let current = true;
+  launcher.tool = ([verb, arg]) => {
+    if (verb === "find") return { ok: true, command: verb, data: {
+      app: excel.app, window: { id: excel.id, title: excel.title }, matches: [cell],
+    } };
+    if (verb === "get" && arg === cell.ref_id) return { ok: true, command: verb, data: {
+      live: current, bounds: { x: 300, y: 200, width: 60, height: 20 },
+    } };
+    if (verb === "--headed" && arg === "mouse-click") return { ok: true, command: arg, data: {} };
+    return undefined;
+  };
+  const scope = await live();
+  const select = async () => {
+    await run(scope, ["find", "--window-id", excel.id, "--role", "cell", "--name", "B7", "--exact"]);
+    return run(scope, ["--headed", "mouse-click", "--ref", cell.ref_id, "--modifiers", "ctrl"]);
+  };
+  assert.equal((await select()).ok, true);
+  current = false;
+  await assert.rejects(select(), refused);
+  const clicks = launcher.calls.filter(c => c.op === "agent_desktop_exec")
+    .map(c => c.args.args as string[]).filter(args => args.includes("mouse-click"));
+  assert.deepEqual(clicks, [["--headed", "mouse-click", "--xy=330,210", "--modifiers", "ctrl"]]);
+});
+
 test("a key press after filling a field on Windows goes to that field", async (t) => {
   const { allow, begin, launcher, live, run, windows } = await setup(t);
   const excel = windows[0]!;

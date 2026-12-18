@@ -42,6 +42,7 @@ export const HOST_WRITE_TYPES: ReadonlySet<string>;
 export const NOTE_FILE_TYPES: ReadonlySet<string>;
 export const OFFICE_BINARY_TYPES: ReadonlySet<string>;
 export const MAX_HOST_WRITE_BYTES: number;
+export function artifactWriteLimit(ext: string): number;
 export function assertNoteMovePermissions(mode: number, sameVault: boolean): void;
 export interface HostWriteOptions {
   path: string;

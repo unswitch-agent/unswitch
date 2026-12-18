@@ -9,7 +9,6 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
-import { isUberProfile } from "../../../shared/uber.ts";
 import { brandCopy } from "../../../shared/brand.ts";
 import type { KeyLoadResult, KeyringDriver } from "./types.ts";
 
@@ -53,13 +52,6 @@ function readItem(svc: string, acct: string): KeyLoadResult {
       detail: stderr || e.message || `macOS Keychain read failed (exit ${e.status ?? "unknown"}).`,
     };
   }
-}
-
-// The CLI owns this item. Its fixed account suffix contains a slash, which
-// the Unswitch master-key driver deliberately strips from its own names.
-export function uberProfileKey(profile: string): KeyLoadResult {
-  if (!isUberProfile(profile)) return { status: "error", detail: "Invalid Uber profile." };
-  return readItem("uber-cli", profile + "/key");
 }
 
 export const macosKeyringDriver: KeyringDriver = {

@@ -11,14 +11,13 @@ import { act, createElement as el } from "react";
 import { DISCLOSURE_TRUST_OWNERS, ONE_TIME_ONLY_REASONS, PLUGIN_READ_POLICIES, REMEMBER_OFFER_UI, deriveRememberOffer } from "../shared/consent-registry.ts";
 import { setOtherApp } from "../server/connectors/access.ts";
 import { composioSpecs } from "../server/connectors/composio/index.ts";
-import { rideReview } from "../server/connectors/uber-review.ts";
 import { WebApprovals } from "../server/egress/approval.ts";
 import { webAction } from "../server/egress/request.ts";
 import { RunSession } from "../server/engine/session.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 import { confirmedBatch } from "./helpers/batch-receipt.ts";
-import { uberFixture } from "./helpers/uber.ts";
 import { translate } from "../src/locales/index.ts";
+import { translator } from "../shared/messages.ts";
 import { en } from "../src/locales/en.ts";
 import { ptBR } from "../src/locales/pt-BR.ts";
 import { bg } from "../src/locales/bg.ts";
@@ -301,8 +300,6 @@ it("renders interactive remember controls on every RememberOffer kind (including
     },
     ...[
       ["telegram", "Telegram", "readPolicy", "once", "messaging.remember"],
-      ["signal", "Signal", "readPolicy", "chat", "messaging.remember"],
-      ["uber", "Uber", "readPolicy", "once", "uber.remember"],
       ["openbudget", "OpenBudget", "readPolicy", "once", "openbudget.rememberBank"],
       ["openbudget", "OpenBudget", "investmentReadPolicy", "once", "openbudget.rememberInvestments"],
     ].map(([app, name, policyKey, readDuration, rememberLabel]) => ({
@@ -346,6 +343,14 @@ it("renders interactive remember controls on every RememberOffer kind (including
 
   const oneTimeCases = [
     { label: "live unverified Gmail op", part: liveUnverifiedCard, reason: "unverified-tool" },
+    {
+      label: "Hosted Browser model suggestion",
+      reason: "browser-model-switch",
+      part: {
+        type: "approval", id: "card-browser-model", app: "model-provider", kind: "send", account: "OpenRouter",
+        fields: [], canAlways: false, oneTimeReason: "browser-model-switch", status: "pending",
+      },
+    },
     {
       label: "online OCR of a scanned page",
       reason: "online-ocr",
@@ -410,6 +415,19 @@ it("renders interactive remember controls on every RememberOffer kind (including
         connections: structuredClone(state.connections),
       });
     });
+
+    // A receipt from an older version should stay readable without offering a retired permission.
+    const retired = {
+      type: "approval", id: "retired-read", app: "retired-plugin", kind: "read", status: "approved",
+      title: "Read archived items", fields: [], canAlways: true, savedConsent: true,
+      remember: { kind: "plugin-read-auto", target: { pluginId: "retired-plugin", policyKey: "readPolicy", label: "Archive" } },
+    };
+    const archived = resolveApprovalPresentation(retired, undefined, tFn);
+    assert.equal(archived.serviceName, dict["parts.approval.thisApp"]);
+    assert.equal(archived.hasRememberOption, false);
+    await renderAndSettle(el(ApprovalCard, { part: retired, chatId: "matrix-ui" }));
+    assert.ok(document.body.textContent.includes(retired.title));
+    assert.equal(document.querySelector("a, input, button"), null);
 
     for (const { label, part, expectedKind, rememberLabel, settings, webChoice } of rememberCases) {
       const conn = state.connections.find((c) => c.app === part.app);
@@ -559,7 +577,7 @@ it("renders interactive remember controls on every RememberOffer kind (including
       // Only a current server-issued permission can be saved without a fresh run.
       const { remember } = part;
       const liveOnly = ["browser-site", "other-app-chat", "web-scope"].includes(expectedKind) ||
-        target?.kind === "web" || ["signal", "telegram", "uber"].includes(part.app);
+        target?.kind === "web" || part.app === "telegram";
       await renderScheduledStop(part, !liveOnly);
       const scheduledChoice = document.querySelector('input[type="checkbox"]');
       if (liveOnly) {
@@ -780,7 +798,13 @@ it("renders interactive remember controls on every RememberOffer kind (including
     }
 
     // One-time cards MUST render ZERO remember checkboxes, radios, or secondary always buttons!
-    for (const { label, part, reason } of oneTimeCases) {
+    for (const { label, part: fixture, reason } of oneTimeCases) {
+      const part = { ...fixture };
+      if (reason === "browser-model-switch") {
+        const runtime = translator(locale);
+        part.title = runtime("plugin.browser.modelSwitch.title");
+        part.body = runtime("plugin.browser.modelSwitch.body", { provider: part.account });
+      }
       assert.ok(Object.hasOwn(ONE_TIME_ONLY_REASONS, reason));
       assert.equal(part.oneTimeReason, reason);
       const conn = state.connections.find((c) => c.app === part.app);
@@ -788,7 +812,14 @@ it("renders interactive remember controls on every RememberOffer kind (including
       assert.equal(pres.hasRememberOption, false, `${locale} ${label}: one-time card must have hasRememberOption:false`);
       await renderAndSettle(el("div", { key: `ot-${locale}-${part.id}` }, el(ApprovalCard, { part, chatId: "matrix-ui" })));
       const once = dict["parts.oneTime." + reason];
-      const checkImage = () => {
+      const checkCard = () => {
+        if (reason === "browser-model-switch") {
+          assert.match(part.title, /Gemini Helium/);
+          assert.ok(part.body.includes(part.account) && document.body.textContent.includes(part.body));
+          assert.ok(!document.body.textContent.includes(dict["disclosure.manageModelPermissions"]));
+          assert.deepEqual([...document.querySelectorAll("button")].map(b => b.textContent).sort(),
+            [dict["browser.modelSwitch.switch"], dict["browser.modelSwitch.keep"]].sort());
+        }
         if (reason !== "online-ocr") return;
         const [preview] = part.previews;
         const img = document.querySelector('img[src^="data:image/jpeg"]');
@@ -798,52 +829,37 @@ it("renders interactive remember controls on every RememberOffer kind (including
         assert.ok(!document.body.textContent.includes(dict["disclosure.manageModelPermissions"]));
         assert.equal(document.querySelectorAll("button").length, 2, "OCR has no exclusion or reusable consent controls");
       };
-      checkImage();
+      checkCard();
       assert.ok(once && document.body.textContent.includes(once), label + " must explain why access cannot be saved");
       assert.equal(document.querySelector('input[type="checkbox"]'), null, `${locale} ${label}: unexpected checkbox`);
       assert.equal(document.querySelector('[role="radio"]'), null, `${locale} ${label}: unexpected radio`);
       await renderAndSettle(el(VoiceApprovalCard, { approval: part, prompt: approvalPrompt(part, tFn, locale), busy: false, onDecide: () => {},
         onTogglePreview: () => assert.fail("Cannot exclude the image under review") }));
-      checkImage();
+      checkCard();
       assert.ok(document.body.textContent.includes(once));
       assert.equal(document.querySelector('input[type="checkbox"],[role="radio"]'), null);
       assert.equal(document.querySelectorAll("button").length, 2, "Only Yes and No are allowed");
+      if (reason === "browser-model-switch") {
+        const prompt = approvalPrompt(part, tFn, locale);
+        assert.equal(prompt.question, tFn("voice.approval.browserModelSwitch", { provider: part.account }));
+        assert.match(prompt.speech, /Gemini Helium/);
+        assert.match(prompt.speech, /OpenRouter/);
+        assert.doesNotMatch(approvalPrompt({ ...part, account: "private account" }, tFn, locale).speech, /private account/);
+        assert.equal(spokenDecision(dict["common.yes"], prompt), "approve");
+        assert.equal(spokenDecision(dict["voice.approval.switchWord"], prompt), "approve");
+        assert.equal(spokenDecision(dict["common.no"], prompt), "deny");
+        assert.equal(spokenDecision(dict["parts.approval.sendYes"], prompt), undefined);
+        await renderAndSettle(el(ApprovalCard, { part: { ...part, status: "approved", savedConsent: false }, chatId: "matrix-ui" }));
+        assert.equal(document.body.textContent, dict["browser.modelSwitch.switched"] + " · OpenRouter");
+        for (const status of ["denied", "expired"]) {
+          await renderAndSettle(el(ApprovalCard, { part: { ...part, status }, chatId: "matrix-ui" }));
+          assert.equal(document.body.textContent, dict["browser.modelSwitch.kept"]);
+        }
+      }
       await renderScheduledStop(part, false);
       assert.ok(document.body.textContent.includes(once));
       assert.equal(document.querySelector('input[type="checkbox"],[role="radio"]'), null);
       assert.ok(!document.body.textContent.includes(dict["parts.permission.rememberOnRun"]));
-    }
-
-    const { preview, cancelPreview } = uberFixture();
-    for (const kind of ["write", "delete"]) {
-      const book = kind === "write";
-      const { id, account, fields, details } = rideReview(locale, book ? preview : cancelPreview, "Fixture rider", "uber-" + kind, 100);
-      const part = {
-        type: "approval", id, app: "uber", kind, account, details, verifyDisplayedRequest: true,
-        title: book ? "Book an Uber?" : "Cancel an Uber?",
-        fields: [...fields, { label: "Disclosure", value: "Additional privacy warning" }],
-        canAlways: false, oneTimeReason: "ungrantable-action", status: "pending",
-      };
-      const pres = resolveApprovalPresentation(part, undefined, tFn);
-      assert.equal(pres.hasRememberOption, false);
-      assert.equal(pres.yesLabel, dict[book ? "parts.approval.uberBook" : "parts.approval.uberCancel"]);
-      assert.equal(pres.noLabel, dict[book ? "common.no" : "parts.approval.uberKeep"]);
-      const render = (props) => renderAndSettle(el("div", { key: locale + id, "data-decision-view": id },
-        el(ApprovalCard, { part: props, chatId: "matrix-ui" })));
-      await render(part);
-      assert.equal(document.querySelector('input[type="checkbox"],[role="radio"],pre'), null);
-      assert.ok(document.body.textContent.includes(account));
-      for (const field of part.fields) assert.ok(document.body.textContent.includes(field.value));
-      const approve = [...document.querySelectorAll("button")].find(b => b.textContent === pres.yesLabel);
-      assert.deepEqual(await clickDecision(approve, part, locale + id), {
-        partId: id, decision: "approve", via: "click", displayedHash: createHash("sha256").update(details).digest("hex"),
-      });
-
-      // A mismatched summary must never hide the raw payload that gets hashed.
-      for (const mismatch of [{ fields: fields.slice(1) }, { kind: book ? "delete" : "write" }, { account: "Different rider" }, { details: "{" }]) {
-        await render({ ...part, ...mismatch });
-        assert.equal(document.querySelector("pre")?.textContent, mismatch.details ?? details);
-      }
     }
   }
 });

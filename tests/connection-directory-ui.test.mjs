@@ -37,7 +37,6 @@ async function setup(t) {
   });
   const visible = (name) => [...document.querySelectorAll("h3")].some((heading) => heading.textContent === name);
   const plugins = [
-    { id: "signal", kind: "plugin", name: "Signal", state: "available" },
     { id: "telegram", kind: "plugin", name: "Telegram", state: "available" },
   ];
   return { window, api, useApp, plugins, render, click, change, visible, byText };
@@ -100,7 +99,7 @@ test("Connections filters local apps, account labels, messaging and saved apps w
     assert.ok(visible("Gmail"));
     await category("messages");
     assert.ok(visible("Microsoft Teams") && visible("Slack") && !visible("Zoom"));
-    assert.ok(visible("Telegram") && visible("Signal"));
+    assert.ok(visible("Telegram"));
     await click(byText(copy["skills.clearFilters"]));
     await change(input, "Design Studio");
     assert.ok(document.body.textContent.includes("Figma") && !visible("Zoom"));
@@ -146,13 +145,10 @@ test("Mac Calendar has a separate direct card and CalDAV never probes the Mac ca
   assert.equal(hosted.mock.callCount(), 0);
 });
 
-test("Messenger rows load only after installation and refresh account labels after Signal and Telegram pairing", async (t) => {
+test("Telegram status loads only after installation and the account label refreshes after pairing", async (t) => {
   const { useApp, plugins, render, click, change, visible, byText } = await setup(t);
-  await import("../plugins/signal/client.tsx");
   await import("../plugins/telegram/client.tsx");
-  let signal = { connected: false, accounts: [] };
   let telegram = { reads: false };
-  const listed = [{ id: "signal_fixture_1", label: "Studio" }, { id: "signal_fixture_2", label: "Home" }];
   const calls = [];
   const username = "unswitch_example_bot";
   let failStatus = false;
@@ -162,12 +158,6 @@ test("Messenger rows load only after installation and refresh account labels aft
     if (path.endsWith("/model-context")) return Response.json({});
     calls.push([path, method, body && JSON.parse(body)]);
     if (path.endsWith("/install")) return Response.json({ ...plugins.find((p) => path.includes(p.id)), state: "ready" });
-    if (path.endsWith("/signal/status")) return Response.json(signal);
-    if (path.endsWith("/signal/discover")) return Response.json({ accounts: listed });
-    if (path.endsWith("/signal/connection")) {
-      signal = { connected: true, accounts: listed.filter((a) => a.id === JSON.parse(body).accountId) };
-      return Response.json(signal);
-    }
     if (path.endsWith("/telegram/status")) return Response.json(telegram, { status: failStatus ? 503 : 200 });
     if (path.endsWith("/telegram/start")) return Response.json({ username, start: "a".repeat(32), attempt: "pair_fixture" });
     if (path.endsWith("/telegram/pair")) {
@@ -184,20 +174,8 @@ test("Messenger rows load only after installation and refresh account labels aft
   });
   const close = () => click(document.querySelector('[role=dialog] button[aria-label="Close"]'));
   assert.deepEqual(calls, []);
-  await click(byText("Add Signal"));
-  assert.deepEqual(calls[0].slice(0, 2), ["/api/plugins/signal/install", "POST"]);
-  assert.ok(!calls.some(([path]) => path.includes("telegram")));
-  const existing = document.querySelector("[role=dialog] details");
-  assert.equal(existing.open, false);
-  await click(existing.querySelector("summary"));
-  assert.equal(existing.open, true);
-  await click(byText(en["signal.discover"]));
-  await change(document.querySelector("[role=dialog] select"), listed[1].id);
-  await click(byText(en["connections.connect"]));
-  await close();
-  assert.ok(document.body.textContent.includes("Home"));
-  assert.ok(!document.body.textContent.includes("Studio"));
   await click(byText("Add Telegram"));
+  assert.deepEqual(calls[0].slice(0, 2), ["/api/plugins/telegram/install", "POST"]);
   await change(document.querySelector('input[type="password"]'), "synthetic-token");
   await click(byText(en["telegram.link"]));
   assert.ok(!document.body.textContent.includes("synthetic-token"));
@@ -206,7 +184,7 @@ test("Messenger rows load only after installation and refresh account labels aft
   await close();
   const input = document.querySelector('input[type="search"]');
   await change(input, "@" + username);
-  assert.ok(visible("Telegram") && !visible("Signal"));
+  assert.ok(visible("Telegram"));
   assert.ok(document.body.textContent.includes(en["connections.state.needsAttention"]));
   await change(input, "");
   failStatus = true;
@@ -221,45 +199,42 @@ test("Messenger rows load only after installation and refresh account labels aft
 
 test("messaging read permissions are scoped to the linked account and chat grants can be revoked", async t => {
   const { useApp, plugins, render, click, byText } = await setup(t);
-  await import("../plugins/signal/client.tsx");
   await import("../plugins/telegram/client.tsx");
   const { consentControlId } = await import("../src/features/connections/consentControls.ts");
   const ready = plugins.map(plugin => ({ ...plugin, state: "ready" }));
   const changes = [];
-  let statuses, grants, barrier;
+  let status, grants, barrier;
   t.mock.method(globalThis, "fetch", async (path, { method, body }) => {
     if (path.endsWith("/health/permissions")) return Response.json({ garmin: [], oura: [] });
     if (path.endsWith("/model-context")) return Response.json({});
     if (path.endsWith("/chat-reads")) {
       if (method === "GET") return Response.json({ connectorReads: grants, desktopReads: [] });
       changes.push([path, method, JSON.parse(body)]);
-      grants = grants.filter(row => row.grantKey !== JSON.parse(body).grantKey);
+      const { chatId, grantKey } = JSON.parse(body);
+      grants = grants.filter(row => row.chatId !== chatId || row.grantKey !== grantKey);
       return Response.json({ ok: true });
     }
-    const [, id, action] = path.match(/^\/api\/plugins\/(signal|telegram)\/(status|connection|permissions)$/) ?? [];
-    if (!id) return Response.json({}, { status: 404 });
+    const [, action] = path.match(/^\/api\/plugins\/telegram\/(status|connection|permissions)$/) ?? [];
+    if (!action) return Response.json({}, { status: 404 });
     if (action !== "status") {
       const patch = JSON.parse(body);
       changes.push([path, method, patch]);
       if (barrier) await barrier.promise;
-      if (action === "permissions" && patch.readVersion !== statuses[id].readVersion) return Response.json({}, { status: 409 });
-      Object.assign(statuses[id], patch);
-      if (patch.reads === true) statuses[id].readVersion = "telegram_v1";
+      if (action === "permissions" && patch.readVersion !== status.readVersion) return Response.json({}, { status: 409 });
+      Object.assign(status, patch);
+      if (patch.reads === true) status.readVersion = "telegram_v1";
       if (patch.reads === false) {
-        statuses[id].readPolicy = "each";
-        delete statuses[id].readVersion;
-        grants = grants.filter(row => row.app !== id);
+        status.readPolicy = "each";
+        delete status.readVersion;
+        grants = grants.filter(row => row.app !== "telegram");
       }
     }
-    return Response.json(statuses[id]);
+    return Response.json(status);
   });
   const dialog = () => document.querySelector("[role=dialog]");
   const radio = policy => dialog().querySelector('[role="radio"][value="' + policy + '"]');
   for (const [locale, copy] of [["en", en], ["pt-BR", ptBR], ["bg", bg]]) {
-    statuses = {
-      signal: { connected: true, accounts: [{ id: "signal_fixture", label: "Studio" }], readPolicy: "each", readVersion: "signal_v1" },
-      telegram: { account: { username: "unswitch_fixture_bot", owner: 1234 }, reads: false, readPolicy: "each" },
-    };
+    status = { account: { username: "unswitch_fixture_bot", owner: 1234 }, reads: false, readPolicy: "each" };
     grants = [];
     await act(async () => {
       useApp.getState().set({
@@ -268,66 +243,61 @@ test("messaging read permissions are scoped to the linked account and chat grant
       });
       render(locale);
     });
-    for (const { id, name } of ready) {
-      const label = copy["connections.detailsAria"].replace("{name}", name);
-      await click(document.querySelector('button[aria-label="' + label + '"]'));
-      const group = dialog().querySelector('[role="radiogroup"]');
-      assert.equal(group.closest("[data-consent-control]").dataset.consentControl, consentControlId("plugin-read-auto"));
-      assert.equal(group.getAttribute("aria-label"), copy["messaging.reads"].replace("{name}", name));
-      assert.deepEqual([...group.querySelectorAll("[role=radio]")].map(item => item.value), ["each", "chat", "allow"]);
-      assert.equal(radio("each").getAttribute("aria-checked"), "true");
-      if (id === "telegram") {
-        assert.ok(radio("allow").disabled);
-        assert.ok(dialog().textContent.includes(copy["telegram.collectFirst"]));
-        await click(dialog().querySelector("[role=switch]"));
-        assert.deepEqual(changes.at(-1), ["/api/plugins/telegram/connection", "PATCH", { reads: true }]);
-      }
-      const path = "/api/plugins/" + id + "/permissions";
-      barrier = Promise.withResolvers();
-      await click(radio("allow"));
-      assert.ok(radio("chat").disabled);
-      assert.deepEqual(changes.at(-1), [path, "PATCH", { readPolicy: "allow", readVersion: id + "_v1" }]);
-      await act(async () => barrier.resolve());
-      barrier = null;
-      assert.equal(radio("allow").getAttribute("aria-checked"), "true");
-      // A different device relinked this account. Reject the old form and reload, never retry a grant.
-      statuses[id] = { ...statuses[id], readPolicy: "each", readVersion: id + "_v2" };
-      await click(radio("chat"));
-      assert.deepEqual(changes.at(-1), [path, "PATCH", { readPolicy: "chat", readVersion: id + "_v1" }]);
-      assert.equal(radio("each").getAttribute("aria-checked"), "true");
-      assert.ok(dialog().textContent.includes(copy["common.actionFailed"]));
-      await click(radio("allow"));
-      assert.deepEqual(changes.at(-1), [path, "PATCH", { readPolicy: "allow", readVersion: id + "_v2" }]);
-      await click(radio("each"));
-      assert.deepEqual(changes.at(-1), [path, "PATCH", { readPolicy: "each", readVersion: id + "_v2" }]);
-      assert.equal(radio("each").getAttribute("aria-checked"), "true");
-      await click(radio("chat"));
-      assert.deepEqual(changes.at(-1), [path, "PATCH", { readPolicy: "chat", readVersion: id + "_v2" }]);
-      assert.equal(radio("chat").getAttribute("aria-checked"), "true");
-      await click(dialog().querySelector('button[aria-label="' + copy["common.close"] + '"]'));
-    }
-    grants = ready.map(({ id, name }) => ({
-      app: id, appName: name, chatId: "chat_" + id,
-      chatTitle: "Review " + id, grantKey: "plugin-read:" + id + ":fixture",
+    const label = copy["connections.detailsAria"].replace("{name}", "Telegram");
+    await click(document.querySelector('button[aria-label="' + label + '"]'));
+    const group = dialog().querySelector('[role="radiogroup"]');
+    assert.equal(group.closest("[data-consent-control]").dataset.consentControl, consentControlId("plugin-read-auto"));
+    assert.equal(group.getAttribute("aria-label"), copy["messaging.reads"].replace("{name}", "Telegram"));
+    assert.deepEqual([...group.querySelectorAll("[role=radio]")].map(item => item.value), ["each", "chat", "allow"]);
+    assert.equal(radio("each").getAttribute("aria-checked"), "true");
+    assert.ok(radio("allow").disabled);
+    assert.ok(dialog().textContent.includes(copy["telegram.collectFirst"]));
+    await click(dialog().querySelector("[role=switch]"));
+    assert.deepEqual(changes.at(-1), ["/api/plugins/telegram/connection", "PATCH", { reads: true }]);
+    const path = "/api/plugins/telegram/permissions";
+    barrier = Promise.withResolvers();
+    await click(radio("allow"));
+    assert.ok(radio("chat").disabled);
+    assert.deepEqual(changes.at(-1), [path, "PATCH", { readPolicy: "allow", readVersion: "telegram_v1" }]);
+    await act(async () => barrier.resolve());
+    barrier = null;
+    assert.equal(radio("allow").getAttribute("aria-checked"), "true");
+    // A different device relinked this account. Reject the old form and reload, never retry a grant.
+    status = { ...status, readPolicy: "each", readVersion: "telegram_v2" };
+    await click(radio("chat"));
+    assert.deepEqual(changes.at(-1), [path, "PATCH", { readPolicy: "chat", readVersion: "telegram_v1" }]);
+    assert.equal(radio("each").getAttribute("aria-checked"), "true");
+    assert.ok(dialog().textContent.includes(copy["common.actionFailed"]));
+    await click(radio("allow"));
+    assert.deepEqual(changes.at(-1), [path, "PATCH", { readPolicy: "allow", readVersion: "telegram_v2" }]);
+    await click(radio("each"));
+    assert.deepEqual(changes.at(-1), [path, "PATCH", { readPolicy: "each", readVersion: "telegram_v2" }]);
+    assert.equal(radio("each").getAttribute("aria-checked"), "true");
+    await click(radio("chat"));
+    assert.deepEqual(changes.at(-1), [path, "PATCH", { readPolicy: "chat", readVersion: "telegram_v2" }]);
+    assert.equal(radio("chat").getAttribute("aria-checked"), "true");
+    await click(dialog().querySelector('button[aria-label="' + copy["common.close"] + '"]'));
+    grants = ["first", "second"].map(id => ({
+      app: "telegram", appName: "Telegram", chatId: "chat_" + id,
+      chatTitle: "Review " + id, grantKey: "plugin-read:telegram:fixture",
     }));
     await act(async () => useApp.getState().set({ plugins: [...ready] }));
-    assert.ok(document.body.textContent.includes("Signal · Review signal"));
-    assert.ok(document.body.textContent.includes("Review telegram"));
+    assert.ok(document.body.textContent.includes("Telegram · Review first"));
+    assert.ok(document.body.textContent.includes("Review second"));
     await click(byText(copy["connections.revokeHealth"]));
     assert.deepEqual(changes.at(-1), ["/api/connections/chat-reads", "DELETE", {
-      kind: "connector", chatId: "chat_signal", grantKey: "plugin-read:signal:fixture",
+      kind: "connector", chatId: "chat_first", grantKey: "plugin-read:telegram:fixture",
     }]);
-    assert.ok(!document.body.textContent.includes("Review signal"));
-    assert.ok(document.body.textContent.includes("Review telegram"));
-    const label = copy["connections.detailsAria"].replace("{name}", "Telegram");
+    assert.ok(!document.body.textContent.includes("Review first"));
+    assert.ok(document.body.textContent.includes("Review second"));
     await click(document.querySelector('button[aria-label="' + label + '"]'));
     await click(dialog().querySelector("[role=switch]"));
     assert.ok(radio("allow").disabled);
     assert.equal(radio("each").getAttribute("aria-checked"), "true");
-    assert.equal(statuses.signal.readPolicy, "chat");
+    assert.equal(status.readPolicy, "each");
     await click(dialog().querySelector('button[aria-label="' + copy["common.close"] + '"]'));
     await act(async () => useApp.getState().set({ settings: { ...useApp.getState().settings } }));
-    assert.ok(!document.body.textContent.includes("Review telegram"));
+    assert.ok(!document.body.textContent.includes("Review second"));
   }
 });
 
@@ -369,70 +339,14 @@ test("connected apps use the same read choices and preserve the existing account
   }
 });
 
-test("Signal installs on request, shows the pairing code, then stops polling and refreshes the linked account", async t => {
-  const { window, useApp, plugins, render, click, byText } = await setup(t);
-  await import("../plugins/signal/client.tsx");
-  const open = t.mock.method(window, "open", () => null);
-  const account = { id: "signal_fixture_1", label: "Signal Studio" };
-  const disconnected = { connected: false, accounts: [] };
-  let status = disconnected;
-  const requests = [];
-  t.mock.method(globalThis, "fetch", async (path, { method }) => {
-    if (path.endsWith("/chat-reads")) return Response.json({ connectorReads: [], desktopReads: [] });
-    if (path.endsWith("/health/permissions")) return Response.json({ garmin: [], oura: [] });
-    if (path.endsWith("/model-context")) return Response.json({});
-    if (path === "/api/plugins/signal/status") return Response.json(status);
-    if (path === "/api/plugins/signal/setup") {
-      requests.push(method);
-      if (method === "POST") status = { ...disconnected, setup: { phase: "installing", percent: 47 } };
-      return Response.json(status);
-    }
-    return Response.json({}, { status: 404 });
-  });
-  await act(async () => {
-    useApp.getState().set({
-      settings: defaultSettings(), plugins: [{ ...plugins[0], state: "ready" }],
-      connections: [], otherApps: [], runtime: { composioConnected: false },
-    });
-    render("en");
-  });
-  await click(document.querySelector('button[aria-label="Signal details"]'));
-  const dialog = document.querySelector("[role=dialog]");
-  assert.deepEqual(requests, []);
-  assert.equal(dialog.querySelector("a"), null);
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const poll = () => act(async () => t.mock.timers.tick(1_000));
-  await click(byText(en["signal.install"]));
-  assert.deepEqual(requests, ["POST"]);
-  assert.equal(dialog.querySelector("progress").value, 47);
-  const uri = "sgnl://linkdevice?uuid=fixture&pub_key=" + "M".repeat(64);
-  status = { ...disconnected, setup: { phase: "pairing", uri } };
-  await poll();
-  const qr = dialog.querySelector('svg[role="img"]');
-  assert.equal(qr.getAttribute("aria-label"), en["signal.qr"]);
-  assert.ok(qr.querySelector("path").getAttribute("d"));
-  assert.ok(!dialog.innerHTML.includes(uri));
-  status = { connected: true, managed: true, installed: true, accounts: [account] };
-  await poll();
-  assert.equal(dialog.querySelector('svg[role="img"]'), null);
-  assert.ok(dialog.textContent.includes(account.label));
-  assert.ok(byText(en["connections.disconnect"]));
-  await poll();
-  assert.deepEqual(requests, ["POST", "GET", "GET"]);
-  t.mock.timers.reset();
-  await click(dialog.querySelector('button[aria-label="Close"]'));
-  assert.ok(document.body.textContent.includes(account.label));
-  assert.equal(open.mock.callCount(), 0);
-});
-
-test("a delayed Signal install cannot take over a Google Meet dialog and each app opens its own Composio sign-in", async t => {
+test("a delayed Telegram install cannot take over a Google Meet dialog and each app opens its own Composio sign-in", async t => {
   const { Hono } = await import("hono");
   const { startTestBroker } = await import("./helpers/broker-harness.ts");
   const { connectionRoutes } = await import("../server/routes/connections.ts");
   const { syncComposioStatusFromBroker } = await import("../server/connectors/composio/oauth.ts");
   const { LOCAL_USER, resetUser, user } = await import("../server/store/db.ts");
   const { window, useApp, plugins, render, click, byText, change } = await setup(t);
-  await import("../plugins/signal/client.tsx");
+  await import("../plugins/telegram/client.tsx");
   resetUser(LOCAL_USER);
   const broker = startTestBroker();
   t.after(() => broker.close());
@@ -443,11 +357,11 @@ test("a delayed Signal install cannot take over a Google Meet dialog and each ap
   });
   await syncComposioStatusFromBroker();
   const connections = structuredClone(user(LOCAL_USER).connections);
-  const signal = { ...plugins[0], state: "ready" };
+  const telegram = { ...plugins[0], state: "ready" };
   const install = Promise.withResolvers();
   const app = new Hono().route("/api", connectionRoutes);
-  app.post("/api/plugins/signal/install", async c => { await install.promise; return c.json(signal); });
-  app.get("/api/plugins/signal/status", c => c.json({ connected: false, accounts: [] }));
+  app.post("/api/plugins/telegram/install", async c => { await install.promise; return c.json(telegram); });
+  app.get("/api/plugins/telegram/status", c => c.json({ reads: false, readPolicy: "each" }));
   const requests = [];
   t.mock.method(globalThis, "fetch", async (path, options) => {
     if (path.endsWith("/connect")) requests.push(path);
@@ -506,16 +420,16 @@ test("a delayed Signal install cannot take over a Google Meet dialog and each ap
   const close = () => click(dialog().querySelector('button[aria-label="Close"]'));
   const button = (element, label) => [...element.querySelectorAll("button")].find(b => b.textContent.trim() === label);
   const search = document.querySelector('input[type="search"]');
-  await click(byText("Add Signal"));
+  await click(byText("Add Telegram"));
   assert.ok(dialog().textContent.includes(en["common.loading"]));
   await close();
   for (const [i, [id, toolkit, expected]] of cases.entries()) {
     const { name, vendor } = connections.find(c => c.app === id);
     if (i) {
       await change(search, "");
-      await click(document.querySelector('button[aria-label="Signal details"]'));
-      assert.equal(dialog().querySelector("h2").textContent, "Signal");
-      assert.equal(dialog().querySelector('a[href*="github.com"]'), null);
+      await click(document.querySelector('button[aria-label="Telegram details"]'));
+      assert.equal(dialog().querySelector("h2").textContent, "Telegram");
+      assert.equal(dialog().querySelector("a")?.href, "https://t.me/BotFather");
       assert.equal(open.mock.callCount(), i);
       await close();
     }
@@ -623,7 +537,7 @@ test("Calendar and Meet leave browser tabs alone on discovery, error, dismissal 
 
 test("Composio account and app sign-in never navigate to unrelated links, even with popups blocked", async t => {
   const { window, useApp, render, click } = await setup(t);
-  const unrelated = "https://github.com/example/signal-cli";
+  const unrelated = "https://unrelated.example.test/sign-in";
   const accountUrl = "https://connect.composio.dev/authorize?state=fixture";
   const googleUrl = "https://connect.composio.dev/link/meet_fixture";
   let providerStart = Promise.withResolvers();

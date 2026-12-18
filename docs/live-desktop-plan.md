@@ -202,7 +202,7 @@ Each phase ships on its own and leaves the product in a releasable state.
 | --- | --- | --- |
 | `gemini-3.5-flash-lite` | $0.30 / $2.50 | Supports computer use. Google warns that minimal thinking can end multi-step tool tasks early. [4][5] |
 | `gpt-6.1-terra` | $1.00 / $5.00 | Supports computer use. Takes text and images, not audio or video. [6][7] |
-| `gemini-4-hydrogen` | $1.50 / $7.50 | Current Google recommendation in Unswitch. [5] |
+| `gemini-helium` | $1.50 / $7.50 | Current Google recommendation in Unswitch. [5] |
 
 **Done when** the recommended model beats the baseline on total time without a lower success rate.
 
@@ -214,7 +214,7 @@ Before expanding the experiment, check these conditions.
 - Measurements show that waiting for screenshots or transcription is still the main delay.
 - One frame per second is enough for the tasks that matter.
 
-**Known limits of `gemini-4-live`**
+**Known limits of the earlier streaming model, `gemini-4-live`**
 
 - Video is limited to 1 frame per second. [8]
 - Audio and video sessions last 2 minutes without context compression. A connection lasts about 10 minutes and must then be resumed. [9]
@@ -227,8 +227,8 @@ Before expanding the experiment, check these conditions.
 
 - The broker owns the connection, the key and the single allowed host. Only the broker opens the Live WebSocket.
 - Require host confirmation in Settings, Full control, and a separate signed start in a local browser tab on the Mac. Verify the native sharing indicator before connecting and keep it visible outside the browser. Stop on indicator loss, tab disconnect or expiry of the ten-second owner lease.
-- Use Gemini 4 Live with minimal reasoning. Explain that Google receives microphone audio, selected window images, titles, off-screen and visible text, field values and desktop tool results. Selecting a browser can expose multiple tabs.
-- Offer optional task delegation to Gemini 4 Hydrogen with low reasoning. It receives a model-generated task, an optional screenshot, tool descriptions and authorized results. Keep earlier history, memories, schedules and desktop control out of delegation. Require independent session permission to share eligible answers with Gemini Live. Both options default to off.
+- Use Gemini Live 1 with low reasoning. Explain that Google receives microphone audio, selected window images, titles, off-screen and visible text, field values and desktop tool results. Selecting a browser can expose multiple tabs.
+- Offer optional task delegation to Gemini Helium with low reasoning. It receives a model-generated task, an optional screenshot, tool descriptions and authorized results. Keep earlier history, memories, schedules and desktop control out of delegation. Require independent session permission to share eligible answers with Gemini Live. Both options default to off.
 - Scan for password fields before and after each capture. Drop the frame if the window, title, secure fields or secure-input state changed. Do not reuse the observer's buffered frames.
 - Capture the selected window directly. Drop blocked, terminal, Unswitch and unverified targets, including when the active tab changes.
 - Bind each start to selected apps or individual windows and the current Google credential. End Live when the credential changes. Stop renewing the tab lease until a control request is acknowledged.

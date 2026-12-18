@@ -25,7 +25,7 @@ import {
 } from "../desktop/guardrails.ts";
 import { sameWindowDocument } from "../desktop/window-title.ts";
 import { agentDesktopKey, ALLOWED_POINTER_MODIFIERS, type DesktopCommand, type NormalizedPoint, type PointerModifier } from "./desktop-command.ts";
-import { evaluateDesktopCommit, identifiedLiveControl, type CommitElementInspection } from "./desktop-commit-gate.ts";
+import { evaluateDesktopCommit, identifiedLiveControl, unverifiedLiveClick, type CommitElementInspection } from "./desktop-commit-gate.ts";
 import { toScreenXY } from "./desktop-inventory.ts";
 import { isDesktopScope } from "./desktop-state.ts";
 import type { DesktopInputHelperClient, VerifyWindowResult } from "./desktop-input-helper.ts";
@@ -97,6 +97,7 @@ export type DesktopBatchStopReason =
   | "voice_hold"
   | "secure_input"
   | "commit_action"
+  | "control_unverified"
   | "target_blocked"
   | "window_closed"
   | "aborted"
@@ -491,6 +492,8 @@ export async function executeDesktopBatch(deps: ExecuteDesktopBatchDeps): Promis
       },
     };
   };
+  const blockedLiveCommit = (index: number) =>
+    finish("commit_action", index, `Live blocked action #${index + 1}. Leave this step to the user. Do not retry.`);
 
   for (let i = 0; i < req.actions.length; i++) {
     const action = req.actions[i]!;
@@ -643,30 +646,35 @@ export async function executeDesktopBatch(deps: ExecuteDesktopBatchDeps): Promis
           );
         }
       }
-      const decision = evaluateDesktopCommit({
-        cmd,
-        target: initialTarget,
-        hostPlatform,
-        inspection,
-        screenPoint,
-      });
+      const input = { cmd, target: initialTarget, hostPlatform, inspection, screenPoint };
+      const decision = evaluateDesktopCommit(input);
       if (decision.outcome === "refuse") {
         return finish("target_blocked", i, decision.reason);
       }
       if (decision.outcome === "confirm") {
+        if (deps.live) {
+          if (decision.reasonCode === "inspection_failed" || decision.reasonCode === "coordinate_uninspected") {
+            return finish("target_blocked", i, "Batch stopped because the click target could not be inspected.");
+          }
+          return blockedLiveCommit(i);
+        }
         const appKey = (liveBundle || normalizeAppName(liveApp)).trim().toLowerCase();
-        if (deps.live || !deps.fullControl || !deps.hasSessionCommitGrant(appKey)) {
+        if (!deps.fullControl || !deps.hasSessionCommitGrant(appKey)) {
           const labelHint = decision.targetLabel ? ` ("${cleanText(decision.targetLabel, 50)}")` : "";
           return finish(
             "commit_action",
             i,
-            `Batch stopped before action #${i + 1}${labelHint}. It cannot run in a batch. Check the window, then run it individually with desktop_click or desktop_press.`,
+            `Batch stopped before action #${i + 1}${labelHint}. This action needs separate review.`,
           );
         }
       }
       if (deps.live && screenPoint) {
-        if (!inspection?.ok || !identifiedLiveControl(inspection) || inspection.pid !== live.pid || !sameTitle(live, inspection.windowTitle)) {
+        if (!inspection?.ok || inspection.pid !== live.pid || !sameTitle(live, inspection.windowTitle)) {
           return finish("target_blocked", i, "Batch stopped because the click target could not be verified.");
+        }
+        if (!identifiedLiveControl(inspection)) {
+          if (!unverifiedLiveClick(input, decision)) return blockedLiveCommit(i);
+          return finish("control_unverified", i, `Live could not identify the control for action #${i + 1}. This click was not sent.`);
         }
         if (!matchesLiveWindow(await verifyLive())) {
           return finish("focus_changed", i, "Batch stopped because the window changed during click inspection.");
@@ -681,9 +689,7 @@ export async function executeDesktopBatch(deps: ExecuteDesktopBatchDeps): Promis
         if (matchBlockedMenuPhrase(cleanText(insp.label ?? "", Infinity), insp.role)) {
           return finish("target_blocked", i, "Batch stopped because the drag target is blocked for safety.");
         }
-        if (matchDestructivePhrase(cleanText(insp.label ?? "", Infinity))) {
-          return finish("commit_action", i, `Batch stopped before action #${i + 1}. It cannot run in a batch. Run it individually.`);
-        }
+        if (matchDestructivePhrase(cleanText(insp.label ?? "", Infinity))) return blockedLiveCommit(i);
       }
       if (!matchesLiveWindow(await verifyLive())) {
         return finish("focus_changed", i, "Batch stopped because the window changed during drag inspection.");

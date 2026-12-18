@@ -8,9 +8,7 @@ export function isConnectorRequest(method: string, params: Record<string, unknow
     case "composio.readAttachment": case "composio.callTool": case "composio.transferBegin": case "composio.transferStep": case "direct.mailOp": return true;
     case "direct.macCalendarOp": case "direct.discoverCalDav": case "direct.caldavOp": return true;
     case "telegram.poll": case "telegram.reply": return true;
-    case "uber.call":
     case "openbudget.callTool": return true;
-    case "http.signalRead": return true;
     case "mcpHttp.op": return params.action === "callTool";
     case "http.garmin": return params.action !== "status" && params.action !== "disconnect";
     case "http.oura": return !["status", "disconnect", "clearCredentials", "reset", "saveToken", "test", "startOAuth", "checkState", "completeOAuth"].includes(String(params.action));

@@ -21,9 +21,7 @@ import { browserLoginList } from "./browser-logins.ts";
 import { BrowserSessions } from "./browser-sessions.ts";
 import { CLAUDE_SESSION_UUID_RE } from "./claude-invocation.ts";
 import { BrokerComposio } from "./composio.ts";
-import { SignalDevice } from "./signal-device.ts";
 import { BrokerTelegram } from "./telegram.ts";
-import { BrokerUber } from "./uber.ts";
 import { BrokerOpenBudget } from "./openbudget.ts";
 import { isConnectorRequest, PreparedConnectorRequests } from "./connector-requests.ts";
 import { DesktopAuthority } from "./desktop-authority.ts";
@@ -119,9 +117,7 @@ export class BrokerServer {
   readonly dataDir: string;
   private readonly direct: DirectAccounts;
   private readonly composio: BrokerComposio;
-  private readonly signalDevice: SignalDevice;
   private readonly telegram: BrokerTelegram;
-  private readonly uber: BrokerUber;
   private readonly openBudget: BrokerOpenBudget;
   private readonly proxies: ProviderProxies;
   private readonly vault: EncryptedVaultStore;
@@ -351,9 +347,7 @@ export class BrokerServer {
       fixtureFetch,
     );
     this.composio = new BrokerComposio(this.vault, this.dataDir, process.env.NODE_ENV === "test" ? wrapFetch(opts.attachmentFetch) : undefined);
-    this.signalDevice = new SignalDevice(this.dataDir, this.vault);
     this.telegram = new BrokerTelegram(this.vault, this.dataDir, fixtureFetch);
-    this.uber = new BrokerUber(this.vault, this.dataDir);
     this.openBudget = new BrokerOpenBudget(this.vault, this.dataDir);
     this.sessions = new BrowserSessions(
       this.vault, opts.launcherSecret, undefined,
@@ -378,14 +372,12 @@ export class BrokerServer {
     this.piModels = createPiModels(this.vault);
     this.webPolicy = new BrokerWebPolicyOwner(this.dataDir, this.vault, this.direct, this.reviewer, () => {
       this.signedActions.resetAll();
-      this.uber.close();
       this.connectorRequests = new WeakMap();
       void this.browserAuthority?.stopAll();
     });
     this.browserAuthority = new BrowserAuthority(this.dataDir, this.webPolicy, this.vault, opts.browserHooks);
     this.signedActions = new BrokerSignedActionGate({
       liveOwnerTimeoutMs: opts.geminiLiveTiming?.ownerTimeoutMs,
-      uber: this.uber,
       browser: this.browserAuthority,
       vault: this.vault,
       sessions: this.sessions,
@@ -486,8 +478,7 @@ export class BrokerServer {
     for (const [, abort] of this.inFlightAborts) abort.abort();
     this.inFlightAborts.clear();
     this.telegram.close();
-    this.uber.close();
-    await Promise.all([this.signalDevice.close(), this.composio.close(), this.openBudget.close(), this.httpMcp.closeAll()]);
+    await Promise.all([this.composio.close(), this.openBudget.close(), this.httpMcp.closeAll()]);
     for (const channel of this.channels) channel.destroy();
     this.channels.clear();
     await this.spawner.stopAll();
@@ -556,8 +547,8 @@ export class BrokerServer {
               return;
             }
             const reqParams = frame.params && typeof frame.params === "object" && !Array.isArray(frame.params) ? frame.params : {};
-            const providerRequest = frame.method === "connector.dispatch" || /^(direct|http|mcpHttp|composio|openbudget|uber)\./.test(frame.method) ||
-              /^(telegram\.(start|pair)|signal\.(link|resume))$/.test(frame.method);
+            const providerRequest = frame.method === "connector.dispatch" || /^(direct|http|mcpHttp|composio|openbudget)\./.test(frame.method) ||
+              /^telegram\.(start|pair)$/.test(frame.method);
             if (providerRequest && this.activeProviderRequests >= 8) {
               send({ type: "res", id: frame.id, ok: false, error: "Too many active provider requests. Try again after one finishes." });
               return;
@@ -666,7 +657,8 @@ export class BrokerServer {
       httpMcp: this.httpMcp,
       proxies: this.proxies,
       composio: this.composio,
-      uber: this.uber, telegram: this.telegram, signalDevice: this.signalDevice, openBudget: this.openBudget,
+      telegram: this.telegram,
+      openBudget: this.openBudget,
       direct: this.direct,
       hostPermissions: this.hostPermissions,
       webPolicy: this.webPolicy,

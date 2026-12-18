@@ -624,6 +624,10 @@ async function execute(
     run.resolveDone();
   }
 
+  if (session.info !== info) {
+    ref = { provider: session.info.provider, id: session.info.id };
+    providerName = getModelProvider(ref.provider)?.displayName ?? session.info.name;
+  }
   const answered = session.spokenText();
   if (!session.liveDelegation && !enteredTurn && !noModel && attachmentsPrepared && (session.stopped || signIn || failure)) {
     rememberRequest(state, chatId, mode);
@@ -641,7 +645,7 @@ async function execute(
     }
   } else if (noModel) {
     const detail = ref
-      ? `${info.name} is not set up on this computer. Connect a model, then try again.`
+      ? `${session.info.name} is not set up on this computer. Connect a model, then try again.`
       : "Connect a model to start chatting. It takes about a minute.";
     session.finish("error", {
       title: "No model is connected",

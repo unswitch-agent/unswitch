@@ -5,18 +5,15 @@ import type { MessageKey } from "@/lib/i18n";
 import { webApprovalWords } from "@/lib/webApproval";
 import { deriveRememberOffer, isLookupDisclosurePlugin, type PLUGIN_READ_POLICIES, type PluginReadTarget, type ReadPolicyPlugin, type RememberOffer } from "@shared/consent-registry";
 import { APP_IDS, type AppId, type ApprovalPart, type Connection, type ScheduleApproval, type SourceId } from "@shared/types";
-import { approvalSpec } from "../voice/voiceApproval";
+import { approvalSpec, isBrowserModelSwitch } from "../voice/voiceApproval";
 
 type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string;
 type NonConnectionSourceId = Exclude<SourceId, AppId>;
 
 type ReadLabels = { title: MessageKey; always: MessageKey };
-const messaging = { title: "messaging.reads", always: "messaging.remember" } as const;
 // Every new private read policy needs its own matching settings and approval copy.
 const PLUGIN_READ_LABELS: Record<ReadPolicyPlugin, Record<string, ReadLabels>> = {
-  signal: { readPolicy: messaging },
-  telegram: { readPolicy: messaging },
-  uber: { readPolicy: { title: "uber.reads", always: "uber.remember" } },
+  telegram: { readPolicy: { title: "messaging.reads", always: "messaging.remember" } },
   openbudget: {
     readPolicy: { title: "openbudget.bankReads", always: "openbudget.rememberBank" },
     investmentReadPolicy: { title: "openbudget.investmentReads", always: "openbudget.rememberInvestments" },
@@ -44,8 +41,6 @@ const NON_CONNECTION_SERVICE_KEYS = {
   memory: "nav.memory",
   garmin: "schedules.connector.garmin",
   openbudget: "schedules.connector.openbudget",
-  uber: "schedules.connector.uber",
-  signal: "schedules.connector.signal",
   telegram: "schedules.connector.telegram",
   oura: "schedules.connector.oura",
   podcast: "schedules.connector.podcast",
@@ -72,7 +67,8 @@ export function approvalAccountLabel(part: ApprovalPart, t: Translate): string |
 export function approvalServiceName(part: ApprovalPart, connection: Connection | undefined, t: Translate): string {
   if (connection?.name) return connection.name;
   if (isAppId(part.app)) return t("parts.approval.thisApp");
-  return t(NON_CONNECTION_SERVICE_KEYS[part.app]);
+  // Older chats can refer to integrations that are no longer available.
+  return t(NON_CONNECTION_SERVICE_KEYS[part.app] ?? "parts.approval.thisApp");
 }
 
 /** Shared by live decisions and the separate permission offered after a scheduled stop. */
@@ -168,6 +164,7 @@ export function approvalWords(
   if (part.webPermission) return webApprovalWords(part.webPermission, t);
   const { chatYesKey } = approvalSpec(part);
   const yes = t(chatYesKey);
+  if (isBrowserModelSwitch(part)) return { yes, no: t("browser.modelSwitch.keep"), always: "" };
   const always = rememberLabel(offer, part, name, t);
   const inApp = part.app !== "local-files" && part.app !== "notes";
   if (part.app === "browser") {
@@ -196,9 +193,6 @@ export function approvalWords(
   }
   if (part.reason === "read-disclosure") return { yes, no: t("common.cancel"), always: "" };
   if (part.reason === "unverified-tool") return { yes, no: t("parts.approval.readNo"), always: "" };
-  if (part.app === "uber" && (part.kind === "write" || part.kind === "delete")) {
-    return { yes, no: t(part.kind === "delete" ? "parts.approval.uberKeep" : "common.no"), always: "" };
-  }
   switch (part.kind) {
     case "read":
       return { yes, no: t("parts.approval.readNo"), always: "" };

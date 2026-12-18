@@ -10,6 +10,7 @@ import { decryptVault, encryptVault, type KeyringStatus, resolveMasterKey } from
 import { maskSecretTail } from "../security/secret-patterns.ts";
 import { privateDir, recoverPermissionFile, scrubLogMessage, stagePermissionFile, writePrivate } from "./private.ts";
 import { KEEP_KEYS_CLEAR_CREDENTIAL_PREFIXES, KEEP_KEYS_RESET_BLOBS, vaultDir, vaultFile } from "./vault-paths.ts";
+import { RETIRED_PLUGIN_BLOBS } from "./retired-plugins.ts";
 
 let brokerVaultCache: { locked: boolean; keyring: KeyringStatus } | null = null;
 
@@ -144,6 +145,14 @@ export class EncryptedVaultStore implements CredentialStore {
           this.maskPartialRemovals();
           // Reads stay disabled even while storage is unavailable. A later deletion can retry.
           try { this.finishRemovals(resolved.key); } catch { /* keep the journal and masked records */ }
+        }
+        // Only a successfully authenticated vault can retire obsolete sign-ins.
+        if (!this.vaultLocked && RETIRED_PLUGIN_BLOBS.some(id => Object.hasOwn(this.payload.blobs, id))) {
+          for (const id of RETIRED_PLUGIN_BLOBS) {
+            this.removals.blobs.add(id);
+            delete this.payload.blobs[id];
+          }
+          this.commitRemovals(resolved.key);
         }
         this.initialized = true;
       } catch (err) {

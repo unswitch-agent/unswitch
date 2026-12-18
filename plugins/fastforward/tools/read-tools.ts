@@ -284,7 +284,8 @@ export function buildDesktopReadTools(rt: DesktopToolRuntime): ToolSpec[] {
         });
         let res = await search();
         // A page describes its controls only after something first asks for them, so an empty first answer is not final.
-        if (deps.liveDesktop && res.ok && Array.isArray(res.data?.matches) && !res.data.matches.length) {
+        // Excel's cell lookup uses its second read for an exact accessible name instead.
+        if (deps.liveDesktop && !deps.liveDesktop.onCellLookup && res.ok && Array.isArray(res.data?.matches) && !res.data.matches.length) {
           await sleepAbortable(EMPTY_FIND_RETRY_MS, signal);
           res = await search();
         }
@@ -305,11 +306,13 @@ export function buildDesktopReadTools(rt: DesktopToolRuntime): ToolSpec[] {
         const tree = (res.data?.matches ?? res.data?.nodes ?? res.data?.tree ?? res.data?.elements) as ADNode | ADNode[] | undefined;
         const { lines, refMap } = renderSnapshotTree(tree, { maxLines: 120 });
         if (refMap.size) sessions.recordRefs(ctx.chatId, refMap, confirmed);
-        if (deps.liveDesktop?.onSingleMatch && refMap.size === 1 && res.data?.complete !== false && !res.data?.truncated) {
+        if (deps.liveDesktop?.onCellLookup && res.data?.complete !== false && !res.data?.truncated) {
           const node = Array.isArray(tree) ? (tree.length === 1 ? tree[0] : undefined) : tree;
           const meta = node && refMap.get(node.ref_id ?? node.ref ?? "");
-          if (node && meta && !meta.secure && !meta.disabled && !node.subtree_truncated) {
-            deps.liveDesktop.onSingleMatch(node, confirmed);
+          if (Array.isArray(res.data?.matches) && !res.data.matches.length) {
+            deps.liveDesktop.onCellLookup(null, confirmed);
+          } else if (refMap.size === 1 && node && meta && !meta.secure && !meta.disabled && !node.subtree_truncated) {
+            deps.liveDesktop.onCellLookup(node, confirmed);
           }
         }
         const rolesHint =

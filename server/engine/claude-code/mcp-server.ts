@@ -33,6 +33,7 @@ export interface ActiveClaudeRun {
   lastToolFingerprint?: string;
   /** Optional lifecycle hook notified when an MCP tool call starts/ends so turn inactivity timers pause during reviews. */
   onToolActivity?: (phase: "start" | "end") => void;
+  onBrowserStart?: (sessionActive: () => Promise<boolean>, signal: AbortSignal) => Promise<boolean>;
 }
 
 const MAX_SSE_STREAMS_PER_RUN = 8;
@@ -167,6 +168,9 @@ async function handleRpc(run: ActiveClaudeRun, message: RpcMessage): Promise<obj
         const outcome = run.abort.signal.aborted || cancel.signal.aborted
           ? { text: "This step was cancelled.", isError: true }
           : await session.callTool(callId, name, args, cancel.signal);
+        if (outcome.newBrowserSessionActive && await run.onBrowserStart?.(outcome.newBrowserSessionActive, cancel.signal)) {
+          return rpcError(id, -32603, "The user switched models.");
+        }
         if (run.readyApps) {
           const toolsAdded = session.syncReadyApps(run.readyApps, (app) => notifyPluginsConnectionReady(session.chatId, app));
           if (toolsAdded && run.refreshTools) {

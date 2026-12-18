@@ -251,6 +251,12 @@ export function browserTools(): ToolSpec[] {
           ? `\nBlocked unapproved origins (${blocked.length}): ${blocked.slice(0, 6).map((b) => `${b.origin}${b.hardDenied ? " [denied]" : ""}`).join(", ")}`
           : "";
         return navigationFailure(nav.status, finalUrl, blockedNote) ?? {
+          ...(!current && refreshed.active?.scopeId === snap.scopeId ? {
+            newBrowserSessionActive: async () => {
+              const { active } = await getBrokerClient().call<{ active: BrowserSessionSnapshot | null }>("browser.status", {}, { signal });
+              return active?.chatId === ctx.chatId && active.scopeId === snap.scopeId;
+            },
+          } : {}),
           text: wrapUntrusted("web-page", `Opened ${finalUrl}${title ? `\nTitle: ${title}` : ""}${blockedNote}\nCall browser_snapshot to inspect controls.`),
           summary: `Opened ${hostLabel(finalUrl)}`,
         };

@@ -178,7 +178,7 @@ it("does not redirect to a different provider, reuse stale consent, or install a
   const { data, connect } = await fixture(t);
   for (const response of [
     { data: { results: { gmail: pending(link("gmail")) } } },
-    { toolkit: "zoom", ...pending("https://github.com/AsamK/signal-cli") },
+    { toolkit: "zoom", ...pending("https://example.test/unrelated") },
     { toolkit: "zoom", ...pending(link("mismatch") + "?toolkit=gmail") },
     { results: { zoom: { toolkit: "notion", ...pending(link("wrong")) } } },
     { results: [{ toolkit: "zoom", ...pending(link("one")) }, { toolkit: "zoom", ...pending(link("two")) }] },

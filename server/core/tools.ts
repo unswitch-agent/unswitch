@@ -151,6 +151,8 @@ export interface InspectedResponse {
 }
 
 export interface ToolOutcome {
+  /** Only a newly opened Hosted Browser can offer a switch. Recheck the same VM when the person agrees. */
+  newBrowserSessionActive?: () => Promise<boolean>;
   /** Stable record keys from structured, successful reads. Internal to this run and never exposed as model-supplied links. */
   citationKeys?: string[];
   /** Gmail metadata keyed by the original row index, including holes in citationKeys. */
@@ -255,7 +257,7 @@ export interface ToolSpec {
   dispatchPolicyKey?: (ctx: ToolContext) => string;
   targetIdentity?: (args: any, ctx: ToolContext) => string | Promise<string>;
   /** Called immediately when the user approves a review card, before queued parallel calls are reviewed. */
-  onApprove?: (args: any, ctx: ToolContext) => void;
+  onApprove?: (args: any, ctx: ToolContext) => void | Promise<void>;
   /** Called when the user checks "don't ask again" on a non-app tool review. */
   onAlways?: (args: any, ctx: ToolContext) => void;
   run: (args: any, ctx: ToolContext, signal?: AbortSignal) => ToolOutcome | Promise<ToolOutcome>;

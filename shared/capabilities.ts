@@ -2,7 +2,7 @@ import { APP_IDS } from "./types/policy-primitives.ts";
 import { BUILT_IN_CONNECTOR_IDS, type BuiltInConnectorId, type ModelDisclosureCategory } from "./types/settings.ts";
 
 /** Canonical registry of built-in code-backed plugin IDs. */
-export const PLUGIN_IDS = ["podcast", "standup", "music", "visuals", "fastforward", "browser", "garmin", "oura", "openbudget", "uber", "signal", "telegram"] as const;
+export const PLUGIN_IDS = ["podcast", "standup", "music", "visuals", "fastforward", "browser", "garmin", "oura", "openbudget", "telegram"] as const;
 export type PluginId = (typeof PLUGIN_IDS)[number];
 
 /** Ordered built-in capability toggles shown under Scheduled access (after `BUILT_IN_CONNECTOR_IDS`). */
@@ -18,9 +18,7 @@ export const BUILT_IN_SCHEDULE_IDS = [
   "garmin",
   "oura",
   "openbudget",
-  "uber",
   "telegram",
-  "signal",
   "podcast",
   "standup",
   "music",
@@ -106,22 +104,8 @@ export const PLUGIN_CAPABILITY_META = {
     modelDisclosureCategory: "tools",
     externalDestination: true,
   },
-  uber: {
-    scheduledId: "uber",
-    defaultScheduled: false,
-    lockedOffScheduled: true,
-    modelDisclosureCategory: "tools",
-    externalDestination: true,
-  },
   telegram: {
     scheduledId: "telegram",
-    defaultScheduled: false,
-    lockedOffScheduled: true,
-    modelDisclosureCategory: "tools",
-    externalDestination: true,
-  },
-  signal: {
-    scheduledId: "signal",
     defaultScheduled: false,
     lockedOffScheduled: true,
     modelDisclosureCategory: "tools",
@@ -157,17 +141,9 @@ export const SCHEDULED_CAPABILITY_META = {
     defaultEnabled: PLUGIN_CAPABILITY_META.openbudget.defaultScheduled,
     lockedOff: PLUGIN_CAPABILITY_META.openbudget.lockedOffScheduled,
   },
-  uber: {
-    defaultEnabled: PLUGIN_CAPABILITY_META.uber.defaultScheduled,
-    lockedOff: PLUGIN_CAPABILITY_META.uber.lockedOffScheduled,
-  },
   telegram: {
     defaultEnabled: PLUGIN_CAPABILITY_META.telegram.defaultScheduled,
     lockedOff: PLUGIN_CAPABILITY_META.telegram.lockedOffScheduled,
-  },
-  signal: {
-    defaultEnabled: PLUGIN_CAPABILITY_META.signal.defaultScheduled,
-    lockedOff: PLUGIN_CAPABILITY_META.signal.lockedOffScheduled,
   },
   podcast: {
     defaultEnabled: PLUGIN_CAPABILITY_META.podcast.defaultScheduled,

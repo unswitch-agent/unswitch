@@ -133,7 +133,7 @@ export function SkillDetails({ plugin, connections, onClose }: { plugin: Plugin;
 
         <div className="flex flex-col gap-6">
           {hasSettings && (
-            <div className={plugin.needsSetup || plugin.id === "openbudget" || plugin.id === "uber" ? "order-1" : "order-4"}>
+            <div className={plugin.needsSetup || plugin.id === "openbudget" ? "order-1" : "order-4"}>
               <PluginSettingsSlot key={plugin.id} pluginId={plugin.id} />
             </div>
           )}

@@ -20,6 +20,7 @@ import { getBrokerClient } from "../broker/client.ts";
 import { type CompleteOptions, registerModelProvider, type SignInPrompter } from "../core/providers.ts";
 import { explainVerifyFailure, friendlyRunError, sanitizeDiagnosticDetail } from "./errors.ts";
 import { APP_IDENTITY, createPiModels } from "../models/pi-models.ts";
+import { OPENROUTER_HELIUM_ID } from "../models/openrouter-models.ts";
 import { runPiTurn } from "./pi-runner.ts";
 import { classifyFailure, ensureSignedIn, registerSignIn, SignInError, signInAttention, signInRefused, signInSettled } from "./renewal.ts";
 import {
@@ -60,6 +61,7 @@ const CURATED: Record<string, Curated[]> = {
   google: [
     { id: "gemini-4-neon", note: "Frontier intelligence for fast, end-to-end tasks. Best all-around Gemini model." },
     { id: "gemini-4-carbon", note: "Strongest deep reasoning for complex coding, research, and analysis." },
+    { id: "gemini-helium", note: "Recommended for Computer Use with low thinking effort." },
     { id: "gemini-4-hydrogen", note: "Fast, lower-cost Gemini 4 model for everyday work." },
     { id: "gemini-4-argon", note: "Balanced Gemini 4 model for general tasks and multimodal work." },
     { id: "gemini-3.5-flash-lite", note: "Lowest-cost fast Gemini model; use low thinking for multi-step desktop tasks." },
@@ -68,6 +70,7 @@ const CURATED: Record<string, Curated[]> = {
   openrouter: [
     { id: "google/gemini-4-neon", note: "Frontier intelligence for fast, end-to-end tasks. Best all-around Gemini model." },
     { id: "google/gemini-4-carbon", note: "Strongest deep reasoning for complex coding, research, and analysis." },
+    { id: OPENROUTER_HELIUM_ID, note: "Recommended for Computer Use with low thinking effort." },
     { id: "google/gemini-4-hydrogen", note: "Fast, lower-cost Gemini 4 model for everyday work." },
     { id: "google/gemini-3.5-flash-lite", note: "Lowest-cost fast Gemini model; use low thinking for multi-step desktop tasks." },
     { id: "openai/gpt-6.1-terra", note: "Fast, lower-cost OpenAI model tuned for Computer Use." },
@@ -264,6 +267,18 @@ async function piProviderInfo(copy: ProviderCopy): Promise<ProviderInfo> {
   } catch {
     status = "needs-setup";
   }
+  let available = curatedModels(copy.id);
+  if (copy.id === "openrouter") {
+    // Only recommend Helium when the broker's cached ZDR catalog confirms the route.
+    const endpoints = status === "ready"
+      ? await getBrokerClient().call<{ modelIds: string[] | null }>("llm.openrouterZdrModels", {}, {
+          signal: AbortSignal.timeout(1_500),
+        }).catch(() => null)
+      : null;
+    if (!endpoints?.modelIds?.includes(OPENROUTER_HELIUM_ID)) {
+      available = available.filter(m => m.id !== OPENROUTER_HELIUM_ID);
+    }
+  }
   const { order: _order, ...infoCopy } = copy;
   return {
     ...infoCopy,
@@ -273,7 +288,7 @@ async function piProviderInfo(copy: ProviderCopy): Promise<ProviderInfo> {
     auth,
     signInLabel: oauth ? (oauth.loginLabel ?? `Sign in with ${copy.name}`) : undefined,
     keyHint,
-    models: status === "ready" ? usableModels(copy.id) : curatedModels(copy.id),
+    models: available,
   };
 }
 

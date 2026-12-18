@@ -617,6 +617,7 @@ export const api = {
 
   browseFolders: (path?: string) => apiRequest<FolderListing>("GET", `/folders/browse${path ? `?path=${encodeURIComponent(path)}` : ""}`),
   addFolder: (path: string, mode: FolderGrant["mode"], writePolicy: FolderGrant["writePolicy"] = "ask") => apiRequest<FolderGrant[]>("POST", "/folders", { path, mode, writePolicy }),
+  reconnectFolder: (id: string) => apiRequest<FolderGrant[]>("POST", `/folders/${encodeURIComponent(id)}/reconnect`),
   patchFolder: (id: string, patch: Partial<Pick<FolderGrant, "mode" | "writePolicy" | "scheduledPolicy">>) => apiRequest<FolderGrant[]>("PATCH", `/folders/${encodeURIComponent(id)}`, patch),
   removeFolder: (id: string) => apiRequest<FolderGrant[]>("DELETE", `/folders/${encodeURIComponent(id)}`),
 

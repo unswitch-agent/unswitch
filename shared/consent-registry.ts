@@ -29,23 +29,25 @@ export interface ChatGrantTarget {
 
 /** Private read scopes owned by plugin settings. Each scope needs a matching revocation control. */
 export const PLUGIN_READ_POLICIES = {
-  signal: ["readPolicy"],
   telegram: ["readPolicy"],
-  uber: ["readPolicy"],
   openbudget: ["readPolicy", "investmentReadPolicy"],
 } as const;
 
 export type ReadPolicyPlugin = keyof typeof PLUGIN_READ_POLICIES;
 /** Verified lookup permissions authorize sending read filters only. The
  * evaluated target must still match the enrollment that received consent. */
-export const LOOKUP_DISCLOSURE_PLUGINS = ["signal", "telegram", "uber", "openbudget", "garmin", "oura"] as const;
+export const LOOKUP_DISCLOSURE_PLUGINS = ["telegram", "openbudget", "garmin", "oura"] as const;
 export type LookupDisclosurePlugin = (typeof LOOKUP_DISCLOSURE_PLUGINS)[number];
 export function isLookupDisclosurePlugin(id: string): id is LookupDisclosurePlugin {
   return LOOKUP_DISCLOSURE_PLUGINS.some(plugin => plugin === id);
 }
-export const CHAT_READ_PLUGINS = ["signal", "telegram", "uber"] as const satisfies readonly ReadPolicyPlugin[];
+export const CHAT_READ_PLUGINS = ["telegram"] as const satisfies readonly ReadPolicyPlugin[];
 export type ChatReadPlugin = (typeof CHAT_READ_PLUGINS)[number];
 export type PluginReadPolicyKey = (typeof PLUGIN_READ_POLICIES)[ReadPolicyPlugin][number];
+export function validPluginReadScope(id: ReadPolicyPlugin, key: PluginReadPolicyKey): boolean {
+  return Object.hasOwn(PLUGIN_READ_POLICIES, id) && PLUGIN_READ_POLICIES[id].some(scope => scope === key);
+}
+
 export interface PluginReadTarget {
   pluginId: ReadPolicyPlugin;
   policyKey: PluginReadPolicyKey;
@@ -128,6 +130,7 @@ export const ONE_TIME_ONLY_REASONS = {
   "unverified-scope": "The account, enrollment or permission scope could not be verified for future use.",
   "unknown-model-source": "At least one private source could not be classified for model access.",
   "online-ocr": "Sending an image to an online model for text recognition requires approval for that image.",
+  "browser-model-switch": "Changing the model for this chat requires a separate choice when Hosted Browser starts.",
   "browser-origin-navigation": "An address with a protected secret or private origin requires one-time approval.",
   "browser-upload": "Each batch of browser file uploads requires review of the files and site.",
   "browser-committing-action": "Sensitive controls and cross-origin actions cannot receive permanent approval.",
@@ -185,7 +188,7 @@ export function resolveCardConsent(
       return undefined;
     }
     if (offer.kind === "plugin-read-auto" &&
-        (offer.target.pluginId !== card.app || !PLUGIN_READ_POLICIES[offer.target.pluginId].some(k => k === offer.target.policyKey))) return undefined;
+        (offer.target.pluginId !== card.app || !validPluginReadScope(offer.target.pluginId, offer.target.policyKey))) return undefined;
     if (offer.kind === "health-read-auto" && offer.target.provider !== card.app) return undefined;
     if ((offer.kind === "account-read-auto" || offer.kind === "attachment-storage") && offer.app !== card.app) return undefined;
     if (offer.kind === "other-app-chat" && card.app !== "composio") return undefined;
@@ -226,6 +229,8 @@ export function resolveCardConsent(
     case "custom-http-request": return card.app === "web" && card.tool === "web_request" ? consent : undefined;
     case "unknown-model-source": return card.app === "model-provider" ? consent : undefined;
     case "online-ocr": return card.app === "model-provider" && card.kind === "send" && card.tool === "online_ocr" &&
+      !card.multipleDestinations ? consent : undefined;
+    case "browser-model-switch": return card.app === "model-provider" && card.kind === "send" && card.tool === "browser_model_switch" &&
       !card.multipleDestinations ? consent : undefined;
     case "browser-origin-navigation": return card.app === "browser" && card.tool === "browser_open" ? consent : undefined;
     case "browser-upload": return card.app === "browser" && card.tool === "browser_upload" ? consent : undefined;
@@ -399,7 +404,7 @@ export const CONSENT_REGISTRY = {
     scope: "permanent",
     voiceSpeechCanGrant: false,
     scheduledBehavior: "reuses-grant",
-    scheduledNote: "Messaging plugins and Uber cannot run on a schedule. OpenBudget still requires separate scheduled access.",
+    scheduledNote: "Telegram cannot run on a schedule. OpenBudget still requires separate scheduled access.",
     settingsOwnerFile: "server/connectors/plugin-consent.ts",
     settingsUiControlId: "plugins.readPolicy",
     revokeEndpoint: "PATCH /api/plugins/:id/permissions",
@@ -496,9 +501,7 @@ export const DISCLOSURE_TRUST_OWNERS = {
       podcast: ["DELETE", "/plugins/podcast/voice/disclosure"],
       standup: ["DELETE", "/plugins/standup/disclosure"],
       music: ["DELETE", "/plugins/music/disclosure"],
-      signal: ["DELETE", "/plugins/signal/disclosure"],
       telegram: ["DELETE", "/plugins/telegram/disclosure"],
-      uber: ["DELETE", "/plugins/uber/disclosure"],
       openbudget: ["DELETE", "/plugins/openbudget/disclosure"],
       garmin: ["DELETE", "/plugins/garmin/disclosure"],
       oura: ["DELETE", "/plugins/oura/disclosure"],
@@ -555,6 +558,9 @@ export function canRememberBrowserResources(card: LegacyRememberFields & {
 /** Resolves the single authoritative `RememberOffer` from either `part.remember` or legacy `ApprovalPart` fields. */
 export function deriveRememberOffer(part: LegacyRememberFields): RememberOffer | undefined {
   if (!part.canAlways) return undefined;
+  // A saved receipt can outlive the plugin or the permission it used to offer.
+  if (part.remember?.kind === "plugin-read-auto" &&
+      !validPluginReadScope(part.remember.target.pluginId, part.remember.target.policyKey)) return undefined;
   if (part.remember) return part.remember;
   if (part.app === "model-provider") {
     if (part.modelDisclosureSensitive) return { kind: "model-disclosure", scope: "sensitive" };

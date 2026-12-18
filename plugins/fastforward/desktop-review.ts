@@ -7,6 +7,7 @@ import { INVISIBLE } from "../../server/connectors/review-card.ts";
 import { abortableDelay } from "../../server/core/delay.ts";
 import type { DesktopCommitApprovalInput, Review, ToolContext, ToolImageBlock } from "../../server/core/tools.ts";
 import type { CommitGateChallenge } from "../../server/broker/desktop-commit-gate.ts";
+import type { DesktopBatchStopReason } from "../../server/broker/desktop-batch.ts";
 import { DELETE_PHRASES } from "../../server/desktop/action-phrases.ts";
 import { recordDesktopStepTiming, type CaptureTimingBreakdown } from "../../server/desktop/telemetry.ts";
 import { type ADNode, type ADResult, confirmResultTarget, DesktopCommandError, DesktopSessionManager, type DesktopTarget, type WindowBounds } from "./core/agent-desktop.ts";
@@ -222,7 +223,9 @@ export interface DesktopToolDeps {
   /** Live uses its own fresh frame loop. Only the Live adapter supplies this per-call context. */
   liveDesktop?: {
     selectedApps: readonly string[];
-    onSingleMatch?: (node: ADNode, target: DesktopTarget) => void;
+    /** Only a complete empty search (null) or one usable result. Ambiguity ends the lookup. */
+    onCellLookup?: (node: ADNode | null, target: DesktopTarget) => void;
+    onBatchStopped?: (reason: DesktopBatchStopReason) => void;
     onInspected: (target: DesktopTarget) => void;
     onDispatched: (target: DesktopTarget, completed: number) => void;
   };

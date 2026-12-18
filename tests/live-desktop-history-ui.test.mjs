@@ -105,5 +105,13 @@ test("Live history distinguishes an actual tab refusal from no call and keeps sp
     await render({ ...receipt, liveDesktop: { steps, omitted: 4 } });
     assert.equal(document.querySelectorAll("li").length, steps.length);
     assert.doesNotMatch(text(), /voice\.liveDesktop\.|undefined|\{number\}/);
+
+    await render({ ...receipt, liveDesktop: { omitted: 0, steps: [
+      { action: "selectCell", issue: "cellNotFound", at: 1 },
+      { action: "batch", issue: "unverifiedControl", at: 2 },
+    ] } });
+    assert.match(document.querySelector("li").textContent, /Excel/);
+    assert.match(document.querySelector("summary").textContent, { en: /manually/, "pt-BR": /manualmente/, bg: /ръчно/ }[locale]);
+    assert.doesNotMatch(text(), /cellNotFound|unverifiedControl|Live blocked this step|Couldn’t confirm the result/);
   }
 });

@@ -62,6 +62,44 @@ const officeTypes = new Map([
   ["application/vnd.openxmlformats-officedocument.presentationml.presentation", "pptx"],
 ]);
 
+// For copies the filename, declared type and actual contents must agree.
+const copyTypes = new Map<string, string>([
+  ...officeTypes,
+  ["application/pdf", "pdf"], ["application/x-pdf", "pdf"],
+  ["image/jpeg", "jpeg"], ["image/jpg", "jpeg"], ["image/png", "png"],
+  ["text/plain", "txt"], ["text/csv", "csv"], ["application/csv", "csv"],
+  ["text/tab-separated-values", "tsv"], ["text/tsv", "tsv"],
+]);
+
+export function matchesAttachmentType(ext: string, mime: string) {
+  const type = mime.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (type === "application/octet-stream") return true;
+  if (type === "text/plain" && (ext === "csv" || ext === "tsv")) return true;
+  return copyTypes.get(type) === (ext === "jpg" ? "jpeg" : ext);
+}
+
+let validating = 0;
+
+/** Only the offline worker parses attachments. It returns a verdict, never the document contents. */
+export async function validateAttachmentCopy(bytes: Buffer, format: string): Promise<void> {
+  if (validating >= 4) throw new Error("Too many files are being checked at once. Try again in a moment.");
+  const failure = `The ${format.toUpperCase()} file could not be verified for saving.`;
+  validating++;
+  try {
+    await runDocumentWorker<void>({
+      payload: { op: "validate-attachment", format, base64: bytes.toString("base64") },
+      timeoutMs: 25_000,
+      maxOutputBytes: 1024,
+      messages: { cancelled: failure, timedOut: failure, overflow: failure, invalidData: failure, startFailed: failure, stoppedEarly: failure },
+      parseResponse: msg => msg.ok === true && msg.passive === true
+        ? { ok: true, value: undefined }
+        : { ok: false, error: typeof msg.error === "string" ? msg.error : failure },
+    });
+  } finally {
+    validating--;
+  }
+}
+
 export function attachmentFormat({ name, mime }: FileInfo) {
   const type = mime?.split(";")[0]?.trim().toLowerCase() ?? "";
   if (isPdfAttachment(name, mime)) return "pdf";

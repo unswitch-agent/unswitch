@@ -22,6 +22,8 @@ export function liveFailureGuidance(step: LiveDesktopActivity): string | undefin
         ? "The tab reference changed. No permission was denied. Use desktop_list_windows once to find the intended tab again. Never replay the old click."
         : "The target changed. Inspect the current window before using a new reference. This is not a permission denial.";
     case "commit": return "Stop here. Leave this step to the user. Do not retry or use another method.";
+    case "unverifiedControl": return "Live could not verify the control. Report any steps already completed and stop. Do not retry or change permissions.";
+    case "cellNotFound": return "No unique Excel cell matched. Nothing was clicked. Ask the user to make the cell visible and confirm its address. Do not guess coordinates or type.";
     case "protected":
       return "This target or shortcut is protected. For another browser tab use desktop_list_windows and its verified tab ref. Never operate the Unswitch tab.";
     case "unselected": return "This app is outside the session. Use only exact selected app names or the listed window and tab refs.";

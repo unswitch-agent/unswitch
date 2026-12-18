@@ -32,6 +32,12 @@ attachJsonLineReader(
       try {
         const msg = JSON.parse(line);
         if (!msg || typeof msg !== "object") throw new Error("Invalid document worker request.");
+        if (msg.op === "validate-attachment") {
+          if (typeof msg.base64 !== "string" || msg.base64.length > MAX_PDF_BASE64_CHARS) throw new Error("File too large.");
+          const { validateCopy } = await import("./validate-copy.mjs");
+          reply(await validateCopy(Buffer.from(msg.base64, "base64"), msg.format));
+          return;
+        }
         if (msg.op === "inspect-pdf-form" || msg.op === "fill-pdf-form") {
           if (typeof msg.base64 !== "string" || msg.base64.length > MAX_PDF_BASE64_CHARS) throw new Error("File too large.");
           const { processPdfForm } = await import("./pdf-form.mjs");

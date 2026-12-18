@@ -10,6 +10,7 @@ import {
 } from "../../../shared/types.ts";
 
 export const DEFAULT_COMPUTER_USE_THINKING_EFFORT: ThinkingEffort = "low";
+const GEMINI_COMPUTER_USE_MODEL = "gemini-helium";
 
 export interface ComputerUseBenchmarkCandidate {
   id: string;
@@ -25,10 +26,10 @@ export interface ComputerUseBenchmarkCandidate {
 /** Phase 5 Computer Use speed/reliability benchmark candidates at their fastest usable settings. */
 export const COMPUTER_USE_BENCHMARK_CANDIDATES: readonly ComputerUseBenchmarkCandidate[] = [
   {
-    id: "gemini-4-hydrogen",
+    id: GEMINI_COMPUTER_USE_MODEL,
     provider: "google",
-    modelId: "gemini-4-hydrogen",
-    label: "Gemini 4 Hydrogen",
+    modelId: GEMINI_COMPUTER_USE_MODEL,
+    label: "Gemini Helium",
     fastestUsableEffort: "low",
     inputCostPer1M: 1.5,
     outputCostPer1M: 7.5,
@@ -122,26 +123,18 @@ export function recommendComputerUseModel(
     return null;
   };
 
-  if (
-    defaultModel?.provider === "google" ||
-    (defaultModel?.provider === "openrouter" && /^google\/gemini/i.test(defaultModel.id))
-  ) {
-    if (defaultModel.provider === "openrouter") {
-      return pick(
-        findInfo("openrouter", "google/gemini-4-hydrogen"),
-        findInfo("openrouter", (m) => /gemini.*hydrogen/i.test(m.id)),
-        findInfo("google", "gemini-4-hydrogen"),
-        findInfo("google", (m) => /gemini.*hydrogen/i.test(m.id)),
-        exactDefault(),
-      );
-    }
-    return pick(
-      findInfo("google", "gemini-4-hydrogen"),
-      findInfo("google", (m) => /gemini.*hydrogen/i.test(m.id)),
-      findInfo("openrouter", "google/gemini-4-hydrogen"),
-      findInfo("openrouter", (m) => /gemini.*hydrogen/i.test(m.id)),
-      exactDefault(),
-    );
+  const helium = (provider: "google" | "openrouter") =>
+    findInfo(provider, provider === "google" ? GEMINI_COMPUTER_USE_MODEL : `google/${GEMINI_COMPUTER_USE_MODEL}`);
+  const hydrogen = (provider: "google" | "openrouter") =>
+    findInfo(provider, provider === "google" ? "gemini-4-hydrogen" : "google/gemini-4-hydrogen") ??
+    findInfo(provider, (m) => /gemini.*hydrogen/i.test(m.id));
+
+  // A provider may still be rolling out Helium. Prefer staying on the user's Gemini route.
+  if (defaultModel?.provider === "google") {
+    return pick(helium("google"), hydrogen("google"), helium("openrouter"), hydrogen("openrouter"), exactDefault());
+  }
+  if (defaultModel?.provider === "openrouter" && /^~?google\/gemini/i.test(defaultModel.id)) {
+    return pick(helium("openrouter"), hydrogen("openrouter"), helium("google"), hydrogen("google"), exactDefault());
   }
 
   if (
@@ -210,10 +203,10 @@ export function recommendComputerUseModel(
   }
 
   return pick(
-    findInfo("openrouter", "google/gemini-4-hydrogen"),
-    findInfo("openrouter", (m) => /gemini.*hydrogen/i.test(m.id)),
-    findInfo("google", "gemini-4-hydrogen"),
-    findInfo("google", (m) => /gemini.*hydrogen/i.test(m.id)),
+    helium("openrouter"),
+    helium("google"),
+    hydrogen("openrouter"),
+    hydrogen("google"),
     findInfo("openai", "gpt-6.1-terra"),
     findInfo("openai", "gpt-6.1-sol"),
     findInfo("openai", (m) => /^gpt/i.test(m.id)),

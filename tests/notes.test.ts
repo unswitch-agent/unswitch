@@ -97,7 +97,7 @@ describe("Gemini provider, auto-enabled Podcast plugin, and new-chat prompts", (
     assert.equal(google.models[0]?.id, "gemini-4-neon");
     assert.equal(google.models[0]?.name, "Gemini 4 Neon");
     assert.equal(google.models[0]?.recommended, true);
-    for (const id of ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-argon", "gemini-3.8-flash"]) {
+    for (const id of ["gemini-4-neon", "gemini-4-carbon", "gemini-helium", "gemini-4-hydrogen", "gemini-4-argon", "gemini-3.8-flash"]) {
       assert.ok(google.models.some((m) => m.id === id), `expected curated Gemini model ${id}`);
     }
 
