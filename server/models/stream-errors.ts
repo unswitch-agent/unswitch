@@ -111,7 +111,48 @@ export function isMalformedToolNativeReason(nativeReason: string | undefined): b
   return Boolean(nativeReason && MALFORMED_TOOL_NATIVE_RE.test(nativeReason.trim()));
 }
 
-const KNOWN_HTTP_STATUS_RE = /\b(400|401|402|403|404|413|422|429|500|502|503|504|520|522|524|529)\b/;
+/** Preserve legacy bare codes. Only accept arbitrary 5xx values when they're labeled as HTTP statuses. */
+function httpStatusFromText(raw: string): string | undefined {
+  return raw.match(/\bHTTP(?: status(?: code)?)?[: ]+([45]\d\d)\b/i)?.[1] ??
+    raw.match(/(?<![:.])\b(400|401|402|403|404|408|413|422|429|500|502|503|504|520|522|524|529)\b(?!\.\d|\s+tokens?\b)/i)?.[1];
+}
+
+/** Pi appends the underlying fetch cause to the SDK's generic connection or timeout message. */
+function transportErrorType(raw: string): string | undefined {
+  const cause = raw.replace(/^(?:Connection error|Request timed out)\.?:\s*/i, "").replace(/^fetch failed:\s*/i, "");
+  if (cause === "Provider request exceeds its size limit.") return "request_too_large";
+  if (cause === "The HTTP gateway is busy. Try again shortly.") return "http_gateway_busy";
+  if (cause === "The TLS connection could not be established.") return "tls_setup_failed";
+  // Worker exit codes are local process outcomes, never HTTP statuses.
+  if (
+    cause === "The isolated HTTP transfer did not complete." ||
+    /^HTTP worker did not finish \((?:\d+|signal|SIG[A-Z]+)\)\.$/.test(cause)
+  ) {
+    return "http_worker_interrupted";
+  }
+  if (/^The isolated HTTP worker stopped before sending headers \((?:\d+|signal|SIG[A-Z]+)\)\.$/.test(cause)) {
+    return "http_worker_before_headers";
+  }
+  if (/^The upstream server closed the connection before sending headers \((?:34|35|37)\)\.$/.test(cause)) {
+    return "peer_closed_before_headers";
+  }
+  if (/^Could not resolve host "[^"\r\n]+"\.$/.test(cause) || /^(?:getaddrinfo )?(?:ENOTFOUND|EAI_AGAIN)\b/i.test(cause)) {
+    return "dns_lookup_failed";
+  }
+  if (/^(?:connect )?ECONNREFUSED\b/i.test(cause)) return "connection_refused";
+  if (/^(?:(?:connect|read|write) )?(?:ECONNRESET|EPIPE|ERR_SOCKET_CLOSED)\b|^socket hang up$/i.test(cause)) {
+    return "connection_reset";
+  }
+  if (cause === "The HTTP response timed out." || /^UND_ERR_(?:HEADERS|BODY)_TIMEOUT\b/.test(cause)) return "response_timeout";
+  if (
+    /^The HTTP (?:connection|transfer) timed out\.$/.test(cause) ||
+    /^(?:(?:connect|read|write) )?(?:ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT)\b/i.test(cause) ||
+    /^(?:(?:request|connection|operation) timed out|the operation was aborted due to timeout)\b/i.test(cause)
+  ) {
+    return "connection_timeout";
+  }
+  return undefined;
+}
 
 const LOCAL_UNAVAILABLE_TYPES = new Set([
   "server_exited",
@@ -135,6 +176,7 @@ function classifyReasonFromSignals(signals: {
 }): StreamErrorReasonCategory | undefined {
   const finishLower = signals.finishReason?.toLowerCase();
   const typeLower = signals.errorType?.toLowerCase();
+  const serverError = /^5\d\d$/.test(signals.code ?? "");
   const combined = [signals.rawText, signals.code, signals.errorType].filter(Boolean).join(" ");
   const combinedLower = combined.toLowerCase();
 
@@ -204,24 +246,24 @@ function classifyReasonFromSignals(signals: {
   ) {
     return "auth";
   }
-  if (/\b(?:402|429)\b|quota|credit|billing|insufficient|rate.?limit|overloaded|usage limit/i.test(combinedLower)) {
+  if (
+    /\b(?:402|429)\b|quota|credit|billing|insufficient|rate.?limit|usage limit/i.test(combinedLower) ||
+    (!serverError && /overloaded/i.test(combinedLower))
+  ) {
     return "billing";
   }
   if (/\b403\b|permission|forbidden|not allowed/i.test(combinedLower)) {
     return "permission";
   }
-  if (/\b404\b|not.?found|does not exist|unknown model/i.test(combinedLower)) {
+  if (/\b404\b|(?:\b|_)not.?found\b|does not exist|unknown model/i.test(combinedLower)) {
     return "not_found";
   }
-  if (/oauth refresh failed/i.test(combinedLower) && (classifyFailure(combined) === "unreachable" || /\b(enotfound|eai_again|econn|etimedout)\b|fetch failed|network|timeout|timed out|socket/i.test(combinedLower))) {
+  const networkFailure = /\b(?:enotfound|eai_again|econn(?:refused|reset)?|etimedout)\b|fetch failed|network|timeout|timed out|socket|connection error/i.test(combinedLower);
+  if (/oauth refresh failed/i.test(combinedLower) && (networkFailure || classifyFailure(combined) === "unreachable")) {
     return "oauth_refresh_network";
   }
-  if (
-    finishLower === "network_error" ||
-    /\b(?:enotfound|eai_again|econn|etimedout)\b|fetch failed|network|timeout|timed out|socket|connection error/i.test(
-      combinedLower,
-    )
-  ) {
+  // A gateway can report its own connection timeout or network failure in the error body.
+  if (signals.code === "408" || finishLower === "network_error" || (!serverError && networkFailure)) {
     return "network";
   }
   if (/aborted|cancelled|canceled/i.test(combinedLower) && !finishLower && !signals.truncatedStream && !signals.providerStoppedError) {
@@ -239,7 +281,7 @@ function classifyReasonFromSignals(signals: {
     signals.providerStoppedError ||
     signals.truncatedStream ||
     typeLower === "provider_unavailable" ||
-    /\b(?:500|502|503|504|520|522|524|529)\b/.test(signals.code ?? combinedLower)
+    serverError
   ) {
     return "upstream_error";
   }
@@ -251,8 +293,8 @@ function inspectChunkError(err: unknown, diagnostics: SafeStreamDiagnostics): vo
     const rawText = cleanText(err);
     if (!rawText) return;
     if (!diagnostics.errorCode) {
-      const statusMatch = rawText.match(KNOWN_HTTP_STATUS_RE);
-      if (statusMatch?.[1]) diagnostics.errorCode = statusMatch[1];
+      const status = httpStatusFromText(rawText);
+      if (status) diagnostics.errorCode = status;
     }
     const category = classifyReasonFromSignals({
       rawText,
@@ -287,8 +329,8 @@ function inspectChunkError(err: unknown, diagnostics: SafeStreamDiagnostics): vo
   const rawMeta = cleanText(meta?.raw);
   const transientRaw = [rawMessage, rawMeta].filter(Boolean).join(" ");
   if (!diagnostics.errorCode && transientRaw) {
-    const statusMatch = transientRaw.match(KNOWN_HTTP_STATUS_RE);
-    if (statusMatch?.[1]) diagnostics.errorCode = statusMatch[1];
+    const status = httpStatusFromText(transientRaw);
+    if (status) diagnostics.errorCode = status;
   }
   const category = classifyReasonFromSignals({
     rawText: transientRaw,
@@ -354,13 +396,12 @@ export function createStreamDiagnosticsCollector(): {
 }
 
 /** Parses only allowlisted safe diagnostic fields and classification out of a raw or formatted error string. */
-export function parseStreamErrorDiagnostics(raw: string): ParsedStreamError {
-  // These errors occur before Pi can deliver a decoded SSE event. Worker exits are not HTTP statuses.
-  if (
-    raw === "The isolated HTTP transfer did not complete." ||
-    /^(?:HTTP worker did not finish|The isolated HTTP worker stopped before sending headers|The upstream server closed the connection before sending headers) \((?:\d+|signal|SIG[A-Z]+)\)\.$/.test(raw)
-  ) {
-    return { errorType: "http_worker_interrupted", reasonCategory: "network", truncatedStream: false, providerStoppedError: false };
+export function parseStreamErrorDiagnostics(raw: string, observedCode?: string): ParsedStreamError {
+  const status = observedCode && /^[45]\d\d$/.test(observedCode) ? observedCode : undefined;
+  const transport = status ? undefined : transportErrorType(raw);
+  if (transport) {
+    const reasonCategory = transport === "request_too_large" ? "context_length" : "network";
+    return { errorType: transport, reasonCategory, truncatedStream: false, providerStoppedError: false };
   }
   if (raw === "Error reading response: malformed server-sent event JSON.") {
     return { errorType: "malformed_stream", reasonCategory: "upstream_error", truncatedStream: false, providerStoppedError: false };
@@ -400,8 +441,8 @@ export function parseStreamErrorDiagnostics(raw: string): ParsedStreamError {
     VALID_IDENTIFIER_RE,
     64,
   );
-  const explicitCode = sanitizeIdentifier(
-    raw.match(/\bcode:\s*([A-Za-z0-9_.:-]+)/i)?.[1] ?? raw.match(KNOWN_HTTP_STATUS_RE)?.[1],
+  const explicitCode = status ?? sanitizeIdentifier(
+    raw.match(/\bcode:\s*([A-Za-z0-9_.:-]+)/i)?.[1] ?? httpStatusFromText(raw),
     VALID_CODE_RE,
     48,
   );
@@ -443,7 +484,7 @@ export function toSafeStreamDiagnostics(
   rawMessage?: string,
   currentModel?: string,
 ): SafeStreamDiagnostics {
-  const parsed = rawMessage ? parseStreamErrorDiagnostics(rawMessage) : undefined;
+  const parsed = rawMessage ? parseStreamErrorDiagnostics(rawMessage, diag?.errorCode) : undefined;
   const upstreamProvider = sanitizeIdentifier(diag?.upstreamProvider, VALID_PROVIDER_RE, 64) ?? parsed?.upstreamProvider;
   const rawRoutedModel = sanitizeIdentifier(diag?.routedModel, VALID_MODEL_RE, 128) ?? parsed?.routedModel;
   const routedModel = rawRoutedModel && rawRoutedModel !== currentModel ? rawRoutedModel : undefined;
@@ -452,7 +493,8 @@ export function toSafeStreamDiagnostics(
   const nativeFinishReason =
     sanitizeIdentifier(diag?.nativeFinishReason, VALID_IDENTIFIER_RE, 64) ?? parsed?.nativeFinishReason;
   const errorCode = sanitizeIdentifier(diag?.errorCode, VALID_CODE_RE, 48) ?? parsed?.errorCode;
-  const errorType = sanitizeIdentifier(diag?.errorType, VALID_IDENTIFIER_RE, 64) ?? parsed?.errorType;
+  const errorType = sanitizeIdentifier(diag?.errorType, VALID_IDENTIFIER_RE, 64) ?? parsed?.errorType ??
+    (errorCode && transportErrorType(errorCode));
   const truncatedStream = diag?.truncatedStream || parsed?.truncatedStream || undefined;
   const providerStoppedError = diag?.providerStoppedError || parsed?.providerStoppedError || undefined;
   const explicitCat =

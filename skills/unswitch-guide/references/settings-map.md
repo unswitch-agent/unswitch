@@ -128,7 +128,9 @@ In **Връзки**, distinguish **Първо питане** (Ask first) from **
 8. **Privacy and security** (`Privacidade e segurança`)
    - **Folders on this computer** (`Pastas neste computador`): Enroll shared folders and set **Read only**, **Ask me before each change**, or **Allow changes without asking**.
    - **Local privacy check** (`Verificação local de privacidade`): Download or check status of the offline 2.7 GB privacy check model.
-   - **Keychain-protected secret vault** status, link to **Manage in Connections**, and **Show technical details in chats** toggle (also reveals per-reply token counts and prompt-cache hit rates, while long chats automatically compact older turns and archive large tool outputs for searchable recall within that chat).
+   - **Keychain-protected secret vault** status and link to **Manage in Connections**.
+   - **Show technical details in chats** expands tool details and model connection diagnostics by default. It also shows per-reply token counts and prompt-cache hit rates. You can always expand **Technical details** (*Detalhes técnicos*, *Технически подробности*) on a connection error card when available.
+   - Long chats automatically compact older turns and archive large tool outputs for searchable recall within that chat.
    - **Web permissions**: Quick links to **Web search** / **Website reading** and forget saved permissions.
    - **Browser sessions**: Generate one-time Tailscale HTTPS pairing links and QR codes (for phones and other computers on your tailnet; paired devices stay signed in across restarts and updates without expiring until you sign out or revoke them), sign out other browsers, or sign out this browser.
 9. **Help** (`Ajuda`)

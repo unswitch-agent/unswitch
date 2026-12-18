@@ -151,6 +151,7 @@ export async function runPiTurn(
   };
   let failure: string | null = null;
   let failureDiagnostics: SafeStreamDiagnostics | undefined;
+  let failedRequest: TurnResult["failedRequest"];
   let child: Awaited<ReturnType<typeof guestWorker>>;
   try {
     child = await guestWorker(session, "P");
@@ -259,9 +260,11 @@ export async function runPiTurn(
             };
             const delayForAttempt = deps.retryDelayMs ?? ((attempt: number) => 750 * 2 ** attempt);
             let message!: Awaited<ReturnType<ReturnType<Models["streamSimple"]>["result"]>>;
-            let modelStart = performance.now();
+            const generationStart = performance.now();
+            let modelStart = generationStart;
             let modelTtftMs: number | undefined;
-            for (let attempt = 0; ; attempt++) {
+            let attempt = 0;
+            for (;; attempt++) {
               cancel.signal.throwIfAborted();
               let emittedText = false;
               modelStart = performance.now();
@@ -316,6 +319,11 @@ export async function runPiTurn(
               });
             }
             if (message.stopReason === "error") {
+              failedRequest = {
+                attempts: attempt + 1,
+                elapsedMs: Math.round(performance.now() - generationStart),
+                failedAt: Date.now(),
+              };
               const replyWithDiag = message as {
                 stopReason?: string;
                 errorMessage?: string;
@@ -530,5 +538,5 @@ export async function runPiTurn(
     if (expired) throw expired;
   }
 
-  return { failure, ...(failureDiagnostics ? { diagnostics: failureDiagnostics } : {}) };
+  return { failure, ...(failureDiagnostics ? { diagnostics: failureDiagnostics } : {}), ...(failedRequest ? { failedRequest } : {}) };
 }

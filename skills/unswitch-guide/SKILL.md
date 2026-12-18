@@ -53,6 +53,7 @@ examples:
   - How can I get a morning briefing and assign a goal in Today?
   - How do I review an imported task before it runs?
   - Can the chat model read dates that offline OCR missed in an image?
+  - Why did the model connection fail after a step succeeded?
   - Why couldn't my scheduled task create or email a podcast?
   - Where do I enable a plugin or change an app's permissions?
   - How do I set up Computer Use, agent-desktop, and Fast-Forward?
@@ -104,6 +105,10 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
 
 ## Quick symptom → cause → fix guide
 
+- **A model request failed after a step succeeded**
+  - A green check applies to that step. Unswitch may need another model reply to continue. Check the error card for the model and completed steps.
+  - A server error means the service answered. For HTTP 502, 503 or 504, wait a moment and try again or switch models. For a DNS error, check the network on the computer running Unswitch. A generic connection error alone cannot identify which side failed.
+  - Expand **Technical details** before retrying to see any available error code, provider reference, time and attempt count. A retry clears the error card. Check the result of any action that might already have taken effect before repeating it.
 - **Offline OCR missed dates, names or other details in an image or scanned PDF**
   - Unswitch tries offline OCR first for JPEGs, PNGs and scanned PDF pages. It can miss large or stylized numbers even when nearby text looks correct.
   - In an interactive chat, if details are missing or uncertain, or the user asks the model to read the image, use the same file reader with `online_ocr=true`. For a chat attachment, use `read_chat_file` with its original `file_id`. For a scan, limit `start_page` and `end_page` to the pages needed.
@@ -255,6 +260,9 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
 - **Filling out a PDF without changing its layout**
   - Use the original PDF in this chat or a shared folder. Follow the PDF skill's `forms.md` guide to inspect fields and printed blanks, then return a filled copy in chat. The original stays unchanged.
   - If the PDF is signed, encrypted, contains active content, or uses XFA, ask for an unsigned, unlocked standard PDF. Never rebuild the form from extracted text.
+- **Excel calculations appear as text**
+  - Use `create_spreadsheet` with `formulas` for live calculations and `formats` for percentages or dates. See the `xlsx` skill for examples. Formula strings in `rows` stay literal. The chat preview shows the expressions and Excel calculates them on open.
+  - For a requested shared folder, save the new workbook with `files_save_artifact`. **Ask me before each change** supports this. Keep the current permissions and the requested Excel format.
 - **Cannot read or save a local file on the computer (including PDFs):**
   - *Why:* Unswitch reads PDFs attached in chat, downloaded into a chat, or stored in shared folders and **iCloud Drive** inside an offline sandboxed document worker (up to 20 MiB per PDF). On pages without selectable text, offline English and Portuguese OCR can read up to four scanned pages per call. Check numbers and names against the original. For host folders, Unswitch can only open folders you explicitly share, and **Read only** folders cannot be modified; scripts, executables, and dotfiles cannot be written on the host.
   - *How to fix:* For host folders, open **Settings → Privacy and security → Folders on this computer** to share a folder or switch its mode between **Read only**, **Ask me before each change**, and **Allow changes without asking**. Ask for an unlocked copy of a password-protected PDF. If a scan remains unclear after the OCR steps above, ask for a clearer copy.

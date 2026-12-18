@@ -13,6 +13,7 @@ import { artifactRoutes } from "../server/routes/artifacts.ts";
 import { chatRoutes } from "../server/routes/chats.ts";
 import { projectRoutes } from "../server/routes/projects.ts";
 import { chatFile, readChatFile } from "../server/store/chat-files.ts";
+import { attachmentText } from "../server/documents/attachment.ts";
 import { LOCAL_USER, user } from "../server/store/db.ts";
 import { toolsFor } from "../server/tools/resolve.ts";
 import { addVerifiedFolder, patchFolder } from "../server/files/grants.ts";
@@ -144,6 +145,53 @@ confinedOffice("creates and downloads all four native formats without a plugin, 
   assert.throws(() => readChatFile(doc.id));
 });
 
+confinedOffice("fills 383 rows of live Excel calculations and keeps formulas visible on download and readback", async () => {
+  const chat = await newChat();
+  const s = new RunSession(LOCAL_USER, chat, model, await toolsFor(LOCAL_USER, chat));
+  const result = await s.callTool("sheet", "create_spreadsheet", {
+    title: "Test results",
+    columns: ["Item", "Start", "Cost", "Units", "End", "Price", "Change", "Rate", "Monthly"],
+    rows: Array.from({ length: 383 }, (_, i) => [String(i), "2026-01-01", "10", "4", i ? "2026-01-11" : "2026-01-01", "12"]),
+    formulas: [
+      { range: "G", formula: "=F{row}*D{row}-C{row}*D{row}" },
+      { range: "H2:H384", formula: "=IFERROR(F{row}/C{row}-1,0)" },
+      { range: "I", formula: "IF(E{row}=B{row},H{row},H{row}*30/ABS(E{row}-B{row}))" },
+    ],
+    formats: [
+      { column: "B", format: "date" }, { column: "E", format: "date" }, { column: "G", format: "usd" },
+      { column: "H", format: "percent" }, { column: "I", format: "percent" },
+    ],
+  });
+  assert.equal(result.isError, false, result.text);
+  assert.match(result.text, /Excel will calculate/);
+  const file = user(LOCAL_USER).artifacts[0];
+  assert.equal(file.rows?.[0][6], "=F2*D2-C2*D2");
+  assert.equal(file.rows?.[382][8], "=IF(E384=B384,H384,H384*30/ABS(E384-B384))");
+  assert.equal("formulas" in file, false);
+  const bytes = Buffer.from(await (await download(file.id)).arrayBuffer());
+  const zip = await JSZip.loadAsync(bytes, { checkCRC32: true });
+  const sheet = await member(zip, "xl/worksheets/sheet1.xml");
+  assert.equal(sheet.match(/<f>/g)?.length, 383 * 3);
+  assert.match(sheet, /<c r="B2" s="\d+"><v>46023<\/v>/);
+  assert.match(sheet, /<c r="G2" s="\d+"><f>F2\*D2-C2\*D2<\/f>/);
+  assert.match(sheet, /<c r="H384" s="\d+"><f>IFERROR\(F384\/C384-1,0\)<\/f>/);
+  assert.match(sheet, /<c r="I384" s="\d+"><f>IF\(E384=B384,H384,H384\*30\/ABS\(E384-B384\)\)<\/f>/);
+  assert.doesNotMatch(sheet, /_xludf|\{row\}/);
+  assert.match(await member(zip, "xl/workbook.xml"), /<calcPr calcMode="auto" fullCalcOnLoad="1"/);
+  const styles = await member(zip, "xl/styles.xml");
+  assert.match(styles, /formatCode="yyyy-mm-dd"/);
+  assert.match(styles, /numFmtId="10" applyNumberFormat="1"/);
+  const text = await attachmentText({ name: file.title, mime: file.file?.mime }, bytes, {});
+  assert.match(text, /=F2\*D2-C2\*D2\t=IFERROR\(F2\/C2-1,0\)/);
+  const count = user(LOCAL_USER).artifacts.length;
+  const rejected = await s.callTool("unsafe", "create_spreadsheet", {
+    title: "Unsafe formula", columns: ["A"], rows: [[]], formulas: [{ range: "A2", formula: '=WEBSERVICE("https://example.test")' }],
+  });
+  assert.equal(rejected.isError, true);
+  assert.match(rejected.text, /Formula in A2/);
+  assert.equal(user(LOCAL_USER).artifacts.length, count);
+});
+
 confinedOffice("exports earlier previews on demand and reports generation errors without publishing a file", async () => {
   const chat = await newChat();
   const old: Artifact = { id: "art_legacy", chatId: chat.id, kind: "document", title: "Older draft", createdAt: 1, markdown };
@@ -196,9 +244,28 @@ confinedOffice("saves the actual bytes to a reviewed shared path, preserving an 
     assert.equal((await s.callTool("repeat", "files_save_artifact", args)).isError, true);
     assert.equal((await s.callTool("format", "files_save_artifact", { ...args, path: join(dir, "report.xlsx") })).isError, true);
     assert.equal((await s.callTool("text", "files_write", { path: target, content: "Plain text" })).isError, true);
+    const example = readFileSync(new URL("../skills/xlsx/SKILL.md", import.meta.url), "utf8").split("```json")[1].split("```")[0];
+    const built = await s.callTool("budget", "create_spreadsheet", JSON.parse(example));
+    assert.equal(built.isError, false, built.text);
+    const workbook = state.artifacts[0];
+    const destination = join(dir, "budget.xlsx");
+    const pending = s.callTool("xlsx-save", "files_save_artifact", { file_id: workbook.id, path: destination });
+    const deadline = Date.now() + 5000;
+    while (!s.chat.waiting && Date.now() < deadline) await delay(10);
+    const card = s.current.parts?.find(p => p.type === "approval" && p.status === "pending");
+    assert.ok(card?.type === "approval" && card.fields.some(f => f.value.endsWith("budget.xlsx")));
+    assert.deepEqual(readdirSync(dir), ["report.docx"]);
+    s.decide({ partId: card.id, decision: "approve", always: false, via: "click" });
+    const saved = await pending;
+    assert.equal(saved.isError, false, saved.text);
+    assert.deepEqual(readFileSync(destination), readChatFile(workbook.id));
+    assert.ok(state.folders.every(g => g.writePolicy === "ask"));
+    const sheet = await member(await JSZip.loadAsync(readFileSync(destination)), "xl/worksheets/sheet1.xml");
+    assert.match(sheet, /<f>SUM\(B2:B4\)<\/f>/);
+    assert.match(sheet, /<f>B4\/B5<\/f>/);
     state.folders.find(f => f.name === dir.split(/[\\/]/).at(-1))!.mode = "read";
     assert.equal((await s.callTool("readonly", "files_save_artifact", { ...args, path: join(dir, "second.docx") })).isError, true);
-    assert.deepEqual(readdirSync(dir), ["report.docx"]);
+    assert.deepEqual(readdirSync(dir).sort(), ["budget.xlsx", "report.docx"]);
     assert.deepEqual(readFileSync(target), readChatFile(file.id));
   } finally {
     resetFileHelper();

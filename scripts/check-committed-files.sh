@@ -21,6 +21,7 @@ git ls-files --error-unmatch server/boot.mjs server/start.ts server/index.ts \
   server/connectors/composio/catalog.ts server/connectors/composio/files.ts \
   server/connectors/direct/calendar-edit.ts server/connectors/read-policy.ts \
   server/documents/prose.mjs server/documents/render.ts \
+  server/documents/spreadsheet.mjs server/documents/spreadsheet.d.mts server/documents/excel-formula.mjs \
   server/documents/renderer.mjs server/documents/worker.mjs \
   server/models/google-models.ts server/files/rules.d.mts \
   server/files/rules.mjs server/files/sandbox/shadow.ts \

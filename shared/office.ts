@@ -8,7 +8,11 @@ export const OFFICE_MIME = {
   pdf: "application/pdf",
 } as const;
 export type OfficeFormat = keyof typeof OFFICE_MIME;
-export type OfficeSource = Pick<Artifact, "kind" | "title" | "markdown" | "rows" | "columns" | "slides" | "presentation">;
+export const SPREADSHEET_FORMATS = ["date", "percent", "number", "usd"] as const;
+export type OfficeSource = Pick<Artifact, "kind" | "title" | "markdown" | "rows" | "columns" | "slides" | "presentation"> & {
+  formulas?: { range: string; formula: string }[];
+  formats?: { column: string; format: typeof SPREADSHEET_FORMATS[number] }[];
+};
 export function officeFormat(a: Pick<Artifact, "kind" | "file">): OfficeFormat | undefined {
   // Form copies are binary downloads with no Markdown preview or alternate export.
   if (a.kind === "file" && a.file?.pdfForm && a.file.mime === OFFICE_MIME.pdf) return "pdf";

@@ -174,7 +174,7 @@ describe("Harness 1: Broker egress, TLS worker, mail relay & local completion", 
     const fetcher = isolatedFetch(dir, { authorize: () => { authorized++; }, loopback: true, timeoutMs: 10_000 });
     await assert.rejects(
       () => fetcher(`https://127.0.0.1:${port}/hello`),
-      /isolated HTTP|TLS|cert|stopped/i,
+      { message: "The TLS connection could not be established." },
     );
     assert.equal(authorized, 2, "a failed handshake must never request release of the HTTP payload");
   });

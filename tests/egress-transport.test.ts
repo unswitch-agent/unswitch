@@ -3,6 +3,7 @@ import { withProviderAuthority } from "../server/broker/provider-authority.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import http from "node:http";
+import net from "node:net";
 import { once } from "node:events";
 import { Hono } from "hono";
 import test from "node:test";
@@ -19,6 +20,63 @@ import { exactWebPermission } from "../server/security/web-policy-ops.ts";
 import { pairTestBrowser } from "./helpers/signed-request.ts";
 
 process.env.NODE_ENV = "test";
+
+test("a provider TCP deadline is distinct from caller cancellation", async t => {
+  const previous = _setProviderPolicyForTest(() => undefined);
+  t.after(() => _setProviderPolicyForTest(previous));
+  const send = isolatedFetch(DATA_DIR, { loopback: true, authorize: () => undefined });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const trigger of ["connect", "total", "cancel"]) {
+    const deadline = new AbortController();
+    const timeout = t.mock.method(AbortSignal, "timeout", () => deadline.signal);
+    const socket = new net.Socket();
+    const started = once(socket, "starting");
+    const connect = t.mock.method(net, "createConnection", () => {
+      socket.emit("starting");
+      return socket;
+    });
+    const controller = new AbortController();
+    const pending = send("http://127.0.0.1", { signal: controller.signal });
+    await Promise.race([started, pending]);
+    if (trigger === "cancel") controller.abort();
+    else if (trigger === "total") deadline.abort();
+    else t.mock.timers.tick(30_000);
+    await assert.rejects(pending, trigger === "cancel" ? { name: "AbortError" } : { message: "The HTTP connection timed out." });
+    assert.equal(socket.destroyed, true);
+    connect.mock.restore();
+    timeout.mock.restore();
+  }
+});
+
+test("a confined provider worker reports a stall before headers separately from a stalled reply",
+  { skip: !["darwin", "linux"].includes(process.platform), timeout: 20_000 }, async t => {
+    const previous = _setProviderPolicyForTest(() => undefined);
+    t.after(() => _setProviderPolicyForTest(previous));
+    const server = http.createServer((req, res) => {
+      if (req.url === "/body") res.write("partial");
+      // Keep both requests open until the broker closes them.
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    const origin = "http://127.0.0.1:" + address.port;
+    const send = isolatedFetch(DATA_DIR, { loopback: true, authorize: () => undefined, idleTimeoutMs: 120_000 });
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const arrived = once(server, "request");
+    const noHeaders = send(origin);
+    await Promise.race([arrived, noHeaders]);
+    t.mock.timers.tick(120_000);
+    await assert.rejects(noHeaders, { message: "The HTTP transfer timed out." });
+
+    const response = await send(origin + "/body");
+    assert.ok(response.body);
+    const reader = response.body.getReader();
+    assert.equal(new TextDecoder().decode((await reader.read()).value), "partial");
+    t.mock.timers.tick(120_000);
+    await assert.rejects(reader.read(), { message: "The HTTP response timed out." });
+  });
 
 test("a confined HTTP worker streams exact bytes, limits the body, and leaves redirects for separate review",
   { skip: !["darwin", "linux"].includes(process.platform), timeout: 30_000 }, async t => {

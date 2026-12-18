@@ -17,7 +17,7 @@ import { liveTodayScope } from "../today/store.ts";
 import type { Attachment, Chat, ChatMessage, DecisionBody, SendMessageBody, SourceId } from "../../shared/types.ts";
 import { getPlugin, notifyPluginsConnectionReady, notifyPluginsRunEnd } from "../core/plugins.ts";
 import { effectiveChatModel } from "../disclosure/model-transfer.ts";
-import { firstConnectedModel, getModelProvider, isLocalOnlyProvider, modelInfoFor, type TurnRequest } from "../core/providers.ts";
+import { firstConnectedModel, getModelProvider, isLocalOnlyProvider, modelInfoFor, type TurnRequest, type TurnResult } from "../core/providers.ts";
 import { attachmentFormat } from "../documents/attachment.ts";
 import { extractPdfText, isPdfAttachment, pdfPaginationHint } from "../documents/pdf.ts";
 import { reviewExchange } from "../memory/notetaker.ts";
@@ -551,6 +551,7 @@ async function execute(
   let workspace: Awaited<ReturnType<typeof codeSession>>;
   let failure: string | null = null;
   let failureDiagnostics: SafeStreamDiagnostics | undefined;
+  let failedRequest: TurnResult["failedRequest"];
   let noModel = false;
   let enteredTurn = false;
   let attachmentsPrepared = !pendingAttachments?.length;
@@ -605,6 +606,7 @@ async function execute(
       );
       failure = result.failure;
       failureDiagnostics = result.diagnostics;
+      failedRequest = result.failedRequest;
       noModel = Boolean(result.noModel);
       if (opts.deliverReply && !failure && !noModel && !session.stopped) {
         await raceWithStop(session, opts.deliverReply(session));
@@ -655,6 +657,9 @@ async function execute(
     console.warn(startupError ? "[run] Local worker startup failed:" : `[run] ${providerName} request failed:`, scrubLogMessage(failure));
     const friendly = startupError?.card ?? friendlyRunError(providerName, failure, failureDiagnostics, {
       localOnly: Boolean(ref && isLocalOnlyProvider(ref.provider)),
+      locale: state.settings.locale,
+      phase: session.phaseSnapshot(),
+      failedRequest,
     });
     session.finish("error", friendly);
     notifyRunCompleted({ userId, chatId, status: "error", error: friendly.detail });
