@@ -90,9 +90,15 @@ class PeerClosedBeforeHeaders extends Error {}
 interface ConnectionOptions {
   idleTimeoutMs?: number;
   connectTimeoutMs?: number;
+  /** Keep the provider deadline distinct from caller cancellation and browser retry policy. */
+  providerDeadline?: AbortSignal;
   bridgePool?: boolean;
   browserSlotHeld?: boolean;
   browserRetry?: boolean;
+}
+
+function providerDeadlineExpired(opts: ConnectionOptions, signal: AbortSignal): boolean {
+  return Boolean(opts.providerDeadline?.aborted && opts.providerDeadline.reason === signal.reason);
 }
 
 async function fetchOnConnection(dataDir: string, socket: net.Socket, request: CheckedWebRequest,
@@ -115,12 +121,18 @@ async function fetchOnConnection(dataDir: string, socket: net.Socket, request: C
   }
   let released = false;
   let idleTimer: NodeJS.Timeout | undefined;
+  let idleExpired = false;
+  const checkDeadline = (phase: "transfer" | "response") => {
+    if (opts.providerDeadline && (idleExpired || providerDeadlineExpired(opts, signal))) {
+      throw new Error(`The HTTP ${phase} timed out.`);
+    }
+  };
   const clearIdle = () => { if (idleTimer) { clearTimeout(idleTimer); idleTimer = undefined; } };
   const kill = () => { clearIdle(); child.kill("SIGKILL"); };
   const bumpIdle = () => {
     if (!opts.idleTimeoutMs) return;
     clearIdle();
-    idleTimer = setTimeout(kill, opts.idleTimeoutMs);
+    idleTimer = setTimeout(() => { idleExpired = true; kill(); }, opts.idleTimeoutMs);
     idleTimer.unref();
   };
   const release = () => {
@@ -146,6 +158,11 @@ async function fetchOnConnection(dataDir: string, socket: net.Socket, request: C
       resolve(code === 0);
     });
   });
+  const checkResponseComplete = async () => {
+    if (await finished) return;
+    checkDeadline("response");
+    throw new Error("HTTP worker did not finish (" + (child.exitCode ?? child.signalCode) + ").");
+  };
   child.stdin!.on("error", kill);
   try {
     // TLS setup gets only the origin and a fixed transport hint. The path,
@@ -154,9 +171,18 @@ async function fetchOnConnection(dataDir: string, socket: net.Socket, request: C
     child.stdin!.write(hint + new URL(request.url).origin + "\n");
     const metadata = (child.stdio[4] as Readable)[Symbol.asyncIterator]();
     const ready = await metadata.next();
+    checkDeadline("transfer");
+    if (ready.done && opts.providerDeadline && new URL(request.url).protocol === "https:") {
+      await finished;
+      // Stage 1 is socket/TLS setup. No request bytes have been released to the worker.
+      if (child.exitCode !== null && child.exitCode >= 20 && child.exitCode < 30) {
+        throw new Error("The TLS connection could not be established.");
+      }
+    }
     if (ready.done || !Buffer.from(ready.value).equals(Buffer.from([1]))) throw transferFailed();
     await authorizeProviderSend();
     await authorize();
+    checkDeadline("transfer");
     signal.throwIfAborted();
     child.stdin!.end(JSON.stringify({ request, limit, complete }));
     let header = "";
@@ -168,6 +194,7 @@ async function fetchOnConnection(dataDir: string, socket: net.Socket, request: C
     }
     if (!header.endsWith("\n")) {
       await finished;
+      checkDeadline("transfer");
       const code = child.exitCode;
       if (code === 34 || code === 35 || code === 37) {
         throw new PeerClosedBeforeHeaders(`The upstream server closed the connection before sending headers (${code}).`);
@@ -178,7 +205,7 @@ async function fetchOnConnection(dataDir: string, socket: net.Socket, request: C
     const headers = new Headers();
     for (let i = 0; i < meta.headers.length; i += 2) headers.append(meta.headers[i], meta.headers[i + 1]);
     if (request.method === "HEAD" || [204, 205, 304].includes(meta.status) || (meta.status >= 300 && meta.status < 400)) {
-      if (!await finished) throw new Error("HTTP worker did not finish (" + (child.exitCode ?? child.signalCode) + ").");
+      await checkResponseComplete();
       return new Response(null, { status: meta.status, headers });
     }
     const content = Readable.from((async function* () {
@@ -195,7 +222,7 @@ async function fetchOnConnection(dataDir: string, socket: net.Socket, request: C
           }
           yield buf;
         }
-        if (!await finished) throw new Error("HTTP worker did not finish (" + (child.exitCode ?? child.signalCode) + ").");
+        await checkResponseComplete();
       } finally { kill(); }
     })());
     content.once("close", kill);
@@ -219,6 +246,11 @@ async function connectAndFetch(dataDir: string, request: CheckedWebRequest, addr
   let socket: net.Socket;
   try {
     socket = await connectPinned(address, Number(url.port || (url.protocol === "https:" ? 443 : 80)), connectAbort.signal);
+  } catch (error) {
+    if (opts.providerDeadline && connectAbort.signal.aborted && (!signal.aborted || providerDeadlineExpired(opts, signal))) {
+      throw new Error("The HTTP connection timed out.");
+    }
+    throw error;
   } finally {
     clearTimeout(connectTimer);
     signal.removeEventListener("abort", onParentAbort);
@@ -406,7 +438,8 @@ export function isolatedFetch(dataDir: string, options: {
     const local = Boolean(options.loopback && isLoopbackHost(url.hostname));
     const protocolOk = url.protocol === "https:" || (local && url.protocol === "http:");
     if (url.username || url.password || !protocolOk) throw new Error("Unsupported provider address.");
-    const timeout = AbortSignal.any([request.signal, AbortSignal.timeout(options.timeoutMs ?? 120_000)]);
+    const providerDeadline = AbortSignal.timeout(options.timeoutMs ?? 120_000);
+    const timeout = AbortSignal.any([request.signal, providerDeadline]);
     const bareHost = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
     const address = local ? (bareHost === "::1" ? "::1" : "127.0.0.1") : (await assertSafePublicUrlWithPin(url.href)).pinned.address;
     const body = request.body ? await readBoundedStream(request.body, options.requestLimit ?? 32 * 1024 * 1024) : undefined;
@@ -414,6 +447,7 @@ export function isolatedFetch(dataDir: string, options: {
     const headers = stripHopByHopHeaders(Object.fromEntries(request.headers), ["host", "content-length"]);
     const outgoing = { url: url.href, headers, method: request.method, ...(body ? { bodyBase64: body.toString("base64") } : {}) };
     const response = await connectAndFetch(dataDir, outgoing, address, timeout, authorize, options.responseLimit ?? 32 * 1024 * 1024, true, {
+      providerDeadline,
       idleTimeoutMs: options.idleTimeoutMs,
       bridgePool: options.bridgePool,
     });

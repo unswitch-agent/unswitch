@@ -513,8 +513,9 @@ export function ErrorNote({ message }: { message: ChatMessage }) {
   const t = useT();
   const today = useApp((s) => s.chats.find(c => c.id === message.chatId)?.todayRunId);
   const isScheduledChat = useApp((s) => Boolean(s.chats.find((c) => c.id === message.chatId)?.scheduledTaskId));
+  const showTechnicalDetails = useApp((s) => s.settings.showTechnicalDetails);
   if (!message.error) return null;
-  const { title, detail, stage, hint, action, secondaryAction } = message.error;
+  const { title, detail, stage, hint, technicalDetails, action, secondaryAction } = message.error;
   const manualRun = action === "run-manual" || (action === "retry" && (isScheduledChat || secondaryAction === "schedules"));
   return (
     <div role="alert" className="my-2 rounded-2xl border border-line bg-bad-soft p-4">
@@ -528,6 +529,14 @@ export function ErrorNote({ message }: { message: ChatMessage }) {
         <p className="mt-2.5 rounded-xl bg-surface/75 px-3 py-2 text-xs leading-relaxed text-ink-2 [overflow-wrap:anywhere]">
           {hint}
         </p>
+      )}
+      {technicalDetails && (
+        <details key={message.id} open={showTechnicalDetails} className="mt-1.5 text-xs text-ink-2">
+          <summary className="cursor-pointer rounded py-1.5 font-medium outline-none hover:text-ink focus-visible:ring-2 focus-visible:ring-accent">
+            {t("parts.technicalDetails")}
+          </summary>
+          <code className="mt-1 block leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{technicalDetails}</code>
+        </details>
       )}
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {action === "model-settings" && (

@@ -24,20 +24,61 @@ it("keeps only the latest HTTP failure status and preserves more specific provid
   }
 });
 
-it("labels interrupted HTTP transfers without treating worker exits as HTTP statuses or retrying", () => {
-  for (const raw of [
-    "HTTP worker did not finish (64).",
-    "HTTP worker did not finish (SIGTERM).",
-    "The isolated HTTP transfer did not complete.",
-    "The isolated HTTP worker stopped before sending headers (signal).",
-    "The upstream server closed the connection before sending headers (34).",
-  ]) {
-    assert.deepEqual(toSafeStreamDiagnostics({}, raw), { errorType: "http_worker_interrupted", reasonCategory: "network" });
-    assert.equal(isRetryableProviderStreamError(raw), false);
+it("uses the observed HTTP status for gateway overloads and timeouts while retaining specific causes", () => {
+  for (const [status, raw, reasonCategory] of [
+    [502, "Connection error.: connect ECONNRESET private-fixture", "upstream_error"],
+    [503, "Model overloaded", "upstream_error"],
+    [504, "Network timeout", "upstream_error"],
+    [598, "An unexpected server error", "upstream_error"],
+    [503, "No endpoints found matching your data policy", "zdr"],
+    [503, "Maximum context length exceeded", "context_length"],
+    [408, "Request timeout", "network"],
+  ] as const) {
+    const { diagnostics, onResponse } = createStreamDiagnosticsCollector();
+    onResponse({ status });
+    const parsed = toSafeStreamDiagnostics(diagnostics, raw);
+    assert.deepEqual(parsed, { errorCode: String(status), reasonCategory });
+    assert.equal(isRetryableProviderStreamError(raw, parsed), false);
+  }
+  assert.deepEqual(toSafeStreamDiagnostics({}, "HTTP 598 network timeout"), { errorCode: "598", reasonCategory: "upstream_error" });
+  assert.deepEqual(toSafeStreamDiagnostics({}, "Request failed (code: 598)"), { errorCode: "598", reasonCategory: "upstream_error" });
+  for (const raw of ["512 tokens", "500 tokens", "Network error at 192.0.2.8:503", "Network error at 192.0.2.8:598"]) {
+    assert.equal(toSafeStreamDiagnostics({}, raw).errorCode, undefined);
   }
 });
 
-it("reports HTTP and malformed SSE errors through Pi and both broker RPCs without raw data", async (t) => {
+it("recognizes bare and SDK-wrapped transport causes without exposing host names, addresses, or worker exits", () => {
+  for (const [cause, errorType] of [
+    ["HTTP worker did not finish (64).", "http_worker_interrupted"],
+    ["HTTP worker did not finish (SIGTERM).", "http_worker_interrupted"],
+    ["The isolated HTTP transfer did not complete.", "http_worker_interrupted"],
+    ["The isolated HTTP worker stopped before sending headers (signal).", "http_worker_before_headers"],
+    ["The isolated HTTP worker stopped before sending headers (500).", "http_worker_before_headers"],
+    ["The upstream server closed the connection before sending headers (34).", "peer_closed_before_headers"],
+    ['Could not resolve host "private-fixture.example".', "dns_lookup_failed"],
+    ["getaddrinfo ENOTFOUND private-fixture.example", "dns_lookup_failed"],
+    ["getaddrinfo EAI_AGAIN private-fixture.example", "dns_lookup_failed"],
+    ["connect ECONNREFUSED 192.0.2.10:503", "connection_refused"],
+    ["read ECONNRESET", "connection_reset"],
+    ["socket hang up", "connection_reset"],
+    ["connect ETIMEDOUT 192.0.2.10:443", "connection_timeout"],
+    ["The HTTP connection timed out.", "connection_timeout"],
+    ["The HTTP transfer timed out.", "connection_timeout"],
+    ["The HTTP response timed out.", "response_timeout"],
+  ] as const) {
+    for (const raw of [cause, `Connection error.: ${cause}`]) {
+      assert.deepEqual(toSafeStreamDiagnostics({}, raw), { errorType, reasonCategory: "network" }, raw);
+      assert.equal(isRetryableProviderStreamError(raw), false);
+    }
+  }
+  assert.deepEqual(toSafeStreamDiagnostics({ errorCode: "ENOTFOUND" }), {
+    errorCode: "ENOTFOUND", errorType: "dns_lookup_failed", reasonCategory: "network",
+  });
+  assert.equal(toSafeStreamDiagnostics({}, "404 Model not found").reasonCategory, "not_found");
+  assert.equal(toSafeStreamDiagnostics({}, "Other error: HTTP worker did not finish (64).").errorType, undefined);
+});
+
+it("reports HTTP, transport and malformed SSE errors through Pi and both broker RPCs without raw data", async (t) => {
   const harness = startTestBroker();
   t.after(() => harness.close());
   await harness.vault.writeSecret("openrouter", "synthetic-key");
@@ -51,24 +92,66 @@ it("reports HTTP and malformed SSE errors through Pi and both broker RPCs withou
   const errors: string[] = [];
   t.mock.method(console, "warn", (...args: unknown[]) => warnings.push(args.join(" ")));
   t.mock.method(console, "error", (...args: unknown[]) => errors.push(args.join(" ")));
-  let response: Response;
-  t.mock.method(globalThis, "fetch", async () => response);
+  let outcome: Response | Error;
+  t.mock.method(globalThis, "fetch", async () => {
+    if (outcome instanceof Error) throw outcome;
+    return outcome;
+  });
   for (const method of ["llm.completeSimple", "llm.streamSimple"]) {
-    for (const malformed of [false, true]) {
+    let started = false;
+    const interrupted = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (started) return controller.error(new Error("The HTTP response timed out."));
+        started = true;
+        const chunk = { id: "gen-fixture", provider: "Google", choices: [{ index: 0, delta: { content: "Partial" } }] };
+        controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(chunk)}\n\n`));
+      },
+    });
+    const failures: [Response | Error, SafeStreamDiagnostics][] = [
       // 451 is deliberately outside the legacy error-text recognizer, so a missing response hook fails the test.
-      response = malformed
-        ? new Response("data: private-fixture\n\n", { headers: { "content-type": "text/event-stream" } })
-        : Response.json({ error: { message: "private-fixture" } }, { status: 451, headers: { "x-private": "private-header" } });
+      [
+        Response.json({ error: { message: "private-fixture" } }, { status: 451, headers: { "x-private": "private-header" } }),
+        { errorCode: "451" },
+      ],
+      [
+        Response.json({ error: { message: "Gateway timeout private-fixture" } }, { status: 504 }),
+        { errorCode: "504", reasonCategory: "upstream_error" },
+      ],
+      [
+        new Response("data: private-fixture\n\n", { headers: { "content-type": "text/event-stream" } }),
+        { errorType: "malformed_stream", reasonCategory: "upstream_error" },
+      ],
+      [
+        new Error("The upstream server closed the connection before sending headers (34)."),
+        { errorType: "peer_closed_before_headers", reasonCategory: "network" },
+      ],
+      [
+        new Error('Could not resolve host "private-fixture.example".'),
+        { errorType: "dns_lookup_failed", reasonCategory: "network" },
+      ],
+      [new Error("The HTTP response timed out."), { errorType: "response_timeout", reasonCategory: "network" }],
+      [
+        new Response(interrupted, { headers: { "content-type": "text/event-stream" } }),
+        { errorType: "response_timeout", reasonCategory: "network", upstreamProvider: "Google", responseId: "gen-fixture" },
+      ],
+      [new Error("connect ECONNRESET 192.0.2.8:443"), { errorType: "connection_reset", reasonCategory: "network" }],
+      [new Error("Provider request exceeds its size limit."), { errorType: "request_too_large", reasonCategory: "context_length" }],
+      [new Error("The HTTP gateway is busy. Try again shortly."), { errorType: "http_gateway_busy", reasonCategory: "network" }],
+      [new Error("The TLS connection could not be established."), { errorType: "tls_setup_failed", reasonCategory: "network" }],
+    ];
+    for (const [failure, expected] of failures) {
+      outcome = failure;
       const events: unknown[] = [];
       const result = await harness.client.call<{ streamDiagnostics?: SafeStreamDiagnostics; errorMessage?: string }>(
         method, params, { onEvent: (event) => events.push(event) },
       );
-      const expected = malformed ? { errorType: "malformed_stream", reasonCategory: "upstream_error" } : { errorCode: "451" };
       assert.deepEqual(result.streamDiagnostics, expected);
       assert.equal(isRetryableProviderStreamError(result.errorMessage, result.streamDiagnostics), false);
-      if (method === "llm.streamSimple") assert.match(JSON.stringify(events), malformed ? /malformed_stream/ : /451/);
-      assert.match(warnings.at(-1) ?? "", malformed ? /malformed_stream/ : /451/);
-      assert.doesNotMatch(JSON.stringify({ result, events, warnings, errors }), /private-fixture|private-header/);
+      const tag = expected.errorType ?? expected.errorCode ?? expected.reasonCategory;
+      assert.ok(tag);
+      if (method === "llm.streamSimple") assert.ok(JSON.stringify(events).includes(tag));
+      assert.ok(warnings.at(-1)?.includes(tag));
+      assert.doesNotMatch(JSON.stringify({ result, events, warnings, errors }), /private-fixture|private-header|192\.0\.2\.8/);
     }
   }
 });

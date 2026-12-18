@@ -53,6 +53,7 @@ examples:
   - How can I get a morning briefing and assign a goal in Today?
   - How do I review an imported task before it runs?
   - Can the chat model read dates that offline OCR missed in an image?
+  - Why did the model connection fail after a step succeeded?
   - Why couldn't my scheduled task create or email a podcast?
   - Where do I enable a plugin or change an app's permissions?
   - How do I set up Computer Use, agent-desktop, and Fast-Forward?
@@ -104,6 +105,10 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
 
 ## Quick symptom → cause → fix guide
 
+- **A model request failed after a step succeeded**
+  - A green check applies to that step. Unswitch may need another model reply to continue. Check the error card for the model and completed steps.
+  - A server error means the service answered. For HTTP 502, 503 or 504, wait a moment and try again or switch models. For a DNS error, check the network on the computer running Unswitch. A generic connection error alone cannot identify which side failed.
+  - Expand **Technical details** before retrying to see any available error code, provider reference, time and attempt count. A retry clears the error card. Check the result of any action that might already have taken effect before repeating it.
 - **Offline OCR missed dates, names or other details in an image or scanned PDF**
   - Unswitch tries offline OCR first for JPEGs, PNGs and scanned PDF pages. It can miss large or stylized numbers even when nearby text looks correct.
   - In an interactive chat, if details are missing or uncertain, or the user asks the model to read the image, use the same file reader with `online_ocr=true`. For a chat attachment, use `read_chat_file` with its original `file_id`. For a scan, limit `start_page` and `end_page` to the pages needed.

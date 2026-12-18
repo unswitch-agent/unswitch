@@ -390,6 +390,8 @@ export interface ChatMessage {
     detail: string;
     stage?: string;
     hint?: string;
+    /** Allowlisted diagnostics for display only. Never include raw provider errors. */
+    technicalDetails?: string;
     action?: "model-settings" | "retry" | "run-manual";
     secondaryAction?: "schedules" | "connections" | "folders";
   };

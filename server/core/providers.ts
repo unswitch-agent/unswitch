@@ -50,6 +50,8 @@ export interface TurnResult {
   failure: string | null;
   /** Allowlisted bounded stream diagnostics for user-safe error reporting (`S7`, `DD3`). */
   diagnostics?: import("../models/stream-errors.ts").SafeStreamDiagnostics;
+  /** Measured locally for the failed generation only, including any automatic retries. */
+  failedRequest?: { attempts: number; elapsedMs: number; failedAt: number };
   /** True when no usable model/auth was ready (triggers the "No model connected" error card). */
   noModel?: boolean;
 }

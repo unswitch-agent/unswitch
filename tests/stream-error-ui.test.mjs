@@ -151,6 +151,67 @@ it("applyServerEvent handles message.upsert/message.removed on retry and ErrorNo
   }
 });
 
+it("lets chat and voice users expand diagnostics, honors the display preference, and keeps retry available", async (t) => {
+  const window = setupDom();
+  const { createRoot } = await import("react-dom/client");
+  const { api } = await import("../src/lib/api.ts");
+  const { useApp } = await import("../src/lib/store.ts");
+  const { ErrorNote } = await import("../src/features/chat/Parts.tsx");
+  const { AssistantMessage } = await import("../src/features/chat/MessageView.tsx");
+  const { voiceReplyDetails } = await import("../src/features/voice/voiceReply.ts");
+  const { en } = await import("../src/locales/en.ts");
+  const { ptBR } = await import("../src/locales/pt-BR.ts");
+  const root = createRoot(document.querySelector("#root"));
+  const settings = useApp.getState().settings;
+  const retry = t.mock.method(api, "retry", async () => ({ ok: true }));
+  t.after(async () => {
+    await act(async () => root.unmount());
+    useApp.setState({ settings });
+    window.close();
+  });
+
+  const message = {
+    id: "msg-model-timeout", chatId: "chat-model-timeout", role: "assistant", createdAt: 1, status: "error",
+    error: {
+      title: "OpenRouter timed out",
+      stage: "Waiting on Example Model · 1 step completed",
+      detail: "The model took too long to respond.",
+      technicalDetails: `code=ETIMEDOUT, ref=gen-${"x".repeat(120)}`,
+      action: "retry",
+    },
+  };
+  assert.deepEqual(voiceReplyDetails(message, false, () => false), { show: true, autoOpen: true });
+  for (const [width, height, locale, dict] of [[1280, 800, "en", en], [320, 300, "pt-BR", ptBR]]) {
+    window.innerWidth = width;
+    window.innerHeight = height;
+    await act(async () => {
+      useApp.setState({ settings: { ...settings, locale, showTechnicalDetails: false } });
+      root.render(el(ErrorNote, { message }));
+    });
+    const details = document.querySelector('[role="alert"] details');
+    assert.equal(details.open, false);
+    assert.equal(details.querySelector("summary").textContent, dict["parts.technicalDetails"]);
+    await act(async () => details.querySelector("summary").click());
+    assert.equal(details.open, true);
+    const code = details.querySelector("code");
+    assert.equal(code.textContent, message.error.technicalDetails);
+    assert.ok(code.className.includes("[overflow-wrap:anywhere]"));
+    await act(async () => document.querySelector('[role="alert"] button').click());
+    assert.deepEqual(retry.mock.calls.at(-1).arguments, [message.chatId]);
+
+    // The full reply panel in Voice Mode uses AssistantMessage.
+    await act(async () => {
+      useApp.setState({ settings: { ...settings, locale, showTechnicalDetails: true } });
+      root.render(el(AssistantMessage, { message }));
+    });
+    assert.equal(document.querySelector('[role="alert"] details').open, true);
+    const legacy = { ...message, error: { ...message.error, technicalDetails: undefined } };
+    await act(async () => root.render(el(AssistantMessage, { message: legacy })));
+    assert.equal(document.querySelector('[role="alert"] details'), null);
+    assert.ok(document.querySelector('[role="alert"] button'));
+  }
+});
+
 it("renders stage/hint ErrorNote links, ScheduleApprovalNote in MessageView, pt-BR manual run, and voiceReplyDetails stoppedFor autoOpen", async (t) => {
   const window = setupDom();
   const { Tooltip } = await import("radix-ui");

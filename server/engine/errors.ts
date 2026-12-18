@@ -4,6 +4,8 @@
 import { translator } from "../../shared/messages.ts";
 import type { ChatMessage, VerifyResult } from "../../shared/types.ts";
 import { WORK_VOLUME_UNAVAILABLE } from "../broker/protocol.ts";
+import type { TurnResult } from "../core/providers.ts";
+import type { RunPhaseSnapshot } from "./session.ts";
 import { classifyFailure } from "./renewal.ts";
 import {
   formatSafeDiagnosticSummary,
@@ -47,6 +49,64 @@ function safeDiagnosticParenthetical(diag: SafeStreamDiagnostics): string {
     diag.responseId ? `ref ${diag.responseId}` : undefined,
   ].filter(Boolean);
   return parts.length > 0 ? ` (${parts.join(", ")})` : "";
+}
+
+type ErrorCard = NonNullable<ChatMessage["error"]>;
+const SERVICE_STATUS = /^(?:408|5\d\d)$/;
+
+/** Renewal groups server failures and connection problems together. For a user, a server
+ * that answered with an error calls for different advice than a failed DNS lookup. */
+function connectionProblem(provider: string, diag: SafeStreamDiagnostics, locale?: string): Pick<ErrorCard, "title" | "detail"> {
+  const t = translator(locale);
+  const code = diag.errorCode;
+  if (code && SERVICE_STATUS.test(code)) {
+    const timeout = ["408", "504", "522", "524"].includes(code);
+    const detail = timeout ? "modelError.httpTimeout"
+      : code === "502" ? "modelError.badGateway"
+      : code === "503" && provider === "OpenRouter" ? "modelError.noRoute"
+      : "modelError.server";
+    return {
+      title: t(timeout ? "modelError.timeoutTitle" : "modelError.serverTitle", { provider }),
+      detail: t(detail, { provider, code }),
+    };
+  }
+  const title = t("modelError.connectionTitle", { provider });
+  switch (diag.errorType) {
+    case "dns_lookup_failed":
+      return { title, detail: t("modelError.dns", { provider }) };
+    case "tls_setup_failed":
+      return { title, detail: t("modelError.tls", { provider }) };
+    case "connection_refused":
+      return { title, detail: t("modelError.refused", { provider }) };
+    case "connection_reset":
+      return { title, detail: t("modelError.reset", { provider }) };
+    case "peer_closed_before_headers":
+      return { title, detail: t("modelError.closed", { provider }) };
+    case "http_worker_before_headers":
+      return { title, detail: t("modelError.worker", { provider }) };
+    case "http_gateway_busy":
+      return { title: t("modelError.busyTitle"), detail: t("modelError.busy", { provider }) };
+    case "http_worker_interrupted":
+    case "malformed_stream":
+      return {
+        title: t("modelError.interruptedTitle"),
+        detail: t(diag.errorType === "malformed_stream" ? "modelError.malformed" : "modelError.interrupted", { provider }),
+      };
+    case "connection_timeout":
+    case "response_timeout":
+      return {
+        title: t("modelError.timeoutTitle", { provider }),
+        detail: t(diag.errorType === "response_timeout" ? "modelError.responseTimeout" : "modelError.timeout", { provider }),
+      };
+    default:
+      return { title, detail: t("modelError.connection", { provider }) };
+  }
+}
+
+function isConnectionProblem(diag: SafeStreamDiagnostics, kind: ReturnType<typeof classifyFailure>): boolean {
+  return diag.reasonCategory === "network" ||
+    ((!diag.reasonCategory || diag.reasonCategory === "upstream_error") &&
+      (kind === "unreachable" || SERVICE_STATUS.test(diag.errorCode ?? "") || diag.errorType === "malformed_stream"));
 }
 
 /** Explains a failed provider verification in plain words without echoing raw upstream prose or credentials. */
@@ -145,17 +205,15 @@ export function explainVerifyFailure(
     }
     return { problem: `${modelName} is not available on this account.`, hint: "Pick a different model and try again." };
   }
-  if (!isStreamTermination && (kind === "unreachable" || merged.reasonCategory === "network")) {
+  if (!isStreamTermination && isConnectionProblem(merged, kind)) {
     if (localOnly) {
       return {
         problem: "Could not reach the local model.",
         hint: "Check available memory or try starting the model again.",
       };
     }
-    return {
-      problem: `Could not reach ${providerName}.`,
-      hint: "Check your internet connection and try again.",
-    };
+    const { title, detail } = connectionProblem(providerName, merged);
+    return { problem: title, hint: detail };
   }
   if (
     finishLower === "content_filter" ||
@@ -187,8 +245,8 @@ export function friendlyRunError(
   providerName: string,
   raw: string,
   diag?: SafeStreamDiagnostics,
-  opts?: { localOnly?: boolean },
-): NonNullable<ChatMessage["error"]> {
+  opts?: { localOnly?: boolean; locale?: string; phase?: RunPhaseSnapshot; failedRequest?: TurnResult["failedRequest"] },
+): ErrorCard {
   const localOnly = opts?.localOnly === true || providerName === "Local LLM";
   const merged = toSafeStreamDiagnostics(diag, raw);
   const finishLower = merged.finishReason?.toLowerCase();
@@ -197,6 +255,22 @@ export function friendlyRunError(
   const upstreamSuffix = merged.upstreamProvider ? ` (${merged.upstreamProvider})` : "";
   const nativeTag = merged.nativeFinishReason ? ` (${merged.nativeFinishReason})` : "";
   const infoSuffix = safeDiagnosticParenthetical(merged);
+  const t = translator(opts?.locale);
+
+  // Keep diagnostics out of spoken replies and completion notifications, which use only the detail.
+  const providerError = (card: Pick<ErrorCard, "title" | "detail">): ErrorCard => {
+    const phase = opts?.phase;
+    const request = opts?.failedRequest;
+    const stage = phase?.kind === "waiting-for-model" && phase.label
+      ? t("timeout.modelStage", { modelName: phase.label, stepsNote: t("timeout.steps", { count: phase.stepsCompleted }) })
+      : undefined;
+    const technicalDetails = [
+      formatSafeDiagnosticSummary(merged),
+      merged.finishReason && `finish_reason=${merged.finishReason}`,
+      request && `attempts=${request.attempts}, elapsed_ms=${request.elapsedMs}, failed_at=${new Date(request.failedAt).toISOString()}`,
+    ].filter(Boolean).join("\n");
+    return { ...card, ...(stage && { stage }), ...(technicalDetails && { technicalDetails }), action: "retry" };
+  };
 
   if (/macOS is waiting for permission to access/i.test(raw)) {
     const match = /macOS is waiting for permission to access "([^"]{1,80})"/.exec(raw);
@@ -230,6 +304,9 @@ export function friendlyRunError(
     };
   }
   if (merged.reasonCategory === "context_length") {
+    if (!localOnly && merged.errorType === "request_too_large") {
+      return providerError({ title: t("modelError.sizeTitle"), detail: t("modelError.size", { provider: providerName }) });
+    }
     if (localOnly) {
       return {
         title: "This conversation is too long for this local model",
@@ -303,19 +380,7 @@ export function friendlyRunError(
       action: "retry",
     };
   }
-  if (merged.errorType === "http_worker_interrupted" || merged.errorType === "malformed_stream") {
-    return {
-      title: "The model response was interrupted",
-      stage: `Reading the reply from ${providerName}`,
-      detail: merged.errorType === "malformed_stream"
-        ? "The reply contained unreadable data. Try again, or switch models if this keeps happening."
-        : "The connection closed before Unswitch finished reading the reply. Try again.",
-      action: "retry",
-    };
-  }
-  const unreachableCandidate =
-    merged.reasonCategory === "network" ||
-    (kind === "unreachable" && (!merged.reasonCategory || merged.reasonCategory === "upstream_error"));
+  const unreachableCandidate = isConnectionProblem(merged, kind);
   if (merged.reasonCategory === "local_unavailable" || (localOnly && !isStreamTermination && unreachableCandidate)) {
     return {
       title: "The local model could not respond",
@@ -324,7 +389,7 @@ export function friendlyRunError(
     };
   }
   if (!isStreamTermination && unreachableCandidate) {
-    return { title: `Could not reach ${providerName}`, detail: "Check your internet connection and try again.", action: "retry" };
+    return providerError(connectionProblem(providerName, merged, opts?.locale));
   }
   if (kind === "refused" || merged.reasonCategory === "auth" || merged.reasonCategory === "permission") {
     if (localOnly) {
@@ -343,21 +408,16 @@ export function friendlyRunError(
     };
   }
   if (finishLower === "network_error" || merged.truncatedStream) {
-    return {
-      title: "The model response was interrupted",
-      detail: `${providerName}${upstreamSuffix} cut off the stream before finishing. Try again, or switch models if it keeps happening.`,
-      action: "retry",
-    };
+    return providerError({
+      title: t("modelError.interruptedTitle"),
+      detail: t("modelError.interrupted", { provider: providerName + upstreamSuffix }),
+    });
   }
   if (finishLower === "error" || merged.providerStoppedError) {
     const detail = infoSuffix
       ? `${providerName}${upstreamSuffix} stopped mid-response${infoSuffix}. Try again, or switch models if it keeps happening.`
       : `${providerName}${upstreamSuffix} encountered an upstream provider error mid-response. Try again, or switch models if it keeps happening.`;
-    return {
-      title: "The model failed mid-response",
-      detail,
-      action: "retry",
-    };
+    return providerError({ title: "The model failed mid-response", detail });
   }
   const safeSummary = formatSafeDiagnosticSummary(merged);
   return {

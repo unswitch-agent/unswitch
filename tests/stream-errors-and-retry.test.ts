@@ -564,6 +564,22 @@ describe("Mid-stream provider errors: diagnostics, retry, plain wording, and ser
       });
       assert.equal(calls, 1);
       assert.match(res.failure ?? "", /Provider finish_reason: error/);
+      assert.equal(res.failedRequest?.attempts, 1);
+    }
+
+    // Count only automatic attempts for this generation, including the last failure.
+    {
+      resetUser(LOCAL_USER);
+      const { res, calls } = await runFakeTurn({
+        chatId: "pi-retry-exhausted",
+        streamFn: () => makeSimplePiStream({
+          message: { stopReason: "error", errorMessage: "Provider finish_reason: network_error" },
+        }),
+      });
+      assert.equal(calls, 3);
+      assert.equal(res.failedRequest?.attempts, calls);
+      assert.ok(res.failedRequest.elapsedMs >= 0);
+      assert.ok(res.failedRequest.failedAt <= Date.now());
     }
 
     // Scenario C: Non-retryable SAFETY error -> must NOT retry.
@@ -983,12 +999,92 @@ describe("Mid-stream provider errors: diagnostics, retry, plain wording, and ser
     for (const [reason, expected] of [
       ["HTTP 429 private-fixture", /request rate.*429/],
       ["HTTP 403 private-fixture", /denied access.*403/],
+      ["HTTP 502 private-fixture", /valid reply.*HTTP 502/],
+      ["HTTP 503 private-fixture", /available provider.*HTTP 503/],
+      ["HTTP 504 Gateway Timeout private-fixture", /timeout.*HTTP 504/],
+      ["HTTP 408 private-fixture", /timeout.*HTTP 408/],
+      ["HTTP 500 private-fixture", /HTTP 500/],
+      ['Connection error.: Could not resolve host "private-fixture.example".', /DNS/],
+      ["Connection error.: connect ECONNREFUSED private-fixture", /refused/],
+      ["Connection error.: read ECONNRESET private-fixture", /closed unexpectedly/],
+      ["Connection error.: The TLS connection could not be established.", /secure connection.*wasn’t sent/],
+      ["Connection error.: The isolated HTTP worker stopped before sending headers (signal).", /local network process stopped/],
+      ["Connection error.: The upstream server closed the connection before sending headers (34).", /server closed/],
+      ["Connection error.: The HTTP connection timed out.", /waiting for OpenRouter/],
+      ["The HTTP response timed out.", /reading the reply/],
+      ["Connection error.: Provider request exceeds its size limit.", /size limit before it reached OpenRouter/],
+      ["Connection error.: The HTTP gateway is busy. Try again shortly.", /too many connections/],
       ["The isolated HTTP transfer did not complete.", /connection closed/],
       ["Error reading response: malformed server-sent event JSON.", /unreadable data/],
     ] as const) {
       const card = friendlyRunError("OpenRouter", reason);
       assert.match(card.detail, expected);
-      assert.doesNotMatch(JSON.stringify(card), /private-fixture/);
+      assert.doesNotMatch(JSON.stringify(card), /private-fixture|check your internet/i);
+    }
+    const verify = explainVerifyFailure("OpenRouter", "Example", "Gateway timeout", false, { errorCode: "504" });
+    assert.match(verify.hint ?? "", /HTTP 504/);
+    const unknown = friendlyRunError("OpenRouter", "Connection error.: private-fixture");
+    assert.equal(unknown.technicalDetails, "reason=network");
+    assert.doesNotMatch(JSON.stringify(unknown), /private-fixture|HTTP|DNS/);
+  });
+
+  it("reports a failed follow-up model request after a successful skill load in text and voice", { timeout: 15_000 }, async t => {
+    resetUser(LOCAL_USER);
+    const harness = startTestBroker();
+    t.after(harness.close);
+    await harness.vault.writeSecret("openrouter", "synthetic-key");
+    registerPiProviders();
+    const warnings: string[] = [];
+    t.mock.method(console, "warn", (...args: unknown[]) => warnings.push(args.join(" ")));
+    let requests = 0;
+    t.mock.method(globalThis, "fetch", async () => {
+      if (++requests === 1) {
+        const tool = { index: 0, id: "tc_guide", type: "function", function: { name: "load_skill", arguments: '{"id":"unswitch-guide"}' } };
+        const chunk = { id: "gen-guide", choices: [{ index: 0, delta: { tool_calls: [tool] }, finish_reason: "tool_calls" }] };
+        return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+      }
+      return Response.json({ error: { message: "Gateway timeout private-fixture" } }, { status: 504 });
+    });
+    t.mock.method(harness.client, "spawnSandboxed", async () => {
+      const guest = new FakeGuestChild();
+      guest.on("hostLine", (line: string) => {
+        if (!line.startsWith("P{")) return;
+        const frame = JSON.parse(line.slice(1));
+        if (frame.op === "start") {
+          guest.sendFrame("P", { op: "user" });
+          guest.sendFrame("P", { op: "generate" });
+        } else if (frame.op === "reply" && frame.value.stopReason === "toolUse") {
+          guest.sendFrame("P", { op: "tool", id: "tc_guide" });
+        } else if (frame.op === "reply" && frame.value.stopReason === undefined) {
+          guest.sendFrame("P", { op: "toolEnd", id: "tc_guide" });
+          guest.sendFrame("P", { op: "generate" });
+        } else if (frame.op === "reply") {
+          guest.sendFrame("P", { op: "done" });
+        }
+      });
+      guest.sendRaw("UNSWITCH-GUEST/1");
+      return guest;
+    });
+    for (const viaVoice of [false, true]) {
+      requests = 0;
+      const chat = makeChat("failure-after-step-" + viaVoice);
+      const completed = new Promise<string | undefined>(resolve => {
+        const off = onRunCompleted(info => {
+          if (info.chatId === chat.id) { off(); resolve(info.error); }
+        });
+        t.after(off);
+      });
+      assert.equal(sendMessage(LOCAL_USER, chat.id, { text: "Check the guide", viaVoice }).ok, true);
+      const summary = await completed;
+      const reply = user(LOCAL_USER).messages[chat.id].at(-1);
+      assert.equal(requests, 2);
+      assert.ok(reply?.parts?.some(p => p.type === "activity" && p.tool === "load_skill" && p.status === "done"));
+      assert.match(reply?.error?.stage ?? "", /Gemini.*1 step completed/);
+      assert.match(reply?.error?.detail ?? "", /HTTP 504/);
+      assert.equal(summary, reply?.error?.detail);
+      assert.equal(reply?.error?.action, "retry");
+      assert.match(reply?.error?.technicalDetails ?? "", /code=504.*\nattempts=1, elapsed_ms=\d+, failed_at=\d{4}-/);
+      assert.doesNotMatch(JSON.stringify({ card: reply?.error, warnings }), /private-fixture|synthetic-key|gen-guide/);
     }
   });
 

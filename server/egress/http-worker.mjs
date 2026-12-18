@@ -201,6 +201,9 @@ try {
   const failure = session && stage === 2 && error?.code?.startsWith("ERR_HTTP2_") ? "ECONNRESET" : error?.code;
   const code = ["EPERM", "EBADF", "EACCES", "ECONNRESET", "ERR_SOCKET_CLOSED", "ERR_INVALID_FD_TYPE", "EPIPE"].indexOf(failure);
   process.exitCode = 10 * (stage + 1) + code + 1;
+  // A failed TLS handshake never signals readiness. Release the pending stdin
+  // reader or the broker and worker wait for each other until the idle deadline.
+  if (stage <= 1) process.stdin.destroy();
 } finally {
   if (session) session.destroy();
   else socket?.destroy();
