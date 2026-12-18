@@ -1,13 +1,14 @@
 // Pure direct-mail profile metadata and header/endpoint validators shared between runtime and broker (`F273`).
 
 import { brandCopy, ownPorts } from "../../../shared/brand.ts";
+import { resolveDirectServers } from "../../../shared/direct-servers.ts";
 import { isLoopbackHost } from "../../../shared/http-target.ts";
 import { MAIL_HEADER_CONTROLS } from "../../../shared/mail-address.ts";
 
-export type DirectMailAppId = "icloud-mail" | "proton-mail" | "yahoo-mail";
+export type DirectMailAppId = "icloud-mail" | "proton-mail" | "yahoo-mail" | "imap-mail";
 
 export function isDirectMailApp(app: string): app is DirectMailAppId {
-  return app === "icloud-mail" || app === "proton-mail" || app === "yahoo-mail";
+  return typeof app === "string" && Object.hasOwn(MAIL_PROFILES, app);
 }
 
 export interface MailServerProfile {
@@ -23,7 +24,10 @@ export interface MailServerProfile {
   loopbackOnly: boolean;
 }
 
-export const MAIL_PROFILES: Record<DirectMailAppId, MailServerProfile> = {
+// Generic IMAP/SMTP hosts belong to individual accounts. There is no fallback server.
+export const MAIL_PROFILES: Record<Exclude<DirectMailAppId, "imap-mail">, MailServerProfile> &
+  { "imap-mail": Pick<MailServerProfile, "app" | "prefix" | "name"> } = {
+  "imap-mail": { app: "imap-mail", prefix: "imap_mail", name: "IMAP/SMTP mail" },
   "icloud-mail": {
     app: "icloud-mail",
     prefix: "icloud_mail",
@@ -78,15 +82,14 @@ export function validatePort(port: number | undefined, fallback: number, label: 
   return port;
 }
 
-export interface MailEndpointInputs {
-  imapHost?: string;
-  imapPort?: number;
-  smtpHost?: string;
-  smtpPort?: number;
-}
+export type MailEndpointInputs = Parameters<typeof resolveDirectServers>[0];
 
 export function resolveMailEndpoints(app: DirectMailAppId, secret: MailEndpointInputs) {
-  if (!Object.hasOwn(MAIL_PROFILES, app)) throw new Error(`Unsupported mail app: ${String(app)}`);
+  if (!isDirectMailApp(app)) throw new Error("Unsupported mail app.");
+  if (app === "imap-mail") {
+    const servers = resolveDirectServers(secret);
+    return { ...servers, imapSecure: true, smtpSecure: servers.smtpPort === 465, allowSelfSignedLoopback: false };
+  }
   const profile = MAIL_PROFILES[app];
   if (!profile.loopbackOnly) {
     return {
@@ -134,4 +137,21 @@ export function validateMessageId(raw: unknown): string | undefined {
     throw new Error("Invalid in_reply_to: expected an RFC 5322 Message-ID such as <id@example.com>.");
   }
   return value;
+}
+
+// A custom server controls the authentication transcript, including its error
+// messages. Return only fixed guidance to the caller, never remote text.
+const mailRejected = "The mail server rejected sign-in. Check your account and confirm IMAP and SMTP access are enabled.";
+const mailUnavailable = "Could not verify both mail servers. Check the IMAP and SMTP hosts, ports and TLS settings.";
+const mailUnconfirmed = "The mail operation could not be confirmed. Check the original mailbox before retrying.";
+export function normalizeImapError(error: unknown, verifying = false): Error {
+  if (error instanceof Error && (error.message === "Could not renew Microsoft mail access. Reconnect the account in Connections." ||
+      error.message === "The mail connection changed. Select the account again.")) return new Error(error.message);
+  const auth = error && typeof error === "object" && (
+    ("authenticationFailed" in error && error.authenticationFailed === true) ||
+    ("code" in error && error.code === "EAUTH") ||
+    (error instanceof Error && (error.message === mailRejected || error.message === "Mail authentication failed."))
+  );
+  if (auth) return new Error(mailRejected);
+  return new Error(verifying ? mailUnavailable : mailUnconfirmed);
 }

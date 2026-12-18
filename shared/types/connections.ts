@@ -20,20 +20,33 @@ export type ReadPolicy = (typeof READ_POLICIES)[number];
 
 export type ConnectorKind = "composio" | "direct";
 
+/** A temporary picker handle, never the underlying EventKit identifier. */
+export interface MacCalendarChoice {
+  id: string;
+  title: string;
+  source: string;
+  writable: boolean;
+}
+
 export interface DirectConnectInput {
+  mailProvider?: import("../direct-servers.ts").MailProvider;
+  calendarProvider?: import("../calendar-providers.ts").CalendarProvider;
+  /** Optional Nextcloud login when the account email is only a contact address. */
+  calendarUsername?: string;
+  caldavUrl?: string;
   /** Email address / Apple ID / Yahoo ID / Proton address (for mail & CalDAV). */
   email?: string;
   /** App-specific password or Proton Mail Bridge password. */
   password?: string;
-  /** Proton Mail Bridge local loopback host (defaults to 127.0.0.1). */
+  /** Public IMAP hostname or local Proton Bridge address. */
   imapHost?: string;
-  /** Proton Mail Bridge local IMAP port (defaults to 1143). */
+  /** Public IMAP uses TLS on 993. Proton Bridge defaults to 1143. */
   imapPort?: number;
   /** Public PEM certificate exported by the local Proton Bridge. */
   bridgeCertificate?: string;
-  /** Proton Mail Bridge local SMTP host (defaults to 127.0.0.1). */
+  /** Public SMTP hostname or local Proton Bridge address. */
   smtpHost?: string;
-  /** Proton Mail Bridge local SMTP port (defaults to 1025). */
+  /** Public SMTP uses TLS on 465 or STARTTLS on 587. Proton Bridge defaults to 1025. */
   smtpPort?: number;
   /** Local synced iCloud Drive folder path (for icloud-drive). */
   folderPath?: string;

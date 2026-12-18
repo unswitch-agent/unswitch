@@ -43,6 +43,7 @@ memory-index/
 .env
 .env.*
 !.env.example
+/google-calendar-desktop.json
 *.pem
 *.key
 *.p12

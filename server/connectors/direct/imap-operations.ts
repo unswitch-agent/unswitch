@@ -46,7 +46,7 @@ export async function searchMessages(client: ImapFlow, args: Record<string, unkn
     criteria.since = new Date(`${args.since.trim()}T00:00:00Z`);
   }
   const hasFilters = Object.keys(criteria).length > 0;
-  const lock = await client.getMailboxLock(folder);
+  const lock = await client.getMailboxLock(folder, { readOnly: true });
   try {
     await authorizeProviderSend();
     const allUids = await client.search(hasFilters ? criteria : { all: true }, { uid: true });

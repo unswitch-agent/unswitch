@@ -97,6 +97,21 @@ export function verifyDigestFile(binary: string, digestFile: string): boolean {
   }
 }
 
+/** CLI installs have no enclosing .app. Only an unsigned distribution may
+ * use an independently signed helper beside its installer-supplied digest. */
+export function verifyStandaloneMacBinary(binary: string, digestFile: string, codesignId: string): boolean {
+  if (process.platform !== "darwin" || PINNED_APPLE_TEAM_ID !== null || !/^[A-Za-z0-9.-]+$/.test(codesignId)) return false;
+  try {
+    if (fs.realpathSync(binary) !== binary || fs.realpathSync(digestFile) !== digestFile ||
+        !verifyDigestFile(binary, digestFile)) return false;
+    execFileSync(CODESIGN_BIN, ["--verify", "--strict", "-R", `=identifier "${codesignId}"`, binary],
+      { timeout: 5000, env: { PATH: "/usr/bin:/bin", LANG: "C" }, stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export interface SealedMacAppBinaryOptions {
   bundleReal: string;
   binaryReal: string;
@@ -124,7 +139,7 @@ export async function verifySealedMacAppBinary(opts: SealedMacAppBinaryOptions):
     if (!opts.binaryReal.startsWith(opts.bundleReal + path.sep)) return false;
     if (!trustedBinaryFile(opts.binaryReal)) return false;
     const appVerifyArgs = pinnedTeamId
-      ? ["--verify", "--strict", "-R", `anchor apple generic and certificate leaf[subject.OU] = "${pinnedTeamId}"`, opts.bundleReal]
+      ? ["--verify", "--strict", "-R", `=anchor apple generic and certificate leaf[subject.OU] = "${pinnedTeamId}"`, opts.bundleReal]
       : ["--verify", "--strict", opts.bundleReal];
     await execFileAsync(CODESIGN_BIN, appVerifyArgs, { timeout: CODESIGN_VERIFY_TIMEOUT_MS, env: cleanEnv });
     const digestReal = fs.realpathSync(opts.digestFile);

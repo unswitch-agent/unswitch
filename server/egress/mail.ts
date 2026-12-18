@@ -2,17 +2,29 @@ import net from "node:net";
 import tls from "node:tls";
 import { fileURLToPath } from "node:url";
 import { ImapFlow } from "imapflow";
+import nodemailer from "nodemailer";
 import { spawnWrapped, wrapEgressWorkerCommand } from "../security/process-sandbox.ts";
+import { mailEffect } from "../broker/direct-effect.ts";
 import { authorizeProviderSend } from "../broker/provider-authority.ts";
 import { checkProviderPolicy, connectPinned } from "./dispatch.ts";
 import { isLoopbackHost } from "../../shared/http-target.ts";
 import { assertSafePublicUrlWithPin } from "../security/ssrf.ts";
-import { buildImapOptions, type DirectMailAppId } from "../broker/direct-mail-transport.ts";
-import type { DirectAccountSecret } from "../connectors/direct/store.ts";
+import { buildImapOptions, buildSmtpTransportOptions, type DirectMailAppId, type MailTransportAccount } from "../broker/direct-mail-transport.ts";
+import { resolveMailEndpoints, type MailEndpointInputs } from "../connectors/direct/mail-rules.ts";
 
 const workerPath = fileURLToPath(new URL("./mail-relay.mjs", import.meta.url));
 const maxMailWorkers = 16;
 let activeMailWorkers = 0;
+
+type MailChannel = { protocol: "imap"; operation: string } | { protocol: "smtp" };
+
+function mailPolicyMethod(channel: MailChannel) {
+  // SMTP verification checks submission access but sends no message.
+  if (channel.protocol === "smtp") return "POST";
+  const effect = mailEffect(channel.operation);
+  if (effect === "send") throw new Error("Mail submission requires SMTP.");
+  return effect === "read" ? "GET" : "POST";
+}
 
 /** Called only with a host and port returned by the account's verified mail profile. */
 export async function mailConnection(
@@ -20,11 +32,20 @@ export async function mailConnection(
   app: DirectMailAppId,
   host: string,
   port: number,
-  callerSignal?: AbortSignal,
-  method: "GET" | "POST" = "GET",
+  callerSignal: AbortSignal | undefined,
+  channel: MailChannel,
+  profile?: MailEndpointInputs,
 ) {
+  callerSignal?.throwIfAborted();
   const local = app === "proton-mail";
   if (local !== isLoopbackHost(host)) throw new Error("Unexpected mail endpoint.");
+  if (!local) {
+    const ep = resolveMailEndpoints(app, profile ?? {});
+    const matches = channel.protocol === "imap" ? host === ep.imapHost && port === ep.imapPort : host === ep.smtpHost && port === ep.smtpPort;
+    if (!matches) throw new Error("Unexpected mail endpoint.");
+  }
+  // The broker opens a separate session per operation. An IMAP write stays on the IMAP endpoint.
+  const method = mailPolicyMethod(channel);
   const bareHost = host.trim().replace(/^\[|\]$/g, "").toLowerCase();
   const checkWebPolicy = () => {
     if (local) return;
@@ -38,11 +59,13 @@ export async function mailConnection(
     ? (bareHost === "::1" ? "::1" : "127.0.0.1")
     : (await assertSafePublicUrlWithPin("https://" + bareHost)).pinned.address;
   await authorizeProviderSend();
+  checkWebPolicy();
   if (activeMailWorkers >= maxMailWorkers) throw new Error("The mail gateway is busy. Try again shortly.");
   const signal = callerSignal ? AbortSignal.any([callerSignal, AbortSignal.timeout(300_000)]) : AbortSignal.timeout(300_000);
   const socket = await connectPinned(address, port, signal);
   try {
     await authorizeProviderSend();
+    signal.throwIfAborted();
     const fd = (socket as net.Socket & { _handle?: { fd: number } })._handle?.fd;
     if (fd === undefined || fd < 0) throw new Error("Mail connection unavailable.");
     const worker = wrapEgressWorkerCommand(workerPath, { dataDir });
@@ -64,6 +87,7 @@ export async function mailConnection(
     };
     child.once("error", close);
     child.once("close", release);
+    adapter.once("error", close);
     adapter.once("close", close);
     signal.addEventListener("abort", close, { once: true });
     // TLS/authentication and IMAP pagination happen inside the mail libraries. Recheck
@@ -85,16 +109,29 @@ export async function mailConnection(
   } catch (error) { socket.destroy(); throw error; }
 }
 
-export async function mailReader(dataDir: string, app: DirectMailAppId, account: DirectAccountSecret, callerSignal?: AbortSignal) {
+/** Verify SMTP authentication on the pinned relay without transmitting a message. */
+export async function verifyMailSubmission(dataDir: string, app: DirectMailAppId, account: MailTransportAccount, signal?: AbortSignal) {
+  const options = buildSmtpTransportOptions(app, account);
+  const connection = await mailConnection(dataDir, app, options.host, options.port, signal, { protocol: "smtp" }, account);
+  try {
+    const transport = nodemailer.createTransport({ ...options, connection });
+    try {
+      await authorizeProviderSend();
+      if (!await transport.verify()) throw new Error("Could not verify mail submission.");
+    } finally { transport.close(); }
+  } finally { connection.destroy(); }
+}
+
+export async function mailReader(dataDir: string, app: DirectMailAppId, account: MailTransportAccount, operation: string, callerSignal?: AbortSignal) {
   const options = buildImapOptions(app, account);
   const { host, port } = options;
   if (!host || !port) throw new Error("Mail profile has no endpoint.");
-  const socket = await mailConnection(dataDir, app, host, port, callerSignal);
+  const socket = await mailConnection(dataDir, app, host, port, callerSignal, { protocol: "imap", operation }, account);
   const handshake = (stream: net.Socket, ready: () => void) => tls.connect({
     ...options.tls, socket: stream, host,
     ...(net.isIP(host) ? {} : { servername: host }),
   }, ready);
-  return new ImapFlow({ ...options, transport: {
+  const client = new ImapFlow({ ...options, transport: {
     connect: (endpoint, ready) => {
       if (endpoint.secure) return handshake(socket, ready);
       queueMicrotask(ready);
@@ -102,4 +139,8 @@ export async function mailReader(dataDir: string, app: DirectMailAppId, account:
     },
     upgrade: (_stream, _endpoint, ready) => handshake(socket, ready),
   } });
+  // Post-login protocol failures arrive as error events. Closing rejects pending
+  // operations without letting server-controlled diagnostics reach the broker log.
+  client.on("error", () => client.close());
+  return client;
 }

@@ -2,14 +2,14 @@ import { translator } from "../../../shared/messages.ts";
 import { directAttachmentReader } from "./read-attachments.ts";
 import type { submitMail } from "../../broker/direct-accounts.ts";
 import type { downloadMailPart } from "../../broker/direct-mail-transport.ts";
-import { formatRecipients, parseSafeRecipients, type Mailbox } from "../../../shared/mail-address.ts";
+import { formatRecipients } from "../../../shared/mail-address.ts";
 export { parseSafeRecipients } from "../../../shared/mail-address.ts";
 import { type MailPlacement, type searchMessages } from "./imap-operations.ts";
+import { mailContent, messageIdentity, placementQuery, sendFileIds, submissionContent } from "./mail-authorization.ts";
 import {
   type DirectMailAppId,
   MAIL_PROFILES,
-  validateMailHeaderValue,
-  validateMessageId,
+  normalizeImapError,
 } from "./mail-rules.ts";
 export {
   type DirectMailAppId,
@@ -22,8 +22,8 @@ export {
 } from "./mail-rules.ts";
 import { emailBody } from "../../html-text.ts";
 import { mailLinkWriter } from "../mail-links.ts";
-// Direct local IMAP/SMTP connector for iCloud Mail, Proton Mail (via local Proton Mail Bridge),
-// and Yahoo Mail. All live IMAP/SMTP network calls and credential injection run exclusively inside
+// Direct local IMAP/SMTP connector for hosted mailboxes and the local Proton Mail Bridge.
+// All live IMAP/SMTP network calls and credential injection run exclusively inside
 // the outside Vault Broker (`server/broker/direct-accounts.ts` and `server/broker/direct-mail-transport.ts`).
 
 import { createHash } from "node:crypto";
@@ -52,7 +52,8 @@ import {
 
 const MAX_OUTBOUND_MAIL_BYTES = MAX_STANDARD_BODY_BYTES;
 
-function explainMailError(app: DirectMailAppId, err: unknown, _secret?: Partial<DirectAccountSecret>): Error {
+function explainMailError(app: DirectMailAppId, err: unknown, verifying = false): Error {
+  if (app === "imap-mail") return normalizeImapError(err, verifying);
   const raw = err instanceof Error ? err.message : String(err);
   const lower = raw.toLowerCase();
   if (/auth|login|password|credentials|invalid|rejected|535|no\b.*failed/.test(lower)) {
@@ -91,17 +92,18 @@ async function brokerMailOp<T>(
       args,
     }, { signal });
   } catch (err) {
-    throw explainMailError(app, err, secret);
+    throw explainMailError(app, err);
   }
 }
 
-/** Verifies IMAP credentials live inside the Vault Broker before saving a direct mail account. */
+/** The broker verifies IMAP and, for new IMAP/SMTP accounts, authenticated submission before saving. */
 export async function verifyDirectMailAccount(app: DirectMailAppId, secret: DirectAccountSecret): Promise<void> {
   try {
     await getBrokerClient().call("direct.verifyMail", {
       app,
       email: secret.email,
       password: secret.password,
+      mailProvider: secret.mailProvider,
       imapHost: secret.imapHost,
       bridgeCertificate: secret.bridgeCertificate,
       imapPort: secret.imapPort,
@@ -109,7 +111,7 @@ export async function verifyDirectMailAccount(app: DirectMailAppId, secret: Dire
       smtpPort: secret.smtpPort,
     });
   } catch (err) {
-    throw explainMailError(app, err, secret);
+    throw explainMailError(app, err, true);
   }
 }
 
@@ -125,7 +127,7 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
 
   const accountParam = opt(
     str({
-      description: `Optional ${profile.name} account email or label when multiple ${profile.name} accounts are connected.`,
+      description: `Choose a ${profile.name} account by ID, email or label. Required for individual message actions when multiple accounts are connected.`,
     }),
   );
 
@@ -138,20 +140,14 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
     }
   };
 
-  function messageTarget(args: Record<string, unknown>) {
-    const [account] = resolveDirectAccounts(app, profile.name, args.account, { requireSingle: true });
-    return JSON.stringify([account.id, account.connectedAt, account.email, args.folder ?? "INBOX", args.uid_validity, args.uid]);
-  }
-
   async function placementTarget(args: Record<string, unknown>, ctx: ToolContext, operation: "draft" | "update" | "delete") {
-    const identity = messageTarget(args);
-    const action = operation === "draft" ? "draft" : operation === "delete" ? "trash" : String(args.action).trim().toLowerCase();
-    if (operation === "delete" && args.permanently_delete === true) return identity;
-    if (operation === "update" && !["archive", "move"].includes(action)) return identity;
+    const [account] = resolveDirectAccounts(app, profile.name, args.account, { requireSingle: true });
+    const identity = messageIdentity(account, args);
+    const query = placementQuery(operation, args);
+    if (!query) return identity;
     const conn = user(ctx.userId).connections.find(c => c.app === app);
     if (conn?.state !== "ready" || conn.access === "read") return identity;
-    const [account] = resolveDirectAccounts(app, profile.name, args.account, { requireSingle: true });
-    const placement = await brokerMailOp<MailPlacement>(app, account, "placement", { action, destination_folder: args.destination_folder });
+    const placement = await brokerMailOp<MailPlacement>(app, account, "placement", query);
     if (!placement?.folder || !["share", "delete"].includes(placement.kind)) throw new Error("Could not verify the destination folder.");
     return JSON.stringify({ identity, placement });
   }
@@ -167,17 +163,8 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
   }
 
   function resolveSendAttachments(args: Record<string, unknown>, ctx: ToolContext) {
-    const additional = args.additional_file_ids;
-    if (additional !== undefined && !Array.isArray(additional)) {
-      throw new Error("Provide additional_file_ids as a list of file IDs.");
-    }
-    const rawIds = [
-      ...(args.file_id !== undefined ? [args.file_id] : []),
-      ...(additional ?? []),
-    ];
-    if (!rawIds.length) return [];
-    const unique = [...new Set(rawIds)];
-    if (unique.length > 10) throw new Error("Choose up to ten email attachments.");
+    const unique = sendFileIds(args);
+    if (!unique.length) return [];
     const locale = user(ctx.userId).settings.locale;
     const files = resolveEmailAttachments(ctx.userId, ctx.chatId, unique, locale, MAX_EMAIL_ATTACHMENT_BYTES);
     const totalBytes = files.reduce((sum, f) => sum + f.bytes, 0);
@@ -457,23 +444,16 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
       },
       review: (args, ctx) => {
         let acct: DirectAccountSecret;
-        let toList: Mailbox[];
-        let ccList: Mailbox[];
-        let bccList: Mailbox[];
-        let subject: string;
-        let inReplyTo: string | undefined;
+        let message: ReturnType<typeof submissionContent>;
         let files: ReturnType<typeof resolveSendAttachments>;
         try {
           acct = resolveDirectAccounts(app, profile.name, args.account, { requireSingle: true })[0];
-          toList = parseSafeRecipients(args.to, "to", true);
-          ccList = args.cc ? parseSafeRecipients(args.cc, "cc") : [];
-          bccList = args.bcc ? parseSafeRecipients(args.bcc, "bcc") : [];
-          subject = validateMailHeaderValue(String(args.subject ?? ""), "subject");
-          inReplyTo = validateMessageId(args.in_reply_to);
+          message = submissionContent(args);
           files = resolveSendAttachments(args, ctx);
         } catch (err) {
           return { outcome: "refuse", reason: err instanceof Error ? err.message : "Invalid email parameters." };
         }
+        const { to: toList, cc: ccList, bcc: bccList, subject, in_reply_to: inReplyTo, body } = message;
         const scopes = recipientSendScopes([toList, ccList, bccList]);
         return reviewDirectAction(
           ctx.userId,
@@ -486,7 +466,7 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
               ...(bccList.length ? { bcc: formatRecipients(bccList) } : {}),
               ...(inReplyTo ? { in_reply_to: inReplyTo } : {}),
               subject,
-              body: String(args.body ?? ""),
+              body,
               ...(files.length
                 ? {
                     attachments: files.map(f => ({
@@ -535,13 +515,8 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
       },
       run: async (args, ctx) => {
         const acct = resolveDirectAccounts(app, profile.name, args.account, { requireSingle: true })[0];
-        const toList = parseSafeRecipients(args.to, "to", true);
-        const ccList = args.cc ? parseSafeRecipients(args.cc, "cc") : [];
-        const bccList = args.bcc ? parseSafeRecipients(args.bcc, "bcc") : [];
-        const subject = validateMailHeaderValue(String(args.subject ?? ""), "subject");
-        const inReplyTo = validateMessageId(args.in_reply_to);
-        const body = String(args.body ?? "");
-        if (Buffer.byteLength(body, "utf8") > MAX_OUTBOUND_MAIL_BYTES) throw new Error("Email body exceeds the 2 MiB limit.");
+        const message = submissionContent(args);
+        if (Buffer.byteLength(message.body, "utf8") > MAX_OUTBOUND_MAIL_BYTES) throw new Error("Email body exceeds the 2 MiB limit.");
         const files = resolveSendAttachments(args, ctx);
         const currentTarget = JSON.stringify([
           acct.id,
@@ -564,12 +539,7 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
           };
         });
         const info = await brokerMailOp<Awaited<ReturnType<typeof submitMail>>>(app, acct, "send", {
-          to: toList,
-          cc: ccList,
-          bcc: bccList,
-          subject,
-          body,
-          in_reply_to: inReplyTo,
+          ...message,
           ...(attachments.length ? { attachments } : {}),
         });
         const t = translator(user(ctx.userId).settings.locale);
@@ -611,14 +581,10 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
       sources: (args) => directSources(app, args.account, "single"),
       review: (args, ctx) => {
         let acct: DirectAccountSecret;
-        let toList: Mailbox[];
-        let ccList: Mailbox[];
-        let subject: string;
+        let message: ReturnType<typeof mailContent>;
         try {
           acct = resolveDirectAccounts(app, profile.name, args.account, { requireSingle: true })[0];
-          toList = parseSafeRecipients(args.to, "to", true);
-          ccList = args.cc ? parseSafeRecipients(args.cc, "cc") : [];
-          subject = validateMailHeaderValue(String(args.subject ?? ""), "subject");
+          message = mailContent(args);
         } catch (err) {
           return { outcome: "refuse", reason: err instanceof Error ? err.message : "Invalid draft parameters." };
         }
@@ -634,10 +600,10 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
               actionLabel: "Save draft",
               account: accountHint(args),
               args: {
-                to: formatRecipients(toList),
-                ...(ccList.length ? { cc: formatRecipients(ccList) } : {}),
-                subject,
-                body: String(args.body ?? ""),
+                to: formatRecipients(message.to),
+                ...(message.cc.length ? { cc: formatRecipients(message.cc) } : {}),
+                subject: message.subject,
+                body: message.body,
               },
             }),
           { ...ctx, sendsContent: true, sensitive: [{ effect: "folderDraft", target: reviewedPlacement(ctx)?.folder ?? null }], accountId: acct.id },
@@ -645,17 +611,14 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
       },
       run: async (args, ctx) => {
         const acct = resolveDirectAccounts(app, profile.name, args.account, { requireSingle: true })[0];
-        const toList = parseSafeRecipients(args.to, "to", true);
-        const ccList = args.cc ? parseSafeRecipients(args.cc, "cc") : [];
-        const subject = validateMailHeaderValue(String(args.subject ?? ""), "subject");
-        const body = String(args.body ?? "");
-        if (Buffer.byteLength(body, "utf8") > MAX_OUTBOUND_MAIL_BYTES) throw new Error("Draft body exceeds the 2 MiB limit.");
-        const { folder: draftsPath } = await brokerMailOp<{ folder: string }>(app, acct, "draft", { to: toList, cc: ccList, subject, body, reviewedPlacement: reviewedPlacement(ctx) });
+        const message = mailContent(args);
+        if (Buffer.byteLength(message.body, "utf8") > MAX_OUTBOUND_MAIL_BYTES) throw new Error("Draft body exceeds the 2 MiB limit.");
+        const { folder: draftsPath } = await brokerMailOp<{ folder: string }>(app, acct, "draft", { ...message, reviewedPlacement: reviewedPlacement(ctx) });
 
         touchDirectUsed(ctx.userId, app);
         return {
           privateEvidence: secretDisplayLabel(acct) + " " + draftsPath,
-          text: wrapUntrusted("mail", `Saved draft in ${secretDisplayLabel(acct)} (${draftsPath}) addressed to ${formatRecipients(toList)} with subject "${subject}".`, profile.name),
+          text: wrapUntrusted("mail", `Saved draft in ${secretDisplayLabel(acct)} (${draftsPath}) addressed to ${formatRecipients(message.to)} with subject "${message.subject}".`, profile.name),
           summary: `Saved draft in ${profile.name}`,
         };
       },

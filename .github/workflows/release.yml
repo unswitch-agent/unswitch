@@ -55,11 +55,14 @@ jobs:
       - name: Package and verify platform-neutral app archive
         env:
           RELEASE_TAG: ${{ steps.ver.outputs.tag }}
+          UNSWITCH_MICROSOFT_MAIL_CLIENT_ID: ${{ vars.UNSWITCH_MICROSOFT_MAIL_CLIENT_ID }}
+          UNSWITCH_GOOGLE_CALENDAR_DESKTOP: ${{ vars.UNSWITCH_GOOGLE_CALENDAR_DESKTOP }}
         run: |
           stage="$RUNNER_TEMP/unswitch-app"
           out_tar="$RUNNER_TEMP/unswitch-app-${RELEASE_TAG}.tar.gz"
           mkdir -p "$stage"
           git archive HEAD -- cli server shared skills plugins packaging public scripts LICENSE THIRD_PARTY_NOTICES.md package.json package-lock.json README.md | tar -xf - -C "$stage"
+          bash packaging/stage-mail-client.sh "$stage"
           cp -R dist "$stage/dist"
           tar -czf "$out_tar" -C "$stage" .
           node --input-type=module -e '
@@ -237,7 +240,12 @@ jobs:
           test -s "$RUNNER_TEMP/helpers/local-llm/build/llama.cpp-LICENSE"
           test -z "$(find "$RUNNER_TEMP/helpers" \( -type d -name 'cmake*' -o -name '*.o' -o -name '*.a' \) -print -quit)"
           tar -czf "$RUNNER_TEMP/out/unswitch-guest-${MATRIX_PLAT}-${MATRIX_ARCH}.tar.gz" -C server/guest/build "${MATRIX_PLAT}-${MATRIX_ARCH}" -C "$GITHUB_WORKSPACE/packaging/guest" THIRD_PARTY_NOTICES.txt -C "$GITHUB_WORKSPACE/packaging/mac/licenses" GPL-2.0.txt GPL-3.0.txt LGPL-3.0.txt
-          tar -czf "$RUNNER_TEMP/out/unswitch-helpers-${MATRIX_PLAT}-${MATRIX_ARCH}.tar.gz" -C "$RUNNER_TEMP/helpers" disclosure/build local-llm/build
+          helper_dirs=(disclosure/build local-llm/build)
+          if [ "$MATRIX_PLAT" = "darwin" ]; then
+            bash packaging/mac/build-calendar.sh "$RUNNER_TEMP/helpers/calendar/build"
+            helper_dirs+=(calendar/build)
+          fi
+          tar -czf "$RUNNER_TEMP/out/unswitch-helpers-${MATRIX_PLAT}-${MATRIX_ARCH}.tar.gz" -C "$RUNNER_TEMP/helpers" "${helper_dirs[@]}"
           if [ "$MATRIX_PLAT" = "darwin" ]; then
             if [ "$QEMU_CACHED" = "true" ] && [ -f "$RUNNER_TEMP/qemu.tgz" ]; then
               cp "$RUNNER_TEMP/qemu.tgz" "$RUNNER_TEMP/out/unswitch-qemu-darwin-${MATRIX_ARCH}.tar.gz"

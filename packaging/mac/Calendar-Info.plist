@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>com.unswitch.calendar</string>
+  <key>CFBundleExecutable</key>
+  <string>unswitch-calendar</string>
+  <key>CFBundleName</key>
+  <string>Unswitch Calendar</string>
+  <key>CFBundleDisplayName</key>
+  <string>Unswitch Calendar</string>
+  <key>NSCalendarsFullAccessUsageDescription</key>
+  <string>Unswitch needs calendar access to show your calendars and read, create, edit, and delete events in the calendars you connect.</string>
+  <key>NSCalendarsUsageDescription</key>
+  <string>Unswitch needs calendar access to show your calendars and read, create, edit, and delete events in the calendars you connect.</string>
+</dict>
+</plist>

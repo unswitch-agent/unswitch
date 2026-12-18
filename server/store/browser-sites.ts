@@ -3,6 +3,7 @@ import { canRememberBrowserResources } from "../../shared/consent-registry.ts";
 import type { ApprovalPart, DecisionBody } from "../../shared/types/chat.ts";
 import { installedWebTargets } from "../../shared/web-policy.ts";
 import { getBrokerClient } from "../broker/client.ts";
+import { canRememberBrowserLink } from "../disclosure/precheck.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
 import { assertPublicHostLiteral } from "../security/ssrf.ts";
 import { evaluateWebRules } from "../security/web-policy-eval.ts";
@@ -65,6 +66,7 @@ export async function changeBrowserSite(userId: string, site: BrowserSitePermiss
   const rows = browserSiteGrants(userId).filter(row => row.origin !== origin || row.permission !== permission);
   if (enabled) {
     assertPublicHostLiteral(url);
+    if (permission === "links" && !canRememberBrowserLink(url)) throw new Error("This site cannot have a private link permission.");
     const policy = evaluateWebRules(url.href, "GET", settings.webRules ?? [], installedWebTargets(connections), settings.removedConnectorWebRules ?? []);
     if (policy.decision === "deny") throw new Error(policy.reason);
     if (rows.length >= 256) throw new Error("Remove an existing site permission first.");

@@ -125,7 +125,7 @@ export interface ConnectorTransfer {
 }
 
 export type Review = (
-  | { outcome: "allow"; browserTypingGranted?: boolean; browserSessionGranted?: boolean; browserSiteRootGranted?: boolean; browserSiteActionsGranted?: boolean; readOnly?: boolean; localOnly?: boolean; disclosureTarget?: () => { app: SourceId; name: string; account?: string; details: unknown } }
+  | { outcome: "allow"; browserTypingGranted?: boolean; browserSessionGranted?: boolean; browserSiteRootGranted?: boolean; browserSiteActionsGranted?: boolean; browserLinksGranted?: string; readOnly?: boolean; localOnly?: boolean; disclosureTarget?: () => { app: SourceId; name: string; account?: string; details: unknown } }
   | { outcome: "refuse"; reason: string; retryable?: boolean }
   | {
       outcome: "ask";
@@ -136,7 +136,7 @@ export type Review = (
       sensitiveGrants?: (SensitiveGrant & { app: AppId })[];
       grant?: StandingGrant & { app: AppId };
     }
-) & { transfers?: ConnectorTransfer[]; sendsContent?: boolean; opaqueContent?: boolean };
+) & { transfers?: ConnectorTransfer[]; sendsContent?: boolean; opaqueContent?: boolean; directEffect?: ActionKind | "read" };
 
 export interface ToolImageBlock {
   data: string;

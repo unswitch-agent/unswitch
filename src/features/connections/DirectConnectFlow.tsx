@@ -7,6 +7,10 @@ import { type MessageKey, useT } from "@/lib/i18n";
 import { api } from "@/lib/api";
 import { useApp } from "@/lib/store";
 import { activeAccountsOf, ConnectedAccountsSummary } from "./shared";
+import { AppPasswordLink } from "./AccountSetupLinks";
+import { CalendarAccountForm } from "./CalendarAccountForm";
+import { MacCalendarForm } from "./MacCalendarForm";
+import { ServerAccountForm } from "./ServerAccountForm";
 
 type Step = "form" | "done";
 
@@ -30,6 +34,7 @@ export function DirectConnectFlow({ conn, addAnother }: { conn: Connection; addA
   const smtpPortId = useId();
 
   const isDrive = conn.app === "icloud-drive";
+  const isMacCalendar = conn.app === "mac-calendar";
   const isProton = conn.app === "proton-mail";
   const isApple = conn.app === "icloud-mail" || conn.app === "icloud-calendar";
 
@@ -77,6 +82,16 @@ export function DirectConnectFlow({ conn, addAnother }: { conn: Connection; addA
   }
 
   const activeAccounts = activeAccountsOf(conn);
+  const connected = (account: Connection) => {
+    const next = useApp.getState().connections.map(c => c.app === account.app ? account : c);
+    if (conn.app === "caldav-calendar" && account.app === "icloud-calendar") {
+      useApp.getState().set({ connections: next, connectApp: "icloud-calendar", connectAddAnother: false });
+      return;
+    }
+    useApp.getState().set({ connections: next });
+    setPassword("");
+    setStep("done");
+  };
   const canSubmit = isDrive ? folderPath.trim().length > 0 && !busy : email.trim().includes("@") && password.trim().length > 0 && (!isProton || Boolean(bridgeCertificate)) && !busy;
 
   const submit = async () => {
@@ -104,12 +119,7 @@ export function DirectConnectFlow({ conn, addAnother }: { conn: Connection; addA
               : {}),
           };
       const res = await api.connectDirect(conn.app, payload);
-      if (res.connection) {
-        const next = useApp.getState().connections.map((c) => (c.app === res.connection.app ? res.connection : c));
-        useApp.getState().set({ connections: next });
-      }
-      setPassword("");
-      setStep("done");
+      connected(res.connection);
     } catch (err) {
       setError(err instanceof Error ? err.message : t("connectDialog.somethingWrong"));
     } finally {
@@ -132,6 +142,18 @@ export function DirectConnectFlow({ conn, addAnother }: { conn: Connection; addA
       : addingAnother || conn.state === "ready"
         ? t("connectDialog.titleAddAnother", { name: conn.name })
         : t("connectDialog.titleIntro", { verb: t("connections.connect"), name: conn.name });
+
+  if (step === "form" && isMacCalendar) {
+    const heading = addingAnother || conn.state === "ready" ? t("serverAccount.macAnother") : t("parts.connect.connect", { name: conn.name });
+    return <MacCalendarForm conn={conn} title={heading} close={close} onConnected={connected} />;
+  }
+  if (step === "form" && conn.app === "caldav-calendar") {
+    const heading = t(addingAnother || conn.state === "ready" ? "serverAccount.calendarAnother" : "serverAccount.calendarTitle");
+    return <CalendarAccountForm conn={conn} title={heading} close={close} onConnected={connected} />;
+  }
+  if (step === "form" && conn.app === "imap-mail") {
+    return <ServerAccountForm conn={conn} title={title} close={close} onConnected={connected} />;
+  }
 
   const emailPlaceholder = isApple
     ? t("directConnect.appleEmailPlaceholder")
@@ -160,7 +182,7 @@ export function DirectConnectFlow({ conn, addAnother }: { conn: Connection; addA
   const footer =
     step === "form" ? (
       <>
-        <Button variant="ghost" onClick={close} disabled={busy}>
+        <Button variant="ghost" onClick={close} disabled={busy} className={conn.app === "icloud-calendar" ? "[@media(max-height:25rem)]:hidden" : undefined}>
           {t("common.notNow")}
         </Button>
         <Button variant="primary" loading={busy} disabled={!canSubmit} onClick={() => void submit()}>
@@ -169,8 +191,8 @@ export function DirectConnectFlow({ conn, addAnother }: { conn: Connection; addA
       </>
     ) : (
       <>
-        <Button variant="secondary" icon={<Plus className="size-4" aria-hidden />} onClick={resetForAnother}>
-          {t("connections.addAnotherAccount")}
+        <Button variant="secondary" className="h-auto! min-h-10 max-w-full py-2 whitespace-normal!" icon={<Plus className="size-4" aria-hidden />} onClick={resetForAnother}>
+          {t(isMacCalendar ? "serverAccount.macAnother" : "connections.addAnotherAccount")}
         </Button>
         <Button variant="primary" onClick={close}>
           {t("common.done")}
@@ -179,7 +201,8 @@ export function DirectConnectFlow({ conn, addAnother }: { conn: Connection; addA
     );
 
   return (
-    <Modal open onOpenChange={(open) => !open && close()} title={title} description={step === "form" ? t(`connections.description.${conn.app}`) : undefined} footer={footer}>
+    <Modal open onOpenChange={(open) => !open && close()} title={title} scrollDescription={step === "form" && conn.app === "icloud-calendar"}
+      description={step === "form" ? t(`connections.description.${conn.app}`) : undefined} footer={footer}>
       {step === "form" && (
         <form
           className="space-y-4"
@@ -258,6 +281,9 @@ export function DirectConnectFlow({ conn, addAnother }: { conn: Connection; addA
                 />
               </Field>
 
+              {isApple && <AppPasswordLink provider="icloud" />}
+              {conn.app === "yahoo-mail" && <AppPasswordLink provider="yahoo" />}
+
               {isProton && (
                 <div className="rounded-xl border border-line bg-sunken/50 px-3.5 py-2.5">
                   <button
@@ -334,7 +360,7 @@ export function DirectConnectFlow({ conn, addAnother }: { conn: Connection; addA
           </span>
           <p className="mt-4 font-medium text-ink">{t("connectDialog.connectionWorking")}</p>
           <ConnectedAccountsSummary conn={conn} accounts={activeAccounts} variant="connected" />
-          <p className="mt-2 max-w-sm text-[0.8125rem] text-ink-3">{t("connectDialog.realAccountReminder")}</p>
+          <p className="mt-2 max-w-sm text-[0.8125rem] text-ink-3">{t(isMacCalendar ? "serverAccount.macLimits" : "connectDialog.realAccountReminder")}</p>
         </div>
       )}
     </Modal>

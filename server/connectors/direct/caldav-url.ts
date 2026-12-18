@@ -1,4 +1,7 @@
-// Pure iCloud CalDAV URL & ETag validators shared between runtime and broker (`F273`).
+// CalDAV URL and ETag validators shared between runtime and broker (`F273`).
+
+import { googleCalendarUrl, parseCalendarAddress } from "../../../shared/calendar-providers.ts";
+import { assertPublicHostLiteral } from "../../security/ssrf.ts";
 
 export const ICLOUD_CALDAV_BASE = "https://caldav.icloud.com/";
 
@@ -37,3 +40,50 @@ export function assertICloudEventUrl(rawUrl: string): string {
 }
 
 export const isStrongEventTag = (tag: unknown): tag is string => typeof tag === "string" && /^"[^"\r\n]+"$/.test(tag);
+
+const googleOrigin = "https://apidata.googleusercontent.com";
+
+/** Accept Google's primary collection only. Match escaped and literal @ in DAV server responses. */
+export function googleCollection(raw: unknown): string | undefined {
+  if (typeof raw !== "string" || !raw.startsWith(googleOrigin + "/")) return;
+  const url = parseCalendarAddress(raw, undefined, true);
+  const account = /^\/caldav\/v2\/([^/]+)\/events\/?$/.exec(url.pathname)?.[1];
+  if (!account) throw new Error("Invalid Google calendar collection.");
+  return googleCalendarUrl(decodeURIComponent(account));
+}
+
+function calDavAddress(raw: unknown, base?: string) {
+  const url = parseCalendarAddress(raw, base);
+  assertPublicHostLiteral(url);
+  return url;
+}
+
+/** The entered service URL is the sole source of a custom CalDAV account's trusted origin. */
+export function assertCalDavBase(raw: unknown): string {
+  return googleCollection(raw) ?? calDavAddress(raw).href;
+}
+
+/** Apply the vault's origin even when resolving a relative address from a server response. */
+export function assertCalDavUrl(base: unknown, raw: string, parent?: string): string {
+  const google = googleCollection(base);
+  if (google) {
+    const url = parseCalendarAddress(raw, parent ?? google, true);
+    const match = /^\/caldav\/v2\/([^/]+)\/events(\/[^/]+\.ics|\/?)$/.exec(url.pathname);
+    if (!match?.[1] || url.origin !== googleOrigin || googleCalendarUrl(decodeURIComponent(match[1])) !== google) {
+      throw new Error("The address is outside this Google calendar.");
+    }
+    return google + match[2];
+  }
+  const service = calDavAddress(base);
+  const url = calDavAddress(raw, parent ?? service.href);
+  if (url.origin !== service.origin) throw new Error("The calendar address is outside the connected server.");
+  return url.href;
+}
+
+export function assertCalDavEventUrl(base: unknown, raw: string): string {
+  const href = assertCalDavUrl(base, raw);
+  if (!/\/[^/]+\.ics$/i.test(new URL(href).pathname)) {
+    throw new Error("Only an individual calendar event can be changed.");
+  }
+  return href;
+}

@@ -33,7 +33,7 @@ export function NewGoal({ settings, actions, onClose, projectId }: {
     if (!conn || !account) return [];
     return [{ key: JSON.stringify([a.app, a.accountId]), account: a, label: `${conn.name} · ${formatAccountLabel(account)}`, readOnly: conn.access === "read" }];
   });
-  const mail = accounts.filter(({ account, readOnly }) => !readOnly && ["gmail", "outlook", "icloud-mail", "yahoo-mail", "proton-mail"].includes(account.app));
+  const mail = accounts.filter(({ account, readOnly }) => !readOnly && ["gmail", "outlook", "imap-mail", "icloud-mail", "yahoo-mail", "proton-mail"].includes(account.app));
   const sender = mail.find(a => a.key === operation);
   const destination = target.trim();
   const action: TodayAction | undefined = operation === "notes" && settings.notes

@@ -22,10 +22,16 @@ export function browserAddress(input: string): URL | undefined {
   return target;
 }
 
-export const BROWSER_SITE_PERMISSIONS = ["access", "resources", "typing", "actions"] as const;
+// "links" covers direct navigation including private URL data. It does not
+// enroll this origin as a resource for unrelated pages ("access").
+export const BROWSER_SITE_PERMISSIONS = ["access", "links", "resources", "typing", "actions"] as const;
 export type BrowserSitePermission = { origin: string; permission: typeof BROWSER_SITE_PERMISSIONS[number] };
 export function isBrowserSitePermissionKind(value: unknown): value is BrowserSitePermission["permission"] {
   return BROWSER_SITE_PERMISSIONS.some(kind => kind === value);
+}
+
+export function isBrowserOpenPermission(permission: BrowserSitePermission["permission"]) {
+  return permission === "access" || permission === "links";
 }
 
 // Action and control arguments are local browser instructions. URLs and typed

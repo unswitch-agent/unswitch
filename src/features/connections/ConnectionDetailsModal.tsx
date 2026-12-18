@@ -253,7 +253,7 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
           {linked && (
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <Button size="sm" variant="secondary" icon={<Plus className="size-4" aria-hidden />} onClick={() => startConnect(true)}>
-                {t("connections.addAnotherAccount")}
+                {t(conn.app === "mac-calendar" ? "serverAccount.macAnother" : "connections.addAnotherAccount")}
               </Button>
               {conn.live && !isDirect && (
                 <a
@@ -274,7 +274,7 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
             </Notice>
           )}
           <p className="mt-2.5 text-[0.8125rem] text-ink-3">
-            {isDirect
+            {conn.app === "mac-calendar" ? t("serverAccount.macLimits") : isDirect
               ? conn.app === "icloud-drive"
                 ? t("connections.directDriveNote")
                 : `${t("connections.multiAccountHint", { name: conn.name })} ${t("connections.directAccountNote")}`

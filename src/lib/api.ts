@@ -33,6 +33,7 @@ import type {
   HealthProvider,
   HealthReadPolicy,
   ICloudDriveProbe,
+  MacCalendarChoice,
   McpTestResult,
   Memory,
   MemoryKind,
@@ -522,6 +523,22 @@ export const api = {
     }),
   connectDirect: (app: AppId, input: DirectConnectInput) =>
     apiRequest<{ connection: Connection }>("POST", `/connections/${encodeURIComponent(app)}/connect`, input),
+  microsoftMailStatus: () => apiRequest<{ available: boolean }>("GET", "/connections/imap-mail/microsoft"),
+  startMicrosoftMail: (input: { email: string; mailProvider: "outlook" | "microsoft365"; alias?: string }) =>
+    apiRequest<{ id: string; url: string }>("POST", "/connections/imap-mail/microsoft", input),
+  pollMicrosoftMail: (id: string) => apiRequest<{ status: "waiting" | "error" | "done"; connection?: Connection }>(
+    "GET", `/connections/imap-mail/microsoft/${encodeURIComponent(id)}`),
+  cancelMicrosoftMail: (id: string) => apiRequest("DELETE", `/connections/imap-mail/microsoft/${encodeURIComponent(id)}`),
+  googleCalendarStatus: () => apiRequest<{ available: boolean }>("GET", "/connections/caldav-calendar/google"),
+  startGoogleCalendar: (input: { email: string; alias?: string }) =>
+    apiRequest<{ id: string; url: string }>("POST", "/connections/caldav-calendar/google", input),
+  pollGoogleCalendar: (id: string) => apiRequest<{ status: "waiting" | "error" | "done"; connection?: Connection }>(
+    "GET", `/connections/caldav-calendar/google/${encodeURIComponent(id)}`),
+  cancelGoogleCalendar: (id: string) => apiRequest("DELETE", `/connections/caldav-calendar/google/${encodeURIComponent(id)}`),
+  macCalendarStatus: () => apiRequest<{ available: boolean }>("GET", "/connections/mac-calendar/status"),
+  listMacCalendars: () => apiRequest<{ calendars: MacCalendarChoice[] }>("POST", "/connections/mac-calendar/calendars", {}),
+  connectMacCalendar: (input: { id: string; alias?: string }) =>
+    apiRequest<{ connection: Connection; accountId: string }>("POST", "/connections/mac-calendar/connect", input),
   probeICloudDrive: () => apiRequest<ICloudDriveProbe>("GET", "/connections/icloud-drive/probe"),
   composioSignOut: () => apiRequest<{ runtime: RuntimeStatus; connections: Connection[]; settings?: Settings }>("POST", "/connections/composio/signout"),
   syncConnections: (opts?: { force?: boolean; app?: AppId; repair?: boolean }) => apiRequest<{ connections: Connection[] }>("POST", "/connections/sync", opts ?? {}),

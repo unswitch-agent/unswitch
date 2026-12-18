@@ -38,8 +38,8 @@ The commands check the installer against its pinned SHA-256 digest before runnin
 ```sh
 (
   set -eu
-  tag=v0.1.8
-  expected_sh=aece6a3d2d079fda14632aeb0459fd67e397d0bbcd96cce9e2ce724530b97b92
+  tag=v0.1.9
+  expected_sh=bdcd42a815f20c2422ff63ab56b9866384ed1e1ad843fd772e2c89bf95b71604
   dir=$(mktemp -d)
   trap 'rm -f "$dir/install.sh"; rmdir "$dir"' EXIT
   curl --proto '=https' --proto-redir '=https' -fsSL -o "$dir/install.sh" "https://github.com/unswitch-agent/unswitch/releases/download/$tag/install.sh"
@@ -63,7 +63,7 @@ The commands check the installer against its pinned SHA-256 digest before runnin
 ```powershell
 & {
   $ErrorActionPreference = 'Stop'
-  $tag = 'v0.1.8'
+  $tag = 'v0.1.9'
   $expectedPs1 = '1d1bb5cdbfcc40bbb24c3fd4385b4750b57ee7a6c922036a268f81da0a9d6dda'
   $file = Join-Path ([IO.Path]::GetTempPath()) ("unswitch-" + [guid]::NewGuid().ToString('N') + '.ps1')
   try {
@@ -127,6 +127,8 @@ npm start
 |---|---|
 | **AI Models** | Connect **OpenRouter** (Zero Data Retention routing by default), **ChatGPT**, **Claude** (API key or local Claude Code CLI), **Google Gemini**, or **Local offline models** (`llama-server` with hardware fit guidance). |
 | **Connected Apps** | Search Connections by app, account or purpose. Connect Gmail, Outlook, Google Calendar/Docs/Sheets/Slides/Drive, OneDrive, Slack, Notion, [Google Meet, Microsoft Teams and Zoom](docs/connecting-apps.md#meetings-and-teams-chats) or **Other apps** through Composio. Connect **iCloud Mail/Calendar/Drive**, **Proton Mail Bridge** and **Yahoo Mail** directly from this computer. |
+| **[Direct mail and calendars](docs/connecting-apps.md#direct-mail-and-calendars)** | Add multiple mailboxes under **IMAP / SMTP**. Gmail and Outlook settings fill in automatically. Under **CalDAV → Calendar provider**, choose Google Calendar, Outlook, iCloud, Fastmail, Yahoo, Nextcloud or another server. Unswitch fills in known calendar paths. Google sign-in depends on the build. Outlook needs a DavMail site. Other servers can use automatic discovery by hostname. |
+| **[Mac Calendar](docs/connecting-apps.md#mac-calendar)** | On supported Macs, connect calendars already in Apple Calendar, including Google and Outlook. Confirm each calendar on the Mac. List events and create, edit or delete individual personal events. macOS manages sign-in. |
 | **[Messaging](docs/connecting-apps.md#messaging-on-this-computer)** | Chat with Unswitch through a dedicated Telegram bot. Choose when to approve reads of recent messages visible to your bot or a locally linked Signal account. |
 | **[OpenBudget](plugins/openbudget/README.md)** | Read balances and bank transactions across US accounts. With Investor, review holdings, trades and dividends. |
 | **[Uber](plugins/uber/README.md)** | Add Uber for automatic setup, then sign in to compare fares, request a ride and check its status. Each booking or cancellation needs approval. |

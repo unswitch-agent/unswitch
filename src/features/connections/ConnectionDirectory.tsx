@@ -31,6 +31,9 @@ const purposes: Record<AppId, Purpose[]> = {
   "icloud-mail": ["mail"],
   "proton-mail": ["mail"],
   "yahoo-mail": ["mail"],
+  "imap-mail": ["mail"],
+  "caldav-calendar": ["mail"],
+  "mac-calendar": ["mail"],
   "google-docs": ["files"],
   "google-sheets": ["files"],
   "google-slides": ["files"],
@@ -70,7 +73,7 @@ export function useConnectionDirectory(connections: Connection[]) {
     return category === "all" || (category === "connected" ? connected : groups.includes(category));
   };
   const apps = connections.filter((c) =>
-    include(purposes[c.app], isConnectionEnabled(c), c.name, c.app, c.vendor,
+    include(purposes[c.app], isConnectionEnabled(c), c.name, c.app, c.vendor, c.app === "caldav-calendar" ? "WebDAV" : undefined,
       c.connector === "composio" ? "Composio" : t("connections.directBadge"), t(`connections.description.${c.app}`),
       c.account, c.accountType, ...c.accounts?.flatMap((a) => [a.alias, a.label]) ?? []));
   const saved = otherApps.filter((app) => {

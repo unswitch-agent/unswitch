@@ -122,6 +122,7 @@ describe("Harness 4: Sandbox wrapper registry, rule order, guest bwrap parity, l
         }),
       wrapDesktopInputCommand: () =>
         sandbox.wrapDesktopInputCommand("/usr/bin/true", [], {}, { dataDir: dir }),
+      wrapCalendarCommand: () => sandbox.wrapCalendarCommand("/usr/bin/true"),
       wrapDisclosureReviewerCommand: () =>
         sandbox.wrapDisclosureReviewerCommand(join(dir, "reviewer"), join(dir, "model.gguf")),
       wrapEgressWorkerCommand: () =>
@@ -163,6 +164,7 @@ describe("Harness 4: Sandbox wrapper registry, rule order, guest bwrap parity, l
       ["egress-worker", sandbox.buildEgressWorkerMacProfile(path.resolve("server/egress/http-worker.mjs"), { dataDir: dir })],
       ["computer-use", sandbox.buildComputerUseMacProfile({ dataDir: dir, binaryPath: "/usr/bin/true" })],
       ["desktop-input", sandbox.buildDesktopInputMacProfile({ dataDir: dir, binaryPath: "/usr/bin/true" })],
+      ["calendar", sandbox.buildCalendarMacProfile("/usr/bin/true", dir)],
       ["guest-controller", sandbox.buildGuestMacProfile(join(dir, "bundle"), "/usr/bin/qemu", work, false, dir)],
       ["guest-monitor", sandbox.buildGuestMacProfile(join(dir, "bundle"), "/usr/bin/qemu", work, true, dir)],
       ["browser-build", sandbox.buildBrowserBuildMacProfile({
@@ -214,6 +216,7 @@ describe("Harness 4: Sandbox wrapper registry, rule order, guest bwrap parity, l
       ["egress-worker", sandbox.buildEgressWorkerMacProfile(path.resolve("server/egress/http-worker.mjs"), { dataDir: dir })],
       ["ml-worker", sandbox.buildMlWorkerMacProfile({ workerPath: join(dir, "w.mjs"), dataDir: dir })],
       ["computer-use", sandbox.buildComputerUseMacProfile({ dataDir: dir, binaryPath: "/usr/bin/true" })],
+      ["calendar", sandbox.buildCalendarMacProfile("/usr/bin/true", dir)],
     ] as const) {
       const idx = profile.lastIndexOf("(deny network*)");
       const checkTail = idx >= 0 ? profile.slice(idx + "(deny network*)".length) : profile;

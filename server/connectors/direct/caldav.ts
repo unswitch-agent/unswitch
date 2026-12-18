@@ -1,25 +1,29 @@
 import { message } from "../../../shared/messages.ts";
 import { wrapUntrusted } from "../../security/untrusted-text.ts";
-// Direct HTTPS CalDAV connector for Apple iCloud Calendar (https://caldav.icloud.com/).
+// Direct HTTPS CalDAV connector for Apple iCloud and user-enrolled CalDAV servers.
 // Live CalDAV network transport runs exclusively inside the outside Vault Broker
 // (`server/broker/direct-caldav-transport.ts`).
 
-import { Parser } from "htmlparser2";
+import {
+  calendarDiscovery, calendarRequest, calendarUrl, caldavFetch, davResponses, directChildTag, discoverCalendars, findFirstTag, type CalDavCalendar,
+} from "./caldav-discovery.ts";
+import type { DirectAuthorization } from "../../broker/direct-effect.ts";
+import { authorizeCalendarSteps, calendarMismatch, type CalendarStep } from "./calendar-authorization.ts";
+export { parseDavXml } from "./caldav-discovery.ts";
 import { escapeHtml } from "../../../shared/format.ts";
 import ICAL from "ical.js";
 import { editCalendarResource, type CalendarEdit } from "./calendar-edit.ts";
 import { randomUUID } from "node:crypto";
 import { arr, bool, obj, opt, str } from "@earendil-works/pi-schema";
-import { parseSafeRecipients } from "../../../shared/mail-address.ts";
-import { getBrokerClient } from "../../broker/client.ts";
+import { isPlainEmail, schedulingAudience, type SchedulingAudience } from "./calendar-effect.ts";
+export { isPlainEmail } from "./calendar-effect.ts";
 import type { ToolSpec } from "../../core/tools.ts";
 import { user } from "../../store/db.ts";
 import { buildSingleActionCard } from "../review-card.ts";
 import { sourceForAccount } from "../access.ts";
 import {
   assertICloudEventUrl,
-  assertSafeICloudUrl,
-  ICLOUD_CALDAV_BASE,
+  assertCalDavEventUrl,
   isStrongEventTag,
 } from "./caldav-url.ts";
 export { assertICloudEventUrl, assertSafeICloudUrl } from "./caldav-url.ts";
@@ -61,13 +65,17 @@ export function clearCalDavCaches(): void {
   editTargets.clear();
 }
 
-function listedEventKey(chatId: string, href: string, account: Pick<DirectAccountSecret, "id" | "connectedAt">) {
-  return JSON.stringify([chatId, account.id, account.connectedAt, href]);
+function listedEventKey(chatId: string, href: string, account: DirectAccountSecret) {
+  return JSON.stringify([chatId, account.app, account.id, account.connectedAt, href]);
+}
+
+function eventUrlFor(account: DirectAccountSecret, href: string) {
+  return account.app === "caldav-calendar" ? assertCalDavEventUrl(account.caldavUrl, href) : assertICloudEventUrl(href);
 }
 
 function rememberListedEvent(chatId: string, event: CalDavEvent, account: DirectAccountSecret, audience: SchedulingAudience, etag?: string): void {
   let href: string;
-  try { href = assertICloudEventUrl(event.href); } catch { return; }
+  try { href = eventUrlFor(account, event.href); } catch { return; }
   const key = listedEventKey(chatId, href, account);
   if (!etag || !event.uid || !event.start) { knownEvents.delete(key); return; }
   if (knownEvents.size >= MAX_KNOWN_EVENTS && !knownEvents.has(key)) knownEvents.delete(knownEvents.keys().next().value!);
@@ -76,70 +84,10 @@ function rememberListedEvent(chatId: string, event: CalDavEvent, account: Direct
 }
 
 function listedEventAt(chatId: string, rawUrl: string, account: DirectAccountSecret): ListedEvent {
-  const event = knownEvents.get(listedEventKey(chatId, assertICloudEventUrl(rawUrl), account));
+  if (account.calendarProvider === "outlook") throw new Error("DavMail cannot verify the version for deletion. Delete the event in Outlook.");
+  const event = knownEvents.get(listedEventKey(chatId, eventUrlFor(account, rawUrl), account));
   if (!event) throw new Error("List the event in this account with its current version before deleting it.");
   return event;
-}
-
-interface XmlNode {
-  localName: string;
-  attrs: Record<string, string>;
-  children: XmlNode[];
-  text: string;
-}
-
-/** Parses WebDAV/CalDAV XML safely without DTD/XXE expansion or CDATA/tag-boundary confusion. */
-export function parseDavXml(xml: string): XmlNode {
-  const root: XmlNode = { localName: "", attrs: {}, children: [], text: "" };
-  const stack: XmlNode[] = [root];
-  const parser = new Parser(
-    {
-      onopentag(name, attribs) {
-        const idx = name.indexOf(":");
-        const localName = (idx >= 0 ? name.slice(idx + 1) : name).toLowerCase();
-        const node: XmlNode = { localName, attrs: attribs, children: [], text: "" };
-        stack[stack.length - 1].children.push(node);
-        stack.push(node);
-      },
-      ontext(data) {
-        stack[stack.length - 1].text += data;
-      },
-      onclosetag() {
-        if (stack.length > 1) stack.pop();
-      },
-    },
-    { xmlMode: true, decodeEntities: true },
-  );
-  parser.write(xml);
-  parser.end();
-  return root;
-}
-
-function findFirstTag(node: XmlNode, localName: string): XmlNode | undefined {
-  for (const child of node.children) {
-    if (child.localName === localName) return child;
-    const hit = findFirstTag(child, localName);
-    if (hit) return hit;
-  }
-  return undefined;
-}
-
-function findAllTags(node: XmlNode, localName: string, out: XmlNode[] = []): XmlNode[] {
-  for (const child of node.children) {
-    if (child.localName === localName) out.push(child);
-    else findAllTags(child, localName, out);
-  }
-  return out;
-}
-
-function directChildTag(node: XmlNode, localName: string): XmlNode | undefined {
-  return node.children.find((child) => child.localName === localName);
-}
-
-export interface CalDavCalendar {
-  href: string;
-  url: string;
-  name: string;
 }
 
 export interface CalDavEvent {
@@ -159,149 +107,20 @@ export interface CalDavEvent {
   editId?: string;
 }
 
-async function caldavFetch(
-  secret: DirectAccountSecret,
-  rawUrl: string,
-  opts: { method: string; depth?: string; body?: string; contentType?: string; etag?: string; ifNoneMatch?: string },
-): Promise<{ status: number; ok: boolean; body: string }> {
-  const url = assertSafeICloudUrl(rawUrl);
-  const extraHeaders: Record<string, string> = {};
-  if (opts.etag) extraHeaders["If-Match"] = opts.etag;
-  if (opts.ifNoneMatch) extraHeaders["If-None-Match"] = opts.ifNoneMatch;
-  if (opts.depth !== undefined) extraHeaders.Depth = opts.depth;
-  if (opts.contentType) extraHeaders["Content-Type"] = opts.contentType;
-  return getBrokerClient().call<{ status: number; ok: boolean; body: string }>("direct.caldavOp", {
-    accountId: secret.id,
-    connectedAt: secret.connectedAt,
-    ...(secret.password ? { verifyCredentials: { email: secret.email, password: secret.password } } : {}),
-    url,
-    method: opts.method,
-    headers: extraHeaders,
-    body: opts.body,
-  });
-}
-
-function explainCalDavStatus(status: number): Error {
-  if (status === 401 || status === 403) {
-    return new Error("iCloud Calendar rejected the sign-in. Use your Apple ID email and an Apple App-Specific Password generated at account.apple.com.");
-  }
-  return new Error(`iCloud Calendar returned HTTP ${status}.`);
-}
-
-/** Runs the standard 3-step iCloud CalDAV discovery (principal -> calendar-home-set -> calendars). */
-export async function discoverICloudCalendars(secret: DirectAccountSecret): Promise<CalDavCalendar[]> {
-  const principalXml = `<?xml version="1.0" encoding="utf-8"?>
-<d:propfind xmlns:d="DAV:">
-  <d:prop><d:current-user-principal/></d:prop>
-</d:propfind>`;
-
-  const pRes = await caldavFetch(secret, ICLOUD_CALDAV_BASE, {
-    method: "PROPFIND",
-    depth: "0",
-    contentType: "application/xml; charset=utf-8",
-    body: principalXml,
-  });
-  if (!pRes.ok && pRes.status !== 207) throw explainCalDavStatus(pRes.status);
-  const pRoot = parseDavXml(pRes.body);
-  const principalNode = findFirstTag(pRoot, "current-user-principal") ?? pRoot;
-  const principalHref = findFirstTag(principalNode, "href")?.text.trim() ?? "";
-  if (!principalHref) throw new Error("iCloud Calendar did not return a user principal path.");
-  const principalUrl = assertSafeICloudUrl(principalHref, ICLOUD_CALDAV_BASE);
-
-  const homeXml = `<?xml version="1.0" encoding="utf-8"?>
-<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
-  <d:prop><c:calendar-home-set/></d:prop>
-</d:propfind>`;
-
-  const hRes = await caldavFetch(secret, principalUrl, {
-    method: "PROPFIND",
-    depth: "0",
-    contentType: "application/xml; charset=utf-8",
-    body: homeXml,
-  });
-  if (!hRes.ok && hRes.status !== 207) throw explainCalDavStatus(hRes.status);
-  const hRoot = parseDavXml(hRes.body);
-  const homeNode = findFirstTag(hRoot, "calendar-home-set") ?? hRoot;
-  const homeHref = findFirstTag(homeNode, "href")?.text.trim() ?? "";
-  if (!homeHref) throw new Error("iCloud Calendar did not return a calendar-home-set address.");
-  const homeUrl = assertSafeICloudUrl(homeHref, principalUrl);
-
-  const listXml = `<?xml version="1.0" encoding="utf-8"?>
-<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
-  <d:prop>
-    <d:resourcetype/>
-    <d:displayname/>
-    <c:supported-calendar-component-set/>
-  </d:prop>
-</d:propfind>`;
-
-  const lRes = await caldavFetch(secret, homeUrl, {
-    method: "PROPFIND",
-    depth: "1",
-    contentType: "application/xml; charset=utf-8",
-    body: listXml,
-  });
-  if (!lRes.ok && lRes.status !== 207) throw explainCalDavStatus(lRes.status);
-  const lRoot = parseDavXml(lRes.body);
-
-  const calendars: CalDavCalendar[] = [];
-  for (const responseNode of findAllTags(lRoot, "response")) {
-    const resourceType = findFirstTag(responseNode, "resourcetype");
-    if (!resourceType || !findFirstTag(resourceType, "calendar")) continue;
-    // Skip Reminders/VTODO-only calendars if VEVENT is explicitly absent.
-    const compSet = findFirstTag(responseNode, "supported-calendar-component-set");
-    if (compSet && compSet.children.length > 0) {
-      const comps = findAllTags(compSet, "comp");
-      if (!comps.some((c) => String(c.attrs.name ?? "").toUpperCase() === "VEVENT")) continue;
-    }
-    const href = (directChildTag(responseNode, "href") ?? findFirstTag(responseNode, "href"))?.text.trim() ?? "";
-    if (!href || /\/(inbox|outbox|notification)\/?$/i.test(href)) continue;
-    const displayName = findFirstTag(responseNode, "displayname")?.text.trim() || "Calendar";
-    const url = assertSafeICloudUrl(href, homeUrl);
-    if (url === homeUrl) continue;
-    calendars.push({ href, url, name: displayName });
-  }
-  return calendars;
-}
-
-/** Verifies iCloud Calendar credentials via live CalDAV discovery. */
 export async function verifyICloudCalendarAccount(secret: DirectAccountSecret): Promise<{ calendarCount: number }> {
-  const calendars = await discoverICloudCalendars(secret);
+  if (secret.app !== "icloud-calendar") throw new Error("Choose an iCloud Calendar account.");
+  return { calendarCount: (await discoverCalendars(secret)).length };
+}
+
+export async function verifyCalDavCalendarAccount(secret: DirectAccountSecret): Promise<{ calendarCount: number }> {
+  if (secret.app !== "caldav-calendar") throw new Error("Choose a CalDAV account.");
+  const calendars = await discoverCalendars(secret);
+  if (!calendars.length) throw new Error("No event calendars were found. Check the CalDAV address and calendar permissions.");
   return { calendarCount: calendars.length };
 }
 
 function escapeIcs(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/\r\n|\r|\n/g, "\\n").replace(/,/g, "\\,").replace(/;/g, "\\;");
-}
-
-type SchedulingAudience = { role: "personal" | "organizer" | "attendee"; recipients: string[] } | { role: "unknown" };
-
-/** The server can notify attendees of overridden instances as well as those on the master. */
-function schedulingAudience(components: ICAL.Component[], account?: string): SchedulingAudience {
-  const organizers = new Set<string>(), guests = new Set<string>();
-  const serverGuests = new Set<string>(), serverOrganizers = new Set<string>();
-  const owner = account?.toLowerCase();
-  const ids = new Set(components.map(c => String(c.getFirstPropertyValue("uid") ?? "")));
-  if (!components.length || ids.size !== 1 || ids.has("")) return { role: "unknown" };
-  for (const c of components) {
-    for (const name of ["organizer", "attendee"]) {
-      for (const p of c.getAllProperties(name)) {
-        const addr = String(p.getFirstValue()).replace(/^mailto:/i, "");
-        if (!isPlainEmail(addr) || p.getParameter("member") || p.getParameter("delegated-to") || p.getParameter("delegated-from") ||
-            p.getParameter("sent-by") || !["INDIVIDUAL", "RESOURCE", "ROOM"].includes(String(p.getParameter("cutype") ?? "INDIVIDUAL").toUpperCase()))
-          return { role: "unknown" };
-        const agent = String(p.getParameter("schedule-agent") ?? "SERVER").toUpperCase();
-        if (!["SERVER", "CLIENT", "NONE"].includes(agent)) return { role: "unknown" };
-        (name === "organizer" ? organizers : guests).add(addr.toLowerCase());
-        if (agent === "SERVER") (name === "organizer" ? serverOrganizers : serverGuests).add(addr);
-      }
-    }
-  }
-  if (!organizers.size && !guests.size) return { role: "personal", recipients: [] };
-  if (organizers.size !== 1 || !owner) return { role: "unknown" };
-  const [organizer] = organizers;
-  if (organizer === owner) return { role: "organizer", recipients: [...serverGuests].filter(g => g.toLowerCase() !== owner).sort() };
-  return guests.has(owner) ? { role: "attendee", recipients: [...serverOrganizers].sort() } : { role: "unknown" };
 }
 
 function unknownAudience(locale: string) {
@@ -364,18 +183,6 @@ function parseUserDate(raw: string, allDay: boolean): string {
   return toCalDavUtcStamp(d);
 }
 
-/** A bare address with nothing that could break out of a calendar or mail field: no spaces, brackets, quotes, commas, colons or line breaks. */
-export function isPlainEmail(value: string): boolean {
-  const trimmed = value.trim();
-  if (!trimmed || /[\s,<>":;\\]/.test(trimmed)) return false;
-  try {
-    const list = parseSafeRecipients(trimmed, "attendee", true);
-    return list.length === 1 && !list[0].name && list[0].address === trimmed;
-  } catch {
-    return false;
-  }
-}
-
 /** Generates a valid RFC 5545 VCALENDAR/VEVENT payload. */
 export function buildVEventIcs(opts: {
   uid: string;
@@ -387,17 +194,17 @@ export function buildVEventIcs(opts: {
   description?: string;
   attendees?: string[];
   organizerEmail?: string;
-}): string {
+}, stamp = toCalDavUtcStamp(new Date())): string {
   const allDay = Boolean(opts.allDay);
   const dtStart = parseUserDate(opts.start, allDay);
   const dtEnd = parseUserDate(opts.end, allDay);
   const lines = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
-    "PRODID:-//Unswitch//iCloud CalDAV//EN",
+    "PRODID:-//Unswitch//CalDAV//EN",
     "BEGIN:VEVENT",
     `UID:${opts.uid}`,
-    `DTSTAMP:${toCalDavUtcStamp(new Date())}`,
+    `DTSTAMP:${stamp}`,
     allDay ? `DTSTART;VALUE=DATE:${dtStart}` : `DTSTART:${dtStart}`,
     allDay ? `DTEND;VALUE=DATE:${dtEnd}` : `DTEND:${dtEnd}`,
     `SUMMARY:${escapeIcs(opts.title)}`,
@@ -415,18 +222,16 @@ export function buildVEventIcs(opts: {
   return `${lines.join("\r\n")}\r\n`;
 }
 
-const editTargets = new Map<string, { chatId: string; event: CalDavEvent; audience: SchedulingAudience; etag: string; account: string; connectedAt: number }>();
+const editTargets = new Map<string, { chatId: string; event: CalDavEvent; audience: SchedulingAudience; etag: string; app: string; account: string; connectedAt: number }>();
 
-async function queryCalendarEvents(
-  chatId: string,
-  secret: DirectAccountSecret,
-  cal: CalDavCalendar,
-  startIso: string,
-  endIso: string,
-  expand: boolean,
-): Promise<CalDavEvent[]> {
-  const startStamp = toCalDavUtcStamp(new Date(startIso));
-  const endStamp = toCalDavUtcStamp(new Date(endIso));
+function eventQuery(args: Record<string, unknown>) {
+  const now = new Date();
+  const start = typeof args.start === "string" && args.start.trim() ? new Date(args.start.trim()) : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  if (Number.isNaN(start.getTime())) throw new Error("Invalid `start` date. Use ISO 8601 format (e.g. 2026-05-01T00:00:00Z).");
+  const end = typeof args.end === "string" && args.end.trim() ? new Date(args.end.trim()) : new Date(start.getTime() + 14 * 24 * 60 * 60 * 1000);
+  if (Number.isNaN(end.getTime())) throw new Error("Invalid `end` date. Use ISO 8601 format.");
+  const startStamp = toCalDavUtcStamp(start), endStamp = toCalDavUtcStamp(end);
+  const expand = args.expand_recurring === true;
   const body = `<?xml version="1.0" encoding="utf-8"?>
 <c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
   <d:prop>
@@ -442,28 +247,39 @@ async function queryCalendarEvents(
   </c:filter>
 </c:calendar-query>`;
 
-  const res = await caldavFetch(secret, cal.url, {
-    method: "REPORT",
-    depth: "1",
-    contentType: "application/xml; charset=utf-8",
-    body,
-  });
-  if (!res.ok && res.status !== 207) throw explainCalDavStatus(res.status);
-  const root = parseDavXml(res.body);
+  const requested = typeof args.calendar === "string" && args.calendar.trim();
+  return {
+    expand,
+    select: (all: CalDavCalendar[]) => requested ? [pickCalendar(all, requested)] : all,
+    request: (account: DirectAccountSecret, url: string) =>
+      calendarRequest(account, url, { method: "REPORT", depth: "1", contentType: "application/xml; charset=utf-8", body }),
+  };
+}
+
+async function queryCalendarEvents(chatId: string, secret: DirectAccountSecret, cal: CalDavCalendar, query: ReturnType<typeof eventQuery>) {
+  const { expand } = query;
+  const res = await caldavFetch(query.request(secret, cal.url));
   const events: CalDavEvent[] = [];
-  for (const responseNode of findAllTags(root, "response")) {
+  for (const responseNode of davResponses(secret, res.body)) {
     const href = directChildTag(responseNode, "href")?.text.trim() ?? "";
-    const calData = findFirstTag(responseNode, "calendar-data")?.text.trim() ?? "";
+    const property = secret.app === "caldav-calendar" ? directChildTag : findFirstTag;
+    const calData = property(responseNode, "calendar-data")?.text.trim() ?? "";
+    if (!calData && secret.app === "caldav-calendar") throw new Error("The calendar server returned incomplete events.");
     if (!calData) continue;
     // An entry with no address of its own gets none. (The calendar's address used to stand in
     // for it, and a delete sent to that address would have removed the whole calendar.)
-    const etag = findFirstTag(responseNode, "getetag")?.text.trim() ?? "";
+    const etag = property(responseNode, "getetag")?.text.trim() ?? "";
     const safeEtag = isStrongEventTag(etag) ? etag : undefined;
     let safeHref = "";
     if (href) {
       try {
-        safeHref = assertSafeICloudUrl(href, cal.url);
+        if (secret.app === "caldav-calendar") {
+          const folder = cal.url.endsWith("/") ? cal.url : cal.url + "/";
+          safeHref = calendarUrl(secret, href, folder);
+          if (new URL(".", safeHref).href !== folder) throw new Error("Unexpected event address.");
+        } else safeHref = calendarUrl(secret, href, cal.url);
       } catch {
+        if (secret.app === "caldav-calendar") throw new Error("The calendar server returned an event outside this calendar.");
         continue;
       }
     }
@@ -473,10 +289,10 @@ async function queryCalendarEvents(
       event.expanded = expand;
       if (event.href && event.uid && event.start && safeEtag && (!event.occurrence || expand)) {
         try {
-          assertICloudEventUrl(event.href);
+          eventUrlFor(secret, event.href);
           event.editId = randomUUID();
           if (editTargets.size >= MAX_KNOWN_EVENTS) editTargets.delete(editTargets.keys().next().value!);
-          editTargets.set(event.editId, { chatId, event, audience, etag: safeEtag, account: secret.id, connectedAt: secret.connectedAt });
+          editTargets.set(event.editId, { chatId, event, audience, etag: safeEtag, app: secret.app, account: secret.id, connectedAt: secret.connectedAt });
         } catch {
           // Skip invalid event URL for edit binding without aborting the entire calendar listing.
         }
@@ -491,7 +307,8 @@ async function queryCalendarEvents(
 }
 
 function pickCalendar(calendars: CalDavCalendar[], requested?: string): CalDavCalendar {
-  if (!calendars.length) throw new Error("No calendars were found in this iCloud account.");
+  const first = calendars[0];
+  if (!first) throw new Error("No calendars were found in this account.");
   if (requested?.trim()) {
     const needle = requested.trim().toLowerCase();
     const exact = calendars.find(c => c.url === requested.trim() || c.href === requested.trim());
@@ -504,47 +321,127 @@ function pickCalendar(calendars: CalDavCalendar[], requested?: string): CalDavCa
     }
     return matched;
   }
-  return calendars.find((c) => /^(home|personal|calendar)$/i.test(c.name)) ?? calendars[0];
+  return calendars.find((c) => /^(home|personal|calendar)$/i.test(c.name)) ?? first;
+}
+
+function checkCreation(account: DirectAccountSecret) {
+  if (account.calendarProvider === "google") {
+    throw new Error("Google CalDAV does not support safe event creation. Create the event in Google Calendar.");
+  }
 }
 
 function reviewedCalendar(identity: string | undefined, account: DirectAccountSecret): { name: string; url: string } {
+  checkCreation(account);
   const cal = identity && JSON.parse(identity);
   if (!cal || cal.accountId !== account.id || !account.connectedAt || cal.connectedAt !== account.connectedAt ||
       typeof cal.name !== "string" || !cal.name || typeof cal.url !== "string" || !cal.url ||
-      assertSafeICloudUrl(cal.url) !== cal.url || /[?#]/.test(cal.url)) {
+      calendarUrl(account, cal.url) !== cal.url || /[?#]/.test(cal.url)) {
     throw new Error("The calendar could not be verified. List the calendars and choose one again.");
   }
   return { name: cal.name, url: cal.url };
 }
 
-export function buildICloudCalendarTools(): ToolSpec[] {
-  const app = "icloud-calendar" as const;
-  const appName = "iCloud Calendar";
-  const accountParam = opt(str({ description: "Optional iCloud account email or label when multiple iCloud Calendar accounts are connected." }));
+type CalendarApp = "icloud-calendar" | "caldav-calendar";
+
+function requestedAttendees(args: Record<string, unknown>) {
+  return Array.isArray(args.attendees) ? args.attendees.filter((x: unknown): x is string => typeof x === "string" && x.trim().length > 0) : [];
+}
+
+function createRequest(acct: DirectAccountSecret, calendar: string, args: Record<string, unknown>, uid: string, stamp?: string) {
+  if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}@unswitch$/.test(uid)) throw calendarMismatch();
+  const url = calendarUrl(acct, `${uid}.ics`, calendar.endsWith("/") ? calendar : `${calendar}/`);
+  const body = buildVEventIcs({
+    uid,
+    title: String(args.title ?? "").trim() || "Untitled event",
+    start: String(args.start ?? ""),
+    end: String(args.end ?? ""),
+    allDay: args.all_day === true,
+    location: typeof args.location === "string" ? args.location.trim() || undefined : undefined,
+    description: typeof args.description === "string" ? args.description.trim() || undefined : undefined,
+    attendees: requestedAttendees(args),
+    organizerEmail: acct.email,
+  }, stamp);
+  return calendarRequest(acct, url, { method: "PUT", contentType: "text/calendar; charset=utf-8", ifNoneMatch: "*", body });
+}
+
+function calendarEdit(acct: DirectAccountSecret, args: Record<string, unknown>, chatId: string) {
+  const target = editTargets.get(String(args.edit_id));
+  if (!target || target.chatId !== chatId || target.app !== acct.app || target.account !== acct.id || target.connectedAt !== acct.connectedAt) {
+    throw new Error("List events in this account and choose the returned edit_id.");
+  }
+  const changes: CalendarEdit = {};
+  for (const key of ["title", "location", "description", "start", "end"] as const) {
+    if (typeof args[key] === "string") changes[key] = args[key];
+  }
+  if (!Object.keys(changes).length) throw new Error("Specify what to change.");
+  const identity = JSON.stringify([acct.id, acct.connectedAt, target.event.href, target.etag, target.event.occurrence ?? null]);
+  return { acct, target, changes, identity };
+}
+
+export function calendarAuthorization(app: CalendarApp, tool: string, args: Record<string, unknown>, target: string | undefined,
+  lookup: boolean, chatId: string): DirectAuthorization {
+  const prefix = app === "icloud-calendar" ? "icloud_calendar_" : "caldav_calendar_";
+  const name = tool.startsWith(prefix) ? tool.slice(prefix.length) : "";
+  const listing = name === "list_events" || name === "list_calendars";
+  const accounts = structuredClone(resolveDirectAccounts(app, app, args.account, { requireSingle: !listing }));
+  function* steps(acct: DirectAccountSecret): Generator<CalendarStep, void, string> {
+    if (lookup && name !== "create_event") throw calendarMismatch();
+    if (lookup || listing) {
+      const query = name === "list_events" ? eventQuery(args) : undefined;
+      for (const account of accounts) {
+        const found = yield* calendarDiscovery(account);
+        if (query) for (const cal of query.select(found)) yield query.request(account, cal.url);
+      }
+    } else if (name === "create_event") {
+      const cal = reviewedCalendar(target, acct);
+      yield fields => createRequest(acct, cal.url, args, fields.uid, fields.stampFor(0).toICALString());
+    } else if (name === "edit_event") {
+      const edit = calendarEdit(acct, args, chatId);
+      const { event, etag, audience } = edit.target;
+      if (edit.identity !== target || audience.role === "unknown") throw calendarMismatch();
+      const before = yield calendarRequest(acct, event.href, { method: "GET", etag });
+      yield fields => {
+        if (JSON.stringify(schedulingAudience(veventComponents(before), acct.email)) !== JSON.stringify(audience) ||
+            JSON.stringify(fields.audience) !== JSON.stringify(audience)) throw calendarMismatch();
+        const body = editCalendarResource(before, event.uid, event.occurrence, edit.changes, event.expanded ? event.start : undefined, fields.stampFor);
+        return calendarRequest(acct, event.href, { method: "PUT", etag, body, contentType: "text/calendar; charset=utf-8" });
+      };
+    } else if (name === "delete_event") {
+      const event = listedEventAt(chatId, String(args.event_href ?? ""), acct);
+      if (JSON.stringify(event) !== target || event.audience.role === "unknown") throw calendarMismatch();
+      yield calendarRequest(acct, event.href, { method: "DELETE", etag: event.etag });
+    } else throw calendarMismatch();
+  }
+  const acct = accounts[0];
+  if (!acct?.email) throw calendarMismatch();
+  return authorizeCalendarSteps(steps(acct), acct.email);
+}
+
+function buildCalendarTools(app: CalendarApp): ToolSpec[] {
+  const apple = app === "icloud-calendar";
+  const appName = apple ? "iCloud Calendar" : "CalDAV Calendar";
+  const prefix = apple ? "icloud_calendar" : "caldav_calendar";
+  const accountParam = opt(str({ description: `Optional account email or label. Choose one for changes when multiple ${appName} accounts are connected.` }));
+
+  function changeAccount(selection: unknown) {
+    const acct = resolveDirectAccounts(app, appName, selection, { requireSingle: true })[0];
+    if (!acct) throw calendarMismatch();
+    return acct;
+  }
 
   function editRequest(args: Record<string, unknown>, chatId: string) {
-    const acct = resolveDirectAccounts(app, appName, args.account, { requireSingle: true })[0];
-    const target = editTargets.get(String(args.edit_id));
-    if (!target || target.chatId !== chatId || target.account !== acct.id || target.connectedAt !== acct.connectedAt) {
-      throw new Error("List events in this account and choose the returned edit_id.");
-    }
-    const changes: CalendarEdit = {};
-    for (const key of ["title", "location", "description", "start", "end"] as const) {
-      if (typeof args[key] === "string") changes[key] = args[key] as string;
-    }
-    if (!Object.keys(changes).length) throw new Error("Specify what to change.");
-    return { acct, target, changes };
+    return calendarEdit(changeAccount(args.account), args, chatId);
   }
 
   return [
     {
-      name: "icloud_calendar_list_calendars",
-      label: "List iCloud calendars",
+      name: `${prefix}_list_calendars`,
+      label: `List ${apple ? "iCloud" : "CalDAV"} calendars`,
       app,
       live: true,
-      description: "List all calendars available in connected iCloud Calendar account(s).",
+      description: `List all calendars available in connected ${appName} account(s).`,
       parameters: obj({ account: accountParam }),
-      running: () => "Checking iCloud calendars",
+      running: () => `Checking ${apple ? "iCloud" : "CalDAV"} calendars`,
       sources: (args) => directSources(app, args.account, "all"),
       accountReads: (args) => directAccountReads(app, "List calendars", args, "all"),
       review: (_args, ctx) => reviewDirectAction(ctx.userId, app, null),
@@ -553,25 +450,25 @@ export function buildICloudCalendarTools(): ToolSpec[] {
         const sections: string[] = [];
         const accountEvidence: { source: string; text: string }[] = [];
         for (const acct of accounts) {
-          const cals = await discoverICloudCalendars(acct);
+          const cals = await discoverCalendars(acct);
           const section = `${accounts.length > 1 ? `## ${secretDisplayLabel(acct)}\n` : ""}${cals.map((c) => `- ${c.name}`).join("\n") || "(no calendars)"}`;
           sections.push(section);
           accountEvidence.push({ source: sourceForAccount(app, acct.id), text: section });
         }
         touchDirectUsed(ctx.userId, app);
         return {
-          text: wrapUntrusted("calendar", sections.join("\n\n"), "iCloud Calendar"),
-          summary: "Listed iCloud calendars",
+          text: wrapUntrusted("calendar", sections.join("\n\n"), appName),
+          summary: `Listed ${apple ? "iCloud" : "CalDAV"} calendars`,
           ...(accounts.length > 1 ? { accountEvidence } : {}),
         };
       },
     },
     {
-      name: "icloud_calendar_list_events",
-      label: "List iCloud Calendar events",
+      name: `${prefix}_list_events`,
+      label: `List ${appName} events`,
       app,
       live: true,
-      description: "List events from iCloud Calendar within a date/time range. For single occurrences set expand_recurring=true. For the entire series leave it false. Use the edit_id for the intended scope.",
+      description: `List events from ${appName} within a date/time range. For single occurrences set expand_recurring=true. For the entire series leave it false. Use the edit_id for the intended scope.`,
       parameters: obj({
         expand_recurring: opt(bool()),
         start: opt(str({ description: "Start ISO date/time (default: start of today UTC)." })),
@@ -579,33 +476,24 @@ export function buildICloudCalendarTools(): ToolSpec[] {
         calendar: opt(str({ description: "Optional calendar name (e.g. Home, Work). Leave empty to check all calendars." })),
         account: accountParam,
       }),
-      running: () => "Checking iCloud Calendar events",
+      running: () => `Checking ${appName} events`,
       sources: (args) => directSources(app, args.account, "all"),
       accountReads: (args) => directAccountReads(app, "List events", args, "all"),
       review: (_args, ctx) => reviewDirectAction(ctx.userId, app, null),
       run: async (args, ctx) => {
         const accounts = resolveDirectAccounts(app, appName, args.account);
-        const now = new Date();
-        const startDate = typeof args.start === "string" && args.start.trim() ? new Date(args.start.trim()) : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-        if (Number.isNaN(startDate.getTime())) throw new Error("Invalid `start` date. Use ISO 8601 format (e.g. 2026-05-01T00:00:00Z).");
-        const endDate =
-          typeof args.end === "string" && args.end.trim()
-            ? new Date(args.end.trim())
-            : new Date(startDate.getTime() + 14 * 24 * 60 * 60 * 1000);
-        if (Number.isNaN(endDate.getTime())) throw new Error("Invalid `end` date. Use ISO 8601 format.");
-
-        const requestedCal = typeof args.calendar === "string" && args.calendar.trim() ? args.calendar.trim() : undefined;
+        const query = eventQuery(args);
         const citationKeys: string[] = [];
         const sections: string[] = [];
         const accountEvidence: { source: string; text: string }[] = [];
         let total = 0;
 
         for (const acct of accounts) {
-          const allCals = await discoverICloudCalendars(acct);
-          const targetCals = requestedCal ? [pickCalendar(allCals, requestedCal)] : allCals;
+          const allCals = await discoverCalendars(acct);
+          const targetCals = query.select(allCals);
           const events: CalDavEvent[] = [];
           for (const cal of targetCals) {
-            const items = await queryCalendarEvents(ctx.chatId, acct, cal, startDate.toISOString(), endDate.toISOString(), args.expand_recurring === true);
+            const items = await queryCalendarEvents(ctx.chatId, acct, cal, query);
             events.push(...items);
           }
           events.sort((a, b) => a.start.localeCompare(b.start));
@@ -634,7 +522,7 @@ export function buildICloudCalendarTools(): ToolSpec[] {
 
         touchDirectUsed(ctx.userId, app);
         return {
-          text: wrapUntrusted("calendar", sections.join("\n\n"), "iCloud Calendar"),
+          text: wrapUntrusted("calendar", sections.join("\n\n"), appName),
           citationKeys,
           summary: total ? `Found ${total} ${total === 1 ? "event" : "events"}` : "No events found",
           ...(accounts.length > 1 ? { accountEvidence } : {}),
@@ -642,12 +530,12 @@ export function buildICloudCalendarTools(): ToolSpec[] {
       },
     },
     {
-      name: "icloud_calendar_create_event",
-      accountReads: (args, ctx) => directChangeReads(ctx.userId, app, "icloud_calendar_create_event", args),
-      label: "Create iCloud Calendar event",
+      name: `${prefix}_create_event`,
+      accountReads: (args, ctx) => directChangeReads(ctx.userId, app, `${prefix}_create_event`, args),
+      label: `Create ${appName} event`,
       app,
       live: true,
-      description: "Create a new event in iCloud Calendar. Include attendees to send invitations.",
+      description: `Create a new event in ${appName}. Include attendees to send invitations.`,
       parameters: obj({
         title: str({ description: "Event title / summary." }),
         start: str({ description: "Start time in ISO 8601 (e.g. 2026-05-01T14:00:00-07:00) or YYYY-MM-DD when all_day is true." }),
@@ -659,15 +547,16 @@ export function buildICloudCalendarTools(): ToolSpec[] {
         attendees: opt(arr(str(), { description: "Optional list of attendee email addresses." })),
         account: accountParam,
       }),
-      running: (a) => `Creating event “${String(a.title ?? "event").slice(0, 40)}” in iCloud Calendar`,
+      running: (a) => `Creating event “${String(a.title ?? "event").slice(0, 40)}” in ${appName}`,
       sources: (args) => directSources(app, args.account, "single"),
       targetReadsAccount: true,
       targetIdentity: async (args, ctx) => {
         const checked = checkedDirectConnection(ctx.userId, app, true);
         if (checked.outcome === "refuse") throw new Error(checked.reason);
-        const acct = resolveDirectAccounts(app, appName, args.account, { requireSingle: true })[0];
+        const acct = changeAccount(args.account);
+        checkCreation(acct);
         if (!acct.connectedAt) throw new Error("Reconnect the calendar account before creating an event.");
-        const cal = pickCalendar(await discoverICloudCalendars(acct), typeof args.calendar === "string" ? args.calendar : undefined);
+        const cal = pickCalendar(await discoverCalendars(acct), typeof args.calendar === "string" ? args.calendar : undefined);
         return JSON.stringify({ accountId: acct.id, connectedAt: acct.connectedAt, url: cal.url, name: cal.name });
       },
       review: (args, ctx) => {
@@ -675,12 +564,12 @@ export function buildICloudCalendarTools(): ToolSpec[] {
         if (checked.outcome === "refuse") return checked;
         let acct: DirectAccountSecret, cal: { name: string; url: string };
         try {
-          acct = resolveDirectAccounts(app, appName, args.account, { requireSingle: true })[0];
+          acct = changeAccount(args.account);
           cal = reviewedCalendar(ctx.reviewedTarget, acct);
         } catch (err) {
           return { outcome: "refuse", reason: err instanceof Error ? err.message : "Choose a calendar before creating an event." };
         }
-        const attendees = Array.isArray(args.attendees) ? args.attendees.filter((x: unknown): x is string => typeof x === "string" && x.trim().length > 0) : [];
+        const attendees = requestedAttendees(args);
         if (attendees.some((a: string) => !isPlainEmail(a))) {
           return { outcome: "refuse", reason: "Attendees must be plain email addresses (name@example.com), one per entry." };
         }
@@ -710,38 +599,21 @@ export function buildICloudCalendarTools(): ToolSpec[] {
         );
       },
       run: async (args, ctx) => {
-        const acct = resolveDirectAccounts(app, appName, args.account, { requireSingle: true })[0];
+        const acct = changeAccount(args.account);
         const cal = reviewedCalendar(ctx.reviewedTarget, acct);
         const uid = `${randomUUID()}@unswitch`;
-        const attendees = Array.isArray(args.attendees) ? args.attendees.filter((x: unknown): x is string => typeof x === "string" && x.trim().length > 0) : [];
-        const ics = buildVEventIcs({
-          uid,
-          title: String(args.title ?? "").trim() || "Untitled event",
-          start: String(args.start ?? ""),
-          end: String(args.end ?? ""),
-          allDay: args.all_day === true,
-          location: typeof args.location === "string" ? args.location.trim() || undefined : undefined,
-          description: typeof args.description === "string" ? args.description.trim() || undefined : undefined,
-          attendees,
-          organizerEmail: acct.email,
-        });
-        const eventUrl = assertSafeICloudUrl(`${uid}.ics`, cal.url.endsWith("/") ? cal.url : `${cal.url}/`);
-        const res = await caldavFetch(acct, eventUrl, {
-          method: "PUT",
-          contentType: "text/calendar; charset=utf-8",
-          ifNoneMatch: "*",
-          body: ics,
-        });
-        if (!res.ok && res.status !== 201 && res.status !== 204) throw explainCalDavStatus(res.status);
+        const request = createRequest(acct, cal.url, args, uid);
+        const eventUrl = request.url;
+        await caldavFetch(request);
         touchDirectUsed(ctx.userId, app);
         return {
-          text: wrapUntrusted("icloud-calendar", `Created event "${String(args.title)}" in ${secretDisplayLabel(acct)} → ${cal.name} (${String(args.start)} → ${String(args.end)}, uid: ${uid}, href: ${eventUrl}).`, "iCloud Calendar"),
+          text: wrapUntrusted(app, `Created event "${String(args.title)}" in ${secretDisplayLabel(acct)} → ${cal.name} (${String(args.start)} → ${String(args.end)}, uid: ${uid}, href: ${eventUrl}).`, appName),
           summary: `Created event "${String(args.title)}"`,
         };
       },
     },
     {
-      name: "icloud_calendar_edit_event",
+      name: `${prefix}_edit_event`,
       disclosurePayload: (args, ctx) => {
         try {
           const { target, changes } = editRequest(args, ctx.chatId);
@@ -750,15 +622,12 @@ export function buildICloudCalendarTools(): ToolSpec[] {
           return Object.fromEntries(Object.entries(args ?? {}).filter(([field]) => field !== "account"));
         }
       },
-      targetIdentity: (args, ctx) => {
-        const { acct, target } = editRequest(args, ctx.chatId);
-        return JSON.stringify([acct.id, acct.connectedAt, target.event.href, target.etag, target.event.occurrence ?? null]);
-      },
-      accountReads: (args, ctx) => directChangeReads(ctx.userId, app, "icloud_calendar_edit_event", args),
-      label: "Edit iCloud Calendar event", app, live: true,
+      targetIdentity: (args, ctx) => editRequest(args, ctx.chatId).identity,
+      accountReads: (args, ctx) => directChangeReads(ctx.userId, app, `${prefix}_edit_event`, args),
+      label: `Edit ${appName} event`, app, live: true,
       description: "Edit a listed event, a whole series, or one listed occurrence using its edit_id. Omitted fields keep their values.",
       parameters: obj({ edit_id: str(), title: opt(str()), start: opt(str()), end: opt(str()), location: opt(str()), description: opt(str()), account: accountParam }),
-      running: () => "Editing iCloud Calendar event",
+      running: () => `Editing ${appName} event`,
       sources: (args) => directSources(app, args.account, "single"),
       review: (args, ctx) => {
         let req: ReturnType<typeof editRequest>;
@@ -781,7 +650,7 @@ export function buildICloudCalendarTools(): ToolSpec[] {
       run: async (args, ctx) => {
         const { acct, target, changes } = editRequest(args, ctx.chatId);
         const { event, etag } = target;
-        const before = await caldavFetch(acct, event.href, { method: "GET", etag });
+        const before = await caldavFetch(calendarRequest(acct, event.href, { method: "GET", etag }));
         if (!before.ok) throw new Error("The event changed or is unavailable. List it again before editing.");
         // Re-verify scheduling audience against the full `.ics` resource before PUT (listed `<c:expand>`
         // responses only cover one window and may omit attendees/organizers on the master or sibling exceptions).
@@ -798,41 +667,41 @@ export function buildICloudCalendarTools(): ToolSpec[] {
           throw new Error("The event attendees or organizer differ from what was reviewed. List the event again before editing.");
         }
         const body = editCalendarResource(before.body, event.uid, event.occurrence, changes, event.expanded ? event.start : undefined);
-        const after = await caldavFetch(acct, event.href, { method: "PUT", etag, body, contentType: "text/calendar; charset=utf-8" });
+        const after = await caldavFetch(calendarRequest(acct, event.href, { method: "PUT", etag, body, contentType: "text/calendar; charset=utf-8" }));
         if (!after.ok) throw new Error("The edit could not be saved. Refresh the event before retrying.");
         editTargets.delete(args.edit_id);
         knownEvents.delete(listedEventKey(ctx.chatId, event.href, acct));
         touchDirectUsed(ctx.userId, app);
         return {
-          text: wrapUntrusted("icloud-calendar", `Updated ${event.summary} in ${event.calendarName}.`, "iCloud Calendar"),
+          text: wrapUntrusted(app, `Updated ${event.summary} in ${event.calendarName}.`, appName),
           summary: "Updated calendar event",
         };
       },
     },
     {
-      name: "icloud_calendar_delete_event",
-      accountReads: (args, ctx) => directChangeReads(ctx.userId, app, "icloud_calendar_delete_event", args),
-      label: "Delete iCloud Calendar event",
+      name: `${prefix}_delete_event`,
+      accountReads: (args, ctx) => directChangeReads(ctx.userId, app, `${prefix}_delete_event`, args),
+      label: `Delete ${appName} event`,
       app,
       live: true,
-      description: "Delete an event from iCloud Calendar using its event href (returned by icloud_calendar_list_events).",
+      description: `Delete an event from ${appName} using its event href (returned by ${prefix}_list_events).`,
       parameters: obj({
-        event_href: str({ description: "Full iCloud event URL (href) returned by icloud_calendar_list_events." }),
+        event_href: str({ description: `Full event URL (href) returned by ${prefix}_list_events.` }),
         title: opt(str({ description: "Event title shown for user confirmation." })),
         account: accountParam,
       }),
-      running: () => "Deleting iCloud Calendar event",
+      running: () => `Deleting ${appName} event`,
       targetIdentity: (args, ctx) => JSON.stringify(listedEventAt(ctx.chatId, String(args.event_href ?? ""),
-        resolveDirectAccounts(app, appName, args.account, { requireSingle: true })[0])),
+        changeAccount(args.account))),
       sources: (args) => directSources(app, args.account, "single"),
       review: (args, ctx) => {
         let acct: DirectAccountSecret;
         let event: ReturnType<typeof listedEventAt>;
         try {
-          acct = resolveDirectAccounts(app, appName, args.account, { requireSingle: true })[0];
+          acct = changeAccount(args.account);
           event = listedEventAt(ctx.chatId, String(args.event_href ?? ""), acct);
         } catch (err) {
-          return { outcome: "refuse", reason: err instanceof Error ? err.message : "Invalid iCloud Calendar event address." };
+          return { outcome: "refuse", reason: err instanceof Error ? err.message : `Invalid ${appName} event address.` };
         }
         const locale = user(ctx.userId).settings.locale;
         if (event.audience.role === "unknown") return { outcome: "refuse", reason: unknownAudience(locale) };
@@ -858,24 +727,36 @@ export function buildICloudCalendarTools(): ToolSpec[] {
         }), { ...ctx, sensitive: [{ effect: "calendarDelete", target: event.href }], accountId: acct.id });
       },
       run: async (args, ctx) => {
-        const acct = resolveDirectAccounts(app, appName, args.account, { requireSingle: true })[0];
+        const acct = changeAccount(args.account);
         const event = listedEventAt(ctx.chatId, String(args.event_href ?? ""), acct);
         if (JSON.stringify(event) !== ctx.reviewedTarget) throw new Error("The event changed. Review it again before deleting.");
-        const res = await caldavFetch(acct, event.href, { method: "DELETE", etag: event.etag });
+        const res = await caldavFetch(calendarRequest(acct, event.href, { method: "DELETE", etag: event.etag }));
         if (res.status === 412) throw new Error("The event changed. List it again before deleting.");
-        if (!res.ok && res.status !== 204 && res.status !== 404) throw explainCalDavStatus(res.status);
         knownEvents.delete(listedEventKey(ctx.chatId, event.href, acct));
         touchDirectUsed(ctx.userId, app);
         return {
-          text: wrapUntrusted("icloud-calendar", `Deleted event "${event.summary || "(no title)"}" from ${secretDisplayLabel(acct)}.`, "iCloud Calendar"),
-          summary: "Deleted iCloud Calendar event",
+          text: wrapUntrusted(app, `Deleted event "${event.summary || "(no title)"}" from ${secretDisplayLabel(acct)}.`, appName),
+          summary: `Deleted ${appName} event`,
         };
       },
     },
   ];
 }
 
+export function buildICloudCalendarTools(): ToolSpec[] {
+  return buildCalendarTools("icloud-calendar");
+}
+
+export function buildCalDavCalendarTools(): ToolSpec[] {
+  return buildCalendarTools("caldav-calendar");
+}
+
 export function readyICloudCalendarTools(userId: string): ToolSpec[] {
   const conn = user(userId).connections.find((c) => c.app === "icloud-calendar");
   return conn?.state === "ready" ? buildICloudCalendarTools() : [];
+}
+
+export function readyCalDavCalendarTools(userId: string): ToolSpec[] {
+  const conn = user(userId).connections.find(c => c.app === "caldav-calendar");
+  return conn?.state === "ready" ? buildCalDavCalendarTools() : [];
 }

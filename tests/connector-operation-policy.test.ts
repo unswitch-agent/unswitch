@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { it } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import type { ActionKind, ActivityPart, AppId, ApprovalPart, Chat, DirectAppId } from "../shared/types.ts";
+import { DIRECT_APP_IDS } from "../shared/types/connections.ts";
 import { connectionRoutes } from "../server/routes/connections.ts";
 import { sensitiveChanges, supportedChanges, type SensitiveChange } from "../shared/sensitive-changes.ts";
 import { liveStandingGrants } from "../shared/standing-grants.ts";
@@ -16,16 +17,18 @@ import { TOOLKIT } from "../server/connectors/access.ts";
 import { composioSpecs } from "../server/connectors/composio/index.ts";
 import { actions, readTools, catalogEffect, unsupportedDelivery, unsupportedDeliveryDetail } from "../server/connectors/composio/operations.ts";
 import { hostedParameterContracts, parameterCoverage } from "../server/connectors/composio/parameters.ts";
-import { buildICloudCalendarTools } from "../server/connectors/direct/caldav.ts";
+import { buildCalDavCalendarTools, buildICloudCalendarTools } from "../server/connectors/direct/caldav.ts";
+import { buildMacCalendarTools } from "../server/connectors/direct/mac-calendar.ts";
 import { buildICloudDriveTools } from "../server/connectors/direct/icloud-drive.ts";
 import type { ImapFlow } from "imapflow";
 import { mailPlacement } from "../server/connectors/direct/imap-operations.ts";
-import { buildDirectMailTools } from "../server/connectors/direct/mail.ts";
+import { buildDirectMailTools, isDirectMailApp } from "../server/connectors/direct/mail.ts";
 import { upsertDirectSecretAsync } from "../server/connectors/direct/store.ts";
 import type { ToolSpec } from "../server/core/tools.ts";
 import { RunSession } from "../server/engine/session.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
+import { mockMacCalendarEnrollment } from "./helpers/mac-calendar.ts";
 
 type Example = [read: string, args: Record<string, unknown>, change: string, kind: ActionKind];
 const hosted = {
@@ -60,13 +63,25 @@ const outwardArgs: Partial<Record<AppId, Record<string, unknown>>> = {
   onedrive: { item_id: "item-1", name: "Minutes.docx" },
 };
 const direct = {
+  "imap-mail": ["imap_mail_search", { unread_only: true }, "imap_mail_send", "send", mailArgs],
   "icloud-mail": ["icloud_mail_search", { unread_only: true }, "icloud_mail_send", "send", mailArgs],
   "proton-mail": ["proton_mail_search", { unread_only: true }, "proton_mail_send", "send", mailArgs],
   "yahoo-mail": ["yahoo_mail_search", { unread_only: true }, "yahoo_mail_send", "send", mailArgs],
   "icloud-calendar": ["icloud_calendar_list_events", { expand_recurring: true }, "icloud_calendar_create_event", "write",
     { title: "Fixture", start: "2026-11-26T09:00:00Z", end: "2026-11-26T10:00:00Z" }],
+  "caldav-calendar": ["caldav_calendar_list_events", { expand_recurring: true }, "caldav_calendar_create_event", "write",
+    { title: "Fixture", start: "2026-11-26T09:00:00Z", end: "2026-11-26T10:00:00Z" }],
+  "mac-calendar": ["mac_calendar_list_events", {}, "mac_calendar_create_event", "write",
+    { title: "Fixture", start: "2026-11-26T09:00:00Z", end: "2026-11-26T10:00:00Z" }],
   "icloud-drive": ["icloud_drive_list", {}, "icloud_drive_write", "write", { path: "fixture.txt", content: "fixture" }],
 } satisfies Record<DirectAppId, [...Example, Record<string, unknown>]>;
+
+const directMailApps = DIRECT_APP_IDS.filter(isDirectMailApp);
+function serverFixture(app: DirectAppId) {
+  if (app === "imap-mail") return { imapHost: "imap.example.test", smtpHost: "smtp.example.test" };
+  if (app === "caldav-calendar") return { caldavUrl: "https://calendar.example.test/" };
+  return {};
+}
 
 const batch = "COMPOSIO_MULTI_EXECUTE_TOOL";
 const routedBatch = (selector: string | null = "account") => ({ name: batch, inputSchema: { type: "object" as const,
@@ -153,14 +168,20 @@ for (const app of [...Object.keys(hosted), ...Object.keys(direct)] as AppId[]) {
         fixtureTarget = join(realpathSync(folderPath), "fixture.txt");
         await upsertDirectSecretAsync(LOCAL_USER, { app: id, folderPath });
         tools = buildICloudDriveTools();
+      } else if (id === "mac-calendar") {
+        const enroll = mockMacCalendarEnrollment(t, broker.client);
+        await enroll("Work");
+        tools = buildMacCalendarTools();
       } else {
-        await upsertDirectSecretAsync(LOCAL_USER, { app: id, email: "fixture@example.test", password: "fixture" });
-        tools = id === "icloud-calendar" ? buildICloudCalendarTools() : buildDirectMailTools(id);
+        await upsertDirectSecretAsync(LOCAL_USER, { app: id, email: "fixture@example.test", password: "fixture", ...serverFixture(id) });
+        tools = id === "icloud-calendar" ? buildICloudCalendarTools() : id === "caldav-calendar" ? buildCalDavCalendarTools() : buildDirectMailTools(id);
       }
       tools = tools.map(tool => ({ ...tool,
         // The file helper normally supplies this stat before the permission decision.
-        targetIdentity: tool.name === "icloud_calendar_create_event" ? () => JSON.stringify({ accountId: conn.accounts![0].id,
-          connectedAt: conn.accounts![0].connectedAt, name: "Home", url: "https://caldav.icloud.com/home/" }) : tool.targetIdentity ? () => JSON.stringify({ exists: false, path: fixtureTarget, mode: 0, size: 0, identity: "" }) : undefined,
+        targetIdentity: id === "mac-calendar" ? tool.targetIdentity : tool.name.endsWith("_calendar_create_event") ? () => JSON.stringify({ accountId: conn.accounts![0].id,
+          connectedAt: conn.accounts![0].connectedAt, name: "Home",
+          url: id === "caldav-calendar" ? "https://calendar.example.test/home/" : "https://caldav.icloud.com/home/" })
+          : tool.targetIdentity ? () => JSON.stringify({ exists: false, path: fixtureTarget, mode: 0, size: 0, identity: "" }) : undefined,
         run: args => {
           dispatched.push(tool.name);
           if (tool.name === change) outgoingChanges.push(args);
@@ -203,7 +224,7 @@ for (const app of [...Object.keys(hosted), ...Object.keys(direct)] as AppId[]) {
     assert.equal(dispatched.length, 6);
     conn.access = "write";
     conn.disclosurePolicy = "trust";
-    if (app === "google-calendar" || app === "icloud-calendar") {
+    if (app === "google-calendar" || app === "icloud-calendar" || app === "caldav-calendar" || app === "mac-calendar") {
       const publication = call("publish", changeTool, changeArgs);
       const card = await decide(session, "write", true);
       assert.equal(card.sensitiveScopes?.[0].effect, "calendarPublish");
@@ -467,12 +488,12 @@ it("binds iCloud event writes to the reviewed collection and checks read permiss
   }
 });
 
-for (const app of ["icloud-mail", "proton-mail", "yahoo-mail"] as const) {
+for (const app of directMailApps) {
   it(`${app} reviews the mailbox lookup before a move and keeps sending separate from account-read consent`, async t => {
     resetUser(LOCAL_USER);
     const broker = startTestBroker();
     t.after(() => broker.close());
-    const acct = await upsertDirectSecretAsync(LOCAL_USER, { app, email: "qa@example.test", password: "test" });
+    const acct = await upsertDirectSecretAsync(LOCAL_USER, { app, email: "qa@example.test", password: "test", ...serverFixture(app) });
     const conn = user(LOCAL_USER).connections.find(c => c.app === app)!;
     Object.assign(conn, { access: "write", readPolicy: "chat", disclosurePolicy: "trust" });
     const calls: string[] = [];
@@ -828,12 +849,12 @@ it("round-trips whitespace and invisible text in complete action, read and mixed
   }
 });
 
-for (const app of ["icloud-mail", "proton-mail", "yahoo-mail"] as const) {
+for (const app of directMailApps) {
   it(app + " enforces the permission and account for every direct mail operation at the broker adapter", async t => {
     resetUser(LOCAL_USER);
     const broker = startTestBroker();
     t.after(() => broker.close());
-    const account = await upsertDirectSecretAsync(LOCAL_USER, { app, email: "direct@example.test", password: "fixture" });
+    const account = await upsertDirectSecretAsync(LOCAL_USER, { app, email: "direct@example.test", password: "fixture", ...serverFixture(app) });
     const conn = user(LOCAL_USER).connections.find(c => c.app === app)!;
     Object.assign(conn, { readPolicy: "allow", disclosurePolicy: "trust" });
     const prefix = app.replace("-", "_") + "_";
@@ -950,8 +971,10 @@ for (const app of ["icloud-mail", "proton-mail", "yahoo-mail"] as const) {
 }
 
 it("covers the complete direct calendar and drive inventories through their named adapters", () => {
-  assert.deepEqual(buildICloudCalendarTools().map(s => s.name).sort(),
-    ["list_calendars", "list_events", "create_event", "edit_event", "delete_event"].map(s => "icloud_calendar_" + s).sort());
+  for (const [prefix, build] of [["icloud_calendar_", buildICloudCalendarTools], ["caldav_calendar_", buildCalDavCalendarTools]] as const) {
+    assert.deepEqual(build().map(s => s.name).sort(),
+      ["list_calendars", "list_events", "create_event", "edit_event", "delete_event"].map(s => prefix + s).sort());
+  }
   assert.deepEqual(buildICloudDriveTools().map(s => s.name).sort(),
     ["list", "search", "read", "write", "edit"].map(s => "icloud_drive_" + s).sort());
 });
@@ -1595,12 +1618,12 @@ it("keeps ordinary reads scoped to the account that supplied an identifier and h
   } finally { run.stop(); }
 });
 
-for (const app of ["icloud-mail", "proton-mail", "yahoo-mail"] as const) {
+for (const app of directMailApps) {
   it(app + " binds message placement and private query consent to the actual destination", async t => {
     resetUser(LOCAL_USER);
     const broker = startTestBroker(); t.after(() => broker.close());
     const email = "direct-reader@example.test";
-    const account = await upsertDirectSecretAsync(LOCAL_USER, { app, email, password: "fixture" });
+    const account = await upsertDirectSecretAsync(LOCAL_USER, { app, email, password: "fixture", ...serverFixture(app) });
     const conn = user(LOCAL_USER).connections.find(c => c.app === app)!;
     Object.assign(conn, { access: "write", readPolicy: "allow", disclosurePolicy: "trust",
       standing: [{ kind: "write", accountId: account.id, connectedAt: account.connectedAt }] });
@@ -2088,8 +2111,8 @@ it("reports actual SMTP acceptance across direct mail connectors without disclos
     return submitMail(smtp, { from: "sender@example.test", to: parseSafeRecipients(args.to, "to", true),
       cc: parseSafeRecipients(args.cc, "cc"), bcc: parseSafeRecipients(args.bcc, "bcc"), subject: "Test", text: "Test" });
   });
-  for (const app of ["icloud-mail", "proton-mail", "yahoo-mail"] as const) {
-    const account = await upsertDirectSecretAsync(LOCAL_USER, { app, email: "sender@example.test", password: "fixture" });
+  for (const app of directMailApps) {
+    const account = await upsertDirectSecretAsync(LOCAL_USER, { app, email: "sender@example.test", password: "fixture", ...serverFixture(app) });
     const conn = user(LOCAL_USER).connections.find(c => c.app === app)!;
     Object.assign(conn, { access: "write", disclosurePolicy: "trust" });
     const tools = buildDirectMailTools(app);
@@ -2116,7 +2139,7 @@ it("reports actual SMTP acceptance across direct mail connectors without disclos
       assert.match(accepted.text, /accepted the message for all recipients/);
     } finally { run.stop(); }
   }
-  assert.equal(submissions, 6);
+  assert.equal(submissions, directMailApps.length * 2);
 });
 
 it("inspects generated search prose from earlier user messages for hosted and direct accounts under Ask first", async t => {

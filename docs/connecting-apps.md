@@ -58,6 +58,62 @@ Open **Connections → Scheduled task access** to choose which apps and tools a 
 
 Turning a scheduled connector off cancels its pending permission. Turning it on again applies to fresh requests. Deleting a project pauses its tasks. Open each task in Scheduled Tasks, choose another project or the main chat list, and enable it when ready. Deleting a task prevents future runs. A run already underway can finish in its existing chat.
 
+## Direct mail and calendars
+
+Open **Connections** and choose **IMAP / SMTP** for email, **Mac Calendar** for calendars in Apple Calendar on a supported Mac, or **CalDAV** for calendar servers. You can connect multiple accounts from the same provider. Give each a label such as **Work** or **Home**. For mail and CalDAV, choose **Add another account** for a different address. Reconnecting the same email in the same connector replaces its settings. With multiple accounts, name the account when requesting a change.
+
+### Email
+
+Enter your email address. Unswitch fills in known Gmail and Outlook settings locally. For a work or school address on a custom domain, choose **Gmail / Google Workspace** or **Microsoft 365** under **Mail provider** if appropriate.
+
+- **Gmail** uses a [16-character Google app password](https://support.google.com/accounts/answer/185833?hl=en). Turn on 2-Step Verification, choose **Create a Google app password**, then enter that password in Unswitch. Keep your regular Google password private. If your account cannot create app passwords, connect **Gmail** through Composio.
+- **Outlook.com and Microsoft 365** use [Microsoft sign-in](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth) on the computer running Unswitch. Choose **Continue to Microsoft** and select the matching account. The mailbox must allow IMAP and authenticated SMTP. Direct sign-in requires a publisher-provided desktop app ID (`UNSWITCH_MICROSOFT_MAIL_CLIENT_ID`). If unavailable, choose **Outlook** through Composio for mail.
+- **Other mail server** requires two public hostnames. Use IMAP over TLS on port **993** and SMTP over TLS on **465** or STARTTLS on **587**. Both servers receive your email address and app password. Check both names against your provider’s instructions before choosing **Test and connect**.
+
+Publishers can enable Microsoft mail for everyone in a build. Register a public desktop application for organizational and personal accounts with the loopback redirect `http://localhost/microsoft/mail`. Request the delegated Exchange Online scopes `IMAP.AccessAsUser.All`, `SMTP.Send` and `offline_access`. Set the public application ID as the `UNSWITCH_MICROSOFT_MAIL_CLIENT_ID` release variable or build environment setting. Keep client secrets out of desktop builds. The broker renews expiring access tokens on demand. Users sign in with Microsoft and never configure an OAuth client.
+
+For direct IMAP mail, search or read the message before changing it. Moving a message to Trash requires a recognized Trash folder. Permanently deleting a message already there requires a separate confirmation.
+
+### Mac Calendar
+
+Use **Connections → Mac Calendar** on macOS 14 or later when the Mac calendar helper is available. This connection works with calendars in Apple Calendar on the computer running Unswitch. macOS manages sign-in. You don’t need a server URL, app password, OAuth client or Composio account.
+
+1. If your calendar is missing, open Apple Calendar on that Mac and choose [Calendar → Add Account](https://support.apple.com/guide/calendar/add-calendars-and-calendar-accounts-icl4308d6701/mac). Select **Google**, **Microsoft Exchange** for Outlook, or your provider. Sign in and enable Calendars.
+2. In **Mac Calendar**, select **Choose Mac calendar**. macOS may ask for [full access to all calendars](https://developer.apple.com/documentation/eventkit/accessing-the-event-store). The picker shows calendar names, accounts and whether each calendar is writable.
+3. Select one writable calendar and give it a label if you like. Choose **Connect**. Check the account and calendar in the confirmation on your Mac and choose **Connect** there too. Repeat with **Add another calendar** for each calendar you want to use, including calendars on the same account.
+
+Ask to list connected calendars or check events for a date range. You can create, edit and delete individual personal events. List events before editing or deleting one. If an event changes, list it again. Use Apple Calendar for invitations, meetings and changes to recurring events. Changes sync through the calendar account and may be visible to anyone who shares that calendar.
+
+Only the calendars you confirm are connected in Unswitch. **Mac Calendar** has its own read and change permissions. By default, reads ask once per chat and changes ask for review. Requested event details can reach your chosen model and remain in chat history.
+
+If a calendar is missing, check it in Apple Calendar and choose **Refresh list**. After an account or calendar is renamed, reconnect it. Disconnecting removes that connection in Unswitch. To grant or revoke full calendar access on the Mac, open **System Settings → Privacy & Security → Calendars**.
+
+### CalDAV calendars
+
+Open **Connections → CalDAV → Calendar provider** and choose the service that hosts your calendar. Unswitch fills in known calendar addresses. This setup works separately from email and never sends you to Composio. You don’t need to register an OAuth client.
+
+| Calendar provider | How to connect |
+|---|---|
+| Google Calendar | Enter your Google or Workspace email. Unswitch fills in the [primary calendar address](https://developers.google.com/workspace/calendar/caldav/v2/guide#connect_to_googles_caldav_server). On the computer running Unswitch, sign in directly with the same Google account. Google requires OAuth and rejects app passwords for CalDAV. If the publisher hasn’t enabled Google sign-in in this build, you can still copy the address. |
+| Outlook | [Microsoft 365 has no native CalDAV service](https://learn.microsoft.com/en-us/answers/questions/4648141/how-to-connect-and-sync-outlook-365-with-caldav-on). Enter your email and the public HTTPS [DavMail](https://davmail.sourceforge.net/) site your organization provides, including any installation folder. Unswitch adds the [calendar path](https://davmail.sourceforge.net/xref/davmail/caldav/CaldavConnection.html) for that email. Use only a password issued for this gateway. Never enter your Microsoft password. |
+| Apple iCloud | Enter your Apple Account email. With two-factor authentication enabled, sign in at [account.apple.com](https://account.apple.com/) and generate an [app-specific password](https://support.apple.com/en-us/102654) under **Sign-In and Security**. Paste it into the form. Unswitch saves this account under **iCloud Calendar**. |
+| Fastmail | Unswitch fills in [`caldav.fastmail.com`](https://www.fastmail.help/hc/en-us/articles/1500000278342-Server-names-and-ports). Enter your full Fastmail sign-in address and follow the setup link to create a [Fastmail app password](https://www.fastmail.help/hc/en-us/articles/360058752854-App-passwords) with calendar access. Basic plans exclude CalDAV. |
+| Yahoo Calendar | Unswitch fills in [`caldav.calendar.yahoo.com`](https://help.yahoo.com/kb/mail/SLN3850.html). Enter your Yahoo email address and follow the link to [Yahoo Account Security](https://help.yahoo.com/kb/account/sln15241.html). Under **External connections**, select **Create app password**. |
+| Nextcloud | Enter your Nextcloud site name or paste its HTTPS address, including any installation folder. Unswitch appends `/remote.php/dav/`. Follow the link to your site’s **Personal settings → Security** to [create an app password](https://docs.nextcloud.com/server/stable/user_manual/en/session_management.html). Enter your Nextcloud username if it differs from your email. |
+| Other CalDAV server | Enter the server name your provider gives you, such as `calendar.example.com`, or paste its exact HTTPS CalDAV address. Enter your account email and app password. |
+
+For accounts that use a password, check the provider and server name before entering it, then choose **Test and connect**. When you enter a domain under **Other CalDAV server**, Unswitch checks [`/.well-known/caldav`](https://www.rfc-editor.org/rfc/rfc6764.html#section-5) on that domain. Discovery and calendar requests stay on that HTTPS host on port **443**. If discovery fails or points to another host, confirm the exact CalDAV URL with your provider and enter it directly. Private addresses, embedded credentials, queries and fragments are blocked.
+
+For a Google calendar connected this way, create new events in Google Calendar. [Google’s CalDAV server](https://developers.google.com/workspace/calendar/caldav/v2/guide#specifications) lacks the `If-None-Match` check Unswitch uses to prevent overwriting an existing event.
+
+For Outlook, an email address alone cannot identify your gateway. [IMAP and SMTP cover email only](https://support.microsoft.com/en-us/outlook/can-t-sync-calendar-and-contacts-with-my-phone-or-tablet). Delete events in Outlook itself because [DavMail](https://davmail.sourceforge.net/xref/davmail/caldav/CaldavConnection.html#373) skips the version check on deletions.
+
+Ask to list your calendars or check a date range. For edits and deletions, list the event first. Unswitch needs an individual `.ics` address and a strong version tag to check that the reviewed event is still current. If the server does not provide both, make the change in the calendar app.
+
+### Credentials and access
+
+Direct connections bypass Composio. Unswitch keeps passwords and tokens for these connections in the encrypted vault on this computer. It renews Google Calendar and Microsoft mail access as needed. Approved content can still reach your chosen model and remain in chat history. Adding a direct account leaves existing Composio connections intact. If you are switching, remove the old connection and revoke its access with the provider.
+
 ## 1. Everyday Apps via Composio Connect (Primary)
 
 Gmail, Google Calendar, Google Drive, Docs, Sheets, Slides, Google Meet, Outlook, OneDrive, Microsoft Teams, Zoom, Slack and Notion connect through **your own Composio account** using browser OAuth sign-in. Unswitch uses no shared project key, and you can sign in without copying an API key.
@@ -89,7 +145,7 @@ Under **Connections → your app → Sensitive changes**, choose which listed ac
 
 On an eligible text or voice card, approve once or click **Always allow these changes** to save the displayed scope. A spoken Yes approves only this request. Publishing an event to its calendar’s readers, explicitly making it public, inviting guests and giving them editing rights have separate permissions. The sensitive-data setting still controls disclosure of private context. A scheduled task stops if any required permission is missing. File attachments, new outgoing messages, unverified operations and changes requiring provider handoff keep their existing controls.
 
-Under **Connections → your app → Reads**, choose **Allow** (default), **Ask once per chat**, or **Ask every time**. This applies to listed Composio apps and direct connectors, independently of change permissions. A chat approval covers the account named on the card. If Composio supplies only a default account with no stable ID, each request needs its own approval in either ask mode. Preparatory reads, such as finding a calendar or mailbox before changing it, follow the same rule. Changing the read setting clears prior chat consent for that app.
+Under **Connections → your app → Reads**, choose **Allow**, **Ask once per chat**, or **Ask every time**. **IMAP / SMTP**, **CalDAV** and **Mac Calendar** start with **Ask once per chat**. Other built-in app connections default to **Allow**. Read permissions apply independently of change permissions. A chat approval covers the account named on the card. If Composio supplies only a default account with no stable ID, each request needs its own approval in either ask mode. Preparatory reads, such as finding a calendar or mailbox before changing it, follow the same rule. Changing the read setting clears prior chat consent for that app.
 
 With **Allow**, summarizing unread Gmail can look up tools, follow pages, and narrow a search to senders returned by the same mailbox during the turn. Ordinary search options such as page size and how much detail to return work silently. If a read would send private text from another source to a provider or account, a one-time lookup card shows the destination and outgoing details. Sending information or writing it into another service after reading private context has a separate review. A scheduled task stops at a read that needs your approval and records why.
 
@@ -141,8 +197,6 @@ Enter a Linux command available in the Unswitch guest image and one argument per
 - **Read only** blocks custom tool calls because Unswitch cannot verify their effects. In **Ask first**, every custom tool call requires its own one-time approval because the server controls its effects. A custom server starts off for scheduled tasks. Turning it on makes its tools discoverable, and a request needing your approval stops the schedule. Use read-only credentials on the server when available.
 
 Custom HTTP MCP endpoints may include a private path or query. Unswitch keeps those endpoint values in the credential vault and shows the origin in Settings and exports. Use the bearer-token field for authentication. Editing a server invalidates pending calls.
-
-For direct IMAP mail, search or read the message before changing it. Moving a message to Trash requires a recognized Trash folder. Permanently deleting a message already there requires a separate confirmation.
 
 ## Shared folders
 

@@ -3,7 +3,7 @@
 export const DISCLOSURE_POLICIES = ["ask", "trust"] as const;
 export type DisclosurePolicy = (typeof DISCLOSURE_POLICIES)[number];
 
-export const DIRECT_APP_IDS = ["icloud-mail", "icloud-calendar", "icloud-drive", "proton-mail", "yahoo-mail"] as const;
+export const DIRECT_APP_IDS = ["icloud-mail", "icloud-calendar", "icloud-drive", "proton-mail", "yahoo-mail", "imap-mail", "caldav-calendar", "mac-calendar"] as const;
 export type DirectAppId = (typeof DIRECT_APP_IDS)[number];
 
 export function isDirectApp(app: string): app is DirectAppId {
@@ -13,7 +13,7 @@ export function isDirectApp(app: string): app is DirectAppId {
 export const APP_IDS = [
   "gmail", "google-calendar", "google-drive", "google-docs", "google-sheets", "google-slides",
   "outlook", "onedrive", "icloud-mail", "icloud-calendar", "icloud-drive", "proton-mail",
-  "yahoo-mail", "slack", "notion", "google-meet", "microsoft-teams", "zoom",
+  "yahoo-mail", "imap-mail", "caldav-calendar", "mac-calendar", "slack", "notion", "google-meet", "microsoft-teams", "zoom",
 ] as const;
 export type AppId = (typeof APP_IDS)[number];
 

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isConnectorRequest } from "./connector-requests.ts";
+import { directBinding, requiresDirectAuthorization, type DirectAuthorization } from "./direct-effect.ts";
 // Runtime-side client for the outside Vault Broker & Sandbox Supervisor.
 //
 // The broker starts the runtime with one end of a private socket pair as an inherited descriptor
@@ -27,6 +28,7 @@ import {
 type Check = () => void | Promise<void>;
 interface DispatchPolicy {
   id: string;
+  direct?: DirectAuthorization;
   assertActive: () => void;
   check: Check;
   signal?: AbortSignal;
@@ -34,7 +36,8 @@ interface DispatchPolicy {
 }
 const providerDispatchPolicy = new AsyncLocalStorage<DispatchPolicy>();
 
-export async function withProviderDispatch<T>(check: Check, signal: AbortSignal | undefined, work: () => T | Promise<T>): Promise<T> {
+export async function withProviderDispatch<T>(check: Check, signal: AbortSignal | undefined, work: () => T | Promise<T>,
+  direct?: DirectAuthorization): Promise<T> {
   const parent = providerDispatchPolicy.getStore();
   const combined = parent?.signal && signal ? AbortSignal.any([parent.signal, signal]) : signal ?? parent?.signal;
   let active = true;
@@ -43,7 +46,7 @@ export async function withProviderDispatch<T>(check: Check, signal: AbortSignal 
     combined?.throwIfAborted();
     if (!active) throw new Error("This provider authorization has expired.");
   }
-  const policy: DispatchPolicy = { id: randomUUID(), signal: combined, channels: new Set(), assertActive,
+  const policy: DispatchPolicy = { id: randomUUID(), signal: combined, channels: new Set(), assertActive, direct,
     check: async () => {
       assertActive();
       if (parent) await parent.check();
@@ -291,18 +294,31 @@ export class BrokerClient {
     params: Record<string, unknown> = {},
     opts: { signal?: AbortSignal; onEvent?: (event: unknown) => void; onResult?: (value: T) => void } = {},
   ): Promise<T> {
+    const policy = providerDispatchPolicy.getStore();
+    if (policy?.direct && method.startsWith("direct.") && !requiresDirectAuthorization(method, params)) {
+      throw new Error("Account setup and management cannot use a mail or calendar action grant.");
+    }
     if (isConnectorRequest(method, params)) {
-      const policy = providerDispatchPolicy.getStore();
-
+      const payload = structuredClone(params);
       if (policy?.signal) opts = { ...opts, signal: opts.signal ? AbortSignal.any([opts.signal, policy.signal]) : policy.signal };
       if (policy) await policy.check();
-      const payload = structuredClone(params);
+      let bind: ReturnType<typeof directBinding> | undefined;
+      if (requiresDirectAuthorization(method, payload)) {
+        if (!policy?.direct) throw new Error("This account request needs direct connector authorization.");
+        bind = directBinding(method, payload, policy.direct(method, payload));
+      }
       const id = await this.sendRequest<string>("connector.prepare", { method, payload }, { signal: opts.signal });
+      const authority = bind?.(id);
       try {
-        return await this.sendRequest<T>("connector.dispatch", { id }, opts, policy);
+        const scope = authority && policy ? { ...policy, id: authority } : policy;
+        const result = await this.sendRequest<T>("connector.dispatch", { id }, opts, scope);
+        if (authority) policy?.direct?.observe?.(method, payload, result);
+        return result;
       } catch (err) {
         await this.sendRequest("connector.discard", { id }, { signal: AbortSignal.timeout(5_000) }).catch(() => {});
         throw err;
+      } finally {
+        if (authority) this.authorities.delete(authority);
       }
     }
     const profile = params.profile as SandboxSpawnRequest | undefined;
@@ -312,7 +328,7 @@ export class BrokerClient {
       method === "web.send" ||
       (method === "mcpHttp.op" && params.action !== "disconnect");
     const model = method === "llm.completeSimple" || method === "llm.streamSimple" || subscription || providerRead;
-    return this.sendRequest(method, params, opts, model ? providerDispatchPolicy.getStore() : undefined);
+    return this.sendRequest(method, params, opts, model ? policy : undefined);
   }
 
   private async sendRequest<T>(method: string, params: Record<string, unknown>,

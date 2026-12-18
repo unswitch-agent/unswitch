@@ -6,7 +6,8 @@ import type { ImapFlow, ImapFlowOptions, MessageStructureObject } from "imapflow
 import { X509Certificate } from "node:crypto";
 import type { ConnectionOptions } from "node:tls";
 import nodemailer from "nodemailer";
-import { parseSafeRecipients, type Mailbox } from "../../shared/mail-address.ts";
+import { normalizeRecipientEmail, parseSafeRecipients, type Mailbox } from "../../shared/mail-address.ts";
+import { isMicrosoftMail } from "../../shared/direct-servers.ts";
 import { assertMailboxGeneration, formatAddressList } from "../connectors/direct/imap-operations.ts";
 import {
   type DirectMailAppId,
@@ -16,7 +17,31 @@ import {
 } from "../connectors/direct/mail-rules.ts";
 import type { DirectAccountSecret } from "../connectors/direct/store.ts";
 
-export { type DirectMailAppId, isDirectMailApp, validateMailHeaderValue, validateMessageId } from "../connectors/direct/mail-rules.ts";
+export { type DirectMailAppId, isDirectMailApp, normalizeImapError, validateMailHeaderValue, validateMessageId } from "../connectors/direct/mail-rules.ts";
+
+/** Only the broker adds a current Microsoft bearer to the in-memory account. */
+export type MailTransportAccount = DirectAccountSecret & { accessToken?: string };
+
+function mailLogin(app: DirectMailAppId, secret: MailTransportAccount) {
+  if (secret.app !== app) throw new Error("Unexpected mail account.");
+  const ep = resolveMailEndpoints(app, secret);
+  const user = secret.email;
+  if (!user || (app === "imap-mail" && (!normalizeRecipientEmail(user) || user !== user.trim() || secret.bridgeCertificate))) {
+    throw new Error("Invalid mail account.");
+  }
+  const { accessToken, password } = secret;
+  if ("mailProvider" in ep && isMicrosoftMail(ep.mailProvider)) {
+    if (password || typeof accessToken !== "string" || accessToken.length > 16_384 || !/^[A-Za-z0-9._~+/-]+=*$/.test(accessToken)) {
+      throw new Error("Sign in with Microsoft to use this mailbox.");
+    }
+    return { ep, auth: { user, accessToken } };
+  }
+  if (accessToken !== undefined || typeof password !== "string" || !password ||
+      (app === "imap-mail" && (password.length > 4096 || /[\r\n\0]/.test(password)))) {
+    throw new Error(`Missing credentials for ${MAIL_PROFILES[app].name}.`);
+  }
+  return { ep, auth: { user, pass: password } };
+}
 
 function mailTls(app: DirectMailAppId, secret: DirectAccountSecret): ConnectionOptions {
   if (app !== "proton-mail") return { rejectUnauthorized: true };
@@ -32,10 +57,8 @@ function mailTls(app: DirectMailAppId, secret: DirectAccountSecret): ConnectionO
 
 export const MAX_INLINE_MAIL_BYTES = 2 * 1024 * 1024;
 
-export function buildImapOptions(app: DirectMailAppId, secret: DirectAccountSecret): ImapFlowOptions {
-  if (!Object.hasOwn(MAIL_PROFILES, app)) throw new Error(`Unsupported mail app: ${String(app)}`);
-  if (!secret.email || !secret.password) throw new Error(`Missing credentials for ${MAIL_PROFILES[app].name}.`);
-  const ep = resolveMailEndpoints(app, secret);
+export function buildImapOptions(app: DirectMailAppId, secret: MailTransportAccount): ImapFlowOptions {
+  const { ep, auth } = mailLogin(app, secret);
   return {
     host: ep.imapHost,
     port: ep.imapPort,
@@ -45,7 +68,7 @@ export function buildImapOptions(app: DirectMailAppId, secret: DirectAccountSecr
     maxResponseSize: 4 * 1024 * 1024,
     maxLineLength: 256 * 1024,
     maxResponseTokens: 16_384,
-    auth: { user: secret.email, pass: secret.password },
+    auth,
     logger: false,
     connectionTimeout: 15_000,
     greetingTimeout: 15_000,
@@ -54,10 +77,8 @@ export function buildImapOptions(app: DirectMailAppId, secret: DirectAccountSecr
   };
 }
 
-export function buildSmtpTransportOptions(app: DirectMailAppId, secret: DirectAccountSecret) {
-  if (!Object.hasOwn(MAIL_PROFILES, app)) throw new Error(`Unsupported mail app: ${String(app)}`);
-  if (!secret.email || !secret.password) throw new Error(`Missing credentials for ${MAIL_PROFILES[app].name}.`);
-  const ep = resolveMailEndpoints(app, secret);
+export function buildSmtpTransportOptions(app: DirectMailAppId, secret: MailTransportAccount) {
+  const { ep, auth } = mailLogin(app, secret);
   return {
     host: ep.smtpHost,
     port: ep.smtpPort,
@@ -66,7 +87,9 @@ export function buildSmtpTransportOptions(app: DirectMailAppId, secret: DirectAc
     name: "[127.0.0.1]",
     // Enforce mandatory STARTTLS on non-loopback submission ports (e.g. iCloud 587) so plaintext downgrade is impossible.
     requireTLS: !ep.smtpSecure,
-    auth: { user: secret.email, pass: secret.password },
+    // Nodemailer otherwise treats servers omitting AUTH as anonymously usable.
+    forceAuth: app === "imap-mail",
+    auth: auth.accessToken ? { type: "OAuth2", user: auth.user, accessToken: auth.accessToken } : auth,
     connectionTimeout: 15_000,
     greetingTimeout: 15_000,
     socketTimeout: 30_000,

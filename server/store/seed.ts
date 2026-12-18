@@ -53,6 +53,30 @@ const APP_SEEDS: Record<AppId, Omit<AppTemplate, "app">> = {
     description: "Microsoft email and calendar for work or personal accounts.",
     reviewActions: ["send", "share", "invite", "delete", "write"],
   },
+  "imap-mail": {
+    name: "IMAP / SMTP",
+    vendor: "Mail server",
+    connector: "direct",
+    description: "Connect Gmail, Outlook and other mailboxes directly to read, organize and send email.",
+    reviewActions: ["send", "delete", "write"],
+    readPolicy: "chat",
+  },
+  "mac-calendar": {
+    name: "Mac Calendar",
+    vendor: "Apple",
+    connector: "direct",
+    description: "Connect calendars synced to this Mac. List events and manage personal events in selected calendars.",
+    reviewActions: ["delete", "write"],
+    readPolicy: "chat",
+  },
+  "caldav-calendar": {
+    name: "CalDAV",
+    vendor: "Calendar server",
+    connector: "direct",
+    description: "Connect compatible calendar servers to list calendars and manage events.",
+    reviewActions: ["invite", "delete", "write"],
+    readPolicy: "chat",
+  },
   "icloud-mail": {
     name: "iCloud Mail",
     vendor: "Apple",
@@ -169,7 +193,12 @@ const APP_SEEDS: Record<AppId, Omit<AppTemplate, "app">> = {
 
 const APPS: AppTemplate[] = (Object.keys(APP_SEEDS) as AppId[]).map((app) => ({ app, ...APP_SEEDS[app] }));
 
-/** The primary apps that can be connected through Composio. Every one starts not connected. */
+/** Reset to the same read policy as a new installation, including after a restart. */
+export function defaultAppReadPolicy(app: AppId) {
+  return APP_SEEDS[app].readPolicy ?? "allow";
+}
+
+/** Direct and hosted connectors start disconnected. */
 export function seedConnections(): Connection[] {
   return APPS.map((app) => ({ ...app, state: "needs-setup" as const, access: "ask" as const, standing: [], notes: [] }));
 }

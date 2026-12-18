@@ -303,6 +303,60 @@ describe("Hosted Browser review policy & scheduled lockout", () => {
     }
   });
 
+  it("keeps private link grants separate from access and checks the resolved URL again after restart", async t => {
+    const { changeBrowserSite, browserSiteGrants } = await import("../server/store/browser-sites.ts");
+    const { applyDisclosureReview } = await import("../server/disclosure/policy.ts");
+    const open = browserTools().find(tool => tool.name === "browser_open")!;
+    const origin = "https://portal.example.test";
+    const links = { origin, permission: "links" } as const;
+    const ctx = fakeCtx({ userPromptUrls: [origin + "/#!/reviews/76152389/90816234"] });
+    const review = (url: string, risk: "high" | "medium" | "uncertain", tokens: string[] = []) => {
+      const base = reviewBrowserOpen({ url }, ctx, undefined);
+      const effect = open.outboundDisclosure!({ url }, ctx)!;
+      return applyDisclosureReview(base, effect, risk, "en", undefined, tokens);
+    };
+    await changeBrowserSite(LOCAL_USER, links, true);
+    t.after(() => changeBrowserSite(LOCAL_USER, links, false));
+    _reloadFromDiskForTest();
+    assert.deepEqual(browserSiteGrants(LOCAL_USER), [links]);
+    for (const risk of ["high", "medium", "uncertain"] as const) {
+      assert.equal(review("@prompt:1", risk).outcome, "allow");
+      assert.equal(review(origin + "/form?ref=fixture-123456", risk).outcome, "allow");
+    }
+    assert.equal(reviewBrowserOpen({ url: "@prompt:1" }, { ...ctx, scheduled: true }, undefined).outcome, "ask");
+    for (const url of [
+      origin + "/?%74oken=fixture", origin + "/#access_token=fixture", origin + "/#/form?password=fixture", origin + "/?key=fixture",
+      origin + "/#%3C%7Cim_start%7C%3E", origin + "/key/sk-proj-" + "fixture".repeat(4),
+      "https://account-123456.example.test/form", "https://x123456y.example.test/form",
+    ]) {
+      const protectedLink = review(url, "high", ["123456"]);
+      assert.equal(protectedLink.outcome, "ask", url);
+      assert.ok(protectedLink.request.noAlways && !protectedLink.request.browserSite && !protectedLink.request.browserSession, url);
+    }
+    await assert.rejects(changeBrowserSite(LOCAL_USER, { ...links, origin: "https://account-123456.example.test" }, true));
+    const { settings } = user(LOCAL_USER);
+    const previous = settings.webRules;
+    t.after(() => { settings.webRules = previous; });
+    settings.webRules = [{ target: origin, scope: "site", access: "read", decision: "deny" }];
+    assert.equal(review("@prompt:1", "high").outcome, "refuse");
+  });
+
+  it("stops a private URL if permission is revoked while the browser starts", async t => {
+    const { _setBrokerClientForTest } = await import("../server/broker/client.ts");
+    const { changeBrowserSite } = await import("../server/store/browser-sites.ts");
+    const snap = activeBrowser();
+    const site = { origin: new URL(snap.currentUrl).origin, permission: "links" } as const;
+    await changeBrowserSite(LOCAL_USER, site, true);
+    const previous = _setBrokerClientForTest({ call: async (method: string) => {
+      assert.equal(method, "browser.begin");
+      await changeBrowserSite(LOCAL_USER, site, false);
+      return snap;
+    } } as import("../server/broker/client.ts").BrokerClient);
+    t.after(() => { browserBridge.updateSnapshot(null); _setBrokerClientForTest(previous); });
+    const open = browserTools().find(tool => tool.name === "browser_open")!;
+    await assert.rejects(async () => open.run({ url: snap.currentUrl + "#/reviews/76152389" }, fakeCtx()), /permissions changed/);
+  });
+
   it("scopes saved AI typing to ordinary fields on one origin and keeps sensitive disclosures one-time", async () => {
     const { changeBrowserSite } = await import("../server/store/browser-sites.ts");
     const { applyDisclosureReview } = await import("../server/disclosure/policy.ts");
@@ -404,9 +458,13 @@ describe("Hosted Browser review policy & scheduled lockout", () => {
     for (const tool of ["browser_open", "browser_press", "browser_upload", "browser_select", "browser_snapshot", "browser_future"]) {
       assert.equal(resolveCardConsent(offer, undefined, { ...card, tool }), undefined);
     }
-    for (const permission of ["access", "resources", "typing"] as const) {
+    for (const permission of ["access", "links", "resources", "typing"] as const) {
       assert.equal(resolveCardConsent({ ...offer, site: { ...site, permission } }, undefined, card), undefined);
     }
+    const linkOffer = { ...offer, site: { ...site, permission: "links" as const } };
+    const opening = { ...card, tool: "browser_open" };
+    assert.ok(resolveCardConsent(linkOffer, undefined, opening)?.canAlways);
+    assert.equal(resolveCardConsent(linkOffer, undefined, { ...opening, multipleDestinations: true }), undefined);
     for (const origin of [site.origin + "/path", "file:///tmp/form", "https://user@portal.example.test"]) {
       assert.equal(resolveCardConsent({ ...offer, site: { ...site, origin } }, undefined, card), undefined);
     }

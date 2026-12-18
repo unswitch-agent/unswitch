@@ -20,10 +20,13 @@ import { listChatReadGrants, listOtherAppChatGrants, revokeChatReadGrant, revoke
 import { getBrokerClient } from "../broker/client.ts";
 import { sensitiveChanges, supportedChanges, validSensitiveScope, type SensitiveChange } from "../../shared/sensitive-changes.ts";
 import { liveStandingGrants, sameStandingGrant, standingGrant } from "../../shared/standing-grants.ts";
-// App connection routes (Composio Connect + per-app permissions + unlisted Composio apps).
-
 import { Hono } from "hono";
-import { createKeyedLock } from "../core/async-lock.ts";
+import { isMailProvider } from "../../shared/direct-servers.ts";
+import { isCalendarProvider } from "../../shared/calendar-providers.ts";
+import { withConnectionLock } from "./direct-sign-in.ts";
+import { macCalendarRoutes } from "./mac-calendar.ts";
+import { googleCalendar } from "./google-calendar.ts";
+import { microsoftMail } from "./microsoft-mail.ts";
 import {
   DISCLOSURE_POLICIES,
   HEALTH_READ_POLICIES,
@@ -254,10 +257,6 @@ connectionRoutes.get("/connections/icloud-drive/probe", async (c) => {
   return c.json(await getBrokerClient().call<ReturnType<typeof probeICloudDrive>>("icloud.probe"));
 });
 
-// Serialize connector mutations, account enrollment, syncs, and Composio sign-out so
-// concurrent requests cannot resurrect an uninstalled connector or race account state.
-const withConnectionLock = createKeyedLock();
-
 function commitPolicyWithRevokeTracking(
   conn: Connection,
   patch: Parameters<typeof commitConnectionPolicy>[1],
@@ -316,12 +315,15 @@ connectionRoutes.post("/connections/composio/signout", async (c) => {
   });
 });
 
-// Serialize local installation and permission changes with account enrollment for the same connector
-// (in Hono, `/connections/:app/*` also matches `/connections/:app`).
+// The per-connector lock includes enrollment and permission changes. Hono also matches the bare app path.
 connectionRoutes.use("/connections/:app/*", async (c, next) => {
   if (c.req.method === "GET") return next();
   return withConnectionLock(c.req.param("app"), () => next());
 });
+connectionRoutes.route("/", macCalendarRoutes);
+const signIns = [microsoftMail, googleCalendar];
+for (const flow of signIns) connectionRoutes.route("/", flow.routes);
+const cancelSignIn = (app: AppId) => signIns.find(flow => flow.app === app)?.cancel();
 
 connectionRoutes.delete("/connections/:app/installation", async c => {
   if ((await c.req.text()).length > 0) return c.json({ error: "Expected an empty request body." }, 400);
@@ -339,6 +341,7 @@ connectionRoutes.delete("/connections/:app/installation", async c => {
     resetFileHelper();
   } else {
     if (isDirectApp(conn.app)) {
+      cancelSignIn(conn.app);
       await removeAllDirectAccountsAsync(uid, conn.app);
     }
     await commitSignedBrokerAction(c);
@@ -356,7 +359,21 @@ connectionRoutes.post("/connections/:app/connect", async (c) => {
   const body = await optionalJsonObject(c);
   if (!body) return c.json({ error: "Expected a JSON object body." }, 400);
   if (isDirectApp(conn.app)) {
+    if ((body.calendarProvider !== undefined && !isCalendarProvider(body.calendarProvider)) ||
+        (body.calendarUsername !== undefined && typeof body.calendarUsername !== "string") ||
+        (body.caldavUrl !== undefined && typeof body.caldavUrl !== "string")) {
+      return c.json({ error: "Check the calendar provider and server settings." }, 400);
+    }
+    if (conn.app === "imap-mail" && ((body.mailProvider !== undefined && !isMailProvider(body.mailProvider)) ||
+        [body.imapPort, body.smtpPort].some(value => value !== undefined && (typeof value !== "number" || !Number.isInteger(value))) ||
+        [body.imapHost, body.smtpHost].some(value => value !== undefined && typeof value !== "string"))) {
+      return c.json({ error: "Check the mail provider and server settings." }, 400);
+    }
     const input: DirectConnectInput = {
+      mailProvider: isMailProvider(body.mailProvider) ? body.mailProvider : undefined,
+      calendarProvider: isCalendarProvider(body.calendarProvider) ? body.calendarProvider : undefined,
+      calendarUsername: typeof body.calendarUsername === "string" ? body.calendarUsername : undefined,
+      caldavUrl: typeof body.caldavUrl === "string" ? body.caldavUrl : undefined,
       email: typeof body.email === "string" ? body.email : undefined,
       password: typeof body.password === "string" ? body.password : undefined,
       bridgeCertificate: typeof body.bridgeCertificate === "string" ? body.bridgeCertificate : undefined,
@@ -369,6 +386,7 @@ connectionRoutes.post("/connections/:app/connect", async (c) => {
     };
     try {
       await connectDirectAccount(uid, conn.app, input);
+      cancelSignIn(conn.app);
       if (conn.uninstalled || conn.disconnected || !conn.webProtectionInstalled) {
         installConnection(conn, user(uid));
         syncDirectConnections(uid, conn.app);
@@ -419,6 +437,7 @@ connectionRoutes.delete("/connections/:app/accounts/:accountId", async (c) => {
   if (!isDirectApp(conn.app)) {
     return c.json({ error: disconnectComposioHint() }, 409);
   }
+  cancelSignIn(conn.app);
   const removed = await removeDirectAccountAsync(uid, conn.app, c.req.param("accountId"));
   if (!removed) return c.json({ error: "Account not found." }, 404);
   if (conn.app === "icloud-drive") resetFileHelper();
@@ -429,6 +448,7 @@ connectionRoutes.post("/connections/:app/disconnect", async (c) => {
   const conn = connection(c.req.param("app"));
   if (!conn) return c.json({ error: "Unknown app." }, 404);
   if (isDirectApp(conn.app)) {
+    cancelSignIn(conn.app);
     await removeAllDirectAccountsAsync(uid, conn.app);
     if (conn.app === "icloud-drive") resetFileHelper();
   }
@@ -464,6 +484,7 @@ connectionRoutes.post("/connections/:app/enabled", async (c) => {
       return c.json({ error: plainError(err) }, 403);
     }
   } else setConnectionEnabled(conn, enabled);
+  if (!enabled) cancelSignIn(conn.app);
   notifyConnections();
   if (enabled) connectionChanged(uid, conn.app);
   return c.json(conn);

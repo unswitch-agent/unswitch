@@ -3,7 +3,7 @@ import { commitConnectionWithdrawal, reportConnectionHealth, reconcileAccountGra
 import { publishesSensitiveChange, sensitiveLabel, type SensitiveScope } from "../../../shared/sensitive-changes.ts";
 import { changeAllowedWithoutReview, sensitiveDecision, standingGrant } from "../../../shared/standing-grants.ts";
 // Encrypted local credential store & state synchronization for direct (non-Composio) connectors:
-// iCloud Mail, iCloud Calendar, iCloud Drive, Proton Mail (via Bridge), and Yahoo Mail.
+// IMAP/SMTP, CalDAV, iCloud, Proton Mail (via Bridge) and Yahoo Mail.
 //
 // Passwords and Bridge credentials stay encrypted inside vault.enc (backed by OS Keychain) and are
 // NEVER written to state.json, logs, SSE events, or system prompts.
@@ -28,19 +28,24 @@ export { isDirectApp };
 export interface DirectAccountSecret {
   id: string;
   app: DirectAppId;
+  mailProvider?: import("../../../shared/direct-servers.ts").MailProvider;
+  calendarProvider?: import("../../../shared/calendar-providers.ts").CalendarProvider;
+  calendarUsername?: string;
+  macCalendar?: { title: string; source: string };
+  caldavUrl?: string;
   /** Email address or Apple/Yahoo/Proton account identifier. */
   email?: string;
   /** App-specific password or Proton Mail Bridge password. */
   password?: string;
-  /** Proton Mail Bridge loopback IMAP host (defaults to 127.0.0.1). */
+  /** Public IMAP hostname or local Proton Bridge address. */
   imapHost?: string;
-  /** Proton Mail Bridge loopback IMAP port (defaults to 1143). */
+  /** Public IMAP uses TLS on 993. Proton Bridge defaults to 1143. */
   imapPort?: number;
   /** Public PEM certificate exported by the local Proton Bridge. */
   bridgeCertificate?: string;
-  /** Proton Mail Bridge loopback SMTP host (defaults to 127.0.0.1). */
+  /** Public SMTP hostname or local Proton Bridge address. */
   smtpHost?: string;
-  /** Proton Mail Bridge loopback SMTP port (defaults to 1025). */
+  /** Public SMTP uses TLS on 465 or STARTTLS on 587. Proton Bridge defaults to 1025. */
   smtpPort?: number;
   /** Resolved synced folder path for icloud-drive. */
   folderPath?: string;
@@ -55,6 +60,9 @@ const ACCOUNT_TYPE: Record<DirectAppId, string> = {
   "icloud-drive": "Synced local folder (sandboxed)",
   "proton-mail": "Proton Mail Bridge (local)",
   "yahoo-mail": "Direct IMAP/SMTP",
+  "imap-mail": "Direct IMAP/SMTP",
+  "caldav-calendar": "Direct CalDAV",
+  "mac-calendar": "Apple Calendar",
 };
 
 /** Non-secret metadata mirror when running under the outside Vault Broker (stored passwords are never returned to the runtime; newly entered enrollment passwords pass through the runtime once to reach the broker). */
@@ -65,12 +73,10 @@ let directBrokerVaultLocked = false;
 /** Refreshes non-secret direct account metadata from the outside Vault Broker. Returns false when the vault is locked. */
 export async function syncDirectAccountsFromBroker(): Promise<boolean> {
   const refresh = ++accountRefresh;
-  let rows: Array<{ id: string; app: DirectAppId; email?: string; folderPath?: string; alias?: string; connectedAt: number }>;
+  type Metadata = Pick<DirectAccountSecret, "id" | "app" | "email" | "folderPath" | "caldavUrl" | "calendarProvider" | "macCalendar" | "alias" | "connectedAt">;
+  let rows: Metadata[];
   try {
-    rows = await getBrokerClient()
-      .call<Array<{ id: string; app: DirectAppId; email?: string; folderPath?: string; alias?: string; connectedAt: number }>>(
-        "direct.listAccounts",
-      );
+    rows = await getBrokerClient().call<Metadata[]>("direct.listAccounts");
   } catch (err) {
     if (err instanceof Error && /vault is locked/i.test(err.message)) {
       directBrokerVaultLocked = true;
@@ -84,6 +90,9 @@ export async function syncDirectAccountsFromBroker(): Promise<boolean> {
     id: r.id,
     app: r.app,
     ...(r.email ? { email: r.email } : {}),
+    ...(r.macCalendar ? { macCalendar: r.macCalendar } : {}),
+    ...(r.caldavUrl ? { caldavUrl: r.caldavUrl } : {}),
+    ...(r.calendarProvider ? { calendarProvider: r.calendarProvider } : {}),
     ...(r.folderPath ? { folderPath: r.folderPath } : {}),
     ...(r.alias ? { alias: r.alias } : {}),
     connectedAt: r.connectedAt,
@@ -101,6 +110,7 @@ export function listDirectSecrets(app?: DirectAppId): DirectAccountSecret[] {
 }
 
 export function secretLabel(secret: DirectAccountSecret): string {
+  if (secret.macCalendar) return secret.macCalendar.title + " (" + secret.macCalendar.source + ")";
   if (secret.email) return secret.email;
   if (secret.folderPath) {
     const base = path.basename(secret.folderPath);
@@ -390,7 +400,7 @@ export function reviewDirectAction(
       const readCard = buildReadDisclosure({ app, targetName: appName, actionLabel: "Search this account",
         account: conn.accounts?.filter(a => a.status === "active" && (!opts.accountId || a.id === opts.accountId)).map(a => a.label).join(", ") || undefined, args: outgoing }, user(userId).settings.locale);
       return {
-        outcome: "ask",
+        outcome: "ask", directEffect: "read",
         request: {
           ...readCard,
           noAlways: false,
@@ -398,7 +408,7 @@ export function reviewDirectAction(
         },
       };
     }
-    return { outcome: "allow", readOnly: true, sendsContent: generated };
+    return { outcome: "allow", directEffect: "read", readOnly: true, sendsContent: generated };
   }
 
   const disclosure = !trustedDisclosure && disclosesPrivateContext(publishesSensitiveChange(opts.sensitive) ? "share" : kind, targetSource, opts.privateSources, Boolean(opts.privateDataRead));
@@ -408,7 +418,7 @@ export function reviewDirectAction(
   if (!opts.forceAsk && !disclosure && actionAllowed) {
     // Fail-closed default: every direct write carries user/chat content for disclosure inspection
     // unless a caller explicitly opts out.
-    return { outcome: "allow", sendsContent: opts.sendsContent ?? true, ...(opts.opaqueContent ? { opaqueContent: true } : {}) };
+    return { outcome: "allow", directEffect: kind, sendsContent: opts.sendsContent ?? true, ...(opts.opaqueContent ? { opaqueContent: true } : {}) };
   }
   if (!buildRequest) return { outcome: "refuse", reason: "This action could not be prepared for review." };
 
@@ -422,7 +432,7 @@ export function reviewDirectAction(
     const grantableAction = sensitive ? sensitive.allowed || sensitive.missing.length > 0 : Boolean(actionAllowed || grant);
     const canTrustDisclosure = !opts.forceAsk && !request.noAlways && grantableAction;
     return {
-      outcome: "ask", sendsContent: opts.sendsContent, ...(opts.opaqueContent ? { opaqueContent: true } : {}),
+      outcome: "ask", directEffect: kind, sendsContent: opts.sendsContent, ...(opts.opaqueContent ? { opaqueContent: true } : {}),
       request: {
         ...request,
         noAlways: !canTrustDisclosure,
@@ -434,7 +444,7 @@ export function reviewDirectAction(
     };
   }
   return {
-    outcome: "ask",
+    outcome: "ask", directEffect: kind,
     sendsContent: opts.sendsContent,
     ...(opts.opaqueContent ? { opaqueContent: true } : {}),
     sensitiveGrants: !opts.forceAsk && !request.noAlways && sensitive?.missing.length ? sensitive.missing.map(g => ({ app, ...g })) : undefined,

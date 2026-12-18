@@ -79,7 +79,7 @@ const createParameters = obj({
   deadline: opt(instant),
   action: opt(obj({
     kind: oneOf(["send", "write"]),
-    app: oneOf(["gmail", "outlook", "icloud-mail", "yahoo-mail", "proton-mail", "notes"]),
+    app: oneOf(["gmail", "outlook", "icloud-mail", "yahoo-mail", "proton-mail", "imap-mail", "notes"]),
     accountId: opt(str({ description: "For email only. Exact selected accountId from today_list." })),
     target: str({ description: "One explicit email recipient or a relative Markdown note path." }),
   })),

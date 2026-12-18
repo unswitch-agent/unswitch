@@ -90,6 +90,7 @@ export const ptBR = /* @__PURE__ */ Object.assign({ ...labels, ...today }, conne
   "disclosure.highNoAlways": "Dados sensíveis — pode incluir informações sensíveis. Revise com atenção antes de enviar.",
   "disclosure.readOnly": "Verifique se a consulta contém dados privados. Salvar a leitura ainda exige revisar dados sensíveis em consultas futuras.",
   "disclosure.destinationOnly": "Pode haver dados privados. Salvar o acesso de leitura ainda exige revisão de dados sensíveis. Este envio vale só uma vez.",
+  "disclosure.browserLink": "Confira o link completo antes de abrir. Ele pode conter informações sensíveis que o site consegue ler.",
   "disclosure.webRead": "Revise o endereço. Você pode liberar esta página ou este domínio. Enviar dados sensíveis ainda pode exigir confirmação.",
   "disclosure.uncertain": "Não verificado — o {brand} não conseguiu confirmar automaticamente se é seguro compartilhar, por isso está perguntando.",
   "disclosure.check": "Verificação de privacidade",

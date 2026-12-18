@@ -1,4 +1,4 @@
-import { browserAddress, browserToolPolicy } from "./browser-navigation.ts";
+import { browserAddress, browserToolPolicy, isBrowserOpenPermission } from "./browser-navigation.ts";
 import type { SensitiveScope } from "./sensitive-changes.ts";
 import type { AppId, HealthProvider, SourceId } from "./types/connections.ts";
 import { BUILT_IN_CONNECTORS, isBuiltInConnector, type BuiltInConnectorId, type ModelDisclosureCategory, type WebPermission } from "./types/settings.ts";
@@ -128,7 +128,7 @@ export const ONE_TIME_ONLY_REASONS = {
   "unverified-scope": "The account, enrollment or permission scope could not be verified for future use.",
   "unknown-model-source": "At least one private source could not be classified for model access.",
   "online-ocr": "Sending an image to an online model for text recognition requires approval for that image.",
-  "browser-origin-navigation": "Navigation containing sensitive data requires one-time approval.",
+  "browser-origin-navigation": "An address with a protected secret or private origin requires one-time approval.",
   "browser-upload": "Each batch of browser file uploads requires review of the files and site.",
   "browser-committing-action": "Sensitive controls and cross-origin actions cannot receive permanent approval.",
   "browser-key": "A standalone key can activate a different focused control. Only the session can be approved.",
@@ -179,7 +179,7 @@ export function resolveCardConsent(
       const { permission, origin } = offer.site;
       if (card.app !== "browser" || card.kind !== "send" || browserAddress(origin)?.origin !== origin) return undefined;
       // Third-party resources are a separate opt-in on the opening card.
-      if (permission === "access" && policy === "open") return consent;
+      if (isBrowserOpenPermission(permission) && policy === "open" && !card.multipleDestinations) return consent;
       if (permission === "typing" && policy === "typing") return consent;
       if (permission === "actions" && (policy === "action" || policy === "typing")) return consent;
       return undefined;
@@ -548,7 +548,7 @@ export function canRememberBrowserResources(card: LegacyRememberFields & {
   browserSession?: import("./browser-navigation.ts").BrowserSessionOffer;
 }): boolean {
   return card.app === "browser" && card.canAlways === true && card.remember?.kind === "browser-site" &&
-    card.remember.site.permission === "access" && card.browserSession?.resources === true &&
+    isBrowserOpenPermission(card.remember.site.permission) && card.browserSession?.resources === true &&
     card.remember.site.origin === card.browserSession.origin;
 }
 

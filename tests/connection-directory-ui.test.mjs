@@ -74,6 +74,17 @@ test("Connections filters local apps, account labels, messaging and saved apps w
     const category = (id) => width >= 640
       ? click([...document.querySelectorAll("[aria-pressed]")].find(b => b.textContent.startsWith(copy["connections.directory." + id])))
       : change(document.querySelector(`select[aria-label="${copy["skills.categoriesAria"]}"]`), id);
+    await category("mail");
+    assert.ok(visible("IMAP / SMTP") && visible("CalDAV") && visible("Mac Calendar") && visible("Gmail") && visible("Outlook"));
+    assert.ok(!visible("Zoom"));
+    for (const provider of ["fastmail", "nextcloud", "yahoo", "webdav"]) {
+      await change(input, provider);
+      assert.ok(visible("CalDAV"));
+      assert.ok(!visible("Mac Calendar"));
+    }
+    await change(input, "Mac Calendar");
+    assert.ok(visible("Mac Calendar") && !visible("CalDAV"));
+    await change(input, "");
     await category("meetings");
     assert.ok(visible("Zoom") && visible("Google Meet") && visible("Microsoft Teams"));
     assert.ok(!visible("Slack") && !visible("Gmail"));
@@ -104,6 +115,35 @@ test("Connections filters local apps, account labels, messaging and saved apps w
     assert.equal(check.mock.callCount(), statusChecks);
   }
   assert.equal(lookup.mock.callCount(), 0);
+});
+
+test("Mac Calendar has a separate direct card and CalDAV never probes the Mac calendar service", async t => {
+  const { api, useApp, render, click } = await setup(t);
+  const mac = t.mock.method(api, "macCalendarStatus", async () => ({ available: true }));
+  const list = t.mock.method(api, "listMacCalendars", async () => ({ calendars: [] }));
+  const hosted = t.mock.method(api, "connect", async () => ({}));
+  await act(async () => {
+    useApp.getState().set({
+      settings: { ...defaultSettings(), locale: "en" }, connections: seedConnections(), plugins: [], otherApps: [],
+      connectApp: null, connectAddAnother: false, runtime: { composioConnected: false },
+    });
+    render("en");
+  });
+  const dialog = () => document.querySelector("[role=dialog]");
+  await click(document.querySelector('button[aria-label="Connect CalDAV"]'));
+  assert.equal(useApp.getState().connectApp, "caldav-calendar");
+  assert.ok(dialog().querySelector('select[id$="calendarProvider"]'));
+  assert.ok(!dialog().querySelector('option[value="mac"]'));
+  assert.equal(mac.mock.callCount(), 0);
+  await click(dialog().querySelector('button[aria-label="Close"]'));
+  await click(document.querySelector('button[aria-label="Connect Mac Calendar"]'));
+  assert.equal(useApp.getState().connectApp, "mac-calendar");
+  assert.equal(mac.mock.callCount(), 1);
+  assert.ok(dialog().textContent.includes(en["serverAccount.macChoose"]));
+  assert.ok(!dialog().querySelector("select,input"));
+  assert.doesNotMatch(dialog().textContent, /CalDAV|Composio/i);
+  assert.equal(list.mock.callCount(), 0);
+  assert.equal(hosted.mock.callCount(), 0);
 });
 
 test("Messenger rows load only after installation and refresh account labels after Signal and Telegram pairing", async (t) => {

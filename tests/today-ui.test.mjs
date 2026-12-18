@@ -175,6 +175,32 @@ describe("Today", () => {
     assert.match(select('[role="dialog"]').textContent, /sources changed/);
   });
 
+  it("offers each writable direct mailbox by label and keeps the reviewed sender account", async t => {
+    const accounts = ["work", "personal"].map(alias => ({
+      id: "mail-" + alias, label: alias + "@example.test", alias, status: "active", connectedAt: 11,
+    }));
+    const app = "imap-mail";
+    const choices = accounts.map(a => ({ app, accountId: a.id, connectedAt: a.connectedAt }));
+    const snapshot = { ...enabled, settings: { ...enabled.settings, accounts: choices } };
+    t.mock.method(api, "today", async () => snapshot);
+    const create = t.mock.method(api, "createGoal", async () => snapshot);
+    await mount(t, snapshot);
+    await act(async () => useApp.setState({
+      connections: [{ app, name: "IMAP / SMTP", state: "ready", access: "write", connector: "direct", accounts }],
+      settings: { ...useApp.getState().settings, scheduledConnectors: { [app]: true, notes: true } },
+    }));
+    await click("New goal");
+    for (const a of accounts) assert.ok(select("#goal-action").textContent.includes(a.label));
+    await fill("#goal-objective", "Prepare a report");
+    const accountId = accounts[1].id;
+    await fill("#goal-action", JSON.stringify([app, accountId]));
+    await fill("#goal-target", "first@example.test");
+    await click("Review");
+    assert.ok(select('[role="dialog"]').textContent.includes(accounts[1].label));
+    await click("Start goal");
+    assert.deepEqual(create.mock.calls[0].arguments[0].action, { kind: "send", app, accountId, target: "first@example.test" });
+  });
+
   it("reloads after errors and paired updates, snoozes, restores and hands an item to a new chat", async t => {
     let snapshot;
     const item = { id: "item", title: "Request", detail: "Join the review", kind: "decision", status: "open", createdAt: 1, chatId: "source", sources: [] };

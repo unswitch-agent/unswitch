@@ -8,6 +8,7 @@ import { wrapEgressWorkerCommand, spawnWrapped } from "../security/process-sandb
 import { assertSafePublicUrlWithPin } from "../security/ssrf.ts";
 import { MAX_STANDARD_BODY_BYTES, stripHopByHopHeaders } from "../security/http-gateway.ts";
 import { readBoundedStream } from "../connectors/bounded-http.ts";
+import { isCalendarReadMethod } from "../connectors/direct/calendar-effect.ts";
 import type { CheckedWebRequest } from "./request.ts";
 
 const workerPath = fileURLToPath(new URL("./http-worker.mjs", import.meta.url));
@@ -389,14 +390,16 @@ export async function dispatchBrowser(
 /** Private broker adapter for fixed providers, model storage and explicitly enrolled MCP endpoints. */
 export function isolatedFetch(dataDir: string, options: {
   authorize: (url: URL) => void; loopback?: boolean; responseLimit?: number; requestLimit?: number;
-  timeoutMs?: number; idleTimeoutMs?: number; bridgePool?: boolean; skipProviderPolicy?: boolean;
+  timeoutMs?: number; idleTimeoutMs?: number; bridgePool?: boolean; skipProviderPolicy?: boolean; caldav?: true;
 }): typeof fetch {
   return async (input, init) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
+    // Only calendar adapters map DAV discovery and queries to read rules. Forward the original method.
+    const policyMethod = options.caldav && isCalendarReadMethod(request.method) ? "GET" : request.method;
     const authorize = () => {
       options.authorize(url);
-      if (!options.skipProviderPolicy) checkProviderPolicy(url, request.method);
+      if (!options.skipProviderPolicy) checkProviderPolicy(url, policyMethod);
     };
     await authorizeProviderSend();
     authorize();

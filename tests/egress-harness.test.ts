@@ -191,13 +191,14 @@ describe("Harness 1: Broker egress, TLS worker, mail relay & local completion", 
     });
 
     // 1. Proton requires loopback; non-proton refuses loopback.
-    await assert.rejects(() => mailConnection(dir, "proton-mail", "imap.mail.me.com", 993), /Unexpected mail endpoint/);
-    await assert.rejects(() => mailConnection(dir, "icloud-mail", "127.0.0.1", 1143), /Unexpected mail endpoint/);
-    await assert.rejects(() => mailConnection(dir, "yahoo-mail", "::1", 993), /Unexpected mail endpoint/);
+    const read = { protocol: "imap", operation: "read" } as const;
+    await assert.rejects(() => mailConnection(dir, "proton-mail", "imap.mail.me.com", 993, undefined, read), /Unexpected mail endpoint/);
+    await assert.rejects(() => mailConnection(dir, "icloud-mail", "127.0.0.1", 1143, undefined, read), /Unexpected mail endpoint/);
+    await assert.rejects(() => mailConnection(dir, "yahoo-mail", "::1", 993, undefined, read), /Unexpected mail endpoint/);
 
     // 2. Web Policy deny rule blocks mailConnection before DNS/socket.
     denyHost = true;
-    await assert.rejects(() => mailConnection(dir, "icloud-mail", "imap.mail.me.com", 993), /Denied by Web Policy/);
+    await assert.rejects(() => mailConnection(dir, "icloud-mail", "imap.mail.me.com", 993, undefined, read), /Denied by Web Policy/);
     denyHost = false;
 
     if (!canRunLiveSandbox()) {
@@ -221,8 +222,8 @@ describe("Harness 1: Broker egress, TLS worker, mail relay & local completion", 
       await new Promise<void>((resolve) => server.close(() => resolve()));
     });
 
-    // Open and close sequentially 4 times (plus an aborted connection) to prove bytes flow and slots are released cleanly.
-    const stream = await mailConnection(dir, "proton-mail", "127.0.0.1", port);
+    // Exercise sequential connections and cancellation to check that relay slots are released.
+    const stream = await mailConnection(dir, "proton-mail", "127.0.0.1", port, undefined, read);
     const greeting = await new Promise<string>((resolve, reject) => {
       stream.once("data", (d) => resolve(d.toString("utf8")));
       stream.once("error", reject);
@@ -236,11 +237,11 @@ describe("Harness 1: Broker egress, TLS worker, mail relay & local completion", 
     assert.equal(echoed, "A001 NOOP\r\n");
     stream.destroy();
 
-    for (const method of ["GET", "POST"] as const) {
+    for (const channel of [read, { protocol: "imap", operation: "draft" }, { protocol: "smtp" }] as const) {
       let allowed = true;
       const guarded = await withProviderAuthority(async () => {
         if (!allowed) throw new Error("Mail access was withdrawn.");
-      }, () => mailConnection(dir, "proton-mail", "127.0.0.1", port, undefined, method));
+      }, () => mailConnection(dir, "proton-mail", "127.0.0.1", port, undefined, channel));
       await once(guarded, "data");
       const before = observed.length;
       const good = once(guarded, "data");
@@ -255,7 +256,7 @@ describe("Harness 1: Broker egress, TLS worker, mail relay & local completion", 
 
     // Abort path also releases worker cleanly.
     const ac = new AbortController();
-    const s2 = await mailConnection(dir, "proton-mail", "127.0.0.1", port, ac.signal);
+    const s2 = await mailConnection(dir, "proton-mail", "127.0.0.1", port, ac.signal, read);
     const closed = new Promise<void>((resolve) => s2.once("close", resolve));
     ac.abort();
     await closed;

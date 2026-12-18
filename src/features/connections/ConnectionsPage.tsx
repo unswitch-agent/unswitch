@@ -436,7 +436,7 @@ function ConnectionRow({ conn, onDetails }: { conn: Connection; onDetails: () =>
           )}
           {conn.state === "ready" && (
             <Button size="sm" variant="ghost" icon={<Plus className="size-3.5" aria-hidden />} onClick={() => openConnect(conn.app, true)}>
-              {t("connections.addAccount")}
+              {t(conn.app === "mac-calendar" ? "serverAccount.macAnother" : "connections.addAccount")}
             </Button>
           )}
           {connected && (

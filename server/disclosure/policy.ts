@@ -3,7 +3,7 @@ import { jsonDetails } from "../../shared/review-json.ts";
 import type { DisclosureInput, Exposure } from "../../shared/disclosure.ts";
 import { getBrokerClient } from "../broker/client.ts";
 import type { ApprovalRequest, OutboundDisclosure, ReadDisclosureRequest, Review } from "../core/tools.ts";
-import { disclosureBeforeClassifier } from "./precheck.ts";
+import { disclosureBeforeClassifier, matchingPrivateTokens } from "./precheck.ts";
 
 export type { OutboundDisclosure };
 
@@ -76,12 +76,27 @@ export interface StagedWebReview {
 }
 
 export function applyDisclosureReview(base: Review, effect: OutboundDisclosure, risk: Exposure, locale: string,
-  staged?: StagedWebReview): Review {
+  staged?: StagedWebReview, privateTokens: readonly string[] = []): Review {
   if (base.outcome === "refuse" || risk === "low") return base;
   // Ordinary field contents can include private chat context. Confirmed sensitive data still needs review.
   if (base.outcome === "allow" && risk !== "high" &&
       (base.browserTypingGranted || base.browserSessionGranted || base.browserSiteRootGranted || base.browserSiteActionsGranted)) return base;
   const request = base.outcome === "ask" ? base.request : effect.card;
+  // A first visit starts with an access card. On an already approved site
+  // only the disclosure card exists. Both must offer the same explicit
+  // private-link choice at high risk, never an upgrade to ordinary access.
+  const link = effect.card.browserSite;
+  if (link?.permission === "links" && link.origin === effect.destination && !effect.card.noAlways &&
+      request.app === "browser" && request.kind === "send" && !request.noAlways &&
+      request.browserSite?.origin === link.origin && !base.transfers && !matchingPrivateTokens(link.origin, privateTokens).length &&
+      (base.outcome === "allow" || (risk === "high" && request.browserSite.permission === "access"))) {
+    if (base.outcome === "allow" && base.browserLinksGranted === link.origin) return base;
+    const t = translator(locale);
+    return { outcome: "ask", request: {
+      ...request, browserSite: link, browserSession: risk === "high" ? undefined : request.browserSession,
+      fields: [...request.fields, { label: t("disclosure.check"), value: t("disclosure.browserLink") }],
+    } };
+  }
   if (staged?.destinationOnly && request.app === "web" && !request.noAlways) {
     const destination = request.webPermissionAlternatives?.find(p => p.kind === staged.destinationOnly);
     if (destination) {
