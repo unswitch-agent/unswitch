@@ -111,5 +111,27 @@
     "kani": [
       "proof_current_authorization"
     ]
+  },
+  {
+    "file": "scheduled_authorization.qnt",
+    "invariants": [
+      "singleUse",
+      "scheduledScopeValid",
+      "taskCurrent",
+      "sameEnrollment"
+    ],
+    "required": [
+      "unchangedTest",
+      "disabledTest",
+      "cycleTest",
+      "editedTest",
+      "restoredTest",
+      "replacementTest",
+      "independentTest"
+    ],
+    "runtime": "tests/scheduled-authorization.test.ts",
+    "kani": [
+      "proof_current_authorization"
+    ]
   }
 ]
