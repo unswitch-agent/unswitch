@@ -18,6 +18,12 @@ use crate::permission_commit::{plan_permission_commit, CommitPlanInput};
 use crate::ssrf::is_private_or_reserved_ip;
 use crate::web_policy::{evaluate_web_rules, WebEvalInput};
 
+// Bump when changing the wire representation of a policy decision.
+#[no_mangle]
+pub extern "C" fn policy_abi_version() -> u32 {
+    1
+}
+
 thread_local! {
     static LAST_LEN: Cell<usize> = const { Cell::new(0) };
 }

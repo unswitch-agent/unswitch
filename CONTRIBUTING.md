@@ -94,3 +94,11 @@ Run file and process policy tests on a machine able to start a real OS-confined 
 Update Node.js versions and official SHA-256 values in `packaging/toolchain-pins.json`, then run `node scripts/sync-installers.mjs` to regenerate installer pins and the macOS manifest. Keep package engine ranges and workflow versions in sync. Run `npm run check` and the full test suite before tagging.
 
 The release workflow calls CI at the same revision and requires all prerequisite jobs to succeed. The Windows job pairs with the packaged app in its disposable managed WSL distro. When the repository variable `UNSWITCH_RELEASE_MACOS_RUNNER` is set to the label of an isolated, HVF-capable Apple Silicon runner dedicated to trusted release builds, tagged releases enforce a live macOS hypervisor boot (`UNSWITCH_CI_ALLOW_NO_HVF=0`); on GitHub's default virtualized `macos-latest` runner without HVF, bundle verification, Seatbelt, QEMU launch, packaging, and tests still run while live VM boots are covered on Linux and Windows WSL2. Keep release tags protected.
+
+### Policy verification workflow
+
+Register each Quint model, its invariants, mandatory scenarios and runtime replay file in `formal/invariants.json`. Include a deterministic success and rejection when extending an authorization protocol. Run `npm run check:formal -- --update-traces` and inspect changed transitions before committing. Replay tests read the checked-in traces. The nightly job changes the simulation seed and leaves those fixtures intact.
+
+Run `npm run check:mutations` after fetching locked Rust dependencies. It verifies a clean baseline and checks that each deliberate regression fails its named assertion in a temporary workspace. Add a mutation when a critical fix depends on a new guard.
+
+Change connector metadata in `shared/connector-policy-tables.mjs` and regenerate Rust and TypeScript with `npm run build:policy-kernel`. For incompatible wire changes bump `policy_abi_version` and the expected loader version together. Test unknown verdicts and bridge failures before accepting a new grant path.
