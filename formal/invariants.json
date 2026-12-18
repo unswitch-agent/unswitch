@@ -68,5 +68,26 @@
       "wrongUrlTest"
     ],
     "runtime": "tests/web-approval-replay.test.ts"
+  },
+  {
+    "file": "account_authorization.qnt",
+    "invariants": [
+      "singleUse",
+      "sameEnrollment",
+      "currentPermission"
+    ],
+    "required": [
+      "unchangedTest",
+      "replacementTest",
+      "reconnectTest",
+      "restoredTest",
+      "withdrawnTest",
+      "independentTest",
+      "duplicateTest"
+    ],
+    "runtime": "tests/account-authorization.test.ts",
+    "kani": [
+      "proof_current_authorization"
+    ]
   }
 ]
