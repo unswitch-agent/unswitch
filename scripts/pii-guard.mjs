@@ -18,12 +18,13 @@ const SKIP_DIRS = new Set([
   ".vite",
   ".cache",
   "coverage",
+  "target",
 ]);
 
 const TEXT_EXTS = new Set([
   ".ts", ".tsx", ".mts", ".mjs", ".js", ".jsx", ".cjs", ".json", ".md", ".txt",
   ".sh", ".ps1", ".cmd", ".swift", ".cs", ".py", ".yml", ".yaml", ".toml",
-  ".css", ".html", ".xml", ".plist", ".entitlements", ".patch", ".cpp", ".h",
+  ".css", ".html", ".xml", ".plist", ".entitlements", ".patch", ".cpp", ".h", ".rs", ".qnt",
 ]);
 
 const TEXT_BASENAMES = new Set([
@@ -88,6 +89,8 @@ const LIVE_GMAIL_MSG_ID_RE = /["']1[89a-f][0-9a-f]{14}["']/g;
 // Local developer home directory paths (`/Users/<name>/`, `/home/<name>/`, `C:\Users\<name>\`).
 const HOME_PATH_RE =
   /(?<![A-Za-z0-9_])(?:\/(?:Users|home)\/|C:(?:\\|\\\\)Users(?:\\|\\\\))([A-Za-z][A-Za-z0-9._-]{0,63})(?=[/\\"'`\s]|$)/g;
+// Compiled path strings may abut arbitrary bytes, including a printable length prefix.
+const WASM_HOME_PATH_RE = /(?:\/(?:Users|home)\/|[a-z]:[\\/]+Users[\\/]+)([^/\\\0\r\n]+)(?=[/\\\0]|$)/gi;
 const SYNTHETIC_HOME_USERS = new Set([
   "alice", "bob", "carol", "dave", "alex", "jane", "john", "user", "me", "u",
   "dev", "test", "example", "private", "runner", "unswitch", "you", "yourname",
@@ -305,10 +308,11 @@ export function scanTextForPii(text, relPath, opts = {}) {
   }
 
   // 5. Local developer home paths (`/Users/<real-user>/`, `/home/<real-user>/`, `C:\Users\<real-user>\`).
-  for (const m of text.matchAll(HOME_PATH_RE)) {
+  const wasm = rel.toLowerCase().endsWith(".wasm");
+  for (const m of text.matchAll(wasm ? WASM_HOME_PATH_RE : HOME_PATH_RE)) {
     const idx = m.index ?? 0;
     const username = m[1];
-    if (isUrlPrefixOnLine(text, idx)) continue;
+    if (!wasm && isUrlPrefixOnLine(text, idx)) continue;
     if (SYNTHETIC_HOME_USERS.has(username.toLowerCase())) continue;
     violations.push({
       rule: "no-pii-in-repo",
@@ -478,7 +482,7 @@ export function checkNoPiiInRepo(rootDir) {
       violations.push(pathErr);
       continue;
     }
-    if (!isScannableTextFile(rel)) continue;
+    if (!isScannableTextFile(rel) && !rel.toLowerCase().endsWith(".wasm")) continue;
     const abs = path.join(rootDir, rel);
     if (!fs.existsSync(abs)) continue;
     const text = fs.readFileSync(abs, "utf8");
@@ -495,6 +499,25 @@ function gitOut(args, cwd) {
     maxBuffer: 128 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"],
   });
+}
+
+// Binary diffs omit the embedded strings. Read each new blob from the index
+// or commit history, even if a later version has already removed the leak.
+function scanWasmChanges(cwd, rangeSpec) {
+  const command = rangeSpec ? ["log", "--format=", "--full-history", "--diff-merges=first-parent", rangeSpec] : ["diff", "--cached"];
+  const fields = gitOut([
+    ...command, "--raw", "-z", "--no-abbrev", "--no-renames", "--diff-filter=AMT",
+    "--", ":(icase,glob)**/*.wasm",
+  ], cwd).split("\0");
+  const violations = [];
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    // --raw -z emits pairs of ":oldMode newMode oldOid newOid status" and path.
+    const oid = fields[i].split(" ")[3];
+    const rel = fields[i + 1];
+    const content = gitOut(["cat-file", "blob", oid], cwd);
+    violations.push(...scanTextForPii(content, rel));
+  }
+  return violations;
 }
 
 function shouldCheckNoreplyEmail(cwd, cliFlag) {
@@ -558,6 +581,7 @@ function runCli(argv) {
     }
     const diff = gitOut(["diff", "--cached", "--unified=0", "--no-color", "--diff-filter=ACMR"], cwd);
     violations.push(...scanGitPatch(diff, { checkSecrets: true }));
+    violations.push(...scanWasmChanges(cwd));
   } else if (rangeSpec) {
     if (shouldCheckNoreplyEmail(cwd, checkAuthorFlag)) {
       const authorEmails = gitOut(["log", "--format=%H %ae%n%H %ce", rangeSpec], cwd)
@@ -589,6 +613,7 @@ function runCli(argv) {
     violations.push(...scanCommitMessages(msgLog));
     const patch = gitOut(["log", "-p", "--unified=0", "--no-color", "--diff-filter=ACMR", rangeSpec], cwd);
     violations.push(...scanGitPatch(patch, { checkSecrets: true }));
+    violations.push(...scanWasmChanges(cwd, rangeSpec));
   } else if (modeRepo || argv.length === 0) {
     violations.push(...checkNoPiiInRepo(cwd));
   } else {

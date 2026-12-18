@@ -4,6 +4,8 @@ Unswitch is licensed under the [MIT License](LICENSE). Packaged releases and sou
 
 ## Runtime & System Sandbox Components
 
+- **Rust policy kernel dependencies** — `server/security/policy-kernel.wasm` uses Serde, serde_json, serde_core, itoa (MIT or Apache-2.0), memchr (Unlicense or MIT), zmij (MIT), tinyvec (Zlib, Apache-2.0 or MIT) and unicode-normalization (MIT or Apache-2.0, plus Unicode-3.0). See [rust/Cargo.lock](rust/Cargo.lock) for versions and build dependencies.
+
 - **Node.js** (MIT and bundled dependencies) — pinned official runtime binary; see [packaging/mac/node-pin.json](packaging/mac/node-pin.json) and https://nodejs.org/
 - **Gondolin guest sandbox runtime** (Apache-2.0; modified by Unswitch with patches in `packaging/guest/`) — https://github.com/earendil-works/gondolin
 - **Alpine Linux guest VM rootfs** (various licenses, including Linux kernel `linux-virt` GPL-2.0-only, BusyBox GPL-2.0-only, `apk-tools` GPL-2.0-only, GNU Bash & GNU toolchain GPL-3.0-or-later with GCC Runtime Library Exception, musl MIT, OpenSSL Apache-2.0, curl MIT, Python PSF-2.0) — corresponding Alpine sources at https://dl-cdn.alpinelinux.org/alpine/v3.23/

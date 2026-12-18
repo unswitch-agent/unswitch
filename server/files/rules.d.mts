@@ -8,6 +8,7 @@ export const SECRET_BACKUP_EXTENSIONS: readonly string[];
 export const SECRET_KEY_SUFFIX_EXTENSIONS: readonly string[];
 export const SECRET_EXTENSIONS: readonly string[];
 export const SECRET_PREFIX_BASENAMES: readonly string[];
+export const SECRET_GIT_BASENAMES: readonly string[];
 export const PRIVATE_KEY_ALGORITHMS: readonly string[];
 export const SECRET_NESTED_DIRS: readonly (readonly string[])[];
 export const SECRET_NESTED_FILES: readonly { parents: readonly string[]; file: string }[];
@@ -19,6 +20,15 @@ export const SECRET_JSON_RULES: readonly (
   | { kind: "contains-sep"; first: string; second: string }
 )[];
 export const AUTO_RUN_DIRS: Set<string>;
+export const AUTO_RUN_NESTED_PATHS: readonly (readonly string[])[];
+export const AUTO_RUN_BASENAMES: readonly string[];
+export const GIT_HOOKS: readonly string[];
+export const SCRIPT_EXTENSIONS: readonly string[];
+export const AGENT_NOTE_PREFIXES: readonly string[];
+export const TOOL_CONFIG_NAMES: readonly string[];
+export const WINDOWS_RESERVED_STEMS: readonly string[];
+export const BUNDLE_EXTENSIONS: readonly string[];
+export const TEXT_MARKUP_TYPES: readonly string[];
 export const BUNDLE_DIR: RegExp;
 
 export function hasUnsafePathChars(p: string): boolean;

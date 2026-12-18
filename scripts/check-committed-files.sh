@@ -69,6 +69,10 @@ git ls-files --error-unmatch server/boot.mjs server/start.ts server/index.ts \
   server/disclosure/auxiliary-input.ts server/disclosure/model-transfer.ts \
   server/engine/model-tool-result.ts \
   server/security/permission-change.ts server/security/permission-revision.ts server/security/sealed-binary.ts \
+  server/security/policy-kernel.mjs server/security/policy-kernel.d.mts \
+  server/security/policy-kernel.wasm server/security/policy-kernel.sha256 \
+  scripts/build-policy-kernel.mjs scripts/generate-policy-rules.mjs scripts/check-formal.mjs \
+  rust/Cargo.lock rust/Cargo.toml rust/policy-kernel/Cargo.toml rust/policy-kernel/src/host_rules.generated.rs \
   server/security/text-scan.ts \
   server/store/permission-commit.ts server/voice/g2p-shared.mjs server/voice/g2p-shared.d.mts \
   shared/review-json.ts shared/sensitive-changes.ts shared/voice-speech.ts \

@@ -9,3 +9,4 @@
 *.pdf binary
 *.gguf binary
 *.onnx binary
+*.wasm binary
