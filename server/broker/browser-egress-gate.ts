@@ -52,6 +52,7 @@ export interface BrowserElementRef {
 
 export interface BrowserBlockedOrigin {
   origin: string;
+  navigation?: true;
   resourceParent?: string;
   reason: string;
   hardDenied: boolean;
@@ -93,6 +94,7 @@ export interface BrowserSessionSnapshot {
   mode: BrowserMode;
   modeEpoch: number;
   docEpoch: number;
+  navigationEpoch: number;
   pauseReason: BrowserPauseReason;
   resumeTakeover?: boolean;
   cookieSyncFailed?: boolean;
@@ -228,15 +230,19 @@ export interface ProxyDispatchContext {
   recordBlockedOrigin: (origin: string, reason: string, hardDenied: boolean, destination?: string) => void;
 }
 
+// Plain HTTP navigations can lack Fetch Metadata. Use the fallback only for
+// notices and error pages. A declared subresource wins even if it wants HTML.
+function destinationHint(req: ProxyParsedRequest) {
+  const dest = req.headers["sec-fetch-dest"];
+  if (dest) return dest;
+  const mode = req.headers["sec-fetch-mode"];
+  if (mode === "navigate" || (!mode && /\btext\/html\b/i.test(req.headers.accept ?? ""))) return "document";
+}
+
 // The proxy serves this response at the requested origin. Keep errors, URL
 // paths and tokens out of the page, including responses readable by scripts.
 function browserFailureResponse(req: ProxyParsedRequest, url: URL) {
-  const dest = req.headers["sec-fetch-dest"];
-  const mode = req.headers["sec-fetch-mode"];
-  // Plain HTTP navigations can lack Fetch Metadata. A fetch that explicitly
-  // identifies itself as a subresource still gets text, even if it wants HTML.
-  const isDocument = dest === "document" || (!dest && mode === "navigate") ||
-    (!dest && !mode && /\btext\/html\b/i.test(req.headers.accept ?? ""));
+  const isDocument = destinationHint(req) === "document";
   const headers = [
     "content-type", isDocument ? "text/html; charset=utf-8" : "text/plain; charset=utf-8",
     "cache-control", "no-store", "referrer-policy", "no-referrer", "x-content-type-options", "nosniff",
@@ -287,15 +293,15 @@ export async function dispatchBrowserProxyRequest(ctx: ProxyDispatchContext, raw
   }
 
   const url = new URL(req.url);
-  const destination = req.headers["sec-fetch-dest"];
+  const noticeDestination = destinationHint(req);
   const epoch = ctx.page.permissions.requestEpoch;
   const resource = await ctx.page.permissions.match(ctx.page, req);
   const authorize = () => {
     try {
-      if (destination !== "document" && epoch !== ctx.page.permissions.requestEpoch && !ctx.page.approvedOrigins.has(url.origin))
+      if (req.headers["sec-fetch-dest"] !== "document" && epoch !== ctx.page.permissions.requestEpoch && !ctx.page.approvedOrigins.has(url.origin))
         throw new Error("Browser page changed.");
       const dependency = resource?.live() && ctx.webPolicy.evaluateBrowserPolicy(ctx.page.currentUrl, "GET").decision !== "deny";
-      ctx.assertLiveSendGrant(url, req.method, destination, dependency);
+      ctx.assertLiveSendGrant(url, req.method, noticeDestination, dependency);
     } catch (err) {
       throw new BrowserSendDenied(err instanceof Error ? err.message : "Request blocked by browser policy.");
     }
@@ -340,7 +346,7 @@ export async function dispatchBrowserProxyRequest(ctx: ProxyDispatchContext, raw
         const redirPolicy = ctx.webPolicy.evaluateBrowserPolicy(resolved.href, "GET");
         if (redirPolicy.decision === "deny") {
           ctx.metrics.requestsDenied++;
-          ctx.recordBlockedOrigin(resolved.origin, redirPolicy.reason, true, destination);
+          ctx.recordBlockedOrigin(resolved.origin, redirPolicy.reason, true, noticeDestination);
           reply({
             op: "http_response",
             id: req.id,
@@ -359,7 +365,7 @@ export async function dispatchBrowserProxyRequest(ctx: ProxyDispatchContext, raw
             if (response.headers[i]?.toLowerCase() === "set-cookie") headers.push("set-cookie", response.headers[i + 1]!);
           }
           ctx.metrics.requestsDenied++;
-          ctx.recordBlockedOrigin(resolved.origin, "Redirect requires explicit approval.", false, destination);
+          ctx.recordBlockedOrigin(resolved.origin, "Redirect requires explicit approval.", false, noticeDestination);
           reply({
             op: "http_response",
             id: req.id,
@@ -419,6 +425,7 @@ export interface ActiveScope {
   mode: BrowserMode;
   modeEpoch: number;
   docEpoch: number;
+  navigationEpoch: number;
   pauseReason: BrowserPauseReason;
   resumeTakeover?: boolean;
   cookieSyncFailed?: boolean;
@@ -479,6 +486,7 @@ export function snapshotOfScope(scope: ActiveScope): BrowserSessionSnapshot {
     mode: scope.mode,
     modeEpoch: scope.modeEpoch,
     docEpoch: scope.docEpoch,
+    navigationEpoch: scope.navigationEpoch,
     pauseReason: scope.pauseReason,
     ...(scope.mode === "paused" && scope.resumeTakeover ? { resumeTakeover: true } : {}),
     ...(scope.cookieSyncFailed ? { cookieSyncFailed: true } : {}),

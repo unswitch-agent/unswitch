@@ -2751,6 +2751,8 @@ export const en = {
   "browser.blocked.summary": { one: "{count} unapproved or blocked origin", other: "{count} unapproved or blocked origins" },
   "browser.blocked.denied": "Denied",
   "browser.blocked.allow": "Allow for session",
+  "browser.blocked.navigation": "Opening another site needs approval. Review blocked sites ({count})",
+  "browser.blocked.navigationHint": "Site resources don’t cover opening this site. Allow it only if you trust the destination.",
   "browser.navigation.toolbar": "Page navigation",
   "browser.navigation.address": "Web address",
   "browser.navigation.go": "Go",

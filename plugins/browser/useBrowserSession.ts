@@ -12,6 +12,8 @@ import { createInputQueue, MAX_INSERT_LENGTH, textInputEvents, type InputEventIt
 
 export interface BrowserBlockedOriginView {
   origin: string;
+  navigation?: true;
+  resourceParent?: string;
   reason: string;
   hardDenied: boolean;
   resources: Array<"style" | "script" | "font" | "image">;
@@ -41,6 +43,7 @@ export interface BrowserSessionView {
   mode: "agent" | "takeover" | "paused";
   modeEpoch: number;
   docEpoch: number;
+  navigationEpoch: number;
   pauseReason: string | null;
   resumeTakeover?: boolean;
   cookieSyncFailed?: boolean;
@@ -293,7 +296,9 @@ export function useBrowserPanel() {
   const [pending, setPending] = useState<string[]>([]);
   const [connection, setConnection] = useState(0);
   const retryCount = useRef(0);
-  const [reloadTarget, setReloadTarget] = useState<{ scopeId: string; docEpoch: number } | null>(null);
+  // Frame attachment and DOM readiness invalidate input refs, but do not
+  // retry a blocked request. Keep the hint until a main page navigation.
+  const [reloadTarget, setReloadTarget] = useState<{ scopeId: string; navigationEpoch: number } | null>(null);
   const noticesRef = useRef<HTMLDivElement | null>(null);
   const reloading = pending.includes("navigate") || pending.includes("reload");
   const busy = reloading || pending.includes("mode");
@@ -346,7 +351,9 @@ export function useBrowserPanel() {
   }, [reviewId, viewId, mode]);
 
   const docEpoch = active?.docEpoch ?? 0;
+  const navigationEpoch = active?.navigationEpoch;
   const currentUrl = active?.currentUrl;
+  useEffect(() => setBlockedOpen(null), [scopeId, navigationEpoch]);
 
   const cancelCommands = useCallback(() => {
     for (const request of commands.current.values()) request.abort();
@@ -657,10 +664,10 @@ export function useBrowserPanel() {
       }, signal);
       apply(signal, updated);
     }
-    if (kind !== "actions" && storeState.active?.docEpoch === docEpoch) {
+    if (kind !== "actions" && storeState.active?.scopeId === active.scopeId && storeState.active.navigationEpoch === navigationEpoch) {
       if (enabled && active.resourceOrigins?.includes(origin)) return;
-      setReloadTarget(enabled ? { scopeId: active.scopeId, docEpoch } : null);
-      if (enabled) setBlockedOpen(false);
+      setReloadTarget(enabled ? { scopeId: active.scopeId, navigationEpoch: active.navigationEpoch } : null);
+      if (enabled) setBlockedOpen(storeState.active.blockedOrigins.some(row => row.navigation));
       if (noticesRef.current) noticesRef.current.scrollTop = 0;
     }
   });
@@ -669,11 +676,11 @@ export function useBrowserPanel() {
     const snap = await postBrowserJson<BrowserSessionView>("/approve-origin", { scopeId, origin, ...(remember ? { remember } : {}) }, signal);
     signal.throwIfAborted();
     const latest = storeState.active;
-    if (!latest || latest.scopeId !== scopeId || snap.scopeId !== scopeId || latest.docEpoch !== docEpoch) return;
+    if (!latest || latest.scopeId !== scopeId || snap.scopeId !== scopeId || latest.navigationEpoch !== navigationEpoch) return;
     // Concurrent approvals may return out of order. Never restore an old list of permissions.
     if (latest === active) apply(signal, snap);
     else if (latest.blockedOrigins.some(row => row.origin === origin)) void fetchBrowserStatus().catch(() => {});
-    setReloadTarget({ scopeId, docEpoch });
+    setReloadTarget({ scopeId, navigationEpoch: latest.navigationEpoch });
     if (noticesRef.current) noticesRef.current.scrollTop = 0;
   });
 
@@ -707,7 +714,7 @@ export function useBrowserPanel() {
     if (allowAsset) {
       const approved = await postBrowserJson<BrowserSessionView>("/approve-origin", { scopeId, origin: allowAsset, ...(remember ? { remember } : {}) }, signal);
       apply(signal, approved);
-      setReloadTarget({ scopeId, docEpoch });
+      setReloadTarget({ scopeId, navigationEpoch: controller.navigationEpoch });
     }
     const latest = storeState.active;
     if (latest?.mode !== "takeover" || latest.modeEpoch !== controller.modeEpoch || latest.docEpoch !== docEpoch) {
@@ -738,7 +745,7 @@ export function useBrowserPanel() {
     blockedOpen,
     setBlockedOpen,
     noticesRef,
-    reloadSuggested: reloadTarget?.scopeId === scopeId && reloadTarget?.docEpoch === docEpoch,
+    reloadSuggested: reloadTarget?.scopeId === scopeId && reloadTarget?.navigationEpoch === navigationEpoch,
     navigate,
     reloading,
     textRef,
