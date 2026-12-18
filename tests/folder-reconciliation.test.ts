@@ -97,7 +97,7 @@ it("checks the existing folder in Settings, confirming a changed disk without re
   allow = true;
   assert.equal((await check()).status, 200);
   assert.equal(prompts.length, 3);
-  assert.ok(prompts[2]?.includes(path));
+  assert.equal(prompts[2]?.split("\n\n").at(-1), JSON.stringify(path));
   assert.match(prompts[2]!, /read and change/);
   assert.ok(permissionRevision(grant) > revision);
   assert.deepEqual(grant, previous);

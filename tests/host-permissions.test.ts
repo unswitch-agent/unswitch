@@ -669,7 +669,7 @@ it("never refreshes a legacy pin in the background or accepts a switch during ho
   swap = false;
   await host.reconnectFolder(path, "read");
   assert.equal(prompts.length, 3);
-  assert.ok(prompts[2]?.includes(path));
+  assert.equal(prompts[2]?.split("\n\n").at(-1), JSON.stringify(path));
   current.dev = "34";
   assert.deepEqual(await reopen().checkFoldersAsync(request), request);
   await assert.rejects(reopen().checkFoldersAsync([{ path, mode: "write" }]), /Settings/);
