@@ -52,5 +52,21 @@
       "ownerClaimTest"
     ],
     "runtime": "tests/quint-trace-replay.test.ts"
+  },
+  {
+    "file": "web_approval.qnt",
+    "invariants": [
+      "singleUse",
+      "exactApproval"
+    ],
+    "required": [
+      "onceTest",
+      "revokeTest",
+      "staleTest",
+      "wrongPayloadTest",
+      "wrongChatTest",
+      "wrongUrlTest"
+    ],
+    "runtime": "tests/web-approval-replay.test.ts"
   }
 ]
