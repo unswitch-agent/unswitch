@@ -31,6 +31,21 @@ module live_owner_leases {
   // Ghost verification counters.
   var claimCounts: int -> int
   var invalidHeartbeatExtended: bool
+  type ActionRecord = {
+    op: str,
+    id: int,
+    browser: str,
+    channel: str,
+    owner: str,
+    chat: str,
+    consent: bool,
+    allowCommits: bool,
+    allowDelegation: bool,
+    reqShare: bool,
+  }
+  var lastAction: ActionRecord
+  pure def noopAction(name: str, b: str, ch: str): ActionRecord =
+    { op: name, id: 0, browser: b, channel: ch, owner: "", chat: "", consent: false, allowCommits: false, allowDelegation: false, reqShare: false }
 
   pure def isLeaseValid(l: Lease, curNow: int, auth: Set[str], deadCh: Set[str]): bool =
     not(l.aborted) and not(l.channelId.in(deadCh)) and curNow < l.expiresAt and l.browserId.in(auth)
@@ -43,6 +58,7 @@ module live_owner_leases {
     destroyedChannels' = Set(),
     claimCounts' = Map(),
     invalidHeartbeatExtended' = false,
+    lastAction' = noopAction("init", "", ""),
   }
 
   action startLease = {
@@ -69,6 +85,7 @@ module live_owner_leases {
         destroyedChannels' = destroyedChannels,
         claimCounts' = claimCounts,
         invalidHeartbeatExtended' = invalidHeartbeatExtended,
+        lastAction' = { op: "requestLease", id: 0, browser: b, channel: ch, owner: own, chat: chat, consent: consent, allowCommits: allowCommits, allowDelegation: allowDelegation, reqShare: reqShare },
       }
     } else {
       val entry: Lease = {
@@ -91,6 +108,7 @@ module live_owner_leases {
         authenticated' = authenticated,
         destroyedChannels' = destroyedChannels,
         invalidHeartbeatExtended' = invalidHeartbeatExtended,
+        lastAction' = { op: "requestLease", id: nextId, browser: b, channel: ch, owner: own, chat: chat, consent: consent, allowCommits: allowCommits, allowDelegation: allowDelegation, reqShare: reqShare },
       }
     }
   }
@@ -121,6 +139,7 @@ module live_owner_leases {
       authenticated' = authenticated,
       destroyedChannels' = destroyedChannels,
       claimCounts' = claimCounts,
+      lastAction' = { op: "heartbeat", id: id, browser: b, channel: ch, owner: own, chat: chat, consent: false, allowCommits: false, allowDelegation: false, reqShare: false },
     }
   }
 
@@ -142,6 +161,7 @@ module live_owner_leases {
           authenticated' = authenticated,
           destroyedChannels' = destroyedChannels,
           invalidHeartbeatExtended' = invalidHeartbeatExtended,
+          lastAction' = { op: "claimLease", id: id, browser: "", channel: ch, owner: "", chat: chat, consent: false, allowCommits: false, allowDelegation: false, reqShare: false },
         }
       } else {
         all {
@@ -152,6 +172,7 @@ module live_owner_leases {
           authenticated' = authenticated,
           destroyedChannels' = destroyedChannels,
           invalidHeartbeatExtended' = invalidHeartbeatExtended,
+          lastAction' = { op: "claimLease", id: id, browser: "", channel: ch, owner: "", chat: chat, consent: false, allowCommits: false, allowDelegation: false, reqShare: false },
         }
       }
     },
@@ -168,6 +189,7 @@ module live_owner_leases {
       destroyedChannels' = destroyedChannels,
       claimCounts' = claimCounts,
       invalidHeartbeatExtended' = invalidHeartbeatExtended,
+      lastAction' = noopAction("revokeBrowser", b, ""),
     }
   }
 
@@ -181,6 +203,7 @@ module live_owner_leases {
       destroyedChannels' = destroyedChannels,
       claimCounts' = claimCounts,
       invalidHeartbeatExtended' = invalidHeartbeatExtended,
+      lastAction' = noopAction("deauthBrowser", b, ""),
     }
   }
 
@@ -194,6 +217,7 @@ module live_owner_leases {
       authenticated' = authenticated,
       claimCounts' = claimCounts,
       invalidHeartbeatExtended' = invalidHeartbeatExtended,
+      lastAction' = noopAction("destroyChannel", "", ch),
     }
   }
 
@@ -209,6 +233,7 @@ module live_owner_leases {
       destroyedChannels' = destroyedChannels,
       claimCounts' = claimCounts,
       invalidHeartbeatExtended' = invalidHeartbeatExtended,
+      lastAction' = noopAction("tickAndPrune", "", ""),
     }
   }
 

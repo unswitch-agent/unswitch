@@ -1,11 +1,9 @@
 // Each listed permission is a specific, versioned promise. New effects start with no grants.
+import { SENSITIVE_CHANGES } from "./connector-policy-tables.mjs";
 import { labelsForLocale } from "./messages.ts";
 import { normalizeRecipientEmail, parseSafeRecipients } from "./mail-address.ts";
 import type { ActionKind, AppId } from "./types/policy-primitives.ts";
 
-const mail = ["gmail", "outlook", "icloud-mail", "yahoo-mail", "proton-mail", "imap-mail"] as const;
-const directMail = ["icloud-mail", "yahoo-mail", "proton-mail", "imap-mail"] as const;
-const calendars = ["google-calendar", "icloud-calendar", "caldav-calendar"] as const;
 interface Change {
   apps: readonly AppId[];
   kind: ActionKind;
@@ -15,32 +13,7 @@ interface Change {
   publishes?: true;
 }
 
-export const sensitiveChanges = {
-  calendarPublish: { publishes: true, apps: [...calendars, "mac-calendar"], kind: "share", targeted: true },
-  calendarPublic: { publishes: true, apps: ["google-calendar"], kind: "share", targeted: true },
-  calendarInvite: { publishes: true, apps: calendars, kind: "invite", targeted: true },
-  calendarPresence: { publishes: true, apps: ["google-calendar"], kind: "write", targeted: true },
-  calendarGuestEdit: { publishes: true, apps: ["google-calendar"], kind: "share", targeted: true },
-  calendarUpdate: { publishes: true, apps: ["icloud-calendar", "caldav-calendar", "mac-calendar"], kind: "write", targeted: true },
-  calendarDelete: { publishes: true, apps: ["icloud-calendar", "caldav-calendar", "mac-calendar"], kind: "delete", targeted: true },
-  sendMail: { publishes: true, apps: mail, kind: "send", targeted: true, targetRequired: true },
-  draft: { apps: ["gmail", "outlook"], kind: "write", targeted: false },
-  folderDraft: { publishes: true, apps: directMail, kind: "write", targeted: true },
-  moveMail: { publishes: true, apps: directMail, kind: "share", targeted: true },
-  junkMail: { publishes: true, apps: directMail, kind: "delete", targeted: true },
-  trashMail: { publishes: true, apps: directMail, kind: "delete", targeted: true },
-  deleteMail: { apps: mail, kind: "delete", targeted: false },
-  labelFilter: { apps: ["gmail"], kind: "write", targeted: false },
-  shareRead: { publishes: true, apps: ["google-drive", "onedrive"], kind: "share", targeted: true },
-  shareEdit: { publishes: true, apps: ["google-drive", "onedrive"], kind: "share", targeted: true },
-  orgViewLink: { publishes: true, apps: ["onedrive"], kind: "share", targeted: true },
-  orgEditLink: { publishes: true, apps: ["onedrive"], kind: "share", targeted: true },
-  publicViewLink: { publishes: true, apps: ["onedrive"], kind: "share", targeted: true },
-  publicEditLink: { publishes: true, apps: ["onedrive"], kind: "share", targeted: true },
-  removeContent: { apps: ["google-docs", "google-slides"], kind: "delete", targeted: true },
-  restorePage: { publishes: true, apps: ["notion"], kind: "share", targeted: true },
-  archivePage: { apps: ["notion"], kind: "delete", targeted: true },
-} as const satisfies Record<string, Change>;
+export const sensitiveChanges = SENSITIVE_CHANGES satisfies Record<string, Change>;
 
 export type SensitiveChange = keyof typeof sensitiveChanges;
 export interface SensitiveScope {

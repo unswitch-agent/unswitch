@@ -1,5 +1,13 @@
 //! Kani formal verification proof harnesses for `unswitch-policy`.
 
+use crate::connector_access::{
+    decide_builtin_connector_core, decide_other_app_core, discloses_private_context, ActionKind,
+    BuiltinVerdictCore, BuiltinVerdictFlags, ConnStatus, ConnectorAccess, OtherAppVerdictCore,
+    OtherAppVerdictFlags, ParamCoverage, RestrictiveOtherAccess,
+};
+use crate::host_permissions::{
+    intersect_host_capability_flags, HostCapabilityFlags, LIVE_CONSENT_VERSION,
+};
 use crate::host_write::{
     decide_host_write_policy_core, HostWriteCoreOutcome, HostWriteFlags, HostWriteOp,
 };
@@ -330,4 +338,248 @@ fn proof_host_write_office_binary_guarded() {
 
     let out = decide_host_write_policy_core(&flags);
     assert!(out != HostWriteCoreOutcome::Allow && out != HostWriteCoreOutcome::Ask);
+}
+
+fn kani_any_action_kind() -> Option<ActionKind> {
+    let idx: u8 = kani::any();
+    kani::assume(idx < 6);
+    match idx {
+        0 => None,
+        1 => Some(ActionKind::Send),
+        2 => Some(ActionKind::Share),
+        3 => Some(ActionKind::Delete),
+        4 => Some(ActionKind::Invite),
+        _ => Some(ActionKind::Write),
+    }
+}
+
+fn kani_any_conn_status() -> ConnStatus {
+    let idx: u8 = kani::any();
+    kani::assume(idx < 4);
+    match idx {
+        0 => ConnStatus::NotInstalled,
+        1 => ConnStatus::Disabled,
+        2 => ConnStatus::Disconnected,
+        _ => ConnStatus::Ready,
+    }
+}
+
+fn kani_any_connector_access() -> ConnectorAccess {
+    let idx: u8 = kani::any();
+    kani::assume(idx < 3);
+    match idx {
+        0 => ConnectorAccess::Read,
+        1 => ConnectorAccess::Ask,
+        _ => ConnectorAccess::Write,
+    }
+}
+
+fn kani_any_coverage() -> ParamCoverage {
+    let idx: u8 = kani::any();
+    kani::assume(idx < 4);
+    match idx {
+        0 => ParamCoverage::Verified,
+        1 => ParamCoverage::UnknownField,
+        2 => ParamCoverage::UnknownContent,
+        _ => ParamCoverage::Other,
+    }
+}
+
+fn kani_any_builtin_flags() -> BuiltinVerdictFlags {
+    BuiltinVerdictFlags {
+        conn_status: kani_any_conn_status(),
+        access: kani_any_connector_access(),
+        trusted_disclosure: kani::any(),
+        declared_known: kani::any(),
+        declared_is_read: kani::any(),
+        coverage: kani_any_coverage(),
+        policy_hard_deny: kani::any(),
+        policy_mention_warning: kani::any(),
+        kind: kani_any_action_kind(),
+        reviews_search_text: kani::any(),
+        has_any_seen: kani::any(),
+        has_cross_source_seen: kani::any(),
+        has_sensitive_scopes: kani::any(),
+        sensitive_allowed: kani::any(),
+        sensitive_publishes: kani::any(),
+        lasting: kani::any(),
+        has_alternate_account: kani::any(),
+        standing_allowed: kani::any(),
+    }
+}
+
+#[kani::proof]
+fn proof_connector_read_only_never_allows_change() {
+    let mut f = kani_any_builtin_flags();
+    f.conn_status = ConnStatus::Ready;
+    f.access = ConnectorAccess::Read;
+    kani::assume(f.kind.is_some() || !f.declared_known || f.coverage != ParamCoverage::Verified);
+
+    let out = decide_builtin_connector_core(&f);
+    assert!(
+        !matches!(
+            out,
+            BuiltinVerdictCore::Allow
+                | BuiltinVerdictCore::AllowInspectRead
+                | BuiltinVerdictCore::SensitiveAllow
+        )
+    );
+    if !(f.kind.is_none() && f.coverage == ParamCoverage::UnknownContent) {
+        assert!(matches!(
+            out,
+            BuiltinVerdictCore::RefusePolicyDeny
+                | BuiltinVerdictCore::RefuseUnknownField
+                | BuiltinVerdictCore::RefuseReadOnlyUnverified
+                | BuiltinVerdictCore::RefuseReadOnly
+        ));
+    }
+}
+
+#[kani::proof]
+fn proof_connector_off_always_refuses() {
+    let mut f = kani_any_builtin_flags();
+    kani::assume(f.conn_status != ConnStatus::Ready);
+    let expected = match f.conn_status {
+        ConnStatus::NotInstalled => BuiltinVerdictCore::RefuseNotInstalled,
+        ConnStatus::Disabled => BuiltinVerdictCore::RefuseDisabled,
+        ConnStatus::Disconnected => BuiltinVerdictCore::RefuseDisconnected,
+        ConnStatus::Ready => unreachable!(),
+    };
+    assert_eq!(decide_builtin_connector_core(&f), expected);
+}
+
+#[kani::proof]
+fn proof_connector_untrusted_disclosure_never_auto_allows() {
+    let mut f = kani_any_builtin_flags();
+    f.trusted_disclosure = false;
+    kani::assume(f.kind.is_some());
+    let discloses = discloses_private_context(f.kind, f.has_any_seen, f.has_cross_source_seen, false);
+    kani::assume(discloses || (f.has_sensitive_scopes && f.sensitive_publishes && f.has_any_seen));
+
+    let out = decide_builtin_connector_core(&f);
+    assert!(!matches!(
+        out,
+        BuiltinVerdictCore::Allow | BuiltinVerdictCore::SensitiveAllow
+    ));
+}
+
+#[kani::proof]
+fn proof_connector_lasting_or_alt_account_never_auto_allows() {
+    let mut f = kani_any_builtin_flags();
+    f.has_sensitive_scopes = false;
+    kani::assume(f.kind.is_some());
+    kani::assume(f.lasting || f.has_alternate_account);
+
+    let out = decide_builtin_connector_core(&f);
+    assert!(!matches!(
+        out,
+        BuiltinVerdictCore::Allow
+            | BuiltinVerdictCore::AllowInspectRead
+            | BuiltinVerdictCore::SensitiveAllow
+    ));
+}
+
+fn kani_any_other_flags() -> OtherAppVerdictFlags {
+    let r_idx: u8 = kani::any();
+    kani::assume(r_idx < 3);
+    let restrictive_access = match r_idx {
+        0 => RestrictiveOtherAccess::None,
+        1 => RestrictiveOtherAccess::Off,
+        _ => RestrictiveOtherAccess::Read,
+    };
+    OtherAppVerdictFlags {
+        explicit_read: kani::any(),
+        has_account_selector: kani::any(),
+        web_hard_deny: kani::any(),
+        web_mention_warning: kani::any(),
+        restrictive_access,
+        has_toolkit: kani::any(),
+        other_apps_full: kani::any(),
+        saved_exists: kani::any(),
+        saved_is_ask: kani::any(),
+        saved_seen_positive: kani::any(),
+        is_composio_search: kani::any(),
+        lasting: kani::any(),
+        kind: kani_any_action_kind(),
+        trusted_disclosure: kani::any(),
+        unprompted_addr: kani::any(),
+        cross_source: kani::any(),
+        carries_private_data: kani::any(),
+        live_delegation: kani::any(),
+        has_chat_grant: kani::any(),
+        reviews_search_text: kani::any(),
+    }
+}
+
+#[kani::proof]
+fn proof_connector_other_app_guards() {
+    let f = kani_any_other_flags();
+    let out = decide_other_app_core(&f);
+    if f.explicit_read && f.has_account_selector {
+        assert_eq!(out, OtherAppVerdictCore::RefuseSearchAccountSelector);
+    } else if f.web_hard_deny {
+        assert_eq!(out, OtherAppVerdictCore::RefuseWebDeny);
+    } else if f.restrictive_access == RestrictiveOtherAccess::Off {
+        assert_eq!(out, OtherAppVerdictCore::RefuseOtherOff);
+    }
+    if !f.trusted_disclosure
+        && (f.is_composio_search
+            || f.lasting
+            || f.unprompted_addr
+            || f.cross_source
+            || f.web_mention_warning)
+    {
+        assert_ne!(out, OtherAppVerdictCore::AllowOtherChat);
+    }
+}
+
+fn kani_any_cap_flags() -> HostCapabilityFlags {
+    let ver_idx: u8 = kani::any();
+    kani::assume(ver_idx < 3);
+    let live_consent_version = match ver_idx {
+        0 => None,
+        1 => Some(1),
+        _ => Some(LIVE_CONSENT_VERSION),
+    };
+    HostCapabilityFlags {
+        paused: kani::any(),
+        desktop: kani::any(),
+        read_only: kani::any(),
+        full_control: kani::any(),
+        full_control_explicit_true: kani::any(),
+        commit_gate: kani::any(),
+        physical: kani::any(),
+        live_streaming: kani::any(),
+        live_consent_version,
+        observer_prompt: kani::any(),
+        observer_typed: kani::any(),
+        observer_ghost: kani::any(),
+    }
+}
+
+#[kani::proof]
+fn proof_host_permissions_intersection_monotonic() {
+    let prev = kani_any_cap_flags();
+    let next = kani_any_cap_flags();
+    let out = intersect_host_capability_flags(&prev, &next);
+    let rev = intersect_host_capability_flags(&next, &prev);
+
+    assert_eq!(out, rev);
+    // Capabilities never widen beyond either input.
+    assert!(!out.desktop || (prev.desktop && next.desktop));
+    assert!(!out.full_control || (prev.full_control && next.full_control));
+    assert!(!out.physical || (prev.physical && next.physical));
+    assert!(!out.live_streaming || (prev.live_streaming && next.live_streaming));
+    assert!(!out.observer_prompt || (prev.observer_prompt && next.observer_prompt));
+    assert!(!out.observer_typed || (prev.observer_typed && next.observer_typed));
+    assert!(!out.observer_ghost || (prev.observer_ghost && next.observer_ghost));
+    // Restrictions never drop.
+    assert!((prev.paused || next.paused) == out.paused);
+    assert!((prev.read_only || next.read_only) == out.read_only);
+    assert!((prev.commit_gate || next.commit_gate) == out.commit_gate);
+    // read_only strictly disables mutating desktop modes.
+    if out.read_only {
+        assert!(!out.full_control && !out.physical && !out.live_streaming);
+    }
+    assert_eq!(out.live_consent_version, Some(LIVE_CONSENT_VERSION));
 }
