@@ -3,9 +3,9 @@ import { labelsForLocale } from "./messages.ts";
 import { normalizeRecipientEmail, parseSafeRecipients } from "./mail-address.ts";
 import type { ActionKind, AppId } from "./types/policy-primitives.ts";
 
-const mail = ["gmail", "outlook", "icloud-mail", "yahoo-mail", "proton-mail"] as const;
-const directMail = ["icloud-mail", "yahoo-mail", "proton-mail"] as const;
-const calendars = ["google-calendar", "icloud-calendar"] as const;
+const mail = ["gmail", "outlook", "icloud-mail", "yahoo-mail", "proton-mail", "imap-mail"] as const;
+const directMail = ["icloud-mail", "yahoo-mail", "proton-mail", "imap-mail"] as const;
+const calendars = ["google-calendar", "icloud-calendar", "caldav-calendar"] as const;
 interface Change {
   apps: readonly AppId[];
   kind: ActionKind;
@@ -16,13 +16,13 @@ interface Change {
 }
 
 export const sensitiveChanges = {
-  calendarPublish: { publishes: true, apps: calendars, kind: "share", targeted: true },
+  calendarPublish: { publishes: true, apps: [...calendars, "mac-calendar"], kind: "share", targeted: true },
   calendarPublic: { publishes: true, apps: ["google-calendar"], kind: "share", targeted: true },
   calendarInvite: { publishes: true, apps: calendars, kind: "invite", targeted: true },
   calendarPresence: { publishes: true, apps: ["google-calendar"], kind: "write", targeted: true },
   calendarGuestEdit: { publishes: true, apps: ["google-calendar"], kind: "share", targeted: true },
-  calendarUpdate: { publishes: true, apps: ["icloud-calendar"], kind: "write", targeted: true },
-  calendarDelete: { publishes: true, apps: ["icloud-calendar"], kind: "delete", targeted: true },
+  calendarUpdate: { publishes: true, apps: ["icloud-calendar", "caldav-calendar", "mac-calendar"], kind: "write", targeted: true },
+  calendarDelete: { publishes: true, apps: ["icloud-calendar", "caldav-calendar", "mac-calendar"], kind: "delete", targeted: true },
   sendMail: { publishes: true, apps: mail, kind: "send", targeted: true, targetRequired: true },
   draft: { apps: ["gmail", "outlook"], kind: "write", targeted: false },
   folderDraft: { publishes: true, apps: directMail, kind: "write", targeted: true },

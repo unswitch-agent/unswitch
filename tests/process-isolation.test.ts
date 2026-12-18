@@ -21,7 +21,7 @@ import path from "node:path";
 import { EventEmitter } from "node:events";
 import { type Duplex, duplexPair, PassThrough } from "node:stream";
 import test from "node:test";
-import { BrokerChildHandle, BrokerClient } from "../server/broker/client.ts";
+import { BrokerChildHandle, BrokerClient, withProviderDispatch } from "../server/broker/client.ts";
 import { consumeGuestGreeting } from "../server/guest/launch.ts";
 import { isMacCiWithoutHvf } from "./helpers/mac-hvf.ts";
 import { assertPinnedOrigin, PINNED_ORIGINS } from "../server/security/http-gateway.ts";
@@ -988,8 +988,9 @@ test("Vault Broker serves only the channel it is handed, exposes zero secret-rea
     const moved = (vault.readBlob<{ email?: string; password?: string; imapHost?: string }[]>("direct:accounts") ?? []).find((a) => a.email === "alice@icloud.com");
     assert.equal(moved?.imapHost, "127.0.0.1");
     assert.equal(moved?.password, undefined, "moving an account to another host must not carry its password along");
-    await assert.rejects(() => client.call("direct.mailOp", { app: "icloud-mail", accountId: directPublic[0].id,
-      connectedAt: directPublic[0].connectedAt, op: "delete", args: {} }), /mail connection changed/i);
+    await assert.rejects(withProviderDispatch(() => {}, undefined, () => client.call("direct.mailOp", {
+      app: "icloud-mail", accountId: directPublic[0].id, connectedAt: directPublic[0].connectedAt, op: "delete", args: {},
+    }), () => "delete"), /mail connection changed/i);
 
     // 8c. MCP secrets are saved only together with their destination, and go nowhere else.
     await assert.rejects(() => client.call("vault.setSecret", { id: "mcp:srv_http", value: "tok" }), /saved with their address/);

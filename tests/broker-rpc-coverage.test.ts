@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { browserRequestText, listenerProofText } from "../shared/brand.ts";
 import { hmacHex, sha256Hex } from "./helpers/signed-request.ts";
+import { withProviderDispatch } from "../server/broker/client.ts";
 import { HostPermissions } from "../server/broker/host-permissions.ts";
 import { recordRuntimeReady } from "../server/broker/main.ts";
 import { BrokerSpawner } from "../server/broker/spawner.ts";
@@ -580,40 +581,27 @@ describe("Direct Vault Broker RPC coverage", () => {
       { updated: true },
     );
 
-    // mailOp: reject non-string body before hitting network or oversize check
-    await assert.rejects(
-      () =>
-        harness.client.call("direct.mailOp", {
-          app: "icloud-mail",
-          accountId: saved.id,
-          connectedAt: saved.connectedAt,
-          op: "send",
-          args: { to: "bob@example.com", subject: "Hi", body: ["a".repeat(100)] },
-        }),
-      /Mail body must be text/i,
-    );
-    // mailOp: reject > 2 MiB body
-    await assert.rejects(
-      () =>
-        harness.client.call("direct.mailOp", {
-          app: "icloud-mail",
-          accountId: saved.id,
-          connectedAt: saved.connectedAt,
-          op: "send",
-          args: { to: "bob@example.com", subject: "Hi", body: "x".repeat(2 * 1024 * 1024 + 16) },
-        }),
-      /2 MiB/i,
-    );
+    // Authorized sends still validate message bodies before opening an SMTP connection.
+    const send = (body: unknown) => withProviderDispatch(() => {}, undefined, () =>
+      harness.client.call("direct.mailOp", {
+        app: "icloud-mail",
+        accountId: saved.id,
+        connectedAt: saved.connectedAt,
+        op: "send",
+        args: { to: "bob@example.com", subject: "Hi", body },
+      }), () => "send");
+    await assert.rejects(send(["a".repeat(100)]), /Mail body must be text/i);
+    await assert.rejects(send("x".repeat(2 * 1024 * 1024 + 16)), /2 MiB/i);
     // mailOp: reject connectedAt mismatch
     await assert.rejects(
-      () =>
+      withProviderDispatch(() => {}, undefined, () =>
         harness.client.call("direct.mailOp", {
           app: "icloud-mail",
           accountId: saved.id,
           connectedAt: saved.connectedAt + 1,
-          op: "list",
+          op: "listFolders",
           args: {},
-        }),
+        }), () => "read"),
       /changed|reconnected/i,
     );
 
@@ -633,24 +621,25 @@ describe("Direct Vault Broker RPC coverage", () => {
       /discovery request|PROPFIND/i,
     );
     await assert.rejects(
-      () =>
+      withProviderDispatch(() => {}, undefined, () =>
         harness.client.call("direct.caldavOp", {
           accountId: cal.id,
           connectedAt: cal.connectedAt + 1,
           url: "https://caldav.icloud.com/",
           method: "PROPFIND",
-        }),
+        }), () => "read"),
       /changed|reconnected/i,
     );
     await assert.rejects(
-      () =>
+      withProviderDispatch(() => {}, undefined, () =>
         harness.client.call("direct.caldavOp", {
           accountId: cal.id,
           connectedAt: cal.connectedAt,
           url: "https://caldav.icloud.com/event.ics",
           method: "PUT",
+          headers: { "If-None-Match": "*" },
           body: "x".repeat(2 * 1024 * 1024 + 16),
-        }),
+        }), () => "write"),
       /2 MiB|too large/i,
     );
 
@@ -992,13 +981,13 @@ describe("Direct Vault Broker RPC coverage", () => {
       });
       assert.equal(up2.id, up1.id);
       await assert.rejects(
-        () =>
+        withProviderDispatch(() => {}, undefined, () =>
           harness.client.call("direct.mailOp", {
             app: "proton-mail",
             accountId: up2.id,
             connectedAt: up2.connectedAt,
-            op: "listMailboxes",
-          }),
+            op: "listFolders",
+          }), () => "read"),
         /password|missing|reconnect|credentials|sign in/i,
       );
       const removed = await harness.client.call<{ removed: boolean }>("direct.removeAccount", { app: "proton-mail", accountId: up1.id });

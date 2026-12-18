@@ -460,20 +460,20 @@ function migrate(state: UserState, legacy: boolean): void {
     if (saved.recoveryHold === true && missingConnectors.has(app.app) && app.userDisabled) app.recoveryHold = true;
     if (saved.accountReadClock) app.accountReadClock = saved.accountReadClock;
     if (saved.uninstalled) return { ...app, uninstalled: true, state: "needs-setup", standing: [], webProtectionInstalled: false,
-      access: "ask", readPolicy: "allow", readPolicyRevision: saved.readPolicyRevision ?? 0 };
+      access: "ask", readPolicy: app.readPolicy ?? "allow", readPolicyRevision: saved.readPolicyRevision ?? 0 };
     const webProtectionInstalled = saved.webProtectionInstalled || saved.state === "ready" || saved.state === "disabled";
     if (saved.disconnected) return { ...app, disconnected: true, state: "needs-setup", standing: [], webProtectionInstalled,
-      access: "ask", readPolicy: "allow", readPolicyRevision: saved.readPolicyRevision ?? 0 };
+      access: "ask", readPolicy: app.readPolicy ?? "allow", readPolicyRevision: saved.readPolicyRevision ?? 0 };
     const disclosurePolicy = saved.disclosurePolicy === "trust" ? "trust" as const : undefined;
     if (!saved.live) return { ...app, webProtectionInstalled,
       access: saved.access === "read" ? "read" : "ask",
-      readPolicy: saved.readPolicy ?? "allow",
+      readPolicy: saved.readPolicy ?? app.readPolicy ?? "allow",
       readPolicyRevision: saved.readPolicyRevision ?? 0 };
     return {
       ...app,
       webProtectionInstalled,
       access: saved.access ?? "ask",
-      readPolicy: saved.readPolicy ?? "allow",
+      readPolicy: saved.readPolicy ?? app.readPolicy ?? "allow",
       readPolicyRevision: saved.readPolicyRevision ?? 0,
       ...(disclosurePolicy ? { disclosurePolicy } : {}),
       state: saved.state,

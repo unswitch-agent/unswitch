@@ -24,6 +24,8 @@ packaging/mac/build.sh
 
 Set `QEMU_SOURCE_CACHE` to a directory of upstream archives to reuse previously downloaded sources. The QEMU build checks their pinned hashes. Set `QEMU_KEEP_FAILED_WORK=1` to retain the private compiler directory for diagnosing a failed build.
 
+To offer direct Outlook mail sign-in, publishers can set `UNSWITCH_MICROSOFT_MAIL_CLIENT_ID` to the public application ID before running `packaging/mac/build.sh`. The installer includes that UUID in the signed app. Use a desktop registration with the loopback redirect `http://localhost/microsoft/mail` and delegated Exchange permissions `IMAP.AccessAsUser.All` and `SMTP.Send`. Select support for both personal and organizational accounts to serve both. Leave the ID unset to offer Outlook through Composio only.
+
 You need the Xcode command line tools, `cmake` (to build the offline **Local privacy check** binary and the local chat server), and `npm install` already run in the repo. By default `packaging/mac/build.sh` downloads and SHA-256-verifies the pinned official `darwin-arm64` Node tarball (`packaging/mac/node-pin.json`), or for unsigned local dev builds you can point `NODE_BIN` to an explicit portable build from nodejs.org (Homebrew's Node will not do, because it needs Homebrew's own libraries; signed releases always bundle the SHA-256-pinned official tarball). The script checks `minos <= 14.0` across every bundled Mach-O binary and dynamic library (including QEMU and its relocated libraries), seals `guest-release.sha256`, `qemu.sha256`, `observer.sha256`, `disclosure-reviewer.sha256`, and `local-llm.sha256`, and stops with a clear message if any binary exceeds macOS 14.0 or links non-system libraries. To choose an explicit dev Node:
 
 ```sh
@@ -86,8 +88,8 @@ Then have Apple check the installer, and attach the result to it:
 # Once: save your Apple ID, team and an app-specific password under a name.
 xcrun notarytool store-credentials unswitch-notary --apple-id you@example.com --team-id TEAMID
 
-xcrun notarytool submit packaging/mac/build/Unswitch-0.1.8.pkg --keychain-profile unswitch-notary --wait
-xcrun stapler staple packaging/mac/build/Unswitch-0.1.8.pkg
+xcrun notarytool submit packaging/mac/build/Unswitch-0.1.9.pkg --keychain-profile unswitch-notary --wait
+xcrun stapler staple packaging/mac/build/Unswitch-0.1.9.pkg
 ```
 
 With `SIGN_IDENTITY` set, every program and native library inside the app is signed with the
@@ -97,6 +99,18 @@ hardened runtime and a timestamp. The bundled Node also gets the permissions in
 ## Updating
 
 Quit Unswitch from the menu bar, then run the new installer. Your data stays where it is.
+
+## Mac Calendar
+
+**Connections → Mac Calendar** uses Apple EventKit on macOS 14 or later. It works independently of direct CalDAV, Google client registration and Composio. Users add accounts in Apple Calendar and [confirm each writable calendar in Unswitch](../../docs/connecting-apps.md#mac-calendar). The Mac grants full calendar access. Unswitch limits each connection to the calendar confirmed in a separate Mac dialog. Users can list events and create, edit or delete individual personal events. Apple Calendar handles invitations and recurring event changes.
+
+The Mac installer builds `unswitch-calendar` from `Calendar.swift` and embeds the privacy descriptions from `Calendar-Info.plist`. The signed helper uses the identifier `com.unswitch.calendar`. The app seals the final signed executable with `calendar.sha256`. For a source checkout, run `bash packaging/mac/build-calendar.sh` to build the standalone helper and digest under `server/calendar/build/`. Checking availability does not access events or request macOS permission.
+
+## Google Calendar registration for publishers
+
+To enable direct Google CalDAV sign-in, provide the **Desktop app** registration JSON as `UNSWITCH_GOOGLE_CALENDAR_DESKTOP` when packaging. The release workflow uses the matching repository variable. Enable the CalDAV API and complete the Google consent and verification requirements for the calendar scope. The broker uses an ephemeral loopback redirect, PKCE, OpenID email verification and direct token renewal.
+
+Google treats [installed desktop applications as public clients](https://developers.google.com/identity/protocols/oauth2/native-app). The release contains the desktop client ID and its public client secret. Never provide a web client, private key or user token. Without a registration the Google preset still fills in the CalDAV address and allows copying it. Users never register their own client.
 
 ## Uninstalling
 

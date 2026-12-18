@@ -191,6 +191,17 @@ it("renders interactive remember controls on every RememberOffer kind (including
   assert.ok(browserRun.decide({ partId: pointer.id, decision: "deny", via: "click" }));
   await pointerGate;
 
+  // The site is already approved. Only disclosure of the private URL triggers this card.
+  const privateId = "76152389";
+  const privateUrl = actionOrigin + "/#!/reviews/" + privateId + "/90816234";
+  browserRun.recordPromptSource("notes", false, privateUrl);
+  const linkGate = browserRun.gate("review-link", "browser_open", { url: privateUrl }, t.signal);
+  const link = structuredClone(await waitForCard(browserRun));
+  assert.deepEqual(link.remember, { kind: "browser-site", site: { origin: actionOrigin, permission: "links" } });
+  assert.equal(link.browserSession, undefined);
+  assert.ok(browserRun.decide({ partId: link.id, decision: "deny", via: "click" }));
+  await linkGate;
+
   // Include every RememberOffer kind plus canonical one-time cards.
   const site = "https://docs.example.test:8443";
   const pageUrl = site + "/" + "article-".repeat(22) + "briefing";
@@ -215,6 +226,7 @@ it("renders interactive remember controls on every RememberOffer kind (including
     };
   }
   const rememberCases = [
+    { label: "private browser link", part: link, expectedKind: "browser-site" },
     { label: "live 7-step Gmail batch (standing)", part: liveStandingBatchCard, expectedKind: "standing" },
     { label: "live 7-step Gmail batch (disclosure-trust)", part: liveDisclosureBatchCard, expectedKind: "disclosure-trust" },
     { label: "live 3-step Mercury MCP cross-source batch (other-app disclosure-trust)", part: liveMercuryCrossBatchCard, expectedKind: "disclosure-trust" },
@@ -482,12 +494,16 @@ it("renders interactive remember controls on every RememberOffer kind (including
       // Render Voice mode <VoiceApprovalCard>
       const voiceDecisions = [];
       const prompt = approvalPrompt(part, tFn, locale);
-      if (part.remember.primary?.kind === "page") {
+      if (part.remember.primary?.kind === "page" || part === link) {
         assert.equal(pres.yesLabel, dict["web.approve.fetch"]);
-        assert.equal(pres.alwaysChoiceLabel, dict["web.remember.page"]);
+        assert.equal(pres.alwaysChoiceLabel, part === link ? tFn("browser.site.linksHint", { site: actionOrigin }) : dict["web.remember.page"]);
         assert.equal(prompt.question, dict["voice.approval.open"]);
         assert.equal(spokenDecision(dict["voice.approval.openWord"], prompt), "approve");
+        assert.equal(spokenDecision(prompt.approve, prompt), "approve");
+        assert.equal(spokenDecision(prompt.deny, prompt), "deny");
         assert.equal(spokenDecision(pres.alwaysChoiceLabel, prompt), undefined);
+        assert.ok(!prompt.speech.includes(actionOrigin));
+        assert.ok(!prompt.speech.includes(privateId));
         assert.ok(!prompt.speech.includes(pageUrl));
       }
       if (rememberLabel) {
@@ -511,7 +527,7 @@ it("renders interactive remember controls on every RememberOffer kind (including
         const vBox = document.querySelector('input[type="checkbox"]');
         assert.ok(vBox, `${locale} ${label}: expected checkbox in VoiceApprovalCard`);
         assert.equal(vBox.checked, false);
-        if (rememberLabel) assert.ok(document.body.textContent.includes(pres.alwaysChoiceLabel));
+        if (rememberLabel || part === link) assert.ok(document.body.textContent.includes(pres.alwaysChoiceLabel));
         await act(async () => vBox.click());
         const yesBtn = [...document.querySelectorAll("button")].find((b) => b.textContent === prompt.approve);
         assert.ok(yesBtn);
@@ -580,14 +596,22 @@ it("renders interactive remember controls on every RememberOffer kind (including
       }
     }
 
+    await renderAndSettle(el(ApprovalCard, { chatId: "matrix-ui", part: { ...link, status: "approved", savedConsent: true } }));
+    const linkReceipt = document.querySelector('[data-approval-consent="browser-site"]');
+    assert.ok(linkReceipt.textContent.includes(dict["browser.site.links"]));
+    assert.ok(linkReceipt.textContent.includes(actionOrigin));
+    assert.ok(!linkReceipt.textContent.includes(privateId));
+    assert.equal(linkReceipt.querySelector("a").getAttribute("href"), "/settings?section=browser");
+
     // Browser session choices are independent of saved access and require an explicit click.
     const origin = "https://portal.example.test";
-    for (const opening of [true, false]) {
+    for (const permission of ["access", "links", undefined]) {
+      const opening = Boolean(permission);
       const part = {
-        type: "approval", id: "card-session-" + opening, app: "browser", kind: "send", title: "Browser action",
+        type: "approval", id: "card-session-" + permission, app: "browser", kind: "send", title: "Browser action",
         fields: [], canAlways: opening, status: "pending",
         browserSession: { scopeId: opening ? null : "scope_demo", revision: 0, origin, actions: true, ...(opening ? { resources: true } : {}) },
-        ...(opening ? { remember: { kind: "browser-site", site: { origin, permission: "access" } } } : { oneTimeReason: "browser-committing-action" }),
+        ...(opening ? { remember: { kind: "browser-site", site: { origin, permission } } } : { oneTimeReason: "browser-committing-action" }),
       };
       const prompt = approvalPrompt(part, tFn, locale);
       for (const voice of [false, true]) {

@@ -60,11 +60,15 @@ examples:
   - What does Live Desktop share with Google Gemini and how do I stop sharing?
   - How do I check bank transactions and brokerage holdings in OpenBudget?
   - How do I connect Uber and confirm the fare before requesting a ride?
+  - How do I add multiple Gmail, Outlook, IMAP or CalDAV accounts?
+  - How do I connect Google and Outlook calendars through Mac Calendar and edit my events?
+  - How do I set up Google Calendar, Outlook, iCloud, Fastmail, Yahoo or Nextcloud in CalDAV?
   - How do I add another Composio app under Other apps?
   - How do I talk to Unswitch through Telegram or read recent messages from Signal?
   - How do I create a link and invite guests with Google Meet, Microsoft Teams or Zoom?
   - Why does Google Sheets need attention when one account still works?
   - How do I upload photos or save a website login in Hosted Browser?
+  - Why does Hosted Browser ask about a private link after I allowed the site?
   - How do I stay signed in or clear cookies and site data?
   - How can I fill out a form without approving every text field?
   - How do I allow routine browser actions for one session or save them for a site?
@@ -141,8 +145,18 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
 - **Scheduled task is paused and asks to choose a project:**
   - *Why:* The project originally assigned to that task was deleted, so Unswitch pauses the schedule until a destination is chosen.
   - *How to fix:* Edit the task under **Scheduled tasks**, choose a **Project** (or **None (main chat list)**), save, and re-enable the task.
+- **Adding more than one mailbox or calendar**
+  - Open **Connections → IMAP / SMTP** for email. Gmail uses a Google app password on eligible accounts. Outlook uses Microsoft sign-in on supported installations.
+  - On a supported Mac, **Connections → Mac Calendar** uses accounts in Apple Calendar. Add missing accounts under **Calendar → Add Account**. Select **Choose Mac calendar**, allow full calendar access, select a writable calendar and choose **Connect**. Confirm the calendar and account on the Mac. Choose **Add another calendar** to connect more. macOS manages sign-in.
+  - **Mac Calendar** has its own read and change permissions. List connected calendars or check events by date. Create, edit or delete individual personal events. List the event first for an edit or deletion. Handle invitations and recurring event changes in Apple Calendar.
+  - Open **Connections → CalDAV → Calendar provider** and choose the provider. Keep setup inside CalDAV. Never send users to Composio or ask them to register an OAuth client for this flow.
+  - **Google Calendar** fills in the primary calendar address from the Google or Workspace email. Sign in directly with Google on the host computer. Google rejects app passwords for CalDAV. If the publisher hasn’t enabled sign-in, the address can still be copied. Create new events in Google Calendar because its CalDAV server lacks the required overwrite protection.
+  - **Outlook** needs a public HTTPS DavMail site from the user’s organization. Enter the site and email and Unswitch fills in the calendar path. Use only a gateway password. Never enter a Microsoft password. Without a gateway, Outlook has no native CalDAV address. Delete events in Outlook because DavMail skips version checks on deletions.
+  - Apple accounts appear under **iCloud Calendar**. Fastmail and Yahoo fill in the server address. For Nextcloud, enter the site and a username if it differs from the account email. Follow the provider link to create an app password.
+  - Under **Other CalDAV server**, enter the provider’s hostname for automatic discovery on that HTTPS host or paste the exact CalDAV URL. Never guess a server from an email address or ask for passwords in chat.
+  - Label each account and use that label in requests. Choose **Add another account** for a different address. See [Connections](references/settings-map.md) for setup and account permissions.
 - **Emailing a generated podcast or document (including from a scheduled task):**
-  - *Why:* Unswitch can attach files you uploaded and artifacts created in the same chat (generated podcasts and Word, PDF, Excel, or PowerPoint files, up to 20 MiB total) via Gmail and direct mail (**iCloud Mail**, **Proton Mail**, **Yahoo Mail**), and upload them to **Google Drive** or **OneDrive** (downloaded email/Drive attachments can also be uploaded to Google Drive or OneDrive behind a one-time folder-audience review card, while automatic email forwarding of downloaded attachments stays blocked). Outgoing emails ask for approval by default. Local podcasts are saved as compact MP3s (~0.72 MB/min, so even a 15-minute episode fits well under 20 MiB), and any oversized legacy WAV podcast is automatically converted to MP3 before emailing.
+  - *Why:* Unswitch can attach files you uploaded and artifacts created in the same chat (generated podcasts and Word, PDF, Excel, or PowerPoint files, up to 20 MiB total) via Gmail and direct mail (**IMAP / SMTP**, **iCloud Mail**, **Proton Mail**, **Yahoo Mail**), and upload them to **Google Drive** or **OneDrive** (downloaded email/Drive attachments can also be uploaded to Google Drive or OneDrive behind a one-time folder-audience review card, while automatic email forwarding of downloaded attachments stays blocked). Outgoing emails ask for approval by default. Local podcasts are saved as compact MP3s (~0.72 MB/min, so even a 15-minute episode fits well under 20 MiB), and any oversized legacy WAV podcast is automatically converted to MP3 before emailing.
   - *How to fix:* To let a scheduled task email briefings or podcast audio automatically to your address, open **Connections → \<Mail app\> → Details**, enter the exact recipient email under **Sensitive changes → Limit to a destination**, enable **Send emails and chat attachments** for that recipient (or click **Always allow these changes** on the approval card during a manual **Run now**), and set **Sensitive data check** to **Always trust** if the email summarizes private mail or calendar data. For Outlook attachments, download the file from the chat and attach it in Outlook.
 - **Find the link behind an email button**
   - Read the full message in the original account. An inbox preview can show just the button label. Check the links in the message for the matching destination. Only open the link if the user requested that step. If the full message lacks a usable URL, say what you could read and avoid guessing why the link is missing.
@@ -153,6 +167,8 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
   - While paused, you can allow trusted sites, choose **Take control** or **Take control & reload**, or resume the assistant when available. Reloading may clear unsaved entries.
   - **Reconnect** requests the current view again. Check the page and permissions before retrying an action that timed out.
 - **Reduce prompts in Hosted Browser**
+  - **Always allow access** covers the site. A link can still trigger a privacy check because the page can read the whole address, including IDs after `#`. To allow future links with private data, check **Always allow opening private links** for the displayed site and click **Open page**. A spoken Yes opens the link once.
+  - This saves only the exact site. You can add or remove **Open private links** under **Settings → Browser → Site permissions**. Only choose it for a site you trust with private information in future links. Detected secrets or a private identifier in the site name can still require review. Typing, form submissions, uploads and third-party resources have separate permissions.
   - To fill several fields, check **Allow typing for this chat** on a typing approval card and click to approve. You can also turn it on or off under **Session permissions** in the live browser. It covers ordinary text on approved sites in this chat, including after you stop and reopen the browser. Sites can read text as it is entered.
   - Submitting a form, sharing sensitive text and uploading files have separate checks. Passwords require manual control. To revoke the chat permission after closing the browser, go to **Settings → Browser → Typing permissions by chat** and choose **Remove**. Existing site and session permissions stay separate.
   - On an approval card or under **Session permissions** in the live panel, choose **Allow actions for this session**. The assistant can click, drag custom widgets or calendars, type, press keys and submit forms on approved sites. Passwords, uploads, new destinations, cross-origin frames and detected sensitive actions still require manual control or separate review. A spoken Yes approves only the current action.

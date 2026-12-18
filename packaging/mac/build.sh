@@ -12,6 +12,7 @@
 #   VOICE_MODELS_CACHE  optional directory of pre-downloaded voice models to seed from without re-downloading.
 #   SIGN_IDENTITY       a "Developer ID Application: ..." identity. Must be paired with INSTALLER_IDENTITY.
 #   INSTALLER_IDENTITY  a "Developer ID Installer: ..." identity. Must be paired with SIGN_IDENTITY.
+#   UNSWITCH_MICROSOFT_MAIL_CLIENT_ID  publisher's public app UUID for direct Outlook sign-in.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -135,9 +136,10 @@ if [ -n "${SIGN_IDENTITY:-}${INSTALLER_IDENTITY:-}" ]; then
   git archive HEAD -- server shared skills plugins LICENSE package.json package-lock.json "${runtime_assets[@]}" | tar -xf - -C "$STAGE"
 else
   tar -cf - "${runtime_assets[@]}" | tar -xf - -C "$STAGE"
-  rsync -a --exclude=/guest/build/ --exclude=/guest/build-browser/ --exclude=/disclosure/build/ --exclude=/local-llm/build/ server/ "$STAGE/server/"
+  rsync -a --exclude=/guest/build/ --exclude=/guest/build-browser/ --exclude=/disclosure/build/ --exclude=/local-llm/build/ --exclude=/calendar/build/ server/ "$STAGE/server/"
   cp -R shared skills plugins LICENSE package.json package-lock.json "$STAGE/"
 fi
+bash "$REPO/packaging/stage-mail-client.sh" "$STAGE"
 build_model_helper() {
   local project="$1" component="$2" target="$3"
   local build="$SCRATCH/$project-build" install="$STAGE/server/$project/build"
@@ -364,6 +366,10 @@ write_mac_info_plist "$APP/Contents/Info.plist" "$VERSION" "$BUNDLE_ID" "$MIN_OS
 step "Compiling the launcher"
 swiftc -O -target arm64-apple-macos14.0 -o "$APP/Contents/MacOS/Unswitch" "$MAC/Launcher.swift" "$MAC/LauncherProof.swift" -framework AppKit -framework ApplicationServices
 
+step "Compiling the broker-only macOS calendar helper"
+bash "$MAC/build-calendar.sh" "$SCRATCH/calendar" arm64
+cp "$SCRATCH/calendar/unswitch-calendar" "$RES/runtime/unswitch-calendar"
+
 if [ -d "$REPO/plugins/fastforward/native" ]; then
   step "Compiling the Fast-Forward macOS observer helper"
   swiftc -O -target arm64-apple-macos14.0 \
@@ -418,6 +424,7 @@ for binary in "${binaries[@]}"; do
   case "$binary" in
     "$RES/runtime/unswitch-observer") extra=(--identifier com.unswitch.observer) ;;
     "$RES/runtime/unswitch-input") extra=(--identifier com.unswitch.input-helper) ;;
+    "$RES/runtime/unswitch-calendar") extra=(--identifier com.unswitch.calendar --entitlements "$MAC/calendar.entitlements") ;;
     "$STAGE/server/disclosure/build/disclosure-reviewer") extra=(--identifier com.unswitch.disclosure-reviewer) ;;
     "$STAGE/server/local-llm/build/llama-server") extra=(--identifier com.unswitch.local-llm) ;;
     "$RES/runtime/qemu/qemu-system-aarch64") extra=(--identifier com.unswitch.qemu --entitlements "$REPO/packaging/qemu/qemu.entitlements") ;;
@@ -450,6 +457,9 @@ fs.writeFileSync(file, JSON.stringify(release, null, 2));
 const releaseDigest = createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 fs.writeFileSync(path.join(res, "guest-release.sha256"), releaseDigest + "\n", { mode: 0o644 });
 const observer = path.join(res, "runtime", "unswitch-observer");
+const calendar = path.join(res, "runtime", "unswitch-calendar");
+const calendarDigest = createHash("sha256").update(fs.readFileSync(calendar)).digest("hex");
+fs.writeFileSync(path.join(res, "calendar.sha256"), calendarDigest + "\n", { mode: 0o644 });
 if (fs.existsSync(observer)) {
   const digest = createHash("sha256").update(fs.readFileSync(observer)).digest("hex");
   fs.writeFileSync(path.join(res, "observer.sha256"), digest + "\n", { mode: 0o644 });
@@ -474,6 +484,7 @@ for (const [helper, digestName] of [
 }
 JS
 [ -s "$RES/guest-release.sha256" ] || die "Failed to seal guest-release.sha256."
+[ -s "$RES/calendar.sha256" ] || die "Failed to seal calendar.sha256."
 [ -s "$RES/disclosure-reviewer.sha256" ] || die "Failed to seal disclosure-reviewer.sha256."
 [ -s "$RES/qemu.sha256" ] || die "Failed to seal qemu.sha256."
 if [ -x "$RES/runtime/unswitch-observer" ]; then

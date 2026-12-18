@@ -8,6 +8,7 @@ import type { LivePromptListener } from "../desktop/live-agent-bridge.ts";
 import { desktopModelConsent, setHealthReadPolicies } from "../connectors/health-consent.ts";
 import { composioDisclosureBinding, isComposioDisclosureTrusted } from "../connectors/composio/policy.ts";
 import { connectionIsOff, connectionPolicyBinding } from "../connectors/connection-permissions.ts";
+import { directAuthorization } from "../connectors/direct/authorization.ts";
 import { commitPermission, PermissionSaveError } from "../store/permission-commit.ts";
 import { rememberFolderWrite, reviewedFolder } from "../files/grants.ts";
 import { isMemoryExpired } from "../memory/store.ts";
@@ -293,7 +294,7 @@ export class RunSession {
   private dispatchedIds = new Set<string>();
   private reviewInProgress = new Set<string>();
   private readonly signedReviewIds = new Set<string>();
-  private callBindings = new Map<string, { browserGrant?: BrowserSessionGrant; digest: string; expires: number; folder?: ApprovalRequest["folderPermission"]; egressPermit?: string; provenance?: string; accounts?: string; action?: string; target?: string; policy: string; localOnly?: boolean; checkDisclosure?: () => void }>();
+  private callBindings = new Map<string, { browserGrant?: BrowserSessionGrant; digest: string; expires: number; folder?: ApprovalRequest["folderPermission"]; egressPermit?: string; provenance?: string; accounts?: string; action?: string; target?: string; policy: string; localOnly?: boolean; checkDisclosure?: () => void; directEffect?: Review["directEffect"] }>();
   private reviewQueue: Promise<unknown> = Promise.resolve();
   private waiters = new Map<string, Waiter>();
   private activities = new Map<string, { message: ChatMessage; part: ActivityPart; persisted: boolean }>();
@@ -1274,6 +1275,7 @@ export class RunSession {
       const blocked = await checkAccountReads();
       if (blocked) return blocked;
     }
+    const directEffect = review.directEffect;
     const baseRequest = review.outcome === "ask" ? { ...review.request } : undefined;
     let reviewedAction = baseRequest ? JSON.stringify(baseRequest) : undefined;
     const policyAtReview = this.providerPolicyBinding(spec, args, context);
@@ -1501,7 +1503,7 @@ export class RunSession {
       }
       review = restrictDisclosureTrust(review, flagged);
       if (staged && !staged.automatic && review.outcome === "allow") review = { outcome: "ask", request: effectiveEffect.card };
-      review = applyDisclosureReview(review, effectiveEffect, risk, this.state.settings.locale, staged);
+      review = applyDisclosureReview(review, effectiveEffect, risk, this.state.settings.locale, staged, this.trackedPrivateTokens);
       review = restrictDisclosureTrust(review, flagged);
       if (transfers.length > 1 && flagged.size && review.outcome === "ask") {
         review.request.fields.push({ label: t("label.dataDestination"), value: [...flagged].join(", ") });
@@ -1552,7 +1554,7 @@ export class RunSession {
       reviewedAction = refreshed.outcome === "ask" ? JSON.stringify(refreshed.request) : undefined;
     }
     const localOnly = review.outcome === "allow" && review.localOnly === true;
-    this.callBindings.set(callId, { digest, browserGrant, folder, expires: Date.now() + 300_000, provenance, egressPermit: staged?.id, accounts: readBinding, action: reviewedAction, target, checkDisclosure, policy: this.providerPolicyBinding(spec, args, context), localOnly });
+    this.callBindings.set(callId, { digest, browserGrant, folder, expires: Date.now() + 300_000, provenance, egressPermit: staged?.id, accounts: readBinding, action: reviewedAction, target, checkDisclosure, policy: this.providerPolicyBinding(spec, args, context), localOnly, directEffect });
 
     const entry = this.activities.get(callId);
     if (entry?.part.status === "waiting") this.setStep(callId, { status: "running" });
@@ -1574,7 +1576,8 @@ export class RunSession {
 
   /** Applies the same revocation and cancellation checks to discovery, execution and their child requests. */
   private async withProviderPolicy<T>(spec: ToolSpec, args: unknown, context: ToolContext, signal: AbortSignal | undefined,
-    accounts: string | undefined, expires: number, work: () => T | Promise<T>, resolvingTarget = false, checkDisclosure?: () => void): Promise<T> {
+    accounts: string | undefined, expires: number, work: () => T | Promise<T>, resolvingTarget = false, checkDisclosure?: () => void,
+    directEffect?: Review["directEffect"]): Promise<T> {
     const binding = () => this.providerPolicyBinding(spec, args, context);
     const original = binding();
     const cancelled = signal ? AbortSignal.any([signal, this.stopController.signal]) : this.stopController.signal;
@@ -1589,7 +1592,7 @@ export class RunSession {
           (spec.accountReads && accounts !== this.accountReadPlan(spec, args).binding))
         throw new Error("The connector permission changed or expired. Review the action again.");
     };
-    return withProviderDispatch(check, cancelled, work);
+    return withProviderDispatch(check, cancelled, work, directAuthorization(spec, args, context, resolvingTarget, directEffect));
   }
 
   private resolveToolTarget(spec: ToolSpec, args: unknown, signal: AbortSignal | undefined, accounts?: string, expires = Date.now() + 300_000, checkDisclosure?: () => void) {
@@ -2281,11 +2284,17 @@ export class RunSession {
             case "browser-site": {
               const tool = this.specs.get(spec.name);
               const current = tool?.review?.(args ?? {}, context);
-              // A short field may have needed a card only at disclosure review.
-              const requestNow = current?.outcome === "ask" ? current.request :
-                current?.outcome === "allow" && browserPolicy === "typing" ? tool?.outboundDisclosure?.(args ?? {}, context)?.card : undefined;
+              // Private links and short fields can get their offer from the
+              // disclosure card even when ordinary site access was approved.
+              const link = browserPolicy === "open" && rememberOffer.site.permission === "links";
+              const useDisclosureCard = (link && current && current.outcome !== "refuse") ||
+                (current?.outcome === "allow" && browserPolicy === "typing");
+              const requestNow = useDisclosureCard
+                ? tool?.outboundDisclosure?.(args ?? {}, context)?.card
+                : current?.outcome === "ask" ? current.request : undefined;
               if (requestNow?.browserSite?.origin !== rememberOffer.site.origin ||
                   requestNow.browserSite.permission !== rememberOffer.site.permission ||
+                  (link && requestNow.details !== request.details) ||
                   (rememberTyping && requestNow.browserSession?.scopeId !== browserSession?.scopeId)) {
                 throw new Error("Browser destination changed.");
               }
@@ -2613,7 +2622,7 @@ export class RunSession {
       try {
         try {
           out = await this.withProviderPolicy(spec, args, context, signal, reviewed.accounts, reviewed.expires,
-            () => spec.run(args ?? {}, context, signal), false, reviewed.checkDisclosure);
+            () => spec.run(args ?? {}, context, signal), false, reviewed.checkDisclosure, reviewed.directEffect);
         } finally {
           if (operation === "action") settleTodayAction(this.state, this.chat, out?.confirmedAction === true && !out.isError);
         }

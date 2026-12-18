@@ -77,7 +77,7 @@ export function validateGoal(raw: unknown, settings: TodaySettings, now: number)
 
 function destinationProblem(action: TodayGoalInput["action"], settings: Pick<TodayScope, "accounts" | "notes">) {
   if (action?.kind === "send") {
-    if (!["gmail", "outlook", "icloud-mail", "yahoo-mail", "proton-mail"].includes(action.app)
+    if (!["gmail", "outlook", "icloud-mail", "yahoo-mail", "proton-mail", "imap-mail"].includes(action.app)
       || !settings.accounts.some(a => a.app === action.app && a.accountId === action.accountId)
       || !normalizeRecipientEmail(action.target)) return "Choose a selected mail account and one email address.";
   } else if (action && (!settings.notes || action.app !== "notes" || action.accountId !== undefined

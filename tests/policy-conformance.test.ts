@@ -12,7 +12,7 @@ import { browserRequestText, REQUEST_KEY_HEADER } from "../shared/brand.ts";
 import { hmacHex, listenerProofFor, sha256Hex } from "./helpers/signed-request.ts";
 import { buildMacProfile, SANDBOX_SIGNAL_RULES } from "../server/files/sandbox/macos.ts";
 import { buildSignalMacProfile } from "../server/security/signal-sandbox.ts";
-import { ALL_MAC_PROFILES, buildBrowserBuildMacProfile, buildEgressWorkerMacProfile, buildClaudeCodeMacProfile, buildComputerUseMacProfile,
+import { ALL_MAC_PROFILES, buildBrowserBuildMacProfile, buildCalendarMacProfile, buildEgressWorkerMacProfile, buildClaudeCodeMacProfile, buildComputerUseMacProfile,
   buildDesktopInputMacProfile, buildRuntimeMacProfile, buildGuestMacProfile, buildMlWorkerMacProfile, type MacProfileName } from "../server/security/process-sandbox.ts";
 import { sanitizeLaunchEnvironment } from "../server/security/launch-environment.mjs";
 import { resolveMasterKey } from "../server/store/keyring/index.ts";
@@ -61,6 +61,7 @@ test("R7 all host profiles confine signals, writes and access to Keychain", () =
     claude: buildClaudeCodeMacProfile({ dataDir, binaryPath: process.execPath, workDir: work, gatewayPort: 41234 }),
     desktop: buildComputerUseMacProfile({ dataDir }),
     "desktop-input": buildDesktopInputMacProfile({ dataDir, binaryPath: process.execPath }),
+    calendar: buildCalendarMacProfile(process.execPath, dataDir),
     ml: buildMlWorkerMacProfile({ dataDir, workerPath: process.execPath, cacheDir: work }),
     "browser-build": buildBrowserBuildMacProfile({
       dataDir,

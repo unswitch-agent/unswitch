@@ -28,6 +28,7 @@ import { BrokerOpenBudget } from "./openbudget.ts";
 import { isConnectorRequest, PreparedConnectorRequests } from "./connector-requests.ts";
 import { DesktopAuthority } from "./desktop-authority.ts";
 import { DirectAccounts } from "./direct-accounts.ts";
+import { requiresDirectAuthorization } from "./direct-effect.ts";
 import { assertSafeICloudUrl } from "./direct-caldav-transport.ts";
 import { GeminiLiveManager, type GeminiLiveTimingOptions, type GeminiLiveWsFactory } from "./gemini-live.ts";
 import {
@@ -60,7 +61,6 @@ export { observerFeaturesForAction } from "./spawner.ts";
 
 // Vault Broker & Sandbox Supervisor RPC server (runs outside OS sandbox; owns vault & sibling spawns).
 // Invariants: zero RPCs export raw secrets; provider proxies pin origins; RPC runs only on private socketpair.
-
 const MAX_GLOBAL_INFLIGHT_RPCS = 64;
 
 export interface BrokerServerOptions {
@@ -347,7 +347,8 @@ export class BrokerServer {
     this.updateFetch = opts.updateFetch;
     this.direct = new DirectAccounts(
       this.vault, this.dataDir,
-      fixtureFetch ?? isolatedFetch(this.dataDir, { authorize: (url) => { assertSafeICloudUrl(url.href); } }),
+      fixtureFetch ?? isolatedFetch(this.dataDir, { caldav: true, authorize: (url) => { assertSafeICloudUrl(url.href); } }),
+      fixtureFetch,
     );
     this.composio = new BrokerComposio(this.vault, this.dataDir, process.env.NODE_ENV === "test" ? wrapFetch(opts.attachmentFetch) : undefined);
     this.signalDevice = new SignalDevice(this.dataDir, this.vault);
@@ -476,6 +477,7 @@ export class BrokerServer {
       setHostConfirmBridge(null);
       this.winHostBridge.close();
     }
+    this.direct.cancelEnrollments();
     this.downloads.stop();
     this.geminiLive.stopAll("broker_stopped");
     this.reviewer.close();
@@ -567,7 +569,7 @@ export class BrokerServer {
             const emitEvent = (event: unknown) => send({ type: "event", id: frame.id, event });
             const check = frame.authority ? () => permissions.check(frame.authority!, abort.signal) : undefined;
             void withProviderAuthority(check, () =>
-              this.dispatch(frame.id, frame.method, reqParams, { abort, emitEvent, send, ownedChildren, transfers, channel: sock }),
+              this.dispatch(frame.id, frame.method, reqParams, { abort, emitEvent, send, ownedChildren, transfers, channel: sock, authority: frame.authority }),
             )
               .then((result) => send({ type: "res", id: frame.id, ok: true, result }))
               .catch((err) => send({ type: "res", id: frame.id, ok: false, error: err instanceof Error ? err.message : String(err) }))
@@ -617,6 +619,8 @@ export class BrokerServer {
       ownedChildren: Set<string>;
       transfers: ReturnType<BrokerComposio["fileTransfers"]>;
       channel: Duplex;
+      authority?: string;
+      preparedId?: string;
     },
   ): Promise<unknown> {
     if (method === "connector.prepare" || method === "connector.dispatch" || method === "connector.discard") {
@@ -624,17 +628,17 @@ export class BrokerServer {
       if (!requests) this.connectorRequests.set(ctx.ownedChildren, (requests = new PreparedConnectorRequests()));
       if (method === "connector.prepare") return requests.stage(params.method, params.payload);
       if (typeof params.id !== "string" || Object.keys(params).length !== 1) throw new Error("Invalid connector authorization.");
-      if (method === "connector.discard") {
-        requests.discard(params.id);
-        return true;
-      }
+      if (method === "connector.discard") { requests.discard(params.id); return true; }
       const prepared = requests.consume(params.id);
+      ctx.preparedId = params.id;
       method = prepared.method;
       params = prepared.params;
     } else if (isConnectorRequest(method, params)) {
       throw new Error("The connector requires a prepared request.");
     }
 
+    if (ctx.authority?.startsWith("direct:") && !requiresDirectAuthorization(method, params))
+      throw new Error("A direct connector authorization is valid only for its account operation.");
     if (method === "browser.logins") return browserLoginList(this.vault);
     const browserHandled = await dispatchBrowserRpc(this.browserAuthority, method, params, ctx);
     if (browserHandled.handled) return browserHandled.result;

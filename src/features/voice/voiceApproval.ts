@@ -1,3 +1,4 @@
+import { isBrowserOpenPermission } from "../../../shared/browser-navigation.ts";
 import { sensitiveEffectLabel } from "../../../shared/sensitive-changes.ts";
 import type { ApprovalPart, ChatMessage } from "../../../shared/types.ts";
 import type { MessageKey } from "../../locales/en.ts";
@@ -36,7 +37,7 @@ export function approvalSpec(part: ApprovalPart): ApprovalSpec {
     };
   }
   if (part.app === "browser") {
-    return part.remember?.kind === "browser-site" && part.remember.site.permission === "access"
+    return part.remember?.kind === "browser-site" && isBrowserOpenPermission(part.remember.site.permission)
       ? { questionKey: "voice.approval.open", voiceActionKey: "voice.approval.openWord", chatYesKey: "web.approve.fetch" }
       : { questionKey: "voice.approval.browser", voiceActionKey: "voice.approval.approve", chatYesKey: "voice.approval.approve" };
   }

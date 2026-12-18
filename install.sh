@@ -1748,6 +1748,13 @@ publish_staged_release() {
   STAGE_DIR=""
 }
 
+build_mac_calendar() {
+  if [ "$PLAT" = darwin ] && [ -f "$1/packaging/mac/build-calendar.sh" ] && [ "${UNSWITCH_SKIP_SWIFTC:-0}" != "1" ]; then
+    echo "==> Building the Mac calendar helper"
+    bash "$1/packaging/mac/build-calendar.sh" "$1/server/calendar/build"
+  fi
+}
+
 if [ -n "$LOCAL_REPO" ]; then
   echo "==> Installing Unswitch from local repository: $LOCAL_REPO"
   "$NODE_BIN" "$RELEASE_HELPER" check-reader "$LOCAL_REPO"
@@ -1776,6 +1783,7 @@ if [ -n "$LOCAL_REPO" ]; then
       "server/guest/build",
       "server/disclosure/build",
       "server/local-llm/build",
+      "server/calendar/build",
     ]);
     function isExcluded(name, relPosix) {
       if (excludedNames.has(name) || excludedRel.has(relPosix)) return true;
@@ -1940,6 +1948,7 @@ JS
     ensure_dependencies 0 0 0 ""
   fi
 
+  build_mac_calendar "$STAGE_DIR"
   publish_staged_release "$REL_VERSION" "$STAGE_DIR" "$QEMU_STAGE" "local-repo"
 elif [ "$FROM_SOURCE" -eq 1 ]; then
   echo "==> Installing Unswitch from source into $UNSWITCH_HOME/src"
@@ -1991,6 +2000,7 @@ elif [ "$FROM_SOURCE" -eq 1 ]; then
       echo "Note: cmake not found; skipping optional native reviewer and local-llm builds." >&2
     fi
   )
+  build_mac_calendar "$SRC_DIR"
   "$NODE_BIN" "$RELEASE_HELPER" link "$UNSWITCH_HOME" "$SRC_DIR"
 else
   ensure_dependencies 0 0 0 ""

@@ -36,7 +36,7 @@ fi
 . "$BUNDLE_LIB"
 
 VERSION="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$APP_ROOT/package.json" | head -n 1)"
-VERSION="${VERSION:-0.1.8}"
+VERSION="${VERSION:-0.1.9}"
 
 NODE_BIN=""
 for candidate in \
@@ -110,6 +110,10 @@ compute_bundle_input_digest() {
     printf 'bin_path=%s\n' "${UNSWITCH_BIN_PATH:-}"
     printf 'launcher=%s\n' "$(hash_file_or_absent "$APP_ROOT/packaging/mac/Launcher.swift")"
     printf 'launcher_proof=%s\n' "$(hash_file_or_absent "$APP_ROOT/packaging/mac/LauncherProof.swift")"
+    printf 'calendar=%s\n' "$(hash_file_or_absent "$APP_ROOT/packaging/mac/Calendar.swift")"
+    printf 'calendar_plist=%s\n' "$(hash_file_or_absent "$APP_ROOT/packaging/mac/Calendar-Info.plist")"
+    printf 'calendar_signing=%s\n' "$(hash_file_or_absent "$APP_ROOT/packaging/mac/calendar.entitlements")"
+    printf 'calendar_builder=%s\n' "$(hash_file_or_absent "$APP_ROOT/packaging/mac/build-calendar.sh")"
     printf 'bundle_lib=%s\n' "$(hash_file_or_absent "$BUNDLE_LIB")"
     printf 'logo=%s\n' "$(hash_file_or_absent "$LOGO")"
     if [ -d "$APP_ROOT/plugins/fastforward/native" ]; then
@@ -221,6 +225,15 @@ if [ "${UNSWITCH_SKIP_SWIFTC:-0}" != "1" ] && command -v swiftc >/dev/null 2>&1;
       shasum -a 256 "$RES/runtime/unswitch-input" | awk '{print tolower($1)}' > "$RES/input-helper.sha256"
       chmod 0644 "$RES/input-helper.sha256"
     fi
+  fi
+
+  if [ -f "$APP_ROOT/packaging/mac/build-calendar.sh" ]; then
+    bash "$APP_ROOT/packaging/mac/build-calendar.sh" "$SCRATCH/calendar" "$ARCH"
+    mkdir -p "$RES/runtime"
+    cp "$SCRATCH/calendar/unswitch-calendar" "$RES/runtime/unswitch-calendar"
+    codesign "${SIGN_ARGS[@]}" --identifier com.unswitch.calendar --entitlements "$APP_ROOT/packaging/mac/calendar.entitlements" "$RES/runtime/unswitch-calendar"
+    shasum -a 256 "$RES/runtime/unswitch-calendar" | awk '{print tolower($1)}' > "$RES/calendar.sha256"
+    chmod 0644 "$RES/calendar.sha256"
   fi
 
   for pair in \

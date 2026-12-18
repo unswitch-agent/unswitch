@@ -9,7 +9,7 @@ import { registerBuiltInPlugins } from "../plugins/index.ts";
 import type { BrowserSessionSnapshot } from "../server/broker/browser-authority.ts";
 import { RunSession } from "../server/engine/session.ts";
 import { settingsRoutes } from "../server/routes/settings.ts";
-import { browserSiteGrants } from "../server/store/browser-sites.ts";
+import { browserSiteGrants, savedBrowserOrigins } from "../server/store/browser-sites.ts";
 import { LOCAL_USER, resetUser, subscribe } from "../server/store/db.ts";
 import { attachJsonLineReader, encodeJsonLine } from "../server/workers/framing.mjs";
 import type { ApprovalPart, Chat, DecisionBody } from "../shared/types.ts";
@@ -126,6 +126,61 @@ async function fixture(t: TestContext, overflow = false) {
   await open(origin);
   return { broker, chat, commands, review, perform, open };
 }
+
+it("offers the same private-link permission on first visits and disclosure-only cards, with click-only reuse and revocation", async t => {
+  const { review, perform, commands } = await fixture(t);
+  const links = { origin, permission: "links" } as const;
+  const offer = { kind: "browser-site", site: links };
+  const openLink = (site: string, route = "/#!/reviews/fixture-123456") => ["browser_open", { url: site + route }] as const;
+  const once = await review(openLink(origin));
+  assert.deepEqual(once.card?.remember, offer);
+  assert.equal(once.card?.oneTimeReason, undefined);
+  assert.equal(once.card?.browserSession, undefined);
+  assert.ok(once.card?.fields.some(field => field.value === openLink(origin)[1].url));
+  assert.equal(once.decide({ decision: "approve", via: "voice", always: true }), false);
+  assert.equal(once.decide({ decision: "approve", via: "click", browserSession: { actions: true } }), false);
+  assert.ok(once.decide({ decision: "approve", via: "voice" }));
+  assert.ok(!(await once.execute()).isError);
+  assert.deepEqual(browserSiteGrants(LOCAL_USER), []);
+
+  const saved = await perform(openLink(origin), { via: "click", always: true });
+  assert.equal(saved?.savedConsent, true);
+  assert.deepEqual(browserSiteGrants(LOCAL_USER), [links]);
+  assert.deepEqual(savedBrowserOrigins(LOCAL_USER), [], "direct links do not approve background resources");
+  assert.deepEqual(savedBrowserOrigins(LOCAL_USER, "resources"), []);
+  await browserBridge.stopAll();
+  await perform(openLink(origin, "/other?id=fixture-42"));
+  await perform(openLink(origin, "/another-page"));
+  const secret = await review(openLink(origin, "/#/form?token=fixture-42"));
+  assert.equal(secret.card?.oneTimeReason, "browser-origin-navigation");
+  assert.equal(secret.decide({ decision: "approve", via: "click", always: true }), false);
+  assert.ok(secret.decide({ decision: "deny", via: "click" }));
+  assert.ok(await secret.outcome);
+  assert.equal((await perform(pointer, { via: "voice" }))?.remember?.kind, "browser-site");
+  await perform(["browser_snapshot", {}]);
+  assert.equal((await perform(["browser_type", { ref: "@e2", text: "fixture-123456" }], { via: "voice" }))?.canAlways, false);
+
+  for (const other of [sibling, origin.replace("https:", "http:")]) {
+    const visit = await review(openLink(other));
+    assert.deepEqual(visit.card?.remember, { kind: "browser-site", site: { ...links, origin: other } });
+    assert.ok(visit.decide({ decision: "deny", via: "click" }));
+    assert.ok(await visit.outcome);
+  }
+  const queued = await review(openLink(origin));
+  assert.equal(queued.card, undefined);
+  const count = commands.length;
+  const revoked = await settingsRoutes.request("/settings/browser-sites", {
+    method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...links, enabled: false }),
+  });
+  assert.equal(revoked.status, 200);
+  assert.ok((await queued.execute()).isError);
+  assert.equal(commands.length, count);
+  assert.deepEqual((await perform(openLink(origin), { via: "voice" }))?.remember, offer);
+  await browserBridge.stopAll();
+  assert.deepEqual((await perform(openLink(origin), { via: "click", always: true }))?.remember, offer);
+  assert.deepEqual(browserSiteGrants(LOCAL_USER), [links]);
+  await perform(openLink(origin));
+});
 
 it("a pointer session choice reaches the broker, covers subsequent controls and ends on revocation", async t => {
   const { broker, chat, commands, review, perform } = await fixture(t);

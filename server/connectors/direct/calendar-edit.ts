@@ -9,7 +9,8 @@ export interface CalendarEdit {
 }
 
 /** Update only the reviewed VEVENT. Preserve timezone definitions, alarms and unrelated overrides. */
-export function editCalendarResource(ics: string, uid: string, occurrence: string | undefined, changes: CalendarEdit, listedStart?: string): string {
+export function editCalendarResource(ics: string, uid: string, occurrence: string | undefined, changes: CalendarEdit,
+  listedStart?: string, stampFor?: (index: number) => ICAL.Time): string {
   const calendar = new ICAL.Component(ICAL.parse(ics));
   const items = calendar.getAllSubcomponents("vevent").filter(e => e.getFirstPropertyValue("uid") === uid);
   const component = items.find(e => !e.hasProperty("recurrence-id"));
@@ -19,6 +20,7 @@ export function editCalendarResource(ics: string, uid: string, occurrence: strin
   const instance = occurrence ?? (listedStart && series.isRecurring() ? listedStart : undefined);
   if (instance) {
     const [stamp, timezone] = instance.split(" (");
+    if (!stamp) throw new Error("The selected occurrence has no start time.");
     if (timezone && timezone !== series.startDate.zone.tzid + ")") throw new Error("The occurrence timezone changed. List the event again.");
     const original = ICAL.Time.fromString(stamp, timezone ? component.getFirstProperty("dtstart") : undefined).convertToZone(series.startDate.zone);
     const existing = items.find(c => c.hasProperty("recurrence-id") && new ICAL.Event(c).recurrenceId.compare(original) === 0);
@@ -76,6 +78,7 @@ export function editCalendarResource(ics: string, uid: string, occurrence: strin
   if (changes.location !== undefined) event.location = cleanLineBreaks(changes.location);
   if (changes.description !== undefined) event.description = cleanLineBreaks(changes.description);
   event.sequence = (event.sequence || 0) + 1;
-  event.component.updatePropertyWithValue("dtstamp", ICAL.Time.now().convertToZone(ICAL.Timezone.utcTimezone));
+  const stamp = stampFor?.(calendar.getAllSubcomponents("vevent").indexOf(event.component));
+  event.component.updatePropertyWithValue("dtstamp", stamp ?? ICAL.Time.now().convertToZone(ICAL.Timezone.utcTimezone));
   return calendar.toString() + "\r\n";
 }

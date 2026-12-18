@@ -108,6 +108,7 @@ export function rememberLabel(
     case "browser-site": {
       const labels = {
         access: "browser.site.alwaysAccess",
+        links: "browser.site.linksHint",
         resources: "browser.site.resourcesHint",
         typing: "browser.site.alwaysType",
         actions: "browser.site.actionsHint",

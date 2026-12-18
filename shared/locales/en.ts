@@ -88,6 +88,7 @@ export const en = /* @__PURE__ */ Object.assign({ ...labels, ...today }, connect
   "disclosure.highNoAlways": "Sensitive data — this may include sensitive information. Review carefully before sending.",
   "disclosure.readOnly": "Check the lookup details for private data. Saving read access still requires review of sensitive details sent in future requests.",
   "disclosure.destinationOnly": "This may contain private data. Saving read access still requires review for sensitive transfers. This transfer is approved once.",
+  "disclosure.browserLink": "Check the full link before opening. It may contain sensitive information the site can read.",
   "disclosure.webRead": "Check the full address. You can allow this page or this domain. Sending sensitive data can still require review.",
   "disclosure.uncertain": "Unverified — {brand} couldn’t automatically confirm this is safe to share, so it’s asking you first.",
   "disclosure.check": "Privacy check",

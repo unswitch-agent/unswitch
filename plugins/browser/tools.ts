@@ -12,6 +12,7 @@ import { permissionRevision } from "../../server/security/permission-revision.ts
 import { user } from "../../server/store/db.ts";
 import {
   allowedForSession,
+  browserLinkSite,
   browserTypingOptions,
   reviewBrowserClick,
   reviewBrowserOpen,
@@ -194,7 +195,9 @@ export function browserTools(): ToolSpec[] {
       running: (a) => `Opening ${typeof a?.url === "string" ? hostLabel(a.url) : "website"} in hosted browser`,
       outboundDisclosure: (args, ctx) => {
         const checked = validateBrowserOpenUrl(args.url, ctx);
-        const url = checked.ok ? checked.url : new URL("https://invalid.example");
+        if (!checked.ok) return;
+        const url = checked.url;
+        const browserSite = browserLinkSite(url, ctx);
         const t = translator(user(ctx.userId).settings.locale);
         return {
           destination: url.origin,
@@ -202,9 +205,8 @@ export function browserTools(): ToolSpec[] {
           card: {
             kind: "send",
             app: "browser",
-            noAlways: true,
-            oneTimeReason: "browser-origin-navigation",
-            browserSession: checked.ok ? sessionOffer(ctx, url.origin, browserBridge.getSnapshotForChat(ctx.chatId), true) : undefined,
+            ...(browserSite ? { browserSite } : { noAlways: true, oneTimeReason: "browser-origin-navigation" }),
+            browserSession: sessionOffer(ctx, url.origin, browserBridge.getSnapshotForChat(ctx.chatId), true),
             title: t("plugin.browser.open", { host: url.hostname }),
             fields: [{ label: "URL", value: showInvisible(url.href), source: "server" }],
             details: url.href,
@@ -217,6 +219,7 @@ export function browserTools(): ToolSpec[] {
         if (!checked.ok) throw new Error(checked.reason);
         const url = checked.url;
         const current = browserBridge.getSnapshotForChat(ctx.chatId);
+        const revision = permissionRevision(user(ctx.userId).settings);
         const snap = await getBrokerClient().call<BrowserSessionSnapshot>(
           "browser.begin",
           { chatId: ctx.chatId, initialOrigin: url.origin, savedOrigins: savedBrowserOrigins(ctx.userId),
@@ -226,6 +229,9 @@ export function browserTools(): ToolSpec[] {
         );
         browserBridge.updateSnapshot(snap);
         browserBridge.clearRefs(snap.scopeId);
+        // Starting the VM can take time. The full address has not left the
+        // controller yet, so a site revocation during startup can still stop it.
+        if (revision !== permissionRevision(user(ctx.userId).settings)) throw new Error("Browser permissions changed. Review the link again.");
         if (ctx.browserGrant?.rememberResources && ctx.browserGrant.choice.resources &&
             ctx.browserGrant.origin === url.origin && snap.resourceOrigins?.includes(url.origin)) {
           await changeBrowserSite(ctx.userId, { origin: url.origin, permission: "resources" }, true);

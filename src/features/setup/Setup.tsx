@@ -303,11 +303,12 @@ function ConnectStep({ title, lead, apps, note }: { title: string; lead: string;
           const active = activeAccountsOf(c);
           const unavailable = unavailableHostedAccounts(c);
           const needsRepair = c.state === "needs-attention" || unavailable.length > 0;
+          const description = t(`connections.description.${c.app}`);
           const subtitle = ready
             ? active.length > 0
               ? active.map(displayAccount).join(", ")
-              : (c.account ?? c.description)
-            : c.description;
+              : (c.account ?? description)
+            : description;
           return (
             <li key={c.app} className={cn("flex min-w-0 flex-wrap items-center gap-x-4 gap-y-3 rounded-2xl border bg-surface p-4", ready && !needsRepair ? "border-accent-line" : "border-line-strong")}>
               <AppIcon app={c.app} size="lg" />
@@ -498,13 +499,13 @@ export function Setup() {
           {current?.id === "memory" && <><MemoryStep /><DisclosureModel /></>}
           {current?.id === "notes" && <NotesStep />}
           {current?.id === "email" && (
-            <ConnectStep title={t("setup.email.title")} lead={t("setup.email.lead")} apps={["gmail", "outlook", "icloud-mail", "proton-mail", "yahoo-mail"]} />
+            <ConnectStep title={t("setup.email.title")} lead={t("setup.email.lead")} apps={["gmail", "outlook", "imap-mail", "icloud-mail", "proton-mail", "yahoo-mail"]} />
           )}
           {current?.id === "calendar" && (
             <ConnectStep
               title={t("setup.calendar.title")}
               lead={t("setup.calendar.lead")}
-              apps={["google-calendar", "outlook", "icloud-calendar"]}
+              apps={["google-calendar", "outlook", "mac-calendar", "caldav-calendar", "icloud-calendar"]}
               note={t("setup.calendar.note")}
             />
           )}

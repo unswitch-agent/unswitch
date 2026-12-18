@@ -201,8 +201,8 @@ export function setLookupDisclosure(userId: string, id: LookupDisclosurePlugin, 
 }
 
 const EQUIVALENT_APPS: Partial<Record<AppId, AppId[]>> = {
-  gmail: ["gmail", "outlook", "icloud-mail", "proton-mail", "yahoo-mail"],
-  "google-calendar": ["google-calendar", "outlook", "icloud-calendar"],
+  gmail: ["gmail", "outlook", "icloud-mail", "proton-mail", "yahoo-mail", "imap-mail"],
+  "google-calendar": ["google-calendar", "outlook", "icloud-calendar", "caldav-calendar", "mac-calendar"],
   "google-drive": ["google-drive", "onedrive", "icloud-drive"],
 };
 

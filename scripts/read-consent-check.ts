@@ -23,6 +23,7 @@ const hasPolicy = (family: Family): family is PrivateReader => family === "chat-
 // Hosted apps all use the account planner in the batch adapter. Direct apps
 // have distinct factories, so a new direct registration needs an explicit audit.
 const directFactories = {
+  "imap-mail": "readyDirectMailAppTools", "caldav-calendar": "readyCalDavCalendarTools", "mac-calendar": "readyMacCalendarTools",
   "icloud-mail": "readyDirectMailAppTools", "yahoo-mail": "readyDirectMailAppTools", "proton-mail": "readyDirectMailAppTools",
   "icloud-calendar": "readyICloudCalendarTools", "icloud-drive": "readyICloudDriveTools",
 } as const satisfies Record<DirectAppId, string>;

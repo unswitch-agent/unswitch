@@ -33,6 +33,7 @@ export function EnableConnectionDialog({ conn, close }: {
       open
       onOpenChange={open => { if (!open) close(); }}
       size="sm"
+      scrollDescription={conn.app === "mac-calendar"}
       title={t("connectDialog.turnBackOnTitle", { name: conn.name })}
       description={t("connectDialog.turnBackOnDesc", { account: conn.account ? t("connectDialog.asAccount", { account: conn.account }) : "" })}
       footer={

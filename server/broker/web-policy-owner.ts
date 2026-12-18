@@ -4,7 +4,7 @@
 import { WebApprovals } from "../egress/approval.ts";
 import { dispatchPublic } from "../egress/dispatch.ts";
 import { webAction, webReviewPayload, type WebAction } from "../egress/request.ts";
-import { deterministicDisclosureCheck, extractHighSignalTokens } from "../disclosure/precheck.ts";
+import { containsPrivateIdentifier, deterministicDisclosureCheck } from "../disclosure/precheck.ts";
 import type { DisclosureReviewer } from "../disclosure/service.ts";
 import { evaluateWebRules, matchingWebRules, webRuleURL } from "../security/web-policy-eval.ts";
 import {
@@ -33,17 +33,6 @@ const webScopesKey = "policy:web-scopes:v1";
 const webDisclosureKey = "policy:web-disclosure:v1";
 const webConnectorExceptionsKey = "policy:web-connector-exceptions:v1";
 const webInstalledAppsKey = "policy:web-installed-apps:v1";
-
-/** Under elevated risk, withhold the exact address for opaque identifiers.
- * Use the same checks for raw and encoded addresses, regardless of case. */
-function containsPrivateIdentifier(url: URL) {
-  let address: string;
-  try { address = decodeURIComponent(url.href); }
-  catch { return true; } // A malformed encoding cannot be checked reliably.
-  return extractHighSignalTokens(address.toUpperCase(), 1).length > 0 ||
-    address.split(/[/.?&#=]/).some(part => /^[a-f0-9]{20,}$/i.test(part)) ||
-    [...url.searchParams.keys()].some(key => /^(?:access_token|token|key|api_key|password|signature|sig|code)$/i.test(key));
-}
 
 export class BrokerWebPolicyOwner {
   private webRevision = 0;
@@ -150,7 +139,7 @@ export class BrokerWebPolicyOwner {
     this.ensureInstalledAppsLoaded();
     return [...this.installedApps].flatMap((app) =>
       connectorWebTargets[app].map((target) => ({ app, name: app, target })),
-    );
+    ).concat(this.direct.directWebTargets());
   }
 
   evaluateWeb(action: WebAction) {

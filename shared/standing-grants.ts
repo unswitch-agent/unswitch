@@ -5,7 +5,7 @@ import type { AccountReadGrant, ActionKind, AppId, Connection, SensitiveGrant, S
 export const isStandingGrantKind = (kind: ActionKind): boolean => kind === "write" || kind === "invite";
 
 function isCalendarInviteSensitiveOnly(app: AppId, kind: ActionKind): boolean {
-  return kind === "invite" && (app === "google-calendar" || app === "icloud-calendar");
+  return kind === "invite" && (app === "google-calendar" || app === "icloud-calendar" || app === "caldav-calendar");
 }
 
 const PLACEHOLDER_ACCOUNT_ID = /^(?:default|acct|alias):/;

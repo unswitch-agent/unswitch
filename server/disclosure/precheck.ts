@@ -206,6 +206,27 @@ export function extractHighSignalTokens(text: string, limit = 128): string[] {
   return [...found];
 }
 
+/** Under elevated risk, withhold the exact address for opaque identifiers.
+ * Use the same checks for raw and encoded addresses, regardless of case. */
+export function containsPrivateIdentifier(url: URL) {
+  let address: string;
+  try { address = decodeURIComponent(url.href); }
+  catch { return true; } // A malformed encoding cannot be checked reliably.
+  return extractHighSignalTokens(address.toUpperCase(), 1).length > 0 ||
+    address.split(/[/.?&#=]/).some(part => /^[a-f0-9]{20,}$/i.test(part)) ||
+    [...url.searchParams.keys()].some(key => /^(?:access_token|token|key|api_key|password|signature|sig|code)$/i.test(key));
+}
+
+// A private-link grant covers identifiers in a route. Keep secrets, control
+// tokens, and private site names out of both saved rules and automatic opens.
+export function canRememberBrowserLink(url: URL): boolean {
+  const check = (outgoing: string) => deterministicDisclosureCheck({ outgoing, intent: "", sources: [] }, [], { trustIntent: false });
+  if (containsPrivateIdentifier(new URL(url.origin)) || check(url.origin) !== null || check(url.href) === "high") return false;
+  // Hash routers can carry credentials in a second query or in the fragment itself.
+  const params = normalizeForScan(decodePercentTwice(url.search + url.hash));
+  return !/[?#&](?:token|(?:access|login|refresh|id)[_-]?token|key|api[_-]?key|password|signature|sig|code)=/i.test(params);
+}
+
 function looksOpaqueEncodedToken(token: string, lowerIntent: string, trustIntent: boolean): boolean {
   // Ignore ordinary URL path slugs or plain words with hyphens/underscores.
   if (/^[a-z0-9_-]+$/i.test(token) && !/[0-9]/.test(token)) return false;

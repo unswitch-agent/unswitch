@@ -82,6 +82,8 @@ write_mac_info_plist() {
 	<true/>
 	<key>NSAccessibilityUsageDescription</key>
 	<string>Unswitch uses Accessibility to inspect and operate desktop apps when Computer Use is enabled and to read focused text fields for on-device ghost-text completions.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Unswitch uses Calendar to read events and save changes you approve on a connected calendar.</string>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>Unswitch observes the active window on demand in memory (RAM only, never saved to disk) after you press Right Option to start watching, and captures individual screenshots with secure password fields masked when Computer Use is enabled.</string>
 	<key>NSInputMonitoringUsageDescription</key>

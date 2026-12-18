@@ -66,6 +66,8 @@ export async function dispatchVaultAndConnectorsRpc(
     emitEvent: (event: unknown) => void;
     transfers: ReturnType<BrokerComposio["fileTransfers"]>;
     channel: Duplex;
+    authority?: string;
+    preparedId?: string;
   },
   deps: VaultAndConnectorRpcDeps,
 ): Promise<{ handled: true; result: unknown } | { handled: false }> {
@@ -157,6 +159,7 @@ export async function dispatchVaultAndConnectorsRpc(
       }
     }
     case "vault.clearAll": {
+      deps.direct.cancelEnrollments();
       const evicted = deps.httpMcp.detach();
       deps.proxies.clear();
       deps.telegram.close();
@@ -349,6 +352,43 @@ export async function dispatchVaultAndConnectorsRpc(
       await deps.removeDrivePermissions();
       await deps.direct.clear();
       return { handled: true, result: { ok: true } };
+    case "direct.macCalendarAvailable":
+      return { handled: true, result: { available: !deps.vault.locked && deps.direct.macCalendar.available() } };
+    case "direct.macCalendars":
+      if (deps.vault.locked) throw new Error("The credential vault is locked.");
+      return { handled: true, result: await deps.direct.macCalendar.calendars(ctx.abort.signal) };
+    case "direct.macCalendarVerify":
+      if (deps.vault.locked) throw new Error("The credential vault is locked.");
+      return { handled: true, result: await deps.direct.macCalendar.verify(params.id, ctx.abort.signal) };
+    case "direct.macCalendarActivate":
+      if (deps.vault.locked) throw new Error("The credential vault is locked.");
+      return { handled: true, result: deps.direct.finishMacCalendar(params.token, params.alias,
+        () => deps.webPolicy.protectInstalled(["mac-calendar"])) };
+    case "direct.macCalendarOp":
+      return { handled: true, result: await deps.direct.withAccount("mac-calendar", params, ctx,
+        () => deps.direct.directMacCalendarOp(params, ctx.abort.signal)) };
+    case "direct.googleCalendarAvailable":
+      return { handled: true, result: { available: !deps.vault.locked && deps.direct.googleCalendar.available() } };
+    case "direct.googleCalendarBegin":
+      if (deps.vault.locked) throw new Error("The credential vault is locked.");
+      return { handled: true, result: await deps.direct.beginGoogleCalendar(params, ctx.emitEvent, ctx.abort.signal) };
+    case "direct.googleCalendarActivate":
+      return { handled: true, result: deps.direct.finishGoogleCalendar(params.id, () => deps.webPolicy.protectInstalled(["caldav-calendar"])) };
+    case "direct.googleCalendarCancel":
+      deps.direct.googleCalendar.cancel();
+      return { handled: true, result: { ok: true } };
+    case "direct.microsoftAvailable":
+      return { handled: true, result: { available: !deps.vault.locked && deps.direct.microsoft.available() } };
+    case "direct.microsoftBegin":
+      if (deps.vault.locked) throw new Error("The credential vault is locked.");
+      return { handled: true, result: await deps.direct.microsoft.begin(params, ctx.emitEvent, ctx.abort.signal,
+        (secret, signal) => deps.direct.verifyTransport(secret, signal)) };
+    case "direct.microsoftActivate": {
+      return { handled: true, result: deps.direct.finishMicrosoft(params.id, () => deps.webPolicy.protectInstalled(["imap-mail"])) };
+    }
+    case "direct.microsoftCancel":
+      deps.direct.microsoft.cancel();
+      return { handled: true, result: { ok: true } };
     case "direct.verifyMail": {
       const app = String(params.app ?? "");
       if (!isDirectMailApp(app)) throw new Error(`Unsupported mail app: ${app || "(empty)"}`);
@@ -359,8 +399,14 @@ export async function dispatchVaultAndConnectorsRpc(
       if (!isDirectMailApp(app)) throw new Error(`Unsupported mail app: ${app || "(empty)"}`);
       return {
         handled: true,
-        result: await deps.direct.withAccount(app, params, () => deps.direct.directMailOp({ ...params, app }, ctx.abort.signal)),
+        result: await deps.direct.withAccount(app, params, ctx, () => deps.direct.directMailOp({ ...params, app }, ctx.abort.signal)),
       };
+    }
+    case "direct.discoverCalDav": {
+      if (typeof params.url !== "string" || Object.keys(params).length !== 1) {
+        throw new Error("Calendar discovery takes only a server address.");
+      }
+      return { handled: true, result: await deps.direct.discoverCalDav(params.url, ctx.abort.signal) };
     }
     case "direct.caldavOp": {
       if (params.verifyCredentials !== undefined && !hasExplicitVerifyCredentials(params.verifyCredentials)) {
@@ -371,7 +417,7 @@ export async function dispatchVaultAndConnectorsRpc(
         handled: true,
         result: await (hasExplicitVerifyCredentials(params.verifyCredentials)
           ? send()
-          : deps.direct.withAccount("icloud-calendar", params, send)),
+          : deps.direct.withAccount(params.app === "caldav-calendar" ? "caldav-calendar" : "icloud-calendar", params, ctx, send)),
       };
     }
 

@@ -1,10 +1,12 @@
-// Direct local connectors registry: wires iCloud Mail, iCloud Calendar, iCloud Drive,
-// Proton Mail (via local Bridge), and Yahoo Mail into the central ToolProvider registry
+// Registers direct IMAP, SMTP, CalDAV, iCloud Drive and provider-specific integrations
 // and provides connection/verification endpoints for server/routes/connections.ts.
 
 import { DIRECT_APP_IDS, type DirectAppId, type DirectConnectInput } from "../../../shared/types.ts";
 import { registerToolProvider, type ToolSpec } from "../../core/tools.ts";
-import { clearCalDavCaches, isPlainEmail, readyICloudCalendarTools, verifyICloudCalendarAccount } from "./caldav.ts";
+import { clearCalDavCaches, isPlainEmail, readyCalDavCalendarTools, readyICloudCalendarTools, verifyCalDavCalendarAccount, verifyICloudCalendarAccount } from "./caldav.ts";
+import { clearMacCalendarCaches, readyMacCalendarTools } from "./mac-calendar.ts";
+import { serverSettings } from "./server-settings.ts";
+import { calendarServiceForSetup } from "./caldav-discovery.ts";
 import { probeICloudDrive, readyICloudDriveTools } from "./icloud-drive.ts";
 import { isDirectMailApp, readyDirectMailAppTools, validateLoopbackHost, validatePort, verifyDirectMailAccount } from "./mail.ts";
 import {
@@ -21,7 +23,7 @@ import {
 
 export {
   clearAllDirectSecretsAsync,
-  clearCalDavCaches,
+  clearCalDavCaches, clearMacCalendarCaches,
   isDirectApp,
   probeICloudDrive,
   removeAllDirectAccountsAsync,
@@ -37,6 +39,7 @@ export async function connectDirectAccount(
   app: DirectAppId,
   input: DirectConnectInput,
 ): Promise<{ accountId: string }> {
+  if (app === "mac-calendar") throw new Error("Choose and confirm this calendar on the Mac.");
   if (app === "icloud-drive") {
     const saved = await upsertDirectSecretAsync(userId, {
       app,
@@ -47,7 +50,7 @@ export async function connectDirectAccount(
   }
 
   const email = typeof input.email === "string" ? input.email.trim() : "";
-  const password = typeof input.password === "string" ? input.password.trim() : "";
+  const password = typeof input.password === "string" ? input.password : "";
   if (!email || !isPlainEmail(email)) {
     throw new Error("Enter a valid email address for this account.");
   }
@@ -63,7 +66,8 @@ export async function connectDirectAccount(
     id: "verify",
     app,
     email,
-    password,
+    password: password.trim(),
+    ...(app === "imap-mail" || app === "caldav-calendar" ? serverSettings(app, { ...input }) : {}),
     ...(app === "proton-mail"
       ? {
           bridgeCertificate: input.bridgeCertificate,
@@ -81,12 +85,19 @@ export async function connectDirectAccount(
     await verifyDirectMailAccount(app, candidate);
   } else if (app === "icloud-calendar") {
     await verifyICloudCalendarAccount(candidate);
+  } else if (app === "caldav-calendar") {
+    candidate.caldavUrl = await calendarServiceForSetup(candidate);
+    await verifyCalDavCalendarAccount(candidate);
   }
 
   const saved = await upsertDirectSecretAsync(userId, {
     app,
     email: candidate.email,
     password: candidate.password,
+    mailProvider: candidate.mailProvider,
+    calendarProvider: candidate.calendarProvider,
+    calendarUsername: candidate.calendarUsername,
+    caldavUrl: candidate.caldavUrl,
     imapHost: candidate.imapHost,
     bridgeCertificate: candidate.bridgeCertificate,
     imapPort: candidate.imapPort,
@@ -98,6 +109,9 @@ export async function connectDirectAccount(
 }
 
 const DIRECT_TOOL_PROVIDERS = {
+  "imap-mail": (userId) => readyDirectMailAppTools(userId, "imap-mail"),
+  "mac-calendar": (userId) => readyMacCalendarTools(userId),
+  "caldav-calendar": (userId) => readyCalDavCalendarTools(userId),
   "icloud-mail": (userId) => readyDirectMailAppTools(userId, "icloud-mail"),
   "proton-mail": (userId) => readyDirectMailAppTools(userId, "proton-mail"),
   "yahoo-mail": (userId) => readyDirectMailAppTools(userId, "yahoo-mail"),

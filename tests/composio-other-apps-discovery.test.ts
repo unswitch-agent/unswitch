@@ -104,6 +104,17 @@ describe("composio_find_app & lookupComposioApp", () => {
     await syncComposioStatusFromBroker();
   });
 
+  it("keeps direct calendar setup searches local", async () => {
+    for (const query of ["Mac Calendar", "macOS Calendar", "Apple Calendar", "EventKit"]) {
+      const lookup = await lookupComposioApp(LOCAL_USER, query, async () => assert.fail("Unexpected hosted calendar lookup"));
+      assert.equal(lookup.matches[0]?.builtInApp, "mac-calendar");
+    }
+    for (const query of ["CalDAV", "WebDAV", "WebDAV calendar", "Yahoo Calendar", "Fastmail calendar", "Nextcloud calendar"]) {
+      const lookup = await lookupComposioApp(LOCAL_USER, query, async () => assert.fail("Unexpected hosted calendar lookup"));
+      assert.equal(lookup.matches[0]?.builtInApp, "caldav-calendar");
+    }
+  });
+
   it("queries Composio cleanly for unlisted apps (Mercury), returns a setup LinkPart, and keeps otherApps untouched until user saves", async () => {
     const calls: { name: string; args: Record<string, unknown> }[] = [];
     const specs = composioSpecs(LOCAL_USER, [{ name: "COMPOSIO_MANAGE_CONNECTIONS", inputSchema: { type: "object" } }], async (name, args) => {

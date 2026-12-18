@@ -1,3 +1,4 @@
+import { defaultAppReadPolicy } from "../store/seed.ts";
 import { savePermissions, type UserState } from "../store/db.ts";
 import type { AppId, ConnectedAccount, Connection, ConnectionState } from "../../shared/types.ts";
 import { liveAttachmentStorage, sameStorage } from "../../shared/attachment-storage.ts";
@@ -183,7 +184,7 @@ export function withdrawConnection(conn: Connection, reason: "uninstall" | "disc
   reportConnectionHealth(conn, "needs-setup");
   conn.live = false;
   conn.access = reason === "sign-out" && conn.access === "read" ? "read" : "ask";
-  if (reason !== "sign-out") conn.readPolicy = "allow";
+  if (reason !== "sign-out") conn.readPolicy = defaultAppReadPolicy(conn.app);
   conn.standing = [];
   conn.attachmentStorage = undefined;
   conn.accountReadGrants = undefined;

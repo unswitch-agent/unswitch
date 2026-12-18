@@ -8,6 +8,7 @@ import type { BrowserElementRef, BrowserSessionSnapshot } from "../../server/bro
 import { showInvisible } from "../../server/connectors/review-card.ts";
 import { resolveMailLink } from "../../server/connectors/mail-links.ts";
 import type { ApprovalRequest, Review, ToolContext } from "../../server/core/tools.ts";
+import { canRememberBrowserLink } from "../../server/disclosure/precheck.ts";
 import {
   matchConsentPhrase,
   matchDestructivePhrase,
@@ -57,6 +58,11 @@ export function allowedForSession(ctx: ToolContext, snap: BrowserSessionSnapshot
     snap.sessionActions && snap.approvedOrigins.includes(origin);
 }
 
+export function browserLinkSite(url: URL, ctx: ToolContext) {
+  if (ctx.scheduled || !canRememberBrowserLink(url)) return;
+  return { origin: url.origin, permission: "links" } as const;
+}
+
 // Page actions share one eligibility decision for both the initial review and
 // any disclosure card. A saved action grant never authorizes opening a site.
 function approvedPage(ctx: ToolContext, snap: BrowserSessionSnapshot | undefined, origin: string) {
@@ -97,6 +103,9 @@ export function reviewBrowserOpen(
   );
   if (policy.decision === "deny") {
     return { outcome: "refuse", reason: policy.reason };
+  }
+  if (browserSiteGranted(ctx.userId, url.origin, "links") && browserLinkSite(url, ctx)) {
+    return { outcome: "allow", browserLinksGranted: url.origin };
   }
   if (allowedForSession(ctx, activeSnapshot, url.origin)) return { outcome: "allow", browserSessionGranted: true };
   if (browserSiteGranted(ctx.userId, url.origin, "access")) {

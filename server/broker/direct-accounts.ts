@@ -1,4 +1,9 @@
-import { authorizeProviderSend, withCredentialCheck } from "./provider-authority.ts";
+import { authorizeProviderSend, providerAuthority, withCredentialCheck } from "./provider-authority.ts";
+import { directBinding, mailEffect } from "./direct-effect.ts";
+import { assertCalDavUrl, assertCalDavEventUrl } from "../connectors/direct/caldav-url.ts";
+import { MacCalendar } from "./mac-calendar.ts";
+import { macCalendarEffect } from "../connectors/direct/mac-calendar-protocol.ts";
+import { calendarEffect } from "../connectors/direct/calendar-effect.ts";
 import { downloadName, MAX_EMAIL_ATTACHMENT_BYTES } from "../../shared/connector-files.ts";
 import { parseSafeRecipients, smtpReceipt, type Mailbox } from "../../shared/mail-address.ts";
 import { searchMessages, changeMessage, mailPlacement, type MailPlacement, assertReviewedPlacement } from "../connectors/direct/imap-operations.ts";
@@ -6,20 +11,30 @@ import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import type { ConnectedAccount, DirectAppId } from "../../shared/types.ts";
 import { cleanAlias } from "../../shared/format.ts";
-import { assertICloudEventUrl, assertSafeICloudUrl, fetchICloudCalendar, isStrongEventTag } from "./direct-caldav-transport.ts";
+import { connectorWebTargets } from "../../shared/web-policy.ts";
+import { isMicrosoftMail, resolveDirectServers } from "../../shared/direct-servers.ts";
+import { createKeyedLock } from "../core/async-lock.ts";
+import { serverSettings } from "../connectors/direct/server-settings.ts";
+import { googleCalendarUrl } from "../../shared/calendar-providers.ts";
+import { GoogleCalendar, type GoogleCalendarTokens } from "./google-calendar.ts";
+import { MicrosoftMail, type MailTokens } from "./microsoft-mail.ts";
+import { assertCalDavBase, verifyGoogleCalendar, discoverCalDavService, fetchCalDavCalendar, assertICloudEventUrl, assertSafeICloudUrl, fetchICloudCalendar, isStrongEventTag } from "./direct-caldav-transport.ts";
 import {
   buildSafeRfc822,
   downloadMailPart,
   readMailBody,
   buildSmtpTransportOptions,
   type DirectMailAppId,
+  type MailTransportAccount,
+  isDirectMailApp,
+  normalizeImapError,
   validateMailHeaderValue,
   validateMessageId,
 } from "./direct-mail-transport.ts";
 import type { DirectAccountSecret } from "../connectors/direct/store.ts";
 import { EncryptedVaultStore } from "../store/credentials.ts";
 import { MAX_STANDARD_BODY_BYTES } from "../security/http-gateway.ts";
-import { mailConnection, mailReader } from "../egress/mail.ts";
+import { mailConnection, mailReader, verifyMailSubmission } from "../egress/mail.ts";
 import nodemailer, { type Transporter } from "nodemailer";
 import type SMTPTransport from "nodemailer/lib/smtp-transport/index.js";
 
@@ -102,28 +117,47 @@ export function hasExplicitVerifyCredentials(value: unknown): value is { email: 
     typeof candidate.password === "string" && candidate.password.length > 0;
 }
 
+type StoredAccount = DirectAccountSecret & { microsoft?: MailTokens; google?: GoogleCalendarTokens; macCalendarId?: string };
+
 export class DirectAccounts {
-  constructor(private readonly vault: EncryptedVaultStore, private readonly dataDir: string, private readonly fetchCalendar: typeof fetch) {}
+  readonly microsoft: MicrosoftMail;
+  readonly googleCalendar: GoogleCalendar;
+  readonly macCalendar = new MacCalendar();
+  private readonly withRefreshLock = createKeyedLock();
 
-  clear() { return this.vault.eraseCredentials([], [DIRECT_VAULT_KEY]); }
-
-  private directReadAll(): DirectAccountSecret[] {
-    const raw = this.vault.readBlob<unknown>(DIRECT_VAULT_KEY);
-    return Array.isArray(raw) ? (raw as DirectAccountSecret[]) : [];
+  constructor(private readonly vault: EncryptedVaultStore, private readonly dataDir: string, private readonly fetchCalendar: typeof fetch,
+    private readonly fixtureFetch?: typeof fetch) {
+    this.microsoft = new MicrosoftMail(dataDir, fixtureFetch);
+    this.googleCalendar = new GoogleCalendar(dataDir, fixtureFetch);
   }
 
-  private directWriteAll(list: DirectAccountSecret[]): void {
+  cancelEnrollments() {
+    this.microsoft.cancel();
+    this.googleCalendar.cancel();
+    this.macCalendar.cancel();
+  }
+
+  clear() { this.cancelEnrollments(); return this.vault.eraseCredentials([], [DIRECT_VAULT_KEY]); }
+
+  private directReadAll(): StoredAccount[] {
+    const raw = this.vault.readBlob<unknown>(DIRECT_VAULT_KEY);
+    return Array.isArray(raw) ? (raw as StoredAccount[]) : [];
+  }
+
+  private directWriteAll(list: StoredAccount[]): void {
     this.vault.writeBlob(DIRECT_VAULT_KEY, list);
   }
 
-  private directToPublic(s: DirectAccountSecret): ConnectedAccount & { app: DirectAppId; email?: string; folderPath?: string } {
-    const label = s.email || (s.folderPath ? path.basename(s.folderPath) : s.id);
+  private directToPublic(s: DirectAccountSecret): ConnectedAccount & { app: DirectAppId; email?: string; folderPath?: string; caldavUrl?: string; calendarProvider?: DirectAccountSecret["calendarProvider"]; macCalendar?: DirectAccountSecret["macCalendar"] } {
+    const label = s.macCalendar ? s.macCalendar.title + " (" + s.macCalendar.source + ")" : s.email || (s.folderPath ? path.basename(s.folderPath) : s.id);
     return {
       id: s.id,
       app: s.app,
       label,
       ...(s.alias ? { alias: s.alias } : {}),
       ...(s.email ? { email: s.email } : {}),
+      ...(s.macCalendar ? { macCalendar: s.macCalendar } : {}),
+      ...(s.app === "caldav-calendar" && !s.macCalendar ? { caldavUrl: s.caldavUrl, calendarProvider: s.calendarProvider } : {}),
       ...(s.folderPath ? { folderPath: s.folderPath } : {}),
       status: "active",
       connectedAt: s.connectedAt,
@@ -135,11 +169,67 @@ export class DirectAccounts {
     return (app ? all.filter((s) => s.app === app) : all).map((s) => this.directToPublic(s));
   }
 
+  directWebTargets() {
+    return this.directReadAll().flatMap(s => {
+      const hosts = s.app === "imap-mail" ? [s.imapHost, s.smtpHost] :
+        s.app === "caldav-calendar" && s.caldavUrl ? [new URL(s.caldavUrl).hostname] : [];
+      if (s.app === "imap-mail") {
+        if (s.mailProvider === "gmail") hosts.push(...connectorWebTargets.gmail);
+        if (isMicrosoftMail(s.mailProvider)) hosts.push(...connectorWebTargets.outlook);
+      }
+      if (s.app === "caldav-calendar" && s.calendarProvider === "google") hosts.push(...connectorWebTargets["google-calendar"]);
+      if (s.app === "mac-calendar" && s.macCalendar) {
+        hosts.push(...connectorWebTargets["google-calendar"], ...connectorWebTargets["icloud-calendar"],
+          ...connectorWebTargets.outlook.filter(host => !host.includes("/") || /calendar|events|schedule|meeting/i.test(host)));
+      }
+      return hosts.flatMap(target => target ? [{ app: s.app, name: s.app, target }] : []);
+    });
+  }
+
+  private saveServer(app: "imap-mail" | "caldav-calendar" | "mac-calendar", fields: Omit<StoredAccount, "app" | "id" | "connectedAt">) {
+    const list = this.directReadAll();
+    const existing = list.find(s => s.app === app && (fields.macCalendarId
+      ? s.macCalendarId === fields.macCalendarId : !!fields.email && s.email === fields.email));
+    const next = {
+      ...fields, app, id: existing?.id ?? `dir_${randomBytes(6).toString("hex")}`,
+      alias: fields.alias ?? existing?.alias,
+      connectedAt: Math.max(Date.now(), (existing?.connectedAt ?? 0) + 1),
+    };
+    this.directWriteAll(existing ? list.map(s => s === existing ? next : s) : [...list, next]);
+    return this.directToPublic(next);
+  }
+
+  beginGoogleCalendar(params: Record<string, unknown>, emit: (event: unknown) => void, signal: AbortSignal) {
+    return this.googleCalendar.begin(params, emit, signal,
+      (email, token, deadline) => verifyGoogleCalendar(email, token, deadline, this.dataDir, this.fixtureFetch));
+  }
+
+  finishGoogleCalendar(id: unknown, protect: () => void) {
+    const enrolled = this.googleCalendar.take(id);
+    const caldavUrl = googleCalendarUrl(enrolled.email);
+    protect();
+    return this.saveServer("caldav-calendar", { ...enrolled, calendarProvider: "google", caldavUrl });
+  }
+
+  finishMacCalendar(token: unknown, alias: unknown, protect: () => void) {
+    const enrolled = this.macCalendar.take(token);
+    protect();
+    return this.saveServer("mac-calendar", { ...enrolled, alias: cleanAlias(alias) });
+  }
+
+  finishMicrosoft(id: unknown, protect: () => void) {
+    const enrolled = this.microsoft.take(id);
+    protect();
+    return this.saveServer("imap-mail", { ...enrolled, ...resolveDirectServers(enrolled) });
+  }
+
   directUpsertAccount(params: Record<string, unknown>) {
     const app = String(params.app) as DirectAppId;
+    if (app === "mac-calendar") throw new Error("Confirm this calendar on the Mac.");
     const email = typeof params.email === "string" ? params.email.trim().toLowerCase() : undefined;
     const folderPath = typeof params.folderPath === "string" ? params.folderPath.trim() : undefined;
     const alias = cleanAlias(typeof params.alias === "string" ? params.alias : undefined);
+    if (app === "imap-mail" || app === "caldav-calendar") return this.saveServer(app, { ...serverSettings(app, params), alias });
     const list = this.directReadAll();
     const existing = list.find(
       (s) => s.app === app && ((email && s.email?.toLowerCase() === email) || (folderPath && s.folderPath === folderPath)),
@@ -168,10 +258,14 @@ export class DirectAccounts {
   directRemoveAccount(app: DirectAppId, accountId: string): boolean {
     const existing = this.directReadAll().find(s => s.id === accountId);
     if (existing && existing.app !== app) return false;
+    if (app === "imap-mail") this.microsoft.cancel();
+    if (app === "caldav-calendar") this.googleCalendar.cancel();
     return this.vault.eraseDirectAccounts([accountId]);
   }
 
   directRemoveAllAccounts(app: DirectAppId): number {
+    if (app === "imap-mail") this.microsoft.cancel();
+    if (app === "caldav-calendar") this.googleCalendar.cancel();
     const ids = this.directReadAll().filter(s => s.app === app).map(s => s.id);
     this.vault.eraseDirectAccounts(ids);
     return ids.length;
@@ -189,6 +283,7 @@ export class DirectAccounts {
 
   async directVerifyMail(params: Record<string, unknown>, signal?: AbortSignal) {
     const app = String(params.app) as DirectMailAppId;
+    if (app === "imap-mail") return this.verifyTransport({ ...serverSettings(app, params), id: "verify", app, connectedAt: Date.now() }, signal);
     const secret: DirectAccountSecret = {
       id: "verify",
       app,
@@ -201,9 +296,15 @@ export class DirectAccounts {
       smtpPort: typeof params.smtpPort === "number" ? params.smtpPort : undefined,
       connectedAt: Date.now(),
     };
+    return this.verifyTransport(secret, signal);
+  }
+
+  async verifyTransport(secret: MailTransportAccount, signal?: AbortSignal) {
+    const app = secret.app;
+    if (!isDirectMailApp(app)) throw new Error("Unsupported mail app.");
     await authorizeProviderSend();
     try {
-      const client = await mailReader(this.dataDir, app, secret, signal);
+      const client = await mailReader(this.dataDir, app, secret, "read", signal);
       try {
         await authorizeProviderSend();
         await client.connect();
@@ -211,20 +312,68 @@ export class DirectAccounts {
       } finally {
         await client.logout().catch(() => client.close());
       }
+      if (app === "imap-mail") await verifyMailSubmission(this.dataDir, app, secret, signal);
       return { ok: true };
     } catch (err) {
+      if (app === "imap-mail") throw normalizeImapError(err, true);
       if (app === "proton-mail") throw normalizeProtonBridgeError(err);
       throw err;
     }
   }
 
-  withAccount<T>(app: DirectAppId, params: Record<string, unknown>, work: () => T): T {
+  async withAccount<T>(app: DirectAppId, params: Record<string, unknown>,
+    ctx: { preparedId?: string; authority?: string }, work: () => Promise<T>): Promise<T> {
     const check = () => {
       const account = this.directReadAll().find(a => a.app === app && a.id === params.accountId);
+      if (app === "mac-calendar" && (!account || account.connectedAt !== params.connectedAt)) {
+        throw new Error("The Mac calendar connection changed. Select the calendar again.");
+      }
+      if (app === "caldav-calendar" && (!account || account.connectedAt !== params.connectedAt)) {
+        throw new Error("The CalDAV connection changed. Select the account again.");
+      }
       if (!account) throw new Error(app === "icloud-calendar" ? "iCloud Calendar credentials were not found." : "Direct mail account credentials were not found.");
       if (account.connectedAt !== params.connectedAt) throw new Error(app === "icloud-calendar" ? "The iCloud Calendar connection changed. Select the account again." : "The mail connection changed. Select the account again.");
+      if (app === "mac-calendar") {
+        if (!account.macCalendar || !account.macCalendarId) throw new Error("Reconnect the Mac calendar.");
+        return undefined;
+      }
+      if (params.mac !== undefined || !account.email || (!account.password && !account.microsoft && !account.google)) throw new Error("Account credentials were not found.");
+      return account.email;
     };
-    return withCredentialCheck(check, work);
+    const owner = check();
+    const mail = isDirectMailApp(app);
+    const effect = mail ? mailEffect(params.op, params.args ?? {}) : owner === undefined ? macCalendarEffect(params) : calendarEffect(params, owner);
+    const method = mail ? "direct.mailOp" : app === "mac-calendar" ? "direct.macCalendarOp" : "direct.caldavOp";
+    if (!ctx.preparedId || !providerAuthority() || ctx.authority !== directBinding(method, params, effect)(ctx.preparedId)) {
+      throw new Error("This account operation requires a matching direct connector authorization.");
+    }
+    // Check before even refreshing a token. The same callback and enrollment
+    // remain in force for discovery, authentication and every pending send.
+    return withCredentialCheck(check, async () => {
+      await authorizeProviderSend();
+      return work();
+    });
+  }
+
+  // Only the API access token crosses into mail transports. Re-read after renewals so
+  // a concurrent disconnect, account replacement or alias edit cannot be overwritten.
+  private async transportAccount(stored: StoredAccount, signal?: AbortSignal): Promise<MailTransportAccount> {
+    if (!stored.microsoft) return stored;
+    return this.withRefreshLock(stored.id, async () => {
+      const current = () => this.directReadAll().find(s => s.app === "imap-mail" && s.id === stored.id && s.connectedAt === stored.connectedAt);
+      const row = current();
+      if (!row?.microsoft || !isMicrosoftMail(row.mailProvider)) throw new Error("The mail connection changed. Select the account again.");
+      const { microsoft, ...settings } = row;
+      if (microsoft.expiresAt > Date.now() + 60_000) return { ...settings, accessToken: microsoft.accessToken };
+      const renewed = await this.microsoft.refresh(row.mailProvider, microsoft, signal);
+      signal?.throwIfAborted();
+      const accounts = this.directReadAll();
+      const latest = accounts.find(s => s.app === "imap-mail" && s.id === stored.id && s.connectedAt === stored.connectedAt);
+      if (latest?.microsoft?.refreshToken !== microsoft.refreshToken) throw new Error("The mail connection changed. Select the account again.");
+      latest.microsoft = renewed;
+      this.directWriteAll(accounts);
+      return { ...settings, accessToken: renewed.accessToken };
+    });
   }
 
   async directMailOp(params: Record<string, unknown>, signal?: AbortSignal) {
@@ -232,9 +381,10 @@ export class DirectAccounts {
     const accountId = String(params.accountId ?? "");
     const op = String(params.op ?? "");
     const args = (params.args as Record<string, unknown>) ?? {};
-    const acct = this.directReadAll().find((s) => s.app === app && s.id === accountId);
-    if (acct && acct.connectedAt !== params.connectedAt) throw new Error("The mail connection changed. Select the account again.");
-    if (!acct?.email || !acct.password) throw new Error("Direct mail account credentials were not found.");
+    const stored = this.directReadAll().find((s) => s.app === app && s.id === accountId);
+    if (stored && stored.connectedAt !== params.connectedAt) throw new Error("The mail connection changed. Select the account again.");
+    const acct = stored && await this.transportAccount(stored, signal);
+    if (!acct?.email || (!acct.password && !acct.accessToken)) throw new Error("Direct mail account credentials were not found.");
 
     if (args.body !== undefined && args.body !== null && typeof args.body !== "string") {
       throw new Error("Mail body must be text.");
@@ -252,7 +402,7 @@ export class DirectAccounts {
       const options = buildSmtpTransportOptions(app, acct);
       await authorizeProviderSend();
       try {
-        const connection = await mailConnection(this.dataDir, app, options.host, options.port, signal, "POST");
+        const connection = await mailConnection(this.dataDir, app, options.host, options.port, signal, { protocol: "smtp" }, acct);
         const transport = nodemailer.createTransport({ ...options, connection });
         try {
           return await submitMail(transport, { from, to: toList, cc: ccList, bcc: bccList, subject, text: bodyText,
@@ -263,6 +413,7 @@ export class DirectAccounts {
           connection.destroy();
         }
       } catch (err) {
+        if (app === "imap-mail") throw normalizeImapError(err);
         if (app === "proton-mail") throw normalizeProtonBridgeError(err);
         throw err;
       }
@@ -270,7 +421,7 @@ export class DirectAccounts {
 
     await authorizeProviderSend();
     try {
-    const client = await mailReader(this.dataDir, app, acct, signal);
+    const client = await mailReader(this.dataDir, app, acct, op, signal);
     try {
       await authorizeProviderSend();
       await client.connect();
@@ -320,33 +471,70 @@ export class DirectAccounts {
       await client.logout().catch(() => client.close());
     }
     } catch (err) {
+      if (app === "imap-mail") throw normalizeImapError(err);
       if (app === "proton-mail") throw normalizeProtonBridgeError(err);
       throw err;
     }
   }
 
+  private async googleAccessToken(account: StoredAccount, signal?: AbortSignal) {
+    return this.withRefreshLock(account.id, async () => {
+      const same = (item: StoredAccount) => item.app === "caldav-calendar" && item.id === account.id &&
+        item.connectedAt === account.connectedAt && item.calendarProvider === "google" && item.caldavUrl === account.caldavUrl;
+      const tokens = this.directReadAll().find(same)?.google;
+      const changed = () => new Error("The Google calendar changed. Select the account again.");
+      if (!tokens) throw changed();
+      if (tokens.expiresAt > Date.now() + 60_000) return tokens.accessToken;
+      const renewed = await this.googleCalendar.refresh(tokens, signal);
+      signal?.throwIfAborted();
+      const accounts = this.directReadAll();
+      const latest = accounts.find(same);
+      if (latest?.google?.refreshToken !== tokens.refreshToken) throw changed();
+      latest.google = renewed;
+      this.directWriteAll(accounts);
+      return renewed.accessToken;
+    });
+  }
+
+  discoverCalDav(url: string, signal: AbortSignal) {
+    return discoverCalDavService(url, this.dataDir, this.fixtureFetch, signal);
+  }
+
+  async directMacCalendarOp(params: Record<string, unknown>, signal: AbortSignal) {
+    const account = this.directReadAll().find(s => s.app === "mac-calendar" && s.id === params.accountId);
+    if (!account?.macCalendarId || account.connectedAt !== params.connectedAt) throw new Error("The Mac calendar connection changed.");
+    return this.macCalendar.execute(account.macCalendarId, params, signal);
+  }
+
   async directCaldavOp(params: Record<string, unknown>, signal?: AbortSignal) {
     if (typeof params.body === "string" && Buffer.byteLength(params.body) > MAX_STANDARD_BODY_BYTES) throw new Error("Calendar body exceeds 2 MiB.");
-    let email = "";
-    let password = "";
+    const app = params.app ?? "icloud-calendar";
+    if (app !== "caldav-calendar" && app !== "icloud-calendar") throw new Error("Unsupported calendar app.");
+    let credentials: { email: string; password: string } | undefined;
+    let google: StoredAccount | undefined;
     if (params.verifyCredentials !== undefined) {
       if (params.method !== "PROPFIND") throw new Error("Verification only supports a calendar discovery request.");
       if (!hasExplicitVerifyCredentials(params.verifyCredentials)) {
-        throw new Error("Provide both email and password to verify iCloud Calendar.");
+        throw new Error("Provide both email and password to verify the calendar.");
       }
-      email = params.verifyCredentials.email;
-      password = params.verifyCredentials.password;
+      credentials = params.verifyCredentials;
     } else {
       const accountId = String(params.accountId ?? "");
-      const acct = this.directReadAll().find((s) => s.app === "icloud-calendar" && s.id === accountId);
+      const acct = this.directReadAll().find((s) => s.app === app && s.id === accountId);
       if (acct && (typeof params.connectedAt !== "number" || acct.connectedAt !== params.connectedAt)) {
-        throw new Error("The iCloud Calendar connection changed. Select the account again.");
+        throw new Error("The calendar connection changed. Select the account again.");
       }
-      if (!acct?.email || !acct.password) throw new Error("iCloud Calendar credentials were not found.");
-      email = acct.email;
-      password = acct.password;
+      if (app === "caldav-calendar" && acct?.calendarProvider === "google" && acct.email &&
+          acct.google && acct.caldavUrl === googleCalendarUrl(acct.email)) {
+        google = acct;
+      } else if (hasExplicitVerifyCredentials(acct)) credentials = acct;
+      else throw new Error("Calendar credentials were not found.");
     }
-    const url = assertSafeICloudUrl(String(params.url ?? "https://caldav.icloud.com/"));
+    // A runtime request cannot replace the enrolled provider, username or server.
+    const profile = app === "caldav-calendar" && credentials ? serverSettings(app, { ...credentials }, params.verifyCredentials === undefined) : undefined;
+    if (profile && !("caldavUrl" in profile)) throw new Error("Missing calendar address.");
+    const base = profile ? assertCalDavBase(profile.caldavUrl) : google?.caldavUrl;
+    const url = base ? String(params.url ?? base) : assertSafeICloudUrl(String(params.url ?? "https://caldav.icloud.com/"));
     const method = String(params.method ?? "PROPFIND").toUpperCase();
     if (!CALDAV_ALLOWED_METHODS.has(method)) {
       throw new Error(`Broker refused disallowed CalDAV method: ${method}`);
@@ -362,18 +550,28 @@ export class DirectAccounts {
       }
     }
     if (method === "DELETE") {
-      assertICloudEventUrl(url);
+      if (profile?.calendarProvider === "outlook") throw new Error("DavMail cannot verify the version for deletion. Delete the event in Outlook.");
+      if (!base) assertICloudEventUrl(url);
       if (!isStrongEventTag(headers["if-match"])) throw new Error("Calendar deletion requires the reviewed event version.");
     } else if (method === "PUT") {
-      assertICloudEventUrl(url);
+      if (!base) assertICloudEventUrl(url);
       const createOnly = headers["if-none-match"] === "*";
+      if (google && createOnly) throw new Error("Google CalDAV does not support safe event creation. Create the event in Google Calendar.");
       if (!createOnly && !isStrongEventTag(headers["if-match"])) {
         throw new Error("Calendar updates require the reviewed event version or create-only precondition.");
       }
     }
-    headers["authorization"] = `Basic ${Buffer.from(`${email}:${password}`, "utf8").toString("base64")}`;
+    if (google) {
+      if (method === "PROPFIND" || method === "REPORT") assertCalDavUrl(base, url);
+      else assertCalDavEventUrl(base, url);
+      headers["authorization"] = "Bearer " + await this.googleAccessToken(google, signal);
+    } else if (credentials) {
+      const login = profile?.calendarUsername ?? credentials.email;
+      headers["authorization"] = "Basic " + Buffer.from(login + ":" + credentials.password).toString("base64");
+    } else throw new Error("Calendar credentials were not found.");
     headers["user-agent"] = "Unswitch/1.0";
     const body = typeof params.body === "string" ? params.body : undefined;
+    if (base) return fetchCalDavCalendar(base, url, method, headers, body, this.fixtureFetch, signal, this.dataDir);
     return fetchICloudCalendar(url, method, headers, body, this.fetchCalendar, signal);
   }
 }

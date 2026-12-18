@@ -770,6 +770,36 @@ export function wrapDesktopInputCommand(
   return { command: SANDBOX_EXEC, args: ["-p", profile, binary, ...args], env, engine: "macos-seatbelt", profile };
 }
 
+/** The verified EventKit helper uses the local calendar service, TCC and a
+ * native confirmation alert. No network, file writes, keychain or other executables. */
+export function buildCalendarMacProfile(binary: string, dataDir = DATA_DIR): string {
+  const executable = realTarget(binary);
+  return [
+    ...macosAllowDefaultBase({ allowedPreferenceDomains: [".GlobalPreferences", "com.apple.AppKit", "com.apple.HIToolbox"] }),
+    '(allow mach-lookup (global-name "com.apple.tccd") (global-name "com.apple.tccd.system") (global-name "com.apple.windowserver") (global-name "com.apple.windowserver.active") (global-name "com.apple.coreservices.launchservicesd"))',
+    ...executableReadRules(executable),
+    ...macosAncestorMetadataLines([executable], { canonicalize: canonicalParent }),
+    "(deny process-exec*)",
+    `(allow process-exec* file-read* file-map-executable (literal ${quoteSeatbelt(executable)}))`,
+    // AppKit resolves the executable's directory as the main bundle when preparing NSAlert.
+    `(allow file-read* file-read-data (literal ${quoteSeatbelt(path.dirname(executable))}) (literal "/private/var/db/eligibilityd/eligibility.plist"))`,
+    ...OFFLINE_NETWORK,
+    ...writeAllowlistLines([]),
+    ...macosKeychainDenyLines(),
+    ...secretFileSeatbeltRules(),
+    ...macosVaultDenyLines(dataDir, "file-read* file-read-data file-map-executable file-write*"),
+  ].join("\n");
+}
+
+export function wrapCalendarCommand(binary: string): WrappedSpawn {
+  if (detectProcessSandboxEngine() !== "macos-seatbelt") return withoutEngine("calendar", "The Mac calendar helper");
+  const profile = buildCalendarMacProfile(binary);
+  return {
+    command: SANDBOX_EXEC, args: ["-p", profile, binary], env: { PATH: "/usr/bin:/bin", LANG: "en_US.UTF-8" },
+    engine: "macos-seatbelt", profile,
+  };
+}
+
 export interface ObserverFeatureAccess {
   screen: boolean;
   typing: boolean;
@@ -895,6 +925,7 @@ export function buildRuntimeMacProfile(opts: RuntimeSandboxOptions = {}): string
     // Deny all other process execution (workers, helpers, git, curl, claude, and guests run outside via Vault Broker).
     "(deny process-exec*)",
     `(allow process-exec ${allowedRuntimeExecs})`,
+    '(deny mach-lookup (global-name "com.apple.calaccessd.xpc") (global-name "com.apple.CalendarAgent"))',
     ...executableReadRules(process.execPath),
     ...(personalDenied.length ? [`(deny file-read* file-write* ${regexes(personalDenied)})`] : []),
     ...(writable.length ? [`(allow file-read* file-read-data ${subpaths(writable)})`] : []),
@@ -1515,5 +1546,5 @@ export function wrapBrowserBuildCommand(
   return withoutEngine("browser-build", "The Hosted Browser image installer");
 }
 
-export const ALL_MAC_PROFILES = ["signal", "guest", "runtime", "files", "egress", "claude", "desktop", "desktop-input", "ml", "browser-build"] as const;
+export const ALL_MAC_PROFILES = ["signal", "guest", "runtime", "files", "egress", "claude", "desktop", "desktop-input", "calendar", "ml", "browser-build"] as const;
 export type MacProfileName = (typeof ALL_MAC_PROFILES)[number];

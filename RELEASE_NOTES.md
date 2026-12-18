@@ -1,5 +1,14 @@
 # Release Notes
 
+## v0.1.9
+
+- **Direct email.** Connect multiple mailboxes in **Connections → IMAP / SMTP**. Give each one a label, then choose which account to search, organize or send from. Gmail uses a Google app password. Direct Microsoft sign-in requires a build configured for it.
+- **Calendars.** Add a CalDAV server using a provider preset or discover it by hostname. Direct Google Calendar sign-in depends on the build, and Outlook requires a DavMail gateway. See [setup and provider limits](docs/connecting-apps.md#direct-mail-and-calendars).
+- **Mac Calendar.** On supported Macs running macOS 14 or later, select calendars you already use in Apple Calendar. Confirm each calendar on the Mac. You can view events and create, edit or delete individual personal events.
+- **Permissions.** The new connections ask for read access once per chat by default. The broker checks direct mail and CalDAV requests against the approved account and action, including recipients, attachments and event versions. Web Policies distinguish lookups from changes such as marking a message as read.
+- **Hosted Browser.** Save permission to open private links for one specific site across supervised chats. Typing and uploads have separate permissions. Detected secrets still require review.
+- **Today.** Include selected calendars in your briefing and choose a writable IMAP / SMTP mailbox for goals that send email.
+
 ## v0.1.8
 
 Hosted Browser setup now works when the installation path contains spaces, including the default macOS `Application Support` folder. If setup failed while extracting `/usr/bin/sandboxd`, update Unswitch and select **Retry setup** in Hosted Browser.

@@ -9,7 +9,7 @@ import { duplexPair } from "node:stream";
 import { describe, it } from "node:test";
 import { Hono } from "hono";
 import { browserRequestText, REQUEST_KEY_HEADER } from "../shared/brand.ts";
-import { BrokerClient } from "../server/broker/client.ts";
+import { BrokerClient, withProviderDispatch } from "../server/broker/client.ts";
 import type { BrokerFrame } from "../server/broker/protocol.ts";
 import { garminPlugin } from "../plugins/garmin/server.ts";
 import { ouraPlugin } from "../plugins/oura/server.ts";
@@ -856,23 +856,26 @@ describe("Harness 2B: Broker RPC, downloads, LLM allowlist, Composio, CalDAV, we
       password: "app-specific-password",
     });
 
-    // Foreign HTTPS host rejected.
-    await assert.rejects(
-      () => harness.client.call("direct.caldavOp", {
+    const calendarCall = (effect: "read" | "write", params: Record<string, unknown>) =>
+      withProviderDispatch(() => {}, undefined, () => harness.client.call("direct.caldavOp", {
         accountId: acct.id,
         connectedAt: acct.connectedAt,
+        ...params,
+      }), () => effect);
+
+    // Foreign HTTPS host rejected.
+    await assert.rejects(
+      calendarCall("read", {
         url: "https://attacker.example/calendars/",
         method: "PROPFIND",
       }),
-      /iCloud/i,
+      /iCloud Calendar refused unexpected host/i,
     );
 
     // Disallowed CalDAV methods rejected.
     for (const method of ["MKCALENDAR", "MOVE", "PROPPATCH"]) {
       await assert.rejects(
-        () => harness.client.call("direct.caldavOp", {
-          accountId: acct.id,
-          connectedAt: acct.connectedAt,
+        calendarCall("write", {
           url: "https://caldav.icloud.com/123/calendars/",
           method,
         }),
@@ -881,9 +884,7 @@ describe("Harness 2B: Broker RPC, downloads, LLM allowlist, Composio, CalDAV, we
     }
 
     // Forbidden Authorization / Destination caller headers stripped; broker injects Basic auth from vault.
-    await harness.client.call("direct.caldavOp", {
-      accountId: acct.id,
-      connectedAt: acct.connectedAt,
+    await calendarCall("read", {
       url: "https://caldav.icloud.com/123/calendars/",
       method: "PROPFIND",
       headers: {

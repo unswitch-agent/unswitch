@@ -4,7 +4,7 @@ import { rejectReplacement } from "./helpers/storage-failure.ts";
 // End-to-end verification of Disconnect, Uninstall, Account Removal, Sign-out, and Reconnect
 // across every connector category:
 // 1. All Composio-backed apps (even while signed in to Composio, across syncs and restarts)
-// 2. All 5 Direct apps (iCloud Mail, iCloud Calendar, iCloud Drive, Proton Mail, Yahoo Mail)
+// 2. All direct mail, calendar and drive connections
 // 3. Built-in connectors (web_search, web_fetch remain always-available 409)
 // 4. Other Composio apps, Custom MCP servers, and health plugins (Garmin & Oura)
 
@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, beforeEach, describe, it } from "node:test";
 import { Hono } from "hono";
-import type { AppId, DirectAppId } from "../shared/types.ts";
+import { DIRECT_APP_IDS, type AppId } from "../shared/types/connections.ts";
 import { _setBrokerClientForTest } from "../server/broker/client.ts";
 import { judge, setOtherApp } from "../server/connectors/access.ts";
 import { applyConnectionStates, clearConnections } from "../server/connectors/composio/status.ts";
@@ -30,6 +30,7 @@ import { registerBuiltInPlugins } from "../plugins/index.ts";
 import { garminPlugin } from "../plugins/garmin/server.ts";
 import { ouraPlugin } from "../plugins/oura/server.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
+import { mockMacCalendarEnrollment } from "./helpers/mac-calendar.ts";
 
 const COMPOSIO_APPS: { app: AppId; toolkit: string; readSlug: string; writeSlug: string }[] = [
   { app: "gmail", toolkit: "gmail", readSlug: "GMAIL_FETCH_EMAILS", writeSlug: "GMAIL_SEND_EMAIL" },
@@ -46,8 +47,6 @@ const COMPOSIO_APPS: { app: AppId; toolkit: string; readSlug: string; writeSlug:
   { app: "microsoft-teams", toolkit: "microsoft_teams", readSlug: "MICROSOFT_TEAMS_CHATS_GET_ALL_CHATS", writeSlug: "MICROSOFT_TEAMS_TEAMS_POST_CHAT_MESSAGE" },
   { app: "zoom", toolkit: "zoom", readSlug: "ZOOM_LIST_MEETINGS", writeSlug: "ZOOM_CREATE_A_MEETING" },
 ];
-
-const DIRECT_APPS: DirectAppId[] = ["icloud-mail", "icloud-calendar", "icloud-drive", "proton-mail", "yahoo-mail"];
 
 const brokerDir = mkdtempSync(join(tmpdir(), "unswitch-disconnect-broker-"));
 const icloudDir = join(brokerDir, "CloudDocs");
@@ -293,13 +292,18 @@ describe("Disconnect, uninstall, and account removal across all connectors", () 
     }
   });
 
-  it("disconnects, removes individual accounts, and uninstalls all 5 Direct apps cleanly in the Vault Broker", async () => {
-    for (const directApp of DIRECT_APPS) {
+  it("disconnects, removes individual accounts, and uninstalls all direct apps cleanly in the Vault Broker", async t => {
+    const enrollCalendar = mockMacCalendarEnrollment(t, broker.client);
+    for (const directApp of DIRECT_APP_IDS) {
+      const server = directApp === "imap-mail" ? { imapHost: "imap.example.test", smtpHost: "smtp.example.test" }
+        : directApp === "caldav-calendar" ? { caldavUrl: "https://calendar.example.test/" } : {};
+      const defaultPolicy = directApp === "imap-mail" || directApp === "caldav-calendar" || directApp === "mac-calendar" ? "chat" : "allow";
       const first =
-        directApp === "icloud-drive"
+        directApp === "mac-calendar" ? await enrollCalendar("Work") : directApp === "icloud-drive"
           ? await upsertDirectSecretAsync(LOCAL_USER, { app: directApp, folderPath: icloudDir, alias: "Primary" })
           : await upsertDirectSecretAsync(LOCAL_USER, {
               app: directApp,
+              ...server,
               email: `one@${directApp}.example`,
               password: "app-password-1",
               alias: "Work",
@@ -307,12 +311,14 @@ describe("Disconnect, uninstall, and account removal across all connectors", () 
 
       const conn = user(LOCAL_USER).connections.find((c) => c.app === directApp)!;
       assert.equal(conn.state, "ready", `${directApp} should be ready after enrollment`);
+      assert.equal(conn.readPolicy ?? "allow", defaultPolicy);
       assert.equal(listDirectSecrets(directApp).length, 1);
 
       // Multi-account single removal test for mail/calendar apps.
       if (directApp !== "icloud-drive") {
-        const second = await upsertDirectSecretAsync(LOCAL_USER, {
+        const second = directApp === "mac-calendar" ? await enrollCalendar("Personal") : await upsertDirectSecretAsync(LOCAL_USER, {
           app: directApp,
+          ...server,
           email: `two@${directApp}.example`,
           password: "app-password-2",
           alias: "Personal",
@@ -342,7 +348,7 @@ describe("Disconnect, uninstall, and account removal across all connectors", () 
       assert.equal(body.state, "needs-setup");
       assert.equal(body.accounts, undefined);
       assert.equal(body.access, "ask");
-      assert.equal(body.readPolicy, "allow");
+      assert.equal(body.readPolicy, defaultPolicy);
       assert.equal(body.disclosurePolicy, undefined);
       assert.deepEqual(body.standing, []);
       assert.ok((body.readPolicyRevision ?? 0) > revBefore);
@@ -353,18 +359,30 @@ describe("Disconnect, uninstall, and account removal across all connectors", () 
       // Re-enroll and test Uninstall connector too.
       if (directApp === "icloud-drive") {
         await upsertDirectSecretAsync(LOCAL_USER, { app: directApp, folderPath: icloudDir });
+      } else if (directApp === "mac-calendar") {
+        await enrollCalendar("Work");
       } else {
-        await upsertDirectSecretAsync(LOCAL_USER, { app: directApp, email: `three@${directApp}.example`, password: "pw3" });
+        await upsertDirectSecretAsync(LOCAL_USER, { app: directApp, email: `three@${directApp}.example`, password: "pw3", ...server });
       }
-      conn.readPolicy = "chat";
+      conn.readPolicy = "each";
       const uninstRes = await app.request(`/api/connections/${directApp}/installation`, { method: "DELETE" });
       assert.equal(uninstRes.status, 200);
       const uninst = (await uninstRes.json()) as typeof conn;
       assert.equal(uninst.uninstalled, true);
       assert.equal(uninst.webProtectionInstalled, false);
-      assert.equal(uninst.readPolicy, "allow");
+      assert.equal(uninst.readPolicy, defaultPolicy);
       assert.equal(listDirectSecrets(directApp).length, 0);
     }
+
+    // An uninstalled connector must still ask before reading when enrolled after a restart.
+    flush();
+    const restored = JSON.parse(execFileSync(process.execPath, [
+      "--import", "tsx", "--input-type=module", "-e",
+      'import { user } from "./server/store/db.ts";' +
+        'process.stdout.write(JSON.stringify(user().connections.filter(c => c.uninstalled && c.connector === "direct").map(c => [c.app, c.readPolicy])));',
+    ], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: DATA_DIR, UNSWITCH_DATA_DIR: DATA_DIR } }));
+    const policies = new Map<string, string>(restored);
+    for (const id of ["mac-calendar", "caldav-calendar", "imap-mail"]) assert.equal(policies.get(id), "chat", id);
   });
 
   it("removes Other Composio Apps, Custom MCP servers, and disconnects Garmin & Oura health plugins cleanly", async () => {
