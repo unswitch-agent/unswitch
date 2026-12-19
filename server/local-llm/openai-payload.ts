@@ -5,6 +5,7 @@ import type {
   Message,
   SystemMessage,
   TextContent,
+  ThinkingContent,
   Tool,
   ToolCall,
 } from "@earendil-works/pi-ai";
@@ -14,7 +15,7 @@ import { type SafeStreamDiagnostics, toSafeStreamDiagnostics } from "../models/s
 
 export { resolveLocalContextSize };
 
-const REASONING_BUDGET_MESSAGE = "I have enough context to answer clearly now.";
+const REASONING_BUDGET_MESSAGE = "\n\nI have enough context to answer clearly now.\n";
 
 const QWEN_REASONING_BUDGETS: Record<LocalLlmSpec["family"], Record<string, number>> = {
   "qwen3.5": { minimal: 256, low: 384, medium: 1_024, high: 2_560, xhigh: 4_096, max: 4_096 },
@@ -34,9 +35,13 @@ function resolveReasoningBudgetTokens(
   const rawBudget = typeof overrideVal === "number" && Number.isFinite(overrideVal) && overrideVal > 0
     ? Math.floor(overrideVal)
     : (familyBudgets[level] ?? 1_536);
-  const maxThink = maxTokens <= 64
-    ? Math.max(16, Math.floor(maxTokens * 0.5))
-    : Math.max(32, Math.floor(maxTokens * 0.75));
+  let maxThink: number;
+  if (maxTokens <= 64) {
+    maxThink = Math.max(16, Math.floor(maxTokens * 0.5));
+  } else {
+    const minVisibleReserve = maxTokens >= 1024 ? Math.min(2_048, Math.floor(maxTokens * 0.5)) : 0;
+    maxThink = Math.max(32, Math.min(Math.floor(maxTokens * 0.75), maxTokens - minVisibleReserve));
+  }
   return Math.min(rawBudget, maxThink);
 }
 
@@ -121,9 +126,10 @@ const COMPACT_NOTICE = "[Earlier turns in this chat were trimmed to fit the loca
 function estimateMessageTokens(msg: Record<string, unknown>): number {
   let chars = 0;
   if (typeof msg.content === "string") chars += msg.content.length;
+  if (typeof msg.reasoning_content === "string") chars += msg.reasoning_content.length;
   if (typeof msg.name === "string") chars += msg.name.length;
   if (Array.isArray(msg.tool_calls)) chars += JSON.stringify(msg.tool_calls).length;
-  return 8 + Math.ceil(chars / 3);
+  return 8 + Math.ceil(chars / 3.5);
 }
 
 export function estimateOpenAiPayloadTokens(payload: {
@@ -134,7 +140,7 @@ export function estimateOpenAiPayloadTokens(payload: {
   const tools = Array.isArray(payload.tools) ? payload.tools : [];
   let total = 32;
   for (const m of messages) total += estimateMessageTokens(m);
-  if (tools.length > 0) total += Math.ceil(JSON.stringify(tools).length / 3) + 64;
+  if (tools.length > 0) total += Math.ceil(JSON.stringify(tools).length / 3.5) + 64;
   return total;
 }
 
@@ -181,7 +187,24 @@ export function buildLocalOpenAiPayload(
     pushSystemPart(context.systemPrompt);
   }
 
-  for (const msg of context.messages as Message[]) {
+  const wantContinueFinal =
+    options.continueFinalMessage === true ||
+    (isRecord(options.samplingParams) && options.samplingParams.continue_final_message === true);
+  const enableThinking =
+    spec.supportsThinking && !wantContinueFinal && options.reasoning !== undefined && options.reasoning !== "off";
+
+  const msgs = context.messages as Message[];
+  let lastUserIdx = -1;
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    if (msgs[i]?.role === "user") {
+      lastUserIdx = i;
+      break;
+    }
+  }
+
+  for (let msgIdx = 0; msgIdx < msgs.length; msgIdx++) {
+    const msg = msgs[msgIdx];
+    if (!msg) continue;
     if (msg.role === "system") {
       for (const t of msg.toolsAdded ?? []) toolsByName.set(t.name, t);
       for (const rem of msg.toolsRemoved ?? []) toolsByName.delete(rem.name);
@@ -205,6 +228,13 @@ export function buildLocalOpenAiPayload(
         .filter((c): c is TextContent => c.type === "text")
         .map((c) => c.text)
         .join("");
+      const thinkingText = enableThinking && msgIdx > lastUserIdx
+        ? msg.content
+            .filter((c): c is ThinkingContent => c.type === "thinking")
+            .map((c) => c.thinking)
+            .filter((s) => s.length > 0)
+            .join("\n")
+        : "";
       const toolCalls = msg.content
         .filter((c): c is ToolCall => c.type === "toolCall")
         .map((tc) => ({
@@ -218,6 +248,7 @@ export function buildLocalOpenAiPayload(
       const assistantMsg: Record<string, unknown> = { role: "assistant" };
       if (text || toolCalls.length === 0) assistantMsg.content = text || "";
       else assistantMsg.content = null;
+      if (thinkingText) assistantMsg.reasoning_content = thinkingText;
       if (toolCalls.length > 0) assistantMsg.tool_calls = toolCalls;
       bodyMessages.push(assistantMsg);
       continue;
@@ -251,7 +282,7 @@ export function buildLocalOpenAiPayload(
   const fixedTokens =
     32 +
     (systemMessage ? estimateMessageTokens(systemMessage) : 0) +
-    (tools.length > 0 ? Math.ceil(JSON.stringify(tools).length / 3) + 64 : 0);
+    (tools.length > 0 ? Math.ceil(JSON.stringify(tools).length / 3.5) + 64 : 0);
   const currentTotalTokens = () =>
     bodyMessages.reduce((sum, msg) => sum + estimateMessageTokens(msg), fixedTokens);
 
@@ -263,7 +294,7 @@ export function buildLocalOpenAiPayload(
     ? Math.floor(options.maxTokens)
     : spec.maxTokens;
   const requestedMaxTokens = Math.max(1, Math.min(spec.maxTokens, rawMax));
-  const outputReserve = Math.min(requestedMaxTokens, Math.max(1024, Math.floor(effectiveCtx * 0.18)));
+  const outputReserve = Math.min(requestedMaxTokens, Math.max(2048, Math.floor(effectiveCtx * 0.22)));
   const inputBudget = Math.max(2048, effectiveCtx - outputReserve);
 
   const estimatedTokensBefore = currentTotalTokens();
@@ -303,7 +334,7 @@ export function buildLocalOpenAiPayload(
         const excess = currentTotalTokens() - inputBudget;
         if (excess <= 0) break;
         const content = msg.content as string;
-        const keep = Math.max(minKeepChars, content.length - excess * 3 - 240);
+        const keep = Math.max(minKeepChars, Math.floor(content.length - excess * 3.5 - 240));
         if (keep < content.length - 120) {
           if (trimToolContent(msg, keep, "… [truncated to fit local model context; request fewer items or narrow the query]")) {
             compacted = true;
@@ -344,7 +375,7 @@ export function buildLocalOpenAiPayload(
     ? [systemMessage, ...bodyMessages]
     : bodyMessages;
 
-  const remainingOutput = Math.max(256, effectiveCtx - estimatedTokensAfter);
+  const remainingOutput = Math.max(256, effectiveCtx - Math.ceil(estimatedTokensAfter * 1.05));
   const maxTokens = Math.max(1, Math.min(requestedMaxTokens, remainingOutput));
 
   const payload: Record<string, unknown> = {
@@ -354,7 +385,15 @@ export function buildLocalOpenAiPayload(
     stream,
     ...(stream ? { stream_options: { include_usage: true } } : {}),
   };
-  const enableThinking = spec.supportsThinking && options.reasoning !== undefined && options.reasoning !== "off";
+  const lastBodyMsg = bodyMessages[bodyMessages.length - 1];
+  const canContinueFinal =
+    wantContinueFinal &&
+    lastBodyMsg?.role === "assistant" &&
+    !Array.isArray(lastBodyMsg.tool_calls);
+  if (canContinueFinal) {
+    payload.continue_final_message = true;
+    payload.add_generation_prompt = false;
+  }
   if (typeof options.temperature === "number" && Number.isFinite(options.temperature)) {
     payload.temperature = options.temperature;
   } else if (spec.family === "qwen3.5" || spec.family === "qwen3" || spec.family === "qwen3-moe") {
@@ -363,13 +402,13 @@ export function buildLocalOpenAiPayload(
       payload.top_p = 0.95;
       payload.top_k = 20;
       payload.min_p = 0;
-      payload.presence_penalty = tools.length > 0 ? 0.5 : 1.0;
+      payload.presence_penalty = tools.length > 0 ? 0.0 : 0.2;
     } else {
       payload.temperature = 0.7;
       payload.top_p = 0.8;
       payload.top_k = 20;
       payload.min_p = 0;
-      payload.presence_penalty = tools.length > 0 ? 0.0 : 0.5;
+      payload.presence_penalty = 0.0;
     }
   }
   if (tools.length > 0) {

@@ -428,6 +428,7 @@ export const en = {
   "chat.copyAnswer": "Copy answer",
   "chat.copyBlocked": "Copying is not allowed here.",
   "chat.stoppedNote": "Stopped. Tell me what to do instead, and I will carry on from here.",
+  "chat.truncatedNote": "Reached the model's output limit. Reply “continue” if you want more.",
   "chat.you": "You",
   "chat.assistant": "Assistant",
 

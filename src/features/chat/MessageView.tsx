@@ -164,6 +164,7 @@ export function AssistantMessage({ message }: { message: ChatMessage }) {
       {message.status === "error" && <ErrorNote message={message} />}
       {message.stoppedFor && <ScheduleApprovalNote message={message} />}
       {message.status === "stopped" && !message.stoppedFor && <p className="py-1 text-[0.8125rem] text-ink-3">{t("chat.stoppedNote")}</p>}
+      {!streaming && message.status === "done" && message.truncated && <p className="py-1 text-[0.8125rem] text-ink-3">{t("chat.truncatedNote")}</p>}
 
       {!streaming && text.trim() && (
         <div className="mt-1 -ml-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-3">

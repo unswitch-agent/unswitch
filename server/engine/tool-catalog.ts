@@ -3,7 +3,9 @@ import type { ToolSpec } from "../core/tools.ts";
 
 // These hints affect discovery only. Unclassified tools stay visible, and the
 // runtime still checks the original ToolSpec and live policy on every call.
-const groups = [
+type ToolGroup = readonly [name: string, pattern: RegExp, hint: RegExp];
+
+const BASE_GROUPS: readonly ToolGroup[] = [
   ["documents", /^create_(document|presentation|spreadsheet)$/, /document|report|word\b|docx|pdf|present|slides?|deck|ppt|planilha|spreadsheet|excel|xlsx|workbook|relatóri|apresenta|документ|презента|таблиц/iu],
   ["pdf_forms", /^(inspect|fill)_pdf_form$/, /\bforms?\b|formul|pdf|preench|blank|signature|формуляр|попъл/iu],
   ["notes", /^notes_/, /\bnotes?\b|obsidian|to[ -]?do\b|checklist|notas?\b|anota|tarefas?|бележ|задач/iu],
@@ -13,17 +15,32 @@ const groups = [
   ["code", /^(run_code|web_request)$/, /code|script|api\b|http|program|calcul|comput|python|código|код|изчисл/iu],
   ["mail", /^(imap|icloud|proton|yahoo)_mail_/, /mail|inbox|message|send|reply|draft|attach|mensag|envi|anexo|почт|писм|имейл/iu],
   ["calendar", /^(mac|icloud|caldav)_calendar_/, /calendar|calendá|meeting|event|schedule|agenda|\bbook\b|availability|reuni|compromisso|календар|срещ/iu],
-] as const;
+];
 
-function groupFor(name: string) {
-  return groups.find(([, pattern]) => pattern.test(name))?.[0];
-}
+const LOCAL_GROUPS: readonly ToolGroup[] = [
+  ["documents", /^create_(document|presentation|spreadsheet)$/, /document|report|word\b|docx|pdf|present|slides?|deck|ppt|planilha|spreadsheet|excel|xlsx|workbook|relatóri|apresenta|документ|презента|таблиц/iu],
+  ["pdf_forms", /^(inspect|fill)_pdf_form$/, /\bforms?\b|formul|pdf|preench|blank|signature|формуляр|попъл/iu],
+  ["notes", /^notes_/, /\bnotes?\b|obsidian|to[ -]?do\b|checklist|notas?\b|anota|tarefas?|бележ|задач/iu],
+  ["schedules", /^schedules_/, /schedul|recurr|remind|every|daily|weekly|agend|lembr|diari|todo dia|напом|плани|всяк/iu],
+  ["memory_map", /^(inspect_memory_map|update_memory_map|forget|remember|suggest_memory)$/, /memor|memór|forget|remember|preference|prefer|knowledge map|esque|mapa|lembr|памет|забрав|запомн/iu],
+  ["media", /^(create_podcast|show_visual)$/, /podcast|visual|graph|chart|diagram|plot|gráfic|painel|dashboard|подкаст|диаграм|график/iu],
+  ["code", /^(run_code|web_request)$/, /code|script|api\b|http|program|calcul|comput|python|código|код|изчисл/iu],
+  ["mail", /^(imap|icloud|proton|yahoo)_mail_(search|read|list_folders)$/, /mail|inbox|message|email|unread|mensag|почт|писм|имейл/iu],
+  ["mail_actions", /^(imap|icloud|proton|yahoo)_mail_(send|draft|update_message|delete_message|read_attachments|download_attachment)$/, /send|reply|draft|delete|trash|archive|move|star|mark|attach|envi|respond|rascunh|apag|exclu|anexo|изпрат|отговор|чернов|изтри|прикач/iu],
+  ["calendar", /^(mac|icloud|caldav)_calendar_/, /calendar|calendá|meeting|event|schedule|agenda|\bbook\b|availability|reuni|compromisso|календар|срещ/iu],
+];
 
 export class ToolCatalog {
   private readonly loaded = new Set<string>();
+  private readonly groups: readonly ToolGroup[];
 
-  constructor(request: string) {
-    for (const [group, , hint] of groups) if (hint.test(request)) this.loaded.add(group);
+  constructor(request: string, opts?: { localModel?: boolean }) {
+    this.groups = opts?.localModel ? LOCAL_GROUPS : BASE_GROUPS;
+    for (const [group, , hint] of this.groups) if (hint.test(request)) this.loaded.add(group);
+  }
+
+  groupForTool(name: string): string | undefined {
+    return this.groups.find(([, pattern]) => pattern.test(name))?.[0];
   }
 
   // Rebuild from the already filtered registry on refresh. Never retain a
@@ -32,7 +49,7 @@ export class ToolCatalog {
     if (specs.has("load_tools")) throw new Error("Reserved tool name: load_tools");
     const available = new Map<string, string[]>();
     for (const name of specs.keys()) {
-      const group = groupFor(name);
+      const group = this.groupForTool(name);
       if (!group || this.loaded.has(group)) continue;
       const names = available.get(group) ?? [];
       names.push(name);
@@ -57,7 +74,7 @@ export class ToolCatalog {
   }
 
   visible(name: string) {
-    const group = groupFor(name);
+    const group = this.groupForTool(name);
     return !group || this.loaded.has(group);
   }
 }

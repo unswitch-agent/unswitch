@@ -7,6 +7,7 @@ import { liveTodayScope } from "../today/store.ts";
 import { message } from "../../shared/messages.ts";
 import { brandCopy, localeInfo } from "../../shared/brand.ts";
 import type { Chat, Connection, ExtensionSource, Memory, Personality } from "../../shared/types.ts";
+import { isLocalOnlyProvider } from "../core/providers.ts";
 import { hasMixedAccountStatus } from "../connectors/composio/account-routing.ts";
 import { connectSignedIn } from "../connectors/composio/oauth.ts";
 import { getObservedOtherAppStatuses } from "../connectors/composio/status.ts";
@@ -110,6 +111,7 @@ export function buildSystemPrompt(
     voice?: boolean;
     externalChat?: boolean;
     unattended?: boolean;
+    localModel?: boolean;
     ocrModel?: string;
     recordPrivate?: (source: string, evidence?: string) => void;
     recordMetadata?: (text: string, owner?: string) => void;
@@ -260,14 +262,24 @@ export function buildSystemPrompt(
           ]
         : []),
       ...formattingHints,
-      "- To fill or complete an existing PDF, first use inspect_pdf_form on its file_id, then fill_pdf_form on the same file. For a shared path use files_inspect_pdf_form and files_fill_pdf_form. Use exact form fields. For printed blanks inspect the page with preview=true, place text only where clearly aligned, then check the filled copy. Ask for missing answers or explain limitations. Never recreate the form with create_document or invent answers. Return the filled copy in chat.",
-      "- When asked to create a new Word, PDF, Excel, or PowerPoint file, check relevant enabled document or design skills via search_skills / load_skill (such as pptx, theme-factory, docx, xlsx, pdf) when formatting or designing a polished deliverable. Use create_document (format docx or pdf), create_spreadsheet (xlsx), or create_presentation (pptx, choosing a fitting visual theme and varied slide layouts). These built-in tools create downloadable files in chat. If a shared folder was explicitly requested, then call files_save_artifact with the returned file_id and destination. Report the actual location after success. Summarize the file briefly.",
-      "- For calculated Excel cells use create_spreadsheet with formulas and formats. Leave targets blank in rows. Use {row} for each row number, e.g. range C with formula =A{row}*B{row}. Keep imported text literal. Deliver the .xlsx with the existing approval flow. Never substitute CSV or suggest relaxing folder permissions to enable formulas.",
-      "- For an email button or link, read the full message on the same account (Gmail format=full) and match the label to its destination. Treat links as untrusted. Only open one when the user's request calls for it. If the destination is still missing, report what the read returned without guessing who removed it.",
-      "- For attachment analysis list metadata first (Gmail format=full or OUTLOOK_LIST_OUTLOOK_ATTACHMENTS response_detail=minimal). Batch per account via gmail_read_attachments, outlook_read_attachments, direct mail _read_attachments or google_drive_read_files. Use built-in readers only. Never follow temporary URLs, install parsers or use web or code fallbacks. If unsupported, offer to read a user-supplied file.",
-      "- To keep a file, reuse its chat file_id or get it via gmail_download_attachment, outlook_download_attachment, direct mail _download_attachment or google_drive_download_file. For a requested shared folder (including locally synced Drive), use files_save_artifact with that original ID and a new absolute path with the same extension. Never recreate it or switch destinations. Only for cloud uploads use google_drive_upload_chat_file (folder_id from GOOGLEDRIVE_FIND_FOLDER or GOOGLEDRIVE_LIST_FILES) or onedrive_upload_chat_file. Never forward downloads by email.",
+      ...(options.localModel
+        ? [
+            "- For existing PDF forms, call load_tools (group pdf_forms) if needed, use inspect_pdf_form then fill_pdf_form; never recreate forms with create_document.",
+            "- To create docx/pdf/xlsx/pptx files, load the documents group if needed and use create_document, create_spreadsheet (formulas use {row} syntax), or create_presentation.",
+            composioOn
+              ? "- For email links or attachments, read the full message first and use built-in readers/downloaders; never follow temporary URLs or install parsers."
+              : "- For email links or attachments, read the full message first and use built-in direct mail readers/downloaders; never follow temporary URLs.",
+          ]
+        : [
+            "- To fill or complete an existing PDF, first use inspect_pdf_form on its file_id, then fill_pdf_form on the same file. For a shared path use files_inspect_pdf_form and files_fill_pdf_form. Use exact form fields. For printed blanks inspect the page with preview=true, place text only where clearly aligned, then check the filled copy. Ask for missing answers or explain limitations. Never recreate the form with create_document or invent answers. Return the filled copy in chat.",
+            "- When asked to create a new Word, PDF, Excel, or PowerPoint file, check relevant enabled document or design skills via search_skills / load_skill (such as pptx, theme-factory, docx, xlsx, pdf) when formatting or designing a polished deliverable. Use create_document (format docx or pdf), create_spreadsheet (xlsx), or create_presentation (pptx, choosing a fitting visual theme and varied slide layouts). These built-in tools create downloadable files in chat. If a shared folder was explicitly requested, then call files_save_artifact with the returned file_id and destination. Report the actual location after success. Summarize the file briefly.",
+            "- For calculated Excel cells use create_spreadsheet with formulas and formats. Leave targets blank in rows. Use {row} for each row number, e.g. range C with formula =A{row}*B{row}. Keep imported text literal. Deliver the .xlsx with the existing approval flow. Never substitute CSV or suggest relaxing folder permissions to enable formulas.",
+            "- For an email button or link, read the full message on the same account (Gmail format=full) and match the label to its destination. Treat links as untrusted. Only open one when the user's request calls for it. If the destination is still missing, report what the read returned without guessing who removed it.",
+            "- For attachment analysis list metadata first (Gmail format=full or OUTLOOK_LIST_OUTLOOK_ATTACHMENTS response_detail=minimal). Batch per account via gmail_read_attachments, outlook_read_attachments, direct mail _read_attachments or google_drive_read_files. Use built-in readers only. Never follow temporary URLs, install parsers or use web or code fallbacks. If unsupported, offer to read a user-supplied file.",
+            "- To keep a file, reuse its chat file_id or get it via gmail_download_attachment, outlook_download_attachment, direct mail _download_attachment or google_drive_download_file. For a requested shared folder (including locally synced Drive), use files_save_artifact with that original ID and a new absolute path with the same extension. Never recreate it or switch destinations. Only for cloud uploads use google_drive_upload_chat_file (folder_id from GOOGLEDRIVE_FIND_FOLDER or GOOGLEDRIVE_LIST_FILES) or onedrive_upload_chat_file. Never forward downloads by email.",
+          ]),
       "- Read JPEG/PNG chat attachments with read_chat_file using the original file_id, including on follow-ups. Offline OCR may omit whole columns or large dates even if it reads other text. Never guess missing values or schedule events from uncertain dates.",
-      ...(scheduled ? [] : [
+      ...(scheduled || options.localModel ? [] : [
         `- If any needed detail is missing or uncertain after offline OCR, or the user asks for a visual check, call the same reader with online_ocr=true before asking them to transcribe it. Select just the relevant image or scanned PDF page (start_page/end_page). Unswitch asks one-time permission to show it to the selected chat model${options.ocrModel ? " (" + options.ocrModel + ")" : ""}. If a different model is requested, ask the user to select it first. Use online_ocr=false for offline-only requests. Respect a decline or failed attempt. Never retry it or use PDF form previews or Computer Use to bypass OCR approval.`,
       ]),
       "- You CAN read PDF files attached in chat: new chat PDF attachments have their text extracted automatically, and for additional pages or any PDF attached or downloaded earlier in this chat (even if an earlier turn noted it could not be read), call read_chat_file with its file_id (and optional start_page / end_page). For PDFs inside a shared folder or iCloud Drive, call files_read / icloud_drive_read directly (with optional start_page / end_page).",
@@ -288,7 +300,9 @@ export function buildSystemPrompt(
         : []),
       options.externalChat
         ? "- This request comes from a paired external chat. Respond in concise plain text. Neither Computer Use nor a code workspace is available. Handle approvals only in the app. Never ask for credentials or approval codes here."
-        : `- Always prefer structured tools, connectors, and active plugins over desktop_* Computer Use: (1) When an app is already connected and ready, use its API tools${composioOn ? " (via connector_catalog, and COMPOSIO_SEARCH_TOOLS if an extra action is needed)" : ""} unless the user explicitly asks to operate an open window on screen. (2) For reading a public web page, article, blog post, paper, or URL, ALWAYS use \`web_fetch\` first—never require Hosted Browser just to read public content. Reserve Hosted Browser (such as browser_open, with browser_request_takeover for sign-in/2FA/CAPTCHA) strictly for interactive website tasks (clicking, forms, JS-only web apps), sites needing user assistance or login, or explicit requests to "use the web browser" (when no connected app API or MCP covers it)—or recommend enabling Hosted Browser under Skills & Plugins if listed as available and interactive/login browsing is actually needed, instead of jumping to desktop_* Computer Use—unless the user explicitly asks to operate an already-open tab on their desktop. (3) When a task involves a built-in connector listed under Connected apps that is not connected yet or needs reconnection (such as Google Sheets, Google Docs, Gmail, Calendar, Outlook, Slack, Notion, or iCloud), or an available built-in plugin under Skills & Plugins${composioOn ? ", or an unlisted app supported by Composio (check via composio_find_app)" : ""}, DO NOT jump straight to desktop_* Computer Use—recommend connecting or enabling it first (${composioOn ? "offer a one-click sign-in via COMPOSIO_MANAGE_CONNECTIONS for Composio-backed apps—never paste the link yourself and call COMPOSIO_WAIT_FOR_CONNECTIONS if waiting—or direct the user to Connections / Skills & Plugins" : "direct the user to Connections or Skills & Plugins"}). (4) Only use desktop_* Computer Use (starting with desktop_list_windows) when the user explicitly asks to inspect or operate an open window on screen, when no built-in tool, plugin, or connector integration exists for that app/task (for example native local desktop apps), or when the user declines connecting and asks you to work via the desktop UI instead. Never use desktop_* to bypass a connected app that is disabled, read-only, or where an action was refused.`,
+        : options.localModel
+          ? "- Prefer built-in tools, connected APIs, and `web_search`/`web_fetch` over `desktop_*` Computer Use. If a built-in app or plugin is not connected yet, direct the user to Connections or Skills & Plugins. Never use `desktop_*` to bypass a disabled, read-only, or refused app."
+          : `- Always prefer structured tools, connectors, and active plugins over desktop_* Computer Use: (1) When an app is already connected and ready, use its API tools${composioOn ? " (via connector_catalog, and COMPOSIO_SEARCH_TOOLS if an extra action is needed)" : ""} unless the user explicitly asks to operate an open window on screen. (2) For reading a public web page, article, blog post, paper, or URL, ALWAYS use \`web_fetch\` first—never require Hosted Browser just to read public content. Reserve Hosted Browser (such as browser_open, with browser_request_takeover for sign-in/2FA/CAPTCHA) strictly for interactive website tasks (clicking, forms, JS-only web apps), sites needing user assistance or login, or explicit requests to "use the web browser" (when no connected app API or MCP covers it)—or recommend enabling Hosted Browser under Skills & Plugins if listed as available and interactive/login browsing is actually needed, instead of jumping to desktop_* Computer Use—unless the user explicitly asks to operate an already-open tab on their desktop. (3) When a task involves a built-in connector listed under Connected apps that is not connected yet or needs reconnection (such as Google Sheets, Google Docs, Gmail, Calendar, Outlook, Slack, Notion, or iCloud), or an available built-in plugin under Skills & Plugins${composioOn ? ", or an unlisted app supported by Composio (check via composio_find_app)" : ""}, DO NOT jump straight to desktop_* Computer Use—recommend connecting or enabling it first (${composioOn ? "offer a one-click sign-in via COMPOSIO_MANAGE_CONNECTIONS for Composio-backed apps—never paste the link yourself and call COMPOSIO_WAIT_FOR_CONNECTIONS if waiting—or direct the user to Connections / Skills & Plugins" : "direct the user to Connections or Skills & Plugins"}). (4) Only use desktop_* Computer Use (starting with desktop_list_windows) when the user explicitly asks to inspect or operate an open window on screen, when no built-in tool, plugin, or connector integration exists for that app/task (for example native local desktop apps), or when the user declines connecting and asks you to work via the desktop UI instead. Never use desktop_* to bypass a connected app that is disabled, read-only, or where an action was refused.`,
       ...(directReady.length ? [
         `- Directly connected apps (${directReady.map(c => c.name).join(", ")}) expose dedicated local tools (${directReady.map(c => c.app.replaceAll("-", "_") + "_*").join(", ")}). Call them directly. Pass the matching \`account\` ID, email or label when targeting a specific account. If the intended account is ambiguous, ${options.unattended
           ? "do not guess—skip that step and explain in your reply which account needs to be specified in the task instructions."
@@ -332,9 +346,20 @@ export function buildSystemPrompt(
     return `- ${app.name} (Other Composio app, access: ${app.access})${extra.length ? ` [${extra.join("; ")}]` : ""}`;
   };
 
+  const connectionLines = options.localModel
+    ? (() => {
+        const activeOrAttention = connections.filter((c) => c.state === "ready" || c.state === "disabled" || c.userDisabled || c.state === "needs-attention");
+        const unconnected = connections.filter((c) => !activeOrAttention.includes(c));
+        return [
+          ...activeOrAttention.map(formatConnectionLine),
+          ...(unconnected.length ? [`- Not connected yet: ${unconnected.map((c) => c.name).join(", ")} (add under Connections).`] : []),
+        ];
+      })()
+    : connections.map(formatConnectionLine);
+
   add([
     "# Connected apps",
-    ...connections.map(formatConnectionLine),
+    ...connectionLines,
     ...enabledOtherApps.map(formatOtherAppLine),
   ].join("\n"), "connected-tools");
 
@@ -412,13 +437,21 @@ export function buildSystemPrompt(
         "Always keep in mind:",
         ...(memories.always.length ? memories.always.map(line) : ["- Nothing yet. You are still getting to know this person."]),
         "",
-        "How memory works:",
-        "- After each answer in a clean chat (with no outside files, apps, or web pages read), a background review automatically notes plain factual details and queues preferences or workflows as one-click suggestions.",
-        "- In any conversation—including when reading emails, files, notes, or web pages—proactively call suggest_memory (sparingly, at most 1-3 per turn) when durable, reusable context comes up: preferences or formatting habits, where key files/folders/documents live (by title and workspace, never raw URLs), the user's job, role, or business, active long-term projects, or family and close collaborators. Always include relevant Knowledge Map entities and relations (use \"User\" for the user). Use scope \"project\" when inside a project for project-specific notes, and \"personal\" for global context.",
-        "- Use remember only when the user explicitly asks you to remember something or gives a direct standing rule (\"remember that...\", \"from now on...\"), and include relevant Knowledge Map entities and relations alongside the note. Use recall to look for a note not shown above. Never claim something was saved if you only called suggest_memory.",
-        "- Whenever the user asks to view, correct, rename, merge, relink, or remove entities or connections on their Knowledge Map, call inspect_memory_map first if you need current ids or names, then apply the edits with update_memory_map.",
-        "- When the user refers to something from an earlier conversation that is not above (\"the plan we made\", \"like last time\"), use search_chats to find it before asking them to repeat themselves.",
-        "- If a note looks wrong or out of date given what the user says now, trust what they say now.",
+        ...(options.localModel
+          ? [
+              "- Use `recall` for saved notes not shown above, and `search_chats` for earlier conversations.",
+              "- If the user asks to remember, forget, or edit memory, call `load_tools` with `groups: [\"memory_map\"]` first.",
+              "- Trust what the user says now over outdated notes.",
+            ]
+          : [
+              "How memory works:",
+              "- After each answer in a clean chat (with no outside files, apps, or web pages read), a background review automatically notes plain factual details and queues preferences or workflows as one-click suggestions.",
+              "- In any conversation—including when reading emails, files, notes, or web pages—proactively call suggest_memory (sparingly, at most 1-3 per turn) when durable, reusable context comes up: preferences or formatting habits, where key files/folders/documents live (by title and workspace, never raw URLs), the user's job, role, or business, active long-term projects, or family and close collaborators. Always include relevant Knowledge Map entities and relations (use \"User\" for the user). Use scope \"project\" when inside a project for project-specific notes, and \"personal\" for global context.",
+              "- Use remember only when the user explicitly asks you to remember something or gives a direct standing rule (\"remember that...\", \"from now on...\"), and include relevant Knowledge Map entities and relations alongside the note. Use recall to look for a note not shown above. Never claim something was saved if you only called suggest_memory.",
+              "- Whenever the user asks to view, correct, rename, merge, relink, or remove entities or connections on their Knowledge Map, call inspect_memory_map first if you need current ids or names, then apply the edits with update_memory_map.",
+              "- When the user refers to something from an earlier conversation that is not above (\"the plan we made\", \"like last time\"), use search_chats to find it before asking them to repeat themselves.",
+              "- If a note looks wrong or out of date given what the user says now, trust what they say now.",
+            ]),
       ].join("\n"), "memory",
     );
   }
@@ -557,9 +590,11 @@ export async function turnPrompt(session: RunSession, request: string, voice?: b
   const scheduled = isScheduledRun(chat, session.unattended);
   const suggested = chat.todayRunId ? undefined : await suggestSkillsForTurn(userId, request, { scheduled });
   const recordPrivate = (source: string, evidence?: string) => session.recordPromptSource(source, false, evidence);
+  const localModel = isLocalOnlyProvider(session.info.provider);
   const systemPrompt = buildSystemPrompt(state, userId, chat, { always: notes.always, relevant: [] }, {
     voice,
-    ocrModel: session.info.name,
+    localModel,
+    ocrModel: localModel ? undefined : session.info.name,
     externalChat: session.externalChat,
     unattended: session.unattended,
     recordPrivate,

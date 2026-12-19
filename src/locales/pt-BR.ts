@@ -429,6 +429,7 @@ export const ptBR = {
   "chat.copyAnswer": "Copiar resposta",
   "chat.copyBlocked": "Não foi possível copiar aqui.",
   "chat.stoppedNote": "Interrompido. Diga o que prefere fazer e eu continuo a partir daqui.",
+  "chat.truncatedNote": "Atingiu o limite de saída do modelo. Responda “continuar” se quiser mais.",
   "chat.you": "Você",
   "chat.assistant": "Assistente",
 

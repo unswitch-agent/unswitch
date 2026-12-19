@@ -984,6 +984,14 @@ export class RunSession {
     this.textPart = null;
   }
 
+  /** Flags the current assistant reply as having hit the model's output token limit. */
+  markTruncated(): void {
+    if (!this.isLive()) return;
+    this.current.truncated = true;
+    emit(this.userId, { type: "message.upsert", chatId: this.chatId, message: this.current });
+    save();
+  }
+
   /** Accumulates token and prompt-cache usage metrics reported by the model provider on this reply. */
   recordTurnUsage(usage: {
     input?: number;

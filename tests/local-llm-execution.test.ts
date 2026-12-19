@@ -8,8 +8,9 @@ import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { describe, it, type TestContext } from "node:test";
-import { normalizeContext, type Context, type Message } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream, normalizeContext, type AssistantMessage, type Context, type Message } from "@earendil-works/pi-ai";
 import { registerBuiltInPlugins } from "../plugins/index.ts";
+import { registerDirectConnectors } from "../server/connectors/direct/index.ts";
 import { BrokerClient, _setBrokerClientForTest } from "../server/broker/client.ts";
 import { getModelProvider } from "../server/core/providers.ts";
 import { explainVerifyFailure, friendlyRunError } from "../server/engine/errors.ts";
@@ -32,6 +33,7 @@ import {
   toOpenAiPayload,
 } from "../server/local-llm/service.ts";
 import { inspectLocalHardware } from "../server/local-llm/hardware.ts";
+import { streamLocalCompletionOverSocket } from "../server/local-llm/sse-stream.ts";
 import { captureWeightsIdentity, verifyWeightsUnchanged } from "../server/models/weights-lock.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 import { toolsFor } from "../server/tools/resolve.ts";
@@ -257,11 +259,11 @@ describe("Local LLM execution, context sizing, payload normalization, and error 
     assert.equal(metal8Args[metal8Args.indexOf("--cache-ram") + 1], "512");
 
     const qwen8MetalArgs = buildLlamaServerArgs(qwen8b, "/weights.gguf", "/tmp/s.sock", hw32);
-    assert.equal(qwen8MetalArgs[qwen8MetalArgs.indexOf("--cache-reuse") + 1], "256");
+    assert.equal(qwen8MetalArgs.includes("--cache-reuse"), false, "exact prefix caching only; do not pass --cache-reuse");
     assert.equal(qwen8MetalArgs[qwen8MetalArgs.indexOf("--cache-ram") + 1], "2048");
 
     const qwen30MetalArgs = buildLlamaServerArgs(qwen30b, "/weights.gguf", "/tmp/s.sock", hw32);
-    assert.equal(qwen30MetalArgs[qwen30MetalArgs.indexOf("--cache-reuse") + 1], "256");
+    assert.equal(qwen30MetalArgs.includes("--cache-reuse"), false, "exact prefix caching only; do not pass --cache-reuse");
     assert.equal(qwen30MetalArgs[qwen30MetalArgs.indexOf("--cache-ram") + 1], "2048");
 
     const cpuArgs = buildLlamaServerArgs(qwen4b, "/weights.gguf", "/tmp/s.sock", hwCpu);
@@ -1340,16 +1342,16 @@ describe("Local LLM execution, context sizing, payload normalization, and error 
     assert.equal(p4Med.top_p, 0.95);
     assert.equal(p4Med.top_k, 20);
     assert.equal(p4Med.min_p, 0);
-    assert.equal(p4Med.presence_penalty, 1.0);
+    assert.equal(p4Med.presence_penalty, 0.2);
 
     const p4ThinkTools = toOpenAiPayload(qwen4b, toolCtx, { reasoning: "medium" }, true);
-    assert.equal(p4ThinkTools.presence_penalty, 0.5);
+    assert.equal(p4ThinkTools.presence_penalty, 0.0);
 
     assert.equal(pOff.temperature, 0.7);
     assert.equal(pOff.top_p, 0.8);
     assert.equal(pOff.top_k, 20);
     assert.equal(pOff.min_p, 0);
-    assert.equal(pOff.presence_penalty, 0.5);
+    assert.equal(pOff.presence_penalty, 0.0);
 
     const pOffTools = toOpenAiPayload(qwen4b, toolCtx, { reasoning: "off" }, true);
     assert.equal(pOffTools.presence_penalty, 0.0);
@@ -1624,5 +1626,451 @@ describe("Local LLM execution, context sizing, payload normalization, and error 
     } finally {
       _setBrokerClientForTest(prevBrokerClient);
     }
+  });
+
+  it("pads reasoning budget message, preserves visible headroom, keeps intra-turn thinking, supports continue_final_message, parses cached_tokens, enforces stall timeout, and preempts low-priority calls", async (t) => {
+    const qwen30b = findLocalLlmSpec("qwen3-30b-a3b")!;
+    const baseUser: Message = { role: "user", content: "Summarize my emails", timestamp: 1 };
+    const priorAssistant: Message = {
+      role: "assistant",
+      content: [
+        { type: "thinking", thinking: "prior turn secret thought" },
+        { type: "text", text: "Prior answer" },
+      ],
+      api: "openai-completions",
+      provider: "local",
+      model: qwen30b.id,
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+      stopReason: "stop",
+      timestamp: 2,
+    };
+    const currUser: Message = { role: "user", content: "Now check unread", timestamp: 3 };
+    const intraAssistant: Message = {
+      role: "assistant",
+      content: [
+        { type: "thinking", thinking: "I should call imap_mail_search next." },
+        { type: "toolCall", id: "tc_mail", name: "imap_mail_search", arguments: { unread_only: true } },
+      ],
+      api: "openai-completions",
+      provider: "local",
+      model: qwen30b.id,
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+      stopReason: "toolUse",
+      timestamp: 4,
+    };
+    const toolRes: Message = {
+      role: "toolResult",
+      toolCallId: "tc_mail",
+      toolName: "imap_mail_search",
+      content: [{ type: "text", text: "UID 1 | From: alice@example.test | Subject: Hello" }],
+      isError: false,
+      timestamp: 5,
+    };
+
+    // 1. Newline-padded reasoning_budget_message + intra-turn reasoning_content preserved, prior turn stripped
+    const intraPayload = toOpenAiPayload(
+      qwen30b,
+      { messages: [baseUser, priorAssistant, currUser, intraAssistant, toolRes] },
+      { reasoning: "medium" },
+      true,
+    );
+    assert.equal(String(intraPayload.reasoning_budget_message).startsWith("\n\n"), true);
+    assert.equal(String(intraPayload.reasoning_budget_message).endsWith("\n"), true);
+    const intraMsgs = intraPayload.messages as Array<{ role: string; reasoning_content?: string }>;
+    assert.equal(intraMsgs[1].reasoning_content, undefined, "prior completed turn thinking must be stripped");
+    assert.equal(intraMsgs[3].reasoning_content, "I should call imap_mail_search next.", "intra-turn thinking must be preserved");
+
+    // 2. Guaranteed visible-output headroom under constrained maxTokens
+    const tightPayload = toOpenAiPayload(qwen30b, { messages: [baseUser] }, { reasoning: "high", maxTokens: 2048 }, true);
+    assert.equal(tightPayload.reasoning_budget_tokens, 1024, "thinking budget must reserve half of constrained 2048 maxTokens for visible text");
+
+    // 3. continue_final_message disables thinking and sets add_generation_prompt: false
+    const contPayload = toOpenAiPayload(
+      qwen30b,
+      {
+        messages: [
+          baseUser,
+          {
+            role: "assistant",
+            content: [{ type: "text", text: "1. Amazon\nDate: 2026-12-" }],
+            api: "openai-completions",
+            provider: "local",
+            model: qwen30b.id,
+            usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+            stopReason: "length",
+            timestamp: 6,
+          },
+        ],
+      },
+      { reasoning: "medium", samplingParams: { continue_final_message: true } },
+      true,
+    );
+    assert.equal(contPayload.continue_final_message, true);
+    assert.equal(contPayload.add_generation_prompt, false);
+    assert.deepEqual(contPayload.chat_template_kwargs, { enable_thinking: false });
+    assert.equal("reasoning_budget_tokens" in contPayload, false);
+
+    // 4. cached_tokens mapped to usage.cacheRead and subtracted from usage.input
+    const cacheMock = await startUnixMockLlmServer(t, (_body, _req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "hi" }, finish_reason: "stop" }] })}\n\n`);
+      res.write(
+        `data: ${JSON.stringify({
+          choices: [],
+          usage: {
+            prompt_tokens: 1000,
+            completion_tokens: 20,
+            total_tokens: 1020,
+            prompt_tokens_details: { cached_tokens: 750 },
+          },
+          timings: { prompt_per_second: 120.5, predicted_per_second: 35.2 },
+        })}\n\n`,
+      );
+      res.end("data: [DONE]\n\n");
+    });
+    const cacheReply = await streamLocalCompletionOverSocket({
+      modelId: qwen30b.id,
+      socketPath: cacheMock.handle.socketPath,
+      payload: JSON.stringify({ model: qwen30b.id, messages: [{ role: "user", content: "hi" }], stream: true }),
+      signal: new AbortController().signal,
+      emitEvent: () => undefined,
+      getServerErrorContext: () => ({ exited: false, stderrTail: [] }),
+      onCompleteSuccess: () => undefined,
+    });
+    assert.equal(cacheReply.usage.cacheRead, 750);
+    assert.equal(cacheReply.usage.input, 250);
+    assert.equal(cacheReply.usage.output, 20);
+    assert.equal(cacheReply.usage.totalTokens, 1020);
+
+    // 5. Stall timeout rejects cleanly with response_timeout
+    const stallMock = await startUnixMockLlmServer(t, (_body, _req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.flushHeaders();
+      // Hold connection open without sending any data chunk.
+    });
+    const stallReply = await streamLocalCompletionOverSocket({
+      modelId: qwen30b.id,
+      socketPath: stallMock.handle.socketPath,
+      payload: JSON.stringify({ model: qwen30b.id, messages: [{ role: "user", content: "hang" }], stream: true }),
+      signal: new AbortController().signal,
+      emitEvent: () => undefined,
+      getServerErrorContext: () => ({ exited: false, stderrTail: [] }),
+      onCompleteSuccess: () => undefined,
+      firstChunkTimeoutMs: 80,
+      chunkTimeoutMs: 80,
+    });
+    assert.equal(stallReply.stopReason, "error");
+    assert.equal(
+      (stallReply as { streamDiagnostics?: SafeStreamDiagnostics }).streamDiagnostics?.errorType,
+      "response_timeout",
+    );
+
+    // 6. Priority preemption: incoming high-priority streamSimple aborts an in-flight low-priority completeSimple
+    const svcDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "usw-local-preempt-")));
+    t.after(() => fs.rmSync(svcDir, { recursive: true, force: true }));
+    let lowAbortedOnServer = false;
+    let resolveLowStart!: () => void;
+    const lowStarted = new Promise<void>((resolve) => { resolveLowStart = resolve; });
+    let resolveLowClose!: () => void;
+    const lowClosed = new Promise<void>((resolve) => { resolveLowClose = resolve; });
+    const preemptMock = await startUnixMockLlmServer(t, (body, _req, res) => {
+      const text = (body.messages as Array<{ role: string; content: string }>).find((m) => m.role === "user")?.content ?? "";
+      if (text === "slow-bg") {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.flushHeaders();
+        res.on("close", () => {
+          if (!res.writableEnded) {
+            lowAbortedOnServer = true;
+            resolveLowClose();
+          }
+        });
+        resolveLowStart();
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "fast-reply" }, finish_reason: "stop" }] })}\n\n`);
+      res.end("data: [DONE]\n\n");
+    });
+    const service = new LocalLlmService(svcDir, () => assert.fail("unexpected download"), undefined, {
+      testServer: async () => preemptMock.handle,
+    });
+    t.after(() => service.shutdown());
+
+    const lowPromise = service.completeSimple(
+      qwen30b.id,
+      { messages: [{ role: "user", content: "slow-bg", timestamp: 1 }] },
+      {},
+      new AbortController().signal,
+    );
+    await Promise.race([lowStarted, new Promise<never>((_, reject) => {
+      setTimeout(() => reject(new Error("Background request did not reach the server")), 5000).unref();
+    })]);
+    const highReply = await service.streamSimple(
+      qwen30b.id,
+      { messages: [{ role: "user", content: "urgent-chat", timestamp: 2 }] },
+      {},
+      () => undefined,
+      new AbortController().signal,
+    );
+    const lowReply = await lowPromise;
+    await Promise.race([lowClosed, new Promise((r) => setTimeout(r, 5000).unref())]);
+    assert.equal(lowReply.stopReason, "aborted");
+    assert.equal(lowAbortedOnServer, true);
+    assert.equal(highReply.stopReason, "stop");
+  });
+
+  it("auto-continues truncated local replies, recovers empty thinking-only length stops, marks persistent truncation, re-resolves contextWindow after checkAuth, and returns actionable tool errors", async (t) => {
+    const qwen4b = findLocalLlmSpec("qwen3.5-4b")!;
+    const makeReply = (content: AssistantMessage["content"], stopReason: AssistantMessage["stopReason"], output = 10): AssistantMessage => ({
+      role: "assistant",
+      content,
+      api: "openai-completions",
+      provider: "local",
+      model: qwen4b.id,
+      usage: { input: 50, output, cacheRead: 0, cacheWrite: 0, totalTokens: 50 + output, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+      stopReason,
+      timestamp: Date.now(),
+    });
+    const streamOf = (msg: AssistantMessage) => {
+      const s = createAssistantMessageEventStream();
+      queueMicrotask(() => {
+        s.push({ type: "start", partial: { ...msg, content: [] } });
+        for (let i = 0; i < msg.content.length; i++) {
+          const b = msg.content[i];
+          if (b.type === "text" && b.text) s.push({ type: "text_delta", contentIndex: i, delta: b.text, partial: msg });
+        }
+        s.push({ type: "done", reason: msg.stopReason === "toolUse" ? "toolUse" : msg.stopReason === "length" ? "length" : "stop", message: msg });
+        s.end(msg);
+      });
+      return s;
+    };
+
+    const runWithFake = async (opts: {
+      chatId: string;
+      streamResponses: AssistantMessage[];
+      hardwareReady?: boolean;
+      toolCatalog?: ToolCatalog;
+      specs?: ConstructorParameters<typeof RunSession>[3];
+    }) => {
+      resetUser(LOCAL_USER);
+      const chat: Chat = {
+        id: opts.chatId,
+        title: opts.chatId,
+        projectId: null,
+        model: { provider: "local", id: qwen4b.id },
+        pinned: false,
+        memoryPaused: true,
+        createdAt: 1,
+        updatedAt: 1,
+        preview: "",
+        privateSources: [],
+        running: false,
+        waiting: null,
+      };
+      const st = user(LOCAL_USER);
+      st.chats.push(chat);
+      st.messages[chat.id] = [];
+      let callIdx = 0;
+      const seenOptions: Array<Record<string, unknown>> = [];
+      const seenContexts: Context[] = [];
+      let hwResolved = Boolean(opts.hardwareReady);
+      const fake = new FakeGuestChild();
+      fake.on("hostLine", (line: string) => {
+        if (!line.startsWith("P{")) return;
+        const frame = JSON.parse(line.slice(1)) as { op: string; value?: AssistantMessage };
+        if (frame.op === "start") {
+          fake.sendFrame("P", { op: "user" });
+          fake.sendFrame("P", { op: "generate" });
+        } else if (frame.op === "reply") {
+          const toolCall = frame.value?.content?.find((b) => b.type === "toolCall");
+          if (toolCall && toolCall.type === "toolCall") {
+            fake.sendFrame("P", { op: "tool", id: toolCall.id });
+          } else {
+            fake.sendFrame("P", { op: "done" });
+          }
+        }
+      });
+      fake.sendRaw("UNSWITCH-GUEST/1");
+      const prevBroker = _setBrokerClientForTest({
+        spawnSandboxed: async () => fake,
+      } as never);
+      const session = new RunSession(LOCAL_USER, chat, { provider: "local", id: qwen4b.id, name: qwen4b.name }, opts.specs ?? []);
+      if (opts.toolCatalog) session.toolCatalog = opts.toolCatalog;
+      t.mock.method(session, "reviewModelDisclosure", async () => null);
+      const observedWindows: number[] = [];
+      const deps: PiRunnerDeps = {
+        identity: APP_IDENTITY,
+        resolveModel: () => ({
+          id: qwen4b.id,
+          name: qwen4b.name,
+          api: "openai-completions",
+          provider: "local",
+          baseUrl: "http://local.unswitch.invalid",
+          input: ["text"],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          reasoning: true,
+          contextWindow: hwResolved ? 65_536 : 32_768,
+          maxTokens: 8_192,
+        }),
+        checkAuth: async () => {
+          hwResolved = true;
+          return true;
+        },
+        isOAuth: async () => false,
+        streamFn: (m, ctx, o) => {
+          observedWindows.push(m.contextWindow);
+          seenOptions.push((o ?? {}) as Record<string, unknown>);
+          seenContexts.push(ctx);
+          const msg = opts.streamResponses[callIdx++] ?? makeReply([{ type: "text", text: "done" }], "stop");
+          return streamOf(msg);
+        },
+      };
+      try {
+        const res = await runPiTurn(
+          deps,
+          "local",
+          qwen4b.id,
+          { session, setSteer: () => {}, refreshTools: async () => {} },
+          { type: "prompt", content: "Summarize my unread emails", request: "Summarize my unread emails", voice: false },
+        );
+        return { res, session, seenOptions, seenContexts, observedWindows, transcript: st.transcripts[chat.id] as Message[] };
+      } finally {
+        _setBrokerClientForTest(prevBroker);
+      }
+    };
+
+    // 1. Auto-continues mid-date truncated reply seamlessly into one text part (and re-resolves contextWindow to 65536)
+    const cont = await runWithFake({
+      chatId: "local-autocont-ok",
+      streamResponses: [
+        makeReply([{ type: "text", text: "1. Amazon Locker\nDate: 2026-12-" }], "length", 100),
+        makeReply([{ type: "text", text: "18 (unread)" }], "stop", 20),
+      ],
+    });
+    assert.equal(cont.res.failure, null);
+    assert.equal(cont.observedWindows[0], 65_536, "model must be re-resolved after checkAuth populates hardware");
+    assert.equal(cont.session.current.truncated, undefined);
+    assert.equal(cont.session.spokenText(), "1. Amazon Locker\nDate: 2026-12-18 (unread)");
+    assert.deepEqual(cont.seenOptions[1].samplingParams, { continue_final_message: true });
+    assert.equal(cont.seenOptions[1].reasoning, undefined);
+
+    // 2. Marks message.truncated = true when still hitting length after max continuations
+    const stillTrunc = await runWithFake({
+      chatId: "local-autocont-max",
+      streamResponses: [
+        makeReply([{ type: "text", text: "Part 1 " }], "length"),
+        makeReply([{ type: "text", text: "Part 2 " }], "length"),
+        makeReply([{ type: "text", text: "Part 3" }], "length"),
+      ],
+    });
+    assert.equal(stillTrunc.session.current.truncated, true);
+    assert.equal(stillTrunc.session.spokenText(), "Part 1 Part 2 Part 3");
+    assert.equal(stillTrunc.seenOptions.length, 3);
+
+    // 3. Recovers empty visible text exhausted inside thinking by retrying once with reasoning off
+    const emptyThink = await runWithFake({
+      chatId: "local-empty-think",
+      streamResponses: [
+        makeReply([{ type: "thinking", thinking: "looping forever..." }], "length"),
+        makeReply([{ type: "text", text: "Here are your unread emails." }], "stop"),
+      ],
+    });
+    assert.equal(emptyThink.session.current.truncated, undefined);
+    assert.equal(emptyThink.session.spokenText(), "Here are your unread emails.");
+    assert.equal(emptyThink.seenOptions[1].reasoning, undefined);
+
+    // 4. Actionable error for unloaded ToolCatalog tool (names the exact load_tools group)
+    const deferredCatalog = new ToolCatalog("Hello", { localModel: true });
+    const unloaded = await runWithFake({
+      chatId: "local-unloaded-tool",
+      toolCatalog: deferredCatalog,
+      specs: [
+        {
+          name: "imap_mail_search",
+          label: "Search mail",
+          description: "Search mail",
+          parameters: { type: "object", properties: {} },
+          running: () => "Searching",
+          run: () => ({ text: "ok", summary: "ok" }),
+        },
+      ],
+      streamResponses: [
+        makeReply([{ type: "toolCall", id: "tc_u", name: "imap_mail_search", arguments: {} }], "toolUse"),
+        makeReply([{ type: "text", text: "Got it." }], "stop"),
+      ],
+    });
+    const unloadedToolRes = unloaded.transcript.find((m) => m.role === "toolResult");
+    assert.ok(unloadedToolRes && unloadedToolRes.role === "toolResult");
+    assert.equal(unloadedToolRes.content[0]?.type, "text");
+    assert.match(unloadedToolRes.content[0].type === "text" ? unloadedToolRes.content[0].text : "", /load_tools.*"mail"/);
+
+    // 5. Actionable validation error names missing field without echoing raw argument dumps
+    const badArgs = await runWithFake({
+      chatId: "local-bad-args",
+      specs: [
+        {
+          name: "fetch_item",
+          label: "Fetch item",
+          description: "Fetch item",
+          parameters: { type: "object", properties: { item_id: { type: "string" } }, required: ["item_id"] },
+          running: () => "Fetching",
+          run: () => ({ text: "ok", summary: "ok" }),
+        },
+      ],
+      streamResponses: [
+        makeReply([{ type: "toolCall", id: "tc_b", name: "fetch_item", arguments: { wrong: "SECRET_DUMP_VALUE" } }], "toolUse"),
+        makeReply([{ type: "text", text: "Fixed." }], "stop"),
+      ],
+    });
+    const badArgsRes = badArgs.transcript.find((m) => m.role === "toolResult");
+    assert.ok(badArgsRes && badArgsRes.role === "toolResult" && badArgsRes.content[0]?.type === "text");
+    const badArgsText = badArgsRes.content[0].type === "text" ? badArgsRes.content[0].text : "";
+    assert.match(badArgsText, /item_id/);
+    assert.equal(badArgsText.includes("SECRET_DUMP_VALUE"), false);
+  });
+
+  it("slims local system prompt (no online_ocr) and defers heavy memory and mail-action schemas on local models", async () => {
+    resetUser(LOCAL_USER);
+    registerBuiltInPlugins();
+    registerDirectConnectors();
+    const state = user(LOCAL_USER);
+    for (const c of state.connections) {
+      if (c.app === "imap-mail") c.state = "ready";
+    }
+    const chat: Chat = {
+      id: "chat-local-slim",
+      title: "Local slim",
+      projectId: null,
+      model: { provider: "local", id: "qwen3-30b-a3b" },
+      pinned: false,
+      memoryPaused: false,
+      createdAt: 1,
+      updatedAt: 1,
+      preview: "",
+      privateSources: [],
+      running: false,
+      waiting: null,
+    };
+    const cloudPrompt = buildSystemPrompt(state, LOCAL_USER, chat, { always: [], relevant: [] });
+    const localPrompt = buildSystemPrompt(state, LOCAL_USER, chat, { always: [], relevant: [] }, { localModel: true });
+    assert.match(cloudPrompt, /online_ocr=true/);
+    assert.equal(localPrompt.includes("online_ocr=true"), false, "local prompt must omit online_ocr guidance");
+    assert.ok(
+      localPrompt.length < cloudPrompt.length * 0.65,
+      `expected local prompt (${localPrompt.length}) to be significantly smaller than cloud prompt (${cloudPrompt.length})`,
+    );
+
+    const specs = new Map((await toolsFor(LOCAL_USER, chat)).map((s) => [s.name, s]));
+    const localCatalog = new ToolCatalog("Summarize my unread emails", { localModel: true });
+    localCatalog.install(specs);
+    assert.equal(localCatalog.visible("imap_mail_search"), true);
+    assert.equal(localCatalog.visible("imap_mail_read"), true);
+    assert.equal(localCatalog.visible("recall"), true);
+    assert.equal(localCatalog.visible("imap_mail_send"), false);
+    assert.equal(localCatalog.visible("imap_mail_delete_message"), false);
+    assert.equal(localCatalog.visible("remember"), false);
+    assert.equal(localCatalog.visible("suggest_memory"), false);
+    assert.equal(localCatalog.groupForTool("remember"), "memory_map");
+    assert.equal(localCatalog.groupForTool("imap_mail_send"), "mail_actions");
   });
 });

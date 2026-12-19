@@ -578,7 +578,9 @@ async function execute(
     if (session.stopped) throw new Error("Stopped.");
     session.setPhase("loading-tools");
     if (!session.scheduled && !session.liveDelegation && !chat.todayRunId) {
-      session.toolCatalog = new ToolCatalog(mode.request);
+      session.toolCatalog = new ToolCatalog(mode.request, {
+        localModel: Boolean(ref && isLocalOnlyProvider(ref.provider)),
+      });
     }
     const refreshTools = async () => {
       const next = await toolsFor(userId, session.liveDelegation ? { ...chat, memoryPaused: true } : chat, { unattended: session.unattended });
