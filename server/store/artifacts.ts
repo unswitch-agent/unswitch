@@ -6,7 +6,7 @@ import { emit, save, user } from "./db.ts";
 import { retainedTranscript } from "./transcript-privacy.ts";
 
 /** Remove the app-owned copy and its links. A chat can already have been deleted. */
-export function removeArtifact(userId: string, artifact: Artifact): void {
+export function removeArtifact(userId: string, artifact: Artifact, opts?: { deferSave?: boolean }): void {
   const state = user(userId);
   const { id, chatId } = artifact;
   if (artifact.file) removeChatFile(id);
@@ -27,5 +27,5 @@ export function removeArtifact(userId: string, artifact: Artifact): void {
     if (history) state.transcripts[chatId] = retainedTranscript(history, messages, true);
   }
   emit(userId, { type: "artifact.removed", id });
-  save();
+  if (!opts?.deferSave) save();
 }

@@ -5,11 +5,10 @@ import { ArtifactPanel } from "@/features/chat/ArtifactPanel";
 import { PluginSidePanels } from "@/lib/pluginUi";
 import { ProjectMark } from "@/features/projects/shared";
 import { useTodayAlerts } from "@/features/today/useTodayAlerts";
-import { modKey, sortChats } from "@/lib/format";
+import { modKey } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { readFlag, STORAGE_KEYS, writeFlag } from "@/lib/storage";
 import { useApp } from "@/lib/store";
-import type { Chat } from "@shared/types";
 import {
   Activity,
   Brain,
@@ -23,7 +22,6 @@ import {
   NotebookPen,
   PanelLeft,
   PanelLeftClose,
-  Pin,
   Plug,
   Plus,
   Search,
@@ -37,7 +35,7 @@ import {
 import { Dialog, Popover } from "radix-ui";
 import { type DragEvent, useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
-import { ChatMenu } from "./ChatMenu";
+import { SidebarConversations } from "./SidebarConversations";
 
 const CHAT_DRAG_MIME = "application/x-unswitch-chat";
 
@@ -476,67 +474,14 @@ function ProjectsNav() {
   );
 }
 
-function ChatRow({ chat }: { chat: Chat }) {
-  const t = useT();
-  const [dragging, setDragging] = useState(false);
-  const state = chat.waiting ? "waiting" : chat.running ? "running" : null;
-  const stateLabel = state === "waiting" ? t("nav.waitingForYou") : t("nav.working");
-  return (
-    <div className="group relative">
-      <NavLink
-        to={`/chat/${chat.id}`}
-        onClick={closeNav}
-        draggable
-        onDragStart={(e) => {
-          if (!e.dataTransfer) return;
-          e.dataTransfer.setData(CHAT_DRAG_MIME, chat.id);
-          e.dataTransfer.setData("text/plain", chat.title);
-          e.dataTransfer.effectAllowed = "move";
-          setDragging(true);
-        }}
-        onDragEnd={() => setDragging(false)}
-        className={({ isActive }) =>
-          cn(
-            "flex h-9 items-center gap-2 rounded-xl pr-9 pl-3 text-[0.9rem] transition-colors",
-            state && "pointer-coarse:pr-16",
-            isActive ? "bg-pressed font-medium text-ink" : "text-ink-2 hover:bg-hover hover:text-ink",
-            dragging && "opacity-50",
-          )
-        }
-      >
-        {chat.pinned && <Pin className="size-3 shrink-0 text-ink-3" aria-hidden />}
-        <span className="min-w-0 flex-1 truncate">{chat.title}</span>
-      </NavLink>
-      <div className="absolute inset-y-0 right-1 flex items-center gap-0.5">
-        {state && (
-          <Tip label={stateLabel} side="right">
-            <span className="grid size-8 place-items-center group-focus-within:hidden group-hover:hidden pointer-coarse:grid" role="status" aria-label={stateLabel}>
-              <Dot tone={state === "waiting" ? "warn" : "accent"} pulse={state === "running"} />
-            </span>
-          </Tip>
-        )}
-        <span className={cn("opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 has-[[data-state=open]]:opacity-100 pointer-coarse:opacity-100", state && "hidden group-focus-within:block group-hover:block pointer-coarse:block")}>
-          <ChatMenu chat={chat} />
-        </span>
-      </div>
-    </div>
-  );
-}
-
 function Sidebar({ drawer }: { drawer?: boolean }) {
   const t = useT();
-  const chats = useApp((s) => s.chats);
   const connections = useApp((s) => s.connections);
   const schedules = useApp((s) => s.schedules);
   const suggestionCount = useApp((s) => (s.memorySuggestions ?? []).length);
   const unread = useApp((s) => s.today?.unread ?? 0);
   const notesDisabled = useApp((s) => s.settings.notes?.provider === "notion");
   const navigate = useNavigate();
-  // Only standalone (non-project) chats appear in the main Conversations list; project chats live inside their project.
-  const visibleChats = sortChats(chats.filter((c) => !c.todayRunId && !c.projectId && (c.title !== "New chat" || c.running)));
-  const orderedChats = [...visibleChats.filter((c) => c.pinned), ...visibleChats.filter((c) => !c.pinned)];
-  const waitingChats = visibleChats.some((c) => Boolean(c.waiting));
-  const runningChats = visibleChats.some((c) => c.running);
   const attention = connections.filter((c) => c.state === "needs-attention").length;
   const blockedSchedules = schedules.filter(s => s.lastRunStatus === "needs-approval" && !s.stoppedFor?.savedConsent).length;
   const activeSchedules = schedules.filter((s) => s.enabled).length;
@@ -683,28 +628,7 @@ function Sidebar({ drawer }: { drawer?: boolean }) {
 
           <div className="mx-0.5 border-t border-line/70" aria-hidden />
 
-          <div aria-label={t("nav.group.conversations")}>
-            <NavSection
-              id="nav-conversations"
-              label={t("nav.group.conversations")}
-              storageKey={STORAGE_KEYS.navConversations}
-              badge={
-                waitingChats ? (
-                  <Dot tone="warn" />
-                ) : runningChats ? (
-                  <Dot tone="accent" pulse />
-                ) : orderedChats.length > 0 ? (
-                  <span className="text-[0.6875rem] font-medium text-ink-3 tabular-nums">{orderedChats.length}</span>
-                ) : undefined
-              }
-            >
-              {orderedChats.length === 0 ? (
-                <p className="px-3 pt-1.5 text-sm text-ink-3">{t("nav.chatsEmpty")}</p>
-              ) : (
-                orderedChats.map((chat) => <ChatRow key={chat.id} chat={chat} />)
-              )}
-            </NavSection>
-          </div>
+          <SidebarConversations closeNav={closeNav} chatDragMime={CHAT_DRAG_MIME} />
         </nav>
       </div>
 

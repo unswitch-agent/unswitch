@@ -19,6 +19,22 @@ export type { ChatGrantTarget, DisclosureTrustTarget, HealthReadTarget, OneTimeO
 
 export type ArtifactKind = "document" | "spreadsheet" | "presentation" | "audio" | "visual" | "file";
 
+export type ArtifactSearchMatchType = "semantic" | "keyword" | "both";
+
+export interface ArtifactSearchMatch {
+  id: string;
+  score: number;
+  matchType: ArtifactSearchMatchType;
+  snippet?: string;
+}
+
+export interface ArtifactSearchResponse {
+  query: string;
+  mode: "semantic" | "lexical";
+  matches: ArtifactSearchMatch[];
+  totalSearched: number;
+}
+
 export type ChatFileSource = "upload" | "generated" | "connector";
 
 export type SlideLayout =

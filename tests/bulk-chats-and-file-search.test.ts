@@ -1,0 +1,318 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { Artifact, ArtifactSearchResponse, Chat, Project } from "../shared/types.ts";
+import { clearArtifactSearchCache, searchArtifacts } from "../server/files/artifact-search.ts";
+import { _setCatalogSemanticProviderForTest } from "../server/memory/search.ts";
+import { artifactRoutes } from "../server/routes/artifacts.ts";
+import { chatRoutes } from "../server/routes/chats.ts";
+import { projectRoutes } from "../server/routes/projects.ts";
+import { readChatFile } from "../server/store/chat-files.ts";
+import { LOCAL_USER, newId, resetUser, subscribe } from "../server/store/db.ts";
+
+const json = (method: string, body: object) => ({
+  method,
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+const createProject = async (name: string): Promise<Project> =>
+  (await projectRoutes.request("/projects", json("POST", { name }))).json();
+
+const createChat = async (projectId: string | null = null): Promise<Chat> =>
+  (await chatRoutes.request("/chats", json("POST", { projectId }))).json();
+
+const upload = async (chat: Chat, name: string, content: string, mime = "text/plain"): Promise<Artifact> => {
+  const res = await artifactRoutes.request(`/chats/${chat.id}/files?name=${encodeURIComponent(name)}`, {
+    method: "POST",
+    headers: { "X-File-Type": mime },
+    body: content,
+  });
+  assert.equal(res.status, 200);
+  return res.json();
+};
+
+test("POST /chats/batch-delete deletes multiple chats, preserves artifacts, cleans state, and validates input", async (t) => {
+  const state = resetUser(LOCAL_USER);
+  const c1 = await createChat();
+  const c2 = await createChat();
+  const cKeep = await createChat();
+  const saved = await upload(c1, "kept-after-delete.txt", "important notes");
+  state.messages[c1.id] = [{ id: "m1", chatId: c1.id, role: "user", createdAt: 1, text: "hi" }];
+  state.transcripts[c1.id] = [{ role: "user", content: "hi" }];
+
+  const events: Array<{ type: string; chatId?: string }> = [];
+  const unsub = subscribe(LOCAL_USER, (ev) => {
+    if (ev.type === "chat.removed") events.push(ev);
+  });
+  t.after(() => unsub());
+
+  // Validation
+  assert.equal((await chatRoutes.request("/chats/batch-delete", json("POST", { ids: [] }))).status, 400);
+  assert.equal((await chatRoutes.request("/chats/batch-delete", json("POST", { ids: [123] }))).status, 400);
+
+  const res = await chatRoutes.request("/chats/batch-delete", json("POST", { ids: [c1.id, c2.id, c1.id] }));
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as { ok: boolean; deletedIds: string[] };
+  assert.equal(body.ok, true);
+  assert.deepEqual(body.deletedIds, [c1.id, c2.id]);
+  assert.deepEqual(state.chats.map((c) => c.id), [cKeep.id]);
+  assert.equal(state.messages[c1.id], undefined);
+  assert.equal(state.transcripts[c1.id], undefined);
+  assert.equal(readChatFile(saved.id).toString("utf8"), "important notes");
+  assert.deepEqual(events.map((e) => e.chatId), [c1.id, c2.id]);
+
+  // Idempotent retry
+  const retry = await chatRoutes.request("/chats/batch-delete", json("POST", { ids: [c1.id] }));
+  assert.equal(retry.status, 200);
+});
+
+test("POST /chats/batch-move moves multiple chats across projects, clears pins, updates artifacts, and respects todayRunId", async (t) => {
+  const state = resetUser(LOCAL_USER);
+  const p1 = await createProject("Alpha");
+  const p2 = await createProject("Beta");
+  const storedP2 = state.projects.find((p) => p.id === p2.id)!;
+  storedP2.updatedAt = 1000;
+
+  const c1 = await createChat(null);
+  const c2 = await createChat(p1.id);
+  const cToday = await createChat(null);
+  const storedToday = state.chats.find((c) => c.id === cToday.id)!;
+  storedToday.todayRunId = "today_run_0001";
+  const f2 = await upload(c2, "report.txt", "beta report");
+
+  await chatRoutes.request(`/chats/${c2.id}`, json("PATCH", { pinned: true }));
+
+  const events: string[] = [];
+  const unsub = subscribe(LOCAL_USER, (ev) => events.push(ev.type));
+  t.after(() => unsub());
+
+  // Unknown project rejected
+  assert.equal((await chatRoutes.request("/chats/batch-move", json("POST", { ids: [c1.id], projectId: "prj_missing" }))).status, 400);
+  // Only todayRunId chats -> 409
+  assert.equal((await chatRoutes.request("/chats/batch-move", json("POST", { ids: [cToday.id], projectId: p2.id }))).status, 409);
+
+  const res = await chatRoutes.request(
+    "/chats/batch-move",
+    json("POST", { ids: [c1.id, c2.id, cToday.id, "chat_missing"], projectId: p2.id }),
+  );
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as { chats: Chat[]; skippedIds: string[] };
+  assert.deepEqual(body.chats.map((c) => c.id), [c1.id, c2.id]);
+  assert.deepEqual(body.skippedIds.sort(), ["chat_missing", cToday.id].sort());
+  assert.equal(state.chats.find((c) => c.id === c1.id)?.projectId, p2.id);
+  assert.equal(state.chats.find((c) => c.id === c2.id)?.projectId, p2.id);
+  assert.equal(state.chats.find((c) => c.id === c2.id)?.pinned, false);
+  assert.equal(state.chats.find((c) => c.id === cToday.id)?.projectId, null);
+  assert.equal(state.artifacts.find((a) => a.id === f2.id)?.projectId, p2.id);
+  assert.ok(storedP2.updatedAt > 1000);
+  assert.ok(events.includes("chat.upsert"));
+  assert.ok(events.includes("artifact"));
+  assert.ok(events.includes("projects"));
+
+  // Remove both from project
+  const removeRes = await chatRoutes.request("/chats/batch-move", json("POST", { ids: [c1.id, c2.id], projectId: null }));
+  assert.equal(removeRes.status, 200);
+  assert.equal(state.chats.find((c) => c.id === c1.id)?.projectId, null);
+  assert.equal(state.chats.find((c) => c.id === c2.id)?.projectId, null);
+  assert.equal(state.artifacts.find((a) => a.id === f2.id)?.projectId, null);
+});
+
+test("POST /artifacts/batch-delete removes multiple files, clears chat links, emits events, and validates input", async (t) => {
+  const state = resetUser(LOCAL_USER);
+  const chat = await createChat();
+  const f1 = await upload(chat, "one.txt", "first file");
+  const f2 = await upload(chat, "two.txt", "second file");
+  const fKeep = await upload(chat, "keep.txt", "third file");
+  state.messages[chat.id] = [
+    {
+      id: "m1",
+      chatId: chat.id,
+      role: "user",
+      createdAt: 1,
+      text: "attached",
+      attachments: [
+        { id: f1.id, name: f1.title, size: 10, mime: "text/plain" },
+        { id: fKeep.id, name: fKeep.title, size: 10, mime: "text/plain" },
+      ],
+      parts: [{ type: "artifact", id: "p1", artifactId: f2.id, kind: "file", title: f2.title, subtitle: "" }],
+    },
+  ];
+
+  const removedIds: string[] = [];
+  const unsub = subscribe(LOCAL_USER, (ev) => {
+    if (ev.type === "artifact.removed") removedIds.push(ev.id);
+  });
+  t.after(() => unsub());
+
+  assert.equal((await artifactRoutes.request("/artifacts/batch-delete", json("POST", { ids: [] }))).status, 400);
+
+  const res = await artifactRoutes.request("/artifacts/batch-delete", json("POST", { ids: [f1.id, f2.id, "art_0000000000000000"] }));
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as { ok: boolean; deletedIds: string[]; failedIds: string[] };
+  assert.equal(body.ok, true);
+  assert.equal(body.failedIds.length, 0);
+  assert.deepEqual(state.artifacts.map((a) => a.id), [fKeep.id]);
+  assert.throws(() => readChatFile(f1.id));
+  assert.throws(() => readChatFile(f2.id));
+  assert.equal(readChatFile(fKeep.id).toString("utf8"), "third file");
+  assert.deepEqual(state.messages[chat.id]?.[0]?.attachments?.map((a) => a.id), [fKeep.id]);
+  assert.deepEqual(state.messages[chat.id]?.[0]?.parts, []);
+  assert.deepEqual(removedIds, [f1.id, f2.id]);
+});
+
+test("POST /artifacts/search supports lexical fallback across artifact kinds, scopes, and clean snippets", async () => {
+  clearArtifactSearchCache();
+  _setCatalogSemanticProviderForTest(null);
+  const state = resetUser(LOCAL_USER);
+  const project = await createProject("Operations");
+  const generalChat = await createChat(null);
+  const projChat = await createChat(project.id);
+
+  const txtFile = await upload(generalChat, "vendor-notes.txt", "We negotiated a multi-year cloud hosting renewal with Northstar.");
+  const doc: Artifact = {
+    id: newId("art"),
+    chatId: projChat.id,
+    projectId: project.id,
+    kind: "document",
+    title: "Q4 Budget Summary",
+    createdAt: Date.now() - 1000,
+    markdown: "# Overview\nTravel expenses dropped after consolidating regional offsites.",
+  };
+  const sheet: Artifact = {
+    id: newId("art"),
+    chatId: generalChat.id,
+    projectId: null,
+    kind: "spreadsheet",
+    title: "Quarterly Forecast",
+    createdAt: Date.now() - 2000,
+    columns: ["Department", "Quarter", "Variance"],
+    rows: [["Engineering", "Q3", "12400"]],
+  };
+  const slides: Artifact = {
+    id: newId("art"),
+    chatId: generalChat.id,
+    projectId: null,
+    kind: "presentation",
+    title: "Board Update",
+    createdAt: Date.now() - 3000,
+    slides: [{ title: "Hiring Plan", bullets: ["Add two staff designers in Lisbon"] }],
+  };
+  const audio: Artifact = {
+    id: newId("art"),
+    chatId: generalChat.id,
+    projectId: null,
+    kind: "audio",
+    title: "Weekly Briefing",
+    createdAt: Date.now() - 4000,
+    audio: {
+      seconds: 60,
+      bytes: 1024,
+      transcript: [{ speaker: "Host", text: "Battery recycling milestones were hit ahead of schedule." }],
+    },
+  };
+  const visual: Artifact = {
+    id: newId("art"),
+    chatId: generalChat.id,
+    projectId: null,
+    kind: "visual",
+    title: "Funnel Breakdown",
+    createdAt: Date.now() - 5000,
+    visual: {
+      title: "Conversion Funnel",
+      subtitle: "Signup retention cohort",
+      spokenSummary: "Onboarding completions jumped sharply.",
+      ui: {
+        root: "root",
+        elements: { root: { type: "Card", props: { title: "Trial to paid conversion" } } },
+      },
+    },
+  };
+  state.artifacts.push(doc, sheet, slides, audio, visual);
+
+  assert.equal((await artifactRoutes.request("/artifacts/search", json("POST", { query: 42 }))).status, 400);
+
+  const check = async (query: string, expectedId: string, scope: string | null = null) => {
+    const res = await artifactRoutes.request("/artifacts/search", json("POST", { query, scope }));
+    assert.equal(res.status, 200);
+    const data = (await res.json()) as ArtifactSearchResponse;
+    assert.equal(data.mode, "lexical");
+    assert.equal(data.matches[0]?.id, expectedId, `expected ${expectedId} for query "${query}"`);
+    assert.equal(data.matches[0]?.matchType, "keyword");
+    assert.ok(data.matches[0]?.snippet && data.matches[0].snippet.length > 0);
+  };
+
+  await check("Northstar", txtFile.id);
+  await check("regional offsites", doc.id, project.id);
+  await check("12400", sheet.id, "general");
+  await check("Lisbon", slides.id);
+  await check("Battery recycling", audio.id);
+  await check("retention cohort", visual.id);
+
+  // Scope isolation: project doc must not appear in general scope
+  const scopedRes = await artifactRoutes.request("/artifacts/search", json("POST", { query: "regional offsites", scope: "general" }));
+  const scopedData = (await scopedRes.json()) as ArtifactSearchResponse;
+  assert.equal(scopedData.matches.length, 0);
+});
+
+test("searchArtifacts supports multi-chunk semantic matching, hybrid fusion, cache eviction, and mid-flight revalidation", async (t) => {
+  clearArtifactSearchCache();
+  t.after(() => {
+    _setCatalogSemanticProviderForTest(null);
+    clearArtifactSearchCache();
+  });
+
+  const state = resetUser(LOCAL_USER);
+  const project = await createProject("Research");
+  const chat = await createChat(project.id);
+
+  // Long document whose relevant passage lives in a later chunk (index >= 1).
+  const filler = "Routine operational status update covering weekly metrics and meeting logistics. ".repeat(20);
+  const longDoc: Artifact = {
+    id: newId("art"),
+    chatId: chat.id,
+    projectId: project.id,
+    kind: "document",
+    title: "Annual Memo",
+    createdAt: Date.now(),
+    markdown: `${filler}\n\nSolar desalination membranes lowered energy consumption by thirty percent in coastal pilots.`,
+  };
+  const exactDoc: Artifact = {
+    id: newId("art"),
+    chatId: chat.id,
+    projectId: project.id,
+    kind: "document",
+    title: "Clean Water Proposal",
+    createdAt: Date.now() - 100,
+    markdown: "Proposal covering municipal water filtration upgrades and funding milestones.",
+  };
+  state.artifacts.push(longDoc, exactDoc);
+
+  let seenChunkIds: string[] = [];
+  _setCatalogSemanticProviderForTest(({ items }) => {
+    seenChunkIds = items.map((i) => i.id);
+    const laterChunk = items.find((i) => i.id.startsWith(`${longDoc.id}#`) && i.text.includes("Solar desalination"));
+    return [
+      ...(laterChunk ? [{ id: laterChunk.id, score: 0.91 }] : []),
+      { id: `${exactDoc.id}#0`, score: 0.65 },
+    ];
+  });
+
+  const res = await searchArtifacts(LOCAL_USER, { query: "water filtration", scope: project.id });
+  assert.equal(res.mode, "semantic");
+  assert.ok(seenChunkIds.some((id) => id === `${longDoc.id}#1`), "long document must be indexed in multiple chunks");
+  assert.equal(res.matches.length, 2);
+
+  const longMatch = res.matches.find((m) => m.id === longDoc.id);
+  const exactMatch = res.matches.find((m) => m.id === exactDoc.id);
+  assert.equal(longMatch?.matchType, "semantic");
+  assert.match(longMatch?.snippet ?? "", /Solar desalination membranes/);
+  assert.equal(exactMatch?.matchType, "both");
+
+  // Mid-flight deletion: deleting an artifact while semantic search awaits removes it from returned matches.
+  _setCatalogSemanticProviderForTest(async ({ items }) => {
+    state.artifacts = state.artifacts.filter((a) => a.id !== longDoc.id);
+    return items.map((i) => ({ id: i.id, score: 0.88 }));
+  });
+  const afterDelete = await searchArtifacts(LOCAL_USER, { query: "water filtration", scope: project.id });
+  assert.equal(afterDelete.matches.some((m) => m.id === longDoc.id), false);
+});

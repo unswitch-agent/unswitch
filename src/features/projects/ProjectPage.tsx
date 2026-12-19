@@ -8,7 +8,7 @@ import { useApp } from "@/lib/store";
 import { AddExistingChatsModal } from "./MoveChatModals";
 import { DeleteProjectModal, RenameProjectModal } from "./ProjectModals";
 import { ProjectMark } from "./shared";
-import { FileList } from "@/features/files/FileList";
+import { ProjectFilesTab } from "@/features/files/ProjectFilesTab";
 import { ChatsTab } from "./tabs/ChatsTab";
 import { InstructionsTab } from "./tabs/InstructionsTab";
 import { MemoryTab } from "./tabs/MemoryTab";
@@ -127,7 +127,7 @@ function ProjectView({ project }: { project: Project }) {
             <ChatsTab chats={chats} onNewChat={newChat} onAddExisting={() => setAddingChats(true)} />
           </TabPanel>
           <TabPanel value="artifacts">
-            <FileList artifacts={artifacts} />
+            <ProjectFilesTab projectId={project.id} artifacts={artifacts} />
           </TabPanel>
           <TabPanel value="instructions">
             <InstructionsTab project={project} />
