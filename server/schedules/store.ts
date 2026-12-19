@@ -194,6 +194,8 @@ export function updateSchedule(
   if (
     stored.enabled !== task.enabled ||
     stored.prompt !== task.prompt ||
+    stored.timeoutMinutes !== task.timeoutMinutes ||
+    JSON.stringify(stored.schedule) !== JSON.stringify(task.schedule) ||
     stored.projectId !== task.projectId ||
     stored.model?.id !== task.model?.id || stored.model?.provider !== task.model?.provider ||
     withdrewDestination
