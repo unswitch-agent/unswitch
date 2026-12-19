@@ -1,0 +1,167 @@
+{
+  "#meta": {
+    "format": "ITF",
+    "format-description": "https://apalache-mc.org/docs/adr/015adr-trace.html",
+    "source": "formal/quint/authorization_lifecycle.qnt",
+    "status": "passed"
+  },
+  "vars": [
+    "exposure",
+    "scope",
+    "task",
+    "elapsed",
+    "lastAction",
+    "phase",
+    "starts",
+    "deliveries",
+    "accepted",
+    "account"
+  ],
+  "states": [
+    {
+      "#meta": {
+        "index": 0
+      },
+      "accepted": false,
+      "account": {
+        "#bigint": "0"
+      },
+      "deliveries": {
+        "#bigint": "0"
+      },
+      "elapsed": {
+        "#bigint": "0"
+      },
+      "exposure": {
+        "#bigint": "0"
+      },
+      "lastAction": "review",
+      "phase": "reviewed",
+      "scope": {
+        "#bigint": "0"
+      },
+      "starts": {
+        "#bigint": "0"
+      },
+      "task": {
+        "#bigint": "0"
+      }
+    },
+    {
+      "#meta": {
+        "index": 1
+      },
+      "accepted": false,
+      "account": {
+        "#bigint": "0"
+      },
+      "deliveries": {
+        "#bigint": "0"
+      },
+      "elapsed": {
+        "#bigint": "0"
+      },
+      "exposure": {
+        "#bigint": "0"
+      },
+      "lastAction": "cycle",
+      "phase": "reviewed",
+      "scope": {
+        "#bigint": "1"
+      },
+      "starts": {
+        "#bigint": "0"
+      },
+      "task": {
+        "#bigint": "0"
+      }
+    },
+    {
+      "#meta": {
+        "index": 2
+      },
+      "accepted": false,
+      "account": {
+        "#bigint": "0"
+      },
+      "deliveries": {
+        "#bigint": "0"
+      },
+      "elapsed": {
+        "#bigint": "0"
+      },
+      "exposure": {
+        "#bigint": "1"
+      },
+      "lastAction": "sameSource",
+      "phase": "reviewed",
+      "scope": {
+        "#bigint": "1"
+      },
+      "starts": {
+        "#bigint": "0"
+      },
+      "task": {
+        "#bigint": "0"
+      }
+    },
+    {
+      "#meta": {
+        "index": 3
+      },
+      "accepted": false,
+      "account": {
+        "#bigint": "1"
+      },
+      "deliveries": {
+        "#bigint": "0"
+      },
+      "elapsed": {
+        "#bigint": "0"
+      },
+      "exposure": {
+        "#bigint": "1"
+      },
+      "lastAction": "replace",
+      "phase": "reviewed",
+      "scope": {
+        "#bigint": "1"
+      },
+      "starts": {
+        "#bigint": "0"
+      },
+      "task": {
+        "#bigint": "0"
+      }
+    },
+    {
+      "#meta": {
+        "index": 4
+      },
+      "accepted": false,
+      "account": {
+        "#bigint": "1"
+      },
+      "deliveries": {
+        "#bigint": "0"
+      },
+      "elapsed": {
+        "#bigint": "0"
+      },
+      "exposure": {
+        "#bigint": "1"
+      },
+      "lastAction": "start",
+      "phase": "closed",
+      "scope": {
+        "#bigint": "1"
+      },
+      "starts": {
+        "#bigint": "0"
+      },
+      "task": {
+        "#bigint": "0"
+      }
+    }
+  ]
+}
