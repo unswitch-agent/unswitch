@@ -1,4 +1,7 @@
 #[forbid(unsafe_code)]
+pub mod authorization;
+
+#[forbid(unsafe_code)]
 pub mod ssrf;
 
 #[forbid(unsafe_code)]

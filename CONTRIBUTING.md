@@ -94,3 +94,21 @@ Run file and process policy tests on a machine able to start a real OS-confined 
 Update Node.js versions and official SHA-256 values in `packaging/toolchain-pins.json`, then run `node scripts/sync-installers.mjs` to regenerate installer pins and the macOS manifest. Keep package engine ranges and workflow versions in sync. Run `npm run check` and the full test suite before tagging.
 
 The release workflow calls CI at the same revision and requires all prerequisite jobs to succeed. The Windows job pairs with the packaged app in its disposable managed WSL distro. When the repository variable `UNSWITCH_RELEASE_MACOS_RUNNER` is set to the label of an isolated, HVF-capable Apple Silicon runner dedicated to trusted release builds, tagged releases enforce a live macOS hypervisor boot (`UNSWITCH_CI_ALLOW_NO_HVF=0`); on GitHub's default virtualized `macos-latest` runner without HVF, bundle verification, Seatbelt, QEMU launch, packaging, and tests still run while live VM boots are covered on Linux and Windows WSL2. Keep release tags protected.
+
+### Policy verification workflow
+
+Register each Quint model, its invariants, mandatory scenarios and runtime replay file in `formal/invariants.json`. Include a deterministic success and rejection when extending an authorization protocol. Run `npm run check:formal -- --update-traces` and inspect changed transitions before committing. Replay tests read the checked-in traces. The nightly job changes the simulation seed and leaves those fixtures intact.
+
+Run `npm run check:mutations` after fetching locked Rust dependencies. It verifies a clean baseline and checks that each deliberate regression fails its named assertion in a temporary workspace. Add a mutation when a critical fix depends on a new guard.
+
+Change connector metadata in `shared/connector-policy-tables.mjs` and regenerate Rust and TypeScript with `npm run build:policy-kernel`. For incompatible wire changes bump `policy_abi_version` and the expected loader version together. Test unknown verdicts and bridge failures before accepting a new grant path.
+
+### Approval lifecycle verification
+
+A RunSession review authorizes one call ID. The WASM snapshot compares the exact arguments, resolved target, read plan, connector policy, applicable disclosure provenance, schedule binding and execution mode. The runtime owns observation, clock, cancellation and single-use consumption. A changed account enrollment, revoked and restored permission or edited task must invalidate a pending call. Avoid using task updatedAt as an authorization revision because run bookkeeping changes it.
+
+For an outgoing disclosure, test an additional read from an existing source as well as a new source. At a broker boundary, count the frames sent before and after the change. A request that already left the process cannot be withdrawn by a later authorization check.
+
+The account, disclosure and scheduled Quint models start after review. Every registered invariant is checked on all event sequences through depth three for those deterministic models. The combined model samples interleavings between two broker requests. Its replay uses an in-memory broker transport and the real RunSession and BrokerClient. Kani checks the pure comparison over abstract binding values. It does not prove that adapters captured every relevant input.
+
+Run `npm run check:authorization-mutations` in a Git checkout with dependencies installed. The command copies runtime sources and tests into a disposable directory, then requires a passing baseline and a named assertion failure for each change. Add a targeted mutation and mandatory trace when introducing a new authorization dimension.

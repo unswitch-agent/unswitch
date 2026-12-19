@@ -602,3 +602,45 @@ fn proof_sensitive_allow_requires_complete_coverage() {
         assert!(!flags.sensitive_publishes || !flags.has_any_seen || flags.trusted_disclosure);
     }
 }
+
+#[kani::proof]
+fn proof_current_authorization() {
+    use crate::authorization::{current, Mode, Snapshot};
+    fn arbitrary() -> Snapshot<u8> {
+        Snapshot {
+            action: kani::any(),
+            target: kani::any(),
+            accounts: kani::any(),
+            policy: kani::any(),
+            disclosure: kani::any(),
+            schedule: kani::any(),
+            mode: match kani::any::<u8>() {
+                0 => Mode::Interactive,
+                1 => Mode::ScheduledManual,
+                _ => Mode::Unattended,
+            },
+        }
+    }
+    let a = arbitrary();
+    let b = arbitrary();
+    let now = kani::any();
+    let expires = kani::any();
+    let same = (
+        a.action,
+        a.target,
+        a.accounts,
+        a.policy,
+        a.disclosure,
+        a.schedule,
+        a.mode,
+    ) == (
+        b.action,
+        b.target,
+        b.accounts,
+        b.policy,
+        b.disclosure,
+        b.schedule,
+        b.mode,
+    );
+    assert_eq!(current(a, b, now, expires), same && now < expires);
+}

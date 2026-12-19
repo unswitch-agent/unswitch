@@ -21,3 +21,14 @@ for (const { file, invariants, required, runtime, kani = [] } of registry) {
   }
   console.log(file, { invariants, required, kani });
 }
+
+if (process.env.GITHUB_STEP_SUMMARY) {
+  const rows = registry.map(({ file, invariants, required }) =>
+    "| " + file + " | " + invariants.length + " | " + required.join(", ") + " |");
+  fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+    "### Registered policy evidence", "",
+    "| Model | Invariants | Required replay scenarios |", "|---|---:|---|", ...rows, "",
+    "Registered Rust proof harnesses: " + (proofs.match(/#\[kani::proof\]/g) ?? []).length + ".",
+    "Execution results appear in the verification and platform test jobs.", "",
+  ].join("\n"));
+}
