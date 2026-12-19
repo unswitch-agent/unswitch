@@ -10,7 +10,7 @@ function loadExports() {
   const wasmBytes = readFileSync(new URL("./policy-kernel.wasm", import.meta.url));
   const module = new WebAssembly.Module(wasmBytes);
   const instance = new WebAssembly.Instance(module);
-  if (instance.exports.policy_abi_version?.() !== 1) throw new Error("Incompatible policy kernel ABI.");
+  if (instance.exports.policy_abi_version?.() !== 2) throw new Error("Incompatible policy kernel ABI.");
   cachedExports = instance.exports;
   return cachedExports;
 }
@@ -136,4 +136,9 @@ export function wasmEvaluateOtherApp(input) {
 
 export function wasmIntersectHostPermissions(input) {
   return callJson("intersect_host_permissions_wasm", input);
+}
+
+export function wasmCurrentAuthorization(approved, live, now, expires) {
+  if (!Number.isSafeInteger(now) || !Number.isSafeInteger(expires)) return false;
+  return callIntWithBytes("current_authorization_wasm", encoder.encode(JSON.stringify({ approved, live, now, expires })));
 }

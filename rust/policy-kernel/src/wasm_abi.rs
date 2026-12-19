@@ -21,7 +21,7 @@ use crate::web_policy::{evaluate_web_rules, WebEvalInput};
 // Bump when changing the wire representation of a policy decision.
 #[no_mangle]
 pub extern "C" fn policy_abi_version() -> u32 {
-    1
+    2
 }
 
 thread_local! {
@@ -274,4 +274,11 @@ pub extern "C" fn decide_host_write_wasm(ptr: *const u8, len: usize) -> *mut u8 
         None => br#"{"outcome":"refuse","reason":"Invalid host write policy input."}"#.to_vec(),
     };
     write_result(&out)
+}
+
+#[no_mangle]
+pub extern "C" fn current_authorization_wasm(ptr: *const u8, len: usize) -> u32 {
+    read_input_bytes(ptr, len)
+        .and_then(|bytes| serde_json::from_slice::<crate::authorization::Check>(bytes).ok())
+        .is_some_and(|check| check.allowed()) as u32
 }

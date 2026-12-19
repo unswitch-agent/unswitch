@@ -211,3 +211,15 @@ export function wasmIntersectHostPermissions(input: {
   is_win32: boolean;
   case_insensitive_fs: boolean;
 }): WasmHostPermissionsValue;
+
+export type AuthorizationSnapshot = Readonly<{
+  action: string;
+  target: string;
+  accounts: string;
+  policy: string;
+  disclosure: string;
+  schedule: string;
+  mode: "interactive" | "scheduled-manual" | "unattended";
+}>;
+
+export function wasmCurrentAuthorization(approved: AuthorizationSnapshot, live: AuthorizationSnapshot, now: number, expires: number): boolean;
