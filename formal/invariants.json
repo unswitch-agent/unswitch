@@ -1,0 +1,165 @@
+[
+  {
+    "file": "permission_commit.qnt",
+    "invariants": [
+      "noUnpersistedIncrease",
+      "restrictionsSurviveFailure",
+      "withdrawalConsistentOrErrored"
+    ],
+    "required": [
+      "successfulLifecycleTest",
+      "invalidPlanTest",
+      "saveFailureTest"
+    ],
+    "runtime": "tests/quint-trace-replay.test.ts",
+    "kani": [
+      "proof_permission_commit_fail_closed"
+    ]
+  },
+  {
+    "file": "vault_removal_journal.qnt",
+    "invariants": [
+      "removedNeverResurrectsAfterJournal",
+      "lockedVaultNeverWrites",
+      "generationRotatesOnReplace"
+    ],
+    "required": [
+      "lockedJournalTest"
+    ],
+    "runtime": "tests/quint-trace-replay.test.ts"
+  },
+  {
+    "file": "account_recovery.qnt",
+    "invariants": [
+      "noUnconsentedRetainedAccountActive",
+      "replacedAccountInvalidatesGrants",
+      "healthNeverOverridesUserDisabled"
+    ],
+    "required": [
+      "lockedFreshRecoveryTest"
+    ],
+    "runtime": "tests/quint-trace-replay.test.ts"
+  },
+  {
+    "file": "live_owner_leases.qnt",
+    "invariants": [
+      "singleClaimOnly",
+      "onlyOwningTabExtends",
+      "shareResultsRequiresDelegation",
+      "boundedGrants"
+    ],
+    "required": [
+      "ownerClaimTest"
+    ],
+    "runtime": "tests/quint-trace-replay.test.ts"
+  },
+  {
+    "file": "web_approval.qnt",
+    "invariants": [
+      "singleUse",
+      "exactApproval"
+    ],
+    "required": [
+      "onceTest",
+      "revokeTest",
+      "staleTest",
+      "wrongPayloadTest",
+      "wrongChatTest",
+      "wrongUrlTest"
+    ],
+    "runtime": "tests/web-approval-replay.test.ts"
+  },
+  {
+    "file": "account_authorization.qnt",
+    "invariants": [
+      "singleUse",
+      "sameEnrollment",
+      "currentPermission"
+    ],
+    "required": [
+      "unchangedTest",
+      "replacementTest",
+      "reconnectTest",
+      "restoredTest",
+      "withdrawnTest",
+      "independentTest",
+      "duplicateTest"
+    ],
+    "runtime": "tests/account-authorization.test.ts",
+    "kani": [
+      "proof_current_authorization"
+    ],
+    "exhaustive": true
+  },
+  {
+    "file": "disclosure_authorization.qnt",
+    "invariants": [
+      "singleUse",
+      "currentDisclosure",
+      "exactTarget",
+      "currentTrust"
+    ],
+    "required": [
+      "unchangedTest",
+      "addedTest",
+      "sameSourceTest",
+      "untrustedTest",
+      "targetTest",
+      "trustTest",
+      "independentTest"
+    ],
+    "runtime": "tests/disclosure-authorization.test.ts",
+    "kani": [
+      "proof_current_authorization"
+    ],
+    "exhaustive": true
+  },
+  {
+    "file": "scheduled_authorization.qnt",
+    "invariants": [
+      "singleUse",
+      "scheduledScopeValid",
+      "taskCurrent",
+      "sameEnrollment"
+    ],
+    "required": [
+      "unchangedTest",
+      "disabledTest",
+      "cycleTest",
+      "editedTest",
+      "restoredTest",
+      "replacementTest",
+      "independentTest"
+    ],
+    "runtime": "tests/scheduled-authorization.test.ts",
+    "kani": [
+      "proof_current_authorization"
+    ],
+    "exhaustive": true
+  },
+  {
+    "file": "authorization_lifecycle.qnt",
+    "invariants": [
+      "singleUse",
+      "noDispatchAfterRevocation",
+      "unexpired",
+      "ordered"
+    ],
+    "required": [
+      "successTest",
+      "duplicateTest",
+      "combinedTest",
+      "reconnectTest",
+      "replaceTest",
+      "sameSourceTest",
+      "newSourceTest",
+      "editTest",
+      "cycleTest",
+      "expireTest"
+    ],
+    "runtime": "tests/authorization-lifecycle.test.ts",
+    "kani": [
+      "proof_current_authorization"
+    ]
+  }
+]

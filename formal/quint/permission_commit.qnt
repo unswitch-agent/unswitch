@@ -526,4 +526,14 @@ module permission_commit {
     .then(decreaseBrokerOk)
     .then(crashAndRestart)
     .expect(not(brokerGrant) and rtMemPerm == "restricted" and rtDiskPerm == "restricted")
+
+  run successfulLifecycleTest = init
+    .then(startIncrease).then(increaseApplyBrokerOk).then(increaseStageRuntimeOk)
+    .then(planRuntimeOk).then(increasePersistRuntimeOk)
+    .expect(rtDiskPerm == "widened")
+    .then(startDecrease).then(decreaseStageOk).then(planRuntimeOk)
+    .then(decreasePersistOk).then(decreaseBrokerOk)
+    .then(startWithdraw).then(withdrawRevokeRuntimeOk).then(withdrawEraseVaultOk)
+    .then(crashAndRestart)
+    .expect(rtMemPerm == "restricted" and not(vaultHasCred))
 }

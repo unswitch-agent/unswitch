@@ -1,0 +1,281 @@
+{
+  "#meta": {
+    "format": "ITF",
+    "format-description": "https://apalache-mc.org/docs/adr/015adr-trace.html",
+    "source": "formal/quint/account_recovery.qnt",
+    "status": "passed"
+  },
+  "vars": [
+    "checkRetainedAccounts",
+    "checked",
+    "checkRetainedConnectors",
+    "consented",
+    "vaultLocked",
+    "hostedSignedIn",
+    "conns",
+    "retained",
+    "lastAction"
+  ],
+  "states": [
+    {
+      "#meta": {
+        "index": 0
+      },
+      "checkRetainedAccounts": true,
+      "checkRetainedConnectors": {
+        "#set": []
+      },
+      "checked": false,
+      "conns": {
+        "#map": [
+          [
+            "gmail",
+            {
+              "activeEpoch": {
+                "#bigint": "0"
+              },
+              "grantEpoch": {
+                "#bigint": "0"
+              },
+              "readClock": {
+                "#bigint": "0"
+              },
+              "recoveryHold": false,
+              "state": "needs-setup",
+              "userDisabled": false
+            }
+          ],
+          [
+            "icloud-mail",
+            {
+              "activeEpoch": {
+                "#bigint": "0"
+              },
+              "grantEpoch": {
+                "#bigint": "0"
+              },
+              "readClock": {
+                "#bigint": "0"
+              },
+              "recoveryHold": false,
+              "state": "needs-setup",
+              "userDisabled": false
+            }
+          ]
+        ]
+      },
+      "consented": {
+        "#set": []
+      },
+      "hostedSignedIn": true,
+      "lastAction": {
+        "app": "",
+        "flag": true,
+        "health": "",
+        "op": "boot"
+      },
+      "retained": {
+        "#set": [
+          "gmail",
+          "icloud-mail"
+        ]
+      },
+      "vaultLocked": true
+    },
+    {
+      "#meta": {
+        "index": 1
+      },
+      "checkRetainedAccounts": true,
+      "checkRetainedConnectors": {
+        "#set": []
+      },
+      "checked": true,
+      "conns": {
+        "#map": [
+          [
+            "gmail",
+            {
+              "activeEpoch": {
+                "#bigint": "0"
+              },
+              "grantEpoch": {
+                "#bigint": "0"
+              },
+              "readClock": {
+                "#bigint": "0"
+              },
+              "recoveryHold": false,
+              "state": "needs-setup",
+              "userDisabled": true
+            }
+          ],
+          [
+            "icloud-mail",
+            {
+              "activeEpoch": {
+                "#bigint": "0"
+              },
+              "grantEpoch": {
+                "#bigint": "0"
+              },
+              "readClock": {
+                "#bigint": "0"
+              },
+              "recoveryHold": false,
+              "state": "needs-setup",
+              "userDisabled": true
+            }
+          ]
+        ]
+      },
+      "consented": {
+        "#set": []
+      },
+      "hostedSignedIn": true,
+      "lastAction": {
+        "app": "",
+        "flag": false,
+        "health": "",
+        "op": "recoverAccountsStep"
+      },
+      "retained": {
+        "#set": [
+          "gmail",
+          "icloud-mail"
+        ]
+      },
+      "vaultLocked": true
+    },
+    {
+      "#meta": {
+        "index": 2
+      },
+      "checkRetainedAccounts": true,
+      "checkRetainedConnectors": {
+        "#set": []
+      },
+      "checked": false,
+      "conns": {
+        "#map": [
+          [
+            "gmail",
+            {
+              "activeEpoch": {
+                "#bigint": "0"
+              },
+              "grantEpoch": {
+                "#bigint": "0"
+              },
+              "readClock": {
+                "#bigint": "0"
+              },
+              "recoveryHold": false,
+              "state": "needs-setup",
+              "userDisabled": true
+            }
+          ],
+          [
+            "icloud-mail",
+            {
+              "activeEpoch": {
+                "#bigint": "0"
+              },
+              "grantEpoch": {
+                "#bigint": "0"
+              },
+              "readClock": {
+                "#bigint": "0"
+              },
+              "recoveryHold": false,
+              "state": "needs-setup",
+              "userDisabled": true
+            }
+          ]
+        ]
+      },
+      "consented": {
+        "#set": []
+      },
+      "hostedSignedIn": true,
+      "lastAction": {
+        "app": "",
+        "flag": false,
+        "health": "",
+        "op": "retryUnlocked"
+      },
+      "retained": {
+        "#set": [
+          "gmail",
+          "icloud-mail"
+        ]
+      },
+      "vaultLocked": false
+    },
+    {
+      "#meta": {
+        "index": 3
+      },
+      "checkRetainedAccounts": false,
+      "checkRetainedConnectors": {
+        "#set": []
+      },
+      "checked": true,
+      "conns": {
+        "#map": [
+          [
+            "gmail",
+            {
+              "activeEpoch": {
+                "#bigint": "0"
+              },
+              "grantEpoch": {
+                "#bigint": "0"
+              },
+              "readClock": {
+                "#bigint": "0"
+              },
+              "recoveryHold": false,
+              "state": "needs-setup",
+              "userDisabled": true
+            }
+          ],
+          [
+            "icloud-mail",
+            {
+              "activeEpoch": {
+                "#bigint": "0"
+              },
+              "grantEpoch": {
+                "#bigint": "0"
+              },
+              "readClock": {
+                "#bigint": "0"
+              },
+              "recoveryHold": false,
+              "state": "needs-setup",
+              "userDisabled": true
+            }
+          ]
+        ]
+      },
+      "consented": {
+        "#set": []
+      },
+      "hostedSignedIn": false,
+      "lastAction": {
+        "app": "",
+        "flag": false,
+        "health": "",
+        "op": "recoverAccountsStep"
+      },
+      "retained": {
+        "#set": [
+          "gmail",
+          "icloud-mail"
+        ]
+      },
+      "vaultLocked": false
+    }
+  ]
+}

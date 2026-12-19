@@ -1,0 +1,329 @@
+{
+  "#meta": {
+    "format": "ITF",
+    "format-description": "https://apalache-mc.org/docs/adr/015adr-trace.html",
+    "source": "formal/quint/web_approval.qnt",
+    "status": "ok"
+  },
+  "vars": [
+    "phase",
+    "consumed",
+    "accepted",
+    "invalidDispatch",
+    "lastAction"
+  ],
+  "states": [
+    {
+      "#meta": {
+        "index": 0
+      },
+      "accepted": false,
+      "consumed": {
+        "#bigint": "0"
+      },
+      "invalidDispatch": false,
+      "lastAction": "stage",
+      "phase": "pending"
+    },
+    {
+      "#meta": {
+        "index": 1
+      },
+      "accepted": false,
+      "consumed": {
+        "#bigint": "0"
+      },
+      "invalidDispatch": false,
+      "lastAction": "badHash",
+      "phase": "pending"
+    },
+    {
+      "#meta": {
+        "index": 2
+      },
+      "accepted": false,
+      "consumed": {
+        "#bigint": "0"
+      },
+      "invalidDispatch": false,
+      "lastAction": "otherUrl",
+      "phase": "closed"
+    },
+    {
+      "#meta": {
+        "index": 3
+      },
+      "accepted": false,
+      "consumed": {
+        "#bigint": "0"
+      },
+      "invalidDispatch": false,
+      "lastAction": "consume",
+      "phase": "closed"
+    },
+    {
+      "#meta": {
+        "index": 4
+      },
+      "accepted": false,
+      "consumed": {
+        "#bigint": "0"
+      },
+      "invalidDispatch": false,
+      "lastAction": "discard",
+      "phase": "closed"
+    },
+    {
+      "#meta": {
+        "index": 5
+      },
+      "accepted": false,
+      "consumed": {
+        "#bigint": "0"
+      },
+      "invalidDispatch": false,
+      "lastAction": "approve",
+      "phase": "closed"
+    },
+    {
+      "#meta": {
+        "index": 6
+      },
+      "accepted": false,
+      "consumed": {
+        "#bigint": "0"
+      },
+      "invalidDispatch": false,
+      "lastAction": "badHash",
+      "phase": "closed"
+    },
+    {
+      "#meta": {
+        "index": 7
+      },
+      "accepted": false,
+      "consumed": {
+        "#bigint": "0"
+      },
+      "invalidDispatch": false,
+      "lastAction": "badHash",
+      "phase": "closed"
+    },
+    {
+      "#meta": {
+        "index": 8
+      },
+      "accepted": false,
+      "consumed": {
+        "#bigint": "0"
+      },
+      "invalidDispatch": false,
+      "lastAction": "expire",
+      "phase": "closed"
+    },
+    {
+      "#meta": {
+        "index": 9
+      },
+      "accepted": false,
+      "consumed": {
+        "#bigint": "0"
+      },
+      "invalidDispatch": false,
+      "lastAction": "approve",
+      "phase": "closed"
+    },
+    {
+      "#meta": {
+        "index": 10
+      },
+      "accepted": false,
+      "consumed": {
+        "#bigint": "0"
+      },
+      "invalidDispatch": false,
+      "lastAction": "discard",
+      "phase": "closed"
+    },
+    {
+      "#meta": {
+        "index": 11
+      },
+      "accepted": false,
+      "consumed": {
+        "#bigint": "0"
+      },
+      "invalidDispatch": false,
+      "lastAction": "approve",
+      "phase": "closed"
+    },
+    {
+      "#meta": {
+        "index": 12
+      },
+      "accepted": false,
+      "consumed": {
+        "#bigint": "0"
+      },
+      "invalidDispatch": false,
+      "lastAction": "consume",
+      "phase": "closed"
+    },
+    {
+      "#meta": {
+        "index": 13
+      },
+      "accepted": false,
+      "consumed": {
+        "#bigint": "0"
+      },
+      "invalidDispatch": false,
+      "lastAction": "otherUrl",
+      "phase": "closed"
+    },
+    {
+      "#meta": {
+        "index": 14
+      },
+      "accepted": false,
+      "consumed": {
+        "#bigint": "0"
+      },
+      "invalidDispatch": false,
+      "lastAction": "expire",
+      "phase": "closed"
+    },
+    {
+      "#meta": {
+        "index": 15
+      },
+      "accepted": false,
+      "consumed": {
+        "#bigint": "0"
+      },
+      "invalidDispatch": false,
+      "lastAction": "discard",
+      "phase": "closed"
+    },
+    {
+      "#meta": {
+        "index": 16
+      },
+      "accepted": false,
+      "consumed": {
+        "#bigint": "0"
+      },
+      "invalidDispatch": false,
+      "lastAction": "consume",
+      "phase": "closed"
+    },
+    {
+      "#meta": {
+        "index": 17
+      },
+      "accepted": false,
+      "consumed": {
+        "#bigint": "0"
+      },
+      "invalidDispatch": false,
+      "lastAction": "otherChat",
+      "phase": "closed"
+    },
+    {
+      "#meta": {
+        "index": 18
+      },
+      "accepted": false,
+      "consumed": {
+        "#bigint": "0"
+      },
+      "invalidDispatch": false,
+      "lastAction": "expire",
+      "phase": "closed"
+    },
+    {
+      "#meta": {
+        "index": 19
+      },
+      "accepted": false,
+      "consumed": {
+        "#bigint": "0"
+      },
+      "invalidDispatch": false,
+      "lastAction": "otherUrl",
+      "phase": "closed"
+    },
+    {
+      "#meta": {
+        "index": 20
+      },
+      "accepted": false,
+      "consumed": {
+        "#bigint": "0"
+      },
+      "invalidDispatch": false,
+      "lastAction": "otherUrl",
+      "phase": "closed"
+    },
+    {
+      "#meta": {
+        "index": 21
+      },
+      "accepted": false,
+      "consumed": {
+        "#bigint": "0"
+      },
+      "invalidDispatch": false,
+      "lastAction": "approve",
+      "phase": "closed"
+    },
+    {
+      "#meta": {
+        "index": 22
+      },
+      "accepted": false,
+      "consumed": {
+        "#bigint": "0"
+      },
+      "invalidDispatch": false,
+      "lastAction": "approve",
+      "phase": "closed"
+    },
+    {
+      "#meta": {
+        "index": 23
+      },
+      "accepted": false,
+      "consumed": {
+        "#bigint": "0"
+      },
+      "invalidDispatch": false,
+      "lastAction": "expire",
+      "phase": "closed"
+    },
+    {
+      "#meta": {
+        "index": 24
+      },
+      "accepted": false,
+      "consumed": {
+        "#bigint": "0"
+      },
+      "invalidDispatch": false,
+      "lastAction": "approve",
+      "phase": "closed"
+    },
+    {
+      "#meta": {
+        "index": 25
+      },
+      "accepted": false,
+      "consumed": {
+        "#bigint": "0"
+      },
+      "invalidDispatch": false,
+      "lastAction": "consume",
+      "phase": "closed"
+    }
+  ]
+}

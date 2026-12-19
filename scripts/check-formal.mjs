@@ -12,41 +12,7 @@ const TRACE_SEED = "0x51a7";
 const TRACE_COUNT = 5;
 const TRACE_STEPS = 25;
 
-const SPECS = [
-  {
-    file: "permission_commit.qnt",
-    invariants: [
-      "noUnpersistedIncrease",
-      "restrictionsSurviveFailure",
-      "withdrawalConsistentOrErrored",
-    ],
-  },
-  {
-    file: "vault_removal_journal.qnt",
-    invariants: [
-      "removedNeverResurrectsAfterJournal",
-      "lockedVaultNeverWrites",
-      "generationRotatesOnReplace",
-    ],
-  },
-  {
-    file: "account_recovery.qnt",
-    invariants: [
-      "noUnconsentedRetainedAccountActive",
-      "replacedAccountInvalidatesGrants",
-      "healthNeverOverridesUserDisabled",
-    ],
-  },
-  {
-    file: "live_owner_leases.qnt",
-    invariants: [
-      "singleClaimOnly",
-      "onlyOwningTabExtends",
-      "shareResultsRequiresDelegation",
-      "boundedGrants",
-    ],
-  },
-];
+const SPECS = JSON.parse(fs.readFileSync(path.join(ROOT, "formal/invariants.json"), "utf8"));
 
 function resolveQuintBin() {
   const configured = process.env.UNSWITCH_QUINT_BIN?.trim();
@@ -104,6 +70,28 @@ function normalizeTrace(rawJson, relSource, relTracePath) {
   return normalized;
 }
 
+// Exhaust every event word up to depth three in the small deterministic
+// authorization models. Check every prefix and reject new unenumerated steps.
+function exhaustAuthorization(spec, source, tmp) {
+  const body = source.match(/action step = any \{([^}]+)\}/)?.[1];
+  const events = body?.split(",").map(s => s.trim()).filter(Boolean);
+  if (!events?.length || !events.every(s => /^perform\("[a-zA-Z]+"\)$/.test(s))) {
+    throw new Error("Update the exhaustive event enumerator for " + spec.file);
+  }
+  const check = ".expect(" + spec.invariants.join(" and ") + ")";
+  let paths = ["init" + check];
+  for (let depth = 0; depth < 3; depth++) {
+    paths = paths.flatMap(prefix => events.map(event => prefix + ".then(" + event + ")" + check));
+  }
+  const runs = paths.map((trace, i) => "  run bound" + i + "Test = " + trace).join("\n");
+  const generated = path.join(tmp, spec.file);
+  fs.writeFileSync(generated, source.replace(/\}\s*$/, runs + "\n}\n"));
+  const output = runQuint(quintBin, ["test", generated, "--backend=typescript", "--max-samples=1",
+    "--match=^bound[0-9]+Test$", "--seed=" + TRACE_SEED]);
+  if (!output.includes(paths.length + " passing")) throw new Error("Incomplete enumeration for " + spec.file);
+  console.log("  Exhausted " + paths.length + " event sequences through depth 3");
+}
+
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-quint-traces-"));
 try {
   for (const spec of SPECS) {
@@ -128,6 +116,7 @@ try {
       ...spec.invariants,
     ]);
 
+    if (spec.exhaustive) exhaustAuthorization(spec, fs.readFileSync(absPath, "utf8"), tmpDir);
     const modName = spec.file.replace(/\.qnt$/, "");
     const outPattern = path.join(tmpDir, `${modName}_{seq}.itf.json`);
     runQuint(quintBin, [
@@ -143,7 +132,11 @@ try {
       ...spec.invariants,
     ]);
     if (updateTraces) fs.mkdirSync(TRACES_DIR, { recursive: true });
-    for (let i = 0; i < TRACE_COUNT; i++) {
+    for (const test of spec.required) {
+      runQuint(quintBin, ["test", absPath, "--backend=typescript", "--max-samples=1", "--seed=" + TRACE_SEED,
+        "--match=^" + test + "$", "--out-itf=" + path.join(tmpDir, modName + "_" + test + ".itf.json")]);
+    }
+    for (const i of [...Array(TRACE_COUNT).keys(), ...spec.required]) {
       const genPath = path.join(tmpDir, `${modName}_${i}.itf.json`);
       if (!fs.existsSync(genPath)) {
         throw new Error(`Expected Quint to emit ${genPath}`);
@@ -172,7 +165,7 @@ try {
 }
 
 const count = SPECS.reduce((n, s) => n + s.invariants.length, 0);
-const traceTotal = SPECS.length * TRACE_COUNT;
+const traceTotal = SPECS.reduce((n, spec) => n + TRACE_COUNT + spec.required.length, 0);
 console.log(
   `Quint scenarios passed. Bounded simulation found no violations of ${count} invariants across ${SPECS.length} models (${traceTotal} ITF traces ${updateTraces ? "updated" : "verified"}).`,
 );

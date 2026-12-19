@@ -1,0 +1,145 @@
+{
+  "#meta": {
+    "format": "ITF",
+    "format-description": "https://apalache-mc.org/docs/adr/015adr-trace.html",
+    "source": "formal/quint/permission_commit.qnt",
+    "status": "passed"
+  },
+  "vars": [
+    "txStep",
+    "brokerGrant",
+    "txRuntimeFailed",
+    "rtHasGrant",
+    "txRevokeOk",
+    "vaultHasCred",
+    "lastError",
+    "withdrawResult",
+    "rtMemPerm",
+    "rtDiskPerm",
+    "lastAction",
+    "txKind",
+    "rtCheckpoint"
+  ],
+  "states": [
+    {
+      "#meta": {
+        "index": 0
+      },
+      "brokerGrant": false,
+      "lastAction": "init",
+      "lastError": "none",
+      "rtCheckpoint": "none",
+      "rtDiskPerm": "baseline",
+      "rtHasGrant": true,
+      "rtMemPerm": "baseline",
+      "txKind": "idle",
+      "txRevokeOk": false,
+      "txRuntimeFailed": false,
+      "txStep": {
+        "#bigint": "0"
+      },
+      "vaultHasCred": true,
+      "withdrawResult": "none"
+    },
+    {
+      "#meta": {
+        "index": 1
+      },
+      "brokerGrant": false,
+      "lastAction": "startIncrease",
+      "lastError": "none",
+      "rtCheckpoint": "none",
+      "rtDiskPerm": "baseline",
+      "rtHasGrant": true,
+      "rtMemPerm": "baseline",
+      "txKind": "increase",
+      "txRevokeOk": false,
+      "txRuntimeFailed": false,
+      "txStep": {
+        "#bigint": "1"
+      },
+      "vaultHasCred": true,
+      "withdrawResult": "none"
+    },
+    {
+      "#meta": {
+        "index": 2
+      },
+      "brokerGrant": true,
+      "lastAction": "increaseApplyBrokerOk",
+      "lastError": "none",
+      "rtCheckpoint": "none",
+      "rtDiskPerm": "baseline",
+      "rtHasGrant": true,
+      "rtMemPerm": "baseline",
+      "txKind": "increase",
+      "txRevokeOk": false,
+      "txRuntimeFailed": false,
+      "txStep": {
+        "#bigint": "2"
+      },
+      "vaultHasCred": true,
+      "withdrawResult": "none"
+    },
+    {
+      "#meta": {
+        "index": 3
+      },
+      "brokerGrant": true,
+      "lastAction": "increaseStageRuntimeOk",
+      "lastError": "none",
+      "rtCheckpoint": "restricted",
+      "rtDiskPerm": "baseline",
+      "rtHasGrant": true,
+      "rtMemPerm": "baseline",
+      "txKind": "increase",
+      "txRevokeOk": false,
+      "txRuntimeFailed": false,
+      "txStep": {
+        "#bigint": "3"
+      },
+      "vaultHasCred": true,
+      "withdrawResult": "none"
+    },
+    {
+      "#meta": {
+        "index": 4
+      },
+      "brokerGrant": true,
+      "lastAction": "rollbackRuntime",
+      "lastError": "planning_failed",
+      "rtCheckpoint": "none",
+      "rtDiskPerm": "restricted",
+      "rtHasGrant": true,
+      "rtMemPerm": "restricted",
+      "txKind": "increase",
+      "txRevokeOk": false,
+      "txRuntimeFailed": true,
+      "txStep": {
+        "#bigint": "5"
+      },
+      "vaultHasCred": true,
+      "withdrawResult": "none"
+    },
+    {
+      "#meta": {
+        "index": 5
+      },
+      "brokerGrant": true,
+      "lastAction": "increaseRollbackBrokerFail",
+      "lastError": "reconcile_required",
+      "rtCheckpoint": "none",
+      "rtDiskPerm": "restricted",
+      "rtHasGrant": true,
+      "rtMemPerm": "restricted",
+      "txKind": "idle",
+      "txRevokeOk": false,
+      "txRuntimeFailed": true,
+      "txStep": {
+        "#bigint": "0"
+      },
+      "vaultHasCred": true,
+      "withdrawResult": "none"
+    }
+  ]
+}
