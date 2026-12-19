@@ -1769,12 +1769,22 @@ describe("Local LLM execution, context sizing, payload normalization, and error 
     const svcDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "usw-local-preempt-")));
     t.after(() => fs.rmSync(svcDir, { recursive: true, force: true }));
     let lowAbortedOnServer = false;
-    const preemptMock = await startUnixMockLlmServer(t, (body, req, res) => {
+    let resolveLowStart!: () => void;
+    const lowStarted = new Promise<void>((resolve) => { resolveLowStart = resolve; });
+    let resolveLowClose!: () => void;
+    const lowClosed = new Promise<void>((resolve) => { resolveLowClose = resolve; });
+    const preemptMock = await startUnixMockLlmServer(t, (body, _req, res) => {
       const text = (body.messages as Array<{ role: string; content: string }>).find((m) => m.role === "user")?.content ?? "";
       if (text === "slow-bg") {
         res.writeHead(200, { "content-type": "text/event-stream" });
         res.flushHeaders();
-        req.on("close", () => { lowAbortedOnServer = true; });
+        res.on("close", () => {
+          if (!res.writableEnded) {
+            lowAbortedOnServer = true;
+            resolveLowClose();
+          }
+        });
+        resolveLowStart();
         return;
       }
       res.writeHead(200, { "content-type": "text/event-stream" });
@@ -1792,7 +1802,9 @@ describe("Local LLM execution, context sizing, payload normalization, and error 
       {},
       new AbortController().signal,
     );
-    await new Promise((r) => setTimeout(r, 40));
+    await Promise.race([lowStarted, new Promise<never>((_, reject) => {
+      setTimeout(() => reject(new Error("Background request did not reach the server")), 5000).unref();
+    })]);
     const highReply = await service.streamSimple(
       qwen30b.id,
       { messages: [{ role: "user", content: "urgent-chat", timestamp: 2 }] },
@@ -1801,6 +1813,7 @@ describe("Local LLM execution, context sizing, payload normalization, and error 
       new AbortController().signal,
     );
     const lowReply = await lowPromise;
+    await Promise.race([lowClosed, new Promise((r) => setTimeout(r, 5000).unref())]);
     assert.equal(lowReply.stopReason, "aborted");
     assert.equal(lowAbortedOnServer, true);
     assert.equal(highReply.stopReason, "stop");
