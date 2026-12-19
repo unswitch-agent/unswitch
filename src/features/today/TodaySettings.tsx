@@ -1,6 +1,7 @@
-import type { TodayAccount, TodaySettings, TodayView } from "@shared/types";
+import type { TodaySettings, TodayView } from "@shared/types";
 import { formatAccountLabel } from "@shared/format";
 import { scheduledConnectorEnabled } from "@shared/scheduled-connectors";
+import { availableTodayAccount, hasTodaySource, sameTodayAccount } from "@shared/today-selection";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { ArrowUpRight, Bell, ChevronDown, Sun } from "lucide-react";
@@ -24,32 +25,35 @@ export function TodaySettingsSection() {
   </>;
 }
 
-const includesAccount = (a: TodayAccount, b: TodayAccount) =>
-  a.app === b.app && a.accountId === b.accountId && a.connectedAt === b.connectedAt;
-
-function Sources({ settings, update }: { settings: TodaySettings; update: (patch: Partial<TodaySettings>) => void }) {
-  const t = useT();
+function useSources() {
   const apps = useApp((s) => s.connections);
   const projects = useApp((s) => s.projects);
   const preferences = useApp((s) => s.settings);
   const allowed = (id: string) => scheduledConnectorEnabled(preferences.scheduledConnectors, id);
-  const accounts = apps.flatMap(app => (app.accounts ?? []).filter(a => app.state === "ready" && a.status === "active").map(a => ({
-    account: { app: app.app, accountId: a.id, connectedAt: a.connectedAt },
-    label: `${app.name} · ${formatAccountLabel(a)}`,
-    disabled: !a.connectedAt || app.userDisabled || app.disconnected || app.recoveryHold || app.uninstalled ||
-      !allowed(app.app) || (app.connector !== "direct" && (!allowed("composio") || !a.composioId)),
-    review: app.readPolicy && app.readPolicy !== "allow",
-  })));
-  const available = settings.accounts.filter(a => accounts.some(item => includesAccount(a, item.account) && !item.disabled));
-  const projectsLeft = settings.projectIds.filter(id => projects.some(p => p.id === id));
+  const accounts = apps.flatMap(app => (app.accounts ?? []).filter(a => app.state === "ready" && a.status === "active").map(a => {
+    const account = { app: app.app, accountId: a.id, connectedAt: a.connectedAt };
+    return {
+      account, label: `${app.name} · ${formatAccountLabel(a)}`,
+      disabled: !availableTodayAccount(app, account, preferences.scheduledConnectors),
+      review: app.readPolicy && app.readPolicy !== "allow",
+    };
+  }));
   const memoryAllowed = allowed("memory") && preferences.memoryEnabled;
   const notesAllowed = allowed("notes") && preferences.notes?.provider !== "notion";
+  return { accounts, projects, memoryAllowed, notesAllowed };
+}
+
+function Sources({ settings, sources, update }: {
+  settings: TodaySettings; sources: ReturnType<typeof useSources>; update: (patch: Partial<TodaySettings>) => void;
+}) {
+  const t = useT();
+  const { accounts, projects, memoryAllowed, notesAllowed } = sources;
   return (
     <div>
       <SectionTitle hint={t("today.sourceHint")}>{t("today.sources")}</SectionTitle>
       <Card className="divide-y divide-line">
         {accounts.map(({ account, label, disabled, review }) => {
-          const match = settings.accounts.find(a => includesAccount(a, account));
+          const match = settings.accounts.find(a => sameTodayAccount(a, account));
           return (
             <div className="px-4 py-3 sm:px-5" key={`${account.app}-${account.accountId}`}>
               <Checkbox checked={!!match} disabled={disabled && !match}
@@ -99,11 +103,6 @@ function Sources({ settings, update }: { settings: TodaySettings; update: (patch
           </Card>
         </div>
       )}
-      {(available.length < settings.accounts.length || projectsLeft.length < settings.projectIds.length) && (
-        <Notice className="mt-3" tone="warn">{t("today.missing")}
-          <Button className="mt-2 block" size="sm" onClick={() => update({ accounts: available, projectIds: projectsLeft })}>{t("common.remove")}</Button>
-        </Notice>
-      )}
     </div>
   );
 }
@@ -117,12 +116,20 @@ export function TodaySetup({ view, actions, onboarding = false }: { view: TodayV
   const [permissionError, setPermissionError] = useState(false);
   const [localAlerts, setLocalAlerts] = useState(() => readFlag(STORAGE_KEYS.todayAlerts) && alertsAvailable() && Notification.permission === "granted");
   const { settings, summary } = view;
-  const draft = editing?.draft ?? settings;
+  const sources = useSources();
+  const selection = editing?.draft ?? settings;
+  const draft = {
+    ...selection,
+    accounts: selection.accounts.filter(a => sources.accounts.some(item => !item.disabled && sameTodayAccount(a, item.account))),
+    projectIds: selection.projectIds.filter(id => sources.projects.some(p => p.id === id)),
+  };
+  const missing = draft.accounts.length < selection.accounts.length || draft.projectIds.length < selection.projectIds.length;
   const update = (patch: Partial<TodaySettings>) => setEditing(previous => ({
     draft: { ...(previous?.draft ?? settings), ...patch }, initial: previous?.initial ?? settings,
   }));
   const conflict = !!editing && JSON.stringify(editing.initial) !== JSON.stringify(settings);
-  const hasSource = draft.memory || draft.notes || draft.accounts.length > 0 || draft.projectIds.length > 0;
+  const enabled = onboarding || draft.enabled;
+  const needsSource = enabled && !hasTodaySource(draft);
   const model = findModel(providers, draft.model, catalogs);
   const intervalOK = Number.isInteger(draft.intervalMinutes) && draft.intervalMinutes >= 15 && draft.intervalMinutes <= 720;
   const remindersOK = Number.isInteger(draft.reminderMinutes) && draft.reminderMinutes >= 0 && draft.reminderMinutes <= 120;
@@ -143,9 +150,10 @@ export function TodaySetup({ view, actions, onboarding = false }: { view: TodayV
     setLocalAlerts(on);
     update({ notifications: on });
   };
+  const canSave = !conflict && timingOK && validChannels && !needsSource;
   const save = async () => {
+    if (!canSave) return;
     const accounts = draft.accounts.map(a => !a.channels ? a : { ...a, channels: a.channels.map(c => c.trim()).filter(Boolean) });
-    const enabled = onboarding || draft.enabled;
     const input = { ...draft, accounts, enabled, paused: enabled && !onboarding && draft.paused };
     if (await actions.change(() => api.updateToday(input, summary.revision))) {
       writeFlag(STORAGE_KEYS.todayAlerts, input.notifications && localAlerts);
@@ -167,7 +175,7 @@ export function TodaySetup({ view, actions, onboarding = false }: { view: TodayV
           <Switch label={t("nav.today")} checked={draft.enabled} onChange={enabled => update({ enabled })} />
         </SettingRow></Card>
       )}
-      <Sources settings={draft} update={update} />
+      <Sources settings={selection} sources={sources} update={update} />
       <div>
         <SectionTitle hint={t("today.runtime")}>{t("today.timing")}</SectionTitle>
         <Card className="space-y-4 p-4 sm:p-5">
@@ -224,11 +232,12 @@ export function TodaySetup({ view, actions, onboarding = false }: { view: TodayV
       </Card>
       {permissionError && <Notice tone="warn">{t("today.alertBlocked")}</Notice>}
       {conflict && <Notice tone="warn" action={<Button size="sm" onClick={() => setEditing(undefined)}>{t("common.reload")}</Button>}>{t("today.conflict")}</Notice>}
-      {((draft.enabled || onboarding) && !hasSource) && <Notice>{t("today.chooseSource")}</Notice>}
+      {missing && <Notice tone="warn">{t("today.missing")}</Notice>}
+      {needsSource && <Notice>{t("today.chooseSource")}</Notice>}
       {!validChannels && <Notice tone="bad">{t("today.channelsHint")}</Notice>}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="max-w-sm text-sm text-ink-3">{t("today.permissionHint")}</p>
-        <Button variant="primary" type="submit" loading={actions.busy} disabled={conflict || !timingOK || !validChannels || ((onboarding || draft.enabled) && !hasSource)}>
+        <Button variant="primary" type="submit" loading={actions.busy} disabled={!canSave}>
           {onboarding ? t("today.enable") : t("common.save")}
         </Button>
       </div>
