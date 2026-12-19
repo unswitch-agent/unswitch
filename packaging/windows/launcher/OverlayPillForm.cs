@@ -299,11 +299,16 @@ namespace UnswitchLauncher
                     uiThread.IsBackground = true;
                     uiThread.SetApartmentState(ApartmentState.STA);
                     uiThread.Start();
-                    ready.WaitAndRelease(3000);
+                    ready.WaitAndRelease(5000);
                 }
 
                 /// <summary>Runs on the UI thread and waits for the answer. A UI thread that does not answer counts as false.</summary>
                 private bool AskUi(Func<bool> question)
+                {
+                    return AskUi(question, 1500);
+                }
+
+                private bool AskUi(Func<bool> question, int timeoutMs)
                 {
                     Control host = invoker;
                     if (host == null || host.IsDisposed || !host.IsHandleCreated) return false;
@@ -323,7 +328,7 @@ namespace UnswitchLauncher
                         // The UI thread ended between the check and the call, so no pill is showing.
                         return false;
                     }
-                    return done.WaitAndRelease(1500) && answer;
+                    return done.WaitAndRelease(timeoutMs) && answer;
                 }
 
                 private bool RenderLiveOnUi()
@@ -371,7 +376,7 @@ namespace UnswitchLauncher
                         }
                         liveTimer.Start();
                         return true;
-                    });
+                    }, 4000);
                     if (!visible) HideAll();
                     return visible;
                 }

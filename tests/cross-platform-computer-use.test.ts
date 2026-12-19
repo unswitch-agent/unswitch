@@ -96,7 +96,9 @@ test("WinHostBridge authenticates RPCs, delivers hardware_escape and fastforward
         hostToBroker.write(JSON.stringify({ type: "reply", id: req.id, ok, body, mac }) + "\n");
       };
 
-      if (req.op === "confirm") {
+      if (req.op === "ping") {
+        reply(true, { ready: true });
+      } else if (req.op === "confirm") {
         // First inject a forged reply with bad MAC (must be ignored), then send the valid one.
         const badBody = JSON.stringify({ confirmed: false });
         hostToBroker.write(JSON.stringify({ type: "reply", id: req.id, ok: true, body: badBody, mac: "00".repeat(32) }) + "\n");
@@ -134,6 +136,7 @@ test("WinHostBridge authenticates RPCs, delivers hardware_escape and fastforward
     }
   });
 
+  assert.equal(await bridge.ping(), true);
   assert.equal(await bridge.confirm("Allow Notepad access?", "Unswitch permissions"), true);
   assert.equal(await bridge.locateAgentDesktop(), "C:\\Users\\alice\\AppData\\Local\\Unswitch\\bin\\agent-desktop.exe");
   const execRes = await bridge.execAgentDesktop({
@@ -199,7 +202,7 @@ test("WinHostBridge authenticates RPCs, delivers hardware_escape and fastforward
   assert.equal(bridge.connected, false);
   assert.equal(monitor.ready, false);
   await assert.rejects(() => bridge.confirm("after close", "Unswitch"), /not connected/i);
-  assert.equal(receivedOps.length, 8);
+  assert.equal(receivedOps.length, 9);
 });
 
 test("Windows storage RPCs require authenticated, well-formed device keys and full recovery confirmation", async (t) => {
@@ -539,7 +542,7 @@ test("checkWinBridgeContract passes on repo and flags narrowed ValidScopeRe or m
 
 test(
   "compiled Windows Launcher.cs WinHostBridgeHandler executes real desktopScope RPCs with WinHostBridge and DesktopAuthority",
-  { timeout: 150_000 },
+  { timeout: 180_000 },
   async (t) => {
   if (process.platform !== "win32") {
     t.skip("Windows-only compiled Launcher.cs bridge test");
@@ -558,11 +561,15 @@ test(
   const harnessExePath = await compileBridgeHarness(tmpRoot);
 
   await t.test("Windows shows and copies every recovery character before requiring confirmation", () => {
-    execFileSync(harnessExePath, ["--check-recovery"], { timeout: 15_000 });
+    execFileSync(harnessExePath, ["--check-recovery"], { timeout: 60_000 });
   });
 
   const secret = "bridge-e2e-secret-key-0123456789";
   const child = spawn(harnessExePath, [secret, appDataDir], { stdio: ["pipe", "pipe", "pipe"] });
+  let stderrTail = "";
+  child.stderr.on("data", (chunk: Buffer) => {
+    stderrTail = (stderrTail + chunk.toString("utf8")).slice(-4096);
+  });
   const bridge = new WinHostBridge({ secret, input: child.stdout, output: child.stdin });
 
   t.after(async () => {
@@ -576,17 +583,20 @@ test(
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   });
 
+  // Wait for cold CLR / Windows Defender startup before running timed RPCs.
+  assert.equal(await bridge.ping(60_000), true, `BridgeHarness failed readiness ping: ${stderrTail}`);
+
   const slot = "cd".repeat(16);
   const second = "ab".repeat(16);
   const dir = path.join(appDataDir, "storage-keys");
   const file = path.join(dir, slot + ".dpapi");
-  await assert.rejects(bridge.storageSlot(slot, false));
+  await assert.rejects(bridge.storageSlot(slot, false), /Could not access the Windows device key/i);
   assert.equal(fs.existsSync(dir), false);
   const created = await bridge.storageSlot(slot, true);
   const initial = fs.readFileSync(file);
   assert.equal(initial.includes(created.key.toString("hex")), false);
   assert.deepEqual(await bridge.storageSlot(slot, false), created);
-  await assert.rejects(bridge.storageSlot(slot, true));
+  await assert.rejects(bridge.storageSlot(slot, true), /Could not access the Windows device key/i);
   assert.deepEqual(fs.readFileSync(file), initial);
   const old = process.env.LOCALAPPDATA;
   try {
@@ -598,7 +608,7 @@ test(
     assert.equal(windowsKeyringDriver.saveKey("", other, "bb".repeat(32), brokerDir), true);
     assert.equal((await bridge.storageSlot(second, false)).key.toString("hex"), "bb".repeat(32));
     fs.writeFileSync(path.join(dir, second + ".dpapi"), initial);
-    await assert.rejects(bridge.storageSlot(second, false));
+    await assert.rejects(bridge.storageSlot(second, false), /Could not access the Windows device key/i);
     assert.deepEqual(fs.readFileSync(file), initial);
   } finally {
     if (old === undefined) delete process.env.LOCALAPPDATA;

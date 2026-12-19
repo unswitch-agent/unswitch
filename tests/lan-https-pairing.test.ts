@@ -1125,7 +1125,7 @@ describe("live Tailscale HTTPS proxy, security gate, and launcher pairing integr
     let tempBlocker: net.Server | null = null;
     try {
       const prepA = await mgrA.prepare();
-      assert.equal(prepA.ready, true);
+      assert.equal(prepA.ready, true, JSON.stringify(prepA));
       if (!prepA.ready) throw new Error("expected prepA ready");
       const firstBoundPort = prepA.httpsPort;
       await mgrA.close();
@@ -1146,12 +1146,12 @@ describe("live Tailscale HTTPS proxy, security gate, and launcher pairing integr
         runtimePort: basePort,
         proxySecret: randomBytes(32).toString("hex"),
         allowLoopbackForTest: true,
-        retryPreferredPortMs: 1_500,
+        retryPreferredPortMs: 4_000,
         findBinary: () => "/usr/bin/tailscale",
         runCli: makePersistCli(),
       });
       const prepB = await mgrB.prepare();
-      assert.equal(prepB.ready, true);
+      assert.equal(prepB.ready, true, JSON.stringify(prepB));
       if (!prepB.ready) throw new Error("expected prepB ready");
       assert.equal(prepB.httpsPort, firstBoundPort, "restart must rebind the persisted HTTPS port once it frees");
       assert.equal(firstBoundPort >= 1024 && expectedPort >= 1024, true);
