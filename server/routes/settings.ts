@@ -32,6 +32,7 @@ import { clearContextArchive } from "../engine/context-archive.ts";
 import { tryWarmupLocalModel } from "../engine/local-models.ts";
 import { stopAllRuns } from "../engine/run.ts";
 import { cancelAllSignIns } from "../engine/signin.ts";
+import { clearArtifactSearchCache } from "../files/artifact-search.ts";
 import { reconcileFoldersWithBroker } from "../files/grants.ts";
 import { notesFileRequest, resetFileHelper, sandboxAllowsFiles } from "../files/sandbox/index.ts";
 import { dropMemoryIndex } from "../memory/search.ts";
@@ -374,6 +375,7 @@ settingsRoutes.post("/reset", async (c) => {
     await clean("device", () => rmSync(join(DATA_DIR, "device-id"), { force: true }));
     await clean("archive", clearContextArchive);
     await clean("index", () => dropMemoryIndex(uid));
+    clearArtifactSearchCache();
     if (warnings.size) fresh.resetWarnings = [...warnings];
     flush();
     // Starting over signs out every other browser; the one that asked stays signed in.

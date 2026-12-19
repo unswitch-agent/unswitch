@@ -587,7 +587,12 @@ export function findChat(state: UserState, chatId: string): Chat | undefined {
   return state.chats.find((c) => c.id === chatId);
 }
 
-export function touchChat(userId: string, chat: Chat, patch: Partial<Chat> = {}): void {
+export function touchChat(
+  userId: string,
+  chat: Chat,
+  patch: Partial<Chat> = {},
+  opts?: { deferSave?: boolean },
+): void {
   if (patch.projectId !== undefined && chat.projectId !== patch.projectId) {
     invalidatePendingSends(chat);
     for (const artifact of user(userId).artifacts) {
@@ -598,7 +603,7 @@ export function touchChat(userId: string, chat: Chat, patch: Partial<Chat> = {})
   }
   Object.assign(chat, patch);
   emit(userId, { type: "chat.upsert", chat: { ...chat } });
-  save();
+  if (!opts?.deferSave) save();
 }
 
 process.on("beforeExit", () => {

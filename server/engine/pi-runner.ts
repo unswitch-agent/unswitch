@@ -13,7 +13,7 @@ import { notifyPluginsConnectionReady } from "../core/plugins.ts";
 import type { TurnRequest, TurnResult, TurnRunnerContext } from "../core/providers.ts";
 import { modelToolResult, resolveArchiveToolSource } from "./model-tool-result.ts";
 import { withBrowserContinuation } from "./browser-continuation.ts";
-import { compactTranscriptIfNeeded, evictMidTurnToolImages } from "./compaction.ts";
+import { compactTranscriptIfNeeded, evictMidTurnToolImages, maskOldToolResults } from "./compaction.ts";
 import { recordDesktopModelTiming } from "../desktop/telemetry.ts";
 import { ARCHIVE_THRESHOLD_CHARS, archiveToolOutput } from "./context-archive.ts";
 import { turnPrompt } from "./prompt.ts";
@@ -82,7 +82,7 @@ export async function runPiTurn(
     throw err;
   }
 
-  const definitions = () => Array.from(session.specs.values(), ({ name, label, description, parameters }) => ({ name, label, description, parameters }));
+  const definitions = () => Array.from(session.modelSpecs.values(), ({ name, label, description, parameters }) => ({ name, label, description, parameters }));
   const readyApps = new Set(state.connections.filter(c => c.state === "ready").map(c => c.app));
   let { systemPrompt, turnContext } = session.liveDelegation ? {
     systemPrompt: [
@@ -374,7 +374,7 @@ export async function runPiTurn(
             if (!call) throw protocolError();
             calls.delete(call.id);
             busy = true;
-            const spec = session.specs.get(call.name);
+            const spec = session.modelSpecs.get(call.name);
             if (call.name.startsWith("desktop_") || spec?.app === "desktop") desktopActive = true;
             const callId = randomUUID();
             let result: Awaited<ReturnType<RunSession["callTool"]>>;
@@ -437,6 +437,15 @@ export async function runPiTurn(
               session.recordDerivedToolText(call.name, result.text, archived.preview);
               modelInputResult = { ...result, text: archived.preview };
             }
+            if (canUseArchive && !session.liveDelegation) {
+              session.assertHistoryCurrent();
+              const masked = maskOldToolResults(chatId, transcript, model.contextWindow,
+                (name, original, stub) => session.recordDerivedToolText(name, original, stub), resolveSource, true);
+              if (masked.maskedCount) {
+                transcript = masked.messages;
+                reviewedNext = undefined;
+              }
+            }
             const base = { role: "toolResult" as const, toolCallId: call.id, toolName: call.name, timestamp: Date.now() };
             let contextReviewed = false;
             const { content, isError } = await modelToolResult(session, call.name, modelInputResult, cancel.signal, async (outgoing, meta) => {
@@ -496,7 +505,7 @@ export async function runPiTurn(
             const toolsAdded = session.syncReadyApps(readyApps, (app) => notifyPluginsConnectionReady(chatId, app));
             if (toolsAdded) await ctx.refreshTools();
             busy = false;
-            send({ op: "reply", value: { content, isError, ...(toolsAdded ? { tools: definitions() } : {}) } });
+            send({ op: "reply", value: { content, isError, ...(toolsAdded || call.name === "load_tools" ? { tools: definitions() } : {}) } });
             armIdle();
             return;
           }

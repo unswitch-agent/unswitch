@@ -135,7 +135,7 @@ describe("security audit remediation regressions", () => {
     const host = `127.0.0.1:${PORT}`;
     const token = "a".repeat(64);
     const fakeRun = {
-      session: { specs: new Map(), callTool: async () => ({ text: "ok", isError: false }) },
+      session: { modelSpecs: new Map(), callTool: async () => ({ text: "ok", isError: false }) },
       abort: new AbortController(),
       queue: Promise.resolve(),
       calls: new Map(),

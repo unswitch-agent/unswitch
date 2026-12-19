@@ -36,13 +36,14 @@ In **Връзки**, distinguish **Първо питане** (Ask first) from **
 - **Search** (`Buscar`) — Open the command palette to jump to chats and pages (`Cmd/Ctrl + K`).
 - **Projects** (`Projetos`) — Group related chats, uploaded/created files, project-level instructions, communication style, and project-only memory.
   - *Moving an existing chat into a project:* Use the folder-arrow button (**Move to project** / **Change project** — `Mover para projeto` / `Trocar projeto`) in the chat header, open the chat's `...` menu (**Move to project** / **Remove from project** — `Mover para projeto` / `Remover do projeto`), drag a chat onto a project in the sidebar, or click **Add existing chat** (`Adicionar conversa`) inside a project.
+  - *Bulk actions on chats:* Click **Select** (`Selecionar` / `Избор`) in the sidebar **Conversations** section or inside a project's **Chats** tab to pick multiple chats (supports Shift+Click range selection and **Select all**), then **Move** them to a project (or remove them from a project) or **Delete** them together.
 - **Scheduled tasks** (`Tarefas agendadas`) — Create, edit (including schedule, model, project, and per-task automatic timeout defaulting to 30 min), turn any existing chat into a scheduled task via the calendar-clock button in the chat header or `...` → **Turn into scheduled task** (`Transformar em tarefa agendada`), pause/resume, inspect **Needs approval** (`Precisa de aprovação`) cards (also shown in the run's chat), choose **Save permission** (`Salvar permissão`) for future runs, view stage-specific errors/timeouts, click **Run now** (`Executar agora`) to test interactively, or **Open last chat** (`Abrir última conversa`).
 
 ### Your data (`Seus dados`)
 - **Memory** (`Memória`)
   - Global **Remember things between chats** toggle, **Suggested to remember** (`Sugestões para lembrar`) review queue (with 1-click **Save**, **Edit**, scope selection between **Personal** and a **Project**, and **Dismiss**; project-specific suggestions also appear under **Projects → `<Project>` → Memory** and inline in chat), search, **What I remember** / **Map** tabs (entities map automatically and can be adjusted in chat), **Add a memory**, **Find notes by meaning** local search, and per-memory expiration or forget actions.
   - Individual chats can pause memory via `...` → **Don't remember this chat** (`Não lembrar desta conversa`).
-- **Files** (`Arquivos`) — All uploaded, received, and assistant-created files saved locally on this computer (filterable by **General** / `Geral` or by project).
+- **Files** (`Arquivos`) — All uploaded, received, and assistant-created files saved locally on this computer (filterable by **General** / `Geral` or by project). Search saved files by keyword or on-device semantic meaning (reusing the shared multilingual embedding model), and click **Select** (`Selecionar` / `Избор`) to delete multiple files at once.
 - **Notes** (`Notas`) — Built-in Markdown Notes or connected Obsidian vault workspace (disabled while **Notion** is selected as the main notes app).
 
 ### Capabilities (`Recursos`)

@@ -453,7 +453,7 @@ export function availablePluginSummary(userId: string, opts: { scheduled?: boole
             ? "needs setup"
             : null;
     if (!statusLabel) continue;
-    out.push(`- ${m.name} (${statusLabel}): ${m.description}`);
+    out.push(`- ${m.name} (${statusLabel})`);
   }
   return out;
 }

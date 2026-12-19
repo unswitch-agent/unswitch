@@ -18,8 +18,143 @@ import { emit, findChat, flush, LOCAL_USER, newId, save, touchChat, user } from 
 import { oneOf, optionalJsonObject, parseJsonObject } from "./validation.ts";
 
 const uid = LOCAL_USER;
+const MAX_BATCH_IDS = 500;
+
+function parseIdList(raw: unknown): string[] | null {
+  if (!Array.isArray(raw)) return null;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") return null;
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+    if (out.length > MAX_BATCH_IDS) return null;
+  }
+  return out.length > 0 ? out : null;
+}
 
 export const chatRoutes = new Hono();
+
+chatRoutes.post("/chats/batch-delete", async (c) => {
+  const raw = await parseJsonObject(c);
+  if (!raw) return c.json({ error: "Expected a JSON object body." }, 400);
+  const ids = parseIdList(raw.ids);
+  if (!ids) return c.json({ error: "Select between 1 and 500 chats to delete." }, 400);
+
+  const state = user(uid);
+  const idSet = new Set(ids);
+  for (const id of ids) stopRun(id);
+
+  const { chats, messages, transcripts, disclosureEvidence } = state;
+  const prior = new Map(
+    ids.map((id) => [
+      id,
+      {
+        messages: messages[id],
+        transcript: transcripts[id],
+        evidence: disclosureEvidence?.[id],
+      },
+    ]),
+  );
+
+  try {
+    for (const id of ids) deleteArchivedChat(id);
+    state.chats = chats.filter((chat) => !idSet.has(chat.id));
+    for (const id of ids) {
+      delete messages[id];
+      delete transcripts[id];
+      if (disclosureEvidence) delete disclosureEvidence[id];
+    }
+    flush();
+  } catch {
+    state.chats = chats;
+    for (const [id, entry] of prior) {
+      if (entry.messages) messages[id] = entry.messages;
+      if (entry.transcript) transcripts[id] = entry.transcript;
+      if (entry.evidence && disclosureEvidence) disclosureEvidence[id] = entry.evidence;
+    }
+    return c.json({ error: "Could not finish deleting these chats. Check disk access and try again." }, 500);
+  }
+
+  for (const id of ids) {
+    forgetTodayChat(uid, id);
+    emit(uid, { type: "chat.removed", chatId: id });
+  }
+
+  let pluginCleanupFailed = false;
+  for (const id of ids) {
+    const cleaned = await notifyPluginsChatDeleted(id);
+    if (!cleaned) pluginCleanupFailed = true;
+  }
+  return c.json(pluginCleanupFailed ? { ok: true, deletedIds: ids, pluginCleanupFailed: true } : { ok: true, deletedIds: ids });
+});
+
+chatRoutes.post("/chats/batch-move", async (c) => {
+  const raw = await parseJsonObject(c);
+  if (!raw) return c.json({ error: "Expected a JSON object body." }, 400);
+  const ids = parseIdList(raw.ids);
+  if (!ids) return c.json({ error: "Select between 1 and 500 chats to move." }, 400);
+
+  const state = user(uid);
+  const rawProjectId = raw.projectId;
+  if (rawProjectId !== null && rawProjectId !== undefined && typeof rawProjectId !== "string") {
+    return c.json({ error: "Invalid project selection." }, 400);
+  }
+  const nextProjectId = rawProjectId ?? null;
+  if (nextProjectId !== null && !state.projects.some((p) => p.id === nextProjectId)) {
+    return c.json({ error: "That project no longer exists." }, 400);
+  }
+
+  const movable: Chat[] = [];
+  const missingIds: string[] = [];
+  const todayBlockedIds: string[] = [];
+  for (const id of ids) {
+    const chat = findChat(state, id);
+    if (!chat) {
+      missingIds.push(id);
+      continue;
+    }
+    if (chat.todayRunId) {
+      todayBlockedIds.push(id);
+      continue;
+    }
+    movable.push(chat);
+  }
+
+  if (movable.length === 0) {
+    if (todayBlockedIds.length > 0) {
+      return c.json({ error: translator(state.settings.locale)("today.review") }, 409);
+    }
+    return c.json({ error: "Those chats no longer exist." }, 404);
+  }
+
+  const movedChats: Chat[] = [];
+  let changedAny = false;
+  for (const chat of movable) {
+    if (chat.projectId !== nextProjectId) {
+      stopRun(chat.id);
+      touchChat(uid, chat, { projectId: nextProjectId, pinned: false }, { deferSave: true });
+      changedAny = true;
+    }
+    movedChats.push(chat);
+  }
+
+  if (changedAny && nextProjectId !== null) {
+    const targetProject = state.projects.find((p) => p.id === nextProjectId);
+    if (targetProject) {
+      targetProject.updatedAt = Date.now();
+      emit(uid, { type: "projects", projects: state.projects });
+    }
+  }
+  if (changedAny) save();
+
+  return c.json({
+    chats: movedChats,
+    skippedIds: [...missingIds, ...todayBlockedIds],
+  });
+});
 
 chatRoutes.post("/chats", async (c) => {
   const body = await optionalJsonObject(c);

@@ -1,0 +1,136 @@
+import { normalizeLocale } from "@shared/brand";
+import {
+  DEFAULT_THINKING_EFFORT,
+  type AppId,
+  type ApprovalPart,
+  type Artifact,
+  type Bootstrap,
+  type Chat,
+  type ChatMessage,
+  type Connection,
+  type CustomMcpServer,
+  type FolderGrant,
+  type Memory,
+  type MemoryGraph,
+  type MemorySearchStatus,
+  type MemorySuggestion,
+  type ModelInfo,
+  type ModelRef,
+  type OtherApp,
+  type OtherAppStatusResult,
+  type Personality,
+  type Plugin,
+  type Project,
+  type ProviderInfo,
+  type RuntimeStatus,
+  type ScheduledTask,
+  type Settings,
+  type SetupState,
+  type SignInState,
+  type ThinkingEffort,
+} from "@shared/types";
+import { readString, STORAGE_KEYS } from "./storage";
+
+export interface FreshSensitiveState {
+  resetWarnings: Bootstrap["resetWarnings"];
+  setup: SetupState;
+  settings: Settings;
+  personality: Personality;
+  providers: ProviderInfo[];
+  providerCatalogs: Record<string, ModelInfo[]>;
+  providerCatalogLoading: Record<string, boolean>;
+  chats: Chat[];
+  projects: Project[];
+  connections: Connection[];
+  otherApps: OtherApp[];
+  otherAppStatuses: Record<string, OtherAppStatusResult>;
+  mcpServers: CustomMcpServer[];
+  plugins: Plugin[];
+  memories: Memory[];
+  memorySuggestions: MemorySuggestion[];
+  graph: MemoryGraph;
+  memorySearch: MemorySearchStatus | null;
+  artifacts: Artifact[];
+  folders: FolderGrant[];
+  schedules: ScheduledTask[];
+  today: Bootstrap["today"];
+  notesVersion: number;
+  runtime: RuntimeStatus | null;
+  signIns: Record<string, SignInState>;
+  messages: Record<string, ChatMessage[]>;
+  loaded: Record<string, boolean>;
+  artifactId: string | null;
+  connectApp: AppId | null;
+  connectAddAnother: boolean;
+  setupOtherApp: { id: string; name?: string; connected?: boolean } | null;
+  modelDialog: boolean;
+  modelDialogProvider: string | null;
+  featureReview?: { card: ApprovalPart; decide: (decision: "approve" | "deny", excludedPreviewIds?: string[], via?: "voice" | "click") => Promise<string | undefined> };
+  voiceFor: string | null;
+  voiceNewChatOptions?: Pick<Chat, "model" | "thinkingEffort">;
+  pendingModels: Record<string, ModelRef | null>;
+  pendingEfforts: Record<string, ThinkingEffort | null>;
+  toasts: { id: number; text: string; tone: "neutral" | "bad" | "ok" }[];
+}
+
+export function createFreshSensitiveState(): FreshSensitiveState {
+  return {
+    resetWarnings: undefined,
+    setup: { completed: false, step: "model" },
+    settings: {
+      scheduledConnectors: {},
+      profileName: "",
+      defaultModel: null,
+      defaultThinkingEffort: DEFAULT_THINKING_EFFORT,
+      theme: "system",
+      textSize: "default",
+      locale: normalizeLocale(readString(STORAGE_KEYS.locale)),
+      memoryEnabled: true,
+      memorySearch: false,
+      showTechnicalDetails: false,
+    },
+    personality: {
+      preset: "balanced",
+      tone: "warm",
+      verbosity: "balanced",
+      formatting: "balanced",
+      initiative: "balanced",
+      instructions: "",
+    },
+    providers: [],
+    providerCatalogs: {},
+    providerCatalogLoading: {},
+    chats: [],
+    projects: [],
+    connections: [],
+    otherApps: [],
+    otherAppStatuses: {},
+    mcpServers: [],
+    plugins: [],
+    memories: [],
+    memorySuggestions: [],
+    graph: { entities: [], relations: [] },
+    memorySearch: null,
+    artifacts: [],
+    folders: [],
+    schedules: [],
+    today: undefined,
+    notesVersion: 0,
+    runtime: null,
+    signIns: {},
+    messages: {},
+    loaded: {},
+    artifactId: null,
+    connectApp: null,
+    connectAddAnother: false,
+    setupOtherApp: null,
+    modelDialog: false,
+    modelDialogProvider: null,
+    featureReview: undefined,
+    voiceFor: null,
+    voiceNewChatOptions: undefined,
+    pendingModels: {},
+    pendingEfforts: {},
+    toasts: [],
+  };
+}

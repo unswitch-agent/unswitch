@@ -1,6 +1,7 @@
 // Core built-in tools: creating files (documents, spreadsheets, presentations) and using memory.
 // Plugin-specific tools live under plugins/ and register through server/core/plugins.ts.
 
+import { skillSection } from "./skill-section.ts";
 import { chatExcerpt, copiedEvidence } from "../disclosure/model-transfer.ts";
 import { wrapUntrusted } from "../security/untrusted-text.ts";
 import { arr, bool, int, num, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
@@ -278,6 +279,7 @@ export const TOOLS: ToolSpec[] = [
       "Read full instructions (or a listed reference guide) for an enabled skill or discoverable plugin by id.",
     parameters: obj({
       id: str({ description: "Exact skill or plugin id from search_skills." }),
+      section: opt(str({ description: "Optional heading or unique part of one. Use index to list headings." })),
       reference: opt(str({ description: "Optional reference filename (e.g. 'themes.md')." })),
     }),
     running: (a) => `Loading skill ${quote(typeof a?.id === "string" ? a.id.slice(0, 64) : "")}`,
@@ -288,8 +290,10 @@ export const TOOLS: ToolSpec[] = [
       if (!res.ok) {
         return { isError: true, text: res.reason, summary: "Skill unavailable" };
       }
+      const body = skillSection(res.text, typeof a.section === "string" ? a.section : "",
+        res.id === "unswitch-guide" && !res.reference && res.source === "built-in");
       if (res.source === "user") {
-        ctx.recordPrivate?.("personalization", res.text);
+        ctx.recordPrivate?.("personalization", body);
       }
       const header = res.reference
         ? `# ${res.name} (${res.id}) — Reference: ${res.reference}`
@@ -298,7 +302,7 @@ export const TOOLS: ToolSpec[] = [
         ? `\n\nAvailable reference guides (load with load_skill id="${res.id}" and reference="<name>"): ${res.references.join(", ")}`
         : "";
       return {
-        text: `${header}\n\n${res.text}${footer}`,
+        text: `${header}\n\n${body}${footer}`,
         summary: res.reference ? `Loaded ${res.name} (${res.reference})` : `Loaded ${res.name}`,
       };
     },

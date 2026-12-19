@@ -8,15 +8,92 @@ import { readBoundedStream } from "../connectors/bounded-http.ts";
 import { audioFile, openAudioFile } from "../store/audio.ts";
 import { removeArtifact } from "../store/artifacts.ts";
 import { MAX_CONNECTOR_FILE_BYTES } from "../../shared/connector-files.ts";
+import { evictArtifactSearchText, searchArtifacts } from "../files/artifact-search.ts";
 import { availableFileBytes, chatFilePath, FileQuotaError, openChatFile, storeChatFile } from "../store/chat-files.ts";
-import { emit, flushIfDirty, LOCAL_USER, save, user } from "../store/db.ts";
+import { emit, flush, flushIfDirty, LOCAL_USER, save, user } from "../store/db.ts";
+import { parseJsonObject } from "./validation.ts";
 
 const uid = LOCAL_USER;
+const MAX_BATCH_IDS = 500;
+
+function parseIdList(raw: unknown): string[] | null {
+  if (!Array.isArray(raw)) return null;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") return null;
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+    if (out.length > MAX_BATCH_IDS) return null;
+  }
+  return out.length > 0 ? out : null;
+}
+
 // Bound in-flight bodies as well as the files that have finished writing.
 let pendingUploadBytes = 0, pendingUploads = 0;
 const MAX_PENDING_UPLOAD_BYTES = 2 * MAX_CONNECTOR_FILE_BYTES;
 
 export const artifactRoutes = new Hono();
+
+artifactRoutes.post("/artifacts/search", async (c) => {
+  const raw = await parseJsonObject(c);
+  if (!raw) return c.json({ error: "Expected a JSON object body." }, 400);
+  if (typeof raw.query !== "string") return c.json({ error: "Search query must be a string." }, 400);
+  const query = raw.query.slice(0, 500);
+  const scope = typeof raw.scope === "string" ? raw.scope : null;
+  const limit = typeof raw.limit === "number" && Number.isFinite(raw.limit) ? raw.limit : 50;
+  try {
+    const result = await searchArtifacts(uid, { query, scope, limit, signal: c.req.raw.signal });
+    return c.json(result);
+  } catch {
+    if (c.req.raw.signal.aborted) return c.json({ error: "Search cancelled." }, 408);
+    return c.json({ error: "Could not search saved files. Try again." }, 500);
+  }
+});
+
+artifactRoutes.post("/artifacts/batch-delete", async (c) => {
+  const raw = await parseJsonObject(c);
+  if (!raw) return c.json({ error: "Expected a JSON object body." }, 400);
+  const ids = parseIdList(raw.ids);
+  if (!ids) return c.json({ error: "Select between 1 and 500 files to delete." }, 400);
+
+  const state = user(uid);
+  const deletedIds: string[] = [];
+  const failedIds: string[] = [];
+  let removedAny = false;
+
+  for (const id of ids) {
+    const artifact = state.artifacts.find((a) => a.id === id);
+    if (!artifact) {
+      evictArtifactSearchText(id);
+      deletedIds.push(id);
+      continue;
+    }
+    try {
+      removeArtifact(uid, artifact, { deferSave: true });
+      evictArtifactSearchText(id);
+      deletedIds.push(id);
+      removedAny = true;
+    } catch {
+      failedIds.push(id);
+    }
+  }
+
+  if (removedAny) {
+    try {
+      flush();
+    } catch {
+      return c.json({ error: "Could not finish removing the saved files. Try again." }, 500);
+    }
+  }
+
+  if (failedIds.length > 0 && deletedIds.length === 0) {
+    return c.json({ error: "Could not remove the saved files. Try again." }, 500);
+  }
+  return c.json({ ok: failedIds.length === 0, deletedIds, failedIds });
+});
 
 artifactRoutes.delete("/artifacts/:id", c => {
   const id = c.req.param("id");
@@ -24,6 +101,7 @@ artifactRoutes.delete("/artifacts/:id", c => {
   const artifact = state.artifacts.find(a => a.id === id);
   try {
     if (artifact) removeArtifact(uid, artifact);
+    evictArtifactSearchText(id);
     flushIfDirty();
   } catch {
     return c.json({ error: "Could not remove the saved file. Try again." }, 500);

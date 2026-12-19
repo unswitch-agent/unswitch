@@ -19,6 +19,7 @@ import { brokerStreamSimple } from "../server/engine/models.ts";
 import { runPiTurn, type PiRunnerDeps } from "../server/engine/pi-runner.ts";
 import { APP_IDENTITY } from "../server/models/pi-models.ts";
 import { buildSystemPrompt, buildTurnContext } from "../server/engine/prompt.ts";
+import { ToolCatalog } from "../server/engine/tool-catalog.ts";
 import { RunSession, type SystemPromptSection } from "../server/engine/session.ts";
 import { FILE_TOOLS } from "../server/files/tools.ts";
 import {
@@ -803,6 +804,8 @@ describe("Local LLM execution, context sizing, payload normalization, and error 
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     resetUser(LOCAL_USER);
 
+    registerLocalModelsProvider();
+    let discovery = false;
     let step = 0;
     let switchModelOnRunCode = false;
     const { handle, requests } = await startUnixMockLlmServer(t, (_body, _req, res) => {
@@ -813,7 +816,9 @@ describe("Local LLM execution, context sizing, payload normalization, and error 
           choices: [{
             index: 0,
             delta: {
-              tool_calls: [{ index: 0, id: "tc_cat_1", type: "function", function: { name: "connector_catalog", arguments: '{"app":"gmail"}' } }],
+              tool_calls: [{ index: 0, id: "tc_cat_1", type: "function", function: discovery
+                ? { name: "load_tools", arguments: '{"groups":["code"]}' }
+                : { name: "connector_catalog", arguments: '{"app":"gmail"}' } }],
             },
             finish_reason: "tool_calls",
           }],
@@ -912,6 +917,10 @@ describe("Local LLM execution, context sizing, payload normalization, and error 
         },
       ]);
 
+      if (discovery) {
+        session.toolCatalog = new ToolCatalog("Hello");
+        session.toolCatalog.install(session.specs);
+      }
       try {
         return await runPiTurn(
           deps,
@@ -950,6 +959,18 @@ describe("Local LLM execution, context sizing, payload normalization, and error 
     const switchedCard = friendlyRunError("Local LLM", switched.failure, switched.diagnostics, { localOnly: true });
     assert.equal(switchedCard.title, "The model or permissions changed");
     assert.doesNotMatch(switchedCard.detail, /Local LLM returned an error|saved key|internet/i);
+
+    // A tool absent from the first model request must execute after discovery.
+    step = 0;
+    switchModelOnRunCode = false;
+    discovery = true;
+    const beforeDiscovery = requests.length;
+    const discovered = await runRealWorkerTurn("real-worker-discovery");
+    assert.equal(discovered.failure, null);
+    assert.equal(requests.length, beforeDiscovery + 3);
+    const history = user(LOCAL_USER).transcripts["real-worker-discovery"] as Message[];
+    assert.ok(history.some(m => m.role === "toolResult" && m.toolName === "run_code" &&
+      m.content.some(b => b.type === "text" && b.text.includes("missing arg"))));
 
     // 3. Guest worker emitting { op: "failed" } surfaces agent_sandbox instead of generic error
     const failState = user(LOCAL_USER);

@@ -43,7 +43,10 @@ import { checkAttachmentSizes, clearAttachmentCache, sendDraft } from "./attachm
 import { ConversationCache } from "./conversationCache";
 import { connectEvents, disconnectEvents, getChatEventSeq } from "./events";
 import { bindLocaleSource, t } from "./i18n";
-import { forgetLocal, readDrafts, readFlag, readString, startedOver, STORAGE_KEYS } from "./storage";
+import { forgetLocal, readDrafts, readFlag, startedOver, STORAGE_KEYS } from "./storage";
+import { createFreshSensitiveState } from "./storeDefaults";
+
+export { createFreshSensitiveState };
 
 export interface Toast {
   id: number;
@@ -140,111 +143,11 @@ interface State {
   removeProject: (id: string) => void;
   replaceProjects: (projects: Project[]) => void;
   removeChat: (chatId: string) => void;
+  removeChats: (chatIds: string[]) => void;
   upsertChat: (chat: Chat) => void;
   moveChatToProject: (chatId: string, projectId: string | null, opts?: { silent?: boolean }) => Promise<Chat | undefined>;
-}
-
-export function createFreshSensitiveState(): Pick<
-  State,
-  | "resetWarnings"
-  | "setup"
-  | "settings"
-  | "personality"
-  | "providers"
-  | "providerCatalogs"
-  | "providerCatalogLoading"
-  | "chats"
-  | "projects"
-  | "connections"
-  | "otherApps"
-  | "otherAppStatuses"
-  | "mcpServers"
-  | "plugins"
-  | "memories"
-  | "memorySuggestions"
-  | "graph"
-  | "memorySearch"
-  | "artifacts"
-  | "folders"
-  | "schedules"
-  | "today"
-  | "notesVersion"
-  | "runtime"
-  | "signIns"
-  | "messages"
-  | "loaded"
-  | "artifactId"
-  | "connectApp"
-  | "connectAddAnother"
-  | "setupOtherApp"
-  | "modelDialog"
-  | "modelDialogProvider"
-  | "featureReview"
-  | "voiceFor"
-  | "voiceNewChatOptions"
-  | "pendingModels"
-  | "pendingEfforts"
-  | "toasts"
-> {
-  return {
-    resetWarnings: undefined,
-    setup: { completed: false, step: "model" },
-    settings: {
-      scheduledConnectors: {},
-      profileName: "",
-      defaultModel: null,
-      defaultThinkingEffort: DEFAULT_THINKING_EFFORT,
-      theme: "system",
-      textSize: "default",
-      locale: normalizeLocale(readString(STORAGE_KEYS.locale)),
-      memoryEnabled: true,
-      memorySearch: false,
-      showTechnicalDetails: false,
-    },
-    personality: {
-      preset: "balanced",
-      tone: "warm",
-      verbosity: "balanced",
-      formatting: "balanced",
-      initiative: "balanced",
-      instructions: "",
-    },
-    providers: [],
-    providerCatalogs: {},
-    providerCatalogLoading: {},
-    chats: [],
-    projects: [],
-    connections: [],
-    otherApps: [],
-    otherAppStatuses: {},
-    mcpServers: [],
-    plugins: [],
-    memories: [],
-    memorySuggestions: [],
-    graph: { entities: [], relations: [] },
-    memorySearch: null,
-    artifacts: [],
-    folders: [],
-    schedules: [],
-    today: undefined,
-    notesVersion: 0,
-    runtime: null,
-    signIns: {},
-    messages: {},
-    loaded: {},
-    artifactId: null,
-    connectApp: null,
-    connectAddAnother: false,
-    setupOtherApp: null,
-    modelDialog: false,
-    modelDialogProvider: null,
-    featureReview: undefined,
-    voiceFor: null,
-    voiceNewChatOptions: undefined,
-    pendingModels: {},
-    pendingEfforts: {},
-    toasts: [],
-  };
+  moveChatsToProject: (chatIds: string[], projectId: string | null, opts?: { silent?: boolean }) => Promise<Chat[] | undefined>;
+  deleteChats: (chatIds: string[], opts?: { silent?: boolean }) => Promise<{ deletedIds: string[]; pluginCleanupFailed?: boolean } | undefined>;
 }
 
 let toastSeq = 0;
@@ -723,6 +626,10 @@ export const useApp = create<State>((set, get) => {
       return { projects, ...cache.remove(s, s.projects.filter(p => !ids.has(p.id)).map(p => `new:${p.id}`)) };
     }),
     removeChat: id => set(s => ({ ...cache.remove(s, [id]), chats: s.chats.filter(c => c.id !== id) })),
+    removeChats: ids => {
+      const idSet = new Set(ids);
+      set(s => ({ ...cache.remove(s, ids), chats: s.chats.filter(c => !idSet.has(c.id)) }));
+    },
     upsertChat: (chat) =>
       set((s) => ({
         chats: s.chats.map((c) => c.id === chat.id ? chat : c),
@@ -750,6 +657,55 @@ export const useApp = create<State>((set, get) => {
         }
       }
       return updated;
+    },
+    moveChatsToProject: async (chatIds, projectId, opts) => {
+      if (chatIds.length === 0) return [];
+      const epoch = sessionEpoch;
+      const res = await attempt(() => api.batchMoveChats(chatIds, projectId));
+      if (epoch !== sessionEpoch || !res) return undefined;
+      const updatedById = new Map(res.chats.map((c) => [c.id, c]));
+      const now = Date.now();
+      set((s) => ({
+        chats: s.chats.map((c) => updatedById.get(c.id) ?? c),
+        artifacts: s.artifacts.map((a) => {
+          const moved = updatedById.get(a.chatId);
+          return moved ? { ...a, projectId: moved.projectId } : a;
+        }),
+        projects: projectId && res.chats.length > 0
+          ? s.projects.map((p) => (p.id === projectId ? { ...p, updatedAt: Math.max(p.updatedAt, now) } : p))
+          : s.projects,
+      }));
+      if (!opts?.silent && res.chats.length > 0) {
+        if (projectId) {
+          const name = get().projects.find((p) => p.id === projectId)?.name;
+          if (name) {
+            get().toast(
+              res.chats.length === 1
+                ? t("chatMenu.movedToProjectToast", { project: name })
+                : t("projects.movedChatsToast", { count: res.chats.length, project: name }),
+              "ok",
+            );
+          }
+        } else {
+          get().toast(t("chatMenu.removedChatsFromProjectToast", { count: res.chats.length }), "neutral");
+        }
+      }
+      return res.chats;
+    },
+    deleteChats: async (chatIds, opts) => {
+      if (chatIds.length === 0) return { deletedIds: [] };
+      const epoch = sessionEpoch;
+      const res = await attempt(() => api.batchDeleteChats(chatIds));
+      if (epoch !== sessionEpoch || !res) return undefined;
+      get().removeChats(res.deletedIds);
+      if (!opts?.silent) {
+        if (res.pluginCleanupFailed) {
+          get().toast(t("chatMenu.cleanupFailed"), "bad");
+        } else if (res.deletedIds.length > 0) {
+          get().toast(t("chatMenu.deletedChatsToast", { count: res.deletedIds.length }), "ok");
+        }
+      }
+      return res;
     },
   };
 });

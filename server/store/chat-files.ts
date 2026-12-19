@@ -140,7 +140,8 @@ function slidesText(slides: readonly Slide[]): string {
   return parts.join("\n").trim();
 }
 
-function artifactInspectableText(artifact: Artifact, rawBytes?: Buffer): string | undefined {
+/** Extract plain searchable text from structured artifact fields (audio transcript, markdown, tables, slides). */
+export function artifactStructuredText(artifact: Artifact): string | undefined {
   if (artifact.kind === "audio" && artifact.audio?.transcript?.length) {
     const text = artifact.audio.transcript.map(t => (t.speaker ? `${t.speaker}: ${t.text}` : t.text)).join("\n\n").trim();
     if (text) return text;
@@ -159,6 +160,12 @@ function artifactInspectableText(artifact: Artifact, rawBytes?: Buffer): string 
     const combined = [meta, body].filter(Boolean).join("\n\n").trim();
     if (combined) return combined;
   }
+  return undefined;
+}
+
+function artifactInspectableText(artifact: Artifact, rawBytes?: Buffer): string | undefined {
+  const structured = artifactStructuredText(artifact);
+  if (structured) return structured;
   if (rawBytes && artifact.file?.source === "generated" && rawBytes.length <= 512 * 1024 &&
       /^(?:text\/|application\/(?:json|xml|csv|x-ndjson))/i.test(artifact.file.mime)) {
     const text = rawBytes.toString("utf8").trim();

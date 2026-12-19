@@ -1,7 +1,7 @@
 {
   "name": "unswitch",
   "private": true,
-  "version": "0.1.11",
+  "version": "0.1.12",
   "unswitchStorageReaders": {
     "2": "server/store/profile.ts"
   },
@@ -43,13 +43,14 @@
     "check:installers": "node scripts/sync-installers.mjs --check",
     "check:pii": "node scripts/pii-guard.mjs --repo",
     "check:unused": "knip --no-progress",
-    "check": "npm run lint && npm run check:arch && npm run check:installers && npm run check-locales && npm run typecheck && npm run typecheck:strict-core && npm run check:unused",
+    "check": "npm run lint && npm run check:arch && npm run check:installers && npm run check-locales && npm run typecheck && npm run typecheck:strict-core && npm run check:unused && npm run bench:tokens",
     "check:authorization-mutations": "node scripts/check-authorization-mutations.mjs",
     "check:mutations": "node scripts/check-policy-mutations.mjs",
     "check:formal": "node scripts/check-formal.mjs",
     "prepare": "node scripts/install-git-hooks.mjs",
     "test": "tsx --no-cache --import ./tests/setup-env.mjs --test tests/*.test.ts tests/*.test.mjs",
     "reset-data": "tsx --no-cache scripts/reset-data.ts",
+    "bench:tokens": "node --import tsx scripts/benchmark-tokens.ts",
     "bench:desktop": "tsx --no-cache scripts/benchmark-desktop.ts",
     "doctor": "tsx --no-cache scripts/doctor.ts",
     "test:locales": "npm run check-locales && node --import tsx --test tests/brand-i18n.test.ts tests/plugin-locales.test.ts tests/voice-approval.test.ts",

@@ -35,6 +35,9 @@ async function run(config) {
   agent = new Agent({
     initialState: { tools: tools(config.tools), messages: config.messages, systemPrompt: config.systemPrompt, model: config.model, thinkingLevel: config.thinkingLevel },
     toolExecution: "sequential",
+    // Pi snapshots executable tools at loop start. Carry refreshed definitions
+    // into its next validation pass after discovery or an account connection.
+    prepareNextTurnWithContext: ({ context }) => ({ context: { ...context, tools: agent.state.tools } }),
     streamFn: async () => {
       const message = await request({ op: "generate" });
       const stream = createAssistantMessageEventStream();

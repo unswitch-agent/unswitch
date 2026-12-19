@@ -41,7 +41,7 @@ const MAX_SSE_STREAMS_PER_RUN = 8;
 const activeRuns = new Map<string, ActiveClaudeRun>();
 
 function toolFingerprint(run: ActiveClaudeRun): string {
-  return [...run.session.specs.keys()].sort().join("\0");
+  return [...run.session.modelSpecs.keys()].sort().join("\0");
 }
 
 /** Pushes `notifications/tools/list_changed` to any open SSE listeners when the run's tool set changed. */
@@ -94,7 +94,7 @@ function inputSchema(parameters: object): Record<string, unknown> {
 }
 
 export function claudeToolDefinitions(session: RunSession) {
-  return [...session.specs.values()].map((spec) => ({ name: spec.name, description: spec.description, inputSchema: inputSchema(spec.parameters) }));
+  return [...session.modelSpecs.values()].map((spec) => ({ name: spec.name, description: spec.description, inputSchema: inputSchema(spec.parameters) }));
 }
 
 async function handleRpc(run: ActiveClaudeRun, message: RpcMessage): Promise<object | null> {
@@ -136,24 +136,23 @@ async function handleRpc(run: ActiveClaudeRun, message: RpcMessage): Promise<obj
       }
     case "tools/call": {
       const name = typeof params?.name === "string" ? params.name : "";
-      let spec = session.specs.get(name);
+      let spec = session.modelSpecs.get(name);
       if (!spec && run.refreshTools) {
         await run.refreshTools();
         notifyRunToolsChanged(run);
-        spec = session.specs.get(name);
+        spec = session.modelSpecs.get(name);
       }
       let args: unknown = params?.arguments ?? {};
       const argObject: JsonObject =
         typeof args === "object" && args !== null && !Array.isArray(args) ? (args as JsonObject) : {};
-      if (spec) {
-        try {
-          args = validateToolArguments(
-            { name: spec.name, description: spec.description, parameters: spec.parameters },
-            { type: "toolCall", id: String(id), name: spec.name, arguments: argObject },
-          );
-        } catch (err) {
-          return rpcResult(id, { content: [{ type: "text", text: err instanceof Error ? err.message : "The arguments were not valid." }], isError: true });
-        }
+      if (!spec) return rpcError(id, -32602, "Tool unavailable.");
+      try {
+        args = validateToolArguments(
+          { name: spec.name, description: spec.description, parameters: spec.parameters },
+          { type: "toolCall", id: String(id), name: spec.name, arguments: argObject },
+        );
+      } catch (err) {
+        return rpcResult(id, { content: [{ type: "text", text: err instanceof Error ? err.message : "The arguments were not valid." }], isError: true });
       }
       if (run.calls.has(id!)) {
         return rpcError(id, -32600, "Duplicate in-flight request id");
@@ -171,6 +170,7 @@ async function handleRpc(run: ActiveClaudeRun, message: RpcMessage): Promise<obj
         if (outcome.newBrowserSessionActive && await run.onBrowserStart?.(outcome.newBrowserSessionActive, cancel.signal)) {
           return rpcError(id, -32603, "The user switched models.");
         }
+        if (name === "load_tools") notifyRunToolsChanged(run);
         if (run.readyApps) {
           const toolsAdded = session.syncReadyApps(run.readyApps, (app) => notifyPluginsConnectionReady(session.chatId, app));
           if (toolsAdded && run.refreshTools) {

@@ -1,5 +1,13 @@
 # Release Notes
 
+## v0.1.12
+
+- **Organize chats and files in bulk.** Select several chats to move them into or out of a project or delete them together. You can also select and delete multiple files.
+- **Find saved files.** Search by keyword or meaning on your device, or browse files from a project's Files tab.
+- **Smaller model requests.** Interactive chats load specialized tools as needed. The assistant can read individual guide sections, archive older tool results earlier and skip background memory reviews for simple greetings.
+- **Local Qwen on macOS.** Interactive requests take priority over background work. Reasoning budgets and prompt reuse help reduce processing time.
+- **Hosted Browser and permissions.** Recover browser pages after interruptions and keep destination approvals visible. Permission checks now cover more account changes and scheduled actions.
+
 ## v0.1.10
 
 **Upgrade notice.** Unswitch no longer supports Uber or Signal. Upgrading clears their settings and saved permissions. When the vault unlocks, Unswitch removes both connection records from its vault. Existing chats, encrypted Signal archives and external Uber CLI profiles are preserved. If you linked Unswitch to Signal, you can remove that device in Signal on your phone.

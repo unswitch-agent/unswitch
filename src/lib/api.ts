@@ -13,6 +13,7 @@ import type {
   ReadPolicy,
   StandingGrant,
   AppId,
+  ArtifactSearchResponse,
   AutostartStatus,
   UpdateCheckResult,
   Bootstrap,
@@ -432,6 +433,10 @@ export const api = {
   eventsTicket: () => apiRequest<{ ticket: string }>("POST", "/events/ticket"),
   audioTicket: (id: string) => apiRequest<{ ticket: string }>("POST", `/artifacts/${encodeURIComponent(id)}/audio-ticket`),
   deleteArtifact: (id: string) => apiRequest<{ ok: boolean }>("DELETE", `/artifacts/${encodeURIComponent(id)}`),
+  batchDeleteArtifacts: (ids: string[]) =>
+    apiRequest<{ ok: boolean; deletedIds: string[]; failedIds: string[] }>("POST", "/artifacts/batch-delete", { ids }),
+  searchArtifacts: (body: { query: string; scope?: string | null; limit?: number }, signal?: AbortSignal) =>
+    apiRequest<ArtifactSearchResponse>("POST", "/artifacts/search", body, signal),
   logoutSession: async () => {
     try {
       return await apiRequest<{ ok: boolean }>("POST", "/session/logout");
@@ -507,6 +512,10 @@ export const api = {
   patchChat: (id: string, patch: Partial<Pick<Chat, "title" | "projectId" | "model" | "thinkingEffort" | "pinned" | "memoryPaused">>) =>
     apiRequest<Chat>("PATCH", `/chats/${encodeURIComponent(id)}`, patch),
   deleteChat: (id: string) => apiRequest<{ ok: boolean; pluginCleanupFailed?: boolean }>("DELETE", `/chats/${encodeURIComponent(id)}`),
+  batchDeleteChats: (ids: string[]) =>
+    apiRequest<{ ok: boolean; deletedIds: string[]; pluginCleanupFailed?: boolean }>("POST", "/chats/batch-delete", { ids }),
+  batchMoveChats: (ids: string[], projectId: string | null) =>
+    apiRequest<{ chats: Chat[]; skippedIds: string[] }>("POST", "/chats/batch-move", { ids, projectId }),
   send: (id: string, body: SendMessageBody) => apiRequest<{ ok: boolean }>("POST", `/chats/${encodeURIComponent(id)}/messages`, body),
   retry: (id: string) => apiRequest<{ ok: boolean }>("POST", `/chats/${encodeURIComponent(id)}/retry`),
   stop: (id: string) => apiRequest<{ ok: boolean }>("POST", `/chats/${encodeURIComponent(id)}/stop`),
