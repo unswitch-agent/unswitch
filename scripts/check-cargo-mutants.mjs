@@ -28,8 +28,10 @@ if (!mutantsBin) {
   process.exit(1);
 }
 
+const jobs = Math.max(1, Math.min(4, os.availableParallelism()));
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-cargo-mutants-"));
 try {
+  // decision_tables::tests is not mutated by rust/.cargo/mutants.toml and is already verified by check:policy-kernel.
   const res = spawnSync(
     toolchain.cargo,
     [
@@ -42,15 +44,22 @@ try {
       "unswitch-policy",
       "--no-shuffle",
       "--jobs",
-      "4",
+      String(jobs),
       "--output",
       tmpDir,
       "--cargo-arg=--locked",
       "--cargo-arg=--offline",
+      "--cargo-arg=--lib",
       "--",
-      "--lib",
+      "--",
+      "--skip",
+      "decision_tables::",
     ],
-    { cwd: RUST_DIR, env: toolchain.env, stdio: "inherit" },
+    {
+      cwd: RUST_DIR,
+      env: { ...toolchain.env, CARGO_PROFILE_DEV_DEBUG: "0", CARGO_PROFILE_TEST_DEBUG: "0" },
+      stdio: "inherit",
+    },
   );
   if (res.error) throw res.error;
 

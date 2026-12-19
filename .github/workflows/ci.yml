@@ -82,7 +82,7 @@ jobs:
     # Pin the compiler host too. The same rustc release on Linux and Apple
     # Silicon can produce different module bytes for wasm32-unknown-unknown.
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
