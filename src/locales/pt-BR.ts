@@ -25,7 +25,7 @@ export const ptBR = {
   "today.notesHint": "Consultar suas notas e lista de tarefas.",
   "today.memoryHint": "Usar memórias salvas e pesquisar conversas anteriores em cada contexto selecionado.",
   "today.memoryOff": "Ative a Memória e seu acesso em tarefas agendadas para usá-la aqui.",
-  "today.missing": "Algumas fontes estão indisponíveis. Reconecte-as ou remova-as de Hoje.",
+  "today.missing": "Ao salvar, Hoje remove contas e projetos indisponíveis. Selecione de novo as contas reconectadas para incluí-las.",
   "today.projectHint": "Cada verificação de projeto usa apenas o contexto daquele projeto e a Memória, se selecionada.",
   "today.goalSources": "Um objetivo usa todas as contas selecionadas, Notas e Memória se ativadas e o projeto que você escolher.",
   "today.chooseSource": "Escolha ao menos uma fonte ou projeto para começar.",

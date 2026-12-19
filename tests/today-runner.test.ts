@@ -68,6 +68,50 @@ test("signed-route handlers reject stale settings, missing accounts and goal des
   assert.ok(!Object.hasOwn(data, "assignments"));
 });
 
+test("settings drop stale saved sources but never substitute a reconnected account or accept an unknown one", async t => {
+  t.mock.method(Date, "now", () => fixed + 12 * 60 * minute);
+  const state = user(uid);
+  const mail = { app: "imap-mail", accountId: "mail-work", connectedAt: 11 } as const;
+  const calendar = { app: "mac-calendar", accountId: "calendar-work", connectedAt: 12 } as const;
+  for (const a of [mail, calendar]) {
+    const conn = state.connections.find(c => c.app === a.app)!;
+    conn.state = "ready";
+    conn.accounts = [{ id: a.accountId, label: "Work", status: "active", connectedAt: a.connectedAt }];
+  }
+  const opts = settings({ memory: false, accounts: [mail] });
+  setTodaySettings(uid, opts, 0);
+  const replacement = { ...mail, connectedAt: 22 };
+  state.connections.find(c => c.app === mail.app)!.accounts![0].connectedAt = replacement.connectedAt;
+  const save = (accounts: TodaySettings["accounts"]) => request("/settings", "PATCH", {
+    ...opts, accounts, expectedRevision: state.today!.revision,
+  });
+  assert.equal((await save([mail])).status, 400, "an active check still requires a source");
+  assert.equal((await save([calendar, { ...mail, connectedAt: 10 }])).status, 400);
+  assert.equal((await save([calendar, calendar])).status, 400);
+  assert.deepEqual(state.today!.settings.accounts, [mail]);
+  assert.equal((await save([mail, calendar])).status, 200);
+  assert.deepEqual(state.today!.settings.accounts, [calendar]);
+  assert.equal((await save([replacement, calendar])).status, 200);
+  assert.deepEqual(state.today!.settings.accounts, [replacement, calendar]);
+  setScheduledAccess(state, mail.app, false);
+  assert.equal((await save([replacement, calendar])).status, 200);
+  assert.deepEqual(state.today!.settings.accounts, [calendar]);
+  assert.equal((await save([replacement, calendar])).status, 400, "cannot add a blocked account");
+});
+
+test("resuming clears only previously selected missing projects and retains the remaining settings", async t => {
+  t.mock.method(Date, "now", () => fixed + 12 * 60 * minute);
+  const state = user(uid);
+  const opts = settings({ paused: true, projectIds: ["archived"] });
+  setTodaySettings(uid, opts, 0);
+  const resume = (projectIds: string[]) => request("/settings", "PATCH", {
+    ...opts, paused: false, projectIds, expectedRevision: state.today!.revision,
+  });
+  assert.equal((await resume(["archived", "unknown"])).status, 400);
+  assert.equal((await resume(["archived"])).status, 200);
+  assert.deepEqual(state.today!.settings, { ...opts, paused: false, projectIds: [] });
+});
+
 test("enabling after hours waits for the next slot, including an explicit pre-work briefing", () => {
   const evening = fixed + 12 * 60 * minute;
   setTodaySettings(uid, settings({ briefTime: "07:30" }), 0, evening);

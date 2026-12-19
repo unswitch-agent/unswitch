@@ -24,7 +24,7 @@ export const en = {
   "today.notesHint": "Check your notes and to-do list.",
   "today.memoryHint": "Use saved memories and search past chats in each selected context.",
   "today.memoryOff": "Enable Memory and its scheduled access to use it here.",
-  "today.missing": "Some sources are unavailable. Reconnect them or remove them from Today.",
+  "today.missing": "Saving removes unavailable accounts and projects from Today. Select reconnected accounts again to include them.",
   "today.projectHint": "Each project check uses only that project’s context and Memory if selected.",
   "today.goalSources": "A goal uses all selected accounts, Notes and Memory if selected, and the one project you choose.",
   "today.chooseSource": "Select at least one source or project to get started.",

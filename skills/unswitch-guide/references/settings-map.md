@@ -10,6 +10,8 @@ To find a briefing source, choose **Open in Gmail** next to the message subject.
 
 **Today → Customize** opens **Settings → Today**. Select accounts, Slack channel IDs, Notes, memory and projects. Choose days, morning brief time, active hours, frequency, meeting reminders, background model and alerts. Use **Check now** (*Verificar agora* / *Проверка сега*) to refresh. **New goal** (*Novo objetivo* / *Нова цел*) starts an assignment after review. For blocked work use **Review in chat** (*Revisar na conversa* / *Преглед в чат*).
 
+Saving Today settings removes unavailable accounts and projects from Today. Select a reconnected account again to include it. If no sources remain, select a source or turn Today off. Saving keeps existing read permissions.
+
 ## Bulgarian navigation and Settings
 
 Use **Настройки → Облик → Език → Български** to select Bulgarian. The language also sets the assistant’s default reply language.

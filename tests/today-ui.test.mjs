@@ -142,6 +142,34 @@ describe("Today", () => {
     assert.ok(button("New goal"));
   });
 
+  it("saves IMAP and Mac Calendar without carrying over unavailable sources or selecting a replacement", async t => {
+    const mail = { app: "imap-mail", accountId: "mail-work", connectedAt: 22 };
+    const calendar = { app: "mac-calendar", accountId: "calendar-work", connectedAt: 23 };
+    const snapshot = { ...enabled, settings: {
+      ...enabled.settings, notes: false, projectIds: ["removed-project"],
+      accounts: [account, { ...mail, connectedAt: 11 }],
+    } };
+    t.mock.method(api, "today", async () => snapshot);
+    const update = t.mock.method(api, "updateToday", async settings => ({ ...snapshot, settings }));
+    await mount(t, snapshot, TodaySettingsSection);
+    await act(async () => useApp.setState({
+      connections: [mail, calendar].map(a => ({
+        app: a.app, name: a.app, state: "ready", connector: "direct", readPolicy: "chat",
+        accounts: [{ id: a.accountId, connectedAt: a.connectedAt, label: "Work", status: "active" }],
+      })),
+    }));
+    const [imap, mac] = document.querySelectorAll('label input[type="checkbox"]');
+    assert.equal(imap.checked, false);
+    assert.ok(button("Save").disabled, "only stale sources remain");
+    await act(async () => imap.click());
+    await act(async () => mac.click());
+    assert.match(document.body.textContent, /saving.*unavailable/i);
+    await click("Save");
+    assert.deepEqual(update.mock.calls[0].arguments, [
+      { ...snapshot.settings, accounts: [mail, calendar], projectIds: [] }, snapshot.summary.revision,
+    ]);
+  });
+
   it("requires a reviewed goal and an exact recipient, and blocks submission if the sources change", async t => {
     let snapshot = enabled;
     t.mock.method(api, "today", async () => snapshot);

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { normalizeRecipientEmail } from "../../shared/mail-address.ts";
 import { isRecord } from "../../shared/record.ts";
+import { availableTodayAccount, hasTodaySource, resolveTodayAccount, sameTodayAccount } from "../../shared/today-selection.ts";
 import { gmailSubject, validGmailId, validRfc822MessageId } from "../../shared/today-source.ts";
 import { APP_IDS, type TodayAccount, type TodayGoalInput, type TodayScope, type TodaySettings } from "../../shared/types.ts";
 import { knownModel } from "../core/providers.ts";
@@ -24,7 +25,7 @@ export const settingsSchema = z.strictObject({
   accounts: z.array(account).max(100),
   projectIds: z.array(identifier).max(100),
   notes: z.boolean(), memory: z.boolean(),
-}).refine(s => s.startTime < s.endTime && (!s.enabled || s.accounts.length + s.projectIds.length > 0 || s.notes || s.memory));
+}).refine(s => s.startTime < s.endTime && (!s.enabled || hasTodaySource(s)));
 
 const short = z.string().trim().min(1);
 const goalSchema = z.strictObject({
@@ -37,13 +38,7 @@ const goalSchema = z.strictObject({
 });
 
 export function selectedAccount(state: UserState, selected: TodayAccount) {
-  const conn = state.connections.find(c => c.app === selected.app);
-  if (conn?.state !== "ready" || conn.userDisabled || conn.disconnected || conn.uninstalled || conn.recoveryHold) return;
-  const matches = conn.accounts?.filter(a => a.id === selected.accountId && a.status === "active");
-  const a = matches?.length === 1 ? matches[0] : undefined;
-  if (!a || !a.connectedAt || (conn.connector !== "direct" && !a.composioId)) return;
-  if (selected.connectedAt !== a.connectedAt) return;
-  return a;
+  return resolveTodayAccount(state.connections.find(c => c.app === selected.app), selected);
 }
 
 export function validateSettings(state: UserState, raw: unknown): TodaySettings {
@@ -52,15 +47,29 @@ export function validateSettings(state: UserState, raw: unknown): TodaySettings 
   const settings = result.data;
   if (!settings.enabled || settings.paused) return settings;
   if (settings.model && !knownModel(settings.model)) throw new Error("Choose an available model.");
+  // A saved source can disappear between edits or while paused. Only discard a
+  // previously selected enrollment. A new, unverifiable selection must still fail.
+  const previous = state.today?.settings;
   const seen = new Set<string>();
-  for (const a of settings.accounts) {
+  settings.accounts = settings.accounts.filter(a => {
+    const conn = state.connections.find(c => c.app === a.app);
+    if (!availableTodayAccount(conn, a, state.settings.scheduledConnectors)) {
+      if (previous?.accounts.some(old => sameTodayAccount(old, a))) return false;
+      throw new Error("Review the selected accounts in Today.");
+    }
     const key = JSON.stringify([a.app, a.accountId]);
-    if (!selectedAccount(state, a) || seen.has(key) || (a.app !== "slack" && a.channels?.length)) {
+    if (seen.has(key) || (a.app !== "slack" && a.channels?.length)) {
       throw new Error("Review the selected accounts in Today.");
     }
     seen.add(key);
-  }
-  if (settings.projectIds.some(id => !state.projects.some(p => p.id === id))) throw new Error("Choose an existing project.");
+    return true;
+  });
+  settings.projectIds = settings.projectIds.filter(id => {
+    if (state.projects.some(p => p.id === id)) return true;
+    if (previous?.projectIds.includes(id)) return false;
+    throw new Error("Choose an existing project.");
+  });
+  if (!hasTodaySource(settings)) throw new Error("Choose an available source in Today.");
   return { ...settings, projectIds: [...new Set(settings.projectIds)], days: [...new Set(settings.days)] };
 }
 
