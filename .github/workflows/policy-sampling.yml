@@ -1,0 +1,24 @@
+name: Nightly policy simulation
+on:
+  schedule:
+    - cron: '43 4 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sample:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22.24.0'
+      - name: Exercise additional traces with a reproducible seed
+        env:
+          QUINT_MAX_SAMPLES: '3000'
+          QUINT_MAX_STEPS: '50'
+          QUINT_SEED: ${{ github.run_id }}
+        run: |
+          npm install --prefix "$RUNNER_TEMP/quint" --ignore-scripts --no-audit --no-fund @informalsystems/quint@0.35.0
+          UNSWITCH_QUINT_BIN="$RUNNER_TEMP/quint/node_modules/.bin/quint" npm run check:formal

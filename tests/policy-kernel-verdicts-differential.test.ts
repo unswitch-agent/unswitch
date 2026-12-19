@@ -382,7 +382,7 @@ describe("Rust/WASM connector verdicts and host permissions differential tests",
     });
 
     fc.assert(
-      fc.property(policyArb, policyArb, (prev, next) => {
+      fc.property(policyArb, policyArb, fc.boolean(), (prev, next, insensitive) => {
         const clean = (p: WasmHostPermissionsValue): WasmHostPermissionsValue => ({
           ...p,
           folders: p.folders.map((f) => ({
@@ -401,12 +401,25 @@ describe("Rust/WASM connector verdicts and host permissions differential tests",
           previous: a,
           next: b,
           is_win32: false,
-          case_insensitive_fs: true,
+          case_insensitive_fs: insensitive,
         });
-        const expected = refIntersectHostPermissions(a, b, true);
+        const expected = refIntersectHostPermissions(a, b, insensitive);
         assert.deepEqual(actual, expected);
       }),
       { numRuns: NUM_RUNS },
     );
   });
+});
+
+it("keeps nested Windows read fences across case and Unicode normalization and rejects changed pins", () => {
+  const parent = { path: "C:/Café", dev: "1", ino: "2", source: "shared", mode: "write" } as const;
+  const nested = { ...parent, path: "c:\\CAFE\u0301\\Private", ino: "3", mode: "read" } as const;
+  const previous = { desktop: false, folders: [parent, nested], blocked: ["a"] };
+  const next = { desktop: false, folders: [parent], blocked: ["b"] };
+  const input = { previous, next, is_win32: true, case_insensitive_fs: true };
+  const result = wasmIntersectHostPermissions(input);
+  assert.deepEqual(result.folders, [parent, nested]);
+  assert.deepEqual(result.blocked, ["a", "b"]);
+  assert.deepEqual(wasmIntersectHostPermissions({ ...input,
+    next: { ...next, folders: [{ ...parent, ino: "4" }] } }).folders, []);
 });
