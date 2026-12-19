@@ -9,6 +9,10 @@ import { join } from "node:path";
 const grant = "connector_access::tests::sensitive_sendmail_requires_exact_target";
 const folders = "host_permissions::tests::preserves_nested_ro_fence_and_legacy_defaults";
 const mutations = [
+  ...["accounts", "policy", "target", "action", "disclosure", "schedule", "mode"].map(field =>
+    ["authorization::exact_snapshot", "approved." + field + " == live." + field, "true"]),
+  ["authorization::exact_snapshot", "now < expires", "now <= expires"],
+  ["authorization::incomplete_snapshot", "complete && current(", "current("],
   [grant, "a.connected_at == b.connected_at", "true"],
   [grant, "a.sensitive_target == b.sensitive_target", "true"],
   [folders, "if restricts_parent && !already_present", "if false && restricts_parent && !already_present"],
