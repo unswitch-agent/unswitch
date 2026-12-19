@@ -461,8 +461,8 @@ function passiveContent(ext, content, isSafeLocalRef, pdfCopy) {
     const ENDSTREAM_WORD = Buffer.from("endstream");
     const MAX_DICT_LOOKBACK = 64 * 1024;
     const isPdfDelim = (b) => b === 0x00 || b === 0x09 || b === 0x0a || b === 0x0c || b === 0x0d || b === 0x20 || b === 0x3e || b === 0x5d;
-    const enclosingDictForStream = (streamPos) => {
-      const lookbackStart = Math.max(0, streamPos - MAX_DICT_LOOKBACK);
+    const enclosingDictForStream = (streamPos, minStart = 0) => {
+      const lookbackStart = Math.max(minStart, streamPos - MAX_DICT_LOOKBACK);
       const chunk = bytes.subarray(lookbackStart, streamPos).toString("latin1");
       const masked = sanitizePdfSyntax(chunk, true);
       // Match ONLY real indirect object headers (`<num> <gen> obj`) or `endobj`/`endstream` (never `/obj` keys!).
@@ -472,7 +472,7 @@ function passiveContent(ext, content, isSafeLocalRef, pdfCopy) {
         startIdx = (m.index ?? 0) + m[0].length;
       }
       if (startIdx < 0) {
-        if (lookbackStart > 0) return { found: false, clean: "" };
+        if (lookbackStart > minStart) return { found: false, clean: "" };
         const dictStart = masked.lastIndexOf("<<");
         if (dictStart < 0) return { found: false, clean: decodePdfNames(masked) };
         startIdx = dictStart;
@@ -495,6 +495,7 @@ function passiveContent(ext, content, isSafeLocalRef, pdfCopy) {
     let verifiedObjStm = 0;
     let totalInflated = 0;
     let i = 0;
+    let lastStreamEnd = 0;
     while (i < bytes.length) {
       // Skip balanced PDF `(...)` literal strings so `(%` or `(stream\n)` inside strings cannot desync stream parsing.
       // If `(` is unclosed (e.g. raw binary bytes after a fake `endstream`), rewind so the rest of the PDF is still scanned.
@@ -526,7 +527,7 @@ function passiveContent(ext, content, isSafeLocalRef, pdfCopy) {
         if (bytes[dataStart] === 0x0d && bytes[dataStart + 1] === 0x0a) dataStart += 2;
         else if (bytes[dataStart] === 0x0a || bytes[dataStart] === 0x0d) dataStart += 1;
         else { i += 6; continue; }
-        const dict = enclosingDictForStream(i);
+        const dict = enclosingDictForStream(i, lastStreamEnd);
         if (!dict.found && hasObjStm) return false;
         // Honor direct integer `/Length N` so embedded `endstream` bytes inside an earlier stream cannot desync scanning.
         let searchFrom = dataStart;
@@ -549,17 +550,23 @@ function passiveContent(ext, content, isSafeLocalRef, pdfCopy) {
         const looksObjStmFields = /\/First(?=[\x00\s/<([\]{})%]|$)/i.test(dict.clean) && /\/N(?=[\x00\s/<([\]{})%]|$)/i.test(dict.clean);
         const isImage = !isObjStm && !looksObjStmFields && /\/Subtype\s*\/Image(?=[\x00\s/<([\]{})%]|$)/i.test(dict.clean) &&
           (!hasObjStm || /\/Type\s*\/XObject(?=[\x00\s/<([\]{})%]|$)/i.test(dict.clean));
+        const isXRef = !isObjStm && !looksObjStmFields &&
+          /\/Type\s*\/XRef(?=[\x00\s/<([\]{})%]|$)/i.test(dict.clean) &&
+          /\/W\s*\[/.test(dict.clean) &&
+          /\/Size\s+\d+/.test(dict.clean);
         const filterPolicy = streamFilterPolicy(dict.clean);
         i = endMarker + 9;
-        if (isImage) continue;
+        lastStreamEnd = i;
+        if (isImage || isXRef) continue;
         scannedStreams++;
-        if (scannedStreams > 128 || totalInflated >= 4 * 1024 * 1024) {
+        if (scannedStreams > 2048 || totalInflated >= 12 * 1024 * 1024) {
           if (hasObjStm) return false;
           break;
         }
         const sliceEnd = lenMatch && searchFrom <= endMarker ? searchFrom : endMarker;
         const slice = bytes.subarray(dataStart, sliceEnd);
-        if (slice.length > 512 * 1024) {
+        const maxSlice = isObjStm || looksObjStmFields ? 512 * 1024 : 2 * 1024 * 1024;
+        if (slice.length > maxSlice) {
           if (isObjStm || hasObjStm) return false;
           continue;
         }
@@ -576,12 +583,13 @@ function passiveContent(ext, content, isSafeLocalRef, pdfCopy) {
           if (isObjStm || hasObjStm) return false;
           continue;
         }
+        const maxOutputLength = isObjStm || looksObjStmFields ? 512 * 1024 : 4 * 1024 * 1024;
         let inflated = null;
         try {
-          inflated = inflateSync(slice, { maxOutputLength: isObjStm ? 512 * 1024 : 256 * 1024 });
+          inflated = inflateSync(slice, { maxOutputLength });
         } catch {
           try {
-            inflated = inflateRawSync(slice, { maxOutputLength: isObjStm ? 512 * 1024 : 256 * 1024 });
+            inflated = inflateRawSync(slice, { maxOutputLength });
           } catch {
             inflated = null;
           }

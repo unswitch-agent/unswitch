@@ -8,8 +8,9 @@ import { readBoundedStream } from "../connectors/bounded-http.ts";
 import { audioFile, openAudioFile } from "../store/audio.ts";
 import { removeArtifact } from "../store/artifacts.ts";
 import { MAX_CONNECTOR_FILE_BYTES } from "../../shared/connector-files.ts";
+import { hasPdfMagic, isPdfAttachment, MAX_PDF_EXTRACT_BYTES, renderPdfPreview } from "../documents/pdf.ts";
 import { evictArtifactSearchText, searchArtifacts } from "../files/artifact-search.ts";
-import { availableFileBytes, chatFilePath, FileQuotaError, openChatFile, storeChatFile } from "../store/chat-files.ts";
+import { availableFileBytes, chatFilePath, FileQuotaError, openChatFile, readChatFile, storeChatFile } from "../store/chat-files.ts";
 import { emit, flush, flushIfDirty, LOCAL_USER, save, user } from "../store/db.ts";
 import { parseJsonObject } from "./validation.ts";
 
@@ -195,6 +196,66 @@ artifactRoutes.post("/artifacts/:id/download", async (c) => {
   } catch {
     return c.json({ error: "The file could not be exported." }, 422);
   }
+});
+
+artifactRoutes.post("/artifacts/:id/pdf-preview", async (c) => {
+  const artifact = user(uid).artifacts.find((a) => a.id === c.req.param("id"));
+  if (!artifact) return c.json({ error: "File unavailable." }, 404);
+  if (!artifact.file || !isPdfAttachment(artifact.title, artifact.file.mime)) {
+    return c.json({ error: "Only PDF files support page previews." }, 400);
+  }
+  if (artifact.file.bytes > MAX_PDF_EXTRACT_BYTES) {
+    return c.json({ error: "This PDF exceeds the 20 MB preview limit.", code: "too-large" }, 413);
+  }
+  const rawPage = c.req.query("page");
+  if (rawPage !== undefined && !/^\d+$/.test(rawPage)) {
+    return c.json({ error: "Choose a valid page number." }, 400);
+  }
+  const page = rawPage ? Number(rawPage) : 1;
+  if (!Number.isSafeInteger(page) || page < 1 || page > 10_000) {
+    return c.json({ error: "Choose a valid page number." }, 400);
+  }
+  let storedPath: string;
+  try {
+    storedPath = chatFilePath(artifact.id);
+  } catch {
+    return c.json({ error: "File unavailable." }, 404);
+  }
+  if (!existsSync(storedPath)) return c.json({ error: "File unavailable." }, 404);
+  const bytes = readChatFile(artifact.id);
+  if (!hasPdfMagic(bytes)) {
+    return c.json({ error: "This file does not appear to be a valid PDF document.", code: "invalid-pdf" }, 422);
+  }
+  let result;
+  try {
+    result = await renderPdfPreview(bytes, page, c.req.raw.signal);
+  } catch {
+    if (c.req.raw.signal.aborted) return c.json({ error: "PDF preview cancelled." }, 408);
+    return c.json({ error: "Could not render this PDF page.", code: "render-failed" }, 422);
+  }
+  if (!user(uid).artifacts.includes(artifact)) return c.json({ error: "File unavailable." }, 404);
+  if (!result.ok) {
+    if (result.code === "page-out-of-range") {
+      return c.json(
+        { error: result.error, code: result.code, ...(result.pageCount !== undefined ? { pageCount: result.pageCount } : {}) },
+        400,
+      );
+    }
+    if (result.code === "too-large") {
+      return c.json({ error: result.error, code: result.code }, 413);
+    }
+    return c.json({ error: result.error, code: result.code }, 422);
+  }
+  return c.body(new Uint8Array(result.png), 200, {
+    "Content-Type": "image/png",
+    "Content-Length": String(result.png.length),
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "X-Pdf-Page": String(result.page),
+    "X-Pdf-Page-Count": String(result.pageCount),
+    "X-Pdf-Width": String(result.width),
+    "X-Pdf-Height": String(result.height),
+  });
 });
 
 artifactRoutes.post("/artifacts/:id/audio-ticket", (c) => {

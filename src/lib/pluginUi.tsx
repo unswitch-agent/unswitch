@@ -218,7 +218,7 @@ export function PluginArtifactHeaderActions(props: ArtifactPanelProps) {
 }
 
 
-// Binary attachments are always downloaded. Their contents never render as active web content.
+// Binary attachments never render as active web content; PDFs preview only as server-rendered passive PNG images.
 function FileDownload({ artifact }: ArtifactPanelProps) {
   const t = useT();
   return (

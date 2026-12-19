@@ -8,6 +8,8 @@ import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 export const MAX_PDF_EXTRACT_BYTES = 20 * 1024 * 1024;
 export const MAX_PDF_EXTRACT_CHARS = 250_000;
 export const MAX_PDF_PAGES_PER_CALL = 200;
+export const MAX_PDF_PREVIEW_PNG_BYTES = 3 * 1024 * 1024;
+const MAX_PDF_PREVIEW_PIXELS = 4_000_000;
 
 const require = createRequire(import.meta.url);
 const pdfjsRoot = path.dirname(require.resolve("pdfjs-dist/package.json"));
@@ -170,6 +172,107 @@ async function withPdf(bytes, read, stopAtErrors = false) {
       // Ignore cleanup errors during shutdown.
     }
   }
+}
+
+export async function renderPageToPng(doc, page, opts = {}) {
+  const maxEdge = opts.maxEdge ?? 1400;
+  const maxScale = opts.maxScale ?? 2;
+  const annotationMode = opts.annotationMode ?? pdfjs.AnnotationMode.ENABLE;
+  const size = page.getViewport({ scale: 1 });
+  if (!Number.isFinite(size.width) || !Number.isFinite(size.height) || size.width < 1 || size.height < 1) {
+    throw new Error("Invalid PDF page dimensions.");
+  }
+  const scale = Math.min(
+    maxScale,
+    maxEdge / Math.max(size.width, size.height),
+    Math.sqrt(MAX_PDF_PREVIEW_PIXELS / (size.width * size.height)),
+  );
+  const viewport = page.getViewport({ scale });
+  const width = Math.max(1, Math.ceil(viewport.width));
+  const height = Math.max(1, Math.ceil(viewport.height));
+  if (width * height > MAX_PDF_PREVIEW_PIXELS) {
+    throw new Error("Invalid PDF page dimensions.");
+  }
+  const target = doc.canvasFactory.create(width, height);
+  try {
+    await page.render({
+      canvasContext: target.context,
+      viewport,
+      annotationMode,
+      background: "white",
+    }).promise;
+    const png = Buffer.from(target.canvas.toBuffer("image/png"));
+    if (!png.length || png.length > MAX_PDF_PREVIEW_PNG_BYTES) {
+      throw Object.assign(new Error("PDF preview image exceeded size limit."), { code: "preview-too-large" });
+    }
+    return { png, width, height };
+  } finally {
+    doc.canvasFactory.destroy(target);
+  }
+}
+
+export async function renderPdfPreviewFromBytes(bytes, pageNum = 1) {
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) {
+    return { ok: false, code: "invalid-pdf", error: "The PDF file is empty." };
+  }
+  if (bytes.byteLength > MAX_PDF_EXTRACT_BYTES) {
+    return { ok: false, code: "too-large", error: "This PDF exceeds the 20 MB preview limit." };
+  }
+  if (!hasPdfHeader(bytes)) {
+    return { ok: false, code: "invalid-pdf", error: "This file does not appear to be a valid PDF document." };
+  }
+  if (!Number.isSafeInteger(pageNum) || pageNum < 1) {
+    return { ok: false, code: "page-out-of-range", error: "Choose a page in the PDF." };
+  }
+
+  return withPdf(bytes, async (doc) => {
+    const pageCount = Math.max(0, Number(doc.numPages) || 0);
+    if (pageCount === 0) {
+      return { ok: false, code: "invalid-pdf", error: "This PDF has no pages." };
+    }
+    if (pageNum > pageCount) {
+      return { ok: false, code: "page-out-of-range", pageCount, error: "Choose a page in the PDF." };
+    }
+    const page = await doc.getPage(pageNum);
+    try {
+      const renderAt = (edge, mode) => renderPageToPng(doc, page, { maxEdge: edge, maxScale: 2, annotationMode: mode });
+      const renderWithFallback = async (mode) => {
+        try {
+          return await renderAt(1600, mode);
+        } catch (err) {
+          if (err?.code === "preview-too-large") {
+            return await renderAt(1000, mode);
+          }
+          throw err;
+        }
+      };
+      let rendered;
+      try {
+        rendered = await renderWithFallback(pdfjs.AnnotationMode.ENABLE);
+      } catch (err) {
+        if (err?.code === "preview-too-large") throw err;
+        console.error("[pdf-preview] retrying page without annotations:", err instanceof Error ? err.name : typeof err);
+        rendered = await renderWithFallback(pdfjs.AnnotationMode.DISABLE);
+      }
+      return {
+        ok: true,
+        page: pageNum,
+        pageCount,
+        width: rendered.width,
+        height: rendered.height,
+        base64: rendered.png.toString("base64"),
+      };
+    } finally {
+      page.cleanup();
+    }
+  }, false).catch((err) => {
+    const classified = classifyPdfError(err);
+    if (classified.code === "extract-failed") {
+      console.error("[pdf-preview] failed:", err instanceof Error ? err.name : typeof err);
+      return { ok: false, code: "render-failed", error: "Could not render this PDF page." };
+    }
+    return classified;
+  });
 }
 
 export async function renderPdfPage(bytes, pageNum) {
