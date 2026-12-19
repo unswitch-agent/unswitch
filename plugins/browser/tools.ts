@@ -2,7 +2,7 @@
 import { translator } from "../../shared/messages.ts";
 import { arr, bool, compile, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { httpTarget } from "../../shared/http-target.ts";
-import type { BrowserLayoutItem } from "../../server/broker/browser-actions.ts";
+import type { BrowserLayoutItem, BrowserPopupScroll } from "../../server/broker/browser-actions.ts";
 import type { BrowserElementRef, BrowserSessionSnapshot } from "../../server/broker/browser-authority.ts";
 import { getBrokerClient } from "../../server/broker/client.ts";
 import { showInvisible } from "../../server/connectors/review-card.ts";
@@ -145,13 +145,38 @@ function snapshotOptions(args: Record<string, unknown>) {
   };
 }
 
-function formatSnapshotForModel(result: Record<string, unknown>, permissions: string, includeLayout = false): string {
+function trimTakeoverReason(raw: unknown, fallback = ""): string {
+  if (typeof raw !== "string") return fallback;
+  const clean = raw.trim();
+  if (!clean) return fallback;
+  if (clean.length <= 400) return clean;
+  const slice = clean.slice(0, 399);
+  const ws = slice.lastIndexOf(" ");
+  return (ws >= 200 ? slice.slice(0, ws) : slice).replace(/[\s,.;:–-]+$/, "") + "…";
+}
+
+function formatSnapshotForModel(result: Record<string, unknown>, permissions: string, includeLayout = false, hasQuery = false): string {
   const url = String(result.url ?? "");
   const title = String(result.title ?? "");
   const elements = Array.isArray(result.elements) ? (result.elements as BrowserElementRef[]) : [];
   const layout = Array.isArray(result.layout) ? (result.layout as BrowserLayoutItem[]) : [];
+  const popupScroll = result.popupScroll && typeof result.popupScroll === "object"
+    ? (result.popupScroll as BrowserPopupScroll) : undefined;
   const vp = result.viewport && typeof result.viewport === "object"
     ? (result.viewport as { width?: number; height?: number }) : undefined;
+  const scrollHint = (() => {
+    if (!popupScroll || (!popupScroll.canScrollUp && !popupScroll.canScrollDown)) return "";
+    const dirs = [popupScroll.canScrollUp ? "up" : "", popupScroll.canScrollDown ? "down" : ""].filter(Boolean).join(" or ");
+    const target = popupScroll.ref
+      ? `ref: "${popupScroll.ref}"`
+      : popupScroll.bounds
+        ? `x: ${Math.round(popupScroll.bounds.x + popupScroll.bounds.w / 2)}, y: ${Math.round(popupScroll.bounds.y + popupScroll.bounds.h / 2)}`
+        : "";
+    const dy = popupScroll.canScrollDown ? 360 : -360;
+    return target
+      ? `Open dropdown is scrollable (${dirs}). Call browser_scroll(dy: ${dy}, ${target}) to reveal more options.`
+      : "";
+  })();
   const lines = [
     ...(result.dialogText ? ["Dialog text:", String(result.dialogText), ""] : []),
     `URL: ${url}${permissions}`,
@@ -161,6 +186,7 @@ function formatSnapshotForModel(result: Record<string, unknown>, permissions: st
     ...(result.hasPasswordField ? ["Notice: Password field present on page (agent typing is disabled; call browser_request_takeover if user action is needed)."] : []),
     "",
     ...(result.filePicker ? ["File picker open. Call browser_upload with file_ids and omit ref."] : []),
+    ...(scrollHint ? [scrollHint] : []),
     "Interactive elements:",
     ...(elements.length
       ? elements.map((e) => {
@@ -171,10 +197,20 @@ function formatSnapshotForModel(result: Record<string, unknown>, permissions: st
             e.isDownloadLink ? "download-disabled" : "",
             e.disabled ? "disabled" : "",
             e.readonly ? "readonly" : "",
+            e.inPopup ? "popup" : "",
             e.inDialog ? "dialog" : "",
+            e.checked ? "checked" : "",
+            e.selected ? "selected" : "",
+            e.expanded ? "expanded" : "",
           ].filter(Boolean);
           const rect = includeLayout && e.bounds ? ` @[${e.bounds.x},${e.bounds.y} ${e.bounds.w}x${e.bounds.h}]` : "";
-          return `${e.ref} [${e.role || e.tag}] ${e.name || "(unlabeled)"}${flags.length ? ` (${flags.join(", ")})` : ""}${rect}`;
+          const roleLabel = e.tag === "select" ? "select" : (e.role || e.tag);
+          const nameLabel = e.name || "(unlabeled)";
+          const valSuffix = e.value && e.value !== e.name ? ` = "${e.value}"` : "";
+          const optSuffix = e.tag === "select" && e.options?.length
+            ? ` (${e.optionCount ?? e.options.length} options${hasQuery ? "; matching: " : ": "}${e.options.join(", ")})`
+            : "";
+          return `${e.ref} [${roleLabel}] ${nameLabel}${valSuffix}${flags.length ? ` (${flags.join(", ")})` : ""}${optSuffix}${rect}`;
         })
       : ["(No controls matched this page of results)"]),
     ...(includeLayout && layout.length
@@ -326,7 +362,7 @@ export function browserTools(): ToolSpec[] {
             ? [{ data: result.screenshotBase64, mimeType: "image/jpeg" as const }]
             : undefined;
         return {
-          text: formatSnapshotForModel(result, permissions, options.includeLayout === true),
+          text: formatSnapshotForModel(result, permissions, options.includeLayout === true, Boolean(options.query)),
           summary: `Inspected ${hostLabel(String(result.url ?? snap.currentUrl))}`,
           ...(images ? { images } : {}),
         };
@@ -357,9 +393,13 @@ export function browserTools(): ToolSpec[] {
       run: async (args, ctx, signal) => {
         const snap = activeScopeOrThrow(ctx);
         const ref = String(args.ref ?? "").trim();
+        const clickedMeta = browserBridge.getCachedRef(ctx.chatId, ref);
         const result = await pageAction(ctx, snap, { op: "click", ref }, signal);
+        const selectNote = clickedMeta?.tag === "select"
+          ? " Native <select> popups are not exposed in snapshots; use browser_select(ref, values) to pick an option directly."
+          : "";
         return {
-          text: wrapUntrusted("web-page", `Clicked ${ref}.${navigationNotice(snap, result)}`),
+          text: wrapUntrusted("web-page", `Clicked ${ref}.${selectNote}${navigationNotice(snap, result)}`),
           summary: `Clicked ${ref}`,
         };
       },
@@ -498,9 +538,9 @@ export function browserTools(): ToolSpec[] {
       live: true,
       readsPrivateData: false,
       readsUntrustedExternal: true,
-      description: "Choose one or more option values on a <select> @eN element reference.",
+      description: "Choose option(s) on a native <select> @eN ref (accepts value, label, or 12h/24h time text). For custom dropdowns, use browser_click + browser_snapshot.",
       parameters: obj({
-        ref: str({ description: "Exact @eN select reference from browser_snapshot." }),
+        ref: str({ description: "Exact @eN <select> reference from browser_snapshot." }),
         values: arr(str(), { description: "Option value(s) or label(s) to select." }),
       }),
       running: () => "Selecting option in hosted browser",
@@ -509,6 +549,12 @@ export function browserTools(): ToolSpec[] {
         const meta = browserBridge.getCachedRef(ctx.chatId, ref);
         if (!meta) return { outcome: "refuse", reason: "Element reference is missing or invalidated. Call browser_snapshot first." };
         if (meta.disabled || meta.readonly) return { outcome: "refuse", reason: "Target select control is disabled." };
+        if (meta.tag && meta.tag !== "select") {
+          return {
+            outcome: "refuse",
+            reason: "Target is not a native <select>. Click it with browser_click, inspect options with browser_snapshot, and use browser_scroll(dy, ref) if the menu scrolls.",
+          };
+        }
         return { outcome: "allow" };
       },
       run: async (args, ctx, signal) => {
@@ -523,8 +569,13 @@ export function browserTools(): ToolSpec[] {
         if (snap.mode !== "agent" || result.docEpoch !== snap.docEpoch || result.url !== snap.currentUrl) {
           await syncSnapshot(ctx, snap.scopeId, signal);
         }
+        const labels = Array.isArray(result.selectedLabels) && result.selectedLabels.length
+          ? result.selectedLabels.map(String).join(", ")
+          : Array.isArray(result.selected) && result.selected.length
+            ? result.selected.map(String).join(", ")
+            : "";
         return {
-          text: wrapUntrusted("web-page", `Selected option(s) on ${ref}.${navigationNotice(snap, result)}`),
+          text: wrapUntrusted("web-page", `Selected ${labels ? `"${labels}"` : "option(s)"} on ${ref}.${navigationNotice(snap, result)}`),
           summary: `Selected on ${ref}`,
         };
       },
@@ -568,21 +619,70 @@ export function browserTools(): ToolSpec[] {
       live: true,
       readsPrivateData: false,
       readsUntrustedExternal: true,
-      description: "Scroll the hosted browser viewport horizontally or vertically.",
+      description: "Scroll the viewport, or a scrollable dropdown/panel by passing ref (@eN inside it) or (x, y).",
       parameters: obj({
         dx: opt(int({ minimum: -2000, maximum: 2000, description: "Horizontal scroll delta in pixels (default 0)." })),
         dy: int({ minimum: -2000, maximum: 2000, description: "Vertical scroll delta in pixels (positive scrolls down)." }),
+        ref: opt(str({ description: "Optional @eN ref inside a scrollable dropdown or panel." })),
+        x: opt(int({ minimum: 0, maximum: 4096, description: "Optional viewport X inside a scrollable container." })),
+        y: opt(int({ minimum: 0, maximum: 4096, description: "Optional viewport Y inside a scrollable container." })),
       }),
       running: () => "Scrolling hosted browser page",
-      review: () => ({ outcome: "allow" }),
+      review: (args, ctx) => {
+        const dx = args.dx === undefined ? 0 : args.dx;
+        const dy = args.dy;
+        const err = (() => {
+          if (!Number.isInteger(dx) || Number(dx) < -2000 || Number(dx) > 2000 || !Number.isInteger(dy) || Number(dy) < -2000 || Number(dy) > 2000) {
+            return "Scroll deltas dx and dy must be integers between -2000 and 2000.";
+          }
+          const hasRef = args.ref !== undefined;
+          const hasCoord = args.x !== undefined || args.y !== undefined;
+          if (hasRef && hasCoord) return "Provide either ref or (x, y) coordinates when scrolling, not both.";
+          if (hasRef) {
+            const ref = typeof args.ref === "string" ? args.ref.trim() : "";
+            if (!/^@e[1-9]\d{0,8}$/.test(ref)) return "Provide an exact @eN element reference from browser_snapshot.";
+            if (!browserBridge.getCachedRef(ctx.chatId, ref)) return "Element reference is missing or invalidated. Call browser_snapshot first.";
+          } else if (hasCoord) {
+            const snap = browserBridge.getSnapshotForChat(ctx.chatId);
+            if (!snap) return "No active hosted browser session in this chat. Call browser_open first.";
+            if (!Number.isInteger(args.x) || !Number.isInteger(args.y) ||
+                Number(args.x) < 0 || Number(args.y) < 0 ||
+                Number(args.x) >= snap.viewport.width || Number(args.y) >= snap.viewport.height) {
+              return `Provide integer viewport coordinates inside ${snap.viewport.width}x${snap.viewport.height}.`;
+            }
+          }
+          return "";
+        })();
+        return err ? { outcome: "refuse", reason: err } : { outcome: "allow" };
+      },
       run: async (args, ctx, signal) => {
         const snap = activeScopeOrThrow(ctx);
-        await getBrokerClient().call<Record<string, unknown>>(
+        const ref = typeof args.ref === "string" ? args.ref.trim() : undefined;
+        const hasCoord = args.x !== undefined || args.y !== undefined;
+        const targeted = Boolean(ref || hasCoord);
+        const action: Record<string, unknown> = {
+          op: "scroll",
+          dx: Number(args.dx) || 0,
+          dy: Number(args.dy) || 0,
+          ...(ref ? { ref } : hasCoord ? { x: args.x, y: args.y } : {}),
+          ...(targeted ? { origin: new URL(snap.currentUrl).origin, docEpoch: snap.docEpoch } : {}),
+        };
+        const result = await getBrokerClient().call<Record<string, unknown>>(
           "browser.action",
-          { scopeId: snap.scopeId, action: { op: "scroll", dx: Number(args.dx) || 0, dy: Number(args.dy) || 0 } },
+          { scopeId: snap.scopeId, action },
           { signal },
         );
         if (snap.mode !== "agent") await syncSnapshot(ctx, snap.scopeId, signal);
+        if (targeted) {
+          const edge = result.atTop === true && result.atBottom === true ? " (cannot scroll further)"
+            : result.atTop === true ? " (reached top)"
+            : result.atBottom === true ? " (reached bottom)" : "";
+          const label = ref ? `Scrolled container at ${ref}` : `Scrolled container at (${String(args.x)}, ${String(args.y)})`;
+          return {
+            text: `${result.scrolled === false ? `${label} (no movement)` : label}${edge}. Call browser_snapshot to inspect visible options.`,
+            summary: "Scrolled container",
+          };
+        }
         return { text: "Scrolled viewport. Call browser_snapshot if new elements entered view.", summary: "Scrolled page" };
       },
     },
@@ -640,7 +740,7 @@ export function browserTools(): ToolSpec[] {
         const t = translator(user(ctx.userId).settings.locale);
         const snap = browserBridge.getSnapshotForChat(ctx.chatId);
         if (snap && allowedForSession(ctx, snap, httpTarget(snap.currentUrl)?.origin ?? "")) return { outcome: "allow" };
-        const reason = typeof args.reason === "string" && args.reason.trim() ? args.reason.trim().slice(0, 200) : "";
+        const reason = trimTakeoverReason(args.reason);
         return {
           outcome: "ask",
           request: {
@@ -662,7 +762,7 @@ export function browserTools(): ToolSpec[] {
       },
       run: async (args, ctx, signal) => {
         const snap = activeScopeOrThrow(ctx);
-        const reason = typeof args.reason === "string" && args.reason.trim() ? args.reason.trim().slice(0, 200) : "Manual step requested";
+        const reason = trimTakeoverReason(args.reason, "Manual step requested");
         const outcome = await browserBridge.waitForTakeoverReturn(snap.scopeId, ctx.chatId, reason, signal);
         browserBridge.clearRefs(snap.scopeId);
         if (outcome.cancelled) {

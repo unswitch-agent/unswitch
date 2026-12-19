@@ -264,7 +264,7 @@ async function main() {
   }
 
   const release = {
-    version: 10,
+    version: 11,
     platform,
     arch: nodeArch,
     revision,

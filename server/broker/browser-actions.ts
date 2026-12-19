@@ -3,9 +3,115 @@ import { encodeJsonLine } from "../workers/framing.mjs";
 import { httpTarget } from "../../shared/http-target.ts";
 import { matchConsentPhrase, matchDestructivePhrase } from "../desktop/guardrails.ts";
 import {
-  BROWSER_MAX_BLOCKED_ORIGINS, deliverBrowserFrame, normalizeOrigin, sanitizeSnapshotElements, scrubText,
+  BROWSER_MAX_BLOCKED_ORIGINS, deliverBrowserFrame, normalizeOrigin, scrubText,
   snapshotOfScope, type ActiveScope, type BrowserElementRef, type BrowserPauseReason, type FrameSubscriber, type BrowserMetrics,
 } from "./browser-egress-gate.ts";
+
+export interface BrowserPopupScroll {
+  ref?: string;
+  canScrollUp: boolean;
+  canScrollDown: boolean;
+  canScrollLeft: boolean;
+  canScrollRight: boolean;
+  bounds?: { x: number; y: number; w: number; h: number };
+}
+
+export interface BrowserScrollAction {
+  op: "scroll";
+  dx?: number;
+  dy?: number;
+  ref?: string;
+  x?: number;
+  y?: number;
+  origin?: string;
+  docEpoch?: number;
+}
+
+const REF_RE = /^@e[1-9]\d{0,8}$/;
+
+export function sanitizeSnapshotElements(rawEls: unknown): BrowserElementRef[] {
+  if (!Array.isArray(rawEls)) return [];
+  const safeElements: BrowserElementRef[] = [];
+  const seen = new Set<string>();
+  for (const item of rawEls.slice(0, 120)) {
+    if (!item || typeof item !== "object") continue;
+    const e = item as Record<string, unknown>;
+    if (typeof e.ref !== "string" || !REF_RE.test(e.ref)) continue;
+    if (seen.has(e.ref)) throw new Error("Ambiguous control reference. Take a fresh browser_snapshot.");
+    seen.add(e.ref);
+    const b = e.bounds && typeof e.bounds === "object" ? (e.bounds as Record<string, unknown>) : null;
+    const bounds = b && Number.isFinite(b.x) && Number.isFinite(b.y) && Number.isFinite(b.w) && Number.isFinite(b.h) && Number(b.w) >= 1 && Number(b.h) >= 1
+      ? { x: Math.round(Number(b.x)), y: Math.round(Number(b.y)), w: Math.round(Number(b.w)), h: Math.round(Number(b.h)) }
+      : undefined;
+    const value = typeof e.value === "string" && e.value ? scrubText(e.value, 80) : "";
+    const optionCount = Number.isInteger(e.optionCount) && Number(e.optionCount) >= 0 && Number(e.optionCount) <= 100_000
+      ? Number(e.optionCount) : undefined;
+    const options = Array.isArray(e.options)
+      ? e.options.slice(0, 24).filter((v): v is string => typeof v === "string").map(v => scrubText(v, 60))
+      : undefined;
+    safeElements.push({
+      ref: e.ref,
+      ...(e.inPopup === true ? { inPopup: true } : {}),
+      ...(e.inDialog === true ? { inDialog: true } : {}),
+      tag: scrubText(e.tag, 32),
+      role: scrubText(e.role, 32),
+      name: scrubText(e.name, 140),
+      inputType: scrubText(e.inputType, 32),
+      isPassword: e.isPassword === true,
+      isSubmit: e.isSubmit === true,
+      isFileInput: e.isFileInput === true,
+      isDownloadLink: e.isDownloadLink === true,
+      formActionOrigin: typeof e.formActionOrigin === "string" ? e.formActionOrigin.slice(0, 200) : "",
+      disabled: e.disabled === true,
+      readonly: e.readonly === true,
+      href: typeof e.href === "string" ? scrubText(e.href, 300) : "",
+      ...(value ? { value } : {}),
+      ...(optionCount !== undefined ? { optionCount } : {}),
+      ...(options && options.length ? { options } : {}),
+      ...(e.checked === true ? { checked: true } : {}),
+      ...(e.selected === true ? { selected: true } : {}),
+      ...(e.expanded === true ? { expanded: true } : {}),
+      ...(bounds ? { bounds } : {}),
+    });
+  }
+  return safeElements;
+}
+
+function sanitizePopupScroll(raw: unknown, emittedRefs: Set<string>): BrowserPopupScroll | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const p = raw as Record<string, unknown>;
+  const canScrollUp = p.canScrollUp === true;
+  const canScrollDown = p.canScrollDown === true;
+  const canScrollLeft = p.canScrollLeft === true;
+  const canScrollRight = p.canScrollRight === true;
+  if (!canScrollUp && !canScrollDown && !canScrollLeft && !canScrollRight) return undefined;
+  const ref = typeof p.ref === "string" && REF_RE.test(p.ref) && emittedRefs.has(p.ref) ? p.ref : undefined;
+  const b = p.bounds && typeof p.bounds === "object" ? (p.bounds as Record<string, unknown>) : null;
+  const bounds = b && Number.isFinite(b.x) && Number.isFinite(b.y) && Number.isFinite(b.w) && Number.isFinite(b.h) && Number(b.w) >= 1 && Number(b.h) >= 1
+    ? { x: Math.round(Number(b.x)), y: Math.round(Number(b.y)), w: Math.round(Number(b.w)), h: Math.round(Number(b.h)) }
+    : undefined;
+  if (!ref && !bounds) return undefined;
+  return {
+    ...(ref ? { ref } : {}),
+    canScrollUp,
+    canScrollDown,
+    canScrollLeft,
+    canScrollRight,
+    ...(bounds ? { bounds } : {}),
+  };
+}
+
+export function sanitizeSelectResult(result: Record<string, unknown>) {
+  const cleanList = (raw: unknown) => Array.isArray(raw)
+    ? raw.slice(0, 24).filter((v): v is string => typeof v === "string" || typeof v === "number").map(v => scrubText(String(v), 80))
+    : undefined;
+  const selected = cleanList(result.selected);
+  const selectedLabels = cleanList(result.selectedLabels);
+  return {
+    ...(selected ? { selected } : {}),
+    ...(selectedLabels ? { selectedLabels } : {}),
+  };
+}
 
 export interface BrowserLayoutItem {
   kind: "grid" | "canvas" | "widget" | "label";
@@ -62,6 +168,8 @@ export function snapshotResult(scope: ActiveScope, action: ReturnType<typeof sna
   const dialogText = scrubText(result.dialogText, 4_000);
   const { nextOffset, screenshotBase64 } = result;
   for (const element of elements) scope.refs.set(element.ref, element);
+  const emittedRefs = new Set(elements.map(e => e.ref));
+  const popupScroll = sanitizePopupScroll(result.popupScroll, emittedRefs);
   const layout = action.includeLayout ? sanitizeSnapshotLayout(result.layout) : undefined;
   return {
     url: scope.currentUrl,
@@ -73,6 +181,7 @@ export function snapshotResult(scope: ActiveScope, action: ReturnType<typeof sna
     hasPasswordField: result.hasPasswordField === true || elements.some(element => element.isPassword),
     hasCaptchaSignal: result.hasCaptchaSignal === true,
     elements,
+    ...(popupScroll ? { popupScroll } : {}),
     ...(layout ? { layout } : {}),
     filePicker: scope.filePicker,
     text: scrubText(result.text, 16_000),
@@ -96,6 +205,33 @@ export interface BrowserPointerAction {
   toX?: number;
   toY?: number;
   steps?: number;
+}
+
+export function scrollCommand(scope: ActiveScope, action: BrowserScrollAction) {
+  const dx = action.dx === undefined ? 0 : action.dx;
+  const dy = action.dy === undefined ? 0 : action.dy;
+  if (!Number.isInteger(dx) || dx < -2000 || dx > 2000 || !Number.isInteger(dy) || dy < -2000 || dy > 2000) {
+    throw new Error("Scroll deltas must be integers between -2000 and 2000.");
+  }
+  const hasRef = action.ref !== undefined;
+  const hasCoord = action.x !== undefined || action.y !== undefined;
+  if (hasRef && hasCoord) {
+    throw new Error("Provide either ref or (x, y) coordinates when scrolling, not both.");
+  }
+  if (hasRef) {
+    if (typeof action.ref !== "string" || !REF_RE.test(action.ref)) {
+      throw new Error("Invalid element reference for scroll.");
+    }
+    if (!scope.refs.has(action.ref)) {
+      throw new Error("Element reference is missing or invalidated. Take a fresh browser_snapshot first.");
+    }
+    return { op: "scroll" as const, dx, dy, ref: action.ref, expectedDocEpoch: scope.docEpoch };
+  }
+  if (hasCoord) {
+    const pt = checkViewportCoord(scope, action.x, action.y);
+    return { op: "scroll" as const, dx, dy, x: pt.x, y: pt.y, expectedDocEpoch: scope.docEpoch };
+  }
+  return { op: "scroll" as const, dx, dy };
 }
 
 function checkViewportCoord(scope: ActiveScope, x: unknown, y: unknown) {
