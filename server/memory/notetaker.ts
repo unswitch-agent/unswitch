@@ -62,6 +62,7 @@ export interface ReviewResult {
 const COMMON = new Set(
   "their them they this that with from have will would about prefers works work lives when what which were been being than then also into over more most some such only very just like does doing done make made want wants need needs every always never sobre para pelo pela".split(" "),
 );
+const GREETING = /^(?:(?:hi|hello|hey)(?: there)?|good (?:morning|afternoon|evening|night)|bye|goodbye|olá|ola|oi|bom dia|boa (?:tarde|noite)|tchau|здравей(?:те)?|добро утро|добър ден|добър вечер|чао)[.!,? ]*$/iu;
 const ACK = /^(ok(ay)?|yes|yep|yeah|no|nope|sure|thanks?( you)?|thx|great|good|nice|perfect|cool|got it|go ahead|do it|send it|please do|continue|stop|cancel|never ?mind|done|sim|não|nao|beleza|valeu|obrigad[oa]|perfeito|pode fazer|pronto)[.!]*$/i;
 
 function earlierTurns(list: ChatMessage[], said: string): string[] {
@@ -75,10 +76,10 @@ function earlierTurns(list: ChatMessage[], said: string): string[] {
     }
   }
   return done
-    .slice(Math.max(0, end - 6), end)
+    .slice(Math.max(0, end - 4), end)
     .map((m) => ({ who: m.role === "user" ? "Person" : "Assistant", text: messagePlainText(m, "\n").trim() }))
     .filter((m) => m.text)
-    .map((m) => `${m.who}: ${inert(m.text.slice(0, m.who === "Person" ? 1500 : 700))}`);
+    .map((m) => `${m.who}: ${inert(m.text.slice(0, m.who === "Person" ? 800 : 350))}`);
 }
 
 export async function reviewExchange(
@@ -101,7 +102,7 @@ export async function reviewExchange(
   const said = exchange.said.trim();
   // Never auto-extract background memories from turns that ingested untrusted external tool content
   // (emails, webpages, Slack, external MCP) to prevent indirect prompt injection -> memory poisoning.
-  if (opts.tainted || !state.settings.memoryEnabled || chat.memoryPaused || !said) return result;
+  if (opts.tainted || !state.settings.memoryEnabled || chat.memoryPaused || !said || GREETING.test(said)) return result;
 
   const before = earlierTurns(state.messages[chat.id] ?? [], said);
   const lastAssistant = [...before].reverse().find((line) => line.startsWith("Assistant:")) ?? "";

@@ -25,6 +25,7 @@ import { chatFile, readChatFile } from "../store/chat-files.ts";
 import { emit, findChat, isResetting, newId, save, user } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
 import { attachmentIntro, retainedTranscript } from "../store/transcript-privacy.ts";
+import { ToolCatalog } from "./tool-catalog.ts";
 import { toolsFor } from "../tools/resolve.ts";
 import { closeGuest } from "./guest-session.ts";
 import { codeSession } from "./code-session.ts";
@@ -576,6 +577,9 @@ async function execute(
     if (!session.externalChat && !chat.todayRunId) workspace = await raceWithStop(session, codeSession(session)).catch(() => undefined);
     if (session.stopped) throw new Error("Stopped.");
     session.setPhase("loading-tools");
+    if (!session.scheduled && !session.liveDelegation && !chat.todayRunId) {
+      session.toolCatalog = new ToolCatalog(mode.request);
+    }
     const refreshTools = async () => {
       const next = await toolsFor(userId, session.liveDelegation ? { ...chat, memoryPaused: true } : chat, { unattended: session.unattended });
       if (workspace && (!session.scheduled || canScheduleTool(state, workspace.tool))) next.push(workspace.tool);
@@ -588,6 +592,7 @@ async function execute(
             spec.name === "search_tool_output" || spec.name === "read_chat_file")) continue;
         session.specs.set(spec.name, spec);
       }
+      session.toolCatalog?.install(session.specs);
     };
     await raceWithStop(session, refreshTools());
     if (session.stopped) throw new Error("Stopped.");

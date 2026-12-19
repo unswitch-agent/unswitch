@@ -33,6 +33,8 @@ import {
 import { piCompleteOptions, registerPiProviders } from "../server/engine/models.ts";
 import { runPiTurn, type PiRunnerDeps } from "../server/engine/pi-runner.ts";
 import { buildSystemPrompt, buildTurnContext, turnPrompt } from "../server/engine/prompt.ts";
+import { ToolCatalog } from "../server/engine/tool-catalog.ts";
+import { claudeToolDefinitions } from "../server/engine/claude-code/mcp-server.ts";
 import { RunSession } from "../server/engine/session.ts";
 import { _setCatalogSemanticProviderForTest } from "../server/memory/search.ts";
 import { addMemory } from "../server/memory/store.ts";
@@ -130,6 +132,62 @@ function createFakeGuestHandle() {
 }
 
 describe("Context compaction, prompt caching, and tool archival", () => {
+  it("loads only available groups, retains them across refresh and keeps tool policy intact", async () => {
+    resetUser(LOCAL_USER);
+    registerBuiltInPlugins();
+    const chat = makeChat("discovery");
+    user(LOCAL_USER).chats.push(chat);
+    const session = new RunSession(LOCAL_USER, chat, { ...chat.model!, name: "Test" }, TOOLS);
+    session.begin();
+    const catalog = session.toolCatalog = new ToolCatalog("Hello");
+    catalog.install(session.specs);
+    const visible = () => claudeToolDefinitions(session).map(t => t.name);
+    assert.ok(!visible().includes("create_presentation"));
+    assert.ok(visible().includes("load_tools"));
+    const bad = await session.callTool("bad", "load_tools", { groups: ["documents", "mail"] }, session.stopSignal);
+    assert.ok(bad.isError);
+    assert.ok(!visible().includes("create_presentation"));
+    const loaded = await session.callTool("load", "load_tools", { groups: ["documents"] }, session.stopSignal);
+    assert.equal(loaded.isError, false);
+    assert.ok(visible().includes("create_presentation"));
+    assert.equal(session.modelSpecs.get("create_presentation"), TOOLS.find(t => t.name === "create_presentation"));
+    session.specs.delete("load_tools");
+    session.specs.delete("create_spreadsheet");
+    catalog.install(session.specs);
+    assert.ok(visible().includes("create_document"));
+    assert.ok(!visible().includes("create_spreadsheet"));
+    assert.ok(new ToolCatalog("Faça uma planilha").visible("create_spreadsheet"));
+    assert.ok(new ToolCatalog("покажи бележките").visible("notes_read"));
+    const guide = await session.callTool("guide", "load_skill", { id: "unswitch-guide", section: "Offline OCR" }, session.stopSignal);
+    assert.match(guide.text, /Offline OCR missed/);
+    assert.match(guide.text, /Security boundaries/);
+    assert.doesNotMatch(guide.text, /A scheduled podcast asks again/);
+    assert.ok(guide.text.length < 7000);
+    const index = await session.callTool("index", "load_skill", { id: "unswitch-guide", section: "index" }, session.stopSignal);
+    assert.match(index.text, /A scheduled podcast asks again/);
+    session.stop();
+  });
+
+  it("archives stale results below the window watermark and keeps recent pairs", async () => {
+    resetUser(LOCAL_USER);
+    const chat = makeChat("rolling");
+    const state = user(LOCAL_USER);
+    state.chats.push(chat);
+    const messages = Array.from({length: 6}, (_, i) => [
+      makeAssistantToolCall(String(i), String(i), "notes_read"),
+      makeToolResult(String(i), "notes_read", "x".repeat(6000)),
+    ]).flat();
+    const params = { state, chat, userId: LOCAL_USER, activeModel: chat.model!, model: makeModel({ contextWindow: 128000 }),
+      messages, tools: [], systemPrompt: "", resolveSource: () => "notes" };
+    assert.equal((await compactTranscriptIfNeeded({...params, allowArchiveMasking: false})).maskedCount, 0);
+    const result = await compactTranscriptIfNeeded(params);
+    assert.equal(result.maskedCount, 4);
+    assert.deepEqual(result.messages.slice(-4), messages.slice(-4));
+    assert.equal((await compactTranscriptIfNeeded({...params, messages: result.messages})).maskedCount, 0);
+    assert.ok(listArchivedEntries(chat.id).every(e => e.source === "notes"));
+    deleteArchivedChat(chat.id);
+  });
+
   it("keeps systemPrompt 100% byte-identical across time, recalled memories, and suggested skills", async (t) => {
     resetUser(LOCAL_USER);
     registerBuiltInPlugins();

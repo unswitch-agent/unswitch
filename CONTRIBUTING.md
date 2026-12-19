@@ -33,6 +33,8 @@ npm test              # Runs the full unit, integration, and OS-sandbox test sui
 npm run build         # Verifies the production Vite bundle
 ```
 
+Run `npm run bench:tokens` to compare the full and request-specific tool catalogs on synthetic chats. This check estimates the system prompt and tool schemas with the harness estimator. It excludes history, the optional code workspace, provider formatting, caching and output tokens. The input budgets also run in `npm run check`.
+
 Running `npm ci` / `npm install` automatically activates the repo's `.githooks/pre-commit` and `.githooks/pre-push` guards (via `core.hooksPath = .githooks`) to catch PII, accidental screenshots/dumps, and secrets before commits leave your machine. Maintainers can additionally enforce GitHub noreply commit emails locally with `git config --local unswitch.requireNoreplyEmail true`.
 
 ### Policy kernel changes

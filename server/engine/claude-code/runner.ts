@@ -241,7 +241,7 @@ async function runOnce(
             // Validate against the live refreshed session tool set as well as the initial spawn snapshot (`F200`).
             const liveAllowed = new Set<string>([
               ...allowed,
-              ...Array.from(session.specs.keys(), (name) => `${TOOL_PREFIX}${name}`),
+              ...Array.from(session.modelSpecs.keys(), (name) => `${TOOL_PREFIX}${name}`),
             ]);
             const foreign = tools.filter((t) => typeof t !== "string" || !liveAllowed.has(t));
             if (foreign.length) {

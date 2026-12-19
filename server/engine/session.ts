@@ -246,6 +246,13 @@ export interface RunSessionOptions {
  * bridge) drive tools through this class, so neither can skip those checks.
  */
 export class RunSession {
+  toolCatalog?: import("./tool-catalog.ts").ToolCatalog;
+
+  get modelSpecs(): ReadonlyMap<string, ToolSpec> {
+    const catalog = this.toolCatalog;
+    return catalog ? new Map([...this.specs].filter(([name]) => catalog.visible(name))) : this.specs;
+  }
+
   readonly state: UserState;
   readonly list: ChatMessage[];
   readonly ctx: ToolContext;

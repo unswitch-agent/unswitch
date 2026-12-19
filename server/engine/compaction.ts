@@ -236,6 +236,31 @@ export function findSafeCompactionCutIndex(
   return cut;
 }
 
+const ROLLING_TOOL_CHARS = 24_000;
+
+function maskable(text: string): boolean {
+  return text.length >= MASK_MIN_CHARS && !text.includes("search_tool_output(");
+}
+
+// Use hysteresis so small additions do not continually invalidate cached
+// prefixes. Protect complete recent tool batches even if one exceeds budget.
+function rollingCut(messages: readonly Message[]): number {
+  let chars = 0;
+  let cut = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i];
+    if (!msg) continue;
+    if (msg.role === "toolResult" && msg.toolName !== "load_skill") {
+      for (const b of msg.content) {
+        if (b.type === "text" && maskable(b.text)) chars += b.text.length;
+      }
+    }
+    if (!cut && chars >= ROLLING_TOOL_CHARS / 2 && msg.role === "assistant") cut = i;
+    if (cut && chars > ROLLING_TOOL_CHARS) return cut;
+  }
+  return 0;
+}
+
 /**
  * Tier-1 observation masking (zero LLM cost): archives oversized older `toolResult` payloads to
  * SQLite FTS5 and swaps compact `ctx_...` retrieval pointers into the prefix before `protectedFrom`.
@@ -246,9 +271,11 @@ export function maskOldToolResults(
   contextWindow: number,
   onMasked?: (toolName: string, originalText: string, stubText: string) => void,
   resolveSource?: (toolName: string) => string,
+  rollingOnly = false,
 ): { messages: Message[]; maskedCount: number; savedChars: number } {
   const keepRecentTokens = Math.max(2_000, Math.min(20_000, Math.floor(contextWindow * 0.25)));
-  const protectedFrom = findProtectedTailStart(messages, keepRecentTokens);
+  const windowCut = rollingOnly ? 0 : findProtectedTailStart(messages, keepRecentTokens);
+  const protectedFrom = Math.max(rollingCut(messages), windowCut);
   if (protectedFrom <= 0) return { messages: [...messages], maskedCount: 0, savedChars: 0 };
 
   let maskedCount = 0;
@@ -258,9 +285,10 @@ export function maskOldToolResults(
   for (let i = 0; i < protectedFrom; i++) {
     const msg = out[i];
     if (!msg || msg.role !== "toolResult" || !Array.isArray(msg.content)) continue;
+    if (i >= windowCut && msg.toolName === "load_skill") continue;
     let changed = false;
     const nextContent = msg.content.map((block) => {
-      if (block.type !== "text" || block.text.length < MASK_MIN_CHARS || block.text.includes("search_tool_output(")) {
+      if (block.type !== "text" || !maskable(block.text)) {
         return block;
       }
       const toolName = msg.toolName || "tool";
@@ -390,11 +418,11 @@ export async function compactTranscriptIfNeeded(params: CompactTranscriptParams)
   let maskedCount = 0;
   let estimated = estimateContextTokens(systemPrompt, tools, current);
 
-  if (allowArchiveMasking && estimated > tier1Threshold) {
-    const masked = maskOldToolResults(chat.id, current, contextWindow, onMasked, resolveSource);
+  if (allowArchiveMasking) {
+    const masked = maskOldToolResults(chat.id, current, contextWindow, onMasked, resolveSource, estimated <= tier1Threshold);
     current = masked.messages;
     maskedCount = masked.maskedCount;
-    estimated = estimateContextTokens(systemPrompt, tools, current);
+    if (maskedCount) estimated = estimateContextTokens(systemPrompt, tools, current);
   }
 
   if (estimated <= tier2Threshold) {

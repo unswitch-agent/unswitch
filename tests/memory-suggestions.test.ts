@@ -104,8 +104,12 @@ describe("proactive memory capture & suggestions", () => {
     const cleanChat = makeChat("chat_clean_sug", { projectId: "proj_studio" });
     state.chats.push(cleanChat);
 
+    for (const said of ["Hello!", "Boa noite", "Здравей"]) {
+      await reviewExchange(LOCAL_USER, cleanChat, ref, { said, answered: "Hello!" });
+    }
+    assert.equal(providerCalls, 0);
     const res = await reviewExchange(LOCAL_USER, cleanChat, ref, {
-      said: "I own a design studio in Porto, I prefer brief status summaries without filler, and I keep milestone tables in the Studio project sheet.",
+      said: "Hi, I own a design studio in Porto, I prefer brief status summaries without filler, and I keep milestone tables in the Studio project sheet.",
       answered: "Got it!",
     });
 

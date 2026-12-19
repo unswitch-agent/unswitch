@@ -62,7 +62,7 @@ function formatConnectionLine(c: Connection): string {
     if (c.state === "disabled" || c.userDisabled) return `- ${c.name}: connected but turned off by the user in Connections`;
     if (c.uninstalled) return `- ${c.name}: available built-in connector (not installed — can be added under Connections; ${c.description})`;
     if (c.state === "needs-attention") return `- ${c.name}: needs to be reconnected in Connections (${c.description})`;
-    return `- ${c.name}: not connected yet (built-in connector in Connections — ${c.description})`;
+    return `- ${c.name}: not connected yet (built-in connector in Connections)`;
   }
   const active = (c.accounts ?? []).filter((a) => a.status === "active");
   if (hasMixedAccountStatus(c)) {
@@ -256,7 +256,7 @@ export function buildSystemPrompt(
       "- If a tool reports that an app is not connected, the user has already been offered the connection. Say briefly what you could not do and carry on with what you can.",
       ...(guideReady
         ? [
-            '- When a requested app, plugin, folder, tool, or scheduled-task capability is unavailable, blocked, paused, or fails due to permissions or setup—or when the user asks how settings, permissions, or features work—call load_skill with id "unswitch-guide" (and its reference guides when needed) so you can explain the exact reason and where to adjust it in plain, friendly terms. Never suggest workarounds to bypass permissions or security boundaries.',
+            '- When a requested app, plugin, folder, tool, or scheduled-task capability is unavailable, blocked, paused, or fails due to permissions or setup—or when the user asks how settings, permissions, or features work—call load_skill with id "unswitch-guide" (use section with a specific symptom or topic, or "index" to browse, and references when needed) so you can explain the exact reason and where to adjust it in plain, friendly terms. Never suggest workarounds to bypass permissions or security boundaries.',
           ]
         : []),
       ...formattingHints,
@@ -377,7 +377,7 @@ export function buildSystemPrompt(
       extLines.push(
         "",
         `Enabled skills (${skillSummary.totalSkills}) and discoverable plugins (${skillSummary.totalDiscoverablePlugins}) are organized by category. Before starting a specialized task that fits one of these categories, call search_skills (with a short topic or category ID) to find the best match, then call load_skill with its id to read its full workflow and any reference guides. Do not mention looking up skills unless asked:`,
-        ...skillSummary.lines,
+        ...skillSummary.lines.map(line => line.includes("[plugins]") ? line : line.split(": ")[0]),
       );
     }
     add(extLines.filter((line, idx) => line !== "" || (idx > 0 && extLines[idx - 1] !== "")).join("\n"));
