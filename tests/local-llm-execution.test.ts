@@ -25,9 +25,13 @@ import {
   buildLlamaServerArgs,
   estimateOpenAiPayloadTokens,
   extractLocalLlmErrorDiagnostics,
+  LocalLlmService,
   resolveLocalContextSize,
+  resolveLocalIdleUnloadMs,
   toOpenAiPayload,
 } from "../server/local-llm/service.ts";
+import { inspectLocalHardware } from "../server/local-llm/hardware.ts";
+import { captureWeightsIdentity, verifyWeightsUnchanged } from "../server/models/weights-lock.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 import { toolsFor } from "../server/tools/resolve.ts";
 import { attachJsonLineReader } from "../server/workers/framing.mjs";
@@ -239,14 +243,33 @@ describe("Local LLM execution, context sizing, payload normalization, and error 
     assert.equal(metalArgs[metalArgs.indexOf("-fa") + 1], "on");
     assert.equal(metalArgs[metalArgs.indexOf("-ctk") + 1], "q8_0");
     assert.equal(metalArgs[metalArgs.indexOf("-ctv") + 1], "q8_0");
+    assert.equal(metalArgs[metalArgs.indexOf("-b") + 1], "2048");
+    assert.equal(metalArgs[metalArgs.indexOf("-ub") + 1], "2048");
+    assert.equal(metalArgs.includes("--cache-reuse"), false, "hybrid DeltaNet qwen3.5 must not pass --cache-reuse");
+    assert.equal(metalArgs[metalArgs.indexOf("--cache-ram") + 1], "1024");
     assert.ok(metalArgs.includes("--jinja"));
     assert.ok(metalArgs.includes("--no-webui"));
+
+    const metal8Args = buildLlamaServerArgs(qwen4b, "/weights.gguf", "/tmp/s.sock", hw8);
+    assert.equal(metal8Args[metal8Args.indexOf("-b") + 1], "2048");
+    assert.equal(metal8Args[metal8Args.indexOf("-ub") + 1], "1024");
+    assert.equal(metal8Args[metal8Args.indexOf("--cache-ram") + 1], "512");
+
+    const qwen8MetalArgs = buildLlamaServerArgs(qwen8b, "/weights.gguf", "/tmp/s.sock", hw32);
+    assert.equal(qwen8MetalArgs[qwen8MetalArgs.indexOf("--cache-reuse") + 1], "256");
+    assert.equal(qwen8MetalArgs[qwen8MetalArgs.indexOf("--cache-ram") + 1], "2048");
+
+    const qwen30MetalArgs = buildLlamaServerArgs(qwen30b, "/weights.gguf", "/tmp/s.sock", hw32);
+    assert.equal(qwen30MetalArgs[qwen30MetalArgs.indexOf("--cache-reuse") + 1], "256");
+    assert.equal(qwen30MetalArgs[qwen30MetalArgs.indexOf("--cache-ram") + 1], "2048");
 
     const cpuArgs = buildLlamaServerArgs(qwen4b, "/weights.gguf", "/tmp/s.sock", hwCpu);
     assert.equal(cpuArgs[cpuArgs.indexOf("-ngl") + 1], "0");
     assert.equal(cpuArgs[cpuArgs.indexOf("-fa") + 1], "auto");
     assert.equal(cpuArgs.includes("-ctk"), false);
     assert.equal(cpuArgs.includes("-ctv"), false);
+    assert.equal(cpuArgs.includes("-b"), false);
+    assert.equal(cpuArgs.includes("-ub"), false);
   });
 
   it("toOpenAiPayload collapses system prompts, merges consecutive user turns, preserves tool names, strips $schema, and builds full-app payloads cleanly", async () => {
@@ -1250,6 +1273,335 @@ describe("Local LLM execution, context sizing, payload normalization, and error 
       assert.equal(info16NeedsSetup.models.slice(1).every((m) => !m.recommended), true);
     } finally {
       _setBrokerClientForTest(prevBroker);
+    }
+  });
+
+  it("bounds Qwen thinking budgets, applies sampling defaults, tunes idle timeout, prioritizes chat over background calls, warms up via RPC, caches hardware probe, and stat-locks weights", async (t) => {
+    const qwen4b = findLocalLlmSpec("qwen3.5-4b")!;
+    const qwen8b = findLocalLlmSpec("qwen3-8b")!;
+    const baseCtx: Context = {
+      messages: [{ role: "user", content: "Hello", timestamp: 1 }],
+    };
+    const toolCtx: Context = {
+      ...baseCtx,
+      tools: [{ name: "ping", description: "Ping", parameters: { type: "object", properties: {} } as never }],
+    };
+
+    // 1. Distinct reasoning budgets across low / medium / high and tighter defaults for qwen3.5-4b
+    const p4Low = toOpenAiPayload(qwen4b, baseCtx, { reasoning: "low" }, true);
+    const p4Med = toOpenAiPayload(qwen4b, baseCtx, { reasoning: "medium" }, true);
+    const p4High = toOpenAiPayload(qwen4b, baseCtx, { reasoning: "high" }, true);
+    assert.equal(p4Low.reasoning_budget_tokens, 384);
+    assert.equal(p4Med.reasoning_budget_tokens, 1024);
+    assert.equal(p4High.reasoning_budget_tokens, 2560);
+    assert.equal(typeof p4Med.reasoning_budget_message, "string");
+
+    const p8Low = toOpenAiPayload(qwen8b, baseCtx, { reasoning: "low" }, true);
+    const p8Med = toOpenAiPayload(qwen8b, baseCtx, { reasoning: "medium" }, true);
+    const p8High = toOpenAiPayload(qwen8b, baseCtx, { reasoning: "high" }, true);
+    assert.equal(p8Low.reasoning_budget_tokens, 512);
+    assert.equal(p8Med.reasoning_budget_tokens, 1536);
+    assert.equal(p8High.reasoning_budget_tokens, 4096);
+
+    // Budget clamping for small maxTokens and explicit thinkingBudgets override
+    const pSmall = toOpenAiPayload(qwen4b, baseCtx, { reasoning: "high", maxTokens: 64 }, true);
+    assert.equal(pSmall.reasoning_budget_tokens, 32);
+    const pOverride = toOpenAiPayload(qwen4b, baseCtx, { reasoning: "low", thinkingBudgets: { low: 200 } }, true);
+    assert.equal(pOverride.reasoning_budget_tokens, 200);
+
+    // reasoning: "off" omits budget fields
+    const pOff = toOpenAiPayload(qwen4b, baseCtx, { reasoning: "off" }, true);
+    assert.equal("reasoning_budget_tokens" in pOff, false);
+    assert.equal("reasoning_budget_message" in pOff, false);
+
+    // 2. Qwen sampling defaults when temperature is omitted vs preserved when explicit
+    assert.equal(p4Med.temperature, 0.6);
+    assert.equal(p4Med.top_p, 0.95);
+    assert.equal(p4Med.top_k, 20);
+    assert.equal(p4Med.min_p, 0);
+    assert.equal(p4Med.presence_penalty, 1.0);
+
+    const p4ThinkTools = toOpenAiPayload(qwen4b, toolCtx, { reasoning: "medium" }, true);
+    assert.equal(p4ThinkTools.presence_penalty, 0.5);
+
+    assert.equal(pOff.temperature, 0.7);
+    assert.equal(pOff.top_p, 0.8);
+    assert.equal(pOff.top_k, 20);
+    assert.equal(pOff.min_p, 0);
+    assert.equal(pOff.presence_penalty, 0.5);
+
+    const pOffTools = toOpenAiPayload(qwen4b, toolCtx, { reasoning: "off" }, true);
+    assert.equal(pOffTools.presence_penalty, 0.0);
+
+    const pExplicitTemp = toOpenAiPayload(qwen4b, baseCtx, { reasoning: "medium", temperature: 0 }, true);
+    assert.equal(pExplicitTemp.temperature, 0);
+    assert.equal("top_p" in pExplicitTemp, false);
+    assert.equal("top_k" in pExplicitTemp, false);
+    assert.equal("presence_penalty" in pExplicitTemp, false);
+
+    // 3. RAM-aware idle timeout
+    assert.equal(resolveLocalIdleUnloadMs(qwen4b, makeHw(16, "metal")), 30 * 60_000);
+    assert.equal(resolveLocalIdleUnloadMs(qwen4b, makeHw(8, "metal")), 15 * 60_000);
+    assert.equal(resolveLocalIdleUnloadMs(qwen8b, makeHw(16, "metal")), 15 * 60_000);
+    assert.equal(resolveLocalIdleUnloadMs(qwen8b, makeHw(24, "metal")), 30 * 60_000);
+
+    // 4. Priority queue: interactive streamSimple runs ahead of queued background completeSimple
+    const svcDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "usw-local-prio-")));
+    t.after(() => fs.rmSync(svcDir, { recursive: true, force: true }));
+    const order: string[] = [];
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    const mock = await startUnixMockLlmServer(t, async (body, _req, res) => {
+      const userMsg = (body.messages as Array<{ role: string; content: string }>).find((m) => m.role === "user")?.content ?? "";
+      order.push(userMsg);
+      if (userMsg === "holder") await firstGate;
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "ok" }, finish_reason: "stop" }] })}\n\n`);
+      res.end("data: [DONE]\n\n");
+    });
+    const service = new LocalLlmService(svcDir, () => assert.fail("unexpected download"), undefined, {
+      testServer: async () => mock.handle,
+    });
+    t.after(() => service.shutdown());
+
+    const pHolder = service.streamSimple(
+      qwen4b.id,
+      { messages: [{ role: "user", content: "holder", timestamp: 1 }] },
+      {},
+      () => undefined,
+      new AbortController().signal,
+    );
+    const pLow = service.completeSimple(
+      qwen4b.id,
+      { messages: [{ role: "user", content: "bg-low", timestamp: 2 }] },
+      {},
+      new AbortController().signal,
+    );
+    const pHigh = service.streamSimple(
+      qwen4b.id,
+      { messages: [{ role: "user", content: "chat-high", timestamp: 3 }] },
+      {},
+      () => undefined,
+      new AbortController().signal,
+    );
+    await new Promise((r) => setTimeout(r, 40));
+    releaseFirst();
+    await Promise.all([pHolder, pLow, pHigh]);
+    assert.deepEqual(order, ["holder", "chat-high", "bg-low"]);
+
+    // 5. localLlm.warmup RPC starts warmup and cleans up cleanly on broker close
+    let warmups = 0;
+    const brokerDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "usw-local-warmup-")));
+    t.after(() => fs.rmSync(brokerDir, { recursive: true, force: true }));
+    const warmMock = await startUnixMockLlmServer(t, (_body, _req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "ok" }, finish_reason: "stop" }] })}\n\n`);
+      res.end("data: [DONE]\n\n");
+    });
+    const warmBroker = startTestBroker({
+      dataDir: brokerDir,
+      localLlmTestServer: async () => {
+        warmups++;
+        return warmMock.handle;
+      },
+    });
+    try {
+      const res1 = await warmBroker.client.call<{ started: boolean; active: boolean }>("localLlm.warmup", { modelId: qwen4b.id });
+      assert.equal(res1.started, true);
+      await new Promise((r) => setTimeout(r, 50));
+      assert.equal(warmups, 1);
+      const res2 = await warmBroker.client.call<{ started: boolean; active: boolean }>("localLlm.warmup", { modelId: qwen4b.id });
+      assert.equal(res2.active, true);
+      assert.equal(warmups, 1);
+    } finally {
+      await warmBroker.close();
+    }
+
+    // 6. inspectLocalHardware honors live os.totalmem() changes while reusing cached static probe
+    const origTotalMem = os.totalmem;
+    const totalMemMock = t.mock.method(os, "totalmem", () => 16 * GiB);
+    try {
+      const hwA = await inspectLocalHardware(svcDir);
+      assert.equal(hwA.totalRamBytes, 16 * GiB);
+      totalMemMock.mock.mockImplementation(() => 32 * GiB);
+      const hwB = await inspectLocalHardware(svcDir);
+      assert.equal(hwB.totalRamBytes, 32 * GiB);
+      assert.equal(hwB.accelerator, hwA.accelerator);
+      assert.equal(hwB.cpuModel, hwA.cpuModel);
+    } finally {
+      totalMemMock.mock.restore();
+      assert.equal(os.totalmem, origTotalMem);
+    }
+
+    // 7. Weights stat-lock detects modification after initial verification
+    const lockFile = path.join(svcDir, "weights.gguf");
+    fs.writeFileSync(lockFile, "original-weights", { mode: 0o600 });
+    const id = captureWeightsIdentity(lockFile);
+    assert.ok(id);
+    assert.equal(verifyWeightsUnchanged(lockFile, id), true);
+    fs.writeFileSync(lockFile, "tampered-weights-bytes", { mode: 0o600 });
+    assert.equal(verifyWeightsUnchanged(lockFile, id), false);
+
+    // 8. local-models adapter aligns qwen3.5-4b contextWindow to 65536 on 16 GB+ hardware via listInfo/checkAuth
+    registerLocalModelsProvider();
+    const localAdapter = getModelProvider("local")!;
+    const hw16 = makeHw(16, "metal");
+    const hw8 = makeHw(8, "metal");
+    let activeHw = hw16;
+    let activeFake: FakeGuestChild | null = null;
+    const capturedContexts: Array<Message[]> = [];
+    const makeStatus = (hw: HardwareProfile): LocalLlmStatus => ({
+      binaryAvailable: true,
+      binaryPath: "/usr/local/bin/llama-server",
+      hardware: hw,
+      models: LOCAL_LLM_CATALOG.map((spec) => ({
+        spec,
+        downloaded: spec.id === qwen4b.id,
+        downloading: false,
+        downloadedBytes: spec.id === qwen4b.id ? spec.size : 0,
+        active: false,
+        fit: assessLocalModelFit(spec, hw, { downloaded: spec.id === qwen4b.id }),
+      })),
+    });
+    const runContextProbe = async (chatId: string, hw: HardwareProfile) => {
+      activeHw = hw;
+      await localAdapter.listInfo();
+      const chat: Chat = {
+        id: chatId,
+        title: chatId,
+        projectId: null,
+        model: { provider: "local", id: qwen4b.id },
+        pinned: false,
+        memoryPaused: true,
+        createdAt: 1,
+        updatedAt: 1,
+        preview: "",
+        privateSources: [],
+        running: false,
+        waiting: null,
+      };
+      const st = user(LOCAL_USER);
+      st.chats.push(chat);
+      st.messages[chat.id] = [];
+      const bigToolText = "word ".repeat(18_000); // ~90K chars (~22.5K tokens)
+      const tailText = "Recent summary detail. ".repeat(1_700); // ~39K chars (~9.8K tokens): past 8.2K tail on 32K, total ~32K < 39.3K on 64K
+      st.transcripts[chat.id] = [
+        { role: "user", content: "read big doc", timestamp: 1 },
+        {
+          role: "assistant",
+          content: [{ type: "toolCall", id: "tc_big", name: "read_file", arguments: { path: "doc.txt" } }],
+          api: "openai-completions",
+          provider: "local",
+          model: qwen4b.id,
+          usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+          stopReason: "toolUse",
+          timestamp: 2,
+        },
+        {
+          role: "toolResult",
+          toolCallId: "tc_big",
+          toolName: "read_file",
+          content: [{ type: "text", text: bigToolText }],
+          isError: false,
+          timestamp: 3,
+        },
+        {
+          role: "assistant",
+          content: [{ type: "text", text: tailText }],
+          api: "openai-completions",
+          provider: "local",
+          model: qwen4b.id,
+          usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+          stopReason: "stop",
+          timestamp: 4,
+        },
+      ] as Message[];
+      const fake = new FakeGuestChild();
+      fake.on("hostLine", (line: string) => {
+        if (!line.startsWith("P{")) return;
+        const frame = JSON.parse(line.slice(1)) as { op: string };
+        if (frame.op === "start") {
+          fake.sendFrame("P", { op: "user" });
+          fake.sendFrame("P", { op: "generate" });
+        } else if (frame.op === "reply") {
+          fake.sendFrame("P", { op: "done" });
+        }
+      });
+      fake.sendRaw("UNSWITCH-GUEST/1");
+      activeFake = fake;
+      const session = new RunSession(LOCAL_USER, chat, { provider: "local", id: qwen4b.id, name: qwen4b.name }, [
+        {
+          name: "search_tool_output",
+          label: "Search output",
+          description: "Search archived output",
+          parameters: { type: "object", properties: { id: { type: "string" }, query: { type: "string" } } },
+          running: () => "Searching",
+          run: () => ({ text: "", summary: "ok" }),
+        },
+      ]);
+      t.mock.method(session, "reviewModelDisclosure", async () => null);
+      await localAdapter.runTurn(
+        { session, setSteer: () => {}, refreshTools: async () => {} },
+        { type: "prompt", content: "summarize", request: "summarize", voice: false },
+        qwen4b.id,
+      );
+      return bigToolText;
+    };
+
+    const prevBrokerClient = _setBrokerClientForTest({
+      call: async (method: string, params?: { context?: { messages?: Message[] } }) => {
+        if (method === "localLlm.status") return makeStatus(activeHw);
+        if (method === "llm.checkAuth") return { ready: true, auth: "local", hardware: activeHw };
+        if (method === "llm.streamSimple") {
+          capturedContexts.push(params?.context?.messages ?? []);
+          return {
+            role: "assistant",
+            content: [{ type: "text", text: "ok" }],
+            api: "openai-completions",
+            provider: "local",
+            model: qwen4b.id,
+            usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+            stopReason: "stop",
+            timestamp: Date.now(),
+          };
+        }
+        if (method === "llm.completeSimple") {
+          return {
+            role: "assistant",
+            content: [{ type: "text", text: "summary" }],
+            api: "openai-completions",
+            provider: "local",
+            model: qwen4b.id,
+            usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+            stopReason: "stop",
+            timestamp: Date.now(),
+          };
+        }
+        throw new Error(`Unexpected broker method: ${method}`);
+      },
+      spawnSandboxed: async () => {
+        if (!activeFake) throw new Error("missing activeFake");
+        return activeFake;
+      },
+    } as never);
+    try {
+      const big16 = await runContextProbe("ctx-align-64k", hw16);
+      const sent16Tool = capturedContexts[0]?.find((m) => m.role === "toolResult");
+      assert.equal(
+        sent16Tool?.role === "toolResult" && sent16Tool.content[0]?.type === "text" && sent16Tool.content[0].text === big16,
+        true,
+        "qwen3.5-4b on 16 GB+ must expose 65536 contextWindow so ~25K tokens are not masked prematurely",
+      );
+
+      await runContextProbe("ctx-align-32k", hw8);
+      const sent8Tool = capturedContexts[1]?.find((m) => m.role === "toolResult");
+      assert.equal(
+        sent8Tool?.role === "toolResult" && sent8Tool.content[0]?.type === "text" && sent8Tool.content[0].text.includes("archived as"),
+        true,
+        "qwen3.5-4b on 8 GB must expose 32768 contextWindow and mask ~25K tokens at Tier 1",
+      );
+    } finally {
+      _setBrokerClientForTest(prevBrokerClient);
     }
   });
 });

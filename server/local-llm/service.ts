@@ -23,7 +23,6 @@ import { ensureModel } from "../models/pinned.mjs";
 import { captureWeightsIdentity, verifyWeightsUnchanged, type WeightsIdentity } from "../models/weights-lock.ts";
 import { openModelFile } from "../models/download-adapter.ts";
 import { envName } from "../../shared/brand.ts";
-import { createAsyncQueue } from "../core/async-lock.ts";
 import { resolveTrustedExecutable, verifyPackagedBinary } from "../security/sealed-binary.ts";
 import { spawnWrapped, wrapLocalLlmCommand } from "../security/process-sandbox.ts";
 import { scrubLogMessage, brokerDirectory } from "../store/private.ts";
@@ -50,9 +49,19 @@ export {
   toOpenAiPayload,
 };
 
-const IDLE_UNLOAD_MS = 15 * 60_000;
-const HEALTH_POLL_MS = 120;
+const GiB = 1024 ** 3;
+const DEFAULT_IDLE_UNLOAD_MS = 15 * 60_000;
+const EXTENDED_IDLE_UNLOAD_MS = 30 * 60_000;
+const HEALTH_POLL_MS = 35;
 const HEALTH_TIMEOUT_MS = 90_000;
+
+/** Uses a longer idle timeout when the machine has generous RAM headroom for the loaded model. */
+export function resolveLocalIdleUnloadMs(spec: LocalLlmSpec, hardware: HardwareProfile): number {
+  const fit = assessLocalModelFit(spec, hardware, { downloaded: true });
+  return fit.compatibility === "recommended" && hardware.totalRamBytes >= spec.recommendedMinRamBytes * 1.5
+    ? EXTENDED_IDLE_UNLOAD_MS
+    : DEFAULT_IDLE_UNLOAD_MS;
+}
 
 export interface LocalLlmTestServerHandle {
   socketPath: string;
@@ -83,6 +92,7 @@ interface ActiveServer {
   exited: boolean;
   exitError?: Error;
   idleTimer: ReturnType<typeof setTimeout>;
+  idleUnloadMs: number;
   testHandle?: LocalLlmTestServerHandle;
 }
 
@@ -121,7 +131,7 @@ function cacheDirectory(dir: string): string {
   return dir;
 }
 
-/** Builds CLI flags for `llama-server` with safe context sizing and quantized GPU KV cache where accelerated. */
+/** Builds CLI flags for `llama-server` with safe context sizing, tuned GPU batching, KV quantization, and prompt cache reuse. */
 export function buildLlamaServerArgs(
   spec: LocalLlmSpec,
   weightsPath: string,
@@ -133,6 +143,26 @@ export function buildLlamaServerArgs(
   const kvFlags = hardware.accelerator !== "cpu"
     ? ["-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"]
     : ["-fa", "auto"];
+  const batchFlags = hardware.accelerator !== "cpu"
+    ? [
+        "-b",
+        "2048",
+        "-ub",
+        String(
+          (hardware.unifiedMemory ? hardware.totalRamBytes >= 16 * GiB : (hardware.vramBytes ?? 0) >= 12 * GiB)
+            ? 2048
+            : 1024,
+        ),
+      ]
+    : [];
+  const cacheReuseFlags = spec.family === "qwen3" || spec.family === "qwen3-moe"
+    ? ["--cache-reuse", "256"]
+    : [];
+  const cacheRamMiB = hardware.totalRamBytes <= 12 * GiB
+    ? 512
+    : hardware.totalRamBytes < 32 * GiB
+      ? 1024
+      : 2048;
   return [
     "-m", weightsPath,
     "--host", socketPath,
@@ -140,6 +170,9 @@ export function buildLlamaServerArgs(
     "-ngl", gpuLayers,
     "-np", "1",
     ...kvFlags,
+    ...batchFlags,
+    ...cacheReuseFlags,
+    "--cache-ram", String(cacheRamMiB),
     "--jinja",
     "--no-webui",
   ];
@@ -148,13 +181,40 @@ export function buildLlamaServerArgs(
 export class LocalLlmService {
   private readonly cacheDir: string;
   private readonly downloading = new Map<string, { controller: AbortController; loadedBytes: number; done: Promise<void> }>();
+  private readonly verifiedWeights = new Map<string, WeightsIdentity>();
   private readonly errors = new Map<string, string>();
   private active: ActiveServer | null = null;
   private startPromise: Promise<ActiveServer> | null = null;
-  private readonly runSerialized = createAsyncQueue();
+  private readonly highQueue: Array<() => void> = [];
+  private readonly lowQueue: Array<() => void> = [];
+  private queueRunning = false;
+  private warmupController: AbortController | null = null;
+  private warmupModelId: string | null = null;
+  private warmupTask: Promise<void> | null = null;
+  private runningWarmup = false;
   private shutdownRequested = false;
   private inferenceLifetimes = new Map<string, AbortController>();
   private readonly testServer?: LocalLlmTestServerFactory;
+
+  private enqueue<T>(priority: "high" | "low", fn: () => Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const task = () => {
+        this.queueRunning = true;
+        fn().then(resolve, reject).finally(() => {
+          this.queueRunning = false;
+          const next = this.highQueue.shift() ?? this.lowQueue.shift();
+          if (next) next();
+        });
+      };
+      if (!this.queueRunning) {
+        task();
+      } else if (priority === "high") {
+        this.highQueue.push(task);
+      } else {
+        this.lowQueue.push(task);
+      }
+    });
+  }
 
   constructor(
     private readonly dataDir: string,
@@ -203,7 +263,7 @@ export class LocalLlmService {
   }
 
   downloadModel(modelId: string): Promise<LocalLlmStatus> {
-    return this.runSerialized(async () => {
+    return this.enqueue("high", async () => {
       const spec = findLocalLlmSpec(modelId);
       if (!spec) throw new Error(`Unknown local model: ${modelId}`);
       if (this.shutdownRequested) throw new Error("Local LLM service is shutting down.");
@@ -224,6 +284,11 @@ export class LocalLlmService {
           openFile: (url: URL, sig: AbortSignal) => this.openWeights(url, sig, this.checkModelDestination, this.dataDir),
           onProgress: (_file: string, loaded: number) => { entry.loadedBytes = Math.min(spec.size, loaded); },
           signal: controller.signal,
+        }).then(() => {
+          if (!controller.signal.aborted) {
+            const identity = captureWeightsIdentity(this.weightsPath(spec));
+            if (identity) this.verifiedWeights.set(spec.id, identity);
+          }
         }).catch(error => {
           if (!controller.signal.aborted) this.errors.set(spec.id, error instanceof Error ? error.message : String(error));
         }).finally(() => { this.downloading.delete(spec.id); });
@@ -241,11 +306,12 @@ export class LocalLlmService {
     this.downloading.get(modelId)?.controller.abort();
     this.inferenceLifetimes.get(modelId)?.abort();
     this.inferenceLifetimes.delete(modelId);
+    if (this.warmupModelId === modelId) this.warmupController?.abort();
     return this.changeModel(modelId, true);
   }
 
   private changeModel(modelId: string, remove: boolean): Promise<LocalLlmStatus> {
-    return this.runSerialized(async () => {
+    return this.enqueue("high", async () => {
       const spec = findLocalLlmSpec(modelId);
       if (!spec) throw new Error(`Unknown local model: ${modelId}`);
       const entry = this.downloading.get(spec.id);
@@ -253,19 +319,73 @@ export class LocalLlmService {
       await entry?.done;
       this.errors.delete(spec.id);
       if (remove) {
-        if (this.active?.spec.id === spec.id) await this.unload();
+        if (this.warmupModelId === spec.id) this.warmupController?.abort();
+        this.verifiedWeights.delete(spec.id);
+        if (this.active?.spec.id === spec.id) await this.stopActiveServer();
         fs.rmSync(this.weightsPath(spec), { force: true });
       }
       return this.status();
     });
   }
 
-  async unload(): Promise<void> {
+  async warmupModel(modelId: string): Promise<{ started: boolean; active: boolean }> {
+    const spec = findLocalLlmSpec(modelId);
+    if (!spec || this.shutdownRequested) return { started: false, active: false };
+    if (this.active?.spec.id === spec.id && !this.active.exited && !this.active.testHandle?.exited) {
+      this.touchIdle(this.active);
+      return { started: false, active: true };
+    }
+    if (!this.testServer) {
+      if (!locateLocalLlmBinary().path) return { started: false, active: false };
+      if (!isWeightsPresentQuick(this.weightsPath(spec), spec.size)) return { started: false, active: false };
+    }
+    const hardware = await inspectLocalHardware(this.cacheDir);
+    if (this.shutdownRequested) return { started: false, active: false };
+    if (!assessLocalModelFit(spec, hardware, { downloaded: true }).canRun) {
+      return { started: false, active: false };
+    }
+    if (this.warmupTask && this.warmupModelId === spec.id) {
+      return { started: true, active: false };
+    }
+    this.warmupController?.abort();
+    const controller = new AbortController();
+    this.warmupController = controller;
+    this.warmupModelId = spec.id;
+    const task = this.enqueue("low", async () => {
+      this.runningWarmup = true;
+      try {
+        if (controller.signal.aborted || this.shutdownRequested) return;
+        const freshHw = await inspectLocalHardware(this.cacheDir);
+        await this.ensureRunning(spec, freshHw, controller.signal);
+      } catch (err) {
+        if (!controller.signal.aborted && !this.shutdownRequested) {
+          console.warn(`[local-llm] warmup failed (model=${spec.id}):`, scrubLogMessage(err));
+        }
+      } finally {
+        this.runningWarmup = false;
+        if (this.warmupController === controller) {
+          this.warmupController = null;
+          this.warmupModelId = null;
+          this.warmupTask = null;
+        }
+      }
+    });
+    this.warmupTask = task;
+    return { started: true, active: false };
+  }
+
+  private async stopActiveServer(): Promise<void> {
     const current = this.active;
     this.active = null;
     if (!current) return;
     clearTimeout(current.idleTimer);
     await this.stopProcess(current);
+  }
+
+  async unload(): Promise<void> {
+    this.warmupController?.abort();
+    if (!this.runningWarmup) await this.warmupTask?.catch(() => undefined);
+    await this.stopActiveServer();
   }
 
   async shutdown(): Promise<void> {
@@ -275,9 +395,13 @@ export class LocalLlmService {
     for (const entry of this.downloading.values()) {
       entry.controller.abort();
     }
-    await Promise.all([...this.downloading.values()].map(entry => entry.done));
+    this.warmupController?.abort();
+    await Promise.all([
+      ...[...this.downloading.values()].map(entry => entry.done),
+      this.warmupTask?.catch(() => undefined),
+    ]);
     await this.startPromise?.catch(() => undefined);
-    await this.unload();
+    await this.stopActiveServer();
   }
 
   private async stopProcess(server: ActiveServer): Promise<void> {
@@ -323,8 +447,39 @@ export class LocalLlmService {
     clearTimeout(server.idleTimer);
     server.idleTimer = setTimeout(() => {
       if (this.active === server) void this.unload();
-    }, IDLE_UNLOAD_MS);
+    }, server.idleUnloadMs);
     server.idleTimer.unref();
+  }
+
+  private async ensureVerifiedWeights(
+    spec: LocalLlmSpec,
+    signal: AbortSignal,
+  ): Promise<{ weightsPath: string; weightsIdentity: WeightsIdentity }> {
+    const weightsPath = this.weightsPath(spec);
+    const cached = this.verifiedWeights.get(spec.id);
+    if (cached && verifyWeightsUnchanged(weightsPath, cached)) {
+      return { weightsPath, weightsIdentity: cached };
+    }
+    this.verifiedWeights.delete(spec.id);
+    try {
+      await ensureModel(this.cacheDir, spec.repo, { allowDownload: false, signal });
+    } catch (err) {
+      if (signal.aborted) throw err;
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(`[local-llm] weights unavailable (model=${spec.id}):`, scrubLogMessage(msg));
+      throw new LocalLlmRequestError(msg, { errorType: "weights_unavailable", reasonCategory: "local_unavailable" });
+    }
+    signal.throwIfAborted();
+    const weightsIdentity = captureWeightsIdentity(weightsPath);
+    if (!weightsIdentity) {
+      console.warn(`[local-llm] weights could not be stat-locked (model=${spec.id})`);
+      throw new LocalLlmRequestError(`Local model weights could not be stat-locked (${spec.filename}).`, {
+        errorType: "weights_unavailable",
+        reasonCategory: "local_unavailable",
+      });
+    }
+    this.verifiedWeights.set(spec.id, weightsIdentity);
+    return { weightsPath, weightsIdentity };
   }
 
   private async waitHealthy(server: ActiveServer, signal: AbortSignal): Promise<void> {
@@ -391,7 +546,8 @@ export class LocalLlmService {
     }
 
     const startWork = (async (): Promise<ActiveServer> => {
-      if (this.active) await this.unload();
+      if (this.active) await this.stopActiveServer();
+      const idleUnloadMs = resolveLocalIdleUnloadMs(spec, hardware);
 
       if (this.testServer) {
         let handle: LocalLlmTestServerHandle;
@@ -403,7 +559,7 @@ export class LocalLlmService {
           console.warn("[local-llm] server startup failed:", scrubLogMessage(msg));
           throw new LocalLlmRequestError(msg, { errorType: "server_exited", reasonCategory: "local_unavailable" });
         }
-        const dummyTimer = setTimeout(() => undefined, IDLE_UNLOAD_MS);
+        const dummyTimer = setTimeout(() => undefined, idleUnloadMs);
         clearTimeout(dummyTimer);
         const server: ActiveServer = {
           spec,
@@ -413,6 +569,7 @@ export class LocalLlmService {
           stderrTail: handle.stderrTail ?? [],
           exited: Boolean(handle.exited),
           idleTimer: dummyTimer,
+          idleUnloadMs,
           testHandle: handle,
         };
         this.active = server;
@@ -429,24 +586,7 @@ export class LocalLlmService {
         });
       }
 
-      const weightsPath = this.weightsPath(spec);
-      try {
-        await ensureModel(this.cacheDir, spec.repo, { allowDownload: false, signal });
-      } catch (err) {
-        if (signal.aborted) throw err;
-        const msg = err instanceof Error ? err.message : String(err);
-        console.warn(`[local-llm] weights unavailable (model=${spec.id}):`, scrubLogMessage(msg));
-        throw new LocalLlmRequestError(msg, { errorType: "weights_unavailable", reasonCategory: "local_unavailable" });
-      }
-      signal.throwIfAborted();
-      const weightsIdentity = captureWeightsIdentity(weightsPath);
-      if (!weightsIdentity) {
-        console.warn(`[local-llm] weights could not be stat-locked (model=${spec.id})`);
-        throw new LocalLlmRequestError(`Local model weights could not be stat-locked (${spec.filename}).`, {
-          errorType: "weights_unavailable",
-          reasonCategory: "local_unavailable",
-        });
-      }
+      const { weightsPath, weightsIdentity } = await this.ensureVerifiedWeights(spec, signal);
 
       if (process.platform === "win32") {
         throw new LocalLlmRequestError("Local LLM sandboxed execution currently requires macOS or Linux.", {
@@ -493,7 +633,8 @@ export class LocalLlmService {
         child,
         stderrTail: [],
         exited: false,
-        idleTimer: setTimeout(() => undefined, IDLE_UNLOAD_MS),
+        idleTimer: setTimeout(() => undefined, idleUnloadMs),
+        idleUnloadMs,
       };
       clearTimeout(server.idleTimer);
 
@@ -540,7 +681,7 @@ export class LocalLlmService {
     options: Record<string, unknown>,
     signal: AbortSignal,
   ): Promise<AssistantMessage> {
-    return this.streamSimple(modelId, context, options, () => undefined, signal);
+    return this.runCompletion(modelId, context, options, () => undefined, signal, "low");
   }
 
   async streamSimple(
@@ -550,13 +691,28 @@ export class LocalLlmService {
     emitEvent: (event: AssistantMessageEvent) => void,
     requestSignal: AbortSignal,
   ): Promise<AssistantMessage> {
+    return this.runCompletion(modelId, context, options, emitEvent, requestSignal, "high");
+  }
+
+  private async runCompletion(
+    modelId: string,
+    context: Context,
+    options: Record<string, unknown>,
+    emitEvent: (event: AssistantMessageEvent) => void,
+    requestSignal: AbortSignal,
+    priority: "high" | "low",
+  ): Promise<AssistantMessage> {
     const spec = findLocalLlmSpec(modelId);
     if (!spec) throw new Error(`Unknown local model: ${modelId}`);
+
+    if (priority === "high" && this.warmupModelId && this.warmupModelId !== spec.id) {
+      this.warmupController?.abort();
+    }
 
     const lifetime = this.inferenceLifetimes.get(modelId) ?? new AbortController();
     this.inferenceLifetimes.set(modelId, lifetime);
     const signal = AbortSignal.any([requestSignal, lifetime.signal]);
-    return this.runSerialized(async () => {
+    return this.enqueue(priority, async () => {
       try {
         signal.throwIfAborted();
         if (this.shutdownRequested) {

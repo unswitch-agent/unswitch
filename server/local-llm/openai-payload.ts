@@ -8,9 +8,37 @@ import type {
   Tool,
   ToolCall,
 } from "@earendil-works/pi-ai";
-import type { HardwareProfile, LocalLlmSpec } from "../../shared/local-llm.ts";
+import { type LocalLlmSpec, resolveLocalContextSize } from "../../shared/local-llm.ts";
 import { isRecord } from "../../shared/record.ts";
 import { type SafeStreamDiagnostics, toSafeStreamDiagnostics } from "../models/stream-errors.ts";
+
+export { resolveLocalContextSize };
+
+const REASONING_BUDGET_MESSAGE = "I have enough context to answer clearly now.";
+
+const QWEN_REASONING_BUDGETS: Record<LocalLlmSpec["family"], Record<string, number>> = {
+  "qwen3.5": { minimal: 256, low: 384, medium: 1_024, high: 2_560, xhigh: 4_096, max: 4_096 },
+  qwen3: { minimal: 256, low: 512, medium: 1_536, high: 4_096, xhigh: 6_144, max: 6_144 },
+  "qwen3-moe": { minimal: 256, low: 512, medium: 1_536, high: 4_096, xhigh: 6_144, max: 6_144 },
+};
+
+function resolveReasoningBudgetTokens(
+  spec: LocalLlmSpec,
+  options: Record<string, unknown>,
+  maxTokens: number,
+): number {
+  const level = typeof options.reasoning === "string" ? options.reasoning : "medium";
+  const overrides = isRecord(options.thinkingBudgets) ? options.thinkingBudgets : undefined;
+  const overrideVal = overrides ? overrides[level] : undefined;
+  const familyBudgets = QWEN_REASONING_BUDGETS[spec.family];
+  const rawBudget = typeof overrideVal === "number" && Number.isFinite(overrideVal) && overrideVal > 0
+    ? Math.floor(overrideVal)
+    : (familyBudgets[level] ?? 1_536);
+  const maxThink = maxTokens <= 64
+    ? Math.max(16, Math.floor(maxTokens * 0.5))
+    : Math.max(32, Math.floor(maxTokens * 0.75));
+  return Math.min(rawBudget, maxThink);
+}
 
 export class LocalLlmRequestError extends Error {
   readonly diagnostics: SafeStreamDiagnostics;
@@ -31,15 +59,6 @@ function systemMessageText(msg: Pick<SystemMessage, "content" | "sections">): st
     .join("\n\n");
   if (!sectionText) return base;
   return base ? `${base}\n\n${sectionText}` : sectionText;
-}
-
-/** Selects the context window size (`>= spec.contextWindow`, or `spec.maxContextWindow` when hardware RAM permits). */
-export function resolveLocalContextSize(spec: LocalLlmSpec, hardware: HardwareProfile): number {
-  const extendedMinRam = spec.maxContextMinRamBytes ?? spec.recommendedMinRamBytes * 2;
-  if (spec.maxContextWindow && spec.maxContextWindow > spec.contextWindow && hardware.totalRamBytes >= extendedMinRam) {
-    return spec.maxContextWindow;
-  }
-  return spec.contextWindow;
 }
 
 export function extractLocalLlmErrorDiagnostics(
@@ -335,16 +354,34 @@ export function buildLocalOpenAiPayload(
     stream,
     ...(stream ? { stream_options: { include_usage: true } } : {}),
   };
+  const enableThinking = spec.supportsThinking && options.reasoning !== undefined && options.reasoning !== "off";
   if (typeof options.temperature === "number" && Number.isFinite(options.temperature)) {
     payload.temperature = options.temperature;
+  } else if (spec.family === "qwen3.5" || spec.family === "qwen3" || spec.family === "qwen3-moe") {
+    if (enableThinking) {
+      payload.temperature = 0.6;
+      payload.top_p = 0.95;
+      payload.top_k = 20;
+      payload.min_p = 0;
+      payload.presence_penalty = tools.length > 0 ? 0.5 : 1.0;
+    } else {
+      payload.temperature = 0.7;
+      payload.top_p = 0.8;
+      payload.top_k = 20;
+      payload.min_p = 0;
+      payload.presence_penalty = tools.length > 0 ? 0.0 : 0.5;
+    }
   }
   if (tools.length > 0) {
     payload.tools = tools;
     if (options.toolChoice !== undefined) payload.tool_choice = options.toolChoice;
   }
   if (spec.supportsThinking) {
-    const enableThinking = options.reasoning !== undefined && options.reasoning !== "off";
     payload.chat_template_kwargs = { enable_thinking: enableThinking };
+    if (enableThinking) {
+      payload.reasoning_budget_tokens = resolveReasoningBudgetTokens(spec, options, maxTokens);
+      payload.reasoning_budget_message = REASONING_BUDGET_MESSAGE;
+    }
   }
   return { payload, compacted, estimatedTokensBefore, estimatedTokensAfter };
 }

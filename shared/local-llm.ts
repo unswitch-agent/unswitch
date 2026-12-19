@@ -123,6 +123,15 @@ export function findLocalLlmSpec(modelId: string): LocalLlmSpec | undefined {
   return LOCAL_LLM_CATALOG.find((m) => m.id === modelId);
 }
 
+/** Selects the context window size (`>= spec.contextWindow`, or `spec.maxContextWindow` when hardware RAM permits). */
+export function resolveLocalContextSize(spec: LocalLlmSpec, hardware: HardwareProfile): number {
+  const extendedMinRam = spec.maxContextMinRamBytes ?? spec.recommendedMinRamBytes * 2;
+  if (spec.maxContextWindow && spec.maxContextWindow > spec.contextWindow && hardware.totalRamBytes >= extendedMinRam) {
+    return spec.maxContextWindow;
+  }
+  return spec.contextWindow;
+}
+
 /**
  * Assesses whether a pinned GGUF model can run safely and smoothly on the inspected hardware.
  * Considers unified memory (Apple Silicon Metal) vs discrete VRAM + host RAM, plus free disk
