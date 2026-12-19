@@ -23,8 +23,8 @@ namespace UnswitchLauncher
     {
         private sealed partial class WinHostBridgeHandler
         {
-            private const int LiveCaptureTimeoutMs = 7000;
-            private const int LiveInspectTimeoutMs = 2500;
+            private const int LiveCaptureTimeoutMs = 10000;
+            private const int LiveInspectTimeoutMs = 5000;
             private const int LiveScanBudgetMs = 2000;
             // Browsers build their accessibility tree only once something asks for it. Until then a
             // scan finds no password fields, so the first scan of each browser window never counts.

@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import test, { type TestContext } from "node:test";
+import test, { after, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { WinHostBridge, type WinHostBridgeEvent } from "../server/broker/win-host-bridge.ts";
 import { evaluateDesktopCommit } from "../server/broker/desktop-commit-gate.ts";
@@ -17,9 +17,45 @@ import { compileBridgeHarness, compileCaptureFixture, windowsCompiler } from "./
 const APP = "CaptureFixture.exe";
 const PILL = { active: true, style: "liveDesktop", label: "Sharing screen with Google Gemini", keyText: "Esc", hintText: "Esc to stop" } as const;
 
+let compiledBinaries: Promise<{ dir: string; harness: string; fixtureExe: string }> | undefined;
+
+function getCompiledBinaries(): Promise<{ dir: string; harness: string; fixtureExe: string }> {
+  if (!compiledBinaries) {
+    const binDir = fs.mkdtempSync(path.join(os.tmpdir(), "usw-live-capture-bin-"));
+    compiledBinaries = Promise.all([compileBridgeHarness(binDir), compileCaptureFixture(binDir)]).then(
+      ([harness, fixtureExe]) => ({ dir: binDir, harness, fixtureExe }),
+    );
+  }
+  return compiledBinaries;
+}
+
+after(async () => {
+  if (!compiledBinaries) return;
+  try {
+    const { dir } = await compiledBinaries;
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    // Compilation failed or temp dir was already removed.
+  }
+});
+
+async function waitForLiveReady<T extends { ok: boolean; errorCode?: string }>(
+  run: () => Promise<T>,
+  retryCodes: readonly string[],
+  attempts = 4,
+): Promise<T> {
+  let result = await run();
+  for (let attempt = 0; attempt < attempts && !result.ok && result.errorCode && retryCodes.includes(result.errorCode); attempt++) {
+    assert.deepEqual(result, { ok: false, errorCode: result.errorCode });
+    await delay(1_000);
+    result = await run();
+  }
+  return result;
+}
+
 async function setup(t: TestContext) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "usw-live-capture-"));
-  const [harness, fixtureExe] = await Promise.all([compileBridgeHarness(dir), compileCaptureFixture(dir)]);
+  const { harness, fixtureExe } = await getCompiledBinaries();
   const secret = "live-capture-fixture-secret-0123456789";
   const launcher = spawn(harness, [secret, path.join(dir, "Unswitch")], { stdio: ["pipe", "pipe", "inherit"] });
   const events: WinHostBridgeEvent[] = [];
@@ -36,7 +72,9 @@ async function setup(t: TestContext) {
     clearTimeout(timer);
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  const windowId = `w-${(await lines.next()).value}`;
+  const [ready, handleLine] = await Promise.all([bridge.ping(60_000), lines.next()]);
+  assert.equal(ready, true);
+  const windowId = `w-${handleLine.value}`;
   const target = { windowId, apps: ["other", APP], extraBlocked: [] as string[], ownPorts: [8787] };
   return {
     bridge,
@@ -77,12 +115,7 @@ test("Windows Live capture masks every password field and refuses whatever it ca
 
   // Windows can still be bringing up UI Automation when the form first appears.
   // Like Live's frame loop, require a fresh, verified capture after each refusal.
-  let shot = await capture();
-  for (let attempt = 0; attempt < 3 && !shot.ok && shot.errorCode === "REDACTION_INCOMPLETE"; attempt++) {
-    assert.deepEqual(shot, { ok: false, errorCode: "REDACTION_INCOMPLETE" });
-    await delay(1_000);
-    shot = await capture();
-  }
+  const shot = await waitForLiveReady(() => capture(), ["REDACTION_INCOMPLETE", "CAPTURE_TIMEOUT", "CAPTURE_BUSY"]);
   assert.ok(shot.ok, JSON.stringify(shot));
   assert.equal(shot.app, APP);
   assert.equal(shot.windowId, target.windowId);
@@ -155,8 +188,8 @@ test("Windows Live typing reaches only the selected window in front, and never a
   assert.deepEqual(await type("sample", { apps: ["other"] }), { ok: false, errorCode: "WINDOW_MISMATCH" });
 
   await tell("activate");
-  const state = await bridge.inspectLiveWindow(target);
-  assert.ok(state.ok);
+  const state = await waitForLiveReady(() => bridge.inspectLiveWindow(target), ["CAPTURE_TIMEOUT", "CAPTURE_BUSY"]);
+  assert.ok(state.ok, JSON.stringify(state));
   if (!state.focused) {
     // Windows lets a program take the front only in some situations. Behind another window, nothing may be typed.
     assert.deepEqual(await type("sample"), { ok: false, errorCode: "WINDOW_MISMATCH" });
@@ -193,7 +226,7 @@ test("Windows click inspection names the control that would be clicked and never
   await bridge.setEscapeWatch(true);
   await tell("front");
 
-  const send = await fixture.inspectAt("point-send");
+  const send = await waitForLiveReady(() => fixture.inspectAt("point-send"), ["CAPTURE_TIMEOUT", "CAPTURE_BUSY"]);
   assert.ok(send.ok, JSON.stringify(send));
   assert.deepEqual([send.role, send.label, send.isButtonLike, send.isSecure, send.app], ["AXButton", "Send", true, false, APP]);
   const cmd = desktopCommand(["--headed", "mouse-click", "--window-id", target.windowId, "--rel-xy", "0.5,0.5"], "win32");

@@ -459,13 +459,19 @@ export class WinHostBridge {
     });
   }
 
+  /** Startup readiness check on the launcher pipe. */
+  async ping(timeoutMs = 15_000): Promise<boolean> {
+    const res = await this.call("ping", {}, { timeoutMs });
+    return res.ready === true;
+  }
+
   /** Startup-only operations on the broker's authenticated pipe. Never expose these via runtime RPC. */
   async storageSlot(slot: string, create: boolean): Promise<{
     key: Buffer;
     status: { backend: "windows-dpapi"; detail: string };
   }> {
     if (!/^[0-9a-f]{32}$/.test(slot) || typeof create !== "boolean") throw new Error("Invalid Windows storage slot.");
-    const { key } = await this.call("storage_slot", { slot, create });
+    const { key } = await this.call("storage_slot", { slot, create }, { timeoutMs: 30_000 });
     if (typeof key !== "string" || !/^[0-9a-f]{64}$/.test(key)) throw new Error("Invalid Windows device key.");
     return {
       key: Buffer.from(key, "hex"),
@@ -566,7 +572,7 @@ export class WinHostBridge {
         ...(typeof opts.keyText === "string" ? { keyText: opts.keyText } : {}),
         ...(typeof opts.hintText === "string" ? { hintText: opts.hintText } : {}),
       },
-      { timeoutMs: 3_000 },
+      { timeoutMs: 12_000 },
     );
     return res.rendered === true;
   }
@@ -612,7 +618,7 @@ export class WinHostBridge {
 
   /** A password-masked picture of one window, checked before and after. Refused unless the Live pill is visible. */
   async captureLiveWindow(opts: WinLiveWindowOptions & { maxSide?: number }, signal?: AbortSignal): Promise<WinLiveCapture | WinLiveFailure> {
-    const res = await this.call("capture_live_window", { ...opts }, { timeoutMs: 8_000, signal });
+    const res = await this.call("capture_live_window", { ...opts }, { timeoutMs: 12_000, signal });
     const number = (key: string) => (typeof res[key] === "number" && Number.isFinite(res[key]) ? res[key] : undefined);
     const text = (key: string) => (typeof res[key] === "string" ? res[key] : undefined);
     const [jpegBase64, app, windowId, window] = [text("jpegBase64"), text("app"), text("windowId"), text("window")];
@@ -635,7 +641,7 @@ export class WinHostBridge {
 
   /** Names the control at a screen point, the focused control and any dialog's default button. Sends no input. */
   async inspectLiveWindow(opts: WinLiveWindowOptions & { x?: number; y?: number }, signal?: AbortSignal): Promise<WinLiveInspection | WinLiveFailure> {
-    const res = await this.call("inspect_live_window", { ...opts }, { timeoutMs: 4_000, signal });
+    const res = await this.call("inspect_live_window", { ...opts }, { timeoutMs: 7_000, signal });
     const text = (key: string) => (typeof res[key] === "string" ? res[key] : undefined);
     const flag = (key: string) => (typeof res[key] === "boolean" ? res[key] : undefined);
     const windowTitle = text("windowTitle");

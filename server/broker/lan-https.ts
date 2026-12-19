@@ -204,7 +204,6 @@ export async function startLanHttpsProxy(opts: StartLanHttpsProxyOptions): Promi
     return srv;
   };
 
-  const primary = createTrackedServer();
   const candidates: number[] = [];
   const addCandidate = (port: number) => {
     if (!Number.isInteger(port) || port < 1024 || port > 65535) return;
@@ -236,19 +235,29 @@ export async function startLanHttpsProxy(opts: StartLanHttpsProxyOptions): Promi
     const candidate = candidates[i]!;
     const retryDeadline = i === 0 && retryPreferredMs > 0 ? Date.now() + retryPreferredMs : 0;
     while (true) {
+      const primary = createTrackedServer();
       try {
         boundPort = await listenOnAddress(primary, primaryBindAddress, candidate);
         servers.push(primary);
         lastErr = undefined;
         break;
       } catch (err) {
+        if (primary.listening) {
+          try {
+            primary.close();
+          } catch {
+            // Best-effort cleanup of a failed listen attempt before retrying or moving to the next candidate.
+          }
+        }
         lastErr = err;
         const code = (err as NodeJS.ErrnoException).code;
-        if (code === "EADDRINUSE" && retryDeadline > 0 && Date.now() < retryDeadline) {
+        // On Windows, Hyper-V/WinNAT excluded ranges and exclusive socket conflicts can report EACCES instead of EADDRINUSE.
+        const retryablePortErr = code === "EADDRINUSE" || (process.platform === "win32" && code === "EACCES");
+        if (retryablePortErr && retryDeadline > 0 && Date.now() < retryDeadline) {
           await new Promise((resolve) => setTimeout(resolve, 200));
           continue;
         }
-        if (opts.httpsPort !== undefined || code !== "EADDRINUSE") {
+        if (opts.httpsPort !== undefined || !retryablePortErr) {
           throw err;
         }
         break;
