@@ -1,0 +1,240 @@
+{
+  "version": 1,
+  "cores": {
+    "builtin_connector": {
+      "sha256": "09ac682d15f9cdc44c7ca78b70f20f260a10acc4e795760e378ed0da3bab7af7",
+      "totalInputs": 1013760,
+      "counts": {
+        "refuse-not-installed": 253440,
+        "refuse-disabled": 253440,
+        "refuse-disconnected": 253440,
+        "refuse-policy-deny": 109440,
+        "refuse-unknown-field": 2880,
+        "ask-unverified-unknown-content": 2880,
+        "refuse-read-only-unverified": 34560,
+        "ask-unverified(outbound=false)": 34560,
+        "ask-unverified(outbound=true)": 34560,
+        "ask-search-text-outbound": 480,
+        "allow-inspect-read": 960,
+        "allow": 4704,
+        "refuse-read-only": 9600,
+        "sensitive-allow": 2816,
+        "sensitive-ask(outbound=false)": 8448,
+        "sensitive-ask(outbound=true)": 4096,
+        "ask-outbound": 768,
+        "ask": 2688
+      }
+    },
+    "other_app": {
+      "sha256": "2bff2c3e4317b88a5215a6f8f7b6a11f46b04768b7fa97e2a51d402c04942912",
+      "totalInputs": 405504,
+      "counts": {
+        "refuse-search-account-selector": 16896,
+        "refuse-web-deny": 194304,
+        "refuse-other-off": 64768,
+        "refuse-other-read-only": 64768,
+        "ask-unknown-toolkit(outbound=false)": 2944,
+        "ask-unknown-toolkit(outbound=true)": 2944,
+        "refuse-other-apps-full": 5888,
+        "allow-other-chat": 160,
+        "ask-unverified-other(outbound=false)": 15680,
+        "ask-unverified-other(outbound=true)": 34848,
+        "ask-search-outbound": 1728,
+        "allow-search(inspect_read=false)": 504,
+        "allow-search(inspect_read=true)": 72
+      }
+    },
+    "host_write": {
+      "sha256": "fa7ca687c90324cf028ddb764575defdc3a5203ba0d84bad4c74636a69d8a2d5",
+      "totalInputs": 2097152,
+      "counts": {
+        "allow": 47760,
+        "ask": 80752,
+        "refuse-read-only": 1048576,
+        "refuse-sandbox-only": 851968,
+        "refuse-office-tool-only": 12288,
+        "refuse-non-empty-dir": 49152,
+        "refuse-unsafe-note": 6656
+      }
+    },
+    "card_consent": {
+      "sha256": "6aa0675834d3cd51e76909687dfd49eea258f5ed68f0e9ddedcf86ec4b23d88b",
+      "totalInputs": 806400,
+      "counts": {
+        "allow-remember": 39632,
+        "allow-one-time": 8928,
+        "reject": 757840
+      }
+    },
+    "browser_open": {
+      "sha256": "9d35f2fe8fd5485045714a1f53ad8611e02a24ccdc785885c51b0c22152c82be",
+      "totalInputs": 12288,
+      "counts": {
+        "refuse-invalid-url": 4096,
+        "refuse-web-rule-denied": 4096,
+        "allow-links": 512,
+        "allow-session": 48,
+        "allow-site-root": 884,
+        "allow-plain": 1308,
+        "ask-open-site": 900,
+        "ask-open-site(session=actions)": 228,
+        "ask-open-site(session=resources)": 12,
+        "ask-open-site(session=actions+resources)": 204
+      }
+    },
+    "browser_click": {
+      "sha256": "eb8b5807b34e4f1efc78e199b36494c0f605d0a0b3f06db08f6c83c5ea21a6cb",
+      "totalInputs": 114688,
+      "counts": {
+        "refuse-invalid-ref": 16384,
+        "refuse-missing-ref": 16384,
+        "refuse-disabled": 16384,
+        "refuse-file-input": 16384,
+        "refuse-download-disabled": 16384,
+        "refuse-password-field": 16384,
+        "allow-session": 20,
+        "allow-site-actions": 10,
+        "allow-plain": 506,
+        "ask-site-actions(session=actions)": 8,
+        "ask-one-time-committing": 15840
+      }
+    },
+    "browser_type": {
+      "sha256": "80f6e0483f1773b5c0327b0650c9ab5d9fac7b8d5feae50837ea8db1dc3b7e4f",
+      "totalInputs": 1179648,
+      "counts": {
+        "refuse-invalid-ref": 131072,
+        "refuse-missing-ref": 131072,
+        "refuse-password-field": 131072,
+        "refuse-file-input": 131072,
+        "refuse-readonly-or-disabled": 131072,
+        "refuse-empty-text": 131072,
+        "refuse-text-too-long": 131072,
+        "refuse-invalid-url": 131072,
+        "allow-session": 128,
+        "allow-site-actions": 64,
+        "allow-typing": 1044,
+        "allow-plain": 1763,
+        "ask-site-typing": 768,
+        "ask-site-typing(session=actions)": 9,
+        "ask-site-actions(session=actions)": 32,
+        "ask-one-time-committing": 127264
+      }
+    },
+    "browser_press": {
+      "sha256": "13cce6ffbe18166bccb88b6bc287213db72b6fd95945a0b085f948ab1cf2af38",
+      "totalInputs": 2048,
+      "counts": {
+        "refuse-empty-key": 512,
+        "refuse-invalid-key": 512,
+        "refuse-blocked-key": 512,
+        "allow-session": 3,
+        "allow-plain": 128,
+        "ask-one-time-key": 378,
+        "ask-one-time-key(session=actions)": 3
+      }
+    },
+    "browser_pointer": {
+      "sha256": "fdcb9a77ae626e46ab8ab0e46f5ca09458f9364a409580e708b1056d0d1a5ac6",
+      "totalInputs": 4352,
+      "counts": {
+        "refuse-invalid-pointer-action": 256,
+        "refuse-no-session": 2048,
+        "refuse-invalid-url": 128,
+        "refuse-origin-not-approved": 960,
+        "refuse-invalid-steps": 64,
+        "refuse-click-uses-ref": 64,
+        "refuse-drag-both-ref-and-coords": 64,
+        "refuse-invalid-drag-refs": 64,
+        "refuse-missing-ref": 64,
+        "refuse-disabled": 64,
+        "refuse-password-field": 64,
+        "refuse-file-input": 64,
+        "refuse-download-disabled": 64,
+        "refuse-cross-origin-form": 64,
+        "refuse-cross-origin-link": 64,
+        "refuse-destructive-drag": 64,
+        "refuse-coords-out-of-bounds": 64,
+        "allow-session": 4,
+        "allow-site-actions": 2,
+        "ask-site-actions(session=actions)": 2,
+        "ask-one-time-committing": 120
+      }
+    },
+    "desktop_fixed": {
+      "sha256": "a4565a9d0cf57e8150593a67b2a108da7310faf988e962a4e4b1092d0e4e80f5",
+      "totalInputs": 3,
+      "counts": {
+        "allow": 2,
+        "confirm-commit-key": 1
+      }
+    },
+    "desktop_ref_activation": {
+      "sha256": "98ffeb0a5997295f789743ff1eb70d185a8aabd0f8fee80b2d0d6404460a0257",
+      "totalInputs": 24,
+      "counts": {
+        "allow": 3,
+        "refuse-blocked-menu": 12,
+        "confirm-send-label": 4,
+        "confirm-delete-label": 4,
+        "confirm-unlabeled": 1
+      }
+    },
+    "desktop_coordinate_click": {
+      "sha256": "8462ee48c3a749fa68e1cf934bc56829de365a618ff9476ace96988c521b52cf",
+      "totalInputs": 576,
+      "counts": {
+        "allow": 6,
+        "refuse-blocked-menu": 24,
+        "refuse-secure-field": 48,
+        "confirm-uninspected": 288,
+        "confirm-inspection-failed": 192,
+        "confirm-send-label": 8,
+        "confirm-delete-label": 8,
+        "confirm-unlabeled": 2
+      }
+    },
+    "desktop_drag_to_ref": {
+      "sha256": "0a79b0872fde20ae45c8534fc1b4252a908838e5acd49ec420202348650448e6",
+      "totalInputs": 3,
+      "counts": {
+        "allow": 1,
+        "confirm-send-label": 1,
+        "confirm-delete-label": 1
+      }
+    },
+    "desktop_return_or_newline": {
+      "sha256": "29d0fbf386a6d69ceb6444d4a0fca1193ca411d562e62fd33fdc95cf56e73f2f",
+      "totalInputs": 2304,
+      "counts": {
+        "allow": 294,
+        "refuse-blocked-menu": 288,
+        "refuse-secure-field": 576,
+        "confirm-key-send-focused": 48,
+        "confirm-key-delete-focused": 48,
+        "confirm-key-send-default-button": 16,
+        "confirm-key-delete-default-button": 16,
+        "confirm-key-send-messaging-app": 294,
+        "confirm-key-send-commit-web": 147,
+        "confirm-newline-send-focused": 48,
+        "confirm-newline-delete-focused": 48,
+        "confirm-newline-send-default-button": 16,
+        "confirm-newline-delete-default-button": 16,
+        "confirm-newline-send-messaging-app": 294,
+        "confirm-newline-send-commit-web": 147,
+        "confirm-unlabeled": 8
+      }
+    },
+    "desktop_press_space": {
+      "sha256": "36d78a87fcad8bdd96386d4c3340f353dff18946be14348cfbffb568becfe3d8",
+      "totalInputs": 48,
+      "counts": {
+        "allow": 31,
+        "refuse-blocked-menu": 12,
+        "confirm-send-focused": 2,
+        "confirm-delete-focused": 2,
+        "confirm-unlabeled": 1
+      }
+    }
+  }
+}

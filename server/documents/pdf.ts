@@ -6,11 +6,30 @@ import { runDocumentWorker } from "./client.ts";
 export const MAX_PDF_EXTRACT_BYTES = 20 * 1024 * 1024;
 const MAX_OUTPUT_FRAME_BYTES = 2 * 1024 * 1024;
 const MAX_OCR_JPEG_BYTES = 4 * 1024 * 1024;
+const MAX_PDF_PREVIEW_PNG_BYTES = 3 * 1024 * 1024;
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const EXTRACT_TIMEOUT_MS = 25_000;
 
 let active = 0;
 
 export type PdfExtractErrorCode = "password-protected" | "invalid-pdf" | "too-large" | "extract-failed";
+type PdfPreviewErrorCode = "password-protected" | "invalid-pdf" | "too-large" | "page-out-of-range" | "render-failed";
+
+type PdfPreviewResult =
+  | {
+      ok: true;
+      page: number;
+      pageCount: number;
+      width: number;
+      height: number;
+      png: Buffer;
+    }
+  | {
+      ok: false;
+      code: PdfPreviewErrorCode;
+      error: string;
+      pageCount?: number;
+    };
 
 export type PdfExtractionResult =
   | {
@@ -154,6 +173,103 @@ export async function extractPdfText(
       ok: false,
       code: "extract-failed",
       error: err instanceof Error ? err.message : "Could not extract text from this PDF file.",
+    };
+  } finally {
+    active--;
+  }
+}
+
+/** Renders one PDF page to a passive PNG image inside the offline OS-confined document-worker. */
+export async function renderPdfPreview(
+  bytes: Buffer,
+  page = 1,
+  signal?: AbortSignal,
+): Promise<PdfPreviewResult> {
+  signal?.throwIfAborted();
+  if (bytes.length === 0) {
+    return { ok: false, code: "invalid-pdf", error: "The PDF file is empty." };
+  }
+  if (bytes.length > MAX_PDF_EXTRACT_BYTES) {
+    return { ok: false, code: "too-large", error: "This PDF exceeds the 20 MB preview limit." };
+  }
+  if (!hasPdfMagic(bytes)) {
+    return { ok: false, code: "invalid-pdf", error: "This file does not appear to be a valid PDF document." };
+  }
+  if (!Number.isSafeInteger(page) || page < 1) {
+    return { ok: false, code: "page-out-of-range", error: "Choose a page in the PDF." };
+  }
+  if (active >= 4) {
+    return { ok: false, code: "render-failed", error: "Too many PDF files are being rendered at once. Try again in a moment." };
+  }
+
+  active++;
+  try {
+    return await runDocumentWorker<PdfPreviewResult>({
+      payload: { op: "render-pdf-preview", base64: bytes.toString("base64"), page },
+      timeoutMs: EXTRACT_TIMEOUT_MS,
+      maxOutputBytes: Math.ceil(MAX_PDF_PREVIEW_PNG_BYTES / 3) * 4 + 4096,
+      signal,
+      messages: {
+        cancelled: "PDF preview cancelled.",
+        timedOut: "Rendering this PDF timed out.",
+        overflow: "The PDF preview image is too large.",
+        invalidData: "The PDF preview worker returned invalid data.",
+        startFailed: "The PDF preview worker could not start.",
+        stoppedEarly: "The PDF preview worker stopped early.",
+      },
+      parseResponse: (msg) => {
+        const raw = msg as {
+          ok?: unknown;
+          code?: unknown;
+          error?: unknown;
+          result?: Record<string, unknown>;
+        };
+        if (raw.ok === true && raw.result && typeof raw.result === "object") {
+          const r = raw.result;
+          if (
+            r.ok === true &&
+            typeof r.base64 === "string" &&
+            typeof r.page === "number" && Number.isSafeInteger(r.page) && r.page >= 1 &&
+            typeof r.pageCount === "number" && Number.isSafeInteger(r.pageCount) && r.pageCount >= 1 &&
+            typeof r.width === "number" && Number.isSafeInteger(r.width) && r.width >= 1 &&
+            typeof r.height === "number" && Number.isSafeInteger(r.height) && r.height >= 1
+          ) {
+            const png = Buffer.from(r.base64, "base64");
+            if (png.length > 0 && png.length <= MAX_PDF_PREVIEW_PNG_BYTES && png.subarray(0, 8).equals(PNG_MAGIC)) {
+              return {
+                ok: true,
+                value: { ok: true, page: r.page, pageCount: r.pageCount, width: r.width, height: r.height, png },
+              };
+            }
+            return { ok: false, error: "The PDF preview worker returned invalid data." };
+          }
+          if (r.ok === false) {
+            const allowedCodes = new Set<PdfPreviewErrorCode>(["password-protected", "invalid-pdf", "too-large", "page-out-of-range", "render-failed"]);
+            const code = typeof r.code === "string" && allowedCodes.has(r.code as PdfPreviewErrorCode)
+              ? (r.code as PdfPreviewErrorCode)
+              : "render-failed";
+            const error = typeof r.error === "string" && r.error.trim() ? r.error : "Could not render this PDF page.";
+            const pageCount = typeof r.pageCount === "number" && Number.isSafeInteger(r.pageCount) && r.pageCount >= 0
+              ? r.pageCount
+              : undefined;
+            return { ok: true, value: { ok: false, code, error, ...(pageCount !== undefined ? { pageCount } : {}) } };
+          }
+          return { ok: false, error: "The PDF preview worker returned invalid data." };
+        }
+        const allowedCodes = new Set<PdfPreviewErrorCode>(["password-protected", "invalid-pdf", "too-large", "page-out-of-range", "render-failed"]);
+        const code = typeof raw.code === "string" && allowedCodes.has(raw.code as PdfPreviewErrorCode)
+          ? (raw.code as PdfPreviewErrorCode)
+          : "render-failed";
+        const error = typeof raw.error === "string" && raw.error.trim() ? raw.error : "Could not render this PDF page.";
+        return { ok: true, value: { ok: false, code, error } };
+      },
+    });
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    return {
+      ok: false,
+      code: "render-failed",
+      error: err instanceof Error ? err.message : "Could not render this PDF page.",
     };
   } finally {
     active--;

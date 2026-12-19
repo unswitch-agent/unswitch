@@ -3,7 +3,7 @@
 // with zero writable filesystem locations.
 
 import { attachJsonLineReader, encodeJsonLine } from "../workers/framing.mjs";
-import { extractPdfTextFromBytes, MAX_PDF_EXTRACT_BYTES, renderPdfPage } from "./pdf-extract.mjs";
+import { extractPdfTextFromBytes, MAX_PDF_EXTRACT_BYTES, renderPdfPage, renderPdfPreviewFromBytes } from "./pdf-extract.mjs";
 import { renderOffice } from "./renderer.mjs";
 
 // Keep stdout exclusively for framed JSON replies; route any library console output to stderr.
@@ -42,6 +42,16 @@ attachJsonLineReader(
           if (typeof msg.base64 !== "string" || msg.base64.length > MAX_PDF_BASE64_CHARS) throw new Error("File too large.");
           const { processPdfForm } = await import("./pdf-form.mjs");
           reply(await processPdfForm(Buffer.from(msg.base64, "base64"), msg));
+          return;
+        }
+        if (msg.op === "render-pdf-preview") {
+          if (typeof msg.base64 !== "string" || msg.base64.length > MAX_PDF_BASE64_CHARS) {
+            reply({ ok: false, code: "too-large", error: "This PDF exceeds the 20 MB preview limit." });
+            return;
+          }
+          const page = Number.isSafeInteger(msg.page) ? msg.page : 1;
+          const result = await renderPdfPreviewFromBytes(Buffer.from(msg.base64, "base64"), page);
+          reply({ ok: true, result });
           return;
         }
         if (msg.op === "extract-pdf") {

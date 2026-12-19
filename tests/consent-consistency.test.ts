@@ -10,7 +10,6 @@ import {
   DISCLOSURE_TRUST_OWNERS,
   ONE_TIME_ONLY_REASONS,
   LOOKUP_DISCLOSURE_PLUGINS,
-  resolveCardConsent,
   PLUGIN_READ_POLICIES,
   REMEMBER_OFFER_UI,
   deriveRememberOffer,
@@ -20,6 +19,7 @@ import {
   type ReadPolicyPlugin,
   type ReusableConsentKind,
 } from "../shared/consent-registry.ts";
+import { resolveCardConsent } from "../server/security/card-consent.ts";
 import { APP_IDS } from "../shared/types/policy-primitives.ts";
 import { setOtherApp } from "../server/connectors/access.ts";
 import type { ApprovalPart, Chat, Connection, CustomMcpServer } from "../shared/types.ts";

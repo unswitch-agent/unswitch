@@ -31,6 +31,7 @@ export interface QualityRatchet {
   brokerToEngineImports: number;
   leafUseEffects: number;
   filesOver800Lines: number;
+  allowOutcomeLiterals: number;
 }
 
 export interface InvariantViolation {
@@ -436,6 +437,7 @@ export function runStaticInvariants(options: StaticInvariantOptions = {}): Stati
         brokerToEngineImports: 0,
         leafUseEffects: 0,
         filesOver800Lines: 0,
+        allowOutcomeLiterals: 0,
       };
   const ratchet: QualityRatchet = options.ratchetOverride ? { ...baseRatchet, ...options.ratchetOverride } : baseRatchet;
 
@@ -456,6 +458,7 @@ export function runStaticInvariants(options: StaticInvariantOptions = {}): Stati
     brokerToEngineImports: 0,
     leafUseEffects: 0,
     filesOver800Lines: 0,
+    allowOutcomeLiterals: 0,
   };
 
   // 1 & 6: Line counts, comments, import graph, layer boundaries, and Tarjan SCCs across all prod files (.ts/.tsx/.mjs/.mts).
@@ -867,6 +870,19 @@ export function runStaticInvariants(options: StaticInvariantOptions = {}): Stati
                 });
               }
             }
+            if (
+              ts.isPropertyAssignment(node) &&
+              ((ts.isIdentifier(node.name) && node.name.text === "outcome") ||
+                (ts.isStringLiteral(node.name) && node.name.text === "outcome"))
+            ) {
+              let init: ts.Expression = node.initializer;
+              while (ts.isParenthesizedExpression(init) || ts.isAsExpression(init) || ts.isSatisfiesExpression(init)) {
+                init = init.expression;
+              }
+              if (ts.isStringLiteral(init) && init.text === "allow") {
+                metrics.allowOutcomeLiterals++;
+              }
+            }
             if (ts.isCatchClause(node) && node.block.statements.length === 0) {
               const slice = text.slice(node.block.getStart(), node.block.getEnd());
               if (!/\/\/|\/\*/.test(slice)) {
@@ -974,6 +990,9 @@ export function runStaticInvariants(options: StaticInvariantOptions = {}): Stati
       metrics.emptyCatches++;
       violations.push({ rule: "ratchet-checks", file: relPath, line, message: "Empty catch {} block without explanatory comment." });
     }
+    for (const _m of code.matchAll(/(?:^|[,{\s])(?:outcome|["']outcome["'])\s*:\s*["']allow["']/g)) {
+      metrics.allowOutcomeLiterals++;
+    }
 
     importGraph.set(relPath, [...deps]);
   }
@@ -1000,6 +1019,9 @@ export function runStaticInvariants(options: StaticInvariantOptions = {}): Stati
   }
   if (metrics.filesOver800Lines > ratchet.filesOver800Lines) {
     violations.push({ rule: "ratchet-checks", file: "scripts/quality-ratchet.json", message: `Files >800 lines count ${metrics.filesOver800Lines} exceeds ratchet ceiling ${ratchet.filesOver800Lines}.` });
+  }
+  if (metrics.allowOutcomeLiterals > ratchet.allowOutcomeLiterals) {
+    violations.push({ rule: "ratchet-checks", file: "scripts/quality-ratchet.json", message: `Runtime outcome: "allow" literal count ${metrics.allowOutcomeLiterals} exceeds ratchet ceiling ${ratchet.allowOutcomeLiterals}.` });
   }
 
   // 7b: Verify every registered consent/disclosure settingsOwnerFile exists in the repository.
@@ -1100,6 +1122,6 @@ if (isMainModule()) {
     process.exit(1);
   }
   console.log(
-    `Static invariants passed (${report.reachableFiles} reachable files, SCCs=${report.metrics.circularDependencySccs}, asUnknownAs=${report.metrics.asUnknownAs}, leafUseEffects=${report.metrics.leafUseEffects}, filesOver800=${report.metrics.filesOver800Lines}).`,
+    `Static invariants passed (${report.reachableFiles} reachable files, SCCs=${report.metrics.circularDependencySccs}, asUnknownAs=${report.metrics.asUnknownAs}, leafUseEffects=${report.metrics.leafUseEffects}, filesOver800=${report.metrics.filesOver800Lines}, allowOutcomes=${report.metrics.allowOutcomeLiterals}).`,
   );
 }

@@ -29,8 +29,8 @@ export function evaluateWebRules(
     hostname: url.hostname,
     pathname: url.pathname,
     method,
-    rules,
-    services,
+    rules: rules.map(({ target, scope, access, decision }) => ({ target, scope, access, decision })),
+    services: services.map(({ app, target, name }) => ({ app, target, name })),
     removed,
   });
 }

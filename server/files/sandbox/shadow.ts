@@ -134,6 +134,8 @@ export function workerCompanionFiles(workerReal: string): string[] {
     path.join(dir, "target.mjs"),
     path.resolve(dir, "../workers/framing.mjs"),
     path.resolve(dir, "../security/policy-kernel.mjs"),
+    path.resolve(dir, "../security/policy-kernel.generated.mjs"),
+    path.resolve(dir, "../security/policy-kernel.sha256"),
     path.resolve(dir, "../security/policy-kernel.wasm"),
   ];
 }

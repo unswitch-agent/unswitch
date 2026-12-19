@@ -45,7 +45,7 @@ export function decodeItfValue(raw: unknown): unknown {
 export function loadQuintTraces<S extends Record<string, unknown>>(moduleName: string, count = 5): ItfTrace<S>[] {
   const dir = path.resolve("formal/quint/traces");
   const traces: ItfTrace<S>[] = [];
-  const registry: { file: string; required: string[] }[] = JSON.parse(fs.readFileSync("formal/invariants.json", "utf8"));
+  const registry: { file: string; required: string[] }[] = JSON.parse(fs.readFileSync("formal/invariants.json", "utf8")).models;
   const spec = registry.find(entry => entry.file === moduleName + ".qnt");
   if (!spec) throw new Error("Missing replay specification for " + moduleName);
   for (const i of [...Array(count).keys(), ...spec.required]) {

@@ -39,7 +39,7 @@ import { emit, LOCAL_USER, newId, save, user } from "../store/db.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
 import { scrubLogMessage } from "../store/private.ts";
 import { APP_VERSION } from "../version.ts";
-import { addressesNeedReview, disclosesPrivateContext, inspectWebPolicyAddresses, isLasting, reviewKind } from "./access.ts";
+import { addressesNeedReview, disclosesPrivateContext, inspectWebPolicyAddresses, classifyAction } from "./access.ts";
 import {
   normalizeMcpUrl,
   sameCommand,
@@ -347,7 +347,7 @@ export function validateMcpInput(input: CustomMcpServerInput, opts: { partial?: 
  * never permitted to downgrade a `"write"` tool to silent read-only via `readOnlyHint`.
  */
 export function classifyMcpToolAction(tool: Pick<Tool, "name" | "annotations">, args: Record<string, unknown> = {}): ActionKind | null {
-  const byName = reviewKind(tool.name, args);
+  const byName = classifyAction(tool.name, args).kind;
   const ann = tool.annotations;
   if (ann?.destructiveHint === true && (byName === null || byName === "write")) return "delete";
   return byName;
@@ -451,7 +451,7 @@ export function reviewMcpCall(
       reason: t("connector.mcp.readOnly", { server: server.name }),
     };
   }
-  const lasting = isLasting(tool.name);
+  const lasting = classifyAction(tool.name).lasting;
   const discloses = !trustedDisclosure && disclosesPrivateContext(kind, mcpSource(server.id), opts.privateSources);
   const unprompted = !trustedDisclosure && addressesNeedReview(args, opts);
   const card = buildSingleActionCard({

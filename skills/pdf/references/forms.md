@@ -27,4 +27,4 @@ Keep the original pages. Use the built-in tools to return a filled copy in chat.
 
 Inspect the returned `file_id` with `inspect_pdf_form` to verify answers and preview placed text. Check for clipping or overlap. If a correction is needed, retry from the original. Use `files_save_artifact` with the verified copy and a new path only when the user requested a shared-folder destination.
 
-Filling appends changes and can retain previous values in the file. Never use it for redaction. If the PDF is signed, encrypted, uses XFA, or contains active content, explain the limitation and request an unsigned, unlocked standard PDF.
+Hybrid AcroForm + XFA PDFs with standard fields (such as official IRS forms) are saved as a clean, passive standard PDF copy without XFA. Incremental fills append changes and can retain previous values in the file; never use them for redaction. If the PDF is signed, encrypted, uses dynamic XFA without standard fields, or contains unsupported active scripts, `inspect_pdf_form` reports `fillError`—explain the limitation and request an unsigned, unlocked standard PDF.

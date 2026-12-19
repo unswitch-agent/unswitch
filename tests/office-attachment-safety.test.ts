@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
+import { deflateSync } from "node:zlib";
 import JSZip from "jszip";
 import { renderOffice } from "../server/documents/renderer.mjs";
-import { passiveOfficeAttachment, safeNoteContent } from "../server/files/binary-inspectors.mjs";
+import { passiveOfficeAttachment, passivePdfCopy, safeNoteContent } from "../server/files/binary-inspectors.mjs";
 
 const renderWorkbook = () => renderOffice({
   kind: "spreadsheet", title: "Invoice", columns: ["Item", "Total"], rows: [["=literal", "42"]],
@@ -76,4 +77,69 @@ it("refuses formulas, links and macros while preserving the separate Notes polic
     '<Relationship Id="extra" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" TargetMode="External" Target="https://files.example/"/></Relationships>');
   assert.equal(passiveOfficeAttachment(external, "docx"), false);
   assert.equal(safeNoteContent("docx", external), true);
+});
+
+function makePdfStreams(entries: Array<{ dict: string; body: Buffer }>): Buffer {
+  const parts: Buffer[] = [Buffer.from("%PDF-1.7\n", "latin1")];
+  for (let idx = 0; idx < entries.length; idx++) {
+    const { dict, body } = entries[idx]!;
+    parts.push(Buffer.from(`${idx + 1} 0 obj\n<< ${dict} /Length ${body.length} >>\nstream\n`, "latin1"));
+    parts.push(body);
+    parts.push(Buffer.from("\nendstream\nendobj\n", "latin1"));
+  }
+  parts.push(Buffer.from("%%EOF\n", "latin1"));
+  return Buffer.concat(parts);
+}
+
+it("scans multi-stream PDFs with ObjStm safely across prior binary bytes, XRef streams, and larger passive streams", () => {
+  const objStmBody = deflateSync(Buffer.from("1 0 << /Type /Catalog >>", "latin1"));
+  const textWithParen = deflateSync(Buffer.from("BT (unbalanced", "latin1"));
+  // 1. Prior compressed stream containing raw unbalanced `(` byte must not swallow the next stream's dictionary.
+  const binaryParenRaw = Buffer.concat([objStmBody, Buffer.from("(", "latin1")]);
+  const parenPdf = makePdfStreams([
+    { dict: "/Filter /FlateDecode", body: binaryParenRaw },
+    { dict: "/Filter /FlateDecode", body: textWithParen },
+    { dict: "/Type /ObjStm /N 1 /First 4 /Filter /FlateDecode", body: objStmBody },
+  ]);
+  assert.equal(safeNoteContent("pdf", parenPdf), true);
+  assert.equal(passivePdfCopy(parenPdf, false), true);
+
+  // 2. Standard PDF 1.5+ /Type /XRef stream with /DecodeParms predictor alongside /ObjStm passes.
+  const xrefBody = deflateSync(Buffer.from([0, 0, 0, 0, 1, 0, 10, 0]));
+  const xrefPdf = makePdfStreams([
+    { dict: "/Type /ObjStm /N 1 /First 4 /Filter /FlateDecode", body: objStmBody },
+    { dict: "/Type /XRef /W [1 2 1] /Size 10 /Filter /FlateDecode /DecodeParms << /Columns 4 /Predictor 12 >>", body: xrefBody },
+  ]);
+  assert.equal(safeNoteContent("pdf", xrefPdf), true);
+  assert.equal(passivePdfCopy(xrefPdf, false), true);
+
+  // 3. /ObjStm + 200 small passive FlateDecode streams passes.
+  const smallStream = deflateSync(Buffer.from("q Q", "latin1"));
+  const manyStreams = makePdfStreams([
+    { dict: "/Type /ObjStm /N 1 /First 4 /Filter /FlateDecode", body: objStmBody },
+    ...Array.from({ length: 200 }, () => ({ dict: "/Filter /FlateDecode", body: smallStream })),
+  ]);
+  assert.equal(safeNoteContent("pdf", manyStreams), true);
+
+  // 4. /ObjStm + non-ObjStm FlateDecode stream > 512 KiB compressed / > 256 KiB inflated passes.
+  // Use pseudo-random incompressible bytes to exceed 512 KiB compressed size deterministically.
+  const bigRaw = Buffer.alloc(600 * 1024);
+  let seed = 0x12345678;
+  for (let i = 0; i < bigRaw.length; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    bigRaw[i] = (seed >>> 24) & 0xff;
+  }
+  const bigCompressed = deflateSync(bigRaw);
+  assert.ok(bigCompressed.length > 512 * 1024);
+  const bigFontPdf = makePdfStreams([
+    { dict: "/Type /ObjStm /N 1 /First 4 /Filter /FlateDecode", body: objStmBody },
+    { dict: "/Filter /FlateDecode", body: bigCompressed },
+  ]);
+  assert.equal(safeNoteContent("pdf", bigFontPdf), true);
+
+  // 5. Spoofed /Type /ObjStm masquerading as /Type /XRef with /DecodeParms still fails closed.
+  const spoofed = makePdfStreams([
+    { dict: "/Type /ObjStm /Type /XRef /W [1 2 1] /Size 10 /Filter /FlateDecode /DecodeParms << /Predictor 12 >>", body: objStmBody },
+  ]);
+  assert.equal(safeNoteContent("pdf", spoofed), false);
 });

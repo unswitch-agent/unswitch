@@ -8,6 +8,14 @@ description = "Unswitch policy decisions for network access, permission commits 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+cli = []
+
+[[bin]]
+name = "decision-tables"
+path = "src/bin/decision_tables.rs"
+required-features = ["cli"]
+
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
 unicode-normalization = "0.1"

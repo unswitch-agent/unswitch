@@ -306,15 +306,15 @@ it("requires a verified operation before any hosted connector can use read-only 
 });
 
 it("distinguishes calendar invites from private event edits and reads of objects named for changes", async () => {
-  const { reviewKind, trustForSlug } = await import("../server/connectors/access.ts");
+  const { classifyAction, trustForSlug } = await import("../server/connectors/access.ts");
   for (const slug of ["GOOGLECALENDAR_CREATE_EVENT", "GOOGLECALENDAR_PATCH_EVENT"]) {
-    assert.equal(reviewKind(slug, { summary: "Discuss invitees and guests" }, trustForSlug(slug)), slug.endsWith("PATCH_EVENT") ? "invite" : "write");
+    assert.equal(classifyAction(slug, { summary: "Discuss invitees and guests" }, trustForSlug(slug)).kind, slug.endsWith("PATCH_EVENT") ? "invite" : "write");
     for (const args of [{ attendees: [{ email: "guest@example.test" }] }, { body: { sendUpdates: "all" } }]) {
-      assert.equal(reviewKind(slug, args, trustForSlug(slug)), "invite");
+      assert.equal(classifyAction(slug, args, trustForSlug(slug)).kind, "invite");
     }
   }
   for (const slug of ["GMAIL_GET_DRAFT", "GMAIL_LIST_DRAFTS", "GMAIL_LIST_SEND_AS", "GMAIL_LIST_FILTERS"]) {
-    assert.equal(reviewKind(slug, {}, trustForSlug(slug)), null);
+    assert.equal(classifyAction(slug, {}, trustForSlug(slug)).kind, null);
   }
 });
 

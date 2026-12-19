@@ -3,12 +3,12 @@
 
 import { DIRECT_APP_IDS, type DirectAppId, type DirectConnectInput } from "../../../shared/types.ts";
 import { registerToolProvider, type ToolSpec } from "../../core/tools.ts";
-import { clearCalDavCaches, isPlainEmail, readyCalDavCalendarTools, readyICloudCalendarTools, verifyCalDavCalendarAccount, verifyICloudCalendarAccount } from "./caldav.ts";
-import { clearMacCalendarCaches, readyMacCalendarTools } from "./mac-calendar.ts";
+import { buildCalDavCalendarTools, buildICloudCalendarTools, clearCalDavCaches, isPlainEmail, readyCalDavCalendarTools, readyICloudCalendarTools, verifyCalDavCalendarAccount, verifyICloudCalendarAccount } from "./caldav.ts";
+import { buildMacCalendarTools, clearMacCalendarCaches, readyMacCalendarTools } from "./mac-calendar.ts";
 import { serverSettings } from "./server-settings.ts";
 import { calendarServiceForSetup } from "./caldav-discovery.ts";
-import { probeICloudDrive, readyICloudDriveTools } from "./icloud-drive.ts";
-import { isDirectMailApp, readyDirectMailAppTools, validateLoopbackHost, validatePort, verifyDirectMailAccount } from "./mail.ts";
+import { buildICloudDriveTools, probeICloudDrive, readyICloudDriveTools } from "./icloud-drive.ts";
+import { buildDirectMailTools, isDirectMailApp, readyDirectMailAppTools, validateLoopbackHost, validatePort, verifyDirectMailAccount } from "./mail.ts";
 import {
   clearAllDirectSecretsAsync,
   type DirectAccountSecret,
@@ -119,16 +119,36 @@ const DIRECT_TOOL_PROVIDERS = {
   "icloud-drive": (userId) => readyICloudDriveTools(userId),
 } as const satisfies Record<DirectAppId, (userId: string) => ToolSpec[]>;
 
+const DIRECT_STATIC_BUILDERS = {
+  "imap-mail": () => buildDirectMailTools("imap-mail"),
+  "mac-calendar": () => buildMacCalendarTools(),
+  "caldav-calendar": () => buildCalDavCalendarTools(),
+  "icloud-mail": () => buildDirectMailTools("icloud-mail"),
+  "proton-mail": () => buildDirectMailTools("proton-mail"),
+  "yahoo-mail": () => buildDirectMailTools("yahoo-mail"),
+  "icloud-calendar": () => buildICloudCalendarTools(),
+  "icloud-drive": () => buildICloudDriveTools(),
+} as const satisfies Record<DirectAppId, () => ToolSpec[]>;
+
+function withDirectDefaults(spec: ToolSpec): ToolSpec {
+  return {
+    ...spec,
+    readsPrivateData: spec.readsPrivateData ?? true,
+    readsUntrustedExternal: spec.readsUntrustedExternal ?? true,
+    dismissesDesktopSession: spec.dismissesDesktopSession ?? true,
+  };
+}
+
+/** Returns all direct connector tool specifications with canonical default taint flags. */
+export function allDirectToolSpecs(): ToolSpec[] {
+  return DIRECT_APP_IDS.flatMap((app) => DIRECT_STATIC_BUILDERS[app]()).map(withDirectDefaults);
+}
+
 /** Registers all direct local connectors with the central ToolProvider registry. */
 export function registerDirectConnectors(): void {
   registerToolProvider({
     id: "direct",
     tools: ({ userId }) =>
-      DIRECT_APP_IDS.flatMap((app) => DIRECT_TOOL_PROVIDERS[app](userId)).map((spec) => ({
-        ...spec,
-        readsPrivateData: spec.readsPrivateData ?? true,
-        readsUntrustedExternal: spec.readsUntrustedExternal ?? true,
-        dismissesDesktopSession: spec.dismissesDesktopSession ?? true,
-      })),
+      DIRECT_APP_IDS.flatMap((app) => DIRECT_TOOL_PROVIDERS[app](userId)).map(withDirectDefaults),
   });
 }

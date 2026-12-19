@@ -262,8 +262,8 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
   - For a hosted account without verified routing or if temporary storage is unwanted, open the file in the original app, then attach it manually if appropriate. Direct mail can read and download attachments without Composio. Never fetch a signed link via a web tool or install a parser for these reads.
   - If a download stops with a `link-path-…` code, Unswitch rejected the temporary link before fetching the file. Open the original in the provider app. For troubleshooting, share only the error code. Keep the temporary URL private.
 - **Filling out a PDF without changing its layout**
-  - Use the original PDF in this chat or a shared folder. Follow the PDF skill's `forms.md` guide to inspect fields and printed blanks, then return a filled copy in chat. The original stays unchanged.
-  - If the PDF is signed, encrypted, contains active content, or uses XFA, ask for an unsigned, unlocked standard PDF. Never rebuild the form from extracted text.
+  - Use the original PDF in this chat or a shared folder. Follow the PDF skill's `forms.md` guide to inspect fields and printed blanks, then return a filled copy in chat. The original stays unchanged. Filled and attached PDFs can be previewed page by page in the side panel or downloaded as a copy.
+  - Hybrid AcroForm + XFA forms with standard fields (such as official IRS PDFs) are saved as clean standard PDF copies without XFA. If a PDF is signed, encrypted, dynamic XFA without standard fields, or contains unsupported active scripts, ask for an unsigned, unlocked standard PDF. Never rebuild the form from extracted text.
 - **Excel calculations appear as text**
   - Use `create_spreadsheet` with `formulas` for live calculations and `formats` for percentages or dates. See the `xlsx` skill for examples. Formula strings in `rows` stay literal. The chat preview shows the expressions and Excel calculates them on open.
   - For a requested shared folder, save the new workbook with `files_save_artifact`. **Ask me before each change** supports this. Keep the current permissions and the requested Excel format.

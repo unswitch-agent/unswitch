@@ -3,6 +3,7 @@ import { OFFICE_MIME, officeName } from "../../shared/office.ts";
 import type { ToolContext, ToolOutcome, ToolSpec } from "../core/tools.ts";
 import { runDocumentWorker } from "../documents/client.ts";
 import { hasPdfMagic, MAX_PDF_EXTRACT_BYTES } from "../documents/pdf.ts";
+import { passivePdfCopy } from "../files/binary-inspectors.mjs";
 import { wrapUntrusted } from "../security/untrusted-text.ts";
 import { chatFile, readChatFile, storeChatFile } from "../store/chat-files.ts";
 import { emit, save, user } from "../store/db.ts";
@@ -48,6 +49,16 @@ async function processForm(source: PdfSource, op: "inspect-pdf-form" | "fill-pdf
       }
       if (op === "fill-pdf-form" && typeof msg.base64 === "string") {
         const copy = Buffer.from(msg.base64, "base64");
+        if (msg.sanitized === true) {
+          if (copy.length > 0 && copy.length <= MAX_PDF_EXTRACT_BYTES &&
+              /^%PDF-(?:1\.[0-7]|2\.0)\s/.test(copy.subarray(0, 10).toString("latin1")) &&
+              /%%EOF[\t\r\n\f ]*$/.test(copy.subarray(-1024).toString("latin1")) &&
+              !copy.includes("/ByteRange") &&
+              passivePdfCopy(copy, false)) {
+            return { ok: true, value: { bytes: copy, viewerDependent: msg.viewerDependent === true } };
+          }
+          return { ok: false, error: invalidData };
+        }
         // PDF.js incremental saves must retain every byte of the original.
         if (copy.length <= MAX_PDF_EXTRACT_BYTES && copy.subarray(0, bytes.length).equals(bytes)) {
           return { ok: true, value: { bytes: copy, viewerDependent: msg.viewerDependent === true } };

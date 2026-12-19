@@ -1,5 +1,6 @@
 // Pure action policy and supervised approval card builders for Gate 1 Hosted Browser.
-// Reuses Unswitch's canonical Web Policy (`evaluateWebRules`) and desktop guardrails (`guardrails.ts`).
+// Reuses Unswitch's canonical Web Policy (`evaluateWebRules`), desktop guardrails (`guardrails.ts`),
+// and Rust policy kernel (`wasmEvaluateBrowserReview`).
 import { translator } from "../../shared/messages.ts";
 import { browserAddress } from "../../shared/browser-navigation.ts";
 import { httpTarget } from "../../shared/http-target.ts";
@@ -7,7 +8,7 @@ import { installedWebTargets } from "../../shared/web-policy.ts";
 import type { BrowserElementRef, BrowserSessionSnapshot } from "../../server/broker/browser-authority.ts";
 import { showInvisible } from "../../server/connectors/review-card.ts";
 import { resolveMailLink } from "../../server/connectors/mail-links.ts";
-import type { ApprovalRequest, Review, ToolContext } from "../../server/core/tools.ts";
+import type { Review, ToolContext } from "../../server/core/tools.ts";
 import { canRememberBrowserLink } from "../../server/disclosure/precheck.ts";
 import {
   matchConsentPhrase,
@@ -15,6 +16,14 @@ import {
   matchRiskyTypedText,
   parseKeyCombo,
 } from "../../server/desktop/guardrails.ts";
+import {
+  wasmEvaluateBrowserReview,
+  type WasmBrowserAllowGrant,
+  type WasmBrowserAskOffer,
+  type WasmBrowserRefuseCode,
+  type WasmBrowserSessionFacts,
+  type WasmBrowserSessionOfferFlags,
+} from "../../server/security/policy-kernel.mjs";
 import { assertPublicHostLiteral } from "../../server/security/ssrf.ts";
 import { evaluateWebRules } from "../../server/security/web-policy-eval.ts";
 import { browserChatTyping, browserSiteGranted } from "../../server/store/browser-sites.ts";
@@ -70,17 +79,146 @@ function approvedPage(ctx: ToolContext, snap: BrowserSessionSnapshot | undefined
     snap.approvedOrigins.includes(origin) && httpTarget(snap.currentUrl)?.origin === origin;
 }
 
-function actionGrant(ctx: ToolContext, snap: BrowserSessionSnapshot | undefined, origin: string) {
-  if (!approvedPage(ctx, snap, origin)) return;
-  if (snap?.sessionActions) return { outcome: "allow", browserSessionGranted: true } as const;
-  if (browserSiteGranted(ctx.userId, origin, "actions")) {
-    return { outcome: "allow", browserSiteActionsGranted: true } as const;
+function buildSessionFacts(
+  ctx: ToolContext,
+  snap: BrowserSessionSnapshot | undefined,
+  origin: string,
+  currentUrl: string,
+): WasmBrowserSessionFacts {
+  return {
+    scheduled: Boolean(ctx.scheduled),
+    has_snapshot: Boolean(snap),
+    snapshot_chat_matches: snap ? snap.chatId === ctx.chatId : false,
+    snapshot_is_agent_mode: snap ? snap.mode === "agent" : false,
+    snapshot_session_actions: Boolean(snap?.sessionActions),
+    origin_in_approved_origins: Boolean(origin && snap?.approvedOrigins.includes(origin)),
+    current_url_origin_matches: Boolean(origin && snap && httpTarget(snap.currentUrl)?.origin === origin),
+    current_url_exact_matches_snapshot: Boolean(snap && snap.currentUrl === currentUrl),
+    origin_in_resource_origins: Boolean(origin && snap?.resourceOrigins?.includes(origin)),
+    site_resources_granted: Boolean(origin && browserSiteGranted(ctx.userId, origin, "resources")),
+  };
+}
+
+function materializeSessionOffer(
+  snap: BrowserSessionSnapshot | undefined,
+  origin: string,
+  flags: WasmBrowserSessionOfferFlags | undefined,
+) {
+  if (!flags) return undefined;
+  return {
+    scopeId: snap?.scopeId ?? null,
+    origin,
+    revision: snap?.permissionRevision ?? 0,
+    ...(flags.actions ? { actions: true as const } : {}),
+    ...(flags.resources ? { resources: true as const } : {}),
+  };
+}
+
+function browserAllowReview(grant: WasmBrowserAllowGrant, origin: string): Review {
+  let extra: Partial<Extract<Review, { outcome: "allow" }>>;
+  switch (grant) {
+    case "plain":
+      extra = {};
+      break;
+    case "links":
+      extra = { browserLinksGranted: origin };
+      break;
+    case "session":
+      extra = { browserSessionGranted: true };
+      break;
+    case "site-root":
+      extra = { browserSiteRootGranted: true };
+      break;
+    case "site-actions":
+      extra = { browserSiteActionsGranted: true };
+      break;
+    case "typing":
+      extra = { browserTypingGranted: true };
+      break;
+    default: {
+      const exhaustive: never = grant;
+      throw new Error(`Unexpected browser allow grant: ${String(exhaustive)}`);
+    }
+  }
+  return { outcome: "allow", ...extra };
+}
+
+function browserRefuseMessage(
+  code: WasmBrowserRefuseCode,
+  messages: Partial<Record<WasmBrowserRefuseCode, string>>,
+): string {
+  switch (code) {
+    case "invalid-input":
+      return messages["invalid-input"] ?? "Invalid browser policy input.";
+    case "invalid-url":
+      return messages["invalid-url"] ?? "Provide a valid public HTTP or HTTPS address.";
+    case "web-rule-denied":
+      return messages["web-rule-denied"] ?? "Blocked by Web Policy.";
+    case "invalid-ref":
+      return messages["invalid-ref"] ?? "Provide an exact @eN element reference from browser_snapshot.";
+    case "missing-ref":
+      return "Element reference is missing or invalidated. Call browser_snapshot first.";
+    case "disabled":
+      return messages.disabled ?? "That control is disabled.";
+    case "file-input":
+      return messages["file-input"] ?? "Use browser_upload for file inputs.";
+    case "download-disabled":
+      return "File downloads are disabled in Hosted Browser.";
+    case "password-field":
+      return messages["password-field"] ?? "Password fields require manual user control. Call browser_request_takeover instead.";
+    case "readonly-or-disabled":
+      return "Target input field is read-only or disabled.";
+    case "empty-text":
+      return "Provide non-empty text to type.";
+    case "text-too-long":
+      return "Typed text exceeds the 4,000-character limit.";
+    case "empty-key":
+      return "Provide a key to press.";
+    case "invalid-key":
+      return messages["invalid-key"] ?? "Invalid key.";
+    case "blocked-key":
+      return messages["blocked-key"] ?? "Key is blocked for safety.";
+    case "invalid-pointer-action":
+      return "Provide action set to 'click' or 'drag'.";
+    case "no-session":
+      return "No active hosted browser session in this chat. Call browser_open first.";
+    case "origin-not-approved":
+      return "The current page origin is not approved.";
+    case "invalid-steps":
+      return "Provide an integer steps value between 1 and 60.";
+    case "click-uses-ref":
+      return "Use browser_click for indexed @eN controls, or provide viewport (x, y) for custom widgets.";
+    case "drag-both-ref-and-coords":
+      return "Use either fromRef/toRef or viewport coordinates, not both.";
+    case "invalid-drag-refs":
+      return "Provide exact @eN references for both fromRef and toRef.";
+    case "cross-origin-form":
+      return "Cross-origin form controls cannot be dragged.";
+    case "cross-origin-link":
+      return "Cross-origin links cannot be dragged.";
+    case "destructive-drag":
+      return messages["destructive-drag"] ?? "Sensitive control cannot be dragged.";
+    case "coords-out-of-bounds":
+      return messages["coords-out-of-bounds"] ?? "Provide integer viewport coordinates inside the snapshot bounds.";
+    default: {
+      const exhaustive: never = code;
+      throw new Error(`Unexpected browser refuse code: ${String(exhaustive)}`);
+    }
   }
 }
 
-function actionOffer(ctx: ToolContext, snap: BrowserSessionSnapshot | undefined, origin: string, eligible = true) {
-  const browserSession = eligible && approvedPage(ctx, snap, origin) ? sessionOffer(ctx, origin, snap) : undefined;
-  return browserSession
+function actionOffer(
+  ctx: ToolContext,
+  snap: BrowserSessionSnapshot | undefined,
+  origin: string,
+  eligible = true,
+  verdictOffer?: { offer: WasmBrowserAskOffer; session_offer?: WasmBrowserSessionOfferFlags },
+) {
+  const browserSession = verdictOffer
+    ? materializeSessionOffer(snap, origin, verdictOffer.session_offer)
+    : (eligible && approvedPage(ctx, snap, origin) ? sessionOffer(ctx, origin, snap) : undefined);
+  const siteActions = verdictOffer ? verdictOffer.offer === "site-actions" : Boolean(browserSession);
+  return siteActions
     ? { browserSession, browserSite: { origin, permission: "actions" as const } }
     : { browserSession, noAlways: true as const, oneTimeReason: "browser-committing-action" as const };
 }
@@ -91,57 +229,78 @@ export function reviewBrowserOpen(
   activeSnapshot: BrowserSessionSnapshot | undefined,
 ): Review {
   const checked = validateBrowserOpenUrl(args.url, ctx);
-  if (!checked.ok) return { outcome: "refuse", reason: checked.reason };
-  const url = checked.url;
   const { settings, connections } = user(ctx.userId);
-  const policy = evaluateWebRules(
-    url.href,
-    "GET",
-    settings.webRules ?? [],
-    installedWebTargets(connections),
-    settings.removedConnectorWebRules ?? [],
-  );
-  if (policy.decision === "deny") {
-    return { outcome: "refuse", reason: policy.reason };
-  }
-  if (browserSiteGranted(ctx.userId, url.origin, "links") && browserLinkSite(url, ctx)) {
-    return { outcome: "allow", browserLinksGranted: url.origin };
-  }
-  if (allowedForSession(ctx, activeSnapshot, url.origin)) return { outcome: "allow", browserSessionGranted: true };
-  if (browserSiteGranted(ctx.userId, url.origin, "access")) {
-    // A bare site visit sends only the origin the user explicitly saved. Paths
-    // and queries can carry private data and still need disclosure review.
-    return url.href === url.origin + "/" ? { outcome: "allow", browserSiteRootGranted: true } : { outcome: "allow" };
-  }
-  if (activeSnapshot?.approvedOrigins.includes(url.origin)) return { outcome: "allow" };
-  const t = translator(settings.locale);
-  const request: ApprovalRequest = {
-    kind: "send",
-    app: "browser",
-    browserSite: { origin: url.origin, permission: "access" },
-    browserSession: sessionOffer(ctx, url.origin, activeSnapshot, true),
-    title: t("plugin.browser.open", { host: url.hostname }),
-    fields: [
-      { label: "URL", value: showInvisible(url.href), source: "server" },
-      { label: t("plugin.browser.origin"), value: url.origin, source: "server" },
-      {
-        label: t("plugin.browser.session"),
-        value: t("plugin.browser.cookies"),
-        source: "server",
-      },
-      ...(ctx.privateDataRead
-        ? [
+  const url = checked.ok ? checked.url : undefined;
+  const policy = url
+    ? evaluateWebRules(
+        url.href,
+        "GET",
+        settings.webRules ?? [],
+        installedWebTargets(connections),
+        settings.removedConnectorWebRules ?? [],
+      )
+    : undefined;
+  const origin = url?.origin ?? "";
+  const verdict = wasmEvaluateBrowserReview({
+    op: "open",
+    url_valid: checked.ok,
+    web_rule_denied: policy?.decision === "deny",
+    site_links_granted: Boolean(url && browserSiteGranted(ctx.userId, origin, "links")),
+    can_remember_link: Boolean(url && canRememberBrowserLink(url)),
+    site_access_granted: Boolean(url && browserSiteGranted(ctx.userId, origin, "access")),
+    is_origin_root: Boolean(url && url.href === url.origin + "/"),
+    session: buildSessionFacts(ctx, activeSnapshot, origin, activeSnapshot?.currentUrl ?? ""),
+  });
+  switch (verdict.outcome) {
+    case "allow":
+      return browserAllowReview(verdict.grant, origin);
+    case "refuse":
+      return {
+        outcome: "refuse",
+        reason: browserRefuseMessage(verdict.code, {
+          "invalid-url": !checked.ok ? checked.reason : undefined,
+          "web-rule-denied": policy?.decision === "deny" ? policy.reason : undefined,
+        }),
+      };
+    case "ask": {
+      if (!url) return { outcome: "refuse", reason: "Provide a valid public HTTP or HTTPS address." };
+      if (verdict.offer !== "open-site") return { outcome: "refuse", reason: "Invalid browser policy verdict." };
+      const t = translator(settings.locale);
+      return {
+        outcome: "ask",
+        request: {
+          kind: "send",
+          app: "browser",
+          browserSite: { origin: url.origin, permission: "access" as const },
+          browserSession: materializeSessionOffer(activeSnapshot, origin, verdict.session_offer),
+          title: t("plugin.browser.open", { host: url.hostname }),
+          fields: [
+            { label: "URL", value: showInvisible(url.href), source: "server" },
+            { label: t("plugin.browser.origin"), value: url.origin, source: "server" },
             {
-              label: t("plugin.browser.why"),
-              value: t("plugin.browser.privateChat"),
-              source: "server" as const,
+              label: t("plugin.browser.session"),
+              value: t("plugin.browser.cookies"),
+              source: "server",
             },
-          ]
-        : []),
-    ],
-    details: url.href,
-  };
-  return { outcome: "ask", request };
+            ...(ctx.privateDataRead
+              ? [
+                  {
+                    label: t("plugin.browser.why"),
+                    value: t("plugin.browser.privateChat"),
+                    source: "server" as const,
+                  },
+                ]
+              : []),
+          ],
+          details: url.href,
+        },
+      };
+    }
+    default: {
+      const exhaustive: never = verdict;
+      throw new Error(`Unexpected browser review verdict: ${String(exhaustive)}`);
+    }
+  }
 }
 
 export function reviewBrowserClick(
@@ -152,30 +311,11 @@ export function reviewBrowserClick(
   snap?: BrowserSessionSnapshot,
 ): Review {
   const ref = typeof args.ref === "string" ? args.ref.trim() : "";
-  if (!REF_RE.test(ref)) {
-    return { outcome: "refuse", reason: "Provide an exact @eN element reference from browser_snapshot. Raw coordinates are restricted to human takeover." };
-  }
-  if (!refMeta) {
-    return { outcome: "refuse", reason: "Element reference is missing or invalidated. Call browser_snapshot first." };
-  }
-  if (refMeta.disabled) {
-    return { outcome: "refuse", reason: "That control is disabled." };
-  }
-  if (refMeta.isFileInput) {
-    return { outcome: "refuse", reason: "Use browser_upload with this file input and file_ids from this chat." };
-  }
-  if (refMeta.isDownloadLink) {
-    return { outcome: "refuse", reason: "File downloads are disabled in Hosted Browser." };
-  }
-  if (refMeta.isPassword) {
-    return { outcome: "refuse", reason: "Password fields require manual user control. Call browser_request_takeover instead." };
-  }
-
+  const refFormatValid = REF_RE.test(ref);
   let currentOrigin = "";
   try { currentOrigin = new URL(currentUrl).origin; } catch { /* Blank page. */ }
-
   let crossOriginHref = "";
-  if (refMeta.href) {
+  if (refMeta?.href) {
     try {
       const target = new URL(refMeta.href);
       if (currentOrigin && target.origin !== currentOrigin) crossOriginHref = target.href;
@@ -183,46 +323,73 @@ export function reviewBrowserClick(
       // Non-URL href.
     }
   }
+  const label = refMeta ? (refMeta.name || refMeta.role || refMeta.tag) : "";
+  const destructive = refMeta ? matchDestructivePhrase(label) : null;
+  const consent = refMeta ? matchConsentPhrase(label) : null;
+  const crossOriginForm = Boolean(refMeta?.formActionOrigin && currentOrigin && refMeta.formActionOrigin !== currentOrigin);
+  const routineSubmit = Boolean(refMeta?.isSubmit && /^submit(?: form)?$/i.test(label.trim()));
 
-  const label = refMeta.name || refMeta.role || refMeta.tag;
-  const destructive = matchDestructivePhrase(label);
-  const consent = matchConsentPhrase(label);
-  const crossOriginForm = Boolean(refMeta.formActionOrigin && currentOrigin && refMeta.formActionOrigin !== currentOrigin);
-  const needsApproval = Boolean(destructive || consent || refMeta.isSubmit || crossOriginForm || crossOriginHref);
-  const routineSubmit = refMeta.isSubmit && /^submit(?: form)?$/i.test(label.trim());
-  const sessionEligible = (!destructive || routineSubmit) && !crossOriginForm && !crossOriginHref;
-  const grant = sessionEligible && actionGrant(ctx, snap, currentOrigin);
-  if (grant) return grant;
+  const verdict = wasmEvaluateBrowserReview({
+    op: "click",
+    ref_format_valid: refFormatValid,
+    has_ref_meta: Boolean(refMeta),
+    disabled: Boolean(refMeta?.disabled),
+    is_file_input: Boolean(refMeta?.isFileInput),
+    is_download_link: Boolean(refMeta?.isDownloadLink),
+    is_password: Boolean(refMeta?.isPassword),
+    has_destructive: Boolean(destructive),
+    has_consent: Boolean(consent),
+    is_submit: Boolean(refMeta?.isSubmit),
+    routine_submit: routineSubmit,
+    cross_origin_form: crossOriginForm,
+    cross_origin_href: Boolean(crossOriginHref),
+    site_actions_granted: Boolean(currentOrigin && browserSiteGranted(ctx.userId, currentOrigin, "actions")),
+    session: buildSessionFacts(ctx, snap, currentOrigin, currentUrl),
+  });
 
-  if (!needsApproval) {
-    return { outcome: "allow" };
+  switch (verdict.outcome) {
+    case "allow":
+      return browserAllowReview(verdict.grant, currentOrigin);
+    case "refuse":
+      return {
+        outcome: "refuse",
+        reason: browserRefuseMessage(verdict.code, {
+          "invalid-ref": "Provide an exact @eN element reference from browser_snapshot. Raw coordinates are restricted to human takeover.",
+          "file-input": "Use browser_upload with this file input and file_ids from this chat.",
+        }),
+      };
+    case "ask": {
+      if (!refMeta) return { outcome: "refuse", reason: browserRefuseMessage("missing-ref", {}) };
+      const t = translator(user(ctx.userId).settings.locale);
+      const reasonText = destructive && !routineSubmit
+        ? t("plugin.browser.sensitiveControl", { phrase: destructive })
+        : crossOriginHref || crossOriginForm
+          ? t("plugin.browser.anotherOrigin")
+          : consent && !routineSubmit
+            ? t("plugin.browser.confirmControl", { phrase: consent })
+            : t("plugin.browser.submitsForm");
+      return {
+        outcome: "ask",
+        request: {
+          kind: "send",
+          app: "browser",
+          ...actionOffer(ctx, snap, currentOrigin, true, verdict),
+          title: t("plugin.browser.click", { label: showInvisible(label).slice(0, 60) }),
+          fields: [
+            { label: t("plugin.browser.control"), value: `${refMeta.role || refMeta.tag} · ${showInvisible(label)}`, source: "server" },
+            { label: t("plugin.browser.currentPage"), value: currentUrl || "about:blank", source: "server" },
+            ...(crossOriginHref ? [{ label: t("plugin.browser.targetLink"), value: showInvisible(crossOriginHref), source: "server" as const }] : []),
+            ...(crossOriginForm ? [{ label: t("plugin.browser.formDestination"), value: refMeta.formActionOrigin, source: "server" as const }] : []),
+            { label: t("plugin.browser.supervision"), value: reasonText, source: "server" },
+          ],
+        },
+      };
+    }
+    default: {
+      const exhaustive: never = verdict;
+      throw new Error(`Unexpected browser review verdict: ${String(exhaustive)}`);
+    }
   }
-
-  const t = translator(user(ctx.userId).settings.locale);
-  const reasonText = destructive && !routineSubmit
-    ? t("plugin.browser.sensitiveControl", { phrase: destructive })
-    : crossOriginHref || crossOriginForm
-      ? t("plugin.browser.anotherOrigin")
-      : consent && !routineSubmit
-        ? t("plugin.browser.confirmControl", { phrase: consent })
-        : t("plugin.browser.submitsForm");
-
-  return {
-    outcome: "ask",
-    request: {
-      kind: "send",
-      app: "browser",
-      ...actionOffer(ctx, snap, currentOrigin, sessionEligible),
-      title: t("plugin.browser.click", { label: showInvisible(label).slice(0, 60) }),
-      fields: [
-        { label: t("plugin.browser.control"), value: `${refMeta.role || refMeta.tag} · ${showInvisible(label)}`, source: "server" },
-        { label: t("plugin.browser.currentPage"), value: currentUrl || "about:blank", source: "server" },
-        ...(crossOriginHref ? [{ label: t("plugin.browser.targetLink"), value: showInvisible(crossOriginHref), source: "server" as const }] : []),
-        ...(crossOriginForm ? [{ label: t("plugin.browser.formDestination"), value: refMeta.formActionOrigin, source: "server" as const }] : []),
-        { label: t("plugin.browser.supervision"), value: reasonText, source: "server" },
-      ],
-    },
-  };
 }
 
 // Use the same field classification when a disclosure check adds the
@@ -252,62 +419,80 @@ export function reviewBrowserType(
   snap?: BrowserSessionSnapshot,
 ): Review {
   const ref = typeof args.ref === "string" ? args.ref.trim() : "";
-  if (!REF_RE.test(ref)) {
-    return { outcome: "refuse", reason: "Provide an exact @eN element reference from browser_snapshot." };
-  }
-  if (!refMeta) {
-    return { outcome: "refuse", reason: "Element reference is missing or invalidated. Call browser_snapshot first." };
-  }
-  if (refMeta.isPassword) {
-    return { outcome: "refuse", reason: "Typing into password fields is disabled. Call browser_request_takeover so the user can decide." };
-  }
-  if (refMeta.isFileInput) return { outcome: "refuse", reason: "Use browser_upload for file inputs." };
-  if (refMeta.disabled || refMeta.readonly) {
-    return { outcome: "refuse", reason: "Target input field is read-only or disabled." };
-  }
   const text = typeof args.text === "string" ? args.text : "";
-  if (!text) return { outcome: "refuse", reason: "Provide non-empty text to type." };
-  if (text.length > 4000) return { outcome: "refuse", reason: "Typed text exceeds the 4,000-character limit." };
-
   const pressEnter = args.pressEnter === true;
   const target = validateBrowserOpenUrl(currentUrl);
-  if (!target.ok) return { outcome: "refuse", reason: target.reason };
-  const origin = target.url.origin;
-  const { risky, sessionEligible, canRemember, offer } = browserTypingOptions(args, refMeta, origin, ctx, snap);
-  const grant = sessionEligible && actionGrant(ctx, snap, origin);
-  if (grant) return grant;
-  if (canRemember && !ctx.scheduled && (!snap || approvedPage(ctx, snap, origin)) &&
-      (browserSiteGranted(ctx.userId, origin, "typing") ||
-      (snap?.currentUrl === currentUrl && browserChatTyping(ctx.userId, ctx.chatId).allowed))) {
-    return { outcome: "allow", browserTypingGranted: true };
-  }
-  const needsApproval = Boolean(!canRemember || ctx.privateDataRead || text.length > 200);
-  if (!needsApproval) {
-    return { outcome: "allow" };
-  }
+  const origin = target.ok ? target.url.origin : "";
+  const multiline = refMeta?.tag === "textarea" || (refMeta?.tag !== "input" && refMeta?.role === "textbox");
+  const risky = refMeta ? matchRiskyTypedText(multiline ? text.replace(/[\r\n]+/g, " ") : text) : null;
+  const crossOriginForm = Boolean(refMeta?.formActionOrigin && origin && refMeta.formActionOrigin !== origin);
 
-  const t = translator(user(ctx.userId).settings.locale);
-  const label = refMeta.name || refMeta.role || refMeta.tag;
-  return {
-    outcome: "ask",
-    request: {
-      kind: "send",
-      app: "browser",
-      ...offer,
-      title: t(pressEnter ? "plugin.browser.typeSubmit" : "plugin.browser.type", { label: showInvisible(label).slice(0, 50) }),
-      fields: [
-        { label: t("plugin.browser.field"), value: `${refMeta.role || refMeta.tag} · ${showInvisible(label)}`, source: "server" },
-        { label: t("plugin.browser.page"), value: currentUrl || "about:blank", source: "server" },
-        ...(refMeta.formActionOrigin && refMeta.formActionOrigin !== origin ? [
-          { label: t("plugin.browser.formDestination"), value: refMeta.formActionOrigin, source: "server" as const },
-          { label: t("plugin.browser.supervision"), value: t("plugin.browser.anotherOrigin"), source: "server" as const },
-        ] : []),
-        ...(pressEnter ? [{ label: t("plugin.browser.submit"), value: t("plugin.browser.pressEnter"), source: "server" as const }] : []),
-        ...(risky ? [{ label: t("plugin.browser.notice"), value: t(...risky), source: "server" as const }] : []),
-      ],
-      body: showInvisible(text),
-    },
-  };
+  const verdict = wasmEvaluateBrowserReview({
+    op: "type",
+    ref_format_valid: REF_RE.test(ref),
+    has_ref_meta: Boolean(refMeta),
+    is_password: Boolean(refMeta?.isPassword),
+    is_file_input: Boolean(refMeta?.isFileInput),
+    disabled_or_readonly: Boolean(refMeta?.disabled || refMeta?.readonly),
+    text_empty: !text,
+    text_too_long: text.length > 4000,
+    url_valid: target.ok,
+    is_submit: Boolean(refMeta?.isSubmit),
+    has_risky_text: Boolean(risky),
+    cross_origin_form: crossOriginForm,
+    press_enter: pressEnter,
+    private_data_read: Boolean(ctx.privateDataRead),
+    text_over_200: text.length > 200,
+    site_actions_granted: Boolean(origin && browserSiteGranted(ctx.userId, origin, "actions")),
+    site_typing_granted: Boolean(origin && browserSiteGranted(ctx.userId, origin, "typing")),
+    chat_typing_allowed: Boolean(origin && browserChatTyping(ctx.userId, ctx.chatId).allowed),
+    session: buildSessionFacts(ctx, snap, origin, currentUrl),
+  });
+
+  switch (verdict.outcome) {
+    case "allow":
+      return browserAllowReview(verdict.grant, origin);
+    case "refuse":
+      return {
+        outcome: "refuse",
+        reason: browserRefuseMessage(verdict.code, {
+          "password-field": "Typing into password fields is disabled. Call browser_request_takeover so the user can decide.",
+          "invalid-url": !target.ok ? target.reason : undefined,
+        }),
+      };
+    case "ask": {
+      if (!refMeta) return { outcome: "refuse", reason: browserRefuseMessage("missing-ref", {}) };
+      const t = translator(user(ctx.userId).settings.locale);
+      const label = refMeta.name || refMeta.role || refMeta.tag;
+      const offer = verdict.offer === "site-typing"
+        ? { browserSite: { origin, permission: "typing" as const }, browserSession: materializeSessionOffer(snap, origin, verdict.session_offer) }
+        : actionOffer(ctx, snap, origin, true, verdict);
+      return {
+        outcome: "ask",
+        request: {
+          kind: "send",
+          app: "browser",
+          ...offer,
+          title: t(pressEnter ? "plugin.browser.typeSubmit" : "plugin.browser.type", { label: showInvisible(label).slice(0, 50) }),
+          fields: [
+            { label: t("plugin.browser.field"), value: `${refMeta.role || refMeta.tag} · ${showInvisible(label)}`, source: "server" },
+            { label: t("plugin.browser.page"), value: currentUrl || "about:blank", source: "server" },
+            ...(crossOriginForm ? [
+              { label: t("plugin.browser.formDestination"), value: refMeta.formActionOrigin, source: "server" as const },
+              { label: t("plugin.browser.supervision"), value: t("plugin.browser.anotherOrigin"), source: "server" as const },
+            ] : []),
+            ...(pressEnter ? [{ label: t("plugin.browser.submit"), value: t("plugin.browser.pressEnter"), source: "server" as const }] : []),
+            ...(risky ? [{ label: t("plugin.browser.notice"), value: t(...risky), source: "server" as const }] : []),
+          ],
+          body: showInvisible(text),
+        },
+      };
+    }
+    default: {
+      const exhaustive: never = verdict;
+      throw new Error(`Unexpected browser review verdict: ${String(exhaustive)}`);
+    }
+  }
 }
 
 export function reviewBrowserPress(
@@ -317,39 +502,60 @@ export function reviewBrowserPress(
   snap?: BrowserSessionSnapshot,
 ): Review {
   const raw = typeof args.key === "string" ? args.key.trim() : "";
-  if (!raw) return { outcome: "refuse", reason: "Provide a key to press." };
-  let parsed: ReturnType<typeof parseKeyCombo>;
-  try {
-    parsed = parseKeyCombo(raw, "linux");
-  } catch (err) {
-    return { outcome: "refuse", reason: err instanceof Error ? err.message : "Invalid key." };
+  let parsed: ReturnType<typeof parseKeyCombo> | undefined;
+  let invalidReason: string | undefined;
+  if (raw) {
+    try {
+      parsed = parseKeyCombo(raw, "linux");
+    } catch (err) {
+      invalidReason = err instanceof Error ? err.message : "Invalid key.";
+    }
   }
   const t = translator(user(ctx.userId).settings.locale);
-  if (parsed.blocked) {
-    return { outcome: "refuse", reason: t(parsed.reason, { key: parsed.normalized }) };
-  }
   const origin = httpTarget(currentUrl)?.origin ?? "";
-  if (!parsed.risky && !parsed.submits) {
-    return { outcome: "allow" };
+  const verdict = wasmEvaluateBrowserReview({
+    op: "press",
+    key_empty: !raw,
+    key_invalid: Boolean(raw && !parsed),
+    key_blocked: Boolean(parsed?.blocked),
+    key_risky: Boolean(parsed && !parsed.blocked && parsed.risky),
+    key_submits: Boolean(parsed && !parsed.blocked && parsed.submits),
+    session: buildSessionFacts(ctx, snap, origin, currentUrl),
+  });
+
+  switch (verdict.outcome) {
+    case "allow":
+      return browserAllowReview(verdict.grant, origin);
+    case "refuse":
+      return {
+        outcome: "refuse",
+        reason: browserRefuseMessage(verdict.code, {
+          "invalid-key": invalidReason,
+          "blocked-key": parsed?.blocked ? t(parsed.reason, { key: parsed.normalized }) : undefined,
+        }),
+      };
+    case "ask":
+      if (verdict.offer !== "one-time-key") return { outcome: "refuse", reason: "Invalid browser policy verdict." };
+      return {
+        outcome: "ask",
+        request: {
+          kind: "send",
+          app: "browser",
+          noAlways: true,
+          oneTimeReason: "browser-key",
+          browserSession: materializeSessionOffer(snap, origin, verdict.session_offer),
+          title: t("plugin.browser.pressKey", { key: parsed?.normalized ?? raw }),
+          fields: [
+            { label: t("plugin.browser.key"), value: parsed?.normalized ?? raw, source: "server" },
+            { label: t("plugin.browser.page"), value: currentUrl || "about:blank", source: "server" },
+          ],
+        },
+      };
+    default: {
+      const exhaustive: never = verdict;
+      throw new Error(`Unexpected browser review verdict: ${String(exhaustive)}`);
+    }
   }
-  // A standalone key has no verified element or form destination. It can
-  // follow session permission, but never a saved permission for this site.
-  if (snap?.sessionActions && approvedPage(ctx, snap, origin)) return { outcome: "allow", browserSessionGranted: true };
-  return {
-    outcome: "ask",
-    request: {
-      kind: "send",
-      app: "browser",
-      noAlways: true,
-      oneTimeReason: "browser-key",
-      browserSession: approvedPage(ctx, snap, origin) ? sessionOffer(ctx, origin, snap) : undefined,
-      title: t("plugin.browser.pressKey", { key: parsed.normalized }),
-      fields: [
-        { label: t("plugin.browser.key"), value: parsed.normalized, source: "server" },
-        { label: t("plugin.browser.page"), value: currentUrl || "about:blank", source: "server" },
-      ],
-    },
-  };
 }
 
 export function reviewBrowserPointer(
@@ -360,94 +566,144 @@ export function reviewBrowserPointer(
   getRef: (ref: string) => BrowserElementRef | undefined,
 ): Review {
   const action = args.action;
-  if (action !== "click" && action !== "drag") {
-    return { outcome: "refuse", reason: "Provide action set to 'click' or 'drag'." };
-  }
-  if (!snap) return { outcome: "refuse", reason: "No active hosted browser session in this chat. Call browser_open first." };
+  const actionValid = action === "click" || action === "drag";
   const target = validateBrowserOpenUrl(currentUrl);
-  if (!target.ok) return { outcome: "refuse", reason: target.reason };
-  const origin = target.url.origin;
-  if (!snap.approvedOrigins.includes(origin)) return { outcome: "refuse", reason: "The current page origin is not approved." };
-  if (args.steps !== undefined && (!Number.isInteger(args.steps) || Number(args.steps) < 1 || Number(args.steps) > 60)) {
-    return { outcome: "refuse", reason: "Provide an integer steps value between 1 and 60." };
-  }
+  const origin = target.ok ? target.url.origin : "";
+  const stepsValid = args.steps === undefined || (Number.isInteger(args.steps) && Number(args.steps) >= 1 && Number(args.steps) <= 60);
   const hasRef = args.fromRef !== undefined || args.toRef !== undefined;
   const hasCoord = args.x !== undefined || args.y !== undefined || args.toX !== undefined || args.toY !== undefined;
-  if (action === "click" && hasRef) {
-    return { outcome: "refuse", reason: "Use browser_click for indexed @eN controls, or provide viewport (x, y) for custom widgets." };
-  }
-  const t = translator(user(ctx.userId).settings.locale);
-  const host = target.url.hostname.replace(/^www\./, "");
+  const dragRefMode = action === "drag" && hasRef;
+  const fromRef = typeof args.fromRef === "string" ? args.fromRef.trim() : "";
+  const toRef = typeof args.toRef === "string" ? args.toRef.trim() : "";
+  const refsFormatValid = dragRefMode && REF_RE.test(fromRef) && REF_RE.test(toRef);
+  const fromMeta = refsFormatValid ? getRef(fromRef) : undefined;
+  const toMeta = refsFormatValid ? getRef(toRef) : undefined;
+  const metas = fromMeta && toMeta ? [fromMeta, toMeta] : [];
 
-  if (action === "drag" && hasRef) {
-    if (hasCoord) return { outcome: "refuse", reason: "Use either fromRef/toRef or viewport coordinates, not both." };
-    const fromRef = typeof args.fromRef === "string" ? args.fromRef.trim() : "";
-    const toRef = typeof args.toRef === "string" ? args.toRef.trim() : "";
-    if (!REF_RE.test(fromRef) || !REF_RE.test(toRef)) {
-      return { outcome: "refuse", reason: "Provide exact @eN references for both fromRef and toRef." };
-    }
-    const fromMeta = getRef(fromRef);
-    const toMeta = getRef(toRef);
-    if (!fromMeta || !toMeta) {
-      return { outcome: "refuse", reason: "Element reference is missing or invalidated. Call browser_snapshot first." };
-    }
-    for (const meta of [fromMeta, toMeta]) {
-      if (meta.disabled) return { outcome: "refuse", reason: "Target control is disabled." };
-      if (meta.isPassword) return { outcome: "refuse", reason: "Password fields require manual user control. Call browser_request_takeover instead." };
-      if (meta.isFileInput) return { outcome: "refuse", reason: "Use browser_upload for file inputs." };
-      if (meta.isDownloadLink) return { outcome: "refuse", reason: "File downloads are disabled in Hosted Browser." };
-      if (meta.formActionOrigin && meta.formActionOrigin !== origin) return { outcome: "refuse", reason: "Cross-origin form controls cannot be dragged." };
+  let refDisabled = false;
+  let refPassword = false;
+  let refFileInput = false;
+  let refDownload = false;
+  let refCrossOriginForm = false;
+  let refCrossOriginHref = false;
+  let refDestructive: string | null = null;
+  let firstRefusal: WasmBrowserRefuseCode | undefined;
+  for (const meta of metas) {
+    if (meta.disabled) { refDisabled = true; firstRefusal ??= "disabled"; }
+    else if (meta.isPassword) { refPassword = true; firstRefusal ??= "password-field"; }
+    else if (meta.isFileInput) { refFileInput = true; firstRefusal ??= "file-input"; }
+    else if (meta.isDownloadLink) { refDownload = true; firstRefusal ??= "download-disabled"; }
+    else if (meta.formActionOrigin && meta.formActionOrigin !== origin) { refCrossOriginForm = true; firstRefusal ??= "cross-origin-form"; }
+    else {
+      let crossHref = false;
       if (meta.href) {
         try {
-          if (new URL(meta.href).origin !== origin) return { outcome: "refuse", reason: "Cross-origin links cannot be dragged." };
+          if (new URL(meta.href).origin !== origin) crossHref = true;
         } catch { /* Non-URL href. */ }
       }
-      const destructive = matchDestructivePhrase(meta.name || meta.role || meta.tag);
-      if (destructive) return { outcome: "refuse", reason: `Sensitive control (“${destructive}”) cannot be dragged.` };
+      if (crossHref) { refCrossOriginHref = true; firstRefusal ??= "cross-origin-link"; }
+      else {
+        const d = matchDestructivePhrase(meta.name || meta.role || meta.tag);
+        if (d) { refDestructive = d; firstRefusal ??= "destructive-drag"; }
+      }
     }
-    const grant = actionGrant(ctx, snap, origin);
-    if (grant) return grant;
-    const fromLabel = showInvisible(fromMeta.name || fromMeta.role || fromMeta.tag).slice(0, 40);
-    const toLabel = showInvisible(toMeta.name || toMeta.role || toMeta.tag).slice(0, 40);
-    return {
-      outcome: "ask",
-      request: {
-        kind: "send",
-        app: "browser",
-        ...actionOffer(ctx, snap, origin),
-        title: t("plugin.browser.pointerDrag", { host }),
-        fields: [
-          { label: t("plugin.browser.control"), value: `${fromLabel} → ${toLabel}`, source: "server" },
-          { label: t("plugin.browser.currentPage"), value: currentUrl, source: "server" },
-          { label: t("plugin.browser.supervision"), value: t("plugin.browser.pointerNote"), source: "server" },
-        ],
-      },
-    };
+  }
+  // Preserve exact per-element order (first meta checked completely before second).
+  if (firstRefusal) {
+    refDisabled = firstRefusal === "disabled";
+    refPassword = firstRefusal === "password-field";
+    refFileInput = firstRefusal === "file-input";
+    refDownload = firstRefusal === "download-disabled";
+    refCrossOriginForm = firstRefusal === "cross-origin-form";
+    refCrossOriginHref = firstRefusal === "cross-origin-link";
+    if (firstRefusal !== "destructive-drag") refDestructive = null;
   }
 
-  const { width, height } = snap.viewport;
+  const width = snap?.viewport.width ?? 0;
+  const height = snap?.viewport.height ?? 0;
   const inBounds = (x: unknown, y: unknown) =>
     Number.isInteger(x) && Number.isInteger(y) && (x as number) >= 0 && (y as number) >= 0 && (x as number) < width && (y as number) < height;
-  if (!inBounds(args.x, args.y) || (action === "drag" && !inBounds(args.toX, args.toY))) {
-    return { outcome: "refuse", reason: `Provide integer viewport coordinates inside ${width}x${height} from browser_snapshot(includeScreenshot: true, includeLayout: true).` };
+  const coordsInBounds = inBounds(args.x, args.y) && (action !== "drag" || inBounds(args.toX, args.toY));
+
+  const verdict = wasmEvaluateBrowserReview({
+    op: "pointer",
+    action_valid: actionValid,
+    url_valid: target.ok,
+    steps_valid: stepsValid,
+    click_has_ref: action === "click" && hasRef,
+    drag_ref_mode: dragRefMode,
+    drag_has_coords: hasCoord,
+    refs_format_valid: refsFormatValid,
+    refs_present: Boolean(fromMeta && toMeta),
+    ref_disabled: refDisabled,
+    ref_password: refPassword,
+    ref_file_input: refFileInput,
+    ref_download: refDownload,
+    ref_cross_origin_form: refCrossOriginForm,
+    ref_cross_origin_href: refCrossOriginHref,
+    ref_destructive: Boolean(refDestructive),
+    coords_in_bounds: coordsInBounds,
+    site_actions_granted: Boolean(origin && browserSiteGranted(ctx.userId, origin, "actions")),
+    session: buildSessionFacts(ctx, snap, origin, currentUrl),
+  });
+
+  switch (verdict.outcome) {
+    case "allow":
+      return browserAllowReview(verdict.grant, origin);
+    case "refuse":
+      return {
+        outcome: "refuse",
+        reason: browserRefuseMessage(verdict.code, {
+          "invalid-url": !target.ok ? target.reason : undefined,
+          disabled: "Target control is disabled.",
+          "file-input": "Use browser_upload for file inputs.",
+          "destructive-drag": refDestructive ? `Sensitive control (“${refDestructive}”) cannot be dragged.` : undefined,
+          "coords-out-of-bounds": `Provide integer viewport coordinates inside ${width}x${height} from browser_snapshot(includeScreenshot: true, includeLayout: true).`,
+        }),
+      };
+    case "ask": {
+      if (!target.ok) return { outcome: "refuse", reason: target.reason };
+      const t = translator(user(ctx.userId).settings.locale);
+      const host = target.url.hostname.replace(/^www\./, "");
+      if (dragRefMode && fromMeta && toMeta) {
+        const fromLabel = showInvisible(fromMeta.name || fromMeta.role || fromMeta.tag).slice(0, 40);
+        const toLabel = showInvisible(toMeta.name || toMeta.role || toMeta.tag).slice(0, 40);
+        return {
+          outcome: "ask",
+          request: {
+            kind: "send",
+            app: "browser",
+            ...actionOffer(ctx, snap, origin, true, verdict),
+            title: t("plugin.browser.pointerDrag", { host }),
+            fields: [
+              { label: t("plugin.browser.control"), value: `${fromLabel} → ${toLabel}`, source: "server" },
+              { label: t("plugin.browser.currentPage"), value: currentUrl, source: "server" },
+              { label: t("plugin.browser.supervision"), value: t("plugin.browser.pointerNote"), source: "server" },
+            ],
+          },
+        };
+      }
+      const coordText = action === "drag"
+        ? `(${String(args.x)}, ${String(args.y)}) → (${String(args.toX)}, ${String(args.toY)})`
+        : `(${String(args.x)}, ${String(args.y)})`;
+      return {
+        outcome: "ask",
+        request: {
+          kind: "send",
+          app: "browser",
+          ...actionOffer(ctx, snap, origin, true, verdict),
+          title: t(action === "drag" ? "plugin.browser.pointerDrag" : "plugin.browser.pointerClick", { host }),
+          fields: [
+            { label: t("plugin.browser.coordinates"), value: coordText, source: "server" },
+            { label: t("plugin.browser.currentPage"), value: currentUrl, source: "server" },
+            { label: t("plugin.browser.supervision"), value: t("plugin.browser.pointerNote"), source: "server" },
+          ],
+        },
+      };
+    }
+    default: {
+      const exhaustive: never = verdict;
+      throw new Error(`Unexpected browser review verdict: ${String(exhaustive)}`);
+    }
   }
-  const grant = actionGrant(ctx, snap, origin);
-  if (grant) return grant;
-  const coordText = action === "drag"
-    ? `(${String(args.x)}, ${String(args.y)}) → (${String(args.toX)}, ${String(args.toY)})`
-    : `(${String(args.x)}, ${String(args.y)})`;
-  return {
-    outcome: "ask",
-    request: {
-      kind: "send",
-      app: "browser",
-      ...actionOffer(ctx, snap, origin),
-      title: t(action === "drag" ? "plugin.browser.pointerDrag" : "plugin.browser.pointerClick", { host }),
-      fields: [
-        { label: t("plugin.browser.coordinates"), value: coordText, source: "server" },
-        { label: t("plugin.browser.currentPage"), value: currentUrl, source: "server" },
-        { label: t("plugin.browser.supervision"), value: t("plugin.browser.pointerNote"), source: "server" },
-      ],
-    },
-  };
 }

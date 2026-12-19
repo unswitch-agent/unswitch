@@ -52,7 +52,7 @@ import {
 import { RunSession } from "../server/engine/session.ts";
 import { modelSelectionKey } from "../server/disclosure/model-transfer.ts";
 import { LOCAL_USER, subscribe, user } from "../server/store/db.ts";
-import { resolveCardConsent } from "../shared/consent-registry.ts";
+import { resolveCardConsent } from "../server/security/card-consent.ts";
 import { approvalPrompt, spokenDecision } from "../src/features/voice/voiceApproval.ts";
 import { translate } from "../src/locales/index.ts";
 import type { ApprovalPart, Chat } from "../shared/types.ts";

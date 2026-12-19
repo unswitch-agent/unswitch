@@ -1,4 +1,4 @@
-import { wasmCurrentAuthorization, type AuthorizationSnapshot } from "../security/policy-kernel.mjs";
+import { wasmAssembleAuthorization, wasmCurrentAuthorization, type AuthorizationFacts, type AuthorizationSnapshot } from "../security/policy-kernel.mjs";
 import { message as runtimeMessage, translator, type RuntimeMessageKey } from "../../shared/messages.ts";
 import { browserToolPolicy, isBrowserPageAction, type BrowserSessionGrant } from "../../shared/browser-navigation.ts";
 import { changeBrowserChatTyping, changeBrowserSite, validBrowserDecision } from "../store/browser-sites.ts";
@@ -42,7 +42,8 @@ import { todayAccessBinding, todayCall, todayConnector } from "../today/access.t
 import { beginTodayAction, liveTodayScope, settleTodayAction } from "../today/store.ts";
 import { recordTodaySource } from "../today/sources.ts";
 import type { ScheduleApproval } from "../../shared/types/schedules.ts";
-import { resolveCardConsent, isLookupDisclosurePlugin, canAllowBrowserChatTyping, canRememberBrowserResources, DISCLOSURE_TRUST_OWNERS, type RememberOffer } from "../../shared/consent-registry.ts";
+import { resolveCardConsent } from "../security/card-consent.ts";
+import { isLookupDisclosurePlugin, canAllowBrowserChatTyping, canRememberBrowserResources, DISCLOSURE_TRUST_OWNERS, type RememberOffer } from "../../shared/consent-registry.ts";
 import { isBuiltInConnector, ownsWebPermission } from "../../shared/types.ts";
 import { hasOnlyReadControls } from "../connectors/access.ts";
 import { planAccountReads, saveAccountConsent, type ReadReview } from "../connectors/read-policy.ts";
@@ -1593,7 +1594,9 @@ export class RunSession {
     }
     const localOnly = review.outcome === "allow" && review.localOnly === true;
     const policy = this.providerPolicyBinding(spec, args, context);
-    const snapshot = this.authorizationSnapshot(digest, target, readBinding, policy, provenance, scheduledPolicy);
+    const snapshot = wasmAssembleAuthorization(this.authorizationFacts(spec, effect !== undefined, {
+      action: digest, target, accounts: readBinding, policy, disclosure: provenance, scheduleScope: scheduledPolicy,
+    }));
     this.callBindings.set(callId, { snapshot, digest, browserGrant, folder, expires: Date.now() + 300_000, provenance, egressPermit: staged?.id, accounts: readBinding, action: reviewedAction, target, checkDisclosure, policy, localOnly, directEffect });
 
     const entry = this.activities.get(callId);
@@ -2581,14 +2584,27 @@ export class RunSession {
   }
 
   // Keep raw arguments, account IDs and private evidence out of the WASM contract.
-  private authorizationSnapshot(action: string, target: string | undefined, accounts: string | undefined,
-    policy: string, disclosure: string | undefined, scope: string | undefined): AuthorizationSnapshot {
-    return Object.freeze({
-      action, target: this.callDigest("target", [target]), accounts: this.callDigest("accounts", [accounts]),
-      policy: this.callDigest("policy", policy), disclosure: this.callDigest("disclosure", [disclosure]),
-      schedule: this.callDigest("schedule", [this.chat.scheduledTaskId, this.task && permissionRevision(this.task), scope]),
-      mode: this.unattended ? "unattended" : this.scheduled ? "scheduled-manual" : "interactive",
-    });
+  // The kernel decides which of these a call must bind, and refuses a missing or unexpected one.
+  private authorizationFacts(spec: ToolSpec, effect: boolean, observed: {
+    action: string; policy: string; target?: string; accounts?: string; disclosure?: string; scheduleScope?: string;
+  }): AuthorizationFacts {
+    const digest = (dimension: string, value: string | number | undefined) =>
+      value === undefined ? null : this.callDigest(dimension, value);
+    return {
+      action: observed.action,
+      policy: this.callDigest("policy", observed.policy),
+      requires_target: Boolean(spec.targetIdentity),
+      target: digest("target", observed.target),
+      requires_accounts: Boolean(spec.accountReads || spec.recheckBeforeRun),
+      accounts: digest("accounts", observed.accounts),
+      requires_disclosure: effect,
+      disclosure: digest("disclosure", observed.disclosure),
+      scheduled: this.scheduled,
+      unattended: this.unattended,
+      schedule_scope: digest("schedule", observed.scheduleScope),
+      task: digest("task", this.chat.scheduledTaskId),
+      task_revision: digest("task-revision", this.task && permissionRevision(this.task)),
+    };
   }
 
   private disclosureProvenance() {
@@ -2703,10 +2719,12 @@ export class RunSession {
       }
       if (reviewed.provenance !== undefined && reviewed.provenance !== this.disclosureProvenance())
         throw new Error("The chat context changed. Review the outgoing request again.");
-      const live = this.authorizationSnapshot(this.callDigest(toolName, args), liveTarget, liveAccounts,
-        this.providerPolicyBinding(spec, args, context),
-        reviewed.provenance === undefined ? undefined : this.disclosureProvenance(),
-        this.scheduled ? scheduledAccessBinding(this.state, spec, args) : undefined);
+      const live = this.authorizationFacts(spec, reviewed.provenance !== undefined, {
+        action: this.callDigest(toolName, args), target: liveTarget, accounts: liveAccounts,
+        policy: this.providerPolicyBinding(spec, args, context),
+        disclosure: reviewed.provenance === undefined ? undefined : this.disclosureProvenance(),
+        scheduleScope: this.scheduled ? scheduledAccessBinding(this.state, spec, args) : undefined,
+      });
       if (!this.taskCurrent() || !wasmCurrentAuthorization(reviewed.snapshot, live, Date.now(), reviewed.expires))
         throw new Error("This exact tool request needs a fresh review.");
       if (toolReadsPrivateData(spec, toolName)) this.notePrivateSources(spec, toolName, args);

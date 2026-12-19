@@ -1,165 +1,540 @@
-[
-  {
-    "file": "permission_commit.qnt",
-    "invariants": [
-      "noUnpersistedIncrease",
-      "restrictionsSurviveFailure",
-      "withdrawalConsistentOrErrored"
-    ],
-    "required": [
-      "successfulLifecycleTest",
-      "invalidPlanTest",
-      "saveFailureTest"
-    ],
-    "runtime": "tests/quint-trace-replay.test.ts",
-    "kani": [
-      "proof_permission_commit_fail_closed"
-    ]
-  },
-  {
-    "file": "vault_removal_journal.qnt",
-    "invariants": [
-      "removedNeverResurrectsAfterJournal",
-      "lockedVaultNeverWrites",
-      "generationRotatesOnReplace"
-    ],
-    "required": [
-      "lockedJournalTest"
-    ],
-    "runtime": "tests/quint-trace-replay.test.ts"
-  },
-  {
-    "file": "account_recovery.qnt",
-    "invariants": [
-      "noUnconsentedRetainedAccountActive",
-      "replacedAccountInvalidatesGrants",
-      "healthNeverOverridesUserDisabled"
-    ],
-    "required": [
-      "lockedFreshRecoveryTest"
-    ],
-    "runtime": "tests/quint-trace-replay.test.ts"
-  },
-  {
-    "file": "live_owner_leases.qnt",
-    "invariants": [
-      "singleClaimOnly",
-      "onlyOwningTabExtends",
-      "shareResultsRequiresDelegation",
-      "boundedGrants"
-    ],
-    "required": [
-      "ownerClaimTest"
-    ],
-    "runtime": "tests/quint-trace-replay.test.ts"
-  },
-  {
-    "file": "web_approval.qnt",
-    "invariants": [
-      "singleUse",
-      "exactApproval"
-    ],
-    "required": [
-      "onceTest",
-      "revokeTest",
-      "staleTest",
-      "wrongPayloadTest",
-      "wrongChatTest",
-      "wrongUrlTest"
-    ],
-    "runtime": "tests/web-approval-replay.test.ts"
-  },
-  {
-    "file": "account_authorization.qnt",
-    "invariants": [
-      "singleUse",
-      "sameEnrollment",
-      "currentPermission"
-    ],
-    "required": [
-      "unchangedTest",
-      "replacementTest",
-      "reconnectTest",
-      "restoredTest",
-      "withdrawnTest",
-      "independentTest",
-      "duplicateTest"
-    ],
-    "runtime": "tests/account-authorization.test.ts",
-    "kani": [
-      "proof_current_authorization"
-    ],
-    "exhaustive": true
-  },
-  {
-    "file": "disclosure_authorization.qnt",
-    "invariants": [
-      "singleUse",
-      "currentDisclosure",
-      "exactTarget",
-      "currentTrust"
-    ],
-    "required": [
-      "unchangedTest",
-      "addedTest",
-      "sameSourceTest",
-      "untrustedTest",
-      "targetTest",
-      "trustTest",
-      "independentTest"
-    ],
-    "runtime": "tests/disclosure-authorization.test.ts",
-    "kani": [
-      "proof_current_authorization"
-    ],
-    "exhaustive": true
-  },
-  {
-    "file": "scheduled_authorization.qnt",
-    "invariants": [
-      "singleUse",
-      "scheduledScopeValid",
-      "taskCurrent",
-      "sameEnrollment"
-    ],
-    "required": [
-      "unchangedTest",
-      "disabledTest",
-      "cycleTest",
-      "editedTest",
-      "restoredTest",
-      "replacementTest",
-      "independentTest"
-    ],
-    "runtime": "tests/scheduled-authorization.test.ts",
-    "kani": [
-      "proof_current_authorization"
-    ],
-    "exhaustive": true
-  },
-  {
-    "file": "authorization_lifecycle.qnt",
-    "invariants": [
-      "singleUse",
-      "noDispatchAfterRevocation",
-      "unexpired",
-      "ordered"
-    ],
-    "required": [
-      "successTest",
-      "duplicateTest",
-      "combinedTest",
-      "reconnectTest",
-      "replaceTest",
-      "sameSourceTest",
-      "newSourceTest",
-      "editTest",
-      "cycleTest",
-      "expireTest"
-    ],
-    "runtime": "tests/authorization-lifecycle.test.ts",
-    "kani": [
-      "proof_current_authorization"
-    ]
-  }
-]
+{
+  "version": 2,
+  "models": [
+    {
+      "file": "permission_commit.qnt",
+      "invariants": [
+        "noUnpersistedIncrease",
+        "restrictionsSurviveFailure",
+        "withdrawalConsistentOrErrored"
+      ],
+      "required": [
+        "successfulLifecycleTest",
+        "invalidPlanTest",
+        "saveFailureTest"
+      ],
+      "runtime": "tests/quint-trace-replay.test.ts",
+      "kani": [
+        "proof_permission_commit_fail_closed"
+      ]
+    },
+    {
+      "file": "vault_removal_journal.qnt",
+      "invariants": [
+        "removedNeverResurrectsAfterJournal",
+        "lockedVaultNeverWrites",
+        "generationRotatesOnReplace"
+      ],
+      "required": [
+        "lockedJournalTest"
+      ],
+      "runtime": "tests/quint-trace-replay.test.ts"
+    },
+    {
+      "file": "account_recovery.qnt",
+      "invariants": [
+        "noUnconsentedRetainedAccountActive",
+        "replacedAccountInvalidatesGrants",
+        "healthNeverOverridesUserDisabled"
+      ],
+      "required": [
+        "lockedFreshRecoveryTest"
+      ],
+      "runtime": "tests/quint-trace-replay.test.ts"
+    },
+    {
+      "file": "live_owner_leases.qnt",
+      "invariants": [
+        "singleClaimOnly",
+        "onlyOwningTabExtends",
+        "shareResultsRequiresDelegation",
+        "boundedGrants"
+      ],
+      "required": [
+        "ownerClaimTest"
+      ],
+      "runtime": "tests/quint-trace-replay.test.ts"
+    },
+    {
+      "file": "web_approval.qnt",
+      "invariants": [
+        "singleUse",
+        "exactApproval"
+      ],
+      "required": [
+        "onceTest",
+        "revokeTest",
+        "staleTest",
+        "wrongPayloadTest",
+        "wrongChatTest",
+        "wrongUrlTest"
+      ],
+      "runtime": "tests/web-approval-replay.test.ts"
+    },
+    {
+      "file": "account_authorization.qnt",
+      "invariants": [
+        "singleUse",
+        "sameEnrollment",
+        "currentPermission"
+      ],
+      "required": [
+        "unchangedTest",
+        "replacementTest",
+        "reconnectTest",
+        "restoredTest",
+        "withdrawnTest",
+        "independentTest",
+        "duplicateTest"
+      ],
+      "runtime": "tests/account-authorization.test.ts",
+      "kani": [
+        "proof_current_authorization"
+      ],
+      "exhaustive": true
+    },
+    {
+      "file": "disclosure_authorization.qnt",
+      "invariants": [
+        "singleUse",
+        "currentDisclosure",
+        "exactTarget",
+        "currentTrust"
+      ],
+      "required": [
+        "unchangedTest",
+        "addedTest",
+        "sameSourceTest",
+        "untrustedTest",
+        "targetTest",
+        "trustTest",
+        "independentTest"
+      ],
+      "runtime": "tests/disclosure-authorization.test.ts",
+      "kani": [
+        "proof_current_authorization"
+      ],
+      "exhaustive": true
+    },
+    {
+      "file": "scheduled_authorization.qnt",
+      "invariants": [
+        "singleUse",
+        "scheduledScopeValid",
+        "taskCurrent",
+        "sameEnrollment"
+      ],
+      "required": [
+        "unchangedTest",
+        "disabledTest",
+        "cycleTest",
+        "editedTest",
+        "restoredTest",
+        "replacementTest",
+        "independentTest"
+      ],
+      "runtime": "tests/scheduled-authorization.test.ts",
+      "kani": [
+        "proof_current_authorization"
+      ],
+      "exhaustive": true
+    },
+    {
+      "file": "authorization_lifecycle.qnt",
+      "invariants": [
+        "singleUse",
+        "noDispatchAfterRevocation",
+        "unexpired",
+        "ordered"
+      ],
+      "required": [
+        "successTest",
+        "duplicateTest",
+        "combinedTest",
+        "reconnectTest",
+        "replaceTest",
+        "sameSourceTest",
+        "newSourceTest",
+        "editTest",
+        "cycleTest",
+        "expireTest"
+      ],
+      "runtime": "tests/authorization-lifecycle.test.ts",
+      "kani": [
+        "proof_current_authorization"
+      ]
+    }
+  ],
+  "exports": [
+    {
+      "wasmExport": "is_private_or_reserved_ip_wasm",
+      "jsExport": "wasmIsPrivateOrReservedIp",
+      "rustModule": "ssrf",
+      "callSites": [
+        "server/security/ssrf.ts"
+      ],
+      "kani": [
+        "proof_ipv4_all_private_ranges_rejected",
+        "proof_ipv6_mapped_equals_ipv4",
+        "proof_ipv6_all_reserved_prefixes_rejected"
+      ],
+      "differentialTests": [
+        "tests/policy-kernel-differential.test.ts"
+      ],
+      "mutations": [
+        "ssrf::tests::classifies_ipv4_and_ipv6"
+      ],
+      "decisionTables": [],
+      "securityClaims": [
+        "assertSafePublicUrlWithPin"
+      ]
+    },
+    {
+      "wasmExport": "evaluate_web_rules_wasm",
+      "jsExport": "wasmEvaluateWebRules",
+      "rustModule": "web_policy",
+      "callSites": [
+        "server/security/web-policy-eval.ts"
+      ],
+      "kani": [
+        "proof_web_policy_deny_dominates_allow",
+        "proof_web_policy_connector_overrides_user_allow",
+        "proof_web_policy_read_write_isolated",
+        "proof_web_policy_path_encoding_fail_closed"
+      ],
+      "differentialTests": [
+        "tests/policy-kernel-differential.test.ts"
+      ],
+      "mutations": [
+        "web_policy::tests::web_decision_core_rules"
+      ],
+      "decisionTables": [],
+      "securityClaims": [
+        "Web Policies applies connector denies before general web grants"
+      ]
+    },
+    {
+      "wasmExport": "plan_permission_commit_wasm",
+      "jsExport": "wasmPlanPermissionCommit",
+      "rustModule": "permission_commit",
+      "callSites": [
+        "server/security/permission-change.ts"
+      ],
+      "kani": [
+        "proof_permission_commit_fail_closed"
+      ],
+      "differentialTests": [
+        "tests/policy-kernel-differential.test.ts",
+        "tests/helpers/quint-replay-drivers.ts"
+      ],
+      "mutations": [
+        "permission_commit::tests::fail_closed_dispositions"
+      ],
+      "decisionTables": [],
+      "securityClaims": [
+        "Revoking a grant or resetting local data updates both Connections and the broker immediately"
+      ]
+    },
+    {
+      "wasmExport": "is_secret_file_wasm",
+      "jsExport": "wasmIsSecretFile",
+      "rustModule": "host_write",
+      "callSites": [
+        "server/files/rules.mjs"
+      ],
+      "kani": [
+        "proof_secret_file_unsafe_char_always_rejected"
+      ],
+      "differentialTests": [
+        "tests/policy-kernel-differential.test.ts"
+      ],
+      "mutations": [
+        "host_write::tests::secret_and_autorun_rules"
+      ],
+      "decisionTables": [],
+      "securityClaims": [
+        "Access to secret files and Git metadata has separate restrictions."
+      ]
+    },
+    {
+      "wasmExport": "is_auto_run_or_script_wasm",
+      "jsExport": "wasmIsAutoRunOrScript",
+      "rustModule": "host_write",
+      "callSites": [
+        "server/files/rules.mjs"
+      ],
+      "kani": [
+        "proof_auto_run_unsafe_char_always_rejected"
+      ],
+      "differentialTests": [
+        "tests/policy-kernel-differential.test.ts"
+      ],
+      "mutations": [
+        "host_write::tests::auto_run_script_rules"
+      ],
+      "decisionTables": [],
+      "securityClaims": [
+        "Host mutations of scripts, executables, dotfiles, settings, build files"
+      ]
+    },
+    {
+      "wasmExport": "decide_host_write_wasm",
+      "jsExport": "wasmDecideHostWrite",
+      "rustModule": "host_write",
+      "callSites": [
+        "server/files/rules.mjs"
+      ],
+      "kani": [
+        "proof_host_write_read_only_never_allows",
+        "proof_host_write_unsafe_flags_always_refuse",
+        "proof_host_write_untrusted_read_escalates_destructive",
+        "proof_host_write_nonempty_dir_delete_refused",
+        "proof_host_write_office_binary_guarded"
+      ],
+      "differentialTests": [
+        "tests/policy-kernel-differential.test.ts"
+      ],
+      "mutations": [
+        "host_write::tests::host_write_policy_core_covers_all_branches"
+      ],
+      "decisionTables": [
+        "host_write"
+      ],
+      "securityClaims": [
+        "The file worker independently checks the canonical destination, grant, secret-file rules, supported types and existing execute bits."
+      ]
+    },
+    {
+      "wasmExport": "resolve_action_effect_wasm",
+      "jsExport": "wasmResolveActionEffect",
+      "rustModule": "connector_access",
+      "callSites": [
+        "server/connectors/access.ts"
+      ],
+      "kani": [
+        "proof_classify_action_flags_known_app_never_read",
+        "proof_is_lasting_flags_sound"
+      ],
+      "differentialTests": [
+        "tests/policy-kernel-verdicts-differential.test.ts"
+      ],
+      "mutations": [
+        "connector_access::tests::classify_action_flags_all_branches",
+        "connector_access::tests::is_lasting_flags_all_branches"
+      ],
+      "decisionTables": [],
+      "securityClaims": [
+        "Action-name heuristics help describe its possible effect on the card.",
+        "Unknown variants, partial reviews and high-risk disclosures remain one-time."
+      ]
+    },
+    {
+      "wasmExport": "evaluate_builtin_connector_wasm",
+      "jsExport": "wasmEvaluateBuiltinConnector",
+      "rustModule": "connector_access",
+      "callSites": [
+        "server/connectors/access.ts"
+      ],
+      "kani": [
+        "proof_connector_read_only_never_allows_change",
+        "proof_connector_off_always_refuses",
+        "proof_connector_untrusted_disclosure_never_auto_allows",
+        "proof_connector_lasting_or_alt_account_never_auto_allows",
+        "proof_connector_alt_account_never_auto_allows",
+        "proof_connector_lasting_auto_allow_only_via_sensitive_grant",
+        "proof_sensitive_allow_requires_complete_coverage"
+      ],
+      "differentialTests": [
+        "tests/policy-kernel-verdicts-differential.test.ts"
+      ],
+      "mutations": [
+        "connector_access::tests::sensitive_sendmail_requires_exact_target",
+        "connector_access::tests::core_blocks_sensitive_allow_on_alternate_account"
+      ],
+      "decisionTables": [
+        "builtin_connector"
+      ],
+      "securityClaims": [
+        "Built-in Composio operations receive read authority only from an exact catalog declaration."
+      ]
+    },
+    {
+      "wasmExport": "evaluate_other_app_wasm",
+      "jsExport": "wasmEvaluateOtherApp",
+      "rustModule": "connector_access",
+      "callSites": [
+        "server/connectors/access.ts"
+      ],
+      "kani": [
+        "proof_connector_other_app_guards"
+      ],
+      "differentialTests": [
+        "tests/policy-kernel-verdicts-differential.test.ts"
+      ],
+      "mutations": [
+        "connector_access::tests::decide_other_app_core_all_branches"
+      ],
+      "decisionTables": [
+        "other_app"
+      ],
+      "securityClaims": [
+        "every unverified operation always requires explicit review (and is refused under **Read only**)"
+      ]
+    },
+    {
+      "wasmExport": "intersect_host_permissions_wasm",
+      "jsExport": "wasmIntersectHostPermissions",
+      "rustModule": "host_permissions",
+      "callSites": [
+        "server/broker/host-permissions.ts"
+      ],
+      "kani": [
+        "proof_host_permissions_intersection_monotonic"
+      ],
+      "differentialTests": [
+        "tests/policy-kernel-verdicts-differential.test.ts"
+      ],
+      "mutations": [
+        "host_permissions::tests::preserves_nested_ro_fence_and_legacy_defaults"
+      ],
+      "decisionTables": [],
+      "securityClaims": [
+        "narrowing, pausing, disabling, adding blocked apps, and revoking take effect immediately without a host prompt"
+      ]
+    },
+    {
+      "wasmExport": "assemble_authorization_wasm",
+      "jsExport": "wasmAssembleAuthorization",
+      "rustModule": "authorization",
+      "callSites": [
+        "server/engine/session.ts"
+      ],
+      "kani": [
+        "proof_authorization_assembly_is_complete"
+      ],
+      "differentialTests": [
+        "tests/policy-contract.test.mjs"
+      ],
+      "mutations": [
+        "authorization::assembly_requires_every_bound_dimension",
+        "authorization::assembly_derives_the_mode",
+        "authorization::incomplete_snapshot"
+      ],
+      "decisionTables": [],
+      "securityClaims": [
+        "It checks a one-use request against a live controller authorization bound to the account, enrollment, effect and entire payload."
+      ]
+    },
+    {
+      "wasmExport": "current_authorization_wasm",
+      "jsExport": "wasmCurrentAuthorization",
+      "rustModule": "authorization",
+      "callSites": [
+        "server/engine/session.ts"
+      ],
+      "kani": [
+        "proof_current_authorization"
+      ],
+      "differentialTests": [
+        "tests/policy-contract.test.mjs"
+      ],
+      "mutations": [
+        "authorization::exact_snapshot",
+        "authorization::check_allowed_boundaries"
+      ],
+      "decisionTables": [],
+      "securityClaims": [
+        "It checks a one-use request against a live controller authorization bound to the account, enrollment, effect and entire payload."
+      ]
+    },
+    {
+      "wasmExport": "resolve_card_consent_wasm",
+      "jsExport": "wasmResolveCardConsent",
+      "rustModule": "card_consent",
+      "callSites": [
+        "server/security/card-consent.ts"
+      ],
+      "kani": [
+        "proof_card_consent_lookup_requires_read",
+        "proof_card_consent_onetime_blocked_by_reusable_or_verified_read",
+        "proof_card_consent_builtin_web_requires_matching_web_offer_or_private_fetch",
+        "proof_card_consent_browser_site_requires_browser_send_and_valid_origin",
+        "proof_card_consent_ordinary_read_needs_a_read_offer"
+      ],
+      "differentialTests": [
+        "tests/policy-kernel-step5-differential.test.ts"
+      ],
+      "mutations": [
+        "card_consent::tests::decide_card_consent_core_all_branches",
+        "card_consent::tests::other_app_chat_grant_never_covers_an_ordinary_read"
+      ],
+      "decisionTables": [
+        "card_consent"
+      ],
+      "securityClaims": [
+        "A flagged address or query can only offer to save the public origin or general search access."
+      ]
+    },
+    {
+      "wasmExport": "evaluate_browser_review_wasm",
+      "jsExport": "wasmEvaluateBrowserReview",
+      "rustModule": "browser_review",
+      "callSites": [
+        "plugins/browser/review.ts"
+      ],
+      "kani": [
+        "proof_browser_review_password_file_download_disabled_always_refused",
+        "proof_browser_review_cross_origin_or_destructive_never_auto_allowed",
+        "proof_browser_review_scheduled_never_uses_session_or_link_grants",
+        "proof_browser_review_press_never_uses_site_actions_grant",
+        "proof_browser_review_classes_cover_every_input"
+      ],
+      "differentialTests": [
+        "tests/policy-kernel-step5-differential.test.ts"
+      ],
+      "mutations": [
+        "browser_review::tests::evaluate_browser_review_core_all_branches"
+      ],
+      "decisionTables": [
+        "browser_open",
+        "browser_click",
+        "browser_type",
+        "browser_press",
+        "browser_pointer"
+      ],
+      "securityClaims": [
+        "Ordinary site access, page actions, third-party resources and uploads keep their own checks."
+      ]
+    },
+    {
+      "wasmExport": "evaluate_desktop_commit_wasm",
+      "jsExport": "wasmEvaluateDesktopCommit",
+      "rustModule": "desktop_commit_gate",
+      "callSites": [
+        "server/broker/desktop-commit-gate.ts"
+      ],
+      "kani": [
+        "proof_desktop_commit_secure_or_blocked_always_refuses",
+        "proof_desktop_commit_uninspected_coord_click_never_allows",
+        "proof_desktop_commit_destructive_unlabeled_and_commit_contexts_never_allow"
+      ],
+      "differentialTests": [
+        "tests/policy-kernel-step5-differential.test.ts"
+      ],
+      "mutations": [
+        "desktop_commit_gate::tests::evaluate_desktop_commit_core_all_branches"
+      ],
+      "decisionTables": [
+        "desktop_fixed",
+        "desktop_ref_activation",
+        "desktop_coordinate_click",
+        "desktop_drag_to_ref",
+        "desktop_return_or_newline",
+        "desktop_press_space"
+      ],
+      "securityClaims": [
+        "the **broker commit gate** (on by default) still pauses before sending, deleting, paying, publishing, clicking unlabeled buttons"
+      ]
+    }
+  ]
+}

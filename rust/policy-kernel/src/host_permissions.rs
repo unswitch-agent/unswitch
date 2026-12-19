@@ -56,20 +56,36 @@ pub fn intersect_host_capability_flags(
     }
 }
 
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum FolderGrantMode {
+    Read,
+    Write,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum FolderGrantSource {
+    Shared,
+    Icloud,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct FolderGrantInput {
     pub path: String,
-    pub mode: String,
+    pub mode: FolderGrantMode,
     pub dev: String,
     pub ino: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume_uuid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inactive: Option<bool>,
-    pub source: String,
+    pub source: FolderGrantSource,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, Default)]
+#[serde(deny_unknown_fields)]
 pub struct ObserverPermissionsValue {
     pub prompt: bool,
     pub typed: bool,
@@ -78,6 +94,7 @@ pub struct ObserverPermissionsValue {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct HostPermissionsValue {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub live_consent_version: Option<u32>,
@@ -102,6 +119,7 @@ pub struct HostPermissionsValue {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct HostPermissionsIntersectInput {
     pub previous: HostPermissionsValue,
     pub next: HostPermissionsValue,
@@ -168,10 +186,10 @@ pub fn intersect_host_permissions(input: &HostPermissionsIntersectInput) -> Host
             .iter()
             .find(|g| g.source == old.source && g.path == old.path && same_pin(g, old))
         {
-            let mode = if old.mode == "read" {
-                "read".to_string()
+            let mode = if old.mode == FolderGrantMode::Read {
+                FolderGrantMode::Read
             } else {
-                matched.mode.clone()
+                matched.mode
             };
             folders.push(FolderGrantInput {
                 path: old.path.clone(),
@@ -184,24 +202,24 @@ pub fn intersect_host_permissions(input: &HostPermissionsIntersectInput) -> Host
                 } else {
                     matched.inactive
                 },
-                source: old.source.clone(),
+                source: old.source,
             });
         }
     }
 
     // Preserve nested read-only fences from either side whenever an active writable ancestor survives.
     for candidate in prev.folders.iter().chain(next.folders.iter()) {
-        if candidate.inactive.unwrap_or(false) || candidate.mode != "read" {
+        if candidate.inactive.unwrap_or(false) || candidate.mode != FolderGrantMode::Read {
             continue;
         }
         let restricts_parent = folders.iter().any(|p| {
             !p.inactive.unwrap_or(false)
-                && p.mode == "write"
+                && p.mode == FolderGrantMode::Write
                 && inside_path(&p.path, &candidate.path, input.is_win32, input.case_insensitive_fs)
         });
         let already_present = folders.iter().any(|p| {
             !p.inactive.unwrap_or(false)
-                && p.mode == "read"
+                && p.mode == FolderGrantMode::Read
                 && p.path == candidate.path
                 && same_pin(p, candidate)
         });
@@ -254,15 +272,15 @@ pub fn intersect_host_permissions(input: &HostPermissionsIntersectInput) -> Host
 mod tests {
     use super::*;
 
-    fn folder(path: &str, mode: &str, ino: &str) -> FolderGrantInput {
+    fn folder(path: &str, mode: FolderGrantMode, ino: &str) -> FolderGrantInput {
         FolderGrantInput {
             path: path.to_string(),
-            mode: mode.to_string(),
+            mode,
             dev: "1".to_string(),
             ino: ino.to_string(),
             volume_uuid: Some("vol-1".to_string()),
             inactive: Some(false),
-            source: "shared".to_string(),
+            source: FolderGrantSource::Shared,
         }
     }
 
@@ -279,8 +297,8 @@ mod tests {
                     endpoint: "https://a.example.test".to_string(),
                 }),
                 folders: vec![
-                    folder("/Users/alice/work", "write", "10"),
-                    folder("/Users/alice/work/secrets", "read", "11"),
+                    folder("/Users/alice/work", FolderGrantMode::Write, "10"),
+                    folder("/Users/alice/work/secrets", FolderGrantMode::Read, "11"),
                 ],
                 desktop: true,
                 read_only: None,
@@ -299,7 +317,7 @@ mod tests {
                     ghost: true,
                     endpoint: "https://b.example.test".to_string(),
                 }),
-                folders: vec![folder("/Users/alice/work", "write", "10")],
+                folders: vec![folder("/Users/alice/work", FolderGrantMode::Write, "10")],
                 desktop: true,
                 read_only: Some(false),
                 full_control: Some(true),
@@ -314,11 +332,66 @@ mod tests {
 
         assert_eq!(out.folders.len(), 2);
         assert_eq!(out.folders[1].path, "/Users/alice/work/secrets");
-        assert_eq!(out.folders[1].mode, "read");
+        assert_eq!(out.folders[1].mode, FolderGrantMode::Read);
         assert_eq!(out.full_control, Some(true));
         assert_eq!(out.commit_gate, Some(true));
         assert_eq!(out.live_streaming, Some(false));
         assert_eq!(out.blocked, Some(vec!["app.one".to_string(), "app.two".to_string()]));
         assert_eq!(out.observer.unwrap().endpoint, "");
+    }
+
+    #[test]
+    fn intersect_host_capability_flags_all_fields() {
+        let base = HostCapabilityFlags {
+            paused: false,
+            desktop: true,
+            read_only: false,
+            full_control: true,
+            full_control_explicit_true: true,
+            commit_gate: false,
+            physical: true,
+            live_streaming: true,
+            live_consent_version: Some(LIVE_CONSENT_VERSION),
+            observer_prompt: true,
+            observer_typed: true,
+            observer_ghost: true,
+        };
+        let full = intersect_host_capability_flags(&base, &base);
+        assert!(full.desktop && full.full_control && full.full_control_explicit_true && full.physical && full.live_streaming);
+        assert!(!full.paused && !full.read_only && !full.commit_gate);
+        assert!(full.observer_prompt && full.observer_typed && full.observer_ghost);
+        assert_eq!(full.live_consent_version, Some(LIVE_CONSENT_VERSION));
+
+        // OR-fields widen restrictions from either side.
+        assert!(intersect_host_capability_flags(&HostCapabilityFlags { paused: true, ..base }, &base).paused);
+        assert!(intersect_host_capability_flags(&base, &HostCapabilityFlags { paused: true, ..base }).paused);
+        let ro_left = intersect_host_capability_flags(&HostCapabilityFlags { read_only: true, ..base }, &base);
+        assert!(ro_left.read_only && !ro_left.full_control && !ro_left.full_control_explicit_true && !ro_left.physical && !ro_left.live_streaming);
+        let ro_right = intersect_host_capability_flags(&base, &HostCapabilityFlags { read_only: true, ..base });
+        assert!(ro_right.read_only && !ro_right.full_control && !ro_right.physical && !ro_right.live_streaming);
+        assert!(intersect_host_capability_flags(&HostCapabilityFlags { commit_gate: true, ..base }, &base).commit_gate);
+        assert!(intersect_host_capability_flags(&base, &HostCapabilityFlags { commit_gate: true, ..base }).commit_gate);
+
+        // AND-fields require both sides.
+        assert!(!intersect_host_capability_flags(&HostCapabilityFlags { desktop: false, ..base }, &base).desktop);
+        assert!(!intersect_host_capability_flags(&base, &HostCapabilityFlags { desktop: false, ..base }).desktop);
+        assert!(!intersect_host_capability_flags(&HostCapabilityFlags { full_control: false, ..base }, &base).full_control);
+        assert!(!intersect_host_capability_flags(&base, &HostCapabilityFlags { full_control: false, ..base }).full_control);
+        assert!(!intersect_host_capability_flags(&HostCapabilityFlags { full_control_explicit_true: false, ..base }, &base).full_control_explicit_true);
+        assert!(!intersect_host_capability_flags(&base, &HostCapabilityFlags { full_control_explicit_true: false, ..base }).full_control_explicit_true);
+        assert!(!intersect_host_capability_flags(&HostCapabilityFlags { full_control_explicit_true: false, ..base }, &base).live_streaming);
+        assert!(!intersect_host_capability_flags(&base, &HostCapabilityFlags { full_control_explicit_true: false, ..base }).live_streaming);
+        assert!(!intersect_host_capability_flags(&HostCapabilityFlags { physical: false, ..base }, &base).physical);
+        assert!(!intersect_host_capability_flags(&base, &HostCapabilityFlags { physical: false, ..base }).physical);
+        assert!(!intersect_host_capability_flags(&HostCapabilityFlags { live_streaming: false, ..base }, &base).live_streaming);
+        assert!(!intersect_host_capability_flags(&base, &HostCapabilityFlags { live_streaming: false, ..base }).live_streaming);
+        assert!(!intersect_host_capability_flags(&HostCapabilityFlags { live_consent_version: Some(1), ..base }, &base).live_streaming);
+        assert!(!intersect_host_capability_flags(&base, &HostCapabilityFlags { live_consent_version: None, ..base }).live_streaming);
+        assert!(!intersect_host_capability_flags(&HostCapabilityFlags { observer_prompt: false, ..base }, &base).observer_prompt);
+        assert!(!intersect_host_capability_flags(&base, &HostCapabilityFlags { observer_prompt: false, ..base }).observer_prompt);
+        assert!(!intersect_host_capability_flags(&HostCapabilityFlags { observer_typed: false, ..base }, &base).observer_typed);
+        assert!(!intersect_host_capability_flags(&base, &HostCapabilityFlags { observer_typed: false, ..base }).observer_typed);
+        assert!(!intersect_host_capability_flags(&HostCapabilityFlags { observer_ghost: false, ..base }, &base).observer_ghost);
+        assert!(!intersect_host_capability_flags(&base, &HostCapabilityFlags { observer_ghost: false, ..base }).observer_ghost);
     }
 }

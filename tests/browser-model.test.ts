@@ -7,7 +7,7 @@ import { hostedBrowserModel } from "../server/engine/browser-model.ts";
 import { registerPiProviders } from "../server/engine/models.ts";
 import { RunSession } from "../server/engine/session.ts";
 import { LOCAL_USER, resetUser, subscribe } from "../server/store/db.ts";
-import { resolveCardConsent } from "../shared/consent-registry.ts";
+import { resolveCardConsent } from "../server/security/card-consent.ts";
 import type { ApprovalPart, Chat, ModelInfo } from "../shared/types.ts";
 import { deferred } from "./helpers/deferred.ts";
 

@@ -111,6 +111,23 @@ export const CATALOG_ACTIONS = {
   "google-slides": { change: ["GOOGLESLIDES_PRESENTATIONS_BATCH_UPDATE", "GOOGLESLIDES_CREATE_PRESENTATION"] },
 };
 
+// Built-in catalog action slugs whose effective ActionKind (or unverified fallback) depends on request args.
+export const DYNAMIC_CATALOG_SLUGS = {
+  GMAIL_BATCH_MODIFY_MESSAGES: { declared: ["write", "delete"], unverified: ["write"] },
+  GMAIL_ADD_LABEL_TO_EMAIL: { declared: ["write", "delete"], unverified: ["write"] },
+  GMAIL_MODIFY_THREAD_LABELS: { declared: ["write", "delete"], unverified: ["write"] },
+  GOOGLEDOCS_UPDATE_EXISTING_DOCUMENT: { declared: ["write", "delete"], unverified: ["write", "delete"] },
+  GOOGLESLIDES_PRESENTATIONS_BATCH_UPDATE: { declared: ["write", "delete"], unverified: ["write", "delete"] },
+  ZOOM_CREATE_A_MEETING: { declared: ["write", "invite"], unverified: [] },
+  MICROSOFT_TEAMS_CREATE_MEETING: { declared: ["write", "share"], unverified: [] },
+  GOOGLEMEET_CREATE_MEET: { declared: ["write", "share"], unverified: [] },
+  GOOGLESHEETS_CREATE_GOOGLE_SHEET1: { declared: ["write", "share"], unverified: [] },
+  NOTION_UPDATE_PAGE: { declared: ["write", "delete"], unverified: ["write"] },
+  NOTION_UPDATE_ROW_DATABASE: { declared: ["write", "delete"], unverified: ["write"] },
+  GOOGLECALENDAR_CREATE_EVENT: { declared: ["write", "invite", "share"], unverified: [] },
+  GOOGLECALENDAR_PATCH_EVENT: { declared: ["write", "invite", "delete"], unverified: [] },
+};
+
 export const CLASSIFIER_VERBS = {
   DELETE: [
     "DELETE", "DELETES", "TRASH", "TRASHES", "REMOVE", "REMOVES", "CANCEL", "CANCELS", "EMPTY", "EMPTIES",

@@ -1,7 +1,7 @@
-import { browserAddress, browserToolPolicy, isBrowserOpenPermission } from "./browser-navigation.ts";
+import { isBrowserOpenPermission } from "./browser-navigation.ts";
 import type { SensitiveScope } from "./sensitive-changes.ts";
 import type { AppId, HealthProvider, SourceId } from "./types/connections.ts";
-import { BUILT_IN_CONNECTORS, isBuiltInConnector, type BuiltInConnectorId, type ModelDisclosureCategory, type WebPermission } from "./types/settings.ts";
+import { type BuiltInConnectorId, type ModelDisclosureCategory, type WebPermission } from "./types/settings.ts";
 
 /** Server-supplied target for an on-card "Always trust sending data to <service>" opt-in. */
 export type DisclosureTrustTarget =
@@ -141,7 +141,7 @@ export const ONE_TIME_ONLY_REASONS = {
 export type OneTimeOnlyReason = keyof typeof ONE_TIME_ONLY_REASONS;
 
 /** New cards must have exactly one disposition. Legacy cards are read separately below. */
-type ApprovalConsent =
+export type ApprovalConsent =
   | { canAlways: true; remember: RememberOffer; oneTimeReason?: never }
   | { canAlways: false; oneTimeReason: OneTimeOnlyReason; remember?: never };
 
@@ -149,106 +149,6 @@ export function approvalConsent(offer: RememberOffer | undefined, reason: OneTim
   if (offer && !reason && Object.hasOwn(REMEMBER_OFFER_UI, offer.kind)) return { canAlways: true, remember: offer };
   if (!offer && reason && Object.hasOwn(ONE_TIME_ONLY_REASONS, reason)) return { canAlways: false, oneTimeReason: reason };
   return undefined;
-}
-
-/** Validate the final decision against the operation, not just the spelling
- * of its reason. Used for live, voice and unattended approvals alike. */
-export function resolveCardConsent(
-  offer: RememberOffer | undefined, reason: OneTimeOnlyReason | undefined,
-  card: { app: SourceId; kind: string; reason?: string; tool: string; multipleDestinations: boolean;
-    verifiedRead: boolean; hasReusableTarget: boolean; unverifiedLookup?: boolean;
-    destinationOnly?: "domain" | "searches"; privateOrigin?: boolean },
-): ApprovalConsent | undefined {
-  const consent = approvalConsent(offer, reason);
-  if (!consent) return undefined;
-  const lookup = card.reason === "read-disclosure";
-  if (lookup && card.kind !== "read") return undefined;
-  if (card.app === "web" && isBuiltInConnector(card.tool)) {
-    if (offer?.kind === "disclosure-trust" && offer.target.kind === "web" && offer.target.connector === card.tool) return consent;
-    if (card.privateOrigin) return card.tool === "web_fetch" && !offer && reason === "high-risk-disclosure" ? consent : undefined;
-    if (offer?.kind !== "web-scope") return undefined;
-    const [destination, exact] = BUILT_IN_CONNECTORS[card.tool];
-    if (card.destinationOnly) {
-      return card.destinationOnly === destination && offer.primary.kind === destination &&
-        !offer.alternatives.length ? consent : undefined;
-    }
-    return offer.primary.kind === exact && offer.alternatives.length === 1 &&
-      offer.alternatives[0]?.kind === destination ? consent : undefined;
-  }
-  if (offer) {
-    if (offer.kind === "web-scope") return undefined;
-    if (offer.kind === "browser-site") {
-      const policy = browserToolPolicy(card.tool);
-      const { permission, origin } = offer.site;
-      if (card.app !== "browser" || card.kind !== "send" || browserAddress(origin)?.origin !== origin) return undefined;
-      // Third-party resources are a separate opt-in on the opening card.
-      if (isBrowserOpenPermission(permission) && policy === "open" && !card.multipleDestinations) return consent;
-      if (permission === "typing" && policy === "typing") return consent;
-      if (permission === "actions" && (policy === "action" || policy === "typing")) return consent;
-      return undefined;
-    }
-    if (offer.kind === "plugin-read-auto" &&
-        (offer.target.pluginId !== card.app || !validPluginReadScope(offer.target.pluginId, offer.target.policyKey))) return undefined;
-    if (offer.kind === "health-read-auto" && offer.target.provider !== card.app) return undefined;
-    if ((offer.kind === "account-read-auto" || offer.kind === "attachment-storage") && offer.app !== card.app) return undefined;
-    if (offer.kind === "other-app-chat" && card.app !== "composio") return undefined;
-    if (lookup && offer.kind !== "disclosure-trust" && offer.kind !== "other-app-chat") return undefined;
-    if (card.kind === "read" && !lookup && !["plugin-read-auto", "account-read-auto", "attachment-storage", "health-read-auto"].includes(offer.kind)) return undefined;
-    if (offer.kind === "disclosure-trust") {
-      const target = offer.target;
-      if (target.kind === "plugin" && (target.pluginId !== card.app ||
-          (isLookupDisclosurePlugin(target.pluginId) && !lookup))) return undefined;
-      if (target.kind === "connection" && card.app !== target.app && card.app !== "composio") return undefined;
-      if ((target.kind === "composio" || target.kind === "other-app") && card.app !== "composio") return undefined;
-      if (target.kind === "mcp" && card.app !== "mcp") return undefined;
-      if (target.kind === "web") return undefined;
-    }
-    return consent;
-  }
-  if (card.hasReusableTarget || card.verifiedRead) return undefined;
-  if (lookup) {
-    // A combined transfer cannot be authorized using a grant for just one
-    // recipient. A known single destination must have an actual save path.
-    if (reason === "unverified-tool") return card.unverifiedLookup ? consent : undefined;
-    if (!card.multipleDestinations) return undefined;
-    return reason === "read-disclosure" || reason === "high-risk-disclosure" ||
-      reason === "ungrantable-action" ? consent : undefined;
-  }
-  if (card.kind === "read") return reason === "unverified-scope" ? consent : undefined;
-  switch (reason) {
-    case "desktop-action":
-    case "desktop-commit-action":
-    case "desktop-live-stream": return card.app === "desktop" ? consent : undefined;
-    case "destructive-delete": return card.kind === "delete" ? consent : undefined;
-    case "sensitive-file-write":
-    case "guest-host-write":
-    case "unverified-scope": return card.app === "notes" || card.app === "local-files" ? consent : undefined;
-    case "memory-mutation": return card.app === "memory" ? consent : undefined;
-    case "schedule-mutation": return card.app === "schedules" ? consent : undefined;
-    case "today-goal": return card.app === "today" ? consent : undefined;
-    case "custom-http-request": return card.app === "web" && card.tool === "web_request" ? consent : undefined;
-    case "unknown-model-source": return card.app === "model-provider" ? consent : undefined;
-    case "online-ocr": return card.app === "model-provider" && card.kind === "send" && card.tool === "online_ocr" &&
-      !card.multipleDestinations ? consent : undefined;
-    case "browser-model-switch": return card.app === "model-provider" && card.kind === "send" && card.tool === "browser_model_switch" &&
-      !card.multipleDestinations ? consent : undefined;
-    case "browser-origin-navigation": return card.app === "browser" && card.tool === "browser_open" ? consent : undefined;
-    case "browser-upload": return card.app === "browser" && card.tool === "browser_upload" ? consent : undefined;
-    case "browser-key": return card.app === "browser" && browserToolPolicy(card.tool) === "key" ? consent : undefined;
-    case "browser-committing-action": {
-      const policy = browserToolPolicy(card.tool);
-      return card.app === "browser" && (policy === "action" || policy === "typing") ? consent : undefined;
-    }
-    case "browser-takeover": return card.app === "browser" && card.tool === "browser_request_takeover" ? consent : undefined;
-    case "account-read-policy":
-    case "read-disclosure":
-    case undefined: return undefined;
-    case "unverified-tool":
-    case "one-time-upload":
-    case "ungrantable-action":
-    case "high-risk-disclosure": return consent;
-    default: return reason satisfies never;
-  }
 }
 
 export type ScheduledConsentBehavior = "reuses-grant" | "dedicated-setting" | "always-stops";
