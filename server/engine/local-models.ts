@@ -4,11 +4,13 @@ import { labelsForLocale } from "../../shared/messages.ts";
 import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
 import {
   findLocalLlmSpec,
+  type HardwareProfile,
   LOCAL_LLM_CATALOG,
   type LocalLlmSpec,
   type LocalLlmStatus,
   orderLocalModelsForHardware,
   recommendedLocalModelId,
+  resolveLocalContextSize,
 } from "../../shared/local-llm.ts";
 import type { ModelInfo, ProviderInfo, VerifyResult } from "../../shared/types.ts";
 import { getBrokerClient } from "../broker/client.ts";
@@ -30,6 +32,20 @@ function toModelInfo(spec: LocalLlmSpec, recommendedOverride?: boolean): ModelIn
   };
 }
 
+let cachedLocalHardware: HardwareProfile | null = null;
+
+/** Requests non-blocking background warmup of the selected local model when configured. */
+export function tryWarmupLocalModel(model: { provider: string; id: string } | null | undefined): void {
+  if (model?.provider !== "local" || !model.id) return;
+  try {
+    void getBrokerClient()
+      .call("localLlm.warmup", { modelId: model.id })
+      .catch(() => { /* Best-effort background warmup. */ });
+  } catch {
+    // Broker client is not initialized yet (e.g. isolated route tests).
+  }
+}
+
 function toPiModel(spec: LocalLlmSpec): Model<Api> {
   return {
     id: spec.id,
@@ -40,14 +56,16 @@ function toPiModel(spec: LocalLlmSpec): Model<Api> {
     input: ["text"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     reasoning: spec.supportsThinking,
-    contextWindow: spec.contextWindow,
+    contextWindow: cachedLocalHardware ? resolveLocalContextSize(spec, cachedLocalHardware) : spec.contextWindow,
     maxTokens: spec.maxTokens,
   };
 }
 
 async function fetchLocalStatus(): Promise<LocalLlmStatus | null> {
   try {
-    return await getBrokerClient().call<LocalLlmStatus>("localLlm.status", {});
+    const status = await getBrokerClient().call<LocalLlmStatus>("localLlm.status", {});
+    if (status?.hardware) cachedLocalHardware = status.hardware;
+    return status;
   } catch {
     return null;
   }
@@ -216,8 +234,12 @@ export function registerLocalModelsProvider(): void {
       return spec ? toPiModel(spec) : undefined;
     },
     streamFn: brokerStreamSimple,
-    checkAuth: async (providerId: string) =>
-      providerId === "local" && (await getBrokerClient().call<{ ready: boolean }>("llm.checkAuth", { providerId: "local" })).ready,
+    checkAuth: async (providerId: string) => {
+      if (providerId !== "local") return false;
+      const res = await getBrokerClient().call<{ ready: boolean; hardware?: HardwareProfile }>("llm.checkAuth", { providerId: "local" });
+      if (res.hardware) cachedLocalHardware = res.hardware;
+      return res.ready;
+    },
     isOAuth: async () => false,
   };
 

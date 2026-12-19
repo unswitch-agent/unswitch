@@ -35,7 +35,7 @@ import {
   registerClaudeCodeProvider,
   syncClaudeCodeLinkedFromBroker,
 } from "./engine/claude-code/index.ts";
-import { registerLocalModelsProvider } from "./engine/local-models.ts";
+import { registerLocalModelsProvider, tryWarmupLocalModel } from "./engine/local-models.ts";
 import { registerPiProviders } from "./engine/models.ts";
 import { onSignInAttention } from "./engine/renewal.ts";
 import { connectionChanged } from "./engine/run.ts";
@@ -144,6 +144,7 @@ onSignInAttention((id) => {
 expireStaleMemories(uid);
 settleMemorySearch(uid);
 await getBrokerClient().call("runtime.storageReady");
+tryWarmupLocalModel(user(uid).settings.defaultModel);
 notifyPluginsStart(uid);
 recoverToday(uid);
 startScheduler(uid);

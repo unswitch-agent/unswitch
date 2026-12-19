@@ -8,6 +8,9 @@
 #include <string>
 #include <thread>
 #include <vector>
+#ifdef __APPLE__
+#include <sys/sysctl.h>
+#endif
 
 static bool append(const llama_vocab *vocab, std::vector<llama_token> &tokens,
                    const std::string &text, bool control) {
@@ -49,7 +52,14 @@ int main(int argc, char **argv) {
     cp.n_batch = cp.n_ctx;
     cp.n_ubatch = cp.n_ctx;
     const auto hw = std::thread::hardware_concurrency();
-    const int threads = static_cast<int>(std::clamp(hw == 0 ? 4u : hw, 1u, 8u));
+    int threads = static_cast<int>(std::clamp(hw == 0 ? 4u : hw, 1u, 8u));
+#ifdef __APPLE__
+    int pcores = 0;
+    size_t len = sizeof(pcores);
+    if (sysctlbyname("hw.perflevel0.physicalcpu", &pcores, &len, nullptr, 0) == 0 && pcores > 0) {
+        threads = std::clamp(pcores, 1, 8);
+    }
+#endif
     cp.n_threads = cp.n_threads_batch = threads;
     auto *ctx = llama_init_from_model(model, cp);
     if (!ctx) return 1;

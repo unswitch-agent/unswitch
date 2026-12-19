@@ -153,6 +153,8 @@ export class BrokerLlmHandlers {
         return { handled: true, result: await this.deps.localLlm.cancelDownload(String(params.modelId ?? "")) };
       case "localLlm.delete":
         return { handled: true, result: await this.deps.localLlm.deleteModel(String(params.modelId ?? "")) };
+      case "localLlm.warmup":
+        return { handled: true, result: await this.deps.localLlm.warmupModel(String(params.modelId ?? "")) };
       default:
         return { handled: false };
     }
@@ -166,6 +168,7 @@ export class BrokerLlmHandlers {
         ready: status.binaryAvailable && readyCount > 0,
         auth: "local" as const,
         source: readyCount > 0 ? "Local weights on this device" : undefined,
+        hardware: status.hardware,
       };
     }
     const check = await this.deps.piModels.checkAuth(providerId).catch(() => undefined);

@@ -7,6 +7,7 @@ import { findLocalLlmSpec, recommendedLocalModelId, type LocalLlmStatus } from "
 import { getBrokerClient } from "../broker/client.ts";
 import { filterOpenRouterZdrModels } from "../models/openrouter-models.ts";
 import { answerSignIn, cancelSignIn, signInState, startSignIn } from "../engine/signin.ts";
+import { tryWarmupLocalModel } from "../engine/local-models.ts";
 import { permissionRevision } from "../security/permission-revision.ts";
 import { emit, LOCAL_USER, user } from "../store/db.ts";
 import { optionalJsonObject, parseJsonObject } from "./validation.ts";
@@ -36,6 +37,7 @@ export async function adoptDefaultModel(preferProvider?: string, current = () =>
   if (!model || state !== user(uid) || state.settings.defaultModel || !current() || selected !== permissionRevision(state.settings) ||
       revisions.get(model.provider) !== changedProviders.get(model.provider)) return;
   commitPermission(state.settings, { defaultModel: { provider: model.provider, id: model.id } });
+  tryWarmupLocalModel({ provider: model.provider, id: model.id });
   emit(uid, { type: "settings", settings: state.settings });
 }
 

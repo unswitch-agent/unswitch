@@ -29,6 +29,7 @@ import { notifyPluginsLocaleChanged, notifyPluginsReset, publishExtensions } fro
 import { knownModel, providerIds } from "../core/providers.ts";
 import { clearRunFiles, forgetAllClaudeSessions, unlinkClaudeCode } from "../engine/claude-code/index.ts";
 import { clearContextArchive } from "../engine/context-archive.ts";
+import { tryWarmupLocalModel } from "../engine/local-models.ts";
 import { stopAllRuns } from "../engine/run.ts";
 import { cancelAllSignIns } from "../engine/signin.ts";
 import { reconcileFoldersWithBroker } from "../files/grants.ts";
@@ -187,6 +188,9 @@ settingsRoutes.patch("/settings", async (c) => {
 
   if ("defaultModel" in body) invalidatePendingSends(state.settings);
   commitPermission(state.settings, settings, settings.memoryEnabled ? {} : { memoryEnabled: false });
+  if ("defaultModel" in body && settings.defaultModel?.provider === "local") {
+    tryWarmupLocalModel(settings.defaultModel);
+  }
   if (settings.locale !== previousLocale) {
     const { connections } = user(uid);
     for (const conn of connections) refreshAccountLabels(conn, settings.locale);

@@ -88,19 +88,25 @@ export function freeDiskSpaceBytes(targetDir: string): number {
   }
 }
 
-export async function inspectLocalHardware(cacheDir: string): Promise<HardwareProfile> {
+interface StaticHardwareProbe {
+  cpuModel: string;
+  accelerator: HardwareProfile["accelerator"];
+  gpuName?: string;
+  discreteVramBytes?: number;
+  unifiedMemory: boolean;
+}
+
+let staticProbePromise: Promise<StaticHardwareProbe> | null = null;
+
+async function runStaticHardwareProbe(): Promise<StaticHardwareProbe> {
   const cpus = os.cpus();
-  const cpuCores = cpus.length || 1;
   let cpuModel = cpus[0]?.model?.trim() || `${os.arch()} CPU`;
-  const totalRamBytes = os.totalmem();
-  const freeRamBytes = os.freemem();
-  const freeDiskBytes = freeDiskSpaceBytes(cacheDir);
   const arch = process.arch;
   const platform = process.platform;
 
   let accelerator: HardwareProfile["accelerator"] = "cpu";
   let gpuName: string | undefined;
-  let vramBytes: number | undefined;
+  let discreteVramBytes: number | undefined;
   let unifiedMemory = false;
 
   if (platform === "darwin") {
@@ -121,7 +127,7 @@ export async function inspectLocalHardware(cacheDir: string): Promise<HardwarePr
       const parsed = parseMacDisplaysJson(stdout);
       if (parsed.metal || arch === "arm64") accelerator = "metal";
       if (parsed.gpuName) gpuName = parsed.gpuName;
-      if (parsed.vramBytes) vramBytes = parsed.vramBytes;
+      if (parsed.vramBytes) discreteVramBytes = parsed.vramBytes;
     } catch {
       if (arch === "arm64") {
         accelerator = "metal";
@@ -129,7 +135,6 @@ export async function inspectLocalHardware(cacheDir: string): Promise<HardwarePr
       }
     }
     if (arch === "arm64" && !gpuName) gpuName = cpuModel;
-    if (unifiedMemory && !vramBytes) vramBytes = Math.floor(totalRamBytes * 0.75);
   } else if (platform === "linux") {
     const smiPath = ["/usr/bin/nvidia-smi", "/usr/local/cuda/bin/nvidia-smi"].find((p) => fs.existsSync(p));
     if (smiPath) {
@@ -142,7 +147,7 @@ export async function inspectLocalHardware(cacheDir: string): Promise<HardwarePr
         if (parsed.gpuName) {
           accelerator = "cuda";
           gpuName = parsed.gpuName;
-          vramBytes = parsed.vramBytes;
+          discreteVramBytes = parsed.vramBytes;
         }
       } catch { /* Fall through to Vulkan/CPU. */ }
     }
@@ -178,7 +183,7 @@ export async function inspectLocalHardware(cacheDir: string): Promise<HardwarePr
         if (parsed.gpuName) {
           accelerator = "cuda";
           gpuName = parsed.gpuName;
-          vramBytes = parsed.vramBytes;
+          discreteVramBytes = parsed.vramBytes;
         }
       } catch { /* Fall through to WMI/CPU. */ }
     }
@@ -195,7 +200,7 @@ export async function inspectLocalHardware(cacheDir: string): Promise<HardwarePr
           if (parsed.gpuName && !/microsoft basic/i.test(parsed.gpuName)) {
             accelerator = "vulkan";
             gpuName = parsed.gpuName;
-            vramBytes = parsed.vramBytes;
+            discreteVramBytes = parsed.vramBytes;
           }
         } catch { /* Fall through to CPU. */ }
       }
@@ -203,16 +208,40 @@ export async function inspectLocalHardware(cacheDir: string): Promise<HardwarePr
   }
 
   return {
-    platform,
-    arch,
     cpuModel,
+    accelerator,
+    ...(gpuName ? { gpuName } : {}),
+    ...(discreteVramBytes ? { discreteVramBytes } : {}),
+    unifiedMemory,
+  };
+}
+
+function probeStaticHardware(): Promise<StaticHardwareProbe> {
+  if (!staticProbePromise) {
+    staticProbePromise = runStaticHardwareProbe();
+  }
+  return staticProbePromise;
+}
+
+export async function inspectLocalHardware(cacheDir: string): Promise<HardwareProfile> {
+  const probe = await probeStaticHardware();
+  const cpuCores = os.cpus().length || 1;
+  const totalRamBytes = os.totalmem();
+  const freeRamBytes = os.freemem();
+  const freeDiskBytes = freeDiskSpaceBytes(cacheDir);
+  const vramBytes = probe.discreteVramBytes ?? (probe.unifiedMemory ? Math.floor(totalRamBytes * 0.75) : undefined);
+
+  return {
+    platform: process.platform,
+    arch: process.arch,
+    cpuModel: probe.cpuModel,
     cpuCores,
     totalRamBytes,
     freeRamBytes,
     freeDiskBytes,
-    accelerator,
-    ...(gpuName ? { gpuName } : {}),
+    accelerator: probe.accelerator,
+    ...(probe.gpuName ? { gpuName: probe.gpuName } : {}),
     ...(vramBytes ? { vramBytes } : {}),
-    unifiedMemory,
+    unifiedMemory: probe.unifiedMemory,
   };
 }
