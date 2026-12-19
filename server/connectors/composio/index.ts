@@ -25,7 +25,7 @@ import { registerToolProvider, type AccountRead, type ConnectorTransfer, type Re
 import { registerSignInFlow } from "../../engine/signin.ts";
 import { user } from "../../store/db.ts";
 import { wrapUntrusted } from "../../security/untrusted-text.ts";
-import { appForSlug, ensureOtherAppsRegistered, judge, otherAppId, reviewKind, TOOLKIT, trustForSlug, VERIFIED_SEARCH_READS, type Judged, type JudgeOptions, type PlannedCall, sourceForSlug } from "../access.ts";
+import { appForSlug, ensureOtherAppsRegistered, judge, otherAppId, classifyAction, TOOLKIT, trustForSlug, VERIFIED_SEARCH_READS, type Judged, type JudgeOptions, type PlannedCall, sourceForSlug } from "../access.ts";
 import { changeNeedsReadReview, accountScopeLabel, otherAppChatGrantKey } from "../read-policy.ts";
 import { BODY_CHARS, buildReadDisclosure, buildSingleActionCard, criticalFieldsFor, fieldsFor, cut, humanise, showInvisible } from "../review-card.ts";
 import { catalogEffect, effectiveAccountScope, hasAlternateAccount, isSameAccountMetadataOp, publishedReadControl, publicCalendarAudience, needsAccountRead, unsupportedDelivery } from "./operations.ts";
@@ -178,7 +178,7 @@ function composioAccountReads(userId: string, input: unknown, selector: AccountS
     const conn = state.connections.find(item => item.app === app);
     if (!conn) return [];
     const reviewChanges = changeNeedsReadReview(conn);
-    if (!reviewChanges && reviewKind(c.slug, c.args, trustForSlug(c.slug, user(userId).knownComposioToolkits)) !== null) return [];
+    if (!reviewChanges && classifyAction(c.slug, c.args, trustForSlug(c.slug, user(userId).knownComposioToolkits)).kind !== null) return [];
     const route = providerAccountRoute(conn, c.account, selector, state.settings.locale);
     return [{ app, accountId: route?.id, label: route?.account ? formatAccountLabel(route.account) : "Composio default account",
       providerScope: effectiveAccountScope(app, c.args), connectedAt: route?.account?.connectedAt, operation: c.slug, args: c.args }];
@@ -705,7 +705,7 @@ export function composioSpecs(userId: string, offered: Awaited<ReturnType<typeof
       // account. Report only the reviewed request, even if the roster changes.
       const reviewedCalls = batchCalls.length ? plannedCalls(outgoing) : [];
       const recordSheets = trackSheetAccounts(ctx.userId, ctx.chatId, reviewedCalls);
-      const scopes = batchCalls.map(c => reviewKind(c.slug, c.args, trustForSlug(c.slug, user(userId).knownComposioToolkits)) === null ? accountScope(c) : undefined);
+      const scopes = batchCalls.map(c => classifyAction(c.slug, c.args, trustForSlug(c.slug, user(userId).knownComposioToolkits)).kind === null ? accountScope(c) : undefined);
       const received = (schemaKey && schemas.get(schemaKey)) || await call(tool.name, outgoing, signal);
       const rawResult = batchCalls.some(c => appForSlug(c.slug) === "zoom") ? withoutZoomCredentials(received) : received;
       if (schema && schemaKey) {

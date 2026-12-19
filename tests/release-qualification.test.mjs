@@ -72,6 +72,13 @@ test("publication requires same-ref CI, verified helper components and installer
   assert.deepEqual(permissions, { contents: "read" });
   assert.equal(jobs.qualify.uses, "./.github/workflows/ci.yml");
   assert.equal(jobs.qualify.with.release, "${{ startsWith(github.ref, 'refs/tags/v') }}");
+  assert.deepEqual(jobs["build-app"].needs, ["verify-policy"]);
+  assert.equal(jobs["verify-policy"]["runs-on"], "macos-15");
+  const verifyCmds = jobs["verify-policy"].steps.map(step => step.run).filter(Boolean).join("\n");
+  for (const cmd of ["check:policy-kernel", "check:mutations", "check:cargo-mutants", "check:formal", "verify:policy-kernel"]) {
+    assert.match(verifyCmds, new RegExp(`npm run ${cmd}`));
+  }
+  assert.match(verifyCmds, /cargo install --locked cargo-mutants --version 27\.1\.0/);
   assert.deepEqual(jobs.publish.needs, ["build-app", "build-platform", "qualify"]);
   assert.equal(jobs.publish.if, "startsWith(github.ref, 'refs/tags/v') && needs.qualify.result == 'success'");
   assert.equal(jobs.publish.permissions.contents, "write");

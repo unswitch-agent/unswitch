@@ -13,7 +13,7 @@ after(() => {
   rmSync(tempDir, { recursive: true, force: true });
 });
 
-const { isComposioControlSlug, isLasting, judge, reviewKind, sourceForSlug, trustForSlug } = await import("../server/connectors/access.ts");
+const { isComposioControlSlug, classifyAction, judge, sourceForSlug, trustForSlug } = await import("../server/connectors/access.ts");
 const { mcpSource, reviewMcpCall } = await import("../server/connectors/mcp.ts");
 const { plannedCalls } = await import("../server/connectors/composio/dispatch.ts");
 const { cleanRequest, reviewFor, reviewComposioMetadata } = await import("../server/connectors/composio/index.ts");
@@ -22,7 +22,7 @@ const { LOCAL_USER, user } = await import("../server/store/db.ts");
 const { applyConnectionStates } = await import("../server/connectors/composio/status.ts");
 applyConnectionStates(LOCAL_USER, { items: [{ toolkit_slug: "tavily" }, { toolkit_slug: "firecrawl" }] });
 
-const kindOf = (slug: string) => reviewKind(slug, {}, trustForSlug(slug));
+const kindOf = (slug: string) => classifyAction(slug, {}, trustForSlug(slug)).kind;
 const one = (slug: string, opts = {}) => judge(LOCAL_USER, [{ slug, args: {} }], opts)[0];
 
 describe("action names are trusted by where they come from", () => {
@@ -79,10 +79,10 @@ describe("action names are trusted by where they come from", () => {
   it("does not take an unknown author's word: fetch and query ask, and so does a name that joins two actions", () => {
     // Custom MCP tool names (no trust given).
     for (const name of ["query", "fetch", "brave_web_search", "export_page", "gmail_fetch_url", "find_and_kill_process", "check_out_branch", "show_and_drop_table", "lookup_then_pay"]) {
-      assert.equal(reviewKind(name), "write", `${name} is not taken as a read`);
+      assert.equal(classifyAction(name).kind, "write", `${name} is not taken as a read`);
     }
     for (const name of ["list_issues", "read_file", "get_url"]) {
-      assert.equal(reviewKind(name), null, `${name} reads`);
+      assert.equal(classifyAction(name).kind, null, `${name} reads`);
     }
     // An app without a dedicated page names its own actions too.
     assert.equal(kindOf("BIGQUERY_QUERY"), "write");
@@ -91,10 +91,10 @@ describe("action names are trusted by where they come from", () => {
 
   it("always asks for things that keep working afterwards, including watches and send-as aliases", () => {
     for (const slug of ["GMAIL_WATCH", "GOOGLECALENDAR_EVENTS_WATCH", "GMAIL_CREATE_SEND_AS_ALIAS", "GMAIL_CREATE_FILTER"]) {
-      assert.equal(isLasting(slug, trustForSlug(slug)), true, `${slug} is lasting`);
+      assert.equal(classifyAction(slug, {}, trustForSlug(slug)).lasting, true, `${slug} is lasting`);
     }
-    assert.equal(isLasting("GMAIL_LIST_SEND_AS", trustForSlug("GMAIL_LIST_SEND_AS")), false);
-    assert.equal(isLasting("GMAIL_LIST_FILTERS", trustForSlug("GMAIL_LIST_FILTERS")), false);
+    assert.equal(classifyAction("GMAIL_LIST_SEND_AS", {}, trustForSlug("GMAIL_LIST_SEND_AS")).lasting, false);
+    assert.equal(classifyAction("GMAIL_LIST_FILTERS", {}, trustForSlug("GMAIL_LIST_FILTERS")).lasting, false);
   });
 
   it("refuses Composio's own control tools as a step inside a batch", () => {
@@ -144,7 +144,7 @@ describe("a read that could carry private data out asks first", () => {
       assert.equal(kindOf(slug), kindOf(slug.toUpperCase()), `${slug} must be judged like its upper-case form`);
     }
     assert.equal(kindOf("GMAIL_fETCH_EMAILS"), null, "a read is still a read in any spelling");
-    assert.equal(isLasting("GMAIL_cREATE_fILTER", trustForSlug("GMAIL_cREATE_fILTER")), isLasting("GMAIL_CREATE_FILTER", trustForSlug("GMAIL_CREATE_FILTER")));
+    assert.equal(classifyAction("GMAIL_cREATE_fILTER", {}, trustForSlug("GMAIL_cREATE_fILTER")).lasting, classifyAction("GMAIL_CREATE_FILTER", {}, trustForSlug("GMAIL_CREATE_FILTER")).lasting);
 
     // The name is normalised once, so the check, the card and the request sent all agree.
     const input = { tools: [{ tool_slug: "GMAIL_rEPLY_TO_ThREAD", arguments: { thread_id: "t1", message_body: "hi" } }] };
@@ -156,8 +156,8 @@ describe("a read that could carry private data out asks first", () => {
     assert.notEqual(review.outcome, "allow", "a reply must never run without a card or a refusal");
 
     // A custom MCP tool name is the server's own spelling: there the capitals are the word breaks.
-    assert.equal(reviewKind("getPage"), null);
-    assert.equal(reviewKind("deletePage"), "delete");
+    assert.equal(classifyAction("getPage").kind, null);
+    assert.equal(classifyAction("deletePage").kind, "delete");
   });
 
   it("puts every step's recipients on a card that covers several actions", () => {

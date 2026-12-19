@@ -2,15 +2,38 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
-pub struct WebRuleInput {
-    pub target: String,
-    pub scope: String,
-    pub access: String,
-    pub decision: String,
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum WebRuleScope {
+    Site,
+    Url,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum WebRuleAccess {
+    Read,
+    Write,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum WebRuleDecision {
+    Allow,
+    Deny,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct WebRuleInput {
+    pub target: String,
+    pub scope: WebRuleScope,
+    pub access: WebRuleAccess,
+    pub decision: WebRuleDecision,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct ServiceTargetInput {
     pub app: String,
     pub target: String,
@@ -18,6 +41,7 @@ pub struct ServiceTargetInput {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct WebEvalInput {
     pub origin: String,
     pub href: String,
@@ -29,12 +53,19 @@ pub struct WebEvalInput {
     pub removed: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum WebDenySource {
+    Connector,
+    UserRule,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "decision", rename_all = "lowercase")]
 pub enum WebEvalDecision {
     Allow,
     Review,
-    Deny { reason: String, source: String },
+    Deny { reason: String, source: WebDenySource },
 }
 
 fn is_glob_host_char(b: u8) -> bool {
@@ -88,8 +119,7 @@ pub fn matches_host_pattern(hostname: &str, pattern: &str) -> bool {
 }
 
 pub fn has_tricky_path_encoding_bytes(bytes: &[u8]) -> bool {
-    let mut i = 0usize;
-    while i < bytes.len() {
+    for i in 0..bytes.len() {
         let b = bytes[i];
         if b == b';' {
             return true;
@@ -104,7 +134,6 @@ pub fn has_tricky_path_encoding_bytes(bytes: &[u8]) -> bool {
                 return true;
             }
         }
-        i += 1;
     }
     false
 }
@@ -240,28 +269,26 @@ pub fn evaluate_web_rules(input: &WebEvalInput) -> WebEvalDecision {
     let rule_matches = input
         .rules
         .iter()
-        .filter(|rule| rule.access == "read" || rule.access == "write")
         .map(|rule| {
-            let expected_target = if rule.scope == "site" {
-                &input.origin
-            } else {
-                &input.href
+            let expected_target = match rule.scope {
+                WebRuleScope::Site => &input.origin,
+                WebRuleScope::Url => &input.href,
             };
             WebRuleMatch {
                 target_matches: &rule.target == expected_target,
-                is_read: rule.access == "read",
-                is_deny: rule.decision == "deny",
+                is_read: rule.access == WebRuleAccess::Read,
+                is_deny: rule.decision == WebRuleDecision::Deny,
             }
         });
 
     match evaluate_web_decision_core(connector.is_some(), request_is_read, rule_matches) {
         WebCoreOutcome::ConnectorDeny => WebEvalDecision::Deny {
             reason: ["Use the ", connector.map_or("configured", |s| &s.name), " connector for this destination."].concat(),
-            source: "connector".to_string(),
+            source: WebDenySource::Connector,
         },
         WebCoreOutcome::UserDeny => WebEvalDecision::Deny {
             reason: "Web Policies blocks this destination.".to_string(),
-            source: "user-rule".to_string(),
+            source: WebDenySource::UserRule,
         },
         WebCoreOutcome::Allow => WebEvalDecision::Allow,
         WebCoreOutcome::Review => WebEvalDecision::Review,
@@ -284,5 +311,63 @@ mod tests {
         assert!(matches_service("docs.example.test", "/a/example.test/document", "docs.example.test/document"));
         assert!(matches_service("docs.example.test", "/safe/%2e/document", "docs.example.test/document"));
         assert!(matches_service("graph.example.test", "/v1.0/me/mailFolders('inbox')/messages", "graph.example.test/**/messages"));
+    }
+
+    #[test]
+    fn web_decision_core_rules() {
+        let allow_read = WebRuleMatch { target_matches: true, is_read: true, is_deny: false };
+        let deny_read = WebRuleMatch { target_matches: true, is_read: true, is_deny: true };
+        let allow_write = WebRuleMatch { target_matches: true, is_read: false, is_deny: false };
+        let wrong_target = WebRuleMatch { target_matches: false, is_read: true, is_deny: true };
+
+        assert_eq!(
+            evaluate_web_decision_core(true, true, [allow_read]),
+            WebCoreOutcome::ConnectorDeny
+        );
+        assert_eq!(
+            evaluate_web_decision_core(true, false, [deny_read]),
+            WebCoreOutcome::ConnectorDeny
+        );
+        assert_eq!(
+            evaluate_web_decision_core(false, true, [allow_read, deny_read]),
+            WebCoreOutcome::UserDeny
+        );
+        assert_eq!(
+            evaluate_web_decision_core(false, true, [deny_read, allow_read]),
+            WebCoreOutcome::UserDeny
+        );
+        assert_eq!(
+            evaluate_web_decision_core(false, true, [allow_write, wrong_target]),
+            WebCoreOutcome::Review
+        );
+        assert_eq!(
+            evaluate_web_decision_core(false, true, []),
+            WebCoreOutcome::Review
+        );
+        assert_eq!(
+            evaluate_web_decision_core(false, true, [allow_read]),
+            WebCoreOutcome::Allow
+        );
+        assert_eq!(
+            evaluate_web_decision_core(false, false, [allow_write]),
+            WebCoreOutcome::Allow
+        );
+
+        for tricky in [
+            "/a;b",
+            "/a//b",
+            "/%25",
+            "/%2e",
+            "/%2E",
+            "/%2f",
+            "/%3f",
+            "/%5c",
+            "//",
+        ] {
+            assert!(has_tricky_path_encoding_bytes(tricky.as_bytes()), "{tricky}");
+        }
+        for clean in ["/", "/a/b/", "/%20", "/%2", "/%2g", "/%3e", "/%5d", ""] {
+            assert!(!has_tricky_path_encoding_bytes(clean.as_bytes()), "{clean}");
+        }
     }
 }

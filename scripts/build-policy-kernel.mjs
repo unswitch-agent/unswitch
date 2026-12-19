@@ -4,8 +4,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { syncPolicyBridge } from "./generate-policy-bridge.mjs";
 import { syncPolicyRules } from "./generate-policy-rules.mjs";
 import { scanTextForPii } from "./pii-guard.mjs";
+import { requirePolicyRustToolchain } from "./policy-rust-toolchain.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MANIFEST = path.join(ROOT, "rust/Cargo.toml");
@@ -14,38 +16,20 @@ const BUILT_WASM = path.join(TARGET_DIR, "wasm32-unknown-unknown/release/unswitc
 const TARGET_WASM = path.join(ROOT, "server/security/policy-kernel.wasm");
 const TARGET_SHA = path.join(ROOT, "server/security/policy-kernel.sha256");
 
-function cargoEnv() {
-  const cargoBin = path.join(os.homedir(), ".cargo", "bin");
-  const currentPath = process.env.PATH ?? "";
-  const sep = process.platform === "win32" ? ";" : ":";
-  const parts = currentPath.split(sep).filter(Boolean);
-  const nextPath = parts.includes(cargoBin) ? currentPath : [cargoBin, ...parts].join(sep);
+function cargoEnv(baseEnv) {
   // Even stripped Rust binaries include source locations in panic messages.
   // Cargo's encoded form keeps each remapping intact when paths contain spaces.
-  const flags = process.env.CARGO_ENCODED_RUSTFLAGS?.split("\x1f") ?? (process.env.RUSTFLAGS ?? "").split(/\s+/);
+  const flags = baseEnv.CARGO_ENCODED_RUSTFLAGS?.split("\x1f") ?? (baseEnv.RUSTFLAGS ?? "").split(/\s+/);
   const prefixes = [
     [os.homedir(), "/build-host"],
-    [process.env.CARGO_HOME || path.join(os.homedir(), ".cargo"), "/cargo"],
-    [process.env.RUSTUP_HOME || path.join(os.homedir(), ".rustup"), "/rustup"],
+    [baseEnv.CARGO_HOME || path.join(os.homedir(), ".cargo"), "/cargo"],
+    [baseEnv.RUSTUP_HOME || path.join(os.homedir(), ".rustup"), "/rustup"],
     [ROOT, "/workspace"],
   ];
   for (const [from, to] of prefixes) {
     flags.push(`--remap-path-prefix=${path.resolve(ROOT, from)}=${to}`);
   }
-  return { ...process.env, PATH: nextPath, CARGO_ENCODED_RUSTFLAGS: flags.filter(Boolean).join("\x1f") };
-}
-
-function resolveCargoBin() {
-  const exe = process.platform === "win32" ? "cargo.exe" : "cargo";
-  const cargoHome = path.join(os.homedir(), ".cargo", "bin", exe);
-  if (fs.existsSync(cargoHome)) return cargoHome;
-  const sep = process.platform === "win32" ? ";" : ":";
-  for (const dir of (process.env.PATH ?? "").split(sep)) {
-    if (!dir) continue;
-    const candidate = path.join(dir, exe);
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  return exe;
+  return { ...baseEnv, CARGO_ENCODED_RUSTFLAGS: flags.filter(Boolean).join("\x1f") };
 }
 
 function sha256Hex(buf) {
@@ -54,12 +38,14 @@ function sha256Hex(buf) {
 
 const checkOnly = process.argv.includes("--check");
 syncPolicyRules(checkOnly);
+syncPolicyBridge(checkOnly);
 
+const toolchain = requirePolicyRustToolchain({ requireWasmTarget: true });
 execFileSync(
-  resolveCargoBin(),
+  toolchain.cargo,
   ["build", "--manifest-path", MANIFEST, "-p", "unswitch-policy", "--target", "wasm32-unknown-unknown",
     "--target-dir", TARGET_DIR, "--release", "--locked", "--offline"],
-  { cwd: ROOT, stdio: "inherit", env: cargoEnv() },
+  { cwd: path.join(ROOT, "rust"), stdio: "inherit", env: cargoEnv(toolchain.env) },
 );
 
 const builtBytes = fs.readFileSync(BUILT_WASM);

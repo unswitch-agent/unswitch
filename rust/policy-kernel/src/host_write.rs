@@ -105,22 +105,26 @@ fn matches_nested_file(segments: &[Cow<'_, str>], stripped: &str) -> bool {
     })
 }
 
-fn matches_env_file(name: &str) -> bool {
-    if let Some(rest) = name.strip_prefix(".envrc") {
-        if rest.is_empty() || rest.starts_with('.') {
-            return true;
-        }
+pub(crate) fn matches_env_file_bytes(bytes: &[u8]) -> bool {
+    if bytes.len() >= 6 && &bytes[..6] == b".envrc" && (bytes.len() == 6 || bytes[6] == b'.') {
+        return true;
     }
-    let bytes = name.as_bytes();
-    let mut idx = 0usize;
-    while let Some(pos) = name[idx..].find(".env") {
-        let after = idx + pos + 4;
-        if after == bytes.len() || matches!(bytes[after], b'.' | b'_' | b'~' | b'-') {
-            return true;
+    if bytes.len() < 4 {
+        return false;
+    }
+    for i in 0..=bytes.len() - 4 {
+        if &bytes[i..i + 4] == b".env" {
+            let after = i + 4;
+            if after == bytes.len() || matches!(bytes[after], b'.' | b'_' | b'~' | b'-') {
+                return true;
+            }
         }
-        idx += pos + 1;
     }
     false
+}
+
+fn matches_env_file(name: &str) -> bool {
+    matches_env_file_bytes(name.as_bytes())
 }
 
 fn matches_wireguard_conf(name: &str) -> bool {
@@ -380,11 +384,21 @@ fn matches_tool_config(base: &str) -> bool {
     false
 }
 
-fn matches_script_ext(base: &str) -> bool {
-    if let Some((_, ext)) = base.rsplit_once('.') {
-        return SCRIPT_EXTENSIONS.contains(&ext);
+pub(crate) fn last_dot_ext(bytes: &[u8]) -> Option<&[u8]> {
+    let mut dot: Option<usize> = None;
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'.' {
+            dot = Some(i);
+        }
     }
-    false
+    dot.map(|i| &bytes[i + 1..])
+}
+
+fn matches_script_ext(base: &str) -> bool {
+    let Some(ext) = last_dot_ext(base.as_bytes()) else {
+        return false;
+    };
+    SCRIPT_EXTENSIONS.iter().any(|s| s.as_bytes() == ext)
 }
 
 fn is_bundle_dir(seg: &str) -> bool {
@@ -443,15 +457,30 @@ fn path_ext_lower(seg: &str) -> &str {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FolderGrantMode {
+    Read,
+    Write,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HostWritePolicy {
+    Ask,
+    Never,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct HostWriteInput {
     pub target: String,
     pub relative_name: String,
     pub is_win32: bool,
-    pub grant_mode: String,
-    pub write_policy: Option<String>,
+    pub grant_mode: FolderGrantMode,
+    pub write_policy: Option<HostWritePolicy>,
     pub allow_untrusted_updates: bool,
-    pub operation: String,
+    pub operation: HostWriteOp,
     pub directory: bool,
     pub empty: bool,
     pub existing_mode: u32,
@@ -486,7 +515,8 @@ fn office_tool_only() -> HostWriteDecision {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum HostWriteOp {
     Write,
     Rename,
@@ -513,7 +543,7 @@ pub struct HostWriteFlags {
     pub op: HostWriteOp,
     pub directory: bool,
     pub empty: bool,
-    pub existing_mode: u32,
+    pub existing_is_executable: bool,
     pub notes: bool,
     pub allow_office_binary: bool,
     pub ext_allowed: bool,
@@ -545,7 +575,7 @@ pub fn decide_host_write_policy_core(f: &HostWriteFlags) -> HostWriteCoreOutcome
             return HostWriteCoreOutcome::RefuseNonEmptyDir;
         }
     } else {
-        if (f.existing_mode & 0o111) != 0 || !f.ext_allowed {
+        if f.existing_is_executable || !f.ext_allowed {
             return HostWriteCoreOutcome::RefuseSandboxOnly;
         }
         if f.op == HostWriteOp::Write && !f.allow_office_binary && f.ext_is_office_binary {
@@ -576,7 +606,7 @@ pub fn decide_host_write_policy_core(f: &HostWriteFlags) -> HostWriteCoreOutcome
 }
 
 pub fn decide_host_write_core(input: &HostWriteInput) -> HostWriteDecision {
-    if input.grant_mode != "write" {
+    if input.grant_mode != FolderGrantMode::Write {
         return HostWriteDecision::Refuse {
             reason: "This folder is shared for reading only.".to_string(),
         };
@@ -622,27 +652,20 @@ pub fn decide_host_write_core(input: &HostWriteInput) -> HostWriteDecision {
     };
     let ext_is_office_binary = OFFICE_BINARY_TYPES.contains(&ext);
     let rename_changes_ext_to_office = ext_is_office_binary
-        && input.operation == "rename"
+        && input.operation == HostWriteOp::Rename
         && input.source_path.as_deref().is_some_and(|src| {
             let base = path_parts(src, input.is_win32).next_back().unwrap_or("");
             path_ext_lower(&fold_name(base)) != ext
         });
 
-    let op = match input.operation.as_str() {
-        "rename" => HostWriteOp::Rename,
-        "delete" => HostWriteOp::Delete,
-        "mkdir" => HostWriteOp::Mkdir,
-        _ => HostWriteOp::Write,
-    };
-
     let flags = HostWriteFlags {
         grant_is_write: true,
-        write_policy_is_never: input.write_policy.as_deref() == Some("never"),
+        write_policy_is_never: input.write_policy == Some(HostWritePolicy::Never),
         allow_untrusted_updates: input.allow_untrusted_updates,
-        op,
+        op: input.operation,
         directory: input.directory,
         empty: input.empty,
-        existing_mode: input.existing_mode,
+        existing_is_executable: (input.existing_mode & 0o111) != 0,
         notes: input.notes,
         allow_office_binary: input.allow_office_binary,
         ext_allowed: allowed_types.contains(&ext),
@@ -708,10 +731,10 @@ mod tests {
                 target: "/tmp/shared/.ﬁ/x.md".to_string(),
                 relative_name: ".ﬁ/x.md".to_string(),
                 is_win32: false,
-                grant_mode: "write".to_string(),
-                write_policy: Some("never".to_string()),
+                grant_mode: FolderGrantMode::Write,
+                write_policy: Some(HostWritePolicy::Never),
                 allow_untrusted_updates: false,
-                operation: "write".to_string(),
+                operation: HostWriteOp::Write,
                 directory: false,
                 empty: true,
                 existing_mode: 0o644,
@@ -727,5 +750,64 @@ mod tests {
             }),
             HostWriteDecision::Refuse { .. }
         ));
+    }
+
+    #[test]
+    fn auto_run_script_rules() {
+        assert!(is_auto_run_or_script("/tmp/shared/deploy.sh", false));
+        assert!(is_auto_run_or_script("/tmp/shared/CLAUDE.local.md", false));
+        assert!(is_auto_run_or_script("/tmp/shared/ﬂake.nix", false));
+        assert!(!is_auto_run_or_script("/tmp/shared/notes.md", false));
+    }
+
+    #[test]
+    fn host_write_policy_core_covers_all_branches() {
+        let base = HostWriteFlags {
+            grant_is_write: true,
+            write_policy_is_never: true,
+            allow_untrusted_updates: false,
+            op: HostWriteOp::Write,
+            directory: false,
+            empty: true,
+            existing_is_executable: false,
+            notes: false,
+            allow_office_binary: false,
+            ext_allowed: true,
+            ext_is_office_binary: false,
+            rename_changes_ext_to_office: false,
+            ext_is_text_markup: false,
+            has_unsafe_or_blocked_path: false,
+            dir_ends_with_git: false,
+            has_content: false,
+            note_content_safe: true,
+            has_active_or_remote_markup: false,
+            external_untrusted_read: false,
+            existing_target: false,
+        };
+        assert_eq!(decide_host_write_policy_core(&base), HostWriteCoreOutcome::Allow);
+        assert_eq!(decide_host_write_policy_core(&HostWriteFlags { grant_is_write: false, ..base }), HostWriteCoreOutcome::RefuseReadOnly);
+        assert_eq!(decide_host_write_policy_core(&HostWriteFlags { has_unsafe_or_blocked_path: true, ..base }), HostWriteCoreOutcome::RefuseSandboxOnly);
+        assert_eq!(decide_host_write_policy_core(&HostWriteFlags { directory: true, dir_ends_with_git: true, ..base }), HostWriteCoreOutcome::RefuseSandboxOnly);
+        assert_eq!(decide_host_write_policy_core(&HostWriteFlags { directory: true, empty: false, op: HostWriteOp::Delete, ..base }), HostWriteCoreOutcome::RefuseNonEmptyDir);
+        assert_eq!(decide_host_write_policy_core(&HostWriteFlags { directory: true, empty: false, op: HostWriteOp::Rename, ..base }), HostWriteCoreOutcome::RefuseNonEmptyDir);
+        assert_eq!(decide_host_write_policy_core(&HostWriteFlags { directory: true, empty: false, op: HostWriteOp::Mkdir, ..base }), HostWriteCoreOutcome::Allow);
+        assert_eq!(decide_host_write_policy_core(&HostWriteFlags { directory: true, empty: true, op: HostWriteOp::Delete, ..base }), HostWriteCoreOutcome::Allow);
+        assert_eq!(decide_host_write_policy_core(&HostWriteFlags { existing_is_executable: true, ..base }), HostWriteCoreOutcome::RefuseSandboxOnly);
+        assert_eq!(decide_host_write_policy_core(&HostWriteFlags { ext_allowed: false, ..base }), HostWriteCoreOutcome::RefuseSandboxOnly);
+        assert_eq!(decide_host_write_policy_core(&HostWriteFlags { op: HostWriteOp::Write, ext_is_office_binary: true, ..base }), HostWriteCoreOutcome::RefuseOfficeToolOnly);
+        assert_eq!(decide_host_write_policy_core(&HostWriteFlags { op: HostWriteOp::Write, ext_is_office_binary: true, allow_office_binary: true, ..base }), HostWriteCoreOutcome::Allow);
+        assert_eq!(decide_host_write_policy_core(&HostWriteFlags { op: HostWriteOp::Rename, rename_changes_ext_to_office: true, ..base }), HostWriteCoreOutcome::RefuseOfficeToolOnly);
+        assert_eq!(decide_host_write_policy_core(&HostWriteFlags { notes: true, has_content: true, note_content_safe: false, ..base }), HostWriteCoreOutcome::RefuseUnsafeNote);
+        assert_eq!(decide_host_write_policy_core(&HostWriteFlags { notes: true, has_content: true, note_content_safe: true, ..base }), HostWriteCoreOutcome::Allow);
+        assert_eq!(decide_host_write_policy_core(&HostWriteFlags { notes: true, has_content: false, note_content_safe: false, ..base }), HostWriteCoreOutcome::Allow);
+        assert_eq!(decide_host_write_policy_core(&HostWriteFlags { has_content: true, ext_is_text_markup: true, has_active_or_remote_markup: true, ..base }), HostWriteCoreOutcome::Ask);
+        assert_eq!(decide_host_write_policy_core(&HostWriteFlags { has_content: false, ext_is_text_markup: true, has_active_or_remote_markup: true, ..base }), HostWriteCoreOutcome::Allow);
+        assert_eq!(decide_host_write_policy_core(&HostWriteFlags { has_content: true, ext_is_text_markup: false, has_active_or_remote_markup: true, ..base }), HostWriteCoreOutcome::Allow);
+        assert_eq!(decide_host_write_policy_core(&HostWriteFlags { external_untrusted_read: true, op: HostWriteOp::Delete, ..base }), HostWriteCoreOutcome::Ask);
+        assert_eq!(decide_host_write_policy_core(&HostWriteFlags { external_untrusted_read: true, op: HostWriteOp::Rename, ..base }), HostWriteCoreOutcome::Ask);
+        assert_eq!(decide_host_write_policy_core(&HostWriteFlags { external_untrusted_read: true, op: HostWriteOp::Write, existing_target: true, allow_untrusted_updates: false, ..base }), HostWriteCoreOutcome::Ask);
+        assert_eq!(decide_host_write_policy_core(&HostWriteFlags { external_untrusted_read: true, op: HostWriteOp::Write, existing_target: true, allow_untrusted_updates: true, ..base }), HostWriteCoreOutcome::Allow);
+        assert_eq!(decide_host_write_policy_core(&HostWriteFlags { external_untrusted_read: true, op: HostWriteOp::Write, existing_target: false, ..base }), HostWriteCoreOutcome::Allow);
+        assert_eq!(decide_host_write_policy_core(&HostWriteFlags { write_policy_is_never: false, ..base }), HostWriteCoreOutcome::Ask);
     }
 }

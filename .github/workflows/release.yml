@@ -10,7 +10,43 @@ permissions:
   contents: read
 
 jobs:
+  verify-policy:
+    name: Verify policy kernel and permission models
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22.24.0'
+      - name: Prepare the pinned Rust compiler and locked dependencies
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown --no-self-update
+          rustup default 1.100.1
+          rustc -vV | grep -Fx 'host: aarch64-apple-darwin'
+          cargo fetch --manifest-path rust/Cargo.toml --locked
+      - name: Check native tests, generated rules, bridge, shipped WASM bytes and digest
+        run: npm run check:policy-kernel
+      - name: Require detection of curated security regressions
+        run: npm run check:mutations
+      - name: Require zero surviving mutants on policy decision cores
+        run: |
+          cargo install --locked cargo-mutants --version 27.1.0
+          npm run check:cargo-mutants
+      - name: Run the Quint scenarios and sample protocol traces
+        run: |
+          npm install --prefix "$RUNNER_TEMP/quint" --ignore-scripts --no-audit --no-fund @informalsystems/quint@0.35.0
+          UNSWITCH_QUINT_BIN="$RUNNER_TEMP/quint/node_modules/.bin/quint" npm run check:formal
+      - name: Verify the Rust policy proofs
+        run: |
+          cargo install --locked kani-verifier --version 0.68.0
+          cargo kani setup
+          npm run verify:policy-kernel
+
   build-app:
+    needs: [verify-policy]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

@@ -32,6 +32,7 @@ const pluginGate = "server/connectors/plugin-consent.ts";
 const accountGate = "server/connectors/read-policy.ts";
 const connectionsUi = "src/features/connections/";
 const policyRegistry = "shared/consent-registry.ts";
+const cardConsentGate = "server/security/card-consent.ts";
 const appRegistry = "shared/types/policy-primitives.ts";
 const capabilities = "shared/capabilities.ts";
 const directRegistry = "server/connectors/direct/index.ts";
@@ -680,7 +681,7 @@ export function createReadConsentAudit(violations: SecurityRuleViolation[]) {
     }
     const engine = files.get(session);
     if (engine) {
-      const guard = namedImport(engine, session, policyRegistry, "resolveCardConsent");
+      const guard = namedImport(engine, session, cardConsentGate, "resolveCardConsent");
       const guarded = guard && contains(engine, n => ts.isMethodDeclaration(n) && n.name.getText() === "ask" && hasFinalConsentGuard(n, guard));
       if (!guarded) report(session, "Resolve final approval and scheduled stop permissions with resolveCardConsent before publishing the card.");
     }

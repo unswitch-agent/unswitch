@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct CommitKeySpec {
     pub had_initial: bool,
     pub has_next: bool,
@@ -20,6 +21,7 @@ pub enum KeyDisposition {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct CommitPlanInput {
     pub keys: Vec<CommitKeySpec>,
     pub persist_ok: bool,
@@ -89,6 +91,29 @@ mod tests {
                 KeyDisposition::KeepInitial,
                 KeyDisposition::Delete,
                 KeyDisposition::ApplyRestriction,
+            ]
+        );
+    }
+
+    #[test]
+    fn commit_plan_persist_ok_dispositions() {
+        let plan = plan_permission_commit(&CommitPlanInput {
+            keys: vec![
+                CommitKeySpec { had_initial: true, has_next: true, has_restriction: false },
+                CommitKeySpec { had_initial: true, has_next: false, has_restriction: false },
+                CommitKeySpec { had_initial: false, has_next: false, has_restriction: false },
+                CommitKeySpec { had_initial: false, has_next: true, has_restriction: true },
+            ],
+            persist_ok: true,
+        });
+        assert!(plan.committed);
+        assert_eq!(
+            plan.dispositions,
+            vec![
+                KeyDisposition::ApplyNext,
+                KeyDisposition::KeepInitial,
+                KeyDisposition::KeepAbsent,
+                KeyDisposition::ApplyNext,
             ]
         );
     }

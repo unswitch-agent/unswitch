@@ -12,7 +12,7 @@ const TRACE_SEED = "0x51a7";
 const TRACE_COUNT = 5;
 const TRACE_STEPS = 25;
 
-const SPECS = JSON.parse(fs.readFileSync(path.join(ROOT, "formal/invariants.json"), "utf8"));
+const SPECS = JSON.parse(fs.readFileSync(path.join(ROOT, "formal/invariants.json"), "utf8")).models;
 
 function resolveQuintBin() {
   const configured = process.env.UNSWITCH_QUINT_BIN?.trim();

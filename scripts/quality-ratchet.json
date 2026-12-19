@@ -9,5 +9,6 @@
   "circularDependencySccs": 0,
   "brokerToEngineImports": 0,
   "leafUseEffects": 64,
-  "filesOver800Lines": 21
+  "filesOver800Lines": 21,
+  "allowOutcomeLiterals": 59
 }

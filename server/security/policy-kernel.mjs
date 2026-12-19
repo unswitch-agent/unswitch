@@ -1,16 +1,43 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import {
+  POLICY_ABI_VERSION,
+  isActionEffectOutput,
+  isBrowserReviewDecision,
+  isBuiltinConnectorOutput,
+  isCardConsentDecision,
+  isCommitPlanOutput,
+  isDesktopCommitDecision,
+  isHostPermissionsValue,
+  isHostWriteDecision,
+  isOtherAppOutput,
+  isSnapshot,
+  isWebEvalDecision,
+} from "./policy-kernel.generated.mjs";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
 let cachedExports = null;
 
+function verifyWasmDigest(wasmBytes) {
+  const recorded = readFileSync(new URL("./policy-kernel.sha256", import.meta.url), "utf8").trim().split(/\s+/)[0] ?? "";
+  if (!/^[0-9a-f]{64}$/.test(recorded)) {
+    throw new Error("Invalid policy kernel SHA-256 digest.");
+  }
+  const actual = createHash("sha256").update(wasmBytes).digest("hex");
+  if (actual !== recorded) {
+    throw new Error("Policy kernel WASM SHA-256 mismatch.");
+  }
+}
+
 function loadExports() {
   if (cachedExports) return cachedExports;
   const wasmBytes = readFileSync(new URL("./policy-kernel.wasm", import.meta.url));
+  verifyWasmDigest(wasmBytes);
   const module = new WebAssembly.Module(wasmBytes);
   const instance = new WebAssembly.Instance(module);
-  if (instance.exports.policy_abi_version?.() !== 2) throw new Error("Incompatible policy kernel ABI.");
+  if (instance.exports.policy_abi_version?.() !== POLICY_ABI_VERSION) throw new Error("Incompatible policy kernel ABI.");
   cachedExports = instance.exports;
   return cachedExports;
 }
@@ -55,31 +82,23 @@ function callJson(fnName, payload) {
   }
 }
 
-export function wasmIsPrivateOrReservedIp(rawIp) {
-  return callIntWithBytes("is_private_or_reserved_ip_wasm", encoder.encode(String(rawIp)));
-}
-
 function checked(value, valid) {
   if (!valid) throw new Error("Invalid policy kernel verdict.");
   return value;
 }
 
-const kinds = ["write", "invite", "share", "send", "delete"];
-
-function tagged(value, names, key = "outbound") {
-  if (!value || typeof value !== "object" || Object.keys(value).length !== 1) return false;
-  const [tag] = Object.keys(value);
-  return names.includes(tag) && typeof value[tag]?.[key] === "boolean";
+export function wasmIsPrivateOrReservedIp(rawIp) {
+  return callIntWithBytes("is_private_or_reserved_ip_wasm", encoder.encode(String(rawIp)));
 }
 
 export function wasmEvaluateWebRules(input) {
   const value = callJson("evaluate_web_rules_wasm", input);
-  return checked(value, ["allow", "review"].includes(value?.decision) ||
-    (value?.decision === "deny" && typeof value.reason === "string" && ["user-rule", "connector"].includes(value.source)));
+  return checked(value, isWebEvalDecision(value));
 }
 
 export function wasmPlanPermissionCommit(input) {
-  return callJson("plan_permission_commit_wasm", input);
+  const value = callJson("plan_permission_commit_wasm", input);
+  return checked(value, isCommitPlanOutput(value));
 }
 
 export function wasmIsSecretFile(target, isWin32, insideGitStorage) {
@@ -98,47 +117,57 @@ export function wasmIsAutoRunOrScript(target, isWin32) {
 
 export function wasmDecideHostWrite(input) {
   const value = callJson("decide_host_write_wasm", input);
-  return checked(value, ["allow", "ask"].includes(value?.outcome) ||
-    (value?.outcome === "refuse" && typeof value.reason === "string"));
+  return checked(value, isHostWriteDecision(value));
 }
 
-export function wasmClassifyActionName(input) {
-  const value = callJson("classify_action_name_wasm", input);
-  return checked(value, value === null || kinds.includes(value));
-}
-
-export function wasmIsLastingAction(input) {
-  return callIntWithBytes("is_lasting_action_wasm", encoder.encode(JSON.stringify(input)));
+export function wasmResolveActionEffect(input) {
+  const value = callJson("resolve_action_effect_wasm", input);
+  return checked(value, isActionEffectOutput(value));
 }
 
 export function wasmEvaluateBuiltinConnector(input) {
   const value = callJson("evaluate_builtin_connector_wasm", input);
-  const outcome = value?.outcome;
-  const known = ["refuse-not-installed", "refuse-disabled", "refuse-disconnected", "refuse-policy-deny",
-    "refuse-unknown-field", "ask-unverified-unknown-content", "refuse-read-only-unverified", "ask-search-text-outbound",
-    "allow-inspect-read", "allow", "refuse-read-only", "sensitive-allow", "ask-outbound", "ask"].includes(outcome) ||
-    tagged(outcome, ["sensitive-ask", "ask-unverified"]);
-  return checked(value, known && typeof value.sensitive_allowed === "boolean" &&
-    Array.isArray(value.sensitive_missing) && value.sensitive_missing.every(g =>
-      kinds.includes(g?.kind) && typeof g.account_id === "string" && g.account_id.length &&
-      Number.isSafeInteger(g.connected_at) && g.connected_at > 0 && typeof g.sensitive_effect === "string" &&
-      (g.sensitive_target === null || typeof g.sensitive_target === "string")) &&
+  const validShape = isBuiltinConnectorOutput(value);
+  const outcome = validShape ? value.outcome : undefined;
+  const sensitiveOk = validShape &&
+    value.sensitive_missing.every(g => g.account_id.length > 0 && g.connected_at > 0 && typeof g.sensitive_effect === "string") &&
     (outcome !== "sensitive-allow" || (value.sensitive_allowed && !value.sensitive_missing.length &&
-      input.sensitive_scopes?.length && !input.has_alternate_account)));
+      Boolean(input.sensitive_scopes?.length) && !input.has_alternate_account));
+  return checked(value, validShape && sensitiveOk);
 }
 
 export function wasmEvaluateOtherApp(input) {
   const value = callJson("evaluate_other_app_wasm", input);
-  return checked(value, ["refuse-search-account-selector", "refuse-web-deny", "refuse-other-off",
-    "refuse-other-read-only", "refuse-other-apps-full", "allow-other-chat", "ask-search-outbound"].includes(value) ||
-    tagged(value, ["ask-unknown-toolkit", "ask-unverified-other"]) || tagged(value, ["allow-search"], "inspect_read"));
+  return checked(value, isOtherAppOutput(value));
 }
 
 export function wasmIntersectHostPermissions(input) {
-  return callJson("intersect_host_permissions_wasm", input);
+  const value = callJson("intersect_host_permissions_wasm", input);
+  return checked(value, isHostPermissionsValue(value));
+}
+
+/** Throws when the observed facts do not cover everything the call must bind. */
+export function wasmAssembleAuthorization(facts) {
+  const value = callJson("assemble_authorization_wasm", facts);
+  return checked(value, isSnapshot(value));
 }
 
 export function wasmCurrentAuthorization(approved, live, now, expires) {
   if (!Number.isSafeInteger(now) || !Number.isSafeInteger(expires)) return false;
   return callIntWithBytes("current_authorization_wasm", encoder.encode(JSON.stringify({ approved, live, now, expires })));
+}
+
+export function wasmResolveCardConsent(input) {
+  const value = callJson("resolve_card_consent_wasm", input);
+  return checked(value, isCardConsentDecision(value));
+}
+
+export function wasmEvaluateBrowserReview(input) {
+  const value = callJson("evaluate_browser_review_wasm", input);
+  return checked(value, isBrowserReviewDecision(value));
+}
+
+export function wasmEvaluateDesktopCommit(input) {
+  const value = callJson("evaluate_desktop_commit_wasm", input);
+  return checked(value, isDesktopCommitDecision(value));
 }

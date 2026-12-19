@@ -59,6 +59,7 @@ export const CATALOG_ACTIONS: {
   "google-sheets": Partial<Record<"send" | "share" | "invite" | "change" | "delete", string[]>>;
   "google-slides": Partial<Record<"send" | "share" | "invite" | "change" | "delete", string[]>>;
 };
+export const DYNAMIC_CATALOG_SLUGS: Readonly<Record<string, { readonly declared: readonly ActionKind[]; readonly unverified: readonly ActionKind[] }>>;
 export const CLASSIFIER_VERBS: {
   readonly DELETE: readonly string[];
   readonly SEND: readonly string[];

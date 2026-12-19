@@ -1,4 +1,4 @@
-import { CATALOG_ACTIONS, CATALOG_READ_TOOLS } from "../../../shared/connector-policy-tables.mjs";
+import { CATALOG_ACTIONS, CATALOG_READ_TOOLS, DYNAMIC_CATALOG_SLUGS } from "../../../shared/connector-policy-tables.mjs";
 import { translator } from "../../../shared/messages.ts";
 import { notionPropertyEffect } from "./parameters.ts";
 import { documentBatchPolicy } from "./document-contract.ts";
@@ -367,6 +367,18 @@ export function catalogEffect(slug: string, args: Record<string, unknown>): Acti
     return notifiesGuests || (slug === "GOOGLECALENDAR_PATCH_EVENT" && !privateCalendarPatch(args)) ? "invite" : "write";
   }
   return declaredChanges.get(slug);
+}
+
+/** Returns the typed arg-dependent effect for dynamic catalog slugs, or null for static/unclassified slugs. */
+export function dynamicArgEffect(
+  slug: string,
+  args: Record<string, unknown>,
+): { declared: ActionKind } | { unverified: ActionKind } | null {
+  const upper = slug.toUpperCase();
+  if (!Object.hasOwn(DYNAMIC_CATALOG_SLUGS, upper)) return null;
+  const declared = catalogEffect(upper, args);
+  if (declared !== undefined && declared !== null) return { declared };
+  return { unverified: documentBatchPolicy(upper, args)?.kind ?? "write" };
 }
 
 /** One identity for reference lookup, data provenance, read grants and display. */

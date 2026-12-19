@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { appForSlug, isLasting, otherAppId, reviewKind, trustForSlug } from "../server/connectors/access.ts";
+import { appForSlug, classifyAction, otherAppId, trustForSlug } from "../server/connectors/access.ts";
 
 describe("connector access classification", () => {
   it("maps toolkit slugs strictly on word boundaries", () => {
@@ -21,39 +21,39 @@ describe("connector access classification", () => {
   });
 
   it("classifies read vs mutating action kinds conservatively", () => {
-    assert.equal(reviewKind("GMAIL_LIST_MESSAGES", {}, trustForSlug("GMAIL_LIST_MESSAGES")), null);
-    assert.equal(reviewKind("GOOGLEDRIVE_FIND_FILE", {}, trustForSlug("GOOGLEDRIVE_FIND_FILE")), null);
-    assert.equal(reviewKind("GMAIL_SEND_EMAIL"), "send");
-    assert.equal(reviewKind("SLACK_POST_MESSAGE"), "send");
-    assert.equal(reviewKind("GOOGLEDRIVE_SHARE_FILE"), "share");
-    assert.equal(reviewKind("GOOGLEDRIVE_ADD_PERMISSION"), "share");
-    assert.equal(reviewKind("GMAIL_DELETE_MESSAGE"), "delete");
-    assert.equal(reviewKind("GOOGLECALENDAR_CANCEL_EVENT"), "delete");
-    assert.equal(reviewKind("GOOGLECALENDAR_CREATE_EVENT", { attendees: ["a@example.com"] }), "invite");
-    assert.equal(reviewKind("GOOGLECALENDAR_CREATE_EVENT", { title: "Focus time" }), "write");
+    assert.equal(classifyAction("GMAIL_LIST_MESSAGES", {}, trustForSlug("GMAIL_LIST_MESSAGES")).kind, null);
+    assert.equal(classifyAction("GOOGLEDRIVE_FIND_FILE", {}, trustForSlug("GOOGLEDRIVE_FIND_FILE")).kind, null);
+    assert.equal(classifyAction("GMAIL_SEND_EMAIL").kind, "send");
+    assert.equal(classifyAction("SLACK_POST_MESSAGE").kind, "send");
+    assert.equal(classifyAction("GOOGLEDRIVE_SHARE_FILE").kind, "share");
+    assert.equal(classifyAction("GOOGLEDRIVE_ADD_PERMISSION").kind, "share");
+    assert.equal(classifyAction("GMAIL_DELETE_MESSAGE").kind, "delete");
+    assert.equal(classifyAction("GOOGLECALENDAR_CANCEL_EVENT").kind, "delete");
+    assert.equal(classifyAction("GOOGLECALENDAR_CREATE_EVENT", { attendees: ["a@example.com"] }).kind, "invite");
+    assert.equal(classifyAction("GOOGLECALENDAR_CREATE_EVENT", { title: "Focus time" }).kind, "write");
     // Unrecognized slugs are never assumed to be read-only.
-    assert.equal(reviewKind("CUSTOM_FROBNICATE"), "write");
+    assert.equal(classifyAction("CUSTOM_FROBNICATE").kind, "write");
     // Execution verbs combined with read prefixes must NEVER downgrade to read-only.
-    assert.equal(reviewKind("get_shell_output"), "write");
-    assert.equal(reviewKind("fetch_eval"), "write");
-    assert.equal(reviewKind("show_exec_result"), "write");
+    assert.equal(classifyAction("get_shell_output").kind, "write");
+    assert.equal(classifyAction("fetch_eval").kind, "write");
+    assert.equal(classifyAction("show_exec_result").kind, "write");
     // camelCase / PascalCase tool names must be tokenized accurately.
-    assert.equal(reviewKind("deleteFile"), "delete");
-    assert.equal(reviewKind("sendEmail"), "send");
-    assert.equal(reviewKind("shareDocument"), "share");
-    assert.equal(reviewKind("removeUser"), "delete");
-    assert.equal(reviewKind("listFiles"), null);
+    assert.equal(classifyAction("deleteFile").kind, "delete");
+    assert.equal(classifyAction("sendEmail").kind, "send");
+    assert.equal(classifyAction("shareDocument").kind, "share");
+    assert.equal(classifyAction("removeUser").kind, "delete");
+    assert.equal(classifyAction("listFiles").kind, null);
     // Ambiguous / side-effectful names like query, fetch, and export must NOT silently pass as reads.
-    assert.equal(reviewKind("queryDatabase"), "write");
-    assert.equal(reviewKind("fetchUrl"), "write");
-    assert.equal(reviewKind("export_all_data"), "write");
+    assert.equal(classifyAction("queryDatabase").kind, "write");
+    assert.equal(classifyAction("fetchUrl").kind, "write");
+    assert.equal(classifyAction("export_all_data").kind, "write");
   });
 
   it("identifies lasting automation rules that always require confirmation", () => {
-    assert.equal(isLasting("GMAIL_CREATE_FILTER"), true);
-    assert.equal(isLasting("GMAIL_UPDATE_FORWARDING"), true);
-    assert.equal(isLasting("SLACK_CREATE_WEBHOOK"), true);
-    assert.equal(isLasting("GMAIL_LIST_FILTERS", trustForSlug("GMAIL_LIST_FILTERS")), false);
-    assert.equal(isLasting("GMAIL_SEND_EMAIL"), false);
+    assert.equal(classifyAction("GMAIL_CREATE_FILTER").lasting, true);
+    assert.equal(classifyAction("GMAIL_UPDATE_FORWARDING").lasting, true);
+    assert.equal(classifyAction("SLACK_CREATE_WEBHOOK").lasting, true);
+    assert.equal(classifyAction("GMAIL_LIST_FILTERS", {}, trustForSlug("GMAIL_LIST_FILTERS")).lasting, false);
+    assert.equal(classifyAction("GMAIL_SEND_EMAIL").lasting, false);
   });
 });

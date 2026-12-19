@@ -168,10 +168,6 @@ fn is_all_zero(bytes: &[u8]) -> bool {
 }
 
 pub fn is_private_ipv6_bytes(b: &[u8; 16]) -> bool {
-    // ::/128 (unspecified) and ::1/128 (loopback)
-    if is_all_zero(&b[0..15]) && (b[15] == 0 || b[15] == 1) {
-        return true;
-    }
     // ::ffff:0:0/96 (IPv4-mapped)
     if is_all_zero(&b[0..10]) && b[10] == 0xff && b[11] == 0xff {
         return is_private_ipv4_octets(b[12], b[13], b[14], b[15]);
@@ -180,7 +176,7 @@ pub fn is_private_ipv6_bytes(b: &[u8; 16]) -> bool {
     if is_all_zero(&b[0..8]) && b[8] == 0xff && b[9] == 0xff && b[10] == 0 && b[11] == 0 {
         return true;
     }
-    // ::/96 (deprecated IPv4-compatible IPv6)
+    // ::/128 (unspecified), ::1/128 (loopback), and ::/96 (deprecated IPv4-compatible IPv6)
     if is_all_zero(&b[0..12]) {
         return true;
     }
@@ -268,5 +264,117 @@ mod tests {
         assert!(is_private_or_reserved_ip("64:ff9b::1.1.1.1"));
         assert!(is_private_or_reserved_ip("01.1.1.1"));
         assert!(is_private_or_reserved_ip("not-an-ip"));
+    }
+
+    #[test]
+    fn core_boundary_matrix() {
+        // IPv4 boundaries covering every branch of is_private_ipv4_octets.
+        for (a, b, c, d, expected) in [
+            (0, 1, 2, 3, true),
+            (1, 1, 1, 1, false),
+            (10, 0, 0, 1, true),
+            (11, 0, 0, 1, false),
+            (100, 63, 255, 255, false),
+            (100, 64, 0, 0, true),
+            (100, 127, 255, 255, true),
+            (100, 128, 0, 0, false),
+            (127, 0, 0, 1, true),
+            (169, 253, 1, 1, false),
+            (169, 254, 0, 1, true),
+            (169, 255, 1, 1, false),
+            (172, 15, 255, 255, false),
+            (172, 16, 0, 0, true),
+            (172, 31, 255, 255, true),
+            (172, 32, 0, 0, false),
+            (192, 0, 0, 1, true),
+            (192, 0, 1, 1, false),
+            (192, 0, 2, 1, true),
+            (192, 0, 3, 1, false),
+            (192, 1, 0, 1, false),
+            (192, 88, 98, 1, false),
+            (192, 88, 99, 1, true),
+            (192, 88, 100, 1, false),
+            (192, 167, 1, 1, false),
+            (192, 168, 0, 1, true),
+            (192, 169, 1, 1, false),
+            (198, 17, 1, 1, false),
+            (198, 18, 0, 1, true),
+            (198, 19, 255, 255, true),
+            (198, 20, 0, 1, false),
+            (198, 51, 99, 1, false),
+            (198, 51, 100, 1, true),
+            (198, 51, 101, 1, false),
+            (203, 0, 112, 1, false),
+            (203, 0, 113, 1, true),
+            (203, 0, 114, 1, false),
+            (203, 1, 113, 1, false),
+            (223, 255, 255, 255, false),
+            (224, 0, 0, 1, true),
+            (255, 255, 255, 255, true),
+        ] {
+            assert_eq!(
+                is_private_ipv4_octets(a, b, c, d),
+                expected,
+                "{a}.{b}.{c}.{d}"
+            );
+        }
+
+        // IPv6 boundaries covering every branch of is_private_ipv6_bytes.
+        for (ip, expected) in [
+            ("::", true),
+            ("::1", true),
+            ("::2", true),
+            ("::ffff:1.1.1.1", false),
+            ("::ffff:10.0.0.1", true),
+            ("1::ffff:10.0.0.1", false),
+            ("::feff:10.0.0.1", false),
+            ("::fffe:10.0.0.1", false),
+            ("::ffff:0:0:1", true),
+            ("::ffff:1:0:1", false),
+            ("::ffff:100:0:1", false),
+            ("::fffe:0:0:1", false),
+            ("::1:ffff:0:0:1", false),
+            ("1::", false),
+            ("64:ff9b::1", true),
+            ("64:ff9b:1::1", true),
+            ("64:ff9b:2::1", false),
+            ("64:ff9a::1", false),
+            ("64:ff9c::1", false),
+            ("65:ff9b::1", false),
+            ("100::1", true),
+            ("100:0:0:0:1::1", true),
+            ("100:1::1", false),
+            ("101::1", false),
+            ("2001:0::1", true),
+            ("2001:1ff::1", true),
+            ("2001:200::1", false),
+            ("2001:db8::1", true),
+            ("2001:db9::1", false),
+            ("2001:cb8::1", false),
+            ("2002::1", true),
+            ("2003::1", false),
+            ("2102::1", false),
+            ("3fff:0fff::1", true),
+            ("3fff:1000::1", false),
+            ("3ffe::1", false),
+            ("3eff::1", false),
+            ("5f00::1", true),
+            ("5f01::1", false),
+            ("5e00::1", false),
+            ("fc00::1", true),
+            ("fd00::1", true),
+            ("fb00::1", false),
+            ("fe80::1", true),
+            ("febf::1", true),
+            ("fec0::1", true),
+            ("feff::1", true),
+            ("fe7f::1", false),
+            ("fdff:ffff::1", true),
+            ("ff00::1", true),
+            ("2606:4700::1", false),
+        ] {
+            let bytes = parse_ipv6_bytes(ip).unwrap_or_else(|| panic!("invalid fixture {ip}"));
+            assert_eq!(is_private_ipv6_bytes(&bytes), expected, "{ip}");
+        }
     }
 }

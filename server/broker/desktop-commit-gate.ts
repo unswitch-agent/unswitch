@@ -9,6 +9,13 @@ import {
   matchDestructivePhrase,
   normalizeAppName,
 } from "../desktop/guardrails.ts";
+import {
+  wasmEvaluateDesktopCommit,
+  type WasmCommitRefuseCode,
+  type WasmCommitTargetSource,
+  type WasmDesktopCommitInput,
+  type WasmPhraseKind,
+} from "../security/policy-kernel.mjs";
 import type { DesktopCommand } from "./desktop-command.ts";
 import { desktopTargetKey } from "./desktop-inventory.ts";
 
@@ -177,10 +184,6 @@ export function isCommitWebContext(windowTitle: string | undefined): boolean {
   return COMMIT_WEB_TITLE_RE.test(windowTitle);
 }
 
-function phraseActionKind(phrase: string): "send" | "delete" {
-  return DELETE_PHRASES.has(phrase.toLowerCase()) ? "delete" : "send";
-}
-
 function digestParts(parts: readonly unknown[]): string {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
 }
@@ -244,83 +247,306 @@ export function liveActionAllowed(input: EvaluateDesktopCommitInput, decision: C
   return identifiedLiveControl({ role: inspection.focusedRole, label: inspection.focusedLabel });
 }
 
-function evaluateReturnCommit(
-  cmd: DesktopCommand,
-  target: DesktopTarget,
-  inspection: CommitElementInspection | undefined,
-  reasonCode: "commit_key" | "commit_newline",
-  stdinDigest?: string,
-): CommitGateDecision {
+function phraseKind(phrase: string | null | undefined): WasmPhraseKind {
+  if (!phrase) return "none";
+  return DELETE_PHRASES.has(phrase.toLowerCase()) ? "delete" : "send";
+}
+
+function refuseMessage(code: WasmCommitRefuseCode, blockedPhrase: string | null): string {
+  switch (code) {
+    case "invalid-input":
+      return "Invalid desktop commit policy input.";
+    case "secure-field-click":
+      return "Refused clicking a password or secure field.";
+    case "secure-field-submit":
+      return "Refused submitting input in a password or secure field.";
+    case "blocked-menu":
+      return `Action "${blockedPhrase ?? "blocked"}" is blocked for safety.`;
+    default: {
+      const exhaustive: never = code;
+      throw new Error(`Unexpected desktop commit refuse code: ${String(exhaustive)}`);
+    }
+  }
+}
+
+interface ConfirmContext {
+  matchedPhrase?: string;
+  elementRole?: string;
+  targetLabel?: string;
+  elementSignature: string;
+  actionSignature: string;
+}
+
+function buildConfirmContext(
+  targetSource: WasmCommitTargetSource,
+  data: {
+    cmd: DesktopCommand;
+    target: DesktopTarget;
+    refMeta?: CommitRefMetadata;
+    toRefMeta?: CommitRefMetadata;
+    inspection?: CommitElementInspection;
+    screenPoint?: { x: number; y: number };
+    stdinDigest?: string;
+    label?: string;
+    role?: string;
+    blocked?: string | null;
+    phrase?: string | null;
+    focusedPhrase?: string | null;
+    defaultBtnPhrase?: string | null;
+    keyNorm?: string;
+  },
+): ConfirmContext {
+  const { cmd, target, refMeta, toRefMeta, inspection, screenPoint, stdinDigest, phrase, focusedPhrase, defaultBtnPhrase, keyNorm } = data;
   const effectiveTitle = inspection?.windowTitle || target.windowTitle;
   const baseActionSig = digestParts([cmd.verb, cmd.normalizedKey ?? "", cmd.ref ?? "", stdinDigest ?? ""]);
+  const pt = screenPoint ?? { x: Math.round((cmd.relPoint?.x ?? 0) * 1000), y: Math.round((cmd.relPoint?.y ?? 0) * 1000) };
+  const coordActionSig = digestParts([cmd.verb, cmd.window ?? "", pt.x, pt.y, cmd.button ?? "", cmd.count ?? 1, cmd.modifiers ?? []]);
+  const coordLabel = `${target.app} (${cmd.relPoint ? `${cmd.relPoint.x.toFixed(2)}, ${cmd.relPoint.y.toFixed(2)}` : `${pt.x},${pt.y}`})`;
 
-  if (inspection?.ok) {
-    if (inspection.isSecure) {
-      return { outcome: "refuse", reason: "Refused submitting input in a password or secure field." };
-    }
-    const blockedFocused = matchBlockedMenuPhrase(inspection.focusedLabel, inspection.focusedRole);
-    if (blockedFocused) {
-      return { outcome: "refuse", reason: `Action "${blockedFocused}" is blocked for safety.` };
-    }
-    const focusedPhrase = matchDestructivePhrase(inspection.focusedLabel);
-    if (focusedPhrase) {
+  switch (targetSource) {
+    case "ref": {
+      const refActionSig = digestParts([cmd.verb, cmd.ref, cmd.selectOption ?? "", cmd.button ?? "", cmd.count ?? 1, cmd.modifiers ?? []]);
+      const elemSig = digestParts(["ref", cmd.ref, data.role ?? "", refMeta?.label ?? ""]);
       return {
-        outcome: "confirm",
-        actionKind: phraseActionKind(focusedPhrase),
-        reasonCode,
-        matchedPhrase: focusedPhrase,
-        elementRole: inspection.focusedRole,
-        targetLabel: inspection.focusedLabel,
-        elementSignature: digestParts(["focused", inspection.focusedRole ?? "", inspection.focusedLabel ?? "", effectiveTitle ?? ""]),
-        actionSignature: baseActionSig,
+        ...(phrase ? { matchedPhrase: phrase } : {}),
+        elementRole: data.role,
+        targetLabel: phrase ? (refMeta?.label || cmd.selectOption || cmd.ref) : cmd.ref,
+        elementSignature: elemSig,
+        actionSignature: refActionSig,
       };
     }
-    const defaultBtnPhrase = matchDestructivePhrase(inspection.defaultButtonLabel);
-    if (defaultBtnPhrase) {
+    case "coord-nonmac":
       return {
-        outcome: "confirm",
-        actionKind: phraseActionKind(defaultBtnPhrase),
-        reasonCode,
-        matchedPhrase: defaultBtnPhrase,
+        targetLabel: coordLabel,
+        elementSignature: digestParts(["coord-nonmac", target.windowId ?? "", pt.x, pt.y]),
+        actionSignature: coordActionSig,
+      };
+    case "coord-failed":
+      return {
+        targetLabel: coordLabel,
+        elementSignature: digestParts(["coord-failed", target.windowId ?? "", pt.x, pt.y, inspection?.errorCode ?? "unknown"]),
+        actionSignature: coordActionSig,
+      };
+    case "coord-ax":
+      return {
+        ...(phrase ? { matchedPhrase: phrase } : {}),
+        elementRole: data.role,
+        ...(phrase ? { targetLabel: inspection?.label } : {}),
+        elementSignature: digestParts(["coord-ax", target.windowId ?? "", pt.x, pt.y, data.role ?? "", inspection?.label ?? ""]),
+        actionSignature: coordActionSig,
+      };
+    case "drag-to":
+      return {
+        ...(phrase ? { matchedPhrase: phrase } : {}),
+        elementRole: toRefMeta?.role,
+        targetLabel: toRefMeta?.label || cmd.toRef,
+        elementSignature: digestParts(["drag-to", cmd.toRef, toRefMeta?.role ?? "", toRefMeta?.label ?? ""]),
+        actionSignature: digestParts(["drag", cmd.ref ?? cmd.fromRelPoint ?? "", cmd.toRef]),
+      };
+    case "chord":
+      return {
+        matchedPhrase: keyNorm,
+        targetLabel: target.windowTitle || target.app,
+        elementSignature: digestParts(["chord", target.windowId ?? "", target.windowTitle ?? ""]),
+        actionSignature: digestParts(["press", keyNorm, cmd.window ?? ""]),
+      };
+    case "focused":
+      return {
+        ...(focusedPhrase ? { matchedPhrase: focusedPhrase } : {}),
+        elementRole: inspection?.focusedRole,
+        targetLabel: inspection?.focusedLabel,
+        elementSignature: digestParts(["focused", inspection?.focusedRole ?? "", inspection?.focusedLabel ?? "", effectiveTitle ?? ""]),
+        actionSignature: baseActionSig,
+      };
+    case "default-button":
+      return {
+        ...(defaultBtnPhrase ? { matchedPhrase: defaultBtnPhrase } : {}),
         elementRole: "AXButton",
-        targetLabel: inspection.defaultButtonLabel,
-        elementSignature: digestParts(["default-button", inspection.defaultButtonLabel ?? "", effectiveTitle ?? ""]),
+        targetLabel: inspection?.defaultButtonLabel,
+        elementSignature: digestParts(["default-button", inspection?.defaultButtonLabel ?? "", effectiveTitle ?? ""]),
         actionSignature: baseActionSig,
       };
-    }
-    if (isButtonLikeRole(inspection.focusedRole) && !inspection.focusedLabel?.trim()) {
+    case "focused-unlabeled":
       return {
-        outcome: "confirm",
-        actionKind: "write",
-        reasonCode: "unlabeled_button",
-        elementRole: inspection.focusedRole,
-        elementSignature: digestParts(["focused-unlabeled", inspection.focusedRole ?? "", effectiveTitle ?? ""]),
+        elementRole: inspection?.focusedRole,
+        elementSignature: digestParts(["focused-unlabeled", inspection?.focusedRole ?? "", effectiveTitle ?? ""]),
         actionSignature: baseActionSig,
       };
+    case "messaging-app":
+      return {
+        targetLabel: effectiveTitle || target.app,
+        elementSignature: digestParts(["messaging-app", target.bundleId ?? target.app, effectiveTitle ?? ""]),
+        actionSignature: baseActionSig,
+      };
+    case "commit-web":
+      return {
+        targetLabel: effectiveTitle || target.app,
+        elementSignature: digestParts(["commit-web", target.bundleId ?? target.app, effectiveTitle ?? ""]),
+        actionSignature: baseActionSig,
+      };
+    case "space-focused":
+      return {
+        ...(focusedPhrase ? { matchedPhrase: focusedPhrase } : {}),
+        elementRole: inspection?.focusedRole,
+        targetLabel: inspection?.focusedLabel,
+        elementSignature: digestParts(["space-focused", inspection?.focusedRole ?? "", inspection?.focusedLabel ?? ""]),
+        actionSignature: digestParts(["press", "space", cmd.window ?? ""]),
+      };
+    case "space-unlabeled":
+      return {
+        elementRole: inspection?.focusedRole,
+        elementSignature: digestParts(["space-unlabeled", inspection?.focusedRole ?? ""]),
+        actionSignature: digestParts(["press", "space", cmd.window ?? ""]),
+      };
+    default: {
+      const exhaustive: never = targetSource;
+      throw new Error(`Unexpected desktop commit target source: ${String(exhaustive)}`);
     }
+  }
+}
+
+function classifyDesktopCommit(input: EvaluateDesktopCommitInput): {
+  kernelInput: WasmDesktopCommitInput;
+  role?: string;
+  blocked?: string | null;
+  phrase?: string | null;
+  focusedPhrase?: string | null;
+  defaultBtnPhrase?: string | null;
+  keyNorm?: string;
+  stdinDigest?: string;
+} {
+  const { cmd, target, hostPlatform, refMeta, toRefMeta, stdinText, inspection } = input;
+  if (refMeta?.tabSwitchOnly) return { kernelInput: { kind: "tab-switch-only" } };
+
+  if (cmd.ref && REF_ACTIVATIONS.has(cmd.verb)) {
+    const role = refMeta?.role;
+    const label = cleanText(refMeta?.label ?? "", Infinity);
+    const optionText = cmd.verb === "select" ? cleanText(cmd.selectOption ?? "", Infinity) : "";
+    const blocked = matchBlockedMenuPhrase(label, role) ?? (optionText ? matchBlockedMenuPhrase(optionText, "menuitem") : null);
+    const phrase = matchDestructivePhrase(label) ?? (optionText ? matchDestructivePhrase(optionText) : null);
+    return {
+      kernelInput: {
+        kind: "ref-activation",
+        blocked: Boolean(blocked),
+        phrase_kind: phraseKind(phrase),
+        button_like: isButtonLikeRole(role),
+        label_empty: !label,
+      },
+      role,
+      blocked,
+      phrase,
+    };
   }
 
-  if (isMessagingOrMailApp(target.app, target.bundleId)) {
+  if (cmd.verb === "mouse-click" && !cmd.ref) {
+    const label = cleanText(inspection?.label ?? "", Infinity);
+    const role = inspection?.role;
+    const blocked = inspection?.ok ? matchBlockedMenuPhrase(label, role) : null;
+    const phrase = inspection?.ok ? matchDestructivePhrase(label) : null;
     return {
-      outcome: "confirm",
-      actionKind: "send",
-      reasonCode,
-      targetLabel: effectiveTitle || target.app,
-      elementSignature: digestParts(["messaging-app", target.bundleId ?? target.app, effectiveTitle ?? ""]),
-      actionSignature: baseActionSig,
+      kernelInput: {
+        kind: "coordinate-click",
+        host_platform: hostPlatform,
+        has_inspection: Boolean(inspection),
+        inspection_ok: Boolean(inspection?.ok),
+        is_secure: Boolean(inspection?.isSecure),
+        blocked: Boolean(blocked),
+        phrase_kind: phraseKind(phrase),
+        button_like: Boolean(inspection?.isButtonLike === true || isButtonLikeRole(role)),
+        label_empty: !label,
+      },
+      role,
+      blocked,
+      phrase,
     };
   }
-  if (isBrowserApp(target.app, target.bundleId) && isCommitWebContext(effectiveTitle)) {
+
+  if (cmd.verb === "drag" && cmd.toRef && toRefMeta) {
+    const label = cleanText(toRefMeta.label ?? "", Infinity);
+    const phrase = matchDestructivePhrase(label);
     return {
-      outcome: "confirm",
-      actionKind: "send",
-      reasonCode,
-      targetLabel: effectiveTitle || target.app,
-      elementSignature: digestParts(["commit-web", target.bundleId ?? target.app, effectiveTitle ?? ""]),
-      actionSignature: baseActionSig,
+      kernelInput: { kind: "drag-to-ref", phrase_kind: phraseKind(phrase) },
+      phrase,
     };
   }
-  return { outcome: "allow" };
+
+  if (cmd.verb === "press") {
+    const keyNorm = (cmd.normalizedKey ?? "").toLowerCase();
+    if (keyNorm === "cmd+return" || keyNorm === "ctrl+return") {
+      return { kernelInput: { kind: "press-commit-chord" }, keyNorm };
+    }
+    if (keyNorm === "return") {
+      const effectiveTitle = inspection?.windowTitle || target.windowTitle;
+      const blocked = inspection?.ok ? matchBlockedMenuPhrase(inspection.focusedLabel, inspection.focusedRole) : null;
+      const focusedPhrase = inspection?.ok ? matchDestructivePhrase(inspection.focusedLabel) : null;
+      const defaultBtnPhrase = inspection?.ok ? matchDestructivePhrase(inspection.defaultButtonLabel) : null;
+      return {
+        kernelInput: {
+          kind: "return-or-newline",
+          is_newline: false,
+          inspection_ok: Boolean(inspection?.ok),
+          is_secure: Boolean(inspection?.isSecure),
+          blocked_focused: Boolean(blocked),
+          focused_phrase: phraseKind(focusedPhrase),
+          default_btn_phrase: phraseKind(defaultBtnPhrase),
+          focused_button_like: isButtonLikeRole(inspection?.focusedRole),
+          focused_label_empty: !inspection?.focusedLabel?.trim(),
+          is_messaging_or_mail: isMessagingOrMailApp(target.app, target.bundleId),
+          is_browser_commit_web: isBrowserApp(target.app, target.bundleId) && isCommitWebContext(effectiveTitle),
+        },
+        blocked,
+        focusedPhrase,
+        defaultBtnPhrase,
+      };
+    }
+    if (keyNorm === "space") {
+      const blocked = inspection?.ok ? matchBlockedMenuPhrase(inspection.focusedLabel, inspection.focusedRole) : null;
+      const focusedButtonLike = Boolean(inspection?.ok && isButtonLikeRole(inspection.focusedRole));
+      const label = focusedButtonLike ? cleanText(inspection?.focusedLabel ?? "", Infinity) : "";
+      const focusedPhrase = focusedButtonLike ? matchDestructivePhrase(label) : null;
+      return {
+        kernelInput: {
+          kind: "press-space",
+          inspection_ok: Boolean(inspection?.ok),
+          blocked_focused: Boolean(blocked),
+          focused_button_like: focusedButtonLike,
+          focused_phrase: phraseKind(focusedPhrase),
+          focused_label_empty: !label,
+        },
+        blocked,
+        focusedPhrase,
+      };
+    }
+    return { kernelInput: { kind: "other" } };
+  }
+
+  if ((cmd.verb === "type" || cmd.verb === "type-text") && typeof stdinText === "string" && /[\r\n]/.test(stdinText)) {
+    const effectiveTitle = inspection?.windowTitle || target.windowTitle;
+    const blocked = inspection?.ok ? matchBlockedMenuPhrase(inspection.focusedLabel, inspection.focusedRole) : null;
+    const focusedPhrase = inspection?.ok ? matchDestructivePhrase(inspection.focusedLabel) : null;
+    const defaultBtnPhrase = inspection?.ok ? matchDestructivePhrase(inspection.defaultButtonLabel) : null;
+    return {
+      kernelInput: {
+        kind: "return-or-newline",
+        is_newline: true,
+        inspection_ok: Boolean(inspection?.ok),
+        is_secure: Boolean(inspection?.isSecure),
+        blocked_focused: Boolean(blocked),
+        focused_phrase: phraseKind(focusedPhrase),
+        default_btn_phrase: phraseKind(defaultBtnPhrase),
+        focused_button_like: isButtonLikeRole(inspection?.focusedRole),
+        focused_label_empty: !inspection?.focusedLabel?.trim(),
+        is_messaging_or_mail: isMessagingOrMailApp(target.app, target.bundleId),
+        is_browser_commit_web: isBrowserApp(target.app, target.bundleId) && isCommitWebContext(effectiveTitle),
+      },
+      blocked,
+      focusedPhrase,
+      defaultBtnPhrase,
+      stdinDigest: digestParts([stdinText]),
+    };
+  }
+
+  return { kernelInput: { kind: "other" } };
 }
 
 /**
@@ -329,195 +555,27 @@ function evaluateReturnCommit(
  * validated CLI arguments, live AX inspection output, and buffered stdin bytes.
  */
 export function evaluateDesktopCommit(input: EvaluateDesktopCommitInput): CommitGateDecision {
-  const { cmd, target, hostPlatform, refMeta, toRefMeta, stdinText, inspection, screenPoint } = input;
-
-  // Browser tab-switching refs are read/navigation actions.
-  if (refMeta?.tabSwitchOnly) return { outcome: "allow" };
-
-  // 1) Ref-based pointer/select interactions (uses broker's own recorded snapshot ref metadata).
-  if (cmd.ref && REF_ACTIVATIONS.has(cmd.verb)) {
-    const role = refMeta?.role;
-    const label = cleanText(refMeta?.label ?? "", Infinity);
-    const optionText = cmd.verb === "select" ? cleanText(cmd.selectOption ?? "", Infinity) : "";
-    const blocked = matchBlockedMenuPhrase(label, role) ?? (optionText ? matchBlockedMenuPhrase(optionText, "menuitem") : null);
-    if (blocked) {
-      return { outcome: "refuse", reason: `Action "${blocked}" is blocked for safety.` };
-    }
-    const phrase = matchDestructivePhrase(label) ?? (optionText ? matchDestructivePhrase(optionText) : null);
-    const actionSig = digestParts([cmd.verb, cmd.ref, cmd.selectOption ?? "", cmd.button ?? "", cmd.count ?? 1, cmd.modifiers ?? []]);
-    const elemSig = digestParts(["ref", cmd.ref, role ?? "", refMeta?.label ?? ""]);
-    if (phrase) {
-      return {
-        outcome: "confirm",
-        actionKind: phraseActionKind(phrase),
-        reasonCode: "destructive_label",
-        matchedPhrase: phrase,
-        elementRole: role,
-        targetLabel: refMeta?.label || cmd.selectOption || cmd.ref,
-        elementSignature: elemSig,
-        actionSignature: actionSig,
-      };
-    }
-    if (isButtonLikeRole(role) && !label) {
-      return {
-        outcome: "confirm",
-        actionKind: "write",
-        reasonCode: "unlabeled_button",
-        elementRole: role,
-        targetLabel: cmd.ref,
-        elementSignature: elemSig,
-        actionSignature: actionSig,
-      };
-    }
-    return { outcome: "allow" };
-  }
-
-  // 2) Coordinate clicks (`mouse-click` without `--ref`).
-  if (cmd.verb === "mouse-click" && !cmd.ref) {
-    const pt = screenPoint ?? { x: Math.round((cmd.relPoint?.x ?? 0) * 1000), y: Math.round((cmd.relPoint?.y ?? 0) * 1000) };
-    const actionSig = digestParts([cmd.verb, cmd.window ?? "", pt.x, pt.y, cmd.button ?? "", cmd.count ?? 1, cmd.modifiers ?? []]);
-
-    // Without a hit test, ask about every coordinate click: Linux, and Windows outside Live Desktop (Rule 7).
-    if (hostPlatform !== "darwin" && !(hostPlatform === "win32" && inspection)) {
-      return {
-        outcome: "confirm",
-        actionKind: "write",
-        reasonCode: "coordinate_uninspected",
-        targetLabel: `${target.app} (${cmd.relPoint ? `${cmd.relPoint.x.toFixed(2)}, ${cmd.relPoint.y.toFixed(2)}` : `${pt.x},${pt.y}`})`,
-        elementSignature: digestParts(["coord-nonmac", target.windowId ?? "", pt.x, pt.y]),
-        actionSignature: actionSig,
-      };
-    }
-    if (!inspection || !inspection.ok) {
-      return {
-        outcome: "confirm",
-        actionKind: "write",
-        reasonCode: "inspection_failed",
-        targetLabel: `${target.app} (${cmd.relPoint ? `${cmd.relPoint.x.toFixed(2)}, ${cmd.relPoint.y.toFixed(2)}` : `${pt.x},${pt.y}`})`,
-        elementSignature: digestParts(["coord-failed", target.windowId ?? "", pt.x, pt.y, inspection?.errorCode ?? "unknown"]),
-        actionSignature: actionSig,
-      };
-    }
-    if (inspection.isSecure) {
-      return { outcome: "refuse", reason: "Refused clicking a password or secure field." };
-    }
-    const label = cleanText(inspection.label ?? "", Infinity);
-    const role = inspection.role;
-    const blocked = matchBlockedMenuPhrase(label, role);
-    if (blocked) {
-      return { outcome: "refuse", reason: `Action "${blocked}" is blocked for safety.` };
-    }
-    const elemSig = digestParts(["coord-ax", target.windowId ?? "", pt.x, pt.y, role ?? "", inspection.label ?? ""]);
-    const phrase = matchDestructivePhrase(label);
-    if (phrase) {
-      return {
-        outcome: "confirm",
-        actionKind: phraseActionKind(phrase),
-        reasonCode: "destructive_label",
-        matchedPhrase: phrase,
-        elementRole: role,
-        targetLabel: inspection.label,
-        elementSignature: elemSig,
-        actionSignature: actionSig,
-      };
-    }
-    const buttonLike = inspection.isButtonLike === true || isButtonLikeRole(role);
-    if (buttonLike && !label) {
-      return {
-        outcome: "confirm",
-        actionKind: "write",
-        reasonCode: "unlabeled_button",
-        elementRole: role,
-        elementSignature: elemSig,
-        actionSignature: actionSig,
-      };
-    }
-    // Open canvas / non-button / benign labeled controls proceed without pausing.
-    return { outcome: "allow" };
-  }
-
-  // 3) Drag onto a destructive target ref (e.g. Trash / Delete drop target).
-  if (cmd.verb === "drag" && cmd.toRef && toRefMeta) {
-    const label = cleanText(toRefMeta.label ?? "", Infinity);
-    const phrase = matchDestructivePhrase(label);
-    if (phrase) {
-      return {
-        outcome: "confirm",
-        actionKind: phraseActionKind(phrase),
-        reasonCode: "destructive_label",
-        matchedPhrase: phrase,
-        elementRole: toRefMeta.role,
-        targetLabel: toRefMeta.label || cmd.toRef,
-        elementSignature: digestParts(["drag-to", cmd.toRef, toRefMeta.role ?? "", toRefMeta.label ?? ""]),
-        actionSignature: digestParts(["drag", cmd.ref ?? cmd.fromRelPoint ?? "", cmd.toRef]),
-      };
-    }
-    return { outcome: "allow" };
-  }
-
-  // 4) Keyboard presses (`press`).
-  if (cmd.verb === "press") {
-    const keyNorm = (cmd.normalizedKey ?? "").toLowerCase();
-    if (keyNorm === "cmd+return" || keyNorm === "ctrl+return") {
-      return {
-        outcome: "confirm",
-        actionKind: "send",
-        reasonCode: "commit_key",
-        matchedPhrase: keyNorm,
-        targetLabel: target.windowTitle || target.app,
-        elementSignature: digestParts(["chord", target.windowId ?? "", target.windowTitle ?? ""]),
-        actionSignature: digestParts(["press", keyNorm, cmd.window ?? ""]),
-      };
-    }
-    if (keyNorm === "return") {
-      return evaluateReturnCommit(cmd, target, inspection, "commit_key");
-    }
-    if (keyNorm === "space") {
-      if (inspection?.ok) {
-        const blocked = matchBlockedMenuPhrase(inspection.focusedLabel, inspection.focusedRole);
-        if (blocked) {
-          return { outcome: "refuse", reason: `Action "${blocked}" is blocked for safety.` };
-        }
-        if (isButtonLikeRole(inspection.focusedRole)) {
-          const label = cleanText(inspection.focusedLabel ?? "", Infinity);
-          const phrase = matchDestructivePhrase(label);
-          const actionSig = digestParts(["press", "space", cmd.window ?? ""]);
-          if (phrase) {
-            return {
-              outcome: "confirm",
-              actionKind: phraseActionKind(phrase),
-              reasonCode: "commit_key",
-              matchedPhrase: phrase,
-              elementRole: inspection.focusedRole,
-              targetLabel: inspection.focusedLabel,
-              elementSignature: digestParts(["space-focused", inspection.focusedRole ?? "", inspection.focusedLabel ?? ""]),
-              actionSignature: actionSig,
-            };
-          }
-          if (!label) {
-            return {
-              outcome: "confirm",
-              actionKind: "write",
-              reasonCode: "unlabeled_button",
-              elementRole: inspection.focusedRole,
-              elementSignature: digestParts(["space-unlabeled", inspection.focusedRole ?? ""]),
-              actionSignature: actionSig,
-            };
-          }
-        }
-      }
+  const classified = classifyDesktopCommit(input);
+  const verdict = wasmEvaluateDesktopCommit(classified.kernelInput);
+  switch (verdict.outcome) {
+    case "allow":
       return { outcome: "allow" };
+    case "refuse":
+      return { outcome: "refuse", reason: refuseMessage(verdict.code, classified.blocked ?? null) };
+    case "confirm": {
+      const ctx = buildConfirmContext(verdict.target_source, { ...input, ...classified });
+      return {
+        outcome: "confirm",
+        actionKind: verdict.action_kind,
+        reasonCode: verdict.reason_code,
+        ...ctx,
+      };
     }
-    return { outcome: "allow" };
+    default: {
+      const exhaustive: never = verdict;
+      throw new Error(`Unexpected desktop commit decision: ${String(exhaustive)}`);
+    }
   }
-
-  // 5) Typed text, including keystrokes sent directly by the Windows Live launcher.
-  if ((cmd.verb === "type" || cmd.verb === "type-text") && typeof stdinText === "string" && /[\r\n]/.test(stdinText)) {
-    const stdinDigest = digestParts([stdinText]);
-    return evaluateReturnCommit(cmd, target, inspection, "commit_newline", stdinDigest);
-  }
-
-  return { outcome: "allow" };
 }
 
 interface StoredCommitToken {

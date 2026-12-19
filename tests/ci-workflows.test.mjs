@@ -48,12 +48,23 @@ test("PR and release checks rebuild the shipped policy with locked dependencies 
   assert.match(jobs["policy-verification"]["runs-on"], /^macos-\d+$/);
   assert.match(policy, /host: aarch64-apple-darwin/);
   assert.match(policy, /rustup toolchain install \d+\.\d+\.\d+ .*--target wasm32-unknown-unknown/);
+  const toolchain = readFileSync("rust/rust-toolchain.toml", "utf8");
+  const ciRustVersion = policy.match(/rustup toolchain install (\d+\.\d+\.\d+)/)?.[1];
+  assert.ok(ciRustVersion, "Expected pinned rustup version in ci.yml");
+  assert.match(toolchain, new RegExp(`channel\\s*=\\s*"${ciRustVersion.replaceAll(".", "\\.")}"`));
+  assert.match(toolchain, /wasm32-unknown-unknown/);
   assert.match(policy, /cargo fetch --manifest-path rust\/Cargo.toml --locked[\s\S]*npm run check:policy-kernel/);
+  assert.match(policy, /check-decision-tables\.mjs --diff-base/);
+  assert.match(policy, /npm run check:mutations/);
+  assert.match(policy, /cargo install --locked cargo-mutants --version 27\.1\.0[\s\S]*npm run check:cargo-mutants/);
   assert.match(policy, /npm run check:formal/);
   assert.match(policy, /npm run verify:policy-kernel/);
   const { scripts } = JSON.parse(readFileSync("package.json", "utf8"));
   assert.match(scripts["check:arch"], /generate-policy-rules\.mjs --check/);
+  assert.match(scripts["check:arch"], /generate-policy-bridge\.mjs --check/);
+  assert.match(scripts.check, /check-policy-kernel-if-present\.mjs/);
   assert.match(scripts["check:policy-kernel"], /build-policy-kernel\.mjs --check/);
+  assert.match(scripts["check:policy-kernel"], /check-decision-tables\.mjs --check/);
 });
 
 test("protected checks retain full platform coverage and independent retry boundaries", () => {

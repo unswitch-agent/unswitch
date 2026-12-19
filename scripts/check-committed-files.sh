@@ -69,12 +69,18 @@ git ls-files --error-unmatch server/boot.mjs server/start.ts server/index.ts \
   server/disclosure/auxiliary-input.ts server/disclosure/model-transfer.ts \
   server/engine/model-tool-result.ts \
   server/security/permission-change.ts server/security/permission-revision.ts server/security/sealed-binary.ts \
-  server/security/policy-kernel.mjs server/security/policy-kernel.d.mts \
+  server/security/policy-kernel.mjs server/security/policy-kernel.generated.mjs server/security/policy-kernel.d.mts \
   server/security/policy-kernel.wasm server/security/policy-kernel.sha256 \
   shared/connector-policy-tables.mjs shared/connector-policy-tables.d.mts \
-  scripts/build-policy-kernel.mjs scripts/generate-policy-rules.mjs scripts/check-formal.mjs \
-  rust/Cargo.lock rust/Cargo.toml rust/policy-kernel/Cargo.toml \
-  rust/policy-kernel/src/host_rules.generated.rs rust/policy-kernel/src/connector_rules.generated.rs \
+  scripts/build-policy-kernel.mjs scripts/generate-policy-rules.mjs scripts/generate-policy-bridge.mjs scripts/check-formal.mjs \
+  scripts/check-decision-tables.mjs scripts/check-policy-kernel-if-present.mjs scripts/policy-rust-toolchain.mjs \
+  scripts/verify-policy-kernel.mjs scripts/check-cargo-mutants.mjs formal/decision-tables.json \
+  scripts/generate-tool-policy-manifest.mjs scripts/tool-kernel-decisions.ts formal/tool-policy-manifest.json \
+  server/security/card-consent.ts tests/policy-kernel-step5-differential.test.ts \
+  rust/policy-kernel/src/card_consent.rs rust/policy-kernel/src/browser_review.rs rust/policy-kernel/src/browser_review_domain.rs rust/policy-kernel/src/desktop_commit_gate.rs \
+  rust/.cargo/mutants.toml rust/rust-toolchain.toml rust/Cargo.lock rust/Cargo.toml rust/policy-kernel/Cargo.toml \
+  rust/policy-kernel/src/host_rules.generated.rs rust/policy-kernel/src/connector_rules.generated.rs rust/policy-kernel/src/card_rules.generated.rs \
+  rust/policy-kernel/src/decision_tables.rs rust/policy-kernel/src/bin/decision_tables.rs \
   tests/helpers/quint-itf.ts tests/helpers/quint-replay-drivers.ts tests/quint-trace-replay.test.ts \
   tests/policy-kernel-verdicts-differential.test.ts \
   formal/quint/traces/permission_commit_0.itf.json formal/quint/traces/vault_removal_journal_0.itf.json \

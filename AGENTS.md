@@ -6,7 +6,8 @@ Use deterministic checks and canonical registries as the primary guardrail. Read
 
 Run before finishing any change:
 
-- `npm run check` (`oxlint`, AST/architecture/security/permission-ownership checks via `scripts/check-invariants.ts`, `check-locales` 140-char UI copy & overlay audit, `tsc`, `tsconfig.strict-core.json`, `knip`) — run inside the sandbox.
+- `npm run check` (`oxlint`, AST/architecture/security/permission-ownership checks via `scripts/check-invariants.ts` including the `allowOutcomeLiterals` ratchet, `generate-policy-rules.mjs --check`, `generate-policy-bridge.mjs --check`, `check-policy-evidence.mjs`, `generate-tool-policy-manifest.mjs --check`, `check-locales` 140-char UI copy & overlay audit, `tsc`, `tsconfig.strict-core.json`, `knip`, and `check-policy-kernel-if-present.mjs` which runs native Rust tests, decision tables, WASM check on darwin/arm64, and Kani when `~/.kani` is readable) — run inside the sandbox.
+- `npm run build:policy-kernel` and `npm run check:policy-kernel` — run inside the sandbox whenever Rust kernel files, `shared/connector-policy-tables.mjs`, `server/files/rules.mjs`, or the approval registries in `shared/consent-registry.ts`, `shared/browser-navigation.ts` and `shared/types/settings.ts` change (regenerates rules, bridge `.d.mts`/validators, WASM, and digest). Run `npm run verify:policy-kernel`, `npm run check:mutations`, and `npm run check:cargo-mutants` outside the sandbox (`BypassSandbox: true`).
 - `npm run build:reviewer` and `npm run build` — run inside the sandbox.
 - `npm test` — **always run outside the sandbox (`BypassSandbox: true`)**. The full suite spawns real OS-confined child processes (macOS Seatbelt `sandbox-exec` / Linux `bwrap`), Gondolin guest VMs, and local loopback HTTP/SMTP/IMAP test servers; running `npm test` inside an outer sandbox stalls or fails on nested confinement and blocked loopback binds. Pure unit/UI tests that do not spawn OS sandboxes or sockets (e.g. `static-invariants.test.ts`, `consent-consistency.test.ts`, `consent-card-matrix-ui.test.mjs`) may be run targeted inside the sandbox while iterating, then run full `npm test` directly outside the sandbox.
 
@@ -21,11 +22,12 @@ Never commit real personal email addresses, personal domains, real OAuth/Composi
 | Concern | Canonical Owner / Registry |
 |---|---|
 | Security & permission settings | `server/store/permission-commit.ts`, `scripts/permission-ownership-check.ts` |
-| Reusable consents & approval UI | `shared/consent-registry.ts`, `src/features/connections/consentControls.ts`, `src/features/chat/approvalPresentation.ts` |
+| Reusable consents & approval UI | `shared/consent-registry.ts`, `server/security/card-consent.ts`, `src/features/connections/consentControls.ts`, `src/features/chat/approvalPresentation.ts` |
 | Private reads & revocation | `scripts/read-consent-check.ts`, `server/connectors/read-policy.ts`, `server/connectors/plugin-consent.ts`, `src/features/connections/PluginReadPermissionsControl.tsx` |
 | Built-in apps & connectors | `shared/types/policy-primitives.ts`, `server/store/seed.ts`, `server/connectors/composio/toolkits.ts`, `server/connectors/direct/index.ts` |
 | Built-in plugins & scheduled defaults | `shared/capabilities.ts`, `shared/scheduled-connectors.ts`, `plugins/index.ts`, `src/app/plugins.ts` |
 | Host-writable file & Note types | `server/files/rules.mjs` (refuse scripts, dotfiles, build/agent configs on host; keep inside guest) |
+| Policy kernel, ABI bridge & proofs | `rust/rust-toolchain.toml`, `rust/.cargo/mutants.toml`, `rust/policy-kernel/src/lib.rs` (`POLICY_ABI_VERSION`), `scripts/generate-policy-bridge.mjs`, `scripts/generate-policy-rules.mjs`, `scripts/generate-tool-policy-manifest.mjs`, `scripts/tool-kernel-decisions.ts`, `scripts/build-policy-kernel.mjs`, `scripts/verify-policy-kernel.mjs`, `scripts/check-cargo-mutants.mjs`, `formal/decision-tables.json`, `formal/tool-policy-manifest.json`, `formal/invariants.json` |
 | macOS sandbox profiles | `server/security/process-sandbox.ts` (`ALL_MAC_PROFILES`) |
 | User-facing help & settings docs | `skills/unswitch-guide/` (`SKILL.md`, `references/`, `locales/pt-BR.json`) |
 

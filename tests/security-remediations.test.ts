@@ -12,7 +12,7 @@ import { podcastPlugin } from "../plugins/podcast/server.ts";
 import { validateVisualSpec } from "../plugins/visuals/validate.ts";
 import { buildZip } from "../plugins/visuals/zip.ts";
 import { validateResetTarget } from "../scripts/reset-data.ts";
-import { otherAppId, reviewKind, reviewsSearchText, sourceForAccount } from "../server/connectors/access.ts";
+import { otherAppId, classifyAction, reviewsSearchText, sourceForAccount } from "../server/connectors/access.ts";
 import { buildVEventIcs } from "../server/connectors/direct/caldav.ts";
 import { reviewMcpCall } from "../server/connectors/mcp.ts";
 import { buildSingleActionCard, fieldsFor, showInvisible } from "../server/connectors/review-card.ts";
@@ -424,8 +424,8 @@ describe("security audit remediation regressions", () => {
       "user-supplied whole phrase should pass without extra search review",
     );
 
-    assert.equal(reviewKind("GMAIL_MESSAGE_FORWARDS"), "send");
-    assert.equal(reviewKind("GOOGLEDRIVE_MAKE_FILE_PUBLIC"), "share");
+    assert.equal(classifyAction("GMAIL_MESSAGE_FORWARDS").kind, "send");
+    assert.equal(classifyAction("GOOGLEDRIVE_MAKE_FILE_PUBLIC").kind, "share");
     assert.equal(otherAppId("COMPOSIO_SEARCH_NEWS"), "composio_search");
   });
 

@@ -85,6 +85,8 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '22.24.0'
@@ -96,8 +98,17 @@ jobs:
           cargo fetch --manifest-path rust/Cargo.toml --locked
       - name: Check native tests, generated rules, shipped WASM bytes and digest
         run: npm run check:policy-kernel
+      - name: Print decision-table input classes changed against merge base
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/check-decision-tables.mjs --diff-base "$BASE_REF"
       - name: Require detection of curated security regressions
         run: npm run check:mutations
+      - name: Require zero surviving mutants on policy decision cores
+        run: |
+          cargo install --locked cargo-mutants --version 27.1.0
+          npm run check:cargo-mutants
       - name: Run the Quint scenarios and sample protocol traces
         run: |
           npm install --prefix "$RUNNER_TEMP/quint" --ignore-scripts --no-audit --no-fund @informalsystems/quint@0.35.0

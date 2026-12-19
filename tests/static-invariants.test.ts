@@ -39,6 +39,7 @@ function setupFixtureRepo(files: Record<string, string>, opts?: { gitInit?: bool
       brokerToEngineImports: 0,
       leafUseEffects: 0,
       filesOver800Lines: 0,
+      allowOutcomeLiterals: 0,
     }),
     "shared/index.ts": "export const SHARED_OK = true;\n",
     "server/index.ts": "import { SHARED_OK } from '../shared/index.ts';\nexport const SERVER_OK = SHARED_OK;\n",
@@ -451,7 +452,7 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
       "server/connectors/composio/index.ts": 'const other = { kind: "read", reason: "read-disclosure", noAlways: true, oneTimeReason: "unverified-tool" };',
       "server/connectors/direct/store.ts": 'const unfair = { ...request, noAlways: true, oneTimeReason: "unverified-tool" };',
       "server/engine/session.ts": [
-        'import { resolveCardConsent as resolve } from "../../shared/consent-registry.ts";',
+        'import { resolveCardConsent as resolve } from "../security/card-consent.ts";',
         'class RunSession { ask() { const ignored = resolve(request); const card = { type: "approval", ...arbitrary }; } }',
       ].join("\n"),
     });
@@ -1050,5 +1051,20 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
       false,
       "must allow new WebSocket inside server/broker/gemini-live.ts",
     );
+  });
+
+  it("ratchets runtime outcome: \"allow\" literals while ignoring type literals", (t) => {
+    const dir = setupFixtureRepo({
+      "server/sample-review.ts": [
+        'export type Decision = { outcome: "allow" } | { outcome: "refuse" };',
+        'export function a(): Decision { return { outcome: "allow" }; }',
+        'export function b(): Decision { return { outcome: "allow" as const }; }',
+      ].join("\n"),
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    const report = runStaticInvariants({ rootDir: dir, requireGitTracked: false, ratchetOverride: { allowOutcomeLiterals: 1 } });
+    assert.equal(report.metrics.allowOutcomeLiterals, 2);
+    assert.ok(report.violations.some((v) => v.rule === "ratchet-checks" && v.message.includes('outcome: "allow"')));
   });
 });

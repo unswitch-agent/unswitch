@@ -39,7 +39,7 @@ Running `npm ci` / `npm install` automatically activates the repo's `.githooks/p
 
 ### Policy kernel changes
 
-Edit host file and Note rules in `server/files/rules.mjs` and declarative connector policy tables in `shared/connector-policy-tables.mjs`. The build generates Rust tables (`host_rules.generated.rs` and `connector_rules.generated.rs`) from those registries and rebuilds the WebAssembly module and SHA-256 digest. For byte-for-byte checks and updates to the shipped module, use the CI compiler host (Apple Silicon macOS, `aarch64-apple-darwin`). Linux builds with the same Rust version can produce different bytes. All supported hosts run the application tests against the committed module.
+Edit host file and Note rules in `server/files/rules.mjs`, declarative connector policy tables in `shared/connector-policy-tables.mjs`, and the approval-card registries in `shared/consent-registry.ts`, `shared/browser-navigation.ts` and `shared/types/settings.ts`. The build generates Rust tables (`host_rules.generated.rs`, `connector_rules.generated.rs` and `card_rules.generated.rs`) from those registries, generates the JavaScript types and validators from the Rust types, and rebuilds the WebAssembly module and SHA-256 digest. For byte-for-byte checks and updates to the shipped module, use the CI compiler host (Apple Silicon macOS, `aarch64-apple-darwin`). Linux builds with the same Rust version can produce different bytes. All supported hosts run the application tests against the committed module.
 
 ```bash
 rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
@@ -49,7 +49,11 @@ npm run build:policy-kernel
 npm run check:policy-kernel
 ```
 
-Commit the generated tables, WASM and digest with their source changes. To run the additional CI checks locally, install Kani and Quint once.
+Commit the generated tables, WASM and digest with their source changes.
+
+The finite decision cores have exhaustive tables summarized in `formal/decision-tables.json`. After an intended behavior change, run `npm run update:decision-tables` and review the changed counts. CI posts the exact input classes that changed. The browser tables list input classes instead of raw inputs: `browser_review_domain.rs` defines the classes, and Kani proves that every input is decided like its class.
+
+`formal/tool-policy-manifest.json` records each tool's policy hooks and the kernel decisions its review can reach. An empty `reviewKernelDecisions` list means the review is TypeScript only, and `dynamic` marks a review passed in as a value that the analysis cannot follow. Run `npm run update:tool-manifest` after changing a tool and review the difference. Decisions made by the broker and the file worker are listed as call sites in `formal/invariants.json`. To run the additional CI checks locally, install Kani and Quint once.
 
 ```bash
 cargo install --locked kani-verifier --version 0.68.0
@@ -107,10 +111,10 @@ Change connector metadata in `shared/connector-policy-tables.mjs` and regenerate
 
 ### Approval lifecycle verification
 
-A RunSession review authorizes one call ID. The WASM snapshot compares the exact arguments, resolved target, read plan, connector policy, applicable disclosure provenance, schedule binding and execution mode. The runtime owns observation, clock, cancellation and single-use consumption. A changed account enrollment, revoked and restored permission or edited task must invalidate a pending call. Avoid using task updatedAt as an authorization revision because run bookkeeping changes it.
+A RunSession review authorizes one call ID. The kernel assembles the approved snapshot and the live one from facts the runtime observes, and compares the exact arguments, resolved target, read plan, connector policy, applicable disclosure provenance, schedule scope, task, task revision and execution mode. It refuses a call when the tool requires a target, read plan, disclosure or schedule scope that was not observed. The runtime owns observation, clock, cancellation and single-use consumption. A changed account enrollment, revoked and restored permission or edited task must invalidate a pending call. Avoid using task updatedAt as an authorization revision because run bookkeeping changes it.
 
 For an outgoing disclosure, test an additional read from an existing source as well as a new source. At a broker boundary, count the frames sent before and after the change. A request that already left the process cannot be withdrawn by a later authorization check.
 
-The account, disclosure and scheduled Quint models start after review. Every registered invariant is checked on all event sequences through depth three for those deterministic models. The combined model samples interleavings between two broker requests. Its replay uses an in-memory broker transport and the real RunSession and BrokerClient. Kani checks the pure comparison over abstract binding values. It does not prove that adapters captured every relevant input.
+The account, disclosure and scheduled Quint models start after review. Every registered invariant is checked on all event sequences through depth three for those deterministic models. The combined model samples interleavings between two broker requests. Its replay uses an in-memory broker transport and the real RunSession and BrokerClient. Kani checks snapshot assembly and comparison over abstract binding values. It does not prove that adapters observed every relevant fact correctly.
 
 Run `npm run check:authorization-mutations` in a Git checkout with dependencies installed. The command copies runtime sources and tests into a disposable directory, then requires a passing baseline and a named assertion failure for each change. Add a targeted mutation and mandatory trace when introducing a new authorization dimension.

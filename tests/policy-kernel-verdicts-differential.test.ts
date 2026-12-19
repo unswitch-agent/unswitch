@@ -3,17 +3,19 @@ import { describe, it } from "node:test";
 import fc from "fast-check";
 import {
   CALENDAR_INVITE_SENSITIVE_ONLY_APPS,
+  CATALOG_ACTIONS,
+  CATALOG_READ_TOOLS,
   CLASSIFIER_VERBS,
+  DYNAMIC_CATALOG_SLUGS,
   SENSITIVE_CHANGES,
   STANDING_GRANT_KINDS,
   VERIFIED_SEARCH_READS_LIST,
 } from "../shared/connector-policy-tables.mjs";
 import {
-  wasmClassifyActionName,
   wasmEvaluateBuiltinConnector,
   wasmEvaluateOtherApp,
   wasmIntersectHostPermissions,
-  wasmIsLastingAction,
+  wasmResolveActionEffect,
   type WasmActionKind,
   type WasmHostPermissionsValue,
 } from "../server/security/policy-kernel.mjs";
@@ -32,6 +34,16 @@ const ALL_VERBS = new Set([
   ...CLASSIFIER_VERBS.CHANGE,
 ]);
 const VERIFIED_SEARCH_READS = new Set(VERIFIED_SEARCH_READS_LIST);
+function refCatalogKind(group: string): WasmActionKind {
+  if (group === "change") return "write";
+  if (group === "send" || group === "share" || group === "invite" || group === "delete" || group === "write") return group;
+  throw new Error("Unknown catalog action group: " + group);
+}
+const REF_CATALOG = new Map<string, WasmActionKind | null>([
+  ...Object.values(CATALOG_ACTIONS).flatMap(actions => Object.entries(actions).flatMap(([kind, slugs]) =>
+    slugs.map(slug => [slug, refCatalogKind(kind)] as const))),
+  ...Object.values(CATALOG_READ_TOOLS).flat().map(slug => [slug, null] as const),
+]);
 
 function refWordsOf(slug: string): string[] {
   const split = slug.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2");
@@ -74,6 +86,16 @@ function refClassify(
   const joined = list.some((w) => CLASSIFIER_VERBS.JOINERS.includes(w));
   if (knownApp !== true && reads && !changes && !paired && !joined) return null;
   return "write";
+}
+
+/** Undefined when a listed app's action needs evidence from its arguments. */
+function refEffectKind(slug: string, knownApp: boolean | null, prefix: number, guests: boolean): WasmActionKind | null | undefined {
+  const upper = slug.toUpperCase();
+  const search = VERIFIED_SEARCH_READS.has(upper);
+  if (knownApp === false && search) return null;
+  if (knownApp !== true) return refClassify(slug, knownApp, prefix, guests);
+  if (search || Object.hasOwn(DYNAMIC_CATALOG_SLUGS, upper)) return undefined;
+  return REF_CATALOG.has(upper) ? REF_CATALOG.get(upper) : refClassify(slug, knownApp, prefix, guests);
 }
 
 function refIsLasting(slug: string, knownApp: boolean | null, resolvedKindIsRead: boolean): boolean {
@@ -148,9 +170,11 @@ function refIntersectHostPermissions(
 }
 
 describe("Rust/WASM connector verdicts and host permissions differential tests", () => {
-  it("matches reference reviewKind and isLasting across casings, SEND_AS, CHECK IN/OUT, and joiners", () => {
-    assert.equal(wasmClassifyActionName({ slug: "ſend_message", known_app: null, prefix: 0, args_mention_guests: false }), "send");
-    assert.equal(wasmIsLastingAction({ slug: "set_ſettings", known_app: null, resolved_kind_is_read: false }), true);
+  it("matches the reference action effect across casings, SEND_AS, CHECK IN/OUT, and joiners", () => {
+    const effect = (slug: string, known_app: boolean | null, prefix = 0, args_mention_guests = false) =>
+      wasmResolveActionEffect({ slug, known_app, prefix, args_mention_guests, arg_effect: null });
+    assert.equal(effect("ſend_message", null).kind, "send");
+    assert.equal(effect("set_ſettings", null).lasting, true);
     const tokens = [
       "GMAIL", "SLACK", "get", "list", "send", "SEND_AS", "delete", "deletes", "archives", "copies",
       "share", "permission", "invite", "attendees", "check", "out", "in", "and", "then",
@@ -171,45 +195,53 @@ describe("Rust/WASM connector verdicts and host permissions differential tests",
         fc.integer({ min: 0, max: 2 }),
         fc.boolean(),
         (slug, knownApp, prefix, argsMentionGuests) => {
-          const actual = wasmClassifyActionName({ slug, known_app: knownApp, prefix, args_mention_guests: argsMentionGuests });
-          const expected = refClassify(slug, knownApp, prefix, argsMentionGuests);
-          assert.equal(actual, expected, `${slug} known=${knownApp} prefix=${prefix} guests=${argsMentionGuests}`);
-          const actualLasting = wasmIsLastingAction({ slug, known_app: knownApp, resolved_kind_is_read: actual === null });
-          const expectedLasting = refIsLasting(slug, knownApp, expected === null);
-          assert.equal(actualLasting, expectedLasting, `lasting ${slug}`);
+          const actual = effect(slug, knownApp, prefix, argsMentionGuests);
+          const label = `${slug} known=${knownApp} prefix=${prefix} guests=${argsMentionGuests}`;
+          const kind = refEffectKind(slug, knownApp, prefix, argsMentionGuests);
+          // A catalog action whose arguments decide its effect is a lasting change without them.
+          const expected = kind === undefined ? { kind: "write", lasting: true } : { kind, lasting: refIsLasting(slug, knownApp, kind === null) };
+          assert.deepEqual(actual, expected, label);
         },
       ),
       { numRuns: NUM_RUNS },
     );
   });
 
-  it("enforces built-in connector verdicts including UnknownField, standing grants, and sendMail targets", () => {
-    const kindArb = fc.constantFrom<WasmActionKind | null>(null, "send", "share", "delete", "invite", "write");
-    const appArb = fc.constantFrom("gmail", "google-calendar", "google-drive", "notion");
+  it("enforces built-in connector verdicts including UnknownField, standing grants, dynamic slugs, lasting sensitive grants, and sendMail targets", () => {
+    const slugChoices = [
+      { app: "gmail", slug: "GMAIL_FETCH_EMAILS", arg_effect: null, declared: true, kind: null as WasmActionKind | null, lasting: false },
+      { app: "gmail", slug: "GMAIL_SEND_EMAIL", arg_effect: null, declared: true, kind: "send" as WasmActionKind | null, lasting: false },
+      { app: "gmail", slug: "GMAIL_CREATE_FILTER", arg_effect: null, declared: true, kind: "write" as WasmActionKind | null, lasting: true },
+      { app: "gmail", slug: "GMAIL_BATCH_MODIFY_MESSAGES", arg_effect: { declared: "delete" as const }, declared: true, kind: "delete" as WasmActionKind | null, lasting: false },
+      { app: "gmail", slug: "GMAIL_BATCH_MODIFY_MESSAGES", arg_effect: { unverified: "write" as const }, declared: false, kind: "write" as WasmActionKind | null, lasting: false },
+      { app: "gmail", slug: "GMAIL_UNKNOWN_OP", arg_effect: null, declared: false, kind: "write" as WasmActionKind | null, lasting: false },
+      { app: "google-calendar", slug: "GOOGLECALENDAR_CREATE_EVENT", arg_effect: { declared: "invite" as const }, declared: true, kind: "invite" as WasmActionKind | null, lasting: false },
+      { app: "google-drive", slug: "GOOGLEDRIVE_CREATE_PERMISSION", arg_effect: null, declared: true, kind: "share" as WasmActionKind | null, lasting: false },
+      { app: "notion", slug: "NOTION_UPDATE_PAGE", arg_effect: { declared: "write" as const }, declared: true, kind: "write" as WasmActionKind | null, lasting: false },
+    ] as const;
     fc.assert(
       fc.property(
-        appArb,
+        fc.constantFrom(...slugChoices),
         fc.constantFrom<"not-installed" | "disabled" | "disconnected" | "ready">("not-installed", "disabled", "disconnected", "ready"),
         fc.constantFrom<"read" | "ask" | "write">("read", "ask", "write"),
         fc.boolean(),
-        fc.boolean(),
-        fc.boolean(),
         fc.constantFrom<"verified" | "unknown-field" | "unknown-content" | "other">("verified", "unknown-field", "unknown-content", "other"),
-        kindArb,
-        fc.boolean(),
-        fc.boolean(),
-        fc.boolean(),
+        fc.constantFrom<"none" | "same-source-only" | "cross-source">("none", "same-source-only", "cross-source"),
         fc.boolean(),
         fc.boolean(),
         fc.boolean(),
         (
-          app, connStatus, access, trustedDisclosure, declaredKnown, declaredIsRead,
-          coverage, kind, hasAnySeen, hasCrossSource, lasting, hasAltAccount, policyHardDeny, hasStanding,
+          choice, connStatus, access, trustedDisclosure,
+          coverage, privateContext, hasAltAccount, policyHardDeny, hasStanding,
         ) => {
-          const effectiveDeclaredIsRead = declaredKnown && declaredIsRead;
+          const { app, slug, arg_effect, declared, kind, lasting } = choice;
           const res = wasmEvaluateBuiltinConnector({
             app,
             connector: "composio",
+            slug,
+            prefix: 1,
+            args_mention_guests: false,
+            arg_effect,
             conn_status: connStatus,
             access,
             trusted_disclosure: trustedDisclosure,
@@ -219,25 +251,22 @@ describe("Rust/WASM connector verdicts and host permissions differential tests",
               ? [{ kind, account_id: "ca_fixture", connected_at: 1000, sensitive_effect: null, sensitive_target: null }]
               : [],
             account_selector: "ca_fixture",
-            declared_known: declaredKnown,
-            declared_is_read: effectiveDeclaredIsRead,
             coverage,
             policy_hard_deny: policyHardDeny,
             policy_mention_warning: false,
-            kind,
             reviews_search_text: false,
-            has_any_seen: hasAnySeen,
-            has_cross_source_seen: hasCrossSource,
+            private_context: privateContext,
             sensitive_scopes: null,
-            lasting,
             has_alternate_account: hasAltAccount,
           });
+          assert.equal(res.resolved_kind, kind);
+          assert.equal(res.lasting, lasting);
           if (connStatus === "not-installed") return assert.equal(res.outcome, "refuse-not-installed");
           if (connStatus === "disabled") return assert.equal(res.outcome, "refuse-disabled");
           if (connStatus === "disconnected") return assert.equal(res.outcome, "refuse-disconnected");
-          if (!declaredKnown || coverage !== "verified") {
+          if (!declared || coverage !== "verified") {
             if (policyHardDeny) return assert.equal(res.outcome, "refuse-policy-deny");
-            if (kind === null && effectiveDeclaredIsRead && coverage === "unknown-field") {
+            if (kind === null && coverage === "unknown-field") {
               return assert.equal(res.outcome, "refuse-unknown-field");
             }
             if (kind === null && coverage === "unknown-content") return assert.equal(res.outcome, "ask-unverified-unknown-content");
@@ -246,6 +275,8 @@ describe("Rust/WASM connector verdicts and host permissions differential tests",
           }
           if (kind === null) return assert.equal(res.outcome, "allow");
           if (access === "read") return assert.equal(res.outcome, "refuse-read-only");
+          const hasAnySeen = privateContext !== "none";
+          const hasCrossSource = privateContext === "cross-source";
           const discloses = hasAnySeen && (kind === "send" || kind === "share" || ((kind === "invite" || kind === "write") && hasCrossSource));
           if (discloses && !trustedDisclosure) return assert.equal(res.outcome, "ask-outbound");
           if (lasting || hasAltAccount) return assert.equal(res.outcome, "ask");
@@ -259,14 +290,18 @@ describe("Rust/WASM connector verdicts and host permissions differential tests",
     );
 
     // Whole-account grant works for deleteMail (targetRequired absent), never for sendMail.
-    for (const [effect, target, expectedAllowed] of [
-      ["sendMail", "alice@example.test", false],
-      ["deleteMail", null, true],
+    for (const [slug, effect, target, expectedAllowed] of [
+      ["GMAIL_SEND_EMAIL", "sendMail", "alice@example.test", false],
+      ["GMAIL_DELETE_MESSAGE", "deleteMail", null, true],
     ] as const) {
       const meta = SENSITIVE_CHANGES[effect];
       const out = wasmEvaluateBuiltinConnector({
         app: "gmail",
         connector: "composio",
+        slug,
+        prefix: 1,
+        args_mention_guests: false,
+        arg_effect: null,
         conn_status: "ready",
         access: "ask",
         trusted_disclosure: true,
@@ -274,55 +309,82 @@ describe("Rust/WASM connector verdicts and host permissions differential tests",
         accounts: [{ id: "ca_fixture", composio_id: "ca_fixture", status: "active", connected_at: 1000 }],
         saved_standing: [{ kind: meta.kind, account_id: "ca_fixture", connected_at: 1000, sensitive_effect: effect, sensitive_target: null }],
         account_selector: "ca_fixture",
-        declared_known: true,
-        declared_is_read: false,
         coverage: "verified",
         policy_hard_deny: false,
         policy_mention_warning: false,
-        kind: meta.kind,
         reviews_search_text: false,
-        has_any_seen: false,
-        has_cross_source_seen: false,
+        private_context: "none",
         sensitive_scopes: [{ effect, target }],
-        lasting: false,
         has_alternate_account: false,
       });
       assert.equal(out.sensitive_allowed, expectedAllowed, effect);
     }
+
+    // Lasting labelFilter auto-allows only with an exact sensitive grant and without alternate account.
+    const baseFilter = {
+      app: "gmail",
+      connector: "composio" as const,
+      slug: "GMAIL_CREATE_FILTER",
+      prefix: 1,
+      args_mention_guests: false,
+      arg_effect: null,
+      conn_status: "ready" as const,
+      access: "write" as const,
+      trusted_disclosure: false,
+      review_actions: ["write" as const],
+      accounts: [{ id: "ca_fixture", composio_id: "ca_fixture", status: "active" as const, connected_at: 1000 }],
+      saved_standing: [{ kind: "write" as const, account_id: "ca_fixture", connected_at: 1000, sensitive_effect: "labelFilter", sensitive_target: null }],
+      account_selector: "ca_fixture",
+      coverage: "verified" as const,
+      policy_hard_deny: false,
+      policy_mention_warning: false,
+      reviews_search_text: false,
+      private_context: "none" as const,
+      sensitive_scopes: [{ effect: "labelFilter", target: null }],
+      has_alternate_account: false,
+    };
+    assert.equal(wasmEvaluateBuiltinConnector(baseFilter).outcome, "sensitive-allow");
+    assert.deepEqual(wasmEvaluateBuiltinConnector({ ...baseFilter, has_alternate_account: true }).outcome, { "sensitive-ask": { outbound: false } });
   });
 
   it("enforces Other-app verdict guards consistently", () => {
+    const slugChoices = [
+      { slug: "COMPOSIO_SEARCH_WEB", prefix: 2, explicitRead: true, lasting: false, kind: null as WasmActionKind | null },
+      { slug: "CUSTOM_UPDATE_ITEM", prefix: 1, explicitRead: false, lasting: false, kind: "write" as WasmActionKind | null },
+      { slug: "CUSTOM_CREATE_WEBHOOK", prefix: 1, explicitRead: false, lasting: true, kind: "write" as WasmActionKind | null },
+      { slug: "CUSTOM_GET_ITEM", prefix: 1, explicitRead: false, lasting: false, kind: null as WasmActionKind | null },
+    ] as const;
     fc.assert(
       fc.property(
-        fc.boolean(),
+        fc.constantFrom(...slugChoices),
         fc.boolean(),
         fc.boolean(),
         fc.constantFrom<"none" | "off" | "read">("none", "off", "read"),
-        fc.boolean(),
-        fc.boolean(),
-        fc.boolean(),
+        fc.constantFrom<"unknown" | "unsaved-ok" | "unsaved-full" | "saved-app" | "saved-search">("unknown", "unsaved-ok", "unsaved-full", "saved-app", "saved-search"),
         fc.boolean(),
         fc.boolean(),
         fc.boolean(),
         fc.boolean(),
         (
-          explicitRead, hasAccountSelector, webHardDeny, restrictiveAccess, hasToolkit,
-          isSearch, lasting, trusted, unpromptedAddr, crossSource, hasChatGrant,
+          choice, hasAccountSelector, webHardDeny, restrictiveAccess, toolkitKind,
+          trusted, unpromptedAddr, crossSource, hasChatGrant,
         ) => {
-          const out = wasmEvaluateOtherApp({
-            explicit_read: explicitRead,
+          const toolkit = toolkitKind === "unknown"
+            ? "unknown" as const
+            : toolkitKind === "unsaved-ok"
+              ? { unsaved: { other_apps_full: false } }
+              : toolkitKind === "unsaved-full"
+                ? { unsaved: { other_apps_full: true } }
+                : { saved: { is_ask: true, seen_positive: true, is_composio_search: toolkitKind === "saved-search" } };
+          const res = wasmEvaluateOtherApp({
+            slug: choice.slug,
+            prefix: choice.prefix,
+            args_mention_guests: false,
             has_account_selector: hasAccountSelector,
             web_hard_deny: webHardDeny,
             web_mention_warning: false,
             restrictive_access: restrictiveAccess,
-            has_toolkit: hasToolkit,
-            other_apps_full: false,
-            saved_exists: true,
-            saved_is_ask: true,
-            saved_seen_positive: true,
-            is_composio_search: isSearch,
-            lasting,
-            kind: explicitRead ? null : "write",
+            toolkit,
             trusted_disclosure: trusted,
             unprompted_addr: unpromptedAddr,
             cross_source: crossSource,
@@ -331,14 +393,18 @@ describe("Rust/WASM connector verdicts and host permissions differential tests",
             has_chat_grant: hasChatGrant,
             reviews_search_text: false,
           });
-          if (explicitRead && hasAccountSelector) return assert.equal(out, "refuse-search-account-selector");
+          assert.equal(res.resolved_kind, choice.kind);
+          assert.equal(res.lasting, choice.lasting);
+          const out = res.outcome;
+          if (choice.explicitRead && hasAccountSelector) return assert.equal(out, "refuse-search-account-selector");
           if (webHardDeny) return assert.equal(out, "refuse-web-deny");
           if (restrictiveAccess === "off") return assert.equal(out, "refuse-other-off");
           if (restrictiveAccess === "read") return assert.equal(out, "refuse-other-read-only");
-          if (!hasToolkit) return assert.deepEqual(out, { "ask-unknown-toolkit": { outbound: false } });
-          if (!explicitRead) {
+          if (toolkitKind === "unknown") return assert.deepEqual(out, { "ask-unknown-toolkit": { outbound: false } });
+          if (toolkitKind === "unsaved-full") return assert.equal(out, "refuse-other-apps-full");
+          if (!choice.explicitRead) {
             const outbound = !trusted && (unpromptedAddr || crossSource);
-            if (!isSearch && !lasting && !outbound && hasChatGrant) return assert.equal(out, "allow-other-chat");
+            if (toolkitKind === "saved-app" && !choice.lasting && !outbound && hasChatGrant) return assert.equal(out, "allow-other-chat");
             return assert.deepEqual(out, { "ask-unverified-other": { outbound } });
           }
           if (!trusted && (unpromptedAddr || crossSource)) return assert.equal(out, "ask-search-outbound");

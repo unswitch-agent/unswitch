@@ -26,7 +26,7 @@ const mutations = [
   ["lifecycle", "concurrent consumers cannot both deliver the reviewed action", session,
     "\n    this.callBindings.delete(callId);", ""],
 ];
-const registry = JSON.parse(readFileSync("formal/invariants.json", "utf8"));
+const registry = JSON.parse(readFileSync("formal/invariants.json", "utf8")).models;
 const cwd = mkdtempSync(join(tmpdir(), "authorization-"));
 function run(name, label, mutated) {
   const model = name === "lifecycle" ? "authorization_lifecycle" : name + "_authorization";
