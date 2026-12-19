@@ -1,5 +1,11 @@
 # Release Notes
 
+## v0.1.13
+
+- **PDF forms and in-app PDF preview.** Fill hybrid AcroForm + XFA PDF forms (such as official IRS forms) into clean passive copies without XFA, and preview filled or attached PDFs page by page inside the side panel using offline sandboxed PNG rendering.
+- **Expanded verified policy kernel.** Move card-consent, browser-review, desktop commit-gate, and authorization snapshot assembly into the Kani-verified Rust/WASM policy kernel with generated JS bridges, exhaustive decision tables, tool-policy manifest tracking, and cargo-mutants verification in CI and releases.
+- **Today and local model reliability.** Filter unavailable accounts and projects when saving Today settings, recover truncated local model replies with reduced local context, and harden Windows launcher timeouts and HTTPS port-bind retries.
+
 ## v0.1.12
 
 - **Organize chats and files in bulk.** Select several chats to move them into or out of a project or delete them together. You can also select and delete multiple files.
