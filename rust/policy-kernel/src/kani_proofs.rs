@@ -573,6 +573,11 @@ fn proof_host_permissions_intersection_monotonic() {
     assert!(!out.observer_prompt || (prev.observer_prompt && next.observer_prompt));
     assert!(!out.observer_typed || (prev.observer_typed && next.observer_typed));
     assert!(!out.observer_ghost || (prev.observer_ghost && next.observer_ghost));
+    if out.live_streaming {
+        assert!(prev.full_control_explicit_true && next.full_control_explicit_true);
+        assert_eq!(prev.live_consent_version, Some(LIVE_CONSENT_VERSION));
+        assert_eq!(next.live_consent_version, Some(LIVE_CONSENT_VERSION));
+    }
     // Restrictions never drop.
     assert!((prev.paused || next.paused) == out.paused);
     assert!((prev.read_only || next.read_only) == out.read_only);
@@ -582,4 +587,60 @@ fn proof_host_permissions_intersection_monotonic() {
         assert!(!out.full_control && !out.physical && !out.live_streaming);
     }
     assert_eq!(out.live_consent_version, Some(LIVE_CONSENT_VERSION));
+}
+
+#[kani::proof]
+fn proof_sensitive_allow_requires_complete_coverage() {
+    let mut flags = kani_any_builtin_flags();
+    flags.has_sensitive_scopes = true;
+    if decide_builtin_connector_core(&flags) == BuiltinVerdictCore::SensitiveAllow {
+        assert!(flags.sensitive_allowed);
+        assert!(flags.kind.is_some());
+        assert!(flags.declared_known && flags.coverage == ParamCoverage::Verified);
+        assert!(flags.access != ConnectorAccess::Read);
+        assert!(flags.conn_status == ConnStatus::Ready);
+        assert!(!flags.sensitive_publishes || !flags.has_any_seen || flags.trusted_disclosure);
+    }
+}
+
+#[kani::proof]
+fn proof_current_authorization() {
+    use crate::authorization::{current, Mode, Snapshot};
+    fn arbitrary() -> Snapshot<u8> {
+        Snapshot {
+            action: kani::any(),
+            target: kani::any(),
+            accounts: kani::any(),
+            policy: kani::any(),
+            disclosure: kani::any(),
+            schedule: kani::any(),
+            mode: match kani::any::<u8>() {
+                0 => Mode::Interactive,
+                1 => Mode::ScheduledManual,
+                _ => Mode::Unattended,
+            },
+        }
+    }
+    let a = arbitrary();
+    let b = arbitrary();
+    let now = kani::any();
+    let expires = kani::any();
+    let same = (
+        a.action,
+        a.target,
+        a.accounts,
+        a.policy,
+        a.disclosure,
+        a.schedule,
+        a.mode,
+    ) == (
+        b.action,
+        b.target,
+        b.accounts,
+        b.policy,
+        b.disclosure,
+        b.schedule,
+        b.mode,
+    );
+    assert_eq!(current(a, b, now, expires), same && now < expires);
 }

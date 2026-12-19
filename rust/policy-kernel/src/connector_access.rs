@@ -890,7 +890,7 @@ mod tests {
         assert!(!is_normalized_recipient_email("Alice@example.test"));
         assert!(!is_normalized_recipient_email("alice@localhost"));
 
-        let out = evaluate_builtin_connector(&BuiltinConnectorInput {
+        let mut input = BuiltinConnectorInput {
             app: "gmail".to_string(),
             connector: "composio".to_string(),
             conn_status: ConnStatus::Ready,
@@ -926,10 +926,29 @@ mod tests {
             }]),
             lasting: false,
             has_alternate_account: false,
-        });
+        };
+        let out = evaluate_builtin_connector(&input);
         assert!(!out.sensitive_allowed);
         assert_eq!(out.sensitive_missing.len(), 1);
         assert_eq!(out.outcome, BuiltinVerdictCore::SensitiveAsk { outbound: false });
+        input.saved_standing[0].sensitive_target = Some("alice@example.test".into());
+        assert_eq!(evaluate_builtin_connector(&input).outcome, BuiltinVerdictCore::SensitiveAllow);
+        input.accounts[0].connected_at = Some(1001);
+        assert!(!evaluate_builtin_connector(&input).sensitive_allowed);
+        input.accounts[0].connected_at = Some(1000);
+        input.accounts.push(input.accounts[0].clone());
+        assert!(!evaluate_builtin_connector(&input).sensitive_allowed);
+        input.accounts.pop();
+        input.has_alternate_account = true;
+        assert!(!evaluate_builtin_connector(&input).sensitive_allowed);
+        input.has_alternate_account = false;
+        input.sensitive_scopes.as_mut().unwrap().push(SensitiveScopeInput {
+            effect: "sendMail".into(), target: Some("bob@example.test".into()),
+        });
+        let mixed = evaluate_builtin_connector(&input);
+        assert!(!mixed.sensitive_allowed);
+        assert_eq!(mixed.sensitive_missing.len(), 1);
+        assert_eq!(mixed.sensitive_missing[0].sensitive_target.as_deref(), Some("bob@example.test"));
     }
 
     #[test]

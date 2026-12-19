@@ -1,3 +1,4 @@
+import { wasmCurrentAuthorization, type AuthorizationSnapshot } from "../security/policy-kernel.mjs";
 import { message as runtimeMessage, translator, type RuntimeMessageKey } from "../../shared/messages.ts";
 import { browserToolPolicy, isBrowserPageAction, type BrowserSessionGrant } from "../../shared/browser-navigation.ts";
 import { changeBrowserChatTyping, changeBrowserSite, validBrowserDecision } from "../store/browser-sites.ts";
@@ -254,6 +255,9 @@ export class RunSession {
   readonly externalChat: boolean;
   readonly liveDelegation?: { task: string };
   readonly scheduled: boolean;
+  private readonly taskId?: string;
+  private readonly task?: UserState["schedules"][number];
+  private readonly taskRevision?: number;
   stoppedFor?: ScheduleApproval;
   current: ChatMessage;
   stopped = false;
@@ -296,7 +300,7 @@ export class RunSession {
   private dispatchedIds = new Set<string>();
   private reviewInProgress = new Set<string>();
   private readonly signedReviewIds = new Set<string>();
-  private callBindings = new Map<string, { browserGrant?: BrowserSessionGrant; digest: string; expires: number; folder?: ApprovalRequest["folderPermission"]; egressPermit?: string; provenance?: string; accounts?: string; action?: string; target?: string; policy: string; localOnly?: boolean; checkDisclosure?: () => void; directEffect?: Review["directEffect"] }>();
+  private callBindings = new Map<string, { snapshot: AuthorizationSnapshot; browserGrant?: BrowserSessionGrant; digest: string; expires: number; folder?: ApprovalRequest["folderPermission"]; egressPermit?: string; provenance?: string; accounts?: string; action?: string; target?: string; policy: string; localOnly?: boolean; checkDisclosure?: () => void; directEffect?: Review["directEffect"] }>();
   private reviewQueue: Promise<unknown> = Promise.resolve();
   private waiters = new Map<string, Waiter>();
   private activities = new Map<string, { message: ChatMessage; part: ActivityPart; persisted: boolean }>();
@@ -344,6 +348,11 @@ export class RunSession {
     }
     this.unattended = options.unattended === true;
     this.scheduled = isScheduledRun(chat, this.unattended);
+    this.taskId = chat.scheduledTaskId;
+    if (this.taskId && !this.todayRunId) {
+      this.task = this.state.schedules.find(task => task.id === this.taskId);
+      if (this.task) this.taskRevision = permissionRevision(this.task);
+    }
     this.onPromptWaiting = options.onPromptWaiting;
     this.privateSources = new Set(chat.privateSources ?? []);
     this.modelMetadataSources = new Set(chat.modelMetadataSources ?? []);
@@ -560,7 +569,7 @@ export class RunSession {
   }
 
   private promptCurrent(): boolean {
-    if (!this.todayCurrent()) return false;
+    if (!this.todayCurrent() || !this.taskCurrent()) return false;
     return this.historyCurrent() && (!this.promptMemories.length || (
       this.state.settings.memoryEnabled && !this.chat.memoryPaused && this.allowsScheduledConnector("memory") &&
       this.promptMemories.every(({ note, revision }) => revision === permissionRevision(note) &&
@@ -832,6 +841,16 @@ export class RunSession {
     if (!this.todayRunId || this.chat.todayRunId !== this.todayRunId) return;
     const scope = liveTodayScope(this.state, this.chat);
     if (scope && this.initialTodayAccess === todayAccessBinding(this.state, scope)) return scope;
+  }
+
+  private taskCurrent() {
+    if (this.chat.scheduledTaskId !== this.taskId) return false;
+    if (!this.taskId || this.todayRunId) return true;
+    const live = this.state.schedules.find(task => task.id === this.taskId);
+    // A scheduled chat can be detached from a task. Runner-created chats carry
+    // scheduleBound evidence and must retain the exact original task.
+    return live === this.task && (live ? permissionRevision(live) === this.taskRevision
+      : !this.state.disclosureEvidence?.[this.chatId]?.scheduleBound);
   }
 
   private todayCurrent() {
@@ -1142,7 +1161,7 @@ export class RunSession {
     }
     notifyPluginsToolStart(this.chatId, toolName, spec);
     if (!spec) return `There is no tool called ${toolName}.`;
-    const scheduledAccessChanged = () => this.scheduled && scheduledPolicy !== scheduledAccessBinding(this.state, spec, args);
+    const scheduledAccessChanged = () => !this.taskCurrent() || (this.scheduled && scheduledPolicy !== scheduledAccessBinding(this.state, spec, args));
     if (scheduledAccessChanged()) return "Scheduled connector access changed. Review the request again.";
     const { userId, chat } = this;
     const digest = this.callDigest(toolName, args);
@@ -1558,7 +1577,9 @@ export class RunSession {
       reviewedAction = refreshed.outcome === "ask" ? JSON.stringify(refreshed.request) : undefined;
     }
     const localOnly = review.outcome === "allow" && review.localOnly === true;
-    this.callBindings.set(callId, { digest, browserGrant, folder, expires: Date.now() + 300_000, provenance, egressPermit: staged?.id, accounts: readBinding, action: reviewedAction, target, checkDisclosure, policy: this.providerPolicyBinding(spec, args, context), localOnly, directEffect });
+    const policy = this.providerPolicyBinding(spec, args, context);
+    const snapshot = this.authorizationSnapshot(digest, target, readBinding, policy, provenance, scheduledPolicy);
+    this.callBindings.set(callId, { snapshot, digest, browserGrant, folder, expires: Date.now() + 300_000, provenance, egressPermit: staged?.id, accounts: readBinding, action: reviewedAction, target, checkDisclosure, policy, localOnly, directEffect });
 
     const entry = this.activities.get(callId);
     if (entry?.part.status === "waiting") this.setStep(callId, { status: "running" });
@@ -1590,7 +1611,7 @@ export class RunSession {
       if (resolvingTarget && (!spec.targetReadsAccount || accounts === undefined))
         throw new Error("Provider access during target lookup requires a reviewed account read.");
       if (cancelled.aborted || !this.isLive() || Date.now() >= expires ||
-          !this.todayCurrent() ||
+          !this.todayCurrent() || !this.taskCurrent() ||
           (spec.pluginId && !hasActiveExtension(this.userId, spec.pluginId)) ||
           (this.scheduled && !canScheduleTool(this.state, spec, args)) || binding() !== original ||
           (spec.accountReads && accounts !== this.accountReadPlan(spec, args).binding))
@@ -2251,7 +2272,7 @@ export class RunSession {
             throw new Error("The shared folder changed.");
           }
         }
-        if (!this.isLive() || this.stopped || signal?.aborted || cardPolicy !== this.providerPolicyBinding(spec, args, context)) throw new Error("Connector permission changed.");
+        if (!this.isLive() || this.stopped || signal?.aborted || !this.taskCurrent() || cardPolicy !== this.providerPolicyBinding(spec, args, context)) throw new Error("Connector permission changed.");
         const upgradingRead = remember && (rememberOffer?.kind === "plugin-read-auto" ||
           rememberOffer?.kind === "account-read-auto" || rememberOffer?.kind === "health-read-auto");
         if (!upgradingRead && "chatGrant" in review && review.chatGrant && (!("chatGrantRevision" in review) || (chat.readGrantRevisions?.[review.chatGrant] ?? 0) === review.chatGrantRevision)) {
@@ -2544,6 +2565,17 @@ export class RunSession {
     return this.callDigest(this.disclosureProvenance(), [this.info.provider, this.info.id, this.selectedModelKey(), this.desktopGrant(), modelDisclosureBinding(this.state), [...this.modelMetadataSources], outgoing]);
   }
 
+  // Keep raw arguments, account IDs and private evidence out of the WASM contract.
+  private authorizationSnapshot(action: string, target: string | undefined, accounts: string | undefined,
+    policy: string, disclosure: string | undefined, scope: string | undefined): AuthorizationSnapshot {
+    return Object.freeze({
+      action, target: this.callDigest("target", [target]), accounts: this.callDigest("accounts", [accounts]),
+      policy: this.callDigest("policy", policy), disclosure: this.callDigest("disclosure", [disclosure]),
+      schedule: this.callDigest("schedule", [this.chat.scheduledTaskId, this.task && permissionRevision(this.task), scope]),
+      mode: this.unattended ? "unattended" : this.scheduled ? "scheduled-manual" : "interactive",
+    });
+  }
+
   private disclosureProvenance() {
     return this.callDigest(this.userText, [this.exposureRevision, this.externalUntrustedRead, [...this.privateSources].sort()]);
   }
@@ -2559,7 +2591,7 @@ export class RunSession {
     try {
       // Detach from the caller before awaiting a target lookup or running an adapter.
       args = structuredClone(args ?? {});
-      if (!reviewed || reviewed.expires <= Date.now() || reviewed.digest !== this.callDigest(toolName, args))
+      if (!this.taskCurrent() || !reviewed || reviewed.expires <= Date.now() || reviewed.digest !== this.callDigest(toolName, args))
         throw new Error("This exact tool request needs a fresh review.");
       if (reviewed.provenance !== undefined && reviewed.provenance !== this.disclosureProvenance())
         throw new Error("The chat context changed. Review the outgoing request again.");
@@ -2576,12 +2608,15 @@ export class RunSession {
       if (conn && (connectionIsOff(conn) || conn.state !== "ready")) {
         throw new Error(`${conn.name} is no longer connected or enabled. Check Connections and try again.`);
       }
+      let liveAccounts: string | undefined;
       if (spec.accountReads || spec.recheckBeforeRun) {
         const current = this.accountReadPlan(spec, args);
+        liveAccounts = current.binding;
         const firstReview = current.reviews[0];
         if (this.unattended && firstReview) throw new Error(await this.ask(callId, spec, args, firstReview, signal) ?? "Stopped.");
         if (reviewed.accounts !== current.binding) throw new Error("Read permissions or accounts changed. Review the request again.");
       }
+      let liveTarget: string | undefined;
       let context = reviewed.target === undefined ? this.ctx : withReviewedTarget(this.ctx, reviewed.target);
       reviewed.checkDisclosure?.();
       if (reviewed.policy !== this.providerPolicyBinding(spec, args, context)) throw new Error("Connector permission or account changed. Review the action again.");
@@ -2589,6 +2624,7 @@ export class RunSession {
         const target = await this.resolveToolTarget(spec, args, signal, reviewed.accounts, reviewed.expires, reviewed.checkDisclosure);
         if (spec.accountReads && reviewed.accounts !== this.accountReadPlan(spec, args).binding)
           throw new Error("Read permissions or accounts changed. Review the request again.");
+        liveTarget = target;
         if (reviewed.target !== target) throw new Error("The target changed. Review the request again.");
         context = withReviewedTarget(this.ctx, target);
       }
@@ -2652,6 +2688,12 @@ export class RunSession {
       }
       if (reviewed.provenance !== undefined && reviewed.provenance !== this.disclosureProvenance())
         throw new Error("The chat context changed. Review the outgoing request again.");
+      const live = this.authorizationSnapshot(this.callDigest(toolName, args), liveTarget, liveAccounts,
+        this.providerPolicyBinding(spec, args, context),
+        reviewed.provenance === undefined ? undefined : this.disclosureProvenance(),
+        this.scheduled ? scheduledAccessBinding(this.state, spec, args) : undefined);
+      if (!this.taskCurrent() || !wasmCurrentAuthorization(reviewed.snapshot, live, Date.now(), reviewed.expires))
+        throw new Error("This exact tool request needs a fresh review.");
       if (toolReadsPrivateData(spec, toolName)) this.notePrivateSources(spec, toolName, args);
       if (!reviewed.localOnly && toolReadsUntrustedExternal(spec, toolName, args) && !this.externalUntrustedRead) {
         this.externalUntrustedRead = true;
@@ -2673,8 +2715,16 @@ export class RunSession {
       dispatched = true;
       try {
         try {
+          // This tool's own read reservation advances the revision. Bind subsequent
+          // broker requests after that reservation, before giving control to the adapter.
+          const outgoing = reviewed.provenance === undefined ? undefined : this.disclosureProvenance();
+          const checkOutgoing = () => {
+            reviewed.checkDisclosure?.();
+            if (outgoing !== undefined && outgoing !== this.disclosureProvenance())
+              throw new Error("The chat context changed. Review the outgoing request again.");
+          };
           out = await this.withProviderPolicy(spec, args, context, signal, reviewed.accounts, reviewed.expires,
-            () => spec.run(args ?? {}, context, signal), false, reviewed.checkDisclosure, reviewed.directEffect);
+            () => spec.run(args ?? {}, context, signal), false, checkOutgoing, reviewed.directEffect);
         } finally {
           if (operation === "action") settleTodayAction(this.state, this.chat, out?.confirmedAction === true && !out.isError);
         }

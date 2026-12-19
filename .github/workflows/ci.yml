@@ -66,6 +66,8 @@ jobs:
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip
       - run: npm audit --audit-level=high
       - run: npm run check
+      - name: Require runtime approval regressions to fail their replay assertions
+        run: npm run check:authorization-mutations
       - name: Files the app starts from are committed
         run: sh scripts/check-committed-files.sh
       - name: Lint shell scripts
@@ -94,6 +96,8 @@ jobs:
           cargo fetch --manifest-path rust/Cargo.toml --locked
       - name: Check native tests, generated rules, shipped WASM bytes and digest
         run: npm run check:policy-kernel
+      - name: Require detection of curated security regressions
+        run: npm run check:mutations
       - name: Run the Quint scenarios and sample protocol traces
         run: |
           npm install --prefix "$RUNNER_TEMP/quint" --ignore-scripts --no-audit --no-fund @informalsystems/quint@0.35.0
