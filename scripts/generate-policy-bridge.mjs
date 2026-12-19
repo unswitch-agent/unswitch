@@ -360,7 +360,7 @@ function parseTypesFromFile(filename) {
   const raw = fs.readFileSync(path.join(KERNEL_SRC, filename), "utf8");
   const clean = stripComments(raw);
   const parsed = new Map();
-  const declRe = /(?:^|\n)((?:\s*#\[[^\]]*\]\s*)+)(?:pub(?:\([^)]*\))?\s+)?(struct|enum)\s+([A-Za-z_][A-Za-z0-9_]*)(<[^>]+>)?\s*\{/g;
+  const declRe = /(?:^|\n)[ \t]*((?:#\[[^\]]*\]\s*)+)(?:pub(?:\([^)]*\))?\s+)?(struct|enum)\s+([A-Za-z_][A-Za-z0-9_]*)(<[^>]+>)?\s*\{/g;
   let match;
   while ((match = declRe.exec(clean)) !== null) {
     const { attrs } = extractLeadingAttrs(match[1]);
