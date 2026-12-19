@@ -131,6 +131,15 @@ export const en = {
   "today.action.pending": "Action in progress",
   "today.action.uncertain": "Unconfirmed. Check the destination before trying again.",
   "today.action.confirmed": "Confirmed",
+  "today.selectCompleted": "Select",
+  "today.selectCompletedAria": "Select completed items",
+  "today.selectAll": "Select all",
+  "today.deselectAll": "Clear",
+  "today.selectedCount": { one: "{count} selected", other: "{count} selected" },
+  "today.deleteCompletedTitle": { one: "Delete {count} completed item?", other: "Delete {count} completed items?" },
+  "today.deleteCompletedBody": { one: "Remove this completed item from Today? Past run activity stays in the log.", other: "Remove these {count} completed items from Today? Past run activity stays in the log." },
+  "today.deleteCompletedAction": { one: "Delete item", other: "Delete {count} items" },
+  "today.deletedCompletedToast": { one: "Deleted {count} completed item.", other: "Deleted {count} completed items." },
 
   // Common actions & labels
   "common.add": "Add",

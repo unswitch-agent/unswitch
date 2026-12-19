@@ -37,4 +37,5 @@ export const ptBR = {
   "todayTool.changed": "O objetivo ou as fontes mudaram. Revise novamente.",
   "todayTool.manual": "Gerencie os objetivos em uma conversa normal.",
   "todayTool.retry": "Use as fontes desta verificação e revise o formato da atualização.",
+  "todayTool.duplicate": "Já existe um objetivo ativo para isso ({id}). Use today_update_goal para atualizá-lo.",
 } satisfies Record<keyof typeof en, Message>;

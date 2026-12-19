@@ -9,7 +9,7 @@ import { RunSession } from "../server/engine/session.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 import { selectedScope } from "../server/today/policy.ts";
 import { coverageComplete, recordTodaySource } from "../server/today/sources.ts";
-import { createGoal, emptyToday, setTodaySettings } from "../server/today/store.ts";
+import { changeGoal, createGoal, emptyToday, publishToday, setTodaySettings } from "../server/today/store.ts";
 import { buildTodayTools, takeTodayReport, todayReportTool } from "../server/today/tools.ts";
 import { toolsFor } from "../server/tools/resolve.ts";
 
@@ -96,6 +96,74 @@ test("a changed source selection invalidates an outstanding goal approval", asyn
   session.stop();
 });
 
+test("unrelated Today revision bumps do not invalidate today_create_goal approval", async () => {
+  enable();
+  const session = new RunSession(uid, makeChat("manual"), model, buildTodayTools(uid));
+  const started = session.callTool("start", "today_create_goal", proposal);
+  const card = await pending(session);
+  const beforeRev = user(uid).today!.revision;
+  publishToday(uid);
+  createGoal(uid, { ...proposal, projectId: null, objective: "Unrelated goal" });
+  assert.ok(user(uid).today!.revision > beforeRev);
+  assert.ok(session.decide({ partId: card.id, decision: "approve" }));
+  const result = await started;
+  assert.equal(result.isError, false);
+  assert.ok(user(uid).today!.goals.some(g => g.objective === proposal.objective));
+  session.stop();
+});
+
+test("unrelated Today updates do not invalidate today_update_goal, while changes to the same goal still do", async () => {
+  enable();
+  const targetGoal = createGoal(uid, { ...proposal, projectId: null, objective: "Target goal" });
+  const otherGoal = createGoal(uid, { ...proposal, projectId: null, objective: "Other goal" });
+  const session = new RunSession(uid, makeChat("manual"), model, buildTodayTools(uid));
+
+  const steerOne = session.callTool("steer-1", "today_update_goal", { id: targetGoal.id, command: "steer", instruction: "First note" });
+  const cardOne = await pending(session);
+  const beforeRev = user(uid).today!.revision;
+  changeGoal(uid, otherGoal.id, "pause");
+  assert.ok(user(uid).today!.revision > beforeRev);
+  assert.ok(session.decide({ partId: cardOne.id, decision: "approve" }));
+  assert.equal((await steerOne).isError, false);
+  assert.match(user(uid).today!.goals.find(g => g.id === targetGoal.id)!.objective, /First note/);
+
+  const steerTwo = session.callTool("steer-2", "today_update_goal", { id: targetGoal.id, command: "steer", instruction: "Second note" });
+  const cardTwo = await pending(session);
+  changeGoal(uid, targetGoal.id, "pause");
+  assert.ok(session.decide({ partId: cardTwo.id, decision: "approve" }));
+  assert.equal((await steerTwo).isError, true);
+  assert.doesNotMatch(user(uid).today!.goals.find(g => g.id === targetGoal.id)!.objective, /Second note/);
+  session.stop();
+});
+
+test("account reconnection, disabling, workspace and model tier changes still invalidate today_create_goal approval", async () => {
+  const setupMail = () => {
+    resetUser(uid);
+    const conn = user(uid).connections.find(c => c.app === "imap-mail")!;
+    conn.state = "ready";
+    conn.accounts = [{ id: "mail-work", label: "Work", status: "active", connectedAt: 11 }];
+    setTodaySettings(uid, { ...emptyToday().settings, enabled: true, notes: true, accounts: [{ app: "imap-mail", accountId: "mail-work", connectedAt: 11 }] }, 0);
+    return conn;
+  };
+
+  for (const [label, mutate] of [
+    ["reconnect", (conn: ReturnType<typeof setupMail>) => { conn.accounts![0].connectedAt = 22; }],
+    ["disable", (conn: ReturnType<typeof setupMail>) => { conn.userDisabled = true; }],
+    ["notes-workspace", () => { user(uid).settings.notes = { provider: "builtin", path: "/Users/alice/vault" }; }],
+    ["background-tier", () => { user(uid).settings.backgroundModelTier = "fast"; }],
+  ] as const) {
+    const conn = setupMail();
+    const session = new RunSession(uid, makeChat("manual"), model, buildTodayTools(uid));
+    const started = session.callTool(`start-${label}`, "today_create_goal", proposal);
+    const card = await pending(session);
+    mutate(conn);
+    assert.ok(session.decide({ partId: card.id, decision: "approve" }), label);
+    assert.equal((await started).isError, true, label);
+    assert.equal(user(uid).today?.goals.length, 0, label);
+    session.stop();
+  }
+});
+
 test("Today list is scoped to the current project and carries untrusted read evidence", async () => {
   const state = user(uid);
   state.projects.push({ id: "design", name: "Design", description: "", instructions: "", personality: null, createdAt: 1, updatedAt: 1, tint: "sage" });
@@ -114,6 +182,37 @@ test("Today list is scoped to the current project and carries untrusted read evi
     ...proposal, action: { kind: "write", app: "notes", target: "../outside.md" },
   })).isError, true);
   session.stop();
+});
+
+test("today_create_goal refuses duplicate active goals in the same project and allows after completion or in another project", async () => {
+  const state = user(uid);
+  state.projects.push({ id: "ops", name: "Ops", description: "", instructions: "", personality: null, createdAt: 1, updatedAt: 1, tint: "sage" });
+  setTodaySettings(uid, { ...emptyToday().settings, enabled: true, notes: true, projectIds: ["ops"] }, 0);
+  const existing = createGoal(uid, { ...proposal, projectId: null, objective: "Track payment settlement" });
+  const mainSession = new RunSession(uid, makeChat("manual-main"), model, buildTodayTools(uid));
+
+  const dup = await mainSession.callTool("dup", "today_create_goal", { objective: "  track payment settlement! ", steps: ["Check"] });
+  assert.equal(dup.isError, true);
+  assert.equal(dup.localRefusal, true);
+  assert.ok(dup.text.includes(existing.id));
+  assert.match(dup.text, /today_update_goal/);
+  assert.doesNotMatch(dup.text, /Do not retry/);
+
+  // Same objective in a different project is allowed
+  const opsSession = new RunSession(uid, makeChat("manual-ops", "ops"), model, buildTodayTools(uid));
+  const opsStarted = opsSession.callTool("ops-new", "today_create_goal", { objective: "Track payment settlement", steps: ["Check"] });
+  const opsCard = await pending(opsSession);
+  assert.ok(opsSession.decide({ partId: opsCard.id, decision: "approve" }));
+  assert.equal((await opsStarted).isError, false);
+  opsSession.stop();
+
+  // After completing the original goal in main, creating it again is allowed
+  changeGoal(uid, existing.id, "complete");
+  const recreate = mainSession.callTool("recreate", "today_create_goal", { objective: "Track payment settlement", steps: ["Check"] });
+  const card = await pending(mainSession);
+  assert.ok(mainSession.decide({ partId: card.id, decision: "approve" }));
+  assert.equal((await recreate).isError, false);
+  mainSession.stop();
 });
 
 function checking(id: string, goal?: BackgroundGoal) {

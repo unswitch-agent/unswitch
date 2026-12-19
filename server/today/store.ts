@@ -266,6 +266,53 @@ export function forgetTodayChat(uid: string, chatId: string) {
   publishToday(uid);
 }
 
+export function isCompletedTodayItem(item: TodayItem, now = Date.now()): boolean {
+  return item.status === "done" || (item.status === "open" && item.kind === "completed" && (item.snoozedUntil ?? 0) <= now);
+}
+
+export function isFinishedTodayGoal(goal: BackgroundGoal): boolean {
+  return goal.status === "completed" || goal.status === "cancelled";
+}
+
+export function deleteCompletedToday(
+  uid: string,
+  input: { itemIds?: string[]; goalIds?: string[] },
+  now = Date.now(),
+): { deletedCount: number } {
+  const state = user(uid);
+  const data = state.today;
+  if (!data) return { deletedCount: 0 };
+  const itemIds = new Set(input.itemIds ?? []);
+  const goalIds = new Set(input.goalIds ?? []);
+
+  for (const id of itemIds) {
+    const item = data.items.find(i => i.id === id);
+    if (item && !isCompletedTodayItem(item, now)) {
+      throw new Error("Only completed items can be deleted.");
+    }
+  }
+  for (const id of goalIds) {
+    const goal = data.goals.find(g => g.id === id);
+    if (goal && !isFinishedTodayGoal(goal)) {
+      throw new Error("Only completed or cancelled goals can be deleted.");
+    }
+  }
+
+  const items = data.items.filter(i => !itemIds.has(i.id));
+  const goals = data.goals.filter(g => !goalIds.has(g.id));
+  const deletedItems = data.items.length - items.length;
+  const deletedGoals = data.goals.length - goals.length;
+  const deletedCount = deletedItems + deletedGoals;
+  if (deletedCount === 0) return { deletedCount: 0 };
+
+  const assignments = { ...data.assignments };
+  for (const id of goalIds) delete assignments[id];
+  const next: TodayData = { ...data, items, goals, assignments };
+  commitPermission(state, { today: next });
+  publishToday(uid);
+  return { deletedCount };
+}
+
 export function forgetTodayProject(uid: string, id: string) {
   const state = user(uid);
   const data = state.today;

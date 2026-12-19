@@ -37,4 +37,5 @@ export const bg = {
   "todayTool.changed": "Целта или източниците са променени. Прегледайте ги отново.",
   "todayTool.manual": "Управлявайте целите в обикновен разговор.",
   "todayTool.retry": "Използвайте източници от текущата проверка и прегледайте формата на новините.",
+  "todayTool.duplicate": "Вече има активна цел за това ({id}). Използвайте today_update_goal, за да я промените.",
 } satisfies Record<keyof typeof en, Message>;

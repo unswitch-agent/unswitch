@@ -391,4 +391,88 @@ describe("Today", () => {
     assert.equal(alerts.length, 1);
     assert.doesNotMatch(JSON.stringify(alerts[0]), /private-second/);
   });
+
+  it("selects and deletes multiple completed goals and items, supports Shift-click and Escape, and prunes hidden selections on project change", async t => {
+    const project = { id: "proj-a", name: "Project A", description: "", instructions: "", personality: null, createdAt: 1, updatedAt: 1, tint: "sage" };
+    const goals = [
+      { id: "g-done", objective: "Finished goal", status: "completed", projectId: null, steps: [], completedSteps: 0, progress: "Done", createdAt: 1, updatedAt: 10 },
+      { id: "g-proj", objective: "Project goal", status: "cancelled", projectId: "proj-a", steps: [], completedSteps: 0, progress: "Cancelled", createdAt: 1, updatedAt: 20 },
+    ];
+    const items = [
+      { id: "i-done", title: "Done item", detail: "All done", kind: "follow-up", status: "done", projectId: null, chatId: "run-1", sources: [], createdAt: 1, updatedAt: 30, read: true },
+      { id: "i-comp", title: "Completed update", detail: "Finished task", kind: "completed", status: "open", projectId: null, chatId: "run-2", sources: [], createdAt: 1, updatedAt: 40, read: false },
+    ];
+    let snapshot = {
+      ...enabled,
+      settings: { ...enabled.settings, projectIds: ["proj-a"] },
+      goals,
+      items,
+      summary: { ...enabled.summary, revision: 2 },
+    };
+    const toasts = [];
+    t.mock.method(api, "today", async () => snapshot);
+    const del = t.mock.method(api, "deleteCompletedToday", async (itemIds, goalIds) => {
+      const iSet = new Set(itemIds);
+      const gSet = new Set(goalIds);
+      const deletedCount = snapshot.items.filter(i => iSet.has(i.id)).length + snapshot.goals.filter(g => gSet.has(g.id)).length;
+      snapshot = {
+        ...snapshot,
+        items: snapshot.items.filter(i => !iSet.has(i.id)),
+        goals: snapshot.goals.filter(g => !gSet.has(g.id)),
+        summary: { ...snapshot.summary, revision: snapshot.summary.revision + 1 },
+      };
+      return { ...snapshot, deletedCount };
+    });
+
+    await mount(t, snapshot);
+    await act(async () => useApp.setState({ projects: [project], toast: (msg, tone) => toasts.push({ msg, tone }) }));
+
+    // Enter select mode, select all, clear, then Escape
+    await click("Select");
+    const checkboxes = () => [...document.querySelectorAll('[role="checkbox"]')];
+    assert.equal(checkboxes().length, 4);
+    await click("Select all");
+    assert.match(document.body.textContent, /4 selected/);
+    await click("Clear");
+    assert.match(document.body.textContent, /0 selected/);
+    await act(async () => {
+      checkboxes()[0].dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    assert.equal(checkboxes().length, 0);
+
+    // Shift-click range selection (first through third)
+    await click("Select");
+    await act(async () => checkboxes()[0].click());
+    await act(async () => checkboxes()[2].dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true })));
+    assert.match(document.body.textContent, /3 selected/);
+
+    // Switch project filter to Project A -> only g-proj stays selected
+    await fill('select[aria-label="Projects"]', "proj-a");
+    assert.equal(checkboxes().length, 1);
+    assert.match(document.body.textContent, /1 selected/);
+
+    // Switch back to all projects and delete two items (g-done and i-done)
+    await fill('select[aria-label="Projects"]', "");
+    await click("Select all");
+    await click("Clear");
+    await act(async () => checkboxes()[0].click());
+    await act(async () => checkboxes()[2].click());
+    assert.match(document.body.textContent, /2 selected/);
+    await click("Delete");
+    const dialog = select('[role="dialog"]');
+    assert.match(dialog.textContent, /Delete 2 completed items\?/);
+    await act(async () => button("Delete 2 items").click());
+    assert.deepEqual(del.mock.calls[0].arguments, [["i-done"], ["g-done"]]);
+    assert.equal(snapshot.items.length, 1);
+    assert.equal(snapshot.goals.length, 1);
+    assert.ok(toasts.some(t => t.tone === "ok" && /Deleted 2 completed items/.test(t.msg)));
+
+    // Single delete on remaining completed goal (goals appear before items)
+    await click("Delete");
+    assert.match(select('[role="dialog"]').textContent, /Delete 1 completed item\?/);
+    await act(async () => button("Delete item").click());
+    assert.deepEqual(del.mock.calls[1].arguments, [[], ["g-proj"]]);
+    assert.equal(snapshot.goals.length, 0);
+    assert.equal(snapshot.items.length, 1);
+  });
 });

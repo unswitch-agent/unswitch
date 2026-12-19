@@ -658,6 +658,8 @@ export const api = {
     apiRequest<TodayView>("POST", `/today/goals/${encodeURIComponent(id)}`, { command, instruction, expectedRevision }),
   updateTodayItem: (id: string, command: TodayItemCommand, expectedRevision: number, until?: number) =>
     apiRequest<TodayView>("POST", `/today/items/${encodeURIComponent(id)}`, { command, until, expectedRevision }),
+  deleteCompletedToday: (itemIds: string[], goalIds: string[]) =>
+    apiRequest<TodayView & { deletedCount: number }>("POST", "/today/completed/batch-delete", { itemIds, goalIds }),
   createSchedule: (body: ScheduledTaskInput) => apiRequest<ScheduledTask>("POST", "/schedules", body),
   updateSchedule: (id: string, patch: Partial<ScheduledTaskInput>) =>
     apiRequest<ScheduledTask>("PATCH", `/schedules/${encodeURIComponent(id)}`, patch),

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import { Check, Circle, FileText, MessagesSquare, Send } from "lucide-react";
+import { Check, Circle, FileText, MessagesSquare, Send, Trash2 } from "lucide-react";
 import type { BackgroundGoal, TodayAction, TodayGoalCommand, TodayGoalInput, TodaySettings } from "@shared/types";
 import { formatAccountLabel } from "@shared/format";
 import { normalizeRecipientEmail } from "@shared/mail-address";
@@ -121,7 +121,7 @@ export function NewGoal({ settings, actions, onClose, projectId }: {
   );
 }
 
-export function GoalCard({ goal, actions, paused }: { goal: BackgroundGoal; actions: TodayActions; paused: boolean }) {
+export function GoalCard({ goal, actions, paused, onDelete }: { goal: BackgroundGoal; actions: TodayActions; paused: boolean; onDelete?: () => void }) {
   const t = useT();
   const locale = useLocale();
   const project = useApp(s => s.projects.find(p => p.id === goal.projectId));
@@ -174,6 +174,7 @@ export function GoalCard({ goal, actions, paused }: { goal: BackgroundGoal; acti
       {reviewable && <p className="text-xs text-ink-3">{t("today.reviewHint")}</p>}
       <div className="flex flex-wrap items-center gap-2">
         {goal.lastChatId && <Link className={buttonClass({ size: "sm" })} to={`/chat/${goal.lastChatId}`}><MessagesSquare className="size-3.5" />{t("today.history")}</Link>}
+        {finished && onDelete && <Button disabled={actions.busy} size="sm" variant="ghost" onClick={onDelete} icon={<Trash2 className="size-3.5" aria-hidden />}>{t("common.delete")}</Button>}
         {!finished && <>
           {reviewable && <Button disabled={actions.busy} size="sm" variant="soft" onClick={() => command("review")}>{t("today.reviewChat")}</Button>}
           {canContinue && remaining > 0 && <Button disabled={actions.busy} size="sm" onClick={() => setDialog("steer")}>{t("today.steer")}</Button>}

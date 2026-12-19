@@ -1,7 +1,13 @@
 import type { BackgroundGoal, TodayRun, TodayScope } from "../../shared/types.ts";
 import { wrapUntrusted } from "../security/untrusted-text.ts";
 
-export function todayPrompt(run: TodayRun, scope: TodayScope, cursor: number | undefined, goal?: BackgroundGoal): string {
+export function todayPrompt(
+  run: TodayRun,
+  scope: TodayScope,
+  cursor: number | undefined,
+  goal?: BackgroundGoal,
+  existingSummary?: string,
+): string {
   const now = new Date(run.startedAt);
   const first = new Date(cursor ?? now.getTime() - 24 * 60 * 60_000);
   const checks = [
@@ -20,6 +26,7 @@ export function todayPrompt(run: TodayRun, scope: TodayScope, cursor: number | u
       scope.action ? "Only if required for this goal, use the assigned account and target in the system instructions for this one operation: " + scope.action.kind
         : "No external changes are authorized in this run. Do not repeat any earlier action.",
       "Use waiting only if awaiting new information. Use needs-input for a user decision, review for finished deliverables, or completed for finished work.",
+      "The goal card already displays your progress and outcome. Use items: [] unless there is a separate sourced briefing update, meeting, or draft reply to surface, and never duplicate the goal itself as a separate item.",
       "Report progress with enough context to continue next time, completedSteps and outcome. List actual deliverables and what remains. Never claim an action succeeded without confirmation.",
     );
   } else {
@@ -27,6 +34,8 @@ export function todayPrompt(run: TodayRun, scope: TodayScope, cursor: number | u
       run.kind === "brief" ?
         "Prepare today's concise morning brief. Give up to three priorities in order, one brief item per topic. Include relevant meeting prep and separate actionable items." :
         "Check for important changes only. Stay quiet if nothing material changed.",
+      existingSummary ? wrapUntrusted("today", existingSummary, "existing Today items and active goals (reference only — do not duplicate)") : "",
+      "Avoid duplicate tasks. Combine multiple messages in the same thread or notes and messages about the same task into one item citing all relevant sources. Never create a duplicate item for a task, follow-up, decision, or meeting already covered by an existing Today item (open, snoozed, done, or dismissed) or an active goal unless there is genuinely new material status, and never emit both a decision and a follow-up for the same task.",
       "Check all selected sources for updates since " + first.toISOString() + ". Also check upcoming meetings for the next 24 hours, including rescheduled meetings and conflicts.",
       scope.projectId ? "Use search_chats to check this project's recent chats and relevant work." : "",
       scope.notes ? "Use notes_list or notes_search to check relevant notes and open to-dos." : "",

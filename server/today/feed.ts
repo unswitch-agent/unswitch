@@ -6,6 +6,31 @@ import type { TodayData } from "./store.ts";
 
 export type VerifiedReport = TodayReport & { sources: TodaySource[] };
 
+export function normalizeTopicText(text: string): string {
+  return text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+function isTaskKind(kind: TodayItem["kind"]): boolean {
+  return kind === "decision" || kind === "follow-up";
+}
+
+function sortedSourceIds(sources: TodaySource[]): string {
+  return JSON.stringify(sources.map(s => s.id).sort());
+}
+
+function mergeSources(existing: TodaySource[], incoming: TodaySource[]): TodaySource[] {
+  const seen = new Set(incoming.map(s => s.id));
+  const merged = [...incoming];
+  for (const source of existing) {
+    if (merged.length >= 12) break;
+    if (!seen.has(source.id)) {
+      seen.add(source.id);
+      merged.push(source);
+    }
+  }
+  return merged;
+}
+
 /** A briefing can cover multiple topics per day. Only the same evidence identifies a repeat. */
 function key(i: TodayItem) {
   const records = i.sources.map(s => s.id).sort();
@@ -13,9 +38,45 @@ function key(i: TodayItem) {
     i.kind === "brief" ? localDay(i.createdAt) : null, records.length ? records : i.title]);
 }
 
-function insert(data: TodayData, item: TodayItem) {
+function findMatchingItem(data: TodayData, item: TodayItem): TodayItem | undefined {
   const identity = key(item);
-  const old = data.items.find(i => key(i) === identity);
+  const exact = data.items.find(i => key(i) === identity);
+  if (exact) return exact;
+
+  const normTitle = normalizeTopicText(item.title);
+  if (item.kind === "meeting" && item.dueAt && normTitle.length >= 4) {
+    return data.items.find(old =>
+      old.projectId === item.projectId &&
+      old.goalId === item.goalId &&
+      old.kind === "meeting" &&
+      old.dueAt === item.dueAt &&
+      normalizeTopicText(old.title) === normTitle,
+    );
+  }
+
+  if (!isTaskKind(item.kind)) return undefined;
+  const itemSourceIds = new Set(item.sources.map(s => s.id));
+  const itemHasMultiTopicOnly = item.sources.some(s => s.label === "Notes" || s.label === "Memory");
+  const itemSorted = sortedSourceIds(item.sources);
+
+  return data.items.find(old => {
+    if (old.projectId !== item.projectId || old.goalId !== item.goalId || !isTaskKind(old.kind)) return false;
+    if (normTitle.length >= 4 && normalizeTopicText(old.title) === normTitle) return true;
+    if (item.sources.length > 0 && old.sources.some(s => Boolean(s.gmail) && itemSourceIds.has(s.id))) return true;
+    if (
+      item.sources.length > 0 &&
+      !itemHasMultiTopicOnly &&
+      old.sources.every(s => s.label !== "Notes" && s.label !== "Memory") &&
+      sortedSourceIds(old.sources) === itemSorted
+    ) {
+      return true;
+    }
+    return false;
+  });
+}
+
+function insert(data: TodayData, item: TodayItem) {
+  const old = findMatchingItem(data, item);
   if (old) {
     if (item.kind === "brief") {
       // Replace all reported fields as a unit, including a removed draft. Retain the reader's choices.
@@ -23,15 +84,35 @@ function insert(data: TodayData, item: TodayItem) {
       Object.assign(old, { title, detail, draft, dueAt, sources, chatId, updatedAt });
       return false;
     }
-    const changed = old.dueAt !== item.dueAt || (item.kind === "attention" && (old.detail !== item.detail || old.status === "done"));
-    if (!changed) {
-      if (item.kind === "attention") {
+    if (item.kind === "attention") {
+      const changed = old.dueAt !== item.dueAt || old.detail !== item.detail || old.status === "done";
+      if (!changed) {
         Object.assign(old, { chatId: item.chatId, detail: item.detail, sources: item.sources, updatedAt: item.updatedAt });
+        return false;
       }
+      data.items.splice(data.items.indexOf(old), 1);
+      item.id = old.id;
+      data.items.unshift(item);
+      return true;
+    }
+    if (old.dueAt !== item.dueAt) {
+      data.items.splice(data.items.indexOf(old), 1);
+      item.id = old.id;
+      data.items.unshift(item);
+      return true;
+    }
+    if (old.status !== "open") {
       return false;
     }
-    data.items.splice(data.items.indexOf(old), 1);
-    item.id = old.id;
+    Object.assign(old, {
+      title: item.title,
+      detail: item.detail,
+      draft: item.draft,
+      chatId: item.chatId,
+      sources: mergeSources(old.sources, item.sources),
+      updatedAt: item.updatedAt,
+    });
+    return false;
   }
   data.items.unshift(item);
   return true;

@@ -353,3 +353,167 @@ test("local reminders fire once, skip stale events and respect snooze and dismis
   refreshReminders(data, fixed + 50 * minute);
   assert.equal(data.items[0].status, "done");
 });
+
+test("completed batch-delete removes finished goals and items, preserves runs, and rejects active entries", async () => {
+  setTodaySettings(uid, settings({ notes: true }), 0, fixed);
+  const state = user(uid);
+  state.today!.nextCheckAt = Infinity;
+  const doneGoal = createGoal(uid, { objective: "Done goal", projectId: null, steps: [] });
+  changeGoal(uid, doneGoal.id, "complete");
+  const cancelledGoal = createGoal(uid, { objective: "Cancelled goal", projectId: null, steps: [] });
+  changeGoal(uid, cancelledGoal.id, "cancel");
+  const activeGoal = createGoal(uid, { objective: "Active goal", projectId: null, steps: [] });
+  changeGoal(uid, activeGoal.id, "pause");
+  const run = { id: "run-del", chatId: "chat-del", projectId: null, startedAt: fixed, status: "done" as const, kind: "check" as const };
+  state.today!.runs.push(run);
+  state.today!.items.push(
+    { id: "item-done", chatId: run.chatId, projectId: null, kind: "follow-up", title: "Done follow-up", detail: "Finished", sources: [], createdAt: fixed, updatedAt: fixed, read: true, status: "done" },
+    { id: "item-completed", chatId: run.chatId, projectId: null, kind: "completed", title: "Completed update", detail: "All set", sources: [], createdAt: fixed, updatedAt: fixed, read: false, status: "open" },
+    { id: "item-open", chatId: run.chatId, projectId: null, kind: "decision", title: "Open decision", detail: "Pending", sources: [], createdAt: fixed, updatedAt: fixed, read: false, status: "open" },
+  );
+
+  // Validation errors
+  assert.equal((await request("/completed/batch-delete", "POST", {})).status, 400);
+  assert.equal((await request("/completed/batch-delete", "POST", { itemIds: [], goalIds: [] })).status, 400);
+  assert.equal((await request("/completed/batch-delete", "POST", { itemIds: [""] })).status, 400);
+  assert.equal((await request("/completed/batch-delete", "POST", { itemIds: Array.from({ length: 501 }, (_, i) => `i-${i}`) })).status, 400);
+  assert.equal((await request("/completed/batch-delete", "POST", { itemIds: ["item-open"] })).status, 400);
+  assert.equal((await request("/completed/batch-delete", "POST", { goalIds: [activeGoal.id] })).status, 400);
+  assert.equal(state.today!.items.length, 3);
+  assert.equal(state.today!.goals.length, 3);
+
+  // Delete completed items and finished goals + idempotent missing ID
+  const res = await request("/completed/batch-delete", "POST", {
+    itemIds: ["item-done", "item-completed", "item-missing"],
+    goalIds: [doneGoal.id, cancelledGoal.id],
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json() as TodayView & { deletedCount: number };
+  assert.equal(body.deletedCount, 4);
+  assert.deepEqual(state.today!.items.map(i => i.id), ["item-open"]);
+  assert.deepEqual(state.today!.goals.map(g => g.id), [activeGoal.id]);
+  assert.equal(state.today!.assignments[doneGoal.id], undefined);
+  assert.equal(state.today!.assignments[cancelledGoal.id], undefined);
+  assert.ok(state.today!.assignments[activeGoal.id]);
+  assert.equal(state.today!.runs.length, 1);
+});
+
+test("acceptReport deduplicates repeated tasks, merges sources, keeps distinct Notes tasks separate, and preserves done/dismissed", () => {
+  const data = emptyToday();
+  const run = { id: "r1", chatId: "c1", projectId: null, startedAt: fixed, status: "done" as const, kind: "check" as const };
+  const mail1 = { id: "m1", label: "Gmail", chatId: "c1", gmail: { messageId: "msg_fixture_1", accountId: "a1", subject: "Invoice" } };
+  const mail2 = { id: "m2", label: "Gmail", chatId: "c1", gmail: { messageId: "msg_fixture_2", accountId: "a1", subject: "Re: Invoice" } };
+  const note = { id: "n1", label: "Notes", chatId: "c1" };
+
+  // Same normalized title emitted twice in one report (decision + follow-up) collapses to highest-priority item
+  acceptReport(data, run, {
+    sources: [mail1, mail2],
+    items: [
+      { kind: "decision", title: "Pay invoice!", detail: "Confirm payment", sourceIds: ["m1"] },
+      { kind: "follow-up", title: "  pay invoice  ", detail: "Check receipt", sourceIds: ["m2"] },
+    ],
+  }, fixed);
+  assert.equal(data.items.length, 1);
+  assert.equal(data.items[0].title, "Pay invoice!");
+  assert.deepEqual(data.items[0].sources.map(s => s.id).sort(), ["m1", "m2"]);
+
+  // Overlapping Gmail source with different title merges instead of duplicating
+  const run2 = { ...run, id: "r2", chatId: "c2" };
+  assert.equal(acceptReport(data, run2, {
+    sources: [{ ...mail1, chatId: "c2" }],
+    items: [{ kind: "follow-up", title: "Follow up on billing thread", detail: "Updated detail", sourceIds: ["m1"] }],
+  }, fixed + minute), false);
+  assert.equal(data.items.length, 1);
+  assert.equal(data.items[0].detail, "Updated detail");
+  assert.deepEqual(data.items[0].sources.map(s => s.id).sort(), ["m1", "m2"]);
+
+  // Done/dismissed task is never resurrected by a duplicate report
+  data.items[0].status = "done";
+  assert.equal(acceptReport(data, run2, {
+    sources: [{ ...mail1, chatId: "c2" }],
+    items: [{ kind: "decision", title: "Follow up on billing thread", detail: "Again", sourceIds: ["m1"] }],
+  }, fixed + 2 * minute), false);
+  assert.equal(data.items.length, 1);
+  assert.equal(data.items[0].status, "done");
+
+  // Two distinct items from the same Notes source with different titles and kinds stay separate
+  acceptReport(data, run, {
+    sources: [note],
+    items: [
+      { kind: "decision", title: "Pick offsite venue", detail: "Option A vs B", sourceIds: ["n1"] },
+      { kind: "follow-up", title: "Renew domain", detail: "Check registrar", sourceIds: ["n1"] },
+    ],
+  }, fixed + 3 * minute);
+  assert.equal(data.items.length, 3);
+
+  // Duplicate meeting with same normalized title and dueAt from different sources collapses; rescheduled reopens
+  const cal1 = { id: "cal1", label: "Calendar", chatId: "c1" };
+  const cal2 = { id: "cal2", label: "Gmail", chatId: "c2" };
+  const meetingTime = fixed + 60 * minute;
+  acceptReport(data, run, {
+    sources: [cal1],
+    items: [{ kind: "meeting", title: "Weekly Sync", detail: "Agenda", dueAt: meetingTime, sourceIds: ["cal1"] }],
+  }, fixed + 4 * minute);
+  assert.equal(acceptReport(data, run2, {
+    sources: [cal2],
+    items: [{ kind: "meeting", title: "weekly sync!", detail: "Updated agenda", dueAt: meetingTime, sourceIds: ["cal2"] }],
+  }, fixed + 5 * minute), false);
+  assert.equal(data.items.filter(i => i.kind === "meeting").length, 1);
+  const meeting = data.items.find(i => i.kind === "meeting")!;
+  meeting.status = "dismissed";
+  assert.equal(acceptReport(data, run2, {
+    sources: [cal2],
+    items: [{ kind: "meeting", title: "Weekly Sync", detail: "Moved", dueAt: meetingTime + 30 * minute, sourceIds: ["cal2"] }],
+  }, fixed + 6 * minute), false);
+  const updatedMeeting = data.items.find(i => i.kind === "meeting")!;
+  assert.equal(updatedMeeting.status, "open");
+  assert.equal(updatedMeeting.dueAt, meetingTime + 30 * minute);
+});
+
+test("background check prompts include scoped existing Today items/goals and goal runs warn against duplicating the goal", { timeout: 10_000 }, async () => {
+  const state = user(uid);
+  state.projects.push({ id: "other", name: "Other", description: "", instructions: "", personality: null, createdAt: 1, updatedAt: 1, tint: "sage" });
+  const prompts: string[] = [];
+  fakeModel(async ({ session }, mode) => {
+    prompts.push(mode.request);
+    assert.ok(session instanceof RunSession);
+    const isGoal = mode.request.includes("Work on this confirmed assignment.");
+    const res = await session.callTool("report", "today_report", isGoal
+      ? { items: [], progress: "Done", completedSteps: 0, outcome: "completed" }
+      : { items: [] });
+    assert.equal(res.isError, false, res.text);
+    return { failure: null };
+  });
+
+  setTodaySettings(uid, settings({ notes: true, memory: true, projectIds: ["other"] }), 0, fixed);
+  const data = state.today!;
+  data.nextCheckAt = Infinity;
+  createGoal(uid, { objective: "Track Mercury payment", projectId: null, steps: [] });
+  createGoal(uid, { objective: "Hidden project goal", projectId: "other", steps: [] });
+  state.chats.push(
+    { id: "chat-main-ok", title: "Run", projectId: null, model: null, createdAt: fixed, updatedAt: fixed, pinned: false, preview: "", running: false, waiting: null, memoryPaused: false, privateSources: ["notes"] },
+    { id: "chat-main-revoked", title: "Run", projectId: null, model: null, createdAt: fixed, updatedAt: fixed, pinned: false, preview: "", running: false, waiting: null, memoryPaused: false, privateSources: ["gmail:ca_gmail_primary"] },
+    { id: "chat-other", title: "Run", projectId: "other", model: null, createdAt: fixed, updatedAt: fixed, pinned: false, preview: "", running: false, waiting: null, memoryPaused: false, privateSources: ["memory"] },
+  );
+  data.items.push(
+    { id: "i-ok", chatId: "chat-main-ok", projectId: null, kind: "follow-up", title: "Verify invoice", detail: "Waiting", sources: [], createdAt: fixed, updatedAt: fixed, read: false, status: "open" },
+    { id: "i-revoked", chatId: "chat-main-revoked", projectId: null, kind: "follow-up", title: "Secret revoked item", detail: "Hidden", sources: [], createdAt: fixed, updatedAt: fixed, read: false, status: "open" },
+    { id: "i-other", chatId: "chat-other", projectId: "other", kind: "follow-up", title: "Other project item", detail: "Hidden", sources: [], createdAt: fixed, updatedAt: fixed, read: false, status: "open" },
+  );
+
+  // First run the queued goal
+  const goalDone = completion();
+  tickToday(uid, fixed);
+  await goalDone;
+  const goalPrompt = prompts.find(p => p.includes("Work on this confirmed assignment."));
+  assert.ok(goalPrompt);
+  assert.match(goalPrompt, /never duplicate the goal itself/i);
+
+  // Now trigger a main check run
+  const checkDone = completion();
+  checkNow(uid);
+  await checkDone;
+  const checkPrompt = prompts.find(p => p.includes("Avoid duplicate tasks.") && !p.includes("Other project item") && p.includes("Verify invoice"));
+  assert.ok(checkPrompt, prompts.join("\n---\n"));
+  assert.doesNotMatch(checkPrompt, /Secret revoked item|Hidden project goal|Other project item/);
+});

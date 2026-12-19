@@ -2,6 +2,7 @@
 import { arr, compile, int, obj, oneOf, opt, str, type Static } from "@earendil-works/pi-schema";
 import { z } from "zod";
 import { translator } from "../../shared/messages.ts";
+import { isRecord } from "../../shared/record.ts";
 import { jsonDetails } from "../../shared/review-json.ts";
 import type { BackgroundGoal, TodayAccount, TodayGoalInput, TodayReport, TodayScope } from "../../shared/types.ts";
 import { registerToolProvider, type Review, type ToolContext, type ToolSpec } from "../core/tools.ts";
@@ -10,6 +11,7 @@ import { resolveBackgroundModel } from "../engine/background-model.ts";
 import { wrapUntrusted } from "../security/untrusted-text.ts";
 import { user, type UserState } from "../store/db.ts";
 import { selectedAccount, selectedScope, validateGoal } from "./policy.ts";
+import { normalizeTopicText } from "./feed.ts";
 import { stageTodayReport } from "./sources.ts";
 import { changeGoal, createGoal, liveTodayScope, scopeCurrent, todayView, workspaceKey } from "./store.ts";
 
@@ -59,7 +61,7 @@ export function todayReportTool(userId: string): ToolSpec {
     name: "today_report", scheduledConnector: "today",
     label: t("todayTool.report"), running: () => t("todayTool.report"),
     readsPrivateData: false, readsUntrustedExternal: false,
-    description: "Call exactly once at the end. Report verified updates in the user's language, most important first. One topic per item. Its title, detail and optional draft must refer to the same cited records. Separate unrelated emails. Meetings need dueAt. Use items: [] if there are no new sourced items. Only for a goal, also include progress, completedSteps and outcome. Report completed only if every step and assigned action succeeded.",
+    description: "Call exactly once at the end. Report verified updates in the user's language, most important first. One topic per item. Combine multiple messages or notes about the same task or thread into one item instead of duplicating existing Today items or goals. Its title, detail and optional draft must refer to the same cited records. Separate unrelated emails. Meetings need dueAt. Use items: [] if there are no new sourced items. Only for a goal, also include progress, completedSteps and outcome. Report completed only if every step and assigned action succeeded.",
     parameters: reportParameters,
     run: (raw: unknown, ctx) => {
       const state = user(userId);
@@ -160,6 +162,8 @@ interface Proposal {
   change?: GoalUpdate;
 }
 
+class DuplicateGoalError extends Error {}
+
 function propose(state: UserState, ctx: ToolContext, raw: unknown, editing: boolean): Proposal {
   const data = interactive(state, ctx);
   const t = translator(state.settings.locale);
@@ -170,11 +174,22 @@ function propose(state: UserState, ctx: ToolContext, raw: unknown, editing: bool
     const deadline = input.value.deadline ? Date.parse(input.value.deadline) : undefined;
     const scope = selectedScope(data.settings, ctx.projectId);
     if (!scopeCurrent(state, scope)) throw new Error(t("todayTool.changed"));
+    let validated: TodayGoalInput;
     try {
-      return { scope, goal: validateGoal({ ...input.value, projectId: ctx.projectId, deadline }, data.settings, Date.now()) };
+      validated = validateGoal({ ...input.value, projectId: ctx.projectId, deadline }, data.settings, Date.now());
     } catch {
       throw invalid;
     }
+    const normObjective = normalizeTopicText(validated.objective);
+    if (normObjective) {
+      const duplicate = data.goals.find(g =>
+        g.projectId === ctx.projectId &&
+        !["completed", "cancelled"].includes(g.status) &&
+        normalizeTopicText(g.objective) === normObjective,
+      );
+      if (duplicate) throw new DuplicateGoalError(t("todayTool.duplicate", { id: duplicate.id }));
+    }
+    return { scope, goal: validated };
   }
   const parsed = update.validate(raw);
   if (!parsed.ok) throw invalid;
@@ -235,9 +250,26 @@ function mutation(userId: string, editing: boolean): ToolSpec {
   const target = (raw: unknown, ctx: ToolContext) => {
     const state = user(userId);
     const data = interactive(state, ctx);
+    const goalId = editing && isRecord(raw) && typeof raw.id === "string" ? raw.id : undefined;
+    const goal = goalId ? data.goals.find(g => g.projectId === ctx.projectId && g.id === goalId) : undefined;
+    const assignment = goal ? data.assignments[goal.id] : undefined;
+    const scopeAccounts = editing && assignment ? assignment.scope.accounts : data.settings.accounts;
+    const resolvedAccounts = scopeAccounts.map(a => {
+      const conn = state.connections.find(c => c.app === a.app);
+      const acc = selectedAccount(state, a);
+      return acc
+        ? [a.app, a.accountId, a.connectedAt ?? null, a.channels ?? null, conn?.name ?? null, acc.connectedAt ?? null, acc.composioId ?? null, acc.label ?? null, acc.alias ?? null]
+        : null;
+    });
+    const defaultModel = state.settings.defaultModel;
+    const resolvedModel = data.settings.model ?? (defaultModel ? resolveBackgroundModel(state, defaultModel) : null);
+    const projectName = ctx.projectId ? state.projects.find(p => p.id === ctx.projectId)?.name ?? null : null;
     return JSON.stringify([
-      data.revision, data.settings, workspaceKey(state), state.settings.defaultModel, state.settings.backgroundModelTier,
-      ctx.chatId, ctx.projectId, raw,
+      data.settings, data.notesWorkspace ?? null, workspaceKey(state), resolvedAccounts, projectName,
+      defaultModel, state.settings.backgroundModelTier, resolvedModel,
+      ctx.chatId, ctx.projectId,
+      editing ? [goal ?? null, assignment ? { scope: assignment.scope, notesWorkspace: assignment.notesWorkspace ?? null } : null] : null,
+      raw,
     ]);
   };
   return {
@@ -246,7 +278,7 @@ function mutation(userId: string, editing: boolean): ToolSpec {
     readsPrivateData: false, readsUntrustedExternal: false,
     description: editing
       ? "Change one of this project's active Today goals from today_list. Use steer for additional instructions. Never change a confirmed destination. Always asks for approval."
-      : "Delegate an ongoing goal to Today in this project. Provide a self-contained objective and steps. Only include an action when the user explicitly assigned the send or write and specified the destination. Use today_list to check accountId. Always asks for approval.",
+      : "Delegate a genuinely new ongoing goal to Today in this project. Call today_list first to check active goals, open items, and accountId. Use today_update_goal instead of duplicating an existing goal. Provide a self-contained objective and steps. Only include an action when the user explicitly assigned the send or write and specified the destination. Always asks for approval.",
     parameters: editing ? updateParameters : createParameters,
     targetIdentity: target,
     review: (raw: unknown, ctx) => {
@@ -254,6 +286,9 @@ function mutation(userId: string, editing: boolean): ToolSpec {
         const state = user(userId);
         return approval(state, ctx, propose(state, ctx, raw, editing));
       } catch (error) {
+        if (error instanceof DuplicateGoalError) {
+          return { outcome: "refuse", retryable: true, reason: error.message };
+        }
         return { outcome: "refuse", reason: error instanceof Error ? error.message : t("todayTool.invalid") };
       }
     },
