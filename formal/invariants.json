@@ -88,6 +88,78 @@
     "runtime": "tests/account-authorization.test.ts",
     "kani": [
       "proof_current_authorization"
+    ],
+    "exhaustive": true
+  },
+  {
+    "file": "disclosure_authorization.qnt",
+    "invariants": [
+      "singleUse",
+      "currentDisclosure",
+      "exactTarget",
+      "currentTrust"
+    ],
+    "required": [
+      "unchangedTest",
+      "addedTest",
+      "sameSourceTest",
+      "untrustedTest",
+      "targetTest",
+      "trustTest",
+      "independentTest"
+    ],
+    "runtime": "tests/disclosure-authorization.test.ts",
+    "kani": [
+      "proof_current_authorization"
+    ],
+    "exhaustive": true
+  },
+  {
+    "file": "scheduled_authorization.qnt",
+    "invariants": [
+      "singleUse",
+      "scheduledScopeValid",
+      "taskCurrent",
+      "sameEnrollment"
+    ],
+    "required": [
+      "unchangedTest",
+      "disabledTest",
+      "cycleTest",
+      "editedTest",
+      "restoredTest",
+      "replacementTest",
+      "independentTest"
+    ],
+    "runtime": "tests/scheduled-authorization.test.ts",
+    "kani": [
+      "proof_current_authorization"
+    ],
+    "exhaustive": true
+  },
+  {
+    "file": "authorization_lifecycle.qnt",
+    "invariants": [
+      "singleUse",
+      "noDispatchAfterRevocation",
+      "unexpired",
+      "ordered"
+    ],
+    "required": [
+      "successTest",
+      "duplicateTest",
+      "combinedTest",
+      "reconnectTest",
+      "replaceTest",
+      "sameSourceTest",
+      "newSourceTest",
+      "editTest",
+      "cycleTest",
+      "expireTest"
+    ],
+    "runtime": "tests/authorization-lifecycle.test.ts",
+    "kani": [
+      "proof_current_authorization"
     ]
   }
 ]
