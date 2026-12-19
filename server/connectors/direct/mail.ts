@@ -237,7 +237,7 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
         query: opt(str({ description: "Text to search for in subject or body." })),
         from: opt(str({ description: "Filter by sender name or email." })),
         subject: opt(str({ description: "Filter by subject text." })),
-        unread_only: opt(str({ description: "Set to 'true' to show only unread messages." })),
+        unread_only: opt(bool({ description: "Set to true to show only unread messages." })),
         since: opt(str({ description: "Only messages on or after this YYYY-MM-DD date." })),
         limit: opt(int({ description: "Maximum messages to return (default 20, max 50)." })),
         account: accountParam,

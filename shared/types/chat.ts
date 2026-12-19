@@ -400,6 +400,7 @@ export interface ChatMessage {
   model?: ModelInfo;
   usage?: MessageUsage;
   status?: MessageStatus;
+  truncated?: boolean;
   stoppedFor?: ScheduleApproval;
   error?: {
     title: string;

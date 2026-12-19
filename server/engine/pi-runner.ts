@@ -6,7 +6,7 @@ import { LIVE_DELEGATE_DISPLAY_NAME, LIVE_DELEGATE_EFFORT, LIVE_DELEGATE_MODEL }
 import { guestWorker } from "./guest-session.ts";
 import { WorkerStartupError } from "./errors.ts";
 import { attachJsonLineReader, encodeJsonLine } from "../workers/framing.mjs";
-import { clampThinkingLevel, type Api, normalizeContext, validateToolArguments, type Message, type ToolCall, type ClientIdentity, type Model, type Models } from "@earendil-works/pi-ai";
+import { clampThinkingLevel, type Api, type AssistantMessage, type Context, normalizeContext, validateToolArguments, type Message, type ToolCall, type ClientIdentity, type Model, type Models } from "@earendil-works/pi-ai";
 import { DEFAULT_THINKING_EFFORT } from "../../shared/types.ts";
 import { hasDesktopFullControlConsent } from "../connectors/health-consent.ts";
 import { notifyPluginsConnectionReady } from "../core/plugins.ts";
@@ -50,6 +50,140 @@ const MAX_CONSECUTIVE_IDENTICAL_TOOL_ERRORS = 4;
 const IDENTICAL_ERROR_HINT_THRESHOLD = 3;
 const MAX_UNDISPATCHED_TOOL_ENDS = 32;
 const IDLE_FRAME_TIMEOUT_MS = 120_000;
+const MAX_LOCAL_LENGTH_CONTINUATIONS = 2;
+
+function formatValidationError(toolName: string, err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  const stripped = raw.replace(/\n\nReceived arguments:[\s\S]*$/, "").replace(/\s+/g, " ").trim();
+  if (!stripped) return `Invalid arguments for "${toolName}". Check the tool schema and retry.`;
+  return stripped.length > 320 ? `${stripped.slice(0, 317)}...` : stripped;
+}
+
+function describeToolCallRejection(session: RunSession, call: ToolCall, lastStopReason?: string): string {
+  if (lastStopReason === "length") {
+    return `Tool call "${call.name}" was not executed because the response hit the output token limit. Re-issue "${call.name}" with complete arguments.`;
+  }
+  const spec = session.modelSpecs.get(call.name);
+  if (!spec) {
+    if (session.specs.has(call.name)) {
+      const group = session.toolCatalog?.groupForTool(call.name);
+      if (group) {
+        return `Tool "${call.name}" is not loaded yet. Call load_tools with groups: ["${group}"] first, then retry "${call.name}".`;
+      }
+    }
+    return `Tool "${call.name}" is unavailable in this chat. Choose one of the provided tools.`;
+  }
+  if (call.argumentsError) {
+    return `Invalid JSON arguments for "${call.name}". Re-issue the call with a valid JSON object matching the tool schema.`;
+  }
+  try {
+    validateToolArguments(spec, call);
+  } catch (err) {
+    return formatValidationError(call.name, err);
+  }
+  return "Tool arguments failed schema validation.";
+}
+
+function assistantText(message: AssistantMessage): string {
+  return message.content
+    .filter((b): b is { type: "text"; text: string } => b.type === "text")
+    .map((b) => b.text)
+    .join("");
+}
+
+function mergeMessageUsage(a: AssistantMessage["usage"], b: AssistantMessage["usage"]): AssistantMessage["usage"] {
+  return {
+    input: a.input + b.input,
+    output: a.output + b.output,
+    cacheRead: a.cacheRead + b.cacheRead,
+    cacheWrite: a.cacheWrite + b.cacheWrite,
+    totalTokens: a.totalTokens + b.totalTokens,
+    cost: {
+      input: a.cost.input + b.cost.input,
+      output: a.cost.output + b.cost.output,
+      cacheRead: a.cost.cacheRead + b.cost.cacheRead,
+      cacheWrite: a.cost.cacheWrite + b.cost.cacheWrite,
+      total: a.cost.total + b.cost.total,
+    },
+  };
+}
+
+async function recoverTruncatedLocalMessage(opts: {
+  message: AssistantMessage;
+  model: Model<Api>;
+  context: Context;
+  transcript: Message[];
+  contextFor: (messages: Message[]) => Context;
+  streamFn: Models["streamSimple"];
+  identity: ClientIdentity;
+  providerSessionId: string;
+  cacheRetention: "long" | "short" | "none";
+  thinkingLevel: string;
+  session: RunSession;
+  verifyDestinationAndBinding: () => void;
+  signal: AbortSignal;
+}): Promise<AssistantMessage> {
+  const {
+    model, context, transcript, contextFor, streamFn, identity,
+    providerSessionId, cacheRetention, thinkingLevel, session, verifyDestinationAndBinding, signal,
+  } = opts;
+  let current = opts.message;
+  let textSoFar = assistantText(current);
+
+  const runStream = async (reqContext: Context, extra?: { continueFinalMessage?: boolean }) =>
+    withProviderDispatch(verifyDestinationAndBinding, signal, async () => {
+      verifyDestinationAndBinding();
+      const stream = await streamFn(model, reqContext, {
+        identity,
+        sessionId: providerSessionId,
+        cacheRetention,
+        reasoning: undefined,
+        ...(extra?.continueFinalMessage ? { samplingParams: { continue_final_message: true } } : {}),
+        signal,
+      });
+      for await (const event of stream) {
+        signal.throwIfAborted();
+        if (event.type === "text_delta" && event.delta) {
+          session.textDelta(event.delta);
+        }
+      }
+      return stream.result();
+    });
+
+  if (!textSoFar.trim() && thinkingLevel !== "off") {
+    const recovered = await runStream(context);
+    signal.throwIfAborted();
+    if (recovered.stopReason === "aborted") return recovered;
+    if (recovered.stopReason !== "error") {
+      current = { ...recovered, usage: mergeMessageUsage(current.usage, recovered.usage) };
+      textSoFar = assistantText(current);
+    }
+  }
+
+  for (let i = 0; i < MAX_LOCAL_LENGTH_CONTINUATIONS; i++) {
+    if (current.stopReason !== "length" || current.content.some((b) => b.type === "toolCall")) break;
+    if (!textSoFar.trim()) break;
+    const contContext = contextFor([...transcript, { ...current, content: [{ type: "text", text: textSoFar }] }]);
+    const next = await runStream(contContext, { continueFinalMessage: true });
+    signal.throwIfAborted();
+    if (next.stopReason === "aborted") return next;
+    if (next.stopReason === "error") break;
+    const added = assistantText(next);
+    const mergedUsage = mergeMessageUsage(current.usage, next.usage);
+    if (!added) {
+      current = { ...current, usage: mergedUsage };
+      break;
+    }
+    textSoFar += added;
+    current = {
+      ...current,
+      content: [...current.content.filter((b) => b.type !== "text"), { type: "text", text: textSoFar }],
+      usage: mergedUsage,
+      stopReason: next.stopReason,
+    };
+  }
+  return current;
+}
 
 export async function runPiTurn(
   deps: PiRunnerDeps,
@@ -72,7 +206,7 @@ export async function runPiTurn(
     if (!session.liveDelegation) rememberRequest(state, chatId, mode);
     return { failure: null, noModel: true };
   }
-  let model: Model<Api> = initialModel;
+  let model: Model<Api> = deps.resolveModel(providerId, modelId) ?? initialModel;
   let browserHandoff: string | undefined;
 
   try {
@@ -183,6 +317,7 @@ export async function runPiTurn(
       let consecutiveToolErrors = 0;
       let consecutiveIdenticalErrors = 0;
       let lastIdenticalErrorSig = "";
+      let lastStopReason: string | undefined;
       let undispatchedToolEnds = 0;
       let idleTimer: ReturnType<typeof setTimeout> | null = null;
       const clearIdle = () => {
@@ -215,6 +350,7 @@ export async function runPiTurn(
         if (!frame || busy) throw protocolError();
         switch (frame.op) {
           case "user": {
+            lastStopReason = undefined;
             const user = users.shift();
             if (!user) throw protocolError();
             const entry = { role: "user" as const, content: user.content, timestamp: Date.now() };
@@ -315,6 +451,28 @@ export async function runPiTurn(
               }
               break;
             }
+            if (providerId === "local" && message.stopReason === "length" && !message.content.some((b) => b.type === "toolCall")) {
+              message = await recoverTruncatedLocalMessage({
+                message,
+                model,
+                context,
+                transcript,
+                contextFor,
+                streamFn,
+                identity: deps.identity,
+                providerSessionId,
+                cacheRetention,
+                thinkingLevel,
+                session,
+                verifyDestinationAndBinding,
+                signal: cancel.signal,
+              });
+              cancel.signal.throwIfAborted();
+            }
+            lastStopReason = message.stopReason;
+            if (message.stopReason === "length" && !message.content.some((b) => b.type === "toolCall")) {
+              session.markTruncated();
+            }
             if (desktopActive || fullControl) {
               recordDesktopModelTiming({
                 outcome: message.stopReason === "error" ? "error" : "ok",
@@ -379,12 +537,24 @@ export async function runPiTurn(
             const callId = randomUUID();
             let result: Awaited<ReturnType<RunSession["callTool"]>>;
             let validatedArgs: unknown;
-            try {
-              if (!spec) throw new Error("This tool is unavailable.");
-              validatedArgs = validateToolArguments(spec, call);
-              result = await session.callTool(callId, call.name, validatedArgs as Record<string, unknown>, cancel.signal, call.id);
-            } catch {
-              result = { isError: true, localRefusal: true, text: "This tool or its arguments were unavailable." };
+            let validationError: string | undefined;
+            if (!spec) {
+              validationError = describeToolCallRejection(session, call, lastStopReason);
+            } else {
+              try {
+                validatedArgs = validateToolArguments(spec, call);
+              } catch {
+                validationError = describeToolCallRejection(session, call, lastStopReason);
+              }
+            }
+            if (validationError !== undefined) {
+              result = { isError: true, localRefusal: true, text: validationError };
+            } else {
+              try {
+                result = await session.callTool(callId, call.name, validatedArgs as Record<string, unknown>, cancel.signal, call.id);
+              } catch {
+                result = { isError: true, localRefusal: true, text: `Tool "${call.name}" failed while running.` };
+              }
             }
             cancel.signal.throwIfAborted();
             if (result.newBrowserSessionActive) {
@@ -419,13 +589,14 @@ export async function runPiTurn(
               }
             }
             let archivedOutput = false;
+            const archiveThreshold = model.contextWindow <= 40_000 ? 6_000 : ARCHIVE_THRESHOLD_CHARS;
             if (
               canUseArchive &&
               !result.isError &&
               call.name !== "search_tool_output" &&
               call.name !== "load_skill" &&
               typeof result.text === "string" &&
-              result.text.length > ARCHIVE_THRESHOLD_CHARS
+              result.text.length > archiveThreshold
             ) {
               const archived = archiveToolOutput({
                 chatId,
@@ -522,7 +693,7 @@ export async function runPiTurn(
               throw new Error("This turn stopped after too many invalid tool calls.");
             }
             calls.delete(call.id);
-            transcript.push({ role: "toolResult", toolCallId: call.id, toolName: call.name, content: [{ type: "text", text: "Tool or arguments unavailable." }], isError: true, timestamp: Date.now() });
+            transcript.push({ role: "toolResult", toolCallId: call.id, toolName: call.name, content: [{ type: "text", text: describeToolCallRejection(session, call, lastStopReason) }], isError: true, timestamp: Date.now() });
             armIdle();
             return;
           }

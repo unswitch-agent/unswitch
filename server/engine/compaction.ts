@@ -244,7 +244,8 @@ function maskable(text: string): boolean {
 
 // Use hysteresis so small additions do not continually invalidate cached
 // prefixes. Protect complete recent tool batches even if one exceeds budget.
-function rollingCut(messages: readonly Message[]): number {
+function rollingCut(messages: readonly Message[], contextWindow = 128_000): number {
+  const budget = contextWindow <= 40_000 ? 12_000 : ROLLING_TOOL_CHARS;
   let chars = 0;
   let cut = 0;
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -255,8 +256,8 @@ function rollingCut(messages: readonly Message[]): number {
         if (b.type === "text" && maskable(b.text)) chars += b.text.length;
       }
     }
-    if (!cut && chars >= ROLLING_TOOL_CHARS / 2 && msg.role === "assistant") cut = i;
-    if (cut && chars > ROLLING_TOOL_CHARS) return cut;
+    if (!cut && chars >= budget / 2 && msg.role === "assistant") cut = i;
+    if (cut && chars > budget) return cut;
   }
   return 0;
 }
@@ -275,7 +276,7 @@ export function maskOldToolResults(
 ): { messages: Message[]; maskedCount: number; savedChars: number } {
   const keepRecentTokens = Math.max(2_000, Math.min(20_000, Math.floor(contextWindow * 0.25)));
   const windowCut = rollingOnly ? 0 : findProtectedTailStart(messages, keepRecentTokens);
-  const protectedFrom = Math.max(rollingCut(messages), windowCut);
+  const protectedFrom = Math.max(rollingCut(messages, contextWindow), windowCut);
   if (protectedFrom <= 0) return { messages: [...messages], maskedCount: 0, savedChars: 0 };
 
   let maskedCount = 0;

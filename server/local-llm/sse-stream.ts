@@ -12,6 +12,7 @@ import type {
   ToolCall,
   Usage,
 } from "@earendil-works/pi-ai";
+import { isRecord } from "../../shared/record.ts";
 import { scrubLogMessage } from "../store/private.ts";
 import {
   enrichStreamErrorMessage,
@@ -53,7 +54,12 @@ export interface LocalCompletionStreamParams {
   emitEvent: (event: AssistantMessageEvent) => void;
   getServerErrorContext: () => { exited: boolean; stderrTail: string[] };
   onCompleteSuccess: () => void;
+  firstChunkTimeoutMs?: number;
+  chunkTimeoutMs?: number;
 }
+
+const DEFAULT_FIRST_CHUNK_TIMEOUT_MS = 180_000;
+const DEFAULT_CHUNK_TIMEOUT_MS = 90_000;
 
 export function createInitialAssistantMessage(modelId: string): AssistantMessage & { streamDiagnostics?: SafeStreamDiagnostics } {
   return {
@@ -92,7 +98,17 @@ export function completeLocalStreamWithError(
 
 /** Streams a `/v1/chat/completions` request over Unix socket and emits structured AssistantMessageEvents. */
 export async function streamLocalCompletionOverSocket(params: LocalCompletionStreamParams): Promise<AssistantMessage> {
-  const { modelId, socketPath, payload, signal, emitEvent, getServerErrorContext, onCompleteSuccess } = params;
+  const {
+    modelId,
+    socketPath,
+    payload,
+    signal,
+    emitEvent,
+    getServerErrorContext,
+    onCompleteSuccess,
+    firstChunkTimeoutMs = DEFAULT_FIRST_CHUNK_TIMEOUT_MS,
+    chunkTimeoutMs = DEFAULT_CHUNK_TIMEOUT_MS,
+  } = params;
 
   const partial = createInitialAssistantMessage(modelId);
 
@@ -103,9 +119,17 @@ export async function streamLocalCompletionOverSocket(params: LocalCompletionStr
   const toolIndexMap = new Map<number, number>();
   const toolArgBuffers = new Map<number, string>();
   const closedToolIndices = new Set<number>();
-  let stopReason: Extract<StopReason, "stop" | "length" | "toolUse" | "deferred"> = "stop";
-  let sawFinishReason = false;
-  let sawDone = false;
+  const streamState: {
+    stopReason: Extract<StopReason, "stop" | "length" | "toolUse" | "deferred">;
+    sawFinishReason: boolean;
+    sawDone: boolean;
+    promptPerSec?: number;
+    predictedPerSec?: number;
+  } = {
+    stopReason: "stop",
+    sawFinishReason: false,
+    sawDone: false,
+  };
 
   const closeThinking = () => {
     if (thinkingIndex !== -1 && !thinkingClosed) {
@@ -149,12 +173,33 @@ export async function streamLocalCompletionOverSocket(params: LocalCompletionStr
       throw new LocalLlmRequestError(`Local LLM stream error: ${errPayload}`, extracted.diagnostics);
     }
 
-    const usageRaw = data.usage as Record<string, unknown> | undefined;
-    if (usageRaw && typeof usageRaw === "object") {
-      const input = typeof usageRaw.prompt_tokens === "number" ? usageRaw.prompt_tokens : partial.usage.input;
-      const output = typeof usageRaw.completion_tokens === "number" ? usageRaw.completion_tokens : partial.usage.output;
-      const total = typeof usageRaw.total_tokens === "number" ? usageRaw.total_tokens : input + output;
-      partial.usage = { ...partial.usage, input, output, totalTokens: total };
+    if (isRecord(data.usage)) {
+      const usageRaw = data.usage;
+      const promptDetails = isRecord(usageRaw.prompt_tokens_details) ? usageRaw.prompt_tokens_details : undefined;
+      const cacheRead =
+        typeof promptDetails?.cached_tokens === "number" && Number.isFinite(promptDetails.cached_tokens)
+          ? Math.max(0, promptDetails.cached_tokens)
+          : partial.usage.cacheRead;
+      const hasPrompt = typeof usageRaw.prompt_tokens === "number" && Number.isFinite(usageRaw.prompt_tokens);
+      const rawPrompt = hasPrompt ? Math.max(0, usageRaw.prompt_tokens as number) : partial.usage.input + partial.usage.cacheRead;
+      const input = hasPrompt ? Math.max(0, rawPrompt - cacheRead) : partial.usage.input;
+      const output =
+        typeof usageRaw.completion_tokens === "number" && Number.isFinite(usageRaw.completion_tokens)
+          ? Math.max(0, usageRaw.completion_tokens)
+          : partial.usage.output;
+      const total =
+        typeof usageRaw.total_tokens === "number" && Number.isFinite(usageRaw.total_tokens)
+          ? Math.max(0, usageRaw.total_tokens)
+          : rawPrompt + output;
+      partial.usage = { ...partial.usage, input, cacheRead, output, totalTokens: total };
+    }
+    if (isRecord(data.timings)) {
+      if (typeof data.timings.prompt_per_second === "number" && Number.isFinite(data.timings.prompt_per_second)) {
+        streamState.promptPerSec = data.timings.prompt_per_second;
+      }
+      if (typeof data.timings.predicted_per_second === "number" && Number.isFinite(data.timings.predicted_per_second)) {
+        streamState.predictedPerSec = data.timings.predicted_per_second;
+      }
     }
 
     const choices = Array.isArray(data.choices) ? (data.choices as Record<string, unknown>[]) : [];
@@ -163,16 +208,16 @@ export async function streamLocalCompletionOverSocket(params: LocalCompletionStr
 
     const finish = choice.finish_reason;
     if (finish === "tool_calls") {
-      stopReason = "toolUse";
-      sawFinishReason = true;
+      streamState.stopReason = "toolUse";
+      streamState.sawFinishReason = true;
     } else if (finish === "length") {
-      stopReason = "length";
-      sawFinishReason = true;
+      streamState.stopReason = "length";
+      streamState.sawFinishReason = true;
     } else if (finish === "stop") {
-      stopReason = "stop";
-      sawFinishReason = true;
+      streamState.stopReason = "stop";
+      streamState.sawFinishReason = true;
     } else if (typeof finish === "string" && finish.length > 0) {
-      sawFinishReason = true;
+      streamState.sawFinishReason = true;
     }
 
     const delta = choice.delta as Record<string, unknown> | undefined;
@@ -243,9 +288,17 @@ export async function streamLocalCompletionOverSocket(params: LocalCompletionStr
     await new Promise<void>((resolve, reject) => {
       let settled = false;
       let req: http.ClientRequest;
+      let stallTimer: ReturnType<typeof setTimeout> | null = null;
+      const clearStallTimer = () => {
+        if (stallTimer) {
+          clearTimeout(stallTimer);
+          stallTimer = null;
+        }
+      };
       const finish = (err?: unknown) => {
         if (settled) return;
         settled = true;
+        clearStallTimer();
         signal.removeEventListener("abort", onAbort);
         if (err !== undefined) reject(err);
         else resolve();
@@ -254,6 +307,18 @@ export async function streamLocalCompletionOverSocket(params: LocalCompletionStr
         try { req.destroy(); } catch { /* ignore */ }
         finish(err);
       };
+      const armStallTimer = (timeoutMs: number) => {
+        clearStallTimer();
+        stallTimer = setTimeout(() => {
+          failStream(
+            new LocalLlmRequestError("Local LLM timed out waiting for output.", {
+              errorType: "response_timeout",
+              reasonCategory: "local_unavailable",
+            }),
+          );
+        }, timeoutMs);
+        stallTimer.unref?.();
+      };
 
       const dispatchSseLine = (rawLine: string, onParseFailureIsEnd = false): boolean => {
         const line = rawLine.trim();
@@ -261,7 +326,7 @@ export async function streamLocalCompletionOverSocket(params: LocalCompletionStr
         const dataStr = line.slice(5).trim();
         if (!dataStr) return true;
         if (dataStr === "[DONE]") {
-          sawDone = true;
+          streamState.sawDone = true;
           return true;
         }
         let parsed: Record<string, unknown> | null = null;
@@ -324,6 +389,7 @@ export async function streamLocalCompletionOverSocket(params: LocalCompletionStr
           res.setEncoding("utf8");
           res.on("data", (chunk: string) => {
             if (settled) return;
+            armStallTimer(chunkTimeoutMs);
             buffer += chunk;
             const lines = buffer.split(/\r?\n/);
             buffer = lines.pop() ?? "";
@@ -335,7 +401,7 @@ export async function streamLocalCompletionOverSocket(params: LocalCompletionStr
             if (settled) return;
             if (!dispatchSseLine(buffer, true)) return;
             const { exited } = getServerErrorContext();
-            if ((!sawFinishReason && !sawDone) || (exited && !sawFinishReason)) {
+            if ((!streamState.sawFinishReason && !streamState.sawDone) || (exited && !streamState.sawFinishReason)) {
               finish(
                 new LocalLlmRequestError(
                   exited
@@ -385,18 +451,40 @@ export async function streamLocalCompletionOverSocket(params: LocalCompletionStr
       });
       req.write(payload);
       req.end();
+      armStallTimer(firstChunkTimeoutMs);
     });
 
     closeThinking();
     closeText();
     closeTools();
-    if (partial.content.some((c) => c.type === "toolCall") && stopReason === "stop") {
-      stopReason = "toolUse";
+    if (partial.content.some((c) => c.type === "toolCall") && streamState.stopReason === "stop") {
+      streamState.stopReason = "toolUse";
     }
-    partial.stopReason = stopReason;
+    const thinkingChars = partial.content
+      .filter((c): c is ThinkingContent => c.type === "thinking")
+      .reduce((sum, c) => sum + c.thinking.length, 0);
+    const textChars = partial.content
+      .filter((c): c is TextContent => c.type === "text")
+      .reduce((sum, c) => sum + c.text.length, 0);
+    const hasToolCalls = partial.content.some((c) => c.type === "toolCall");
+    if (streamState.stopReason === "length" || (textChars === 0 && !hasToolCalls)) {
+      const diagParts = [
+        `model=${modelId}`,
+        `stopReason=${streamState.stopReason}`,
+        `input=${partial.usage.input}`,
+        `cacheRead=${partial.usage.cacheRead}`,
+        `output=${partial.usage.output}`,
+        `thinkingChars=${thinkingChars}`,
+        `textChars=${textChars}`,
+        streamState.promptPerSec !== undefined ? `promptTokPerSec=${streamState.promptPerSec.toFixed(1)}` : undefined,
+        streamState.predictedPerSec !== undefined ? `predTokPerSec=${streamState.predictedPerSec.toFixed(1)}` : undefined,
+      ].filter(Boolean);
+      console.warn(`[local-llm] abnormal completion (${diagParts.join(", ")})`);
+    }
+    partial.stopReason = streamState.stopReason;
     partial.durationMs = Date.now() - partial.timestamp;
     onCompleteSuccess();
-    emitEvent({ type: "done", reason: stopReason, message: partial });
+    emitEvent({ type: "done", reason: streamState.stopReason, message: partial });
     return partial;
   } catch (err) {
     return completeLocalStreamWithError(partial, modelId, err, signal.aborted, emitEvent);

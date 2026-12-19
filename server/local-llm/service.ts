@@ -155,9 +155,6 @@ export function buildLlamaServerArgs(
         ),
       ]
     : [];
-  const cacheReuseFlags = spec.family === "qwen3" || spec.family === "qwen3-moe"
-    ? ["--cache-reuse", "256"]
-    : [];
   const cacheRamMiB = hardware.totalRamBytes <= 12 * GiB
     ? 512
     : hardware.totalRamBytes < 32 * GiB
@@ -171,7 +168,6 @@ export function buildLlamaServerArgs(
     "-np", "1",
     ...kvFlags,
     ...batchFlags,
-    ...cacheReuseFlags,
     "--cache-ram", String(cacheRamMiB),
     "--jinja",
     "--no-webui",
@@ -192,6 +188,7 @@ export class LocalLlmService {
   private warmupModelId: string | null = null;
   private warmupTask: Promise<void> | null = null;
   private runningWarmup = false;
+  private activeLowController: AbortController | null = null;
   private shutdownRequested = false;
   private inferenceLifetimes = new Map<string, AbortController>();
   private readonly testServer?: LocalLlmTestServerFactory;
@@ -705,16 +702,22 @@ export class LocalLlmService {
     const spec = findLocalLlmSpec(modelId);
     if (!spec) throw new Error(`Unknown local model: ${modelId}`);
 
-    if (priority === "high" && this.warmupModelId && this.warmupModelId !== spec.id) {
-      this.warmupController?.abort();
+    if (priority === "high") {
+      if (this.warmupModelId && this.warmupModelId !== spec.id) {
+        this.warmupController?.abort();
+      }
+      this.activeLowController?.abort();
     }
 
     const lifetime = this.inferenceLifetimes.get(modelId) ?? new AbortController();
     this.inferenceLifetimes.set(modelId, lifetime);
     const signal = AbortSignal.any([requestSignal, lifetime.signal]);
     return this.enqueue(priority, async () => {
+      const lowController = priority === "low" ? new AbortController() : null;
+      if (lowController) this.activeLowController = lowController;
+      const runSignal = lowController ? AbortSignal.any([signal, lowController.signal]) : signal;
       try {
-        signal.throwIfAborted();
+        runSignal.throwIfAborted();
         if (this.shutdownRequested) {
           throw new LocalLlmRequestError("Local LLM service is shutting down.", {
             errorType: "service_shutting_down",
@@ -722,7 +725,7 @@ export class LocalLlmService {
           });
         }
         const hardware = await inspectLocalHardware(this.cacheDir);
-        const server = await this.ensureRunning(spec, hardware, signal);
+        const server = await this.ensureRunning(spec, hardware, runSignal);
         this.touchIdle(server);
 
         const ctxSize = resolveLocalContextSize(spec, hardware);
@@ -737,7 +740,7 @@ export class LocalLlmService {
           modelId: spec.id,
           socketPath: server.socketPath,
           payload,
-          signal,
+          signal: runSignal,
           emitEvent,
           getServerErrorContext: () => ({
             exited: server.exited || Boolean(server.testHandle?.exited),
@@ -750,9 +753,13 @@ export class LocalLlmService {
           createInitialAssistantMessage(spec.id),
           spec.id,
           err,
-          signal.aborted,
+          runSignal.aborted,
           emitEvent,
         );
+      } finally {
+        if (lowController && this.activeLowController === lowController) {
+          this.activeLowController = null;
+        }
       }
     });
   }
