@@ -14,6 +14,36 @@ export const PINNED_WS_ORIGINS: Record<"gemini-live", readonly string[]> = {
   "gemini-live": ["wss://generativelanguage.googleapis.com"],
 };
 
+export const SLACK_API_ORIGIN = "https://slack.com";
+
+/**
+ * Verifies that a Slack Socket Mode URL is strictly `wss:` on an official Slack WebSocket host
+ * with no embedded credentials.
+ */
+export function assertPinnedSlackWsUrl(rawUrl: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error("Broker rejected malformed Slack Socket Mode URL.");
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("Broker rejected Slack Socket Mode URL with embedded credentials.");
+  }
+  if (parsed.protocol !== "wss:") {
+    throw new Error("Broker refused non-TLS Slack Socket Mode protocol.");
+  }
+  const host = parsed.hostname.toLowerCase();
+  const allowed =
+    host === "wss-primary.slack.com" ||
+    host === "wss-backup.slack.com" ||
+    host.endsWith(".slack-msgs.com");
+  if (!allowed) {
+    throw new Error("Broker refused unpinned Slack Socket Mode host.");
+  }
+  return parsed;
+}
+
 /**
  * Verifies that `targetUrl` matches one of the hardcoded allowed origins (exact scheme + host + port)
  * and contains no embedded userinfo credentials. Prevents a compromised runtime from redirecting

@@ -233,6 +233,7 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       oura: /Oura Ring/,
       openbudget: /OpenBudget/,
       telegram: /Telegram/,
+      "slack-channel": /Slack DM/,
     };
     for (const pluginId of PLUGIN_IDS) {
       assert.match(
@@ -263,6 +264,7 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       oura: /Oura/,
       openbudget: /OpenBudget/,
       telegram: /Telegram/,
+      "slack-channel": /Slack DM/,
       podcast: /Podcast/i,
       standup: /Standup Comedy/i,
       music: /Music Generator/i,

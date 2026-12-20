@@ -3,7 +3,6 @@ import { NavToggle } from "@/app/Shell";
 import { lazyImport } from "@/design/ErrorBoundary";
 import { Button, cn, Dot, EmptyState, IconButton, Spinner, Tip } from "@/design/ui";
 import { MoveChatToProjectModal } from "@/features/projects/MoveChatModals";
-import { ChatToScheduleModal } from "@/features/schedules/ScheduleTaskModal";
 import { api } from "@/lib/api";
 import { greeting } from "@/lib/format";
 import { type MessageKey, useLocale, useT } from "@/lib/i18n";
@@ -18,6 +17,7 @@ import { ModelPicker } from "./ModelPicker";
 import { useChatScroll } from "./useChatScroll";
 
 const AgentActivityPanel = lazyImport(() => import("./AgentActivityPanel"), (m) => m.AgentActivityPanel);
+const ChatToScheduleModal = lazyImport(() => import("@/features/schedules/ScheduleTaskModal"), (m) => m.ChatToScheduleModal);
 
 const EXAMPLES: {
   icon: typeof Headphones;
@@ -366,7 +366,11 @@ function Conversation({ chatId }: { chatId: string }) {
         </Suspense>
       )}
       {chat && movingProject && <MoveChatToProjectModal chat={chat} onClose={() => setMovingProject(false)} />}
-      {chat && scheduling && <ChatToScheduleModal chat={chat} onClose={() => setScheduling(false)} />}
+      {chat && scheduling && (
+        <Suspense fallback={null}>
+          <ChatToScheduleModal chat={chat} onClose={() => setScheduling(false)} />
+        </Suspense>
+      )}
     </div>
   );
 }

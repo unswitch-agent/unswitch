@@ -9,6 +9,7 @@ import {
   type RememberOffer,
 } from "../consent-registry.ts";
 import type { ActionKind, AppId, SourceId } from "./connections.ts";
+import type { LearnedProcedureUsageReceipt } from "./learning.ts";
 import type { MemoryKind, MemoryScope } from "./memory.ts";
 import type { ModelInfo, ModelRef, ThinkingEffort } from "./models.ts";
 import type { ScheduleApproval } from "./schedules.ts";
@@ -174,7 +175,11 @@ export interface Attachment {
 
 export interface Chat {
   /** Set only at external conversation creation, independent of its editable title or active run. */
-  externalOrigin?: "telegram" | "signal";
+  externalOrigin?: "telegram" | "signal" | "slack";
+  /** Optional temporary chat flag: hard-excluded from learning and automatic memory capture. */
+  temporary?: boolean;
+  /** Optional explicit pinned model route overriding auto-routing for this chat. */
+  pinnedRoute?: ModelRef | null;
   scheduledTaskId?: string;
   todayRunId?: string;
   id: string;
@@ -403,6 +408,28 @@ export interface ChatMessage {
   liveDelegation?: { task: string };
   /** Addresses explicitly approved on the assistant-created task card, preserved for retry. */
   scheduleApprovedUrls?: string[];
+  /** Learned procedural workflows actually applied during this assistant turn (for Agent Activity). */
+  learnedProceduresUsed?: LearnedProcedureUsageReceipt[];
+  /** Compact record of which permitted route answered this turn. */
+  routeDecision?: {
+    selected: ModelRef;
+    explicit: boolean;
+    preference: "private" | "balanced" | "best-quality";
+    taskFamily: string;
+    reasonCode: string;
+    reasonLabel: string;
+    approvedDestination: string;
+    dataCategories: string[];
+    localOnly: boolean;
+    candidatesConsidered: number;
+    pinned?: boolean;
+  };
+  /** Optional integer-microdollar telemetry separated by precision. */
+  costBreakdown?: {
+    measuredCostMicros: number;
+    estimatedCostMicros: number;
+    unknownCostCalls: number;
+  };
   id: string;
   chatId: string;
   role: "user" | "assistant";

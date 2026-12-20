@@ -24,6 +24,7 @@ const APP: Record<SourceId, { icon: typeof Mail; hue: string }> = {
   "microsoft-teams": { icon: UsersRound, hue: "#5956bc" },
   zoom: { icon: Video, hue: "#2868ec" },
   telegram: { icon: Send, hue: "#168cc9" },
+  "slack-channel": { icon: Hash, hue: "#4a154b" },
   slack: { icon: Hash, hue: "#7b3f86" },
   notion: { icon: NotebookText, hue: "#5d574e" },
   outlook: { icon: Inbox, hue: "#1c7396" },

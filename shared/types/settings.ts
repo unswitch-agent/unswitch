@@ -9,12 +9,44 @@ export { DISCLOSURE_POLICIES, type DisclosurePolicy };
 
 export type SetupStep = "model" | "personality" | "memory" | "notes" | "email" | "calendar" | "cloud" | "folders" | "done";
 
+export const SETUP_STARTER_JOB_IDS = [
+  "catch-up-email",
+  "prepare-meeting",
+  "organize-notes",
+  "work-document",
+  "automate-recurring",
+  "explore-privately",
+] as const;
+export type SetupStarterJobId = (typeof SETUP_STARTER_JOB_IDS)[number];
+
 export interface SetupState {
   completed: boolean;
   step: SetupStep;
   /** A model has been connected and verified. */
   modelReady?: boolean;
   providerId?: string;
+  /** Optional Phase 3 job-led onboarding selection preserved across sign-in/model setup. */
+  starterJob?: SetupStarterJobId | null;
+  /** Optional sample-data exploration mode for private onboarding. */
+  sampleMode?: boolean;
+}
+
+export type RoutingPreference = "private" | "balanced" | "best-quality";
+
+export interface RoutingSettings {
+  autoRoutingEnabled: boolean;
+  preference: RoutingPreference;
+  localOnlyScope?: boolean;
+}
+
+export interface DailyAutomationBudget {
+  maxCostMicros?: number;
+  maxRunsPerDay?: number;
+  resetHour: number;
+  timezone: string;
+  usedTodayCostMicros: number;
+  usedTodayRuns: number;
+  dayKey: string;
 }
 
 export type ThemeChoice = "system" | "light" | "dark";
@@ -93,6 +125,12 @@ export interface Settings {
   showTechnicalDetails: boolean;
   /** User's chosen notes & to-do manager (Built-in Notes, Obsidian vault, or Notion). */
   notes?: NotesConfig;
+  /** Continuous learning opt-in preferences (both default to false). */
+  learning?: import("./learning.ts").LearningSettings;
+  /** Permitted model routing preferences (auto-routing defaults to false). */
+  routing?: RoutingSettings;
+  /** Daily automation spend/run budget across schedules, Today, and triggers. */
+  automationBudget?: DailyAutomationBudget;
   /** Voice text-to-speech provider preference ("kokoro" local default, or "elevenlabs" streaming). */
   voice?: {
     ttsProvider: VoiceTtsProvider;

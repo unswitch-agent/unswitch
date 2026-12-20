@@ -13,6 +13,7 @@ import { obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import type { FolderGrant, NoteTreeNode } from "../../shared/types.ts";
 import { registerToolProvider, type Review, type ToolContext, type ToolSpec } from "../core/tools.ts";
 import { folderWriteOffer, resolveShared, type EffectiveFolderGrant } from "../files/grants.ts";
+import { recordSelfNoteWrite } from "../triggers/note-diff.ts";
 import { decideHostWrite, norm, type HostWriteOptions } from "../files/rules.mjs";
 import { emit, user } from "../store/db.ts";
 import { wrapUntrusted } from "../security/untrusted-text.ts";
@@ -380,6 +381,7 @@ export function buildNotesTools(userId: string): ToolSpec[] {
           throw new Error("Note content exceeds the 512 KB limit.");
         }
         await access.request("write", { path: full, content: finalContent, maxBytes: MAX_NOTE_BYTES, expected: ctx.reviewedTarget });
+        recordSelfNoteWrite(userId, rel, finalContent);
         emit(userId, { type: "notes.changed", path: rel });
         scheduleNotesIndexSync(userId);
         return {

@@ -159,6 +159,7 @@ tests/          Automated unit and UI test suite (`npm test`)
 - [Release Notes](RELEASE_NOTES.md) — Highlights and changes by version
 - [Security Policy & Model](SECURITY.md) — Privacy principles, process isolation, vault encryption, and reporting
 - [Architecture Overview](docs/architecture.md) — Processes, trust boundaries, tool gate, and storage
+- [Proposed Harness Roadmap](docs/harness-roadmap/README.md) — Six phases, feature priorities, requirements, and release criteria
 - [Connecting Apps & Custom MCP](docs/connecting-apps.md) — OAuth, direct connections, shared folders, and schedules
 - [Memory, Voice Mode and Live Desktop](docs/memory-and-voice.md) — Local speech, memory and what the experimental screen-sharing mode sends to Google
 - [Extending & Customizing](docs/extending.md) — Rebranding, languages, skills, plugins, and providers

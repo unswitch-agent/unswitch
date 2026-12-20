@@ -1,0 +1,297 @@
+// Canonical permission owner for UserState.triggers (Phase 3: A3).
+// Validates live enrollment/permissions BEFORE creating or enabling any watch,
+// enforces future-events-only default, and cancels pending work on deletion/revocation.
+
+import { validNotePath } from "../../shared/today-source.ts";
+import {
+  emptyTriggersState,
+  type TriggerCursor,
+  type TriggerDefinition,
+  type TriggerEvent,
+  type TriggerScope,
+  type TriggerSourceKind,
+  type TriggersState,
+  type TriggerSummary,
+} from "../../shared/types/triggers.ts";
+import { newId, user, type UserState } from "../store/db.ts";
+import { commitPermission } from "../store/permission-commit.ts";
+import { invalidatePendingSends } from "../security/permission-revision.ts";
+import { stopOccurrencesForDefinition } from "../jobs/store.ts";
+import { computeLocalNoteDiff, digestNoteContent } from "./note-diff.ts";
+
+export const DEFAULT_DEBOUNCE_MS = 60_000;
+export const DEFAULT_COOLDOWN_MS = 5 * 60_000;
+export const DEFAULT_MAX_JOBS_PER_DAY = 10;
+const MAX_MATCHES = 500;
+
+export function ensureTriggersState(state: UserState): TriggersState {
+  if (!state.triggers) state.triggers = emptyTriggersState();
+  return state.triggers;
+}
+
+export function commitTriggers(
+  userId: string,
+  mutate: (triggers: TriggersState, state: UserState) => void,
+  invalidate = false,
+): void {
+  const state = user(userId);
+  const prev = ensureTriggersState(state);
+  const next: TriggersState = {
+    definitions: [...prev.definitions],
+    cursors: { ...prev.cursors },
+    matches: [...prev.matches],
+  };
+  mutate(next, state);
+  commitPermission(state, { triggers: next });
+  if (invalidate) invalidatePendingSends(state);
+}
+
+export function triggerJobId(triggerId: string): string {
+  return `job_trig_${triggerId}`;
+}
+
+export function localDayKey(now: number): string {
+  const d = new Date(now);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+export function validateTriggerEnrollment(
+  state: UserState,
+  sourceKind: TriggerSourceKind,
+  scope: TriggerScope,
+): { ok: true } | { ok: false; error: string } {
+  if (sourceKind === "note-changed") {
+    const provider = state.settings.notes?.provider ?? "builtin";
+    if (provider !== "builtin") {
+      return { ok: false, error: "Note change trigger pilot currently supports the built-in Markdown Notes workspace." };
+    }
+    if (!scope.notePath || !validNotePath(scope.notePath)) {
+      return { ok: false, error: "Select one valid Markdown note path (e.g. Project/Status.md)." };
+    }
+    return { ok: true };
+  }
+  if (sourceKind === "calendar-event-moved") {
+    if (!scope.calendarAccountId || !scope.calendarEventId) {
+      return { ok: false, error: "Select a connected calendar account and event." };
+    }
+    const hasReady = state.connections.some(
+      (c) =>
+        ["google-calendar", "outlook", "mac-calendar", "caldav-calendar", "icloud-calendar"].includes(c.app) &&
+        c.state === "ready" &&
+        (c.accounts ?? []).some((a) => a.id === scope.calendarAccountId && a.status === "active"),
+    );
+    if (!hasReady) return { ok: false, error: "Selected calendar account is not connected or active." };
+    return { ok: true };
+  }
+  if (!scope.mailAccountId || !scope.mailThreadId) {
+    return { ok: false, error: "Select a connected mail account and thread." };
+  }
+  const hasReady = state.connections.some(
+    (c) =>
+      ["gmail", "outlook", "imap-mail", "icloud-mail", "yahoo-mail", "proton-mail"].includes(c.app) &&
+      c.state === "ready" &&
+      (c.accounts ?? []).some((a) => a.id === scope.mailAccountId && a.status === "active"),
+  );
+  if (!hasReady) return { ok: false, error: "Selected mail account is not connected or active." };
+  return { ok: true };
+}
+
+export interface CreateTriggerInput {
+  name: string;
+  sourceKind: TriggerSourceKind;
+  projectId?: string | null;
+  scope: TriggerScope;
+  minChangedChars?: number;
+  titleContains?: string;
+  catchUpHistorical?: boolean;
+  debounceMs?: number;
+  cooldownMs?: number;
+  maxJobsPerDay?: number;
+  learnedProcedure?: { id: string; version: number };
+  baselineContent?: string;
+  baselineUpdatedAt?: number;
+  now?: number;
+}
+
+export function createTrigger(
+  userId: string,
+  input: CreateTriggerInput,
+): { ok: true; trigger: TriggerDefinition; cursor: TriggerCursor } | { ok: false; status: 400 | 403; error: string } {
+  const state = user(userId);
+  const check = validateTriggerEnrollment(state, input.sourceKind, input.scope);
+  if (!check.ok) return { ok: false, status: 403, error: check.error };
+  if (!input.name.trim()) return { ok: false, status: 400, error: "Provide a trigger name." };
+
+  const now = input.now ?? Date.now();
+  const id = newId("trig");
+  const trigger: TriggerDefinition = {
+    id,
+    name: input.name.trim().slice(0, 100),
+    sourceKind: input.sourceKind,
+    enabled: true,
+    paused: false,
+    projectId: input.projectId ?? null,
+    scope: input.scope,
+    predicate: {
+      ignoreSelfOrigin: true,
+      ...(typeof input.minChangedChars === "number" && input.minChangedChars >= 0
+        ? { minChangedChars: Math.floor(input.minChangedChars) }
+        : {}),
+      ...(input.titleContains?.trim() ? { titleContains: input.titleContains.trim().slice(0, 120) } : {}),
+    },
+    action: {
+      kind: "private-summary-draft",
+      ...(input.learnedProcedure ? { learnedProcedure: input.learnedProcedure } : {}),
+    },
+    // Future events only by default.
+    catchUpHistorical: input.catchUpHistorical === true,
+    debounceMs: Math.max(0, Math.min(3_600_000, Math.round(input.debounceMs ?? DEFAULT_DEBOUNCE_MS))),
+    cooldownMs: Math.max(0, Math.min(86_400_000, Math.round(input.cooldownMs ?? DEFAULT_COOLDOWN_MS))),
+    maxJobsPerDay: Math.max(1, Math.min(50, Math.floor(input.maxJobsPerDay ?? DEFAULT_MAX_JOBS_PER_DAY))),
+    createdAt: now,
+    updatedAt: now,
+    permissionRevision: 1,
+  };
+
+  const baselineDigest =
+    input.baselineContent !== undefined ? digestNoteContent(input.baselineContent) : undefined;
+  const cursor: TriggerCursor = {
+    triggerId: id,
+    cursorToken: `cur_${now}`,
+    ...(baselineDigest !== undefined ? { baselineDigest } : {}),
+    ...(input.baselineContent !== undefined ? { baselineContent: input.baselineContent } : {}),
+    ...(input.scope.notePath ? { baselinePath: input.scope.notePath } : {}),
+    ...(input.baselineUpdatedAt !== undefined ? { baselineUpdatedAt: input.baselineUpdatedAt } : {}),
+    lastCheckedAt: now,
+    seenEventIds: [],
+    dailyCount: { dayKey: localDayKey(now), count: 0 },
+    consecutiveSelfLoops: 0,
+  };
+
+  commitTriggers(userId, (triggers) => {
+    triggers.definitions.push(trigger);
+    triggers.cursors[id] = cursor;
+  });
+
+  return { ok: true, trigger, cursor };
+}
+
+export function setTriggerPaused(
+  userId: string,
+  triggerId: string,
+  paused: boolean,
+  reason?: string,
+  now = Date.now(),
+): TriggerDefinition | null {
+  let updated: TriggerDefinition | null = null;
+  commitTriggers(
+    userId,
+    (triggers) => {
+      const def = triggers.definitions.find((t) => t.id === triggerId);
+      if (!def) return;
+      def.paused = paused;
+      def.updatedAt = now;
+      if (paused && reason) def.pausedReason = reason;
+      if (!paused) {
+        delete def.pausedReason;
+        const cur = triggers.cursors[triggerId];
+        if (cur) cur.consecutiveSelfLoops = 0;
+      }
+      updated = def;
+    },
+    paused,
+  );
+  return updated;
+}
+
+export function deleteTrigger(
+  userId: string,
+  triggerId: string,
+  opts: { stopActiveOccurrence?: boolean } = {},
+): boolean {
+  let found = false;
+  commitTriggers(
+    userId,
+    (triggers) => {
+      const idx = triggers.definitions.findIndex((t) => t.id === triggerId);
+      if (idx < 0) return;
+      found = true;
+      triggers.definitions.splice(idx, 1);
+      delete triggers.cursors[triggerId];
+    },
+    true,
+  );
+  if (found && opts.stopActiveOccurrence) {
+    stopOccurrencesForDefinition(userId, triggerJobId(triggerId));
+  }
+  return found;
+}
+
+export function trimTriggerMatches(triggers: TriggersState): void {
+  if (triggers.matches.length > MAX_MATCHES) {
+    triggers.matches.splice(0, triggers.matches.length - MAX_MATCHES);
+  }
+}
+
+export function previewAndDryRunTrigger(
+  def: Pick<TriggerDefinition, "sourceKind" | "predicate" | "scope">,
+  sampleEvent: Pick<TriggerEvent, "origin" | "payload">,
+): { wouldMatch: boolean; reason: string; diff?: ReturnType<typeof computeLocalNoteDiff>; modelCalls: 0 } {
+  if (sampleEvent.origin === "assistant" && def.predicate.ignoreSelfOrigin) {
+    return { wouldMatch: false, reason: "Ignored self-generated assistant edit.", modelCalls: 0 };
+  }
+  if (def.sourceKind === "note-changed") {
+    const before = sampleEvent.payload.beforeContent ?? "";
+    const after = sampleEvent.payload.afterContent ?? "";
+    if (before === after && !sampleEvent.payload.changedChars) {
+      return { wouldMatch: false, reason: "Note content did not change.", modelCalls: 0 };
+    }
+    const diff = computeLocalNoteDiff(before, after);
+    const minChars = def.predicate.minChangedChars ?? 1;
+    if (diff.changedChars < minChars) {
+      return {
+        wouldMatch: false,
+        reason: `Change (${diff.changedChars} chars) is below threshold (${minChars}).`,
+        diff,
+        modelCalls: 0,
+      };
+    }
+    return { wouldMatch: true, reason: diff.summary, diff, modelCalls: 0 };
+  }
+  if (def.predicate.titleContains) {
+    const hay = `${sampleEvent.payload.title ?? ""} ${sampleEvent.payload.subject ?? ""}`.toLowerCase();
+    if (!hay.includes(def.predicate.titleContains.toLowerCase())) {
+      return { wouldMatch: false, reason: `Did not contain "${def.predicate.titleContains}".`, modelCalls: 0 };
+    }
+  }
+  return { wouldMatch: true, reason: "Typed predicate matched.", modelCalls: 0 };
+}
+
+export function listTriggerSummaries(userId: string, now = Date.now()): TriggerSummary[] {
+  const state = user(userId);
+  const triggers = state.triggers;
+  if (!triggers) return [];
+  const dayKey = localDayKey(now);
+  return triggers.definitions.map((t) => {
+    const cursor = triggers.cursors[t.id];
+    const targetLabel =
+      t.sourceKind === "note-changed"
+        ? t.scope.notePath ?? "Note"
+        : t.sourceKind === "calendar-event-moved"
+          ? t.scope.calendarEventId ?? "Calendar event"
+          : t.scope.mailThreadId ?? "Mail thread";
+    return {
+      id: t.id,
+      name: t.name,
+      sourceKind: t.sourceKind,
+      enabled: t.enabled,
+      paused: t.paused,
+      ...(t.pausedReason ? { pausedReason: t.pausedReason } : {}),
+      targetLabel,
+      ...(t.lastFiredAt !== undefined ? { lastFiredAt: t.lastFiredAt } : {}),
+      matchCount: triggers.matches.filter((m) => m.triggerId === t.id).length,
+      dailyCount: cursor?.dailyCount.dayKey === dayKey ? cursor.dailyCount.count : 0,
+      maxJobsPerDay: t.maxJobsPerDay,
+    };
+  });
+}

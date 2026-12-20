@@ -26,6 +26,9 @@ import { emit, findChat, isResetting, newId, save, user } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
 import { attachmentIntro, retainedTranscript } from "../store/transcript-privacy.ts";
 import { ToolCatalog } from "./tool-catalog.ts";
+import { checkedDraftDigest, recordAutoObservation, recordProcedureOutcome } from "../learning/store.ts";
+import { admitAutomation, usdToMicros } from "./budget.ts";
+import { selectPermittedRoute } from "./routing.ts";
 import { toolsFor } from "../tools/resolve.ts";
 import { closeGuest } from "./guest-session.ts";
 import { codeSession } from "./code-session.ts";
@@ -569,7 +572,29 @@ async function execute(
       session.recordPromptSource("attachment", true, ev.text, ev.opaque);
     }
     ref ??= await raceWithStop(session, firstConnectedModel());
-    if (ref) Object.assign(info, modelInfoFor(ref));
+    if (ref) {
+      const routeDecision = selectPermittedRoute(state, session.liveDelegation ? { model: ref } : chat, {
+        request: mode.request,
+        candidates: [{
+          ref,
+          localOnly: isLocalOnlyProvider(ref.provider),
+          approvedDestination: `${ref.provider}/${ref.id}`,
+          costTierMicrosPer1k: null,
+          latencyTier: 2,
+          qualityScore: 0.8,
+        }],
+        fallbackModel: ref,
+        dataCategories: chat.privateSources ?? [],
+        hasAttachments: Boolean(pendingAttachments?.length),
+      });
+      if (routeDecision.requiresApproval) throw new Error("Select an approved model for this task before continuing.");
+      ref = routeDecision.selected;
+      if (state.settings.routing?.localOnlyScope && !isLocalOnlyProvider(ref.provider)) {
+        throw new Error("Local-only routing requires a connected local model.");
+      }
+      session.current.routeDecision = routeDecision;
+      Object.assign(info, modelInfoFor(ref));
+    }
     if (!session.liveDelegation && mode.images?.length) {
       session.recordPromptSource("desktop", true);
     }
@@ -587,6 +612,8 @@ async function execute(
       if (workspace && (!session.scheduled || canScheduleTool(state, workspace.tool))) next.push(workspace.tool);
       session.specs.clear();
       for (const spec of next) {
+        if (chat.externalOrigin === "slack" && (spec.name.startsWith("schedules_") || spec.name.startsWith("today_") ||
+          spec.scheduledConnector === "memory" || spec.name === "run_code" || spec.name === "read_chat_file")) continue;
         if ((session.externalChat || session.liveDelegation) &&
             (spec.app === "desktop" || (spec.pluginId && getPlugin(spec.pluginId)?.manifest.desktopModelGrant))) continue;
         // A handoff is a single task. It cannot read old conversations, write memories or schedule future work.
@@ -605,12 +632,19 @@ async function execute(
     } else {
       providerName = adapter.displayName;
       session.setPhase("waiting-for-model", info.name);
+      if (state.settings.routing?.localOnlyScope && !adapter.localOnly) throw new Error("Local-only model required.");
+      if (session.scheduled || session.unattended || chat.todayRunId) {
+        admitAutomation(state.settings,Boolean(adapter.localOnly));
+      }
       enteredTurn = true;
       const result = await adapter.runTurn(
         { session, setSteer: (fn) => (run.steer = session.externalChat || session.liveDelegation ? undefined : fn), refreshTools },
         mode,
         ref.id,
       );
+      const cost = session.current.usage?.cost;
+      session.current.costBreakdown = { measuredCostMicros:0, estimatedCostMicros:cost === undefined ? 0 : usdToMicros(cost),
+        unknownCostCalls:cost === undefined && !adapter.localOnly ? 1 : 0 };
       failure = result.failure;
       failureDiagnostics = result.diagnostics;
       failedRequest = result.failedRequest;
@@ -678,6 +712,23 @@ async function execute(
     session.finish("done");
     notifyRunCompleted({ userId, chatId, status: "done" });
     if (session.scheduled || session.externalChat || session.liveDelegation) return session.current;
+    if (!session.unattended && !session.externalUntrustedRead && !chat.memoryPaused && !chat.temporary && state.settings.memoryEnabled) {
+      try {
+        const digest = checkedDraftDigest(state,chat.id,session.current.id);
+        const used = session.current.learnedProceduresUsed ?? [];
+        for (const receipt of used) {
+          const proc = state.learning?.procedures.find(p => p.id === receipt.id && p.version === receipt.version && p.revision === receipt.revision);
+          if (proc?.status === "active" && proc.grounding.verifiedOutputDigest) {
+            recordProcedureOutcome(userId,receipt.id,receipt.version,{verified:Boolean(digest),reasonCode:digest ? undefined : "missing-section"});
+          }
+        }
+        if (digest && !used.length && /weekly (project |status )?update/i.test(mode.request)) {
+          recordAutoObservation(userId,chat.id,session.current.id,{title:"Weekly project update",verifiedOutputDigest:digest});
+        }
+      } catch (error) {
+        console.warn("[learning] Could not record draft outcome",scrubLogMessage(error));
+      }
+    }
     void reviewExchange(
       userId,
       chat,

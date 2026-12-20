@@ -3,6 +3,8 @@
 import type { ApprovalPart, Artifact, Chat, ChatMessage, ConnectPart, LiveDesktopActivity, Part } from "./chat.ts";
 import type { Connection, FolderGrant, OtherApp, OtherAppStatusResult } from "./connections.ts";
 import type { CustomMcpServer } from "./mcp.ts";
+import type { JobInboxSummary } from "./jobs.ts";
+import type { LearnedProcedureCandidate, LearnedProcedureVersion, LearningSnapshot } from "./learning.ts";
 import type { Memory, MemoryGraph, MemorySearchStatus, MemorySuggestion, Project } from "./memory.ts";
 import type { ProviderInfo, SignInState } from "./models.ts";
 import type { Plugin } from "./plugins.ts";
@@ -54,6 +56,8 @@ export type ResetWarning = "plugins" | "notes" | "files" | "device" | "logs" | "
 
 export interface Bootstrap {
   today?: TodaySummary;
+  jobs?: JobInboxSummary;
+  learning?: LearningSnapshot;
   resetWarnings?: ResetWarning[];
   setup: SetupState;
   settings: Settings;
@@ -140,6 +144,8 @@ export type LiveDesktopStreamEvent =
 
 export type ServerEvent =
   | { type: "today"; today: TodaySummary }
+  | { type: "jobs"; summary: JobInboxSummary }
+  | { type: "learning"; learning: { procedures: LearnedProcedureVersion[]; candidates: LearnedProcedureCandidate[] } }
   | { type: "hello"; liveOwner?: string }
   | { type: "chat.upsert"; chat: Chat }
   | { type: "chat.removed"; chatId: string }

@@ -51,6 +51,9 @@ import { checkNotesChangesAndReindex } from "./notes/search.ts";
 import { adoptDefaultModel } from "./routes/providers.ts";
 import { runtimeStatus } from "./routes/session.ts";
 import { recoverToday } from "./today/store.ts";
+import { runPrivateDraft } from "./jobs/private-draft.ts";
+import { registerJobExecutor, recoverJobsOnStartup, tickJobs } from "./jobs/runner.ts";
+import { pollTriggers } from "./triggers/evaluator.ts";
 import { onSchedulerTick, startScheduler } from "./schedules/runner.ts";
 import {
   configureLanHttpsProxy,
@@ -149,7 +152,13 @@ await getBrokerClient().call("runtime.storageReady");
 tryWarmupLocalModel(user(uid).settings.defaultModel);
 notifyPluginsStart(uid);
 recoverToday(uid);
-onSchedulerTick((userId) => { void checkNotesChangesAndReindex(userId, { minIntervalMs: 60_000 }); });
+registerJobExecutor("chat", runPrivateDraft);
+recoverJobsOnStartup(uid);
+onSchedulerTick((userId) => {
+  void checkNotesChangesAndReindex(userId, { minIntervalMs: 60_000 });
+  void pollTriggers(userId).catch(() => console.warn("[triggers] Poll failed"));
+  void tickJobs(userId).catch(() => console.warn("[jobs] Admission failed"));
+});
 startScheduler(uid);
 onSignedIn((providerId) => {
   if (providerId !== "composio") return void adoptDefaultModel(providerId);

@@ -1,6 +1,9 @@
 // Collapsible right-hand Agent Activity panel showing formatted thoughts, tool calls,
 // goals/schedules, and contextual deep links across Unswitch.
 
+import { weeklyDraft } from "@shared/weekly-draft";
+import { apiRequest } from "@/lib/api";
+import { useNavigate } from "react-router";
 import { cn, IconButton } from "@/design/ui";
 import { useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
@@ -10,6 +13,7 @@ import { useMemo, useRef, useState } from "react";
 import { resolveActivityLinks, type ActivityLinkLabels } from "./activityLinks";
 import { buildConversationActivity, type ActivityFilter } from "./activityModel";
 import { ActivityStepCard } from "./ActivityStepCard";
+import { RouteBudgetCard } from "./RouteBudgetCard";
 import { useActivityPanelEffects } from "./useActivityPanel";
 
 export function AgentActivityPanel({
@@ -24,6 +28,10 @@ export function AgentActivityPanel({
   onClose: () => void;
 }) {
   const t = useT();
+  const navigate = useNavigate();
+  const memoryOn = useApp(s => s.settings.memoryEnabled);
+  const [saving,setSaving] = useState(false);
+  const [saveError,setSaveError] = useState("");
   const projects = useApp((s) => s.projects);
   const artifacts = useApp((s) => s.artifacts);
   const chats = useApp((s) => s.chats);
@@ -89,6 +97,9 @@ export function AgentActivityPanel({
   const closeOnMobile = () => {
     if (typeof window !== "undefined" && window.innerWidth < 1024) onClose();
   };
+  const draft = messages.at(-1);
+  const latestRouteMsg = [...messages].reverse().find((m) => m.role === "assistant" && (m.routeDecision || m.costBreakdown));
+  const usedLearned = messages.flatMap((m) => m.learnedProceduresUsed ?? []);
 
   return (
     <>
@@ -152,6 +163,50 @@ export function AgentActivityPanel({
           ref={scrollerRef}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-3.5"
         >
+          {chat && draft && weeklyDraft(draft) && !isRunning && !chat.temporary &&
+            !chat.externalOrigin && !chat.todayRunId && !chat.scheduledTaskId && (
+            <div className="mb-3 text-sm">
+              <button className="rounded-lg border border-line px-3 py-2" disabled={saving} onClick={async () => {
+                setSaving(true);
+                try {
+                  await apiRequest("POST","/jobs/private-draft",{chatId:chat.id,messageId:draft.id});
+                  navigate("/today");
+                } catch (error) {
+                  setSaveError(error instanceof Error ? error.message : t("nav.today"));
+                } finally { setSaving(false); }
+              }}>{t("chat.activity.reviewToday")}</button>
+              {memoryOn && !chat.memoryPaused && <button className="rounded-lg border border-line px-3 py-2" disabled={saving} onClick={async () => {
+                setSaving(true);
+                try {
+                  await apiRequest("POST","/learning/candidates/from-turn",{chatId:chat.id,messageId:draft.id,title:"Weekly project update"});
+                  navigate("/skills");
+                } catch (error) {
+                  setSaveError(error instanceof Error ? error.message : t("chat.activity.saveWorkflow"));
+                } finally { setSaving(false); }
+              }}>{t("chat.activity.saveWorkflow")}</button>}
+              {saveError && <p role="alert">{saveError}</p>}
+            </div>
+          )}
+          {(latestRouteMsg?.routeDecision || latestRouteMsg?.costBreakdown || usedLearned.length > 0) && (
+            <div className="mb-3 space-y-2">
+              {usedLearned.map((lp) => (
+                <div key={`${lp.id}_v${lp.version}`} className="rounded-xl border border-line bg-surface px-2.5 py-2 text-xs">
+                  <div className="font-medium text-ink">
+                    Using {lp.title} · version {lp.version}
+                  </div>
+                  <div className="text-[11px] text-ink-3">{lp.why}</div>
+                </div>
+              ))}
+              <RouteBudgetCard
+                routeDecision={latestRouteMsg?.routeDecision}
+                costBreakdown={latestRouteMsg?.costBreakdown}
+                onPinRoute={chat && !chat.running && !chat.pinnedRoute && latestRouteMsg?.routeDecision ? () => {
+                  void apiRequest("PATCH",`/chats/${chat.id}`,{pinnedRoute:latestRouteMsg.routeDecision?.selected})
+                    .catch(() => useApp.getState().toast(t("common.tryAgain"),"bad"));
+                } : undefined}
+              />
+            </div>
+          )}
           {flattenedCount === 0 ? (
             <div className="flex flex-col items-center justify-center px-4 py-16 text-center">
               <span className="grid size-10 place-items-center rounded-2xl bg-sunken text-ink-3" aria-hidden>

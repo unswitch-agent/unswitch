@@ -10,6 +10,7 @@ import { removeArtifact } from "../store/artifacts.ts";
 import { MAX_CONNECTOR_FILE_BYTES } from "../../shared/connector-files.ts";
 import { hasPdfMagic, isPdfAttachment, MAX_PDF_EXTRACT_BYTES, renderPdfPreview } from "../documents/pdf.ts";
 import { evictArtifactSearchText, searchArtifacts } from "../files/artifact-search.ts";
+import { scrubLearningForDeletedSource } from "../learning/store.ts";
 import { availableFileBytes, chatFilePath, FileQuotaError, openChatFile, readChatFile, storeChatFile } from "../store/chat-files.ts";
 import { emit, flush, flushIfDirty, LOCAL_USER, save, user } from "../store/db.ts";
 import { parseJsonObject } from "./validation.ts";
@@ -102,6 +103,7 @@ artifactRoutes.delete("/artifacts/:id", c => {
   const artifact = state.artifacts.find(a => a.id === id);
   try {
     if (artifact) removeArtifact(uid, artifact);
+    scrubLearningForDeletedSource(uid, { artifactId: id });
     evictArtifactSearchText(id);
     flushIfDirty();
   } catch {

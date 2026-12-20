@@ -12,6 +12,7 @@ import { liveChatReserved } from "../desktop/live-eligibility.ts";
 import { setVoiceDesktopHold } from "../desktop/voice-hold.ts";
 import { deleteArchivedChat } from "../engine/context-archive.ts";
 import { forgetTodayChat } from "../today/store.ts";
+import { scrubLearningForDeletedSource } from "../learning/store.ts";
 import { draftScheduleFromChat, ScheduleDraftError } from "../schedules/draft.ts";
 import { resolveRequestOrigin, verifiedSessionId, commitSignedBrokerAction, discardSignedBrokerAction, SignedActionExpired } from "../security/gate.ts";
 import { emit, findChat, flush, LOCAL_USER, newId, save, touchChat, user } from "../store/db.ts";
@@ -175,7 +176,8 @@ chatRoutes.post("/chats", async (c) => {
     model: null,
     thinkingEffort: null,
     pinned: false,
-    memoryPaused: false,
+    memoryPaused: body.temporary === true ? true : false,
+    ...(body.temporary === true ? { temporary: true } : {}),
     running: false,
     waiting: null,
     preview: "",
@@ -202,7 +204,7 @@ chatRoutes.patch("/chats/:id", async (c) => {
   if (chat.todayRunId) return c.json({ error: translator(state.settings.locale)("today.review") }, 409);
   const raw = await parseJsonObject(c);
   if (!raw) return c.json({ error: "Expected a JSON object body." }, 400);
-  const body = raw as Partial<Pick<Chat, "title" | "projectId" | "model" | "thinkingEffort" | "pinned" | "memoryPaused">>;
+  const body = raw as Partial<Pick<Chat, "title" | "projectId" | "model" | "pinnedRoute" | "thinkingEffort" | "pinned" | "memoryPaused">>;
   const patch: Partial<Chat> = {};
   if (typeof body.title === "string" && body.title.trim()) patch.title = body.title.trim().slice(0, 80);
   if ("projectId" in body) {
@@ -218,6 +220,13 @@ chatRoutes.patch("/chats/:id", async (c) => {
     const model = body.model === null ? null : knownModel(body.model);
     if (model === undefined) return c.json({ error: "That model is not one this app offers." }, 400);
     patch.model = model;
+    patch.pinnedRoute = null;
+  }
+  if ("pinnedRoute" in body) {
+    const pinnedRoute = body.pinnedRoute === null ? null : knownModel(body.pinnedRoute);
+    if (pinnedRoute === undefined) return c.json({ error: "That model is not one this app offers." }, 400);
+    patch.pinnedRoute = pinnedRoute;
+    if (pinnedRoute) patch.model = pinnedRoute;
   }
   if ("thinkingEffort" in body) {
     if (body.thinkingEffort === null) {
@@ -232,6 +241,7 @@ chatRoutes.patch("/chats/:id", async (c) => {
   if (typeof body.memoryPaused === "boolean") patch.memoryPaused = body.memoryPaused;
   const movedProject = patch.projectId !== undefined && patch.projectId !== chat.projectId;
   let updatedTargetProject = false;
+  if ("pinnedRoute" in patch && chat.running) stopRun(chat.id);
   if (movedProject) {
     stopRun(chat.id);
     if (patch.projectId) {
@@ -270,6 +280,7 @@ chatRoutes.delete("/chats/:id", async (c) => {
     return c.json({ error: "Could not finish deleting this chat. Check disk access and try again." }, 500);
   }
   forgetTodayChat(uid, id);
+  scrubLearningForDeletedSource(uid, { chatId: id });
   emit(uid, { type: "chat.removed", chatId: id });
   const cleaned = await notifyPluginsChatDeleted(id);
   return c.json(cleaned ? { ok: true } : { ok: true, pluginCleanupFailed: true });

@@ -7,6 +7,7 @@ import "@plugins/garmin/client";
 import "@plugins/music/client";
 import "@plugins/openbudget/client";
 import "@plugins/telegram/client";
+import "@plugins/slack-channel/client";
 import "@plugins/oura/client";
 import "@plugins/podcast/client";
 import "@plugins/standup/client";

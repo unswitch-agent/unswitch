@@ -42,6 +42,7 @@ const NON_CONNECTION_SERVICE_KEYS = {
   garmin: "schedules.connector.garmin",
   openbudget: "schedules.connector.openbudget",
   telegram: "schedules.connector.telegram",
+  "slack-channel": "schedules.connector.slack-channel",
   oura: "schedules.connector.oura",
   podcast: "schedules.connector.podcast",
   standup: "schedules.connector.standup",

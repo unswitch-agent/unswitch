@@ -6,6 +6,7 @@ import { registerDirectConnectors } from "../server/connectors/direct/index.ts";
 import { estimateContextTokens } from "../server/engine/compaction.ts";
 import { buildSystemPrompt } from "../server/engine/prompt.ts";
 import { ToolCatalog } from "../server/engine/tool-catalog.ts";
+import { createTurnTelemetry, measurePromptBytes } from "../server/engine/telemetry.ts";
 import { LOCAL_USER, user } from "../server/store/db.ts";
 import { toolsFor } from "../server/tools/resolve.ts";
 import type { Chat } from "../shared/types.ts";
@@ -33,6 +34,11 @@ for (const request of ["Hello", "Search notes", "Make a spreadsheet", "Read emai
   const all = estimate(false);
   catalog.install(specs);
   const routed = estimate(true);
-  console.log(`${request}: estimated prompt + tools ${all} → ${routed} (${Math.round(100 * (1 - routed / all))}% saved)`);
-  assert.ok(routed < all && routed <= (request === "Hello" ? 7000 : 10000), "Token budget exceeded");
+  const telemetry = createTurnTelemetry({
+    promptBytes: measurePromptBytes([{ text: prompt, source: "instructions" }]),
+    schemaBytes: JSON.stringify([...specs.values()].filter(t => catalog.visible(t.name)).map(t => t.parameters)).length,
+    estimatedInputTokens: routed,
+  });
+  console.log(`${request}: estimated prompt + tools ${all} → ${routed} (${Math.round(100 * (1 - routed / all))}% saved, prompt ${telemetry.promptBytes.total}B, schema ${telemetry.schemaBytes}B)`);
+  assert.ok(routed < all && routed <= (request === "Hello" ? 5500 : 10000), "Token budget exceeded");
 }

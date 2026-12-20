@@ -48,6 +48,7 @@ import { useT } from "@/lib/i18n";
 import { notifyPluginInstalled } from "@/lib/pluginUi";
 import { attempt, useApp } from "@/lib/store";
 import { SkillDetails } from "./SkillDetails";
+import { LearnedWorkflowsSection } from "./LearnedWorkflowsSection";
 
 type StatusFilter = "all" | "enabled" | "available";
 
@@ -430,6 +431,9 @@ export function SkillsPage() {
                   )}
                 </div>
 
+                <div className="mb-6">
+                  <LearnedWorkflowsSection />
+                </div>
                 <div className="space-y-4">
                   {skillGroups.map((group) => {
                     const isOpen = autoExpand || !collapsed[group.id];

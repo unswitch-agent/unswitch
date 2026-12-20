@@ -15,6 +15,8 @@ import {
   type Connection,
   type CustomMcpServer,
   type FolderGrant,
+  type LearnedProcedureCandidate,
+  type LearnedProcedureVersion,
   type Memory,
   type MemoryGraph,
   type MemorySearchStatus,
@@ -80,6 +82,8 @@ interface State {
   folders: FolderGrant[];
   schedules: ScheduledTask[];
   today: Bootstrap["today"];
+  jobs: Bootstrap["jobs"];
+  learning?: { procedures: LearnedProcedureVersion[]; candidates: LearnedProcedureCandidate[] };
   notesVersion: number;
   runtime: RuntimeStatus | null;
   signIns: Record<string, SignInState>;
@@ -342,6 +346,8 @@ export const useApp = create<State>((set, get) => {
           folders: b.folders ?? [],
           schedules: b.schedules ?? [],
           today: b.today,
+          jobs: b.jobs,
+          learning: b.learning ? { procedures: b.learning.procedures, candidates: b.learning.candidates } : undefined,
           runtime: b.runtime,
         };
       });

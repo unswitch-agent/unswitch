@@ -19,7 +19,16 @@ import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { BRAND, SUPPORTED_LOCALES, type Locale } from "../../shared/brand.ts";
-import { BACKGROUND_MODEL_TIERS, MAX_IMPORT_ZIP_BYTES, PROMPT_CACHE_RETENTIONS, THINKING_EFFORTS, type DataImportResponse, type ResetWarning } from "../../shared/types.ts";
+import {
+  BACKGROUND_MODEL_TIERS,
+  MAX_IMPORT_ZIP_BYTES,
+  PROMPT_CACHE_RETENTIONS,
+  SETUP_STARTER_JOB_IDS,
+  THINKING_EFFORTS,
+  type DataImportResponse,
+  type ResetWarning,
+  type RoutingPreference,
+} from "../../shared/types.ts";
 import { readBoundedStream } from "../connectors/bounded-http.ts";
 import { DataTransferError, exportUserDataZip, importUserDataZip } from "../store/data-transfer.ts";
 import { clearConnections, signOutConnect } from "../connectors/composio/index.ts";
@@ -33,6 +42,7 @@ import { tryWarmupLocalModel } from "../engine/local-models.ts";
 import { stopAllRuns } from "../engine/run.ts";
 import { cancelAllSignIns } from "../engine/signin.ts";
 import { clearArtifactSearchCache, scheduleArtifactIndexSync } from "../files/artifact-search.ts";
+import { resetLearningCaches } from "../learning/store.ts";
 import { clearNotesSearchCache, scheduleNotesIndexSync } from "../notes/search.ts";
 import { reconcileFoldersWithBroker } from "../files/grants.ts";
 import { notesFileRequest, resetFileHelper, sandboxAllowsFiles } from "../files/sandbox/index.ts";
@@ -126,6 +136,15 @@ settingsRoutes.patch("/setup", async (c) => {
   if (typeof body.providerId === "string" && providerIds().includes(body.providerId)) {
     state.setup.providerId = body.providerId;
   }
+  if ("starterJob" in body) {
+    if (body.starterJob === null) {
+      delete state.setup.starterJob;
+    } else {
+      const starter = oneOf(body.starterJob, SETUP_STARTER_JOB_IDS);
+      if (starter) state.setup.starterJob = starter;
+    }
+  }
+  if (typeof body.sampleMode === "boolean") state.setup.sampleMode = body.sampleMode;
   save();
   return c.json(state.setup);
 });
@@ -154,8 +173,8 @@ settingsRoutes.patch("/settings", async (c) => {
   if (!input) return c.json({ error: "Expected a JSON object body." }, 400);
   const body = input;
   const state = user(uid);
-  const { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, theme, textSize, locale, memoryEnabled, showTechnicalDetails } = state.settings;
-  const settings = { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, theme, textSize, locale, memoryEnabled, showTechnicalDetails };
+  const { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, theme, textSize, locale, memoryEnabled, showTechnicalDetails, routing, automationBudget } = state.settings;
+  const settings = { profileName, defaultModel, defaultThinkingEffort, promptCacheRetention, backgroundModelTier, theme, textSize, locale, memoryEnabled, showTechnicalDetails, routing, automationBudget };
   const previousLocale = locale;
 
   if (typeof body.profileName === "string") {
@@ -187,8 +206,35 @@ settingsRoutes.patch("/settings", async (c) => {
   if (nextLocale) settings.locale = nextLocale;
   if (typeof body.memoryEnabled === "boolean") settings.memoryEnabled = body.memoryEnabled;
   if (typeof body.showTechnicalDetails === "boolean") settings.showTechnicalDetails = body.showTechnicalDetails;
+  if (body.routing && typeof body.routing === "object" && !Array.isArray(body.routing)) {
+    const r = body.routing as Record<string, unknown>;
+    const pref = oneOf(r.preference, ["private", "balanced", "best-quality"] as readonly RoutingPreference[]);
+    const prevRouting = state.settings.routing ?? { autoRoutingEnabled: false, preference: "balanced" as const };
+    settings.routing = {
+      autoRoutingEnabled: typeof r.autoRoutingEnabled === "boolean" ? r.autoRoutingEnabled : prevRouting.autoRoutingEnabled,
+      preference: pref ?? prevRouting.preference,
+      ...(typeof r.localOnlyScope === "boolean" ? { localOnlyScope: r.localOnlyScope } : prevRouting.localOnlyScope !== undefined ? { localOnlyScope: prevRouting.localOnlyScope } : {}),
+    };
+  }
+  if (body.automationBudget && typeof body.automationBudget === "object" && !Array.isArray(body.automationBudget)) {
+    const b = body.automationBudget as Record<string, unknown>;
+    const prevBudget = state.settings.automationBudget ?? {
+      resetHour: 0,
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      usedTodayCostMicros: 0,
+      usedTodayRuns: 0,
+      dayKey: new Date().toISOString().slice(0, 10),
+    };
+    settings.automationBudget = {
+      ...prevBudget,
+      ...(typeof b.maxCostMicros === "number" && Number.isInteger(b.maxCostMicros) && b.maxCostMicros >= 0 ? { maxCostMicros: b.maxCostMicros } : {}),
+      ...(typeof b.maxRunsPerDay === "number" && Number.isInteger(b.maxRunsPerDay) && b.maxRunsPerDay >= 0 ? { maxRunsPerDay: b.maxRunsPerDay } : {}),
+      ...(typeof b.resetHour === "number" && Number.isInteger(b.resetHour) && b.resetHour >= 0 && b.resetHour <= 23 ? { resetHour: b.resetHour } : {}),
+      ...(typeof b.timezone === "string" && b.timezone.trim() ? { timezone: b.timezone.trim().slice(0, 64) } : {}),
+    };
+  }
 
-  if ("defaultModel" in body) invalidatePendingSends(state.settings);
+  if ("defaultModel" in body || "routing" in body) invalidatePendingSends(state.settings);
   commitPermission(state.settings, settings, settings.memoryEnabled ? {} : { memoryEnabled: false });
   if ("defaultModel" in body && settings.defaultModel?.provider === "local") {
     tryWarmupLocalModel(settings.defaultModel);
@@ -381,6 +427,7 @@ settingsRoutes.post("/reset", async (c) => {
     await clean("index", () => dropMemoryIndex(uid));
     clearArtifactSearchCache();
     clearNotesSearchCache();
+    resetLearningCaches(uid);
     if (warnings.size) fresh.resetWarnings = [...warnings];
     flush();
     // Starting over signs out every other browser; the one that asked stays signed in.

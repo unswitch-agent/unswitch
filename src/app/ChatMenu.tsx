@@ -1,13 +1,15 @@
+import { lazyImport } from "@/design/ErrorBoundary";
 import { Button, Field, IconButton, Menu, MenuItem, MenuSeparator, Modal, TextInput } from "@/design/ui";
 import { MoveChatToProjectModal } from "@/features/projects/MoveChatModals";
-import { ChatToScheduleModal } from "@/features/schedules/ScheduleTaskModal";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
 import type { Chat } from "@shared/types";
 import { BrainCircuit, CalendarClock, Ellipsis, FolderInput, FolderMinus, Pencil, Pin, PinOff, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { useNavigate, useParams } from "react-router";
+
+const ChatToScheduleModal = lazyImport(() => import("@/features/schedules/ScheduleTaskModal"), (m) => m.ChatToScheduleModal);
 
 export function ChatMenu({
   chat,
@@ -134,7 +136,11 @@ export function ChatMenu({
 
       {dialog === "move" && <MoveChatToProjectModal chat={chat} onClose={() => setDialog(null)} />}
 
-      {dialog === "schedule" && <ChatToScheduleModal chat={chat} onClose={() => setDialog(null)} />}
+      {dialog === "schedule" && (
+        <Suspense fallback={null}>
+          <ChatToScheduleModal chat={chat} onClose={() => setDialog(null)} />
+        </Suspense>
+      )}
 
       <Modal
         open={dialog === "delete"}

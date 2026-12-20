@@ -128,6 +128,7 @@ const APPROVED_GLOBAL_FETCH_FILES = new Set([
 
 const APPROVED_WEBSOCKET_FILES = new Set([
   "server/broker/gemini-live.ts",
+  "server/broker/slack-channel.ts",
 ]);
 
 const APPROVED_AMBIENT_SECRET_FILES = new Set([

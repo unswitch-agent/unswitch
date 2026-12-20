@@ -53,6 +53,7 @@ export interface ToolContext {
   /** True when the run is executing under scheduled-task connector eligibility rules. */
   readonly scheduled?: boolean;
   /** Records a dynamic private source (e.g. user-authored custom skill instructions under "personalization"). */
+  readonly recordWorkflow?: (receipt: import("../../shared/types/learning.ts").LearnedProcedureUsageReceipt) => boolean;
   readonly recordPrivate?: (source: string, evidence?: string) => void;
   /** True on `onApprove` only when the user explicitly clicked the desktop session auto-approve checkbox. */
   readonly desktopSessionApproved?: boolean;

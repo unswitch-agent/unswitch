@@ -10,7 +10,9 @@ const BASE_GROUPS: readonly ToolGroup[] = [
   ["pdf_forms", /^(inspect|fill)_pdf_form$/, /\bforms?\b|formul|pdf|preench|blank|signature|формуляр|попъл/iu],
   ["notes", /^notes_/, /\bnotes?\b|obsidian|to[ -]?do\b|checklist|notas?\b|anota|tarefas?|бележ|задач/iu],
   ["schedules", /^schedules_/, /schedul|recurr|remind|every|daily|weekly|agend|lembr|diari|todo dia|напом|плани|всяк/iu],
-  ["memory_map", /^(inspect_memory_map|update_memory_map|forget)$/, /memor|memór|forget|knowledge map|esque|mapa|памет|забрав/iu],
+  ["memory_map", /^(inspect_memory_map|update_memory_map|forget|remember|suggest_memory)$/, /memor|memór|forget|remember|preference|prefer|knowledge map|esque|mapa|lembr|памет|забрав|запомн/iu],
+  ["today", /^today_(list|create_goal|update_goal)$/, /\btoday\b|brief(?:ing)?|\bgoals?\b|follow[- ]?up|hoje|meta|днес|цел/iu],
+  ["files_archive", /^search_(chats|saved_files|tool_output)$/, /earlier|previous|last time|history|past chat|saved file|anterior|passad|предиш|архив/iu],
   ["media", /^(create_podcast|show_visual)$/, /podcast|visual|graph|chart|diagram|plot|gráfic|painel|dashboard|подкаст|диаграм|график/iu],
   ["code", /^(run_code|web_request)$/, /code|script|api\b|http|program|calcul|comput|python|código|код|изчисл/iu],
   ["mail", /^(imap|icloud|proton|yahoo)_mail_/, /mail|inbox|message|send|reply|draft|attach|mensag|envi|anexo|почт|писм|имейл/iu],
@@ -76,5 +78,27 @@ export class ToolCatalog {
   visible(name: string) {
     const group = this.groupForTool(name);
     return !group || this.loaded.has(group);
+  }
+
+  stats(allNames: Iterable<string>) {
+    let totalSpecs = 0;
+    let visibleSpecs = 0;
+    const deferredGroups = new Set<string>();
+    for (const name of allNames) {
+      totalSpecs++;
+      if (this.visible(name)) {
+        visibleSpecs++;
+      } else {
+        const g = this.groupForTool(name);
+        if (g) deferredGroups.add(g);
+      }
+    }
+    return {
+      totalSpecs,
+      visibleSpecs,
+      deferredSpecs: totalSpecs - visibleSpecs,
+      deferredGroups: [...deferredGroups],
+      loadedGroups: [...this.loaded],
+    };
   }
 }

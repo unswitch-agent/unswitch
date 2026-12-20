@@ -892,7 +892,7 @@ describe("Computer Use & Fast-Forward plugin registration, policy gating, and se
       recordPrivate: (src) => recordedSources.push(src),
     });
     assert.deepEqual(recordedSources, [], "Available connectors and plugins must not taint a clean chat");
-    assert.match(sysPrompt, /Google Sheets: not connected yet \(built-in connector in Connections/i);
+    assert.match(sysPrompt, /Not connected yet \(built-in connectors in Connections\):.*Google Sheets/i);
     assert.match(sysPrompt, /Available built-in plugins.*recommend enabling or configuring under Skills & Plugins instead of using Computer Use/i);
     assert.match(sysPrompt, /Garmin Connect \(not enabled yet\)/i);
     assert.match(sysPrompt, /Oura Ring \(not enabled yet\)/i);

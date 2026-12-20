@@ -450,6 +450,14 @@ export class RunSession {
       chatId: chat.id,
       chatTitle: chat.title,
       projectId: chat.projectId,
+      recordWorkflow: (receipt: import("../../shared/types/learning.ts").LearnedProcedureUsageReceipt) => {
+        if (chat.temporary || this.externalChat || this.liveDelegation || this.unattended || this.scheduled || chat.todayRunId) return false;
+        const used = this.current.learnedProceduresUsed ??= [];
+        const prev = used.find(p => p.id === receipt.id);
+        if (prev) return prev.revision === receipt.revision && prev.version === receipt.version;
+        used.push(receipt);
+        return true;
+      },
       recordPrivate: (source: string, evidence?: string) => {
         this.recordPromptSource(source, false, evidence);
       },
@@ -2964,7 +2972,13 @@ export class RunSession {
     const isDesktop = spec?.app === "desktop" || toolName.startsWith("desktop_");
     const reviewWaitBefore = this.userWaitMs;
     const reviewStart = isDesktop ? performance.now() : 0;
-    const blocked = await this.gate(callId, toolName, args, signal);
+    const staleWorkflow = () => this.current.learnedProceduresUsed?.some(receipt =>
+      !this.ctx.memoryAllowed || !this.state.learning?.procedures.some(p => p.id === receipt.id &&
+        p.revision === receipt.revision && p.version === receipt.version && p.status === "active" &&
+        !p.needsReview && (p.scope === "personal" || p.projectId === this.chat.projectId)));
+    const workflowStopped = "Workflow changed or was disabled. Review it before continuing.";
+    const blocked = staleWorkflow() ? workflowStopped :
+      (await this.gate(callId, toolName, args, signal)) ?? (staleWorkflow() ? workflowStopped : null);
     const reviewMs = isDesktop ? Math.max(0, performance.now() - reviewStart - (this.userWaitMs - reviewWaitBefore)) : undefined;
     const grant = spec?.app === "desktop" && spec.pluginId && getPlugin(spec.pluginId)?.manifest.desktopModelGrant ? this.desktopGrant() : undefined;
     const execWaitBefore = this.userWaitMs;

@@ -26,7 +26,7 @@ export function incompleteChatEvidence(state: UserState, chat: Chat): boolean {
 }
 
 export function effectiveChatModel(state: UserState, chat?: Chat, newChatModel?: ModelRef) {
-  return (chat ? chat.model : newChatModel) ?? state.settings.defaultModel;
+  return (chat ? chat.pinnedRoute ?? chat.model : newChatModel) ?? state.settings.defaultModel;
 }
 
 export function modelSelectionKey(selected: ModelRef | null | undefined) {

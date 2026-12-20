@@ -7,6 +7,9 @@ import type {
   Connection,
   CustomMcpServer,
   FolderGrant,
+  JobInboxSummary,
+  LearnedProcedureCandidate,
+  LearnedProcedureVersion,
   LiveDesktopStreamEvent,
   Memory,
   MemoryGraph,
@@ -57,6 +60,8 @@ export interface EventSlice {
   artifactId?: string | null;
   schedules: ScheduledTask[];
   today?: TodaySummary;
+  jobs?: JobInboxSummary;
+  learning?: { procedures: LearnedProcedureVersion[]; candidates: LearnedProcedureCandidate[] };
   notesVersion: number;
 }
 
@@ -265,6 +270,12 @@ export function applyServerEvent(event: ServerEvent, set: Setter, get: Getter): 
       return;
     case "today":
       if (event.today.revision >= (get().today?.revision ?? 0)) set({ today: event.today });
+      return;
+    case "jobs":
+      if (event.summary.revision >= (get().jobs?.revision ?? 0)) set({ jobs: event.summary });
+      return;
+    case "learning":
+      set({ learning: event.learning });
       return;
   }
 }
