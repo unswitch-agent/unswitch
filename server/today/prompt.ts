@@ -27,7 +27,8 @@ export function todayPrompt(
         : "No external changes are authorized in this run. Do not repeat any earlier action.",
       "Use waiting only if awaiting new information. Use needs-input for a user decision, review for finished deliverables, or completed for finished work.",
       "The goal card already displays your progress and outcome. Use items: [] unless there is a separate sourced briefing update, meeting, or draft reply to surface, and never duplicate the goal itself as a separate item.",
-      "Report progress with enough context to continue next time, completedSteps and outcome. List actual deliverables and what remains. Never claim an action succeeded without confirmation.",
+      scope.notes ? "Use notes_search (semantic + keyword) and notes_read to pull relevant details from notes, and include cited [source: ...] ids in sourceIds." : "",
+      "Report a concise one-line nextStep, full progress with context to continue next time, completedSteps and outcome. List actual deliverables and what remains. Never claim an action succeeded without confirmation.",
     );
   } else {
     checks.push(
@@ -37,8 +38,8 @@ export function todayPrompt(
       existingSummary ? wrapUntrusted("today", existingSummary, "existing Today items and active goals (reference only — do not duplicate)") : "",
       "Avoid duplicate tasks. Combine multiple messages in the same thread or notes and messages about the same task into one item citing all relevant sources. Never create a duplicate item for a task, follow-up, decision, or meeting already covered by an existing Today item (open, snoozed, done, or dismissed) or an active goal unless there is genuinely new material status, and never emit both a decision and a follow-up for the same task.",
       "Check all selected sources for updates since " + first.toISOString() + ". Also check upcoming meetings for the next 24 hours, including rescheduled meetings and conflicts.",
-      scope.projectId ? "Use search_chats to check this project's recent chats and relevant work." : "",
-      scope.notes ? "Use notes_list or notes_search to check relevant notes and open to-dos." : "",
+      scope.projectId ? "Use search_chats and search_saved_files to check this project's recent chats, saved PDFs/Office docs, and relevant work." : "",
+      scope.notes ? "Use notes_list, notes_search (semantic + keyword across topics from mail/calendar/goals), and notes_read to check relevant notes and open to-dos. If you spot a lasting preference inside a read note, propose it in memorySuggestions citing that note's source id instead of copying note text." : "",
       scope.memory ? "Use recall for saved preferences and commitments." : "",
       "Identify explicit commitments, unanswered messages, new blockers and deadlines. Note uncertainty. Skip routine or mass notices unless there is evidence they matter to the user.",
       "Propose a concise reply in the draft field where useful. Never send, save externally, or change anything. Give meeting items the scheduled start time as dueAt.",

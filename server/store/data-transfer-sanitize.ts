@@ -3,6 +3,7 @@
 // and session-bound grants, and validates every imported record before touching disk or state.
 
 import { downloadName } from "../../shared/connector-files.ts";
+import { validNotePath } from "../../shared/today-source.ts";
 import {
   THINKING_EFFORTS,
   LIVE_DESKTOP_ACTIONS,
@@ -39,6 +40,7 @@ import {
   type ScheduledTask,
   type Slide,
   type TextPart,
+  type ThinkingPart,
   type VisualHue,
   type VisualRenderElement,
   type VisualSpec,
@@ -74,8 +76,11 @@ export function parseSafeJson(text: string): unknown {
   });
 }
 
+function optPos(v: unknown, min = 1): number | undefined {
+  return typeof v === "number" && Number.isFinite(v) && v >= min ? Math.round(v) : undefined;
+}
 function safeTimestamp(value: unknown, fallback: number): number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : fallback;
+  return optPos(value) ?? fallback;
 }
 
 function safeString(value: unknown, maxLen: number, fallback = ""): string {
@@ -185,9 +190,7 @@ export function exportMemoryPayload(state: UserState): {
     kind: s.kind,
     origin: s.origin,
     ...(s.fromExternalContext ? { fromExternalContext: true } : {}),
-    ...(s.sourceChatId ? { sourceChatId: s.sourceChatId } : {}),
-    sourceLabel: s.sourceLabel,
-    createdAt: s.createdAt,
+    ...(s.sourceChatId ? { sourceChatId: s.sourceChatId } : {}), sourceLabel: s.sourceLabel, ...(validNotePath(s.sourceNotePath) ? { sourceNotePath: s.sourceNotePath } : {}), createdAt: s.createdAt,
     ...(s.expiresAt !== undefined ? { expiresAt: s.expiresAt } : {}),
     ...(s.always ? { always: true } : {}),
     ...(s.entities?.length ? { entities: s.entities.map((e) => ({ name: e.name, ...(e.type ? { type: e.type } : {}) })) } : {}),
@@ -442,19 +445,25 @@ function sanitizePart(
       if (typeof rec.text !== "string") return null;
       return { type: "text", id, text: rec.text } satisfies TextPart;
 
+    case "thinking": {
+      if (typeof rec.text !== "string" || !rec.text.trim()) return null;
+      const createdAt = optPos(rec.createdAt), durationMs = optPos(rec.durationMs, 0);
+      return {
+        type: "thinking", id, text: safeString(rec.text, 12_000), status: "done",
+        ...(typeof rec.title === "string" && rec.title.trim() ? { title: safeCleanLine(rec.title, 160) } : {}),
+        ...(createdAt !== undefined ? { createdAt } : {}), ...(durationMs !== undefined ? { durationMs } : {}),
+      } satisfies ThinkingPart;
+    }
     case "activity": {
-      const rawStatus = oneOf(rec.status, ACTIVITY_STATUSES) ?? "done";
-      const status: ActivityStatus = rawStatus === "running" || rawStatus === "waiting" ? "blocked" : rawStatus;
-      const part: ActivityPart = {
-        type: "activity",
-        id,
-        tool: safeCleanLine(rec.tool, 120, "tool"),
+      const rawStatus = oneOf(rec.status, ACTIVITY_STATUSES) ?? "done", startedAt = optPos(rec.startedAt), completedAt = optPos(rec.completedAt);
+      return {
+        type: "activity", id, tool: safeCleanLine(rec.tool, 120, "tool"), label: safeCleanLine(rec.label, 240, "Activity"),
+        status: rawStatus === "running" || rawStatus === "waiting" ? "blocked" : rawStatus,
         ...(typeof rec.app === "string" && rec.app ? { app: rec.app.slice(0, 80) as ActivityPart["app"] } : {}),
-        label: safeCleanLine(rec.label, 240, "Activity"),
-        status,
         ...(typeof rec.summary === "string" ? { summary: rec.summary.slice(0, 2000) } : {}),
-      };
-      return part;
+        ...(startedAt !== undefined ? { startedAt } : {}), ...(completedAt !== undefined ? { completedAt } : {}),
+        ...(Array.isArray(rec.notePaths) && rec.notePaths.some(validNotePath) ? { notePaths: rec.notePaths.filter(validNotePath).slice(0, 12) } : {}),
+      } satisfies ActivityPart;
     }
 
     case "artifact": {
@@ -490,7 +499,7 @@ function sanitizePart(
         ...(projectId ? { projectId } : {}),
         ...(kind ? { kind } : {}),
         ...(rec.always === true ? { always: true } : {}),
-        ...(rec.fromExternalContext === true ? { fromExternalContext: true } : {}),
+        ...(rec.fromExternalContext === true ? { fromExternalContext: true } : {}), ...(validNotePath(rec.sourceNotePath) ? { sourceNotePath: rec.sourceNotePath } : {}),
         status,
       } satisfies MemoryPart;
     }

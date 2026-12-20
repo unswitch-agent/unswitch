@@ -48,11 +48,16 @@ export interface GmailMessageCitation {
   subject?: string;
 }
 
+export interface NoteSourceCitation {
+  path: string;
+}
+
 export interface TodaySource {
   id: string;
   label: string;
   chatId: string;
   gmail?: GmailMessageCitation & { accountId: string };
+  note?: NoteSourceCitation;
 }
 
 export type TodayItemKind = "brief" | "decision" | "meeting" | "follow-up" | "completed" | "attention";
@@ -89,6 +94,8 @@ export interface BackgroundGoal extends TodayGoalInput {
   createdAt: number;
   updatedAt: number;
   progress: string;
+  nextStep?: string;
+  sources?: TodaySource[];
   completedSteps: number;
   lastChatId?: string;
   nextRunAt?: number;
@@ -134,6 +141,12 @@ export interface TodayView {
   chatId?: string;
 }
 
+export interface TodayMemorySuggestionInput {
+  text: string;
+  kind?: "preference" | "procedure" | "fact";
+  sourceId: string;
+}
+
 export interface TodayReport {
   items: {
     kind: Exclude<TodayItemKind, "attention">;
@@ -144,6 +157,9 @@ export interface TodayReport {
     sourceIds: string[];
   }[];
   progress?: string;
+  nextStep?: string;
+  sourceIds?: string[];
+  memorySuggestions?: TodayMemorySuggestionInput[];
   completedSteps?: number;
   outcome?: "waiting" | "needs-input" | "review" | "completed";
 }

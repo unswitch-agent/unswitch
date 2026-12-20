@@ -99,7 +99,7 @@ export function AdvancedSection() {
       if (!result) return;
       const app = useApp.getState();
       app.applyBootstrap(result.bootstrap);
-      app.set({ messages: {}, loaded: {}, artifactId: null, notesVersion: app.notesVersion + 1 });
+      app.set({ messages: {}, loaded: {}, artifactId: null, noteDrawerPath: null, notesVersion: app.notesVersion + 1 });
       app.toast(formatImportToast(result.imported), "ok");
       setPendingImportFile(null);
     } finally {
@@ -121,7 +121,7 @@ export function AdvancedSection() {
     if (!fresh) return;
     const app = useApp.getState();
     app.applyBootstrap(fresh);
-    app.set({ messages: {}, loaded: {}, drafts: {}, artifactId: null, signIns: {} });
+    app.set({ messages: {}, loaded: {}, drafts: {}, artifactId: null, noteDrawerPath: null, signIns: {} });
     setConfirm(false);
     navigate("/");
   };

@@ -47,10 +47,11 @@ import "./notes/tools.ts";
 import "./schedules/tools.ts";
 import { settleMemorySearch } from "./memory/search.ts";
 import { expireStaleMemories } from "./memory/store.ts";
+import { checkNotesChangesAndReindex } from "./notes/search.ts";
 import { adoptDefaultModel } from "./routes/providers.ts";
 import { runtimeStatus } from "./routes/session.ts";
 import { recoverToday } from "./today/store.ts";
-import { startScheduler } from "./schedules/runner.ts";
+import { onSchedulerTick, startScheduler } from "./schedules/runner.ts";
 import {
   configureLanHttpsProxy,
   PORT,
@@ -143,10 +144,12 @@ onSignInAttention((id) => {
 });
 expireStaleMemories(uid);
 settleMemorySearch(uid);
+if (!user(uid).settings.memorySearch) void checkNotesChangesAndReindex(uid);
 await getBrokerClient().call("runtime.storageReady");
 tryWarmupLocalModel(user(uid).settings.defaultModel);
 notifyPluginsStart(uid);
 recoverToday(uid);
+onSchedulerTick((userId) => { void checkNotesChangesAndReindex(userId, { minIntervalMs: 60_000 }); });
 startScheduler(uid);
 onSignedIn((providerId) => {
   if (providerId !== "composio") return void adoptDefaultModel(providerId);

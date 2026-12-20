@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "toolCount": 152,
+  "toolCount": 153,
   "dynamicProviders": [
     {
       "id": "custom-mcp",
@@ -3426,6 +3426,31 @@
     },
     {
       "name": "search_chats",
+      "provider": "built-in",
+      "app": null,
+      "pluginId": null,
+      "scheduledConnector": "memory",
+      "hasScheduledScopes": false,
+      "live": false,
+      "memory": true,
+      "brokeredHttp": false,
+      "readsPrivateData": true,
+      "readsUntrustedExternal": true,
+      "dismissesDesktopSession": false,
+      "hasReview": false,
+      "hasSources": false,
+      "hasAccountReads": false,
+      "recheckBeforeRun": false,
+      "hasDisclosurePayload": false,
+      "hasOutboundDisclosure": false,
+      "targetReadsAccount": false,
+      "hasDispatchPolicyKey": false,
+      "hasTargetIdentity": false,
+      "hasOnApprove": false,
+      "hasOnAlways": false
+    },
+    {
+      "name": "search_saved_files",
       "provider": "built-in",
       "app": null,
       "pluginId": null,

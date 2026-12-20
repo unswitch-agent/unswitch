@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from "react";
-import { Link } from "react-router";
-import { CalendarClock, Check, Square, Trash2, Volume2, Headphones, MessageCircle, Pause, Play, Plus, RefreshCw, SlidersHorizontal, Sun, Target, TriangleAlert } from "lucide-react";
+import { Link, useNavigate } from "react-router";
+import { CalendarClock, Check, Clock, Headphones, MessageCircle, MessagesSquare, MoreHorizontal, Pause, Play, Plus, RefreshCw, SlidersHorizontal, Square, Sun, Target, Trash2, TriangleAlert, Volume2 } from "lucide-react";
 import type { TodayItem, TodayItemCommand, TodayView } from "@shared/types";
-import { Button, buttonClass, Card, cn, Dot, Notice, Page, Select, Spinner, StatusPill } from "@/design/ui";
+import { validNotePath } from "@shared/today-source";
+import { Button, buttonClass, Card, cn, Dot, IconButton, Menu, MenuItem, MenuSeparator, Notice, Page, Select, Spinner, StatusPill } from "@/design/ui";
 import { useLocale, useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
 import { api } from "@/lib/api";
@@ -24,8 +25,13 @@ function ItemCard({ item, actions, listen, reviewable, onDelete }: {
 }) {
   const t = useT();
   const locale = useLocale();
+  const navigate = useNavigate();
   const project = useApp(s => s.projects.find(p => p.id === item.projectId));
   const podcast = useApp(s => s.plugins.some(p => p.id === "podcast" && p.state === "ready"));
+  const memorySuggestions = useApp(s => s.memorySuggestions);
+  const itemNotePaths = new Set(item.sources.flatMap(s => s.note && validNotePath(s.note.path) ? [s.note.path] : []));
+  const noteSuggestions = memorySuggestions.filter(s =>
+    s.sourceChatId === item.chatId && s.sourceNotePath && itemNotePaths.has(s.sourceNotePath));
   const { copy, copied } = useCopyFeedback();
   const brief = item.kind === "brief";
   const attention = item.kind === "attention";
@@ -58,23 +64,72 @@ function ItemCard({ item, actions, listen, reviewable, onDelete }: {
           }}>{copied ? t("common.copied") : t("common.copy")}</Button>
         </div>
       </details>}
-      {item.sources.length > 0 && <ItemSources item={item} />}
+      {(item.sources.length > 0 || noteSuggestions.length > 0) && <ItemSources item={item} suggestions={noteSuggestions} />}
       {attention && !closed && reviewable && <p className="text-xs text-ink-3">{t("today.reviewHint")}</p>}
       <div className="flex flex-wrap items-center gap-2">
-        {closed ? <Button size="sm" disabled={actions.busy} onClick={() => send("restore")}>{t("today.restore")}</Button> : <>
-          {attention && reviewable && <Button size="sm" variant="soft" disabled={actions.busy} onClick={() => send("review")}>{t("today.reviewChat")}</Button>}
-          {!attention && <Button size="sm" variant="soft" disabled={actions.busy} onClick={() => send("discuss")} icon={<MessageCircle className="size-3.5" />}>{t("today.discuss")}</Button>}
-          {listen}
-          {brief && podcast && <Button size="sm" disabled={actions.busy} onClick={() => send("podcast")} icon={<Headphones className="size-3.5" />}>{t("today.podcast")}</Button>}
-          {!item.read && <Button size="sm" variant="ghost" disabled={actions.busy} onClick={() => send("read")}>{t("today.read")}</Button>}
-          {!brief && item.kind !== "completed" && <>
-            <Button size="sm" variant="ghost" disabled={actions.busy} onClick={() => send("done")} icon={<Check className="size-3.5" />}>{t("common.done")}</Button>
-            <Button size="sm" variant="ghost" disabled={actions.busy} onClick={() => send("snooze", Date.now() + 3_600_000)}>{t("today.snooze")}</Button>
-          </>}
-          <Button size="sm" variant="ghost" disabled={actions.busy} onClick={() => send("dismiss")}>{t("common.dismiss")}</Button>
-        </>}
-        {onDelete && <Button size="sm" variant="ghost" disabled={actions.busy} onClick={onDelete} icon={<Trash2 className="size-3.5" aria-hidden />}>{t("common.delete")}</Button>}
-        <Link to={`/chat/${item.chatId}`} className="px-1 py-1 text-xs font-medium text-accent hover:underline">{t("today.history")}</Link>
+        {closed ? (
+          <>
+            <Button size="sm" disabled={actions.busy} onClick={() => send("restore")}>{t("today.restore")}</Button>
+            {onDelete && <Button size="sm" variant="ghost" disabled={actions.busy} onClick={onDelete} icon={<Trash2 className="size-3.5" aria-hidden />}>{t("common.delete")}</Button>}
+            <Menu
+              align="end"
+              trigger={
+                <IconButton size="sm" label={t("today.itemActions")} disabled={actions.busy} tip={false} className="ml-auto">
+                  <MoreHorizontal className="size-4" aria-hidden />
+                </IconButton>
+              }
+            >
+              <MenuItem icon={<MessagesSquare className="size-4" aria-hidden />} onSelect={() => navigate(`/chat/${item.chatId}`)}>
+                {t("today.history")}
+              </MenuItem>
+            </Menu>
+          </>
+        ) : (
+          <>
+            {attention
+              ? reviewable
+                ? <Button size="sm" variant="soft" disabled={actions.busy} onClick={() => send("review")} icon={<MessageCircle className="size-3.5" aria-hidden />}>{t("today.reviewChat")}</Button>
+                : <Link to={`/chat/${item.chatId}`} className={buttonClass({ size: "sm" })}><MessagesSquare className="size-3.5" aria-hidden />{t("today.history")}</Link>
+              : <Button size="sm" variant="soft" disabled={actions.busy} onClick={() => send("discuss")} icon={<MessageCircle className="size-3.5" aria-hidden />}>{t("today.discuss")}</Button>}
+            {brief ? listen : item.kind !== "completed"
+              ? <Button size="sm" variant="ghost" disabled={actions.busy} onClick={() => send("done")} icon={<Check className="size-3.5" aria-hidden />}>{t("today.markDone")}</Button>
+              : null}
+            {onDelete && <Button size="sm" variant="ghost" disabled={actions.busy} onClick={onDelete} icon={<Trash2 className="size-3.5" aria-hidden />}>{t("common.delete")}</Button>}
+            <Menu
+              align="end"
+              trigger={
+                <IconButton size="sm" label={t("today.itemActions")} disabled={actions.busy} tip={false} className="ml-auto">
+                  <MoreHorizontal className="size-4" aria-hidden />
+                </IconButton>
+              }
+            >
+              {brief && podcast && (
+                <MenuItem icon={<Headphones className="size-4" aria-hidden />} onSelect={() => send("podcast")}>
+                  {t("today.podcast")}
+                </MenuItem>
+              )}
+              {!item.read && (
+                <MenuItem icon={<Check className="size-4" aria-hidden />} onSelect={() => send("read")}>
+                  {t("today.read")}
+                </MenuItem>
+              )}
+              {!brief && item.kind !== "completed" && (
+                <MenuItem icon={<Clock className="size-4" aria-hidden />} onSelect={() => send("snooze", Date.now() + 3_600_000)}>
+                  {t("today.snooze")}
+                </MenuItem>
+              )}
+              {!(attention && !reviewable) && (
+                <MenuItem icon={<MessagesSquare className="size-4" aria-hidden />} onSelect={() => navigate(`/chat/${item.chatId}`)}>
+                  {t("today.history")}
+                </MenuItem>
+              )}
+              <MenuSeparator />
+              <MenuItem danger onSelect={() => send("dismiss")}>
+                {t("common.dismiss")}
+              </MenuItem>
+            </Menu>
+          </>
+        )}
       </div>
     </Card>
   );

@@ -188,7 +188,7 @@ export function applyServerEvent(event: ServerEvent, set: Setter, get: Getter): 
       set((s) => {
         const next = mapMessage(s.messages[event.chatId], event.messageId, (m) => ({
           ...m,
-          parts: (m.parts ?? []).map((p) => (p.id === event.partId && p.type === "text" ? { ...p, text: p.text + event.delta } : p)),
+          parts: (m.parts ?? []).map((p) => (p.id === event.partId && (p.type === "text" || p.type === "thinking") ? { ...p, text: p.text + event.delta } : p)),
         }));
         return next ? { messages: { ...s.messages, [event.chatId]: next } } : s;
       });

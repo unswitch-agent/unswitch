@@ -1,9 +1,11 @@
 import { ArrowUpRight } from "lucide-react";
 import { formatAccountLabel } from "@shared/format";
 import { normalizeRecipientEmail } from "@shared/mail-address";
-import { gmailSubject, validGmailId, validRfc822MessageId } from "@shared/today-source";
-import type { TodayItem, TodaySource } from "@shared/types";
+import { gmailSubject, validGmailId, validNotePath, validRfc822MessageId } from "@shared/today-source";
+import type { MemorySuggestion, TodayItem, TodaySource } from "@shared/types";
 import { AppIcon } from "@/design/icons";
+import { SaveMemoryChip } from "@/features/memory/SaveMemoryChip";
+import { NoteChip } from "@/features/notes/NoteChip";
 import { useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
 
@@ -44,16 +46,26 @@ function GmailSource({ message }: { message: NonNullable<TodaySource["gmail"]> }
   );
 }
 
-export function ItemSources({ item }: { item: TodayItem }) {
+export function ItemSources({ item, suggestions }: { item: TodayItem; suggestions?: MemorySuggestion[] }) {
   const t = useT();
   const messages = item.sources.flatMap(source =>
     source.gmail && validGmailId(source.gmail.messageId) ? [{ id: source.id, message: source.gmail }] : []);
-  const other = [...new Set(item.sources.filter(s => !validGmailId(s.gmail?.messageId)).map(s => s.label))];
-  return <div className="text-sm">
+  const notePaths = [...new Set(item.sources.flatMap(source =>
+    source.note && validNotePath(source.note.path) ? [source.note.path] : []))];
+  const other = [...new Set(item.sources.filter(s =>
+    !validGmailId(s.gmail?.messageId) && !(s.note && validNotePath(s.note.path))).map(s => s.label))];
+  const pendingSuggestions = suggestions ?? [];
+  return <div className="space-y-2 text-sm">
     {!!messages.length && <ul className="divide-y divide-line border-y border-line" aria-label={t("today.sources")}>
       {messages.map(({ id, message }) => <GmailSource key={id} message={message} />)}
     </ul>}
-    {!!other.length && <div className="mt-1 text-xs text-ink-3">
+    {(notePaths.length > 0 || pendingSuggestions.length > 0) && (
+      <div className="flex flex-wrap items-center gap-1.5" aria-label={t("nav.notes")}>
+        {notePaths.map(path => <NoteChip key={path} path={path} />)}
+        {pendingSuggestions.map(suggestion => <SaveMemoryChip key={suggestion.id} suggestion={suggestion} />)}
+      </div>
+    )}
+    {!!other.length && <div className="text-xs text-ink-3">
       {t("today.sources")} · {other.join(" · ")}
     </div>}
   </div>;

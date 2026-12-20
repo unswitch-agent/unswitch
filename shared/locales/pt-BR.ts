@@ -105,6 +105,7 @@ export const ptBR = /* @__PURE__ */ Object.assign({ ...labels, ...today }, conne
   "disclosure.source.attachment": "Anexos",
   "disclosure.source.search_tool_output": "Saídas anteriores de ferramentas",
   "disclosure.source.search_chats": "Conversas anteriores",
+  "disclosure.source.search_saved_files": "Arquivos salvos",
   "disclosure.source.composio": "Aplicativos conectados",
   "disclosure.source.older-chat": "Mensagens anteriores desta conversa",
   "disclosure.source.scheduled-task": "Contexto da tarefa agendada",

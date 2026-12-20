@@ -1,9 +1,11 @@
+import { validNotePath } from "@shared/today-source";
 import type { Chat, MemoryScope, MemorySuggestion, Project } from "@shared/types";
 import { Check, Folder, Globe, Infinity as InfinityIcon, Pencil, Sparkles, X } from "lucide-react";
 import { useState } from "react";
 import { Link, useInRouterContext } from "react-router";
 import { Button, Card, Checkbox, Field, SectionTitle, Select, StatusPill, TextArea } from "@/design/ui";
 import { MEMORY_KIND_KEY } from "@/features/memory/MemoryRow";
+import { NoteChip } from "@/features/notes/NoteChip";
 import { api } from "@/lib/api";
 import { shortDate } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
@@ -157,6 +159,9 @@ function SuggestionRow({
               <StatusPill tone="warn" dot={false}>
                 {t("memory.suggestions.fromExternal")}
               </StatusPill>
+            )}
+            {suggestion.sourceNotePath && validNotePath(suggestion.sourceNotePath) && (
+              <NoteChip path={suggestion.sourceNotePath} />
             )}
             {chatExists && suggestion.sourceChatId && inRouter ? (
               <Link to={`/chat/${suggestion.sourceChatId}`} className="underline decoration-line-strong underline-offset-2 hover:text-ink">

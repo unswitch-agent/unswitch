@@ -9,7 +9,7 @@ import { RunSession } from "../server/engine/session.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 import { selectedScope } from "../server/today/policy.ts";
 import { coverageComplete, recordTodaySource } from "../server/today/sources.ts";
-import { changeGoal, createGoal, emptyToday, publishToday, setTodaySettings } from "../server/today/store.ts";
+import { changeGoal, createGoal, emptyToday, publishToday, setTodaySettings, workspaceKey } from "../server/today/store.ts";
 import { buildTodayTools, takeTodayReport, todayReportTool } from "../server/today/tools.ts";
 import { toolsFor } from "../server/tools/resolve.ts";
 
@@ -405,4 +405,82 @@ test("Gmail citations reject URLs, forged headers and thread IDs, and bound long
   assert.equal(readCitations(call, { ...record, id: "https://example.test/redirect" }).gmailCitations, undefined);
   assert.equal(readCitations({ ...call, slug: "GMAIL_FETCH_MESSAGE_BY_THREAD_ID" }, record).gmailCitations, undefined);
   assert.equal(readCitations({ ...call, slug: "OUTLOOK_GET_MESSAGE" }, record).gmailCitations, undefined);
+});
+
+test("noteCitations bind verified note paths, support goal nextStep/sourceIds, and reject non-note memorySuggestions", async () => {
+  setTodaySettings(uid, { ...emptyToday().settings, enabled: true, notes: true, memory: true }, 0);
+  const state = user(uid);
+  state.settings.memoryEnabled = true;
+  state.settings.scheduledConnectors = { ...state.settings.scheduledConnectors, memory: true, notes: true };
+  const data = state.today!;
+  const chat = makeChat("note_cite_chat");
+  const goal: BackgroundGoal = {
+    id: "goal_note_test", objective: "Check apartment terms", projectId: null, steps: ["Check notes"],
+    status: "working", lastChatId: chat.id, createdAt: 1, updatedAt: 1, progress: "", completedSteps: 0,
+  };
+  data.goals.push(goal);
+  data.assignments[goal.id] = { scope: selectedScope(data.settings, null), notesWorkspace: workspaceKey(state) };
+  const run: TodayRun = { id: "run_note_cite", kind: "goal", chatId: chat.id, projectId: null, goalId: goal.id, startedAt: 1, status: "running" };
+  data.runs.push(run);
+  data.active[run.id] = selectedScope(data.settings, null);
+  chat.scheduledTaskId = run.id;
+  chat.todayRunId = run.id;
+
+  const readNote: ToolSpec = {
+    name: "notes_read", label: "Read note", description: "Read note", app: "notes", parameters: {},
+    running: () => "Reading", readsPrivateData: true, readsUntrustedExternal: true,
+    run: () => ({
+      text: "Lease renews June 1.", summary: "Read",
+      citationKeys: ["Info/Apartment.md"],
+      noteCitations: new Map([[0, { path: "Info/Apartment.md" }]]),
+      notePaths: ["Info/Apartment.md"],
+    }),
+  };
+  const readMem: ToolSpec = {
+    name: "recall", label: "Recall", description: "Recall", scheduledConnector: "memory", parameters: {},
+    running: () => "Checking", readsPrivateData: true, readsUntrustedExternal: false,
+    run: () => ({ text: "Existing fact", summary: "Read", citationKeys: ["mem_1"] }),
+  };
+
+  const session = new RunSession(uid, chat, model, [readNote, readMem, todayReportTool(uid)], { unattended: true });
+  const noteOut = await session.callTool("rn", "notes_read", {});
+  const memOut = await session.callTool("rm", "recall", {});
+  const noteToken = /\[source: (s_[0-9a-f]+)\]/.exec(noteOut.text)?.[1];
+  const memToken = /\[source: (s_[0-9a-f]+)\]/.exec(memOut.text)?.[1];
+  assert.ok(noteToken && memToken);
+  assert.match(noteOut.text, /Info\/Apartment\.md/);
+
+  // Non-note sourceId in memorySuggestions must be rejected.
+  const bad = await session.callTool("bad_sug", "today_report", {
+    items: [],
+    progress: "Checked note",
+    nextStep: "Email landlord",
+    sourceIds: [noteToken],
+    memorySuggestions: [{ text: "Prefers email for lease questions.", kind: "preference", sourceId: memToken }],
+    completedSteps: 0,
+    outcome: "waiting",
+  });
+  assert.equal(bad.isError, true);
+
+  // Note-backed suggestion + nextStep + sourceIds succeed.
+  const ok = await session.callTool("ok_sug", "today_report", {
+    items: [],
+    progress: "Checked Info/Apartment.md and found lease renewal terms.",
+    nextStep: "Confirm renewal timeline with landlord",
+    sourceIds: [noteToken],
+    memorySuggestions: [{ text: "Prefers email for lease questions.", kind: "preference", sourceId: noteToken }],
+    completedSteps: 1,
+    outcome: "review",
+  });
+  assert.equal(ok.isError, false, ok.text);
+
+  const report = takeTodayReport(chat.id)!;
+  assert.equal(report.nextStep, "Confirm renewal timeline with landlord");
+  assert.equal(report.sources.find(s => s.note)?.note?.path, "Info/Apartment.md");
+  assert.deepEqual(report.resolvedSuggestions, [{
+    text: "Prefers email for lease questions.",
+    kind: "preference",
+    notePath: "Info/Apartment.md",
+  }]);
+  session.stop();
 });

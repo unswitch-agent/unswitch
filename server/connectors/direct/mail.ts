@@ -1,7 +1,7 @@
 import { translator } from "../../../shared/messages.ts";
 import { directAttachmentReader } from "./read-attachments.ts";
 import type { submitMail } from "../../broker/direct-accounts.ts";
-import type { downloadMailPart } from "../../broker/direct-mail-transport.ts";
+import type { ReadMailBatchEntry, ReadMailBodyResult, downloadMailPart } from "../../broker/direct-mail-transport.ts";
 import { formatRecipients } from "../../../shared/mail-address.ts";
 export { parseSafeRecipients } from "../../../shared/mail-address.ts";
 import { type MailPlacement, type searchMessages } from "./imap-operations.ts";
@@ -9,7 +9,9 @@ import { mailContent, messageIdentity, placementQuery, sendFileIds, submissionCo
 import {
   type DirectMailAppId,
   MAIL_PROFILES,
+  MAX_MAIL_READ_BATCH,
   normalizeImapError,
+  parseReadUids,
 } from "./mail-rules.ts";
 export {
   type DirectMailAppId,
@@ -231,7 +233,7 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
       label: `Search ${profile.name}`,
       app,
       live: true,
-      description: `Search or list messages in ${profile.name}. Leave filters empty to list recent messages from INBOX. Returns message UIDs you can pass to ${p}_read.`,
+      description: `Search or list messages in ${profile.name}. Leave filters empty to list recent messages from INBOX. Returns message UIDs you can pass to ${p}_read (pass uids: [...] to read up to ${MAX_MAIL_READ_BATCH} messages in one call when summarizing or triaging).`,
       parameters: obj({
         folder: opt(str({ description: "Mailbox path (default: INBOX)." })),
         query: opt(str({ description: "Text to search for in subject or body." })),
@@ -295,14 +297,17 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
       label: `Read ${profile.name} message`,
       app,
       live: true,
-      description: `Read the full content, headers, and attachment list of one ${profile.name} message by UID.`,
+      description: `Read the full content, headers, and attachment list of one ${profile.name} message by uid, or up to ${MAX_MAIL_READ_BATCH} messages from the same folder in one call by uids. Prefer uids when summarizing or triaging multiple messages.`,
       parameters: obj({
-        uid: int({ description: "Message UID returned by search." }),
+        uid: opt(int({ description: "Message UID returned by search." })),
+        uids: opt(arr(int({ description: `Up to ${MAX_MAIL_READ_BATCH} message UIDs from the same folder to read in one batch.` }))),
         uid_validity: str({ description: "Mailbox generation returned with the search result." }),
         folder: opt(str({ description: "Mailbox path (default: INBOX)." })),
         account: accountParam,
       }),
-      running: () => `Reading message in ${profile.name}`,
+      running: (a) => Array.isArray(a.uids) && a.uids.length > 1
+        ? `Reading ${a.uids.length} messages in ${profile.name}`
+        : `Reading message in ${profile.name}`,
       sources: (args) => directSources(app, args.account, "single"),
       accountReads: (args) => directAccountReads(app, "Read message", args, "single"),
       review: (args, ctx) => {
@@ -320,25 +325,13 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
       },
       run: async (args, ctx) => {
         const acct = resolveDirectAccounts(app, profile.name, args.account, { requireSingle: true })[0];
-        const uid = Number(args.uid);
-        if (!Number.isInteger(uid) || uid <= 0) throw new Error("Provide a valid positive message UID.");
+        const uids = parseReadUids(args);
         const folder = typeof args.folder === "string" && args.folder.trim() ? args.folder.trim() : "INBOX";
 
-        const formatReadMessage = (parsed: {
-          from: string;
-          to: string;
-          cc: string;
-          subject: string;
-          date: string;
-          messageId: string;
-          text: string;
-          html: string;
-          uidValidity?: string;
-          attachments: { part?: string; filename?: string; contentType?: string; size?: number }[];
-        }) => {
+        const formatReadMessage = (uid: number, parsed: ReadMailBodyResult, bodyCap: number, truncNote: string) => {
           reader.observe(ctx, acct, folder, uid, parsed);
           const bodyRaw = emailBody(parsed.text, parsed.html, mailLinkWriter(ctx)) || "(empty message body)";
-          const cappedBody = bodyRaw.length > 60_000 ? `${bodyRaw.slice(0, 60_000)}\n\n[Message truncated at 60,000 characters.]` : bodyRaw;
+          const cappedBody = bodyRaw.length > bodyCap ? `${bodyRaw.slice(0, bodyCap)}\n\n${truncNote}` : bodyRaw;
           const attachments = parsed.attachments.map((a) => `${a.filename || "unnamed"} (part ${a.part}, ${a.contentType}, ${a.size} bytes)`);
           return [
             `Account: ${secretDisplayLabel(acct)}`,
@@ -355,13 +348,35 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
           ].join("\n");
         };
 
-        const parsed = await brokerMailOp<Parameters<typeof formatReadMessage>[0]>(
-          app, acct, "read", { folder, uid, uid_validity: args.uid_validity });
-        const text = formatReadMessage(parsed);
+        if (uids.length === 1) {
+          const uid = uids[0]!;
+          const parsed = await brokerMailOp<ReadMailBodyResult>(app, acct, "read", { folder, uid, uid_validity: args.uid_validity });
+          const text = formatReadMessage(uid, parsed, 60_000, "[Message truncated at 60,000 characters.]");
+          touchDirectUsed(ctx.userId, app);
+          return { text: wrapUntrusted("mail", text, profile.name), summary: `Read message in ${profile.name}`,
+            citationKeys: parsed.uidValidity ? [JSON.stringify([folder, parsed.uidValidity, uid])] : [] };
+        }
 
+        const batch = await brokerMailOp<ReadMailBatchEntry[]>(app, acct, "readBatch", { folder, uids, uid_validity: args.uid_validity });
+        const citationKeys: string[] = [];
+        let okCount = 0;
+        const sections = batch.map((entry) => {
+          if (!entry.ok) return `Folder: ${folder} | UID: ${entry.uid}\n[Could not read message: ${entry.error}]`;
+          okCount++;
+          if (entry.message.uidValidity) citationKeys.push(JSON.stringify([folder, entry.message.uidValidity, entry.uid]));
+          return formatReadMessage(
+            entry.uid,
+            entry.message,
+            4_000,
+            `[Message truncated at 4,000 characters in batch read. Call ${p}_read with uid=${entry.uid} for the full message.]`,
+          );
+        });
         touchDirectUsed(ctx.userId, app);
-        return { text: wrapUntrusted("mail", text, profile.name), summary: `Read message in ${profile.name}`,
-          citationKeys: parsed.uidValidity ? [JSON.stringify([folder, parsed.uidValidity, uid])] : [] };
+        return {
+          text: wrapUntrusted("mail", sections.join("\n\n---\n\n"), profile.name),
+          summary: `Read ${okCount} ${okCount === 1 ? "message" : "messages"} in ${profile.name}`,
+          citationKeys,
+        };
       },
     },
     reader.tool,

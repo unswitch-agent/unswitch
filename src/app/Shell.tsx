@@ -33,9 +33,13 @@ import {
   X,
 } from "lucide-react";
 import { Dialog, Popover } from "radix-ui";
-import { type DragEvent, useEffect, useState } from "react";
+import { type DragEvent, lazy, Suspense, useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { SidebarConversations } from "./SidebarConversations";
+
+const NoteSideDrawer = lazy(() =>
+  import("@/features/notes/NoteSideDrawer").then((m) => ({ default: m.NoteSideDrawer })),
+);
 
 const CHAT_DRAG_MIME = "application/x-unswitch-chat";
 
@@ -647,6 +651,7 @@ export function Shell() {
   const collapsed = useApp((s) => s.navCollapsed);
   const voiceOpen = useApp((s) => s.voiceFor !== null);
   const artifactId = useApp((s) => s.artifactId);
+  const noteDrawerPath = useApp((s) => s.noteDrawerPath);
   const plugins = useApp((s) => s.plugins);
   const enabledPluginIds = new Set(plugins.filter((p) => p.state === "ready").map((p) => p.id));
   const location = useLocation();
@@ -711,6 +716,13 @@ export function Shell() {
               <ErrorBoundary compact resetKey={artifactId ?? "none"}>
                 <ArtifactPanel />
               </ErrorBoundary>
+              {noteDrawerPath && (
+                <ErrorBoundary compact resetKey={noteDrawerPath}>
+                  <Suspense fallback={null}>
+                    <NoteSideDrawer />
+                  </Suspense>
+                </ErrorBoundary>
+              )}
               <ErrorBoundary compact resetKey="plugin-side-panels">
                 <PluginSidePanels enabledPluginIds={enabledPluginIds} />
               </ErrorBoundary>

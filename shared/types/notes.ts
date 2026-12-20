@@ -18,6 +18,7 @@ export interface NoteTreeNode {
   name: string;
   kind: NoteNodeKind;
   updatedAt?: number;
+  size?: number;
   children?: NoteTreeNode[];
 }
 

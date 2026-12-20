@@ -214,6 +214,16 @@ export interface TextPart {
   text: string;
 }
 
+export interface ThinkingPart {
+  type: "thinking";
+  id: string;
+  text: string;
+  title?: string;
+  createdAt?: number;
+  durationMs?: number;
+  status?: "streaming" | "done";
+}
+
 export type ModelContextPermission = ModelDisclosureRules;
 
 export type ActivityStatus = "running" | "waiting" | "done" | "error" | "blocked";
@@ -226,6 +236,9 @@ export interface ActivityPart {
   label: string;
   status: ActivityStatus;
   summary?: string;
+  startedAt?: number;
+  completedAt?: number;
+  notePaths?: string[];
   trace?: { args: unknown; result?: string; sharedWithModel?: boolean; durationMs?: number };
 }
 
@@ -325,6 +338,7 @@ export interface MemoryPart {
   kind?: MemoryKind;
   always?: boolean;
   fromExternalContext?: boolean;
+  sourceNotePath?: string;
   status: "saved" | "updated" | "removed" | "suggested" | "dismissed";
 }
 
@@ -347,7 +361,7 @@ export interface LiveReviewPart {
   status: ApprovalPart["status"] | ConnectPart["status"];
 }
 
-export type Part = TextPart | ActivityPart | ApprovalPart | ConnectPart | LiveReviewPart | ArtifactPart | MemoryPart | LinkPart;
+export type Part = TextPart | ThinkingPart | ActivityPart | ApprovalPart | ConnectPart | LiveReviewPart | ArtifactPart | MemoryPart | LinkPart;
 
 export type MessageStatus = "streaming" | "done" | "stopped" | "error";
 

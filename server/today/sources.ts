@@ -1,6 +1,7 @@
 // Only a successful read in the current run can issue a source token. A token never grants access.
 import { createHash } from "node:crypto";
 import { translator } from "../../shared/messages.ts";
+import { validNotePath } from "../../shared/today-source.ts";
 import type { Chat, TodayReport, TodayScope, TodaySource } from "../../shared/types.ts";
 import { sourceForAccount } from "../connectors/access.ts";
 import { plannedCalls } from "../connectors/composio/dispatch.ts";
@@ -8,11 +9,21 @@ import type { ToolContext, ToolOutcome, ToolSpec } from "../core/tools.ts";
 import { wrapUntrusted } from "../security/untrusted-text.ts";
 import { newId, type UserState } from "../store/db.ts";
 
+export interface ResolvedTodayNoteSuggestion {
+  text: string;
+  kind: "preference" | "procedure" | "fact";
+  notePath: string;
+}
+
 interface RunEvidence {
   identity: object;
   issued: Map<string, TodaySource>;
   covered: Set<string>;
-  report?: TodayReport & { sources: TodaySource[]; covered: string[] };
+  report?: TodayReport & {
+    sources: TodaySource[];
+    covered: string[];
+    resolvedSuggestions?: ResolvedTodayNoteSuggestion[];
+  };
 }
 
 const runs = new Map<string, RunEvidence>();
@@ -47,9 +58,9 @@ export function recordTodaySource(session: { state: UserState; chat: Chat; ctx: 
     (a.composioId && origin === sourceForAccount(conn.app, a.composioId)));
   const account = accounts?.length === 1 ? accounts[0] : undefined;
   // A confirmed empty result counts. A provider preview, missing proof, or invalid local search does not.
-  if (!result.citationKeys && ["COMPOSIO_MULTI_EXECUTE_TOOL", "recall", "search_chats"].includes(spec.name)) return;
+  if (!result.citationKeys && ["COMPOSIO_MULTI_EXECUTE_TOOL", "recall", "search_chats", "search_saved_files"].includes(spec.name)) return;
   const inspected = conn && account ? sourceForAccount(conn.app, account.id) :
-    spec.name === "recall" ? "memory" : spec.name === "search_chats" ? "project" :
+    spec.name === "recall" ? "memory" : spec.name === "search_chats" || spec.name === "search_saved_files" ? "project" :
       spec.app === "notes" ? "notes" : undefined;
   if (!inspected) return;
   const run = forRun(ctx);
@@ -80,12 +91,15 @@ export function recordTodaySource(session: { state: UserState; chat: Chat; ctx: 
     const message = conn?.app === "gmail" && spec.name === "COMPOSIO_MULTI_EXECUTE_TOOL" ? result.gmailCitations?.get(index) : undefined;
     const gmail = account && message && key === JSON.stringify(["message", null, message.messageId])
       ? { ...message, accountId: account.id } : undefined;
-    run.issued.set(token, { id, label, chatId: chat.id, ...(gmail && { gmail }) });
+    const citedNote = inspected === "notes" ? result.noteCitations?.get(index) : undefined;
+    const note = citedNote && validNotePath(citedNote.path) && key === citedNote.path ? { path: citedNote.path } : undefined;
+    run.issued.set(token, { id, label, chatId: chat.id, ...(gmail && { gmail }), ...(note && { note }) });
     const number = result.citationKeys.length === 1 ? "" : `${index + 1}. `;
-    // The subject is external text. A forged source tag in it must never look like an issued token.
+    // The subject or note path is external text. A forged source tag in it must never look like an issued token.
     const subject = gmail?.subject && JSON.stringify(gmail.subject).replaceAll("[", "\\u005b").replaceAll("]", "\\u005d");
+    const noteTag = note?.path && JSON.stringify(note.path).replaceAll("[", "\\u005b").replaceAll("]", "\\u005d");
     if (subject) withSubjects = true;
-    lines.push(`${number}[source: ${token}]${subject ? ` ${subject}` : ""}`);
+    lines.push(`${number}[source: ${token}]${subject ? ` ${subject}` : noteTag ? ` ${noteTag}` : ""}`);
   }
   const text = lines.join("\n");
   return withSubjects ? wrapUntrusted("gmail-subjects", text, "Gmail") : text || undefined;
@@ -106,7 +120,37 @@ export function stageTodayReport(ctx: ToolContext, report: TodayReport): boolean
     }
     item.sourceIds = [...ids];
   }
-  run.report = { ...report, sources: [...sources.values()], covered: [...run.covered] };
+  let resolvedGoalSourceIds: string[] | undefined;
+  if (report.sourceIds?.length) {
+    const ids = new Set<string>();
+    for (const token of report.sourceIds) {
+      const source = run.issued.get(token);
+      if (!source) return false;
+      ids.add(source.id);
+      sources.set(source.id, source);
+    }
+    resolvedGoalSourceIds = [...ids];
+  }
+  let resolvedSuggestions: ResolvedTodayNoteSuggestion[] | undefined;
+  if (report.memorySuggestions?.length) {
+    resolvedSuggestions = [];
+    for (const sug of report.memorySuggestions.slice(0, 3)) {
+      const source = run.issued.get(sug.sourceId);
+      if (!source?.note || !validNotePath(source.note.path)) return false;
+      resolvedSuggestions.push({
+        text: sug.text,
+        kind: sug.kind ?? "preference",
+        notePath: source.note.path,
+      });
+    }
+  }
+  run.report = {
+    ...report,
+    ...(resolvedGoalSourceIds ? { sourceIds: resolvedGoalSourceIds } : {}),
+    ...(resolvedSuggestions?.length ? { resolvedSuggestions } : {}),
+    sources: [...sources.values()],
+    covered: [...run.covered],
+  };
   return true;
 }
 

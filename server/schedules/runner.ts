@@ -295,8 +295,8 @@ onChatRetry(({ userId, chatId }) => {
 });
 
 let timer: NodeJS.Timeout | null = null;
-let checkToday: ((uid: string) => void) | undefined;
-export function onSchedulerTick(listener: (uid: string) => void) { checkToday = listener; }
+const tickListeners: ((uid: string) => void)[] = [];
+export function onSchedulerTick(listener: (uid: string) => void) { tickListeners.push(listener); }
 
 /** Starts the background local scheduler tick loop (idempotent). */
 export function startScheduler(userId: string): void {
@@ -317,7 +317,7 @@ export function startScheduler(userId: string): void {
 
   timer = setInterval(() => {
     tickSchedules(userId);
-    checkToday?.(userId);
+    for (const listener of tickListeners) listener(userId);
   }, TICK_MS);
   timer.unref();
 }

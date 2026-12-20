@@ -7,6 +7,7 @@ import { envName } from "../../shared/brand.ts";
 import type { MemorySearchStage, MemorySearchStatus } from "../../shared/types.ts";
 import { DATA_DIR, emit, isResetting, save, user } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
+import { clearAllVectorCaches, deleteVectorCacheScope, loadVectorCache, saveVectorCache } from "../store/sealed-vector-cache.ts";
 import { plainWorkerError, WorkerHost } from "../workers/host.ts";
 import {
   EMBEDDING_DOWNLOAD_MB,
@@ -40,6 +41,121 @@ let failedAt = 0;
 let preparing: Promise<void> | null = null;
 const watching = new Set<string>();
 const indexed = new Map<string, number>();
+const notesIndexed = new Map<string, number>();
+const filesIndexed = new Map<string, number>();
+
+interface CachedVectorShard {
+  dims: number;
+  vectors: Map<string, Buffer>;
+}
+
+const vectorCache = new Map<string, CachedVectorShard>();
+
+const textHash = (text: string) => createHash("sha256").update(text).digest("hex");
+
+function getVectorShard(scopeKey: string): CachedVectorShard {
+  let shard = vectorCache.get(scopeKey);
+  if (!shard) {
+    const loaded = loadVectorCache(DATA_DIR, scopeKey, CONFIG_KEY);
+    const first = loaded.values().next().value;
+    const dims = first && first.byteLength % 4 === 0 ? first.byteLength / 4 : 0;
+    shard = { dims, vectors: loaded };
+    vectorCache.set(scopeKey, shard);
+  }
+  return shard;
+}
+
+interface WorkerSyncPayloadItem {
+  id: string;
+  hash: string;
+  text?: string;
+  vec?: string;
+}
+
+interface WorkerSyncResult {
+  total: number;
+  dims?: number;
+  computed?: Array<{ hash: string; vec: string }>;
+}
+
+function buildSyncPayload(scopeKey: string, items: readonly { id: string; text: string }[]): {
+  payload: WorkerSyncPayloadItem[];
+  activeHashes: Set<string>;
+} {
+  const shard = getVectorShard(scopeKey);
+  const activeHashes = new Set<string>();
+  const payload: WorkerSyncPayloadItem[] = items.map((item) => {
+    const hash = textHash(item.text);
+    activeHashes.add(hash);
+    const cached = shard.vectors.get(hash);
+    if (cached && shard.dims > 0 && cached.byteLength === shard.dims * 4) {
+      return { id: item.id, hash, vec: cached.toString("base64") };
+    }
+    return { id: item.id, hash, text: item.text };
+  });
+  return { payload, activeHashes };
+}
+
+function commitSyncResult(scopeKey: string, result: WorkerSyncResult, activeHashes: ReadonlySet<string>, prune: boolean): void {
+  const shard = getVectorShard(scopeKey);
+  let dirty = false;
+  if (typeof result.dims === "number" && Number.isInteger(result.dims) && result.dims > 0) {
+    if (shard.dims !== 0 && shard.dims !== result.dims) {
+      shard.vectors.clear();
+      dirty = true;
+    }
+    shard.dims = result.dims;
+  }
+  const expectedBytes = shard.dims > 0 ? shard.dims * 4 : 0;
+  for (const row of result.computed ?? []) {
+    if (!row || typeof row.hash !== "string" || typeof row.vec !== "string") continue;
+    const buf = Buffer.from(row.vec, "base64");
+    if (expectedBytes > 0 && buf.byteLength !== expectedBytes) continue;
+    shard.vectors.set(row.hash, buf);
+    dirty = true;
+  }
+  if (prune) {
+    for (const hash of shard.vectors.keys()) {
+      if (!activeHashes.has(hash)) {
+        shard.vectors.delete(hash);
+        dirty = true;
+      }
+    }
+  }
+  if (dirty && shard.dims > 0) {
+    saveVectorCache(DATA_DIR, scopeKey, CONFIG_KEY, shard.dims, shard.vectors);
+  } else if (dirty && shard.vectors.size === 0) {
+    deleteVectorCacheScope(DATA_DIR, scopeKey);
+  }
+}
+
+/** Clears both the in-memory vector shard cache and its encrypted disk file for a shared cache key. */
+export function clearVectorCacheScope(scopeKey: string): void {
+  const key = scopeKey.trim();
+  if (!key) return;
+  vectorCache.delete(key);
+  deleteVectorCacheScope(DATA_DIR, key);
+}
+
+type PostReconcileSyncer = (userId: string) => Promise<number | null | void>;
+type ClearSyncer = (userId: string) => void;
+let notesIndexHooks: { sync: PostReconcileSyncer; clear: ClearSyncer } | null = null;
+let artifactIndexHooks: { sync: PostReconcileSyncer; clear: ClearSyncer } | null = null;
+
+/** Registers optional Markdown Notes workspace embedding sync hooks without creating a circular import. */
+export function registerNotesIndexHooks(hooks: { sync: PostReconcileSyncer; clear: ClearSyncer }): void {
+  notesIndexHooks = hooks;
+}
+
+/** Registers optional saved-files/artifacts embedding sync hooks without creating a circular import. */
+export function registerArtifactIndexHooks(hooks: { sync: PostReconcileSyncer; clear: ClearSyncer }): void {
+  artifactIndexHooks = hooks;
+}
+
+/** True when the offline embedding model weights are already present on disk. */
+export function isEmbeddingModelOnDisk(): boolean {
+  return host.onDisk();
+}
 
 const host = new WorkerHost({
   tag: "memory",
@@ -54,6 +170,8 @@ const host = new WorkerHost({
   idleMs: IDLE_MS,
   onStopped: () => {
     indexed.clear();
+    notesIndexed.clear();
+    filesIndexed.clear();
     syncedCatalogDigests.clear();
     if (stage === "ready") stage = "stopped";
   },
@@ -76,6 +194,8 @@ export function memorySearchStatus(userId: string): MemorySearchStatus {
     downloadMb: DOWNLOAD_MB,
     downloaded,
     indexed: enabled ? (indexed.get(userId) ?? null) : null,
+    notesIndexed: enabled ? (notesIndexed.get(userId) ?? null) : null,
+    filesIndexed: enabled ? (filesIndexed.get(userId) ?? null) : null,
     error: shown === "error" ? failure : undefined,
   };
 }
@@ -99,6 +219,8 @@ function prepare(mayDownload: boolean): Promise<void> {
   for (const id of watching) announce(id);
 
   indexed.clear();
+  notesIndexed.clear();
+  filesIndexed.clear();
   syncedCatalogDigests.clear();
   let lastTold = 0;
   preparing = host
@@ -159,10 +281,31 @@ function reconcile(userId: string, mayDownload = false): Promise<void> {
     const notes = user(userId).memories
       .filter((m) => !m.outdated && !(typeof m.expiresAt === "number" && !m.pinned && m.expiresAt <= now) && m.text.trim())
       .map((m) => ({ id: m.id, text: m.text }));
-    const result = await host.call<{ total: number }>("sync", { userId, notes }, 120_000);
+    const cacheKey = `notes:${userId}`;
+    const { payload, activeHashes } = buildSyncPayload(cacheKey, notes);
+    const result = await host.call<WorkerSyncResult>("sync", { userId, notes: payload }, 120_000);
+    commitSyncResult(cacheKey, result, activeHashes, true);
     host.touch();
     if (user(userId).settings.memorySearch) {
       indexed.set(userId, result.total);
+      if (notesIndexHooks) {
+        try {
+          const count = await notesIndexHooks.sync(userId);
+          if (typeof count === "number") notesIndexed.set(userId, count);
+          else notesIndexed.delete(userId);
+        } catch {
+          notesIndexed.delete(userId);
+        }
+      }
+      if (artifactIndexHooks) {
+        try {
+          const count = await artifactIndexHooks.sync(userId);
+          if (typeof count === "number") filesIndexed.set(userId, count);
+          else filesIndexed.delete(userId);
+        } catch {
+          filesIndexed.delete(userId);
+        }
+      }
     }
   });
 }
@@ -192,8 +335,12 @@ function drop(userId: string): Promise<void> {
     timers.delete(userId);
   }
   indexed.delete(userId);
+  notesIndexed.delete(userId);
+  clearVectorCacheScope(`notes:${userId}`);
+  notesIndexHooks?.clear(userId);
   return enqueueUserIndexOp(userId, async () => {
     indexed.delete(userId);
+    notesIndexed.delete(userId);
     if (!host.running) return;
     try {
       await prepare(false);
@@ -213,6 +360,12 @@ export async function dropMemoryIndex(userId: string): Promise<void> {
     timers.delete(userId);
   }
   indexed.delete(userId);
+  notesIndexed.delete(userId);
+  filesIndexed.delete(userId);
+  notesIndexHooks?.clear(userId);
+  artifactIndexHooks?.clear(userId);
+  vectorCache.clear();
+  clearAllVectorCaches(DATA_DIR);
   // Worker termination discards the entire in-memory database. The broker
   // alone verifies and retires any pre-migration index still on disk.
   const inflight = preparing;
@@ -353,8 +506,12 @@ export async function semanticCatalogSearch(options: {
   query: string;
   limit?: number;
   threshold?: number;
+  vectorCacheKey?: string;
+  pruneCache?: boolean;
 }): Promise<Map<string, number> | null> {
   const namespace = options.namespace.trim();
+  const cacheKey = options.vectorCacheKey?.trim() || `catalog:${namespace}`;
+  const pruneCache = options.pruneCache ?? !options.vectorCacheKey;
   const limit = Math.max(1, Math.min(200, Math.round(options.limit ?? 16)));
   const threshold =
     typeof options.threshold === "number" && Number.isFinite(options.threshold)
@@ -388,20 +545,22 @@ export async function semanticCatalogSearch(options: {
   const digest = catalogDigest(options.items);
   const warm = stage === "ready" && host.running;
   const needsSync = !warm || syncedCatalogDigests.get(namespace) !== digest;
-  const budgetMs = needsSync ? 20_000 : warm ? 1_500 : 4_000;
+  const budgetMs = needsSync ? 25_000 : warm ? 1_500 : 4_000;
 
   try {
     const hits = await within(
       prepare(false).then(async () => {
         if (needsSync) {
-          await host.call(
+          const { payload, activeHashes } = buildSyncPayload(cacheKey, options.items);
+          const result = await host.call<WorkerSyncResult>(
             "syncCatalog",
             {
               namespace,
-              items: options.items.map((item) => ({ id: item.id, text: item.text })),
+              items: payload,
             },
-            18_000,
+            22_000,
           );
+          commitSyncResult(cacheKey, result, activeHashes, pruneCache);
           syncedCatalogDigests.set(namespace, digest);
         }
         return host.call<CatalogHit[]>("searchCatalog", { namespace, query, limit, threshold }, 5_000);
@@ -412,5 +571,60 @@ export async function semanticCatalogSearch(options: {
     return new Map(hits.map((hit) => [hit.id, hit.score]));
   } catch {
     return null;
+  }
+}
+
+/**
+ * Pre-syncs a caller-provided catalog namespace into the local embedding worker without starting a download.
+ * Returns the synced item count, or null if the embedding model is absent, busy, or errored.
+ */
+export async function syncCatalogEmbeddings(options: {
+  namespace: string;
+  items: readonly CatalogItem[];
+  vectorCacheKey?: string;
+  pruneCache?: boolean;
+}): Promise<number | null> {
+  const namespace = options.namespace.trim();
+  const cacheKey = options.vectorCacheKey?.trim() || `catalog:${namespace}`;
+  const pruneCache = options.pruneCache ?? !options.vectorCacheKey;
+  if (!namespace) return null;
+  if (!host.onDisk()) return null;
+  if (stage === "error" && Date.now() - failedAt < 60_000) return null;
+
+  const digest = catalogDigest(options.items);
+  const warm = stage === "ready" && host.running;
+  if (warm && syncedCatalogDigests.get(namespace) === digest) return options.items.length;
+
+  try {
+    await prepare(false);
+    const { payload, activeHashes } = buildSyncPayload(cacheKey, options.items);
+    const result = await host.call<WorkerSyncResult>(
+      "syncCatalog",
+      {
+        namespace,
+        items: payload,
+      },
+      90_000,
+    );
+    commitSyncResult(cacheKey, result, activeHashes, pruneCache);
+    syncedCatalogDigests.set(namespace, digest);
+    host.touch();
+    return options.items.length;
+  } catch {
+    return null;
+  }
+}
+
+/** Clears one catalog namespace from the running embedding worker and forgets its synced digest. */
+export async function clearCatalogNamespace(namespace: string): Promise<void> {
+  const ns = namespace.trim();
+  if (!ns) return;
+  syncedCatalogDigests.delete(ns);
+  clearVectorCacheScope(`catalog:${ns}`);
+  if (!host.running) return;
+  try {
+    await host.call("clearCatalog", { namespace: ns }, 10_000);
+  } catch {
+    // Ignore transient clear failures; worker stop discards RAM-only vectors anyway.
   }
 }

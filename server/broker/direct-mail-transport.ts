@@ -255,6 +255,35 @@ export async function readMailBody(client: ImapFlow, uid: number, uidValidity: u
   };
 }
 
+export type ReadMailBodyResult = Awaited<ReturnType<typeof readMailBody>>;
+export type ReadMailBatchEntry =
+  | { uid: number; ok: true; message: ReadMailBodyResult }
+  | { uid: number; ok: false; error: string };
+
+const RECOVERABLE_BATCH_READ_ERRORS = new Set([
+  "Message unavailable.",
+  "Message text exceeds the 2 MiB limit.",
+  "Message has too many MIME parts.",
+]);
+
+/** Fetches multiple bounded inline messages under one mailbox lock, isolating only per-message content errors. */
+export async function readMailBodies(client: ImapFlow, uids: readonly number[], uidValidity: unknown): Promise<ReadMailBatchEntry[]> {
+  assertMailboxGeneration(client, uidValidity);
+  const results: ReadMailBatchEntry[] = [];
+  for (const uid of uids) {
+    try {
+      results.push({ uid, ok: true, message: await readMailBody(client, uid, uidValidity) });
+    } catch (err) {
+      if (err instanceof Error && RECOVERABLE_BATCH_READ_ERRORS.has(err.message)) {
+        results.push({ uid, ok: false, error: err.message });
+      } else {
+        throw err;
+      }
+    }
+  }
+  return results;
+}
+
 /** Builds a standards-compliant RFC 5322 message via Nodemailer's stream transport (no raw header concatenation). */
 export async function buildSafeRfc822(params: {
   from: string;

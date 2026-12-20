@@ -293,6 +293,7 @@ export async function listTreeSandboxed(
           name: entry.name.replace(/\.md$/i, ""),
           kind: "note",
           updatedAt: Math.round(entry.modified),
+          size: entry.size,
         });
       }
     }

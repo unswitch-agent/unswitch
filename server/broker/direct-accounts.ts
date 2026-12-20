@@ -22,6 +22,7 @@ import { assertCalDavBase, verifyGoogleCalendar, discoverCalDavService, fetchCal
 import {
   buildSafeRfc822,
   downloadMailPart,
+  readMailBodies,
   readMailBody,
   buildSmtpTransportOptions,
   type DirectMailAppId,
@@ -31,6 +32,7 @@ import {
   validateMailHeaderValue,
   validateMessageId,
 } from "./direct-mail-transport.ts";
+import { parseReadUids } from "../connectors/direct/mail-rules.ts";
 import type { DirectAccountSecret } from "../connectors/direct/store.ts";
 import { EncryptedVaultStore } from "../store/credentials.ts";
 import { MAX_STANDARD_BODY_BYTES } from "../security/http-gateway.ts";
@@ -453,12 +455,16 @@ export class DirectAccounts {
         if (!await client.append(placement.folder, raw, ["\\Draft", "\\Seen"])) throw new Error("Saving the draft was not confirmed. Check the folder before retrying.");
         return { folder: placement.folder };
       }
-      if (op === "read" || op === "attachment") {
+      if (op === "read" || op === "readBatch" || op === "attachment") {
         const folder = typeof args.folder === "string" && args.folder.trim() ? args.folder.trim() : "INBOX";
-        const uid = Number(args.uid);
         const lock = await client.getMailboxLock(folder, { readOnly: true });
         try {
           await authorizeProviderSend();
+          if (op === "readBatch") {
+            const uids = parseReadUids({ uids: args.uids });
+            return await readMailBodies(client, uids, args.uid_validity);
+          }
+          const uid = Number(args.uid);
           if (op === "attachment") return await downloadMailPart(client, uid, String(args.part), String(args.uid_validity));
           return await readMailBody(client, uid, args.uid_validity);
         } finally {

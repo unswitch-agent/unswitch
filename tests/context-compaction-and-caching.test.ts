@@ -21,9 +21,11 @@ import {
   evictStaleToolImages,
   findSafeCompactionCutIndex,
   maskOldToolResults,
+  rollingToolCharBudget,
 } from "../server/engine/compaction.ts";
 import {
   ARCHIVE_THRESHOLD_CHARS,
+  archiveThresholdForContext,
   archiveToolOutput,
   clearContextArchive,
   deleteArchivedChat,
@@ -175,7 +177,7 @@ describe("Context compaction, prompt caching, and tool archival", () => {
     state.chats.push(chat);
     const messages = Array.from({length: 6}, (_, i) => [
       makeAssistantToolCall(String(i), String(i), "notes_read"),
-      makeToolResult(String(i), "notes_read", "x".repeat(6000)),
+      makeToolResult(String(i), "notes_read", "x".repeat(20_000)),
     ]).flat();
     const params = { state, chat, userId: LOCAL_USER, activeModel: chat.model!, model: makeModel({ contextWindow: 128000 }),
       messages, tools: [], systemPrompt: "", resolveSource: () => "notes" };
@@ -1054,5 +1056,193 @@ describe("Context compaction, prompt caching, and tool archival", () => {
     const hits = searchArchivedOutputs({ chatId: chat.id, query: "CRITICAL_MIDDLE_TOKEN_5512" });
     assert.ok(hits.matches.length >= 1);
     assert.equal(hits.matches[0].source, "gmail");
+  });
+
+  it("scales rolling tool retention and archive thresholds and exempts search_tool_output from rolling masking", () => {
+    resetUser(LOCAL_USER);
+    clearContextArchive();
+
+    assert.equal(archiveThresholdForContext(32_000), 6_000);
+    assert.equal(archiveThresholdForContext(128_000), 20_480);
+    assert.equal(archiveThresholdForContext(200_000), 32_000);
+    assert.equal(archiveThresholdForContext(1_000_000), 32_000);
+
+    assert.equal(rollingToolCharBudget(32_000), 12_000);
+    assert.equal(rollingToolCharBudget(128_000), 76_800);
+    assert.equal(rollingToolCharBudget(200_000), 120_000);
+    assert.equal(rollingToolCharBudget(1_000_000), 160_000);
+
+    const chat = makeChat("rolling-exempt-chat");
+    user(LOCAL_USER).chats.push(chat);
+
+    const seq: Message[] = [
+      { role: "user", content: "Summarize unread messages", timestamp: 1 },
+      makeAssistantToolCall("s1", "tc_s1", "imap_mail_search"),
+      makeToolResult("tc_s1", "imap_mail_search", "M".repeat(20_000)),
+      makeAssistantToolCall("s2", "tc_s2", "search_tool_output"),
+      makeToolResult("tc_s2", "search_tool_output", "chunk data ".repeat(1_000)),
+      makeAssistantToolCall("s3", "tc_s3", "imap_mail_read"),
+      makeToolResult("tc_s3", "imap_mail_read", "B".repeat(45_000)),
+      makeAssistantToolCall("s4", "tc_s4", "imap_mail_read"),
+      makeToolResult("tc_s4", "imap_mail_read", "C".repeat(45_000)),
+      makeAssistantToolCall("s5", "tc_s5", "imap_mail_read"),
+      makeToolResult("tc_s5", "imap_mail_read", "D".repeat(45_000)),
+      makeAssistantToolCall("s6", "tc_s6", "imap_mail_read"),
+      makeToolResult("tc_s6", "imap_mail_read", "E".repeat(45_000)),
+    ];
+
+    // On a 1M-context model, search_tool_output stays unmasked even when earlier large reads are archived.
+    const largeMasked = maskOldToolResults(chat.id, seq, 1_000_000, undefined, undefined, true);
+    assert.ok(largeMasked.maskedCount >= 1);
+    const searchResAfter = largeMasked.messages[4] as { content: Array<{ text: string }> };
+    assert.equal(searchResAfter.content[0].text.includes("chunk data"), true);
+
+    // The earlier large search output is masked, keeping context bounded.
+    const origSearchAfter = largeMasked.messages[2] as { content: Array<{ text: string }> };
+    assert.match(origSearchAfter.content[0].text, /archived as ctx_/);
+    clearContextArchive();
+  });
+
+  it("injects soft step-budget wrap-up notices before enforcing maxGenerateSteps", async (t) => {
+    for (const answerOnStep6 of [true, false]) {
+      resetUser(LOCAL_USER);
+      clearContextArchive();
+      const state = user(LOCAL_USER);
+      state.settings.modelDisclosure = { tools: "allow", sensitive: "trust" };
+      const gmailConn = state.connections.find((conn) => conn.app === "gmail");
+      if (gmailConn) {
+        gmailConn.state = "ready";
+        gmailConn.readPolicy = "allow";
+        gmailConn.disclosurePolicy = "trust";
+      }
+      const chat = makeChat(`step-budget-${answerOnStep6 ? "wrap" : "limit"}`);
+      state.chats.push(chat);
+
+      const fake = createFakeGuestHandle();
+      const prevBroker = _setBrokerClientForTest({
+        call: async (method: string) => (method === "llm.checkAuth" ? { ready: true, auth: "key" } : {}),
+        spawnSandboxed: async () => fake,
+      } as unknown as BrokerClientType);
+
+      try {
+        const specs = [
+          {
+            name: "stub_read",
+            app: "gmail" as const,
+            label: "Stub read",
+            description: "Stub read",
+            readsPrivateData: true,
+            readsUntrustedExternal: true,
+            parameters: {},
+            running: () => "Reading",
+            run: () => ({ text: "item data", summary: "Read" }),
+          },
+        ];
+        const session = new RunSession(
+          LOCAL_USER,
+          chat,
+          { provider: "anthropic", id: "claude-sonnet-5-5", name: "Claude Sonnet" },
+          specs,
+          { requestText: "Summarize" },
+        );
+        session.begin();
+
+        let step = 0;
+        let lastToolId = "";
+        let expectingToolReply = false;
+        const noticesSeen: Array<{ step: number; text: string }> = [];
+
+        fake.on("hostLine", (line: string) => {
+          if (!line.startsWith("P{")) return;
+          const frame = JSON.parse(line.slice(1)) as {
+            op: string;
+            value?: { stopReason?: string; content?: Array<{ type: string; id?: string }> };
+          };
+          if (frame.op === "start") {
+            fake.sendFrame("P", { op: "user" });
+            fake.sendFrame("P", { op: "generate" });
+          } else if (frame.op === "reply") {
+            if (expectingToolReply) {
+              expectingToolReply = false;
+              fake.sendFrame("P", { op: "toolEnd", id: lastToolId });
+              fake.sendFrame("P", { op: "generate" });
+              return;
+            }
+            const toolCall = frame.value?.content?.find((b) => b.type === "toolCall");
+            if (toolCall?.id && frame.value?.stopReason === "toolUse") {
+              lastToolId = toolCall.id;
+              expectingToolReply = true;
+              fake.sendFrame("P", { op: "tool", id: toolCall.id });
+            } else {
+              fake.sendFrame("P", { op: "done" });
+            }
+          }
+        });
+        fake.sendRaw("UNSWITCH-GUEST/1");
+
+        const model = makeModel();
+        const deps: PiRunnerDeps = {
+          identity: APP_IDENTITY,
+          maxGenerateSteps: 6,
+          resolveModel: () => model,
+          checkAuth: async () => true,
+          isOAuth: async () => false,
+          streamFn: (_m, context) => {
+            step++;
+            const lastTool = [...context.messages].reverse().find((m) => m.role === "toolResult");
+            if (lastTool && lastTool.role === "toolResult") {
+              const text = lastTool.content.filter((c): c is { type: "text"; text: string } => c.type === "text").map((c) => c.text).join("\n");
+              if (text.includes("notice:")) noticesSeen.push({ step, text });
+            }
+            const stream = createAssistantMessageEventStream();
+            const shouldStop = answerOnStep6 && step === 6;
+            const msg: AssistantMessage = shouldStop
+              ? {
+                  role: "assistant",
+                  content: [{ type: "text", text: "Wrapped up cleanly." }],
+                  api: model.api,
+                  provider: model.provider,
+                  model: model.id,
+                  usage: { input: 50, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 60, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+                  stopReason: "stop",
+                  timestamp: Date.now(),
+                }
+              : {
+                  role: "assistant",
+                  content: [{ type: "toolCall", id: `tc_${step}`, name: "stub_read", arguments: {} }],
+                  api: model.api,
+                  provider: model.provider,
+                  model: model.id,
+                  usage: { input: 50, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 60, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+                  stopReason: "toolUse",
+                  timestamp: Date.now(),
+                };
+            stream.end(msg);
+            return stream;
+          },
+        };
+
+        const turnRes = await runPiTurn(deps, "anthropic", model.id, {
+          session,
+          setSteer: () => {},
+          refreshTools: async () => {},
+        }, { type: "prompt", content: "Summarize", request: "Summarize" });
+        session.finish(turnRes.failure ? "error" : "done");
+
+        const noticeAt5 = noticesSeen.find((n) => n.step === 5);
+        const noticeAt6 = noticesSeen.find((n) => n.step === 6);
+        assert.match(noticeAt5?.text ?? "", /Step budget notice: 2 model steps remain/);
+        assert.match(noticeAt6?.text ?? "", /Final step notice: This is your last model step/);
+        if (answerOnStep6) {
+          assert.equal(turnRes.failure, null);
+        } else {
+          assert.match(turnRes.failure ?? "", /maximum number of model steps/);
+        }
+      } finally {
+        _setBrokerClientForTest(prevBroker);
+        clearContextArchive();
+      }
+    }
+    void t;
   });
 });

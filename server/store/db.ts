@@ -282,6 +282,7 @@ function ensureLoaded(): void {
             part.text = "";
             scrubbedOnLoad = true;
           }
+          if (part.type === "thinking" && part.status === "streaming") part.status = "done";
           if (part.type === "activity" && (part.status === "running" || part.status === "waiting")) part.status = "blocked";
           if ((part.type === "approval" || part.type === "connect" || part.type === "live-review") && part.status === "pending") part.status = "expired";
         }

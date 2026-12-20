@@ -31,6 +31,12 @@ import {
 } from "@shared/types";
 import { readString, STORAGE_KEYS } from "./storage";
 
+export interface ActivityFocus {
+  chatId: string;
+  messageId?: string;
+  stepId?: string;
+}
+
 export interface FreshSensitiveState {
   resetWarnings: Bootstrap["resetWarnings"];
   setup: SetupState;
@@ -60,6 +66,9 @@ export interface FreshSensitiveState {
   messages: Record<string, ChatMessage[]>;
   loaded: Record<string, boolean>;
   artifactId: string | null;
+  noteDrawerPath: string | null;
+  activityPanelOpen: boolean;
+  activityFocus: ActivityFocus | null;
   connectApp: AppId | null;
   connectAddAnother: boolean;
   setupOtherApp: { id: string; name?: string; connected?: boolean } | null;
@@ -121,6 +130,9 @@ export function createFreshSensitiveState(): FreshSensitiveState {
     messages: {},
     loaded: {},
     artifactId: null,
+    noteDrawerPath: null,
+    activityPanelOpen: false,
+    activityFocus: null,
     connectApp: null,
     connectAddAnother: false,
     setupOtherApp: null,

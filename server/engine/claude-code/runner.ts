@@ -283,8 +283,18 @@ async function runOnce(
           if (event.type === "stream_event") {
             sawPartials = true;
             const inner = event.event;
-            if (inner?.type === "message_start") session.endText();
-            else if (inner?.type === "content_block_delta" && inner.delta?.type === "text_delta" && typeof inner.delta.text === "string") {
+            if (inner?.type === "message_start") {
+              session.endText();
+              session.endThinking();
+            } else if (inner?.type === "content_block_start" && inner.content_block?.type === "thinking") {
+              session.endText();
+              session.endThinking();
+            } else if (inner?.type === "content_block_delta" && inner.delta?.type === "thinking_delta" && typeof inner.delta.thinking === "string") {
+              session.thinkingDelta(inner.delta.thinking);
+            } else if (inner?.type === "content_block_stop") {
+              session.endThinking();
+            } else if (inner?.type === "content_block_delta" && inner.delta?.type === "text_delta" && typeof inner.delta.text === "string") {
+              session.endThinking();
               session.textDelta(inner.delta.text);
             }
             return;
@@ -294,13 +304,20 @@ async function runOnce(
             const blocks = Array.isArray(event.message?.content) ? event.message.content : [];
             if (!sawPartials) {
               for (const block of blocks) {
-                if (block?.type === "text" && typeof block.text === "string") session.textDelta(block.text);
+                if (block?.type === "thinking" && typeof block.thinking === "string") {
+                  session.thinkingDelta(block.thinking);
+                  session.endThinking();
+                } else if (block?.type === "text" && typeof block.text === "string") {
+                  session.textDelta(block.text);
+                }
               }
+              session.endThinking();
               session.endText();
             }
             return;
           }
           if (event.type === "user") {
+            session.endThinking();
             session.endText();
           }
         }, {
@@ -342,7 +359,7 @@ export async function runClaudeCode(session: RunSession, turn: ClaudeCodeTurn, r
     activeTurn = { ...activeTurn, thinkingEffort: undefined };
     attempt = await runOnce(session, activeTurn, refreshTools);
   }
-  const untouched = !(session.current.parts ?? []).some(part => part.type !== "approval");
+  const untouched = !(session.current.parts ?? []).some(part => part.type !== "approval" && part.type !== "thinking");
   if (attempt.failure && !attempt.signedOut && !session.stopped && untouched && worthRetrying(attempt.failure)) {
     const cancel = new AbortController();
     const pollStop = setInterval(() => {

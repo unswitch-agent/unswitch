@@ -474,7 +474,7 @@ export function retry(userId: string, chatId: string): StartResult {
   const last = list[list.length - 1];
   const lastFailed = Boolean(last?.role === "assistant" && (last.status === "error" || last.status === "stopped"));
   if (lastFailed && last) {
-    const hasContent = (last.parts ?? []).some((p) => p.type !== "text" || p.text.trim());
+    const hasContent = (last.parts ?? []).some((p) => (p.type === "text" || p.type === "thinking") ? p.text.trim() : true);
     if (!hasContent) {
       list.pop();
       save();

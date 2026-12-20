@@ -12,7 +12,7 @@ export interface DirectAuthorization {
  * destructive. The adapter verifies the folder and its disposition again before moving. */
 export function mailEffect(op: unknown, args?: unknown): Exclude<DirectEffect, "invite"> {
   switch (op) {
-    case "listFolders": case "placement": case "search": case "read": case "attachment": return "read";
+    case "listFolders": case "placement": case "search": case "read": case "readBatch": case "attachment": return "read";
     case "send": return "send";
     case "draft": return "write";
     case "update": {

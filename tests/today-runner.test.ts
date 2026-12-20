@@ -673,3 +673,66 @@ test("background check prompts include scoped existing Today items/goals and goa
   assert.ok(checkPrompt, prompts.join("\n---\n"));
   assert.doesNotMatch(checkPrompt, /Secret revoked item|Hidden project goal|Other project item/);
 });
+
+test("goal runs persist nextStep/note sources and queue note memorySuggestions without silently saving memories", { timeout: 10_000 }, async (t) => {
+  const { recordTodaySource } = await import("../server/today/sources.ts");
+  const state = user(uid);
+  const noteTool = {
+    name: "notes_read", label: "Read note", description: "Read note", app: "notes" as const, parameters: {},
+    running: () => "Reading", readsPrivateData: true, readsUntrustedExternal: true,
+    run: () => ({ text: "Lease renews June 1.", summary: "Read" }),
+  };
+
+  fakeModel(async ({ session }) => {
+    assert.ok(session instanceof RunSession);
+    const issued = recordTodaySource(
+      { state, chat: session.chat, ctx: session.ctx },
+      noteTool,
+      { path: "Info/Apartment.md" },
+      {
+        text: "Lease renews June 1.",
+        summary: "Read Info/Apartment.md",
+        citationKeys: ["Info/Apartment.md"],
+        noteCitations: new Map([[0, { path: "Info/Apartment.md" }]]),
+        notePaths: ["Info/Apartment.md"],
+      },
+    );
+    const noteToken = /\[source: (s_[0-9a-f]+)\]/.exec(issued ?? "")?.[1];
+    assert.ok(noteToken, issued);
+    const res = await session.callTool("report", "today_report", {
+      items: [],
+      progress: "Read Info/Apartment.md.\nFound lease renewal date June 1.",
+      nextStep: "Send renewal question via email",
+      sourceIds: [noteToken],
+      memorySuggestions: [{ text: "Prefers email over phone calls for apartment matters.", kind: "preference", sourceId: noteToken }],
+      completedSteps: 1,
+      outcome: "review",
+    });
+    assert.equal(res.isError, false, res.text);
+    return { failure: null };
+  });
+
+  const beforeMemories = state.memories.length;
+  setTodaySettings(uid, settings({ notes: true, memory: true }), 0, fixed);
+  state.today!.nextCheckAt = Infinity;
+  const goal = createGoal(uid, { objective: "Prepare apartment renewal", steps: ["Check note", "Draft note"], projectId: null });
+  const done = completion();
+  tickToday(uid, fixed);
+  await done;
+  void t;
+
+  assert.equal(goal.nextStep, "Send renewal question via email");
+  assert.equal(goal.sources?.[0]?.note?.path, "Info/Apartment.md");
+  assert.equal(state.memories.length, beforeMemories, "must not silently duplicate note preferences into Memory");
+  const sug = state.memorySuggestions.find(s => s.sourceNotePath === "Info/Apartment.md");
+  assert.ok(sug, "expected pending memory suggestion with sourceNotePath");
+  assert.equal(sug.fromExternalContext, true);
+  assert.equal(sug.sourceChatId, goal.lastChatId);
+
+  // Recovery preserves nextStep and note sources.
+  recoverToday(uid, fixed + 1);
+  const recovered = state.today!.goals.find(g => g.id === goal.id);
+  assert.ok(recovered);
+  assert.equal(recovered.nextStep, "Send renewal question via email");
+  assert.equal(recovered.sources?.[0]?.note?.path, "Info/Apartment.md");
+});

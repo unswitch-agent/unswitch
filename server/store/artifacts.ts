@@ -1,7 +1,7 @@
 import type { Artifact } from "../../shared/types.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
 import { removeAudio } from "./audio.ts";
-import { removeChatFile } from "./chat-files.ts";
+import { notifyArtifactMutated, removeChatFile } from "./chat-files.ts";
 import { emit, save, user } from "./db.ts";
 import { retainedTranscript } from "./transcript-privacy.ts";
 
@@ -27,5 +27,6 @@ export function removeArtifact(userId: string, artifact: Artifact, opts?: { defe
     if (history) state.transcripts[chatId] = retainedTranscript(history, messages, true);
   }
   emit(userId, { type: "artifact.removed", id });
+  notifyArtifactMutated(id);
   if (!opts?.deferSave) save();
 }

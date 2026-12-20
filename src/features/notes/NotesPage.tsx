@@ -30,7 +30,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { NoteActionModals } from "./NoteActionModals";
 import { RichNoteEditor } from "./RichNoteEditor";
 import { vaultIssueHints } from "./vaultStatus";
@@ -248,6 +248,10 @@ export function NotesPage() {
 
 function NotesEditorPage() {
   const t = useT();
+  const [searchParams] = useSearchParams();
+  const requestedPath = searchParams.get("path");
+  const requestedPathRef = useRef(requestedPath);
+  requestedPathRef.current = requestedPath;
   const notesVersion = useApp((s) => s.notesVersion);
 
   const [workspace, setWorkspace] = useState<NotesWorkspace | null>(null);
@@ -359,7 +363,11 @@ function NotesEditorPage() {
         setLoadingTree(false);
         if (res.workspace.vaultIssue) return;
         const cur = activePathRef.current;
-        if (!cur) {
+        const wanted = requestedPathRef.current;
+        if (wanted && containsNote(res.workspace.tree, wanted) && wanted !== cur) {
+          requestedPathRef.current = null;
+          await loadNoteRef.current(wanted);
+        } else if (!cur) {
           const first = firstNotePath(res.workspace.tree);
           if (first) await loadNoteRef.current(first);
         } else if (!containsNote(res.workspace.tree, cur)) {
@@ -395,7 +403,7 @@ function NotesEditorPage() {
     return () => {
       alive = false;
     };
-  }, [notesVersion]);
+  }, [notesVersion, requestedPath]);
 
   // Flush pending edits when leaving the page or backgrounding the tab.
   useEffect(() => {

@@ -236,7 +236,19 @@ export function findSafeCompactionCutIndex(
   return cut;
 }
 
-const ROLLING_TOOL_CHARS = 24_000;
+const MIN_ROLLING_TOOL_CHARS = 12_000;
+const BASE_ROLLING_TOOL_CHARS = 24_000;
+const MAX_ROLLING_TOOL_CHARS = 160_000;
+const NON_ROLLING_MASK_TOOLS = new Set(["load_skill", "search_tool_output"]);
+
+/** Scales mid-turn rolling tool-output retention with model context window to avoid context amnesia. */
+export function rollingToolCharBudget(contextWindow = 128_000): number {
+  if (contextWindow <= 40_000) return MIN_ROLLING_TOOL_CHARS;
+  return Math.min(
+    MAX_ROLLING_TOOL_CHARS,
+    Math.max(BASE_ROLLING_TOOL_CHARS, Math.floor(contextWindow * 0.6)),
+  );
+}
 
 function maskable(text: string): boolean {
   return text.length >= MASK_MIN_CHARS && !text.includes("search_tool_output(");
@@ -245,13 +257,13 @@ function maskable(text: string): boolean {
 // Use hysteresis so small additions do not continually invalidate cached
 // prefixes. Protect complete recent tool batches even if one exceeds budget.
 function rollingCut(messages: readonly Message[], contextWindow = 128_000): number {
-  const budget = contextWindow <= 40_000 ? 12_000 : ROLLING_TOOL_CHARS;
+  const budget = rollingToolCharBudget(contextWindow);
   let chars = 0;
   let cut = 0;
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i];
     if (!msg) continue;
-    if (msg.role === "toolResult" && msg.toolName !== "load_skill") {
+    if (msg.role === "toolResult" && !NON_ROLLING_MASK_TOOLS.has(msg.toolName ?? "")) {
       for (const b of msg.content) {
         if (b.type === "text" && maskable(b.text)) chars += b.text.length;
       }
@@ -286,7 +298,7 @@ export function maskOldToolResults(
   for (let i = 0; i < protectedFrom; i++) {
     const msg = out[i];
     if (!msg || msg.role !== "toolResult" || !Array.isArray(msg.content)) continue;
-    if (i >= windowCut && msg.toolName === "load_skill") continue;
+    if (i >= windowCut && NON_ROLLING_MASK_TOOLS.has(msg.toolName ?? "")) continue;
     let changed = false;
     const nextContent = msg.content.map((block) => {
       if (block.type !== "text" || !maskable(block.text)) {
