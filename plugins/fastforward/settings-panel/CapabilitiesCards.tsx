@@ -672,7 +672,7 @@ export function BlockedAppsCard({
 
       <div className="mt-3 flex flex-wrap gap-1.5">
         {status.defaultBlockedBundleIds.map((id) => (
-          <span key={id} className="rounded-full bg-sunken px-2.5 py-0.5 font-mono text-[0.7rem] text-ink-3">
+          <span key={id} className="rounded-full bg-sunken px-2.5 py-0.5 font-mono text-[0.6875rem] text-ink-3">
             {id}
           </span>
         ))}

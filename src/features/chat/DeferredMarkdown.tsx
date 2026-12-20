@@ -6,7 +6,7 @@ import type { Markdown } from "./Markdown";
 type Props = ComponentProps<typeof Markdown>;
 
 function PlainText({ text, className, streaming }: Props) {
-  return <div className={clsx("prose-u whitespace-pre-wrap break-words", streaming && "chat-stream-block", className)}>{text}</div>;
+  return <div className={clsx("prose-u whitespace-pre-wrap break-words", streaming && "streaming", className)}>{text}</div>;
 }
 
 // Only fetch the formatter for a reply or document. Keep the text readable even

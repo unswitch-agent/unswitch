@@ -366,7 +366,7 @@ function FastForwardGlobalOverlay() {
               <StatusPill tone="ok">{t("fastforward.ramBufferCount", { count: bufferedScreens })}</StatusPill>
             )}
           </div>
-          <p className="text-[11px] leading-snug text-ink-3">{t("fastforward.observingBannerHint")}</p>
+          <p className="text-[0.6875rem] leading-snug text-ink-3">{t("fastforward.observingBannerHint")}</p>
         </div>
       </div>
       <Button size="sm" variant="secondary" onClick={stopDesktopObservation}>
@@ -389,8 +389,8 @@ function FastForwardGlobalOverlay() {
         {computerUseLabel || t("fastforward.operatingCue")}
       </span>
       <span className="h-3 w-px bg-white/20" aria-hidden />
-      <span className="flex items-center gap-1.5 text-[11px] text-white/75">
-        <kbd className="rounded border border-white/25 bg-white/15 px-1.5 py-0.5 font-sans text-[10px] font-semibold leading-none text-white">
+      <span className="flex items-center gap-1.5 text-[0.6875rem] text-white/75">
+        <kbd className="rounded border border-white/25 bg-white/15 px-1.5 py-0.5 font-sans text-[0.625rem] font-semibold leading-none text-white">
           Esc
         </kbd>
         <span>{t("fastforward.escToStop")}</span>

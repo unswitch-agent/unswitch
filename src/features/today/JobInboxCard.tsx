@@ -3,7 +3,28 @@ import { apiRequest } from "@/lib/api";
 import { useJobReview } from "./useJobs";
 import { useState } from "react";
 import type { InboxJobEntry } from "@shared/today-inbox";
+import { weeklySections } from "@shared/weekly-draft";
 import { Button } from "@/design/ui";
+
+function DraftPreview({ text }: { text: string }) {
+  const t = useT();
+  return (
+    <div className="space-y-3">
+      <div className="text-[0.9375rem] leading-relaxed whitespace-pre-wrap">
+        {text.split("\n").map((line, index) => {
+          const heading = /^#{1,4}[ \t]+(.+)$/.exec(line)?.[1]?.trim();
+          return heading && weeklySections.some(section => section.toLowerCase() === heading.toLowerCase())
+            ? <h4 key={index} className="mt-3 font-semibold first:mt-0">{heading}</h4>
+            : <div key={index}>{line || "\n"}</div>;
+        })}
+      </div>
+      <details className="text-ink-2">
+        <summary className="cursor-pointer py-2">{t("job.exact")}</summary>
+        <pre className="text-sm whitespace-pre-wrap text-ink">{text}</pre>
+      </details>
+    </div>
+  );
+}
 
 export function JobInboxCard({
   entry,
@@ -29,26 +50,27 @@ export function JobInboxCard({
   const t = useT();
   const { occurrence, title, reviews, effects } = entry;
   const pendingReview = reviews.find((r) => r.state === "pending");
+  const weekly = pendingReview?.stepId === "weekly-private-review" && pendingReview.proposedOperation.operationClass === "local-pure";
   const uncertainEffects = effects.filter((e) => e.state === "pending" || e.state === "uncertain");
-  const {editing,setEditing,draft,setDraft} = useJobReview(occurrence.runId,pendingReview?.reviewId,pendingReview?.proposedOperation.payloadPreview);
+  // Voice can only confirm a review after the person has opened this exact payload.
+  const [openedReview, setOpenedReview] = useState<string>();
+  const displayed = !weekly || openedReview === pendingReview.reviewId;
+  const { editing, setEditing, draft, setDraft } = useJobReview(
+    occurrence.runId, displayed ? pendingReview?.reviewId : undefined, pendingReview?.proposedOperation.payloadPreview,
+  );
   const [delivery,setDelivery] = useState<{runId:string;body:string;projectId:string|null}>();
   const [preview,setPreview] = useState("");
   const activeSec = Math.round(occurrence.activeMs / 1000);
   const waitSec = Math.round(occurrence.waitingMs / 1000);
 
   return (
-    <div className="space-y-2.5 rounded-xl border border-line bg-surface p-3 text-sm">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="font-medium text-ink">{entry.origin === "chat" && title === "Weekly project update" ? t("job.weekly") : title}</div>
-          <div className="text-xs text-muted">
-            {t(occurrence.state === "uncertain" ? "job.unknown" : `job.${occurrence.state}`)} · {t("job.timing",{revision:occurrence.revision,active:activeSec,wait:waitSec})}
-          </div>
-        </div>
-        <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] text-muted">{entry.origin}</span>
+    <div className="space-y-3 rounded-2xl border border-line bg-surface p-4 text-sm [overflow-wrap:anywhere] sm:p-5">
+      <div>
+        <h3 className="text-base font-semibold text-ink">{entry.origin === "chat" && title === "Weekly project update" ? t("job.weekly") : title}</h3>
+        {!weekly && <p className="mt-0.5 text-[0.8125rem] text-ink-2">{t(occurrence.state === "uncertain" ? "job.unknown" : `job.${occurrence.state}`)}</p>}
       </div>
 
-      {occurrence.summary && <p className="text-xs text-ink/90">{occurrence.summary === "Private draft reviewed" ? t("job.reviewed") : occurrence.summary}</p>}
+      {!weekly && occurrence.summary && <p className="text-sm text-ink-2">{occurrence.summary === "Private draft reviewed" ? t("job.reviewed") : occurrence.summary}</p>}
 
       {occurrence.state === "completed" && entry.origin !== "today-goal" && <details onToggle={async e => {
         if (!e.currentTarget.open || preview) return;
@@ -62,7 +84,7 @@ export function JobInboxCard({
         } catch { setPreview(t("job.missing")); }
       }}>
         <summary className="cursor-pointer">{t("job.preview")}</summary>
-        <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words">{preview}</pre>
+        {delivery ? <DraftPreview text={preview} /> : <pre className="max-h-72 overflow-auto whitespace-pre-wrap">{preview}</pre>}
         {onDelivery && delivery && <Button size="sm" disabled={busy} onClick={() => onDelivery(delivery)}>{t("job.prepare")}</Button>}
       </details>}
       {uncertainEffects.length > 0 && (
@@ -75,99 +97,111 @@ export function JobInboxCard({
         <Question key={occurrence.revision} busy={busy} runId={occurrence.runId}
           submit={(id,value) => onAnswer(occurrence.runId,occurrence.revision,id,value)} />}
       {pendingReview && (
-        <div className="space-y-2 rounded-lg border border-accent/30 bg-accent/5 p-2.5 text-xs">
-          <div className="font-medium text-ink">{pendingReview.stepId === "weekly-private-review" ? t("job.reviewTitle") : pendingReview.title}</div>
-          <div className="text-muted">{pendingReview.stepId === "weekly-private-review" ? t("job.reviewBody") : pendingReview.summary}</div>
-          <div className="text-muted">{t("job.destination")} · {pendingReview.stepId === "weekly-private-review" ? t("job.destinationLocal") : pendingReview.proposedOperation.destination}</div>
-          {!editing && <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words">{pendingReview.proposedOperation.payloadPreview}</pre>}
-          {!editing && pendingReview.stepId === "weekly-private-review" &&
-            <LocalReview key={pendingReview.reviewId} runId={occurrence.runId} id={pendingReview.reviewId} />}
-          {editing ? (
-            <div className="space-y-2">
-              <textarea
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                rows={3}
-                className="w-full rounded-lg border border-line bg-surface p-2 text-xs text-ink"
-              />
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  size="sm"
-                  disabled={busy || !draft.trim()}
-                  onClick={() =>
-                    void onDecide({
-                      runId: occurrence.runId,
-                      expectedRevision: occurrence.revision,
-                      reviewId: pendingReview.reviewId,
-                      choice: "edit",
-                      editedContent: draft,
-                    }).then((ok) => {
-                      if (ok) setEditing(false);
-                    })
-                  }
-                >
-                  {t("job.save")}
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>
-                  {t("job.cancel")}
-                </Button>
-              </div>
+        <div className="space-y-2">
+          {!weekly && <div className="font-medium">{pendingReview.title}</div>}
+          <p>{weekly ? t("job.reviewBody") : pendingReview.summary}</p>
+          <p className="text-[0.8125rem] text-ink-2">{t("job.destination")} · {weekly ? t("job.destinationLocal") : pendingReview.proposedOperation.destination}</p>
+          <details key={pendingReview.reviewId} open={!weekly} onToggle={event => {
+            if (weekly && event.currentTarget.open) setOpenedReview(pendingReview.reviewId);
+          }}>
+            <summary className="cursor-pointer py-2.5 font-semibold text-accent">{weekly ? t("job.reviewTitle") : t("today.review")}</summary>
+            <div className="space-y-3 border-t border-line pt-3">
+              {!editing && (weekly
+                ? <DraftPreview text={pendingReview.proposedOperation.payloadPreview} />
+                : <pre className="overflow-auto whitespace-pre-wrap">{pendingReview.proposedOperation.payloadPreview}</pre>)}
+              {!editing && weekly && <LocalReview runId={occurrence.runId} id={pendingReview.reviewId} />}
+              {editing ? (
+                <div className="space-y-2">
+                  <textarea
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    aria-label={t("job.edit")}
+                    rows={8}
+                    className="w-full rounded-lg border border-line bg-surface p-2 text-[0.9375rem] text-ink"
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      className="h-auto! min-h-11 max-w-full py-2 whitespace-normal!"
+                      disabled={busy || !draft.trim()}
+                      onClick={() =>
+                        void onDecide({
+                          runId: occurrence.runId,
+                          expectedRevision: occurrence.revision,
+                          reviewId: pendingReview.reviewId,
+                          choice: "edit",
+                          editedContent: draft,
+                        }).then((ok) => {
+                          if (ok) setEditing(false);
+                        })
+                      }
+                    >
+                      {t("job.save")}
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>
+                      {t("job.cancel")}
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    className="h-auto! min-h-11 max-w-full py-2 whitespace-normal!"
+                    disabled={busy}
+                    onClick={() =>
+                      void onDecide({
+                        runId: occurrence.runId,
+                        expectedRevision: occurrence.revision,
+                        reviewId: pendingReview.reviewId,
+                        choice: "approve",
+                      })
+                    }
+                  >
+                    {weekly ? t("job.keep") : t("job.approve")}
+                  </Button>
+                  <Button size="sm" variant="secondary" disabled={busy} onClick={() => setEditing(true)}>
+                    {t("job.edit")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() =>
+                      void onDecide({
+                        runId: occurrence.runId,
+                        expectedRevision: occurrence.revision,
+                        reviewId: pendingReview.reviewId,
+                        choice: "decline",
+                      })
+                    }
+                  >
+                    {t("job.decline")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() =>
+                      void onDecide({
+                        runId: occurrence.runId,
+                        expectedRevision: occurrence.revision,
+                        reviewId: pendingReview.reviewId,
+                        choice: "cancel-job",
+                      })
+                    }
+                  >
+                    {t("job.stop")}
+                  </Button>
+                </div>
+              )}
             </div>
-          ) : (
-            <div className="flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                disabled={busy}
-                onClick={() =>
-                  void onDecide({
-                    runId: occurrence.runId,
-                    expectedRevision: occurrence.revision,
-                    reviewId: pendingReview.reviewId,
-                    choice: "approve",
-                  })
-                }
-              >
-                {t("job.approve")}
-              </Button>
-              <Button size="sm" variant="secondary" disabled={busy} onClick={() => setEditing(true)}>
-                {t("job.edit")}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={busy}
-                onClick={() =>
-                  void onDecide({
-                    runId: occurrence.runId,
-                    expectedRevision: occurrence.revision,
-                    reviewId: pendingReview.reviewId,
-                    choice: "decline",
-                  })
-                }
-              >
-                {t("job.decline")}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={busy}
-                onClick={() =>
-                  void onDecide({
-                    runId: occurrence.runId,
-                    expectedRevision: occurrence.revision,
-                    reviewId: pendingReview.reviewId,
-                    choice: "cancel-job",
-                  })
-                }
-              >
-                {t("job.stop")}
-              </Button>
-            </div>
-          )}
+          </details>
         </div>
       )}
 
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2 empty:hidden">
         {uncertainEffects.length > 0 && (
           <Button
             size="sm"
@@ -198,7 +232,7 @@ export function JobInboxCard({
             {t("job.pause")}
           </Button>
         )}
-        {occurrence.state !== "completed" && occurrence.state !== "cancelled" && occurrence.state !== "expired" && (
+        {!pendingReview && occurrence.state !== "completed" && occurrence.state !== "cancelled" && occurrence.state !== "expired" && (
           <Button
             size="sm"
             variant="ghost"
@@ -209,6 +243,10 @@ export function JobInboxCard({
           </Button>
         )}
       </div>
+      <details className="text-[0.8125rem] text-ink-2">
+        <summary className="cursor-pointer py-1">{t("today.history")}</summary>
+        <p>{entry.origin} · {t("job.timing", { revision: occurrence.revision, active: activeSec, wait: waitSec })}</p>
+      </details>
     </div>
   );
 }
@@ -241,7 +279,7 @@ function LocalReview({runId,id}:{runId:string;id:string}) {
   const [pending,setPending] = useState(false);
   const [text,setText] = useState("");
   return <div>
-    <Button size="sm" className="h-auto min-h-8 max-w-full whitespace-normal py-1" disabled={pending} onClick={async () => {
+    <Button size="sm" className="h-auto! min-h-11 max-w-full whitespace-normal! py-1" disabled={pending} onClick={async () => {
       setPending(true);
       setText("");
       try {

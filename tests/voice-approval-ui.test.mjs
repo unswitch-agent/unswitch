@@ -930,7 +930,8 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
   assert.ok(document.body.textContent.includes("To openai / gpt-6.1-sol"));
   assert.ok(!document.body.textContent.includes("From openai / gpt-6.1-sol"));
   const modelButtons = [...document.querySelectorAll("footer button")].map(b => b.textContent);
-  assert.deepEqual(modelButtons, ["Send", "Don’t ask again", "Don't send"]);
+  // Keep the two one-time decisions together before the persistent permission.
+  assert.deepEqual(modelButtons, ["Send", "Don't send", "Don’t ask again"]);
   await act(async () => delay(710));
   await act(async () => [...document.querySelectorAll("footer button")].find(b => b.textContent === "Don’t ask again").click());
   await waitFor(() => decisions.at(-1)?.partId === modelCard.id);

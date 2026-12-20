@@ -31,7 +31,7 @@ function UserMessage({ message }: { message: ChatMessage }) {
         </ul>
       )}
       {message.text && (
-        <div className="max-w-[88%] rounded-3xl rounded-br-lg bg-sunken px-4.5 py-2.5 text-[0.90625rem] leading-relaxed whitespace-pre-wrap text-ink [overflow-wrap:anywhere] sm:max-w-[80%]">
+        <div className="max-w-[88%] rounded-3xl rounded-br-lg bg-sunken px-4.5 py-2.5 text-[0.9375rem] leading-relaxed whitespace-pre-wrap text-ink [overflow-wrap:anywhere] sm:max-w-[80%]">
           {message.text}
         </div>
       )}
@@ -115,7 +115,7 @@ export function AssistantMessage({ message, inVoice = false }: { message: ChatMe
                 key={part.id}
                 text={part.text}
                 streaming={activeStream}
-                className={cn("prose-chat my-1.5", activeStream && "streaming")}
+                className="prose-chat my-1.5"
               />
             ) : null;
           }

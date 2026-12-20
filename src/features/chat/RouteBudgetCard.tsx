@@ -29,26 +29,26 @@ export function RouteBudgetCard({
   if (!routeDecision && !costBreakdown) return null;
 
   return (
-    <div className="space-y-1.5 rounded-xl border border-line bg-surface-2/50 p-2.5 text-xs">
+    <div className="space-y-1.5 rounded-xl border border-line bg-sunken/50 p-2.5 text-xs">
       {routeDecision && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-medium text-ink">
               {t("route.title")} {routeDecision.selected.provider}/{routeDecision.selected.id}
             </span>
-            <span className="rounded-full bg-surface px-2 py-0.5 text-[10px] text-muted">
+            <span className="rounded-full bg-surface px-2 py-0.5 text-[0.625rem] text-ink-2">
               {routeDecision.localOnly ? t("route.local") : t(routeDecision.preference === "best-quality" ? "watch.quality" : routeDecision.preference === "private" ? "watch.private" : "watch.balanced")}
               {routeDecision.pinned ? " · " + t("route.pinned") : ""}
             </span>
           </div>
-          <div className="text-muted">{reason}</div>
+          <div className="text-ink-2">{reason}</div>
           {routeDecision.dataCategories.length > 0 && (
-            <div className="text-muted">{t("route.categories")} {routeDecision.dataCategories.join(", ")}</div>
+            <div className="text-ink-2">{t("route.categories")} {routeDecision.dataCategories.join(", ")}</div>
           )}
         </>
       )}
       {costBreakdown && (
-        <div className="flex flex-wrap gap-3 text-[11px] text-muted">
+        <div className="flex flex-wrap gap-3 text-[0.6875rem] text-ink-2">
           <span>{t("route.measured")} {formatMicros(costBreakdown.measuredCostMicros)}</span>
           <span>{t("route.estimated")} {formatMicros(costBreakdown.estimatedCostMicros)}</span>
           {costBreakdown.unknownCostCalls > 0 && <span>{t("route.unknown")} {costBreakdown.unknownCostCalls}</span>}

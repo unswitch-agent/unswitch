@@ -28,7 +28,6 @@ import {
   Pencil,
   Play,
   Plus,
-  Sparkles,
   Trash2,
 } from "lucide-react";
 import { useState } from "react";
@@ -154,12 +153,13 @@ export function SchedulesPage() {
       title={t("schedules.title")}
       description={t("schedules.description")}
       width="max-w-4xl"
-      actions={
+      actions={schedules.length > 0 && (
         <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => openCreate()}>
           {t("schedules.newTask")}
         </Button>
-      }
+      )}
     >
+      <p className="mb-5 text-sm leading-relaxed text-ink-3">{t("schedules.runtimeNote")}</p>
       {schedules.length === 0 ? (
         <div className="space-y-6">
           <EmptyState
@@ -178,7 +178,7 @@ export function SchedulesPage() {
             <p className="mb-2.5 text-xs font-semibold tracking-wide text-ink-3 uppercase">
               {t("schedules.templatesHeading")}
             </p>
-            <div className="grid gap-2.5 sm:grid-cols-3">
+            <div className="divide-y divide-line rounded-2xl border border-line bg-surface">
               {templates.map((tpl) => {
                 const name = t(tpl.titleKey);
                 const prompt = t(tpl.promptKey);
@@ -187,14 +187,15 @@ export function SchedulesPage() {
                     key={tpl.titleKey}
                     type="button"
                     onClick={() => openCreate({ ...tpl.seed, name, prompt })}
-                    className="group flex flex-col items-start rounded-2xl border border-line bg-surface p-4 text-left transition-colors hover:border-accent-line hover:bg-hover"
+                    className="flex w-full flex-col gap-1 px-4 py-3 text-left first:rounded-t-2xl last:rounded-b-2xl hover:bg-hover"
                   >
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-accent">
-                      <Sparkles className="size-3.5" aria-hidden />
-                      {scheduleSummary(buildScheduleFromDraft({ ...emptyDraft(), ...tpl.seed }))}
+                    <span className="flex w-full flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                      <span className="text-[0.9375rem] font-medium text-ink">{name}</span>
+                      <span className="text-[0.8125rem] text-ink-2">
+                        {scheduleSummary(buildScheduleFromDraft({ ...emptyDraft(), ...tpl.seed }))}
+                      </span>
                     </span>
-                    <span className="mt-2 font-semibold text-ink">{name}</span>
-                    <span className="mt-1 line-clamp-2 text-xs leading-relaxed text-ink-3">{prompt}</span>
+                    <span className="line-clamp-2 text-[0.8125rem] leading-relaxed text-ink-2">{prompt}</span>
                   </button>
                 );
               })}
@@ -345,7 +346,7 @@ export function SchedulesPage() {
         </div>
       )}
 
-      <p className="mt-6 text-xs leading-relaxed text-ink-3">{t("schedules.runtimeNote")}</p>
+
 
       {/* Create / Edit modal */}
       <ScheduleTaskModal

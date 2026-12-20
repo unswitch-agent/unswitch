@@ -5,7 +5,7 @@ import { SignInFlow } from "@/features/models/SignInFlow";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
-import { CircleAlert, CircleCheck, ExternalLink, Plug } from "lucide-react";
+import { CircleAlert, ExternalLink, Plug } from "lucide-react";
 import { consentControlId } from "./consentControls";
 import { DisclosurePolicyControl } from "./DisclosurePolicyControl";
 
@@ -87,11 +87,13 @@ export function ComposioAccount({ compact }: { compact?: boolean }) {
 
   if (connected) {
     return (
-      <div className="rounded-2xl border border-line bg-ok-soft/60 px-4 py-3.5">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-          <CircleCheck className="size-5 shrink-0 text-ok" aria-hidden />
+      <details open={compact} className="rounded-xl border border-line bg-surface px-4 py-3">
+        <summary className="cursor-pointer text-sm font-medium text-ink">
+          {t("composio.signedInTitle")}
+          {!compact && <span className="text-ink-2"> · {t(composioPolicy === "trust" ? "composio.lookup.attendedTrust" : "composio.lookup.attendedAsk")}</span>}
+        </summary>
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-3">
           <div className="min-w-0 flex-1 basis-56">
-            <p className="font-semibold text-ink">{t("composio.signedInTitle")}</p>
             {!compact && <p className="mt-0.5 text-[0.8125rem] text-ink-2">{t("composio.signedInBody")}</p>}
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-1">
@@ -128,7 +130,7 @@ export function ComposioAccount({ compact }: { compact?: boolean }) {
             </div>
           </div>
         )}
-      </div>
+      </details>
     );
   }
 

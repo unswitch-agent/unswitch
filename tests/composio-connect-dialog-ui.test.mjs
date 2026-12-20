@@ -446,8 +446,11 @@ test("Connections repairs unavailable Sheets accounts without creating a new one
       }
       await click(button(dialog(), text("common.done")));
     }
-    assert.ok(page.textContent.includes(text("connections.state.ready")));
+    assert.equal(page.querySelector(`[aria-label="${switchLabel}"]`)?.getAttribute("aria-checked"), "true");
     assert.equal(button(page, reconnect), undefined);
+    await click(page.querySelector(`[aria-label="${text("connections.detailsAria", { name: sheets.name })}"]`));
+    assert.ok(dialog().textContent.includes(text("connections.state.ready")));
+    await click(dialog().querySelector(`[aria-label="${text("common.close")}"]`));
   }
 
   // A dashboard return uses the same read-only repair sync, once, from this tab's pending sign-in.

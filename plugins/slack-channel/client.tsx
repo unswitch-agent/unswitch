@@ -9,7 +9,7 @@ const LazySlackChannelSettings = lazy(() =>
 function SlackChannelSettings() {
   const t = useT();
   return (
-    <Suspense fallback={<div className="text-xs text-muted">{t("common.loading")}</div>}>
+    <Suspense fallback={<div className="text-xs text-ink-2">{t("common.loading")}</div>}>
       <LazySlackChannelSettings />
     </Suspense>
   );

@@ -1,3 +1,5 @@
+import { resolveRequirement } from "@shared/connection-requirements";
+import { starterPrompt } from "@/features/setup/starterJobs";
 import { ChatMenu } from "@/app/ChatMenu";
 import { NavToggle } from "@/app/Shell";
 import { lazyImport } from "@/design/ErrorBoundary";
@@ -5,10 +7,10 @@ import { Button, cn, Dot, EmptyState, IconButton, Spinner, Tip } from "@/design/
 import { MoveChatToProjectModal } from "@/features/projects/MoveChatModals";
 import { api } from "@/lib/api";
 import { greeting } from "@/lib/format";
-import { type MessageKey, useLocale, useT } from "@/lib/i18n";
+import { useLocale, useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
 import type { Attachment, ChatMessage } from "@shared/types";
-import { ArrowDown, ArrowRight, Bike, BrainCircuit, CalendarClock, FolderClosed, FolderInput, Headphones, ListTodo, MessageSquareDashed, PanelRight, PanelRightClose, TrendingUp, X } from "lucide-react";
+import { ArrowDown, ArrowRight, BrainCircuit, CalendarClock, FolderClosed, FolderInput, MessageSquareDashed, PanelRight, PanelRightClose, X } from "lucide-react";
 import { Suspense, useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Composer } from "./Composer";
@@ -19,42 +21,7 @@ import { useChatScroll } from "./useChatScroll";
 const AgentActivityPanel = lazyImport(() => import("./AgentActivityPanel"), (m) => m.AgentActivityPanel);
 const ChatToScheduleModal = lazyImport(() => import("@/features/schedules/ScheduleTaskModal"), (m) => m.ChatToScheduleModal);
 
-const EXAMPLES: {
-  icon: typeof Headphones;
-  tint: string;
-  titleKey: MessageKey;
-  detailKey: MessageKey;
-  promptKey: MessageKey;
-}[] = [
-  {
-    icon: Headphones,
-    tint: "bg-indigo-500/10 text-indigo-600 dark:bg-indigo-400/15 dark:text-indigo-300",
-    titleKey: "chat.example1Title",
-    detailKey: "chat.example1Detail",
-    promptKey: "chat.example1Prompt",
-  },
-  {
-    icon: ListTodo,
-    tint: "bg-amber-500/12 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300",
-    titleKey: "chat.example2Title",
-    detailKey: "chat.example2Detail",
-    promptKey: "chat.example2Prompt",
-  },
-  {
-    icon: TrendingUp,
-    tint: "bg-emerald-500/10 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300",
-    titleKey: "chat.example3Title",
-    detailKey: "chat.example3Detail",
-    promptKey: "chat.example3Prompt",
-  },
-  {
-    icon: Bike,
-    tint: "bg-sky-500/10 text-sky-700 dark:bg-sky-400/15 dark:text-sky-300",
-    titleKey: "chat.example4Title",
-    detailKey: "chat.example4Detail",
-    promptKey: "chat.example4Prompt",
-  },
-];
+const EXAMPLES = [1, 2, 3, 4] as const;
 
 const EMPTY: ChatMessage[] = [];
 
@@ -65,11 +32,17 @@ function NewChat() {
   const locale = useLocale();
   const name = useApp((s) => s.settings.profileName);
   const today = useApp((s) => s.today);
+  const connections = useApp(s => s.connections);
+  const needsReview = useApp((s) => (s.jobs?.needsYou ?? 0) > 0);
   const projects = useApp((s) => s.projects);
   const [params, setParams] = useSearchParams();
   const project = projects.find((p) => p.id === params.get("project"));
   const navigate = useNavigate();
   const draftKey = project ? `new:${project.id}` : "new";
+  const email = resolveRequirement("email", connections).ready.length > 0;
+  const calendar = resolveRequirement("calendar", connections).ready.length > 0;
+  const starter = project ? "work-document" : calendar || !email ? "prepare-meeting" : "catch-up-email";
+  const sample = !project && !email && !calendar;
   const pending = useApp((s) => s.pendingModels[draftKey] ?? null);
   const pendingEffort = useApp((s) => s.pendingEfforts[draftKey] ?? null);
 
@@ -89,26 +62,25 @@ function NewChat() {
   };
 
   return (
-    <div className="hero-atmosphere flex h-full flex-col">
+    <div className="flex h-full flex-col">
       <header className="flex h-14 shrink-0 items-center px-3">
         <NavToggle />
       </header>
       <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-[44rem] flex-1 flex-col justify-end px-4 pb-4 sm:justify-center sm:px-6 sm:pb-[12vh]">
-          <div className="mb-7 animate-rise sm:mb-9 sm:text-center">
-            <h1 className="font-hero text-[2rem] leading-[1.15] text-ink sm:text-[2.625rem]">{greeting(name, locale)}</h1>
-            <p className="mt-2 text-base font-normal text-ink-2/90 sm:text-[1.0625rem]">{t("chat.subtitle")}</p>
-            {!project && today?.enabled && (
-              <Link to="/today" className="mt-3 inline-flex min-h-9 items-center gap-2 rounded-full bg-accent-soft px-3.5 text-sm font-medium text-accent transition-colors hover:bg-pressed">
-                {t("nav.today")}
-                {today.unread > 0 && <span className="text-ink-2">{t("today.unread", { count: today.unread })}</span>}
+        <div className="mx-auto flex w-full max-w-[44rem] flex-1 flex-col justify-center px-4 py-4 sm:px-6 sm:pb-[10vh]">
+          <div className="mb-5 sm:mb-7">
+            <h1 className="font-hero text-[1.75rem] leading-tight text-ink [overflow-wrap:anywhere] sm:text-[2.25rem]">{greeting(name, locale)}</h1>
+            <p className="mt-2 text-base font-normal text-ink-2">{t("chat.subtitle")}</p>
+            {!project && (needsReview || (today?.enabled && today.unread > 0)) && (
+              <Link to="/today" className="mt-1 inline-flex min-h-11 items-center gap-2 text-sm font-medium text-accent hover:underline">
+                {t("nav.today")} · {needsReview ? t("today.needs") : t("today.unread", { count: today?.unread ?? 0 })}
                 <ArrowRight aria-hidden className="size-3.5" />
               </Link>
             )}
           </div>
 
           {project && (
-            <div className="mb-3 flex sm:justify-center">
+            <div className="mb-3 flex">
               <span className="inline-flex h-8 items-center gap-2 rounded-full bg-sunken pr-1 pl-3 text-[0.8125rem] text-ink-2">
                 <FolderClosed className="size-3.5 text-ink-3" aria-hidden />
                 {t("chat.inProject", { name: project.name })}
@@ -124,7 +96,7 @@ function NewChat() {
             </div>
           )}
 
-          <div className="order-last animate-rise sm:order-none">
+          <div>
             <Composer
               key={draftKey}
               draftKey={draftKey}
@@ -144,38 +116,43 @@ function NewChat() {
             />
           </div>
 
-          <ul className="mb-4 grid animate-rise items-stretch gap-2.5 sm:mt-6 sm:mb-0 sm:grid-cols-2" aria-label={t("chat.examplesAria")}>
-            {EXAMPLES.map((ex) => {
-              const title = t(ex.titleKey);
-              const prompt = t(ex.promptKey);
-              return (
-                <li key={ex.titleKey} className="flex">
+          <details className="mt-2 text-sm text-ink-2">
+            <summary className="w-fit cursor-pointer py-3 font-medium hover:text-ink">{t("chat.examplesAria")}</summary>
+            <ul className="divide-y divide-line">
+              {[
+                {
+                  title: t(`starter.${starter}`),
+                  detail: sample ? t("starter.samples") : t(`starter.${starter}.desc`),
+                  prompt: starterPrompt(starter, sample, t),
+                },
+                ...EXAMPLES.map(id => ({
+                  title: t(`chat.example${id}Title`),
+                  detail: t(`chat.example${id}Detail`),
+                  prompt: t(`chat.example${id}Prompt`),
+                })),
+              ].map(({ title, detail, prompt }) => (
+                <li key={title}>
                   <button
                     type="button"
-                    onClick={() => void start(prompt)}
-                    className="group relative flex h-full w-full items-start gap-3.5 rounded-2xl border border-line/80 bg-surface/90 px-4 py-3.5 pr-9 text-left shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-[transform,border-color,box-shadow,background-color] duration-200 ease-out hover:-translate-y-0.5 hover:border-accent/45 hover:bg-surface hover:shadow-[0_10px_24px_-12px_rgba(31,111,235,0.22)] active:translate-y-0"
+                    className="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg px-2 py-3 text-left hover:bg-hover"
+                    onClick={(event) => {
+                      const app = useApp.getState();
+                      const text = app.drafts[draftKey] ?? "";
+                      app.setDraft(draftKey, text.trim() ? text + "\n" + prompt : prompt);
+                      event.currentTarget.closest("details")?.removeAttribute("open");
+                      document.getElementById("composer-input")?.focus();
+                    }}
                   >
-                    <span
-                      className={cn(
-                        "mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl transition-transform duration-200 group-hover:scale-[1.04]",
-                        ex.tint,
-                      )}
-                    >
-                      <ex.icon className="size-4.5" strokeWidth={1.85} aria-hidden />
+                    <span>
+                      <span className="block text-[0.9375rem] font-medium text-ink">{title}</span>
+                      <span className="mt-0.5 block text-[0.8125rem]">{detail}</span>
                     </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-[0.9375rem] leading-snug font-medium text-ink">{title}</span>
-                      <span className="mt-0.5 line-clamp-2 block text-[0.8125rem] leading-snug text-ink-3">{t(ex.detailKey)}</span>
-                    </span>
-                    <ArrowRight
-                      className="pointer-events-none absolute top-3.5 right-3.5 size-3.5 -translate-x-1 text-accent opacity-0 transition-all duration-200 group-hover:translate-x-0 group-hover:opacity-100 group-focus-visible:translate-x-0 group-focus-visible:opacity-100"
-                      aria-hidden
-                    />
+                    <ArrowRight aria-hidden className="size-4 shrink-0" />
                   </button>
                 </li>
-              );
-            })}
-          </ul>
+              ))}
+            </ul>
+          </details>
         </div>
       </div>
     </div>
@@ -234,6 +211,7 @@ function Conversation({ chatId }: { chatId: string }) {
   }
 
   const running = Boolean(chat?.running);
+  const reviewing = chat?.waiting === "approval";
   const send = async (text: string, attachments: Attachment[]) => {
     followOnSend();
     return (await useApp.getState().send(chatId, text, { attachments })) !== null;
@@ -309,8 +287,8 @@ function Conversation({ chatId }: { chatId: string }) {
         </header>
 
         <div className="relative min-h-0 flex-1">
-          <div ref={scroller} onScroll={onScroll} className="chat-scroll-fade relative h-full overflow-x-hidden overflow-y-auto" tabIndex={-1}>
-            <div className="mx-auto w-full max-w-[46rem] space-y-6 px-4 pt-6 pb-14 sm:px-6" aria-live="polite" aria-relevant="additions">
+          <div ref={scroller} onScroll={onScroll} className={cn("relative h-full overflow-x-hidden overflow-y-auto", !reviewing && "chat-scroll-fade")} tabIndex={-1}>
+            <div className="mx-auto w-full max-w-[46rem] space-y-6 px-4 pt-6 pb-6 sm:px-6" aria-live="polite" aria-relevant="additions">
               {!loaded && (
                 <div className="grid place-items-center pt-24">
                   <Spinner />
@@ -321,22 +299,25 @@ function Conversation({ chatId }: { chatId: string }) {
               ))}
             </div>
           </div>
-          <button
-            type="button"
-            aria-label={t("chat.jumpLatest")}
-            onClick={jumpToLatest}
-            className={cn(
-              "absolute bottom-3 left-1/2 grid size-9 -translate-x-1/2 place-items-center rounded-full border border-line-strong bg-raised/92 text-ink-2 shadow-float backdrop-blur-md transition-[opacity,transform,filter,color] duration-250 ease-out hover:text-ink",
-              atBottom ? "pointer-events-none translate-y-2 scale-95 opacity-0 blur-[3px]" : "translate-y-0 scale-100 opacity-100 blur-0",
-            )}
-            tabIndex={atBottom ? -1 : 0}
-          >
-            <ArrowDown className="size-4.5" />
-          </button>
+          {!atBottom && !reviewing && (
+            <button
+              type="button"
+              aria-label={t("chat.jumpLatest")}
+              onClick={jumpToLatest}
+              className="absolute bottom-3 left-1/2 grid size-10 -translate-x-1/2 place-items-center rounded-full border border-line-strong bg-raised text-ink-2 shadow-float hover:text-ink pointer-coarse:size-11"
+            >
+              <ArrowDown className="size-4.5" />
+            </button>
+          )}
         </div>
 
         <div className="safe-b shrink-0">
           <div className="mx-auto w-full max-w-[46rem] px-3 pb-3 sm:px-6 sm:pb-5">
+            {reviewing && !atBottom && (
+              <button type="button" onClick={jumpToLatest} className="mx-auto flex min-h-11 items-center gap-2 text-sm font-medium text-accent">
+                {t("chat.jumpLatest")} <ArrowDown aria-hidden className="size-4" />
+              </button>
+            )}
             {chat?.todayRunId ? (
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line py-2 text-sm text-ink-2">
                 <p>{t("today.transcript")}</p>

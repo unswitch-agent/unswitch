@@ -312,7 +312,9 @@ test("Google Calendar Add account keeps the original grant scoped to the origina
   await act(async () => { await api.setStanding(calendar.app, grant, true); });
   assert.deepEqual(current().standing, [grant]);
 
-  await click([...document.querySelectorAll("button")].find(b => b.textContent.trim() === en["connections.addAccount"]));
+  const detailsLabel = en["connections.detailsAria"].replace("{name}", calendar.name);
+  await click([...document.querySelectorAll("button")].find(b => b.getAttribute("aria-label") === detailsLabel));
+  await click(button(en["connections.addAnotherAccount"]));
   await click(button("Continue to Google"));
   assert.equal(open.mock.calls[0]?.arguments[0], flow.url, dialog().textContent);
   await act(async () => intervals.get(3000)());

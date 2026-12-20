@@ -850,7 +850,7 @@ function NotesEditorPage() {
                 placeholder={t("notes.editorPlaceholder")}
                 aria-label={t("notes.editorAria")}
                 spellCheck
-                className="h-full min-h-0 flex-1 resize-none bg-surface p-5 font-mono text-[0.9rem] leading-relaxed text-ink outline-none placeholder:text-ink-3 sm:p-7"
+                className="h-full min-h-0 flex-1 resize-none bg-surface p-5 font-mono text-sm leading-relaxed text-ink outline-none placeholder:text-ink-3 sm:p-7"
               />
             )}
           </>

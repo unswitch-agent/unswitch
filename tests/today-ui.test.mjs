@@ -121,6 +121,61 @@ async function mount(t, snapshot, Component = TodayPage) {
 }
 
 describe("Today", () => {
+  for (const active of [true, false]) it("shows a private draft once before the brief with Today " + (active ? "on" : "off"), async t => {
+    const data = active ? enabled : setup;
+    const text = "## Open decisions\nChoose a date\n## Highlights\nDraft ready\n## Next steps\nConfirm";
+    const occurrence = { jobId: "job", runId: "run", state: "waiting-approval", revision: 3, createdAt: 1, activeMs: 0, waitingMs: 0 };
+    const snapshot = {
+      ...data, settings: { ...data.settings, projectIds: ["proj-a"] },
+      items: [{ id: "brief", kind: "brief", title: "Morning briefing", status: "open", detail: "Prepare", sources: [], createdAt: 1 }],
+      jobs: {
+        definitions: [{ jobId: "job", title: "Weekly project update", origin: "chat", projectId: null }],
+        occurrences: [occurrence, occurrence], effects: [],
+        reviews: [{ runId: "run", reviewId: "review", stepId: "weekly-private-review", state: "pending",
+          proposedOperation: { operationClass: "local-pure", payloadPreview: text, destination: "Private draft in Today" } }],
+      },
+    };
+    t.mock.method(api, "today", async () => snapshot);
+    const calls = [];
+    t.mock.method(globalThis, "fetch", async (url, init) => {
+      if (init.method === "POST" && url.includes("/jobs/")) calls.push([url, JSON.parse(init.body)]);
+      return Response.json({});
+    });
+    await mount(t, snapshot);
+    const page = document.body.textContent;
+    assert.equal(page.split("Weekly project update").length, 2);
+    assert.match(page, /Nothing will be sent/);
+    assert.doesNotMatch(page, /No decisions waiting/);
+    const review = button("Keep private draft").closest("details");
+    assert.equal(review.open, false);
+    assert.deepEqual(calls, []);
+    await act(async () => {
+      const toggled = new Promise(resolve => review.addEventListener("toggle", resolve, { once: true }));
+      review.querySelector("summary").click();
+      await toggled;
+    });
+    assert.equal(review.open, true);
+    assert.equal(review.querySelector("pre").textContent, text);
+    assert.ok(button("Cancel job"));
+    assert.deepEqual(calls.splice(0), [["/api/jobs/run/reviews/review/displayed", {}]]);
+    if (active) {
+      assert.match(review.closest("section").querySelector("h2").textContent, /Needs you1/);
+      assert.ok(page.indexOf("Morning briefing") > page.indexOf("Weekly project update"));
+      await act(async () => useApp.setState({ projects: [{ id: "proj-a", name: "Project A" }] }));
+      await fill('select[aria-label="Projects"]', "proj-a");
+      assert.doesNotMatch(document.body.textContent, /Weekly project update/);
+      assert.match(document.body.textContent, /No decisions waiting/);
+    } else {
+      await click("Keep private draft");
+      assert.equal(calls.length, 1);
+      const [url, body] = calls[0];
+      assert.equal(url, "/api/jobs/run/decision");
+      assert.equal(body.choice, "approve");
+      assert.equal(body.expectedRevision, 3);
+      assert.equal(body.reviewId, "review");
+    }
+  });
+
   it("keeps Outlook calendar and mailbox targets separate when creating a watch", async t => {
     const { TriggersPanel } = await import("../src/features/today/TriggersPanel.tsx");
     const requests = [];

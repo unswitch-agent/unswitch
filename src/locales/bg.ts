@@ -9,6 +9,8 @@ export const bg = {
   // Today
   "nav.today": "Днес",
   "voice.approval.goal": "Разрешавате ли показаната промяна на целта във фонов режим?",
+  "today.waiting": "Изчакване",
+  "today.ready": "Готово",
   "today.unread": "Непрочетени · {count}",
   "today.welcome": "Започнете деня с обзор",
   "today.welcomeHint": "Подгответе се за срещи, прегледайте заявките и възложете задачи за работа във фонов режим.",
@@ -124,6 +126,8 @@ export const bg = {
   "watch.private": "Предпочитане на локален",
   "watch.balanced": "Балансиран",
   "watch.quality": "Най-високо качество",
+  "job.exact": "Преглед на точния текст",
+  "job.keep": "Запазване на личната чернова",
   "job.resume": "Продължаване",
   "job.pause": "Пауза",
   "job.save": "Запазване за ново одобрение",
@@ -596,7 +600,7 @@ export const bg = {
   "chat.placeholderNew": "Попитайте каквото и да е или опишете от какво имате нужда",
   "chat.placeholderReply": "Отговор",
   "chat.placeholderRunning": "Добавете нещо или ми кажете какво да направя вместо това",
-  "chat.examplesAria": "Примери",
+  "chat.examplesAria": "Пробвайте с пример",
   "chat.example1Title": "Ежедневен подкаст за имейли и календар",
   "chat.example1Detail": "Непрочетените имейли и календарът за днес, изпратени като аудио",
   "chat.example1Prompt": "Създай подкаст за непрочетените ми имейли и графика ми в календара за деня и го изпрати на имейла ми",
@@ -1034,7 +1038,6 @@ export const bg = {
   "skills.kindPlugin": "Плъгин",
   "skills.sourceUser": "Персонализирано",
   "skills.moreOptions": "Още опции за {name}",
-  "skills.readMore": "Какво прави и как",
   "skills.readMoreAria": "Повече за {name}",
   "skills.adding": "Добавяне и проверка…",
   "skills.notAdded": "Не е добавено",
@@ -1282,6 +1285,7 @@ export const bg = {
   "visuals.saveError": "Това не можа да бъде запазено.",
 
   // Connections
+  "connections.yourApps": "Вашите приложения",
   "connections.title": "Връзки",
   "connections.description": "Намерете приложения, свържете акаунти и изберете какво може да прави асистентът.",
   "connections.directory.search": "Търсене на приложения",
@@ -1986,7 +1990,6 @@ export const bg = {
 
   // Settings
   "settings.title": "Настройки",
-  "settings.description": "Ежедневните избори са най-отгоре. Персонализираните MCP сървъри, вашите данни и започването отначало са в „Разширени“.",
   "settings.sectionsAria": "Раздели на настройките",
   "settings.nav.model": "Модел",
   "settings.nav.personality": "Личност",
@@ -2000,8 +2003,8 @@ export const bg = {
   "settings.personality.desc": "Изберете как асистентът говори, форматира отговорите и поема инициатива в чатовете.",
   "settings.notes.desc": "Изберете къде асистентът чете и записва вашите бележки и задачи. Промяната поддържа синхронизиран закачения спомен „Бележки“.",
   "settings.model.desc": "Моделът е това, което пише отговорите. Свържете един или повече, след това изберете с кой да започват новите чатове.",
-  "settings.model.defaultTitle": "Модел по подразбиране за нови чатове",
-  "settings.model.defaultDesc": "Всеки чат може да използва различен модел. Моделът, показан под полето за съобщение, винаги е този, който ще отговори.",
+  "settings.model.defaultTitle": "Модел по подразбиране",
+  "settings.model.defaultDesc": "Можете да смените модела във всеки чат.",
   "settings.model.thinkingTitle": "Усилие за размисъл по подразбиране",
   "settings.model.thinkingDesc": "Колко задълбочено разсъждават моделите, преди да отговорят. Можете да го промените във всеки чат от избора на модел.",
   "settings.model.thinkingClampedNote": "{name} използва ниво на усилие {effective} за тази настройка.",

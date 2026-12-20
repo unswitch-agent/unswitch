@@ -38,8 +38,8 @@ export function ReadPolicyChoices(props: ChoiceProps & { compact?: boolean }) {
 export function PluginReadPermissionsControl(props: ChoiceProps & { hint?: string }) {
   return (
     <div className="space-y-1.5 pt-1" data-consent-control={consentControlId("plugin-read-auto")}>
-      <h4 className="text-[0.8125rem] leading-snug font-medium text-ink">{props.label}</h4>
-      {props.hint && <p className="text-[0.8125rem] leading-relaxed text-ink-2">{props.hint}</p>}
+      <h4 className="ui-heading text-ink">{props.label}</h4>
+      {props.hint && <p className="ui-hint text-ink-2">{props.hint}</p>}
       <ReadPolicyChoices {...props} compact />
     </div>
   );

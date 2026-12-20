@@ -1,7 +1,7 @@
 import { CircleHelp, Cpu, Globe, NotebookPen, Palette, Power, ShieldCheck, SlidersHorizontal, Sparkles, Sun, Volume2 } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { Link, useSearchParams } from "react-router";
-import { cn, Page } from "@/design/ui";
+import { cn, Page, Select } from "@/design/ui";
 import { type MessageKey, useT } from "@/lib/i18n";
 import { TodaySettingsSection } from "@/features/today/TodaySettings";
 import { AdvancedSection } from "./sections/AdvancedSection";
@@ -33,7 +33,7 @@ const SECTIONS: { id: SectionId; labelKey: MessageKey; icon: typeof Cpu }[] = [
 
 export function SettingsPage() {
   const t = useT();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const raw = params.get("section");
   const section: SectionId = SECTIONS.some((s) => s.id === raw) ? (raw as SectionId) : "model";
   const top = useRef<HTMLDivElement>(null);
@@ -48,12 +48,17 @@ export function SettingsPage() {
   }, [section]);
 
   return (
-    <Page title={t("settings.title")} description={t("settings.description")} width="max-w-4xl">
+    <Page title={t("settings.title")} width="max-w-4xl">
       <div ref={top} className="lg:grid lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-10">
-        <nav
+        <Select
           aria-label={t("settings.sectionsAria")}
-          className="no-scrollbar -mx-5 mb-7 flex gap-2 overflow-x-auto px-5 pb-1 sm:-mx-8 sm:px-8 lg:sticky lg:top-6 lg:mx-0 lg:mb-0 lg:flex-col lg:gap-0.5 lg:self-start lg:overflow-visible lg:px-0 lg:pb-0"
+          className="mb-6 lg:hidden"
+          value={section}
+          onChange={(value) => setParams(value === "model" ? {} : { section: value }, { replace: true })}
         >
+          {SECTIONS.map((s) => <option key={s.id} value={s.id}>{t(s.labelKey)}</option>)}
+        </Select>
+        <nav aria-label={t("settings.sectionsAria")} className="hidden lg:sticky lg:top-6 lg:flex lg:flex-col lg:gap-0.5 lg:self-start">
           {SECTIONS.map((s) => {
             const active = s.id === section;
             const Icon = s.icon;
@@ -64,11 +69,11 @@ export function SettingsPage() {
                 replace
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "inline-flex h-10 shrink-0 items-center gap-2.5 rounded-full px-4 text-sm font-medium whitespace-nowrap transition-colors lg:w-full lg:rounded-lg lg:px-3",
-                  active ? "bg-accent text-accent-ink lg:bg-hover lg:text-ink" : "bg-sunken text-ink-2 hover:text-ink lg:bg-transparent lg:hover:bg-hover",
+                  "inline-flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-1 text-sm font-medium transition-colors",
+                  active ? "bg-hover text-ink" : "text-ink-2 hover:bg-hover hover:text-ink",
                 )}
               >
-                <Icon className={cn("hidden size-4 lg:block", active ? "text-ink" : "text-ink-3")} aria-hidden />
+                <Icon className={cn("size-4 shrink-0", active ? "text-ink" : "text-ink-3")} aria-hidden />
                 {t(s.labelKey)}
               </Link>
             );

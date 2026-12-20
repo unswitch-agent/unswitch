@@ -100,38 +100,40 @@ export function MemoryListTab() {
         </Notice>
       )}
 
-      <div className="mt-6 flex flex-wrap items-center gap-2.5">
-        <div className="relative min-w-0 flex-1 basis-56">
-          <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-ink-3" aria-hidden />
-          <TextInput
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("memory.searchPlaceholder")}
-            aria-label={t("memory.searchPlaceholder")}
-            className="pl-10"
+      {(memories.length > 0 || suggestions.length > 0) && (
+        <div className="mt-6 flex flex-wrap items-center gap-2.5">
+          <div className="relative min-w-0 flex-1 basis-56">
+            <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-ink-3" aria-hidden />
+            <TextInput
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t("memory.searchPlaceholder")}
+              aria-label={t("memory.searchPlaceholder")}
+              className="pl-10"
+            />
+          </div>
+          <Segmented<ScopeFilter>
+            label={t("memory.scopeAria")}
+            value={scope}
+            onChange={setScope}
+            options={[
+              { value: "all", label: t("memory.scope.all") },
+              { value: "personal", label: t("memory.scope.personal") },
+              { value: "project", label: t("memory.scope.project") },
+            ]}
           />
+          <div className="flex items-center gap-2.5">
+            <Button variant="primary" icon={<Plus className="size-4" aria-hidden />} onClick={() => setAdding(true)}>
+              {t("common.add")}
+            </Button>
+            <Button onClick={() => void attempt(() => downloadFromApi("/memories/export", `${BRAND.id}-memory.json`))}>
+              <Download className="size-4 text-ink-3" aria-hidden />
+              {t("common.export")}
+            </Button>
+          </div>
         </div>
-        <Segmented<ScopeFilter>
-          label={t("memory.scopeAria")}
-          value={scope}
-          onChange={setScope}
-          options={[
-            { value: "all", label: t("memory.scope.all") },
-            { value: "personal", label: t("memory.scope.personal") },
-            { value: "project", label: t("memory.scope.project") },
-          ]}
-        />
-        <div className="flex items-center gap-2.5">
-          <Button variant="primary" icon={<Plus className="size-4" aria-hidden />} onClick={() => setAdding(true)}>
-            {t("common.add")}
-          </Button>
-          <Button onClick={() => void attempt(() => downloadFromApi("/memories/export", `${BRAND.id}-memory.json`))}>
-            <Download className="size-4 text-ink-3" aria-hidden />
-            {t("common.export")}
-          </Button>
-        </div>
-      </div>
+      )}
 
       <SuggestedMemoriesSection suggestions={filteredSuggestions} chats={chats} projects={projects} />
 
