@@ -63,7 +63,7 @@ export const en = {
 
   "connector.mcp.address": "This call includes an address you did not type and sends arguments to {server}.",
   "connector.mcp.private": "This chat holds private data from another source. Review what is sent to {server}.",
-  "connector.mcp.readOnly": "{server} is set to read only in {brand}, so nothing was changed there. The user can change that under Settings → Advanced.",
+  "connector.mcp.readOnly": "{brand} blocks tool calls to {server}. Review this server’s access under Settings → Advanced → Custom MCP servers.",
   "connector.mcp.reference": "Connected app reference",
   "connector.mcp.review": "{warning} Review the text before sending.",
   "connector.mcp.unverified": "{brand} cannot verify that this custom server enforces read-only operations. Choose {askFirst} to review individual calls.",

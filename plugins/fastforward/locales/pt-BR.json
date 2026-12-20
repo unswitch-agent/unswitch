@@ -4,7 +4,7 @@
   "category": "Computador",
   "about": "Ative o controle do computador (Esc para parar), a captura Fast-Forward pela tela ou sugestões inline no macOS.",
   "does": [
-    "Inspeciona e opera apps abertos no macOS, Windows e Linux (Controle total pergunta uma vez por conversa; Somente leitura e Perguntar antes de cada ação também disponíveis).",
+    "Use apps no macOS, Windows e Linux. Escolha Somente leitura, Perguntar por padrão ou Controle total. Ações sensíveis podem pedir aprovação.",
     "Captura o contexto de janelas abertas com o Fast-Forward (Option direita no macOS, Alt+Shift+F global no Windows, Alt+Shift+F no Unswitch no Linux) ou Esc para parar.",
     "Sugere continuações inline opcionais no macOS (aceitas com Option+Seta direita).",
     "Bloqueia terminais, executores de script, gerenciadores de senhas, diálogos de segurança e a própria interface do Unswitch."

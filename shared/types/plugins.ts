@@ -1,6 +1,6 @@
 // Declarative skills (skills/) and code-backed plugins (plugins/) types.
 
-import type { AppId } from "./connections.ts";
+import type { ConnectionRequirement } from "../connection-requirements.ts";
 
 export type ExtensionKind = "skill" | "plugin";
 export type ExtensionSource = "built-in" | "user";
@@ -35,7 +35,7 @@ export interface Plugin {
   license?: string;
   /** Short plain-language attribution shown in the details modal. */
   attribution?: string;
-  requires: AppId[];
+  requires: ConnectionRequirement[];
   state: PluginState;
   /** Longer explanation in plain words. */
   about?: string;

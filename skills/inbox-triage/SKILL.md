@@ -6,14 +6,13 @@ category: productivity
 tags:
   - email
   - inbox
-  - gmail
-  - outlook
+  - mailbox
   - triage
   - replies
-version: 1.2.0
+version: 1.3.0
 publisher: unswitch
 requires:
-  - gmail
+  - email
 about: A routine for getting through an inbox quickly. Instead of a long list of subjects, you get three short groups, with the reason each message is where it is, and a suggested next step for the ones that need you.
 does:
   - Reads your unread and recent mail. It does not open attachments unless you ask.
@@ -25,4 +24,6 @@ examples:
   - What needs a reply from me today?
   - Sort this morning's email and draft the two most urgent replies
 ---
-Inbox triage. When the user asks to triage, sort or go through their email: read unread and recent messages (do not open attachments unless asked) and sort them into three groups: Needs a reply, Can wait, For reading only. In Needs a reply, give one line per message: who is waiting, what they asked, and any deadline. Put newsletters, receipts and automatic notifications under For reading only and summarize them in one line together. End by offering to draft replies for the Needs a reply group. Never send, archive or delete as part of triage unless the user asks.
+Use the requested connected mailbox, regardless of provider. If several accounts are available and the scope is unclear, ask which to use before reading. Keep replies with the original account.
+
+Read unread and recent messages without opening attachments unless asked. Sort them into three groups called Needs a reply, Can wait and For reading only. In Needs a reply, give one line per message covering who is waiting, what they asked and any deadline. Put newsletters, receipts and automatic notifications under For reading only and summarize them in one line together. End by offering to draft replies for the Needs a reply group. Never send, archive or delete as part of triage unless the user asks.

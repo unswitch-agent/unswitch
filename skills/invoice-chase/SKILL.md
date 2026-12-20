@@ -11,7 +11,7 @@ tags:
   - overdue
   - reminders
   - cash
-version: 1.0.0
+version: 1.0.1
 publisher: unswitch
 license: Apache-2.0
 attribution: "Adapted from Anthropic Knowledge Work Plugins (Apache 2.0)"
@@ -43,13 +43,9 @@ User: "who owes me money"
 → Show summary table + drafts. Wait for "send these."
 ```
 
-## Setup (first run only)
+## Choose a mailbox for drafts
 
-Ask the owner one question before running for the first time:
-
-1. **Mail connector**: "Do you use Gmail or Microsoft 365 for drafts?" — store the answer; use it for all non-PayPal draft queuing. If only one mail connector is connected, use it and skip the question. Either way, confirm the mailbox is the owner's before queuing a draft in it.
-
-Do not ask again on subsequent runs. Stripe is not a setup question: when it is connected, its overdue invoices are pulled every run.
+Use the owner's selected connected mailbox. If several accounts are available and the choice is unclear, ask which one to use. Confirm the mailbox belongs to the owner before queuing any approved draft. If no mailbox is connected or it cannot save drafts, provide the text for manual review and sending.
 
 ## Workflow
 
@@ -80,14 +76,14 @@ Do not ask again on subsequent runs. Stripe is not a setup question: when it is 
    | Customer | Amount Due | Days Late | Tone | Send via |
    |---|---|---|---|---|
    | Acme Corp | USD 1,200 | 18 days | Gentle | PayPal |
-   | Smith LLC | USD 450 | 47 days | Firm | Gmail draft |
-   | Pearl St Bistro | USD 467 | 91 days | Firm | Gmail draft + Airwallex pay link |
+   | Smith LLC | USD 450 | 47 days | Firm | Email draft |
+   | Pearl St Bistro | USD 467 | 91 days | Firm | Email draft + Airwallex pay link |
 
    Then show each draft email in full. Wait for owner to say "send these" or approve individually.
 
 6. **Send or queue — only after approval.**
    - PayPal invoices: send the reminder via PayPal.
-   - Non-PayPal invoices: queue as a draft in the owner's configured mail app.
+   - For non-PayPal invoices, save approved drafts in the chosen mailbox when supported.
    - Airwallex invoices: Airwallex has no send-reminder tool, so these go out as mail drafts too — with the invoice's `hosted_url` as the pay link in the body. `hosted_url` exists only when the invoice's `collection_method` is `CHARGE_ON_CHECKOUT`; a bank-transfer (`OUT_OF_BAND`) invoice may have none, so link its `pdf_url` instead and say so. For a ledger-only invoice, offer to mint a pay link with `create_payment_link` (title, `amount`, `currency`, `reference` and `metadata` carrying the ledger invoice number; never `shopper_email` — the reminder is the owner's draft, not an Airwallex email). Minting a link is part of the batch approval, not a separate send.
    - Never send without explicit approval.
 
@@ -112,9 +108,9 @@ Read the guidelines in this skill for the mapping:
 - **Stripe** — pull Stripe overdue invoices alongside the ledger whenever it's connected
 - **Airwallex** — unpaid invoices and paid status as a second cross-check, and a hosted pay link for every reminder that has one. Read-only on invoices; the only write is minting a pay link, inside the batch approval. Match by the ledger invoice number in `metadata`, never Airwallex's own numbering; skip `VOIDED`. Owners connect the **airwallex** connector (production); take the exact tool names from the connected server's tool list
 - **Xero** — aged receivables by contact, with invoice dates and amounts
-- **MYOB** — per-customer AR aging with at-risk flags, plus standard payment terms. Read-only, and it carries **no customer email addresses** — so chases still go out through Gmail or Microsoft 365
+- **MYOB** — per-customer AR aging with at-risk flags, plus standard payment terms. Read-only, with **no customer email addresses**. Confirm recipients with the owner.
 - **NetSuite** — AR aging via reports and SuiteQL, common at the larger end of the segment
-- **Gmail or Microsoft 365** — queues drafts directly rather than handing back copy
+- **Email** — save approved drafts when the chosen mailbox supports it
 
 Same tone-matching, same approval gates. More invoices in scope.
 
@@ -143,7 +139,7 @@ Reminders are sent or queued and the possibly-paid flags are named. If the chase
 
 ## Using a tool that isn't listed
 
-The connectors named in this skill are the tested paths, not a wall. If the owner wants this flow to use a tool that isn't connected or listed, offer `build-connector` — it checks the connector directory first and connects through Zapier otherwise, never hand-building against a raw API. Once the connection exists, the tool joins this skill like any other optional connector, under the same approval gates.
+Use the owner's chosen connected app if it supports the requested step. If it is missing, suggest searching in **Connections** or working from an uploaded export. Keep the same approval gates.
 
 ## Unswitch Delivery & Safety
 - Create downloadable spreadsheets with `create_spreadsheet`, Word/PDF packets with `create_document`, and save to an explicitly requested shared folder with `files_save_artifact`.

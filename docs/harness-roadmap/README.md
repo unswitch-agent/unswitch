@@ -17,6 +17,18 @@ This is a plan for the current development branch, which includes changes beyond
 | [5 · Strengthen trust](05-trust.md) | Know exactly who can see or change what | Accurate retention copy, mandatory credential checks, scoped model grants | Permission and recovery matrix, native confirmation tests, Security Center checks |
 | [6 · Measure intelligence](06-evaluations.md) | Know whether a job really succeeded | Local trace format, deterministic runner, 20 reference scenarios | 100 synthetic scenarios, repeated results, safety and quality reports |
 
+## Phase 1–4 integration status
+
+| Workflow | Implemented path | Qualification boundary |
+|---|---|---|
+| Weekly update | Save the workflow, review a private copy, edit and reapprove in Today. An optional local review checks clarity and consistency. | Three English Markdown headings are required. The local review cannot independently verify facts. |
+| Delivery | Assign the reviewed copy to an enrolled direct SMTP account with an exact subject and one recipient. The broker retains up to 256 positive submission references per enrollment. Recovery checks saved evidence and never resends. | No receipt means the outcome stays uncertain. There is no inbox delivery proof or automatic reconciliation of hosted Gmail and Outlook. |
+| Change triggers | IMAP matches direct replies by Message-ID. Gmail and Outlook use Inbox thread and conversation IDs. CalDAV, iCloud, Mac Calendar, Google Calendar and Outlook support event moves. Account or read-permission changes pause the watch. | Reads must be independently authorized. A watch does not fetch data, expand recurring events or guarantee coverage outside returned search results. |
+| Slack DM | Restore the enabled owner channel and reopen Socket Mode after disconnect. | Synthetic socket and vault tests cover restart. A disposable workspace is still needed for live qualification. |
+| Automatic routing | Opt into installed local alternatives for a new text chat. Two local models can run the same three synthetic weekly drafts. Balanced selection uses checked success, cost and median latency. | Session-local results, no automatic remote provider discovery. Fixture outcomes demonstrate routing logic only. |
+
+Provider contracts include [SMTP acceptance](https://www.rfc-editor.org/rfc/rfc5321#section-4.2.5), [reply identifiers](https://www.rfc-editor.org/rfc/rfc5322#section-3.6.4), [calendar UID](https://www.rfc-editor.org/rfc/rfc5545#section-3.8.4.7) and [Slack Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/).
+
 ## Feature prioritization
 
 Phase order determines when work starts. Within a phase, use the original feature ratings to decide what to build first. Each link points to the reference design. Unswitch keeps its own runtime, policy kernel, broker, encrypted storage and user experience. The plan introduces no dependency on a peer's hosted service, SDK or execution environment.

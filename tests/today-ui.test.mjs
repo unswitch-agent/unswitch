@@ -121,6 +121,32 @@ async function mount(t, snapshot, Component = TodayPage) {
 }
 
 describe("Today", () => {
+  it("keeps Outlook calendar and mailbox targets separate when creating a watch", async t => {
+    const { TriggersPanel } = await import("../src/features/today/TriggersPanel.tsx");
+    const requests = [];
+    t.mock.method(globalThis,"fetch",async (_url,init) => {
+      requests.push(JSON.parse(init.body));
+      return new Response("{}",{headers:{"Content-Type":"application/json"}});
+    });
+    await mount(t, enabled, () => el(TriggersPanel,{triggers:[],onChanged:()=>{}}));
+    await act(async () => useApp.setState({connections:[{...gmail,app:"outlook",name:"Outlook",
+      accounts:[{...gmail.accounts[0],id:"work",composioId:"ca_outlook_primary"}]}]}));
+    const source = select('select[aria-label="Watch source"]');
+    for (const [kind,target] of [["Event moves","calendar-event"],["New replies","conversation"]]) {
+      await act(async () => {
+        source.value = [...source.options].find(o => o.textContent.endsWith(kind)).value;
+        source.dispatchEvent(new Event("change",{bubbles:true}));
+      });
+      assert.equal(select("input[maxlength]").value,"");
+      await fill("input[maxlength]",target);
+      await click("Add watch");
+    }
+    assert.deepEqual(requests.map(r => [r.sourceKind,r.scope]),[
+      ["calendar-event-moved",{app:"outlook",connectedAt:10,calendarAccountId:"work",calendarEventId:"calendar-event"}],
+      ["mail-thread-reply",{app:"outlook",connectedAt:10,mailAccountId:"work",mailThreadId:"conversation"}],
+    ]);
+  });
+
   it("starts disabled, validates the schedule and opts into only selected enrollments", async t => {
     let snapshot = setup;
     t.mock.method(api, "today", async () => snapshot);

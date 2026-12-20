@@ -20,7 +20,7 @@ import { MessengerRow } from "./MessengerRow";
 import { ModelContextPermissions } from "./ModelContextPermissions";
 import { isOtherAppEnabled, OtherAppsSection, sortOtherAppsForDisplay } from "./OtherAppsSection";
 import { ScheduledAccessCard } from "./ScheduledAccessCard";
-import { accessLabel, activeAccountsOf, ConnectionPill, displayAccount, UnavailableAccounts, unavailableHostedAccounts } from "./shared";
+import { activeAccountsOf, changeLabel, ConnectionPill, displayAccount, UnavailableAccounts, unavailableHostedAccounts } from "./shared";
 
 export { isConnectionEnabled, isOtherAppEnabled, sortOtherAppsForDisplay };
 
@@ -213,6 +213,7 @@ function ChatReadPermissions({ focus }: { focus: boolean }) {
   return (
     <Card className="space-y-3 p-4">
       <h2 tabIndex={-1} ref={focus ? focusPermissions : undefined} className="font-semibold">{t("connections.chatReads")}</h2>
+      <p className="text-xs text-ink-3">{t("connections.chatPermissionHint")}</p>
       {grants.connectorReads.map((g) => (
         <div
           key={`conn:${g.chatId}:${g.grantKey}`}
@@ -220,7 +221,7 @@ function ChatReadPermissions({ focus }: { focus: boolean }) {
           data-consent-control={consentControlId("account-read-chat")}
         >
           <span className="min-w-0 break-words text-sm">
-            {g.appName}
+            {t("connections.readPolicy.title")} · {g.appName}
             {g.accountLabel ? ` (${g.accountLabel})` : ""} · {g.chatTitle}
           </span>
           <Button size="sm" disabled={busy} onClick={() => void removeConnector(g.chatId, g.grantKey)}>
@@ -235,7 +236,7 @@ function ChatReadPermissions({ focus }: { focus: boolean }) {
           data-consent-control={consentControlId("desktop-read-chat")}
         >
           <span className="min-w-0 break-words text-sm">
-            {t("fastforward.desktopSource")} ({g.label || g.target}) · {g.chatTitle}
+            {t("fastforward.accessReadOnlyTitle")} · {t("fastforward.desktopSource")} ({g.label || g.target}) · {g.chatTitle}
           </span>
           <Button size="sm" disabled={busy} onClick={() => void removeDesktop(g.chatId, g.target)}>
             {t("connections.revokeHealth")}
@@ -264,7 +265,7 @@ function ChatReadPermissions({ focus }: { focus: boolean }) {
           data-consent-control={consentControlId("other-app-chat")}
         >
           <span className="min-w-0 break-words text-sm">
-            {g.appName}
+            {t("connections.chatActions")} · {g.appName}
             {g.accountLabel ? ` (${g.accountLabel})` : ""} · {g.chatTitle}
           </span>
           <Button size="sm" disabled={busy} onClick={() => void removeOtherApp(g.chatId, g.grantKey)}>
@@ -400,7 +401,8 @@ function ConnectionRow({ conn, onDetails }: { conn: Connection; onDetails: () =>
   const unavailable = unavailableHostedAccounts(conn);
   const accountSummary = activeAccounts.length > 0 ? activeAccounts.map(displayAccount).join(", ") : conn.account;
   const meta = [
-    linked ? accessLabel(conn.access ?? "ask") : null,
+    linked ? changeLabel(conn.access ?? "ask") : null,
+    linked && conn.standing.length ? t("connections.exceptionCount", { count: conn.standing.length }) : null,
     linked && conn.disclosurePolicy === "trust" ? t("disclosure.sensitiveTrustedBadge") : null,
     activeAccounts.length > 1 ? t("connections.accountCount", { count: activeAccounts.length }) : null,
     accountSummary,

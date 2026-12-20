@@ -8,7 +8,7 @@
 
 ## Gathering Context
 When connected tools are available (or from user-supplied notes):
-- **Slack / Email**: announcements, active decision threads, and shipped updates from the past week.
+- **Team chat / Email**: announcements, active decision threads, and shipped updates from the past week.
 - **Calendar / Docs / Notes**: key product reviews, launch milestones, and upcoming deliverables.
 - If no tools are connected, format the notes the user provides or ask concisely for the key points.
 

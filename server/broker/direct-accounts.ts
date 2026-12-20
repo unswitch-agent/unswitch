@@ -119,7 +119,7 @@ export function hasExplicitVerifyCredentials(value: unknown): value is { email: 
     typeof candidate.password === "string" && candidate.password.length > 0;
 }
 
-type StoredAccount = DirectAccountSecret & { microsoft?: MailTokens; google?: GoogleCalendarTokens; macCalendarId?: string };
+type StoredAccount = DirectAccountSecret & { submissions?: string[]; microsoft?: MailTokens; google?: GoogleCalendarTokens; macCalendarId?: string };
 
 export class DirectAccounts {
   readonly microsoft: MicrosoftMail;
@@ -378,6 +378,11 @@ export class DirectAccounts {
     });
   }
 
+  submissionAccepted(accountId: unknown, effectId: unknown): boolean {
+    return typeof effectId === "string" && this.directReadAll().some(row =>
+      row.id === accountId && row.submissions?.includes(effectId));
+  }
+
   async directMailOp(params: Record<string, unknown>, signal?: AbortSignal) {
     const app = String(params.app) as DirectMailAppId;
     const accountId = String(params.accountId ?? "");
@@ -407,9 +412,21 @@ export class DirectAccounts {
         const connection = await mailConnection(this.dataDir, app, options.host, options.port, signal, { protocol: "smtp" }, acct);
         const transport = nodemailer.createTransport({ ...options, connection });
         try {
-          return await submitMail(transport, { from, to: toList, cc: ccList, bcc: bccList, subject, text: bodyText,
+          const result = await submitMail(transport, { from, to: toList, cc: ccList, bcc: bccList, subject, text: bodyText,
             ...(inReplyTo ? { inReplyTo, references: inReplyTo } : {}),
             ...(attachments.length ? { attachments } : {}) });
+          const id = args.deliveryEffectId;
+          if (typeof id === "string" && id.length <= 128 && !("failure" in result) &&
+              result.visible.accepted.length && !result.visible.rejected.length && !result.visible.unconfirmed.length &&
+              !result.blind.rejected && !result.blind.unconfirmed) {
+            const accounts = this.directReadAll();
+            const row = accounts.find(a => a.id === accountId && a.app === app && a.connectedAt === params.connectedAt);
+            if (row) {
+              row.submissions = [...(row.submissions ?? []), id].slice(-256);
+              this.directWriteAll(accounts);
+            }
+          }
+          return result;
         } finally {
           transport.close();
           connection.destroy();

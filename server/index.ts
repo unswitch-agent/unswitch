@@ -52,6 +52,7 @@ import { adoptDefaultModel } from "./routes/providers.ts";
 import { runtimeStatus } from "./routes/session.ts";
 import { recoverToday } from "./today/store.ts";
 import { runPrivateDraft } from "./jobs/private-draft.ts";
+import { recoverDelivery } from "./jobs/delivery.ts";
 import { registerJobExecutor, recoverJobsOnStartup, tickJobs } from "./jobs/runner.ts";
 import { pollTriggers } from "./triggers/evaluator.ts";
 import { onSchedulerTick, startScheduler } from "./schedules/runner.ts";
@@ -154,6 +155,11 @@ notifyPluginsStart(uid);
 recoverToday(uid);
 registerJobExecutor("chat", runPrivateDraft);
 recoverJobsOnStartup(uid);
+for (const run of user(uid).jobs?.occurrences ?? []) {
+  if (run.state === "uncertain") {
+    await recoverDelivery(uid, run.runId).catch(() => console.warn("[jobs] Submission receipt unavailable"));
+  }
+}
 onSchedulerTick((userId) => {
   void checkNotesChangesAndReindex(userId, { minIntervalMs: 60_000 });
   void pollTriggers(userId).catch(() => console.warn("[triggers] Poll failed"));

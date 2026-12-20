@@ -6,6 +6,7 @@ import { folderRoutes } from "../server/routes/folders.ts";
 import { settingsRoutes } from "../server/routes/settings.ts";
 import { LOCAL_USER, user } from "../server/store/db.ts";
 import { SCHEDULE_DEFAULTS } from "../shared/scheduled-connectors.ts";
+import { bg } from "../src/locales/bg.ts";
 import { en } from "../src/locales/en.ts";
 import { ptBR } from "../src/locales/pt-BR.ts";
 
@@ -31,6 +32,19 @@ test("Connections keeps all scheduled permissions behind one card and saves each
     });
     assert.equal(response.status, 200);
     return response.json();
+  });
+  let healthError = false;
+  t.mock.method(api, "getHealthPermissions", async () => {
+    if (healthError) throw new Error("Unavailable");
+    return { policies: {
+      garmin: { connected: true, readPolicy: "allow", scheduledReadPolicy: "chat" },
+      oura: { connected: true, readPolicy: "allow", scheduledReadPolicy: "allow" },
+    } };
+  });
+  const revokes = [];
+  t.mock.method(api, "revokeHealthReadPolicy", async (id, scope) => {
+    revokes.push([id, scope]);
+    return { connected: true, readPolicy: "allow", scheduledReadPolicy: "chat" };
   });
   let pendingPatch = Promise.resolve();
   t.mock.method(api, "patchFolder", async (id, patch) => {
@@ -135,6 +149,41 @@ test("Connections keeps all scheduled permissions behind one card and saves each
     assert.equal(row(search).getAttribute("aria-checked"), "false");
     assert.equal(row(reading).getAttribute("aria-checked"), "true");
     await close();
+  }
+
+  for (const [locale, copy] of [["en", en], ["pt-BR", ptBR], ["bg", bg]]) {
+    const overrides = { memory: true, "local-files": false, composio: false, garmin: true, oura: true, "mcp:custom": true, "other:extra": true, podcast: true };
+    const settings = { ...structuredClone(state.settings), locale, memoryEnabled: false, scheduledConnectors: overrides };
+    const render = async () => act(async () => {
+      useApp.getState().set({ settings, plugins: [{ id: "garmin", state: "available" }],
+        mcpServers: [{ id: "custom", name: "Custom server", enabled: true, access: "read" }] });
+    });
+    await render();
+    await click([...document.querySelectorAll("button")].find(b => b.textContent.includes(copy["schedules.access.title"])));
+    const dialog = document.querySelector("[role=dialog]");
+    for (const key of ["schedules.memoryOff", "schedules.hostedOff", "schedules.callsBlocked", "schedules.folder.inactive", "schedules.pluginOff"]) {
+      assert.ok(dialog.textContent.includes(copy[key]), key);
+    }
+    assert.ok(!dialog.textContent.includes(copy["schedules.folder.hint.inherit"]));
+    const select = dialog.querySelector(`select[aria-label="${copy["health.scheduled.aria"].replace("{name}", copy["schedules.connector.garmin"])}"]`);
+    assert.ok(select.options[0].disabled && select.options[2].disabled, "Inactive plugin cannot widen reads via inheritance or Always allow");
+    assert.ok(!dialog.textContent.includes(copy["health.scheduled.hint.inheritAllow"]));
+    const oura = () => dialog.querySelector(`select[aria-label="${copy["health.scheduled.aria"].replace("{name}", copy["schedules.connector.oura"])}"]`);
+    assert.equal(oura(), null);
+    assert.ok(dialog.textContent.includes(copy["health.scheduled.inactive"]));
+    await click([...dialog.querySelectorAll("button")].find(b => b.textContent === copy["sensitive.revoke"]));
+    assert.deepEqual(revokes.splice(0), [["oura", "scheduled"]]);
+    assert.equal(oura().value, "chat");
+    assert.ok(oura().options[0].disabled, "Revoking scheduled access must not restore automatic reads through chat");
+    await act(async () => useApp.getState().set({ plugins: [{ id: "garmin", state: "ready" }] }));
+    assert.ok(!select.options[0].disabled && !select.options[2].disabled);
+    assert.ok(dialog.textContent.includes(copy["health.scheduled.hint.chat"]));
+    healthError = true;
+    await render();
+    assert.ok(dialog.textContent.includes(copy["connections.checkError"]));
+    assert.ok(!select.isConnected, "Never show a guessed policy on failure");
+    healthError = false;
+    await click(dialog.querySelector('button[aria-label="' + copy["common.close"] + '"]'));
   }
 
   // Deep-linking to /connections?scheduledAccess=1 opens the Scheduled task access dialog automatically.

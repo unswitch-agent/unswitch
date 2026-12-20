@@ -14,6 +14,8 @@ test("SkillsPage organizes 65 skills by category, filters by search/status/categ
   for (const key of [
     "window",
     "document",
+    "Element",
+    "DocumentFragment",
     "HTMLElement",
     "HTMLFormElement",
     "HTMLInputElement",
@@ -22,6 +24,8 @@ test("SkillsPage organizes 65 skills by category, filters by search/status/categ
     "MutationObserver",
     "CustomEvent",
     "Event",
+    "PointerEvent",
+    "KeyboardEvent",
     "getComputedStyle",
     "requestAnimationFrame",
     "cancelAnimationFrame",
@@ -29,6 +33,12 @@ test("SkillsPage organizes 65 skills by category, filters by search/status/categ
   ]) {
     Object.defineProperty(globalThis, key, { configurable: true, value: window[key] });
   }
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  window.HTMLElement.prototype.scrollIntoView ??= () => {};
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
   const { createRoot } = await import("react-dom/client");
@@ -172,6 +182,56 @@ test("SkillsPage organizes 65 skills by category, filters by search/status/categ
   const closeBtn = dialog().querySelector(`button[aria-label="${en["common.close"]}"]`);
   await click(closeBtn);
   assert.equal(dialog(), null);
+
+  // A missing provider opens a choice, and a ready equivalent removes the prompt on both surfaces.
+  const choose = async (trigger, name) => {
+    assert.ok(trigger);
+    await act(async () => trigger.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    const options = [...document.querySelectorAll("[role=menuitem]")];
+    const option = options.find(el => el.textContent.startsWith(name));
+    assert.ok(option, "expected provider " + name);
+    await click(option);
+    return options.map(el => el.textContent);
+  };
+  const openSkill = name => click([...document.querySelectorAll("h3 button")].find(el => el.textContent === name));
+  const refresh = async () => act(async () => useApp.getState().set({
+    plugins: listExtensions(LOCAL_USER), connections: structuredClone(state.connections), connectApp: null,
+  }));
+  await setInput(searchInput, "proton mail triage");
+  assert.ok(document.body.textContent.includes("Inbox triage"));
+  assert.ok(document.querySelector('[title="Email"]'));
+  await openSkill("Inbox triage");
+  assert.ok(dialog().textContent.includes(en["skills.anyProvider"]));
+  assert.doesNotMatch(dialog().textContent, /Gmail/i);
+  const mailOptions = await choose(dialog().querySelector('button[aria-label="Connect your email"]'), "IMAP / SMTP");
+  assert.equal(mailOptions.length, 6);
+  assert.ok(mailOptions.includes("OutlookConnect"));
+  assert.equal(useApp.getState().connectApp, "imap-mail");
+  assert.equal(dialog(), null);
+
+  state.enabledExtensions["meeting-prep"] = true;
+  state.connections.find(c => c.app === "imap-mail").state = "ready";
+  state.connections.find(c => c.app === "icloud-calendar").state = "disabled";
+  state.connections.find(c => c.app === "caldav-calendar").state = "needs-attention";
+  await refresh();
+  await setInput(searchInput, "meeting prep");
+  assert.ok(!document.querySelector('button[aria-label="Connect your email"]'));
+  const calendarOptions = await choose(document.querySelector('button[aria-label="Connect your calendar"]'), "CalDAV");
+  assert.equal(calendarOptions.length, 5);
+  assert.ok(calendarOptions.includes("iCloud Calendar" + en["common.turnOn"]));
+  assert.ok(calendarOptions.includes("CalDAV" + en["connections.reconnect"]));
+  assert.equal(useApp.getState().connectApp, "caldav-calendar");
+  await refresh();
+  await openSkill("Meeting prep");
+  assert.ok(dialog().textContent.includes("IMAP / SMTP"));
+  assert.equal(dialog().querySelectorAll('button[aria-haspopup="menu"]').length, 1);
+  state.connections.find(c => c.app === "caldav-calendar").state = "ready";
+  await refresh();
+  assert.ok(dialog().textContent.includes("CalDAV"));
+  assert.doesNotMatch(dialog().textContent, /Gmail|Google Calendar/);
+  assert.equal(dialog().querySelectorAll('button[aria-haspopup="menu"]').length, 0);
+  await click(dialog().querySelector(`button[aria-label="${en["common.close"]}"]`));
+  await setInput(searchInput, "");
 
   // 8. Exercise semantic search strip states (idle -> download click -> downloading -> error -> ready).
   let downloadCalls = 0;

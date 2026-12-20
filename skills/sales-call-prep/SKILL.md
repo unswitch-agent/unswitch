@@ -10,7 +10,7 @@ tags:
   - meeting
   - account
   - customer
-version: 1.0.0
+version: 1.0.1
 publisher: unswitch
 license: Apache-2.0
 attribution: "Adapted from Anthropic Knowledge Work Plugins (Apache 2.0)"
@@ -58,10 +58,7 @@ from the live crm schema and org context (inferred from what is connected or upl
 ## Step 2 - Resolve the meeting
 
 Calendar: find the event; extract title, time, attendees, agenda.
-From attendee domains, identify the customer company. No calendar connected: use an uploaded calendar export if present; otherwise ask for account + time in one question. If every calendar call is refused
-with a permission error, say plainly at the TOP of the brief that
-calendar is unavailable and the org's admin needs to enable it (Google Workspace admin for Google Calendar; Microsoft 365 permissions in Connections for Outlook); keep the connect-your-calendar tile, do not retry in a loop, and
-never present an empty calendar as if no meeting existed - ask for the account + time instead. With a live calendar, if the resolved meeting has already ended, say so at the top with its date, skip the discovery questions, and offer call-summary (it needs the transcript or notes) or prep for the next meeting with the account. If the event has no attendee list, list attendees named in the invite body or email thread as unverified (not recipients for any follow-up unless the user names them or they match a CRM contact), match the account by title or domain, and say the attendees were not on the invite. At files-only, a meeting on the anchor date of an uploaded export counts as upcoming.
+From attendee domains, identify the customer company. No calendar connected: use an uploaded calendar export if present; otherwise ask for account + time in one question. If calendar access is denied, explain the access problem at the top of the brief and point to the affected calendar in Connections. Ask for the account and meeting time. Do not assume an administrator is needed, retry in a loop or treat a failed read as an empty calendar. With a live calendar, if the resolved meeting has already ended, say so at the top with its date, skip the discovery questions, and offer call-summary (it needs the transcript or notes) or prep for the next meeting with the account. If the event has no attendee list, list attendees named in the invite body or email thread as unverified (not recipients for any follow-up unless the user names them or they match a CRM contact), match the account by title or domain, and say the attendees were not on the invite. At files-only, a meeting on the anchor date of an uploaded export counts as upcoming.
 
 ## Step 3 - Account history
 

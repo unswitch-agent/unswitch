@@ -65,10 +65,13 @@ export class BudgetTracker {
     if (this.limits.maxActiveMs !== undefined && this.usage.activeMs >= this.limits.maxActiveMs && this.limits.hardCap) {
       return { ok: false, code: "active-time-exceeded", reason: "Job active time limit reached." };
     }
-    if (this.limits.maxRequests !== undefined && this.usage.requests + requests > this.limits.maxRequests && this.limits.hardCap) {
+    const pending = [...this.childSlices.values(), ...this.reservations.values()];
+    const heldRequests = pending.reduce((sum, entry) => sum + entry.requests, 0);
+    const heldEffects = pending.reduce((sum, entry) => sum + entry.effects, 0);
+    if (this.limits.maxRequests !== undefined && this.usage.requests + heldRequests + requests > this.limits.maxRequests && this.limits.hardCap) {
       return { ok: false, code: "request-cap-exceeded", reason: "Job request budget exhausted." };
     }
-    if (this.limits.maxEffects !== undefined && this.usage.effects + effects > this.limits.maxEffects && this.limits.hardCap) {
+    if (this.limits.maxEffects !== undefined && this.usage.effects + heldEffects + effects > this.limits.maxEffects && this.limits.hardCap) {
       return { ok: false, code: "effect-cap-exceeded", reason: "Job effect budget exhausted." };
     }
 
@@ -134,6 +137,9 @@ export class BudgetTracker {
 
   /** Atomically carves a child budget slice out of the parent tracker. */
   reserveChildBudget(childId: string, slice: JobBudgetLimits): { ok: true; child: BudgetTracker } | { ok: false; reason: string } {
+    if (this.childSlices.has(childId)) {
+      return {ok:false,reason:"A child with this ID is already running."};
+    }
     const reqCost = slice.maxCostMicros ?? 0;
     const res = this.reserveForCall({
       maxCostMicros: slice.maxCostMicros !== undefined ? reqCost : null,

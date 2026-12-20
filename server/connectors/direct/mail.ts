@@ -261,6 +261,7 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
         const accounts = resolveDirectAccounts(app, profile.name, args.account);
         const folder = typeof args.folder === "string" && args.folder.trim() ? args.folder.trim() : "INBOX";
         let totalFound = 0;
+        const observations: import("../../../shared/types/triggers.ts").ProviderObservation[] = [];
         const citationKeys: string[] = [];
         const sections: string[] = [];
         const accountEvidence: { source: string; text: string }[] = [];
@@ -268,13 +269,21 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
         for (const acct of accounts) {
           const items = await brokerMailOp<Awaited<ReturnType<typeof searchMessages>>>(app, acct, "search", args);
           for (const item of items) citationKeys.push(item.uidValidity ? JSON.stringify([folder, item.uidValidity, item.uid]) : "");
+          if (folder.toUpperCase() === "INBOX") {
+            for (const item of items) {
+              if (item.parentId && item.messageId) observations.push({
+                app, accountId: acct.id, connectedAt: acct.connectedAt,
+                kind: "mail-thread-reply", target: item.parentId, receivedAt: item.receivedAt, messageId: item.messageId,
+              });
+            }
+          }
           totalFound += items.length;
           const header = accounts.length > 1 ? `## ${secretDisplayLabel(acct)} (${folder})\n` : `Folder: ${folder}\n`;
           const body = items.length
             ? items
                 .map(
                   (m) =>
-                    `- UID ${m.uid} (UID validity ${m.uidValidity})${m.unread ? " [UNREAD]" : ""}${m.flagged ? " [STARRED]" : ""} | ${m.date} | From: ${m.from} | Subject: ${m.subject}`,
+                    `- UID ${m.uid} (UID validity ${m.uidValidity})${m.unread ? " [UNREAD]" : ""}${m.flagged ? " [STARRED]" : ""} | ${m.date} ${m.messageId ? " | Message-ID: " + m.messageId : ""} | From: ${m.from} | Subject: ${m.subject}`,
                 )
                 .join("\n")
             : "(no matching messages)";
@@ -287,6 +296,7 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
         return {
           text: wrapUntrusted("mail", sections.join("\n\n"), profile.name),
           ...(accounts.length > 1 ? { accountEvidence } : {}),
+          observations,
           citationKeys,
           summary: totalFound ? `Found ${totalFound} ${totalFound === 1 ? "message" : "messages"}` : "No messages matched",
         };
@@ -556,6 +566,7 @@ export function buildDirectMailTools(app: DirectMailAppId): ToolSpec[] {
         });
         const info = await brokerMailOp<Awaited<ReturnType<typeof submitMail>>>(app, acct, "send", {
           ...message,
+          ...(ctx.deliveryEffectId ? { deliveryEffectId: ctx.deliveryEffectId } : {}),
           ...(attachments.length ? { attachments } : {}),
         });
         const t = translator(user(ctx.userId).settings.locale);

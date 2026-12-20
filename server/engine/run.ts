@@ -22,13 +22,13 @@ import { attachmentFormat } from "../documents/attachment.ts";
 import { extractPdfText, isPdfAttachment, pdfPaginationHint } from "../documents/pdf.ts";
 import { reviewExchange } from "../memory/notetaker.ts";
 import { chatFile, readChatFile } from "../store/chat-files.ts";
-import { emit, findChat, isResetting, newId, save, user } from "../store/db.ts";
+import { emit, findChat, isResetting, newId, save, touchChat, user } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
 import { attachmentIntro, retainedTranscript } from "../store/transcript-privacy.ts";
 import { ToolCatalog } from "./tool-catalog.ts";
 import { checkedDraftDigest, recordAutoObservation, recordProcedureOutcome } from "../learning/store.ts";
 import { admitAutomation, usdToMicros } from "./budget.ts";
-import { selectPermittedRoute } from "./routing.ts";
+import { classifyTaskLocally, recordRouteTrialOutcome, selectPermittedRoute, routeCandidates } from "./routing.ts";
 import { toolsFor } from "../tools/resolve.ts";
 import { closeGuest } from "./guest-session.ts";
 import { codeSession } from "./code-session.ts";
@@ -573,21 +573,26 @@ async function execute(
     }
     ref ??= await raceWithStop(session, firstConnectedModel());
     if (ref) {
+      const routing = state.settings.routing;
+      const auto = routing?.autoRoutingEnabled && !chat.model && !chat.pinnedRoute && !session.scheduled &&
+        !session.liveDelegation && !session.unattended && !session.externalChat && !chat.todayRunId &&
+        !pendingAttachments?.length && !mode.images?.length && (state.messages[chatId]?.filter(m => m.role === "user").length === 1);
+      const candidates = auto ? await raceWithStop(session, routeCandidates(ref, true)) : await routeCandidates(ref, false);
+      if (auto && (session.stopped || routing !== state.settings.routing || chat.model || chat.pinnedRoute ||
+          (state.settings.defaultModel && (state.settings.defaultModel.id !== ref.id || state.settings.defaultModel.provider !== ref.provider)))) {
+        throw new Error("Model settings changed. Start this turn again.");
+      }
       const routeDecision = selectPermittedRoute(state, session.liveDelegation ? { model: ref } : chat, {
         request: mode.request,
-        candidates: [{
-          ref,
-          localOnly: isLocalOnlyProvider(ref.provider),
-          approvedDestination: `${ref.provider}/${ref.id}`,
-          costTierMicrosPer1k: null,
-          latencyTier: 2,
-          qualityScore: 0.8,
-        }],
+        candidates,
         fallbackModel: ref,
         dataCategories: chat.privateSources ?? [],
         hasAttachments: Boolean(pendingAttachments?.length),
       });
       if (routeDecision.requiresApproval) throw new Error("Select an approved model for this task before continuing.");
+      if (auto && routeDecision.localOnly && (ref.id !== routeDecision.selected.id || ref.provider !== routeDecision.selected.provider)) {
+        touchChat(userId, chat, { pinnedRoute: routeDecision.selected });
+      }
       ref = routeDecision.selected;
       if (state.settings.routing?.localOnlyScope && !isLocalOnlyProvider(ref.provider)) {
         throw new Error("Local-only routing requires a connected local model.");
@@ -710,6 +715,12 @@ async function execute(
     notifyRunCompleted({ userId, chatId, status: "error", error: friendly.detail });
   } else if (ref) {
     session.finish("done");
+    if (state.settings.routing?.autoRoutingEnabled && !session.unattended && !session.externalChat && !session.scheduled &&
+        !session.liveDelegation && !chat.temporary && !chat.todayRunId && session.current.routeDecision &&
+        /weekly (project |status )?update/i.test(mode.request)) {
+      recordRouteTrialOutcome(classifyTaskLocally(mode.request), state.settings.locale, ref,
+        Boolean(checkedDraftDigest(state,chat.id,session.current.id)));
+    }
     notifyRunCompleted({ userId, chatId, status: "done" });
     if (session.scheduled || session.externalChat || session.liveDelegation) return session.current;
     if (!session.unattended && !session.externalUntrustedRead && !chat.memoryPaused && !chat.temporary && state.settings.memoryEnabled) {

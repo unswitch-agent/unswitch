@@ -67,6 +67,36 @@ function defaultWsFactory(url: string): SlackSocketLike {
 export class BrokerSlackChannel {
   private readonly tickets = new Map<string, TicketEntry>();
   private readonly pendingPrompts: SlackInboundPrompt[] = [];
+  private reconnectAfter = 0;
+  private reconnecting = false;
+
+  resume(): string | null {
+    return this.readStored()?.enrollment.id ?? null;
+  }
+
+  async pollConnected(enrollmentId: unknown, signal: AbortSignal): Promise<SlackChannelBatch> {
+    const stored = this.readStored();
+    if (stored && stored.enrollment.id === enrollmentId && !this.socket &&
+        !this.reconnecting && this.nowFn() >= this.reconnectAfter) {
+      this.reconnecting = true;
+      this.reconnectAfter = this.nowFn() + 10_000;
+      try {
+        const open = await this.slackApi("apps.connections.open", stored.appToken, {},
+          AbortSignal.any([signal, AbortSignal.timeout(8000)]));
+        if (typeof open.url !== "string") throw new Error("Missing socket URL.");
+        if (!signal.aborted && this.resume() === enrollmentId && !this.socket) {
+          this.problem = undefined;
+          this.openSocket(assertPinnedSlackWsUrl(open.url).toString());
+        }
+      } catch {
+        if (this.resume() === enrollmentId) this.problem = "socket";
+      } finally {
+        this.reconnecting = false;
+      }
+    }
+    return this.poll(enrollmentId);
+  }
+
   private socket: SlackSocketLike | null = null;
   private problem: SlackChannelStatus["problem"];
   private readonly nowFn: () => number;
@@ -213,12 +243,14 @@ export class BrokerSlackChannel {
       const ws = this.wsFactory(wsUrl);
       this.socket = ws;
       ws.addEventListener("message", (ev) => {
-        this.handleSocketEnvelope(ev.data, ws);
+        if (this.socket === ws) this.handleSocketEnvelope(ev.data, ws);
       });
       ws.addEventListener("close", () => {
-        if (this.socket === ws) this.socket = null;
+        if (this.socket === ws) { this.socket = null; this.problem = "socket"; }
       });
       ws.addEventListener("error", () => {
+        if (this.socket !== ws) return;
+        this.closeSocket();
         this.problem = "socket";
       });
     } catch {

@@ -254,7 +254,7 @@ describe("Composio lookup & health on-card consent UI across text chat, voice mo
     }
 
     // 3. Signed-out revoke fallback: if policy="trust" were somehow present while signed out, ComposioAccount still offers Revoke.
-    setComposioDisclosurePolicies(LOCAL_USER, { policy: "trust" });
+    setComposioDisclosurePolicies(LOCAL_USER, { policy: "trust", scheduledPolicy: "trust" });
     await act(async () => {
       useApp.getState().set({
         settings: structuredClone(user(LOCAL_USER).settings),
@@ -262,6 +262,16 @@ describe("Composio lookup & health on-card consent UI across text chat, voice mo
       });
       root.render(el(MemoryRouter, { initialEntries: ["/connections"] }, el(Tooltip.Provider, {}, el(ConnectionsPage))));
     });
+    await click([...document.querySelectorAll("button")].find(b => b.textContent.includes(ptBR["schedules.access.title"])));
+    const inactive = document.querySelector(`[data-consent-control="${CONSENT_REGISTRY["composio-disclosure-scheduled"].settingsUiControlId}"]`);
+    assert.ok(inactive.textContent.includes(ptBR["disclosure.inactiveTrust"]));
+    assert.equal(inactive.querySelector("select"), null, "Do not offer inheritance as a substitute for revoking trust");
+    await click(inactive.querySelector("button"));
+    assert.deepEqual(composioDisclosureSettings(LOCAL_USER), { policy: "trust", scheduledPolicy: "ask" });
+    assert.equal(inactive.querySelector("select").value, "ask");
+    assert.ok(inactive.querySelector("option[value=inherit]").disabled);
+    await click(document.querySelector(`[role=dialog] button[aria-label="${ptBR["common.close"]}"]`));
+
     const signedOutControl = document.querySelector(`[data-consent-control="${CONSENT_REGISTRY["composio-disclosure-trust"].settingsUiControlId}"]`);
     assert.ok(signedOutControl, "Signed-out ComposioAccount must still allow revoking persisted trust");
     const revokeBtn = [...signedOutControl.querySelectorAll("button")].find((b) => b.textContent.includes(ptBR["sensitive.revoke"]));

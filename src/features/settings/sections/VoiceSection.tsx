@@ -373,7 +373,7 @@ export function VoiceSection() {
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line/80 pt-3">
                     <div className="min-w-0 flex-1 basis-48">
                       <p className="text-sm font-medium text-ink">{t("disclosure.sensitiveCheck")}</p>
-                      <p className="text-xs text-ink-3">{t("disclosure.sensitiveCheckHint")}</p>
+                      <p className="text-xs text-ink-3">{t("disclosure.playbackHint")}</p>
                     </div>
                     <DisclosurePolicyControl
                       label={`ElevenLabs · ${t("disclosure.sensitiveCheck")}`}
@@ -420,6 +420,7 @@ export function VoiceSection() {
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
                     type="submit"
+                    className="h-auto! min-h-10 max-w-full whitespace-normal! py-2"
                     variant="primary"
                     loading={saving}
                     disabled={!apiKey.trim() && (!elevenConnected || status.provider === "elevenlabs")}
@@ -437,7 +438,7 @@ export function VoiceSection() {
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 py-3.5">
             <div className="min-w-0 flex-1 basis-48">
               <p className="text-sm font-medium text-ink">ElevenLabs · {t("disclosure.sensitiveCheck")}</p>
-              <p className="text-xs text-ink-3">{t("disclosure.sensitiveCheckHint")}</p>
+              <p className="text-xs text-ink-3">{t("disclosure.playbackHint")}</p>
             </div>
             <DisclosurePolicyControl
               label={`ElevenLabs · ${t("disclosure.sensitiveCheck")}`}

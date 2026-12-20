@@ -249,6 +249,7 @@ export function TodayPage() {
   const locale = useLocale();
   const { view, problem, reload, ...actions } = useToday();
   const jobActions = useJobs(reload);
+  const [delivery,setDelivery] = useState<{runId:string;body:string;projectId:string|null}>();
   const date = new Date(actions.now).toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" });
   const inbox = view ? classifyTodayInbox(view, actions.now) : null;
   const hasLocalInbox = Boolean(
@@ -261,6 +262,8 @@ export function TodayPage() {
         : view.settings.enabled ? (
           <div className="space-y-7">
             <Feed view={view} actions={actions} />
+            {delivery && <NewGoal settings={view.settings} actions={actions} projectId={delivery.projectId}
+              delivery={{runId:delivery.runId,body:delivery.body}} onClose={() => setDelivery(undefined)} />}
             {inbox && (inbox.needsYou.jobs.length > 0 || inbox.working.jobs.length > 0 || inbox.waiting.jobs.length > 0 || inbox.ready.jobs.length > 0) && (
               <div className="space-y-4">
                 {jobActions.error && <Notice tone="bad">{jobActions.error}</Notice>}
@@ -274,7 +277,7 @@ export function TodayPage() {
                   <JobInboxCard key={entry.occurrence.runId} entry={entry} busy={jobActions.busyId === entry.occurrence.runId} onDecide={jobActions.decideReview} onAnswer={jobActions.answer} onControl={jobActions.controlJob} />
                 ))}
                 {inbox.ready.jobs.map((entry) => (
-                  <JobInboxCard key={`ready_${entry.occurrence.runId}`} entry={entry} busy={jobActions.busyId === entry.occurrence.runId} onDecide={jobActions.decideReview} onAnswer={jobActions.answer} onControl={jobActions.controlJob} />
+                  <JobInboxCard onDelivery={view.summary.paused || view.goals.some(g => g.action?.reviewedDraft?.runId === entry.occurrence.runId) ? undefined : setDelivery} key={`ready_${entry.occurrence.runId}`} entry={entry} busy={jobActions.busyId === entry.occurrence.runId} onDecide={jobActions.decideReview} onAnswer={jobActions.answer} onControl={jobActions.controlJob} />
                 ))}
               </div>
             )}

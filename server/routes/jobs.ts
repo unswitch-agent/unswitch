@@ -2,6 +2,8 @@
 // All bodies validated via `parseJsonObject` / `optionalJsonObject`.
 // `/jobs/:id/decision` explicitly validates `via` ("click" | "voice").
 
+import { reviewLocally } from "../jobs/draft-specialist.ts";
+import { recoverDelivery } from "../jobs/delivery.ts";
 import { queuePrivateDraft } from "../jobs/private-draft.ts";
 import { tickJobs } from "../jobs/runner.ts";
 import { Hono } from "hono";
@@ -98,10 +100,23 @@ jobRoutes.post("/jobs/:id/control", async (c) => {
     return c.json({ error: "Provide expectedRevision, action, and requestId." }, 400);
   }
   const runId = c.req.param("id");
-  const result = await withJobsLock(uid, () =>
-    controlJobOccurrence(uid, runId, { expectedRevision, action, requestId }),
-  );
+  const result = await withJobsLock(uid, async () => {
+    const response = controlJobOccurrence(uid, runId, { expectedRevision, action, requestId });
+    if (response.status === 200 && action === "reconcile") {
+      await recoverDelivery(uid, runId);
+      const detail = getJobDetail(uid, runId);
+      if (detail) return { ...response, body: { ...response.body, state: detail.occurrence.state,
+        revision: detail.occurrence.revision, pendingEffects: detail.effects
+          .filter(e => e.state === "pending" || e.state === "uncertain").map(e => e.effectId) } };
+    }
+    return response;
+  });
   return c.json(result.body, result.status as 200);
+});
+
+jobRoutes.post("/jobs/:id/reviews/:reviewId/local", async c => {
+  const result = await reviewLocally(uid, c.req.param("id"), c.req.param("reviewId"), c.req.raw.signal);
+  return result ? c.json(result) : c.json({error:"Local review unavailable."},409);
 });
 
 jobRoutes.post("/jobs/:id/reviews/:reviewId/displayed", async (c) => {

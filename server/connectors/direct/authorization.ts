@@ -24,7 +24,7 @@ export function directAuthorization(spec: ToolSpec, args: unknown, context: Tool
     ? macCalendarAuthorization(spec.name, inputs, context)
     : calendar
     ? calendarAuthorization(app, spec.name, inputs, context.reviewedTarget, lookup, context.chatId)
-    : mailAuthorization(app, spec.name, inputs, context.reviewedTarget, lookup);
+    : mailAuthorization(app, spec.name, inputs, context.reviewedTarget, lookup, context.deliveryEffectId);
   const authorize: DirectAuthorization = (method, params) => {
     const requested = plan(method, params);
     // An edit reads its versioned resource before applying exactly the reviewed changes.

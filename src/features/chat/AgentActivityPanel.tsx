@@ -192,7 +192,7 @@ export function AgentActivityPanel({
               {usedLearned.map((lp) => (
                 <div key={`${lp.id}_v${lp.version}`} className="rounded-xl border border-line bg-surface px-2.5 py-2 text-xs">
                   <div className="font-medium text-ink">
-                    Using {lp.title} · version {lp.version}
+                    {t("route.using",{title:lp.title,version:lp.version})}
                   </div>
                   <div className="text-[11px] text-ink-3">{lp.why}</div>
                 </div>
@@ -200,6 +200,11 @@ export function AgentActivityPanel({
               <RouteBudgetCard
                 routeDecision={latestRouteMsg?.routeDecision}
                 costBreakdown={latestRouteMsg?.costBreakdown}
+                onDisableAutoRouting={() => {
+                  const store = useApp.getState();
+                  const routing = store.settings.routing;
+                  if (routing?.autoRoutingEnabled) void store.patchSettings({routing:{...routing,autoRoutingEnabled:false}});
+                }}
                 onPinRoute={chat && !chat.running && !chat.pinnedRoute && latestRouteMsg?.routeDecision ? () => {
                   void apiRequest("PATCH",`/chats/${chat.id}`,{pinnedRoute:latestRouteMsg.routeDecision?.selected})
                     .catch(() => useApp.getState().toast(t("common.tryAgain"),"bad"));

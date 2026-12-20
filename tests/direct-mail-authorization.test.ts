@@ -82,6 +82,10 @@ test("SMTP approval binds normalized headers, blind recipients, content and revi
   const attachment = { filename: file.name, contentType: file.mimetype, contentBase64: "aGk=", sha256: file.sha256 };
   const expected = { to: [recipient], cc: [{ name: "", address: args.cc }], bcc: [{ name: "", address: args.bcc }],
     subject: "Agenda", body: args.body, in_reply_to: args.in_reply_to, attachments: [attachment] };
+  const bound = mailAuthorization(app,"imap_mail_send",args,target,false,"eff_fixture");
+  assert.throws(() => bound(method,request(first,"send",expected)),mismatch);
+  assert.throws(() => bound(method,request(first,"send",{...expected,deliveryEffectId:"eff_other"})),mismatch);
+  checkOnce(bound,request(first,"send",{...expected,deliveryEffectId:"eff_fixture"}),"send");
   const send = plan("send", args, target);
   assert.throws(() => send(method, request(second, "send", expected)), mismatch);
   for (const replacement of [

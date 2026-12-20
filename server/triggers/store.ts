@@ -2,6 +2,8 @@
 // Validates live enrollment/permissions BEFORE creating or enabling any watch,
 // enforces future-events-only default, and cancels pending work on deletion/revocation.
 
+import { accountReadRevision } from "../connectors/read-policy.ts";
+import { calendarWatchApps, hostedWatch, mailWatchApps } from "../../shared/trigger-sources.ts";
 import { validNotePath } from "../../shared/today-source.ts";
 import {
   emptyTriggersState,
@@ -55,6 +57,16 @@ export function localDayKey(now: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+function watchEnrollment(state: UserState, scope: TriggerScope) {
+  const conn = state.connections.find(c => c.app === scope.app && c.state === "ready");
+  const id = scope.calendarAccountId ?? scope.mailAccountId;
+  const accounts = conn?.accounts?.filter(a => a.id === id && a.status === "active" && a.connectedAt === scope.connectedAt);
+  const account = accounts?.length === 1 ? accounts[0] : undefined;
+  if (!conn || !account || (hostedWatch(conn.app) && !account.composioId)) return;
+  return digestNoteContent(JSON.stringify([conn.app, account.id, account.composioId, account.connectedAt,
+    accountReadRevision(conn, account.id)]));
+}
+
 export function validateTriggerEnrollment(
   state: UserState,
   sourceKind: TriggerSourceKind,
@@ -70,29 +82,17 @@ export function validateTriggerEnrollment(
     }
     return { ok: true };
   }
-  if (sourceKind === "calendar-event-moved") {
-    if (!scope.calendarAccountId || !scope.calendarEventId) {
-      return { ok: false, error: "Select a connected calendar account and event." };
-    }
-    const hasReady = state.connections.some(
-      (c) =>
-        ["google-calendar", "outlook", "mac-calendar", "caldav-calendar", "icloud-calendar"].includes(c.app) &&
-        c.state === "ready" &&
-        (c.accounts ?? []).some((a) => a.id === scope.calendarAccountId && a.status === "active"),
-    );
-    if (!hasReady) return { ok: false, error: "Selected calendar account is not connected or active." };
-    return { ok: true };
+  const calendar = sourceKind === "calendar-event-moved";
+  const target = calendar ? scope.calendarEventId : scope.mailThreadId;
+  const id = calendar ? scope.calendarAccountId : scope.mailAccountId;
+  const apps = calendar ? calendarWatchApps : mailWatchApps;
+  const digest = watchEnrollment(state, scope);
+  if (typeof target !== "string" || !target.trim() || target.length > 512 || /[\r\n]/.test(target) ||
+      (scope.app === "mac-calendar" && !/^[0-9a-f]{64}$/.test(target)) ||
+      typeof id !== "string" || !id || !scope.app || !apps.includes(scope.app) || !Number.isFinite(scope.connectedAt) ||
+      !digest || (scope.enrollmentDigest !== undefined && scope.enrollmentDigest !== digest)) {
+    return { ok: false, error: "Select a valid target and an active account." };
   }
-  if (!scope.mailAccountId || !scope.mailThreadId) {
-    return { ok: false, error: "Select a connected mail account and thread." };
-  }
-  const hasReady = state.connections.some(
-    (c) =>
-      ["gmail", "outlook", "imap-mail", "icloud-mail", "yahoo-mail", "proton-mail"].includes(c.app) &&
-      c.state === "ready" &&
-      (c.accounts ?? []).some((a) => a.id === scope.mailAccountId && a.status === "active"),
-  );
-  if (!hasReady) return { ok: false, error: "Selected mail account is not connected or active." };
   return { ok: true };
 }
 
@@ -131,7 +131,8 @@ export function createTrigger(
     enabled: true,
     paused: false,
     projectId: input.projectId ?? null,
-    scope: input.scope,
+    scope: input.sourceKind === "note-changed" ? input.scope :
+      { ...input.scope, enrollmentDigest: watchEnrollment(state,input.scope) },
     predicate: {
       ignoreSelfOrigin: true,
       ...(typeof input.minChangedChars === "number" && input.minChangedChars >= 0
@@ -189,6 +190,14 @@ export function setTriggerPaused(
     (triggers) => {
       const def = triggers.definitions.find((t) => t.id === triggerId);
       if (!def) return;
+      if (!paused && !validateTriggerEnrollment(user(userId),def.sourceKind,def.scope).ok) return;
+      if (def.sourceKind !== "note-changed" && def.paused !== paused) {
+        const cursor = triggers.cursors[triggerId];
+        if (cursor) {
+          delete cursor.pendingDebounce;
+          delete cursor.previousStart;
+        }
+      }
       def.paused = paused;
       def.updatedAt = now;
       if (paused && reason) def.pausedReason = reason;

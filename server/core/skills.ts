@@ -12,9 +12,9 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, read
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BRAND, localeParents, normalizeLocale } from "../../shared/brand.ts";
+import { type ConnectionRequirement, isConnectionRequirement } from "../../shared/connection-requirements.ts";
 import { resolveSkillCategory } from "../../shared/skill-categories.ts";
-import { APP_IDS } from "../../shared/types/connections.ts";
-import type { AppId, ExtensionSource, SkillReferenceDoc } from "../../shared/types.ts";
+import type { ExtensionSource, SkillReferenceDoc } from "../../shared/types.ts";
 import { DATA_DIR } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
 import { parseFrontmatter } from "./frontmatter.ts";
@@ -45,8 +45,6 @@ function readRegularFileUtf8(file: string): string | null {
   finally { if (fd !== undefined) closeSync(fd); }
 }
 
-const VALID_APPS = new Set<string>(APP_IDS);
-
 export interface SkillLocaleOverlay {
   name?: string;
   description?: string;
@@ -70,7 +68,7 @@ export interface LoadedSkill {
   publisher: string;
   license?: string;
   attribution?: string;
-  requires: AppId[];
+  requires: ConnectionRequirement[];
   defaultEnabled: boolean;
   source: ExtensionSource;
   about?: string;
@@ -170,7 +168,7 @@ export function loadSkillFromDir(dir: string, folderName: string, source: Extens
   const description = asString(data.description);
   if (!name || !description || !body) return null;
 
-  const requires = asList(data.requires).filter((a): a is AppId => VALID_APPS.has(a));
+  const requires = asList(data.requires).filter(isConnectionRequirement);
   const overlay = readLocaleOverlay(canonicalDir, locale);
   const { categoryId, category } = resolveSkillCategory(asString(data.category), locale, overlay?.category);
   const baseTags = asList(data.tags);

@@ -56,11 +56,11 @@ triggerRoutes.post("/triggers", async (c) => {
   if (!body) return c.json({ error: "Expected a JSON object body." }, 400);
   const sourceKind = body.sourceKind as TriggerSourceKind;
   if (!VALID_KINDS.has(sourceKind)) return c.json({ error: "Unsupported trigger source kind." }, 400);
-  if (sourceKind !== "note-changed") return c.json({error:"Only built-in note watches are available."},409);
   const scope = (body.scope && typeof body.scope === "object" && !Array.isArray(body.scope)
     ? body.scope
     : {}) as TriggerScope;
 
+  if (sourceKind === "note-changed" && typeof scope.notePath !== "string") return c.json({error:"Select a note."},400);
   const enrollment = validateTriggerEnrollment(user(uid),sourceKind,scope);
   if (!enrollment.ok) return c.json({error:enrollment.error},400);
   let baselineContent: string | undefined;
@@ -79,7 +79,12 @@ triggerRoutes.post("/triggers", async (c) => {
     name: typeof body.name === "string" ? body.name : "",
     sourceKind,
     projectId: typeof body.projectId === "string" ? body.projectId : null,
-    scope,
+    scope: sourceKind === "note-changed" ? { notePath: scope.notePath } : {
+      app: scope.app, connectedAt: scope.connectedAt,
+      ...(sourceKind === "calendar-event-moved"
+        ? { calendarAccountId: scope.calendarAccountId, calendarEventId: scope.calendarEventId }
+        : { mailAccountId: scope.mailAccountId, mailThreadId: scope.mailThreadId }),
+    },
     minChangedChars: typeof body.minChangedChars === "number" ? body.minChangedChars : undefined,
     titleContains: typeof body.titleContains === "string" ? body.titleContains : undefined,
     catchUpHistorical: body.catchUpHistorical === true,

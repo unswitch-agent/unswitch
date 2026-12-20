@@ -9,11 +9,11 @@ tags:
   - review
   - priorities
   - calendar
-version: 0.9.1
+version: 0.10.0
 publisher: unswitch
 requires:
-  - gmail
-  - google-calendar
+  - email
+  - calendar
 about: A short look back and a look ahead, the kind you would write on a Friday afternoon. It reads the week from your calendar and email and turns it into what got done, what is still open and what next week should start with.
 does:
   - Reads this week's calendar and the email threads you were active in.

@@ -122,6 +122,23 @@ it("lists only allowed chats and revokes typing without overwriting site grants 
         await edit(grant, true, submit, Response.json({ sites: [...sites, grant] }));
         assert.equal(address.value, "");
         assert.equal(controls.querySelector('[role="alert"]'), null);
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set.call(address, origin + "/other");
+          address.dispatchEvent(new window.Event("input", { bubbles: true }));
+        });
+        assert.ok(submit.disabled, "An existing origin grant already covers every path");
+        assert.ok(controls.textContent.includes(dict["browser.site.duplicate"]));
+        if (permission === "actions") {
+          await act(async () => {
+            menu.value = "typing";
+            menu.dispatchEvent(new window.Event("change", { bubbles: true }));
+          });
+          assert.ok(controls.textContent.includes(dict["browser.site.typingCovered"]));
+          assert.equal(submit.disabled, false, "A separate typing grant can outlast routine actions");
+          await act(async () => useApp.setState(s => ({ settings: { ...s.settings,
+            browserSitePermissions: [...sites, grant, { origin, permission: "typing" }] } })));
+          assert.ok(controls.textContent.includes(dict["browser.site.typingOverlap"]));
+        }
         const remove = [...controls.querySelectorAll("button[aria-describedby]")].find(button => {
           const row = document.getElementById(button.getAttribute("aria-describedby"));
           return row.querySelector("bdi").textContent === origin && row.textContent.includes(dict[`browser.site.${permission}`]);

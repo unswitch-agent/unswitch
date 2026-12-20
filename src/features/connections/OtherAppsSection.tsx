@@ -10,7 +10,7 @@ import { attempt, useApp } from "@/lib/store";
 import { useFocusReload } from "@/lib/useFocusReload";
 import { openConnect } from "./ConnectionDetailsModal";
 import { mergeOtherAppStatuses } from "./otherAppStatusCache";
-import { accessLabel } from "./shared";
+import { otherAppAccessLabel, otherAppAccessOptions } from "./shared";
 
 export function isOtherAppEnabled(app: OtherApp): boolean {
   return app.access !== "off";
@@ -53,12 +53,6 @@ export function OtherAppsSection({ visibleApps, discovery }: { visibleApps: Othe
     ? apps.filter((a) => a.access !== "off" && a.id !== "composio_search").map((a) => a.id)
     : [];
   const checkableKey = checkableOtherAppIds.join(",");
-
-  const levels: { value: OtherApp["access"]; hint: string }[] = [
-    { value: "off", hint: t("connections.otherApps.offHint") },
-    { value: "read", hint: t("connections.otherApps.readHint") },
-    { value: "ask", hint: t("connections.otherApps.askHint") },
-  ];
 
   const refreshSavedStatuses = async (isActive?: () => boolean, opts?: { force?: boolean }) => {
     if (!checkableOtherAppIds.length) return;
@@ -118,15 +112,18 @@ export function OtherAppsSection({ visibleApps, discovery }: { visibleApps: Othe
     }
   };
 
-  const manualAllowsRead = name.trim().toLowerCase() === "composio_search";
-  const effectiveManualAccess: OtherApp["access"] = !manualAllowsRead && manualAccess === "read" ? "ask" : manualAccess;
+  const manualId = name.trim().toLowerCase();
+  const existing = apps.find(app => app.id === manualId);
+  const manualOptions = otherAppAccessOptions(manualId, existing?.access);
+  const effectiveManualAccess = existing && !manualAccessTouched ? existing.access
+    : manualOptions.some(option => option.value === manualAccess) ? manualAccess : "ask";
 
   const add = async () => {
     const id = name.trim();
     if (!id) return;
-    const alreadySaved = apps.some((a) => a.id === id.toLowerCase());
     setBusy(true);
-    const next = await attempt(() => api.setOtherApp(id, alreadySaved && !manualAccessTouched ? undefined : effectiveManualAccess));
+    const level = existing && !manualAccessTouched ? undefined : effectiveManualAccess;
+    const next = await attempt(() => api.setOtherApp(id, level, level === "off" ? "ask" : undefined));
     setBusy(false);
     if (next) {
       useApp.getState().set({ otherApps: next });
@@ -136,7 +133,7 @@ export function OtherAppsSection({ visibleApps, discovery }: { visibleApps: Othe
     }
   };
   const change = async (app: OtherApp, access: OtherApp["access"]) => {
-    const next = await attempt(() => api.setOtherApp(app.id, access));
+    const next = await attempt(() => api.setOtherApp(app.id, access, access === "off" ? "ask" : undefined));
     if (next) useApp.getState().set({ otherApps: next });
   };
   const changeDisclosure = async (app: OtherApp, disclosurePolicy: DisclosurePolicy) => {
@@ -201,9 +198,7 @@ export function OtherAppsSection({ visibleApps, discovery }: { visibleApps: Othe
           }}
           className="h-10 w-full rounded-xl border border-line-strong bg-surface px-3 text-sm text-ink outline-none focus:border-accent"
         >
-          <option value="ask">{accessLabel("ask")}</option>
-          {manualAllowsRead && <option value="read">{accessLabel("read")}</option>}
-          <option value="off">{accessLabel("off")}</option>
+          {manualOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
       </div>
       <Button type="submit" loading={busy} disabled={!name.trim()} icon={<Plus className="size-4" aria-hidden />}>
@@ -238,9 +233,8 @@ export function OtherAppsSection({ visibleApps, discovery }: { visibleApps: Othe
           const rowName = displayOtherAppName(app);
           const checkable = live && app.access !== "off" && app.id !== "composio_search";
           const appStatus = checkable ? otherAppStatuses[app.id] : undefined;
-          const rowLevels = levels.filter(
-            (level) => level.value !== "read" || app.id === "composio_search" || app.access === "read",
-          );
+          const rowLevels = otherAppAccessOptions(app.id, app.access);
+          const blocked = app.access === "off" || (app.access === "read" && app.id !== "composio_search");
           const statusValue = appStatus?.status;
           const accountCount = appStatus?.accountCount;
           const statusPill = checkable
@@ -281,7 +275,7 @@ export function OtherAppsSection({ visibleApps, discovery }: { visibleApps: Othe
                   <p className="text-[0.8125rem] text-ink-3">
                     {[
                       app.access === "off" ? t("connections.otherApps.turnedOff") : t("connections.otherApps.addedDate", { date: shortDate(app.seenAt, locale) }),
-                      app.disclosurePolicy === "trust" ? t("disclosure.sensitiveTrustedBadge") : null,
+                      app.disclosurePolicy === "trust" ? t(blocked ? "disclosure.inactiveTrust" : "disclosure.sensitiveTrustedBadge") : null,
                     ].filter(Boolean).join(" · ")}
                   </p>
                 </div>
@@ -302,21 +296,23 @@ export function OtherAppsSection({ visibleApps, discovery }: { visibleApps: Othe
                     trigger={
                       <button
                         type="button"
-                        aria-label={t("connections.otherApps.changeAria", { name: rowName, access: accessLabel(app.access) })}
+                        aria-label={t("connections.otherApps.changeAria", { name: rowName, access: otherAppAccessLabel(app.id, app.access) })}
                         className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-line-strong bg-surface px-3 text-sm font-medium text-ink transition-colors hover:border-ink-3"
                       >
-                        {accessLabel(app.access)}
+                        {otherAppAccessLabel(app.id, app.access)}
                         <ChevronDown className="size-4 text-ink-3" aria-hidden />
                       </button>
                     }
                   >
                     {rowLevels.map((level) => (
                       <MenuItem key={level.value} checked={app.access === level.value} hint={level.hint} onSelect={() => void change(app, level.value)}>
-                        {accessLabel(level.value)}
+                        {level.label}
                       </MenuItem>
                     ))}
-                    <MenuSeparator />
-                    {DISCLOSURE_POLICIES.map((policy) => (
+                    {(!blocked || app.disclosurePolicy === "trust") && <MenuSeparator />}
+                    {DISCLOSURE_POLICIES.filter(policy =>
+                      !blocked || (app.disclosurePolicy === "trust" && policy === "ask")
+                    ).map((policy) => (
                       <MenuItem
                         key={policy}
                         checked={(app.disclosurePolicy ?? "ask") === policy}
@@ -441,7 +437,7 @@ export function OtherAppsSection({ visibleApps, discovery }: { visibleApps: Othe
                                 ? t("connections.otherApps.builtInMatch")
                                 : [
                                     cand.toolCount ? t("connections.otherApps.toolCount", { count: cand.toolCount }) : null,
-                                    savedEntry ? accessLabel(savedEntry.access) : null,
+                                    savedEntry ? otherAppAccessLabel(savedEntry.id, savedEntry.access) : null,
                                   ].filter(Boolean).join(" · ")}
                             </p>
                           </div>

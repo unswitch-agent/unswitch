@@ -12,7 +12,8 @@ import { invalidatePendingSends, permissionRevision } from "../security/permissi
 import type { Hono } from "hono";
 import { canonicalSkillCategory, foldSearchText, skillCategoryOrder } from "../../shared/skill-categories.ts";
 import type { PluginId } from "../../shared/capabilities.ts";
-import type { AppId, ExtensionKind, ExtensionSource, ModelDisclosureCategory, Plugin, PluginState } from "../../shared/types.ts";
+import { type ConnectionRequirement, requirementApps, resolveRequirement } from "../../shared/connection-requirements.ts";
+import type { ExtensionKind, ExtensionSource, ModelDisclosureCategory, Plugin, PluginState } from "../../shared/types.ts";
 import { semanticCatalogSearch, type CatalogItem } from "../memory/search.ts";
 import { readLearnedProcedure } from "../learning/retrieve.ts";
 import { LEARNED_NAMESPACE_PREFIX } from "../../shared/types/learning.ts";
@@ -32,7 +33,7 @@ export interface PluginManifest {
   tags?: string[];
   version: string;
   publisher: string;
-  requires: AppId[];
+  requires: ConnectionRequirement[];
   defaultEnabled?: boolean;
   /**
    * When true, the plugin's instructions are discovered on demand via `search_skills` / `load_skill`
@@ -202,34 +203,17 @@ export function setLookupDisclosure(userId: string, id: LookupDisclosurePlugin, 
   publishExtensions(userId);
 }
 
-const EQUIVALENT_APPS: Partial<Record<AppId, AppId[]>> = {
-  gmail: ["gmail", "outlook", "icloud-mail", "proton-mail", "yahoo-mail", "imap-mail"],
-  "google-calendar": ["google-calendar", "outlook", "icloud-calendar", "caldav-calendar", "mac-calendar"],
-  "google-drive": ["google-drive", "onedrive", "icloud-drive"],
-};
-
-function extensionState(userId: string, id: string, defaultEnabled: boolean, requires: AppId[]): PluginState {
+function extensionState(userId: string, id: string, defaultEnabled: boolean, requires: ConnectionRequirement[]): PluginState {
   if (!isEnabled(userId, id, defaultEnabled)) return "available";
-  const state = user(userId);
-  const satisfied = (req: AppId) => {
-    const candidates = EQUIVALENT_APPS[req] ?? [req];
-    return candidates.some((app) => state.connections.find((c) => c.app === app)?.state === "ready");
-  };
-  const missing = requires.some((app) => !satisfied(app));
-  return missing ? "needs-attention" : "ready";
+  const { connections } = user(userId);
+  return requires.every(req => resolveRequirement(req, connections).ready.length > 0) ? "ready" : "needs-attention";
 }
 
-function isScheduleEligible(userId: string, kind: ExtensionKind, id: string, requires: AppId[]): boolean {
+function isScheduleEligible(userId: string, kind: ExtensionKind, id: string, requires: ConnectionRequirement[]): boolean {
   const state = user(userId);
-  if (kind === "plugin") {
-    if (!canScheduleConnector(state, id)) return false;
-  } else {
-    if (!canScheduleConnector(state, "skills")) return false;
-  }
-  return requires.every((req) => {
-    const candidates = EQUIVALENT_APPS[req] ?? [req];
-    return candidates.some((app) => canScheduleConnector(state, app) && state.connections.find((c) => c.app === app)?.state === "ready");
-  });
+  if (!canScheduleConnector(state, kind === "plugin" ? id : "skills")) return false;
+  return requires.every(req => resolveRequirement(req, state.connections).ready.some(c =>
+    canScheduleConnector(state, c.app) && (c.connector !== "composio" || canScheduleConnector(state, "composio"))));
 }
 
 function skillToPlugin(userId: string, s: LoadedSkill, includeDetails: boolean): Plugin {
@@ -697,7 +681,7 @@ function buildReadyCandidates(
         idFold: foldSearchText(s.id),
         nameFold: foldSearchText(s.name),
         catFold: `${foldSearchText(s.category)} ${foldSearchText(s.categoryId)}`,
-        tagsFold: s.tags.map(foldSearchText),
+        tagsFold: [...s.tags, ...s.requires.flatMap(requirementApps)].map(foldSearchText),
         descFold: foldSearchText(s.description),
         extraFold: foldSearchText([s.about ?? "", ...(s.does ?? []), ...(s.examples ?? [])].join(" ")),
         semanticText: includeEnglishSemantic ? skillSemanticText(s, englishSkills?.get(s.id)) : "",

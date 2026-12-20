@@ -1184,7 +1184,7 @@ test("Live Desktop Settings only allow enrollment in Full control on a Mac or Wi
   t.after(async () => { await act(async () => root.unmount()); cleanup(); });
   const changes = [];
   async function render(platform, computerUseAccess) {
-    const status = makeStatus({ platform, settings: { computerUseEnabled: true, computerUseAccess, liveStreamingEnabled: false } });
+    const status = makeStatus({ platform, settings: { computerUseEnabled: true, computerUseAccess, liveStreamingEnabled: false, fullControlCommitGate: true, allowPhysicalInput: true } });
     await act(async () => root.render(el(ComputerUseCard, {
       status, readyModels: [], busy: false, onSavePatch: (patch) => changes.push(patch),
     })));
@@ -1194,6 +1194,13 @@ test("Live Desktop Settings only allow enrollment in Full control on a Mac or Wi
     const toggle = await render("darwin", mode);
     assert.ok(toggle.disabled);
     assert.match(container.textContent, /Choose Full control/);
+    assert.equal(container.querySelector('[role=radio][value=allow]'), null);
+    if (mode === "read-only") {
+      const { en } = await import("../src/locales/en.ts");
+      const input = container.querySelector(`[role=switch][aria-label="${en["fastforward.physicalInputTitle"]}"]`);
+      assert.ok(input.disabled);
+      assert.equal(input.getAttribute("aria-checked"), "false");
+    }
     await act(async () => toggle.click());
   }
   assert.equal(await render("linux", "full-control"), null);
@@ -1204,6 +1211,9 @@ test("Live Desktop Settings only allow enrollment in Full control on a Mac or Wi
     assert.equal(toggle.disabled, false);
     await act(async () => toggle.click());
     assert.deepEqual(changes.splice(0), [{ liveStreamingEnabled: true }]);
+    assert.equal(container.querySelector('[role=radio][value=ask]').getAttribute("aria-checked"), "true");
+    await act(async () => container.querySelector('[role=radio][value=allow]').click());
+    assert.deepEqual(changes.splice(0), [{ fullControlCommitGate: false }]);
   }
 });
 

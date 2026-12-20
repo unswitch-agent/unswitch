@@ -310,11 +310,11 @@ export function PrivacySection() {
       </Card>
 
       <div>
-        <SectionTitle>{t("web.permissions.title")}</SectionTitle>
+        <SectionTitle hint={settings.webPermissions?.some(p => p.kind === "searches") ? t("web.permissions.broadSearch", { tool: t("web.connectors.web_search") }) : undefined}>{t("web.permissions.title")}</SectionTitle>
         <BuiltInConnectorLinks />
         {savedWebCount > 0 && (
-          <SettingRow title={t("web.permissions.saved", { count: savedWebCount })}>
-            <Button disabled={busy} onClick={() => void forgetSavedWeb()}>{t("web.permissions.forget")}</Button>
+          <SettingRow title={t("web.permissions.saved", { count: savedWebCount })} description={t("web.permissions.forgetHint")}>
+            <Button className="h-auto! min-h-10 max-w-full whitespace-normal! py-2" disabled={busy} onClick={() => void forgetSavedWeb()}>{t("web.permissions.forget")}</Button>
           </SettingRow>
         )}
       </div>
@@ -324,11 +324,11 @@ export function PrivacySection() {
         <Card className="divide-y divide-line">
           <div className="space-y-3 p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 basis-52">
                 <p className="text-sm font-medium text-ink">{t("settings.privacy.pairTitle")}</p>
                 <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-ink-3">{t("settings.privacy.pairDesc")}</p>
               </div>
-              <Button variant="secondary" onClick={() => void handleGeneratePair()} disabled={busy || generatingPair}>
+              <Button className="h-auto! min-h-10 max-w-full whitespace-normal! py-2" variant="secondary" onClick={() => void handleGeneratePair()} disabled={busy || generatingPair}>
                 <Link2 className="size-4" aria-hidden />
                 {generatingPair ? t("settings.privacy.pairButtonBusy") : t("settings.privacy.pairButton")}
               </Button>

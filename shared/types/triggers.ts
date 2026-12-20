@@ -3,7 +3,20 @@
 
 export type TriggerSourceKind = "note-changed" | "calendar-event-moved" | "mail-thread-reply";
 
+export type ProviderObservation = {
+  app: string;
+  accountId: string;
+  connectedAt: number;
+  target: string;
+} & (
+  | { kind: "calendar-event-moved"; start: string }
+  | { kind: "mail-thread-reply"; receivedAt: number; messageId: string }
+);
+
 export interface TriggerScope {
+  enrollmentDigest?: string;
+  app?: string;
+  connectedAt?: number;
   notePath?: string;
   calendarAccountId?: string;
   calendarEventId?: string;
@@ -59,6 +72,8 @@ export interface TriggerPendingDebounce {
 export interface TriggerCursor {
   triggerId: string;
   cursorToken: string;
+  previousStart?: string;
+  moveSequence?: number;
   baselineDigest?: string;
   baselineContent?: string;
   baselinePath?: string;

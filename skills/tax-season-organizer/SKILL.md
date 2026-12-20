@@ -11,7 +11,7 @@ tags:
   - 1099
   - quarterly
   - bookkeeping
-version: 1.0.0
+version: 1.0.1
 publisher: unswitch
 license: Apache-2.0
 attribution: "Adapted from Anthropic Knowledge Work Plugins (Apache 2.0)"
@@ -219,7 +219,7 @@ The estimate or the 1099 package is in the accountant's hands, assumptions state
 
 ## Using a tool that isn't listed
 
-The connectors named in this skill are the tested paths, not a wall. If the owner wants this flow to use a tool that isn't connected or listed, offer `build-connector` — it checks the connector directory first and connects through Zapier otherwise, never hand-building against a raw API. Once the connection exists, the tool joins this skill like any other optional connector, under the same approval gates.
+Use the owner's chosen connected app if it supports the requested step. If it is missing, suggest searching in **Connections** or working from an uploaded export. Keep the same approval gates.
 
 ## Unswitch Delivery & Safety
 - Create downloadable spreadsheets with `create_spreadsheet`, Word/PDF packets with `create_document`, and save to an explicitly requested shared folder with `files_save_artifact`.

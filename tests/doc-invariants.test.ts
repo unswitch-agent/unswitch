@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { en } from "../src/locales/en.ts";
 import { SERVER_PLUGINS } from "../plugins/index.ts";
 import { DESKTOP_GRANT_CLASSES } from "../server/broker/desktop-authority.ts";
 import { GEMINI_LIVE_MODEL } from "../server/broker/gemini-live-protocol.ts";
@@ -259,7 +260,7 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       skills: /Skills/,
       memory: /Memory/,
       run_code: /Code|Workspace|Terminal/i,
-      composio: /Connected app discovery/,
+      composio: new RegExp(en["schedules.connector.composio"]),
       garmin: /Garmin/,
       oura: /Oura/,
       openbudget: /OpenBudget/,
@@ -279,6 +280,11 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
         scheduleMatchers[schedId],
         `permissions-and-schedules.md must cover scheduled default "${schedId}"`,
       );
+    }
+
+    for (const key of ["connections.access.askDefault", "connections.access.write", "connections.exceptions",
+      "sensitive.addRecipient", "sensitive.reset", "mcp.blocked", "connections.chatReads", "fastforward.commitGateTitle"] as const) {
+      assert.ok(permissionsGuide.includes(en[key]), "Missing permission label in guide: " + key);
     }
 
     // 4. Desktop Full Control & ElevenLabs fallback notices documented

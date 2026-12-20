@@ -41,9 +41,8 @@ function permissionLocation(offer: RememberOffer, name: string, account: string 
     case "attachment-storage":
       return details(offer.app, t("connections.attachmentStorage.title", { name: account || name }));
     case "standing":
-      return details(offer.app, t("connections.askMeFirst"));
     case "sensitive":
-      return details(offer.app, t("sensitive.title"));
+      return details(offer.app, t("connections.exceptions"));
     case "disclosure-trust": {
       const { target } = offer;
       switch (target.kind) {

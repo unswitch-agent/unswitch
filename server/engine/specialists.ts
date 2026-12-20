@@ -223,7 +223,7 @@ export async function runParallelReadOnlyChildren(opts: {
   parentCapabilities: ReadonlySet<string>;
   parentSignal: AbortSignal;
   getCurrentLeaseGeneration: () => number;
-  executeChild: (spec: ChildTaskSpec, capabilities: string[], signal: AbortSignal) => Promise<string>;
+  executeChild: (spec: ChildTaskSpec, capabilities: string[], signal: AbortSignal, budget: BudgetTracker) => Promise<string>;
 }): Promise<{ ok: true; joined: JoinedChildrenResult } | { ok: false; reason: string }> {
   if (opts.taskFamily === "greeting" || opts.taskFamily === "quick-lookup") {
     return { ok: false, reason: "Parallel execution is disabled for greetings and simple lookups." };
@@ -270,7 +270,7 @@ export async function runParallelReadOnlyChildren(opts: {
               usage: sliced.child.snapshot(),
             };
           }
-          const text = await opts.executeChild(spec, capabilities, childAbort.signal);
+          const text = await opts.executeChild(spec, capabilities, childAbort.signal, sliced.child);
           if (childAbort.signal.aborted || opts.getCurrentLeaseGeneration() !== expectedLease) {
             return {
               childId: spec.childId,

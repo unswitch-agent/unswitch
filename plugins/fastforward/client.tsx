@@ -1,3 +1,4 @@
+import { lazyImport } from "@/design/ErrorBoundary";
 import { Button, cn, IconButton, Modal, Spinner, StatusPill } from "@/design/ui";
 import { ApprovalCardBody } from "@/features/chat/ApprovalCardBody";
 import { approvalAccountLabel, isLocalComputerApproval } from "@/features/chat/approvalCopy";
@@ -15,10 +16,9 @@ import { useFocusReload } from "@/lib/useFocusReload";
 import { acceptDecisionClick } from "@/lib/decisionGuard";
 import { EFFORT_LABEL_KEY } from "@/features/chat/ModelPicker";
 import { AlertTriangle, ArrowRight, FastForward, Monitor, Trash2, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { ffApi, useFastForward, syncStatus, ensureStatusLoaded, mountReviewReceiver, proposalOwnsDraft } from "./client-state";
-import { FastForwardSettingsPanel } from "./SettingsPanel";
 
 // Frontend UI for the Computer Use & Fast-Forward plugin:
 //   - Headless composer/voice review receiver (Fast-Forward is triggered via keyboard shortcut)
@@ -461,7 +461,12 @@ function FastForwardGlobalOverlay() {
 registerComposerAction("fastforward", FastForwardReviewReceiver);
 registerComposerBanner("fastforward", FastForwardComposerBanner);
 registerGlobalOverlay("fastforward", FastForwardGlobalOverlay);
-registerPluginSettings("fastforward", FastForwardSettingsPanel);
+const FastForwardSettingsPanel = lazyImport(() => import("./SettingsPanel"), m => m.FastForwardSettingsPanel);
+registerPluginSettings("fastforward", () => (
+  <Suspense fallback={<Spinner />}>
+    <FastForwardSettingsPanel />
+  </Suspense>
+));
 registerPluginOnInstall("fastforward", () => {
   useFastForward.getState().markPendingAutoEnable();
 });

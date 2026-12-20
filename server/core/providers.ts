@@ -158,6 +158,8 @@ export async function completeOnce(ref: ModelRef, systemPrompt: string, prompt: 
   userId: string;
   stillAllowed?: () => boolean | Promise<boolean>;
 } & (
+  | { purpose: "local-comparison"; stillAllowed: () => boolean }
+  | { purpose: "local-review"; chat: Chat; stillAllowed: () => boolean }
   | { purpose: "schedule-draft"; chat: Chat }
   | { purpose: "compaction"; chat: Chat; allowRunning?: boolean }
   | { purpose: "memory"; chat: Chat; sources: string[] }
@@ -202,7 +204,7 @@ export async function completeOnce(ref: ModelRef, systemPrompt: string, prompt: 
     throw new ModelConsentRequired();
   }
   const allowRunning = options.purpose === "compaction" && options.allowRunning === true;
-  const evidence = options.purpose !== "desktop-intent" && options.purpose !== "online-ocr"
+  const evidence = options.purpose !== "local-comparison" && options.purpose !== "desktop-intent" && options.purpose !== "online-ocr"
     ? chatDisclosureEvidence(state, options.chat, allowRunning, modelDisclosureRules(state).sensitive === "trust")
     : undefined;
   const sources = [...(evidence?.sources ?? []), ...("sources" in options ? options.sources : [])];
@@ -232,6 +234,10 @@ export async function completeOnce(ref: ModelRef, systemPrompt: string, prompt: 
       }
       finalImages = reviewedImages.length ? reviewedImages : undefined;
     }
+  } else if (options.purpose === "local-comparison") {
+    if (provider !== "local" || !adapter.localOnly) throw new ModelConsentRequired();
+  } else if (options.purpose === "local-review") {
+    if (provider !== "local" || !adapter.localOnly || !options.chat) throw new ModelConsentRequired();
   } else if (!adapter.localOnly) {
     if (evidence && !evidence.allowed()) throw new ModelConsentRequired();
     const privateTokens = evidence?.privateTokens;
@@ -254,7 +260,7 @@ export async function completeOnce(ref: ModelRef, systemPrompt: string, prompt: 
     signal,
     ...(finalImages?.length ? { images: finalImages } : {}),
   };
-  const maxRetries = purpose === "online-ocr" ? 0 : 1;
+  const maxRetries = purpose === "online-ocr" || purpose === "local-review" || purpose === "local-comparison" ? 0 : 1;
   const retryDelayMs = 750;
   for (let attempt = 0; ; attempt++) {
     await authorize();

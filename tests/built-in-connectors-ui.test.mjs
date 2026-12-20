@@ -60,6 +60,11 @@ test("the built-in connector editors expose and revoke every saved scope, includ
     const dialog = document.querySelector("[role=dialog]");
     assert.ok(dialog);
     assert.ok(!dialog.textContent.includes(en["schedules.useConnector"]));
+    if (id === "web_search") {
+      assert.ok(dialog.textContent.includes(en["web.connectors.allSearches"]));
+      assert.ok(dialog.textContent.includes(query.value.slice(0, 12)), "Keep narrower grants revocable");
+      assert.equal(dialog.querySelector("input[required]"), null);
+    }
     for (const kind of BUILT_IN_CONNECTORS[id]) {
       const grant = grants.find(g => g.kind === kind);
       assert.ok(grant, `Include the new ${kind} scope in this editor test`);
@@ -98,6 +103,63 @@ test("the built-in connector editors expose and revoke every saved scope, includ
     await click(dialog.querySelector('button[aria-label="Close"]'));
   }
   assert.deepEqual(settings.webPermissions, []);
+});
+
+test("Privacy clears only individual web permissions and blocked custom servers cannot gain data trust", async t => {
+  const { window } = new JSDOM('<div id="root"></div>', { url: "http://localhost/settings", pretendToBeVisual: true });
+  for (const key of ["window", "document", "HTMLElement", "HTMLButtonElement", "HTMLFormElement", "HTMLInputElement", "Node", "NodeFilter",
+    "MutationObserver", "CustomEvent", "Event", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "localStorage"]) {
+    Object.defineProperty(globalThis, key, { configurable: true, value: window[key] });
+  }
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const { createRoot } = await import("react-dom/client");
+  const { MemoryRouter } = await import("react-router");
+  const { Tooltip } = await import("radix-ui");
+  const { PrivacySection } = await import("../src/features/settings/sections/PrivacySection.tsx");
+  const { CustomMcpSection } = await import("../src/features/settings/sections/CustomMcpSection.tsx");
+  const { useApp } = await import("../src/lib/store.ts");
+  const { api } = await import("../src/lib/api.ts");
+  const root = createRoot(document.querySelector("#root"));
+  t.after(async () => { await act(async () => root.unmount()); window.close(); });
+  const render = component => act(async () => root.render(createElement(MemoryRouter, {}, createElement(Tooltip.Provider, {}, createElement(component)))));
+  const click = el => act(async () => { assert.ok(el); el.click(); });
+  const observer = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+  t.after(() => { globalThis.ResizeObserver = observer; });
+  t.mock.method(globalThis, "fetch", async () => Response.json("ready"));
+  t.mock.method(api, "forgetSavedWebPermissions", async () => {
+    const response = await connectionRoutes.request("/connections/built-in/saved", { method: "DELETE" });
+    assert.equal(response.status, 200);
+    return response.json();
+  });
+  const settings = user(LOCAL_USER).settings;
+  settings.webPermissions = [{ kind: "searches" }, exactWebPermission("query", "fixture search"), { kind: "domain", value: "https://portal.example" }];
+  settings.webDisclosure = { web_search: "trust" };
+  const server = { id: "custom", enabled: true, name: "Fixture", transport: "http", url: "https://wiki.example.test",
+    access: "read", disclosurePolicy: "trust" };
+  useApp.getState().set({ settings: structuredClone(settings), mcpServers: [server], folders: [], runtime: undefined });
+  await render(PrivacySection);
+  const reset = () => [...document.querySelectorAll("button")].find(el => el.textContent === en["web.permissions.forget"]);
+  assert.ok(document.body.textContent.includes(en["web.permissions.forgetHint"]));
+  await click(reset());
+  assert.equal(reset(), undefined);
+  assert.ok(document.body.textContent.includes(translate("en", "web.permissions.broadSearch", { tool: en["web.connectors.web_search"] })));
+  assert.deepEqual(useApp.getState().settings.webPermissions, [{ kind: "searches" }]);
+  assert.equal(useApp.getState().settings.webDisclosure.web_search, "trust");
+
+  await render(CustomMcpSection);
+  assert.ok(document.body.textContent.includes(en["disclosure.inactiveTrust"]));
+  await click(document.querySelector(`button[aria-label="${en["common.edit"]}"]`));
+  const dialog = document.querySelector('[role="dialog"]');
+  const group = key => dialog.querySelector(`[role=radiogroup][aria-label="${en[key]}"]`);
+  assert.ok(group("mcp.accessLabel").textContent.includes(en["mcp.blocked"]));
+  assert.equal(group("mcp.accessLabel").querySelector('[value=write]'), null);
+  assert.ok(dialog.textContent.includes(en["mcp.inactiveHint"]));
+  await click(group("disclosure.sensitiveCheck").querySelector('[value=ask]'));
+  assert.equal(dialog.querySelector('[value=trust]'), null, "Inactive trust remains revocable without offering a new grant");
+  await click(group("mcp.accessLabel").querySelector('[value=ask]'));
+  assert.ok(dialog.textContent.includes(en["mcp.disclosureHint"]));
+  assert.ok(dialog.querySelector('[value=trust]'));
 });
 
 test("Chat model permissions in Connections displays 4 clear provider-agnostic rules, toggles each independently, and resets cleanly", async t => {

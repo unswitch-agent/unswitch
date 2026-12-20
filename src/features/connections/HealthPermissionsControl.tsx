@@ -7,6 +7,7 @@ import { Button, Choices, Switch } from "@/design/ui";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
+import { InactiveScheduledGrant } from "./InactiveScheduledGrant";
 import { consentControlId } from "./consentControls";
 
 export interface HealthPermissionsControlProps {
@@ -19,6 +20,18 @@ export interface HealthPermissionsControlProps {
   disabled?: boolean;
   onPolicyChange: (next: HealthPermissionPolicy) => void;
   onError?: (message: string | null) => void;
+}
+
+// Both entry points edit the same policy. Inheriting an automatic chat rule can widen scheduled access.
+export function healthScheduleOptions(t: ReturnType<typeof useT>, read: HealthReadPolicy, scheduled: ScheduledHealthPolicy, canAllow: boolean) {
+  return [
+    { value: "inherit", label: t("schedules.folder.policy.inherit"),
+      hint: t(read === "allow" ? "health.scheduled.hint.inheritAllow" : "health.scheduled.hint.inheritChat"),
+      disabled: !canAllow && read === "allow" && scheduled === "chat" },
+    { value: "chat", label: t("health.scheduled.askLabel"), hint: t("health.scheduled.hint.chat"), disabled: false },
+    { value: "allow", label: t("health.scheduled.allowLabel"), hint: t("health.scheduled.hint.allow"),
+      disabled: !canAllow && scheduled !== "allow" },
+  ] as const;
 }
 
 export function HealthPermissionsControl({
@@ -78,13 +91,14 @@ export function HealthPermissionsControl({
     }
   };
 
-  const changeScheduledPolicy = async (next: ScheduledHealthPolicy) => {
+  const options = healthScheduleOptions(t, readPolicy, scheduledReadPolicy, canWiden && scheduledEnabled);
+  const changeScheduledPolicy = async (next: ScheduledHealthPolicy | "revoke") => {
     if (locked || next === scheduledReadPolicy) return;
-    if (next === "allow" && (!canWiden || !scheduledEnabled)) return;
+    if (next !== "revoke" && !options.some(o => o.value === next && !o.disabled)) return;
     setBusy(true);
     onError?.(null);
     try {
-      const updated = !enabled && next === "inherit"
+      const updated = next === "revoke"
         ? await api.revokeHealthReadPolicy(provider, "scheduled")
         : await api.setHealthReadPolicy(provider, { scheduledReadPolicy: next });
       onPolicyChange({ readPolicy: updated.readPolicy, scheduledReadPolicy: updated.scheduledReadPolicy });
@@ -165,38 +179,18 @@ export function HealthPermissionsControl({
         {(scheduledEnabled || scheduledReadPolicy === "allow") && (
           <div className="space-y-2 border-t border-line pt-3">
             <p className="text-xs font-medium text-ink-2">{t("health.scheduled.readsTitle")}</p>
-            {!enabled && scheduledReadPolicy === "allow" ? (
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <p className="min-w-0 flex-1 text-xs text-ink-3">{t("health.scheduled.hint.allow")}</p>
-                <Button size="sm" disabled={locked} onClick={() => void changeScheduledPolicy("inherit")}>
-                  {t("sensitive.revoke")}
-                </Button>
-              </div>
+            {(!canWiden || !scheduledEnabled) && scheduledReadPolicy === "allow" ? (
+              <InactiveScheduledGrant label={t("health.scheduled.aria", { name: providerName })}
+                reason={t("health.scheduled.inactive")} disabled={locked} onRevoke={() => void changeScheduledPolicy("revoke")} />
             ) : (
               <>
                 <Choices<ScheduledHealthPolicy>
                   compact
                   label={t("health.scheduled.aria", { name: providerName })}
                   value={scheduledReadPolicy}
-                  disabled={locked || (!canWiden && scheduledReadPolicy !== "allow")}
+                  disabled={locked || !canWiden}
                   onChange={(next) => void changeScheduledPolicy(next)}
-                  options={[
-                    {
-                      value: "inherit",
-                      label: t("schedules.folder.policy.inherit"),
-                      hint: t(readPolicy === "allow" ? "health.scheduled.hint.inheritAllow" : "health.scheduled.hint.inheritChat"),
-                    },
-                    {
-                      value: "chat",
-                      label: t("health.scheduled.askLabel"),
-                      hint: t("health.scheduled.hint.chat"),
-                    },
-                    {
-                      value: "allow",
-                      label: t("health.scheduled.allowLabel"),
-                      hint: t("health.scheduled.hint.allow"),
-                    },
-                  ]}
+                  options={options.map(option => ({ ...option, hint: canWiden ? option.hint : undefined }))}
                 />
                 {!enabled ? (
                   <p className="text-xs text-ink-3">{t("health.scheduled.enableToAllow", { name: providerName })}</p>

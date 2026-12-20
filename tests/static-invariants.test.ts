@@ -260,6 +260,34 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
     assert.ok(hasRule("disclosure-precheck-isolation", "server/disclosure/precheck.ts"), "must isolate server/disclosure/precheck.ts imports");
   });
 
+  it("rejects competing permission editors and backwards switches, including imported aliases", t => {
+    const dir = setupFixtureRepo({
+      "src/features/connections/ConnectionDetailsModal.tsx": [
+        'import { api as client } from "@/lib/api";',
+        'import { Switch as Toggle } from "@/design/ui";',
+        'const duplicate = <Toggle checked={!allowed} onChange={v => client.setStanding(app, grant, !v)} />;',
+        'const normal = <Toggle checked={!!enabled} onChange={v => client.setAccess(app, v)} />;',
+        'const oldRow = <Switch checked={row.review} onChange={row.onToggle} />;',
+      ].join("\n"),
+      "plugins/fixture/client.tsx": [
+        'const gate = <Switch checked={settings.fullControlCommitGate} />;',
+        'const ask = <Switch checked={rule === "ask"} />;',
+        'const { configureWebPermission: duplicate } = api;',
+        'api["setScheduledConnector"](app, true);',
+      ].join("\n"),
+      "src/features/connections/SensitiveChanges.tsx":
+        'const ok = <Switch checked={allowed} onChange={v => api.setStanding(app, grant, v)} />;',
+      "src/features/chat/AudioPlayer.tsx":
+        'const audio = <Switch checked={!muted} onChange={v => setMuted(!v)} />;',
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const hits = runStaticInvariants({ rootDir: dir, requireGitTracked: false }).violations
+      .filter(v => v.rule === "permission-ui-consistency");
+    assert.deepEqual(hits.filter(v => v.file.endsWith("ConnectionDetailsModal.tsx")).map(v => v.line), [3, 3, 3, 5]);
+    assert.deepEqual(hits.filter(v => v.file.startsWith("plugins/")).map(v => v.line), [1, 2, 3, 4]);
+    assert.equal(hits.length, 8);
+  });
+
   it("enforces permission ownership, schema discovery, and raw savePermissions bans", (t) => {
     const dir = setupFixtureRepo({
       "shared/types/settings.ts": "export interface Settings { newSecurityPolicy?: boolean; memoryEnabled: boolean; }\n",

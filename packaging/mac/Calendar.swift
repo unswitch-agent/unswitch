@@ -261,6 +261,10 @@ func eventList(_ events: [EKEvent], id: String) throws -> Object {
         var row: Object = ["key": key, "version": try eventVersion(event, key: key), "summary": summary,
                           "start": Stamp.string(event.startDate, allDay: event.isAllDay),
                           "end": Stamp.string(event.endDate, allDay: event.isAllDay), "editable": editable(event)]
+        // Separate stable watch identity from the occurrence-specific edit key.
+        if !event.isDetached && !event.hasRecurrenceRules && (event.recurrenceRules ?? []).isEmpty {
+            row["watchID"] = try digest(["watch", id, event.calendarItemIdentifier, dateToken(event.creationDate)])
+        }
         row["location"] = event.location
         return row
     }

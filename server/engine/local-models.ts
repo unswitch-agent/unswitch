@@ -92,7 +92,7 @@ async function listLocalInfo(): Promise<ProviderInfo> {
       );
     }
   } else {
-    models = LOCAL_LLM_CATALOG.map((spec) => toModelInfo(spec));
+    models = LOCAL_LLM_CATALOG.filter(spec => !ready || downloadedIds.has(spec.id)).map((spec) => toModelInfo(spec));
   }
   return {
     id: "local",

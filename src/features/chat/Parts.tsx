@@ -1,5 +1,5 @@
 import { SaveMemoryChip } from "@/features/memory/SaveMemoryChip";
-import { accessLabel } from "@/features/connections/shared";
+import { otherAppAccessLabel } from "@/features/connections/shared";
 import { isBrowserModelSwitch } from "@/features/voice/voiceApproval";
 import { sendApproval } from "@/lib/disclosureDecision";
 import { acceptDecisionClick } from "@/lib/decisionGuard";
@@ -186,7 +186,7 @@ export function LinkCard({ part, inVoice, onDismiss }: { part: LinkPart; inVoice
               <span className="rounded-md bg-sunken px-1.5 py-0.5 font-mono text-[0.6875rem] text-ink-3">{otherApp.id}</span>
               {savedOtherApp && (
                 <span className="rounded-md bg-sunken px-1.5 py-0.5 text-[0.6875rem] font-medium text-ink-2">
-                  {accessLabel(savedOtherApp.access)}
+                  {otherAppAccessLabel(savedOtherApp.id, savedOtherApp.access)}
                 </span>
               )}
             </div>

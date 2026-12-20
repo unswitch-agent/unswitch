@@ -30,6 +30,7 @@ import { en } from "../src/locales/en.ts";
 import { hasCatalog, uiCatalog, uiLabels } from "../src/locales/index.ts";
 import { labelVariables, RUNTIME_CATALOGS } from "../shared/messages.ts";
 import { auditCatalog } from "./locale-audit.ts";
+import { auditSkillConnectionCopy, auditSkillRequirements } from "./skill-connection-audit.ts";
 
 const MAX_UI_COPY_CHARS = 140;
 
@@ -52,6 +53,7 @@ function isNonEmptyStringArray(value: unknown): value is string[] {
 }
 
 let errors = 0;
+const checkedSkillFiles = new Set<string>();
 const seen = new Set<string>();
 for (const { code, label, languageName } of SUPPORTED_LOCALES) {
   const copy = BRAND.copy[code];
@@ -124,7 +126,13 @@ for (const { code, label, languageName } of SUPPORTED_LOCALES) {
     };
     walkSkill(skillRoot);
     for (const fileToScan of filesToScan) {
+      if (checkedSkillFiles.has(fileToScan)) continue;
+      checkedSkillFiles.add(fileToScan);
       const content = fileToScan === mdPath ? rawMd : readFileSync(fileToScan, "utf8");
+      const issues = auditSkillConnectionCopy(dir, parsedMd.data.requires, content);
+      if (fileToScan === mdPath) issues.push(...auditSkillRequirements(parsedMd.data.requires));
+      for (const issue of issues) console.error(`[FAIL] ${fileToScan} · ${issue}`);
+      errors += issues.length;
       for (const [pattern, label] of FORBIDDEN_SKILL_PATTERNS) {
         if (pattern.test(content)) {
           console.error(`[FAIL] Prohibited ${label} in ${fileToScan}`);
@@ -141,6 +149,10 @@ for (const { code, label, languageName } of SUPPORTED_LOCALES) {
     }
     try {
       const parsed = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+      const issues = auditSkillConnectionCopy(dir, parsedMd.data.requires, JSON.stringify(parsed));
+      if (Object.hasOwn(parsed, "requires")) issues.push("declare requires only in SKILL.md");
+      for (const issue of issues) console.error(`[FAIL] ${file} · ${issue}`);
+      errors += issues.length;
       if (typeof parsed.name !== "string" || !parsed.name.trim() || typeof parsed.description !== "string" || !parsed.description.trim() || typeof parsed.category !== "string" || !parsed.category.trim()) {
         console.error(`[FAIL] Invalid skill translation (missing name/description/category): ${file}`);
         errors++;

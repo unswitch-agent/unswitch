@@ -176,6 +176,7 @@ export const en = /* @__PURE__ */ Object.assign({ ...labels, ...today }, connect
   "today.failed": "Couldn’t finish this check. Open the run for details.",
   "today.missing": "A source is unavailable. Review your selections and scheduled access.",
   "today.partial": "Some sources could not be checked. This update may be incomplete.",
+  "today.submitted": "Provider accepted the message. Delivery has not been verified.",
   "today.uncertain": "Check the destination before taking further action. The result could not be confirmed.",
   "today.expired": "The deadline passed. Open the goal to see the latest progress.",
   "today.interrupted": "The computer stopped during this run. Review progress before resuming.",

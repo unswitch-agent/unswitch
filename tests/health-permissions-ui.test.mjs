@@ -249,6 +249,8 @@ describe("Garmin and Oura read-consent and scheduled permission UI", () => {
       settings: structuredClone(state.settings),
     });
 
+    assert.ok(document.body.textContent.includes(en["health.scheduled.inactive"]));
+    assert.ok(!document.body.textContent.includes(en["health.scheduled.hint.allow"]));
     const revokeButtons = [...document.querySelectorAll("button")].filter((b) => b.textContent.trim() === en["sensitive.revoke"]);
     assert.equal(revokeButtons.length, 2, "expected Revoke buttons for both chat and scheduled auto-grant while disabled");
     await clickAndSettle(revokeButtons[0]);

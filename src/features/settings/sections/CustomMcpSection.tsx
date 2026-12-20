@@ -1,12 +1,11 @@
 // Advanced Custom MCP servers configuration UI (Streamable HTTP + local stdio).
 
-import { type CustomMcpServer, type CustomMcpServerInput, type DisclosurePolicy, type McpTransportKind, type UnverifiedAccessLevel } from "@shared/types";
+import { UNVERIFIED_CONNECTOR_ACCESS, type CustomMcpServer, type CustomMcpServerInput, type DisclosurePolicy, type McpTransportKind, type UnverifiedAccessLevel } from "@shared/types";
 import { Pencil, PlugZap, Plus, Server, Terminal, Trash2, TriangleAlert } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { Button, Card, Choices, EmptyState, Field, IconButton, Modal, Notice, SecretInput, SectionTitle, Segmented, StatusPill, Switch, TextArea, TextInput } from "@/design/ui";
 import { disclosureTrustControlId } from "@/features/connections/consentControls";
 import { DisclosurePolicyControl } from "@/features/connections/DisclosurePolicyControl";
-import { accessLabel, accessOptions } from "@/features/connections/shared";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
@@ -93,13 +92,15 @@ export function CustomMcpSection() {
                 </span>
                 <div className="min-w-0 flex-1 basis-52">
                   <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-[0.9375rem] font-semibold text-ink">{server.name}</p>
+                    <p className="text-[0.9375rem] font-semibold text-ink [overflow-wrap:anywhere]">{server.name}</p>
                     <StatusPill dot={false} tone={server.transport === "stdio" ? "warn" : "neutral"}>
                       {server.transport === "stdio" ? t("mcp.transport.stdio") : t("mcp.transport.http")}
                     </StatusPill>
-                    <StatusPill dot={false}>{accessLabel(server.access)}</StatusPill>
+                    <StatusPill dot={false}>{t(server.access === "read" ? "mcp.blocked" : "connections.access.ask")}</StatusPill>
                     {server.disclosurePolicy === "trust" && (
-                      <StatusPill dot={false} tone="ok">{t("disclosure.sensitiveTrustedBadge")}</StatusPill>
+                      <StatusPill dot={false} tone={!server.enabled || server.access === "read" ? "neutral" : "ok"}>
+                        {t(!server.enabled || server.access === "read" ? "disclosure.inactiveTrust" : "disclosure.sensitiveTrustedBadge")}
+                      </StatusPill>
                     )}
                   </div>
                   <p className="mt-1 truncate font-mono text-xs text-ink-3">
@@ -323,23 +324,27 @@ function McpServerModal({ server, onClose }: { server: CustomMcpServer | null; o
             value={access}
             disabled={busy}
             onChange={setAccess}
-            options={accessOptions()
-              .filter((option): option is { value: UnverifiedAccessLevel; label: string; hint: string } => option.value !== "write")
-              .map((option) => ({ ...option, hint: t(option.value === "read" ? "mcp.blockCalls" : "mcp.reviewCalls") }))}
+            options={UNVERIFIED_CONNECTOR_ACCESS.map(value => ({
+              value,
+              label: t(value === "read" ? "mcp.blocked" : "connections.access.ask"),
+              hint: t(value === "read" ? "mcp.blockCalls" : "mcp.reviewCalls"),
+            }))}
           />
         </Field>
 
-        <div data-consent-control={disclosureTrustControlId("mcp")}>
-          <Field label={t("disclosure.sensitiveCheck")} hint={t("disclosure.sensitiveCheckHint")}>
-            <DisclosurePolicyControl
-              variant="choices"
-              label={t("disclosure.sensitiveCheck")}
-              value={disclosurePolicy}
-              disabled={busy}
-              onChange={setDisclosurePolicy}
-            />
-          </Field>
-        </div>
+        {(access !== "read" || disclosurePolicy === "trust") && (
+          <div data-consent-control={disclosureTrustControlId("mcp")}>
+            <Field label={t("disclosure.sensitiveCheck")} hint={t(access === "read" ? "mcp.inactiveHint" : "mcp.disclosureHint")}>
+              <DisclosurePolicyControl
+                variant="choices"
+                label={t("disclosure.sensitiveCheck")}
+                value={disclosurePolicy}
+                disabled={busy}
+                onChange={setDisclosurePolicy}
+              />
+            </Field>
+          </div>
+        )}
 
         {error && (
           <Notice tone="bad" icon={<TriangleAlert className="size-4" aria-hidden />}>

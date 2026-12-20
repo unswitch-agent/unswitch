@@ -84,6 +84,16 @@ describe("Phase 3 A5 dedicated Slack owner-only DM channel", () => {
       assert.equal(channel.status().connected, true);
       assert.equal(channel.status().account?.dmChannelId, DM_CHANNEL);
 
+      let opened = 0;
+      const restarted = new BrokerSlackChannel(vault, dir, {
+        fetchImpl: fakeFetch, wsFactory: () => { opened++; return fakeWs; }, now: () => nowMs,
+      });
+      assert.equal(restarted.resume(), enrolled.enrollmentId);
+      await restarted.pollConnected("stale", new AbortController().signal);
+      assert.equal(opened, 0);
+      await restarted.pollConnected(enrolled.enrollmentId, new AbortController().signal);
+      await restarted.pollConnected(enrolled.enrollmentId, new AbortController().signal);
+      assert.equal(opened, 1);
       const freshTs = String(nowMs / 1000 - 2);
       const makeEnvelope = (eventId: string, eventPatch: Record<string, unknown> = {}) =>
         JSON.stringify({

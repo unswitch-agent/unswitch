@@ -12,7 +12,7 @@ tags:
   - scope
   - grant
   - sales
-version: 1.0.0
+version: 1.0.1
 publisher: unswitch
 license: Apache-2.0
 attribution: "Adapted from Anthropic Knowledge Work Plugins (Apache 2.0)"
@@ -37,7 +37,7 @@ The pain here is blunt: owners describe spending a two to three hour evening per
 
 ## Step 1 — Ask where the discovery lives, then read it
 
-Many connectors can feed this skill, so do not sweep them all. **Open with one question: where should the material come from?** List only what is actually connected as the choices — for example Zoom (call transcripts), Notion (meeting notes and transcripts), Drive or M365 (documents), Gmail (a forwarded thread) — and always include "upload or paste it here" as a first-class option. The owner picks; only the picked sources get searched. This is faster for them and stops the skill rummaging through tools that have nothing to do with this job.
+Many connectors can feed this skill, so do not sweep them all. **Open with one question: where should the material come from?** List only what is actually connected as the choices — for example Zoom (call transcripts), Notion (meeting notes and transcripts), cloud files (documents), email (a forwarded thread) — and always include "upload or paste it here" as a first-class option. The owner picks; only the picked sources get searched. This is faster for them and stops the skill rummaging through tools that have nothing to do with this job.
 
 Take whatever form the discovery arrives in. All of these are normal inputs:
 
@@ -69,7 +69,7 @@ Pull comparable jobs:
 - **The connected ledger** (MYOB, NetSuite, QuickBooks, Xero, or Zoho Books) — past invoices for similar work, with line detail. Zoho Books: `list_invoices` and `list_estimates` by customer or item, with `list_items` for the catalogue rates. Ledgers are peers
 - **A payments connector** (PayPal, Square, or Stripe) — charge history by customer when no ledger is connected; amounts only, no line detail
 - **Uploaded price list or rate card** — the common case
-- **Past proposals** — from Drive, M365, Confluence, or uploaded; a connected store is read only once it is confirmed as the owner's
+- **Past proposals** — from a connected document store or an upload; a connected store is read only once it is confirmed as the owner's
 
 Find two or three genuinely comparable jobs and build from them, adjusting for what's different. Show the owner what you compared against, because that is what lets them trust the number in ten seconds instead of rebuilding it.
 
@@ -77,7 +77,7 @@ Find two or three genuinely comparable jobs and build from them, adjusting for w
 
 ## Step 3 — Build the document on their template
 
-Use the owner's existing proposal template when one exists — from Drive, M365, Confluence, or uploaded. Matching their format matters more than improving it. A proposal that looks like their other proposals gets sent; a beautiful unfamiliar one gets rebuilt by hand.
+Use the owner's existing proposal template when one exists — from a connected document store or an upload. Matching their format matters more than improving it. A proposal that looks like their other proposals gets sent; a beautiful unfamiliar one gets rebuilt by hand.
 
 **Confluence, when Atlassian is connected, is a template and historical-document source.**
 Search spaces by CQL for past proposals, scope boilerplate, standard terms, and rate pages,
@@ -179,7 +179,7 @@ One line on what went out or what is waiting on the owner, then the single most 
 
 ## Using a tool that isn't listed
 
-The connectors named in this skill are the tested paths, not a wall. If the owner wants this flow to use a tool that isn't connected or listed, offer `build-connector` — it checks the connector directory first and connects through Zapier otherwise, never hand-building against a raw API. Once the connection exists, the tool joins this skill like any other optional connector, under the same approval gates.
+Use the owner's chosen connected app if it supports the requested step. If it is missing, suggest searching in **Connections** or working from an uploaded export. Keep the same approval gates.
 
 ## Unswitch Delivery & Safety
 - Create downloadable spreadsheets with `create_spreadsheet`, Word/PDF packets with `create_document`, and save to an explicitly requested shared folder with `files_save_artifact`.

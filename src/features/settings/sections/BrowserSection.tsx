@@ -19,6 +19,10 @@ function SitePermissions() {
   const [failed, setFailed] = useState(false);
   const origin = browserAddress(address)?.origin;
 
+  const saved = (kind: BrowserSitePermission["permission"]) => sites.some(site => site.origin === origin && site.permission === kind);
+  const duplicate = saved(permission);
+  const covered = permission === "typing" && saved("actions");
+
   async function change(site: BrowserSitePermission, enabled: boolean) {
     setBusy(true);
     setFailed(false);
@@ -36,6 +40,7 @@ function SitePermissions() {
       <SectionTitle hint={t("browser.site.hint")}>{t("browser.site.permissions")}</SectionTitle>
       <form className="space-y-2" onSubmit={e => {
         e.preventDefault();
+        if (duplicate) return;
         if (origin && !busy) void change({ origin, permission }, true);
         else setFailed(true);
       }}>
@@ -47,10 +52,11 @@ function SitePermissions() {
             onChange={value => { if (isBrowserSitePermissionKind(value)) setPermission(value); }}>
             {BROWSER_SITE_PERMISSIONS.map(kind => <option key={kind} value={kind}>{t(`browser.site.${kind}`)}</option>)}
           </Select>
-          <Button type="submit" variant="primary" disabled={busy || !origin}><Plus className="size-4" />{t("common.add")}</Button>
+          <Button type="submit" variant="primary" disabled={busy || !origin || duplicate}><Plus className="size-4" />{t("common.add")}</Button>
         </div>
         <p className="text-xs text-ink-2 [overflow-wrap:anywhere]">
           {address && !origin ? t("browser.navigation.invalid") :
+            duplicate ? t("browser.site.duplicate") : covered ? t("browser.site.typingCovered") :
             t(`browser.site.${permission}Hint`, { site: origin ?? t("browser.site.thisSite") })}
         </p>
       </form>
@@ -62,6 +68,8 @@ function SitePermissions() {
           <div id={`browser-site-${index}`} className="min-w-0 flex-1 text-sm [overflow-wrap:anywhere]">
             <bdi className="font-medium">{site.origin}</bdi>
             <p className="text-xs text-ink-2">{t(`browser.site.${site.permission}`)}</p>
+            {site.permission === "typing" && sites.some(other => other.origin === site.origin && other.permission === "actions") &&
+              <p className="text-xs text-ink-3">{t("browser.site.typingOverlap")}</p>}
           </div>
           <Button size="sm" aria-describedby={`browser-site-${index}`} disabled={busy} onClick={() => void change(site, false)}>{t("common.remove")}</Button>
         </div>
