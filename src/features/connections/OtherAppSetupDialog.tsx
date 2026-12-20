@@ -14,7 +14,7 @@ import { ComposioAccount } from "./ComposioAccount";
 import { disclosureTrustControlId } from "./consentControls";
 import { DisclosurePolicyControl } from "./DisclosurePolicyControl";
 import { mergeOtherAppStatuses } from "./otherAppStatusCache";
-import { accessLabel } from "./shared";
+import { otherAppAccessLabel, otherAppAccessOptions } from "./shared";
 import { useOAuthPolling } from "./useOAuthPolling";
 
 const POLL_MS = 3000;
@@ -271,13 +271,10 @@ function OtherAppSetupFlow({ setup }: { setup: { id: string; name?: string; conn
       ? t("connections.otherApps.composioConnectedAccounts", { count: accountCount! })
       : t("connections.otherApps.composioConnected")
     : t("connections.otherApps.composioNotConnected");
-  const accessChoices: { value: OtherApp["access"]; label: string; hint: string }[] = [
-    { value: "ask", label: t("connections.access.ask"), hint: t("otherAppDialog.askHint") },
-    ...(supportsVerifiedReads || saved?.access === "read"
-      ? [{ value: "read" as const, label: t("connections.access.read"), hint: t("otherAppDialog.readHint") }]
-      : []),
-    { value: "off", label: t("connections.access.off"), hint: t("otherAppDialog.offHint") },
-  ];
+  const accessChoices = otherAppAccessOptions(id, saved?.access);
+  const scheduledHint = scheduled && !scheduledConnectorEnabled(scheduledConnectors, "composio")
+    ? t("schedules.hostedOff")
+    : supportsVerifiedReads ? t("otherAppDialog.scheduledHint", { name: displayName }) : t("schedules.reviewRequired");
 
   const title =
     step === "configure" || step === "checking"
@@ -419,7 +416,7 @@ function OtherAppSetupFlow({ setup }: { setup: { id: string; name?: string; conn
             )}
           </div>
 
-          {!isOff && (
+          {!isOff && (supportsVerifiedReads || access !== "read") && (
             <>
               <div className="space-y-2" data-consent-control={disclosureTrustControlId("other-app")}>
                 <div>
@@ -439,7 +436,7 @@ function OtherAppSetupFlow({ setup }: { setup: { id: string; name?: string; conn
                 <label htmlFor={scheduledId} className="min-w-0 flex-1 cursor-pointer">
                   <span className="block text-sm font-medium text-ink">{t("otherAppDialog.scheduledLabel")}</span>
                   <span className="mt-0.5 block text-[0.8125rem] text-ink-3">
-                    {t("otherAppDialog.scheduledHint", { name: displayName })}
+                    {scheduledHint}
                   </span>
                 </label>
                 <Switch
@@ -453,7 +450,7 @@ function OtherAppSetupFlow({ setup }: { setup: { id: string; name?: string; conn
             </>
           )}
 
-          {saved && chatGrants.length > 0 && (
+          {saved && access === "ask" && chatGrants.length > 0 && (
             <section className="space-y-2.5 border-t border-line pt-4">
               <div>
                 <p className="text-sm font-medium text-ink">{t("connections.otherApps.chatGrantsTitle")}</p>
@@ -593,8 +590,8 @@ function OtherAppSetupFlow({ setup }: { setup: { id: string; name?: string; conn
           </span>
           <p className="max-w-sm text-sm font-medium text-ink">
             {connected
-              ? t("otherAppDialog.savedConnected", { name: displayName, access: accessLabel(access) })
-              : t("otherAppDialog.savedOnly", { name: displayName, access: accessLabel(access) })}
+              ? t("otherAppDialog.savedConnected", { name: displayName, access: otherAppAccessLabel(id, access) })
+              : t("otherAppDialog.savedOnly", { name: displayName, access: otherAppAccessLabel(id, access) })}
           </p>
           {!supportsVerifiedReads && access === "read" && (
             <Notice tone="warn" className="w-full text-left" icon={<TriangleAlert className="size-4.5" aria-hidden />}>

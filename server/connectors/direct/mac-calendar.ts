@@ -116,6 +116,7 @@ function listing(events: boolean): ToolSpec {
     run: async (args, ctx) => {
       const evidence: { source: string; text: string }[] = [];
       const citationKeys: string[] = [];
+      const observations: import("../../../shared/types/triggers.ts").ProviderObservation[] = [];
       for (const account of accounts(args.account)) {
         const lines = [secretDisplayLabel(account) + " (account " + account.id + ")"];
         if (events) {
@@ -123,9 +124,13 @@ function listing(events: boolean): ToolSpec {
           if (!rows.length) lines.push("No events in this range.");
           for (const row of rows) {
             const id = remember(account, ctx.chatId, row);
+            if (row.watchID) observations.push({
+              kind: "calendar-event-moved", app, accountId: account.id, connectedAt: account.connectedAt,
+              target: row.watchID, start: row.start,
+            });
             citationKeys.push(JSON.stringify([app, account.id, row.key, row.start]));
             lines.push("- " + row.summary + " | " + row.start + " → " + row.end +
-              (row.location ? " | " + row.location : "") + (id ? " | event_id: " + id : " | view only"));
+              (row.location ? " | " + row.location : "") + (row.watchID ? " | watch_id: " + row.watchID : "") + (id ? " | event_id: " + id : " | view only"));
           }
         }
         evidence.push({ source: sourceForAccount(app, account.id), text: lines.join("\n") });
@@ -134,7 +139,7 @@ function listing(events: boolean): ToolSpec {
       return {
         text: wrapUntrusted(app, evidence.map(item => item.text).join("\n\n"), name),
         summary: events ? "Listed Mac calendar events" : "Listed connected Mac calendars",
-        ...(events ? { citationKeys } : {}), ...(evidence.length > 1 ? { accountEvidence: evidence } : {}),
+        ...(events ? { citationKeys, observations } : {}), ...(evidence.length > 1 ? { accountEvidence: evidence } : {}),
       };
     },
   };

@@ -1,5 +1,6 @@
+import { sensitiveEffectLabel, supportedChanges, type SensitiveChange } from "@shared/sensitive-changes";
 import { formatAccountLabel } from "@shared/format";
-import type { AccessLevel, ActionKind, ConnectedAccount, Connection, ConnectionState } from "@shared/types";
+import type { AccessLevel, ActionKind, ConnectedAccount, Connection, ConnectionState, OtherApp } from "@shared/types";
 import { AppIcon } from "@/design/icons";
 import { StatusPill, type Tone } from "@/design/ui";
 import { type MessageKey, t, useT } from "@/lib/i18n";
@@ -115,24 +116,40 @@ export function ConnectionPill({ conn }: { conn: Connection }) {
   return <StatusPill tone={tone}>{tr(labelKey)}</StatusPill>;
 }
 
-const REVIEW_KEYS: Record<ActionKind, { titleKey: MessageKey; descKey: MessageKey }> = {
-  send: { titleKey: "connections.review.send.title", descKey: "connections.review.send.desc" },
-  share: { titleKey: "connections.review.share.title", descKey: "connections.review.share.desc" },
-  invite: { titleKey: "connections.review.invite.title", descKey: "connections.review.invite.desc" },
-  delete: { titleKey: "connections.review.delete.title", descKey: "connections.review.delete.desc" },
-  write: { titleKey: "connections.review.write.title", descKey: "connections.review.write.desc" },
-};
-
-export function reviewCopy(kind: ActionKind): { title: string; description: string } {
-  const entry = REVIEW_KEYS[kind];
-  return { title: t(entry.titleKey), description: t(entry.descKey) };
+export function isDirectMail(conn: Connection) {
+  return conn.connector === "direct" && supportedChanges(conn.app).includes("sendMail");
 }
 
-export function accessOptions(): { value: AccessLevel; label: string; hint: string }[] {
+// The mail settings explain folder visibility once for the group. Review cards keep the full effect labels.
+export function effectTitle(conn: Connection, effect: SensitiveChange, locale: string): string {
+  if (isDirectMail(conn)) {
+    switch (effect) {
+      case "folderDraft":
+      case "moveMail":
+      case "junkMail":
+      case "trashMail":
+      case "deleteMail":
+        return t(`connections.mail.${effect}`);
+    }
+  }
+  return sensitiveEffectLabel(effect, locale);
+}
+
+export function ordinaryChangeLabel(conn: Connection, kind: ActionKind): string {
+  if (kind === "write" && isDirectMail(conn)) return t("connections.review.mailFlags");
+  return t(`connections.review.${kind}.title`);
+}
+
+export function changeLabel(level: AccessLevel) {
+  return level === "ask" ? t("connections.access.askDefault") : accessLabel(level);
+}
+
+export function accessOptions(conn: Connection): { value: AccessLevel; label: string; hint: string }[] {
+  const directMail = isDirectMail(conn);
   return [
-    { value: "read", label: t("connections.access.read"), hint: t("connections.access.readHint") },
-    { value: "ask", label: t("connections.access.ask"), hint: t("connections.access.askHint") },
-    { value: "write", label: t("connections.access.write"), hint: t("connections.access.writeHint") },
+    { value: "read", label: accessLabel("read"), hint: t("connections.access.readHint") },
+    { value: "ask", label: changeLabel("ask"), hint: t("connections.access.askHint") },
+    { value: "write", label: accessLabel("write"), hint: t(directMail ? "connections.access.mailWriteHint" : "connections.access.writeHint") },
   ];
 }
 
@@ -144,3 +161,19 @@ const ACCESS_KEYS: Record<AccessLevel | "off", MessageKey> = {
 };
 
 export const accessLabel = (level: AccessLevel | "off") => t(ACCESS_KEYS[level]);
+
+export function otherAppAccessLabel(id: string, access: OtherApp["access"]) {
+  return access === "read" && id !== "composio_search" ? t("mcp.blocked") : accessLabel(access);
+}
+
+// The setup dialog and the inline menu must expose the same operations, including legacy blocked entries.
+export function otherAppAccessOptions(id: string, current?: OtherApp["access"]): { value: OtherApp["access"]; label: string; hint: string }[] {
+  const verified = id === "composio_search";
+  return [
+    { value: "ask", label: accessLabel("ask"), hint: t(verified ? "otherAppDialog.searchHint" : "otherAppDialog.askHint") },
+    ...(verified || current === "read" ? [
+      { value: "read" as const, label: otherAppAccessLabel(id, "read"), hint: t(verified ? "otherAppDialog.readHint" : "schedules.callsBlocked") },
+    ] : []),
+    { value: "off", label: accessLabel("off"), hint: t("connections.otherApps.offHint") },
+  ];
+}

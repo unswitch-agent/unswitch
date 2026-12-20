@@ -1,3 +1,4 @@
+import { compareLocalDrafts } from "../engine/local-comparison.ts";
 import { isScheduledCapabilityLocked } from "../../shared/capabilities.ts";
 import { commitPermission } from "../store/permission-commit.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
@@ -62,6 +63,12 @@ let transferInFlight = false;
 const transferBusy = "Another import or export is already in progress. Try again when it finishes.";
 
 export const settingsRoutes = new Hono();
+
+settingsRoutes.post("/settings/compare-local-drafts", async c => {
+  const signal = AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(180_000)]);
+  const results = await compareLocalDrafts(uid, signal).catch(() => undefined);
+  return results ? c.json(results) : c.json({error:"Local comparison unavailable."},409);
+});
 
 settingsRoutes.patch("/settings/browser-chat-typing", async c => {
   const body = await parseJsonObject(c);

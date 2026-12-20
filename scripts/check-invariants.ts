@@ -7,6 +7,7 @@ import { API } from "typescript/unstable/sync";
 import { SUPPORTED_LOCALES } from "../shared/brand.ts";
 import { CONSENT_REGISTRY, DISCLOSURE_TRUST_OWNERS } from "../shared/consent-registry.ts";
 import { inspectStorageWriter } from "./storage-ownership.ts";
+import { permissionUiInspector } from "./permission-ui-check.ts";
 import { checkPermissionOwnershipInProgram } from "./permission-ownership-check.ts";
 import { createReadConsentAudit, mountedLookupDisclosures } from "./read-consent-check.ts";
 import { runOpenSourceInvariants } from "./open-source-invariants.ts";
@@ -521,6 +522,7 @@ export function runStaticInvariants(options: StaticInvariantOptions = {}): Stati
           if (!sf) continue;
           seenTsFiles.add(relPath);
           readConsent.files.set(relPath, sf);
+          const inspectPermissionUi = permissionUiInspector(relPath, sf, violations);
 
           const text = sf.text;
           const isLeafTsx =
@@ -717,6 +719,7 @@ export function runStaticInvariants(options: StaticInvariantOptions = {}): Stati
             if (ts.isImportDeclaration(node)) {
               inspectTsSecurityImport(node, relPath, sf, secState, violations);
             }
+            inspectPermissionUi?.(node);
             inspectTsSecurityNode(node, relPath, sf, secState, violations, checker, (filename) =>
               normalizeRel(rootDir, filename),
             );

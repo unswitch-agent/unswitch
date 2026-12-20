@@ -178,6 +178,7 @@ export const ptBR = /* @__PURE__ */ Object.assign({ ...labels, ...today }, conne
   "today.failed": "Não foi possível concluir a verificação. Abra a execução para ver detalhes.",
   "today.missing": "Uma fonte está indisponível. Revise as seleções e o acesso das tarefas agendadas.",
   "today.partial": "Não foi possível verificar algumas fontes. A atualização pode estar incompleta.",
+  "today.submitted": "O provedor aceitou a mensagem. A entrega não foi confirmada.",
   "today.uncertain": "Confira o destino antes de continuar. Não foi possível confirmar o resultado.",
   "today.expired": "O prazo passou. Abra o objetivo para ver o progresso.",
   "today.interrupted": "A execução foi interrompida. Revise o progresso antes de retomar.",

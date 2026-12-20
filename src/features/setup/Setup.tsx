@@ -3,6 +3,7 @@ import { starterPrompt } from "./starterJobs";
 import { StarterJobStep } from "./StarterJobStep";
 import { DisclosureModel } from "@/features/settings/DisclosureModel";
 import { SUPPORTED_LOCALES, type Locale } from "@shared/brand";
+import { CONNECTION_GROUPS } from "@shared/connection-requirements";
 import type { AppId, ModelInfo, SetupStep } from "@shared/types";
 import type { VoiceStatus } from "@shared/voice";
 import { ArrowLeft, ArrowRight, Check, Globe, Mic, Plus } from "lucide-react";
@@ -283,7 +284,7 @@ function MemoryStep() {
   );
 }
 
-function ConnectStep({ title, lead, apps, note }: { title: string; lead: string; apps: AppId[]; note?: string }) {
+function ConnectStep({ title, lead, apps, note }: { title: string; lead: string; apps: readonly AppId[]; note?: string }) {
   const t = useT();
   const connections = useApp((s) => s.connections);
   const live = useApp((s) => Boolean(s.runtime?.composioConnected));
@@ -419,7 +420,7 @@ export function Setup() {
     await ensureNotesInitialized();
     await save({ completed: true, step: "done", modelReady: true });
     if (setup.starterJob && !useApp.getState().drafts.new) {
-      useApp.getState().setDraft("new", starterPrompt(setup.starterJob, Boolean(setup.sampleMode)));
+      useApp.getState().setDraft("new", starterPrompt(setup.starterJob, Boolean(setup.sampleMode), t));
     }
     navigate("/", { replace: true });
   };
@@ -514,18 +515,18 @@ export function Setup() {
           {current?.id === "memory" && <><MemoryStep /><DisclosureModel /></>}
           {current?.id === "notes" && <NotesStep />}
           {current?.id === "email" && (
-            <ConnectStep title={t("setup.email.title")} lead={t("setup.email.lead")} apps={["gmail", "outlook", "imap-mail", "icloud-mail", "proton-mail", "yahoo-mail"]} />
+            <ConnectStep title={t("setup.email.title")} lead={t("setup.email.lead")} apps={CONNECTION_GROUPS.email} />
           )}
           {current?.id === "calendar" && (
             <ConnectStep
               title={t("setup.calendar.title")}
               lead={t("setup.calendar.lead")}
-              apps={["google-calendar", "outlook", "mac-calendar", "caldav-calendar", "icloud-calendar"]}
+              apps={CONNECTION_GROUPS.calendar}
               note={t("setup.calendar.note")}
             />
           )}
           {current?.id === "cloud" && (
-            <ConnectStep title={t("setup.cloud.title")} lead={t("setup.cloud.lead")} apps={["google-drive", "onedrive", "icloud-drive"]} />
+            <ConnectStep title={t("setup.cloud.title")} lead={t("setup.cloud.lead")} apps={CONNECTION_GROUPS.drive} />
           )}
           {current?.id === "folders" && <FoldersStep />}
         </main>

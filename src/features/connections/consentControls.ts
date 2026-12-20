@@ -64,7 +64,7 @@ export function lookupTrustLabels(id: LookupDisclosurePlugin) {
 export const CONSENT_UI_OWNERS = {
   standing: {
     controlId: CONSENT_REGISTRY.standing.settingsUiControlId,
-    component: "ConnectionDetailsModal",
+    component: "SensitiveChanges",
   },
   sensitive: {
     controlId: CONSENT_REGISTRY.sensitive.settingsUiControlId,

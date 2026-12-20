@@ -111,19 +111,23 @@ If one account shows **Needs attention**, open **Details → Refresh**. **Reconn
 
 Connections shows an email address or name when the provider supplies one. Otherwise it uses a name such as **Google Calendar account**, followed by **Google Calendar account 2** for another unnamed account. Choose **Label** in the app’s details to give an account a name such as **Work**.
 
-The broker stores your Composio OAuth session in the encrypted local vault at `<DATA_DIR>/broker-private/vault.enc` (`0600`). Unswitch excludes Composio's remote shell and code-execution tools and checks each requested app action against your access settings. Under **Connections → Composio connections**, **Tool discovery & sensitive data** controls whether free-text tool/schema/app lookups ask first (default) or run under **Always trust** (also configurable via the click-only checkbox on a lookup card, or independently for scheduled runs under **Connections → Scheduled task access → Tools → Connected app discovery**; signing out of Composio resets saved discovery trust).
+The broker stores your Composio OAuth session in the encrypted local vault at `<DATA_DIR>/broker-private/vault.enc` (`0600`). Unswitch excludes Composio's remote shell and code-execution tools and checks each requested app action against your access settings. Under **Connections → Composio connections**, **Tool discovery & sensitive data** controls whether free-text tool/schema/app lookups ask first (default) or run under **Always trust** (also configurable via the click-only checkbox on a lookup card, or independently for scheduled runs under **Connections → Scheduled task access → Tools → Composio apps and tool discovery**; signing out of Composio resets saved discovery trust).
 
-### Per-App Access Levels
+### Per-app permissions
 
-Open **Connections → Details** on any app to control what the assistant may do:
+Open **Connections → app → Details**. **Reads** controls lookups. **Changes** sets the default for all accounts in this app. **Sensitive data check** controls review of sensitive or cross-app data sent to the app.
 
-| Level | Behavior |
+| Changes | What happens |
 |---|---|
-| **Read only** | Assistant can search and read. Sending, sharing, inviting, creating, or deleting is blocked. |
-| **Ask first** *(default)* | Review changes on a card. Eligible ordinary write cards offer **Don't ask again** for that app and action type. Sensitive changes use the separate permissions below. |
-| **Read and write** | The assistant can make permitted ordinary changes without asking. Sensitive changes ask by default. |
+| **Read only** | Blocks changes and clears saved change exceptions. Reads follow their own setting. |
+| **Ask by default** | Asks before changes unless a matching exception exists for the account. This is the initial setting. |
+| **Allow routine edits** | Replaces ordinary exceptions with automatic routine edits for every account. Sensitive exceptions stay in effect. Other changes ask by default. |
 
-Under **Connections → your app → Sensitive changes**, choose which listed actions may run without asking in each connected account. Enter a destination from a review card to limit a permission to that calendar, folder or item. Leaving the destination empty applies it across that account. **Allow all listed changes** covers the effects shown at that moment. **Ask for all listed changes** revokes those choices, including saved destinations. Removing or reconnecting the account retires its grants.
+Expand **Exceptions by account** to see what can run without asking. For example, in IMAP / SMTP, turn on **Save drafts** to let one mailbox save drafts. Sending still asks. To allow sending to one address, select **Add recipient** under **Send emails and chat attachments**, enter the full address and choose **Allow without asking**. A folder or destination entered for another action applies only to that action.
+
+Turning off an account-wide rule leaves separately saved destinations in place. **Reset sensitive changes** clears all the listed sensitive rules for that account, including recipients. Bulk approval excludes sending. Removing or reconnecting the account retires its grants.
+
+**Always trust** skips the data check for every account in this app. Action permissions and model sharing rules still apply. Under **Scheduled task access**, a switch makes the app eligible for scheduled use. The connection, app rules and any required permissions still apply.
 
 On an eligible text or voice card, approve once or click **Always allow these changes** to save the displayed scope. A spoken Yes approves only this request. Publishing an event to its calendar’s readers, explicitly making it public, inviting guests and giving them editing rights have separate permissions. The sensitive-data setting still controls disclosure of private context. A scheduled task stops if any required permission is missing. File attachments, new outgoing messages, unverified operations and changes requiring provider handoff keep their existing controls.
 
@@ -175,8 +179,8 @@ Enter a Linux command available in the Unswitch guest image and one argument per
 
 ### Governance & Testing
 - Click **Test** on any custom MCP server to verify connectivity and inspect the discovered tool count.
-- Turn any custom MCP server on or off with its enabled switch, and choose an access level per server (`Read only` or `Ask first`).
-- **Read only** blocks custom tool calls because Unswitch cannot verify their effects. In **Ask first**, every custom tool call requires its own one-time approval because the server controls its effects. A custom server starts off for scheduled tasks. Turning it on makes its tools discoverable, and a request needing your approval stops the schedule. Use read-only credentials on the server when available.
+- Turn any custom MCP server on or off with its enabled switch, and choose an access level per server (`Block tool calls` or `Ask first`).
+- **Block tool calls** prevents execution because Unswitch cannot verify these operations. In **Ask first**, every custom tool call requires its own one-time approval because the server controls its effects. A custom server starts off for scheduled tasks. Turning it on makes its tools discoverable, and a request needing your approval stops the schedule. Use read-only credentials on the server when available.
 
 Custom HTTP MCP endpoints may include a private path or query. Unswitch keeps those endpoint values in the credential vault and shows the origin in Settings and exports. Use the bearer-token field for authentication. Editing a server invalidates pending calls.
 

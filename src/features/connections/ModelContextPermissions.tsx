@@ -67,18 +67,7 @@ export function ModelContextPermissions() {
 
   return (
     <section>
-      <SectionTitle
-        hint={t("disclosure.modelPolicyHint")}
-        action={
-          hasCustom ? (
-            <Button size="sm" variant="ghost" loading={busy === "reset"} disabled={busy !== null} onClick={() => void change("reset")}>
-              {t("disclosure.resetAll")}
-            </Button>
-          ) : undefined
-        }
-      >
-        {t("disclosure.modelPermissions")}
-      </SectionTitle>
+      <SectionTitle hint={t("disclosure.modelPolicyHint")}>{t("disclosure.modelPermissions")}</SectionTitle>
       <Card className="divide-y divide-line">
         {MODEL_DISCLOSURE_CATEGORIES.map((category) => (
           <SettingRow
@@ -111,6 +100,13 @@ export function ModelContextPermissions() {
             onChange={(policy) => void change("sensitive", policy)}
           />
         </SettingRow>
+        {hasCustom && (
+          <div className="flex justify-end px-4 py-2">
+            <Button size="sm" variant="ghost" loading={busy === "reset"} disabled={busy !== null} onClick={() => void change("reset")}>
+              {t("disclosure.resetAll")}
+            </Button>
+          </div>
+        )}
       </Card>
     </section>
   );

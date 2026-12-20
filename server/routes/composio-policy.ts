@@ -55,7 +55,7 @@ composioPolicyRoutes.patch("/policy", async (c) => {
     return c.json({ error: message(user(LOCAL_USER).settings.locale, "approval.signIn") }, 409);
   }
   if (patch.scheduledPolicy === "trust" && !canScheduleConnector(user(LOCAL_USER), "composio")) {
-    return c.json({ error: "Allow Connected app discovery in scheduled tasks first." }, 409);
+    return c.json({ error: "Enable Composio apps and tool discovery in Scheduled task access first." }, 409);
   }
   const next = setComposioDisclosurePolicies(LOCAL_USER, patch);
   return c.json({ ...next, connected, settings: user(LOCAL_USER).settings });

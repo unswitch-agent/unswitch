@@ -1,21 +1,19 @@
 import { useCallback, useState } from "react";
-import type { TriggerSourceKind } from "@shared/types";
+import type { TriggerScope, TriggerSourceKind } from "@shared/types";
 import { apiRequest } from "@/lib/api";
 
 export function useTriggers(onChanged?: () => void) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const createNoteTrigger = useCallback(
-    async (name: string, notePath: string, minChangedChars = 10) => {
+  const createTrigger = useCallback(
+    async (name: string, sourceKind: TriggerSourceKind, scope: TriggerScope) => {
       setBusy(true);
       setError(null);
       try {
         await apiRequest("POST", "/triggers", {
           name,
-          sourceKind: "note-changed" satisfies TriggerSourceKind,
-          scope: { notePath },
-          minChangedChars,
+          sourceKind, scope, minChangedChars: 10,
           catchUpHistorical: false,
         });
         onChanged?.();
@@ -62,5 +60,5 @@ export function useTriggers(onChanged?: () => void) {
     [onChanged],
   );
 
-  return { busy, error, createNoteTrigger, setPaused, remove };
+  return { busy, error, createTrigger, setPaused, remove };
 }

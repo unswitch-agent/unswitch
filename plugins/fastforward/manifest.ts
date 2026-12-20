@@ -22,7 +22,7 @@ export const FASTFORWARD_MANIFEST: BuiltInPluginManifest = {
   about:
     "Turn on desktop control (press Esc to stop anytime), screen-to-prompt Fast-Forward capture, or macOS inline suggestions.",
   does: [
-    "Inspects and operates open apps on macOS, Windows, and Linux (Full control asks once per chat; Read only and Ask before every action available).",
+    "Use open apps on macOS, Windows and Linux. Choose Read only, Ask by default or Full control. Sensitive actions can still ask.",
     "Captures open window context via Fast-Forward (Right Option on macOS, Alt+Shift+F globally on Windows, Alt+Shift+F in Unswitch on Linux), or press Esc to stop.",
     "Suggests optional inline ghost-text completions on macOS (Option+Right to accept).",
     "Blocks terminals, script runners, password managers, security dialogs, and Unswitch's own interface.",

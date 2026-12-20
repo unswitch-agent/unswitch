@@ -69,7 +69,7 @@ export function recoverJobsOnStartup(
       }
 
       if (occ.state === "running" || occ.state === "verifying") {
-        if (hasPendingEffect) {
+        if (hasPendingEffect || nextJobs.effects.some(e => e.runId === occ.runId && e.stepId === "today-send" && e.state === "verified")) {
           applyJobTransition(occ, "uncertain", now);
           occ.errorCode = "interrupted-after-dispatch";
           appendJobEvent(nextJobs, occ.runId, occ.revision, "recovery:uncertain", "system", "interrupted-after-dispatch", undefined, now);

@@ -66,7 +66,7 @@ export const ptBR = {
 
   "connector.mcp.address": "Esta chamada inclui um endereço que você não digitou e envia argumentos para {server}.",
   "connector.mcp.private": "Esta conversa tem dados privados de outra fonte. Confira os dados a enviar para {server}.",
-  "connector.mcp.readOnly": "{server} está configurado para somente leitura em {brand}. Nada foi alterado. Para mudar isso, acesse Configurações → Avançado.",
+  "connector.mcp.readOnly": "O {brand} bloqueia chamadas a {server}. Verifique o acesso em Configurações → Avançado → Servidores MCP personalizados.",
   "connector.mcp.reference": "Referência a um aplicativo conectado",
   "connector.mcp.review": "{warning} Confira o texto antes de enviar.",
   "connector.mcp.unverified": "{brand} não pode confirmar se este servidor limita as operações à leitura. Selecione {askFirst} para revisar cada chamada.",

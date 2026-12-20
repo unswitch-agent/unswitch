@@ -20,6 +20,7 @@ export interface DesktopCommitApprovalInput {
 }
 
 export interface ToolContext {
+  readonly deliveryEffectId?: string;
   /** Stable across reviewed-target views of this run. */
   readonly runIdentity?: object;
   readonly model?: { provider: string; id: string };
@@ -157,6 +158,7 @@ export interface ToolOutcome {
   /** Only a newly opened Hosted Browser can offer a switch. Recheck the same VM when the person agrees. */
   newBrowserSessionActive?: () => Promise<boolean>;
   /** Stable record keys from structured, successful reads. Internal to this run and never exposed as model-supplied links. */
+  observations?: import("../../shared/types/triggers.ts").ProviderObservation[];
   citationKeys?: string[];
   /** Gmail metadata keyed by the original row index, including holes in citationKeys. */
   gmailCitations?: ReadonlyMap<number, GmailMessageCitation>;

@@ -12,7 +12,7 @@ tags:
   - announcement
   - status
   - leadership
-version: 1.0.0
+version: 1.0.1
 publisher: unswitch
 license: Apache-2.0
 attribution: Adapted from Anthropic Skills (Apache 2.0)
@@ -22,7 +22,7 @@ about: Formats internal company communications cleanly using proven templates fo
 does:
   - Identifies the communication type and target audience before drafting.
   - Loads the matching format guide (3P updates, company newsletter, FAQ answers, or general comms).
-  - Pulls factual updates from connected email, calendar, Slack, Drive, or notes—or formats notes you paste directly.
+  - Pulls factual updates from connected email, calendar, chat, cloud files, or notes—or formats notes you paste directly.
   - Keeps updates concise, factual, scannable, and ready to review before sharing.
 examples:
   - Write a 3P update for the Platform team covering this past week
@@ -47,5 +47,5 @@ Use this skill for internal company communications:
    - `company-newsletter.md` — Company-wide weekly or monthly newsletter
    - `faq-answers.md` — Recurring employee questions and clear answers
    - `general-comms.md` — Leadership updates, incident notes, or custom internal comms
-3. **Gather real facts**: pull context from enabled connections (Slack, Email, Calendar, Google Drive / OneDrive, Notion, or Notes) when relevant, or work directly from bullet points and notes the user provides. Never invent metrics, links, or dates.
+3. **Gather real facts**: pull context from enabled connections (chat, email, calendar, cloud files, Notion, or Notes) when relevant, or work directly from bullet points and notes the user provides. Never invent metrics, links, or dates.
 4. **Follow the format strictly** and offer to create a downloadable document (`create_document`) or draft message for review (never send without the user's approval).

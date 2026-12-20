@@ -1,7 +1,9 @@
+import { useT } from "@/lib/i18n";
 import { useCallback, useEffect, useState } from "react";
 import { apiRequest } from "@/lib/api";
 
 export function useJobs(onChanged?: () => void) {
+  const t = useT();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -49,7 +51,7 @@ export function useJobs(onChanged?: () => void) {
           requestId: `req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         });
         onChanged?.();
-        if (result.pendingEffects?.length) setError("Provider verification required. Pending references: " + result.pendingEffects.join(", "));
+        if (result.pendingEffects?.length) setError(t("job.pending"));
         return true;
       } catch (err) {
         setError(err instanceof Error ? err.message : "Could not update job.");
@@ -59,7 +61,7 @@ export function useJobs(onChanged?: () => void) {
         setBusyId(null);
       }
     },
-    [onChanged],
+    [onChanged,t],
   );
 
   const answer = async (runId:string, expectedRevision:number, questionId:string, value:string) => {

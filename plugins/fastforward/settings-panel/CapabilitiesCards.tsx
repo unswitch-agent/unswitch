@@ -66,7 +66,7 @@ export function ComputerUseCard({
             <span className="rounded-full bg-warn-soft px-2 py-0.5 text-[0.6875rem] font-medium text-warn">
               {t("fastforward.cuExperimental")}
             </span>
-            <StatusPill tone="neutral" dot={false}>{t("fastforward.cuStopHint")}</StatusPill>
+            <StatusPill className="h-auto! min-h-6 max-w-full whitespace-normal! py-1" tone="neutral" dot={false}>{t("fastforward.cuStopHint")}</StatusPill>
           </h3>
           <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-ink-3">{t("fastforward.cuDesc")}</p>
         </div>
@@ -127,14 +127,18 @@ export function ComputerUseCard({
           </div>
 
           {s.computerUseAccess === "full-control" && (
-            <div className="flex items-start justify-between gap-3 rounded-xl bg-sunken/70 px-3 py-2.5">
-              <div className="min-w-0 flex-1">
+            <div className="space-y-2 rounded-xl bg-sunken/70 px-3 py-2.5">
+              <div className="min-w-0">
                 <p className="text-sm font-medium text-ink">{t("fastforward.commitGateTitle")}</p>
                 <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-ink-3">{t("fastforward.commitGateDesc")}</p>
               </div>
-              <Switch
-                checked={s.fullControlCommitGate}
-                onChange={(v) => void onSavePatch({ fullControlCommitGate: v })}
+              <Segmented<"ask" | "allow">
+                value={s.fullControlCommitGate ? "ask" : "allow"}
+                options={[
+                  { value: "ask", label: t("connections.access.ask") },
+                  { value: "allow", label: t("sensitive.allow") },
+                ]}
+                onChange={value => void onSavePatch({ fullControlCommitGate: value === "ask" })}
                 label={t("fastforward.commitGateTitle")}
                 disabled={busy}
               />
@@ -233,16 +237,16 @@ export function ComputerUseCard({
               <div className="flex flex-wrap items-center gap-2">
                 <p className="text-sm font-medium text-ink">{t("fastforward.physicalInputTitle")}</p>
                 {!s.allowPhysicalInput && s.computerUseAccess !== "read-only" && (
-                  <StatusPill tone="warn">{t("fastforward.physicalInputRecommended")}</StatusPill>
+                  <StatusPill className="h-auto! min-h-6 max-w-full whitespace-normal! py-1" tone="warn">{t("fastforward.physicalInputRecommended")}</StatusPill>
                 )}
               </div>
-              <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-ink-3">{t("fastforward.physicalInputDesc")}</p>
+              <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-ink-3">{t(s.computerUseAccess === "read-only" ? "fastforward.physicalInputInactive" : "fastforward.physicalInputDesc")}</p>
             </div>
             <Switch
-              checked={s.allowPhysicalInput}
+              checked={s.computerUseAccess !== "read-only" && s.allowPhysicalInput}
               onChange={(v) => void onSavePatch({ allowPhysicalInput: v })}
               label={t("fastforward.physicalInputTitle")}
-              disabled={busy}
+              disabled={busy || s.computerUseAccess === "read-only"}
             />
           </div>
 
@@ -261,7 +265,7 @@ export function ComputerUseCard({
                 )}
               </div>
               <Switch
-                checked={s.liveStreamingEnabled}
+                checked={s.computerUseAccess === "full-control" && s.liveStreamingEnabled}
                 onChange={(v) => void onSavePatch({ liveStreamingEnabled: v })}
                 label={t("fastforward.liveStreamTitle")}
                 disabled={busy || s.computerUseAccess !== "full-control"}

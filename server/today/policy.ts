@@ -35,6 +35,9 @@ const goalSchema = z.strictObject({
   action: z.strictObject({
     kind: z.enum(["send", "write"]), app: z.enum([...APP_IDS, "notes"]),
     target: short.max(512), accountId: identifier.optional(),
+    reviewedDraft: z.strictObject({
+      runId: identifier, body: z.string().min(1).max(16000), subject: short.max(200).regex(/^[^\r\n]+$/),
+    }).optional(),
   }).optional(),
 });
 
@@ -86,6 +89,8 @@ export function validateGoal(raw: unknown, settings: TodaySettings, now: number)
 }
 
 function destinationProblem(action: TodayGoalInput["action"], settings: Pick<TodayScope, "accounts" | "notes">) {
+  if (action?.reviewedDraft && (action.kind !== "send" ||
+      !["icloud-mail","yahoo-mail","proton-mail","imap-mail"].includes(action.app))) return "Select a direct mail account.";
   if (action?.kind === "send") {
     if (!["gmail", "outlook", "icloud-mail", "yahoo-mail", "proton-mail", "imap-mail"].includes(action.app)
       || !settings.accounts.some(a => a.app === action.app && a.accountId === action.accountId)

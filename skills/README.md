@@ -116,11 +116,19 @@ When the user asks for release notes:
 | `publisher` | No | Author or publisher name |
 | `license` | No | SPDX license identifier (e.g. `Apache-2.0`, `MIT`) |
 | `attribution` | No | Short upstream attribution notice displayed in the details modal |
-| `requires` | No | Array of required connector IDs, such as `gmail` or `google-docs`. [Supported app IDs](../shared/types/connections.ts) |
+| `requires` | No | List each required [connection group](../shared/connection-requirements.ts) (`email`, `calendar`, `drive`) on its own indented `- ` line. Each needs one enabled provider. Use an [app ID](../shared/types/connections.ts) only for features specific to that app. Use `[]` when connections are optional. |
 | `defaultEnabled` | No | Built-in skills only: `true` enables the skill on fresh installs |
 | `about` | No | Longer plain-language overview shown in the details modal |
 | `does` | No | Bullet list of concrete steps the skill performs |
 | `examples` | No | Sample prompts the user can click to start a chat |
+
+### Choosing connections
+
+Inbox triage requires `email`. Meeting prep and Weekly review require both `email` and `calendar`. One Outlook connection can cover both, or a user can combine separate providers. A scheduled task needs an eligible provider in each group.
+
+For personal skills that previously used `gmail`, `google-calendar` or `google-drive` as shorthand, switch to `email`, `calendar` or `drive` to accept other providers. An app ID now requires that specific app.
+
+For built-in skills, `npm run check-locales` checks requirements, instructions, tags, references and translations. Use group names for interchangeable providers. The app supplies provider names in search and in the connection picker.
 
 ## Localizing a Skill
 

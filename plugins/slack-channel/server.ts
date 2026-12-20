@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { SlackChannelBatch, SlackChannelStatus } from "../../shared/slack-channel.ts";
 import { getBrokerClient } from "../../server/broker/client.ts";
-import type { BuiltInHarnessPlugin } from "../../server/core/plugins.ts";
+import { hasActiveExtension, type BuiltInHarnessPlugin } from "../../server/core/plugins.ts";
 import { parseJsonObject } from "../../server/routes/validation.ts";
 import { LOCAL_USER } from "../../server/store/db.ts";
 import { withdrawCredentialOwner } from "../../server/store/permission-commit.ts";
@@ -24,7 +24,7 @@ async function startPolling(id: string): Promise<void> {
   stopPolling();
   const abort = new AbortController();
   pollAbort = abort;
-  while (!abort.signal.aborted && enrollmentId === id) {
+  while (!abort.signal.aborted && enrollmentId === id && hasActiveExtension(LOCAL_USER, "slack-channel")) {
     try {
       const batch = await getBrokerClient().call<SlackChannelBatch>("slackChannel.poll", { enrollment: id });
       if (abort.signal.aborted || enrollmentId !== id) break;
@@ -36,12 +36,14 @@ async function startPolling(id: string): Promise<void> {
       // Transient broker retry with bounded backoff.
     }
     await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, 2000);
-      timer.unref();
-      abort.signal.addEventListener("abort", () => {
+      const finish = () => {
         clearTimeout(timer);
+        abort.signal.removeEventListener("abort", finish);
         resolve();
-      }, { once: true });
+      };
+      const timer = setTimeout(finish, 2000);
+      timer.unref();
+      abort.signal.addEventListener("abort", finish, { once: true });
     });
   }
 }
@@ -52,17 +54,23 @@ export const slackChannelPlugin: BuiltInHarnessPlugin = {
     "Slack DM is a separate owner-only messaging channel. Never grant approvals or change settings over Slack messages.",
   async onBrokerReady() {
     try {
-      const status = await getBrokerClient().call<SlackChannelStatus>("slackChannel.status");
-      if (!status.connected) {
-        enrollmentId = null;
-        stopPolling();
-      }
+      if (!hasActiveExtension(LOCAL_USER, "slack-channel")) return;
+      const id = await getBrokerClient().call<string | null>("slackChannel.resume");
+      stopPolling();
+      enrollmentId = id;
+      if (id) void startPolling(id);
     } catch {
       // Vault may be locked at startup.
     }
   },
   onUserPromptWaiting(chatId,waiting) {
     if (waiting && enrollmentId) dmChat.onPromptWaiting(enrollmentId, chatId);
+  },
+  async onToggle(_ctx, enabled) {
+    if (enabled) return;
+    stopPolling();
+    enrollmentId = null;
+    await getBrokerClient().call("slackChannel.disconnect");
   },
   async onReset() {
     stopPolling();
@@ -80,6 +88,7 @@ export const slackChannelPlugin: BuiltInHarnessPlugin = {
       }
     });
     app.post("/enroll", async (c) => {
+      if (!hasActiveExtension(LOCAL_USER, "slack-channel")) return c.json({error:"Enable Slack DM first."},403);
       const body = await parseJsonObject(c);
       if (!body) return c.json({ error: "Expected a JSON object body." }, 400);
       try {

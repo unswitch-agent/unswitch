@@ -1,5 +1,6 @@
+import { requirementApps } from "@shared/connection-requirements";
 import { foldSearchText, skillCategoryOrder } from "@shared/skill-categories";
-import type { AppId, Connection, Plugin } from "@shared/types";
+import type { Connection, Plugin } from "@shared/types";
 import {
   BookOpen,
   ChevronDown,
@@ -28,7 +29,6 @@ import {
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { CategoryPill } from "@/design/CategoryPill";
-import { AppIcon } from "@/design/icons";
 import {
   Button,
   Card,
@@ -44,10 +44,11 @@ import {
   TextInput,
 } from "@/design/ui";
 import { api } from "@/lib/api";
-import { useT } from "@/lib/i18n";
+import { useLocale, useT } from "@/lib/i18n";
 import { notifyPluginInstalled } from "@/lib/pluginUi";
 import { attempt, useApp } from "@/lib/store";
 import { SkillDetails } from "./SkillDetails";
+import { ConnectRequirement, RequirementIcon, useSkillConnections } from "./SkillConnections";
 import { LearnedWorkflowsSection } from "./LearnedWorkflowsSection";
 
 type StatusFilter = "all" | "enabled" | "available";
@@ -88,6 +89,7 @@ function matchesSearch(item: Plugin, tokens: string[]): boolean {
       item.category,
       item.categoryId ?? "",
       ...(item.tags ?? []),
+      ...item.requires.flatMap(requirementApps),
       item.about ?? "",
       ...(item.does ?? []),
       ...(item.examples ?? []),
@@ -520,14 +522,10 @@ function ExtensionCard({
   onDetails: () => void;
 }) {
   const t = useT();
+  const locale = useLocale();
   const [installing, setInstalling] = useState(false);
-  const nameOf = (app: AppId) => connections.find((c) => c.app === app)?.name ?? app;
-  const missing = item.requires.filter((app) => connections.find((c) => c.app === app)?.state !== "ready");
-  const fixLabel = (app: AppId) => {
-    const state = connections.find((c) => c.app === app)?.state;
-    const action = state === "disabled" ? t("common.turnOn") : state === "needs-attention" ? t("connections.reconnect") : t("connections.connect");
-    return `${action} ${nameOf(app)}`;
-  };
+  const requirements = useSkillConnections(item.requires, connections);
+  const missing = requirements.filter(match => !match.ready.length);
 
   const install = async () => {
     const wasAvailable = item.state === "available";
@@ -564,10 +562,10 @@ function ExtensionCard({
             {item.requires.length > 0 && (
               <span className="inline-flex items-center gap-1 text-xs text-ink-3">
                 {showCategory && <span aria-hidden>·</span>}
-                {item.requires.map((app) => (
-                  <span key={app} title={nameOf(app)} className="inline-flex">
-                    <AppIcon app={app} size="xs" />
-                    <span className="sr-only">{nameOf(app)}</span>
+                {requirements.map(({ requirement, name }) => (
+                  <span key={requirement} title={name} className="inline-flex">
+                    <RequirementIcon requirement={requirement} size="xs" />
+                    <span className="sr-only">{name}</span>
                   </span>
                 ))}
               </span>
@@ -633,13 +631,11 @@ function ExtensionCard({
       {item.state === "needs-attention" && !installing && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 border-t border-line pt-3 sm:pl-13">
           <p className="text-xs text-ink-2">
-            {missing.length ? t("skills.missingApps", { apps: missing.map(nameOf).join(", ") }) : t("skills.allReadyCheck")}
+            {missing.length ? t("skills.missingApps", { apps: new Intl.ListFormat(locale).format(missing.map(match => match.name)) }) : t("skills.allReadyCheck")}
           </p>
           <div className="flex flex-wrap gap-2">
-            {missing.map((app) => (
-              <Button key={app} size="sm" variant="primary" onClick={() => useApp.getState().set({ connectApp: app })}>
-                {fixLabel(app)}
-              </Button>
+            {missing.map(match => (
+              <ConnectRequirement key={match.requirement} match={match} />
             ))}
             <Button size="sm" icon={<RefreshCw className="size-3.5" aria-hidden />} onClick={install}>
               {t("common.checkAgain")}

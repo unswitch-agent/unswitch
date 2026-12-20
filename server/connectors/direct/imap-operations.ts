@@ -52,10 +52,13 @@ export async function searchMessages(client: ImapFlow, args: Record<string, unkn
     const allUids = await client.search(hasFilters ? criteria : { all: true }, { uid: true });
     const uids = (Array.isArray(allUids) ? allUids : []).slice(-limit).reverse();
     if (!uids.length) return [];
-    const rows: { uid: number; uidValidity: string; date: string; from: string; subject: string; unread: boolean; flagged: boolean }[] = [];
+    const rows: { messageId?: string; parentId?: string; receivedAt: number; uid: number; uidValidity: string; date: string; from: string; subject: string; unread: boolean; flagged: boolean }[] = [];
     await authorizeProviderSend();
-    for await (const msg of client.fetch(uids, { uid: true, envelope: true, flags: true }, { uid: true })) {
+    for await (const msg of client.fetch(uids, { uid: true, envelope: true, flags: true, internalDate: true }, { uid: true })) {
       rows.push({
+        messageId: msg.envelope?.messageId,
+        parentId: msg.envelope?.inReplyTo,
+        receivedAt: msg.internalDate ? new Date(msg.internalDate).getTime() : 0,
         uid: msg.uid,
         uidValidity: client.mailbox ? String(client.mailbox.uidValidity) : "",
         date: msg.envelope?.date ? new Date(msg.envelope.date).toISOString().slice(0, 16).replace("T", " ") : "",

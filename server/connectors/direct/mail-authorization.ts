@@ -71,7 +71,7 @@ const fields = (value: Args) => Object.fromEntries(Object.entries(value).filter(
 /** Derive the allowed request from the reviewed tool and its target. Discovery
  * has a separate scope and can only resolve the destination for an upcoming change. */
 export function mailAuthorization(app: DirectMailAppId, tool: string, args: Args, target: string | undefined,
-  lookup: boolean): DirectAuthorization {
+  lookup: boolean, deliveryEffectId?: string): DirectAuthorization {
   const profile = MAIL_PROFILES[app];
   const prefix = profile.prefix + "_";
   const name = tool.startsWith(prefix) ? tool.slice(prefix.length) : "";
@@ -131,7 +131,10 @@ export function mailAuthorization(app: DirectMailAppId, tool: string, args: Args
         }
         throw mismatch();
       }
-      case "send": return permit("send", submission(args, reviewedFiles(reviewed, account), payload.attachments));
+      case "send": return permit("send", {
+        ...submission(args, reviewedFiles(reviewed, account), payload.attachments),
+        ...(deliveryEffectId ? { deliveryEffectId } : {}),
+      });
       default: throw mismatch();
     }
   };

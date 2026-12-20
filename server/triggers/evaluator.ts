@@ -191,6 +191,7 @@ export function evaluateTriggerEvent(
   if (!def || !cursor) return { status: "ignored", reason: "trigger-missing", modelCalls: 0 };
   if (!def.enabled || def.paused) return { status: "paused", reason: def.pausedReason ?? "paused", modelCalls: 0 };
 
+  if (event.sourceKind !== def.sourceKind || event.triggerId !== def.id) return { status: "ignored", reason: "wrong-source", modelCalls: 0 };
   // Re-verify live enrollment/permission scope before processing event.
   const scopeOk = validateTriggerEnrollment(state, def.sourceKind, def.scope);
   if (!scopeOk.ok) {
@@ -408,4 +409,58 @@ export async function pollTriggers(userId: string, now = Date.now(), readNote = 
     }
   }
   return fired;
+}
+
+// Only trusted connector metadata from completed reads reaches this adapter.
+export function observeProviderChanges(
+  userId: string,
+  rows: readonly import("../../shared/types/triggers.ts").ProviderObservation[],
+  now = Date.now(),
+): void {
+  const state = user(userId);
+  for (const def of state.triggers?.definitions ?? []) {
+    if (!def.enabled || def.paused || def.sourceKind === "note-changed") continue;
+    const scope = def.scope;
+    if (!validateTriggerEnrollment(state, def.sourceKind, scope).ok) {
+      setTriggerPaused(userId, def.id, true, "scope-revoked", now);
+      continue;
+    }
+    const matches = rows.filter(row => row.kind === def.sourceKind && row.app === scope.app &&
+      row.connectedAt === scope.connectedAt && row.accountId === (scope.calendarAccountId ?? scope.mailAccountId) &&
+      row.target === (scope.calendarEventId ?? scope.mailThreadId));
+    for (const row of matches) {
+      const cursor = state.triggers?.cursors[def.id];
+      if (!cursor) continue;
+      const base = { triggerId: def.id, detectedAt: now, origin: "external" as const };
+      if (row.kind === "mail-thread-reply") {
+        if (!(row.receivedAt > Math.max(def.createdAt, def.updatedAt) && row.receivedAt <= now) || !row.messageId) continue;
+        const eventId = "reply:" + digestNoteContent(row.messageId);
+        if (cursor.pendingDebounce?.eventId === eventId) continue;
+        const res = evaluateTriggerEvent(userId, def.id, { ...base, sourceKind: row.kind, eventId,
+          payload: { messageId: "watched message" } }, { now });
+        // The first reply owns the pending summary. Suppress every additional reply in that batch.
+        if (res.status === "debounced" && cursor.pendingDebounce?.eventId !== eventId) {
+          commitTriggers(userId, t => {
+            const current = t.cursors[def.id]!;
+            current.seenEventIds = [...current.seenEventIds, eventId].slice(-MAX_SEEN_EVENT_IDS);
+          });
+        }
+        continue;
+      }
+      if (matches.length !== 1 || !row.start || row.start === cursor.previousStart ||
+          !/^[0-9TZ:+. -]{8,40}$/.test(row.start)) continue;
+      const from = cursor.previousStart;
+      const sequence = (cursor.moveSequence ?? 0) + 1;
+      if (from) {
+        const result = evaluateTriggerEvent(userId, def.id, { ...base, sourceKind: row.kind,
+          eventId: "move:" + sequence, payload: { movedFrom: from, movedTo: row.start } }, { now });
+        if (result.status === "ignored" && result.reason !== "duplicate-event") continue;
+      }
+      commitTriggers(userId, t => {
+        const c = t.cursors[def.id]!;
+        c.previousStart = row.start;
+        c.moveSequence = sequence;
+      });
+    }
+  }
 }

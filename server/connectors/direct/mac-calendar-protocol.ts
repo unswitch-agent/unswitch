@@ -2,6 +2,7 @@ import { isRecord } from "../../../shared/record.ts";
 import type { DirectAccountSecret } from "./store.ts";
 
 export interface MacEvent {
+  watchID?: string;
   key: string; version: string; summary: string; start: string; end: string; location?: string; editable: boolean;
 }
 
@@ -109,11 +110,12 @@ export function macEvents(raw: unknown): MacEvent[] {
   const seen = new Set<string>();
   return raw.map((item: unknown) => {
     if (!isRecord(item)) throw invalid();
-    const { key, version, summary, start, end, location, editable } = item;
+    const { key, version, summary, start, end, location, editable, watchID } = item;
+    if (watchID !== undefined && (typeof watchID !== "string" || !digest.test(watchID))) throw invalid();
     if (typeof key !== "string" || !digest.test(key) || typeof version !== "string" || !digest.test(version) ||
         typeof summary !== "string" || !validDate(start) || !validDate(end) || typeof editable !== "boolean" ||
         (location !== undefined && typeof location !== "string") || seen.has(key)) throw invalid();
     seen.add(key);
-    return { key, version, summary, start, end, ...(location ? { location } : {}), editable };
+    return { ...(watchID ? { watchID } : {}), key, version, summary, start, end, ...(location ? { location } : {}), editable };
   });
 }

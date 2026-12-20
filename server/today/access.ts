@@ -195,6 +195,8 @@ export function todayCall(state: UserState, scope: TodayScope, spec: ToolSpec, a
     if (!source) return;
     if (!name.endsWith("_send")) return "read";
     if (!action || action.accountId !== source.accountId || !singleRecipient(args, action.target)) return;
+    if (action.reviewedDraft && (args.body !== action.reviewedDraft.body || args.subject !== action.reviewedDraft.subject ||
+        Object.keys(args).some(k => !["account","to","subject","body"].includes(k)))) return;
     const recipients = recipientSendScopes([args.to, args.cc, args.bcc]);
     if (recipients.length === 1 && recipients[0]?.target === normalizeRecipientEmail(action.target)) return "action";
   } catch {

@@ -39,7 +39,7 @@ async function setup(t: TestContext) {
     if (errors.has(request.op)) return { error: errors.get(request.op) };
     if (request.op === "calendars") return { calendars };
     assert.ok(calendars.some(row => row.writable && row.id === request.id));
-    if (request.op === "list") return { events: [event, { ...event, key: "d".repeat(64), editable: false, summary: "Meeting" }] };
+    if (request.op === "list") return { events: [event, { ...event, key: "d".repeat(64), watchID: "e".repeat(64), editable: false, summary: "Meeting" }] };
     return { ok: true };
   });
   const api = new Hono();
@@ -128,7 +128,11 @@ test("Mac Calendar reads only enrolled accounts, binds changes to a reviewed cal
   assert.match((await (await prepare("list_calendars", {})).run()).text, /Fixture A.*Fixture B/s);
   const listing = await (await prepare("list_events", { account: accountId, ...dates })).run();
   assert.equal(listing.text.match(/event_id:/g)?.length, 1);
-  assert.match(listing.text, /Meeting.*view only/);
+  assert.match(listing.text, /Meeting.*watch_id: e{64}.*view only/);
+  assert.equal(listing.observations?.length, 1);
+  assert.equal(listing.observations?.[0]?.target, "e".repeat(64));
+  assert.equal(listing.observations?.[0]?.accountId, accountId);
+  assert.throws(() => tool("delete_event").targetIdentity?.({account:accountId,event_id:"e".repeat(64)}, ctx));
   assert.equal(calls.at(-1)?.id, calendars[0]!.id);
   const event_id = /event_id: ([\da-f-]+)/.exec(listing.text)?.[1];
   assert.ok(event_id);

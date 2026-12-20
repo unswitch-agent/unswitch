@@ -132,7 +132,7 @@ function PodcastQualityPanel() {
         <div data-consent-control={disclosureTrustControlId("plugin")} className="mt-2.5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 py-3.5">
           <div className="min-w-0 flex-1 basis-48">
             <p className="text-sm font-medium text-ink">ElevenLabs · {t("disclosure.sensitiveCheck")}</p>
-            <p className="text-xs text-ink-3">{t("disclosure.sensitiveCheckHint")}</p>
+            <p className="text-xs text-ink-3">{t("disclosure.audioPluginHint")}</p>
           </div>
           {enabled ? (
             <DisclosurePolicyControl
@@ -167,7 +167,7 @@ function PodcastQualityPanel() {
               <div data-consent-control={disclosureTrustControlId("plugin")} className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
                 <div className="min-w-0 flex-1 basis-48">
                   <p className="text-sm font-medium text-ink">{t("disclosure.sensitiveCheck")}</p>
-                  <p className="text-xs text-ink-3">{t("disclosure.sensitiveCheckHint")}</p>
+                  <p className="text-xs text-ink-3">{t("disclosure.audioPluginHint")}</p>
                 </div>
                 {!enabled && status.disclosurePolicy === "trust" ? (
                   <Button size="sm" disabled={busy} onClick={() => void changeDisclosure("ask")}>

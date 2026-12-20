@@ -1,9 +1,11 @@
+import { useT } from "@/lib/i18n";
 import { Lock, Play, Trash2, Unlock } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/design/ui";
 import { useLearning } from "./useLearning";
 
 export function LearnedWorkflowsSection() {
+  const t = useT();
   const { snapshot, dryRun, setDryRun, busy, error, updateSettings, activate, dismiss, lifecycle, testDryRun } =
     useLearning();
   const [edits,setEdits] = useState<Record<string,{title:string;whenToUse:string}>>({});
@@ -14,12 +16,12 @@ export function LearnedWorkflowsSection() {
   const { procedures, candidates, settings, maintenance } = snapshot;
 
   return (
-    <section className="space-y-4 rounded-2xl border border-line bg-surface p-4" aria-label="Learned workflows">
+    <section className="space-y-4 rounded-2xl border border-line bg-surface p-4" aria-label={t("learn.title")}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-sm font-semibold text-ink">Learned workflows</h2>
+          <h2 className="text-sm font-semibold text-ink">{t("learn.title")}</h2>
           <p className="text-xs text-muted">
-            Reviewed declarative procedures stored separately from built-in skills.
+            {t("learn.help")}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3 text-xs text-ink">
@@ -30,7 +32,7 @@ export function LearnedWorkflowsSection() {
               disabled={busy}
               onChange={(e) => void updateSettings({ autoSuggestEnabled: e.target.checked })}
             />
-            Suggest from repeated work
+            {t("learn.suggest")}
           </label>
           <label className="flex cursor-pointer items-center gap-1.5">
             <input
@@ -39,7 +41,7 @@ export function LearnedWorkflowsSection() {
               disabled={busy}
               onChange={(e) => void updateSettings({ maintenanceSuggestionsEnabled: e.target.checked })}
             />
-            Maintenance tips
+            {t("learn.tips")}
           </label>
         </div>
       </div>
@@ -48,14 +50,14 @@ export function LearnedWorkflowsSection() {
 
       {candidates.length > 0 && (
         <div className="space-y-2">
-          <h3 className="text-xs font-medium uppercase tracking-wide text-muted">Needs review</h3>
+          <h3 className="text-xs font-medium uppercase tracking-wide text-muted">{t("learn.review")}</h3>
           {candidates.map((cand) => (
             <div key={cand.id} className="space-y-2 rounded-xl border border-line bg-surface-2/50 p-3">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   {(["title","whenToUse"] as const).map(field => (
                     <label key={field} className="block text-xs">
-                      {field === "title" ? "Workflow name" : "When to use"}
+                      {t(field === "title" ? "learn.name" : "learn.when")}
                       <input className="my-1 block w-full rounded border border-line p-1" disabled={busy}
                         maxLength={field === "title" ? 80 : 240} value={(edits[cand.id] ?? cand.draft)[field]}
                         onChange={event => {
@@ -70,7 +72,7 @@ export function LearnedWorkflowsSection() {
                   </ol>
                 </div>
                 <span className="rounded-full bg-surface px-2 py-0.5 text-[11px] text-muted">
-                  {cand.scope === "project" ? "Project" : "Personal"} · {cand.origin}
+                  {cand.scope === "project" ? t("learn.project") : t("learn.personal")} · {cand.origin}
                 </span>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -87,7 +89,7 @@ export function LearnedWorkflowsSection() {
                       })
                     }
                   >
-                    Save for this project
+                    {t("learn.save")}
                   </Button>
                 )}
                 {confirmPersonalId === cand.id ? (
@@ -106,7 +108,7 @@ export function LearnedWorkflowsSection() {
                       });
                     }}
                   >
-                    Confirm personal scope
+                    {t("learn.confirm")}
                   </Button>
                 ) : (
                   <Button
@@ -125,17 +127,17 @@ export function LearnedWorkflowsSection() {
                           })
                     }
                   >
-                    Save as personal
+                    {t("learn.savePersonal")}
                   </Button>
                 )}
                 <Button size="sm" variant="ghost" disabled={busy} onClick={() => void testDryRun({ candidateId: cand.id })}>
-                  <Play className="h-3.5 w-3.5" /> Try on sample data
+                  <Play className="h-3.5 w-3.5" /> {t("learn.try")}
                 </Button>
                 <Button size="sm" variant="ghost" disabled={busy} onClick={() => void dismiss(cand.id, false)}>
-                  Dismiss
+                  {t("learn.dismiss")}
                 </Button>
                 <Button size="sm" variant="ghost" disabled={busy} onClick={() => void dismiss(cand.id, true)}>
-                  Never suggest
+                  {t("learn.never")}
                 </Button>
               </div>
             </div>
@@ -147,10 +149,10 @@ export function LearnedWorkflowsSection() {
         <div className="space-y-2 rounded-xl border border-accent/30 bg-accent/5 p-3 text-xs">
           <div className="flex items-center justify-between">
             <span className="font-medium text-ink">
-              Sample dry run ({dryRun.ok ? "Passed" : "Issues found"} · 0 side effects)
+              {t(dryRun.ok ? "learn.pass" : "learn.issue")}
             </span>
             <button type="button" className="text-muted hover:text-ink" onClick={() => setDryRun(null)}>
-              Close
+             {t("learn.close")}
             </button>
           </div>
           {dryRun.steps.map((s) => (
@@ -175,20 +177,20 @@ export function LearnedWorkflowsSection() {
                   <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-normal text-muted">
                     v{proc.version} · {proc.status}
                   </span>
-                  {proc.locked && <Lock className="h-3.5 w-3.5 text-muted" aria-label="Locked" />}
+                  {proc.locked && <Lock className="h-3.5 w-3.5 text-muted" aria-label={t("learn.locked")} />}
                 </div>
                 <div className="text-xs text-muted">
-                  learned:{proc.id} · {proc.scope === "project" ? "Project" : "Personal"} · {proc.successCount} verified run(s)
+                  learned:{proc.id} · {proc.scope === "project" ? t("learn.project") : t("learn.personal")} · {t("learn.runs",{count:proc.successCount})}
                 </div>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 <Button size="sm" variant="ghost" disabled={busy} onClick={() => void lifecycle(proc.id, proc.locked ? "unlock" : "lock")}>
                   {proc.locked ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
-                  {proc.locked ? "Unlock" : "Lock"}
+                  {t(proc.locked ? "learn.unlock" : "learn.lock")}
                 </Button>
                 {proc.status === "active" && !proc.locked && (
                   <Button size="sm" variant="ghost" disabled={busy} onClick={() => void lifecycle(proc.id, "disable")}>
-                    Disable
+                   {t("learn.disable")}
                   </Button>
                 )}
                 {proc.status !== "active" && !proc.locked && (
@@ -207,12 +209,12 @@ export function LearnedWorkflowsSection() {
                       })
                     }
                   >
-                    Restore
+                   {t("learn.restore")}
                   </Button>
                 )}
                 {!proc.locked && (
                   <Button size="sm" variant="ghost" disabled={busy} onClick={() => void lifecycle(proc.id, "delete")}>
-                    <Trash2 className="h-3.5 w-3.5" />
+                    <Trash2 aria-label={t("watch.delete")} className="h-3.5 w-3.5" />
                   </Button>
                 )}
               </div>
@@ -222,14 +224,14 @@ export function LearnedWorkflowsSection() {
       ) : (
         candidates.length === 0 && (
           <p className="text-xs text-muted">
-            No learned workflows saved yet. Save one from a verified chat turn in Agent Activity.
+            {t("learn.empty")}
           </p>
         )
       )}
 
       {maintenance && maintenance.length > 0 && (
         <div className="space-y-1.5 rounded-xl border border-line bg-surface-2/40 p-3">
-          <div className="text-xs font-medium text-ink">Optional maintenance suggestions</div>
+          <div className="text-xs font-medium text-ink">{t("learn.maintenance")}</div>
           {maintenance.map((m) => (
             <div key={m.id} className="text-xs text-muted">
               {m.reason} {m.diffSummary ? `(${m.diffSummary})` : ""}

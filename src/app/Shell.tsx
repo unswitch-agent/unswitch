@@ -1,7 +1,6 @@
 import { ErrorBoundary } from "@/design/ErrorBoundary";
 import { Logo, Wordmark } from "@/design/icons";
 import { cn, Dot, IconButton, Kbd, StatusPill, Tip } from "@/design/ui";
-import { ArtifactPanel } from "@/features/chat/ArtifactPanel";
 import { PluginSidePanels } from "@/lib/pluginUi";
 import { ProjectMark } from "@/features/projects/shared";
 import { useTodayAlerts } from "@/features/today/useTodayAlerts";
@@ -36,6 +35,10 @@ import { Dialog, Popover } from "radix-ui";
 import { type DragEvent, lazy, Suspense, useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { SidebarConversations } from "./SidebarConversations";
+
+const ArtifactPanel = lazy(() =>
+  import("@/features/chat/ArtifactPanel").then((m) => ({ default: m.ArtifactPanel })),
+);
 
 const NoteSideDrawer = lazy(() =>
   import("@/features/notes/NoteSideDrawer").then((m) => ({ default: m.NoteSideDrawer })),
@@ -714,7 +717,7 @@ export function Shell() {
           {!voiceOpen && (
             <>
               <ErrorBoundary compact resetKey={artifactId ?? "none"}>
-                <ArtifactPanel />
+                {artifactId && <Suspense fallback={null}><ArtifactPanel /></Suspense>}
               </ErrorBoundary>
               {noteDrawerPath && (
                 <ErrorBoundary compact resetKey={noteDrawerPath}>

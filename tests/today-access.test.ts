@@ -6,6 +6,7 @@ import { plannedCalls } from "../server/connectors/composio/dispatch.ts";
 import { registerDirectConnectors } from "../server/connectors/direct/index.ts";
 import { upsertDirectSecretAsync } from "../server/connectors/direct/store.ts";
 import { buildSystemPrompt, notesFor, turnPrompt } from "../server/engine/prompt.ts";
+import { createTrigger } from "../server/triggers/store.ts";
 import { retry, sendMessage } from "../server/engine/run.ts";
 import { RunSession } from "../server/engine/session.ts";
 import { setScheduledAccess } from "../server/schedules/connectors.ts";
@@ -65,7 +66,7 @@ function fixture(action?: TodayAction, confirm = true) {
     if (plannedCalls(args)[0]?.slug === "GMAIL_FETCH_EMAILS") {
       return { text: "Recap requested", structured: { data: { results: [{
         index: 0, tool_slug: "GMAIL_FETCH_EMAILS", response: { successful: true,
-          data: { messages: [{ messageId: "msg_fixture_0001", subject: "Recap requested" }] } },
+          data: { messages: [{ messageId: "msg_fixture_0001", subject: "Recap requested", threadId:"thread_fixture", internalDate:"1700000000000", labelIds:["INBOX"] }] } },
       }] } } };
     }
     assert.equal(goal.actionStatus, "pending");
@@ -96,7 +97,10 @@ test("Today exposes only enrolled accounts and read tools, including during retr
 });
 
 test("A scoped mail read reaches the selected provider account and produces a grounded report", async () => {
-  const { session, spec, dispatched, chat, scope } = fixture();
+  const { session, spec, dispatched, chat, scope, state } = fixture();
+  const watch = createTrigger(LOCAL_USER, {name:"Recap",sourceKind:"mail-thread-reply",now:100,
+    scope:{app:"gmail",mailAccountId:"primary",mailThreadId:"thread_fixture",connectedAt:11}});
+  assert.ok(watch.ok);
   assert.match(todayTool(scope, spec).description, /connected_account_id/);
   const prompt = await turnPrompt(session, "Check my inbox");
   assert.match(prompt.systemPrompt, /ca_gmail_primary/);
@@ -104,6 +108,7 @@ test("A scoped mail read reaches the selected provider account and produces a gr
   assert.match(lookup.text, /GMAIL_FETCH_EMAILS/);
   const result = await session.callTool("fetch", batch, { tools: [read] });
   assert.equal(result.isError, false, result.text);
+  assert.ok(state.triggers?.cursors[watch.trigger.id]?.pendingDebounce);
   assert.match(JSON.stringify(dispatched), /"connected_account_id":"ca_gmail_primary"/);
   const id = /^\[source: (s_[a-f0-9]+)\] "Recap requested"$/m.exec(result.text)?.[1];
   assert.ok(id, result.text);
@@ -149,6 +154,13 @@ test("Selected direct mail and calendar tools advertise required account IDs and
   assert.equal(todayCall(state, assignment, transfer, { account: work.id, to: recipient }), "action");
   assert.equal(todayCall(state, assignment, transfer, { account: work.id, to: recipient, cc: recipient }), undefined);
   assert.equal(todayCall(state, assignment, transfer, { account: home.id, to: recipient }), undefined);
+  const reviewedDraft = {runId:"fixture",subject:"Update",body:"Original draft"};
+  const exact = {...assignment,action:{...goal.action,reviewedDraft}};
+  const message = {account:work.id,to:recipient,body:reviewedDraft.body,subject:reviewedDraft.subject};
+  assert.equal(todayCall(state,exact,transfer,message),"action");
+  for (const patch of [{body:"Changed"},{subject:"Different"},{file_id:"attachment"},{in_reply_to:"<other@example.test>"}]) {
+    assert.equal(todayCall(state,exact,transfer,{...message,...patch}),undefined);
+  }
   setScheduledAccess(state, "documents", false);
   const restricted = (await toolsFor(LOCAL_USER, chat)).map(t => t.name);
   assert.ok(restricted.includes("yahoo_mail_search"));

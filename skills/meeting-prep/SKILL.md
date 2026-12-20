@@ -9,11 +9,11 @@ tags:
   - brief
   - prep
   - agenda
-version: 1.0.3
+version: 1.1.0
 publisher: unswitch
 requires:
-  - google-calendar
-  - gmail
+  - calendar
+  - email
 about: A one-page brief so you walk into a meeting knowing what it is for. It pulls together the invite, the recent email with the people attending and any files that were shared, and ends with the open questions.
 does:
   - Finds the meeting on your calendar and reads the invite and its attendees.

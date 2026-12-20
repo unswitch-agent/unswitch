@@ -29,6 +29,7 @@ import { appForSlug, ensureOtherAppsRegistered, judge, otherAppId, classifyActio
 import { changeNeedsReadReview, accountScopeLabel, otherAppChatGrantKey } from "../read-policy.ts";
 import { BODY_CHARS, buildReadDisclosure, buildSingleActionCard, criticalFieldsFor, fieldsFor, cut, humanise, showInvisible } from "../review-card.ts";
 import { catalogEffect, effectiveAccountScope, hasAlternateAccount, isSameAccountMetadataOp, publishedReadControl, publicCalendarAudience, needsAccountRead, unsupportedDelivery } from "./operations.ts";
+import { hostedObservations } from "./watch-observations.ts";
 import { ReadReferences, inlineReadPreview, readCitations } from "./read-references.ts";
 import { catalogSchemas, connectorCatalog, localReadLookup, searchQueryScopes } from "./catalog.ts";
 import { composioFindApp } from "./lookup.ts";
@@ -760,6 +761,13 @@ export function composioSpecs(userId: string, offered: Awaited<ReturnType<typeof
           : undefined;
       return {
         isError: !!problem,
+        ...(!problem && !preview && reviewedCalls.length ? {
+          observations: reviewedCalls.flatMap((call, index) => {
+            const step = steps[index];
+            if (!scopes[index] || step?.status !== "confirmed" || !step.data || scopes[index] !== accountScope(call)) return [];
+            return hostedObservations(user(ctx.userId).connections, call, step.data);
+          }),
+        } : {}),
         ...(ctx.scheduled && !problem && !preview && batchCalls.length === 1 && steps[0]?.status === "confirmed" && steps[0].data
           ? readCitations(batchCalls[0], steps[0].data)
           : {}),

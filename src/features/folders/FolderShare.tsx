@@ -2,6 +2,7 @@ import { Button, cn, IconButton, Modal, Notice, Spinner, TextInput } from "@/des
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
+import { scheduledConnectorEnabled } from "@shared/scheduled-connectors";
 import type { FolderGrant, FolderListing } from "@shared/types";
 import { ChevronRight, CornerLeftUp, FolderClosed, FolderPlus, RefreshCw, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
@@ -198,6 +199,7 @@ export function FolderPicker({ open, onClose, onSelectPath, initialPath, title, 
 export function FolderShare({ compact }: { compact?: boolean }) {
   const t = useT();
   const folders = useApp((s) => s.folders);
+  const scheduled = useApp(s => scheduledConnectorEnabled(s.settings?.scheduledConnectors, "local-files"));
   const runtime = useApp((s) => s.runtime);
   const [picking, setPicking] = useState(false);
   const [checking, setChecking] = useState<string | null>(null);
@@ -265,6 +267,9 @@ export function FolderShare({ compact }: { compact?: boolean }) {
                   {f.requiresReauthorization ? <p className="text-sm text-ink-2">{t("folders.reauthorize")}</p> : (
                     <>
                       <FolderPermission label={t("folders.accessAria", { name: f.name })} value={f.mode === "read" ? "read" : f.writePolicy} onChange={v => void patch(f.id, folderPermissionPatch(v))} />
+                      <p className="mt-1 text-[0.8125rem] text-ink-3">
+                        {scheduled ? t("folders.scheduleSummary", { policy: t(`schedules.folder.policy.${f.scheduledPolicy ?? "inherit"}`) }) : t("schedules.folder.inactive")}
+                      </p>
                       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
                         <Button
                           size="sm"

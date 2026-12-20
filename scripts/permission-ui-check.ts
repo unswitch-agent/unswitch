@@ -1,0 +1,118 @@
+import * as ts from "typescript/unstable/ast";
+import type { InvariantViolation } from "./check-invariants.ts";
+
+// Reuse the editor from other screens. The explicit secondary entry points below
+// edit a different scope (e.g. scheduled vs chat) or share a policy control.
+const connections = "src/features/connections/";
+const details = connections + "ConnectionDetailsModal.tsx";
+const exceptions = connections + "SensitiveChanges.tsx";
+const scheduled = connections + "ScheduledAccessCard.tsx";
+const health = connections + "HealthPermissionsControl.tsx";
+const web = connections + "WebPermissionSettings.tsx";
+const other = connections + "OtherAppSetupDialog.tsx";
+const mcp = "src/features/settings/sections/CustomMcpSection.tsx";
+const editors: Readonly<Record<string, readonly string[]>> = {
+  setAccess: [details],
+  setReadPolicy: [details],
+  setAttachmentStorage: [details],
+  setDisclosurePolicy: [details],
+  setStanding: [exceptions],
+  setSensitiveChanges: [exceptions],
+  setOtherApp: [other, connections + "OtherAppsSection.tsx"],
+  setScheduledConnector: [scheduled, health, other],
+  setHealthReadPolicy: [health, scheduled],
+  setComposioDisclosurePolicy: [connections + "ComposioAccount.tsx", scheduled],
+  configureWebPermission: [web],
+  setWebDisclosurePolicy: [web],
+  configureWebPolicy: [connections + "WebPolicies.tsx"],
+  forgetSavedWebPermissions: ["src/features/settings/sections/PrivacySection.tsx"],
+  patchFolder: ["src/features/folders/FolderShare.tsx", "src/features/notes/NotesPreference.tsx", scheduled],
+  createMcpServer: [mcp],
+  updateMcpServer: [mcp],
+};
+
+function unwrap(expr: ts.Expression): ts.Expression {
+  while (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr)) expr = expr.expression;
+  return expr;
+}
+
+function negative(expr: ts.Node): expr is ts.PrefixUnaryExpression {
+  return ts.isPrefixUnaryExpression(expr) && expr.operator === ts.SyntaxKind.ExclamationToken;
+}
+
+function requestsReview(value: ts.Expression): boolean {
+  const expr = unwrap(value);
+  if (negative(expr)) return !negative(unwrap(expr.operand));
+  if (ts.isBinaryExpression(expr)) {
+    if (expr.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) return requestsReview(expr.right);
+    if (expr.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken) {
+      const right = unwrap(expr.right);
+      return right.kind === ts.SyntaxKind.FalseKeyword || (ts.isStringLiteral(right) && ["ask", "each", "block", "off"].includes(right.text));
+    }
+  }
+  const name = ts.isIdentifier(expr) ? expr.text : ts.isPropertyAccessExpression(expr) ? expr.name.text : "";
+  return /^(ask|askFirst|askMeFirst|askBeforeChanges|review|reviewRequired|needsReview|requires?Review|requires?Approval|fullControlCommitGate)$/.test(name);
+}
+
+function invertsParameter(handler: ts.Expression) {
+  if (!ts.isArrowFunction(handler) && !ts.isFunctionExpression(handler)) return false;
+  const name = handler.parameters[0]?.name;
+  if (!name || !ts.isIdentifier(name)) return false;
+  const parameter = name.text;
+  function visit(n: ts.Node): boolean {
+    if (negative(n) && (ts.isCallExpression(n.parent) || ts.isPropertyAssignment(n.parent))) {
+      const arg = unwrap(n.operand);
+      if (ts.isIdentifier(arg) && arg.text === parameter) return true;
+    }
+    return !!n.forEachChild(child => visit(child) || undefined);
+  }
+  return visit(handler.body);
+}
+
+export function permissionUiInspector(file: string, sf: ts.SourceFile, violations: InvariantViolation[]) {
+  if (!file.startsWith("src/") && !file.startsWith("plugins/")) return;
+  // API ownership applies everywhere. Don't prescribe switch direction for unrelated UI preferences.
+  const permissionSurface = file.startsWith("plugins/") ||
+    /^src\/features\/(connections|settings|skills|folders|notes|schedules|setup|today)\//.test(file) ||
+    /permission|consent|access/i.test(file);
+  const switches = new Set(["Switch"]);
+  const clients = new Set(["api"]);
+  function report(node: ts.Node, message: string) {
+    violations.push({ rule: "permission-ui-consistency", file, line: sf.getLineAndCharacterOfPosition(node.getStart()).line + 1, message });
+  }
+  function checkOwner(node: ts.Node, method: string) {
+    if (!Object.hasOwn(editors, method) || editors[method].includes(file)) return;
+    report(node, "Reuse the existing permission editor for " + method + " in " + editors[method].join(" or ") + ".");
+  }
+  return (node: ts.Node) => {
+    if (ts.isImportSpecifier(node)) {
+      if (node.propertyName?.text === "Switch") switches.add(node.name.text);
+      if (node.propertyName?.text === "api") clients.add(node.name.text);
+    }
+    if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && clients.has(node.expression.text)) checkOwner(node, node.name.text);
+    if (ts.isElementAccessExpression(node) && ts.isStringLiteral(node.argumentExpression) && clients.has(node.expression.getText())) {
+      checkOwner(node, node.argumentExpression.text);
+    }
+    if (ts.isVariableDeclaration(node) && node.initializer && ts.isIdentifier(node.initializer) && clients.has(node.initializer.text)) {
+      if (ts.isIdentifier(node.name)) clients.add(node.name.text);
+      else if (ts.isObjectBindingPattern(node.name)) {
+        for (const item of node.name.elements) {
+          const key = item.propertyName ?? item.name;
+          if (key && (ts.isIdentifier(key) || ts.isStringLiteral(key))) checkOwner(item, key.text);
+        }
+      }
+    }
+    if (!permissionSurface || !(ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) || !switches.has(node.tagName.getText())) return;
+    for (const prop of node.attributes.properties) {
+      if (!ts.isJsxAttribute(prop) || !prop.initializer || !ts.isJsxExpression(prop.initializer)) continue;
+      const expr = prop.initializer.expression;
+      if (!expr) continue;
+      if (prop.name.getText() === "checked" && requestsReview(expr)) {
+        report(prop, "A checked permission switch must allow access. Use explicit choices for an approval requirement.");
+      }
+      if (prop.name.getText() === "onChange" && invertsParameter(expr)) {
+        report(prop, "Pass the enabled value through to the permission setter without inverting it.");
+      }
+    }
+  };
+}

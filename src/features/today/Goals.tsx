@@ -31,14 +31,16 @@ import { api } from "@/lib/api";
 import { extractGoalNextStep } from "./goalPresentation";
 import { canReviewGoal, type TodayActions } from "./useToday";
 
-export function NewGoal({ settings, actions, onClose, projectId }: {
+export function NewGoal({ settings, actions, onClose, projectId, delivery }: {
+  delivery?: {runId:string;body:string};
   settings: TodaySettings; actions: TodayActions; onClose: () => void; projectId: string | null;
 }) {
   const t = useT();
   const locale = useLocale();
   const apps = useApp(s => s.connections);
   const projects = useApp(s => s.projects).filter(p => settings.projectIds.includes(p.id));
-  const [objective, setObjective] = useState("");
+  const [objective, setObjective] = useState(delivery ? t("job.objective") : "");
+  const [subject,setSubject] = useState("");
   const [plan, setPlan] = useState("");
   const [project, setProject] = useState(projectId ?? "");
   const [due, setDue] = useState("");
@@ -53,12 +55,13 @@ export function NewGoal({ settings, actions, onClose, projectId }: {
     if (!conn || !account) return [];
     return [{ key: JSON.stringify([a.app, a.accountId]), account: a, label: `${conn.name} · ${formatAccountLabel(account)}`, readOnly: conn.access === "read" }];
   });
-  const mail = accounts.filter(({ account, readOnly }) => !readOnly && ["gmail", "outlook", "imap-mail", "icloud-mail", "yahoo-mail", "proton-mail"].includes(account.app));
+  const mail = accounts.filter(({ account, readOnly }) => !readOnly && (!delivery || !["gmail","outlook"].includes(account.app)) && ["gmail", "outlook", "imap-mail", "icloud-mail", "yahoo-mail", "proton-mail"].includes(account.app));
   const sender = mail.find(a => a.key === operation);
   const destination = target.trim();
   const action: TodayAction | undefined = operation === "notes" && settings.notes
     ? { kind: "write", app: "notes", target: destination }
-    : sender ? { kind: "send", app: sender.account.app, accountId: sender.account.accountId, target: destination } : undefined;
+    : sender ? { kind: "send", app: sender.account.app, accountId: sender.account.accountId, target: destination,
+      ...(delivery ? {reviewedDraft:{ ...delivery, subject:subject.trim() }} : {}) } : undefined;
   const steps = plan.split("\n").map(s => s.trim()).filter(Boolean);
   const deadline = due ? new Date(due).getTime() : undefined;
   const input: TodayGoalInput = { objective: objective.trim(), steps, projectId: project || null, deadline, action };
@@ -66,7 +69,7 @@ export function NewGoal({ settings, actions, onClose, projectId }: {
   const invalidTime = deadline !== undefined && !(deadline > actions.now);
   const invalidDestination = operation && (!action || (sender ? !normalizeRecipientEmail(destination) :
     !/\.md$/i.test(destination) || /[\\:]/.test(destination) || destination.split("/").some(p => !p.trim() || p.trim().startsWith("."))));
-  const valid = !changed && !!input.objective && !invalidTime && !invalidSteps && !invalidDestination && settings.accounts.length === accounts.length &&
+  const valid = (!delivery || (!!sender && !!subject.trim())) && !changed && !!input.objective && !invalidTime && !invalidSteps && !invalidDestination && settings.accounts.length === accounts.length &&
     (!project || projects.some(p => p.id === project));
   const submit = async () => {
     if (!valid) return;
@@ -80,6 +83,14 @@ export function NewGoal({ settings, actions, onClose, projectId }: {
         <Button variant="primary" disabled={!valid} loading={actions.busy} onClick={submit}>{review ? t("today.start") : t("today.review")}</Button>
       </>}>
       <div className="space-y-4 text-sm [overflow-wrap:anywhere]">
+        {delivery && <div>
+          {review ? <strong>{subject}</strong> :
+            <Field label={t("job.subject")} htmlFor="draft-subject">
+              <TextInput id="draft-subject" maxLength={200} value={subject} onChange={e => setSubject(e.target.value)} />
+            </Field>}
+          <pre className="max-h-56 overflow-auto whitespace-pre-wrap">{delivery.body}</pre>
+          {!mail.length && <Notice tone="warn">{t("job.noMail")}</Notice>}
+        </div>}
         {review ? (
           <>
             <p className="whitespace-pre-wrap font-medium">{input.objective}</p>
@@ -121,8 +132,8 @@ export function NewGoal({ settings, actions, onClose, projectId }: {
             </Field>
             <Field label={t("today.action")} htmlFor="goal-action" hint={operation ? t("today.actionHint") : t("today.draftOnly")}>
               <Select id="goal-action" value={operation} onChange={value => { setOperation(value); setTarget(""); }}>
-                <option value="">{t("today.prepare")}</option>
-                {settings.notes && <option value="notes">{t("today.write")}</option>}
+                <option value="">{t(delivery ? "job.sender" : "today.prepare")}</option>
+                {!delivery && settings.notes && <option value="notes">{t("today.write")}</option>}
                 {mail.map(a => <option key={a.key} value={a.key}>{t("today.from", { account: a.label })}</option>)}
               </Select>
             </Field>

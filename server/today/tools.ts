@@ -139,7 +139,9 @@ function listToday(state: UserState, ctx: ToolContext, id?: string) {
       id: goal.id, objective: id ? goal.objective : goal.objective.slice(0, 240), status: goal.status,
       progress: id ? goal.progress : goal.progress.slice(0, 240), steps: id ? goal.steps : undefined,
       completedSteps: goal.completedSteps, deadline: goal.deadline ? new Date(goal.deadline).toISOString() : undefined,
-      action: id ? goal.action : undefined, actionStatus: goal.actionStatus,
+      action: id && goal.action ? {
+        kind: goal.action.kind, target: goal.action.target, app: goal.action.app, accountId: goal.action.accountId,
+      } : undefined, actionStatus: goal.actionStatus,
     };
     const source = data.assignments[goal.id]?.evidence;
     evidence.push({ text: JSON.stringify(info), tokens: source?.tokens, incomplete: source?.incomplete ?? false });

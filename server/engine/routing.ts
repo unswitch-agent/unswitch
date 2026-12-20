@@ -3,7 +3,7 @@
 // to already-approved providers, accounts, and data categories.
 
 import type { Chat, ModelRef, RoutingPreference } from "../../shared/types.ts";
-import { isLocalOnlyProvider } from "../core/providers.ts";
+import { getModelProvider, isLocalOnlyProvider } from "../core/providers.ts";
 import { modelDisclosureRules } from "../store/model-context.ts";
 import type { UserState } from "../store/db.ts";
 
@@ -32,9 +32,28 @@ export interface RouteCandidate {
   supportsReasoning?: boolean;
 }
 
+export async function routeCandidates(ref: ModelRef, discover: boolean): Promise<RouteCandidate[]> {
+  const candidate = (model: ModelRef): RouteCandidate => ({
+    ref: model, localOnly: isLocalOnlyProvider(model.provider), approvedDestination: model.provider + "/" + model.id,
+    costTierMicrosPer1k: isLocalOnlyProvider(model.provider) ? 0 : null, latencyTier: 2, qualityScore: 0.8,
+  });
+  const candidates = [candidate(ref)];
+  const adapter = getModelProvider("local");
+  if (!discover || !adapter?.localOnly) return candidates;
+  const local = await adapter.listInfo().catch(() => undefined);
+  if (local?.status === "ready" && local.localOnly) {
+    for (const model of local.models) {
+      if (model.provider !== "local" || (ref.provider === "local" && ref.id === model.id)) continue;
+      candidates.push(candidate({provider:"local", id:model.id}));
+    }
+  }
+  return candidates;
+}
+
 export interface RouteOutcomeStats {
   trials: number;
   successes: number;
+  medianMs?: number;
 }
 
 export interface RouteDecision {
@@ -68,10 +87,12 @@ export function recordRouteTrialOutcome(
   locale: string,
   ref: ModelRef,
   succeeded: boolean,
+  medianMs?: number,
 ): void {
   const key = outcomeKey(taskFamily, locale, ref);
   const prev = outcomeLedger.get(key) ?? { trials: 0, successes: 0 };
   outcomeLedger.set(key, {
+    medianMs: medianMs ?? prev.medianMs,
     trials: prev.trials + 1,
     successes: prev.successes + (succeeded ? 1 : 0),
   });
@@ -94,6 +115,7 @@ export function classifyTaskLocally(
   if (/spreadsheet|xlsx|docx|pdf|presentation|pptx|slides|deck|workbook|form\b/i.test(text) || opts.hasAttachments) {
     return "document-work";
   }
+  if (/weekly (project |status )?update/i.test(text)) return "writing-draft";
   if (/code|script|typescript|python|bug|refactor|regex|sql|function|compile|test/i.test(text)) {
     return "coding";
   }
@@ -113,12 +135,12 @@ function measuredSuccessRate(
   taskFamily: TaskFamily,
   locale: string,
   cand: RouteCandidate,
-): { rate: number; hasEvidence: boolean } {
+): { rate: number; hasEvidence: boolean; medianMs?: number } {
   const stats = outcomeLedger.get(outcomeKey(taskFamily, locale, cand.ref));
   if (!stats || stats.trials < MIN_EVIDENCE_TRIALS) {
     return { rate: cand.qualityScore, hasEvidence: false };
   }
-  return { rate: stats.successes / stats.trials, hasEvidence: true };
+  return { rate: stats.successes / stats.trials, hasEvidence: true, medianMs:stats.medianMs };
 }
 
 /**
@@ -272,6 +294,7 @@ export function selectPermittedRoute(
       const costA = a.cand.costTierMicrosPer1k ?? Number.MAX_SAFE_INTEGER;
       const costB = b.cand.costTierMicrosPer1k ?? Number.MAX_SAFE_INTEGER;
       if (costA !== costB) return costA - costB;
+      if (a.medianMs !== undefined && b.medianMs !== undefined && a.medianMs !== b.medianMs) return a.medianMs - b.medianMs;
       if (a.cand.latencyTier !== b.cand.latencyTier) return a.cand.latencyTier - b.cand.latencyTier;
       return b.rate - a.rate;
     });

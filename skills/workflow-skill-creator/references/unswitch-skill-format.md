@@ -43,7 +43,7 @@ Default `<DATA_DIR>` locations:
 | `publisher` | No | Use `local` or your name for personal skills. |
 | `license` | No | Optional SPDX identifier (e.g., `MIT`, `CC-BY-4.0`, `Apache-2.0`). |
 | `attribution` | No | Optional upstream credit shown in the Details dialog. |
-| `requires` | No | Array of required Unswitch connector IDs (e.g., `gmail`, `google-docs`). Leave `[]` if none. |
+| `requires` | No | Use `email`, `calendar` or `drive` for any provider in that group. Put each requirement on its own indented `- ` line. Each needs one ready connection. Use an exact app ID only for app-specific features. Use `[]` if connections are optional. |
 | `about` | No | Plain-language overview shown in the Details dialog. |
 | `does` | No | Bullet list of concrete behaviors shown in the Details dialog. |
 | `examples` | No | 2–3 sample prompts the user can click to start a chat. |

@@ -1,3 +1,5 @@
+import { prepareDelivery, finishDelivery } from "../jobs/delivery.ts";
+import { observeProviderChanges } from "../triggers/evaluator.ts";
 import { wasmAssembleAuthorization, wasmCurrentAuthorization, type AuthorizationFacts, type AuthorizationSnapshot } from "../security/policy-kernel.mjs";
 import { message as runtimeMessage, translator, type RuntimeMessageKey } from "../../shared/messages.ts";
 import { browserToolPolicy, isBrowserPageAction, type BrowserSessionGrant } from "../../shared/browser-navigation.ts";
@@ -2806,6 +2808,7 @@ export class RunSession {
       const operation = this.todayOperation(spec, args);
       if (!operation) throw new Error(runtimeMessage(this.state.settings.locale, "today.scope"));
       // Persist before dispatch, including when two model requests passed review in parallel.
+      const delivery = operation === "action" ? prepareDelivery(this.userId, this.chat, args) : undefined;
       if (operation === "action") beginTodayAction(this.state, this.chat);
       this.dispatchedIds.add(callId);
       const privateRead = toolReadsPrivateData(spec, toolName);
@@ -2825,12 +2828,20 @@ export class RunSession {
             if (outgoing !== undefined && outgoing !== this.disclosureProvenance())
               throw new Error("The chat context changed. Review the outgoing request again.");
           };
-          out = await this.withProviderPolicy(spec, args, context, signal, reviewed.accounts, reviewed.expires,
-            () => spec.run(args ?? {}, context, signal), false, checkOutgoing, reviewed.directEffect);
+          const dispatchContext = delivery ? { ...context, deliveryEffectId: delivery.effectId } : context;
+          out = await this.withProviderPolicy(spec, args, dispatchContext, signal, reviewed.accounts, reviewed.expires,
+            () => spec.run(args ?? {}, dispatchContext, signal), false, checkOutgoing, reviewed.directEffect);
         } finally {
-          if (operation === "action") settleTodayAction(this.state, this.chat, out?.confirmedAction === true && !out.isError);
+          if (operation === "action") {
+            const accepted = out?.confirmedAction === true && !out.isError;
+            settleTodayAction(this.state, this.chat, accepted);
+            if (delivery) finishDelivery(this.userId, delivery.effectId, accepted);
+          }
         }
         if (!this.isLive() || this.stopped || !this.todayCurrent()) throw new Error("The conversation changed during this action.");
+        if (!out.isError && !this.chat.temporary && !this.externalChat && out.observations?.length) {
+          observeProviderChanges(this.userId, out.observations);
+        }
         if (spec.app === "notes" && !out.isError) {
           for (const p of out.notePaths ?? []) if (validNotePath(p)) this.readNotePaths.add(p);
           if (out.noteCitations) {

@@ -17,7 +17,7 @@ import { Button, Card, Modal, Notice, SectionTitle, Segmented, SettingRow, Statu
 import { EFFORT_LABEL_KEY } from "@/features/chat/ModelPicker";
 import { groupProviders, type ProviderGroup } from "@/features/models/ProviderList";
 import { SearchableModelMenu } from "@/features/models/SearchableModelMenu";
-import { api } from "@/lib/api";
+import { api, apiRequest } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { safeExternalUrl } from "@/lib/safeUrl";
 import { attempt, findModel, useApp } from "@/lib/store";
@@ -25,8 +25,11 @@ import { Section } from "./SectionFrame";
 
 export function ModelSection() {
   const t = useT();
+  const [comparing,setComparing] = useState(false);
+  const [results,setResults] = useState("");
   const providers = useApp((s) => s.providers);
   const providerCatalogs = useApp((s) => s.providerCatalogs);
+  const routing = useApp(s => s.settings.routing);
   const defaultModel = useApp((s) => s.settings.defaultModel);
   const defaultEffort = useApp((s) => s.settings.defaultThinkingEffort ?? DEFAULT_THINKING_EFFORT);
   const promptCacheRetention = useApp((s) => s.settings.promptCacheRetention ?? "short");
@@ -77,6 +80,37 @@ export function ModelSection() {
             />
           </SettingRow>
 
+          <SettingRow title={t("watch.route")} description={t("watch.routeHelp")}>
+            <select aria-label={t("watch.route")} className="max-w-full rounded-lg border border-line bg-surface p-2 text-sm"
+              value={routing?.autoRoutingEnabled ? routing.preference : "off"}
+              onChange={e => {
+                const value = e.target.value;
+                void useApp.getState().patchSettings({routing: {
+                  ...routing, autoRoutingEnabled: value !== "off",
+                  preference: value === "private" || value === "best-quality" ? value : "balanced",
+                }});
+              }}>
+              <option value="off">{t("watch.off")}</option>
+              <option value="private">{t("watch.private")}</option>
+              <option value="balanced">{t("watch.balanced")}</option>
+              <option value="best-quality">{t("watch.quality")}</option>
+            </select>
+          </SettingRow>
+          {providers.some(p => p.id === "local" && p.status === "ready" && p.models.length >= 2) &&
+            <SettingRow stack title={t("watch.compare")} description={t("watch.compareHelp")}>
+              <Button loading={comparing} onClick={async () => {
+                setComparing(true);
+                setResults("");
+                try {
+                  const scores = await apiRequest<{name:string;passed:number;trials:number;medianMs:number}[]>(
+                    "POST","/settings/compare-local-drafts",{});
+                  setResults(scores.map(score => t("watch.score", score)).join("\n"));
+                } catch {
+                  setResults(t("watch.compareFailed"));
+                } finally { setComparing(false); }
+              }}>{t("watch.run")}</Button>
+              <p className="whitespace-pre-wrap text-sm" role="status">{results}</p>
+            </SettingRow>}
           <SettingRow stack title={t("settings.model.thinkingTitle")} description={t("settings.model.thinkingDesc")}>
             <Segmented
               label={t("settings.model.thinkingTitle")}

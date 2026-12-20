@@ -234,7 +234,7 @@ export function buildSystemPrompt(
     if (scope.action) {
       const action = scope.action;
       const account = connections.find(c => c.app === action.app)?.accounts?.find(a => a.id === action.accountId);
-      const target = JSON.stringify({ ...action, accountId: account?.composioId ?? account?.id });
+      const target = JSON.stringify({ kind: action.kind, app: action.app, target: action.target, accountId: account?.composioId ?? account?.id });
       options.recordPrivate?.("today", target);
       add("Only assigned action, once and only if the objective requires it: " + target, "connected-tools");
     }

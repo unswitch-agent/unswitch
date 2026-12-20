@@ -36,6 +36,7 @@ export interface TodayAction {
   app: AppId | "notes";
   accountId?: string;
   target: string;
+  reviewedDraft?: { runId: string; body: string; subject: string };
 }
 
 export interface TodayScope {

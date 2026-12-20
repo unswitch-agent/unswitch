@@ -475,6 +475,7 @@ it("shows Status unconfirmed / Connected (2 accounts) on saved legacy Read only 
     const readOnlyWarning = translate(locale, "connections.otherApps.readOnlyBlocksHint", { name: "Mercury MCP" });
     assert.ok(document.body.textContent.includes(readOnlyWarning), "Read only warning must explain unverified tools are blocked");
 
+    assert.ok(document.querySelector('button[aria-label^="Mercury MCP:"]').textContent.includes(dict["mcp.blocked"]));
     // composio_search keeps Read only in its permission menu.
     const searchMenuBtn = document.querySelector('button[aria-label^="Composio Search:"]');
     assert.ok(searchMenuBtn);
@@ -499,7 +500,10 @@ it("shows Status unconfirmed / Connected (2 accounts) on saved legacy Read only 
       false,
       "unverified Other apps must not offer Read only once switched off it",
     );
-    await act(async () => mercuryMenuBtn.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    const off = [...document.querySelectorAll('[role="menuitem"]')].find(e => e.textContent.includes(dict["connections.otherApps.offHint"]));
+    assert.ok(off);
+    await act(async () => off.click());
+    assert.deepEqual(setCalls.at(-1).slice(0, 3), ["mercury_mcp", "off", "ask"]);
   }
 });
 
@@ -813,7 +817,7 @@ it("renders per-chat Other-app consent checkbox in ApprovalCard, lists/revokes a
     assert.equal(decided[0].always, true);
     assert.equal(decided[0].via, "click");
 
-    // 2. Connections -> Per-chat read access renders active Other app grant and lets user revoke it.
+    // 2. Connections -> Per-chat permissions renders active Other app grant and lets user revoke it.
     await waitFor(() => document.body.textContent.includes("Mercury Q4 Review"));
 
     // 3. Open OtherAppSetupDialog: primary button stays disabled while status probe is pending, then shows Reconnect only for needs-attention.

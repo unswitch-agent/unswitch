@@ -251,12 +251,14 @@ export async function dispatchVaultAndConnectorsRpc(
     case "telegram.disconnect":
       return { handled: true, result: deps.telegram.disconnect() };
 
+    case "slackChannel.resume":
+      return { handled: true, result: slackChannelFor(deps).resume() };
     case "slackChannel.status":
       return { handled: true, result: slackChannelFor(deps).status() };
     case "slackChannel.enroll":
       return { handled: true, result: await slackChannelFor(deps).enroll(params, ctx.abort.signal) };
     case "slackChannel.poll":
-      return { handled: true, result: slackChannelFor(deps).poll(params.enrollment) };
+      return { handled: true, result: await slackChannelFor(deps).pollConnected(params.enrollment, ctx.abort.signal) };
     case "slackChannel.reply":
       return {
         handled: true,
@@ -384,6 +386,8 @@ export async function dispatchVaultAndConnectorsRpc(
       if (!isDirectMailApp(app)) throw new Error(`Unsupported mail app: ${app || "(empty)"}`);
       return { handled: true, result: await deps.direct.directVerifyMail({ ...params, app }, ctx.abort.signal) };
     }
+    case "direct.submissionAccepted":
+      return { handled: true, result: deps.direct.submissionAccepted(params.accountId, params.effectId) };
     case "direct.mailOp": {
       const app = String(params.app ?? "");
       if (!isDirectMailApp(app)) throw new Error(`Unsupported mail app: ${app || "(empty)"}`);

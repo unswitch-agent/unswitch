@@ -58,6 +58,7 @@ export function WebPermissionSettings({ id }: { id: BuiltInConnectorId }) {
       setError(t("web.connectors.saveError"));
     } finally { setBusy(false); }
   }
+  const allSearches = id === "web_search" && web?.some(p => p.kind === "searches");
   const saved = (web ?? []).filter((p): p is Extract<WebPermission, { value: string }> => "value" in p && ownsWebPermission(id, p.kind));
   const toggleScopes = allowed.filter(
     (scope): scope is Exclude<WebPermission["kind"], TargetKind> => !hasTarget(scope),
@@ -83,7 +84,7 @@ export function WebPermissionSettings({ id }: { id: BuiltInConnectorId }) {
         </div>
       </Card>
       <section>
-        <SectionTitle>{t("web.connectors.saved")}</SectionTitle>
+        <SectionTitle hint={allSearches ? t("web.connectors.allSearches") : undefined}>{t("web.connectors.saved")}</SectionTitle>
         <Card className="divide-y divide-line">
           {saved.length === 0 && <p className="px-4 py-3 text-sm text-ink-3">{t("web.connectors.empty")}</p>}
           {saved.map(p => {
@@ -103,7 +104,7 @@ export function WebPermissionSettings({ id }: { id: BuiltInConnectorId }) {
           })}
         </Card>
       </section>
-      <form className="space-y-3" onSubmit={async e => {
+      {!allSearches && <form className="space-y-3" onSubmit={async e => {
         e.preventDefault();
         if (await change(kind, true, value.trim())) setValue("");
       }}>
@@ -119,7 +120,7 @@ export function WebPermissionSettings({ id }: { id: BuiltInConnectorId }) {
             autoComplete="off" autoCapitalize="off" spellCheck={false} required />
         </div>
         <Button type="submit" disabled={busy || !value.trim()}>{t("common.add")}</Button>
-      </form>
+      </form>}
       {id === "web_fetch" && <WebPolicies />}
       {error && <p role="alert" className="text-sm text-bad">{error}</p>}
     </div>

@@ -483,6 +483,7 @@ function buildCalendarTools(app: CalendarApp): ToolSpec[] {
       run: async (args, ctx) => {
         const accounts = resolveDirectAccounts(app, appName, args.account);
         const query = eventQuery(args);
+        const observations: import("../../../shared/types/triggers.ts").ProviderObservation[] = [];
         const citationKeys: string[] = [];
         const sections: string[] = [];
         const accountEvidence: { source: string; text: string }[] = [];
@@ -499,6 +500,12 @@ function buildCalendarTools(app: CalendarApp): ToolSpec[] {
           events.sort((a, b) => a.start.localeCompare(b.start));
           for (const event of events) {
             citationKeys.push(JSON.stringify([event.href, event.uid, event.occurrence ?? (event.expanded ? event.start : null)]));
+          }
+          for (const event of events) {
+            if (event.uid && !event.expanded && !event.recurrence && !event.occurrence) observations.push({
+              app, accountId: acct.id, connectedAt: acct.connectedAt,
+              kind: "calendar-event-moved", target: event.uid, start: event.start,
+            });
           }
           total += events.length;
           const header = accounts.length > 1 ? `## ${secretDisplayLabel(acct)}\n` : "";
@@ -523,6 +530,7 @@ function buildCalendarTools(app: CalendarApp): ToolSpec[] {
         touchDirectUsed(ctx.userId, app);
         return {
           text: wrapUntrusted("calendar", sections.join("\n\n"), appName),
+          observations,
           citationKeys,
           summary: total ? `Found ${total} ${total === 1 ? "event" : "events"}` : "No events found",
           ...(accounts.length > 1 ? { accountEvidence } : {}),

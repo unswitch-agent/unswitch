@@ -223,6 +223,19 @@ export function createGoal(uid: string, input: TodayGoalInput, sourceChatId?: st
   const data = requireToday(state);
   const now = Date.now();
   const parsed = validateGoal(input, data.settings, now);
+  const draft = parsed.action?.reviewedDraft;
+  if (draft) {
+    const run = state.jobs?.occurrences.find(o => o.runId === draft.runId);
+    const checkpoint = state.jobs?.checkpoints[draft.runId];
+    const source = state.chats.find(c => c.id === run?.sourceChatId);
+    if (sourceChatId || !source || source.temporary || source.externalOrigin || source.projectId !== parsed.projectId ||
+        run?.state !== "completed" || run.quarantined || !checkpoint?.completedStepIds.includes("weekly-private-review") ||
+        checkpoint.validatedArtifacts[0]?.preview !== draft.body ||
+        data.goals.some(g => g.action?.reviewedDraft?.runId === draft.runId && (g.status !== "cancelled" || g.actionStatus))) {
+      throw new Error("Review the original draft and its project before assigning delivery.");
+    }
+    sourceChatId = source.id;
+  }
   const scope = selectedScope(data.settings, parsed.projectId);
   if (!scopeCurrent(state, scope)) throw new Error("Review the selected sources.");
   if (data.goals.filter(g => !["completed", "cancelled"].includes(g.status)).length >= 100) throw new Error("Too many active goals.");

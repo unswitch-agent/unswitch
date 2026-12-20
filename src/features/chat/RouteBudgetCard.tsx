@@ -1,3 +1,4 @@
+import { useT } from "@/lib/i18n";
 import type { ChatMessage } from "@shared/types";
 import { Button } from "@/design/ui";
 
@@ -16,6 +17,15 @@ export function RouteBudgetCard({
   onPinRoute?: () => void;
   onDisableAutoRouting?: () => void;
 }) {
+  const t = useT();
+  const code = routeDecision?.reasonCode;
+  const reason = code === "chat-route-pinned" ? t("route.pinned")
+    : code === "sparse-evidence-keep-explicit" ? t("route.sparse")
+    : code === "private-local-preferred" ? t("route.private")
+    : code === "balanced-cost-latency" ? t("route.balanced")
+    : code === "best-quality-approved" ? t("route.quality")
+    : code === "explicit-chat-model" || code === "auto-routing-off" ? t("route.explicit")
+    : routeDecision?.reasonLabel;
   if (!routeDecision && !costBreakdown) return null;
 
   return (
@@ -24,36 +34,36 @@ export function RouteBudgetCard({
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-medium text-ink">
-              Route: {routeDecision.selected.provider}/{routeDecision.selected.id}
+              {t("route.title")} {routeDecision.selected.provider}/{routeDecision.selected.id}
             </span>
             <span className="rounded-full bg-surface px-2 py-0.5 text-[10px] text-muted">
-              {routeDecision.localOnly ? "Local" : routeDecision.preference}
-              {routeDecision.pinned ? " · pinned" : ""}
+              {routeDecision.localOnly ? t("route.local") : t(routeDecision.preference === "best-quality" ? "watch.quality" : routeDecision.preference === "private" ? "watch.private" : "watch.balanced")}
+              {routeDecision.pinned ? " · " + t("route.pinned") : ""}
             </span>
           </div>
-          <div className="text-muted">{routeDecision.reasonLabel}</div>
+          <div className="text-muted">{reason}</div>
           {routeDecision.dataCategories.length > 0 && (
-            <div className="text-muted">Categories: {routeDecision.dataCategories.join(", ")}</div>
+            <div className="text-muted">{t("route.categories")} {routeDecision.dataCategories.join(", ")}</div>
           )}
         </>
       )}
       {costBreakdown && (
         <div className="flex flex-wrap gap-3 text-[11px] text-muted">
-          <span>Measured: {formatMicros(costBreakdown.measuredCostMicros)}</span>
-          <span>Estimated: {formatMicros(costBreakdown.estimatedCostMicros)}</span>
-          {costBreakdown.unknownCostCalls > 0 && <span>Unknown-price calls: {costBreakdown.unknownCostCalls}</span>}
+          <span>{t("route.measured")} {formatMicros(costBreakdown.measuredCostMicros)}</span>
+          <span>{t("route.estimated")} {formatMicros(costBreakdown.estimatedCostMicros)}</span>
+          {costBreakdown.unknownCostCalls > 0 && <span>{t("route.unknown")} {costBreakdown.unknownCostCalls}</span>}
         </div>
       )}
       {(onPinRoute || onDisableAutoRouting) && (
         <div className="flex flex-wrap gap-2 pt-1">
           {onPinRoute && !routeDecision?.pinned && (
             <Button size="sm" variant="ghost" onClick={onPinRoute}>
-              Pin route for chat
+              {t("route.pin")}
             </Button>
           )}
           {onDisableAutoRouting && routeDecision && !routeDecision.explicit && (
             <Button size="sm" variant="ghost" onClick={onDisableAutoRouting}>
-              Turn off auto-routing
+              {t("route.off")}
             </Button>
           )}
         </div>

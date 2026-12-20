@@ -1,3 +1,4 @@
+import { useT } from "@/lib/i18n";
 import { lazy, Suspense } from "react";
 import { registerPluginSettings } from "@/lib/pluginUi";
 
@@ -6,8 +7,9 @@ const LazySlackChannelSettings = lazy(() =>
 );
 
 function SlackChannelSettings() {
+  const t = useT();
   return (
-    <Suspense fallback={<div className="text-xs text-muted">Loading…</div>}>
+    <Suspense fallback={<div className="text-xs text-muted">{t("common.loading")}</div>}>
       <LazySlackChannelSettings />
     </Suspense>
   );

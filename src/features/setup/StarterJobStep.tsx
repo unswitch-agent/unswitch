@@ -1,5 +1,6 @@
 import type { SetupStarterJobId } from "@shared/types";
-import { STARTER_JOBS } from "./starterJobs";
+import { SETUP_STARTER_JOB_IDS } from "@shared/types";
+import { useT } from "@/lib/i18n";
 
 export function StarterJobStep({
   selected,
@@ -12,28 +13,29 @@ export function StarterJobStep({
   onSelect: (id: SetupStarterJobId | undefined) => void;
   onToggleSample: (enabled: boolean) => void;
 }) {
+  const t = useT();
   return (
     <div className="space-y-4">
       <div>
-        <h2 className="text-lg font-semibold text-ink">What would you like to do first?</h2>
+        <h2 className="text-lg font-semibold text-ink">{t("starter.title")}</h2>
         <p className="text-sm text-muted">
-          Pick an editable first request, or skip. You decide when to send it.
+          {t("starter.desc")}
         </p>
       </div>
       <div className="grid gap-2.5 sm:grid-cols-2">
-        {STARTER_JOBS.map((job) => {
-          const active = selected === job.id;
+        {SETUP_STARTER_JOB_IDS.map((id) => {
+          const active = selected === id;
           return (
             <button
-              key={job.id}
+              key={id}
               type="button"
-              onClick={() => onSelect(active ? undefined : job.id)}
+              onClick={() => onSelect(active ? undefined : id)}
               className={`rounded-xl border p-3 text-left transition ${
                 active ? "border-accent bg-accent/10" : "border-line bg-surface hover:bg-surface-2"
               }`}
             >
-              <div className="text-sm font-medium text-ink">{job.label}</div>
-              <div className="mt-0.5 text-xs text-muted">{job.description}</div>
+              <div className="text-sm font-medium text-ink">{t(`starter.${id}`)}</div>
+              <div className="mt-0.5 text-xs text-muted">{t(`starter.${id}.desc`)}</div>
             </button>
           );
         })}
@@ -44,7 +46,7 @@ export function StarterJobStep({
           checked={Boolean(sampleMode)}
           onChange={(e) => onToggleSample(e.target.checked)}
         />
-        Use a sample request with fictional data
+        {t("starter.samples")}
       </label>
     </div>
   );

@@ -1,13 +1,14 @@
-import type { AppId, Connection, Plugin } from "@shared/types";
+import { isConnectionGroup } from "@shared/connection-requirements";
+import type { Connection, Plugin } from "@shared/types";
 import { BookMarked, Check, ChevronRight, MessageSquareText, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { AppIcon } from "@/design/icons";
 import { Button, Modal, Spinner, StatusPill } from "@/design/ui";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { notifyPluginInstalled, PluginSettingsSlot } from "@/lib/pluginUi";
 import { attempt, useApp } from "@/lib/store";
+import { ConnectRequirement, RequirementIcon, useSkillConnections } from "./SkillConnections";
 
 const NEW_CHAT_DRAFT = "new";
 
@@ -21,7 +22,7 @@ export function SkillDetails({ plugin, connections, onClose }: { plugin: Plugin;
   const [detailError, setDetailError] = useState(false);
   const detailEpoch = useRef({ value: 0 });
 
-  const stateOf = (app: AppId) => connections.find((c) => c.app === app);
+  const requirements = useSkillConnections(plugin.requires, connections);
 
   const loadDetail = useCallback(async (id: string, epoch: number) => {
     setLoadingDetail(true);
@@ -188,29 +189,24 @@ export function SkillDetails({ plugin, connections, onClose }: { plugin: Plugin;
               <p className="text-sm text-ink-2">{t("skills.details.noConnections")}</p>
             ) : (
               <ul className="divide-y divide-line rounded-2xl border border-line">
-                {plugin.requires.map((app) => {
-                  const conn = stateOf(app);
-                  const ready = conn?.state === "ready";
-                  return (
-                    <li key={app} className="flex items-center gap-3 px-3.5 py-2.5">
-                      <AppIcon app={app} size="sm" />
-                      <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{conn?.name ?? app}</span>
-                      {ready ? (
-                        <StatusPill tone="ok">{t("connections.connected")}</StatusPill>
-                      ) : (
-                        <Button
-                          size="sm"
-                          onClick={() => {
-                            onClose();
-                            useApp.getState().set({ connectApp: app });
-                          }}
-                        >
-                          {conn?.state === "disabled" ? t("common.turnOn") : conn?.state === "needs-attention" ? t("connections.reconnect") : t("connections.connect")}
-                        </Button>
+                {requirements.map(match => (
+                  <li key={match.requirement} className="flex flex-wrap items-center gap-3 px-3.5 py-2.5">
+                    <RequirementIcon requirement={match.requirement} size="sm" />
+                    <div className="min-w-0 flex-1 basis-24 text-sm [overflow-wrap:anywhere]">
+                      <div className="font-medium text-ink">{match.name}</div>
+                      {isConnectionGroup(match.requirement) && (
+                        <div className="text-xs text-ink-3">
+                          {match.ready.length ? match.ready.map(c => c.name).join(", ") : t("skills.anyProvider")}
+                        </div>
                       )}
-                    </li>
-                  );
-                })}
+                    </div>
+                    {match.ready.length ? (
+                      <StatusPill tone="ok">{t("connections.connected")}</StatusPill>
+                    ) : (
+                      <ConnectRequirement match={match} onClose={onClose} />
+                    )}
+                  </li>
+                ))}
               </ul>
             )}
             {plugin.requires.length > 0 && <p className="mt-2 text-[0.8125rem] text-ink-3">{t("skills.details.connectionsNote")}</p>}

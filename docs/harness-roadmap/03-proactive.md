@@ -61,6 +61,8 @@ Borrow [OpenClaw event hooks](https://docs.openclaw.ai/automation/hooks) as a pr
 
 **Pilot.** “When the selected project note changes, prepare a private summary of what changed.” Compare revisions locally. If the person permits model processing, send only the necessary difference to an eligible destination. Do not send a message or update the watched note. Pause on missing baseline, renamed or replaced resource identity, ambiguous changes or exhausted budget.
 
+**Implemented provider coverage.** [Watch identifiers and read requirements](../../skills/unswitch-guide/references/permissions-and-schedules.md#change-triggers-in-today) apply to authorized chat and scheduled reads. The Mac helper returns an opaque identifier independent of the occurrence-specific edit key. Composio uses the account from the reviewed request and only confirmed structured results with matching step identity. Google event keys include the calendar for secondary calendars. Outlook mail and calendar watches are distinct. Reads that omit identifiers, reliable start or receipt times, or Inbox evidence leave the watch unchanged. These adapters do not subscribe to push updates or backfill gaps.
+
 ## A4 Deliver useful notifications
 
 Notify for a new decision, material change, deadline or completed requested result. Use one notification key per occurrence, reason and revision. Respect quiet hours, snooze, per-device opt-in, operating system permission and available delivery mechanism. Default to generic lock-screen text such as “One task needs your review.” Opening the alert rechecks pairing and scope before displaying details.

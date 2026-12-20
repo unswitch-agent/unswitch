@@ -28,10 +28,13 @@ Run all verification commands and ensure they pass cleanly:
 ```bash
 npm run test:locales  # Fast translation audit and focused tests, no guest build required
 npm run check         # Runs oxlint, AST/security/PII/permission invariants, check-locales, typecheck, strict-core, and knip
+npm run check:permissions-ui  # Exercises permission controls against the policy registry and saved settings
 npm run check:pii     # Scans all tracked files for PII, local home paths, real tailnets, and forbidden binaries/env files
 npm test              # Runs the full unit, integration, and OS-sandbox test suite under tests/
 npm run build         # Verifies the production Vite bundle
 ```
+
+Reuse the existing editor for each permission. A checked switch grants access. Use explicit choices for approval requirements. When adding a new permission, register its editor in `scripts/permission-ui-check.ts` and test the displayed state, saved rule and revocation. Both the static check and `check:permissions-ui` run in `npm run check`.
 
 Run `npm run bench:tokens` to compare the full and request-specific tool catalogs on synthetic chats. This check estimates the system prompt and tool schemas with the harness estimator. It excludes history, the optional code workspace, provider formatting, caching and output tokens. The input budgets also run in `npm run check`.
 

@@ -1,9 +1,8 @@
 import { isAttachmentStorageApp, verifiedStorageAccount } from "../../../shared/attachment-storage.ts";
-import { hasStandingGrant, isStandingGrantKind, sameStandingGrant, standingGrant } from "../../../shared/standing-grants.ts";
-import type { AccessLevel, ActionKind, AppId, ConnectedAccount, Connection } from "@shared/types";
+import type { AccessLevel, AppId, ConnectedAccount, Connection } from "@shared/types";
 import { Check, ExternalLink, Pencil, Plus, RefreshCw, Trash2, TriangleAlert, Unplug, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { Button, Card, Choices, Modal, Notice, SectionTitle, SettingRow, StatusPill, Switch, TextInput } from "@/design/ui";
+import { Button, Card, Choices, Modal, Notice, SectionTitle, StatusPill, TextInput } from "@/design/ui";
 import { api } from "@/lib/api";
 import { relativeTime, shortDate } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
@@ -12,7 +11,7 @@ import { consentControlId, disclosureTrustControlId } from "./consentControls";
 import { DisclosurePolicyControl } from "./DisclosurePolicyControl";
 import { ReadPolicyChoices } from "./PluginReadPermissionsControl";
 import { SensitiveChanges } from "./SensitiveChanges";
-import { accessOptions, allAccountsOf, ConnectionPill, displayAccount, reviewCopy, unavailableHostedAccounts } from "./shared";
+import { accessOptions, allAccountsOf, ConnectionPill, unavailableHostedAccounts } from "./shared";
 
 export const openConnect = (app: AppId, addAnother = false) =>
   useApp.getState().set({ connectApp: app, connectAddAnother: addAnother });
@@ -155,14 +154,15 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
   const mixed = unavailableHostedAccounts(conn).length > 0;
 
   const access: AccessLevel = conn.access ?? "ask";
-  const setAccess = (level: AccessLevel) => {
-    if (level !== access) void attempt(() => api.setAccess(conn.app, level)).then((updated) => updated && applyConnection(updated));
-  };
-
-  const toggleReview = (kind: ActionKind, accountId: string, review: boolean) => {
-    const grant = standingGrant(conn, kind, accountId);
-    if (!grant) return;
-    void attempt(() => api.setStanding(conn.app, grant, !review)).then((updated) => updated && applyConnection(updated));
+  const save = async (request: () => Promise<Connection>) => {
+    setBusy(true);
+    try {
+      const updated = await attempt(request);
+      if (updated) applyConnection(updated);
+      return Boolean(updated);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const disconnect = async () => {
@@ -284,21 +284,15 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
           </p>
         </section>
 
-        <section>
-          <SectionTitle hint={linked ? t("connections.appliesToAll", { name: conn.name }) : t("connections.availableOnceConnected")}>
-            {t("connections.whatAssistantMayDo")}
-          </SectionTitle>
-          <Choices label={`${t("connections.whatAssistantMayDo")}: ${conn.name}`} value={access} onChange={setAccess} options={accessOptions()} disabled={!linked} />
-        </section>
-
         <section data-consent-control={consentControlId("account-read-auto")}>
           <SectionTitle hint={t("connections.readPolicy.hint")}>{t("connections.readPolicy.title")}</SectionTitle>
           <ReadPolicyChoices
             perChat
+            compact
             label={t("connections.readPolicy.title")}
             value={conn.readPolicy ?? "allow"}
-            onChange={(value) => void attempt(() => api.setReadPolicy(conn.app, value)).then((updated) => updated && applyConnection(updated))}
-            disabled={!linked}
+            onChange={(value) => void save(() => api.setReadPolicy(conn.app, value))}
+            disabled={!linked || busy}
           />
           {conn.accountReadGrants?.map(grant => {
             const account = accounts.find(a => (isDirect ? a.id : a.composioId) === grant.accountId && a.connectedAt === grant.connectedAt);
@@ -307,7 +301,7 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
             return <div key={JSON.stringify(grant)} className="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm">
               <span className="min-w-0 flex-1 basis-36 [overflow-wrap:anywhere]">{label}</span>
               <Button size="sm" variant="secondary" aria-label={`${t("sensitive.revoke")} · ${label}`}
-                onClick={() => void attempt(() => api.revokeAccountRead(conn.app, grant)).then(updated => updated && applyConnection(updated))}>
+                disabled={busy} onClick={() => void save(() => api.revokeAccountRead(conn.app, grant))}>
                 {t("sensitive.revoke")}
               </Button>
             </div>;
@@ -325,80 +319,35 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
               <SectionTitle hint={t("connections.attachmentStorage.hint")}>{title}</SectionTitle>
               <Choices<"allow" | "ask" | "block"> label={title} value={rule?.policy ?? "ask"}
                 options={(["ask", "allow", "block"] as const).map(value => ({ value, label: t(`connections.attachmentStorage.${value}`) }))}
-                onChange={value => void attempt(() => api.setAttachmentStorage(storageApp, accountId, connectedAt, value)).then(updated => updated && applyConnection(updated))}
+                onChange={value => void save(() => api.setAttachmentStorage(storageApp, accountId, connectedAt, value))}
                 disabled={!linked || busy} />
             </section>;
           });
         })()}
 
-        <section data-consent-control={disclosureTrustControlId("connection")}>
-          <SectionTitle hint={t("disclosure.sensitiveCheckHint")}>{t("disclosure.sensitiveCheck")}</SectionTitle>
-          <DisclosurePolicyControl
-            variant="choices"
-            label={`${t("disclosure.sensitiveCheck")}: ${conn.name}`}
-            value={conn.disclosurePolicy ?? "ask"}
-            onChange={(value) => {
-              void attempt(() => api.setDisclosurePolicy(conn.app, value)).then((updated) => updated && applyConnection(updated));
-            }}
-            disabled={!linked}
+        <section>
+          <SectionTitle hint={linked ? t("connections.appliesToAll", { name: conn.name }) : t("connections.availableOnceConnected")}>
+            {t("connections.changes")}
+          </SectionTitle>
+          <Choices<AccessLevel>
+            label={t("connections.changes")}
+            value={access}
+            onChange={level => level !== access && void save(() => api.setAccess(conn.app, level))}
+            options={accessOptions(conn)}
+            disabled={!linked || busy}
           />
+          <SensitiveChanges conn={conn} busy={busy} save={save} />
         </section>
 
-        <SensitiveChanges conn={conn} onChange={applyConnection} />
-
-        {(access === "ask" || conn.standing.length > 0) && (() => {
-          const activeRows = conn.state === "ready" && access === "ask"
-            ? accounts.filter((a) => a.status === "active").flatMap((account) =>
-                conn.reviewActions.filter(kind => isStandingGrantKind(kind)).flatMap((kind) => {
-                  const grant = standingGrant(conn, kind, account.id);
-                  if (!grant) return [];
-                  const review = !hasStandingGrant(conn, grant);
-                  const copy = reviewCopy(kind);
-                  return [{
-                    key: `${account.id}:${kind}`,
-                    grant,
-                    title: `${displayAccount(account)} · ${copy.title}`,
-                    description: review ? copy.description : t("connections.allowedWithoutAsking"),
-                    review,
-                    onToggle: (v: boolean) => toggleReview(kind, account.id, v),
-                  }];
-                }),
-              )
-            : [];
-          // Render persisted standing grants even when the connector is disabled or needs attention so they stay inspectable and revocable.
-          const persistedRows = conn.standing
-            .filter((saved) => !saved.sensitive && !activeRows.some((r) => r.grant && sameStandingGrant(r.grant, saved)))
-            .map((saved) => {
-              const acct = accounts.find((a) => a.id === saved.accountId || a.composioId === saved.accountId);
-              const copy = reviewCopy(saved.kind);
-              const acctLabel = acct ? displayAccount(acct) : saved.accountId;
-              return {
-                key: `saved:${saved.accountId}:${saved.kind}:${saved.connectedAt}`,
-                grant: saved,
-                title: `${acctLabel} · ${copy.title}`,
-                description: t("connections.allowedWithoutAsking"),
-                review: false,
-                onToggle: () => void attempt(() => api.setStanding(conn.app, saved, false)).then((updated) => updated && applyConnection(updated)),
-              };
-            });
-          const rows = [...activeRows, ...persistedRows];
-          if (rows.length === 0) return null;
-          return (
-            <section>
-              <SectionTitle hint={linked ? t("connections.askMeFirstHint") : t("connections.availableOnceConnected")}>
-                {t("connections.askMeFirst")}
-              </SectionTitle>
-              <Card className="divide-y divide-line">
-                {rows.map((row) => (
-                  <SettingRow key={row.key} title={<span className="[overflow-wrap:anywhere]">{row.title}</span>} description={row.description}>
-                    <Switch label={`${row.title} · ${t("connections.askMeFirst")}`} checked={row.review} disabled={!row.grant} onChange={row.onToggle} />
-                  </SettingRow>
-                ))}
-              </Card>
-              <p className="mt-2.5 text-[0.8125rem] text-ink-3">{t("connections.lastingRuleNote")}</p>
-            </section>
-          );
-        })()}
+        <section data-consent-control={disclosureTrustControlId("connection")}>
+          <SectionTitle hint={t("connections.disclosureHint", { name: conn.name })}>{t("disclosure.sensitiveCheck")}</SectionTitle>
+          <DisclosurePolicyControl
+            label={`${t("disclosure.sensitiveCheck")}: ${conn.name}`}
+            value={conn.disclosurePolicy ?? "ask"}
+            onChange={value => void save(() => api.setDisclosurePolicy(conn.app, value))}
+            disabled={!linked || busy}
+          />
+        </section>
 
         {linked && (
           <section>
@@ -421,7 +370,7 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
             ) : (
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="min-w-0 flex-1 basis-56 text-sm text-ink-2">{t("connections.disconnectDesc", { name: conn.name })}</p>
-                <Button variant="danger" icon={<Unplug className="size-4" aria-hidden />} onClick={() => setConfirming(true)}>
+                <Button variant="danger" icon={<Unplug className="size-4" aria-hidden />} disabled={busy} onClick={() => setConfirming(true)}>
                   {t("connections.disconnect")}
                 </Button>
               </div>
