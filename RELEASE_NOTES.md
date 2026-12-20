@@ -1,5 +1,13 @@
 # Release Notes
 
+## v0.1.15
+
+- **Clearer permission controls.** Compare what an app can read and change, review exceptions by account, and see which connections a skill needs. Labels and descriptions now keep the same size across permission choices, including on phones.
+- **Chat and activity.** Follow a task in the Agent Activity panel and open related files and notes. Chat replies appear as they arrive, and approval buttons stay within reach on small screens.
+- **Notes and search.** Find saved files and Markdown notes by meaning. Open a linked note in a side panel to check a detail or edit a checklist without leaving the conversation.
+- **Today and scheduled work.** Review pending decisions, see the next step for a goal, and open a weekly draft before sending it. Mail and calendar changes can trigger checks for supported accounts.
+- **A visual tour.** The README follows a concert from a ticket sales chart to a morning brief, a checklist, and an email awaiting approval. It includes light and dark screenshots for desktop and phone readers.
+
 ## v0.1.14
 
 - **Smoother installs and updates.** Windows updates now automatically refresh the managed WSL 2 guest and helper scripts from the signed release archive when needed instead of halting for a source rebuild. macOS releases precompile the native Swift launcher and helpers (`Unswitch`, `unswitch-observer`, `unswitch-input`, and `unswitch-calendar`) and guard `swiftc` detection so stock Macs without Xcode Command Line Tools install cleanly without triggering a developer-tools prompt. Both the macOS menu bar app and Windows tray now offer one-click **Install Update** for verified signed updates.

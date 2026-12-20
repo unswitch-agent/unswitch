@@ -54,7 +54,7 @@ The commands check the installer against its pinned SHA-256 digest before runnin
 ```sh
 (
   set -eu
-  tag=v0.1.14
+  tag=v0.1.15
   expected_sh=2324a7b817153dae01b7ab82fd2bddc795a93e5e435e9ed95c66f96efdc11d53
   dir=$(mktemp -d)
   trap 'rm -f "$dir/install.sh"; rmdir "$dir"' EXIT
@@ -79,7 +79,7 @@ The commands check the installer against its pinned SHA-256 digest before runnin
 ```powershell
 & {
   $ErrorActionPreference = 'Stop'
-  $tag = 'v0.1.14'
+  $tag = 'v0.1.15'
   $expectedPs1 = '468b8a0d9cfec8346058d6ee490d92f9410691daed4504ca27b75bea947c759f'
   $file = Join-Path ([IO.Path]::GetTempPath()) ("unswitch-" + [guid]::NewGuid().ToString('N') + '.ps1')
   try {

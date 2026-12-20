@@ -1,7 +1,7 @@
 {
   "name": "unswitch",
   "private": true,
-  "version": "0.1.14",
+  "version": "0.1.15",
   "unswitchStorageReaders": {
     "2": "server/store/profile.ts"
   },
