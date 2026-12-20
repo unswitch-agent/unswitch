@@ -6,6 +6,7 @@ import { chatExcerpt, copiedEvidence } from "../disclosure/model-transfer.ts";
 import { wrapUntrusted } from "../security/untrusted-text.ts";
 import { arr, bool, int, num, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { translator } from "../../shared/messages.ts";
+import { validNotePath } from "../../shared/today-source.ts";
 import { messagePlainText } from "../../shared/chat.ts";
 import { CHART_TYPES, PRESENTATION_THEME_IDS, SLIDE_LAYOUTS } from "../../shared/presentation.mjs";
 import { SKILL_CATEGORY_IDS } from "../../shared/skill-categories.ts";
@@ -40,7 +41,8 @@ import { hasPdfMagic, isPdfAttachment, pdfPaginationHint } from "../documents/pd
 import { OFFICE_MIME, officeName, SPREADSHEET_FORMATS, type OfficeFormat, type OfficeSource } from "../../shared/office.ts";
 import { spreadsheetPreview } from "../documents/spreadsheet.mjs";
 import type { EntityType, PresentationMeta, PresentationThemeOverride, Slide } from "../../shared/types.ts";
-import { chatFile, readChatFile, storeChatFile } from "../store/chat-files.ts";
+import { artifactStructuredText, chatFile, readChatFile, storeChatFile } from "../store/chat-files.ts";
+import { extractVisualText, searchArtifacts } from "../files/artifact-search.ts";
 import { emit, save, user } from "../store/db.ts";
 
 export type { ToolSpec } from "../core/tools.ts";
@@ -200,7 +202,7 @@ function parseMemoryMapPatch(raw: Record<string, unknown>): MemoryMapPatch {
 const MAX_SUGGESTIONS_PER_TURN = 3;
 const turnSuggestions = new WeakMap<object, number>();
 
-const MEMORY_NOTE_PARAMETERS = obj({
+const MEMORY_NOTE_FIELDS = {
   text: str({ description: "One self-contained sentence, written so it makes sense later without this chat." }),
   scope: opt(oneOf(["personal", "project"], { description: "Use project only for facts about the current project." })),
   kind: opt(oneOf(["preference", "fact", "decision", "task", "procedure"])),
@@ -222,6 +224,12 @@ const MEMORY_NOTE_PARAMETERS = obj({
       description: "Connections between those entities for the Knowledge Map.",
     }),
   ),
+};
+
+const MEMORY_NOTE_PARAMETERS = obj(MEMORY_NOTE_FIELDS);
+const SUGGEST_MEMORY_PARAMETERS = obj({
+  ...MEMORY_NOTE_FIELDS,
+  source_note: opt(str({ description: 'Relative path of the note (e.g. "Info/Apartment.md") if spotted while reading a note.' })),
 });
 
 export const TOOLS: ToolSpec[] = [
@@ -731,7 +739,7 @@ export const TOOLS: ToolSpec[] = [
     readsUntrustedExternal: false,
     description:
       'Queue a non-blocking one-click memory suggestion (max 1-3 per turn) for durable preferences, workflows, file/workspace locations (never URLs), roles, active projects, or close contacts. Include Knowledge Map entities/relations ("User" for the user) when applicable; never duplicate existing notes or store secrets.',
-    parameters: MEMORY_NOTE_PARAMETERS,
+    parameters: SUGGEST_MEMORY_PARAMETERS,
     running: () => "Suggesting a memory",
     run: (a, ctx) => {
       if (!ctx.memoryAllowed || ctx.scheduled) {
@@ -742,6 +750,14 @@ export const TOOLS: ToolSpec[] = [
       if (used >= MAX_SUGGESTIONS_PER_TURN) {
         return { text: "Reached the suggestion limit for this turn.", summary: "Suggestion limit reached" };
       }
+      const requestedNote = typeof a.source_note === "string" && validNotePath(a.source_note) ? a.source_note : undefined;
+      const sourceNotePath =
+        requestedNote && ctx.readNotePaths?.has(requestedNote)
+          ? requestedNote
+          : !requestedNote && ctx.readNotePaths?.size === 1 && ctx.privateSources?.has("notes") &&
+              [...ctx.privateSources].every((s) => s === "notes" || MEMORY_OWN_SOURCES.has(s))
+            ? [...ctx.readNotePaths][0]
+            : undefined;
       try {
         const suggestion = addMemorySuggestion(ctx.userId, {
           author: { by: "model", ownWords: ownWords(ctx) },
@@ -752,7 +768,8 @@ export const TOOLS: ToolSpec[] = [
           origin: a.inferred ? "inferred" : "stated",
           fromExternalContext: Boolean(ctx.externalUntrustedRead || ctx.privateDataRead),
           sourceChatId: ctx.chatId,
-          sourceLabel: `Chat: ${ctx.chatTitle}`,
+          sourceLabel: sourceNotePath ? `Note: ${sourceNotePath}` : `Chat: ${ctx.chatTitle}`,
+          ...(sourceNotePath ? { sourceNotePath } : {}),
           entities: parseEntities(a.entities),
           relations: parseRelations(a.relations),
           always: a.always === true || undefined,
@@ -1118,6 +1135,198 @@ export const TOOLS: ToolSpec[] = [
         citationKeys: found.map(result => result.chat.id),
         text: wrapUntrusted("chat-history", excerpts.map(e => e.text).join("\n\n"), "earlier chats"),
         summary: `Found ${plural(found.length, "earlier chat")}`,
+      };
+    },
+  },
+  {
+    name: "search_saved_files", scheduledConnector: "memory",
+    label: "Search saved files",
+    memory: true,
+    readsPrivateData: true,
+    readsUntrustedExternal: true,
+    description:
+      "Search saved PDF, DOCX, XLSX, PPTX, audio transcripts, visuals, and text files across chats in the current scope (personal or current project) using keyword and local semantic search. Give `query` to find matching files and snippets. Give `file_id` (from a search result) to read a saved file's text (with optional start_page / end_page for PDFs). Offline extraction only; never reads other projects or memory-paused chats.",
+    parameters: obj({
+      query: opt(str({ description: "Words, topic, or question to search across saved files." })),
+      file_id: opt(str({ description: "Exact file_id (art_...) from a search result to read its text instead of searching." })),
+      start_page: opt(int({ description: "1-based starting page number for PDFs (default 1)." })),
+      end_page: opt(int({ description: "1-based inclusive ending page number for PDFs." })),
+      limit: opt(int({ description: "Max matching files to return (1–20, default 8)." })),
+    }),
+    running: (a) => (a.file_id ? "Reading a saved file" : `Searching saved files for ${quote(typeof a.query === "string" ? a.query : undefined)}`).trim(),
+    run: async (a, ctx, signal) => {
+      if (!ctx.memoryAllowed) {
+        return { text: "Memory is off or paused for this conversation, so saved files from earlier chats are not searched.", summary: "Not searched: memory is paused" };
+      }
+      const state = user(ctx.userId);
+      const currentProject = ctx.projectId ?? null;
+      const chatById = new Map(state.chats.map((c) => [c.id, c]));
+      const eligible = state.artifacts.filter((art) => {
+        if ((art.projectId ?? null) !== currentProject) return false;
+        if (art.chatId === ctx.chatId) return true;
+        const sourceChat = chatById.get(art.chatId);
+        return !sourceChat || (!sourceChat.memoryPaused && !sourceChat.todayRunId);
+      });
+      const eligibleIds = new Set(eligible.map((art) => art.id));
+      const day = (at: number) => new Date(at).toISOString().slice(0, 10);
+      const excerptFor = (chatId: string, text: string) => {
+        const sourceChat = chatById.get(chatId);
+        return sourceChat ? chatExcerpt(state, sourceChat, text) : { text, incomplete: true };
+      };
+
+      if (typeof a.file_id === "string" && a.file_id.trim()) {
+        const targetId = a.file_id.trim();
+        const artifact = eligible.find((art) => art.id === targetId);
+        if (!artifact) {
+          return { text: "That saved file was not found in the current scope.", summary: "Saved file not found" };
+        }
+        const structured = artifactStructuredText(artifact);
+        if (structured) {
+          const cap = 60_000;
+          const truncated = structured.length > cap;
+          const body = `${artifact.title}${truncated ? " [only the beginning is shown]" : ""}\n\n${structured.slice(0, cap)}`;
+          return {
+            copiedEvidence: copiedEvidence([excerptFor(artifact.chatId, body)]),
+            citationKeys: [artifact.id],
+            text: wrapUntrusted("saved-file", body, "a saved file from this scope"),
+            summary: `Read ${artifact.title}`,
+          };
+        }
+        if (artifact.kind === "visual" && artifact.visual) {
+          const body = `${artifact.title}\n\n${extractVisualText(artifact)}`;
+          return {
+            copiedEvidence: copiedEvidence([excerptFor(artifact.chatId, body)]),
+            citationKeys: [artifact.id],
+            text: wrapUntrusted("saved-file", body, "a saved visual from this scope"),
+            summary: `Read ${artifact.title}`,
+          };
+        }
+        if (!artifact.file) {
+          return { text: `${artifact.title} has no extractable text content.`, summary: "No extractable text" };
+        }
+        const bytes = readChatFile(artifact.id);
+        try {
+          if (isPdfAttachment(artifact.title, artifact.file.mime) || hasPdfMagic(bytes)) {
+            const startPage = typeof a.start_page === "number" ? a.start_page : undefined;
+            const endPage = typeof a.end_page === "number" ? a.end_page : undefined;
+            const res = await readPdfDocument(artifact.title, bytes, { startPage, endPage, maxChars: 60_000 }, signal);
+            if (!res.ok) {
+              return { isError: true, text: `Could not read ${artifact.title}: ${res.error}`, summary: `Could not read ${artifact.title}` };
+            }
+            if (res.noText) {
+              return {
+                citationKeys: [artifact.id],
+                text: `${artifact.title} (${res.pageCount} ${res.pageCount === 1 ? "page" : "pages"}) contains no selectable text.`,
+                summary: `No selectable text in ${artifact.title}`,
+              };
+            }
+            if (startPage && startPage > res.pageCount) {
+              return {
+                text: `${artifact.title} has only ${res.pageCount} ${res.pageCount === 1 ? "page" : "pages"} (requested start_page=${startPage}).`,
+                summary: `Page out of range for ${artifact.title}`,
+              };
+            }
+            const nextHint =
+              res.endPage < res.pageCount
+                ? `\n\n[Showing pages ${res.startPage}–${res.endPage} of ${res.pageCount}. Call search_saved_files with file_id="${artifact.id}" and start_page=${res.endPage + 1} to read more.]`
+                : "";
+            const rangeLabel = res.pageCount > 1 ? ` (pages ${res.startPage}–${res.endPage} of ${res.pageCount})` : "";
+            const body = `${artifact.title}${rangeLabel}\n\n${res.text}${nextHint}`;
+            return {
+              copiedEvidence: copiedEvidence([excerptFor(artifact.chatId, body)]),
+              citationKeys: [artifact.id],
+              text: wrapUntrusted("saved-file", body, "a saved file from this scope"),
+              summary: `Read ${artifact.title}${rangeLabel}`,
+            };
+          }
+          const info = { name: artifact.title, mime: artifact.file.mime };
+          const format = attachmentFormat(info);
+          if (format && format !== "text") {
+            const text = await attachmentText(info, bytes, {}, signal);
+            const body = `${artifact.title}\n\n${text.slice(0, 60_000)}`;
+            return {
+              copiedEvidence: copiedEvidence([excerptFor(artifact.chatId, body)]),
+              citationKeys: [artifact.id],
+              text: wrapUntrusted("saved-file", body, "a saved file from this scope"),
+              summary: `Read ${artifact.title}`,
+            };
+          }
+          const probeLen = Math.min(bytes.length, 8192);
+          for (let i = 0; i < probeLen; i++) {
+            if (bytes[i] === 0) {
+              return {
+                isError: true,
+                text: `${artifact.title} is a binary file (${artifact.file.mime || "application/octet-stream"}) whose contents cannot be extracted as text.`,
+                summary: `Cannot read binary ${artifact.title}`,
+              };
+            }
+          }
+          const cap = 60_000;
+          const truncated = bytes.length > cap;
+          const text = bytes.subarray(0, Math.min(bytes.length, cap)).toString("utf8");
+          const body = `${artifact.title}${truncated ? " [only the beginning is shown]" : ""}\n\n${text}`;
+          return {
+            copiedEvidence: copiedEvidence([excerptFor(artifact.chatId, body)]),
+            citationKeys: [artifact.id],
+            text: wrapUntrusted("saved-file", body, "a saved file from this scope"),
+            summary: `Read ${artifact.title}`,
+          };
+        } finally {
+          bytes.fill(0);
+        }
+      }
+
+      const rawQuery = typeof a.query === "string" ? a.query.trim() : "";
+      const limit = typeof a.limit === "number" && Number.isFinite(a.limit) ? Math.max(1, Math.min(20, Math.round(a.limit))) : 8;
+
+      if (!rawQuery && currentProject && state.chats.some((c) => c.id === ctx.chatId && c.todayRunId && c.projectId === currentProject)) {
+        const recent = eligible.slice().sort((x, y) => y.createdAt - x.createdAt).slice(0, limit);
+        const excerpts = recent.map((art) => {
+          const sourceChat = chatById.get(art.chatId);
+          const chatInfo = sourceChat ? `, chat "${sourceChat.title}"` : "";
+          return excerptFor(art.chatId, `- [${art.id}] ${art.title} (${art.kind}, ${day(art.createdAt)}${chatInfo})`);
+        });
+        return {
+          copiedEvidence: copiedEvidence(excerpts),
+          citationKeys: recent.map((art) => art.id),
+          text: wrapUntrusted("saved-file", excerpts.map((e) => e.text).join("\n") || "No saved files in this project yet.", "project saved files"),
+          summary: `Found ${plural(recent.length, "saved file")}`,
+        };
+      }
+
+      if (!rawQuery) {
+        return { text: "Give a search query or a file_id to read.", summary: "Nothing to search for" };
+      }
+
+      const res = await searchArtifacts(ctx.userId, {
+        query: rawQuery,
+        scope: currentProject ?? "general",
+        limit,
+        signal,
+        allowedArtifactIds: eligibleIds,
+        namespaceSuffix: "agent",
+      });
+      if (!res.matches.length) {
+        return { text: "No saved files in this scope matched that query.", summary: "No matching saved files", citationKeys: [] };
+      }
+      const artifactById = new Map(eligible.map((art) => [art.id, art]));
+      const excerpts = res.matches.flatMap((m) => {
+        const art = artifactById.get(m.id);
+        if (!art) return [];
+        const sourceChat = chatById.get(art.chatId);
+        const chatInfo = sourceChat ? `, chat "${sourceChat.title}"` : "";
+        const snippet = m.snippet ? `\n  ${m.snippet}` : "";
+        return [excerptFor(art.chatId, `- [${art.id}] ${art.title} (${art.kind}, ${day(art.createdAt)}, ${m.matchType}${chatInfo})${snippet}`)];
+      });
+      return {
+        copiedEvidence: copiedEvidence(excerpts),
+        citationKeys: res.matches.map((m) => m.id),
+        text: wrapUntrusted(
+          "saved-file",
+          `Matching saved files (${res.matches.length} of ${res.totalSearched}, ${res.mode} search):\n${excerpts.map((e) => e.text).join("\n")}\n\nCall search_saved_files with a file_id to read full text.`,
+          "saved files from this scope",
+        ),
+        summary: `Found ${plural(excerpts.length, "saved file")}`,
       };
     },
   },

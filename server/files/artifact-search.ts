@@ -1,4 +1,5 @@
-// RAM-only hybrid lexical + local semantic search over saved artifacts and chat files.
+// Hybrid lexical + local semantic search over saved artifacts and chat files.
+// Extracted binary text and embeddings persist encrypted in `memory-index/` when sealed.
 // Untrusted PDF and Office binaries are always parsed inside the offline OS-confined document worker.
 
 import { existsSync } from "node:fs";
@@ -13,9 +14,26 @@ import type {
 import { attachmentFormat } from "../documents/attachment.ts";
 import { runDocumentWorker } from "../documents/client.ts";
 import { extractPdfText, hasPdfMagic, MAX_PDF_EXTRACT_BYTES } from "../documents/pdf.ts";
-import { semanticCatalogSearch, type CatalogItem } from "../memory/search.ts";
-import { artifactStructuredText, chatFilePath, readChatFile } from "../store/chat-files.ts";
-import { generation, user } from "../store/db.ts";
+import {
+  clearVectorCacheScope,
+  isEmbeddingModelOnDisk,
+  registerArtifactIndexHooks,
+  semanticCatalogSearch,
+  syncCatalogEmbeddings,
+  type CatalogItem,
+} from "../memory/search.ts";
+import {
+  artifactStructuredText,
+  chatFilePath,
+  readChatFile,
+  registerArtifactMutationHook,
+} from "../store/chat-files.ts";
+import { DATA_DIR, generation, isResetting, LOCAL_USER, user } from "../store/db.ts";
+import {
+  deleteExtractedTextCache,
+  loadExtractedTextCache,
+  saveExtractedTextCache,
+} from "../store/sealed-vector-cache.ts";
 
 const MAX_CACHE_ENTRIES = 256;
 const MAX_TEXT_CHARS = 24_000;
@@ -26,7 +44,7 @@ const EXTRACTION_BUDGET_MS = 10_000;
 const CHUNK_TARGET_CHARS = 900;
 const CHUNK_OVERLAP_CHARS = 120;
 const MAX_CHUNKS_PER_ARTIFACT = 8;
-const MAX_TOTAL_CHUNKS = 256;
+const MAX_TOTAL_CHUNKS = 512;
 const SNIPPET_MAX_CHARS = 160;
 const SEMANTIC_THRESHOLD = 0.15;
 const RRF_K = 15;
@@ -56,24 +74,57 @@ interface CachedText {
 }
 
 const textCache = new Map<string, CachedText>();
+const syncTimers = new Map<string, NodeJS.Timeout>();
+const loadedCacheUsers = new Set<string>();
+let textCacheDirty = false;
 let cachedGeneration = -1;
 
 function ensureCacheGeneration(userId: string): void {
   const current = generation(userId);
   if (current !== cachedGeneration) {
     textCache.clear();
+    loadedCacheUsers.clear();
+    textCacheDirty = false;
     cachedGeneration = current;
+  }
+  if (!loadedCacheUsers.has(userId)) {
+    loadedCacheUsers.add(userId);
+    const liveIds = new Set(user(userId).artifacts.map((a) => a.id));
+    let pruned = false;
+    for (const [id, entry] of loadExtractedTextCache(DATA_DIR, userId)) {
+      if (liveIds.has(id)) textCache.set(id, entry);
+      else pruned = true;
+    }
+    if (pruned) saveExtractedTextCache(DATA_DIR, userId, textCache);
   }
 }
 
-/** Evict a single artifact's cached extracted text from RAM. */
-export function evictArtifactSearchText(id: string): void {
-  textCache.delete(id);
+function flushTextCache(userId: string): void {
+  if (!textCacheDirty) return;
+  textCacheDirty = false;
+  saveExtractedTextCache(DATA_DIR, userId, textCache);
 }
 
-/** Clear all RAM-only extracted artifact text (called on app reset). */
-export function clearArtifactSearchCache(): void {
+/** Evict a single artifact's cached extracted text and schedule vector shard pruning. */
+export function evictArtifactSearchText(id: string, userId = LOCAL_USER): void {
+  const removed = textCache.delete(id);
+  if (removed || textCacheDirty) {
+    textCacheDirty = false;
+    saveExtractedTextCache(DATA_DIR, userId, textCache);
+  }
+  scheduleArtifactIndexSync(userId);
+}
+
+/** Clear cached extracted artifact text and vector scope (called on app reset / drop). */
+export function clearArtifactSearchCache(userId?: string): void {
   textCache.clear();
+  loadedCacheUsers.clear();
+  textCacheDirty = false;
+  for (const timer of syncTimers.values()) clearTimeout(timer);
+  syncTimers.clear();
+  const targetUser = userId ?? LOCAL_USER;
+  deleteExtractedTextCache(DATA_DIR, targetUser);
+  clearVectorCacheScope(`catalog:files:${targetUser}`);
   cachedGeneration = -1;
 }
 
@@ -85,6 +136,7 @@ function setCachedText(id: string, fingerprint: string, text: string): void {
     textCache.delete(oldest);
   }
   textCache.set(id, { fingerprint, text });
+  textCacheDirty = true;
 }
 
 function normalizeWhitespace(raw: string): string {
@@ -127,7 +179,7 @@ function extractVisualStrings(value: unknown, out: string[], state: { chars: num
   }
 }
 
-function extractVisualText(artifact: Artifact): string {
+export function extractVisualText(artifact: Artifact): string {
   const visual = artifact.visual;
   if (!visual) return "";
   const parts: string[] = [];
@@ -483,6 +535,8 @@ export interface SearchArtifactsOptions {
   scope?: string | null;
   limit?: number;
   signal?: AbortSignal;
+  allowedArtifactIds?: ReadonlySet<string>;
+  namespaceSuffix?: string;
 }
 
 /**
@@ -497,7 +551,8 @@ export async function searchArtifacts(userId: string, options: SearchArtifactsOp
   const limit = Math.max(1, Math.min(200, Math.round(options.limit ?? 50)));
 
   const state = user(userId);
-  const scoped = state.artifacts.filter((a) => matchesScope(a, scope));
+  const allowed = options.allowedArtifactIds;
+  const scoped = state.artifacts.filter((a) => matchesScope(a, scope) && (!allowed || allowed.has(a.id)));
   if (!rawQuery || scoped.length === 0) {
     return { query: rawQuery, mode: "lexical", matches: [], totalSearched: scoped.length };
   }
@@ -526,6 +581,7 @@ export async function searchArtifacts(userId: string, options: SearchArtifactsOp
       chunks,
     });
   }
+  flushTextCache(userId);
 
   const lexicalMap = new Map<string, LexicalHit>();
   for (const entry of entries) {
@@ -534,13 +590,16 @@ export async function searchArtifacts(userId: string, options: SearchArtifactsOp
   }
 
   const catalogItems = allocateRoundRobin(entries.map((e) => e.chunks));
-  const namespace = scope ? `files:${userId}:${scope}` : `files:${userId}`;
+  const suffix = options.namespaceSuffix ? `:${options.namespaceSuffix}` : "";
+  const namespace = `${scope ? `files:${userId}:${scope}` : `files:${userId}`}${suffix}`;
   const semRaw = await semanticCatalogSearch({
     namespace,
     items: catalogItems,
     query: rawQuery,
     limit: Math.min(200, Math.max(limit * 6, 80)),
     threshold: SEMANTIC_THRESHOLD,
+    vectorCacheKey: `catalog:files:${userId}`,
+    pruneCache: !scope && !allowed,
   });
 
   // Revalidate against live state in case artifacts were deleted or moved mid-flight.
@@ -548,7 +607,9 @@ export async function searchArtifacts(userId: string, options: SearchArtifactsOp
     return { query: rawQuery, mode: semRaw !== null ? "semantic" : "lexical", matches: [], totalSearched: 0 };
   }
   const liveState = user(userId);
-  const liveScopedIds = new Set(liveState.artifacts.filter((a) => matchesScope(a, scope)).map((a) => a.id));
+  const liveScopedIds = new Set(
+    liveState.artifacts.filter((a) => matchesScope(a, scope) && (!allowed || allowed.has(a.id))).map((a) => a.id),
+  );
   const entryById = new Map(entries.filter((e) => liveScopedIds.has(e.artifact.id)).map((e) => [e.artifact.id, e]));
 
   const semByArtifact = new Map<string, { score: number; body: string }>();
@@ -648,3 +709,63 @@ export async function searchArtifacts(userId: string, options: SearchArtifactsOp
     totalSearched: entryById.size,
   };
 }
+
+/** Pre-syncs saved artifacts into the encrypted shared vector shard (no model downloads). */
+export async function syncArtifactEmbeddings(userId: string): Promise<number | null> {
+  if (isResetting() || !isEmbeddingModelOnDisk()) return null;
+  ensureCacheGeneration(userId);
+  const state = user(userId);
+  const liveIds = new Set(state.artifacts.map((a) => a.id));
+  for (const id of textCache.keys()) {
+    if (!liveIds.has(id)) {
+      textCache.delete(id);
+      textCacheDirty = true;
+    }
+  }
+  const projectNames = new Map(state.projects.map((p) => [p.id, p.name]));
+  const budget: ExtractionBudget = { startedAt: Date.now(), binaryCount: 0 };
+  const perArtifact: ArtifactChunk[][] = [];
+  for (const artifact of state.artifacts) {
+    const projectName = artifact.projectId ? (projectNames.get(artifact.projectId) ?? "") : "General";
+    const metaHeader = [artifact.title, projectName, artifact.kind, sourceLabelOf(artifact)].filter(Boolean).join(" — ");
+    const body = await extractArtifactBodyText(artifact, budget);
+    perArtifact.push(buildArtifactChunks(artifact, metaHeader, body));
+  }
+  flushTextCache(userId);
+  const items = allocateRoundRobin(perArtifact);
+  const synced = await syncCatalogEmbeddings({
+    namespace: `files:${userId}`,
+    items,
+    vectorCacheKey: `catalog:files:${userId}`,
+    pruneCache: true,
+  });
+  return synced === null ? null : state.artifacts.length;
+}
+
+/** Debounces an incremental encrypted re-index of saved files after uploads or deletions. */
+export function scheduleArtifactIndexSync(userId = LOCAL_USER): void {
+  if (isResetting() || !isEmbeddingModelOnDisk()) return;
+  const existing = syncTimers.get(userId);
+  if (existing) clearTimeout(existing);
+  syncTimers.set(
+    userId,
+    setTimeout(() => {
+      syncTimers.delete(userId);
+      if (isResetting()) return;
+      void syncArtifactEmbeddings(userId);
+    }, 500),
+  );
+}
+
+registerArtifactIndexHooks({
+  sync: syncArtifactEmbeddings,
+  clear: (uid) => clearArtifactSearchCache(uid),
+});
+
+registerArtifactMutationHook((id) => {
+  if (textCache.delete(id)) {
+    textCacheDirty = false;
+    saveExtractedTextCache(DATA_DIR, LOCAL_USER, textCache);
+  }
+  scheduleArtifactIndexSync(LOCAL_USER);
+});

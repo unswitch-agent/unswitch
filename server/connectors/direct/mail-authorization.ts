@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { parseSafeRecipients } from "../../../shared/mail-address.ts";
 import { isRecord } from "../../../shared/record.ts";
 import { mailEffect, type DirectAuthorization } from "../../broker/direct-effect.ts";
-import { MAIL_PROFILES, validateMailHeaderValue, validateMessageId, type DirectMailAppId } from "./mail-rules.ts";
+import { MAIL_PROFILES, parseReadUids, validateMailHeaderValue, validateMessageId, type DirectMailAppId } from "./mail-rules.ts";
 import { resolveDirectAccounts, type DirectAccountSecret } from "./store.ts";
 
 type Args = Record<string, unknown>;
@@ -109,8 +109,13 @@ export function mailAuthorization(app: DirectMailAppId, tool: string, args: Args
     switch (name) {
       case "list_folders": return permit("listFolders", {});
       case "search": return permit("search", args);
-      case "read": return permit("read", { folder: typeof args.folder === "string" && args.folder.trim() || "INBOX",
-        uid: Number(args.uid), uid_validity: args.uid_validity });
+      case "read": {
+        const folder = typeof args.folder === "string" && args.folder.trim() || "INBOX";
+        const uids = parseReadUids(args);
+        return uids.length === 1
+          ? permit("read", { folder, uid: uids[0], uid_validity: args.uid_validity })
+          : permit("readBatch", { folder, uids, uid_validity: args.uid_validity });
+      }
       case "download_attachment": return permit("attachment", { folder: String(args.folder || "INBOX"),
         uid: args.uid, uid_validity: args.uid_validity, part: args.part });
       case "read_attachments": {

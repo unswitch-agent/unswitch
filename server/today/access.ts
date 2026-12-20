@@ -72,7 +72,7 @@ export function todayToolAvailable(state: UserState, scope: TodayScope, spec: To
   if (spec.pluginId || !canScheduleTool(state, spec, selectedApp ? {} : undefined)) return false;
   if (name === "today_report") return spec.scheduledConnector === "today";
   if (name === "recall") return scope.memory && state.settings.memoryEnabled && spec.scheduledConnector === "memory";
-  if (name === "search_chats") return !!scope.projectId && state.settings.memoryEnabled && spec.scheduledConnector === "memory";
+  if (name === "search_chats" || name === "search_saved_files") return !!scope.projectId && state.settings.memoryEnabled && spec.scheduledConnector === "memory";
   if (localOutputs.has(name) || name === "read_chat_file") return spec.scheduledConnector === "documents";
   if (name === "notes_write") return scope.notes && app === "notes" && scope.action?.app === "notes" && scope.action.kind === "write";
   if (notesReads.has(name)) return scope.notes && app === "notes";
@@ -156,7 +156,7 @@ export function todayCall(state: UserState, scope: TodayScope, spec: ToolSpec, a
   try {
     if (name === "today_report" || localOutputs.has(name)) return "local";
     if (name === "notes_write") return action && args.path === action.target ? "action" : undefined;
-    if (notesReads.has(name) || name === "recall" || name === "search_chats" || name === "read_chat_file") return "read";
+    if (notesReads.has(name) || name === "recall" || name === "search_chats" || name === "search_saved_files" || name === "read_chat_file") return "read";
     if (name === "connector_catalog") {
       if (!scope.accounts.some(a => a.app === args.app && !isDirectApp(a.app))) return;
       if (args.operation === "read" || (args.operation === "send" && action?.kind === "send" && action.app === args.app)) return "local";

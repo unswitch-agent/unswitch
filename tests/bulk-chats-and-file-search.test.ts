@@ -7,7 +7,13 @@ import { artifactRoutes } from "../server/routes/artifacts.ts";
 import { chatRoutes } from "../server/routes/chats.ts";
 import { projectRoutes } from "../server/routes/projects.ts";
 import { readChatFile } from "../server/store/chat-files.ts";
-import { LOCAL_USER, newId, resetUser, subscribe } from "../server/store/db.ts";
+import { DATA_DIR, LOCAL_USER, newId, resetUser, subscribe } from "../server/store/db.ts";
+import { loadExtractedTextCache } from "../server/store/sealed-vector-cache.ts";
+import { setSealingKey } from "../server/store/sealed.ts";
+import { TOOLS } from "../server/tools/index.ts";
+import { randomBytes } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 
 const json = (method: string, body: object) => ({
   method,
@@ -315,4 +321,88 @@ test("searchArtifacts supports multi-chunk semantic matching, hybrid fusion, cac
   });
   const afterDelete = await searchArtifacts(LOCAL_USER, { query: "water filtration", scope: project.id });
   assert.equal(afterDelete.matches.some((m) => m.id === longDoc.id), false);
+});
+
+test("search_saved_files searches across chats with strict scope, paused-chat, memory, and reading rules", async (t) => {
+  clearArtifactSearchCache();
+  setSealingKey(randomBytes(32));
+  t.after(() => {
+    _setCatalogSemanticProviderForTest(null);
+    clearArtifactSearchCache();
+    setSealingKey(null);
+  });
+
+  const state = resetUser(LOCAL_USER);
+  const projA = await createProject("Alpha");
+  const projB = await createProject("Beta");
+  const chatA1 = await createChat(projA.id);
+  const chatA2 = await createChat(projA.id);
+  const chatPaused = await createChat(projA.id);
+  const chatToday = await createChat(projA.id);
+  const chatB = await createChat(projB.id);
+  const chatGeneral = await createChat(null);
+
+  state.chats.find((c) => c.id === chatPaused.id)!.memoryPaused = true;
+  state.chats.find((c) => c.id === chatToday.id)!.todayRunId = "today_run_fixture";
+
+  const markerText = "Vendor renewal quote expires December 30 with net-45 payment terms.";
+  const docA1 = await upload(chatA1, "vendor-quote.txt", markerText, "text/plain");
+  await upload(chatPaused, "paused-secret.txt", "Hidden paused vendor renewal quote.", "text/plain");
+  await upload(chatToday, "today-run.txt", "Hidden today vendor renewal quote.", "text/plain");
+  await upload(chatB, "beta-quote.txt", "Hidden beta vendor renewal quote.", "text/plain");
+  await upload(chatGeneral, "general-quote.txt", "Hidden general vendor renewal quote.", "text/plain");
+
+  const tool = TOOLS.find((spec) => spec.name === "search_saved_files");
+  assert.ok(tool, "search_saved_files must be registered");
+
+  const ctx = {
+    userId: LOCAL_USER,
+    chatId: chatA2.id,
+    chatTitle: "Follow-up",
+    projectId: projA.id,
+    memoryAllowed: true,
+  };
+
+  // Refuses cleanly when memory is paused/off.
+  const denied = await tool.run({ query: "vendor renewal" }, { ...ctx, memoryAllowed: false });
+  assert.match(denied.text, /memory is off or paused/i);
+
+  // Finds file across chats in same project via semantic provider while excluding paused/today/other-project files.
+  let seenIds: string[] = [];
+  _setCatalogSemanticProviderForTest(({ items }) => {
+    seenIds = items.map((i) => i.id);
+    const match = items.find((i) => i.id.startsWith(`${docA1.id}#`));
+    return match ? [{ id: match.id, score: 0.9 }] : [];
+  });
+  const found = await tool.run({ query: "supplier contract terms" }, ctx);
+  assert.ok(seenIds.some((id) => id.startsWith(`${docA1.id}#`)));
+  assert.equal(seenIds.some((id) => !id.startsWith(`${docA1.id}#`)), false, "ineligible artifacts must never be sent to semantic index");
+  assert.match(found.text, new RegExp(docA1.id));
+  assert.match(found.text, /vendor-quote\.txt/);
+  assert.doesNotMatch(found.text, /Hidden/);
+  assert.deepEqual(found.citationKeys, [docA1.id]);
+  assert.ok(found.copiedEvidence);
+
+  // Extracted text persists encrypted in memory-index/ without plaintext leak.
+  const cacheDir = join(DATA_DIR, "memory-index");
+  const textShards = readdirSync(cacheDir).filter((n) => n.startsWith("art-text-"));
+  assert.equal(textShards.length, 1);
+  assert.equal(readFileSync(join(cacheDir, textShards[0]!)).includes("net-45 payment terms"), false);
+  assert.equal(loadExtractedTextCache(DATA_DIR, LOCAL_USER).get(docA1.id)?.text.includes("net-45"), true);
+
+  // Reads matched file content by file_id, wrapped as untrusted.
+  const readRes = await tool.run({ file_id: docA1.id }, ctx);
+  assert.match(readRes.text, /net-45 payment terms/);
+  assert.deepEqual(readRes.citationKeys, [docA1.id]);
+
+  // Refuses reading file from another project or paused chat.
+  const blockedRead = await tool.run({ file_id: state.artifacts.find((a) => a.title === "beta-quote.txt")!.id }, ctx);
+  assert.match(blockedRead.text, /not found in the current scope/i);
+  const pausedRead = await tool.run({ file_id: state.artifacts.find((a) => a.title === "paused-secret.txt")!.id }, ctx);
+  assert.match(pausedRead.text, /not found in the current scope/i);
+
+  // Deleting the artifact evicts it from the encrypted extracted-text cache.
+  const delRes = await artifactRoutes.request(`/artifacts/${docA1.id}`, { method: "DELETE" });
+  assert.equal(delRes.status, 200);
+  assert.equal(loadExtractedTextCache(DATA_DIR, LOCAL_USER).has(docA1.id), false);
 });

@@ -32,10 +32,11 @@ import { clearContextArchive } from "../engine/context-archive.ts";
 import { tryWarmupLocalModel } from "../engine/local-models.ts";
 import { stopAllRuns } from "../engine/run.ts";
 import { cancelAllSignIns } from "../engine/signin.ts";
-import { clearArtifactSearchCache } from "../files/artifact-search.ts";
+import { clearArtifactSearchCache, scheduleArtifactIndexSync } from "../files/artifact-search.ts";
+import { clearNotesSearchCache, scheduleNotesIndexSync } from "../notes/search.ts";
 import { reconcileFoldersWithBroker } from "../files/grants.ts";
 import { notesFileRequest, resetFileHelper, sandboxAllowsFiles } from "../files/sandbox/index.ts";
-import { dropMemoryIndex } from "../memory/search.ts";
+import { dropMemoryIndex, notesChanged } from "../memory/search.ts";
 import { clearScheduledRunTimers } from "../schedules/runner.ts";
 import { getBrokerClient } from "../broker/client.ts";
 import { DATA_DIR, emit, flush, isResetting, LOCAL_USER, removeStateBackups, resetUser, save, setResetting, user } from "../store/db.ts";
@@ -256,6 +257,9 @@ settingsRoutes.post("/import", async (c) => {
     if (data.length === 0) return c.json({ error: "Choose a ZIP export file to import." }, 400);
     if (isResetting()) return c.json({ error: "Reset is in progress. Try again when it finishes." }, 409);
     const imported = await importUserDataZip(uid, data);
+    if (imported.notes > 0) scheduleNotesIndexSync(uid);
+    if (imported.files > 0) scheduleArtifactIndexSync(uid);
+    if (imported.memories > 0) notesChanged(uid);
     const response: DataImportResponse = { imported, bootstrap: await bootstrap() };
     return c.json(response);
   } catch (err) {
@@ -376,6 +380,7 @@ settingsRoutes.post("/reset", async (c) => {
     await clean("archive", clearContextArchive);
     await clean("index", () => dropMemoryIndex(uid));
     clearArtifactSearchCache();
+    clearNotesSearchCache();
     if (warnings.size) fresh.resetWarnings = [...warnings];
     flush();
     // Starting over signs out every other browser; the one that asked stays signed in.

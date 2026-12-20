@@ -55,6 +55,7 @@ const { useApp } = await import("../src/lib/store.ts");
 const { applyServerEvent } = await import("../src/lib/events.ts");
 const { TodayPage } = await import("../src/features/today/TodayPage.tsx");
 const { TodaySettingsSection } = await import("../src/features/today/TodaySettings.tsx");
+const { NoteSideDrawer } = await import("../src/features/notes/NoteSideDrawer.tsx");
 const { SpeechPlayer } = await import("../src/features/voice/player.ts");
 const { useTodayAlerts } = await import("../src/features/today/useTodayAlerts.ts");
 const { STORAGE_KEYS, writeFlag } = await import("../src/lib/storage.ts");
@@ -249,7 +250,10 @@ describe("Today", () => {
     await receive(enabled.summary);
     assert.equal(useApp.getState().today.revision, 3, "late events cannot roll back a newer snapshot");
     const now = Date.now();
-    await click("Snooze 1 h");
+    await act(async () => select('button[aria-label="More item actions"]').dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" })));
+    const snoozeMenuItem = [...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent?.includes("Snooze 1 h"));
+    assert.ok(snoozeMenuItem, "Snooze 1 h must be in ··· menu");
+    await act(async () => snoozeMenuItem.click());
     const args = change.mock.calls[0].arguments;
     assert.deepEqual(args.slice(0, 3), ["item", "snooze", 3]);
     assert.ok(args[3] >= now + 3_600_000 && args[3] <= Date.now() + 3_600_000);
@@ -283,11 +287,21 @@ describe("Today", () => {
     const item = { id: "attention", goalId: "goal", kind: "attention", title: "Permission needed", status: "open", createdAt: 1, sources: [] };
     let snapshot = { ...enabled, items: [{ ...item, chatId: "current" }], goals: [{ ...goal, actionStatus: "uncertain" }] };
     t.mock.method(api, "today", async () => snapshot);
+    const updateGoal = t.mock.method(api, "updateGoal", async () => snapshot);
     await mount(t, snapshot);
     assert.doesNotMatch(document.body.textContent, /Review in chat|Give direction/);
+    assert.equal([...document.querySelectorAll('a[href="/chat/current"]')].filter(a => a.textContent === "Open in chat").length, 1, "uncertain goal keeps Open in chat as a read-only link");
+    assert.equal([...document.querySelectorAll("button")].filter(b => b.textContent === "Open in chat").length, 0, "uncertain goal must not expose review button");
+    await act(async () => select('button[aria-label="More goal actions"]').dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" })));
+    assert.doesNotMatch(document.body.textContent, /Review in chat|Give direction/);
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     snapshot = { ...enabled, summary: { ...enabled.summary, revision: 3 }, items: [{ ...item, chatId: "older" }], goals: [goal] };
     await receive(snapshot.summary);
-    assert.equal(document.body.textContent.match(/Review in chat/g)?.length, 1, "only the current goal can start a new review");
+    assert.equal(document.body.textContent.match(/Review in chat/g)?.length ?? 0, 0, "stale attention item cannot start a review");
+    const reviewBtns = [...document.querySelectorAll("button")].filter(b => b.textContent === "Open in chat");
+    assert.equal(reviewBtns.length, 1, "valid needs-input goal exposes Open in chat button");
+    await act(async () => reviewBtns[0].click());
+    assert.deepEqual(updateGoal.mock.calls[0].arguments.slice(0, 3), ["goal", "review", 3]);
   });
 
   it("shows distinct same-day briefs with their own Gmail links, subjects, and activity", async t => {
@@ -317,7 +331,13 @@ describe("Today", () => {
       assert.equal(link.target, "_blank");
       assert.ok(link.relList.contains("noreferrer") && link.relList.contains("noopener"));
     }
-    assert.deepEqual(visible("View activity").map(a => a.getAttribute("href")), ["/chat/run-design", "/chat/run-travel"]);
+    const itemMenus = [...document.querySelectorAll('button[aria-label="More item actions"]')].filter(b => !b.closest("details:not([open])"));
+    assert.equal(itemMenus.length, 2);
+    for (const trigger of itemMenus) {
+      await act(async () => trigger.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" })));
+      assert.ok([...document.querySelectorAll('[role="menuitem"]')].some(el => el.textContent?.includes("View activity")));
+      await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    }
     const queries = visible("Search Gmail").map(a => decodeURIComponent(new URL(a.href).hash));
     assert.deepEqual(queries, ["#search/rfc822msgid:msg_design@example.test", '#search/subject:"Rail tickets #12 & #13"']);
   });
@@ -331,9 +351,11 @@ describe("Today", () => {
     const item = { id: "item", title: "Confidential", detail: "Reminder", kind: "brief", status: "open", createdAt: 1, chatId: "run", sources };
     t.mock.method(api, "today", async () => ({ ...enabled, items: [item] }));
     await mount(t, enabled);
-    assert.equal(select('a[href="/chat/run"]').textContent, "View activity");
     assert.equal(document.querySelector('a[target="_blank"]'), null);
     assert.ok(document.body.textContent.includes("Gmail · Notes"));
+    await act(async () => select('button[aria-label="More item actions"]').dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" })));
+    assert.ok([...document.querySelectorAll('[role="menuitem"]')].some(el => el.textContent?.includes("View activity")));
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
   });
 
   it("does not substitute a sibling account or let an untrusted subject choose the link destination", async t => {
@@ -690,5 +712,212 @@ describe("Today", () => {
     assert.deepEqual(del.mock.calls[0].arguments, [["r-single"]]);
     assert.ok(toasts.some(t => t.tone === "ok" && /Deleted 1 activity entry/.test(t.msg)));
     assert.equal(snapshot.runs.length, 0);
+  });
+
+  it("declutters active goal cards with collapsed research log, two footer buttons, and overflow menu", async t => {
+    const future = Date.now() + 86_400_000;
+    const goal = {
+      id: "goal-clean",
+      objective: "Finalize apartment lease renewal",
+      status: "working",
+      projectId: null,
+      deadline: future,
+      steps: ["Read Info/Apartment.md", "Draft reply to landlord"],
+      completedSteps: 1,
+      nextStep: "Wait for landlord fee breakdown",
+      progress: "Checked calendar and email.\nNext step: Wait for landlord fee breakdown\nRaw lookup log line.",
+      lastChatId: "run-goal",
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const snapshot = { ...enabled, goals: [goal], summary: { ...enabled.summary, revision: 2 } };
+    t.mock.method(api, "today", async () => snapshot);
+    const updateGoal = t.mock.method(api, "updateGoal", async () => snapshot);
+
+    await mount(t, snapshot);
+    assert.ok(document.body.textContent.includes("Finalize apartment lease renewal"));
+    assert.ok(document.body.textContent.includes("In progress"));
+    assert.ok(document.body.textContent.includes("Next step:"));
+    assert.ok(document.body.textContent.includes("Wait for landlord fee breakdown"));
+
+    const logDetails = [...document.querySelectorAll("details")].find(d => d.querySelector("summary")?.textContent?.includes("Research log"));
+    assert.ok(logDetails && !logDetails.open, "Research log starts collapsed");
+    assert.match(logDetails.textContent, /Raw lookup log line/);
+    assert.match(logDetails.textContent, /Draft reply to landlord/);
+
+    // Only Open in chat, Mark done, and ··· menu button should live in the card footer.
+    const card = logDetails.closest("div.rounded-2xl");
+    assert.ok(card);
+    const footerLink = card.querySelector('a[href="/chat/run-goal"]');
+    assert.equal(footerLink?.textContent, "Open in chat");
+    assert.ok(button("Mark done"));
+    assert.ok(card.querySelector('button[aria-label="More goal actions"]'));
+    assert.doesNotMatch(card.textContent, /Review in chat|Give direction|Cancel goal/);
+
+    // Mark done sends complete
+    await click("Mark done");
+    assert.deepEqual(updateGoal.mock.calls[0].arguments.slice(0, 3), ["goal-clean", "complete", 2]);
+
+    // Overflow menu exposes Pause, Give direction, and Cancel goal
+    await act(async () => card.querySelector('button[aria-label="More goal actions"]').dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" })));
+    const pauseItem = [...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent?.includes("Pause"));
+    assert.ok(pauseItem, "Pause must be in ··· menu");
+    await act(async () => pauseItem.click());
+    assert.deepEqual(updateGoal.mock.calls[1].arguments.slice(0, 3), ["goal-clean", "pause", 2]);
+  });
+
+  it("renders clickable note chips that open the quick side drawer and subtle Save to memory? chips", async t => {
+    const notePath = "Info/Apartment.md";
+    const suggestion = {
+      id: "memsug_note_1",
+      text: "Prefers email communication with the building manager.",
+      scope: "personal",
+      kind: "preference",
+      origin: "inferred",
+      fromExternalContext: true,
+      sourceChatId: "run-note",
+      sourceLabel: "Today · Info/Apartment.md",
+      sourceNotePath: notePath,
+      createdAt: 1,
+    };
+    const item = {
+      id: "item-note",
+      title: "Lease renewal reminder",
+      detail: "Renewal notice is due next month.",
+      kind: "follow-up",
+      status: "open",
+      projectId: null,
+      chatId: "run-note",
+      createdAt: 1,
+      updatedAt: 1,
+      read: false,
+      sources: [
+        { id: "src-note", chatId: "run-note", label: "Notes", note: { path: notePath } },
+        { id: "src-bad", chatId: "run-note", label: "Notes", note: { path: "../secret.md" } },
+      ],
+    };
+    const snapshot = { ...enabled, items: [item], summary: { ...enabled.summary, revision: 2 } };
+    t.mock.method(api, "today", async () => snapshot);
+    const readNote = t.mock.method(api, "readNote", async (p) => ({
+      path: p,
+      name: "Apartment",
+      content: "# Apartment\n\nLease renews June 1.",
+      updatedAt: 10,
+    }));
+    const acceptSug = t.mock.method(api, "acceptMemorySuggestion", async () => ({
+      id: "mem_saved_1",
+      text: suggestion.text,
+      scope: "personal",
+      kind: "preference",
+      origin: "inferred",
+      sourceLabel: suggestion.sourceLabel,
+      createdAt: 2,
+      updatedAt: 2,
+    }));
+
+    const toasts = [];
+    const previous = useApp.getState();
+    const root = createRoot(select("#root"));
+    useApp.setState({
+      today: snapshot.summary,
+      connections: [gmail],
+      memorySuggestions: [suggestion],
+      noteDrawerPath: null,
+      toast: (msg, tone) => toasts.push({ msg, tone }),
+      settings: { ...previous.settings, locale: "en", scheduledConnectors: { gmail: true, composio: true, notes: true } },
+    });
+    t.after(async () => {
+      await act(async () => root.unmount());
+      useApp.setState(previous);
+      localStorage.clear();
+    });
+
+    await act(async () => root.render(el(Tooltip.Provider, null,
+      el(MemoryRouter, { initialEntries: ["/today"] },
+        el("div", null,
+          el(Routes, null, el(Route, { path: "/today", element: el(TodayPage) })),
+          el(NoteSideDrawer),
+        ),
+      ),
+    )));
+
+    // Only valid note chip renders
+    const chip = [...document.querySelectorAll("button")].find(b => b.textContent === notePath);
+    assert.ok(chip, "valid note path chip should render");
+    assert.equal([...document.querySelectorAll("button")].find(b => b.textContent === "../secret.md"), undefined);
+
+    // Click note chip -> opens quick side drawer without leaving /today
+    await act(async () => chip.click());
+    assert.equal(useApp.getState().noteDrawerPath, notePath);
+    assert.equal(readNote.mock.calls[0].arguments[0], notePath);
+    assert.match(document.body.textContent, /Lease renews June 1\./);
+    assert.ok(document.querySelector(`a[href="/notes?path=${encodeURIComponent(notePath)}"]`));
+
+    // Subtle Save to memory? chip expands and saves on click
+    const memChip = button("Save to memory?");
+    assert.equal(memChip.getAttribute("aria-expanded"), "false");
+    await act(async () => memChip.click());
+    assert.equal(memChip.getAttribute("aria-expanded"), "true");
+    assert.match(document.body.textContent, /Prefers email communication with the building manager\./);
+    await click("Save");
+    assert.equal(acceptSug.mock.calls[0].arguments[0], suggestion.id);
+    assert.equal(useApp.getState().memorySuggestions.length, 0);
+    assert.ok(useApp.getState().memories.some(m => m.id === "mem_saved_1"));
+    assert.ok(toasts.some(t => t.tone === "ok"));
+  });
+
+  it("declutters Needs you and Coming up item cards with two visible buttons and an overflow menu", async t => {
+    const decision = {
+      id: "item-decision",
+      kind: "decision",
+      title: "Renew trial?",
+      detail: "Auto-charge scheduled next week.",
+      status: "open",
+      read: false,
+      chatId: "run-decision",
+      createdAt: 1,
+      updatedAt: 1,
+      sources: [],
+    };
+    const meeting = {
+      id: "item-meeting",
+      kind: "meeting",
+      title: "Sync conflict",
+      detail: "Two events overlap.",
+      status: "open",
+      read: false,
+      dueAt: Date.now() + 7_200_000,
+      chatId: "run-meeting",
+      createdAt: 1,
+      updatedAt: 1,
+      sources: [],
+    };
+    const snapshot = { ...enabled, items: [decision, meeting], summary: { ...enabled.summary, revision: 2 } };
+    t.mock.method(api, "today", async () => snapshot);
+    const updateItem = t.mock.method(api, "updateTodayItem", async () => snapshot);
+
+    await mount(t, snapshot);
+
+    const cards = [...document.querySelectorAll("div.rounded-2xl")];
+    assert.equal(cards.length, 2);
+    for (const card of cards) {
+      const btnLabels = [...card.querySelectorAll("button")].map(b => b.textContent || b.getAttribute("aria-label"));
+      assert.deepEqual(btnLabels, ["Discuss", "Mark done", "More item actions"]);
+      assert.doesNotMatch(card.textContent, /Mark as read|Snooze 1 h|Dismiss|View activity/);
+    }
+
+    // Primary button Mark done sends done
+    await act(async () => cards[0].querySelectorAll("button")[1].click());
+    assert.deepEqual(updateItem.mock.calls[0].arguments.slice(0, 3), ["item-decision", "done", 2]);
+
+    // Overflow menu exposes Mark as read, Snooze 1 h, View activity, Dismiss
+    await act(async () => cards[1].querySelector('button[aria-label="More item actions"]').dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" })));
+    const menuItems = [...document.querySelectorAll('[role="menuitem"]')].map(el => el.textContent?.trim());
+    assert.ok(menuItems.some(l => l === "Mark as read"));
+    assert.ok(menuItems.some(l => l === "Snooze 1 h"));
+    assert.ok(menuItems.some(l => l === "View activity"));
+    assert.ok(menuItems.some(l => l === "Dismiss"));
+    await act(async () => [...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent?.trim() === "Mark as read").click());
+    assert.deepEqual(updateItem.mock.calls[1].arguments.slice(0, 3), ["item-meeting", "read", 2]);
   });
 });

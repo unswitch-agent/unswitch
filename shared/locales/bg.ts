@@ -105,6 +105,7 @@ export const bg = /* @__PURE__ */ Object.assign({ ...labels, ...today }, connect
   "disclosure.source.attachment": "Прикачени файлове",
   "disclosure.source.search_tool_output": "Предишни резултати от инструменти",
   "disclosure.source.search_chats": "Предишни чатове",
+  "disclosure.source.search_saved_files": "Запазени файлове",
   "disclosure.source.composio": "Свързани приложения",
   "disclosure.source.older-chat": "По-ранни съобщения в този чат",
   "disclosure.source.scheduled-task": "Контекст на планираната задача",

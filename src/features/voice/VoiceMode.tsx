@@ -521,7 +521,7 @@ function VoiceSession({
           className="mx-4 mb-1 max-h-[38dvh] shrink-0 overflow-y-auto overscroll-contain rounded-lg border border-line px-3 py-2 [overflow-wrap:anywhere]"
         >
           <summary className="cursor-pointer rounded font-medium outline-none focus-visible:ring-2 focus-visible:ring-accent">{t("voice.fullReply")}</summary>
-          <AssistantMessage message={s.lastAssistant} />
+          <AssistantMessage message={s.lastAssistant} inVoice />
         </details>
       )}
       <footer className={cn(

@@ -139,6 +139,34 @@ export function validateMessageId(raw: unknown): string | undefined {
   return value;
 }
 
+export const MAX_MAIL_READ_BATCH = 10;
+
+/** Parses and deduplicates single (`uid`) or batched (`uids`) positive IMAP message UIDs. */
+export function parseReadUids(args: Record<string, unknown>): number[] {
+  if (args.uids !== undefined && !Array.isArray(args.uids)) {
+    throw new Error("Provide uids as a list of positive message UIDs.");
+  }
+  const raw = [
+    ...(args.uid !== undefined ? [args.uid] : []),
+    ...(Array.isArray(args.uids) ? args.uids : []),
+  ];
+  if (!raw.length) {
+    throw new Error("Provide a valid positive message UID or uids list.");
+  }
+  const seen = new Set<number>();
+  for (const item of raw) {
+    const uid = typeof item === "number" ? item : Number(item);
+    if (!Number.isSafeInteger(uid) || uid < 1 || uid > 0xffffffff) {
+      throw new Error("Provide a valid positive message UID.");
+    }
+    seen.add(uid);
+  }
+  if (seen.size > MAX_MAIL_READ_BATCH) {
+    throw new Error(`Read at most ${MAX_MAIL_READ_BATCH} messages per call.`);
+  }
+  return [...seen];
+}
+
 // A custom server controls the authentication transcript, including its error
 // messages. Return only fixed guidance to the caller, never remote text.
 const mailRejected = "The mail server rejected sign-in. Check your account and confirm IMAP and SMTP access are enabled.";

@@ -22,9 +22,9 @@ import {
   MAX_NOTE_BYTES,
   resolveLexicalNotePath,
   resolveNotesWorker,
-  searchNotesAsync,
   type NotesWorkerContext,
 } from "./store.ts";
+import { scheduleNotesIndexSync, searchNotesSemanticAsync } from "./search.ts";
 
 const CARD_PREVIEW_CHARS = 12_000;
 
@@ -213,21 +213,25 @@ export function buildNotesTools(userId: string): ToolSpec[] {
       live: true,
       readsPrivateData: true,
       readsUntrustedExternal: true,
-      description: "Search across all Markdown notes and to-do lists by filename or text.",
+      description: "Search across all Markdown notes and to-do lists by meaning and keyword, returning matching note paths and excerpts.",
       parameters: obj({
-        query: str({ description: "Keyword or phrase to search for." }),
+        query: str({ description: "Topic, question, keyword, or phrase to search for." }),
       }),
       running: (a) => `Searching notes for “${String(a?.query ?? "").slice(0, 40)}”`,
       review: (_a, ctx) => readOnlyReview(ctx),
       run: async (args, ctx) => {
         const query = String(args.query ?? "").trim();
-        const hits = await searchNotesAsync(userId, query, 20, { scheduled: ctx.scheduled });
-        if (!hits.length) return { text: `No notes matched "${query}".`, summary: "No matching notes" };
-        const lines = hits.map((h) => `- ${h.path} (matched ${h.match})`);
+        const res = await searchNotesSemanticAsync(userId, query, { limit: 15, scheduled: ctx.scheduled });
+        if (!res.hits.length) return { text: `No notes matched "${query}".`, summary: "No matching notes", citationKeys: [] };
+        const lines = res.hits.map(
+          (h, i) => `${i + 1}. ${h.path} (${h.matchType})${h.snippet ? ` — ${h.snippet}` : ""}`,
+        );
+        const noteCitations = new Map(res.hits.map((h, i) => [i, { path: h.path }]));
         return {
-          text: wrapUntrusted("notes", `Matches for "${query}" (${hits.length}):\n${lines.join("\n")}`, "your notes"),
-          citationKeys: hits.map(hit => hit.path),
-          summary: `Found ${hits.length} matching note${hits.length === 1 ? "" : "s"}`,
+          text: wrapUntrusted("notes", `Matches for "${query}" (${res.hits.length}, ${res.mode}):\n${lines.join("\n")}`, "your notes"),
+          citationKeys: res.hits.map(hit => hit.path),
+          noteCitations,
+          summary: `Found ${res.hits.length} matching note${res.hits.length === 1 ? "" : "s"}`,
         };
       },
     },
@@ -257,6 +261,8 @@ export function buildNotesTools(userId: string): ToolSpec[] {
         return {
           text: wrapUntrusted("note", `# ${rel}\n\n${out.text}`, "your notes"),
           citationKeys: [rel],
+          noteCitations: new Map([[0, { path: rel }]]),
+          notePaths: [rel],
           summary: `Read ${rel}`,
         };
       },
@@ -375,9 +381,11 @@ export function buildNotesTools(userId: string): ToolSpec[] {
         }
         await access.request("write", { path: full, content: finalContent, maxBytes: MAX_NOTE_BYTES, expected: ctx.reviewedTarget });
         emit(userId, { type: "notes.changed", path: rel });
+        scheduleNotesIndexSync(userId);
         return {
           text: `Saved "${rel}" (${finalContent.length} chars). It is now visible live in the Notes menu.`,
           confirmedAction: true,
+          notePaths: [rel],
           summary: `Saved ${rel}`,
         };
       },
@@ -480,6 +488,7 @@ export function buildNotesTools(userId: string): ToolSpec[] {
         }
         await access.request("rename", { from: src.full, to: dst.full, expected: ctx.reviewedTarget, requireMarkdown: true });
         emit(userId, { type: "notes.changed", path: dst.rel });
+        scheduleNotesIndexSync(userId);
         return { text: `Moved to "${dst.rel}".`, summary: `Moved to ${dst.rel}` };
       },
     },
@@ -557,6 +566,7 @@ export function buildNotesTools(userId: string): ToolSpec[] {
         if (access.obsidian) resolveShared(user(userId), full, "write", sched);
         const out = await access.request<{ folder?: boolean }>("remove", { path: full, expected: ctx.reviewedTarget, requireMarkdown: true });
         emit(userId, { type: "notes.changed" });
+        scheduleNotesIndexSync(userId);
         return { text: out.folder ? `Deleted the folder "${rel}/".` : `Deleted "${rel}".`, summary: `Deleted ${rel}` };
       },
     },

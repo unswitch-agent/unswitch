@@ -103,6 +103,7 @@ export const en = /* @__PURE__ */ Object.assign({ ...labels, ...today }, connect
   "disclosure.source.attachment": "Attachments",
   "disclosure.source.search_tool_output": "Earlier tool outputs",
   "disclosure.source.search_chats": "Earlier chats",
+  "disclosure.source.search_saved_files": "Saved files",
   "disclosure.source.composio": "Connected apps",
   "disclosure.source.older-chat": "Earlier messages in this chat",
   "disclosure.source.scheduled-task": "Scheduled task context",

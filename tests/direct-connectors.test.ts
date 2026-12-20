@@ -24,9 +24,11 @@ const {
 const {
   buildSafeRfc822,
   MAX_INLINE_MAIL_BYTES,
+  readMailBodies,
   readMailBody,
   buildSmtpTransportOptions,
 } = await import("../server/broker/direct-mail-transport.ts");
+const { parseReadUids } = await import("../server/connectors/direct/mail-rules.ts");
 const { pickRicherEmailBody } = await import("../server/html-text.ts");
 const { buildICloudDriveTools } = await import("../server/connectors/direct/icloud-drive.ts");
 const {
@@ -213,6 +215,39 @@ describe("direct local connectors (iCloud, Proton Mail, Yahoo Mail)", () => {
       pickRicherEmailBody("View this email in your browser.", "EL | → | 18.41% | DDOG | → | 18.05%"),
       "EL | → | 18.41% | DDOG | → | 18.05%",
     );
+  });
+
+  it("validates single and batched mail read UIDs and isolates recoverable per-message errors", async () => {
+    assert.deepEqual(parseReadUids({ uid: 7 }), [7]);
+    assert.deepEqual(parseReadUids({ uids: [9, 7, 9, 12] }), [9, 7, 12]);
+    assert.deepEqual(parseReadUids({ uid: 5, uids: [5, 8] }), [5, 8]);
+    assert.throws(() => parseReadUids({}), /valid positive message UID/);
+    assert.throws(() => parseReadUids({ uids: "1,2" }), /list of positive message UIDs/);
+    assert.throws(() => parseReadUids({ uids: [0] }), /valid positive message UID/);
+    assert.throws(() => parseReadUids({ uids: Array.from({ length: 11 }, (_, i) => i + 1) }), /at most 10/);
+
+    const batchClient = {
+      mailbox: { uidValidity: 3n },
+      async fetchOne(uid: string) {
+        if (uid === "2") return null;
+        return {
+          envelope: { subject: `Message ${uid}` },
+          bodyStructure: { type: "text/plain", part: "1" },
+        };
+      },
+      async download(uid: string) {
+        if (uid === "3") return { content: Readable.from([Buffer.alloc(MAX_INLINE_MAIL_BYTES + 1, 97)]) };
+        return { content: Readable.from([Buffer.from(`Body ${uid}`, "utf8")]) };
+      },
+    };
+    const entries = await readMailBodies(batchClient as never, [1, 2, 3], "3");
+    assert.equal(entries.length, 3);
+    assert.equal(entries[0].ok, true);
+    if (entries[0].ok) assert.equal(entries[0].message.text, "Body 1");
+    assert.deepEqual(entries[1], { uid: 2, ok: false, error: "Message unavailable." });
+    assert.deepEqual(entries[2], { uid: 3, ok: false, error: "Message text exceeds the 2 MiB limit." });
+
+    await assert.rejects(readMailBodies(batchClient as never, [1], "99"), /Mailbox changed/);
   });
 
   it("blocks CRLF header injection, RFC 5322 address group smuggling, and builds safe RFC 822 drafts", async () => {

@@ -32,6 +32,14 @@ const reportParameters = obj({
       { minItems: 1, maxItems: 12, uniqueItems: true }),
   }), { maxItems: 12 }),
   progress: opt(nonempty(2000)),
+  nextStep: opt(nonempty(240)),
+  sourceIds: opt(arr(str({ description: "For goals: opaque s_… tokens of sources (such as notes) cited in progress or nextStep." }),
+    { maxItems: 12, uniqueItems: true })),
+  memorySuggestions: opt(arr(obj({
+    text: nonempty(280),
+    kind: opt(oneOf(["preference", "procedure", "fact"])),
+    sourceId: str({ description: "Opaque s_… token from a note read in this run." }),
+  }), { maxItems: 3 })),
   completedSteps: opt(int({ minimum: 0, maximum: 12 })),
   outcome: opt(oneOf(["waiting", "needs-input", "review", "completed"])),
 });
@@ -40,13 +48,13 @@ const reportValidator = compile(reportParameters);
 function parseReport(raw: unknown, goal?: BackgroundGoal): TodayReport | undefined {
   const parsed = reportValidator.validate(raw);
   if (!parsed.ok) return;
-  const { items, progress, completedSteps, outcome } = parsed.value;
+  const { items, progress, nextStep, sourceIds, memorySuggestions, completedSteps, outcome } = parsed.value;
   if (goal) {
     if (!outcome || !progress || completedSteps === undefined ||
         completedSteps < goal.completedSteps || completedSteps > goal.steps.length) return;
     if (outcome === "completed" && (completedSteps !== goal.steps.length || (goal.action && goal.actionStatus !== "confirmed"))) return;
-  } else if (outcome || progress || completedSteps !== undefined) return;
-  const report: TodayReport = { items: [], progress, completedSteps, outcome };
+  } else if (outcome || progress || nextStep || sourceIds?.length || completedSteps !== undefined) return;
+  const report: TodayReport = { items: [], progress, nextStep, sourceIds, memorySuggestions, completedSteps, outcome };
   for (const { dueAt, ...item } of items) {
     if (dueAt !== undefined && !validInstant.safeParse(dueAt).success) return;
     if (item.kind === "meeting" && !dueAt) return;
@@ -61,7 +69,7 @@ export function todayReportTool(userId: string): ToolSpec {
     name: "today_report", scheduledConnector: "today",
     label: t("todayTool.report"), running: () => t("todayTool.report"),
     readsPrivateData: false, readsUntrustedExternal: false,
-    description: "Call exactly once at the end. Report verified updates in the user's language, most important first. One topic per item. Combine multiple messages or notes about the same task or thread into one item instead of duplicating existing Today items or goals. Its title, detail and optional draft must refer to the same cited records. Separate unrelated emails. Meetings need dueAt. Use items: [] if there are no new sourced items. Only for a goal, also include progress, completedSteps and outcome. Report completed only if every step and assigned action succeeded.",
+    description: "Call exactly once at the end. Report verified updates in the user's language, most important first. One topic per item. Combine multiple messages or notes about the same task or thread into one item instead of duplicating existing Today items or goals. Its title, detail and optional draft must refer to the same cited records. Separate unrelated emails. Meetings need dueAt. Use items: [] if there are no new sourced items. Only for a goal, include progress, concise one-line nextStep, optional cited sourceIds, completedSteps and outcome. Use memorySuggestions sparingly only for lasting preferences or facts spotted inside a read note (never duplicate whole notes). Report completed only if every step and assigned action succeeded.",
     parameters: reportParameters,
     run: (raw: unknown, ctx) => {
       const state = user(userId);

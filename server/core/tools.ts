@@ -4,7 +4,7 @@
 
 import type { OneTimeOnlyReason, PluginReadTarget } from "../../shared/consent-registry.ts";
 import type { SensitiveScope } from "../../shared/sensitive-changes.ts";
-import type { ApprovalPreview, GmailMessageCitation } from "../../shared/types.ts";
+import type { ApprovalPreview, GmailMessageCitation, NoteSourceCitation } from "../../shared/types.ts";
 import type { ActionKind, AppId, Artifact, ChatGrantTarget, DisclosureTrustTarget, HealthReadTarget, SensitiveGrant, StandingGrant, SourceId, WebPermission } from "../../shared/types.ts";
 import { emit, newId, save, user } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
@@ -40,6 +40,8 @@ export interface ToolContext {
   readonly externalUntrustedRead?: boolean;
   /** Where that private data came from ("gmail", "local-files", "mcp:<server id>", "other:<toolkit>", ...). */
   readonly privateSources?: ReadonlySet<string>;
+  /** Relative POSIX paths of Markdown notes read or written during this run. */
+  readonly readNotePaths?: ReadonlySet<string>;
   /** Normalized http(s) URLs that appeared verbatim in the user's own prompt for this turn. */
   readonly liveDelegation?: boolean;
   readonly userPromptUrls?: readonly string[];
@@ -157,6 +159,10 @@ export interface ToolOutcome {
   citationKeys?: string[];
   /** Gmail metadata keyed by the original row index, including holes in citationKeys. */
   gmailCitations?: ReadonlyMap<number, GmailMessageCitation>;
+  /** Verified Markdown note citations keyed by the original row index. */
+  noteCitations?: ReadonlyMap<number, NoteSourceCitation>;
+  /** Verified Markdown note paths touched by this tool call (for clickable chips). */
+  notePaths?: string[];
   /** Set only by adapters that positively verified the requested side effect. */
   confirmedAction?: boolean;
   isError?: boolean;

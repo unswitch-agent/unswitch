@@ -79,6 +79,7 @@ it("classifies real mail operations and calendar notifications independently of 
     ["update", { action: "mark_read" }, "read"], ["delete", {}, "write"],
     ["update", { action: "move", reviewedPlacement: { kind: "delete", folder: "Trash" } }, "write"],
     ["read", {}, "send"],
+    ["readBatch", { uids: [1, 2] }, "send"],
   ] as const) {
     await assert.rejects(call(mailMethod, { ...mail, op, args }, effect), /matching direct connector authorization/);
   }
@@ -166,4 +167,69 @@ it("a session can submit exactly its approved message and cannot borrow a read g
     if (altered) assert.match(reply.text, /could not be confirmed/);
     assert.equal(transport.mock.callCount(), altered ? 0 : 1);
   }
+});
+
+it("authorizes batched mail reads with readBatch, observes attachments, and truncates long batch bodies", async t => {
+  const { client, mail, transport } = await setup(t);
+  const conn = user(LOCAL_USER).connections.find(c => c.app === "imap-mail")!;
+  conn.access = "ask";
+  conn.readPolicy = "allow";
+  conn.disclosurePolicy = "trust";
+  const chat: Chat = { id: "fixture-batch-chat", title: "Inbox", projectId: null, createdAt: 1, updatedAt: 1, model: null, pinned: false,
+    memoryPaused: false, privateSources: [], running: false, waiting: null, preview: "" };
+  const tools = buildDirectMailTools("imap-mail");
+  const readTool = tools.find(tool => tool.name === "imap_mail_read")!;
+  const readAttachments = tools.find(tool => tool.name === "imap_mail_read_attachments")!;
+  const session = new RunSession(LOCAL_USER, chat, { provider: "test", id: "test", name: "Test" }, tools);
+  t.after(() => session.stop());
+
+  transport.mock.mockImplementation(async (params) => {
+    const args = params.args as { uids?: number[] };
+    assert.equal(params.op, "readBatch");
+    assert.deepEqual(args.uids, [10, 11]);
+    return [
+      {
+        uid: 10,
+        ok: true,
+        message: {
+          from: "sender@example.test", to: email, cc: "", subject: "Long report", date: "2026-12-01T10:00:00Z",
+          messageId: "<m10@example.test>", text: "A".repeat(5_000), html: "", uidValidity: "3",
+          attachments: [{ part: "2", filename: "report.pdf", contentType: "application/pdf", size: 128 }],
+        },
+      },
+      {
+        uid: 11,
+        ok: true,
+        message: {
+          from: "other@example.test", to: email, cc: "", subject: "Short note", date: "2026-12-01T11:00:00Z",
+          messageId: "<m11@example.test>", text: "Quick update.", html: "", uidValidity: "3",
+          attachments: [{ part: "2", filename: "note.txt", contentType: "text/plain", size: 16 }],
+        },
+      },
+    ];
+  });
+
+  const batchRes = await session.callTool("batch-1", readTool.name, { uids: [10, 11], uid_validity: "3" }, AbortSignal.timeout(3000));
+  assert.equal(batchRes.isError, false, batchRes.text);
+  assert.match(batchRes.text, /truncated at 4,000 characters in batch read/);
+  assert.match(batchRes.text, /Quick update\./);
+  assert.equal(transport.mock.callCount(), 1);
+  // Attachments discovered on both batched messages are registered with reader.observe inside RunSession.
+  const seenAttachments: string[] = [];
+  transport.mock.mockImplementation(async (params) => {
+    assert.equal(params.op, "attachment");
+    const args = params.args as { uid: number; part: string };
+    seenAttachments.push(`${args.uid}:${args.part}`);
+    return { filename: args.uid === 10 ? "report.pdf" : "note.txt", mime: "text/plain", data: Buffer.from(`File ${args.uid}`).toString("base64") };
+  });
+  const attRes = await session.callTool(
+    "att-1",
+    readAttachments.name,
+    { files: [{ uid: 10, uid_validity: "3", part: "2" }, { uid: 11, uid_validity: "3", part: "2" }] },
+    AbortSignal.timeout(3000),
+  );
+  assert.equal(attRes.isError, false, attRes.text);
+  assert.deepEqual(seenAttachments, ["10:2", "11:2"]);
+  assert.equal(mail.app, "imap-mail");
+  void client;
 });

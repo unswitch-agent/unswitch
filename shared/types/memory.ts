@@ -26,6 +26,8 @@ export interface Memory {
   origin: "stated" | "inferred";
   sourceChatId?: string;
   sourceLabel: string;
+  /** Relative POSIX path of the note when spotted while reading a note. */
+  sourceNotePath?: string;
   createdAt: number;
   updatedAt: number;
   outdated?: boolean;
@@ -60,6 +62,8 @@ export interface MemorySuggestion {
   fromExternalContext?: boolean;
   sourceChatId?: string;
   sourceLabel: string;
+  /** Relative POSIX path of the note when spotted while reading a note. */
+  sourceNotePath?: string;
   createdAt: number;
   expiresAt?: number;
   always?: boolean;
@@ -108,5 +112,9 @@ export interface MemorySearchStatus {
   downloaded: boolean;
   /** How many notes are in the search index, once known. */
   indexed: number | null;
+  /** How many Markdown workspace notes are in the search index, once known. */
+  notesIndexed?: number | null;
+  /** How many saved files/artifacts are in the search index, once known. */
+  filesIndexed?: number | null;
   error?: string;
 }

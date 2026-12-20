@@ -14,6 +14,16 @@ import { checkBlobDirectory, openBlob, writeBlob } from "./sealed-blobs.ts";
 const root = join(DATA_DIR, "chat-files");
 export const CHAT_FILES_TOTAL_BYTES = 1024 ** 3;
 
+let artifactMutationHook: ((artifactId: string) => void) | null = null;
+/** Registers a cache-invalidation callback for newly saved or deleted chat files without circular imports. */
+export function registerArtifactMutationHook(cb: (artifactId: string) => void): void {
+  artifactMutationHook = cb;
+}
+/** Notifies the search index that an artifact was added or removed. */
+export function notifyArtifactMutated(artifactId: string): void {
+  artifactMutationHook?.(artifactId);
+}
+
 function filePath(id: string): string {
   if (!/^art_[a-f0-9]{16}$/.test(id)) throw new Error("Unknown file.");
   checkBlobDirectory(root);
@@ -57,6 +67,7 @@ export function storeChatFile(state: UserState, chatId: string, filename: string
   brokerDirectory(root);
   writeBlob(filePath(artifact.id), `chat-files/${artifact.id}`, data, true);
   state.artifacts.unshift(artifact);
+  artifactMutationHook?.(artifact.id);
   return artifact;
 }
 

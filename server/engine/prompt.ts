@@ -215,14 +215,14 @@ export function buildSystemPrompt(
       ] : []),
       ...(directReady.length ? ["For direct mail, calendar or drive tools use the account parameter. Use a separate call for each selected account."] : []),
       ...(project && allowed("memory") && state.settings.memoryEnabled && !chat.memoryPaused ? [
-        "Use search_chats with no arguments for recent conversations from this project. Then pass a returned chat_id for more detail.",
+        "Use search_chats with no arguments for recent conversations from this project, and search_saved_files for project PDFs/DOCX/XLSX/PPTX files. Then pass a returned chat_id or file_id for more detail.",
       ] : []),
       ...(memoryOn ? ["Use recall for saved preferences and commitments."] : []),
-      ...(scope.notes && allowed("notes") ? ["Use notes_list and notes_read for the selected Notes workspace."] : []),
+      ...(scope.notes && allowed("notes") ? ["Use notes_search (semantic + keyword), notes_list, and notes_read for the selected Notes workspace."] : []),
       "Keep proposed replies private in draft. Never make an external change without an explicit action below. Do not repeat a send or write.",
       ...(allowed("documents") ? ["You may create requested local files with the document tools."] : []),
       "Differentiate explicit commitments from possible follow-ups. Report only useful changes. State any source gaps without claiming an unchecked source is empty.",
-      "Finish by calling today_report once. Cite [source: ...] IDs received in successful tool results from this run. Do not invent IDs. Use items: [] when nothing new is grounded. For goals also send progress, completedSteps and outcome. Keep the final chat reply brief.",
+      "Finish by calling today_report once. Cite [source: ...] IDs received in successful tool results from this run. Do not invent IDs. Use items: [] when nothing new is grounded. For goals also send progress, one-line nextStep, optional cited sourceIds, completedSteps and outcome. Use memorySuggestions sparingly for lasting preferences found inside a read note. Keep the final chat reply brief.",
     ].join("\n"));
     const accounts = connections.flatMap(c => (c.accounts ?? []).map((account, index) => {
       const selected = scope.accounts.find(a => a.app === c.app && a.accountId === account.id);
@@ -286,8 +286,8 @@ export function buildSystemPrompt(
       state.settings.notes?.provider === "notion"
         ? `- The user manages notes and to-do items in Notion. Use Notion API tools when Notion is connected; if Notion is not connected yet, recommend connecting Notion first (${composioOn ? "offer a one-click connection via COMPOSIO_MANAGE_CONNECTIONS or guide them to Connections" : "guide them to Connections"}) rather than jumping to desktop_* Computer Use unless the user asks to operate an open Notion window; built-in local Markdown notes are also available via notes_* if asked.`
         : state.settings.notes?.provider === "obsidian" && state.settings.notes.path
-          ? "- The user manages notes and to-do items in their Obsidian vault. Use notes_list, notes_search, notes_read, and notes_write to read and update Markdown notes and to-do items directly."
-          : "- The user has a built-in Markdown Notes workspace (visible in the Notes menu, saved as hierarchical .md files on disk). Use notes_list, notes_search, notes_read, and notes_write to manage notes and to-do items (e.g., To-Do.md).",
+          ? "- The user manages notes and to-do items in their Obsidian vault. Use notes_list, notes_search (semantic + keyword), notes_read, and notes_write. For lasting preferences spotted in a note, call suggest_memory with source_note instead of remember."
+          : "- The user has a built-in Markdown Notes workspace (hierarchical .md files on disk). Use notes_list, notes_search (semantic + keyword), notes_read, and notes_write (e.g., To-Do.md). For lasting preferences spotted in a note, call suggest_memory with source_note instead of remember.",
       ...(composioOn
         ? [
             "- A 403 or PERMISSION_DENIED can be specific to one file or action. Do not infer that an account is disconnected. After a repair, recheck the intended account with COMPOSIO_MANAGE_CONNECTIONS before retrying. Use its current selector, not a stale one from chat. Never drop the selector or switch accounts to get around a denial.",
@@ -439,7 +439,7 @@ export function buildSystemPrompt(
         "",
         ...(options.localModel
           ? [
-              "- Use `recall` for saved notes not shown above, and `search_chats` for earlier conversations.",
+              "- Use `recall` for saved notes not shown above, `search_chats` for earlier conversations, and `search_saved_files` for PDFs/DOCX/XLSX/PPTX saved in earlier chats.",
               "- If the user asks to remember, forget, or edit memory, call `load_tools` with `groups: [\"memory_map\"]` first.",
               "- Trust what the user says now over outdated notes.",
             ]
@@ -449,7 +449,7 @@ export function buildSystemPrompt(
               "- In any conversation—including when reading emails, files, notes, or web pages—proactively call suggest_memory (sparingly, at most 1-3 per turn) when durable, reusable context comes up: preferences or formatting habits, where key files/folders/documents live (by title and workspace, never raw URLs), the user's job, role, or business, active long-term projects, or family and close collaborators. Always include relevant Knowledge Map entities and relations (use \"User\" for the user). Use scope \"project\" when inside a project for project-specific notes, and \"personal\" for global context.",
               "- Use remember only when the user explicitly asks you to remember something or gives a direct standing rule (\"remember that...\", \"from now on...\"), and include relevant Knowledge Map entities and relations alongside the note. Use recall to look for a note not shown above. Never claim something was saved if you only called suggest_memory.",
               "- Whenever the user asks to view, correct, rename, merge, relink, or remove entities or connections on their Knowledge Map, call inspect_memory_map first if you need current ids or names, then apply the edits with update_memory_map.",
-              "- When the user refers to something from an earlier conversation that is not above (\"the plan we made\", \"like last time\"), use search_chats to find it before asking them to repeat themselves.",
+              "- When the user refers to something from an earlier conversation that is not above (\"the plan we made\", \"like last time\"), use search_chats to find it before asking them to repeat themselves. To find or read PDF, DOCX, XLSX, PPTX, or text files saved in earlier chats in this scope, use search_saved_files (then pass file_id to read).",
               "- If a note looks wrong or out of date given what the user says now, trust what they say now.",
             ]),
       ].join("\n"), "memory",

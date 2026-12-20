@@ -4,6 +4,8 @@ import { DEFAULT_SCHEDULE_TIMEOUT_MINUTES, isDirectApp, type BackgroundGoal, typ
 import { sourceForAccount } from "../connectors/access.ts";
 import { resolveBackgroundModel } from "../engine/background-model.ts";
 import { isRunning, onRunCompleted, sendMessage, stopRun, type RunCompletedInfo } from "../engine/run.ts";
+import { NoteRefused } from "../memory/guard.ts";
+import { addMemorySuggestion } from "../memory/store.ts";
 import { canScheduleConnector } from "../schedules/connectors.ts";
 import { activeRunCount, clearRunTimer, MAX_CONCURRENT_SCHEDULED_RUNS, onSchedulerTick, reserveScheduledSlot } from "../schedules/runner.ts";
 import { emit, flush, isResetting, newId, user, type UserState } from "../store/db.ts";
@@ -41,6 +43,20 @@ function advanceGoal(state: UserState, goal: BackgroundGoal, run: TodayRun, now:
   if (report?.progress) {
     goal.progress = report.progress;
     assignment.evidence = carryEvidence(state, run.chatId, goal.progress, assignment.evidence);
+    if (report.nextStep) {
+      goal.nextStep = report.nextStep.replace(/\s+/g, " ").trim().slice(0, 240);
+      assignment.evidence = carryEvidence(state, run.chatId, goal.nextStep, assignment.evidence);
+    } else {
+      delete goal.nextStep;
+    }
+  } else if (report?.nextStep) {
+    goal.nextStep = report.nextStep.replace(/\s+/g, " ").trim().slice(0, 240);
+    assignment.evidence = carryEvidence(state, run.chatId, goal.nextStep, assignment.evidence);
+  }
+  if (report?.sourceIds?.length) {
+    const byId = new Map(report.sources.filter(s => s.chatId === run.chatId).map(s => [s.id, s]));
+    const resolved = report.sourceIds.flatMap(id => byId.get(id) ?? []).slice(0, 12);
+    if (resolved.length) goal.sources = resolved;
   }
   goal.completedSteps = Math.max(goal.completedSteps, Math.min(goal.steps.length, report?.completedSteps ?? 0));
   goal.updatedAt = now;
@@ -101,6 +117,26 @@ function finish(info: RunCompletedInfo, now = Date.now()) {
       lastSuccessAt: run.startedAt, localRevision: Math.min(run.startedAt, localRevision(state, scope)),
     };
     if (!goal) data.lastCheckAt = now;
+    if (state.settings.memoryEnabled && scope.notes && report.resolvedSuggestions?.length) {
+      for (const sug of report.resolvedSuggestions.slice(0, 3)) {
+        try {
+          addMemorySuggestion(uid, {
+            author: { by: "model", ownWords: "" },
+            text: sug.text,
+            scope: run.projectId ? "project" : "personal",
+            projectId: run.projectId,
+            kind: sug.kind,
+            origin: "inferred",
+            fromExternalContext: true,
+            sourceChatId: run.chatId,
+            sourceLabel: `${t("todayTool.notes")} · ${sug.notePath}`,
+            sourceNotePath: sug.notePath,
+          });
+        } catch (err) {
+          if (!(err instanceof NoteRefused)) throw err;
+        }
+      }
+    }
   }
   if (run.status === "needs-approval") run.error = info.stoppedFor?.title || t("today.blocked");
   else if (run.status === "error") run.error = t("today.failed");
@@ -152,7 +188,7 @@ function existingTodayContext(state: UserState, data: TodayData, scope: TodaySco
     if (source === "today") return true;
     if (source === "notes") return scope.notes;
     if (source === "memory" || source === "recall") return scope.memory;
-    if (source === "search_chats") return scope.projectId !== null;
+    if (source === "search_chats" || source === "search_saved_files") return scope.projectId !== null;
     return allowedAccounts.has(source);
   };
 

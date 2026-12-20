@@ -15,7 +15,7 @@ import { modelToolResult, resolveArchiveToolSource } from "./model-tool-result.t
 import { withBrowserContinuation } from "./browser-continuation.ts";
 import { compactTranscriptIfNeeded, evictMidTurnToolImages, maskOldToolResults } from "./compaction.ts";
 import { recordDesktopModelTiming } from "../desktop/telemetry.ts";
-import { ARCHIVE_THRESHOLD_CHARS, archiveToolOutput } from "./context-archive.ts";
+import { archiveThresholdForContext, archiveToolOutput } from "./context-archive.ts";
 import { turnPrompt } from "./prompt.ts";
 import { classifyFailure, ensureSignedIn, signInRefused } from "./renewal.ts";
 import { rememberRequest } from "./run.ts";
@@ -38,6 +38,8 @@ export interface PiRunnerDeps {
   isOAuth: (providerId: string) => Promise<boolean>;
   /** Test/override hook for delay between transient stream error retries. */
   retryDelayMs?: (attempt: number) => number;
+  /** Test/override hook for maximum model steps in a single turn. */
+  maxGenerateSteps?: number;
 }
 
 export const MAX_TRANSIENT_STREAM_RETRIES = 2;
@@ -367,7 +369,7 @@ export async function runPiTurn(
           case "generate": {
             if (calls.size || completed.size || (generated && transcript.at(-1)?.role === "assistant")) throw protocolError();
             const fullControl = hasDesktopFullControlConsent(chatId);
-            const maxGenerateSteps = fullControl ? FULL_CONTROL_MAX_GENERATE_STEPS : MAX_GENERATE_STEPS;
+            const maxGenerateSteps = fullControl ? FULL_CONTROL_MAX_GENERATE_STEPS : deps.maxGenerateSteps ?? MAX_GENERATE_STEPS;
             if (++generateSteps > maxGenerateSteps) {
               throw new Error("This turn reached the maximum number of model steps.");
             }
@@ -423,11 +425,16 @@ export async function runPiTurn(
                 for await (const event of stream) {
                   cancel.signal.throwIfAborted();
                   if (modelTtftMs === undefined) modelTtftMs = Math.max(0, performance.now() - modelStart);
-                  if (event.type === "text_delta" && event.delta) {
+                  if (event.type === "thinking_start") { session.endText(); session.endThinking(); }
+                  else if (event.type === "thinking_delta" && event.delta) session.thinkingDelta(event.delta);
+                  else if (event.type === "thinking_end") session.endThinking();
+                  else if (event.type === "text_delta" && event.delta) {
                     emittedText = true;
+                    session.endThinking();
                     session.textDelta(event.delta);
                   }
                 }
+                session.endThinking();
                 return stream.result();
               });
               cancel.signal.throwIfAborted();
@@ -441,6 +448,7 @@ export async function runPiTurn(
                 )
               ) {
                 verifyDestinationAndBinding();
+                session.discardActiveThinking();
                 const delayMs = delayForAttempt(attempt);
                 console.warn(
                   `[run] ${providerId}/${model.id} mid-stream error (attempt ${attempt + 1}/${MAX_TRANSIENT_STREAM_RETRIES + 1}), retrying in ${delayMs}ms:`,
@@ -589,7 +597,7 @@ export async function runPiTurn(
               }
             }
             let archivedOutput = false;
-            const archiveThreshold = model.contextWindow <= 40_000 ? 6_000 : ARCHIVE_THRESHOLD_CHARS;
+            const archiveThreshold = archiveThresholdForContext(model.contextWindow);
             if (
               canUseArchive &&
               !result.isError &&
@@ -607,6 +615,23 @@ export async function runPiTurn(
               archivedOutput = true;
               session.recordDerivedToolText(call.name, result.text, archived.preview);
               modelInputResult = { ...result, text: archived.preview };
+            }
+            const fullControlNow = hasDesktopFullControlConsent(chatId);
+            const maxStepsNow = fullControlNow
+              ? FULL_CONTROL_MAX_GENERATE_STEPS
+              : deps.maxGenerateSteps ?? MAX_GENERATE_STEPS;
+            const remainingSteps = maxStepsNow - generateSteps;
+            const warnWindow = fullControlNow ? 10 : Math.min(5, Math.max(1, Math.floor(maxStepsNow / 3)));
+            if (calls.size === 0 && !session.liveDelegation && remainingSteps >= 1 && remainingSteps <= warnWindow) {
+              const notice = remainingSteps === 1
+                ? `[Final step notice: This is your last model step for this turn (${generateSteps}/${maxStepsNow}). Do NOT call any more tools — write your final answer now using what you already have, and briefly note anything left unchecked.]`
+                : `[Step budget notice: ${remainingSteps} model steps remain in this turn (${generateSteps}/${maxStepsNow}). Start wrapping up and answer with the information you already have instead of running exhaustive extra lookups.]`;
+              const baseText = typeof modelInputResult.text === "string" ? modelInputResult.text : "";
+              const withNotice = baseText ? `${baseText}\n\n${notice}` : notice;
+              if (typeof result.text === "string") {
+                session.recordDerivedToolText(call.name, result.text, withNotice);
+              }
+              modelInputResult = { ...modelInputResult, text: withNotice };
             }
             if (canUseArchive && !session.liveDelegation) {
               session.assertHistoryCurrent();

@@ -14,6 +14,7 @@ import {
   renameNoteEntryAsync,
   writeNoteAsync,
 } from "../notes/store.ts";
+import { checkNotesChangesAndReindex, clearNotesSearchCache, scheduleNotesIndexSync } from "../notes/search.ts";
 import { oneOf, parseJsonObject, plainError } from "./validation.ts";
 
 const uid = LOCAL_USER;
@@ -23,6 +24,11 @@ export const notesRoutes = new Hono();
 
 notesRoutes.get("/notes", async (c) => {
   const workspace = await getNotesWorkspaceAsync(uid);
+  if (!workspace.vaultIssue) {
+    void checkNotesChangesAndReindex(uid, {
+      prelistedTree: { provider: workspace.provider, root: workspace.rootPath, tree: workspace.tree },
+    });
+  }
   return c.json({ config: currentNotesConfig(uid), workspace });
 });
 
@@ -43,6 +49,7 @@ notesRoutes.put("/notes/file", async (c) => {
   try {
     const doc = await writeNoteAsync(uid, rel, content);
     emit(uid, { type: "notes.changed", path: doc.path });
+    scheduleNotesIndexSync(uid);
     return c.json({ note: doc, workspace: await getNotesWorkspaceAsync(uid) });
   } catch (err) {
     return c.json({ error: plainError(err) }, 400);
@@ -70,6 +77,7 @@ notesRoutes.post("/notes/rename", async (c) => {
   try {
     const path = await renameNoteEntryAsync(uid, from, to);
     emit(uid, { type: "notes.changed", path });
+    scheduleNotesIndexSync(uid);
     return c.json({ path, workspace: await getNotesWorkspaceAsync(uid) });
   } catch (err) {
     return c.json({ error: plainError(err) }, 400);
@@ -81,6 +89,7 @@ notesRoutes.delete("/notes/entry", async (c) => {
   try {
     await deleteNoteEntryAsync(uid, rel);
     emit(uid, { type: "notes.changed" });
+    scheduleNotesIndexSync(uid);
     return c.json({ ok: true, workspace: await getNotesWorkspaceAsync(uid) });
   } catch (err) {
     return c.json({ error: plainError(err) }, 400);
@@ -95,6 +104,8 @@ notesRoutes.put("/notes/config", async (c) => {
   const path = typeof body.path === "string" ? body.path : undefined;
   try {
     const { config, workspace } = await configureNotesPreferenceAsync(uid, { provider, path });
+    clearNotesSearchCache(uid);
+    scheduleNotesIndexSync(uid);
     const state = user(uid);
     return c.json({
       config,

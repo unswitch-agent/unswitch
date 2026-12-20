@@ -39,6 +39,7 @@ import { extractUrlsFromText } from "../security/prompt-urls.ts";
 import { unwrapUntrustedForDisplay } from "../security/untrusted-text.ts";
 import { isScheduledRun, scheduledAccessSignal, scheduledAccessBinding, canScheduleTool, canScheduleConnector } from "../schedules/connectors.ts";
 import { todayAccessBinding, todayCall, todayConnector } from "../today/access.ts";
+import { validNotePath } from "../../shared/today-source.ts";
 import { beginTodayAction, liveTodayScope, settleTodayAction } from "../today/store.ts";
 import { recordTodaySource } from "../today/sources.ts";
 import type { ScheduleApproval } from "../../shared/types/schedules.ts";
@@ -66,6 +67,7 @@ import type {
   Part,
   SourceId,
   TextPart,
+  ThinkingPart,
 } from "../../shared/types.ts";
 import { extensionEnrollment, getPlugin, hasActiveExtension, lookupDisclosureGranted, notifyPluginsToolStart, notifyPluginsUserPromptWaiting } from "../core/plugins.ts";
 import type { ApprovalRequest, ConnectorTransfer, DesktopCommitApprovalInput, ReadDisclosureRequest, InspectedResponse, Review, ToolContext, ToolImageBlock, ToolOutcome, ToolSpec } from "../core/tools.ts";
@@ -92,6 +94,7 @@ function formatPrivateSources(sources: ReadonlySet<string>, locale: string): str
     read_chat_file: "disclosure.source.attachment",
     search_tool_output: "disclosure.source.search_tool_output",
     search_chats: "disclosure.source.search_chats",
+    search_saved_files: "disclosure.source.search_saved_files",
     composio: "disclosure.source.composio",
     connector_catalog: "disclosure.source.composio",
     "older-chat": "disclosure.source.older-chat",
@@ -130,7 +133,7 @@ export interface ToolResultInfo {
   text: string;
   images?: ToolImageBlock[];
   didReadPrivate?: boolean;
-  details?: { summary?: string; artifactId?: string; memoryId?: string; suggestionId?: string; links?: ToolOutcome["links"] };
+  details?: { summary?: string; artifactId?: string; memoryId?: string; suggestionId?: string; notePaths?: string[]; links?: ToolOutcome["links"] };
   durationMs?: number;
 }
 
@@ -145,6 +148,9 @@ const MAX_PRIVATE_IDENTIFIERS = 4096;
 const MAX_CARDS_PER_TURN = 25;
 /** Cap persisted activity parts per message so nested guest/tool loops cannot bloat state.json. */
 const MAX_ACTIVITY_PARTS_PER_MESSAGE = 128;
+/** Cap persisted thinking parts and characters per block so long reasoning runs cannot bloat state.json. */
+const MAX_THINKING_PARTS_PER_MESSAGE = 40;
+const MAX_THINKING_CHARS = 12_000;
 
 /** Neutralizes whitespace-delimited `@` mentions the same way Claude Code prompt replay does. */
 export function claudeCliText(text: string): string {
@@ -275,6 +281,7 @@ export class RunSession {
   queuedSteers = 0;
   /** Where the private data this chat has read came from. Kept on the chat, so it outlives the turn. */
   readonly privateSources: Set<string>;
+  private readonly readNotePaths = new Set<string>();
   private readonly modelMetadataSources: Set<string>;
   /** True once this chat has taken in outside content. Kept on the chat too, so a later turn cannot distil it into memory unreviewed. */
   externalUntrustedRead: boolean;
@@ -313,6 +320,8 @@ export class RunSession {
   private waiters = new Map<string, Waiter>();
   private activities = new Map<string, { message: ChatMessage; part: ActivityPart; persisted: boolean }>();
   private textPart: TextPart | null = null;
+  private thinkingPart: ThinkingPart | null = null;
+  private thinkingStartedAt = 0;
   private stopHandlers: (() => void)[] = [];
   private readonly projectCurrent: () => boolean;
   private boundModelSelection: string;
@@ -390,6 +399,7 @@ export class RunSession {
         if (message.text) this.recordTokens(message.text);
         for (const part of message.parts ?? []) {
           if (part.type === "text") this.recordTokens(part.text);
+          if (part.type === "thinking") this.recordTokens(part.text);
           if (part.type === "activity" && part.trace?.result) this.recordTokens(part.trace.result);
         }
       }
@@ -451,6 +461,7 @@ export class RunSession {
       privateDataRead: { enumerable: true, get: () => this.privateDataRead },
       externalUntrustedRead: { enumerable: true, get: () => this.externalUntrustedRead },
       privateSources: { enumerable: true, get: () => this.privateSources },
+      readNotePaths: { enumerable: true, get: () => this.readNotePaths },
       userRequestText: { enumerable: true, get: () => this.userText },
       userPromptUrls: { enumerable: true, get: () => this.userUrls },
       scheduled: { enumerable: true, get: () => this.scheduled },
@@ -942,6 +953,7 @@ export class RunSession {
     this.list.push(this.current);
     emit(this.userId, { type: "message.upsert", chatId: this.chatId, message: this.current });
     this.textPart = null;
+    this.thinkingPart = null;
   }
 
   private addPart(message: ChatMessage, part: Part): void {
@@ -970,6 +982,7 @@ export class RunSession {
 
   textDelta(delta: string): void {
     if (!delta || this.stopped || !this.isLive()) return;
+    this.endThinking();
     if (!this.textPart) {
       this.textPart = { type: "text", id: newId("part"), text: "" };
       (this.current.parts ??= []).push(this.textPart);
@@ -983,6 +996,50 @@ export class RunSession {
   /** The next text starts a new block (after a tool step, or a new model message). */
   endText(): void {
     this.textPart = null;
+  }
+
+  /** Streams model reasoning into a dedicated ThinkingPart (never persisted for Live delegation). */
+  thinkingDelta(delta: string): void {
+    if (!delta || this.stopped || !this.isLive() || this.liveDelegation) return;
+    if (!this.thinkingPart) {
+      if (!delta.trim()) return;
+      const existing = (this.current.parts ?? []).filter((p) => p.type === "thinking").length;
+      if (existing >= MAX_THINKING_PARTS_PER_MESSAGE) return;
+      this.thinkingPart = { type: "thinking", id: newId("part"), text: "", createdAt: Date.now(), status: "streaming" };
+      this.thinkingStartedAt = performance.now();
+      (this.current.parts ??= []).push(this.thinkingPart);
+      emit(this.userId, { type: "part.upsert", chatId: this.chatId, messageId: this.current.id, part: { ...this.thinkingPart } });
+    }
+    const remaining = MAX_THINKING_CHARS - this.thinkingPart.text.length;
+    if (remaining <= 0) return;
+    const chunk = delta.length > remaining ? delta.slice(0, remaining) : delta;
+    this.thinkingPart.text += chunk;
+    emit(this.userId, { type: "part.delta", chatId: this.chatId, messageId: this.current.id, partId: this.thinkingPart.id, delta: chunk });
+    save();
+  }
+
+  /** Finalizes the active thinking block with its elapsed duration. */
+  endThinking(): void {
+    const part = this.thinkingPart;
+    if (!part) return;
+    this.thinkingPart = null;
+    part.status = "done";
+    part.durationMs = Math.max(0, Math.round(performance.now() - this.thinkingStartedAt));
+    if (this.isLive()) this.updatePart(this.current, part);
+  }
+
+  /** Discards an in-flight thinking block before retrying a transient stream failure. */
+  discardActiveThinking(): void {
+    const part = this.thinkingPart;
+    if (!part) return;
+    this.thinkingPart = null;
+    if (this.current.parts) {
+      this.current.parts = this.current.parts.filter((p) => p.id !== part.id);
+    }
+    if (this.isLive()) {
+      emit(this.userId, { type: "message.upsert", chatId: this.chatId, message: this.current });
+      save();
+    }
   }
 
   /** Flags the current assistant reply as having hit the model's output token limit. */
@@ -1029,6 +1086,7 @@ export class RunSession {
   // ---------- Tool steps ----------
 
   toolStarted(callId: string, toolName: string, args: unknown, labelOverride?: string): void {
+    this.endThinking();
     this.endText();
     const spec = this.adapterCalls.get(callId) ?? this.specs.get(toolName);
     let label = labelOverride ?? spec?.label ?? toolName;
@@ -1041,9 +1099,10 @@ export class RunSession {
     }
     // Tool labels, traces and summaries can repeat private fields before a review
     // (for example a recipient or the result awaiting model disclosure).
+    const startedAt = Date.now();
     const part: ActivityPart = this.liveDelegation
-      ? { type: "activity", id: newId("part"), tool: "live_delegation", label: runtimeMessage(this.state.settings.locale, "label.tool"), status: "running" }
-      : { type: "activity", id: newId("part"), tool: toolName, app: spec?.app, label, status: "running", trace: { args: summarizeTraceArgs(args) } };
+      ? { type: "activity", id: newId("part"), tool: "live_delegation", label: runtimeMessage(this.state.settings.locale, "label.tool"), status: "running", startedAt }
+      : { type: "activity", id: newId("part"), tool: toolName, app: spec?.app, label, status: "running", startedAt, trace: { args: summarizeTraceArgs(args) } };
     const existingActivities = (this.current.parts ?? []).filter((p) => p.type === "activity").length;
     const persisted = existingActivities < MAX_ACTIVITY_PARTS_PER_MESSAGE;
     this.activities.set(callId, { message: this.current, part, persisted });
@@ -2474,6 +2533,7 @@ export class RunSession {
     const { message, part } = entry;
     const spec = this.adapterCalls.get(callId) ?? this.specs.get(toolName);
     if (!this.liveDelegation) part.trace = { args: part.trace?.args, result: result.text.slice(0, 4000), durationMs: result.durationMs };
+    part.completedAt = Date.now();
     if (result.isError) {
       if (part.status !== "blocked") {
         part.status = "error";
@@ -2482,6 +2542,7 @@ export class RunSession {
     } else {
       part.status = "done";
       if (!this.liveDelegation) part.summary = result.details?.summary;
+      if (result.details?.notePaths?.length) part.notePaths = result.details.notePaths;
       if (spec?.app) {
         const conn = this.connection(spec.app);
         if (conn) conn.lastUsedAt = Date.now();
@@ -2762,6 +2823,12 @@ export class RunSession {
           if (operation === "action") settleTodayAction(this.state, this.chat, out?.confirmedAction === true && !out.isError);
         }
         if (!this.isLive() || this.stopped || !this.todayCurrent()) throw new Error("The conversation changed during this action.");
+        if (spec.app === "notes" && !out.isError) {
+          for (const p of out.notePaths ?? []) if (validNotePath(p)) this.readNotePaths.add(p);
+          if (out.noteCitations) {
+            for (const c of out.noteCitations.values()) if (validNotePath(c.path)) this.readNotePaths.add(c.path);
+          }
+        }
         if (operation === "read" && !out.isError) {
           const source = recordTodaySource(this, spec, args, out);
           if (source) out = { ...out, text: source + "\n" + out.text };
@@ -2858,7 +2925,14 @@ export class RunSession {
         httpResponse: out.httpResponse,
         images: out.images,
         ...(didReadPrivate ? { didReadPrivate: true } : {}),
-        details: { summary: out.summary, artifactId: out.artifactId, memoryId: out.memoryId, suggestionId: out.suggestionId, links: out.links },
+        details: {
+          summary: out.summary,
+          artifactId: out.artifactId,
+          memoryId: out.memoryId,
+          suggestionId: out.suggestionId,
+          ...(out.notePaths?.length ? { notePaths: out.notePaths.filter(validNotePath).slice(0, 12) } : {}),
+          links: out.links,
+        },
         durationMs: performance.now() - started,
       };
     } catch (err) {
@@ -3029,9 +3103,11 @@ export class RunSession {
     const { current } = this;
     current.status = status;
     if (error) current.error = error;
+    this.thinkingPart = null;
     for (const message of this.list) {
       if (message.role !== "assistant") continue;
       for (const part of message.parts ?? []) {
+        if (part.type === "thinking" && part.status === "streaming") part.status = "done";
         if (part.type === "activity" && (part.status === "running" || part.status === "waiting")) part.status = "blocked";
         if ((part.type === "approval" || part.type === "connect" || part.type === "live-review") && part.status === "pending") {
           part.status = "expired";
@@ -3056,7 +3132,7 @@ export class RunSession {
 
   /** Shows a non-blocking memory suggestion under the answer it came from. */
   noteSuggested(
-    suggestion: { id: string; text: string; scope: "personal" | "project"; projectId?: string; kind: MemoryPart["kind"]; always?: boolean; fromExternalContext?: boolean },
+    suggestion: { id: string; text: string; scope: "personal" | "project"; projectId?: string; kind: MemoryPart["kind"]; always?: boolean; fromExternalContext?: boolean; sourceNotePath?: string },
     targetMessage: ChatMessage = this.current,
   ): void {
     this.addPart(targetMessage, {
@@ -3070,6 +3146,7 @@ export class RunSession {
       kind: suggestion.kind,
       always: suggestion.always,
       fromExternalContext: suggestion.fromExternalContext,
+      ...(suggestion.sourceNotePath ? { sourceNotePath: suggestion.sourceNotePath } : {}),
       status: "suggested",
     });
   }

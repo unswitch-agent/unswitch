@@ -3,13 +3,17 @@ import { fileSize } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { useReviewParts } from "@/lib/live-reviews";
 import { useApp } from "@/lib/store";
-import type { ActivityPart, ChatMessage, Part } from "@shared/types";
+import type { ChatMessage } from "@shared/types";
+import { validNotePath } from "@shared/today-source";
 import { ThinkingPill } from "@unswitch/cards/chrome";
 import { Check, Copy, Mic, Paperclip } from "lucide-react";
 import { memo, useState } from "react";
+import { NoteChip } from "@/features/notes/NoteChip";
 import { LiveDesktopHistory } from "../voice/LiveDesktopHistory";
+import { mainChatText, partitionMessageParts } from "./activityModel";
+import { CompletedActivityPill, WorkingTrigger } from "./AgentActivityTrigger";
 import { DeferredMarkdown } from "./DeferredMarkdown";
-import { ActivityRow, ApprovalCard, ArtifactCard, ConnectCard, ErrorNote, LinkCard, MemoryChip, ScheduleApprovalNote } from "./Parts";
+import { ApprovalCard, ArtifactCard, ConnectCard, ErrorNote, LinkCard, MemoryChip, ScheduleApprovalNote } from "./Parts";
 
 function UserMessage({ message }: { message: ChatMessage }) {
   const t = useT();
@@ -38,21 +42,6 @@ function UserMessage({ message }: { message: ChatMessage }) {
       )}
     </div>
   );
-}
-
-/** Consecutive progress steps are shown together as one quiet block. */
-function groupParts(parts: Part[]): (Part | ActivityPart[])[] {
-  const out: (Part | ActivityPart[])[] = [];
-  for (const part of parts) {
-    const last = out[out.length - 1];
-    if (part.type === "activity") {
-      if (Array.isArray(last)) last.push(part);
-      else out.push([part]);
-    } else {
-      out.push(part);
-    }
-  }
-  return out;
 }
 
 function CopyButton({ text }: { text: string }) {
@@ -86,21 +75,26 @@ function formatCompactTokens(tokens: number): string {
   return String(tokens);
 }
 
-export function AssistantMessage({ message }: { message: ChatMessage }) {
+export function AssistantMessage({ message, inVoice = false }: { message: ChatMessage; inVoice?: boolean }) {
   const t = useT();
   const showTechnicalDetails = useApp((s) => s.settings.showTechnicalDetails);
   const parts = useReviewParts(message) ?? [];
   if (message.liveDesktop) return <LiveDesktopHistory message={message} />;
   const streaming = message.status === "streaming";
-  const groups = groupParts(parts);
-  const last = parts[parts.length - 1];
-  const text = parts
-    .filter((p) => p.type === "text")
-    .map((p) => (p.type === "text" ? p.text : ""))
-    .join("\n\n");
-  const waitingOnPerson = parts.some((p) => (p.type === "approval" || p.type === "connect" || p.type === "live-review") && p.status === "pending");
-  const stepInProgress = last?.type === "activity" && (last.status === "running" || last.status === "waiting");
-  const showThinking = streaming && !waitingOnPerson && !stepInProgress && last?.type !== "text";
+  const partition = partitionMessageParts({ ...message, parts });
+  const chatParts = partition.chatParts;
+  const lastChatPart = chatParts[chatParts.length - 1];
+  const text = mainChatText(chatParts);
+  const waitingOnPerson = chatParts.some((p) => (p.type === "approval" || p.type === "connect" || p.type === "live-review") && p.status === "pending");
+  const showWorking = streaming && !waitingOnPerson && (partition.activeStep !== null || lastChatPart?.type !== "text");
+  const showCompletedFooter = !streaming && (text.trim().length > 0 || (!inVoice && partition.hasActivity));
+  const referencedNotes = [...new Set(
+    parts.flatMap((p) =>
+      p.type === "activity" && p.status === "done" && (p.tool === "notes_read" || p.tool === "notes_write")
+        ? (p.notePaths ?? []).filter(validNotePath)
+        : [],
+    ),
+  )];
 
   return (
     <div className="min-w-0">
@@ -112,53 +106,48 @@ export function AssistantMessage({ message }: { message: ChatMessage }) {
           <p className="mt-1 whitespace-pre-wrap text-sm text-ink-2 [overflow-wrap:anywhere]">{message.liveDelegation.task}</p>
         </div>
       )}
-      {groups.map((group, i) => {
-        if (Array.isArray(group)) {
-          return (
-            <div key={group[0].id} className="my-1.5">
-              {group.map((p) => (
-                <ActivityRow key={p.id} part={p} />
-              ))}
-            </div>
-          );
-        }
-        switch (group.type) {
+      {chatParts.map((part, i) => {
+        switch (part.type) {
           case "text": {
-            const activeStream = streaming && i === groups.length - 1;
-            return group.text.trim() ? (
+            const activeStream = streaming && i === chatParts.length - 1;
+            return part.text.trim() ? (
               <DeferredMarkdown
-                key={group.id}
-                text={group.text}
+                key={part.id}
+                text={part.text}
                 streaming={activeStream}
                 className={cn("prose-chat my-1.5", activeStream && "streaming")}
               />
             ) : null;
           }
           case "live-review":
-            return <p key={group.id} className="my-2 text-sm text-ink-2 [overflow-wrap:anywhere]">
-              {group.status === "pending" ? t("voice.liveDesktop.reviewOnHost")
-                : group.status === "connected" ? t("connections.connected")
-                : group.status === "dismissed" ? t("parts.approval.denied") : t(`parts.approval.${group.status}`)}
+            return <p key={part.id} className="my-2 text-sm text-ink-2 [overflow-wrap:anywhere]">
+              {part.status === "pending" ? t("voice.liveDesktop.reviewOnHost")
+                : part.status === "connected" ? t("connections.connected")
+                : part.status === "dismissed" ? t("parts.approval.denied") : t(`parts.approval.${part.status}`)}
             </p>;
           case "approval":
-            return <ApprovalCard key={group.id} part={group} chatId={message.chatId} />;
+            return <ApprovalCard key={part.id} part={part} chatId={message.chatId} />;
           case "connect":
-            return <ConnectCard key={group.id} part={group} chatId={message.chatId} />;
+            return <ConnectCard key={part.id} part={part} chatId={message.chatId} />;
           case "artifact":
-            return <ArtifactCard key={group.id} part={group} />;
+            return <ArtifactCard key={part.id} part={part} />;
           case "memory":
-            return <MemoryChip key={group.id} part={group} />;
+            return <MemoryChip key={part.id} part={part} />;
           case "link":
-            return <LinkCard key={group.id} part={group} />;
+            return <LinkCard key={part.id} part={part} />;
           default:
             return null;
         }
       })}
 
-      {showThinking && (
-        <div className="uc-root my-2">
-          <ThinkingPill label={t("nav.working")} />
-        </div>
+      {showWorking && (
+        inVoice ? (
+          <div className="uc-root my-2">
+            <ThinkingPill label={t("nav.working")} />
+          </div>
+        ) : (
+          <WorkingTrigger chatId={message.chatId} messageId={message.id} partition={partition} />
+        )
       )}
 
       {message.status === "error" && <ErrorNote message={message} />}
@@ -166,13 +155,26 @@ export function AssistantMessage({ message }: { message: ChatMessage }) {
       {message.status === "stopped" && !message.stoppedFor && <p className="py-1 text-[0.8125rem] text-ink-3">{t("chat.stoppedNote")}</p>}
       {!streaming && message.status === "done" && message.truncated && <p className="py-1 text-[0.8125rem] text-ink-3">{t("chat.truncatedNote")}</p>}
 
-      {!streaming && text.trim() && (
-        <div className="mt-1 -ml-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-3">
-          <div className="flex items-center gap-1">
-            <CopyButton text={text} />
-            {message.model && <span>{message.model.name}</span>}
-          </div>
-          {showTechnicalDetails && message.usage && message.usage.totalTokens > 0 && (
+      {!inVoice && !streaming && referencedNotes.length > 0 && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          {referencedNotes.map((notePath) => (
+            <NoteChip key={notePath} path={notePath} />
+          ))}
+        </div>
+      )}
+
+      {showCompletedFooter && (
+        <div className={cn("mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-3", text.trim() && "-ml-2")}>
+          {text.trim() && (
+            <div className="flex items-center gap-1">
+              <CopyButton text={text} />
+              {message.model && <span>{message.model.name}</span>}
+            </div>
+          )}
+          {!inVoice && partition.hasActivity && (
+            <CompletedActivityPill chatId={message.chatId} messageId={message.id} partition={partition} />
+          )}
+          {showTechnicalDetails && text.trim() && message.usage && message.usage.totalTokens > 0 && (
             <span className="tabular-nums text-[0.6875rem] text-ink-3">
               {(() => {
                 const denom = message.usage.input + message.usage.cacheRead + message.usage.cacheWrite;

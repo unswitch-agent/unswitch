@@ -2,7 +2,7 @@ import { z } from "zod";
 import { normalizeRecipientEmail } from "../../shared/mail-address.ts";
 import { isRecord } from "../../shared/record.ts";
 import { availableTodayAccount, hasTodaySource, resolveTodayAccount, sameTodayAccount } from "../../shared/today-selection.ts";
-import { gmailSubject, validGmailId, validRfc822MessageId } from "../../shared/today-source.ts";
+import { gmailSubject, validGmailId, validNotePath, validRfc822MessageId } from "../../shared/today-source.ts";
 import { APP_IDS, type TodayAccount, type TodayGoalInput, type TodayScope, type TodaySettings } from "../../shared/types.ts";
 import { knownModel } from "../core/providers.ts";
 import type { UserState } from "../store/db.ts";
@@ -103,20 +103,24 @@ const storedRun = z.object({
   status: z.enum(["running", "done", "error", "needs-approval", "stopped"]),
   error: z.string().optional(), cost: z.number().optional(), tokens: z.number().optional(),
 });
+const storedSource = z.object({
+  id: identifier, chatId: identifier, label: z.string(),
+  gmail: z.strictObject({
+    messageId: z.string().refine(validGmailId), accountId: identifier,
+    rfc822MessageId: z.string().refine(validRfc822MessageId).optional(),
+    subject: z.string().refine(s => gmailSubject(s) === s).optional(),
+  }).optional(),
+  note: z.strictObject({
+    path: z.string().refine(validNotePath),
+  }).optional(),
+});
 const storedItem = z.object({
   id: identifier, chatId: identifier, projectId: identifier.nullable(), goalId: identifier.optional(),
   kind: z.enum(["brief", "decision", "meeting", "follow-up", "completed", "attention"]),
   title: z.string(), detail: z.string(), draft: z.string().optional(), read: z.boolean(),
   status: z.enum(["open", "done", "dismissed"]), createdAt: timestamp, updatedAt: timestamp,
   snoozedUntil: timestamp.optional(), dueAt: timestamp.optional(), remindedAt: timestamp.optional(),
-  sources: z.array(z.object({
-    id: identifier, chatId: identifier, label: z.string(),
-    gmail: z.strictObject({
-      messageId: z.string().refine(validGmailId), accountId: identifier,
-      rfc822MessageId: z.string().refine(validRfc822MessageId).optional(),
-      subject: z.string().refine(s => gmailSubject(s) === s).optional(),
-    }).optional(),
-  })),
+  sources: z.array(storedSource),
 });
 
 export function recoverTodayHistory(data: NonNullable<UserState["today"]>) {
@@ -136,6 +140,8 @@ const storedGoal = goalSchema.extend({
   status: z.enum(["queued", "working", "waiting", "needs-input", "review", "completed", "paused", "cancelled", "failed", "overdue"]),
   createdAt: timestamp, updatedAt: timestamp, nextRunAt: timestamp.optional(), lastChatId: identifier.optional(),
   progress: z.string().max(2000), completedSteps: z.number().int().nonnegative(),
+  nextStep: z.string().max(240).optional(),
+  sources: z.array(storedSource).max(12).optional(),
   actionStatus: z.enum(["pending", "confirmed", "uncertain"]).optional(),
 });
 const storedAssignment = z.strictObject({

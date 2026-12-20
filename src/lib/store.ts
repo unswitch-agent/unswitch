@@ -44,9 +44,9 @@ import { ConversationCache } from "./conversationCache";
 import { connectEvents, disconnectEvents, getChatEventSeq } from "./events";
 import { bindLocaleSource, t } from "./i18n";
 import { forgetLocal, readDrafts, readFlag, startedOver, STORAGE_KEYS } from "./storage";
-import { createFreshSensitiveState } from "./storeDefaults";
+import { type ActivityFocus, createFreshSensitiveState } from "./storeDefaults";
 
-export { createFreshSensitiveState };
+export { createFreshSensitiveState, type ActivityFocus };
 
 export interface Toast {
   id: number;
@@ -93,6 +93,9 @@ interface State {
   navCollapsed: boolean;
   paletteOpen: boolean;
   artifactId: string | null;
+  noteDrawerPath: string | null;
+  activityPanelOpen: boolean;
+  activityFocus: ActivityFocus | null;
   connectApp: AppId | null;
   connectAddAnother: boolean;
   setupOtherApp: { id: string; name?: string; connected?: boolean } | null;
@@ -110,6 +113,11 @@ interface State {
   clearSensitiveState: (opts?: { keepPairingError?: boolean }) => void;
   applyBootstrap: (b: Bootstrap) => void;
   set: (patch: Partial<State>) => void;
+  openNoteDrawer: (path: string) => void;
+  closeNoteDrawer: () => void;
+  openActivityPanel: (focus?: ActivityFocus) => void;
+  closeActivityPanel: () => void;
+  toggleActivityPanel: () => void;
   toast: (text: string, tone?: Toast["tone"]) => void;
   dismissToast: (id: number) => void;
   setDraft: (key: string, text: string, memoryOnly?: boolean) => void;
@@ -355,7 +363,12 @@ export const useApp = create<State>((set, get) => {
       }
     },
 
-    set: (patch) => set(patch),
+    set: (patch) => set(patch.artifactId ? { ...patch, noteDrawerPath: null } : patch),
+    openNoteDrawer: (path) => set({ noteDrawerPath: path, artifactId: null, activityPanelOpen: false }),
+    closeNoteDrawer: () => set({ noteDrawerPath: null }),
+    openActivityPanel: (focus) => set({ activityPanelOpen: true, artifactId: null, noteDrawerPath: null, ...(focus ? { activityFocus: focus } : {}) }),
+    closeActivityPanel: () => set({ activityPanelOpen: false }),
+    toggleActivityPanel: () => set((s) => (s.activityPanelOpen && !s.artifactId && !s.noteDrawerPath ? { activityPanelOpen: false } : { activityPanelOpen: true, artifactId: null, noteDrawerPath: null })),
 
     toast: (text, tone = "neutral") => {
       const id = ++toastSeq;

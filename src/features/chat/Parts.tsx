@@ -1,19 +1,19 @@
+import { SaveMemoryChip } from "@/features/memory/SaveMemoryChip";
 import { accessLabel } from "@/features/connections/shared";
 import { isBrowserModelSwitch } from "@/features/voice/voiceApproval";
 import { sendApproval } from "@/lib/disclosureDecision";
 import { acceptDecisionClick } from "@/lib/decisionGuard";
 import { ErrorBoundary } from "@/design/ErrorBoundary";
 import { AppIcon, ArtifactIcon } from "@/design/icons";
-import { Button, buttonClass, cn, Segmented, Spinner, StatusPill } from "@/design/ui";
+import { Button, buttonClass, cn, Segmented, StatusPill } from "@/design/ui";
 import { rememberApproval, type RememberChoice } from "@/lib/webApproval";
 import { api } from "@/lib/api";
-import { type MessageKey, useT } from "@/lib/i18n";
+import { useT } from "@/lib/i18n";
 import { hasArtifactRenderer, PluginArtifactInline } from "@/lib/pluginUi";
 import { safeExternalUrl } from "@/lib/safeUrl";
 import { attempt, useApp } from "@/lib/store";
-import type { ActivityPart, ApprovalPart, ArtifactPart, ChatMessage, ConnectPart, LinkPart, MemoryPart } from "@shared/types";
-import { ToolCallRow } from "@unswitch/cards/chrome";
-import { BarChart3, Brain, Check, CircleAlert, CircleSlash, FileText, Globe, Hourglass, Play, Undo2, X } from "lucide-react";
+import type { ApprovalPart, ArtifactPart, ChatMessage, ConnectPart, LinkPart, MemoryPart } from "@shared/types";
+import { Brain, Check, CircleAlert, CircleSlash, Play, Undo2, X } from "lucide-react";
 import { useState } from "react";
 import { Link, useInRouterContext } from "react-router";
 import { resolveApprovalPresentation } from "./approvalPresentation";
@@ -22,64 +22,6 @@ import { ApprovalConsent } from "./ApprovalConsent";
 import { ApprovalPermissionChoice } from "./ApprovalPermissionChoice";
 import { ScheduleApprovalDetails } from "./ScheduleApprovalDetails";
 import { useAudioUrl } from "./useAudioUrl";
-
-// ---------- Progress steps ----------
-
-function StepIcon({ part }: { part: ActivityPart }) {
-  if (part.app) return <AppIcon app={part.app} size="xs" />;
-  const isWeb = part.tool === "web_search" || part.tool === "web_fetch" || part.tool === "WebSearch" || part.tool === "WebFetch";
-  const Icon = isWeb ? Globe : part.tool === "show_visual" ? BarChart3 : part.tool.startsWith("create_") ? FileText : Brain;
-  return (
-    <span className="grid size-6 shrink-0 place-items-center rounded-md bg-sunken text-ink-2" aria-hidden>
-      <Icon className="size-3.5" />
-    </span>
-  );
-}
-
-function StepStatus({ status }: { status: ActivityPart["status"] }) {
-  if (status === "running") return <Spinner className="size-3.5 text-accent" />;
-  if (status === "waiting") return <Hourglass className="size-3.5 text-warn" aria-hidden />;
-  if (status === "done") return <Check className="size-3.5 text-ok" strokeWidth={2.5} aria-hidden />;
-  if (status === "error") return <CircleAlert className="size-3.5 text-bad" aria-hidden />;
-  return <CircleSlash className="size-3.5 text-ink-3" aria-hidden />;
-}
-
-const STATUS_KEY: Record<ActivityPart["status"], MessageKey> = {
-  running: "parts.status.running",
-  waiting: "parts.status.waiting",
-  done: "parts.status.done",
-  error: "parts.status.error",
-  blocked: "parts.status.blocked",
-};
-
-export function ActivityRow({ part }: { part: ActivityPart }) {
-  const t = useT();
-  const alwaysOpen = useApp((s) => s.settings.showTechnicalDetails);
-  const detail = part.status === "waiting" ? t("nav.waitingForYou") : part.summary;
-  const toolLabel = `${t("parts.technicalDetails")} · ${part.tool}`;
-
-  return (
-    <div className="uc-root">
-      <ToolCallRow
-        label={part.label}
-        toolName={toolLabel}
-        summary={detail}
-        status={part.status}
-        durationMs={part.trace?.durationMs}
-        args={part.trace?.args}
-        result={part.trace?.result}
-        forceExpanded={alwaysOpen}
-        icon={
-          <span className="inline-flex items-center gap-1.5">
-            <StepIcon part={part} />
-            <StepStatus status={part.status} />
-            <span className="sr-only">, {t(STATUS_KEY[part.status])}</span>
-          </span>
-        }
-      />
-    </div>
-  );
-}
 
 // ---------- Review before acting ----------
 
@@ -406,6 +348,23 @@ export function MemoryChip({ part }: { part: MemoryPart }) {
     const activeScope = contextProject ? scope : "personal";
     const external = liveSuggestion?.fromExternalContext ?? part.fromExternalContext;
     const suggestionId = part.suggestionId;
+    const sourceNotePath = liveSuggestion?.sourceNotePath ?? part.sourceNotePath;
+
+    if (sourceNotePath) {
+      return (
+        <div className="my-1.5">
+          <SaveMemoryChip
+            suggestion={{
+              id: suggestionId,
+              text,
+              scope: activeScope,
+              projectId: contextProject?.id,
+              sourceNotePath,
+            }}
+          />
+        </div>
+      );
+    }
 
     const saveSuggestion = async () => {
       setBusy(true);

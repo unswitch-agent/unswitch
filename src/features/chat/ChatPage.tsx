@@ -1,5 +1,6 @@
 import { ChatMenu } from "@/app/ChatMenu";
 import { NavToggle } from "@/app/Shell";
+import { lazyImport } from "@/design/ErrorBoundary";
 import { Button, cn, Dot, EmptyState, IconButton, Spinner, Tip } from "@/design/ui";
 import { MoveChatToProjectModal } from "@/features/projects/MoveChatModals";
 import { ChatToScheduleModal } from "@/features/schedules/ScheduleTaskModal";
@@ -8,13 +9,15 @@ import { greeting } from "@/lib/format";
 import { type MessageKey, useLocale, useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
 import type { Attachment, ChatMessage } from "@shared/types";
-import { ArrowDown, ArrowRight, Bike, BrainCircuit, CalendarClock, FolderClosed, FolderInput, Headphones, ListTodo, MessageSquareDashed, TrendingUp, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ArrowDown, ArrowRight, Bike, BrainCircuit, CalendarClock, FolderClosed, FolderInput, Headphones, ListTodo, MessageSquareDashed, PanelRight, PanelRightClose, TrendingUp, X } from "lucide-react";
+import { Suspense, useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Composer } from "./Composer";
 import { MessageView } from "./MessageView";
 import { ModelPicker } from "./ModelPicker";
 import { useChatScroll } from "./useChatScroll";
+
+const AgentActivityPanel = lazyImport(() => import("./AgentActivityPanel"), (m) => m.AgentActivityPanel);
 
 const EXAMPLES: {
   icon: typeof Headphones;
@@ -188,6 +191,9 @@ function Conversation({ chatId }: { chatId: string }) {
   const loaded = useApp((s) => Boolean(s.loaded[chatId]));
   const project = useApp((s) => s.projects.find((p) => p.id === chat?.projectId));
   const memoryOn = useApp((s) => s.settings.memoryEnabled);
+  const activityPanelOpen = useApp((s) => s.activityPanelOpen);
+  const artifactOpen = useApp((s) => Boolean(s.artifactId && s.artifacts.some((a) => a.id === s.artifactId)));
+  const activityShown = activityPanelOpen && !artifactOpen;
   const [missing, setMissing] = useState(false);
   const [movingProject, setMovingProject] = useState(false);
   const [scheduling, setScheduling] = useState(false);
@@ -234,102 +240,131 @@ function Conversation({ chatId }: { chatId: string }) {
   };
 
   return (
-    <div data-decision-view className="flex h-full flex-col">
-      <header className="flex h-14 shrink-0 items-center gap-1 border-b border-line px-3">
-        <NavToggle />
-        <div className="flex min-w-0 flex-1 items-center gap-2.5 px-2">
-          <h1 className="truncate text-[0.9375rem] font-medium text-ink">{chat?.title ?? t("chat.defaultTitle")}</h1>
-          {project && (
-            <Link to={`/projects/${project.id}`} className="hidden shrink-0 items-center gap-1.5 rounded-full bg-sunken px-2.5 py-1 text-xs text-ink-2 hover:text-ink sm:inline-flex">
-              <FolderClosed className="size-3" aria-hidden />
-              <span className="max-w-40 truncate">{project.name}</span>
-            </Link>
-          )}
-          {chat && (chat.memoryPaused || !memoryOn) && (
-            <Tip label={memoryOn ? t("chat.memoryPausedTip") : t("chat.memoryOffTip")}>
-              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-sunken px-2.5 py-1 text-xs text-ink-2">
-                <BrainCircuit className="size-3" aria-hidden />
-                <span className="hidden sm:inline">{t("chat.notRemembered")}</span>
-              </span>
-            </Tip>
-          )}
-          {running && (
-            <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-ink-3" role="status">
-              <Dot tone={chat?.waiting ? "warn" : "accent"} pulse={!chat?.waiting} />
-              <span className="hidden sm:inline">{chat?.waiting ? t("nav.waitingForYou") : t("nav.working")}</span>
-            </span>
-          )}
-        </div>
-        {chat && !chat.todayRunId && messages.length > 0 && (
-          <IconButton
-            label={t("chatMenu.turnIntoSchedule")}
-            size="md"
-            disabled={running}
-            onClick={() => setScheduling(true)}
-          >
-            <CalendarClock className="size-4.5" />
-          </IconButton>
-        )}
-        {chat && !chat.todayRunId && (
-          <IconButton
-            label={project ? t("chatMenu.changeProject") : t("chatMenu.moveToProject")}
-            size="md"
-            active={Boolean(project)}
-            onClick={() => setMovingProject(true)}
-          >
-            <FolderInput className="size-4.5" />
-          </IconButton>
-        )}
-        {chat && !chat.todayRunId && <ChatMenu chat={chat} size="md" />}
-        {chat?.todayRunId && <Link to="/today" className="rounded-lg px-3 py-2 text-sm font-medium text-accent hover:bg-accent-soft">{t("nav.today")}</Link>}
-      </header>
-
-      <div className="relative min-h-0 flex-1">
-        <div ref={scroller} onScroll={onScroll} className="chat-scroll-fade relative h-full overflow-x-hidden overflow-y-auto" tabIndex={-1}>
-          <div className="mx-auto w-full max-w-[46rem] space-y-6 px-4 pt-6 pb-14 sm:px-6" aria-live="polite" aria-relevant="additions">
-            {!loaded && (
-              <div className="grid place-items-center pt-24">
-                <Spinner />
-              </div>
+    <div data-decision-view className="flex h-full min-w-0">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-14 shrink-0 items-center gap-1 border-b border-line px-3">
+          <NavToggle />
+          <div className="flex min-w-0 flex-1 items-center gap-2.5 px-2">
+            <h1 className="truncate text-[0.9375rem] font-medium text-ink">{chat?.title ?? t("chat.defaultTitle")}</h1>
+            {project && (
+              <Link to={`/projects/${project.id}`} className="hidden shrink-0 items-center gap-1.5 rounded-full bg-sunken px-2.5 py-1 text-xs text-ink-2 hover:text-ink sm:inline-flex">
+                <FolderClosed className="size-3" aria-hidden />
+                <span className="max-w-40 truncate">{project.name}</span>
+              </Link>
             )}
-            {messages.map((m) => (
-              <MessageView key={m.id} message={m} />
-            ))}
+            {chat && (chat.memoryPaused || !memoryOn) && (
+              <Tip label={memoryOn ? t("chat.memoryPausedTip") : t("chat.memoryOffTip")}>
+                <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-sunken px-2.5 py-1 text-xs text-ink-2">
+                  <BrainCircuit className="size-3" aria-hidden />
+                  <span className="hidden sm:inline">{t("chat.notRemembered")}</span>
+                </span>
+              </Tip>
+            )}
+            {running && (
+              <button
+                type="button"
+                role="status"
+                onClick={() => useApp.getState().openActivityPanel({ chatId })}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1 text-xs text-ink-3 transition-colors hover:bg-hover hover:text-ink"
+              >
+                <Dot tone={chat?.waiting ? "warn" : "accent"} pulse={!chat?.waiting} />
+                <span className="hidden sm:inline">{chat?.waiting ? t("nav.waitingForYou") : t("nav.working")}</span>
+              </button>
+            )}
+          </div>
+          {chat && !chat.todayRunId && messages.length > 0 && (
+            <IconButton
+              label={t("chatMenu.turnIntoSchedule")}
+              size="md"
+              disabled={running}
+              onClick={() => setScheduling(true)}
+            >
+              <CalendarClock className="size-4.5" />
+            </IconButton>
+          )}
+          {chat && !chat.todayRunId && (
+            <IconButton
+              label={project ? t("chatMenu.changeProject") : t("chatMenu.moveToProject")}
+              size="md"
+              active={Boolean(project)}
+              onClick={() => setMovingProject(true)}
+            >
+              <FolderInput className="size-4.5" />
+            </IconButton>
+          )}
+          {chat && !chat.todayRunId && <ChatMenu chat={chat} size="md" />}
+          {chat?.todayRunId && <Link to="/today" className="rounded-lg px-3 py-2 text-sm font-medium text-accent hover:bg-accent-soft">{t("nav.today")}</Link>}
+          <IconButton
+            label={activityShown ? t("chat.activity.hidePanel") : t("chat.activity.showPanel")}
+            size="md"
+            active={activityShown}
+            onClick={() => useApp.getState().toggleActivityPanel()}
+            className="relative"
+          >
+            {activityShown ? <PanelRightClose className="size-4.5" /> : <PanelRight className="size-4.5" />}
+            {running && !activityShown && (
+              <span className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-accent" aria-hidden />
+            )}
+          </IconButton>
+        </header>
+
+        <div className="relative min-h-0 flex-1">
+          <div ref={scroller} onScroll={onScroll} className="chat-scroll-fade relative h-full overflow-x-hidden overflow-y-auto" tabIndex={-1}>
+            <div className="mx-auto w-full max-w-[46rem] space-y-6 px-4 pt-6 pb-14 sm:px-6" aria-live="polite" aria-relevant="additions">
+              {!loaded && (
+                <div className="grid place-items-center pt-24">
+                  <Spinner />
+                </div>
+              )}
+              {messages.map((m) => (
+                <MessageView key={m.id} message={m} />
+              ))}
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-label={t("chat.jumpLatest")}
+            onClick={jumpToLatest}
+            className={cn(
+              "absolute bottom-3 left-1/2 grid size-9 -translate-x-1/2 place-items-center rounded-full border border-line-strong bg-raised/92 text-ink-2 shadow-float backdrop-blur-md transition-[opacity,transform,filter,color] duration-250 ease-out hover:text-ink",
+              atBottom ? "pointer-events-none translate-y-2 scale-95 opacity-0 blur-[3px]" : "translate-y-0 scale-100 opacity-100 blur-0",
+            )}
+            tabIndex={atBottom ? -1 : 0}
+          >
+            <ArrowDown className="size-4.5" />
+          </button>
+        </div>
+
+        <div className="safe-b shrink-0">
+          <div className="mx-auto w-full max-w-[46rem] px-3 pb-3 sm:px-6 sm:pb-5">
+            {chat?.todayRunId ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line py-2 text-sm text-ink-2">
+                <p>{t("today.transcript")}</p>
+                {running && <Button onClick={() => void attempt(() => api.stop(chatId))}>{t("common.stop")}</Button>}
+              </div>
+            ) : <Composer
+              draftKey={chatId}
+              autoFocus
+              running={running}
+              placeholder={t("chat.placeholderReply")}
+              onSend={send}
+              onStop={() => void attempt(() => api.stop(chatId))}
+              onVoice={() => useApp.getState().set({ voiceFor: chatId })}
+              modelSlot={<ModelPicker chat={chat} />}
+            />}
           </div>
         </div>
-        <button
-          type="button"
-          aria-label={t("chat.jumpLatest")}
-          onClick={jumpToLatest}
-          className={cn(
-            "absolute bottom-3 left-1/2 grid size-9 -translate-x-1/2 place-items-center rounded-full border border-line-strong bg-raised/92 text-ink-2 shadow-float backdrop-blur-md transition-[opacity,transform,filter,color] duration-250 ease-out hover:text-ink",
-            atBottom ? "pointer-events-none translate-y-2 scale-95 opacity-0 blur-[3px]" : "translate-y-0 scale-100 opacity-100 blur-0",
-          )}
-          tabIndex={atBottom ? -1 : 0}
-        >
-          <ArrowDown className="size-4.5" />
-        </button>
       </div>
-
-      <div className="safe-b shrink-0">
-        <div className="mx-auto w-full max-w-[46rem] px-3 pb-3 sm:px-6 sm:pb-5">
-          {chat?.todayRunId ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line py-2 text-sm text-ink-2">
-              <p>{t("today.transcript")}</p>
-              {running && <Button onClick={() => void attempt(() => api.stop(chatId))}>{t("common.stop")}</Button>}
-            </div>
-          ) : <Composer
-            draftKey={chatId}
-            autoFocus
-            running={running}
-            placeholder={t("chat.placeholderReply")}
-            onSend={send}
-            onStop={() => void attempt(() => api.stop(chatId))}
-            onVoice={() => useApp.getState().set({ voiceFor: chatId })}
-            modelSlot={<ModelPicker chat={chat} />}
-          />}
-        </div>
-      </div>
+      {activityShown && (
+        <Suspense fallback={null}>
+          <AgentActivityPanel
+            chat={chat}
+            messages={messages}
+            open={activityShown}
+            onClose={() => useApp.getState().closeActivityPanel()}
+          />
+        </Suspense>
+      )}
       {chat && movingProject && <MoveChatToProjectModal chat={chat} onClose={() => setMovingProject(false)} />}
       {chat && scheduling && <ChatToScheduleModal chat={chat} onClose={() => setScheduling(false)} />}
     </div>

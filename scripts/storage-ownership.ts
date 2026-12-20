@@ -17,6 +17,7 @@ const writers = new Set([
   "store/profile-backup.ts",
   "store/sealed-archive.ts",
   "store/sealed-blobs.ts",
+  "store/sealed-vector-cache.ts",
   "notes/migration.ts",
   "broker/child-volumes.ts",
   "broker/child-volume-migration.ts",

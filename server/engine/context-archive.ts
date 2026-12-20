@@ -12,13 +12,24 @@ import { archiveCatalog, archivedRecords, removeArchivedChat, storeArchiveEntry,
 export type { ArchivedEntrySummary };
 
 export const ARCHIVE_THRESHOLD_CHARS = 8_000;
+const SMALL_CONTEXT_ARCHIVE_THRESHOLD_CHARS = 6_000;
+const MAX_ARCHIVE_THRESHOLD_CHARS = 32_000;
 const PREVIEW_HEAD_CHARS = 1_400;
 const PREVIEW_TAIL_CHARS = 400;
 const CHUNK_TARGET_CHARS = 1_500;
 const CHUNK_OVERLAP_CHARS = 150;
 const MAX_CHUNKS_PER_ENTRY = 400;
 const MAX_ENTRIES_PER_CHAT = 200;
-const MAX_SEARCH_RETURN_CHARS = 4_000;
+const MAX_SEARCH_RETURN_CHARS = 8_000;
+
+/** Scales single-output ingest archiving up with model context window while keeping small models tight. */
+export function archiveThresholdForContext(contextWindow: number): number {
+  if (contextWindow <= 40_000) return SMALL_CONTEXT_ARCHIVE_THRESHOLD_CHARS;
+  return Math.min(
+    MAX_ARCHIVE_THRESHOLD_CHARS,
+    Math.max(ARCHIVE_THRESHOLD_CHARS, Math.floor(contextWindow * 0.16)),
+  );
+}
 
 interface SqliteStatement {
   run(...params: unknown[]): unknown;

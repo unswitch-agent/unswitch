@@ -2,6 +2,7 @@
 // skill/plugin catalogs in its own process — direct better-sqlite3 + local ONNX embeddings.
 // Uses the shared network fence and IPC runtime from server/workers/runtime.mjs.
 
+import { createHash } from "node:crypto";
 import { ensureModel } from "../models/pinned.mjs";
 import { installOfflineFence, lockTransformersEnv, sendToHost, serveWorker } from "../workers/runtime.mjs";
 import { calibrateEmbeddingScore, formatEmbeddingPassage, formatEmbeddingQuery } from "./config.mjs";
@@ -75,14 +76,14 @@ async function prepare() {
     CREATE TABLE IF NOT EXISTS notes_vectors (
       user_id TEXT NOT NULL,
       note_id TEXT NOT NULL,
-      text TEXT NOT NULL,
+      hash TEXT NOT NULL,
       vec BLOB NOT NULL,
       PRIMARY KEY (user_id, note_id)
     );
     CREATE TABLE IF NOT EXISTS catalog_vectors (
       namespace TEXT NOT NULL,
       item_id TEXT NOT NULL,
-      text TEXT NOT NULL,
+      hash TEXT NOT NULL,
       vec BLOB NOT NULL,
       PRIMARY KEY (namespace, item_id)
     );
@@ -95,46 +96,89 @@ const TABLES = {
   catalog: { table: "catalog_vectors", scopeCol: "namespace", idCol: "item_id" },
 };
 
+const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
+
+function itemHash(item) {
+  if (typeof item.hash === "string" && SHA256_HEX_RE.test(item.hash)) return item.hash;
+  return createHash("sha256").update(String(item.text ?? "")).digest("hex");
+}
+
+function decodeCachedVec(b64, expectedBytes) {
+  if (typeof b64 !== "string" || !b64) return null;
+  try {
+    const buf = Buffer.from(b64, "base64");
+    return buf.byteLength === expectedBytes ? buf : null;
+  } catch {
+    return null;
+  }
+}
+
 async function syncVectorTable(kind, scopeVal, items) {
   await prepare();
   const { table, scopeCol, idCol } = TABLES[kind];
-  const wanted = new Map(items.map((item) => [String(item.id), String(item.text)]));
-  const existingRows = db.prepare(`SELECT ${idCol} AS id, text FROM ${table} WHERE ${scopeCol} = ?`).all(scopeVal);
-  const existing = new Map(existingRows.map((r) => [r.id, r.text]));
+  const expectedBytes = dims * 4;
+  const wanted = new Map();
+  for (const item of items) {
+    const id = String(item.id);
+    wanted.set(id, {
+      id,
+      hash: itemHash(item),
+      text: typeof item.text === "string" ? item.text : undefined,
+      vec: decodeCachedVec(item.vec, expectedBytes),
+    });
+  }
+  const existingRows = db.prepare(`SELECT ${idCol} AS id, hash FROM ${table} WHERE ${scopeCol} = ?`).all(scopeVal);
+  const existing = new Map(existingRows.map((r) => [r.id, r.hash]));
 
   const toDelete = [];
   for (const id of existing.keys()) {
     if (!wanted.has(id)) toDelete.push(id);
   }
 
-  const toUpsert = [];
+  const toHydrate = [];
+  const toEmbed = [];
+  const uniqueEmbedText = new Map();
   let added = 0;
   let updated = 0;
-  for (const [id, text] of wanted) {
+  for (const [id, entry] of wanted) {
     const prev = existing.get(id);
-    if (prev === undefined) {
-      toUpsert.push({ id, text });
-      added++;
-    } else if (prev !== text) {
-      toUpsert.push({ id, text });
-      updated++;
+    if (prev === entry.hash) continue;
+    if (prev === undefined) added++;
+    else updated++;
+    if (entry.vec) {
+      toHydrate.push({ id, hash: entry.hash, vec: entry.vec });
+    } else if (entry.text !== undefined) {
+      toEmbed.push({ id, hash: entry.hash });
+      if (!uniqueEmbedText.has(entry.hash)) uniqueEmbedText.set(entry.hash, entry.text);
     }
   }
 
-  const vecs = toUpsert.length
-    ? await embed(toUpsert.map((item) => formatEmbeddingPassage(item.text, config.model)))
+  const uniqueHashes = [...uniqueEmbedText.keys()];
+  const uniqueVecs = uniqueHashes.length
+    ? await embed(uniqueHashes.map((h) => formatEmbeddingPassage(uniqueEmbedText.get(h), config.model)))
     : [];
+  const embeddedByHash = new Map();
+  const computed = [];
+  for (let i = 0; i < uniqueHashes.length; i++) {
+    const packed = packVector(uniqueVecs[i]);
+    embeddedByHash.set(uniqueHashes[i], packed);
+    computed.push({ hash: uniqueHashes[i], vec: packed.toString("base64") });
+  }
 
   const delStmt = db.prepare(`DELETE FROM ${table} WHERE ${scopeCol} = ? AND ${idCol} = ?`);
   const upsertStmt = db.prepare(
-    `INSERT INTO ${table} (${scopeCol}, ${idCol}, text, vec) VALUES (?, ?, ?, ?) ON CONFLICT(${scopeCol}, ${idCol}) DO UPDATE SET text = excluded.text, vec = excluded.vec`,
+    `INSERT INTO ${table} (${scopeCol}, ${idCol}, hash, vec) VALUES (?, ?, ?, ?) ON CONFLICT(${scopeCol}, ${idCol}) DO UPDATE SET hash = excluded.hash, vec = excluded.vec`,
   );
 
   db.exec("BEGIN");
   try {
     for (const id of toDelete) delStmt.run(scopeVal, id);
-    for (let i = 0; i < toUpsert.length; i++) {
-      upsertStmt.run(scopeVal, toUpsert[i].id, toUpsert[i].text, packVector(vecs[i]));
+    for (const row of toHydrate) {
+      upsertStmt.run(scopeVal, row.id, row.hash, row.vec);
+    }
+    for (const row of toEmbed) {
+      const vec = embeddedByHash.get(row.hash);
+      if (vec) upsertStmt.run(scopeVal, row.id, row.hash, vec);
     }
     db.exec("COMMIT");
   } catch (err) {
@@ -147,7 +191,16 @@ async function syncVectorTable(kind, scopeVal, items) {
   }
 
   const removed = toDelete.length;
-  return { added, updated, removed, total: wanted.size };
+  return {
+    added,
+    updated,
+    removed,
+    total: wanted.size,
+    dims,
+    hydrated: toHydrate.length,
+    embedded: uniqueHashes.length,
+    computed,
+  };
 }
 
 async function searchVectorTable(kind, scopeVal, query, limit, thresholdOverride) {

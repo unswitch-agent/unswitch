@@ -1,4 +1,5 @@
 import { message } from "../../shared/messages.ts";
+import { validNotePath } from "../../shared/today-source.ts";
 import { DataTransferError } from "../store/data-transfer-limits.ts";
 import { todayIsoDate } from "../../shared/health-dates.ts";
 import {
@@ -361,6 +362,7 @@ export interface AddMemorySuggestionInput {
   fromExternalContext?: boolean;
   sourceChatId?: string;
   sourceLabel: string;
+  sourceNotePath?: string;
   entities?: EntityInput[];
   relations?: RelationInput[];
   always?: boolean;
@@ -452,6 +454,7 @@ export function addMemorySuggestion(userId: string, input: AddMemorySuggestionIn
     ...(input.fromExternalContext ? { fromExternalContext: true } : {}),
     ...(input.sourceChatId ? { sourceChatId: input.sourceChatId } : {}),
     sourceLabel: input.sourceLabel,
+    ...(validNotePath(input.sourceNotePath) ? { sourceNotePath: input.sourceNotePath } : {}),
     createdAt: now,
     ...(expiresAt ? { expiresAt } : {}),
     ...(always ? { always } : {}),
@@ -1124,6 +1127,11 @@ export function applyMemoryMapPatch(
 }
 
 const MEANING_WEIGHT = 5;
+const GRAPH_HOP_WEIGHT = 1.75;
+const MAX_GRAPH_HOP_BOOST = 2.25;
+const DIRECT_SEED_MIN_SCORE = 2;
+const MAX_DIRECT_SEED_MEMORIES = 3;
+const DIRECT_SEED_STRENGTH = 0.7;
 
 export function relevantMemories(
   userId: string,
@@ -1140,18 +1148,81 @@ export function relevantMemories(
   const named = new Set(state.graph.entities.filter((e) => e.id !== SELF_ID && e.name.length > 2 && lower.includes(key(e.name))).map((e) => e.id));
   const now = Date.now();
   const best = meaning ? Math.max(0, ...meaning.values()) : 0;
-  const inScope = state.memories.filter(
-    (m) => !m.outdated && !(options.withoutAlways && m.always) && (m.scope === "personal" || (projectId !== null && m.projectId === projectId)),
+  const inScopeAll = state.memories.filter(
+    (m) => !m.outdated && (m.scope === "personal" || (projectId !== null && m.projectId === projectId)),
   );
-  const scored = inScope.map((m) => {
+  const inScopeIds = new Set(inScopeAll.map((m) => m.id));
+  const inScope = options.withoutAlways ? inScopeAll.filter((m) => !m.always) : inScopeAll;
+
+  // Build undirected 1-hop adjacency strictly from active, in-scope relation edges (excluding SELF_ID).
+  const adj = new Map<string, Set<string>>();
+  for (const r of state.graph.relations) {
+    if (!inScopeIds.has(r.memoryId)) continue;
+    if (r.from === SELF_ID || r.to === SELF_ID || r.from === r.to) continue;
+    let fromSet = adj.get(r.from);
+    if (!fromSet) {
+      fromSet = new Set();
+      adj.set(r.from, fromSet);
+    }
+    fromSet.add(r.to);
+    let toSet = adj.get(r.to);
+    if (!toSet) {
+      toSet = new Set();
+      adj.set(r.to, toSet);
+    }
+    toSet.add(r.from);
+  }
+
+  // Compute direct signals once across inScopeAll so direct hits (including `always` bridges) can seed 1-hop walks.
+  const directById = new Map<string, { overlap: number; about: number; close: number; direct: number }>();
+  const seedCandidates: Array<{ m: Memory; direct: number }> = [];
+  for (const m of inScopeAll) {
     const overlap = tokens(m.text).filter((t) => q.has(t)).length;
     const about = (m.entities ?? []).filter((id) => named.has(id)).length;
     const close = best > 0 ? ((meaning?.get(m.id) ?? 0) / best) * MEANING_WEIGHT : 0;
+    const direct = overlap * 2 + about * 3 + close;
+    directById.set(m.id, { overlap, about, close, direct });
+    if (direct >= DIRECT_SEED_MIN_SCORE) seedCandidates.push({ m, direct });
+  }
+
+  const seeds = new Map<string, number>();
+  for (const id of named) seeds.set(id, 1.0);
+  seedCandidates.sort((a, b) => b.direct - a.direct || b.m.updatedAt - a.m.updatedAt);
+  for (const { m } of seedCandidates.slice(0, MAX_DIRECT_SEED_MEMORIES)) {
+    for (const id of m.entities ?? []) {
+      if (id === SELF_ID) continue;
+      seeds.set(id, Math.max(seeds.get(id) ?? 0, DIRECT_SEED_STRENGTH));
+    }
+  }
+
+  const hopWeights = new Map<string, number>();
+  for (const [seedId, strength] of seeds) {
+    const neighbors = adj.get(seedId);
+    if (!neighbors || neighbors.size === 0) continue;
+    const damp = strength / Math.sqrt(neighbors.size);
+    for (const neighborId of neighbors) {
+      if (named.has(neighborId)) continue;
+      hopWeights.set(neighborId, Math.min(1.3, (hopWeights.get(neighborId) ?? 0) + damp));
+    }
+  }
+
+  const scored = inScope.map((m) => {
+    const signals = directById.get(m.id)!;
+    let hopSignal = 0;
+    if (hopWeights.size > 0 && m.entities?.length) {
+      const seen = new Set<string>();
+      for (const id of m.entities) {
+        if (id === SELF_ID || named.has(id) || seen.has(id)) continue;
+        seen.add(id);
+        hopSignal += hopWeights.get(id) ?? 0;
+      }
+    }
+    const hopBoost = Math.min(MAX_GRAPH_HOP_BOOST, hopSignal * GRAPH_HOP_WEIGHT);
     const ageDays = (now - m.updatedAt) / 86_400_000;
     const recency = 1 / (1 + ageDays / 14);
     const base = m.kind === "preference" || m.kind === "procedure" ? 0.6 : 0.2;
     const projectBoost = m.scope === "project" ? 0.5 : 0;
-    return { m, score: overlap * 2 + about * 3 + close + recency + base + projectBoost };
+    return { m, score: signals.direct + hopBoost + recency + base + projectBoost };
   });
   return scored
     .sort((a, b) => b.score - a.score)
@@ -1454,6 +1525,7 @@ export function planMemoryImport(
       ...(raw.fromExternalContext === true ? { fromExternalContext: true } : {}),
       ...(sourceChatId ? { sourceChatId } : {}),
       sourceLabel,
+      ...(validNotePath(raw.sourceNotePath) ? { sourceNotePath: raw.sourceNotePath } : {}),
       createdAt,
       ...(expiresAt !== undefined ? { expiresAt } : {}),
       ...(always ? { always: true } : {}),
