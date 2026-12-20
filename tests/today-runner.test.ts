@@ -398,6 +398,162 @@ test("completed batch-delete removes finished goals and items, preserves runs, a
   assert.equal(state.today!.runs.length, 1);
 });
 
+test("earlier batch-delete removes earlier briefs, snoozed, and dismissed items, preserves runs, and survives recovery", async () => {
+  setTodaySettings(uid, settings({ notes: true }), 0, fixed);
+  const state = user(uid);
+  const data = state.today!;
+  data.nextCheckAt = Infinity;
+  const now = Date.now();
+  const yesterday = now - 86_400_000;
+  const run = { id: "run-earlier", chatId: "chat-earlier", projectId: null, startedAt: yesterday, status: "done" as const, kind: "brief" as const };
+  data.runs.push(run);
+  data.items.push(
+    { id: "brief-today", chatId: run.chatId, projectId: null, kind: "brief", title: "Today brief", detail: "Current", sources: [], createdAt: now, updatedAt: now, read: false, status: "open" },
+    { id: "brief-old", chatId: run.chatId, projectId: null, kind: "brief", title: "Old brief", detail: "Earlier", sources: [], createdAt: yesterday, updatedAt: yesterday, read: true, status: "open" },
+    { id: "snoozed-item", chatId: run.chatId, projectId: null, kind: "follow-up", title: "Snoozed", detail: "Later", sources: [], createdAt: now, updatedAt: now, read: true, status: "open", snoozedUntil: now + 3_600_000 },
+    { id: "dismissed-item", chatId: run.chatId, projectId: null, kind: "decision", title: "Dismissed", detail: "Skipped", sources: [], createdAt: now, updatedAt: now, read: true, status: "dismissed" },
+    { id: "open-decision", chatId: run.chatId, projectId: null, kind: "decision", title: "Open decision", detail: "Pending", sources: [], createdAt: now, updatedAt: now, read: false, status: "open" },
+    { id: "open-completed", chatId: run.chatId, projectId: null, kind: "completed", title: "Open completed", detail: "Done card", sources: [], createdAt: now, updatedAt: now, read: false, status: "open" },
+    { id: "done-item", chatId: run.chatId, projectId: null, kind: "follow-up", title: "Done item", detail: "Finished", sources: [], createdAt: now, updatedAt: now, read: true, status: "done" },
+  );
+
+  // Validation and revision errors
+  assert.equal((await request("/earlier/batch-delete", "POST", {})).status, 400);
+  assert.equal((await request("/earlier/batch-delete", "POST", { itemIds: [] })).status, 400);
+  assert.equal((await request("/earlier/batch-delete", "POST", { itemIds: [""] })).status, 400);
+  assert.equal((await request("/earlier/batch-delete", "POST", { itemIds: Array.from({ length: 501 }, (_, i) => `i-${i}`) })).status, 400);
+  assert.equal((await request("/earlier/batch-delete", "POST", { itemIds: ["dismissed-item"], expectedRevision: data.revision + 99 })).status, 409);
+
+  // Reject ineligible items without mutating state
+  for (const ineligible of ["brief-today", "open-decision", "open-completed", "done-item"]) {
+    assert.equal((await request("/earlier/batch-delete", "POST", { itemIds: [ineligible] })).status, 400, ineligible);
+  }
+  assert.equal(data.items.length, 7);
+
+  // Delete eligible items + idempotent missing ID
+  const res = await request("/earlier/batch-delete", "POST", {
+    itemIds: ["brief-old", "snoozed-item", "dismissed-item", "item-missing"],
+    expectedRevision: data.revision,
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json() as TodayView & { deletedCount: number };
+  assert.equal(body.deletedCount, 3);
+  assert.deepEqual(state.today!.items.map(i => i.id).sort(), ["brief-today", "done-item", "open-completed", "open-decision"]);
+  assert.equal(state.today!.runs.length, 1);
+
+  recoverToday(uid);
+  assert.deepEqual(state.today!.items.map(i => i.id).sort(), ["brief-today", "done-item", "open-completed", "open-decision"]);
+  assert.equal(state.today!.runs.length, 1);
+});
+
+test("runs batch-delete removes finished runs, linked items and orphan chats, preserves artifacts and cursors, and rejects active runs", async () => {
+  setTodaySettings(uid, settings({ notes: true }), 0, fixed);
+  const state = user(uid);
+  const data = state.today!;
+  data.nextCheckAt = Infinity;
+  data.lastBriefAt = fixed;
+  data.lastCheckAt = fixed + minute;
+  data.sources.main = { lastSuccessAt: fixed, localRevision: fixed };
+
+  const removedChats: string[] = [];
+  const off = subscribe(uid, e => { if (e.type === "chat.removed") removedChats.push(e.chatId); });
+
+  const makeChat = (id: string, running = false) => ({
+    id, todayRunId: `r-${id}`, scheduledTaskId: `r-${id}`, projectId: null, title: id,
+    model: null, preview: "", memoryPaused: false, running, waiting: null, pinned: false, createdAt: fixed, updatedAt: fixed,
+  });
+  state.chats.push(
+    makeChat("chat-done"),
+    makeChat("chat-error"),
+    makeChat("chat-stopped"),
+    makeChat("chat-artifact"),
+    makeChat("chat-running-flag", true),
+    makeChat("chat-active-run"),
+    makeChat("chat-working-goal"),
+    makeChat("chat-pending-goal"),
+    makeChat("chat-running-status"),
+  );
+  state.messages["chat-done"] = [];
+  state.transcripts["chat-done"] = [];
+  state.artifacts.push({ id: "art-keep", chatId: "chat-artifact", projectId: null, title: "Report", kind: "document", createdAt: fixed });
+
+  const goalDone = createGoal(uid, { objective: "Finished goal", projectId: null, steps: [] });
+  changeGoal(uid, goalDone.id, "complete");
+  state.today!.goals.find(g => g.id === goalDone.id)!.lastChatId = "chat-done";
+
+  const goalWorking = createGoal(uid, { objective: "Working goal", projectId: null, steps: [] });
+  const liveWorking = state.today!.goals.find(g => g.id === goalWorking.id)!;
+  liveWorking.status = "working";
+  liveWorking.lastChatId = "chat-working-goal";
+
+  const goalPending = createGoal(uid, { objective: "Pending action goal", projectId: null, steps: [], action: { kind: "write", app: "notes", target: "Out.md" } });
+  const livePending = state.today!.goals.find(g => g.id === goalPending.id)!;
+  livePending.status = "paused";
+  livePending.actionStatus = "pending";
+  livePending.lastChatId = "chat-pending-goal";
+
+  const live = state.today!;
+  live.runs.push(
+    { id: "run-done", chatId: "chat-done", projectId: null, startedAt: fixed, status: "done", kind: "check" },
+    { id: "run-error", chatId: "chat-error", projectId: null, startedAt: fixed, status: "error", kind: "check", error: "Failed" },
+    { id: "run-stopped", chatId: "chat-stopped", projectId: null, startedAt: fixed, status: "stopped", kind: "brief" },
+    { id: "run-artifact", chatId: "chat-artifact", projectId: null, startedAt: fixed, status: "done", kind: "check" },
+    { id: "run-running-status", chatId: "chat-running-status", projectId: null, startedAt: fixed, status: "running", kind: "check" },
+    { id: "run-active", chatId: "chat-active-run", projectId: null, startedAt: fixed, status: "done", kind: "check" },
+    { id: "run-chat-running", chatId: "chat-running-flag", projectId: null, startedAt: fixed, status: "done", kind: "check" },
+    { id: "run-working-goal", chatId: "chat-working-goal", projectId: null, startedAt: fixed, status: "done", kind: "goal" },
+    { id: "run-pending-goal", chatId: "chat-pending-goal", projectId: null, startedAt: fixed, status: "done", kind: "goal" },
+  );
+  live.active["run-active"] = { accounts: [], notes: true, memory: false, projectId: null };
+
+  live.items.push(
+    { id: "item-linked-done", chatId: "chat-done", projectId: null, kind: "follow-up", title: "Linked", detail: "Will be removed", sources: [], createdAt: fixed, updatedAt: fixed, read: false, status: "open" },
+    { id: "item-linked-stopped", chatId: "chat-stopped", projectId: null, kind: "brief", title: "Old brief", detail: "Will be removed", sources: [], createdAt: fixed, updatedAt: fixed, read: true, status: "open" },
+    { id: "item-keep", chatId: "chat-running-status", projectId: null, kind: "decision", title: "Keep", detail: "Survives", sources: [], createdAt: fixed, updatedAt: fixed, read: false, status: "open" },
+  );
+
+  // Validation and revision errors
+  assert.equal((await request("/runs/batch-delete", "POST", {})).status, 400);
+  assert.equal((await request("/runs/batch-delete", "POST", { runIds: [] })).status, 400);
+  assert.equal((await request("/runs/batch-delete", "POST", { runIds: [""] })).status, 400);
+  assert.equal((await request("/runs/batch-delete", "POST", { runIds: Array.from({ length: 501 }, (_, i) => `r-${i}`) })).status, 400);
+  assert.equal((await request("/runs/batch-delete", "POST", { runIds: ["run-done"], expectedRevision: live.revision + 99 })).status, 409);
+
+  // Reject ineligible runs without mutating state
+  for (const ineligible of ["run-running-status", "run-active", "run-chat-running", "run-working-goal", "run-pending-goal"]) {
+    assert.equal((await request("/runs/batch-delete", "POST", { runIds: [ineligible] })).status, 400, ineligible);
+  }
+  assert.equal(live.runs.length, 9);
+
+  // Delete finished runs + idempotent missing ID
+  const res = await request("/runs/batch-delete", "POST", {
+    runIds: ["run-done", "run-error", "run-stopped", "run-artifact", "run-missing"],
+    expectedRevision: live.revision,
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json() as TodayView & { deletedCount: number; deletedItemCount: number };
+  assert.equal(body.deletedCount, 4);
+  assert.equal(body.deletedItemCount, 2);
+  off();
+
+  assert.deepEqual(state.today!.items.map(i => i.id), ["item-keep"]);
+  assert.equal(state.today!.goals.find(g => g.id === goalDone.id)?.lastChatId, undefined);
+  assert.ok(state.today!.goals.find(g => g.id === goalDone.id));
+  assert.deepEqual(removedChats.sort(), ["chat-done", "chat-error", "chat-stopped"]);
+  assert.ok(state.chats.some(c => c.id === "chat-artifact"), "artifact-linked chat must be preserved");
+  assert.equal(state.messages["chat-done"], undefined);
+  assert.equal(state.transcripts["chat-done"], undefined);
+  assert.equal(state.today!.lastBriefAt, fixed);
+  assert.equal(state.today!.lastCheckAt, fixed + minute);
+  assert.deepEqual(state.today!.sources.main, { lastSuccessAt: fixed, localRevision: fixed });
+
+  // Recovery stays clean
+  recoverToday(uid);
+  assert.deepEqual(state.today!.items.map(i => i.id), ["item-keep"]);
+  assert.equal(state.today!.goals.length, 3);
+  assert.equal(state.today!.runs.length, 5);
+});
+
 test("acceptReport deduplicates repeated tasks, merges sources, keeps distinct Notes tasks separate, and preserves done/dismissed", () => {
   const data = emptyToday();
   const run = { id: "r1", chatId: "c1", projectId: null, startedAt: fixed, status: "done" as const, kind: "check" as const };

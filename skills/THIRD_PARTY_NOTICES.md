@@ -51,6 +51,26 @@ This directory includes built-in skills adapted from permissively licensed upstr
 
 ---
 
+## 4. Google DeepMind Science Skills (`google-deepmind/science-skills`)
+
+- **Upstream repository:** https://github.com/google-deepmind/science-skills
+- **Copyright:** Copyright 2026 Google LLC
+- **License:** Creative Commons Attribution 4.0 International License (`CC-BY-4.0`) for prose and reference materials; Apache License, Version 2.0 (`Apache-2.0`) for software and code.
+- **Modification notice:** All files listed below were adapted by Unswitch to remove executable Python/`uv` CLI scripts, `~/.env` credential prompts, workspace `.licenses/` files, and vendor-specific paths; rewritten for Unswitch's zero-code, sandboxed `web_fetch` and personal-skill architecture with standardized YAML frontmatter and `pt-BR` / `bg` locale overlays.
+- **Included skills (5):**
+  - `skills/workflow-skill-creator/` (including `references/`)
+  - `skills/openfda/` (including `references/`)
+  - `skills/clinical-trials/` (including `references/`)
+  - `skills/europepmc/`
+  - `skills/pubmed/` (including `references/`)
+- **Third-party API terms references:**
+  - openFDA: https://open.fda.gov/apis/ and https://open.fda.gov/license
+  - ClinicalTrials.gov: https://clinicaltrials.gov/
+  - Europe PMC: https://europepmc.org/
+  - PubMed / NCBI: https://pubmed.ncbi.nlm.nih.gov/disclaimer/ and https://www.ncbi.nlm.nih.gov/home/about/policies/
+
+---
+
 ## Full License Texts
 
 ### Apache License, Version 2.0
@@ -260,4 +280,23 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
+
+---
+
+### Creative Commons Attribution 4.0 International (CC-BY-4.0)
+
+```text
+Creative Commons Attribution 4.0 International Public License (CC BY 4.0)
+
+Upstream prose and reference materials adapted from Google DeepMind Science Skills
+(https://github.com/google-deepmind/science-skills), Copyright 2026 Google LLC,
+are used under the Creative Commons Attribution 4.0 International License.
+
+You are free to share (copy and redistribute the material in any medium or format)
+and adapt (remix, transform, and build upon the material for any purpose, even
+commercially), provided you give appropriate credit, provide a link to the license,
+and indicate if changes were made.
+
+Full license text: https://creativecommons.org/licenses/by/4.0/legalcode
 ```

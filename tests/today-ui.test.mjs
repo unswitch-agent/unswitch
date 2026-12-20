@@ -475,4 +475,220 @@ describe("Today", () => {
     assert.equal(snapshot.goals.length, 0);
     assert.equal(snapshot.items.length, 1);
   });
+
+  it("selects and deletes multiple earlier briefs, snoozed, and dismissed items with Shift-click, Escape, collapse exit, and project pruning", async t => {
+    const project = { id: "proj-a", name: "Project A", description: "", instructions: "", personality: null, createdAt: 1, updatedAt: 1, tint: "sage" };
+    const now = Date.now();
+    const yesterday = now - 86_400_000;
+    const items = [
+      { id: "brief-today", title: "Today brief", detail: "Current", kind: "brief", status: "open", projectId: null, chatId: "run-0", sources: [], createdAt: now, updatedAt: now, read: false },
+      { id: "brief-old", title: "Old brief", detail: "Previous day", kind: "brief", status: "open", projectId: null, chatId: "run-1", sources: [], createdAt: yesterday, updatedAt: yesterday, read: true },
+      { id: "snoozed-proj", title: "Snoozed project item", detail: "Later", kind: "follow-up", status: "open", projectId: "proj-a", chatId: "run-2", sources: [], createdAt: now, updatedAt: now, read: true, snoozedUntil: now + 3_600_000 },
+      { id: "dismissed-1", title: "Dismissed one", detail: "Skipped", kind: "decision", status: "dismissed", projectId: null, chatId: "run-3", sources: [], createdAt: now, updatedAt: now, read: true },
+    ];
+    let snapshot = {
+      ...enabled,
+      settings: { ...enabled.settings, projectIds: ["proj-a"] },
+      items,
+      summary: { ...enabled.summary, revision: 2 },
+    };
+    const toasts = [];
+    t.mock.method(api, "today", async () => snapshot);
+    const del = t.mock.method(api, "deleteEarlierToday", async (itemIds) => {
+      const iSet = new Set(itemIds);
+      const deletedCount = snapshot.items.filter(i => iSet.has(i.id)).length;
+      snapshot = {
+        ...snapshot,
+        items: snapshot.items.filter(i => !iSet.has(i.id)),
+        summary: { ...snapshot.summary, revision: snapshot.summary.revision + 1 },
+      };
+      return { ...snapshot, deletedCount };
+    });
+
+    await mount(t, snapshot);
+    await act(async () => useApp.setState({ projects: [project], toast: (msg, tone) => toasts.push({ msg, tone }) }));
+
+    const details = () => [...document.querySelectorAll("details")].find(d => d.querySelector("summary")?.textContent?.includes("Earlier briefs"));
+    assert.ok(details() && !details().open, "Earlier section starts collapsed");
+    await act(async () => {
+      details().open = true;
+      details().dispatchEvent(new Event("toggle"));
+    });
+    const inDetails = label => [...details().querySelectorAll("button")].find(b => b.textContent === label);
+    const checkboxes = () => [...details().querySelectorAll('[role="checkbox"]')];
+
+    // Enter select mode via aria-label, select all, clear, Escape
+    await act(async () => details().querySelector('button[aria-label="Select earlier items"]').click());
+    assert.equal(checkboxes().length, 3);
+    await act(async () => inDetails("Select all").click());
+    assert.match(details().textContent, /3 selected/);
+    await act(async () => inDetails("Clear").click());
+    assert.match(details().textContent, /0 selected/);
+    await act(async () => checkboxes()[0].dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    assert.equal(checkboxes().length, 0);
+
+    // Shift-click range selection, then collapse exits select mode
+    await act(async () => details().querySelector('button[aria-label="Select earlier items"]').click());
+    await act(async () => checkboxes()[0].click());
+    await act(async () => checkboxes()[1].dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true })));
+    assert.match(details().textContent, /2 selected/);
+    await act(async () => {
+      details().open = false;
+      details().dispatchEvent(new Event("toggle"));
+    });
+    assert.equal(checkboxes().length, 0);
+
+    // Reopen, select all, filter to Project A -> only snoozed-proj remains selected
+    await act(async () => {
+      details().open = true;
+      details().dispatchEvent(new Event("toggle"));
+    });
+    await act(async () => details().querySelector('button[aria-label="Select earlier items"]').click());
+    await act(async () => inDetails("Select all").click());
+    assert.match(details().textContent, /3 selected/);
+    await fill('select[aria-label="Projects"]', "proj-a");
+    assert.equal(checkboxes().length, 1);
+    assert.match(details().textContent, /1 selected/);
+
+    // Reset filter and bulk delete two items (snoozed-proj and dismissed-1; deferred come before old briefs)
+    await fill('select[aria-label="Projects"]', "");
+    await act(async () => inDetails("Clear").click());
+    await act(async () => checkboxes()[0].click());
+    await act(async () => checkboxes()[1].click());
+    assert.match(details().textContent, /2 selected/);
+    await act(async () => inDetails("Delete").click());
+    assert.match(select('[role="dialog"]').textContent, /Delete 2 earlier items\?/);
+    await act(async () => button("Delete 2 items").click());
+    assert.deepEqual(del.mock.calls[0].arguments, [["snoozed-proj", "dismissed-1"]]);
+    assert.ok(toasts.some(t => t.tone === "ok" && /Deleted 2 earlier items/.test(t.msg)));
+
+    // Single delete on remaining earlier brief
+    await act(async () => inDetails("Delete").click());
+    assert.match(select('[role="dialog"]').textContent, /Delete 1 earlier item\?/);
+    await act(async () => button("Delete item").click());
+    assert.deepEqual(del.mock.calls[1].arguments, [["brief-old"]]);
+    assert.deepEqual(snapshot.items.map(i => i.id), ["brief-today"]);
+  });
+
+  it("selects and deletes finished activity runs while protecting running ones, showing linked card warnings", async t => {
+    const project = { id: "proj-a", name: "Project A", description: "", instructions: "", personality: null, createdAt: 1, updatedAt: 1, tint: "sage" };
+    const t1 = new Date(2030, 0, 2, 10, 0).getTime();
+    const t2 = new Date(2030, 0, 2, 12, 0).getTime();
+    const t3 = new Date(2030, 0, 2, 14, 0).getTime();
+    const runs = [
+      { id: "r-running", kind: "check", chatId: "c-run", projectId: null, startedAt: t3, status: "running" },
+      { id: "r-done", kind: "check", chatId: "c-done", projectId: null, startedAt: t2, status: "done", tokens: 1200, cost: 0.01 },
+      { id: "r-proj", kind: "brief", chatId: "c-proj", projectId: "proj-a", startedAt: t1, status: "error", error: "Timed out" },
+    ];
+    const items = [
+      { id: "i-linked", title: "Linked item", detail: "From r-done", kind: "follow-up", status: "open", projectId: null, chatId: "c-done", sources: [], createdAt: t2, updatedAt: t2, read: false },
+    ];
+    let snapshot = {
+      ...enabled,
+      settings: { ...enabled.settings, projectIds: ["proj-a"] },
+      runs,
+      items,
+      summary: { ...enabled.summary, revision: 2 },
+    };
+    const toasts = [];
+    t.mock.method(api, "today", async () => snapshot);
+    const del = t.mock.method(api, "deleteTodayRuns", async (runIds) => {
+      const rSet = new Set(runIds);
+      const deletedCount = snapshot.runs.filter(r => rSet.has(r.id)).length;
+      const nextRuns = snapshot.runs.filter(r => !rSet.has(r.id));
+      const survivingChats = new Set(nextRuns.map(r => r.chatId));
+      const nextItems = snapshot.items.filter(i => survivingChats.has(i.chatId));
+      const deletedItemCount = snapshot.items.length - nextItems.length;
+      snapshot = {
+        ...snapshot,
+        runs: nextRuns,
+        items: nextItems,
+        summary: { ...snapshot.summary, revision: snapshot.summary.revision + 1 },
+      };
+      return { ...snapshot, deletedCount, deletedItemCount };
+    });
+
+    await mount(t, snapshot);
+    await act(async () => useApp.setState({ projects: [project], toast: (msg, tone) => toasts.push({ msg, tone }) }));
+
+    const details = () => [...document.querySelectorAll("details")].find(d => d.querySelector("summary")?.textContent?.includes("Activity and model usage"));
+    assert.ok(details() && !details().open, "Activity section starts collapsed");
+    await act(async () => {
+      details().open = true;
+      details().dispatchEvent(new Event("toggle"));
+    });
+    const inDetails = label => [...details().querySelectorAll("button")].find(b => b.textContent === label);
+    const checkboxes = () => [...details().querySelectorAll('[role="checkbox"]')];
+
+    // Running run has no delete button
+    assert.equal(details().querySelectorAll('button[aria-label^="Delete "]').length, 2);
+
+    // Select mode protects running run (only 2 checkboxes)
+    await act(async () => details().querySelector('button[aria-label="Select activity entries"]').click());
+    assert.equal(checkboxes().length, 2);
+    await act(async () => inDetails("Select all").click());
+    assert.match(details().textContent, /2 selected/);
+    await act(async () => inDetails("Clear").click());
+    assert.match(details().textContent, /0 selected/);
+    await act(async () => checkboxes()[0].dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    assert.equal(checkboxes().length, 0);
+
+    // Project filter prunes hidden selection
+    await act(async () => details().querySelector('button[aria-label="Select activity entries"]').click());
+    await act(async () => inDetails("Select all").click());
+    assert.match(details().textContent, /2 selected/);
+    await fill('select[aria-label="Projects"]', "proj-a");
+    assert.equal(checkboxes().length, 1);
+    assert.match(details().textContent, /1 selected/);
+
+    // Reset filter, shift-click both finished runs, verify linked card warning + timestamp preview
+    await fill('select[aria-label="Projects"]', "");
+    await act(async () => inDetails("Clear").click());
+    await act(async () => checkboxes()[0].click());
+    await act(async () => checkboxes()[1].dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true })));
+    assert.match(details().textContent, /2 selected/);
+    await act(async () => inDetails("Delete").click());
+    const dialog = select('[role="dialog"]');
+    assert.match(dialog.textContent, /Delete 2 activity entries\?/);
+    assert.match(dialog.textContent, /Source check · .*Jan 2/);
+    assert.match(dialog.textContent, /Daily brief · Project A · .*Jan 2/);
+    assert.match(dialog.textContent, /also removes 1 linked Today card/i);
+    await act(async () => button("Delete 2 entries").click());
+    assert.deepEqual(del.mock.calls[0].arguments, [["r-done", "r-proj"]]);
+    assert.ok(toasts.some(t => t.tone === "ok" && /Deleted 2 activity entries/.test(t.msg)));
+    assert.equal(snapshot.runs.length, 1);
+    assert.equal(snapshot.items.length, 0);
+  });
+
+  it("supports single-item IconButton deletion on finished activity entries", async t => {
+    const t1 = new Date(2030, 0, 2, 10, 0).getTime();
+    let snapshot = {
+      ...enabled,
+      runs: [{ id: "r-single", kind: "check", chatId: "c-single", projectId: null, startedAt: t1, status: "done" }],
+      items: [],
+      summary: { ...enabled.summary, revision: 2 },
+    };
+    const toasts = [];
+    t.mock.method(api, "today", async () => snapshot);
+    const del = t.mock.method(api, "deleteTodayRuns", async (runIds) => {
+      snapshot = { ...snapshot, runs: snapshot.runs.filter(r => !runIds.includes(r.id)), summary: { ...snapshot.summary, revision: 3 } };
+      return { ...snapshot, deletedCount: 1, deletedItemCount: 0 };
+    });
+
+    await mount(t, snapshot);
+    await act(async () => useApp.setState({ toast: (msg, tone) => toasts.push({ msg, tone }) }));
+    const details = [...document.querySelectorAll("details")].find(d => d.querySelector("summary")?.textContent?.includes("Activity and model usage"));
+    await act(async () => {
+      details.open = true;
+      details.dispatchEvent(new Event("toggle"));
+    });
+    const iconBtn = details.querySelector('button[aria-label^="Delete Source check"]');
+    assert.ok(iconBtn);
+    await act(async () => iconBtn.click());
+    assert.match(select('[role="dialog"]').textContent, /Delete 1 activity entry\?/);
+    await act(async () => button("Delete entry").click());
+    assert.deepEqual(del.mock.calls[0].arguments, [["r-single"]]);
+    assert.ok(toasts.some(t => t.tone === "ok" && /Deleted 1 activity entry/.test(t.msg)));
+    assert.equal(snapshot.runs.length, 0);
+  });
 });

@@ -17,6 +17,7 @@ export const labels = {
   "category.product": "Продуктов мениджмънт",
   "category.sales": "Продажби",
   "category.small-business": "Малък бизнес",
+  "category.research": "Изследвания и здраве",
   "category.general": "Общи",
   "label.alwaysInMind": "Винаги в ума",
   "label.askFirst": "Първо питане",

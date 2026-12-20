@@ -58,7 +58,8 @@ const EXPECTED_CATEGORY_COUNTS: Record<string, number> = {
   product: 6,
   sales: 7,
   "small-business": 6,
-  general: 1,
+  research: 4,
+  general: 2,
 };
 
 function makeChat(id: string, extra: Partial<Chat> = {}): Chat {
@@ -112,11 +113,11 @@ Always keep replies brief.
     assert.equal(parsed.body, "Always keep replies brief.");
   });
 
-  it("discovers all 60 curated built-in skills across 12 canonical categories in EN and pt-BR", () => {
+  it("discovers all 65 curated built-in skills across 13 canonical categories in EN, pt-BR, and bg", () => {
     clearBuiltInSkillsCache();
     const noUserDir = join(tmpdir(), "unswitch-nonexistent-user-skills");
     const enSkills = discoverSkills("en", { user: noUserDir });
-    assert.equal(enSkills.length, 60);
+    assert.equal(enSkills.length, 65);
 
     const byCategory: Record<string, number> = {};
     for (const s of enSkills) {
@@ -137,6 +138,7 @@ Always keep replies brief.
       "notes-markdown", "json-canvas", "notes-databases",
       "task-management", "financial-statements", "interview-prep", "review-contract",
       "campaign-plan", "process-doc", "write-spec", "account-research", "cash-flow-snapshot", "unswitch-guide",
+      "workflow-skill-creator", "openfda", "clinical-trials", "europepmc", "pubmed",
     ]) {
       assert.ok(ids.has(requiredId), `missing built-in skill ${requiredId}`);
     }
@@ -151,21 +153,34 @@ Always keep replies brief.
       ["notes-databases", "functions.md"],
       ["unswitch-guide", "permissions-and-schedules.md"],
       ["unswitch-guide", "settings-map.md"],
+      ["workflow-skill-creator", "unswitch-skill-format.md"],
+      ["openfda", "api-endpoints.md"],
+      ["openfda", "recipes.md"],
+      ["clinical-trials", "api-reference.md"],
+      ["clinical-trials", "studies-schema.md"],
+      ["pubmed", "advanced-search.md"],
+      ["pubmed", "linking-and-citations.md"],
     ] as const) {
       const skill = enSkills.find((s) => s.id === skillId);
       assert.ok(skill?.referenceNames?.includes(expectedRef), `expected ${skillId} to include reference ${expectedRef}`);
     }
 
-    // Verify pt-BR localization covers all 60 skills cleanly.
+    // Verify pt-BR and bg localization covers all 65 skills cleanly.
     const ptSkills = discoverSkills("pt-BR", { user: noUserDir });
     assert.equal(ptSkills.length, enSkills.length);
-    for (const id of ["inbox-triage", "docx", "notes-markdown", "review-contract", "cash-flow-snapshot", "unswitch-guide"]) {
+    const bgSkills = discoverSkills("bg", { user: noUserDir });
+    assert.equal(bgSkills.length, enSkills.length);
+    for (const id of ["inbox-triage", "docx", "notes-markdown", "review-contract", "cash-flow-snapshot", "unswitch-guide", "workflow-skill-creator", "openfda"]) {
       const en = enSkills.find((s) => s.id === id);
       const pt = ptSkills.find((s) => s.id === id);
-      assert.ok(en && pt);
+      const bg = bgSkills.find((s) => s.id === id);
+      assert.ok(en && pt && bg);
       assert.notEqual(pt.name, en.name, `expected localized pt-BR name for ${id}`);
       assert.notEqual(pt.description, en.description, `expected localized pt-BR description for ${id}`);
       assert.equal(pt.categoryId, en.categoryId, `categoryId must stay invariant across locales for ${id}`);
+      assert.notEqual(bg.name, en.name, `expected localized bg name for ${id}`);
+      assert.notEqual(bg.description, en.description, `expected localized bg description for ${id}`);
+      assert.equal(bg.categoryId, en.categoryId, `categoryId must stay invariant across locales for ${id}`);
     }
   });
 
@@ -191,9 +206,11 @@ Always keep replies brief.
     assert.match(notices, /Apache License/);
     assert.match(notices, /MIT License/);
     assert.match(notices, /Steph Ango/);
+    assert.match(notices, /Google DeepMind/);
+    assert.match(notices, /CC-BY-4\.0/);
 
     const skillDirs = readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
-    assert.equal(skillDirs.length, 60);
+    assert.equal(skillDirs.length, 65);
 
     const walk = (dir: string, skillId: string) => {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -282,7 +299,7 @@ Nope.
     }
   });
 
-  it("keeps buildSystemPrompt O(1) compact instead of eagerly dumping all 60 skill bodies", async () => {
+  it("keeps buildSystemPrompt O(1) compact instead of eagerly dumping all 65 skill bodies", async () => {
     registerBuiltInPlugins();
     const state = user(LOCAL_USER);
     const chat = makeChat("prompt-o1-test");
@@ -292,9 +309,9 @@ Nope.
     });
 
     const summary = activeSkillCategorySummary(LOCAL_USER);
-    assert.equal(summary.totalSkills, 57);
+    assert.equal(summary.totalSkills, 62);
     assert.equal(summary.totalDiscoverablePlugins, 2);
-    assert.equal(summary.lines.length, 13);
+    assert.equal(summary.lines.length, 14);
     const pluginsLine = summary.lines.find((line) => line.includes("[plugins]"));
     assert.ok(pluginsLine?.includes("Podcast") && pluginsLine?.includes("Visuals"), `plugins summary should list Podcast and Visuals: ${pluginsLine}`);
     const docsLine = summary.lines.find((line) => line.includes("[documents]"));
@@ -477,6 +494,7 @@ Always apply the ACME_SECRET_CO 17% partner discount.
     assert.ok(SKILL_CATEGORY_IDS.includes("documents"));
     assert.ok(SKILL_CATEGORY_IDS.includes("notes"));
     assert.ok(SKILL_CATEGORY_IDS.includes("small-business"));
+    assert.ok(SKILL_CATEGORY_IDS.includes("research"));
   });
 
   it("registers the podcast plugin with localized manifest and script sanitizer", () => {

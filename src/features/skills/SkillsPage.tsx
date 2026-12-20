@@ -9,6 +9,7 @@ import {
   Compass,
   Ellipsis,
   FileText,
+  FlaskConical,
   Landmark,
   Megaphone,
   Plus,
@@ -64,6 +65,7 @@ const CATEGORY_ICONS: Record<string, typeof Wand> = {
   product: Compass,
   sales: TrendingUp,
   "small-business": Store,
+  research: FlaskConical,
   general: CircleHelp,
 };
 

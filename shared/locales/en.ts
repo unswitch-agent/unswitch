@@ -15,6 +15,7 @@ export const labels = {
   "category.product": "Product Management",
   "category.sales": "Sales",
   "category.small-business": "Small Business",
+  "category.research": "Research & Health",
   "category.general": "General",
   "label.alwaysInMind": "Always in mind",
   "label.askFirst": "Ask first",

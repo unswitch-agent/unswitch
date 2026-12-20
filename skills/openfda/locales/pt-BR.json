@@ -1,0 +1,33 @@
+{
+  "name": "openFDA: medicamentos, dispositivos e alimentos",
+  "description": "Consulte a API openFDA para bulas, recalls, faltas de medicamentos, eventos adversos, dispositivos médicos e alimentos.",
+  "category": "Pesquisa e Saúde",
+  "tags": [
+    "openfda",
+    "openfda-database",
+    "fda",
+    "medicamentos",
+    "recall",
+    "alimentos",
+    "dispositivos",
+    "eventos-adversos",
+    "bula",
+    "ndc",
+    "escassez",
+    "seguranca",
+    "saude"
+  ],
+  "attribution": "Adaptado de Google DeepMind Science Skills (CC-BY-4.0 / Apache-2.0)",
+  "about": "Consulta os endpoints públicos JSON do openFDA para bulas, códigos NDC, escassez de medicamentos, eventos adversos e recalls de medicamentos, dispositivos e alimentos usando a leitura de sites do Unswitch — sem chave de API.",
+  "does": [
+    "Consulta os 28 endpoints JSON oficiais do openFDA em 8 categorias via web_fetch.",
+    "Resume frequências de reações adversas, recalls, faltas, aprovações e advertências de bula.",
+    "Aplica regras essenciais do openFDA (.exact, datas AAAAMMDD e códigos NDC entre aspas).",
+    "Cita as URLs exatas consultadas e destaca limitações e termos de uso dos dados."
+  ],
+  "examples": [
+    "Consulte as 10 reações adversas mais relatadas para metformina no openFDA",
+    "Veja os recalls de alimentos Classe I mais recentes nos Estados Unidos",
+    "Busque as advertências e posologia na bula do ibuprofeno"
+  ]
+}

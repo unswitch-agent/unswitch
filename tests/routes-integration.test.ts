@@ -63,7 +63,7 @@ const reqJson = (method: string, path: string, body?: unknown) =>
   });
 
 describe("end-to-end API routes integration", () => {
-  it("returns clean bootstrap state with 60 built-in skills, every registered plugin and no prototype prepare step", async () => {
+  it("returns clean bootstrap state with 65 built-in skills, every registered plugin and no prototype prepare step", async () => {
     const unauth = await app.request(`${origin}/api/bootstrap`, { headers: { host } });
     assert.equal(unauth.status, 401);
 
@@ -80,7 +80,7 @@ describe("end-to-end API routes integration", () => {
     assert.equal("prepared" in boot.setup, false);
     const skills = boot.plugins.filter((p) => p.kind === "skill");
     const plugins = boot.plugins.filter((p) => p.kind === "plugin");
-    assert.equal(skills.length, 60);
+    assert.equal(skills.length, 65);
     assert.ok(skills.every((s) => s.source === "built-in"));
     assert.deepEqual(plugins.map(p => p.id).sort(), [...PLUGIN_IDS].sort());
     const bank = plugins.find(p => p.id === "openbudget")!;

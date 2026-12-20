@@ -54,6 +54,14 @@ export const SKILL_CATEGORIES = [
     aliases: ["small-business", "small business", "smb", "pequenas empresas"],
   },
   {
+    id: "research",
+    aliases: [
+      "research", "pesquisa", "изследвания", "research & health", "pesquisa e saude",
+      "изследвания и здраве", "science", "ciencia", "наука", "health", "saude", "здраве",
+      "medicine", "medicina", "literature", "literatura",
+    ],
+  },
+  {
     id: "general",
     aliases: ["general", "geral"],
   },

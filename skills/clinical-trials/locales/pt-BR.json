@@ -1,0 +1,31 @@
+{
+  "name": "Busca no ClinicalTrials.gov",
+  "description": "Busque no ClinicalTrials.gov v2 estudos abertos, elegibilidade, fases, locais, patrocinadores e detalhes clínicos.",
+  "category": "Pesquisa e Saúde",
+  "tags": [
+    "clinical-trials",
+    "clinical-trials-database",
+    "ensaios-clinicos",
+    "nct",
+    "estudos",
+    "recrutando",
+    "elegibilidade",
+    "fase",
+    "medicina",
+    "saude",
+    "pesquisa"
+  ],
+  "attribution": "Adaptado de Google DeepMind Science Skills (CC-BY-4.0 / Apache-2.0)",
+  "about": "Consulta a API REST pública v2 do ClinicalTrials.gov para encontrar estudos clínicos, filtrar por condição, intervenção, status, fase, idade ou local e revisar critérios de elegibilidade — sem chave de API.",
+  "does": [
+    "Busca estudos abertos e concluídos via ClinicalTrials.gov API v2 usando web_fetch.",
+    "Verifica o total de resultados antes de paginar listas compactas com fields=.",
+    "Consulta resumos de protocolo e critérios de elegibilidade por número NCT.",
+    "Inclui links diretos para cada estudo e nunca inventa IDs NCT ou critérios."
+  ],
+  "examples": [
+    "Encontre ensaios clínicos Fase 3 recrutando crianças com fibrose cística",
+    "Mostre os critérios de elegibilidade do estudo NCT04886804",
+    "Conte quantos estudos de diabetes estão recrutando em Nova York"
+  ]
+}

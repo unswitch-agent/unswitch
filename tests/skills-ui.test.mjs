@@ -8,7 +8,7 @@ import { LOCAL_USER, user } from "../server/store/db.ts";
 import { en } from "../src/locales/en.ts";
 import { ptBR } from "../src/locales/pt-BR.ts";
 
-test("SkillsPage organizes 60 skills by category, filters by search/status/category, and lazily loads SkillDetails + references", async (t) => {
+test("SkillsPage organizes 65 skills by category, filters by search/status/category, and lazily loads SkillDetails + references", async (t) => {
   registerBuiltInPlugins();
   const { window } = new JSDOM('<div id="root"></div>', { url: "http://localhost/skills", pretendToBeVisual: true });
   for (const key of [
@@ -83,15 +83,17 @@ test("SkillsPage organizes 60 skills by category, filters by search/status/categ
     root.render(createElement(MemoryRouter, {}, createElement(Tooltip.Provider, {}, createElement(SkillsPage))));
   });
 
-  // 1. Category filter strip renders All + 11 canonical categories + Plugins.
+  // 1. Category filter strip renders All + 13 canonical categories + Plugins.
   const catNav = document.querySelector(`nav[aria-label="${en["skills.categoriesAria"]}"]`);
   assert.ok(catNav);
   const pills = [...catNav.querySelectorAll("button")];
-  assert.equal(pills.length, 14, "Expected All + 12 categories + Plugins pills");
+  assert.equal(pills.length, 15, "Expected All + 13 categories + Plugins pills");
   assert.ok(pills[0].textContent.includes(en["skills.categoryAll"]));
   assert.ok(pills.some((b) => b.textContent.includes("Documents & Design")));
   assert.ok(pills.some((b) => b.textContent.includes("Notes & Knowledge")));
   assert.ok(pills.some((b) => b.textContent.includes("Small Business")));
+  const researchPill = pills.find((b) => b.textContent.includes("Research & Health"));
+  assert.ok(researchPill, "Expected Research & Health category pill");
   const generalPill = pills.find((b) => b.textContent.includes("General"));
   assert.ok(generalPill, "Expected General category pill");
 
@@ -103,8 +105,16 @@ test("SkillsPage organizes 60 skills by category, filters by search/status/categ
   assert.ok(document.body.textContent.includes("Note trackers & Obsidian Bases"));
   assert.equal(document.body.textContent.includes("Contract review"), false);
 
+  await click(researchPill);
+  assert.ok(document.body.textContent.includes("openFDA drug, device & food safety"));
+  assert.ok(document.body.textContent.includes("ClinicalTrials.gov search"));
+  assert.ok(document.body.textContent.includes("Europe PMC open-access literature"));
+  assert.ok(document.body.textContent.includes("PubMed & PMC biomedical search"));
+  assert.equal(document.body.textContent.includes("Contract review"), false);
+
   await click(generalPill);
   assert.ok(document.body.textContent.includes("Unswitch guide & troubleshooting"));
+  assert.ok(document.body.textContent.includes("Workflow to skill builder"));
   assert.equal(document.body.textContent.includes("Contract review"), false);
 
   // 3. Clicking Clear filters resets back to full catalog.

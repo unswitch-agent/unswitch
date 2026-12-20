@@ -1,10 +1,11 @@
-import { type ReactNode, useMemo, useRef, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { Check, CircleCheck, Trash2 } from "lucide-react";
 import type { BackgroundGoal, TodayItem } from "@shared/types";
 import { Button, Card, cn, Modal, StatusPill } from "@/design/ui";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
+import { useMultiSelect } from "./useMultiSelect";
 import type { TodayActions } from "./useToday";
 
 const MAX_PREVIEW_TITLES = 5;
@@ -30,11 +31,8 @@ export function CompletedSection({
 }) {
   const t = useT();
   const projects = useApp((s) => s.projects);
-  const [selecting, setSelecting] = useState(false);
-  const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [pendingDelete, setPendingDelete] = useState<CompletedEntry[] | null>(null);
   const [bulkModeDelete, setBulkModeDelete] = useState(false);
-  const lastClickedRef = useRef<string | null>(null);
 
   const entries = useMemo<CompletedEntry[]>(
     () => [
@@ -60,41 +58,23 @@ export function CompletedSection({
     [goals, items],
   );
 
-  const entryKeySet = useMemo(() => new Set(entries.map((e) => e.key)), [entries]);
-  const activeSelectedKeys = useMemo(() => selectedKeys.filter((k) => entryKeySet.has(k)), [selectedKeys, entryKeySet]);
-  const selectedKeySet = useMemo(() => new Set(activeSelectedKeys), [activeSelectedKeys]);
+  const entryKeys = useMemo(() => entries.map((e) => e.key), [entries]);
+  const {
+    setSelecting,
+    activeSelectedIds: activeSelectedKeys,
+    selectedIdSet: selectedKeySet,
+    allSelected,
+    showSelecting,
+    toggleRow,
+    toggleAll,
+    exitSelection: clearSelection,
+  } = useMultiSelect(entryKeys);
   const selectedEntries = useMemo(() => entries.filter((e) => selectedKeySet.has(e.key)), [entries, selectedKeySet]);
-  const allSelected = entries.length > 0 && activeSelectedKeys.length === entries.length;
-  const showSelecting = selecting && entries.length > 0;
 
   const exitSelection = () => {
-    setSelecting(false);
-    setSelectedKeys([]);
+    clearSelection();
     setPendingDelete(null);
     setBulkModeDelete(false);
-    lastClickedRef.current = null;
-  };
-
-  const toggleRow = (key: string, shiftKey: boolean) => {
-    setSelectedKeys((prev) => {
-      const current = prev.filter((k) => entryKeySet.has(k));
-      if (shiftKey && lastClickedRef.current && entryKeySet.has(lastClickedRef.current)) {
-        const fromIdx = entries.findIndex((e) => e.key === lastClickedRef.current);
-        const toIdx = entries.findIndex((e) => e.key === key);
-        if (fromIdx !== -1 && toIdx !== -1) {
-          const [start, end] = fromIdx < toIdx ? [fromIdx, toIdx] : [toIdx, fromIdx];
-          const next = new Set(current);
-          for (let i = start; i <= end; i++) {
-            const entry = entries[i];
-            if (entry) next.add(entry.key);
-          }
-          lastClickedRef.current = key;
-          return [...next];
-        }
-      }
-      lastClickedRef.current = key;
-      return current.includes(key) ? current.filter((k) => k !== key) : [...current, key];
-    });
   };
 
   const openSingleDelete = (entry: CompletedEntry) => {
@@ -146,7 +126,7 @@ export function CompletedSection({
               <div className="flex items-center gap-3 text-xs">
                 <button
                   type="button"
-                  onClick={() => setSelectedKeys(allSelected ? [] : entries.map((e) => e.key))}
+                  onClick={toggleAll}
                   className="font-medium text-accent hover:underline"
                 >
                   {allSelected ? t("today.deselectAll") : t("today.selectAll")}
