@@ -5,8 +5,7 @@ import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import type { TestBrokerHarness } from "./helpers/broker-harness.ts";
 
-const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-notes-sem-"));
-process.env.UNSWITCH_DATA_DIR = tempDir;
+let tempDir = "";
 process.env.NODE_ENV = "test";
 
 let harness: TestBrokerHarness;
@@ -19,8 +18,13 @@ let buildNotesTools: typeof import("../server/notes/tools.ts").buildNotesTools;
 let LOCAL_USER: typeof import("../server/store/db.ts").LOCAL_USER;
 let user: typeof import("../server/store/db.ts").user;
 
-describe("Notes semantic search & note citations", () => {
+describe(
+  "Notes semantic search & note citations",
+  { skip: process.platform === "win32" ? "Requires OS file-worker sandbox (macOS Seatbelt or Linux bwrap)" : false },
+  () => {
   before(async () => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-notes-sem-"));
+    process.env.UNSWITCH_DATA_DIR = tempDir;
     const { startTestBroker } = await import("./helpers/broker-harness.ts");
     harness = startTestBroker({ dataDir: tempDir });
     const sandbox = await import("../server/files/sandbox/index.ts");
@@ -55,7 +59,7 @@ describe("Notes semantic search & note citations", () => {
     sandbox.resetFileHelper();
     sandbox._setSandboxStatusForTest({ level: "blocked", engine: "none", detail: "not verified" });
     harness?.close();
-    fs.rmSync(tempDir, { recursive: true, force: true });
+    if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
   it("finds semantically matching notes with zero overlapping keywords and returns excerpts", async () => {
