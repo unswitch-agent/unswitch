@@ -1,4 +1,4 @@
-# Unswitch single-command installer & updater for Windows (PowerShell 5.1 / 7+).
+﻿# Unswitch single-command installer & updater for Windows (PowerShell 5.1 / 7+).
 # Zero MSI/EXE installer: imports or updates a managed `Unswitch` WSL 2 distro with Bubblewrap + Gondolin,
 # installs verified app files (or packs & builds from `-LocalRepo`), compiles native Windows tray Unswitch.exe locally, and creates shortcuts.
 [CmdletBinding()]
@@ -1045,6 +1045,240 @@ chmod 0644 /etc/wsl.conf
     Invoke-WslScript -User 'root' -Script $guestSyncScript -ScriptArgs @($modeArg) -StdinFile $AppArchivePath -ErrorMessage 'Failed building Unswitch guest runtime inside WSL 2'
 }
 
+function Get-VerifiedLinuxGuestAsset($Meta, [string] $BaseUrl, [string] $WorkDir, [string] $Arch) {
+    $guestKey = "guest-linux-$Arch"
+    $guestEntry = $Meta.Manifest.assets.$guestKey
+    if (-not $guestEntry) {
+        throw "Release manifest is missing required Linux guest asset ($guestKey)."
+    }
+    $guestFile = [string]$guestEntry.file
+    if ($guestFile -cne "unswitch-$guestKey.tar.gz" -or $guestEntry.sha256 -ne $Meta.Sums[$guestFile]) {
+        throw 'Missing or conflicting Linux guest release asset.'
+    }
+    if ($guestFile -match '[/\\]|\.\.') { throw 'Unsafe archive filename.' }
+    if (-not $Meta.Sums.ContainsKey($guestFile) -or $Meta.Sums[$guestFile] -notmatch '^[a-f0-9]{64}$') {
+        throw "Missing or invalid SHA-256 entry for $guestFile."
+    }
+    $guestArchive = Join-Path $WorkDir $guestFile
+    Write-Host "==> Downloading $guestFile (refreshing managed WSL 2 guest runtime)"
+    Get-RemoteFile "$BaseUrl/$guestFile" $guestArchive
+    Assert-Sha256 $guestArchive $Meta.Sums[$guestFile]
+    Test-SafeTarArchive $guestArchive
+    return $guestArchive
+}
+
+function Get-WslGuestCompatibilityStatus([string] $AppArchivePath) {
+    $checkScript = @'
+set -eu
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+work="$(mktemp -d /tmp/unswitch-guest-check.XXXXXX)"
+trap 'rm -rf "$work"' EXIT
+tar -xzf - -C "$work"
+if ! /usr/bin/node --disable-sigusr1 "$work/server/guest/verify-bundle.mjs" /opt/unswitch/guest >/dev/null 2>&1; then
+  exit 20
+fi
+if [ -f "$work/packaging/windows/wsl-controller" ] && ! cmp -s "$work/packaging/windows/wsl-controller" /usr/local/libexec/unswitch-gondolin; then
+  exit 10
+fi
+if [ -f "$work/packaging/windows/unswitch-wsl-start" ] && ! cmp -s "$work/packaging/windows/unswitch-wsl-start" /usr/local/libexec/unswitch-wsl-start; then
+  exit 10
+fi
+if [ -f "$work/server/guest/verify-bundle.mjs" ] && ! cmp -s "$work/server/guest/verify-bundle.mjs" /usr/local/libexec/unswitch-verify-bundle.mjs; then
+  exit 10
+fi
+exit 0
+'@
+    $normalized = $checkScript -replace "`r`n", "`n"
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $wslExe
+    $psi.Arguments = Format-WslArgs @('-d', 'Unswitch', '-u', 'unswitch', '--exec', '/bin/sh', '-c', $normalized, '_')
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.CreateNoWindow = $true
+    $prevInputEncoding = $null
+    try {
+        $prevInputEncoding = [Console]::InputEncoding
+        [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
+    } catch {
+        $prevInputEncoding = $null
+    }
+    try {
+        $proc = [System.Diagnostics.Process]::Start($psi)
+    } finally {
+        if ($null -ne $prevInputEncoding) {
+            try { [Console]::InputEncoding = $prevInputEncoding } catch {}
+        }
+    }
+    try {
+        $fs = [System.IO.File]::OpenRead($AppArchivePath)
+        try {
+            try { $fs.CopyTo($proc.StandardInput.BaseStream) } catch [System.IO.IOException] {}
+        } finally {
+            $fs.Dispose()
+        }
+        try { $proc.StandardInput.Close() } catch {}
+        $proc.WaitForExit()
+        return $proc.ExitCode
+    } finally {
+        $proc.Dispose()
+    }
+}
+
+function Sync-WslRootLibexecFromArchive([string] $AppArchivePath) {
+    Write-Host '==> Updating root-owned WSL 2 helper scripts'
+    $script = @'
+set -eu
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+work="$(mktemp -d /tmp/unswitch-libexec-sync.XXXXXX)"
+trap 'rm -rf "$work"' EXIT
+chmod 700 "$work"
+tar -xzf - -C "$work"
+rm -rf /opt/unswitch/libexec.rollback
+mkdir -m 0755 /opt/unswitch/libexec.rollback
+chown root:root /opt/unswitch/libexec.rollback
+for f in unswitch-gondolin unswitch-wsl-start unswitch-verify-bundle.mjs; do
+  if [ -e "/usr/local/libexec/$f" ]; then cp -a "/usr/local/libexec/$f" "/opt/unswitch/libexec.rollback/$f"; fi
+done
+install -d -m 0755 -o root -g root /usr/local/libexec /opt/unswitch/licenses
+if [ -f "$work/packaging/windows/wsl-controller" ]; then
+  install -m 0755 -o root -g root "$work/packaging/windows/wsl-controller" /usr/local/libexec/unswitch-gondolin
+fi
+if [ -f "$work/packaging/windows/unswitch-wsl-start" ]; then
+  install -m 0755 -o root -g root "$work/packaging/windows/unswitch-wsl-start" /usr/local/libexec/unswitch-wsl-start
+fi
+if [ -f "$work/server/guest/verify-bundle.mjs" ]; then
+  install -m 0644 -o root -g root "$work/server/guest/verify-bundle.mjs" /usr/local/libexec/unswitch-verify-bundle.mjs
+fi
+if [ -f "$work/LICENSE" ]; then
+  install -m 0644 -o root -g root "$work/LICENSE" /opt/unswitch/licenses/Unswitch-LICENSE
+fi
+'@
+    Invoke-WslScript -User 'root' -Script $script -StdinFile $AppArchivePath -ErrorMessage 'Failed updating WSL 2 helper scripts'
+    Assert-WslGondolinReady 'Unswitch WSL 2 isolation readiness check failed after updating WSL helpers'
+}
+
+function Install-WslPrebuiltGuest([string] $GuestArchivePath, [string] $AppArchivePath, [string] $Arch) {
+    Write-Host '==> Installing verified prebuilt WSL 2 guest runtime'
+    Test-SafeTarArchive $GuestArchivePath
+    $stageGuestScript = @'
+set -eu
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+node_arch="$1"
+work="$(mktemp -d /tmp/unswitch-guest-stage.XXXXXX)"
+trap 'rm -rf "$work"' EXIT
+chmod 700 "$work"
+tar -xzf - -C "$work"
+src="$work/linux-$node_arch"
+test -d "$src" && test ! -L "$src"
+test -x "$src/gondolind" && test -f "$src/release.json"
+rm -rf /opt/unswitch/guest.staging /opt/unswitch/guest.staging.licenses
+cp -a "$src" /opt/unswitch/guest.staging
+chown -R root:root /opt/unswitch/guest.staging
+chmod -R a+rX,go-w /opt/unswitch/guest.staging
+chmod 755 /opt/unswitch/guest.staging
+mkdir -m 0700 /opt/unswitch/guest.staging.licenses
+chown root:root /opt/unswitch/guest.staging.licenses
+for lic in THIRD_PARTY_NOTICES.txt GPL-2.0.txt GPL-3.0.txt LGPL-3.0.txt; do
+  if [ -f "$work/$lic" ]; then
+    install -m 0644 -o root -g root "$work/$lic" "/opt/unswitch/guest.staging.licenses/$lic"
+  fi
+done
+'@
+    Invoke-WslScript -User 'root' -Script $stageGuestScript -ScriptArgs @($Arch) -StdinFile $GuestArchivePath -ErrorMessage 'Failed staging prebuilt WSL 2 guest runtime'
+
+    $swapGuestScript = @'
+set -eu
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+work="$(mktemp -d /tmp/unswitch-guest-swap.XXXXXX)"
+cleanup() {
+  rm -rf "$work"
+}
+trap cleanup EXIT
+chmod 700 "$work"
+tar -xzf - -C "$work"
+if ! /usr/bin/node --disable-sigusr1 "$work/server/guest/verify-bundle.mjs" --sealed /opt/unswitch/guest.staging || \
+   ! /usr/bin/node --disable-sigusr1 "$work/server/guest/verify-bundle.mjs" /opt/unswitch/guest.staging; then
+  rm -rf /opt/unswitch/guest.staging /opt/unswitch/guest.staging.licenses
+  echo "Staged prebuilt guest failed integrity or source-parity verification." >&2
+  exit 1
+fi
+rm -rf /opt/unswitch/guest.rollback /opt/unswitch/libexec.rollback
+mkdir -m 0755 /opt/unswitch/libexec.rollback
+chown root:root /opt/unswitch/libexec.rollback
+for f in unswitch-gondolin unswitch-wsl-start unswitch-verify-bundle.mjs; do
+  if [ -e "/usr/local/libexec/$f" ]; then cp -a "/usr/local/libexec/$f" "/opt/unswitch/libexec.rollback/$f"; fi
+done
+if [ -d /opt/unswitch/guest ]; then
+  mv /opt/unswitch/guest /opt/unswitch/guest.rollback
+fi
+mv /opt/unswitch/guest.staging /opt/unswitch/guest
+install -d -m 0755 -o root -g root /usr/local/libexec /opt/unswitch/licenses
+if [ -f "$work/packaging/windows/wsl-controller" ]; then
+  install -m 0755 -o root -g root "$work/packaging/windows/wsl-controller" /usr/local/libexec/unswitch-gondolin
+fi
+if [ -f "$work/packaging/windows/unswitch-wsl-start" ]; then
+  install -m 0755 -o root -g root "$work/packaging/windows/unswitch-wsl-start" /usr/local/libexec/unswitch-wsl-start
+fi
+if [ -f "$work/server/guest/verify-bundle.mjs" ]; then
+  install -m 0644 -o root -g root "$work/server/guest/verify-bundle.mjs" /usr/local/libexec/unswitch-verify-bundle.mjs
+fi
+if [ -f "$work/LICENSE" ]; then
+  install -m 0644 -o root -g root "$work/LICENSE" /opt/unswitch/licenses/Unswitch-LICENSE
+fi
+if [ -f /opt/unswitch/guest.staging.licenses/THIRD_PARTY_NOTICES.txt ]; then
+  install -m 0644 -o root -g root /opt/unswitch/guest.staging.licenses/THIRD_PARTY_NOTICES.txt /opt/unswitch/licenses/GUEST_THIRD_PARTY_NOTICES.txt
+fi
+for lic in GPL-2.0.txt GPL-3.0.txt LGPL-3.0.txt; do
+  if [ -f "/opt/unswitch/guest.staging.licenses/$lic" ]; then
+    install -m 0644 -o root -g root "/opt/unswitch/guest.staging.licenses/$lic" "/opt/unswitch/licenses/$lic"
+  fi
+done
+rm -rf /opt/unswitch/guest.staging.licenses
+/usr/bin/node --disable-sigusr1 /usr/local/libexec/unswitch-verify-bundle.mjs --sealed /opt/unswitch/guest
+'@
+    Invoke-WslScript -User 'root' -Script $swapGuestScript -StdinFile $AppArchivePath -ErrorMessage 'Failed verifying and activating prebuilt WSL 2 guest runtime'
+    Assert-WslGondolinReady 'Unswitch WSL 2 isolation readiness check failed after prebuilt guest refresh'
+}
+
+function Restore-WslPrebuiltGuestRollback {
+    $rollbackScript = @'
+set -eu
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+if [ -d /opt/unswitch/guest.rollback ]; then
+  rm -rf /opt/unswitch/guest
+  mv /opt/unswitch/guest.rollback /opt/unswitch/guest
+fi
+if [ -d /opt/unswitch/libexec.rollback ]; then
+  for f in unswitch-gondolin unswitch-wsl-start unswitch-verify-bundle.mjs; do
+    if [ -e "/opt/unswitch/libexec.rollback/$f" ]; then
+      mode=0755
+      if [ "$f" = "unswitch-verify-bundle.mjs" ]; then mode=0644; fi
+      install -m "$mode" -o root -g root "/opt/unswitch/libexec.rollback/$f" "/usr/local/libexec/$f"
+    fi
+  done
+  rm -rf /opt/unswitch/libexec.rollback
+fi
+rm -rf /opt/unswitch/guest.staging /opt/unswitch/guest.staging.licenses
+'@
+    try {
+        Invoke-WslScript -User 'root' -Script $rollbackScript -ErrorMessage 'Failed restoring previous WSL 2 guest runtime'
+    } catch {
+        Write-Warning "Failed restoring previous WSL 2 guest runtime: $($_.Exception.Message)"
+    }
+}
+
+function Clear-WslPrebuiltGuestRollback {
+    $cleanupScript = @'
+set -eu
+rm -rf /opt/unswitch/guest.rollback /opt/unswitch/libexec.rollback /opt/unswitch/guest.staging /opt/unswitch/guest.staging.licenses
+'@
+    try {
+        Invoke-WslScript -User 'root' -Script $cleanupScript -ErrorMessage 'Failed cleaning WSL 2 guest rollback staging'
+    } catch {
+        Write-Warning "Could not clean WSL 2 guest rollback staging: $($_.Exception.Message)"
+    }
+}
+
 function Test-ExistingWindowsKeys {
     # Include hidden, inaccessible and legacy entries. An unreadable tree must stop setup.
     return [bool](Get-ChildItem -LiteralPath $appData -Force -ErrorAction Stop | Where-Object {
@@ -1439,8 +1673,40 @@ mv "$stage" "$publish"
 ' "$publish" "$base/current" "$relVer" "$installMode"
 # Keep a previous same-version installation available for recovery.
 '@
+        $swappedPrebuiltGuest = $false
+        if ($installMode -eq 'archive' -and -not $needWslImport) {
+            $guestStatus = Get-WslGuestCompatibilityStatus $appArchive
+            if ($guestStatus -eq 20) {
+                if ($releaseMeta -and $releaseMeta.Manifest.assets."guest-linux-$arch") {
+                    $guestArchive = Get-VerifiedLinuxGuestAsset $releaseMeta $ReleaseBase $scratch $arch
+                    try {
+                        Install-WslPrebuiltGuest $guestArchive $appArchive $arch
+                    } catch {
+                        Restore-WslPrebuiltGuestRollback
+                        throw
+                    }
+                    $swappedPrebuiltGuest = $true
+                }
+            } elseif ($guestStatus -eq 10) {
+                try {
+                    Sync-WslRootLibexecFromArchive $appArchive
+                } catch {
+                    Restore-WslPrebuiltGuestRollback
+                    throw
+                }
+                $swappedPrebuiltGuest = $true
+            } elseif ($guestStatus -ne 0) {
+                throw "Failed checking WSL 2 guest compatibility (exit $guestStatus)."
+            }
+        }
         Write-Host "==> Installing and building Unswitch v$relVer inside WSL 2"
-        Invoke-WslScript -User 'unswitch' -Script ($storageGuard + "`n" + $installShellScript) -ScriptArgs @($relVer, $installMode) -StdinFile $appArchive -ErrorMessage 'Failed installing Unswitch inside WSL 2'
+        try {
+            Invoke-WslScript -User 'unswitch' -Script ($storageGuard + "`n" + $installShellScript) -ScriptArgs @($relVer, $installMode) -StdinFile $appArchive -ErrorMessage 'Failed installing Unswitch inside WSL 2'
+        } catch {
+            if ($swappedPrebuiltGuest) { Restore-WslPrebuiltGuestRollback }
+            throw
+        }
+        if ($swappedPrebuiltGuest) { Clear-WslPrebuiltGuestRollback }
     }
 
     if ($installMode -ne 'archive') {

@@ -26,6 +26,7 @@ namespace UnswitchLauncher
             private volatile Process wslProcess;
             private Thread pipeThread;
             private volatile bool quitting;
+            private int updating;
             private volatile string state = "stopped";
             private int port = 8787;
             private string launcherSecret = "";
@@ -589,8 +590,13 @@ namespace UnswitchLauncher
                 UpdateStatus("stopped", "Stopped");
             }
 
-            private static void CheckUpdates()
+            private void CheckUpdates()
             {
+                if (Interlocked.CompareExchange(ref updating, 0, 0) != 0)
+                {
+                    MessageBox.Show("Unswitch is currently installing an update.", "Unswitch Updates", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
                 string psScript = Path.Combine(BinDir, "unswitch.ps1");
                 if (!File.Exists(psScript)) return;
                 new Thread(delegate()
@@ -603,7 +609,7 @@ namespace UnswitchLauncher
                             StartInfo = new ProcessStartInfo
                             {
                                 FileName = psExe,
-                                Arguments = "-NoProfile -ExecutionPolicy Bypass -File \"" + psScript + "\" update --check",
+                                Arguments = "-NoProfile -ExecutionPolicy Bypass -File \"" + psScript + "\" update --check --json",
                                 UseShellExecute = false,
                                 CreateNoWindow = true,
                                 RedirectStandardOutput = true,
@@ -619,7 +625,47 @@ namespace UnswitchLauncher
                         p.BeginErrorReadLine();
                         string stdout = p.StandardOutput.ReadToEnd();
                         p.WaitForExit(15000);
-                        string output = (stdout + "\n" + stderrBuf.ToString()).Trim();
+                        string trimmed = stdout == null ? "" : stdout.Trim();
+                        string errText = stderrBuf.ToString().Trim();
+                        if (p.ExitCode == 0 && trimmed.Length > 0)
+                        {
+                            Dictionary<string, object> parsed = null;
+                            try
+                            {
+                                parsed = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(trimmed);
+                            }
+                            catch
+                            {
+                                parsed = null;
+                            }
+                            if (parsed != null &&
+                                parsed.ContainsKey("latestVersion") &&
+                                parsed.ContainsKey("currentVersion") &&
+                                parsed.ContainsKey("updateAvailable"))
+                            {
+                                string latestVersion = Convert.ToString(parsed["latestVersion"]);
+                                string currentVersion = Convert.ToString(parsed["currentVersion"]);
+                                bool updateAvailable = Convert.ToBoolean(parsed["updateAvailable"]);
+                                if (updateAvailable && Regex.IsMatch(latestVersion, @"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$"))
+                                {
+                                    DialogResult choice = MessageBox.Show(
+                                        "Unswitch " + latestVersion + " is available (current: " + currentVersion + ").\n\nInstall this signed update and restart Unswitch now?",
+                                        "Update Available",
+                                        MessageBoxButtons.YesNo,
+                                        MessageBoxIcon.Information
+                                    );
+                                    if (choice == DialogResult.Yes)
+                                    {
+                                        InstallUpdate(psExe, psScript, latestVersion);
+                                    }
+                                    return;
+                                }
+                                MessageBox.Show("Unswitch is up to date (" + currentVersion + ").", "Unswitch Updates", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                                return;
+                            }
+                        }
+                        string output = (trimmed + "\n" + errText).Trim();
+                        if (output.Length == 0) output = "Could not check for updates.";
                         MessageBox.Show(output, "Unswitch Updates", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     }
                     catch (Exception ex)
@@ -627,6 +673,43 @@ namespace UnswitchLauncher
                         MessageBox.Show("Update check failed: " + ex.Message, "Unswitch Updates", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     }
                 }) { IsBackground = true }.Start();
+            }
+
+            private void InstallUpdate(string psExe, string psScript, string version)
+            {
+                if (!Regex.IsMatch(version, @"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$")) return;
+                if (Interlocked.CompareExchange(ref updating, 1, 0) != 0) return;
+                UpdateStatus(state, "Updating to " + version + "...");
+                try
+                {
+                    Process updater = new Process
+                    {
+                        StartInfo = new ProcessStartInfo
+                        {
+                            FileName = psExe,
+                            Arguments = "-NoProfile -ExecutionPolicy Bypass -File \"" + psScript + "\" update --version v" + version + " --from-tray",
+                            UseShellExecute = false,
+                            CreateNoWindow = false,
+                        }
+                    };
+                    updater.EnableRaisingEvents = true;
+                    updater.Exited += delegate
+                    {
+                        Interlocked.Exchange(ref updating, 0);
+                        if (!quitting)
+                        {
+                            UpdateStatus(state, state == "running" ? "Running on this computer" : (state == "starting" ? "Starting..." : "Stopped"));
+                        }
+                        updater.Dispose();
+                    };
+                    updater.Start();
+                }
+                catch (Exception ex)
+                {
+                    Interlocked.Exchange(ref updating, 0);
+                    UpdateStatus(state, state == "running" ? "Running on this computer" : (state == "starting" ? "Starting..." : "Stopped"));
+                    MessageBox.Show("Could not start update: " + ex.Message, "Unswitch Updates", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
             }
 
             private static void ShowLog()

@@ -361,6 +361,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var copyPairWhenUp = false
     private var focusInFlight = false
     private var quitting = false
+    private var updating = false
     private var asking = false
     private var tailscalePollGeneration = 0
     private var signals: [DispatchSourceSignal] = []
@@ -1224,7 +1225,143 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: logFile)])
     }
 
+    private func validReleaseVersion(_ raw: String) -> Bool {
+        guard let re = try? NSRegularExpression(pattern: "^[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?$") else {
+            return false
+        }
+        let range = NSRange(raw.startIndex..<raw.endIndex, in: raw)
+        return re.firstMatch(in: raw, range: range) != nil
+    }
+
+    private func validReleaseUrl(_ raw: String) -> URL? {
+        guard raw.hasPrefix("https://github.com/unswitch-agent/unswitch/releases/"),
+              let url = URL(string: raw) else {
+            return nil
+        }
+        return url
+    }
+
+    private func tailUpdateLog(_ path: String, maxBytes: Int = 1200) -> String {
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)), !data.isEmpty else {
+            return "Check \(path) for details."
+        }
+        let slice = data.count > maxBytes ? data.suffix(maxBytes) : data[...]
+        return String(decoding: slice, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func showUpdateFailure(message: String, updateLogPath: String) {
+        DispatchQueue.main.async {
+            guard !self.quitting else { return }
+            self.updating = false
+            self.statusLine.title = self.state.rawValue
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Update Failed"
+            alert.informativeText = message
+            alert.addButton(withTitle: "OK")
+            alert.addButton(withTitle: "Show Update Log")
+            NSApp.activate(ignoringOtherApps: true)
+            let response = alert.runModal()
+            if response == .alertSecondButtonReturn {
+                NSWorkspace.shared.open(URL(fileURLWithPath: updateLogPath))
+            }
+        }
+    }
+
+    private func installUpdate(version: String, cliScript: String) {
+        guard !updating, let root = installRootDir, validReleaseVersion(version) else { return }
+        updating = true
+        statusLine.title = "Updating to \(version)…"
+        _ = ensurePrivateDir(logDir)
+        let updateLogPath = logDir + "/update.log"
+        let logFd = open(updateLogPath, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard logFd >= 0 else {
+            showUpdateFailure(message: "Could not open update log at \(updateLogPath).", updateLogPath: updateLogPath)
+            return
+        }
+        let devNullFd = open("/dev/null", O_RDONLY | O_CLOEXEC)
+        guard devNullFd >= 0 else {
+            close(logFd)
+            showUpdateFailure(message: "Could not prepare update process input.", updateLogPath: updateLogPath)
+            return
+        }
+
+        let argvStrings = [nodePath, "--disable-sigusr1", cliScript, "update", "--version", version]
+        let envStrings = [
+            "PATH=/usr/bin:/bin:/usr/sbin:/sbin",
+            "HOME=\(home)",
+            "UNSWITCH_HOME=\(root)",
+        ]
+        var fileActions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&fileActions)
+        posix_spawn_file_actions_adddup2(&fileActions, devNullFd, STDIN_FILENO)
+        posix_spawn_file_actions_adddup2(&fileActions, logFd, STDOUT_FILENO)
+        posix_spawn_file_actions_adddup2(&fileActions, logFd, STDERR_FILENO)
+        if devNullFd > STDERR_FILENO { posix_spawn_file_actions_addclose(&fileActions, devNullFd) }
+        if logFd > STDERR_FILENO { posix_spawn_file_actions_addclose(&fileActions, logFd) }
+
+        var attr: posix_spawnattr_t?
+        posix_spawnattr_init(&attr)
+        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETPGROUP))
+        posix_spawnattr_setpgroup(&attr, 0)
+
+        var cArgs: [UnsafeMutablePointer<CChar>?] = argvStrings.map { strdup($0) }
+        cArgs.append(nil)
+        var cEnv: [UnsafeMutablePointer<CChar>?] = envStrings.map { strdup($0) }
+        cEnv.append(nil)
+        defer {
+            for ptr in cArgs { if let p = ptr { free(p) } }
+            for ptr in cEnv { if let p = ptr { free(p) } }
+            posix_spawn_file_actions_destroy(&fileActions)
+            posix_spawnattr_destroy(&attr)
+            close(devNullFd)
+            close(logFd)
+        }
+
+        var childPid: pid_t = 0
+        let spawnErr = posix_spawn(&childPid, nodePath, &fileActions, &attr, &cArgs, &cEnv)
+        guard spawnErr == 0, childPid > 0 else {
+            showUpdateFailure(
+                message: "Could not start the Unswitch updater (error \(spawnErr)).",
+                updateLogPath: updateLogPath
+            )
+            return
+        }
+        log.note("started signed update to \(version) (pid \(childPid))")
+        DispatchQueue.global(qos: .userInitiated).async {
+            var status: Int32 = 0
+            var res: pid_t = -1
+            repeat {
+                res = waitpid(childPid, &status, 0)
+            } while res == -1 && errno == EINTR
+            if self.quitting { return }
+            let exitedOk = res == childPid && (status & 0x7f) == 0 && ((status >> 8) & 0xff) == 0
+            if exitedOk {
+                DispatchQueue.main.async {
+                    self.updating = false
+                    self.statusLine.title = self.state.rawValue
+                }
+            } else {
+                let detail = self.tailUpdateLog(updateLogPath)
+                self.showUpdateFailure(
+                    message: "Unswitch could not finish updating to \(version).\n\n\(detail)",
+                    updateLogPath: updateLogPath
+                )
+            }
+        }
+    }
+
     @objc private func checkUpdates() {
+        if updating {
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = "Unswitch Updates"
+            alert.informativeText = "Unswitch is currently installing an update."
+            alert.addButton(withTitle: "OK")
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
+            return
+        }
         let cliScript = appDir + "/cli/unswitch.mjs"
         guard fm.isExecutableFile(atPath: nodePath), fm.fileExists(atPath: cliScript) else {
             if let releasesUrl = URL(string: "https://github.com/unswitch-agent/unswitch/releases") {
@@ -1235,7 +1372,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.global(qos: .userInitiated).async {
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: nodePath)
-            proc.arguments = ["--disable-sigusr1", cliScript, "update", "--check"]
+            proc.arguments = ["--disable-sigusr1", cliScript, "update", "--check", "--json"]
             var childEnv = [
                 "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
                 "HOME": home,
@@ -1243,20 +1380,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let root = installRootDir { childEnv["UNSWITCH_HOME"] = root }
             proc.environment = childEnv
             let outPipe = Pipe()
+            let errPipe = Pipe()
             proc.standardOutput = outPipe
-            proc.standardError = outPipe
+            proc.standardError = errPipe
             proc.standardInput = FileHandle.nullDevice
             var outputText = "Could not check for updates."
+            var parsedInfo: (current: String, latest: String, available: Bool, releaseUrl: String)?
             do {
                 try proc.run()
                 let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+                let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
                 proc.waitUntilExit()
                 let trimmed = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                if !trimmed.isEmpty { outputText = trimmed }
+                let errTrimmed = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if proc.terminationStatus == 0,
+                   let jsonData = trimmed.data(using: .utf8),
+                   let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
+                   let latest = obj["latestVersion"] as? String,
+                   let current = obj["currentVersion"] as? String,
+                   let available = obj["updateAvailable"] as? Bool {
+                    let urlStr = (obj["releaseUrl"] as? String) ?? "https://github.com/unswitch-agent/unswitch/releases"
+                    parsedInfo = (current, latest, available, urlStr)
+                } else if !trimmed.isEmpty {
+                    outputText = trimmed
+                } else if !errTrimmed.isEmpty {
+                    outputText = errTrimmed
+                }
             } catch {
                 outputText = "Could not run update check: \(error.localizedDescription)"
             }
             DispatchQueue.main.async {
+                if let info = parsedInfo, info.available, self.validReleaseVersion(info.latest) {
+                    let alert = NSAlert()
+                    alert.alertStyle = .informational
+                    alert.messageText = "Update Available: Unswitch \(info.latest)"
+                    if installRootDir != nil {
+                        alert.informativeText = "You have version \(info.current). Install this signed update and restart Unswitch now?"
+                        alert.addButton(withTitle: "Install Update")
+                        alert.addButton(withTitle: "Later")
+                        NSApp.activate(ignoringOtherApps: true)
+                        if alert.runModal() == .alertFirstButtonReturn {
+                            self.installUpdate(version: info.latest, cliScript: cliScript)
+                        }
+                    } else {
+                        alert.informativeText = "You have version \(info.current). Open the release page to download Unswitch \(info.latest)?"
+                        alert.addButton(withTitle: "Download Update…")
+                        alert.addButton(withTitle: "Later")
+                        NSApp.activate(ignoringOtherApps: true)
+                        if alert.runModal() == .alertFirstButtonReturn, let url = self.validReleaseUrl(info.releaseUrl) {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    return
+                }
+                if let info = parsedInfo, !info.available {
+                    outputText = "Unswitch is up to date (\(info.current))."
+                }
                 let alert = NSAlert()
                 alert.alertStyle = .informational
                 alert.messageText = "Unswitch Updates"
