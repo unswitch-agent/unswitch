@@ -34,6 +34,7 @@ export type BrowserPauseReason =
 
 export interface BrowserElementRef {
   ref: string;
+  inPopup?: true;
   inDialog?: true;
   tag: string;
   role: string;
@@ -47,6 +48,12 @@ export interface BrowserElementRef {
   disabled: boolean;
   readonly: boolean;
   href: string;
+  value?: string;
+  optionCount?: number;
+  options?: string[];
+  checked?: true;
+  selected?: true;
+  expanded?: true;
   bounds?: { x: number; y: number; w: number; h: number };
 }
 
@@ -505,41 +512,6 @@ export function snapshotOfScope(scope: ActiveScope): BrowserSessionSnapshot {
       lastFrameAgeMs: scope.latestFrame ? Math.max(0, Date.now() - scope.latestFrame.capturedAt) : 0,
     },
   };
-}
-
-export function sanitizeSnapshotElements(rawEls: unknown): BrowserElementRef[] {
-  if (!Array.isArray(rawEls)) return [];
-  const safeElements: BrowserElementRef[] = [];
-  const seen = new Set<string>();
-  for (const item of rawEls.slice(0, 120)) {
-    if (!item || typeof item !== "object") continue;
-    const e = item as Record<string, unknown>;
-    if (typeof e.ref !== "string" || !/^@e[1-9]\d{0,8}$/.test(e.ref)) continue;
-    if (seen.has(e.ref)) throw new Error("Ambiguous control reference. Take a fresh browser_snapshot.");
-    seen.add(e.ref);
-    const b = e.bounds && typeof e.bounds === "object" ? (e.bounds as Record<string, unknown>) : null;
-    const bounds = b && Number.isFinite(b.x) && Number.isFinite(b.y) && Number.isFinite(b.w) && Number.isFinite(b.h) && Number(b.w) >= 1 && Number(b.h) >= 1
-      ? { x: Math.round(Number(b.x)), y: Math.round(Number(b.y)), w: Math.round(Number(b.w)), h: Math.round(Number(b.h)) }
-      : undefined;
-    safeElements.push({
-      ref: e.ref,
-      ...(e.inDialog === true ? { inDialog: true } : {}),
-      tag: scrubText(e.tag, 32),
-      role: scrubText(e.role, 32),
-      name: scrubText(e.name, 140),
-      inputType: scrubText(e.inputType, 32),
-      isPassword: e.isPassword === true,
-      isSubmit: e.isSubmit === true,
-      isFileInput: e.isFileInput === true,
-      isDownloadLink: e.isDownloadLink === true,
-      formActionOrigin: typeof e.formActionOrigin === "string" ? e.formActionOrigin.slice(0, 200) : "",
-      disabled: e.disabled === true,
-      readonly: e.readonly === true,
-      href: typeof e.href === "string" ? scrubText(e.href, 300) : "",
-      ...(bounds ? { bounds } : {}),
-    });
-  }
-  return safeElements;
 }
 
 export function evaluateFrameBandwidth(state: {

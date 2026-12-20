@@ -34,4 +34,5 @@ export const en = {
   "todayTool.changed": "The goal or its sources changed. Review again.",
   "todayTool.manual": "Manage background goals in a regular chat.",
   "todayTool.retry": "Use sources from this check and review the update format.",
+  "todayTool.duplicate": "An active goal already tracks this ({id}). Use today_update_goal to update it instead.",
 } as const;

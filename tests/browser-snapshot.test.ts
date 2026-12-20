@@ -248,3 +248,112 @@ it("formats layout bounds and enforces broker hit-test guardrails before executi
   assert.match(refDragged.text, /Dragged @e401 to @e402/);
   assert.deepEqual(commands.slice(beforeRefDrag).map(c => c.op), ["pointer"]);
 });
+
+it("formats select options, popupScroll, control states, and scrubs browser_select responses", async t => {
+  const { inspect, tools, commands, response } = await snapshotHarness(t);
+  const select = tools.get("browser_select")!;
+  const click = tools.get("browser_click")!;
+  Object.assign(response, {
+    url: origin + "/schedule",
+    docEpoch: 2,
+    elements: [
+      {
+        ref: "@e501", tag: "select", role: "select", name: "Start time",
+        value: "9:00am", optionCount: 96,
+        options: ["12:00am", "…", "9:00am", "9:15am", "Bearer synthetic-browser-credential-example"],
+      },
+      { ref: "@e502", tag: "div", role: "menuitemradio", name: "5:00pm", inPopup: true, selected: true, expanded: true },
+      { ref: "@e503", tag: "input", role: "checkbox", name: "Agree", inputType: "checkbox", checked: true },
+      { ref: "@e504", tag: "button", role: "button", name: "Custom picker" },
+    ],
+    popupScroll: {
+      ref: "@e502", canScrollUp: false, canScrollDown: true, canScrollLeft: false, canScrollRight: false,
+      bounds: { x: 400, y: 200, w: 220, h: 240 },
+    },
+  });
+  const snapRes = await inspect.run({ query: "5:00pm" }, ctx);
+  assert.match(snapRes.text, /Open dropdown is scrollable \(down\)\. Call browser_scroll\(dy: 360, ref: "@e502"\)/);
+  assert.match(snapRes.text, /@e501 \[select\] Start time = "9:00am" \(96 options; matching: 12:00am, …, 9:00am, 9:15am/);
+  assert.doesNotMatch(snapRes.text, /synthetic-browser-credential/);
+  assert.match(snapRes.text, /@e502 \[menuitemradio\] 5:00pm \(popup, selected, expanded\)/);
+  assert.match(snapRes.text, /@e503 \[checkbox\] Agree \(checked\)/);
+
+  // browser_select refuses non-<select> controls with helpful guidance.
+  assert.equal(select.review!({ ref: "@e504", values: ["5:00pm"] }, ctx).outcome, "refuse");
+  assert.match(String(select.review!({ ref: "@e504", values: ["5:00pm"] }, ctx).outcome === "refuse" &&
+    (select.review!({ ref: "@e504", values: ["5:00pm"] }, ctx) as { reason: string }).reason), /not a native <select>/i);
+
+  // browser_click on a native <select> returns a redirect hint to browser_select.
+  const clickedSel = await click.run({ ref: "@e501" }, ctx);
+  assert.match(clickedSel.text, /use browser_select/i);
+
+  // browser_select scrubs returned labels and formats them clearly.
+  Object.assign(response, {
+    selected: ["17:00"],
+    selectedLabels: ["5:00pm Bearer synthetic-browser-credential-example"],
+  });
+  const selected = await select.run({ ref: "@e501", values: ["5:00pm"] }, ctx);
+  assert.equal(commands.at(-1)?.op, "select");
+  assert.match(selected.text, /Selected "5:00pm/);
+  assert.doesNotMatch(selected.text, /synthetic-browser-credential/);
+});
+
+it("validates targeted browser_scroll arguments and trims takeover reasons at word boundaries", async t => {
+  const { inspect, tools, commands, response, action } = await snapshotHarness(t);
+  const scroll = tools.get("browser_scroll")!;
+  Object.assign(response, {
+    url: origin + "/schedule",
+    docEpoch: 2,
+    elements: [{ ref: "@e601", tag: "div", role: "option", name: "9:00am", inPopup: true }],
+  });
+  await inspect.run({}, ctx);
+
+  // Invalid combinations refused at review and broker.
+  for (const args of [
+    { dy: 2500 },
+    { dx: 1.5, dy: 0 },
+    { dy: 300, ref: "@e601", x: 100, y: 100 },
+    { dy: 300, ref: "@e999" },
+    { dy: 300, x: 5000, y: 100 },
+  ]) {
+    assert.equal(scroll.review!(args, ctx).outcome, "refuse", JSON.stringify(args));
+  }
+  await assert.rejects(action({ op: "scroll", dy: 300, ref: "@e601", x: 100, y: 100 }), /not both/i);
+  await assert.rejects(action({ op: "scroll", dy: 300, ref: "@e999" }), /invalidated|missing/i);
+  await assert.rejects(action({ op: "scroll", dy: 300, x: 5000, y: 100 }), /outside/i);
+
+  // Valid targeted ref scroll forwards expectedDocEpoch and reports bottom boundary.
+  Object.assign(response, { scrolled: true, atTop: false, atBottom: true });
+  const refScroll = await scroll.run({ dy: 360, ref: "@e601" }, ctx);
+  assert.equal(commands.at(-1)?.op, "scroll");
+  assert.equal(commands.at(-1)?.ref, "@e601");
+  assert.equal(commands.at(-1)?.expectedDocEpoch, 2);
+  assert.match(refScroll.text, /Scrolled container at @e601 \(reached bottom\)/);
+
+  // Valid coordinate scroll works too.
+  Object.assign(response, { scrolled: false, atTop: true, atBottom: false });
+  const coordScroll = await scroll.run({ dy: -200, x: 120, y: 240 }, ctx);
+  assert.equal(commands.at(-1)?.x, 120);
+  assert.equal(commands.at(-1)?.y, 240);
+  assert.match(coordScroll.text, /no movement.*reached top/i);
+
+  // Takeover reason truncation keeps full text under 400 chars and breaks cleanly on words past 400.
+  const takeover = tools.get("browser_request_takeover")!;
+  const mediumReason = "The scheduling form has several custom dropdown controls. Please pick Tuesday afternoon from 2:00pm to 4:00pm, confirm the Pacific time zone, and hand control back when you are done adjusting the window so I can review it.";
+  assert.ok(mediumReason.length > 200 && mediumReason.length < 400);
+  const mediumReview = takeover.review!({ reason: mediumReason }, ctx);
+  assert.equal(mediumReview.outcome, "ask");
+  if (mediumReview.outcome === "ask") {
+    assert.equal(mediumReview.request.fields[0]?.value, mediumReason);
+  }
+  const longReason = Array.from({ length: 36 }, (_, i) => `segment${i}word`).join(" ") + " trailing.";
+  assert.ok(longReason.length > 400);
+  const longReview = takeover.review!({ reason: longReason }, ctx);
+  assert.equal(longReview.outcome, "ask");
+  if (longReview.outcome === "ask") {
+    const val = longReview.request.fields[0]?.value ?? "";
+    assert.ok(val.length <= 400);
+    assert.ok(val.endsWith("…"));
+    assert.doesNotMatch(val, /segment\d+wo…$/);
+  }
+});

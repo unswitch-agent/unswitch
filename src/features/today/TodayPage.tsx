@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { ArrowUpRight, CalendarClock, Check, CircleCheck, Square, Volume2, Headphones, MessageCircle, Pause, Play, Plus, RefreshCw, SlidersHorizontal, Sun, Target, TriangleAlert } from "lucide-react";
+import { ArrowUpRight, CalendarClock, Check, Square, Trash2, Volume2, Headphones, MessageCircle, Pause, Play, Plus, RefreshCw, SlidersHorizontal, Sun, Target, TriangleAlert } from "lucide-react";
 import type { TodayItem, TodayItemCommand, TodayRun, TodayView } from "@shared/types";
 import { Button, buttonClass, Card, cn, Dot, Notice, Page, Select, Spinner, StatusPill } from "@/design/ui";
 import { useLocale, useT, type MessageKey } from "@/lib/i18n";
@@ -10,6 +10,7 @@ import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { canReviewGoal, useToday, type TodayActions } from "./useToday";
 import { TodaySetup } from "./TodaySettings";
 import { GoalCard, NewGoal } from "./Goals";
+import { CompletedSection } from "./CompletedSection";
 import { ItemSources } from "./ItemSources";
 import { useBriefPlayer } from "./useBriefPlayer";
 
@@ -51,8 +52,8 @@ function ActivityLog({ runs }: { runs: TodayRun[] }) {
   );
 }
 
-function ItemCard({ item, actions, listen, reviewable }: {
-  item: TodayItem; actions: TodayActions; listen?: ReactNode; reviewable: boolean;
+function ItemCard({ item, actions, listen, reviewable, onDelete }: {
+  item: TodayItem; actions: TodayActions; listen?: ReactNode; reviewable: boolean; onDelete?: () => void;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -105,6 +106,7 @@ function ItemCard({ item, actions, listen, reviewable }: {
           </>}
           <Button size="sm" variant="ghost" disabled={actions.busy} onClick={() => send("dismiss")}>{t("common.dismiss")}</Button>
         </>}
+        {onDelete && <Button size="sm" variant="ghost" disabled={actions.busy} onClick={onDelete} icon={<Trash2 className="size-3.5" aria-hidden />}>{t("common.delete")}</Button>}
         <Link to={`/chat/${item.chatId}`} className="px-1 py-1 text-xs font-medium text-accent hover:underline">{t("today.history")}</Link>
       </div>
     </Card>
@@ -142,13 +144,13 @@ function Feed({ view, actions }: { view: TodayView; actions: TodayActions }) {
   const reviewable = (item: TodayItem) => !paused && !summary.running && (item.goalId
     ? goals.some(g => g.id === item.goalId && g.lastChatId === item.chatId && canReviewGoal(g, actions.now))
     : view.runs.some(r => r.chatId === item.chatId && r.kind !== "goal" && r.status !== "running"));
-  const itemCard = (i: TodayItem) => <ItemCard key={i.id} item={i} actions={actions} reviewable={i.kind === "attention" && reviewable(i)} listen={i.kind === "brief" && (
+  const itemCard = (i: TodayItem, onDelete?: () => void) => <ItemCard key={i.id} item={i} actions={actions} onDelete={onDelete} reviewable={i.kind === "attention" && reviewable(i)} listen={i.kind === "brief" && (
     <Button size="sm" disabled={voiceOpen} onClick={() => speak(i.id, i.detail)}
       icon={active === i.id ? <Square aria-hidden className="size-3.5" /> : <Volume2 aria-hidden className="size-3.5" />}>
       {active === i.id ? t("common.stop") : t("today.listen")}
     </Button>
   )} />;
-  const goalCard = (g: TodayView["goals"][number]) => <GoalCard key={g.id} goal={g} actions={actions} paused={paused} />;
+  const goalCard = (g: TodayView["goals"][number], onDelete?: () => void) => <GoalCard key={g.id} goal={g} actions={actions} paused={paused} onDelete={onDelete} />;
   const runs = view.runs.filter(inProject);
   const briefings = open.filter(i => i.kind === "brief");
   const latestBrief = briefings.slice().sort((a, b) => b.createdAt - a.createdAt)[0];
@@ -175,22 +177,27 @@ function Feed({ view, actions }: { view: TodayView; actions: TodayActions }) {
           {!paused && summary.nextCheckAt && <span>{t("today.next", { time: time(summary.nextCheckAt, locale) })}</span>}
         </div>
       </div>
-      {current.map(itemCard)}
+      {current.map(i => itemCard(i))}
       <Section icon={<TriangleAlert className="size-4 text-warn" aria-hidden />} title={t("today.needs")} empty={t("today.nothing")}>
-        {[...open.filter(i => ["decision", "follow-up", "attention"].includes(i.kind)).map(itemCard), ...goals.filter(waiting).map(goalCard)]}
+        {[...open.filter(i => ["decision", "follow-up", "attention"].includes(i.kind)).map(i => itemCard(i)), ...goals.filter(waiting).map(g => goalCard(g))]}
       </Section>
       <Section icon={<CalendarClock className="size-4 text-accent" aria-hidden />} title={t("today.upcoming")} empty={t("today.noMeetings")}>
-        {open.filter(i => i.kind === "meeting").sort((a, b) => (a.dueAt ?? 0) - (b.dueAt ?? 0)).map(itemCard)}
+        {open.filter(i => i.kind === "meeting").sort((a, b) => (a.dueAt ?? 0) - (b.dueAt ?? 0)).map(i => itemCard(i))}
       </Section>
       <Section icon={<Target className="size-4 text-accent" aria-hidden />} title={t("today.working")} empty={t("today.emptyWork")}>
-        {goals.filter(g => !finished(g) && !waiting(g)).map(goalCard)}
+        {goals.filter(g => !finished(g) && !waiting(g)).map(g => goalCard(g))}
       </Section>
-      <Section icon={<CircleCheck className="size-4 text-ok" aria-hidden />} title={t("today.completed")} empty={t("today.emptyDone")}>
-        {[...goals.filter(finished).map(goalCard), ...items.filter(i => i.status === "done" || (open.includes(i) && i.kind === "completed")).map(itemCard)]}
-      </Section>
+      <CompletedSection
+        goals={goals.filter(finished)}
+        items={items.filter(i => i.status === "done" || (open.includes(i) && i.kind === "completed"))}
+        actions={actions}
+        formatTime={(ts) => time(ts, locale)}
+        renderGoal={goalCard}
+        renderItem={itemCard}
+      />
       {(deferred.length > 0 || briefings.length > current.length) && <details className="border-t border-line pt-4">
         <summary className="cursor-pointer text-sm font-medium text-ink-2">{t("today.earlier")}</summary>
-        <div className="mt-3 space-y-3">{[...deferred, ...briefings.filter(i => !current.includes(i))].map(itemCard)}</div>
+        <div className="mt-3 space-y-3">{[...deferred, ...briefings.filter(i => !current.includes(i))].map(i => itemCard(i))}</div>
       </details>}
       {runs.length > 0 && <ActivityLog runs={runs} />}
       {creating && <NewGoal settings={settings} actions={actions} projectId={selected || null} onClose={() => setCreating(false)} />}

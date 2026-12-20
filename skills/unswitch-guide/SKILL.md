@@ -99,8 +99,8 @@ Use this guide whenever a requested capability is unavailable, blocked, paused, 
 
 ## Today and ongoing goals
 
-- **Today → Customize** opens **Settings → Today**. Explain opt-in sources, the 8 AM weekday brief and two-hour checks. Use **Check now** to refresh. Private desktop alerts need permission and an open browser tab. The local computer must stay awake with Unswitch running.
-- Use `today_list` for the current context and describe gaps honestly. Use `today_create_goal` for a one-time assignment, including steps and an optional deadline. Use `today_update_goal` to steer, pause, resume, cancel or finish work. Show the confirmation card. Only add a send or note write if the user has explicitly requested that action and given an exact destination.
+- **Today → Customize** opens **Settings → Today**. Explain opt-in sources, the 8 AM weekday brief and two-hour checks. Use **Check now** to refresh. Use **Select** in **Completed** to remove finished items and goals in bulk while keeping past run activity in the log. Private desktop alerts need permission and an open browser tab. The local computer must stay awake with Unswitch running.
+- Always call `today_list` first to check existing goals, open items and gaps honestly before proposing work. Use `today_update_goal` to steer, pause, resume, cancel or finish an existing goal instead of creating a duplicate. Use `today_create_goal` only for a genuinely new one-time assignment, including steps and an optional deadline. Show the confirmation card. Only add a send or note write if the user has explicitly requested that action and given an exact destination.
 - **Review in chat** starts a new attempt under current permissions. An unknown delivery outcome requires checking the destination. Never replay an uncertain send. Explain per-account and scheduled access using the permissions reference.
 
 ## Quick symptom → cause → fix guide

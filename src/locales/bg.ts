@@ -132,6 +132,15 @@ export const bg = {
   "today.action.pending": "Действие в процес",
   "today.action.uncertain": "Непотвърдено. Проверете дестинацията, преди да опитате отново.",
   "today.action.confirmed": "Потвърдено",
+  "today.selectCompleted": "Избор",
+  "today.selectCompletedAria": "Избор на завършени елементи",
+  "today.selectAll": "Избор на всички",
+  "today.deselectAll": "Изчисти",
+  "today.selectedCount": { one: "Избран: {count}", other: "Избрани: {count}" },
+  "today.deleteCompletedTitle": { one: "Изтриване на {count} завършен елемент?", other: "Изтриване на {count} завършени елемента?" },
+  "today.deleteCompletedBody": { one: "Да се премахне ли този завършен елемент от „Днес“? Дневникът на активността остава.", other: "Да се премахнат ли тези {count} завършени елемента от „Днес“? Дневникът на активността остава." },
+  "today.deleteCompletedAction": { one: "Изтрий елемента", other: "Изтрий {count} елемента" },
+  "today.deletedCompletedToast": { one: "Изтрит е {count} завършен елемент.", other: "Изтрити са {count} завършени елемента." },
 
   // Common actions & labels
   "common.add": "Добавяне",

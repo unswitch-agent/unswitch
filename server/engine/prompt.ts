@@ -248,7 +248,7 @@ export function buildSystemPrompt(
     [
       "# How to work",
       ...(!scheduled && state.today?.settings.enabled && !state.today.settings.paused ? [
-        "- For the user's Today briefing and goals, use today_list. For an ongoing assignment, propose today_create_goal. Use today_update_goal to steer or stop an existing goal. Only include an external action if explicitly requested. Recurring jobs still use Scheduled tasks.",
+        "- For the user's Today briefing and goals, use today_list first to check existing goals and items before proposing work. Never create a duplicate goal for something already tracked—use today_update_goal to steer or resume an existing goal instead, and propose today_create_goal only for a genuinely new ongoing assignment. Only include an external action if explicitly requested. Recurring jobs still use Scheduled tasks.",
       ] : []),
       "- Use the tools to look things up before answering questions about the user's email, calendar, files, Slack or Notion. Never invent their contents.",
       "- For current events, live prices, weather, public facts, or reading any public web page, article, blog post, paper, or documentation URL, ALWAYS use your built-in web search (`web_search`) and web page reading (`web_fetch`) tools directly—never use or require Hosted Browser (`browser_*`) just to read a public URL. Only use Hosted Browser (or suggest enabling it) when interactive browsing is genuinely required (clicking, filling forms, JS-only web apps, or sites needing user assistance, sign-in, 2FA, or CAPTCHA takeover), or after `web_fetch` fails because the page requires JavaScript or sign-in.",

@@ -419,6 +419,104 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
         res.writeHead(204).end();
         return;
       }
+      if (urlPath === "/schedule-pickers") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end(`<!doctype html><title>Schedule Pickers</title>
+          <style>
+            body { margin: 20px; font: 14px sans-serif; min-height: 1800px; }
+            .row { margin: 12px 0; display: flex; align-items: center; gap: 12px; }
+            .facade { position: relative; display: inline-block; width: 200px; height: 36px; border: 1px solid #94a3b8; line-height: 36px; padding: 0 10px; box-sizing: border-box; }
+            .facade select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+            #virt-popup { position: fixed; left: 320px; top: 140px; width: 180px; height: 160px; overflow-y: auto; background: #fff; border: 1px solid #64748b; box-shadow: 0 6px 18px rgba(0,0,0,0.2); z-index: 40; display: none; }
+            #virt-spacer { position: relative; width: 100%; }
+            .virt-row { position: absolute; left: 0; right: 0; height: 32px; line-height: 32px; padding: 0 10px; cursor: pointer; box-sizing: border-box; }
+            #aria-menu { position: fixed; left: 540px; top: 140px; width: 180px; background: #fff; border: 1px solid #64748b; z-index: 40; display: none; padding: 4px; }
+            .menu-item { height: 30px; line-height: 30px; padding: 0 8px; cursor: pointer; }
+          </style>
+          <h1>Schedule Pickers</h1>
+          <div class="row"><label for="start-sel">Start time</label><select id="start-sel"></select></div>
+          <div class="row"><label for="end-sel">End time</label><select id="end-sel"></select></div>
+          <div class="row">
+            <div class="facade"><span id="tz-display">Eastern Time</span>
+              <select id="tz-sel" aria-label="Timezone"><option value="ET" selected>Eastern Time</option><option value="PT">Pacific Time</option><option value="CT">Central Time</option></select>
+            </div>
+          </div>
+          <div class="row">
+            <button id="virt-btn" type="button">Pick virtual time</button>
+            <button id="menu-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="aria-menu">Pick mode</button>
+            <label for="native-time">Native time</label><input id="native-time" type="time" value="09:00">
+          </div>
+          <div id="virt-popup"><div id="virt-spacer"></div></div>
+          <div id="aria-menu" role="menu">
+            <div class="menu-item" role="menuitemradio" aria-checked="true" tabindex="-1">Video call</div>
+            <div class="menu-item" role="menuitemradio" aria-checked="false" tabindex="-1">Phone call</div>
+          </div>
+          <p id="picker-state">init</p>
+          <script>
+            const slots = [];
+            for (let i = 0; i < 96; i++) {
+              const h = Math.floor(i / 4), m = String((i % 4) * 15).padStart(2, "0");
+              const mer = h >= 12 ? "pm" : "am", h12 = h % 12 || 12;
+              slots.push({ val: String(h).padStart(2, "0") + ":" + m, lbl: h12 + ":" + m + mer });
+            }
+            const startSel = document.getElementById("start-sel");
+            const endSel = document.getElementById("end-sel");
+            for (const s of slots) {
+              const o1 = new Option(s.lbl, s.val, false, s.lbl === "9:00am");
+              const o2 = new Option(s.lbl, s.val, false, s.lbl === "7:30am");
+              startSel.add(o1); endSel.add(o2);
+            }
+            const tzSel = document.getElementById("tz-sel");
+            const tzDisp = document.getElementById("tz-display");
+            let virtVal = "none", modeVal = "Video call";
+            const nt = document.getElementById("native-time");
+            const sync = () => {
+              tzDisp.textContent = tzSel.options[tzSel.selectedIndex].text;
+              document.getElementById("picker-state").textContent =
+                "start=" + startSel.value + ";end=" + endSel.value + ";tz=" + tzSel.value +
+                ";virt=" + virtVal + ";mode=" + modeVal + ";nt=" + nt.value + ";sy=" + Math.round(window.scrollY);
+            };
+            startSel.onchange = endSel.onchange = tzSel.onchange = nt.onchange = nt.oninput = sync;
+            const vp = document.getElementById("virt-popup");
+            const sp = document.getElementById("virt-spacer");
+            const rowH = 32;
+            sp.style.height = (slots.length * rowH) + "px";
+            const renderVirt = () => {
+              const first = Math.max(0, Math.floor(vp.scrollTop / rowH) - 1);
+              const last = Math.min(slots.length, Math.ceil((vp.scrollTop + vp.clientHeight) / rowH) + 1);
+              sp.innerHTML = "";
+              for (let i = first; i < last; i++) {
+                const d = document.createElement("div");
+                d.className = "virt-row";
+                d.style.top = (i * rowH) + "px";
+                d.textContent = slots[i].lbl;
+                d.onclick = () => { virtVal = slots[i].val; vp.style.display = "none"; sync(); };
+                sp.appendChild(d);
+              }
+            };
+            vp.onscroll = renderVirt;
+            document.getElementById("virt-btn").onclick = () => { vp.style.display = "block"; vp.scrollTop = 0; renderVirt(); };
+            const mb = document.getElementById("menu-btn");
+            const am = document.getElementById("aria-menu");
+            mb.onclick = () => {
+              const open = am.style.display === "block";
+              am.style.display = open ? "none" : "block";
+              mb.setAttribute("aria-expanded", String(!open));
+            };
+            for (const item of am.querySelectorAll("[role=menuitemradio]")) {
+              item.onclick = () => {
+                for (const other of am.querySelectorAll("[role=menuitemradio]")) other.setAttribute("aria-checked", String(other === item));
+                modeVal = item.textContent.trim();
+                am.style.display = "none";
+                mb.setAttribute("aria-expanded", "false");
+                sync();
+              };
+            }
+            window.addEventListener("scroll", sync);
+            sync();
+          </script>`);
+        return;
+      }
       if (urlPath === "/availability") {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
         res.end(`<!doctype html><title>Set Your Availability</title>
@@ -1153,6 +1251,78 @@ describe("Hosted Browser full-stack E2E (isolated http-worker, Broker, Hono rout
     const verifySafe = await inspect.run({}, ctx);
     assert.match(verifySafe.text, /danger:none/);
     assert.equal(submittedResponses, 0);
+
+    // 6c. Native <select> pickers (including opacity:0 overlay), virtualized non-ARIA dropdown, ARIA menu, and <input type="time">.
+    await toolMap.get("browser_open")!.run({ url: site + "/schedule-pickers" }, ctx);
+    const selectTool = toolMap.get("browser_select")!;
+    const scrollTool = toolMap.get("browser_scroll")!;
+    const typeTool = toolMap.get("browser_type")!;
+    const pickSnap = await inspect.run({}, ctx);
+    assert.match(pickSnap.text, /\[select\] Start time = "9:00am" \(96 options:/);
+    assert.match(pickSnap.text, /\[select\] Timezone = "Eastern Time" \(3 options:/);
+    const startRef = /(@e\d+) \[select\] Start time/.exec(pickSnap.text)?.[1];
+    const endRef = /(@e\d+) \[select\] End time/.exec(pickSnap.text)?.[1];
+    const tzRef = /(@e\d+) \[select\] Timezone/.exec(pickSnap.text)?.[1];
+    const virtBtnRef = /(@e\d+) \[button\] Pick virtual time/.exec(pickSnap.text)?.[1];
+    const menuBtnRef = /(@e\d+) \[button\] Pick mode/.exec(pickSnap.text)?.[1];
+    const timeRef = /(@e\d+) \[time\] Native time = "09:00"/.exec(pickSnap.text)?.[1];
+    assert.ok(startRef && endRef && tzRef && virtBtnRef && menuBtnRef && timeRef);
+
+    // Search inside 96-option <select> via query.
+    const startQuery = await inspect.run({ query: "5:00pm" }, ctx);
+    assert.match(startQuery.text, /\[select\] Start time = "9:00am" \(96 options; matching:.*5:00pm/);
+    const qStartRef = /(@e\d+) \[select\] Start time/.exec(startQuery.text)?.[1];
+    const qEndRef = /(@e\d+) \[select\] End time/.exec(startQuery.text)?.[1];
+    assert.ok(qStartRef && qEndRef);
+
+    // Flexible 12h/24h matching + selected label reporting + fast informative error on invalid value.
+    const selStart = await selectTool.run({ ref: qStartRef, values: ["5:00 PM"] }, ctx);
+    assert.match(selStart.text, /Selected "5:00pm"/);
+    const selEnd = await selectTool.run({ ref: qEndRef, values: ["17:30"] }, ctx);
+    assert.match(selEnd.text, /Selected "5:30pm"/);
+    await assert.rejects(async () => selectTool.run({ ref: qStartRef, values: ["25:99"] }, ctx), /Available options \(96\):/);
+
+    // opacity:0 overlaid <select> facade updated by browser_select.
+    const tzSnap = await inspect.run({ query: "Timezone" }, ctx);
+    const tzRefFresh = /(@e\d+) \[select\] Timezone/.exec(tzSnap.text)?.[1];
+    assert.ok(tzRefFresh);
+    await selectTool.run({ ref: tzRefFresh, values: ["Pacific Time"] }, ctx);
+
+    // Native <input type="time"> updated via browser_type with 12h input normalization.
+    const ntSnap = await inspect.run({ query: "Native time" }, ctx);
+    const ntRefFresh = /(@e\d+) \[time\] Native time/.exec(ntSnap.text)?.[1];
+    assert.ok(ntRefFresh);
+    await typeTool.run({ ref: ntRefFresh, text: "5:30pm" }, ctx);
+
+    // Virtualized floating non-ARIA dropdown: open, inspect popupScroll, scroll container without moving page, click row.
+    const vbSnap = await inspect.run({ query: "Pick virtual time" }, ctx);
+    const vbFresh = /(@e\d+) \[button\] Pick virtual time/.exec(vbSnap.text)?.[1];
+    assert.ok(vbFresh);
+    await click.run({ ref: vbFresh }, ctx);
+    const virtOpen = await inspect.run({}, ctx);
+    assert.match(virtOpen.text, /Open dropdown is scrollable \(down\)/);
+    const virtFirstRow = /(@e\d+) \[option\] 12:00am \(popup\)/.exec(virtOpen.text)?.[1];
+    assert.ok(virtFirstRow, `Expected virtual dropdown row at top of snapshot:\n${virtOpen.text}`);
+    await scrollTool.run({ dy: 400, ref: virtFirstRow }, ctx);
+    const virtAfter = await inspect.run({}, ctx);
+    assert.match(virtAfter.text, /\[option\] 3:15am \(popup\)/);
+    const targetVirtRef = /(@e\d+) \[option\] 3:15am \(popup\)/.exec(virtAfter.text)?.[1];
+    assert.ok(targetVirtRef);
+    await click.run({ ref: targetVirtRef }, ctx);
+
+    // ARIA [role="menu"] with [role="menuitemradio"].
+    const mbSnap = await inspect.run({ query: "Pick mode" }, ctx);
+    const mbFresh = /(@e\d+) \[button\] Pick mode/.exec(mbSnap.text)?.[1];
+    assert.ok(mbFresh);
+    await click.run({ ref: mbFresh }, ctx);
+    const menuOpen = await inspect.run({}, ctx);
+    assert.match(menuOpen.text, /\[menuitemradio\] Video call \(popup, checked\)/);
+    const phoneRef = /(@e\d+) \[menuitemradio\] Phone call \(popup\)/.exec(menuOpen.text)?.[1];
+    assert.ok(phoneRef);
+    await click.run({ ref: phoneRef }, ctx);
+
+    const finalPickState = await inspect.run({}, ctx);
+    assert.match(finalPickState.text, /start=17:00;end=17:30;tz=PT;virt=03:15;mode=Phone call;nt=17:30;sy=0/);
 
     // 7. Connector redirect must remain hard-denied in broker egress.
     await Promise.resolve(

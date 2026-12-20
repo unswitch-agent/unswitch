@@ -526,27 +526,56 @@ async function handleCommand(cmd) {
       throw new Error("The page changed before typing. Take a fresh browser_snapshot.");
     }
     const loc = await (await resolveRefLocator(cmd.ref)).elementHandle({ timeout: 3000 });
-    const isPwd = await loc.evaluate((el) => {
-      if (el.tagName.toLowerCase() !== "input") return false;
-      const t = (el.getAttribute("type") || "").toLowerCase();
-      const ac = (el.getAttribute("autocomplete") || "").toLowerCase();
-      return t === "password" || /\b(current-password|new-password|one-time-code)\b/.test(ac);
-    });
-    if (isPwd) {
-      throw new Error("Agent typing into password fields is disabled. Hand control to the user instead.");
+    try {
+      const info = await loc.evaluate((el) => {
+        const tag = el.tagName.toLowerCase();
+        const t = tag === "input" ? (el.getAttribute("type") || "text").toLowerCase() : "";
+        const ac = tag === "input" ? (el.getAttribute("autocomplete") || "").toLowerCase() : "";
+        const isPwd = tag === "input" && (t === "password" || /\b(current-password|new-password|one-time-code)\b/.test(ac));
+        return { tag, inputType: t, isPwd };
+      });
+      if (info.isPwd) {
+        throw new Error("Agent typing into password fields is disabled. Hand control to the user instead.");
+      }
+      const text = String(cmd.text ?? "");
+      const specialTypes = new Set(["time", "date", "datetime-local", "month", "week", "range", "color"]);
+      if (info.tag === "input" && specialTypes.has(info.inputType)) {
+        if (cmd.expectedDocEpoch !== docEpoch || !await loc.evaluate((el) =>
+          el.matches("input") && !el.matches("input[type=password],input[type=file],[autocomplete~=one-time-code]") && !el.disabled && !el.readOnly)) {
+          throw new Error("The target field changed.");
+        }
+        let fillVal = text.trim();
+        if (info.inputType === "time") {
+          const m = /^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([ap]\.?m\.?)?$/i.exec(fillVal);
+          if (m) {
+            let hh = Number(m[1]);
+            const mm = Number(m[2]);
+            const ss = m[3];
+            const mer = (m[4] || "").replace(/\./g, "").toLowerCase();
+            if (mer === "pm" && hh >= 1 && hh <= 11) hh += 12;
+            else if (mer === "am" && hh === 12) hh = 0;
+            if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+              fillVal = `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}${ss ? `:${ss}` : ""}`;
+            }
+          }
+        }
+        await loc.fill(fillVal, { timeout: 10_000 });
+        await emitFreshFrame();
+      } else {
+        if (cmd.clear === true) {
+          await loc.fill("", { timeout: 10_000 });
+        }
+        await loc.focus();
+        if (cmd.expectedDocEpoch !== docEpoch || !await loc.evaluate((el) =>
+          el.matches(":focus") && !el.matches("input[type=password],input[type=file],[autocomplete~=one-time-code]") &&
+          (el.matches("input, textarea") || el.isContentEditable))) {
+          throw new Error("The target field changed.");
+        }
+        await page.keyboard.insertText(text);
+      }
+    } finally {
+      await loc.dispose().catch(() => {});
     }
-    const text = String(cmd.text ?? "");
-    if (cmd.clear === true) {
-      await loc.fill("", { timeout: 10_000 });
-    }
-    await loc.focus();
-    if (cmd.expectedDocEpoch !== docEpoch || !await loc.evaluate((el) =>
-      el.matches(":focus") && !el.matches("input[type=password],input[type=file],[autocomplete~=one-time-code]") &&
-      (el.matches("input, textarea") || el.isContentEditable))) {
-      throw new Error("The target field changed.");
-    }
-    await page.keyboard.insertText(text);
-    await loc.dispose();
     if (cmd.pressEnter === true) {
       await page.keyboard.press("Enter");
       await page.waitForLoadState("domcontentloaded", { timeout: 3_000 }).catch(() => {});
@@ -560,8 +589,82 @@ async function handleCommand(cmd) {
     }
     const loc = await resolveRefLocator(cmd.ref);
     const values = Array.isArray(cmd.values) ? cmd.values.map(String) : [String(cmd.value ?? "")];
-    const selected = await loc.selectOption(values, { timeout: 10_000 });
-    return { selected, url: page.url(), docEpoch };
+    const resolved = await loc.evaluate((el, requested) => {
+      if (el.tagName.toLowerCase() !== "select") {
+        return { ok: false, error: "Target element is not a native <select>. Use browser_click to open it and browser_snapshot to inspect its options." };
+      }
+      if (el.disabled) {
+        return { ok: false, error: "Target <select> control is disabled." };
+      }
+      const optLabel = o => (o.label || o.textContent || "").replace(/\s+/g, " ").trim();
+      const loose = s => String(s || "").toLowerCase()
+        .replace(/[\u2013\u2014\u2212]/g, "-")
+        .replace(/\s+/g, " ")
+        .trim()
+        .replace(/\b0(\d:\d{2})/g, "$1")
+        .replace(/\s*([ap])\.?m\.?\b/g, "$1m");
+      const toMinutes = s => {
+        const m = /^(\d{1,2}):(\d{2})(?::00)?\s*([ap]\.?m\.?)?$/i.exec(String(s || "").trim());
+        if (!m) return null;
+        let hh = Number(m[1]);
+        const mm = Number(m[2]);
+        const mer = (m[3] || "").replace(/\./g, "").toLowerCase();
+        if (mer === "pm" && hh >= 1 && hh <= 11) hh += 12;
+        else if (mer === "am" && hh === 12) hh = 0;
+        else if (mer && (hh < 1 || hh > 12)) return null;
+        if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+        return hh * 60 + mm;
+      };
+      const all = Array.from(el.options || []).map((o, index) => ({
+        index,
+        disabled: Boolean(o.disabled),
+        value: String(o.value ?? ""),
+        label: optLabel(o),
+      }));
+      const enabled = all.filter(o => !o.disabled);
+      const indices = [];
+      const labels = [];
+      const preview = () => {
+        const list = enabled.length <= 16 ? enabled : [...enabled.slice(0, 8), { label: "…" }, ...enabled.slice(-4)];
+        return list.map(o => o.label).filter(Boolean).join(", ").slice(0, 300);
+      };
+      for (const reqRaw of requested) {
+        const req = String(reqRaw ?? "").trim();
+        let match = enabled.find(o => o.value === reqRaw || o.label === req);
+        if (!match) {
+          const low = req.toLowerCase();
+          const ci = enabled.filter(o => o.value.toLowerCase() === low || o.label.toLowerCase() === low);
+          if (ci.length === 1) match = ci[0];
+        }
+        if (!match) {
+          const lr = loose(req);
+          const lm = enabled.filter(o => loose(o.value) === lr || loose(o.label) === lr);
+          if (lm.length === 1) match = lm[0];
+        }
+        if (!match) {
+          const targetMins = toMinutes(req);
+          if (targetMins !== null) {
+            const tm = enabled.filter(o => toMinutes(o.label) === targetMins || toMinutes(o.value) === targetMins);
+            if (tm.length === 1) match = tm[0];
+          }
+        }
+        if (!match) {
+          const lr = loose(req);
+          const near = lr ? enabled.filter(o => loose(o.label).includes(lr) || loose(o.value).includes(lr)).slice(0, 12).map(o => o.label) : [];
+          const hint = near.length ? `Closest options: ${near.join(", ")}` : `Available options (${enabled.length}): ${preview()}`;
+          return { ok: false, error: `Option "${req.slice(0, 60)}" not found in <select>. ${hint}`.slice(0, 420) };
+        }
+        if (!indices.includes(match.index)) {
+          indices.push(match.index);
+          labels.push(match.label);
+        }
+      }
+      return { ok: true, indices, labels };
+    }, values);
+    if (!resolved.ok) throw new Error(resolved.error);
+    const selected = await loc.selectOption(resolved.indices.map(index => ({ index })), { timeout: 10_000 });
+    await emitFreshFrame();
+    return { selected, selectedLabels: resolved.labels, url: page.url(), docEpoch };
   }
 
   if (op === "press") {
@@ -646,7 +749,125 @@ async function handleCommand(cmd) {
   if (op === "scroll") {
     const dx = Math.max(-2000, Math.min(2000, Number(cmd.dx) || 0));
     const dy = Math.max(-2000, Math.min(2000, Number(cmd.dy) || 0));
+    const waitFrames = async (count = 2) => {
+      await page.evaluate(n => new Promise(resolve => {
+        let i = 0;
+        const step = () => (++i >= n ? resolve() : requestAnimationFrame(step));
+        requestAnimationFrame(step);
+      }), count).catch(() => {});
+    };
+    const isTargetedRef = typeof cmd.ref === "string" && cmd.ref.length > 0;
+    const isTargetedCoord = cmd.x !== undefined || cmd.y !== undefined;
+    if (isTargetedRef || isTargetedCoord) {
+      if (Number.isInteger(cmd.expectedDocEpoch) && cmd.expectedDocEpoch !== docEpoch) {
+        throw new Error("The page changed before scrolling. Take a fresh browser_snapshot.");
+      }
+      let targetHandle = null;
+      try {
+        if (isTargetedRef) {
+          const elHandle = await (await resolveRefLocator(cmd.ref)).elementHandle({ timeout: 3_000 });
+          if (!elHandle) throw new Error("Element reference is stale. Take a fresh browser_snapshot first.");
+          targetHandle = await elHandle.evaluateHandle((el) => {
+            const isScrollable = node => {
+              if (!node || node.nodeType !== 1) return false;
+              const cs = getComputedStyle(node);
+              const oy = cs.overflowY === "auto" || cs.overflowY === "scroll" || cs.overflowY === "overlay";
+              const ox = cs.overflowX === "auto" || cs.overflowX === "scroll" || cs.overflowX === "overlay";
+              return (oy && node.scrollHeight > node.clientHeight + 2) || (ox && node.scrollWidth > node.clientWidth + 2);
+            };
+            let cur = el;
+            for (let depth = 0; cur && depth < 24; depth++) {
+              if (cur.nodeType === 1 && isScrollable(cur)) return cur;
+              if (cur.parentElement) cur = cur.parentElement;
+              else {
+                const root = cur.getRootNode?.();
+                cur = root && root.host ? root.host : null;
+              }
+            }
+            return document.scrollingElement || document.documentElement;
+          });
+          await elHandle.dispose().catch(() => {});
+        } else {
+          const x = Math.round(Number(cmd.x));
+          const y = Math.round(Number(cmd.y));
+          if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= activeViewport.width || y >= activeViewport.height) {
+            throw new Error("Coordinates are outside the browser viewport.");
+          }
+          targetHandle = await page.evaluateHandle(({ px, py }) => {
+            let cur = document.elementFromPoint(px, py);
+            for (let depth = 0; cur?.shadowRoot && typeof cur.shadowRoot.elementFromPoint === "function" && depth < 8; depth++) {
+              const next = cur.shadowRoot.elementFromPoint(px, py);
+              if (!next || next === cur) break;
+              cur = next;
+            }
+            const isScrollable = node => {
+              if (!node || node.nodeType !== 1) return false;
+              const cs = getComputedStyle(node);
+              const oy = cs.overflowY === "auto" || cs.overflowY === "scroll" || cs.overflowY === "overlay";
+              const ox = cs.overflowX === "auto" || cs.overflowX === "scroll" || cs.overflowX === "overlay";
+              return (oy && node.scrollHeight > node.clientHeight + 2) || (ox && node.scrollWidth > node.clientWidth + 2);
+            };
+            for (let depth = 0; cur && depth < 24; depth++) {
+              if (cur.nodeType === 1 && isScrollable(cur)) return cur;
+              if (cur.parentElement) cur = cur.parentElement;
+              else {
+                const root = cur.getRootNode?.();
+                cur = root && root.host ? root.host : null;
+              }
+            }
+            return document.scrollingElement || document.documentElement;
+          }, { px: x, py: y });
+        }
+        const before = await targetHandle.evaluate((el, vp) => {
+          const r = el.getBoundingClientRect();
+          const left = Math.max(0, r.left), right = Math.min(vp.width, r.right);
+          const top = Math.max(0, r.top), bottom = Math.min(vp.height, r.bottom);
+          const cx = left < right ? Math.round((left + right) / 2) : Math.round(vp.width / 2);
+          const cy = top < bottom ? Math.round((top + bottom) / 2) : Math.round(vp.height / 2);
+          return {
+            cx: Math.max(0, Math.min(vp.width - 1, cx)),
+            cy: Math.max(0, Math.min(vp.height - 1, cy)),
+            scrollTop: el.scrollTop,
+            scrollLeft: el.scrollLeft,
+            maxTop: Math.max(0, el.scrollHeight - el.clientHeight),
+            maxLeft: Math.max(0, el.scrollWidth - el.clientWidth),
+          };
+        }, activeViewport);
+        await page.mouse.move(before.cx, before.cy);
+        await page.mouse.wheel(dx, dy);
+        await waitFrames(2);
+        let after = await targetHandle.evaluate(el => ({
+          scrollTop: el.scrollTop,
+          scrollLeft: el.scrollLeft,
+          maxTop: Math.max(0, el.scrollHeight - el.clientHeight),
+          maxLeft: Math.max(0, el.scrollWidth - el.clientWidth),
+        }));
+        const canY = (dy > 0 && before.scrollTop < before.maxTop - 1) || (dy < 0 && before.scrollTop > 1);
+        const canX = (dx > 0 && before.scrollLeft < before.maxLeft - 1) || (dx < 0 && before.scrollLeft > 1);
+        const unchanged = after.scrollTop === before.scrollTop && after.scrollLeft === before.scrollLeft;
+        if (unchanged && (canY || canX)) {
+          await targetHandle.evaluate((el, delta) => el.scrollBy({ left: delta.dx, top: delta.dy }), { dx, dy });
+          await waitFrames(1);
+          after = await targetHandle.evaluate(el => ({
+            scrollTop: el.scrollTop,
+            scrollLeft: el.scrollLeft,
+            maxTop: Math.max(0, el.scrollHeight - el.clientHeight),
+            maxLeft: Math.max(0, el.scrollWidth - el.clientWidth),
+          }));
+        }
+        const scrolled = after.scrollTop !== before.scrollTop || after.scrollLeft !== before.scrollLeft;
+        const atTop = after.scrollTop <= 1;
+        const atBottom = after.scrollTop >= after.maxTop - 1;
+        await emitFreshFrame();
+        return { scrolled, atTop, atBottom, url: page.url(), docEpoch };
+      } finally {
+        await targetHandle?.dispose?.().catch?.(() => {});
+      }
+    }
+    await page.mouse.move(Math.round(activeViewport.width / 2), Math.round(activeViewport.height / 2));
     await page.mouse.wheel(dx, dy);
+    await waitFrames(2);
+    await emitFreshFrame();
     return { url: page.url(), docEpoch };
   }
 

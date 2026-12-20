@@ -1,6 +1,7 @@
 // The scheduler supplies both the heartbeat and the capacity budget. Calling this module never starts a second timer.
 import { translator } from "../../shared/messages.ts";
 import { DEFAULT_SCHEDULE_TIMEOUT_MINUTES, isDirectApp, type BackgroundGoal, type Chat, type TodayRun, type TodayScope } from "../../shared/types.ts";
+import { sourceForAccount } from "../connectors/access.ts";
 import { resolveBackgroundModel } from "../engine/background-model.ts";
 import { deleteArchivedChat } from "../engine/context-archive.ts";
 import { isRunning, onRunCompleted, sendMessage, stopRun, type RunCompletedInfo } from "../engine/run.ts";
@@ -155,6 +156,93 @@ function scopeForScan(state: UserState, data: TodayData, projectId: string | nul
   return { scope, partial };
 }
 
+function existingTodayContext(state: UserState, data: TodayData, scope: TodayScope, now: number) {
+  const allowedAccounts = new Set<string>();
+  for (const a of scope.accounts) {
+    allowedAccounts.add(sourceForAccount(a.app, a.accountId));
+    const acc = selectedAccount(state, a);
+    if (acc?.composioId) allowedAccounts.add(sourceForAccount(a.app, acc.composioId));
+  }
+  const sourceAllowed = (source: string): boolean => {
+    if (source === "today") return true;
+    if (source === "notes") return scope.notes;
+    if (source === "memory" || source === "recall") return scope.memory;
+    if (source === "search_chats") return scope.projectId !== null;
+    return allowedAccounts.has(source);
+  };
+
+  const recentCutoff = now - 7 * 86_400_000;
+  const activeGoals = data.goals
+    .filter(g => {
+      if (g.projectId !== scope.projectId || ["completed", "cancelled"].includes(g.status)) return false;
+      const assignment = data.assignments[g.id];
+      if (!assignment) return false;
+      if (assignment.scope.projectId !== scope.projectId) return false;
+      return (assignment.evidence?.sources ?? []).every(sourceAllowed);
+    })
+    .slice(0, 15);
+
+  const relevantItems = data.items
+    .filter(item => {
+      if (item.projectId !== scope.projectId || item.kind === "attention") return false;
+      if (item.status !== "open" && item.updatedAt < recentCutoff) return false;
+      const itemChat = state.chats.find(c => c.id === item.chatId && c.projectId === scope.projectId);
+      if (!itemChat) return false;
+      return (itemChat.privateSources ?? []).every(sourceAllowed);
+    })
+    .slice(0, 25);
+
+  if (!activeGoals.length && !relevantItems.length) return undefined;
+
+  const summary = JSON.stringify({
+    goals: activeGoals.map(g => ({
+      status: g.status,
+      objective: g.objective.slice(0, 140),
+      ...(g.deadline ? { deadline: new Date(g.deadline).toISOString() } : {}),
+    })),
+    items: relevantItems.map(item => ({
+      kind: item.kind,
+      status: (item.snoozedUntil ?? 0) > now ? "snoozed" : item.status,
+      title: item.title.slice(0, 120),
+      ...(item.dueAt ? { dueAt: new Date(item.dueAt).toISOString() } : {}),
+    })),
+  });
+
+  type Ev = NonNullable<TodayData["assignments"][string]["evidence"]>;
+  const sources = new Set<string>(["today"]);
+  const metadata = new Set<string>();
+  const tokens = new Set<string>();
+  let incomplete = false;
+  let untrusted = true;
+
+  for (const g of activeGoals) {
+    const ev = data.assignments[g.id]?.evidence;
+    if (!ev) continue;
+    for (const s of ev.sources) sources.add(s);
+    for (const m of ev.metadata) metadata.add(m);
+    for (const tok of ev.tokens) tokens.add(tok);
+    if (ev.incomplete) incomplete = true;
+    if (ev.untrusted) untrusted = true;
+  }
+
+  let evidence: Ev = {
+    sources: [...sources],
+    metadata: [...metadata],
+    tokens: [...tokens].slice(0, 512),
+    incomplete: tokens.size > 512 || incomplete,
+    untrusted,
+  };
+
+  const carriedChats = new Set<string>();
+  for (const item of relevantItems) {
+    if (carriedChats.has(item.chatId)) continue;
+    carriedChats.add(item.chatId);
+    evidence = carryEvidence(state, item.chatId, summary, evidence);
+  }
+
+  return { summary, evidence };
+}
+
 function start(uid: string, now: number, request: Scan | BackgroundGoal, attended = false) {
   const state = user(uid);
   const data = requireToday(state);
@@ -184,7 +272,8 @@ function start(uid: string, now: number, request: Scan | BackgroundGoal, attende
     id, kind, chatId, goalId: goal?.id, projectId, startedAt: now, status: "running",
     error: partial ? t("today.missing") : undefined,
   };
-  const evidence = assignment?.evidence;
+  const existing = !goal ? existingTodayContext(state, data, scope, now) : undefined;
+  const evidence = goal ? assignment?.evidence : existing?.evidence;
   const base = state.settings.defaultModel;
   const chat: Chat = {
     id: chatId, todayRunId: id, scheduledTaskId: id,
@@ -223,7 +312,7 @@ function start(uid: string, now: number, request: Scan | BackgroundGoal, attende
       return chatId;
     }
     const action = goal?.actionStatus ? undefined : goal?.action;
-    const text = todayPrompt(run, { ...scope, action }, cursor?.lastSuccessAt, goal);
+    const text = todayPrompt(run, { ...scope, action }, cursor?.lastSuccessAt, goal, existing?.summary);
     flush();
     const result = sendMessage(uid, chatId, { text }, { todayStart: true, unattended: !attended, approvedUrls: [] });
     if (result.ok) return chatId;

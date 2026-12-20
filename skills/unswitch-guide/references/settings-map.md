@@ -8,7 +8,7 @@ Use these exact screen, section, and button names when guiding the user. Always 
 
 To find a briefing source, choose **Open in Gmail** next to the message subject. If the conversation does not open, try **Search Gmail** in the matching account. **View activity** opens the Unswitch run. Older reports may have only that link.
 
-**Today → Customize** opens **Settings → Today**. Select accounts, Slack channel IDs, Notes, memory and projects. Choose days, morning brief time, active hours, frequency, meeting reminders, background model and alerts. Use **Check now** (*Verificar agora* / *Проверка сега*) to refresh. **New goal** (*Novo objetivo* / *Нова цел*) starts an assignment after review. For blocked work use **Review in chat** (*Revisar na conversa* / *Преглед в чат*).
+**Today → Customize** opens **Settings → Today**. Select accounts, Slack channel IDs, Notes, memory and projects. Choose days, morning brief time, active hours, frequency, meeting reminders, background model and alerts. Use **Check now** (*Verificar agora* / *Проверка сега*) to refresh. **New goal** (*Novo objetivo* / *Нова цел*) starts an assignment after review. For blocked work use **Review in chat** (*Revisar na conversa* / *Преглед в чат*). In **Completed** (*Concluídos* / *Завършени*), use **Select** (*Selecionar* / *Избор*) to select and delete finished items or goals while keeping run activity in the log.
 
 Saving Today settings removes unavailable accounts and projects from Today. Select a reconnected account again to include it. If no sources remain, select a source or turn Today off. Saving keeps existing read permissions.
 

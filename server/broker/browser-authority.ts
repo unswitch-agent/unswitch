@@ -15,8 +15,8 @@ import { BrowserCookieSession, browserCookieSites, clearBrowserCookies } from ".
 import { BrowserPermissions } from "./browser-permissions.ts";
 import {
   beginBrowserNavigation, clearResourceNotices, executePointerAction, noteBlockedOrigin, pauseBrowserScope, requestBrowserFrame, resumeAgentScope, subscribeToFrames,
-  initialBrowserMetrics, sendGuestCommand, revokeBrowserScope, uploadCommand, handleGuestFrame,
-  snapshotCommand, snapshotResult, type BrowserPointerAction, type BrowserSnapshotAction, type BrowserUpload,
+  initialBrowserMetrics, sendGuestCommand, revokeBrowserScope, uploadCommand, handleGuestFrame, sanitizeSelectResult, scrollCommand, snapshotCommand, snapshotResult,
+  type BrowserPointerAction, type BrowserScrollAction, type BrowserSnapshotAction, type BrowserUpload,
 } from "./browser-actions.ts";
 import { browserAddress, browserToolPolicy, isBrowserPageAction, type BrowserNavigation, type BrowserSessionGrant } from "../../shared/browser-navigation.ts";
 import { browserEgressPoolStats, dispatchBrowser } from "../egress/dispatch.ts";
@@ -654,7 +654,7 @@ export class BrowserAuthority {
       | { op: "type"; ref: string; text: string; clear?: boolean; pressEnter?: boolean; origin?: string; docEpoch?: number }
       | { op: "select"; ref: string; values: string[] }
       | { op: "press"; key: string; origin?: string; docEpoch?: number }
-      | { op: "scroll"; dx: number; dy: number };
+      | BrowserScrollAction;
     signal?: AbortSignal;
   }): Promise<Record<string, unknown>> {
     const scope = this.assertScope(params.scopeId);
@@ -694,6 +694,9 @@ export class BrowserAuthority {
     } else if (action.op === "click" || action.op === "type" || action.op === "select") {
       const meta = scope.refs.get(action.ref);
       if (!meta) throw new Error("Element reference is missing or invalidated. Take a fresh browser_snapshot first.");
+      if (action.op === "select" && meta.tag && meta.tag !== "select") {
+        throw new Error("Target is not a native <select>. Click it with browser_click, then inspect options with browser_snapshot.");
+      }
       if (action.op === "type") {
         if (meta.isPassword) throw new Error("Typing into password fields is disabled. Ask the user to take control instead.");
         if (meta.readonly || meta.disabled) throw new Error("Target field is read-only or disabled.");
@@ -711,6 +714,7 @@ export class BrowserAuthority {
       this.broadcastState(scope);
     }
     const history = action.op === "navigate" ? this.historyCommand(scope, action.direction) : undefined;
+    const scrollCmd = action.op === "scroll" ? scrollCommand(scope, action) : undefined;
     if (action.op === "open" || action.op === "navigate") beginBrowserNavigation(scope);
     // The guest replaces the page's markers even if the snapshot later fails.
     if (action.op === "snapshot") scope.refs.clear();
@@ -727,11 +731,11 @@ export class BrowserAuthority {
         : await sendGuestCommand<Record<string, unknown>>(scope, action.op === "upload" ? uploadCommand(scope, action) :
             action.op === "click" || action.op === "type" || action.op === "select" || action.op === "press"
               ? { ...action, expectedDocEpoch }
-              : history ?? action, { timeoutMs: 30_000, isAgent: true, signal: combinedSignal });
+              : scrollCmd ?? history ?? { ...action }, { timeoutMs: 30_000, isAgent: true, signal: combinedSignal });
       applyPageResult(scope, result);
       if (action.op === "snapshot") return snapshotResult(scope, action, result);
       this.broadcastState(scope);
-      return { ...result, url: scope.currentUrl, title: scope.currentTitle, docEpoch: scope.docEpoch };
+      return { ...result, ...(action.op === "select" ? sanitizeSelectResult(result) : {}), url: scope.currentUrl, title: scope.currentTitle, docEpoch: scope.docEpoch };
     })();
 
     scope.inFlightAgent = work.then(() => undefined, () => undefined);

@@ -132,6 +132,15 @@ export const ptBR = {
   "today.action.pending": "Ação em andamento",
   "today.action.uncertain": "Sem confirmação. Confira o destino antes de tentar novamente.",
   "today.action.confirmed": "Confirmada",
+  "today.selectCompleted": "Selecionar",
+  "today.selectCompletedAria": "Selecionar itens concluídos",
+  "today.selectAll": "Selecionar tudo",
+  "today.deselectAll": "Limpar",
+  "today.selectedCount": { one: "{count} selecionado", other: "{count} selecionados" },
+  "today.deleteCompletedTitle": { one: "Excluir {count} item concluído?", other: "Excluir {count} itens concluídos?" },
+  "today.deleteCompletedBody": { one: "Remover este item concluído de Hoje? O histórico de atividades permanece salvo.", other: "Remover estes {count} itens concluídos de Hoje? O histórico de atividades permanece salvo." },
+  "today.deleteCompletedAction": { one: "Excluir item", other: "Excluir {count} itens" },
+  "today.deletedCompletedToast": { one: "{count} item concluído excluído.", other: "{count} itens concluídos excluídos." },
 
   // Common actions & labels
   "common.add": "Adicionar",
