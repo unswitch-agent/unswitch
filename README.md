@@ -1,10 +1,26 @@
 # Unswitch
 
-An open-source, minimalistic, local-first experimental personal assistant designed to run on your own computer, be easy to install and use out of the box. Unswitch believes that privacy and security should be built into the tool, easy to manage and open source so it is verifiable.
+Unswitch is an experimental, open-source, local-first personal assistant. It runs on your computer with your choice of an offline model or a cloud provider. You decide what it can read and which actions need your approval.
 
-Unswitch connects to your choice of local offline models or cloud AI providers, integrates with everyday apps (Gmail, Outlook, Calendar, Drive, OneDrive, Slack, Notion, iCloud, Proton Mail, Yahoo Mail, and custom MCP servers), remembers context across chats and supports local voice transcription. You control which actions need approval. You can also pair your phone and other devices using Tailscale.
+[Get started](#quickstart) · [Watch demos](https://www.unswitch.com/)
 
-Learn more and see demos at www.unswitch.com
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="packaging/readme/phone-dark.webp">
+  <source media="(max-width: 600px)" srcset="packaging/readme/phone-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="packaging/readme/desktop-dark.webp">
+  <img src="packaging/readme/desktop-light.webp" alt="Unswitch chat compares eight weeks of concert ticket sales in a line chart and estimates how many tickets per day would fill the venue.">
+</picture>
+
+In this example, **Today** flags a noon deadline and links to the concert checklist in **Notes**. Pair your phone through Tailscale to review the seating request before Unswitch sends it.
+
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="packaging/readme/review-dark.webp">
+  <source media="(max-width: 600px)" srcset="packaging/readme/review-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="packaging/readme/mobile-dark.webp">
+  <img src="packaging/readme/mobile-light.webp" alt="Unswitch asks for approval to email Maya about reserving 300 chairs. You can send the draft, decline, or ask for changes.">
+</picture>
+
+Unswitch connects to Gmail, Outlook, Calendar, Drive, OneDrive, Slack, Notion, iCloud, Proton Mail, Yahoo Mail, and custom MCP servers. It remembers context across chats and supports local voice transcription.
 
 ## Key Capabilities & Privacy Principles
 

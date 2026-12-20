@@ -2,6 +2,7 @@
 # source-parity checks (such as Windows WSL2 guest bundle parity) and POSIX scripts match.
 * text=auto eol=lf
 *.png binary
+*.webp binary
 *.jpg binary
 *.jpeg binary
 *.ico binary
