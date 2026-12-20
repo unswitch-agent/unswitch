@@ -4,6 +4,8 @@ Use these exact screen, section, and button names when guiding the user. Always 
 
 ## Today / Hoje / Днес
 
+**Needs you** groups pending jobs, decisions and goals before the brief. The project filter also applies to jobs. Find prepared drafts in **Ready** and paused work in **Waiting**.
+
 **Today** is off by default. Pause checks and active goals here, or turn it off.
 
 To find a briefing source, choose **Open in Gmail** next to the message subject. If the conversation does not open, try **Search Gmail** in the matching account. **View activity** opens the Unswitch run. Older reports may have only that link.
@@ -34,7 +36,7 @@ In **Връзки**, distinguish **Първо питане** (Ask first) from **
 ## Sidebar Navigation
 
 ### Top Menu
-- **New chat** (`Nova conversa`) — Start a new conversation (`Cmd/Ctrl + Shift + O`).
+- **New chat** (`Nova conversa`) — Use **Try an example** below the composer to add an editable prompt to your draft. Send it when ready. Start a new conversation (`Cmd/Ctrl + Shift + O`).
 - **Search** (`Buscar`) — Open the command palette to jump to chats and pages (`Cmd/Ctrl + K`).
 - **Projects** (`Projetos`) — Group related chats, uploaded/created files, project-level instructions, communication style, and project-only memory.
   - *Moving an existing chat into a project:* Use the folder-arrow button (**Move to project** / **Change project** — `Mover para projeto` / `Trocar projeto`) in the chat header, open the chat's `...` menu (**Move to project** / **Remove from project** — `Mover para projeto` / `Remover do projeto`), drag a chat onto a project in the sidebar, or click **Add existing chat** (`Adicionar conversa`) inside a project.
@@ -50,6 +52,7 @@ In **Връзки**, distinguish **Първо питане** (Ask first) from **
 
 ### Capabilities (`Recursos`)
 - **Connections** (`Conexões`)
+  - **Your apps** lists linked apps before available connections. Check the account and read and change defaults here. Open **Details** to inspect exceptions or **Add another account**. Expand the Composio sign-in status to manage discovery permissions or sign out.
   - **Built-in connectors** (`Conectores integrados`): **Web search** (`Busca na web`), **Website reading** (`Leitura de sites`).
   - **Chat model permissions** (`Permissões do modelo de conversa`): **Saved memory & instructions**, **Connected apps & MCP tools**, **Local files & notes**, and **Sensitive data check** (`Verificação de dados sensíveis`).
   - **Chats with access to health data** (`Conversas com acesso a dados de saúde`) & **Per-chat permissions** (`Permissões por conversa`): Inspect and revoke active per-chat connector read, desktop read, **Full desktop control** (`Controle total da área de trabalho`), and Other-app conversation grants.
@@ -84,6 +87,7 @@ In **Връзки**, distinguish **Първо питане** (Ask first) from **
   - **Connections → Gmail, Outlook or Google Drive → Details → Temporary downloads** (*Downloads temporários*) controls Composio’s 24-hour Cloudflare R2 copy for each verified account. Choose **Ask first** (*Perguntar antes*, default), **Allow** (*Permitir*) or **Block** (*Bloquear*). Removing access prevents future downloads. Existing remote copies expire on Composio’s schedule.
   - **Composio connections** (`Conexões do Composio`), **Other apps** (`Outros aplicativos`), and **Direct connections** (`Conexões diretas`): Manage Composio sign-in and **Tool discovery & sensitive data** (`Busca de ferramentas e dados sensíveis`: **Ask first** / **Always trust**), connect/reconnect built-in accounts and open **Details** (`Detalhes`) for **Reads**, **Changes** and **Sensitive data check**. **Ask by default** (*Perguntar por padrão*) honors **Exceptions by account** (*Exceções por conta*). For automatic sending expand the account and choose **Send emails and chat attachments → Add recipient** (*Adicionar destinatário*). Under **Other apps**, search Composio, click **Connect & permissions** (`Conectar e permissões`) to inspect status, **Sensitive data check** (`Verificação de dados sensíveis`: **Ask first** / **Always trust**), duplicate-connection cleanup links (`connect.composio.dev`), or active conversation grants, use the row's inline permission dropdown (**Ask first** / **Off**; legacy **Read only** entries show **Switch to Ask first**), click **Remove** (`Remover`) on the row or **Remove connection** (`Remover conexão`) inside **Connect & permissions**, and **Refresh status** (`Atualizar status`).
 - **Skills & Plugins** (`Habilidades e Plugins`)
+  - On phones, pick a category below the search and availability controls. Select a skill or plugin name to see details. Expand **Learned workflows** to manage saved workflows. Clear filters to see it again.
   - **Inbox triage** works with any supported email connection, including **IMAP / SMTP**. **Meeting prep** and **Weekly review** also need a calendar. You can mix providers or use Outlook for both. In **Details**, select **Connect** beside a missing requirement to choose a provider. Scheduled runs need scheduled access to skills and at least one ready provider for each requirement.
   - Toggle built-in skills, custom user skills, and built-in plugins (**Podcast** / `Podcast`, **Standup Comedy** / `Comédia Stand-up`, **Music Generator** / `Gerador de Música`, **Visuals** / `Visualizações`, **Garmin Connect**, **Oura Ring**, **OpenBudget**, **Computer Use & Fast-Forward** / `Uso do Computador e Fast-Forward`, **Hosted Browser** / `Navegador Isolado`).
   - Open **Details** (`Detalhes`) on any plugin to configure plugin-specific settings (voice quality, shared ElevenLabs key & sensitive data check, standup comedian voice, Garmin/Oura auth, **Hosted Browser** automatic sandboxed VM image setup/progress/removal, virtualization readiness & live metrics, **Health data reads in chat** / `Leitura de dados de saúde na conversa` [**Ask once per chat** or **Allow without asking**] and **Allow in scheduled tasks** / `Permitir em tarefas agendadas` [**Same as chat**, **Ask before reading**, or **Allow reads without asking**], blocked bundle IDs, and **Computer Use & Fast-Forward**'s guided **Setup guide** / *Guia de configuração*, which asks once on plugin add to turn on both **Computer Use** and **Fast-Forward**, checks `agent-desktop` status across macOS, Windows, and Linux, prompts for missing macOS permissions with **Show Unswitch.app** / *Mostrar Unswitch.app*, runs a live **Test hotkey** / *Testar atalho*, configures the **Computer Use model** and optional **Escalation model** (*Modelo de escalonamento*), includes the default-on **Ask first** for **Sending, deleting, paying or publishing** (*Enviar, excluir, pagar ou publicar*) broker commit gate under **Full control** (*Controle total*) whose opt-out requires OS-level host confirmation, and **Computer Use speed** / *Velocidade do Uso do Computador*, which shows and saves local step timings).
@@ -96,8 +100,10 @@ In **Връзки**, distinguish **Първо питане** (Ask first) from **
 
 ## Settings (`Configurações`)
 
+On phones, use the section picker at the top of Settings. On desktop, choose a section from the list.
+
 1. **Model** (`Modelo`)
-   - **Default model for new chats** (searchable across all available models for connected providers) and **Default thinking effort**.
+   - **Default model** (searchable across all available models for connected providers) and **Default thinking effort**.
    - **Prompt cache retention** (`Retenção do cache de prompt`): Choose **Standard (5 min)** (`Padrão (5 min)`) or **Extended (1 hr)** (`Estendido (1 h)`) for how long supported providers keep repeated conversation context warm.
    - **Background tasks** (`Tarefas em segundo plano`): Choose **Same as chat** (`Igual ao da conversa`) or **Faster model** (`Modelo mais rápido`) for automatic memory notes, schedule drafts, and long-chat compaction—always staying on the same approved provider.
    - **Model providers**: Manage API keys, sign-ins, and local on-device models (OpenRouter, OpenAI, Anthropic, Google Gemini, local models).

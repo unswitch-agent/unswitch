@@ -10,6 +10,7 @@ import {
   type TextareaHTMLAttributes,
   forwardRef,
   useId,
+  useRef,
   useState,
 } from "react";
 import { useT } from "@/lib/i18n";
@@ -29,8 +30,8 @@ const VARIANT: Record<ButtonVariant, string> = {
   danger: "bg-surface text-bad border border-line-strong hover:bg-bad-soft",
 };
 const SIZE: Record<ButtonSize, string> = {
-  sm: "h-8 px-3 text-[0.8125rem] gap-1.5 rounded-lg",
-  md: "h-10 px-4 text-sm gap-2 rounded-xl",
+  sm: "h-8 pointer-coarse:min-h-[44px] px-3 text-[0.8125rem] gap-1.5 rounded-lg",
+  md: "h-10 pointer-coarse:min-h-[44px] px-4 text-sm gap-2 rounded-xl",
   lg: "h-12 px-5 text-[0.9375rem] gap-2 rounded-xl",
 };
 
@@ -303,10 +304,10 @@ export function RadioCard({ value, title, badge, description, className }: { val
       </span>
       <span className="min-w-0 flex-1">
         <span className="flex flex-wrap items-center gap-2">
-          <span className="text-[0.9375rem] font-semibold text-ink">{title}</span>
+          <span className="ui-label text-ink">{title}</span>
           {badge}
         </span>
-        {description && <span className="mt-0.5 block text-[0.8125rem] leading-relaxed text-ink-3">{description}</span>}
+        {description && <span className="mt-0.5 block ui-hint text-ink-3">{description}</span>}
       </span>
     </RadioGroup.Item>
   );
@@ -357,22 +358,23 @@ export function Segmented<T extends string>({ value, onChange, options, label, c
 
 export function Choices<T extends string>({ value, onChange, options, label, disabled, compact }: { value: T; onChange: (v: T) => void; options: SegmentOption<T>[]; label: string; disabled?: boolean; compact?: boolean }) {
   return (
-    <RadioGroup.Root value={value} onValueChange={(v) => onChange(v as T)} aria-label={label} disabled={disabled} className={cn("divide-y divide-line overflow-hidden border border-line bg-surface", compact ? "rounded-xl" : "rounded-2xl")}>
+    <RadioGroup.Root value={value} onValueChange={(v) => onChange(v as T)} aria-label={label} disabled={disabled} className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
       {options.map((o) => (
         <RadioGroup.Item
           key={o.value}
           value={o.value}
           className={cn(
-            "group flex w-full items-start text-left transition-colors hover:bg-sunken/60 disabled:cursor-not-allowed disabled:opacity-60 data-[state=checked]:bg-accent-soft/50",
-            compact ? "min-h-10 gap-2.5 px-3 py-2" : "min-h-14 gap-3 px-4 py-3",
+            "group flex w-full gap-3 px-4 text-left transition-colors hover:bg-sunken/60 disabled:cursor-not-allowed disabled:opacity-60 data-[state=checked]:bg-accent-soft/50",
+            o.hint ? "items-start" : "items-center",
+            compact ? "min-h-11 py-2 pointer-coarse:min-h-[44px]" : "min-h-14 py-3",
           )}
         >
-          <span className="mt-0.5 grid size-4.5 shrink-0 place-items-center rounded-full border border-line-strong bg-surface group-data-[state=checked]:border-accent" aria-hidden>
+          <span className={cn("grid size-4.5 shrink-0 place-items-center rounded-full border border-line-strong bg-surface group-data-[state=checked]:border-accent", o.hint && "mt-0.5")} aria-hidden>
             <span className="size-2.5 rounded-full bg-accent opacity-0 group-data-[state=checked]:opacity-100" />
           </span>
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-            <span className={cn("block font-medium text-ink", compact ? "text-[0.8125rem] leading-snug" : "text-[0.9375rem]")}>{o.label}</span>
-            {o.hint && <span className="mt-0.5 block text-[0.8125rem] leading-relaxed text-ink-3">{o.hint}</span>}
+            <span className="block ui-label text-ink">{o.label}</span>
+            {o.hint && <span className="mt-0.5 block ui-hint text-ink-3">{o.hint}</span>}
           </span>
         </RadioGroup.Item>
       ))}
@@ -394,6 +396,23 @@ export function Checkbox({ checked, onChange, children, disabled }: { disabled?:
 }
 
 // ---------- Dialog ----------
+
+/** Controlled dialogs opened from a keyboard shortcut or menu have no Radix trigger. */
+export function useDialogFocus() {
+  const opener = useRef<HTMLElement | null>(null);
+  return {
+    onOpenAutoFocus() {
+      opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    },
+    onCloseAutoFocus(event: Event) {
+      const target = opener.current;
+      opener.current = null;
+      if (!target?.isConnected || target === document.body) return;
+      event.preventDefault();
+      target.focus({ preventScroll: true });
+    },
+  };
+}
 
 export function Modal({
   open,
@@ -420,12 +439,14 @@ export function Modal({
   hideTitle?: boolean;
 }) {
   const t = useT();
+  const focus = useDialogFocus();
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       {trigger && <Dialog.Trigger asChild>{trigger}</Dialog.Trigger>}
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 animate-fade bg-scrim backdrop-blur-[2px]" />
         <Dialog.Content
+          {...(!trigger && focus)}
           {...(!description ? { "aria-describedby": undefined } : {})}
           className={cn(
             "fixed z-50 flex max-h-[92dvh] w-full flex-col bg-raised shadow-overlay outline-none",
@@ -625,8 +646,8 @@ export function SectionTitle({ children, hint, action }: { children: ReactNode; 
   return (
     <div className="mb-3 flex items-end justify-between gap-3">
       <div>
-        <h2 className="text-[0.9375rem] font-semibold text-ink">{children}</h2>
-        {hint && <p className="mt-0.5 text-[0.8125rem] text-ink-3">{hint}</p>}
+        <h2 className="ui-heading text-ink">{children}</h2>
+        {hint && <p className="mt-0.5 ui-hint text-ink-3">{hint}</p>}
       </div>
       {action}
     </div>
@@ -637,8 +658,8 @@ export function SettingRow({ title, description, children, stack }: { title: Rea
   return (
     <div className={cn("flex gap-x-6 gap-y-3 px-4 py-4 sm:px-5", stack ? "flex-col" : "flex-wrap items-center justify-between")}>
       <div className={cn("min-w-0", !stack && "flex-1 basis-56")}>
-        <p className="text-[0.9375rem] font-medium text-ink">{title}</p>
-        {description && <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-ink-3">{description}</p>}
+        <p className="ui-label text-ink">{title}</p>
+        {description && <p className="mt-0.5 ui-hint text-ink-3">{description}</p>}
       </div>
       {children && <div className={cn("min-w-0 max-w-full shrink-0", stack && "w-full")}>{children}</div>}
     </div>

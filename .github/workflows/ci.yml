@@ -66,6 +66,8 @@ jobs:
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip
       - run: npm audit --audit-level=high
       - run: npm run check
+      - name: Check rendered typography in Chrome
+        run: UNSWITCH_TEST_CHROME=1 npm run check:typography
       - name: Require runtime approval regressions to fail their replay assertions
         run: npm run check:authorization-mutations
       - name: Files the app starts from are committed

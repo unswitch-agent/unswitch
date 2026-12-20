@@ -14,7 +14,6 @@ import {
   Landmark,
   Megaphone,
   Plus,
-  Puzzle,
   RefreshCw,
   Scale,
   Search,
@@ -39,6 +38,7 @@ import {
   Page,
   SectionTitle,
   Segmented,
+  Select,
   Spinner,
   StatusPill,
   TextInput,
@@ -135,39 +135,42 @@ function SemanticSearchStrip() {
           : t("skills.semantic.idle", { mb });
 
   return (
-    <Card className="px-4 py-3" role="region" aria-label={t("skills.semantic.title")}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-1 items-start gap-2.5">
-          <Sparkles className="mt-0.5 size-4 shrink-0 text-accent" aria-hidden />
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <div className="text-xs font-semibold text-ink">{t("skills.semantic.title")}</div>
-            <p className={`text-xs ${isError ? "text-bad" : "text-ink-3"}`}>{body}</p>
+    <details className="open:w-full open:rounded-2xl open:border open:border-line open:bg-surface open:px-4 open:py-3"
+      open={isDownloading || isStarting || isError}>
+      <summary className="cursor-pointer py-1 text-sm font-medium text-ink">{t("skills.semantic.title")}</summary>
+      <div className="mt-2" role="region" aria-label={t("skills.semantic.title")}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+            <Sparkles className="mt-0.5 size-4 shrink-0 text-accent" aria-hidden />
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <p className={`text-xs ${isError ? "text-bad" : "text-ink-3"}`}>{body}</p>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            {isDownloading ? (
+              <div
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={percent}
+                aria-label={t("skills.semantic.title")}
+                className="h-1.5 w-24 overflow-hidden rounded-full bg-sunken"
+              >
+                <div className="h-full bg-accent transition-[width]" style={{ width: `${percent}%` }} />
+              </div>
+            ) : isStarting ? (
+              <Spinner className="size-4 text-accent" />
+            ) : isReady && !isError ? (
+              <StatusPill tone="ok">{t("skills.semantic.readyBadge")}</StatusPill>
+            ) : (
+              <Button size="sm" onClick={() => void downloadSemanticModel()}>
+                {isError ? t("skills.semantic.retry") : t("skills.semantic.download", { mb })}
+              </Button>
+            )}
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {isDownloading ? (
-            <div
-              role="progressbar"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={percent}
-              aria-label={t("skills.semantic.title")}
-              className="h-1.5 w-24 overflow-hidden rounded-full bg-surface-2"
-            >
-              <div className="h-full bg-accent transition-[width]" style={{ width: `${percent}%` }} />
-            </div>
-          ) : isStarting ? (
-            <Spinner className="size-4 text-accent" />
-          ) : isReady && !isError ? (
-            <StatusPill tone="ok">{t("skills.semantic.readyBadge")}</StatusPill>
-          ) : (
-            <Button size="sm" onClick={() => void downloadSemanticModel()}>
-              {isError ? t("skills.semantic.retry") : t("skills.semantic.download", { mb })}
-            </Button>
-          )}
-        </div>
       </div>
-    </Card>
+    </details>
   );
 }
 
@@ -278,12 +281,15 @@ export function SkillsPage() {
       if (item.state === "ready") group.readyCount++;
     }
 
+    const matchesTitle = (item: Plugin) => tokens.length > 0 && tokens.every(token => foldSearchText(item.name).includes(token));
     const groups = [...groupsMap.values()].sort((a, b) => {
+      const titleRank = Number(b.items.some(matchesTitle)) - Number(a.items.some(matchesTitle));
+      if (titleRank) return titleRank;
       const diff = skillCategoryOrder(a.id) - skillCategoryOrder(b.id);
       return diff !== 0 ? diff : a.label.localeCompare(b.label);
     });
     for (const g of groups) {
-      g.items.sort((a, b) => a.name.localeCompare(b.name));
+      g.items.sort((a, b) => Number(matchesTitle(b)) - Number(matchesTitle(a)) || a.name.localeCompare(b.name));
     }
 
     const skillsShown = groups.reduce((acc, g) => acc + g.items.length, 0);
@@ -292,7 +298,7 @@ export function SkillsPage() {
       visiblePlugins: plugins,
       shownCount: skillsShown + plugins.length,
     };
-  }, [baseMatched, selectedCategory]);
+  }, [baseMatched, selectedCategory, tokens]);
 
   const allCollapsed = useMemo(
     () => skillGroups.length > 0 && skillGroups.every((g) => Boolean(collapsed[g.id])),
@@ -320,8 +326,8 @@ export function SkillsPage() {
   };
 
   return (
-    <Page title={t("skills.title")} description={t("skills.description")}>
-      <div className="space-y-6">
+    <Page title={t("skills.title")} description={<span className="sr-only sm:not-sr-only">{t("skills.description")}</span>}>
+      <div className="space-y-4 sm:space-y-6">
         {/* Search, status filter, and category pills */}
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-2.5">
@@ -333,14 +339,14 @@ export function SkillsPage() {
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t("skills.searchPlaceholder")}
                 aria-label={t("skills.searchPlaceholder")}
-                className="pl-10 pr-9"
+                className="pr-11 pl-10 [&::-webkit-search-cancel-button]:hidden"
               />
               {query && (
                 <button
                   type="button"
                   onClick={() => setQuery("")}
                   aria-label={t("skills.clearSearch")}
-                  className="absolute top-1/2 right-2 grid size-7 -translate-y-1/2 place-items-center rounded-lg text-ink-3 transition-colors hover:bg-hover hover:text-ink"
+                  className="absolute top-1/2 right-0 grid size-11 -translate-y-1/2 place-items-center rounded-lg text-ink-3 transition-colors hover:bg-hover hover:text-ink"
                 >
                   <X className="size-3.5" aria-hidden />
                 </button>
@@ -359,7 +365,14 @@ export function SkillsPage() {
             />
           </div>
 
-          <nav aria-label={t("skills.categoriesAria")} className="flex flex-wrap items-center gap-1.5">
+          <Select className="lg:hidden" value={selectedCategory} onChange={setSelectedCategory} aria-label={t("skills.categoriesAria")}>
+            <option value="all">{t("skills.categoryAll")} ({baseMatched.length})</option>
+            {categoryPills.sortedCats.map(cat => <option key={cat.id} value={cat.id}>{cat.label} ({cat.count})</option>)}
+            {categoryPills.totalPlugins > 0 && (
+              <option value={PLUGINS_FILTER_ID}>{t("skills.sectionPlugins")} ({categoryPills.matchedPlugins})</option>
+            )}
+          </Select>
+          <nav aria-label={t("skills.categoriesAria")} className="hidden flex-wrap items-center gap-1.5 lg:flex">
             <CategoryPill
               active={selectedCategory === "all"}
               label={t("skills.categoryAll")}
@@ -388,7 +401,7 @@ export function SkillsPage() {
             )}
           </nav>
 
-          {filtering && (
+          {filtering && shownCount > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-3" role="status" aria-live="polite">
               <span>{t("skills.showingCount", { shown: shownCount, total: extensions.length })}</span>
               <button
@@ -402,7 +415,10 @@ export function SkillsPage() {
           )}
         </div>
 
-        <SemanticSearchStrip />
+        <div hidden={filtering} className="flex flex-wrap gap-x-6 gap-y-2">
+          <LearnedWorkflowsSection />
+          <SemanticSearchStrip />
+        </div>
 
         {/* Empty filter state */}
         {shownCount === 0 ? (
@@ -420,22 +436,20 @@ export function SkillsPage() {
               <section className="space-y-4">
                 <div className="flex flex-wrap items-end justify-between gap-2">
                   <div className="min-w-0 flex-1">
-                    <SectionTitle hint={t("skills.sectionSkillsHint")}>{t("skills.sectionSkills")}</SectionTitle>
+                    <h2 className="ui-heading text-ink">{t("skills.sectionSkills")}</h2>
+                    <p className="sr-only ui-hint text-ink-3 sm:not-sr-only">{t("skills.sectionSkillsHint")}</p>
                   </div>
                   {skillGroups.length > 1 && !autoExpand && (
                     <button
                       type="button"
                       onClick={toggleAllGroups}
-                      className="mb-3 shrink-0 rounded-lg px-2 py-1 text-xs font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+                      className="shrink-0 rounded-lg px-2 py-1 text-xs font-medium text-ink-2 transition-colors hover:bg-hover hover:text-ink"
                     >
                       {allCollapsed ? t("skills.expandAll") : t("skills.collapseAll")}
                     </button>
                   )}
                 </div>
 
-                <div className="mb-6">
-                  <LearnedWorkflowsSection />
-                </div>
                 <div className="space-y-4">
                   {skillGroups.map((group) => {
                     const isOpen = autoExpand || !collapsed[group.id];
@@ -465,9 +479,9 @@ export function SkillsPage() {
                         </button>
 
                         {isOpen && (
-                          <div className="space-y-2.5">
+                          <Card className="divide-y divide-line">
                             {group.items.map((item) => (
-                              <ExtensionCard
+                              <ExtensionRow
                                 key={item.id}
                                 item={item}
                                 connections={connections}
@@ -475,7 +489,7 @@ export function SkillsPage() {
                                 onDetails={() => setDetailsId(item.id)}
                               />
                             ))}
-                          </div>
+                          </Card>
                         )}
                       </div>
                     );
@@ -488,9 +502,9 @@ export function SkillsPage() {
             {visiblePlugins.length > 0 && (
               <section>
                 <SectionTitle hint={t("skills.sectionPluginsHint")}>{t("skills.sectionPlugins")}</SectionTitle>
-                <div className="space-y-2.5">
+                <Card className="divide-y divide-line">
                   {visiblePlugins.map((item) => (
-                    <ExtensionCard
+                    <ExtensionRow
                       key={item.id}
                       item={item}
                       connections={connections}
@@ -498,7 +512,7 @@ export function SkillsPage() {
                       onDetails={() => setDetailsId(item.id)}
                     />
                   ))}
-                </div>
+                </Card>
               </section>
             )}
           </div>
@@ -510,7 +524,7 @@ export function SkillsPage() {
   );
 }
 
-function ExtensionCard({
+function ExtensionRow({
   item,
   connections,
   showCategory,
@@ -539,20 +553,15 @@ function ExtensionCard({
     }
   };
 
-  const Icon = item.kind === "plugin" ? Puzzle : categoryIconFor(categoryKeyOf(item));
-
   return (
-    <Card className="px-4 py-3.5 transition-colors hover:border-line-strong sm:px-5">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 sm:flex-nowrap">
-        <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-sunken text-ink-2" aria-hidden>
-          <Icon className="size-4.5" strokeWidth={1.9} />
-        </span>
-
-        <div className="min-w-0 flex-1 basis-56">
+    <div className="px-4 py-3.5 sm:px-5">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:flex-nowrap">
+        <div className="min-w-0 flex-1 basis-40">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <h3 className="text-[0.9375rem] font-semibold text-ink">
-              <button type="button" onClick={onDetails} className="rounded-md text-left underline-offset-4 hover:underline">
-                {item.name}
+              <button type="button" onClick={onDetails} aria-label={t("skills.readMoreAria", { name: item.name })}
+                className="inline-flex items-center gap-1 rounded-md text-left [overflow-wrap:anywhere] hover:text-accent">
+                {item.name}<ChevronRight className="size-3.5 shrink-0 text-ink-3" aria-hidden />
               </button>
             </h3>
             {showCategory && <span className="text-xs text-ink-3">{item.category}</span>}
@@ -575,16 +584,6 @@ function ExtensionCard({
         </div>
 
         <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={onDetails}
-            aria-label={t("skills.readMoreAria", { name: item.name })}
-            className="inline-flex h-8 items-center gap-0.5 rounded-lg px-2 text-[0.8125rem] font-medium text-accent transition-colors hover:bg-hover"
-          >
-            {t("skills.readMore")}
-            <ChevronRight className="size-3.5" aria-hidden />
-          </button>
-
           {installing ? (
             <span className="inline-flex items-center gap-2 text-xs text-ink-2" role="status" aria-live="polite">
               <Spinner />
@@ -620,7 +619,7 @@ function ExtensionCard({
       </div>
 
       {item.state === "ready" && item.needsSetup && item.hasSettings && !installing && (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 border-t border-line pt-3 sm:pl-13">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 border-t border-line pt-3">
           <p className="text-xs text-ink-2">{t("skills.setupBanner")}</p>
           <Button size="sm" variant="primary" onClick={onDetails}>
             {t("skills.setupAction")}
@@ -629,7 +628,7 @@ function ExtensionCard({
       )}
 
       {item.state === "needs-attention" && !installing && (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 border-t border-line pt-3 sm:pl-13">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 border-t border-line pt-3">
           <p className="text-xs text-ink-2">
             {missing.length ? t("skills.missingApps", { apps: new Intl.ListFormat(locale).format(missing.map(match => match.name)) }) : t("skills.allReadyCheck")}
           </p>
@@ -643,6 +642,6 @@ function ExtensionCard({
           </div>
         </div>
       )}
-    </Card>
+    </div>
   );
 }

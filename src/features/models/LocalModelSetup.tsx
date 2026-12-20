@@ -124,7 +124,7 @@ export function LocalModelSetup({ onDone }: { onDone: (model: ModelInfo) => void
 
   if (loading && !status) {
     return (
-      <div className="mt-5 flex items-center justify-center gap-2 rounded-2xl border border-line bg-surface-2 p-6 text-sm text-ink-3">
+      <div className="mt-5 flex items-center justify-center gap-2 rounded-2xl border border-line bg-sunken p-6 text-sm text-ink-3">
         <Spinner />
         <span>{t("models.local.inspecting")}</span>
       </div>
@@ -148,7 +148,7 @@ export function LocalModelSetup({ onDone }: { onDone: (model: ModelInfo) => void
 
   return (
     <div className="mt-5 space-y-4">
-      <div className="rounded-2xl border border-line bg-surface-2 p-3.5 sm:p-4">
+      <div className="rounded-2xl border border-line bg-sunken p-3.5 sm:p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="flex items-center gap-2 text-sm font-semibold text-ink">
             <Cpu className="size-4 text-accent" aria-hidden />
@@ -309,7 +309,7 @@ export function LocalModelSetup({ onDone }: { onDone: (model: ModelInfo) => void
                     <span>{t("models.local.downloading")}</span>
                     <span>{formatBytes(downloadedBytes)} / {formatBytes(spec.size)} ({pct}%)</span>
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-surface-2">
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-sunken">
                     <div className="h-full rounded-full bg-accent transition-all" style={{ width: `${pct}%` }} />
                   </div>
                 </div>

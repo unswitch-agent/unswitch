@@ -8,6 +8,8 @@ export const en = {
   // Today
   "nav.today": "Today",
   "voice.approval.goal": "Allow the background goal change shown on screen?",
+  "today.waiting": "Waiting",
+  "today.ready": "Ready",
   "today.unread": "{count} unread",
   "today.welcome": "Start the day with a brief",
   "today.welcomeHint": "Get ready for meetings, catch up on requests and assign work to run in the background.",
@@ -123,6 +125,8 @@ export const en = {
   "watch.private": "Prefer local",
   "watch.balanced": "Balanced",
   "watch.quality": "Best quality",
+  "job.exact": "View exact text",
+  "job.keep": "Keep private draft",
   "job.resume": "Resume",
   "job.pause": "Pause",
   "job.save": "Save edited draft for re-approval",
@@ -595,7 +599,7 @@ export const en = {
   "chat.placeholderNew": "Ask anything, or describe what you need",
   "chat.placeholderReply": "Reply",
   "chat.placeholderRunning": "Add something, or tell me what to do instead",
-  "chat.examplesAria": "Examples",
+  "chat.examplesAria": "Try an example",
   "chat.example1Title": "Daily email & calendar podcast",
   "chat.example1Detail": "Unread emails & today's calendar, emailed as audio",
   "chat.example1Prompt": "Create a podcast about my unread emails and my calendar schedule for the day, and send it to my email",
@@ -1033,7 +1037,6 @@ export const en = {
   "skills.kindPlugin": "Plugin",
   "skills.sourceUser": "Custom",
   "skills.moreOptions": "More options for {name}",
-  "skills.readMore": "What it does and how",
   "skills.readMoreAria": "Read more about {name}",
   "skills.adding": "Adding and checking…",
   "skills.notAdded": "Not added",
@@ -1281,6 +1284,7 @@ export const en = {
   "visuals.saveError": "That could not be saved.",
 
   // Connections
+  "connections.yourApps": "Your apps",
   "connections.title": "Connections",
   "connections.description": "Find apps, connect accounts and choose what the assistant can do.",
   "connections.directory.search": "Search apps and accounts",
@@ -1985,7 +1989,6 @@ export const en = {
 
   // Settings
   "settings.title": "Settings",
-  "settings.description": "Everyday choices come first. Custom MCP servers, your data and starting over are under Advanced.",
   "settings.sectionsAria": "Settings sections",
   "settings.nav.model": "Model",
   "settings.nav.personality": "Personality",
@@ -1999,8 +2002,8 @@ export const en = {
   "settings.personality.desc": "Choose how the assistant talks, formats answers, and takes initiative across chats.",
   "settings.notes.desc": "Choose where the assistant reads and writes your notes and to-do items. Updating this keeps your pinned Notes memory in sync.",
   "settings.model.desc": "The model is what writes the answers. Connect one or more, then choose which one new chats start with.",
-  "settings.model.defaultTitle": "Default model for new chats",
-  "settings.model.defaultDesc": "Each chat can use a different model. The model shown under the message box is always the one that will answer.",
+  "settings.model.defaultTitle": "Default model",
+  "settings.model.defaultDesc": "You can switch models in any chat.",
   "settings.model.thinkingTitle": "Default thinking effort",
   "settings.model.thinkingDesc": "How deeply models reason before answering. You can override this in any chat from the model selector.",
   "settings.model.thinkingClampedNote": "{name} uses {effective} effort for this setting.",

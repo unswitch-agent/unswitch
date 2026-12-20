@@ -194,7 +194,7 @@ export function AgentActivityPanel({
                   <div className="font-medium text-ink">
                     {t("route.using",{title:lp.title,version:lp.version})}
                   </div>
-                  <div className="text-[11px] text-ink-3">{lp.why}</div>
+                  <div className="text-[0.6875rem] text-ink-3">{lp.why}</div>
                 </div>
               ))}
               <RouteBudgetCard

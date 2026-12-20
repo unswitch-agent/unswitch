@@ -196,7 +196,7 @@ export function ModelPicker({
           type="button"
           aria-label={active ? t("models.changeAria", { name: active.name }) : t("models.choose")}
           className={cn(
-            "flex h-9 max-w-[min(17rem,100%)] min-w-0 items-center gap-1.5 rounded-full border pr-2.5 pl-1.5 text-[0.8125rem] font-medium transition-colors duration-150",
+            "flex h-9 pointer-coarse:min-h-[44px] max-w-[min(17rem,100%)] min-w-0 items-center gap-1.5 rounded-full border pr-2.5 pl-1.5 text-[0.8125rem] font-medium transition-colors duration-150",
             ready
               ? "border-transparent bg-sunken/55 text-ink-2 hover:border-line/80 hover:bg-sunken hover:text-ink"
               : "border-transparent bg-warn-soft text-warn hover:brightness-95",
@@ -205,7 +205,7 @@ export function ModelPicker({
           {ready && active ? <ProviderMark id={active.provider} size="xs" className="rounded-full" /> : <TriangleAlert className="ml-1 size-4" aria-hidden />}
           <span className="truncate">{ready && active ? active.name : active ? t("models.needsAttention", { name: active.name }) : t("models.choose")}</span>
           {ready && effectiveEffort && (
-            <span className="shrink-0 rounded-full bg-surface/85 px-1.5 py-0.5 text-[0.6875rem] leading-none font-medium text-ink-3">
+            <span className="hidden min-[400px]:inline shrink-0 rounded-full bg-surface/85 px-1.5 py-0.5 text-[0.6875rem] leading-none font-medium text-ink-3">
               {t(EFFORT_SHORT_KEY[effectiveEffort])}
             </span>
           )}

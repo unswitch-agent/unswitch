@@ -145,18 +145,18 @@ export function Composer({
             onStop?.();
           }
         }}
-        className="block max-h-56 w-full resize-none bg-transparent px-5 pt-4 pb-1 text-base leading-relaxed text-ink outline-none placeholder:text-ink-3 sm:text-[0.90625rem]"
+        className="block max-h-[min(14rem,30dvh)] w-full resize-none bg-transparent px-5 pt-4 pb-1 text-base leading-relaxed text-ink outline-none placeholder:text-ink-3 sm:text-[0.9375rem]"
       />
 
       <div className="flex items-center gap-1 px-2.5 pt-1 pb-2.5">
         <input ref={fileRef} type="file" multiple hidden onChange={(e) => (void addFiles(e.target.files), (e.target.value = ""))} />
-        <IconButton label={t("chat.attachFiles")} onClick={() => fileRef.current?.click()}>
+        <IconButton className="pointer-coarse:size-[44px]!" label={t("chat.attachFiles")} onClick={() => fileRef.current?.click()}>
           <Paperclip className="size-4.5" />
         </IconButton>
         <div className="min-w-0 flex-1">{modelSlot}</div>
         <PluginComposerActions draftKey={draftKey} onSend={onSend} enabledPluginIds={enabledPluginIds} />
         {onVoice && (
-          <IconButton label={t("chat.talkInstead")} onClick={onVoice}>
+          <IconButton className="pointer-coarse:size-[44px]!" label={t("chat.talkInstead")} onClick={onVoice}>
             <AudioLines className="size-4.5" />
           </IconButton>
         )}
@@ -166,7 +166,7 @@ export function Composer({
               type="button"
               aria-label={t("common.stop")}
               onClick={onStop}
-              className={cn("grid size-9 shrink-0 place-items-center rounded-full transition-colors", canSend ? "border border-line-strong text-ink hover:bg-hover" : "bg-ink text-surface hover:opacity-90")}
+              className={cn("grid size-9 shrink-0 pointer-coarse:size-[44px] place-items-center rounded-full transition-colors", canSend ? "border border-line-strong text-ink hover:bg-hover" : "bg-ink text-surface hover:opacity-90")}
             >
               <Square className="size-3.5 fill-current" />
             </button>
@@ -180,9 +180,9 @@ export function Composer({
               disabled={!canSend}
               onClick={() => void submit()}
               className={cn(
-                "grid size-9 shrink-0 place-items-center rounded-full transition-[background,color,box-shadow,transform,filter] duration-200",
+                "grid size-9 shrink-0 pointer-coarse:size-[44px] place-items-center rounded-full transition-colors",
                 canSend
-                  ? "btn-primary text-white hover:scale-[1.04] active:scale-[0.97]"
+                  ? "btn-primary"
                   : "bg-sunken text-ink-3 shadow-none",
               )}
             >

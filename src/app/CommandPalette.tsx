@@ -1,4 +1,4 @@
-import { cn, Kbd } from "@/design/ui";
+import { cn, useDialogFocus, Kbd } from "@/design/ui";
 import { relativeTime, sortChats } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
@@ -18,6 +18,7 @@ interface Item {
 }
 
 export function CommandPalette() {
+  const focus = useDialogFocus();
   const t = useT();
   const locale = useLocale();
   const open = useApp((s) => s.paletteOpen);
@@ -104,10 +105,10 @@ export function CommandPalette() {
   return (
     <Dialog.Root open={open} onOpenChange={(o) => useApp.getState().set({ paletteOpen: o })}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-[60] animate-fade bg-scrim backdrop-blur-[2px]" />
-        <Dialog.Content
+        <Dialog.Overlay className="fixed inset-0 z-[60] bg-scrim" />
+        <Dialog.Content {...focus}
           aria-describedby={undefined}
-          className="fixed inset-x-3 top-[max(0.75rem,env(safe-area-inset-top))] z-[60] mx-auto flex max-h-[min(32rem,80dvh)] max-w-xl animate-pop flex-col overflow-hidden rounded-3xl border border-line bg-raised shadow-overlay outline-none sm:top-[14vh]"
+          className="fixed inset-x-3 top-[max(0.75rem,env(safe-area-inset-top))] z-[60] mx-auto flex max-h-[min(32rem,80dvh)] max-w-xl flex-col overflow-hidden rounded-3xl border border-line bg-raised shadow-overlay outline-none sm:top-[14vh]"
         >
           <Dialog.Title className="sr-only">{t("palette.title")}</Dialog.Title>
           <div className="flex items-center gap-3 border-b border-line px-5">

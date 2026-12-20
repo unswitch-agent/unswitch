@@ -135,6 +135,10 @@ test("SkillsPage organizes 65 skills by category, filters by search/status/categ
   // 4. Search input matches by keyword/tag and handles empty state cleanly.
   const searchInput = document.querySelector(`input[aria-label="${en["skills.searchPlaceholder"]}"]`);
   assert.ok(searchInput);
+  const picker = document.querySelector("select[aria-label='" + en["skills.categoriesAria"] + "']");
+  assert.equal(picker.options.length, pills.length);
+  await setInput(searchInput, "meeting");
+  assert.match(document.querySelector("h3 button").textContent, /meeting/i);
   await setInput(searchInput, "redline");
   assert.ok(document.body.textContent.includes("Contract review"));
   assert.equal(document.body.textContent.includes("Theme factory"), false);
@@ -142,6 +146,7 @@ test("SkillsPage organizes 65 skills by category, filters by search/status/categ
   await setInput(searchInput, "zzz-no-such-skill-xyz");
   assert.ok(document.body.textContent.includes(en["skills.noMatchTitle"]));
   const clearEmpty = [...document.querySelectorAll("button")].find((b) => b.textContent === en["skills.clearFilters"]);
+  assert.equal([...document.querySelectorAll("button")].filter(b => b.textContent === en["skills.clearFilters"]).length, 1);
   await click(clearEmpty);
   assert.equal(searchInput.value, "");
 

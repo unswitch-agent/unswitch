@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import { CalendarClock, Check, Clock, Headphones, MessageCircle, MessagesSquare, MoreHorizontal, Pause, Play, Plus, RefreshCw, SlidersHorizontal, Square, Sun, Target, Trash2, TriangleAlert, Volume2 } from "lucide-react";
 import type { TodayItem, TodayItemCommand, TodayView } from "@shared/types";
-import { classifyTodayInbox } from "@shared/today-inbox";
+import { classifyTodayInbox, type InboxJobEntry } from "@shared/today-inbox";
 import { validNotePath } from "@shared/today-source";
 import { Button, buttonClass, Card, cn, Dot, IconButton, Menu, MenuItem, MenuSeparator, Notice, Page, Select, Spinner, StatusPill } from "@/design/ui";
 import { useLocale, useT } from "@/lib/i18n";
@@ -139,7 +139,8 @@ function ItemCard({ item, actions, listen, reviewable, onDelete }: {
   );
 }
 
-function Section({ icon, title, empty, children }: { icon: ReactNode; title: string; empty: string; children: ReactNode[] }) {
+function Section({ icon, title, empty, children }: { icon: ReactNode; title: string; empty?: string; children: ReactNode[] }) {
+  if (!children.length && !empty) return null;
   return (
     <section>
       <h2 className="mb-3 flex items-center gap-2 text-base font-semibold">{icon}{title}
@@ -150,7 +151,11 @@ function Section({ icon, title, empty, children }: { icon: ReactNode; title: str
   );
 }
 
-function Feed({ view, actions }: { view: TodayView; actions: TodayActions }) {
+function Feed({ view, actions, renderJob }: {
+  view: TodayView;
+  actions: TodayActions;
+  renderJob: (entry: InboxJobEntry) => ReactNode;
+}) {
   const t = useT();
   const locale = useLocale();
   const { active, speak, voiceOpen } = useBriefPlayer();
@@ -165,8 +170,12 @@ function Feed({ view, actions }: { view: TodayView; actions: TodayActions }) {
   const open = items.filter(i => i.status === "open" && (i.snoozedUntil ?? 0) <= actions.now);
   const deferred = items.filter(i => i.status === "dismissed" || (i.status === "open" && (i.snoozedUntil ?? 0) > actions.now));
   const goals = view.goals.filter(inProject);
-  const finished = (goal: TodayView["goals"][number]) => goal.status === "completed" || goal.status === "cancelled";
-  const waiting = (goal: TodayView["goals"][number]) => ["needs-input", "review", "failed", "overdue"].includes(goal.status);
+  const jobs = view.jobs;
+  const projectJobs = selected && jobs ? new Set(jobs.definitions.filter(inProject).map(d => d.jobId)) : null;
+  const inbox = classifyTodayInbox({
+    ...view, items, goals,
+    jobs: jobs && projectJobs ? { ...jobs, occurrences: jobs.occurrences.filter(o => projectJobs.has(o.jobId)) } : jobs,
+  }, actions.now);
   const reviewable = (item: TodayItem) => !paused && !summary.running && (item.goalId
     ? goals.some(g => g.id === item.goalId && g.lastChatId === item.chatId && canReviewGoal(g, actions.now))
     : view.runs.some(r => r.chatId === item.chatId && r.kind !== "goal" && r.status !== "running"));
@@ -177,6 +186,11 @@ function Feed({ view, actions }: { view: TodayView; actions: TodayActions }) {
     </Button>
   )} />;
   const goalCard = (g: TodayView["goals"][number], onDelete?: () => void) => <GoalCard key={g.id} goal={g} actions={actions} paused={paused} onDelete={onDelete} />;
+  const decisions = [
+    ...inbox.needsYou.jobs.map(renderJob),
+    ...inbox.needsYou.items.map(i => itemCard(i)),
+    ...inbox.needsYou.goals.map(g => goalCard(g)),
+  ];
   const runs = view.runs.filter(inProject);
   const briefings = open.filter(i => i.kind === "brief");
   const latestBrief = briefings.slice().sort((a, b) => b.createdAt - a.createdAt)[0];
@@ -204,19 +218,26 @@ function Feed({ view, actions }: { view: TodayView; actions: TodayActions }) {
           {!paused && summary.nextCheckAt && <span>{t("today.next", { time: time(summary.nextCheckAt, locale) })}</span>}
         </div>
       </div>
-      {current.map(i => itemCard(i))}
+      {!decisions.length && current.map(i => itemCard(i))}
       <Section icon={<TriangleAlert className="size-4 text-warn" aria-hidden />} title={t("today.needs")} empty={t("today.nothing")}>
-        {[...open.filter(i => ["decision", "follow-up", "attention"].includes(i.kind)).map(i => itemCard(i)), ...goals.filter(waiting).map(g => goalCard(g))]}
+        {decisions}
+      </Section>
+      {decisions.length > 0 && current.map(i => itemCard(i))}
+      <Section icon={<Check className="size-4 text-ok" aria-hidden />} title={t("today.ready")}>
+        {[...inbox.ready.items.map(i => itemCard(i)), ...inbox.ready.jobs.map(renderJob)]}
       </Section>
       <Section icon={<CalendarClock className="size-4 text-accent" aria-hidden />} title={t("today.upcoming")} empty={t("today.noMeetings")}>
         {open.filter(i => i.kind === "meeting").sort((a, b) => (a.dueAt ?? 0) - (b.dueAt ?? 0)).map(i => itemCard(i))}
       </Section>
       <Section icon={<Target className="size-4 text-accent" aria-hidden />} title={t("today.working")} empty={t("today.emptyWork")}>
-        {goals.filter(g => !finished(g) && !waiting(g)).map(g => goalCard(g))}
+        {[...inbox.working.goals.map(g => goalCard(g)), ...inbox.working.jobs.map(renderJob)]}
+      </Section>
+      <Section icon={<Clock className="size-4 text-ink-2" aria-hidden />} title={t("today.waiting")}>
+        {[...inbox.waiting.goals.map(g => goalCard(g)), ...inbox.waiting.jobs.map(renderJob)]}
       </Section>
       <CompletedSection
-        goals={goals.filter(finished)}
-        items={items.filter(i => i.status === "done" || (open.includes(i) && i.kind === "completed"))}
+        goals={inbox.completed.goals}
+        items={inbox.completed.items}
         actions={actions}
         formatTime={(ts) => time(ts, locale)}
         renderGoal={goalCard}
@@ -251,55 +272,34 @@ export function TodayPage() {
   const jobActions = useJobs(reload);
   const [delivery,setDelivery] = useState<{runId:string;body:string;projectId:string|null}>();
   const date = new Date(actions.now).toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" });
-  const inbox = view ? classifyTodayInbox(view, actions.now) : null;
-  const hasLocalInbox = Boolean(
-    inbox && (inbox.needsYou.jobs.length || inbox.working.jobs.length || inbox.waiting.jobs.length || inbox.ready.jobs.length || (view?.triggers?.length ?? 0) > 0),
-  );
+  const local = view && !view.settings.enabled ? classifyTodayInbox(view, actions.now) : null;
+  const localJobs = local ? [...local.needsYou.jobs, ...local.ready.jobs, ...local.working.jobs, ...local.waiting.jobs] : [];
+  const renderJob = (entry: InboxJobEntry) => {
+    const { runId, state } = entry.occurrence;
+    const canDeliver = state === "completed" && view?.settings.enabled && !view.summary.paused &&
+      !view.goals.some(g => g.action?.reviewedDraft?.runId === runId);
+    return (
+      <JobInboxCard key={runId} entry={entry} busy={jobActions.busyId === runId}
+        onDelivery={canDeliver ? setDelivery : undefined}
+        onDecide={jobActions.decideReview} onAnswer={jobActions.answer} onControl={jobActions.controlJob} />
+    );
+  };
   return (
     <Page title={t("nav.today")} description={view?.settings.enabled ? date : undefined}>
       {problem && <Notice className="mb-4" tone="bad" action={<Button size="sm" onClick={reload}>{t("common.tryAgain")}</Button>}>{t("today.loadError")}</Notice>}
       {!view ? !problem && <div className="flex items-center gap-2 text-sm text-ink-3"><Spinner />{t("common.loading")}</div>
         : view.settings.enabled ? (
           <div className="space-y-7">
-            <Feed view={view} actions={actions} />
+            {jobActions.error && <Notice tone="bad">{jobActions.error}</Notice>}
+            <Feed view={view} actions={actions} renderJob={renderJob} />
             {delivery && <NewGoal settings={view.settings} actions={actions} projectId={delivery.projectId}
               delivery={{runId:delivery.runId,body:delivery.body}} onClose={() => setDelivery(undefined)} />}
-            {inbox && (inbox.needsYou.jobs.length > 0 || inbox.working.jobs.length > 0 || inbox.waiting.jobs.length > 0 || inbox.ready.jobs.length > 0) && (
-              <div className="space-y-4">
-                {jobActions.error && <Notice tone="bad">{jobActions.error}</Notice>}
-                {inbox.needsYou.jobs.map((entry) => (
-                  <JobInboxCard key={entry.occurrence.runId} entry={entry} busy={jobActions.busyId === entry.occurrence.runId} onDecide={jobActions.decideReview} onAnswer={jobActions.answer} onControl={jobActions.controlJob} />
-                ))}
-                {inbox.working.jobs.map((entry) => (
-                  <JobInboxCard key={entry.occurrence.runId} entry={entry} busy={jobActions.busyId === entry.occurrence.runId} onDecide={jobActions.decideReview} onAnswer={jobActions.answer} onControl={jobActions.controlJob} />
-                ))}
-                {inbox.waiting.jobs.map((entry) => (
-                  <JobInboxCard key={entry.occurrence.runId} entry={entry} busy={jobActions.busyId === entry.occurrence.runId} onDecide={jobActions.decideReview} onAnswer={jobActions.answer} onControl={jobActions.controlJob} />
-                ))}
-                {inbox.ready.jobs.map((entry) => (
-                  <JobInboxCard onDelivery={view.summary.paused || view.goals.some(g => g.action?.reviewedDraft?.runId === entry.occurrence.runId) ? undefined : setDelivery} key={`ready_${entry.occurrence.runId}`} entry={entry} busy={jobActions.busyId === entry.occurrence.runId} onDecide={jobActions.decideReview} onAnswer={jobActions.answer} onControl={jobActions.controlJob} />
-                ))}
-              </div>
-            )}
             <TriggersPanel triggers={view.triggers ?? []} onChanged={reload} />
           </div>
-        ) : hasLocalInbox && inbox ? (
+        ) : localJobs.length > 0 || !!view.triggers?.length ? (
           <div className="space-y-6">
-            <div className="space-y-3">
-              {jobActions.error && <Notice tone="bad">{jobActions.error}</Notice>}
-              {inbox.needsYou.jobs.map((entry) => (
-                <JobInboxCard key={entry.occurrence.runId} entry={entry} busy={jobActions.busyId === entry.occurrence.runId} onDecide={jobActions.decideReview} onAnswer={jobActions.answer} onControl={jobActions.controlJob} />
-              ))}
-              {inbox.working.jobs.map((entry) => (
-                <JobInboxCard key={entry.occurrence.runId} entry={entry} busy={jobActions.busyId === entry.occurrence.runId} onDecide={jobActions.decideReview} onAnswer={jobActions.answer} onControl={jobActions.controlJob} />
-              ))}
-              {inbox.waiting.jobs.map((entry) => (
-                <JobInboxCard key={entry.occurrence.runId} entry={entry} busy={jobActions.busyId === entry.occurrence.runId} onDecide={jobActions.decideReview} onAnswer={jobActions.answer} onControl={jobActions.controlJob} />
-              ))}
-              {inbox.ready.jobs.map((entry) => (
-                <JobInboxCard key={`ready_${entry.occurrence.runId}`} entry={entry} busy={jobActions.busyId === entry.occurrence.runId} onDecide={jobActions.decideReview} onAnswer={jobActions.answer} onControl={jobActions.controlJob} />
-              ))}
-            </div>
+            {jobActions.error && <Notice tone="bad">{jobActions.error}</Notice>}
+            {localJobs.map(renderJob)}
             <TriggersPanel triggers={view.triggers ?? []} onChanged={reload} />
             <TodaySetup view={view} actions={actions} onboarding />
           </div>

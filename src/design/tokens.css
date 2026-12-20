@@ -10,11 +10,9 @@
    Every text/background pair meets WCAG AA.
 ------------------------------------------------------------------- */
 :root {
+  --control-size: 0.9375rem;
+  --hint-size: 0.8125rem;
   --bg: #eef3fb;
-  --canvas:
-    radial-gradient(circle at 0% 0%, rgba(64, 196, 255, 0.18) 0%, rgba(64, 196, 255, 0) 36%),
-    radial-gradient(circle at 100% 10%, rgba(126, 87, 255, 0.14) 0%, rgba(126, 87, 255, 0) 34%),
-    linear-gradient(#f4f7ff 0%, #edf3fb 42%, #eef4fb 100%);
   --surface: #ffffff;
   --raised: #ffffff;
   --sunken: #f1f5fb;
@@ -25,12 +23,10 @@
   --ink: #10213c;
   --ink-2: #5c6a82;
   --ink-3: #59667d;
-  --accent: #1f6feb;
+  --accent: #185ccc;
   --accent-ink: #ffffff;
   --accent-soft: #e8f0ff;
   --accent-line: #bcd2fb;
-  --primary: linear-gradient(135deg, #2370ea, #1f5bd0);
-  --primary-shadow: 0 8px 20px -6px rgba(33, 97, 214, 0.5);
   --ok: #0a7a56;
   --ok-soft: #e6f8f1;
   --warn: #8f5a05;
@@ -49,18 +45,11 @@
   --composer-shadow-flat:
     0 1px 2px rgba(15, 23, 42, 0.03),
     0 6px 18px -8px rgba(15, 23, 42, 0.06);
-  --hero-glow:
-    radial-gradient(ellipse 68% 48% at 50% 34%, rgba(251, 191, 128, 0.055) 0%, rgba(251, 191, 128, 0) 70%),
-    radial-gradient(ellipse 62% 46% at 52% 44%, rgba(59, 130, 246, 0.045) 0%, rgba(59, 130, 246, 0) 72%);
   --scrim: rgba(16, 33, 60, 0.34);
 }
 
 [data-theme="dark"] {
   --bg: #0b1220;
-  --canvas:
-    radial-gradient(circle at 0% 0%, rgba(64, 196, 255, 0.1) 0%, rgba(64, 196, 255, 0) 38%),
-    radial-gradient(circle at 100% 10%, rgba(126, 87, 255, 0.12) 0%, rgba(126, 87, 255, 0) 36%),
-    linear-gradient(#0c1424 0%, #0a111e 100%);
   --surface: #111a2c;
   --raised: #17223a;
   --sunken: #0a101c;
@@ -75,8 +64,6 @@
   --accent-ink: #08142b;
   --accent-soft: #14264a;
   --accent-line: #24447f;
-  --primary: linear-gradient(135deg, #2f7df6, #2462dc);
-  --primary-shadow: 0 8px 22px -6px rgba(36, 98, 220, 0.6);
   --ok: #58d0a4;
   --ok-soft: #0f2a22;
   --warn: #f0bd62;
@@ -95,9 +82,6 @@
   --composer-shadow-flat:
     0 1px 2px rgba(0, 0, 0, 0.28),
     0 8px 20px -10px rgba(0, 0, 0, 0.48);
-  --hero-glow:
-    radial-gradient(ellipse 68% 48% at 50% 34%, rgba(251, 191, 128, 0.045) 0%, rgba(251, 191, 128, 0) 70%),
-    radial-gradient(ellipse 62% 46% at 52% 44%, rgba(96, 165, 250, 0.06) 0%, rgba(96, 165, 250, 0) 72%);
   --scrim: rgba(3, 8, 18, 0.62);
   color-scheme: dark;
 }
@@ -177,14 +161,6 @@
   0%, 100% { transform: scaleY(0.3); }
   50% { transform: scaleY(1); }
 }
-@keyframes chat-token-focus {
-  0% { opacity: 0.12; filter: blur(6px); }
-  100% { opacity: 1; filter: blur(0); }
-}
-@keyframes chat-block-focus {
-  0% { opacity: 0; filter: blur(5px); transform: translateY(3px); }
-  100% { opacity: 1; filter: blur(0); transform: none; }
-}
 @keyframes chat-cursor-pulse {
   0%, 100% { opacity: 0.34; transform: scale(0.86); }
   50% { opacity: 0.95; transform: scale(1); }
@@ -207,7 +183,7 @@
 
   body {
     margin: 0;
-    background: var(--canvas) fixed, var(--bg);
+    background: var(--bg);
     color: var(--ink);
     font-family: var(--font-sans);
     line-height: 1.5;
@@ -250,16 +226,25 @@
     letter-spacing: -0.028em;
   }
 
+  /* Density changes padding only. Peers share their size, face and line box. */
+  .ui-label, .ui-heading, .ui-hint {
+    font-family: var(--font-sans);
+    font-size: var(--control-size);
+    line-height: 1.375;
+    font-weight: 500;
+  }
+  .ui-heading { font-weight: 600; }
+  .ui-hint {
+    font-size: var(--hint-size);
+    line-height: 1.625;
+    font-weight: 400;
+  }
+
   /* Softened hero greeting: refined medium-semibold weight with tight tracking. */
   .font-hero {
     font-family: var(--font-sans);
     font-weight: 580;
     letter-spacing: -0.024em;
-  }
-
-  /* Faint warm atmospheric backdrop for the empty chat canvas. */
-  .hero-atmosphere {
-    background-image: var(--hero-glow);
   }
 
   /* Airy composer surface with diffused ambient shadow and crisp focus ring. */
@@ -278,9 +263,9 @@
       var(--composer-shadow);
   }
 
-  /* The page canvas with the brand's soft glow. */
+  /* Page canvas. */
   .canvas {
-    background: var(--canvas) fixed, var(--bg);
+    background: var(--bg);
   }
 
   /* Small capital label above a heading. */
@@ -292,20 +277,24 @@
     color: var(--ink-3);
   }
 
-  /* The main action: the brand's blue gradient. */
+  h1, h2 { text-wrap: balance; }
+
   .btn-primary {
-    background-image: var(--primary);
-    color: #ffffff;
-    box-shadow: var(--primary-shadow);
+    background-color: var(--accent);
+    color: var(--accent-ink);
   }
   .btn-primary:hover:not(:disabled) {
-    filter: brightness(1.06);
+    filter: brightness(0.95);
   }
   .btn-primary:active:not(:disabled) {
-    filter: brightness(0.96);
+    filter: brightness(0.90);
   }
-  .btn-primary:disabled {
-    box-shadow: none;
+}
+
+/* Keep form controls readable without triggering focus zoom on small touch screens. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"], [type="range"]), textarea, select {
+    font-size: max(1rem, 16px);
   }
 }
 
@@ -316,18 +305,15 @@
 .safe-b { padding-bottom: max(env(safe-area-inset-bottom), 0px); }
 .safe-t { padding-top: max(env(safe-area-inset-top), 0px); }
 
-/* Optical un-blur reveal for live-streamed assistant replies (uses backwards fill so
-   completed tokens release their compositor filter layer immediately and stay crisp). */
-.chat-stream-token {
-  display: inline;
-  animation: chat-token-focus 380ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
-}
-.chat-stream-line {
-  display: inline;
-  animation: chat-token-focus 340ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
-}
-.chat-stream-block {
-  animation: chat-block-focus 360ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+/* Scroll shadows disappear at the corresponding edge of long approval text. */
+.approval-preview {
+  background:
+    linear-gradient(var(--sunken), transparent) top / 100% 2rem local,
+    linear-gradient(transparent, var(--sunken)) bottom / 100% 2rem local,
+    linear-gradient(var(--pressed), transparent) top / 100% 0.75rem scroll,
+    linear-gradient(transparent, var(--pressed)) bottom / 100% 0.75rem scroll,
+    var(--sunken);
+  background-repeat: no-repeat;
 }
 
 /* Soft edge feather on the conversation viewport so scrolling text eases beneath header and composer. */
@@ -428,7 +414,7 @@
 
 /* Slightly more compact typography inside chat bubbles than standalone document previews. */
 .prose-chat {
-  font-size: 0.90625rem;
+  font-size: var(--control-size);
   line-height: 1.62;
 }
 .prose-chat h1 { font-size: 1.18rem; }
@@ -557,10 +543,6 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
-  .chat-stream-token, .chat-stream-line, .chat-stream-block {
-    animation: none !important;
-    filter: none !important;
-  }
 }
 
 /* Vector PDF export sheet for visual artifacts (hidden on screen, isolated during print). */
@@ -581,7 +563,7 @@
   --ink: #10213c;
   --ink-2: #5c6a82;
   --ink-3: #59667d;
-  --accent: #1f6feb;
+  --accent: #185ccc;
   --accent-soft: #e8f0ff;
   --accent-line: #bcd2fb;
   --ok: #0a7a56;

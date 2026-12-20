@@ -38,7 +38,7 @@ function ChatRow({
         aria-checked={checked}
         onClick={(e) => onToggle(e.shiftKey)}
         className={cn(
-          "flex h-9 w-full items-center gap-2 rounded-xl px-2.5 text-left text-[0.9rem] transition-colors",
+          "flex h-9 w-full items-center gap-2 rounded-xl px-2.5 text-left text-sm transition-colors",
           checked ? "bg-accent-soft/60 font-medium text-ink" : "text-ink-2 hover:bg-hover hover:text-ink",
         )}
       >
@@ -74,7 +74,7 @@ function ChatRow({
         onDragEnd={() => setDragging(false)}
         className={({ isActive }) =>
           cn(
-            "flex h-9 items-center gap-2 rounded-xl pr-9 pl-3 text-[0.9rem] transition-colors",
+            "flex h-9 items-center gap-2 rounded-xl pr-9 pl-3 text-sm transition-colors",
             state && "pointer-coarse:pr-16",
             isActive ? "bg-pressed font-medium text-ink" : "text-ink-2 hover:bg-hover hover:text-ink",
             dragging && "opacity-50",

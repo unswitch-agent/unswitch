@@ -159,7 +159,7 @@ export function ApprovalCardBody({
                 <dt className={cn("min-w-0 [overflow-wrap:anywhere]", isArg ? "flex flex-wrap items-center gap-1.5 text-ink-2" : "text-ink-3")}>
                   <span>{f.label}</span>
                   {isArg && (
-                    <span className="rounded bg-sunken px-1.5 py-0.5 font-mono text-[10px] font-medium text-ink-3">
+                    <span className="rounded bg-sunken px-1.5 py-0.5 font-mono text-[0.625rem] font-medium text-ink-3">
                       {t("parts.approval.argumentBadge")}
                     </span>
                   )}
@@ -174,7 +174,7 @@ export function ApprovalCardBody({
       )}
 
       {part.body && (
-        <div className={cn(marginX, "mt-3 max-h-64 overflow-y-auto rounded-xl bg-sunken px-3.5 py-3 text-[0.875rem] leading-relaxed break-words whitespace-pre-wrap text-ink")}>
+        <div tabIndex={0} className={cn(marginX, "approval-preview mt-3 max-h-64 overflow-y-auto rounded-xl bg-sunken px-3.5 py-3 text-sm leading-relaxed break-words whitespace-pre-wrap text-ink")}>
           {part.body}
         </div>
       )}
@@ -235,7 +235,7 @@ export function ApprovalCardBody({
                       alt={p.label}
                       className="aspect-video w-full bg-bg object-contain"
                     />
-                    <span className="block truncate px-2 py-1 text-[11px] font-medium text-ink-2">{p.label}</span>
+                    <span className="block truncate px-2 py-1 text-[0.6875rem] font-medium text-ink-2">{p.label}</span>
                   </button>
                   {onTogglePreview && (
                     <button
@@ -250,7 +250,7 @@ export function ApprovalCardBody({
                     </button>
                   )}
                   {isExcluded && (
-                    <span className="mx-2 mb-1.5 self-start rounded bg-warn-soft px-1.5 py-0.5 text-[10px] font-medium text-warn">
+                    <span className="mx-2 mb-1.5 self-start rounded bg-warn-soft px-1.5 py-0.5 text-[0.625rem] font-medium text-warn">
                       {t("parts.approval.excludedTag")}
                     </span>
                   )}

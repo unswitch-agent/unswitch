@@ -34,6 +34,8 @@ npm test              # Runs the full unit, integration, and OS-sandbox test sui
 npm run build         # Verifies the production Vite bundle
 ```
 
+Use `ui-heading`, `ui-label` and `ui-hint` from `src/design/tokens.css` for matching settings and permission text. Compact controls change spacing only. Use the shared type scale in rem so text follows the appearance setting. `npm run check:typography` runs as part of `npm run check`. CI also runs `UNSWITCH_TEST_CHROME=1 npm run check:typography` with Chrome installed to compare the rendered IMAP read and change options at both viewport widths and all three text sizes.
+
 Reuse the existing editor for each permission. A checked switch grants access. Use explicit choices for approval requirements. When adding a new permission, register its editor in `scripts/permission-ui-check.ts` and test the displayed state, saved rule and revocation. Both the static check and `check:permissions-ui` run in `npm run check`.
 
 Run `npm run bench:tokens` to compare the full and request-specific tool catalogs on synthetic chats. This check estimates the system prompt and tool schemas with the harness estimator. It excludes history, the optional code workspace, provider formatting, caching and output tokens. The input budgets also run in `npm run check`.

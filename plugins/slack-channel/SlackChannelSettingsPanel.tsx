@@ -61,11 +61,11 @@ export function SlackChannelSettingsPanel() {
       <div className="space-y-3 text-sm">
         <div className="rounded-xl border border-line bg-surface p-3">
           <div className="font-medium text-ink">{status.account.workspaceName}</div>
-          <div className="text-xs text-muted">
+          <div className="text-xs text-ink-2">
             {t("slackDm.owner")} · {status.account.ownerUserId} ({status.account.dmChannelId})
           </div>
         </div>
-        {error && <div className="text-xs text-danger">{error}</div>}
+        {error && <div className="text-xs text-bad">{error}</div>}
         {status.problem === "socket" && <p role="status">{t("slackDm.socket")}</p>}
         <Button variant="secondary" disabled={busy} onClick={() => void disconnect()}>
           {t("slackDm.disconnect")}
@@ -106,7 +106,7 @@ export function SlackChannelSettingsPanel() {
         onChange={(e) => setAppToken(e.target.value)}
         placeholder={t("slackDm.app")}
       />
-      {error && <div className="text-xs text-danger">{error}</div>}
+      {error && <div className="text-xs text-bad">{error}</div>}
       <Button
         type="submit"
         disabled={busy || !workspaceId.trim() || !ownerUserId.trim() || !botToken.trim() || !appToken.trim()}

@@ -40,11 +40,11 @@ export function ProjectsPage() {
     <Page
       title={t("projects.title")}
       description={t("projects.description")}
-      actions={
+      actions={sorted.length > 0 && (
         <Button variant="primary" icon={<Plus className="size-4" aria-hidden />} onClick={() => setCreating(true)}>
           {t("projects.new")}
         </Button>
-      }
+      )}
     >
       {sorted.length ? (
         <ul className="grid gap-3 sm:grid-cols-2">

@@ -44,7 +44,7 @@ export function TriggersPanel({
         {translate("watch.title")} ({triggers.length})
       </summary>
       <div className="mt-3 space-y-3">
-        <p className="text-xs text-muted">
+        <p className="text-xs text-ink-2">
           {translate("watch.desc")}
         </p>
         <form
@@ -67,38 +67,38 @@ export function TriggersPanel({
             });
           }}
         >
-          <select aria-label={translate("watch.source")} value={selected} className="w-full min-w-0 rounded-lg border border-line bg-surface-2 p-2"
+          <select aria-label={translate("watch.source")} value={selected} className="w-full min-w-0 rounded-lg border border-line bg-sunken p-2"
             onChange={e => { select(e.target.value); setNotePath(""); }}>
             <option value="">{translate("watch.notes")}</option>
             {options.map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
           </select>
-          {source && <p className="w-full text-xs text-muted">{translate(help)}</p>}
+          {source && <p className="w-full text-xs text-ink-2">{translate(help)}</p>}
           <input
             type="text"
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder={translate("watch.name")}
-            className="min-w-[140px] flex-1 rounded-lg border border-line bg-surface-2 px-2.5 py-1.5 text-xs text-ink"
+            className="min-w-[140px] flex-1 rounded-lg border border-line bg-sunken px-2.5 py-1.5 text-xs text-ink"
           />
           <input
             type="text"
             value={notePath}
             onChange={(e) => setNotePath(e.target.value)}
             maxLength={512} placeholder={translate(`watch.${hint}`)}
-            className="min-w-[180px] flex-1 rounded-lg border border-line bg-surface-2 px-2.5 py-1.5 text-xs text-ink"
+            className="min-w-[180px] flex-1 rounded-lg border border-line bg-sunken px-2.5 py-1.5 text-xs text-ink"
           />
           <Button type="submit" size="sm" disabled={busy || !notePath.trim() || (!!selected && !source)}>
             {translate("watch.add")}
           </Button>
         </form>
-        {error && <div className="text-xs text-danger">{error}</div>}
+        {error && <div className="text-xs text-bad">{error}</div>}
         {triggers.length > 0 && (
           <div className="space-y-2">
             {triggers.map((t) => (
               <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line p-2.5 text-xs">
                 <div className="min-w-0 break-words [overflow-wrap:anywhere]">
                   <div className="font-medium text-ink">{t.name}</div>
-                  <div className="text-muted">
+                  <div className="text-ink-2">
                     {t.targetLabel} · {translate(t.paused ? "watch.paused" : "watch.active")} · {t.dailyCount}/{t.maxJobsPerDay} {translate("watch.today")}
                   </div>
                 </div>

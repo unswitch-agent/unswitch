@@ -1,6 +1,6 @@
 import { ErrorBoundary } from "@/design/ErrorBoundary";
 import { Logo, Wordmark } from "@/design/icons";
-import { cn, Dot, IconButton, Kbd, StatusPill, Tip } from "@/design/ui";
+import { cn, Dot, IconButton, Kbd, StatusPill, Tip, useDialogFocus } from "@/design/ui";
 import { PluginSidePanels } from "@/lib/pluginUi";
 import { ProjectMark } from "@/features/projects/shared";
 import { useTodayAlerts } from "@/features/today/useTodayAlerts";
@@ -99,7 +99,7 @@ function NavItem({
         disabled
         aria-disabled="true"
         aria-label={disabledReason ? `${label} — ${disabledReason}` : label}
-        className="flex h-9 w-full cursor-not-allowed items-center gap-3 rounded-xl px-3 text-left text-[0.9rem] text-ink-3 opacity-55"
+        className="flex h-9 w-full cursor-not-allowed items-center gap-3 rounded-xl px-3 text-left text-sm text-ink-3 opacity-55"
       >
         <span className="text-ink-3">{icon}</span>
         <span className="flex-1 truncate">{label}</span>
@@ -122,7 +122,7 @@ function NavItem({
       onClick={closeNav}
       className={({ isActive }) =>
         cn(
-          "flex h-9 items-center gap-3 rounded-xl px-3 text-[0.9rem] transition-colors",
+          "flex h-9 items-center gap-3 rounded-xl px-3 text-sm transition-colors",
           isActive ? "bg-pressed font-medium text-ink" : "text-ink-2 hover:bg-hover hover:text-ink",
         )
       }
@@ -397,7 +397,7 @@ function ProjectsNav() {
         aria-expanded={open}
         aria-controls="nav-projects"
         className={cn(
-          "flex h-9 w-full items-center gap-3 rounded-xl px-3 text-left text-[0.9rem] transition-colors hover:bg-hover hover:text-ink",
+          "flex h-9 w-full items-center gap-3 rounded-xl px-3 text-left text-sm transition-colors hover:bg-hover hover:text-ink",
           !open && (onList || currentId) ? "bg-pressed font-medium text-ink" : "text-ink-2",
         )}
       >
@@ -521,7 +521,7 @@ function Sidebar({ drawer }: { drawer?: boolean }) {
             closeNav();
             navigate("/");
           }}
-          className="flex h-9.5 w-full items-center gap-3 rounded-xl border border-line/90 bg-surface/95 px-3 text-[0.9rem] font-medium text-ink shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-colors hover:border-line-strong hover:bg-surface"
+          className="flex h-9.5 w-full items-center gap-3 rounded-xl border border-line/90 bg-surface/95 px-3 text-sm font-medium text-ink shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-colors hover:border-line-strong hover:bg-surface"
         >
           <SquarePen className="size-4 text-ink-2" />
           {t("nav.newChat")}
@@ -541,7 +541,7 @@ function Sidebar({ drawer }: { drawer?: boolean }) {
             closeNav();
             useApp.getState().set({ paletteOpen: true });
           }}
-          className="flex h-9 w-full items-center gap-3 rounded-xl px-3 text-[0.9rem] text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+          className="flex h-9 w-full items-center gap-3 rounded-xl px-3 text-sm text-ink-2 transition-colors hover:bg-hover hover:text-ink"
         >
           <Search className="size-4 text-ink-3" />
           <span className="flex-1 text-left">{t("nav.search")}</span>
@@ -648,6 +648,7 @@ function Sidebar({ drawer }: { drawer?: boolean }) {
 }
 
 export function Shell() {
+  const focus = useDialogFocus();
   useTodayAlerts();
   const t = useT();
   const navOpen = useApp((s) => s.navOpen);
@@ -693,7 +694,7 @@ export function Shell() {
       <Dialog.Root open={navOpen} onOpenChange={(open) => useApp.getState().set({ navOpen: open })}>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-40 animate-fade bg-scrim md:hidden" />
-          <Dialog.Content aria-describedby={undefined} className="safe-t fixed inset-y-0 left-0 z-40 w-[min(20rem,86vw)] animate-drawer bg-bg shadow-overlay outline-none md:hidden">
+          <Dialog.Content {...focus} aria-describedby={undefined} className="safe-t fixed inset-y-0 left-0 z-40 w-[min(20rem,86vw)] animate-drawer bg-bg shadow-overlay outline-none md:hidden">
             <Dialog.Title className="sr-only">{t("nav.menu")}</Dialog.Title>
             <Sidebar drawer />
           </Dialog.Content>

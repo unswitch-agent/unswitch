@@ -130,7 +130,7 @@ export function BrowserSettingsPanel() {
                     style={{ width: `${Math.max(4, pct)}%` }}
                   />
                 </div>
-                <p className="text-[11px] text-ink-3">{t("browser.settings.sandboxedSetupNote")}</p>
+                <p className="text-[0.6875rem] text-ink-3">{t("browser.settings.sandboxedSetupNote")}</p>
               </div>
             )}
 

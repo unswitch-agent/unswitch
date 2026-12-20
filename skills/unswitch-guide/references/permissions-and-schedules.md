@@ -6,6 +6,8 @@ Use this reference when explaining why a scheduled task, connected app, plugin, 
 
 Today starts off. It checks selected accounts, Notes, memory and projects within the scheduled access rules below. Project chats require Memory and its scheduled access. Checks can draft but cannot send. A confirmed goal can request one exact email send or note write. A saved permission alone does not assign work. A changed account or Notes workspace requires reviewing the selection. A new attempt cannot repeat a confirmed or uncertain action. Ordinary Scheduled tasks keep their own schedule and rules.
 
+For a weekly draft, expand **Review weekly draft** to inspect the full content, run the optional local check, edit, decline or cancel the job. **Keep private draft** leaves it in Today. Setting up email delivery is a separate action with its own review.
+
 ### Change triggers in Today
 
 Ask Unswitch to list the event or message in the selected account and show its identifier. Review the read request if prompted. In **Today → Change triggers**, choose the account and watch type, paste the identifier, and add the watch.

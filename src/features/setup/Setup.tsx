@@ -473,21 +473,10 @@ export function Setup() {
 
         <div className="mt-2 mb-8 sm:mt-6">
           <Progress index={stepNumber} label={stepLabel} />
-          <VoicePreloadBar />
         </div>
 
         <main className="flex-1 pb-8">
           <ResetWarnings />
-          {phase === "model" && !providerId && (
-            <div className="mb-8">
-              <StarterJobStep
-                selected={setup.starterJob ?? undefined}
-                sampleMode={setup.sampleMode}
-                onSelect={(starterJob) => void save(starterJob ? { starterJob } : { starterJob: null })}
-                onToggleSample={(sampleMode) => void save({ sampleMode })}
-              />
-            </div>
-          )}
           {phase === "model" && !providerId && (
             <div className="animate-rise">
               <Heading title={t("setup.model.title")}>{t("setup.model.lead")}</Heading>
@@ -511,7 +500,7 @@ export function Setup() {
             </div>
           )}
 
-          {current?.id === "personality" && <StyleStep />}
+          {current?.id === "personality" && <><StyleStep /><VoicePreloadBar /></>}
           {current?.id === "memory" && <><MemoryStep /><DisclosureModel /></>}
           {current?.id === "notes" && <NotesStep />}
           {current?.id === "email" && (
@@ -529,6 +518,16 @@ export function Setup() {
             <ConnectStep title={t("setup.cloud.title")} lead={t("setup.cloud.lead")} apps={CONNECTION_GROUPS.drive} />
           )}
           {current?.id === "folders" && <FoldersStep />}
+          {current?.id === "folders" && (
+            <div className="mt-8">
+              <StarterJobStep
+                selected={setup.starterJob ?? undefined}
+                sampleMode={setup.sampleMode}
+                onSelect={(starterJob) => void save(starterJob ? { starterJob } : { starterJob: null })}
+                onToggleSample={(sampleMode) => void save({ sampleMode })}
+              />
+            </div>
+          )}
         </main>
 
         {phase === "guide" && (

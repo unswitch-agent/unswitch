@@ -9,6 +9,8 @@ export const ptBR = {
   // Today
   "nav.today": "Hoje",
   "voice.approval.goal": "Permitir a alteração do objetivo em segundo plano exibida na tela?",
+  "today.waiting": "Aguardando",
+  "today.ready": "Pronto",
   "today.unread": "Não lidos · {count}",
   "today.welcome": "Comece o dia com um resumo",
   "today.welcomeHint": "Prepare-se para reuniões, acompanhe pedidos e delegue tarefas em segundo plano.",
@@ -124,6 +126,8 @@ export const ptBR = {
   "watch.private": "Preferir local",
   "watch.balanced": "Equilibrada",
   "watch.quality": "Melhor qualidade",
+  "job.exact": "Ver texto exato",
+  "job.keep": "Manter rascunho privado",
   "job.resume": "Retomar",
   "job.pause": "Pausar",
   "job.save": "Salvar para nova aprovação",
@@ -596,7 +600,7 @@ export const ptBR = {
   "chat.placeholderNew": "Pergunte qualquer coisa ou descreva o que precisa",
   "chat.placeholderReply": "Responder",
   "chat.placeholderRunning": "Acrescente algo ou diga o que fazer em vez disso",
-  "chat.examplesAria": "Exemplos",
+  "chat.examplesAria": "Experimente um exemplo",
   "chat.example1Title": "Podcast dos e-mails e agenda do dia",
   "chat.example1Detail": "E-mails não lidos e agenda em áudio no seu e-mail",
   "chat.example1Prompt": "Crie um podcast sobre meus e-mails não lidos e minha agenda do dia, e envie para o meu e-mail",
@@ -1034,7 +1038,6 @@ export const ptBR = {
   "skills.kindPlugin": "Plugin",
   "skills.sourceUser": "Personalizado",
   "skills.moreOptions": "Mais opções para {name}",
-  "skills.readMore": "O que faz e como funciona",
   "skills.readMoreAria": "Saiba mais sobre {name}",
   "skills.adding": "Adicionando e verificando…",
   "skills.notAdded": "Não adicionado",
@@ -1282,6 +1285,7 @@ export const ptBR = {
   "visuals.saveError": "Não foi possível salvar.",
 
   // Connections
+  "connections.yourApps": "Seus apps",
   "connections.title": "Conexões",
   "connections.description": "Encontre apps, conecte contas e escolha o que o assistente pode fazer.",
   "connections.directory.search": "Buscar apps e contas",
@@ -1986,7 +1990,6 @@ export const ptBR = {
 
   // Settings
   "settings.title": "Configurações",
-  "settings.description": "As escolhas do dia a dia vêm primeiro. Servidores MCP personalizados, seus dados e recomeçar ficam em Avançado.",
   "settings.sectionsAria": "Seções de configurações",
   "settings.nav.model": "Modelo",
   "settings.nav.personality": "Personalidade",
@@ -2000,8 +2003,8 @@ export const ptBR = {
   "settings.personality.desc": "Escolha como o assistente fala, formata respostas e toma iniciativa nas conversas.",
   "settings.notes.desc": "Escolha onde o assistente lê e escreve suas notas e tarefas. Alterar isso mantém sua memória fixada de Notas sincronizada.",
   "settings.model.desc": "O modelo escreve as respostas. Conecte um ou mais e escolha qual modelo novas conversas devem usar.",
-  "settings.model.defaultTitle": "Modelo padrão para novas conversas",
-  "settings.model.defaultDesc": "Cada conversa pode usar um modelo diferente. O modelo exibido abaixo da caixa de mensagem é sempre o que vai responder.",
+  "settings.model.defaultTitle": "Modelo padrão",
+  "settings.model.defaultDesc": "Você pode trocar de modelo em qualquer conversa.",
   "settings.model.thinkingTitle": "Esforço de raciocínio padrão",
   "settings.model.thinkingDesc": "Quanto os modelos raciocinam antes de responder. Você pode mudar isso em qualquer conversa pelo seletor de modelo.",
   "settings.model.thinkingClampedNote": "{name} usa o nível {effective} com esta configuração.",

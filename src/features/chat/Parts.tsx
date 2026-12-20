@@ -86,24 +86,24 @@ export function ApprovalCard({ part, chatId }: { part: ApprovalPart; chatId: str
         {presentation.showPermissionChoice && (
           <ApprovalPermissionChoice part={part} label={presentation.alwaysChoiceLabel} value={remember} onChange={setRemember} disabled={busy !== null} />
         )}
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="primary" className="h-auto! min-h-10 max-w-full py-2 whitespace-normal!"
+        <div className="grid grid-cols-2 gap-2 [&>button]:h-auto [&>button]:min-h-11 [&>button]:min-w-0 [&>button]:px-2 [&>button]:py-2 [&>button]:whitespace-normal [&>button]:[overflow-wrap:anywhere] sm:flex sm:flex-wrap sm:[&>button]:px-4">
+          <Button variant="primary"
             loading={busy === "approve"} disabled={busy !== null} onClick={e => decide(e.currentTarget, "approve")}>
             {presentation.yesLabel}
           </Button>
+          <Button variant="secondary" loading={busy === "deny"} disabled={busy !== null} onClick={e => decide(e.currentTarget, "deny")}>
+            {presentation.noLabel}
+          </Button>
           {presentation.secondaryAlwaysButtonLabel ? (
-            <Button className="h-auto! min-h-10 max-w-full py-2 whitespace-normal!" disabled={busy !== null} onClick={e => decide(e.currentTarget, "approve", false, true)}>
+            <Button className="col-span-2" disabled={busy !== null} onClick={e => decide(e.currentTarget, "approve", false, true)}>
               {presentation.secondaryAlwaysButtonLabel}
             </Button>
           ) : null}
           {presentation.showAskChanges && (
-            <Button disabled={busy !== null} onClick={e => decide(e.currentTarget, "deny", true)}>
+            <Button className="col-span-2" disabled={busy !== null} onClick={e => decide(e.currentTarget, "deny", true)}>
               {t("parts.approval.askChanges")}
             </Button>
           )}
-          <Button variant="ghost" loading={busy === "deny"} disabled={busy !== null} onClick={e => decide(e.currentTarget, "deny")}>
-            {presentation.noLabel}
-          </Button>
         </div>
       </footer>
     </section>

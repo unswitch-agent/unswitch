@@ -1,13 +1,12 @@
 import { type AppId, type Connection } from "@shared/types";
-import { ArrowUp, ChevronRight, Plus, RefreshCw, ShieldCheck, TriangleAlert } from "lucide-react";
+import { ArrowUp, ChevronRight, RefreshCw, ShieldCheck, TriangleAlert } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useShallow } from "zustand/react/shallow";
 import { AppIcon } from "@/design/icons";
 import { Button, Card, Notice, Page, SectionTitle, Switch } from "@/design/ui";
 import { api, apiRequest, type ReadGrantsResponse } from "@/lib/api";
-import { relativeTimeMidSentence } from "@/lib/format";
-import { useLocale, useT } from "@/lib/i18n";
+import { useT } from "@/lib/i18n";
 import { takeSignIn } from "@/lib/browserData";
 import { attempt, useApp } from "@/lib/store";
 import { useFocusReload } from "@/lib/useFocusReload";
@@ -307,8 +306,15 @@ function ConnectionList({ connections }: { connections: Connection[] }) {
   };
   const live = useApp((s) => Boolean(s.runtime?.composioConnected));
   const { apps, saved, telegram, web, discovery, filters } = useConnectionDirectory(connections);
-  const directConnections = sortConnectionsForDisplay(apps.filter((c) => c.connector !== "composio"));
-  const composioConnections = sortConnectionsForDisplay(apps.filter((c) => c.connector === "composio"));
+  const linked = sortConnectionsForDisplay(apps.filter(c => c.state !== "needs-setup"));
+  const available = apps.filter(c => c.state === "needs-setup");
+  const directConnections = available.filter(c => c.connector !== "composio");
+  const composioConnections = available.filter(c => c.connector === "composio");
+  const rows = (list: Connection[]) => (
+    <Card className="divide-y divide-line">
+      {list.map(conn => <ConnectionRow key={conn.app} conn={conn} onDetails={() => setDetailsApp(conn.app)} />)}
+    </Card>
+  );
   const permissions = useRef<HTMLHeadingElement>(null);
   const top = useRef<HTMLButtonElement>(null);
 
@@ -326,6 +332,13 @@ function ConnectionList({ connections }: { connections: Connection[] }) {
       <div className="space-y-6">
         <DirectoryFilters {...filters} />
 
+        {linked.length > 0 && (
+          <section>
+            <SectionTitle>{t("connections.yourApps")}</SectionTitle>
+            {rows(linked)}
+          </section>
+        )}
+
         {telegram && (
           <section>
             <SectionTitle hint={t("connections.directory.messengersHint")}>{t("connections.directory.messengers")}</SectionTitle>
@@ -333,28 +346,18 @@ function ConnectionList({ connections }: { connections: Connection[] }) {
           </section>
         )}
 
-        <section hidden={!discovery && !composioConnections.length && !saved.length}
-          className="space-y-4 rounded-2xl border border-line bg-sunken/35 p-3 sm:p-5">
+        <section hidden={!discovery && !composioConnections.length && !saved.length && !linked.some(c => c.connector === "composio")}
+          className="space-y-3">
           <SectionTitle hint={t("connections.composioGroupHint")}>{t("connections.composioGroupTitle")}</SectionTitle>
-          <div hidden={!discovery}><ComposioAccount /></div>
-          {composioConnections.length > 0 && (
-            <Card className="divide-y divide-line">
-              {composioConnections.map((conn) => (
-                <ConnectionRow key={conn.app} conn={conn} onDetails={() => setDetailsApp(conn.app)} />
-              ))}
-            </Card>
-          )}
+          <div hidden={!discovery && !linked.some(c => c.connector === "composio")}><ComposioAccount /></div>
+          {composioConnections.length > 0 && rows(composioConnections)}
           <OtherAppsSection visibleApps={saved} discovery={discovery} />
         </section>
 
         {directConnections.length > 0 && (
           <section className="space-y-2.5">
             <SectionTitle hint={t("connections.directGroupHint")}>{t("connections.directGroupTitle")}</SectionTitle>
-            <Card className="divide-y divide-line">
-              {directConnections.map((conn) => (
-                <ConnectionRow key={conn.app} conn={conn} onDetails={() => setDetailsApp(conn.app)} />
-              ))}
-            </Card>
+            {rows(directConnections)}
           </section>
         )}
 
@@ -393,21 +396,18 @@ function ConnectionList({ connections }: { connections: Connection[] }) {
 
 function ConnectionRow({ conn, onDetails }: { conn: Connection; onDetails: () => void }) {
   const t = useT();
-  const locale = useLocale();
   const switchId = useId();
   const connected = conn.state === "ready" || conn.state === "disabled";
   const linked = conn.state !== "needs-setup";
   const activeAccounts = activeAccountsOf(conn);
   const unavailable = unavailableHostedAccounts(conn);
   const accountSummary = activeAccounts.length > 0 ? activeAccounts.map(displayAccount).join(", ") : conn.account;
+  const reads = conn.readPolicy === "each" ? "connections.readPolicy.each" :
+    conn.readPolicy === "chat" ? "connections.readPolicy.chat" : "connections.readPolicy.always";
   const meta = [
-    linked ? changeLabel(conn.access ?? "ask") : null,
     linked && conn.standing.length ? t("connections.exceptionCount", { count: conn.standing.length }) : null,
     linked && conn.disclosurePolicy === "trust" ? t("disclosure.sensitiveTrustedBadge") : null,
     activeAccounts.length > 1 ? t("connections.accountCount", { count: activeAccounts.length }) : null,
-    accountSummary,
-    activeAccounts.length <= 1 ? conn.accountType : null,
-    conn.lastUsedAt ? t("connections.lastUsed", { when: relativeTimeMidSentence(conn.lastUsedAt, locale) }) : null,
   ].filter(Boolean);
 
   return (
@@ -418,25 +418,26 @@ function ConnectionRow({ conn, onDetails }: { conn: Connection; onDetails: () =>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
               <h3 className="text-[0.9375rem] font-semibold text-ink [overflow-wrap:anywhere]">{conn.name}</h3>
-              <ConnectionPill conn={conn} />
-              {conn.connector === "direct" && (
-                <span className="rounded-full bg-sunken px-2 py-0.5 text-[0.6875rem] font-medium text-ink-3">{t("connections.directBadge")}</span>
-              )}
+              {(conn.state === "needs-attention" || unavailable.length > 0) && <ConnectionPill conn={conn} />}
+              {linked && <span className="text-xs text-ink-3">{conn.connector === "direct" ? t("connections.directBadge") : "Composio"}</span>}
             </div>
-            <p className="mt-1 text-sm text-ink-2">{t(`connections.description.${conn.app}`)}</p>
+            <p className="mt-1 text-sm text-ink-2 [overflow-wrap:anywhere]">
+              {linked && accountSummary ? accountSummary : t(`connections.description.${conn.app}`)}
+            </p>
+            {linked && (
+              <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 text-[0.8125rem] text-ink-2">
+                <dt>{t("connections.readPolicy.title")}</dt><dd>{t(reads)}</dd>
+                <dt>{t("connections.changes")}</dt><dd>{changeLabel(conn.access ?? "ask")}</dd>
+              </dl>
+            )}
             {meta.length > 0 && <p className="mt-1 text-[0.8125rem] text-ink-3 [overflow-wrap:anywhere]">{meta.join(" · ")}</p>}
           </div>
         </div>
 
-        <div className="flex max-w-full flex-wrap items-center gap-1">
+        <div className="flex max-w-full grow flex-wrap items-center justify-between gap-1 sm:grow-0">
           {conn.state === "needs-setup" && (
-            <Button variant="primary" aria-label={t("parts.connect.connect", { name: conn.name })} onClick={() => openConnect(conn.app)}>
+            <Button aria-label={t("parts.connect.connect", { name: conn.name })} onClick={() => openConnect(conn.app)}>
               {t("connections.connect")}
-            </Button>
-          )}
-          {conn.state === "ready" && (
-            <Button size="sm" variant="ghost" icon={<Plus className="size-3.5" aria-hidden />} onClick={() => openConnect(conn.app, true)}>
-              {t(conn.app === "mac-calendar" ? "serverAccount.macAnother" : "connections.addAccount")}
             </Button>
           )}
           {connected && (
