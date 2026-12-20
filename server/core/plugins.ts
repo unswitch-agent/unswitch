@@ -14,6 +14,8 @@ import { canonicalSkillCategory, foldSearchText, skillCategoryOrder } from "../.
 import type { PluginId } from "../../shared/capabilities.ts";
 import type { AppId, ExtensionKind, ExtensionSource, ModelDisclosureCategory, Plugin, PluginState } from "../../shared/types.ts";
 import { semanticCatalogSearch, type CatalogItem } from "../memory/search.ts";
+import { readLearnedProcedure } from "../learning/retrieve.ts";
+import { LEARNED_NAMESPACE_PREFIX } from "../../shared/types/learning.ts";
 import { canScheduleConnector } from "../schedules/connectors.ts";
 import { emit, generation, LOCAL_USER, user, type UserState } from "../store/db.ts";
 import { scrubLogMessage } from "../store/private.ts";
@@ -1011,9 +1013,24 @@ export function readReadyExtension(
   userId: string,
   idRaw: string,
   referenceRaw?: string,
-  opts: { scheduled?: boolean } = {},
+  opts: { scheduled?: boolean; projectId?: string | null } = {},
 ): ReadyExtensionRead {
   const id = String(idRaw ?? "").trim().toLowerCase();
+  if (id.startsWith(LEARNED_NAMESPACE_PREFIX)) {
+    if (opts.scheduled) return { ok: false, reason: "Learned workflows are available only in attended conversations." };
+    const learned = readLearnedProcedure(userId, String(idRaw ?? "").trim(), { projectId: opts.projectId ?? null });
+    if (!learned) return { ok: false, reason: "No active learned workflow matches that identifier in this scope." };
+    return {
+      ok: true,
+      id: learned.qualifiedId,
+      kind: "skill",
+      source: "user",
+      name: `${learned.title} (v${learned.version})`,
+      category: learned.scope === "project" ? "Project workflow" : "Personal workflow",
+      references: [],
+      text: learned.content,
+    };
+  }
   if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(id)) {
     return { ok: false, reason: "Invalid skill or plugin identifier." };
   }

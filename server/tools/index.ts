@@ -10,6 +10,7 @@ import { validNotePath } from "../../shared/today-source.ts";
 import { messagePlainText } from "../../shared/chat.ts";
 import { CHART_TYPES, PRESENTATION_THEME_IDS, SLIDE_LAYOUTS } from "../../shared/presentation.mjs";
 import { SKILL_CATEGORY_IDS } from "../../shared/skill-categories.ts";
+import { readLearnedProcedure } from "../learning/retrieve.ts";
 import { readReadyExtension, searchReadyExtensionsAsync } from "../core/plugins.ts";
 import { modelCategoriesForSource } from "../store/model-context.ts";
 import { searchArchivedOutputs } from "../engine/context-archive.ts";
@@ -294,9 +295,16 @@ export const TOOLS: ToolSpec[] = [
     run: (a, ctx) => {
       const res = readReadyExtension(ctx.userId, String(a.id ?? ""), typeof a.reference === "string" ? a.reference : undefined, {
         scheduled: ctx.scheduled,
+        projectId: ctx.projectId,
       });
       if (!res.ok) {
         return { isError: true, text: res.reason, summary: "Skill unavailable" };
+      }
+      if (res.id.startsWith("learned:")) {
+        const loaded = ctx.memoryAllowed && readLearnedProcedure(ctx.userId,res.id,{projectId:ctx.projectId});
+        if (!loaded || !ctx.recordWorkflow?.({id:loaded.id,version:loaded.version,revision:loaded.revision,title:loaded.title,why:loaded.why})) {
+          return { isError:true,text:"Workflow unavailable or changed. Review the latest version.",summary:"Workflow unavailable" };
+        }
       }
       const body = skillSection(res.text, typeof a.section === "string" ? a.section : "",
         res.id === "unswitch-guide" && !res.reference && res.source === "built-in");

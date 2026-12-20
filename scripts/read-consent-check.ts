@@ -10,9 +10,10 @@ import type { SecurityRuleViolation } from "./security-ast-rules.ts";
 // Classify every new plugin, including plugins that do not read accounts.
 // A tool cannot opt out of a registered reader's gate by setting readsPrivateData to false.
 type PrivateReader = "chat-policy" | "split-policy";
-type Family = PrivateReader | "health" | "desktop" | "browser" | "generation";
+type Family = PrivateReader | "health" | "desktop" | "browser" | "generation" | "channel";
 const pluginFamilies = {
   telegram: "chat-policy", openbudget: "split-policy",
+  "slack-channel": "channel",
   garmin: "health", oura: "health",
   fastforward: "desktop", browser: "browser",
   music: "generation", podcast: "generation", standup: "generation", visuals: "generation",
@@ -67,6 +68,7 @@ const oneTimeOwners: Readonly<Record<string, readonly OneTimeOnlyReason[]>> = {
   "server/tools/index.ts": ["memory-mutation"],
   "server/tools/web.ts": ["custom-http-request"],
   "plugins/telegram/chat.ts": ["ungrantable-action"],
+  "plugins/slack-channel/chat.ts": ["ungrantable-action"],
   "plugins/browser/upload.ts": ["browser-upload"],
   "plugins/browser/review.ts": ["browser-committing-action", "browser-key"],
   "plugins/browser/tools.ts": ["browser-origin-navigation", "browser-takeover"],
@@ -523,6 +525,10 @@ export function createReadConsentAudit(violations: SecurityRuleViolation[]) {
           return fail("Bind each browser tool explicitly to its unique name, app and pluginId without overrides.");
         }
         browserTools.set(tool, { file, obj });
+      } else if (family === "channel") {
+        // Dedicated DM channel reply tool sends only to the enrolled owner DM with noAlways review.
+        if (file === "plugins/slack-channel/chat.ts" && tool === "slack_channel_owner_reply" && isPublic && (review || field(obj, "outboundDisclosure"))) return;
+        fail("Channel plugins may only expose a reviewed owner reply tool or register a private read policy.");
       } else {
         if (!isPublic) fail("Generation plugins must explicitly declare readsPrivateData: false or register a private read policy.");
         // A generator can send a private script without reading an account.

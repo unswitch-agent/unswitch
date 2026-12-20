@@ -10,6 +10,8 @@ import {
   type Connection,
   type CustomMcpServer,
   type FolderGrant,
+  type LearnedProcedureCandidate,
+  type LearnedProcedureVersion,
   type Memory,
   type MemoryGraph,
   type MemorySearchStatus,
@@ -60,6 +62,8 @@ export interface FreshSensitiveState {
   folders: FolderGrant[];
   schedules: ScheduledTask[];
   today: Bootstrap["today"];
+  jobs: Bootstrap["jobs"];
+  learning?: { procedures: LearnedProcedureVersion[]; candidates: LearnedProcedureCandidate[] };
   notesVersion: number;
   runtime: RuntimeStatus | null;
   signIns: Record<string, SignInState>;
@@ -124,6 +128,8 @@ export function createFreshSensitiveState(): FreshSensitiveState {
     folders: [],
     schedules: [],
     today: undefined,
+    jobs: undefined,
+    learning: undefined,
     notesVersion: 0,
     runtime: null,
     signIns: {},

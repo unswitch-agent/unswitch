@@ -10,6 +10,8 @@ import type { TailscalePrepareResult, TailscaleStatusSummary } from "../broker/t
 import { connectSignedIn } from "../connectors/composio/oauth.ts";
 import { getObservedOtherAppStatuses } from "../connectors/composio/status.ts";
 import { listExtensions } from "../core/plugins.ts";
+import { computeJobInboxSummary } from "../jobs/store.ts";
+import { getLearningSnapshot } from "../learning/store.ts";
 import { listProviders } from "../core/providers.ts";
 import { attachLiveOwner } from "../desktop/live-owner.ts";
 import { signInAttention, warmSignIns } from "../engine/renewal.ts";
@@ -97,6 +99,8 @@ export async function bootstrap(): Promise<Bootstrap> {
     folders: state.folders,
     schedules: state.schedules,
     today: todaySummary(state),
+    jobs: computeJobInboxSummary(state),
+    learning: getLearningSnapshot(uid),
     runtime: runtimeStatus(),
   };
 }

@@ -1,5 +1,8 @@
 import type { AppId } from "./connections.ts";
 import type { ModelRef } from "./models.ts";
+import type { QuietHoursConfig } from "../notification-dedup.ts";
+import type { JobsView } from "./jobs.ts";
+import type { TriggerSummary } from "./triggers.ts";
 
 export interface TodayAccount {
   app: AppId;
@@ -24,6 +27,7 @@ export interface TodaySettings {
   intervalMinutes: number;
   reminderMinutes: number;
   notifications: boolean;
+  quietHours?: QuietHoursConfig;
   model: ModelRef | null;
 }
 
@@ -119,6 +123,12 @@ export interface TodayRun {
   cost?: number;
 }
 
+export interface TodayHostStatus {
+  awakeHostRequired: boolean;
+  lastSuccessfulCheckAt?: number;
+  missedChecks: number;
+}
+
 export interface TodaySummary {
   enabled: boolean;
   paused: boolean;
@@ -126,6 +136,8 @@ export interface TodaySummary {
   running: boolean;
   nextCheckAt?: number;
   lastCheckAt?: number;
+  lastSuccessfulCheckAt?: number;
+  missedWorkCount?: number;
   /** Changes only when there is a new reason to notify. */
   notificationId?: string;
   revision: number;
@@ -137,6 +149,9 @@ export interface TodayView {
   items: TodayItem[];
   goals: BackgroundGoal[];
   runs: TodayRun[];
+  jobs?: JobsView;
+  triggers?: TriggerSummary[];
+  hostStatus?: TodayHostStatus;
   /** Set on an attended handoff or retry. */
   chatId?: string;
 }

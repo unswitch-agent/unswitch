@@ -21,6 +21,7 @@ export const settingsSchema = z.strictObject({
   startTime: time, endTime: time, briefTime: time,
   intervalMinutes: z.number().int().min(15).max(720),
   reminderMinutes: z.number().int().min(0).max(120),
+  quietHours: z.strictObject({ enabled: z.boolean(), start: time, end: time }).optional(),
   model: z.object({ provider: identifier, id: identifier }).nullable(),
   accounts: z.array(account).max(100),
   projectIds: z.array(identifier).max(100),

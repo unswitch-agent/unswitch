@@ -8,6 +8,9 @@ import { chatDisclosureEvidence } from "../disclosure/model-transfer.ts";
 import { matchingPrivateTokens } from "../disclosure/precheck.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
 import { commitPermission } from "../store/permission-commit.ts";
+import { notificationKey, shouldSuppressNotification } from "../../shared/notification-dedup.ts";
+import { getJobsView } from "../jobs/store.ts";
+import { listTriggerSummaries } from "../triggers/store.ts";
 import { deleteArchivedChat } from "../engine/context-archive.ts";
 import { emit, flush, newId, save, user, type UserState } from "../store/db.ts";
 import { briefSlot, localDay, nextCheck, withinHours } from "./clock.ts";
@@ -60,26 +63,53 @@ export function emptyToday(): TodayData {
 export function todaySummary(state: UserState, now = Date.now()): TodaySummary {
   const data = state.today ?? emptyToday();
   const { enabled, paused, notifications } = data.settings;
+  const lastSuccessfulCheckAt = Object.values(data.sources).reduce<number | undefined>(
+    (best, s) => (best === undefined || s.lastSuccessAt > best ? s.lastSuccessAt : best),
+    data.lastCheckAt,
+  );
+  const missedWorkCount =
+    enabled && !paused && data.nextCheckAt !== undefined && now > data.nextCheckAt + data.settings.intervalMinutes * 60_000
+      ? 1
+      : 0;
+  const suppressed = shouldSuppressNotification({ now, quietHours: data.settings.quietHours });
   return {
     enabled, paused, revision: data.revision,
     unread: enabled ? data.items.filter(i => !i.read && i.status === "open" && (i.snoozedUntil ?? 0) <= now).length : 0,
     running: data.runs.some(r => r.status === "running") || data.pending.length > 0,
     nextCheckAt: data.nextCheckAt, lastCheckAt: data.lastCheckAt,
-    notificationId: enabled && !paused && notifications ? data.notificationId : undefined,
+    ...(lastSuccessfulCheckAt !== undefined ? { lastSuccessfulCheckAt } : {}),
+    missedWorkCount,
+    notificationId: enabled && !paused && notifications && !suppressed ? data.notificationId : undefined,
   };
 }
 
-export function todayView(state: UserState): TodayView {
+export function todayView(state: UserState, userId = "local"): TodayView {
   const { settings, items, goals, runs } = state.today ?? emptyToday();
-  return { settings, items, goals, runs, summary: todaySummary(state) };
+  const summary = todaySummary(state);
+  return {
+    settings,
+    items,
+    goals,
+    runs,
+    summary,
+    jobs: getJobsView(userId),
+    triggers: listTriggerSummaries(userId),
+    hostStatus: {
+      awakeHostRequired: true,
+      ...(summary.lastSuccessfulCheckAt !== undefined ? { lastSuccessfulCheckAt: summary.lastSuccessfulCheckAt } : {}),
+      missedChecks: summary.missedWorkCount ?? 0,
+    },
+  };
 }
 
 export function publishToday(uid: string, notify = false) {
   const state = user(uid);
   const data = state.today;
   if (!data) return;
-  if (notify && data.settings.notifications) data.notificationId = newId("notice");
   data.revision++;
+  if (notify && data.settings.notifications) {
+    data.notificationId = notificationKey("today", "attention", data.revision);
+  }
   save();
   emit(uid, { type: "today", today: todaySummary(state) });
 }

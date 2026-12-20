@@ -48,6 +48,12 @@ export const LOCAL_USER = "local";
 
 export interface UserState {
   today?: import("../today/store.ts").TodayData;
+  /** Phase 1: Reviewed, versioned learned procedures (separate from manual SKILL.md). */
+  learning?: import("../../shared/types/learning.ts").LearningState;
+  /** Phase 2: Durable job definitions, occurrences, checkpoints, reviews, and write-ahead effects. */
+  jobs?: import("../../shared/types/jobs.ts").JobsState;
+  /** Phase 3: Built-in change triggers, cursors, and match history. */
+  triggers?: import("../../shared/types/triggers.ts").TriggersState;
   setup: SetupState;
   settings: Settings;
   /** Local labels for explicitly saved exact web permissions, served only by their connector editor. */

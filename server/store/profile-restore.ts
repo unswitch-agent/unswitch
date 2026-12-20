@@ -45,6 +45,68 @@ function reviewedState(original: UserState): UserState {
     stoppedFor: undefined,
     model: null,
   }));
+  // Phase 1: Restore learned procedures disabled pending re-review; drop transient candidates/observations.
+  if (original.learning) {
+    clean.learning = {
+      procedures: (original.learning.procedures ?? []).map((p) => ({
+        ...p,
+        status: p.status === "archived" ? "archived" : "disabled",
+        needsReview: true,
+      })),
+      candidates: [],
+      dismissals: [],
+      observations: [],
+    };
+  }
+  // Phase 2: Quarantine restored jobs & hold active occurrences until credentials and effects are reconciled.
+  if (original.jobs) {
+    const pendingEffectsByRun = new Set(
+      (original.jobs.effects ?? [])
+        .filter((e) => e.state === "pending" || e.state === "uncertain")
+        .map((e) => e.runId),
+    );
+    clean.jobs = {
+      definitions: (original.jobs.definitions ?? []).map((d) => ({
+        ...d,
+        enabled: false,
+        quarantined: true,
+      })),
+      occurrences: (original.jobs.occurrences ?? []).map((o) => {
+        const terminal = o.state === "completed" || o.state === "cancelled" || o.state === "expired" || o.state === "failed";
+        if (terminal) return { ...o, quarantined: true };
+        return {
+          ...o,
+          state: pendingEffectsByRun.has(o.runId) ? "uncertain" : "paused",
+          leaseGeneration: o.leaseGeneration + 1,
+          quarantined: true,
+          waitingSince: o.waitingSince ?? Date.now(),
+          activeSince: undefined,
+        };
+      }),
+      steps: original.jobs.steps ?? {},
+      checkpoints: original.jobs.checkpoints ?? {},
+      reviews: (original.jobs.reviews ?? []).map((r) =>
+        r.state === "pending" ? { ...r, state: "expired" } : r,
+      ),
+      effects: original.jobs.effects ?? [],
+      events: original.jobs.events ?? [],
+      handledRequests: {},
+      nextEventSeq: original.jobs.nextEventSeq ?? 1,
+    };
+  }
+  // Phase 3: Restore triggers disabled and paused pending permission re-check.
+  if (original.triggers) {
+    clean.triggers = {
+      definitions: (original.triggers.definitions ?? []).map((t) => ({
+        ...t,
+        enabled: false,
+        paused: true,
+        pausedReason: "restored-from-backup",
+      })),
+      cursors: original.triggers.cursors ?? {},
+      matches: original.triggers.matches ?? [],
+    };
+  }
   clean.settings.locale = original.settings.locale ?? clean.settings.locale;
   return clean;
 }

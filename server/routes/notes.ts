@@ -15,6 +15,8 @@ import {
   writeNoteAsync,
 } from "../notes/store.ts";
 import { checkNotesChangesAndReindex, clearNotesSearchCache, scheduleNotesIndexSync } from "../notes/search.ts";
+import { scrubLearningForDeletedSource } from "../learning/store.ts";
+import { pollTriggers } from "../triggers/evaluator.ts";
 import { oneOf, parseJsonObject, plainError } from "./validation.ts";
 
 const uid = LOCAL_USER;
@@ -50,6 +52,7 @@ notesRoutes.put("/notes/file", async (c) => {
     const doc = await writeNoteAsync(uid, rel, content);
     emit(uid, { type: "notes.changed", path: doc.path });
     scheduleNotesIndexSync(uid);
+    void pollTriggers(uid);
     return c.json({ note: doc, workspace: await getNotesWorkspaceAsync(uid) });
   } catch (err) {
     return c.json({ error: plainError(err) }, 400);
@@ -88,6 +91,7 @@ notesRoutes.delete("/notes/entry", async (c) => {
   const rel = c.req.query("path") ?? "";
   try {
     await deleteNoteEntryAsync(uid, rel);
+    scrubLearningForDeletedSource(uid, { notePath: rel });
     emit(uid, { type: "notes.changed" });
     scheduleNotesIndexSync(uid);
     return c.json({ ok: true, workspace: await getNotesWorkspaceAsync(uid) });

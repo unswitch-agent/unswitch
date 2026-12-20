@@ -12,6 +12,7 @@ import { RETIRED_PLUGIN_BLOBS } from "./retired-plugins.ts";
 
 export const VAULT_DIR_NAME = "broker-private";
 export const TELEGRAM_VAULT_KEY = "telegram:bot";
+export const SLACK_CHANNEL_VAULT_KEY = "slack-channel:bot";
 export const OPENBUDGET_VAULT_KEY = "openbudget:oauth";
 export const VAULT_FILES = ["vault.enc", "vault.key", "vault.key.dpapi", "pending-removals.json"] as const;
 export const VAULT_TEMP_FILES = ["vault.key.tmp", "vault.enc.tmp", "vault.enc.rollback", "vault.enc.rollback.retired"] as const;
@@ -35,6 +36,7 @@ export const KEEP_KEYS_RESET_BLOBS = [
   "composio:oauth",
   OPENBUDGET_VAULT_KEY,
   TELEGRAM_VAULT_KEY,
+  SLACK_CHANNEL_VAULT_KEY,
   ...RETIRED_PLUGIN_BLOBS,
   "direct:accounts",
   "policy:web-rules:v1",

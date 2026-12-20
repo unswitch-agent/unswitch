@@ -1,0 +1,14 @@
+{
+  "name": "Slack DM",
+  "category": "Mensagens",
+  "description": "Conecte uma DM privada do Slack via Socket Mode. Aprovações ficam no Unswitch.",
+  "about": "Separado do conector Slack. Usa tokens guardados no cofre com Socket Mode de saída. Apenas a DM do dono inicia um chat restrito.",
+  "does": [
+    "Recebe novas DMs originais do ID de usuário Slack autorizado.",
+    "Envia avisos genéricos de revisão e respostas sem prévia de links."
+  ],
+  "examples": [
+    "Iniciar uma tarefa privada por DM do Slack enquanto este computador está ligado."
+  ],
+  "adds": "Sem permissões amplas, navegação no workspace ou aprovações pelo Slack."
+}

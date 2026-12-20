@@ -22,6 +22,7 @@ import {
 } from "../core/plugins.ts";
 import { recallMemories } from "../memory/recall.ts";
 import { alwaysNotes } from "../memory/store.ts";
+import { suggestLearnedProceduresForTurn, type LearnedSuggestionResult } from "../learning/retrieve.ts";
 import { type UserState } from "../store/db.ts";
 
 const TONE: Record<Personality["tone"], string> = {
@@ -346,16 +347,12 @@ export function buildSystemPrompt(
     return `- ${app.name} (Other Composio app, access: ${app.access})${extra.length ? ` [${extra.join("; ")}]` : ""}`;
   };
 
-  const connectionLines = options.localModel
-    ? (() => {
-        const activeOrAttention = connections.filter((c) => c.state === "ready" || c.state === "disabled" || c.userDisabled || c.state === "needs-attention");
-        const unconnected = connections.filter((c) => !activeOrAttention.includes(c));
-        return [
-          ...activeOrAttention.map(formatConnectionLine),
-          ...(unconnected.length ? [`- Not connected yet: ${unconnected.map((c) => c.name).join(", ")} (add under Connections).`] : []),
-        ];
-      })()
-    : connections.map(formatConnectionLine);
+  const activeOrAttention = connections.filter((c) => c.state === "ready" || c.state === "disabled" || c.userDisabled || c.state === "needs-attention");
+  const unconnected = connections.filter((c) => !activeOrAttention.includes(c));
+  const connectionLines = [
+    ...activeOrAttention.map(formatConnectionLine),
+    ...(unconnected.length ? [`- Not connected yet (built-in connectors in Connections): ${unconnected.map((c) => c.name).join(", ")}.`] : []),
+  ];
 
   add([
     "# Connected apps",
@@ -511,6 +508,7 @@ export function buildTurnContext(
     unattended?: boolean;
     relevantMemories?: readonly Memory[];
     suggestedSkills?: readonly { id: string; description: string; source: ExtensionSource }[];
+    suggestedLearned?: LearnedSuggestionResult;
     recordPrivate?: (source: string, evidence?: string) => void;
   } = {},
 ): TurnContextResult {
@@ -570,6 +568,23 @@ export function buildTurnContext(
     }
   }
 
+  if (!chat.todayRunId && !chat.temporary && options.suggestedLearned?.matches.length) {
+    const learnedMatches = options.suggestedLearned.matches;
+    const evidence = learnedMatches.map((m) => `${m.qualifiedId} v${m.version}: ${m.title}`).join("\n");
+    options.recordPrivate?.("personalization", evidence);
+    const conflictNote = options.suggestedLearned.conflict
+      ? "Two workflows look equally relevant. Ask which to follow or proceed without either."
+      : "Call load_skill with the exact learned:<id> to follow its reviewed steps. Newer user instructions always take priority.";
+    sections.push({
+      text: [
+        "# Learned workflows",
+        conflictNote,
+        ...learnedMatches.map((m) => `- ${m.qualifiedId} (v${m.version}): ${m.title} — ${m.whenToUse.slice(0, 120)} [${m.why}]`),
+      ].join("\n"),
+      source: "personalization",
+    });
+  }
+
   return {
     text: `<turn-context>\n${sections.map((s) => s.text).join("\n\n")}\n</turn-context>`,
     sections,
@@ -589,6 +604,10 @@ export async function turnPrompt(session: RunSession, request: string, voice?: b
   session.recordPromptMemories([...notes.always, ...notes.relevant]);
   const scheduled = isScheduledRun(chat, session.unattended);
   const suggested = chat.todayRunId ? undefined : await suggestSkillsForTurn(userId, request, { scheduled });
+  const suggestedLearned =
+    chat.todayRunId || chat.temporary || chat.memoryPaused || scheduled || !state.settings.memoryEnabled
+      ? undefined
+      : await suggestLearnedProceduresForTurn(userId, request, { projectId: chat.projectId });
   const recordPrivate = (source: string, evidence?: string) => session.recordPromptSource(source, false, evidence);
   const localModel = isLocalOnlyProvider(session.info.provider);
   const systemPrompt = buildSystemPrompt(state, userId, chat, { always: notes.always, relevant: [] }, {
@@ -608,6 +627,7 @@ export async function turnPrompt(session: RunSession, request: string, voice?: b
     unattended: session.unattended,
     relevantMemories: notes.relevant,
     suggestedSkills: suggested?.matches,
+    suggestedLearned,
     recordPrivate,
   });
   session.recordTurnContext(ctx.text, ctx.sections);

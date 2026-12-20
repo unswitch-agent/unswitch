@@ -12,6 +12,7 @@ import { clearRuntimeLogs } from "../../store/private.ts";
 import { VAULT_PRIVATE_FILES } from "../../store/vault-paths.ts";
 import type { BrokerComposio } from "../composio.ts";
 import type { BrokerTelegram } from "../telegram.ts";
+import { BrokerSlackChannel } from "../slack-channel.ts";
 import type { BrokerOpenBudget } from "../openbudget.ts";
 import { hasExplicitVerifyCredentials, type DirectAccounts } from "../direct-accounts.ts";
 import { isDirectMailApp } from "../direct-mail-transport.ts";
@@ -26,6 +27,16 @@ const SET_SECRET_ALLOWED_IDS = new Set(["anthropic", "openai", "google", "openro
 const HINT_ALLOWED_IDS = new Set([...SET_SECRET_ALLOWED_IDS, GARMIN_SECRET_ID]);
 const isMcpSecretId = (id: string) =>
   id.startsWith("mcp:") || id.startsWith("mcp_env:") || id.startsWith("mcp_endpoint:");
+
+const slackChannels = new WeakMap<EncryptedVaultStore, BrokerSlackChannel>();
+function slackChannelFor(deps: VaultAndConnectorRpcDeps): BrokerSlackChannel {
+  let ch = slackChannels.get(deps.vault);
+  if (!ch) {
+    ch = new BrokerSlackChannel(deps.vault, deps.dataDir);
+    slackChannels.set(deps.vault, ch);
+  }
+  return ch;
+}
 
 export interface VaultAndConnectorRpcDeps {
   dataDir: string;
@@ -239,6 +250,27 @@ export async function dispatchVaultAndConnectorsRpc(
       return { handled: true, result: await deps.telegram.reply(params.enrollment, params.ticket, params.text, ctx.abort.signal, params.notice, params.locale) };
     case "telegram.disconnect":
       return { handled: true, result: deps.telegram.disconnect() };
+
+    case "slackChannel.status":
+      return { handled: true, result: slackChannelFor(deps).status() };
+    case "slackChannel.enroll":
+      return { handled: true, result: await slackChannelFor(deps).enroll(params, ctx.abort.signal) };
+    case "slackChannel.poll":
+      return { handled: true, result: slackChannelFor(deps).poll(params.enrollment) };
+    case "slackChannel.reply":
+      return {
+        handled: true,
+        result: await slackChannelFor(deps).reply(
+          params.enrollment,
+          params.ticket,
+          params.text,
+          ctx.abort.signal,
+          params.notice as Parameters<BrokerSlackChannel["reply"]>[4],
+          params.locale as Parameters<BrokerSlackChannel["reply"]>[5],
+        ),
+      };
+    case "slackChannel.disconnect":
+      return { handled: true, result: slackChannelFor(deps).disconnect() };
 
     case "openbudget.status":
       return { handled: true, result: deps.openBudget.status() };

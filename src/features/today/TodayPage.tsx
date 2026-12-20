@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import { CalendarClock, Check, Clock, Headphones, MessageCircle, MessagesSquare, MoreHorizontal, Pause, Play, Plus, RefreshCw, SlidersHorizontal, Square, Sun, Target, Trash2, TriangleAlert, Volume2 } from "lucide-react";
 import type { TodayItem, TodayItemCommand, TodayView } from "@shared/types";
+import { classifyTodayInbox } from "@shared/today-inbox";
 import { validNotePath } from "@shared/today-source";
 import { Button, buttonClass, Card, cn, Dot, IconButton, Menu, MenuItem, MenuSeparator, Notice, Page, Select, Spinner, StatusPill } from "@/design/ui";
 import { useLocale, useT } from "@/lib/i18n";
@@ -14,6 +15,9 @@ import { GoalCard, NewGoal } from "./Goals";
 import { CompletedSection } from "./CompletedSection";
 import { EarlierSection } from "./EarlierSection";
 import { ActivitySection } from "./ActivitySection";
+import { JobInboxCard } from "./JobInboxCard";
+import { TriggersPanel } from "./TriggersPanel";
+import { useJobs } from "./useJobs";
 import { ItemSources } from "./ItemSources";
 import { useBriefPlayer } from "./useBriefPlayer";
 
@@ -244,12 +248,59 @@ export function TodayPage() {
   const t = useT();
   const locale = useLocale();
   const { view, problem, reload, ...actions } = useToday();
+  const jobActions = useJobs(reload);
   const date = new Date(actions.now).toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" });
+  const inbox = view ? classifyTodayInbox(view, actions.now) : null;
+  const hasLocalInbox = Boolean(
+    inbox && (inbox.needsYou.jobs.length || inbox.working.jobs.length || inbox.waiting.jobs.length || inbox.ready.jobs.length || (view?.triggers?.length ?? 0) > 0),
+  );
   return (
     <Page title={t("nav.today")} description={view?.settings.enabled ? date : undefined}>
       {problem && <Notice className="mb-4" tone="bad" action={<Button size="sm" onClick={reload}>{t("common.tryAgain")}</Button>}>{t("today.loadError")}</Notice>}
       {!view ? !problem && <div className="flex items-center gap-2 text-sm text-ink-3"><Spinner />{t("common.loading")}</div>
-        : view.settings.enabled ? <Feed view={view} actions={actions} /> : <TodaySetup view={view} actions={actions} onboarding />}
+        : view.settings.enabled ? (
+          <div className="space-y-7">
+            <Feed view={view} actions={actions} />
+            {inbox && (inbox.needsYou.jobs.length > 0 || inbox.working.jobs.length > 0 || inbox.waiting.jobs.length > 0 || inbox.ready.jobs.length > 0) && (
+              <div className="space-y-4">
+                {jobActions.error && <Notice tone="bad">{jobActions.error}</Notice>}
+                {inbox.needsYou.jobs.map((entry) => (
+                  <JobInboxCard key={entry.occurrence.runId} entry={entry} busy={jobActions.busyId === entry.occurrence.runId} onDecide={jobActions.decideReview} onAnswer={jobActions.answer} onControl={jobActions.controlJob} />
+                ))}
+                {inbox.working.jobs.map((entry) => (
+                  <JobInboxCard key={entry.occurrence.runId} entry={entry} busy={jobActions.busyId === entry.occurrence.runId} onDecide={jobActions.decideReview} onAnswer={jobActions.answer} onControl={jobActions.controlJob} />
+                ))}
+                {inbox.waiting.jobs.map((entry) => (
+                  <JobInboxCard key={entry.occurrence.runId} entry={entry} busy={jobActions.busyId === entry.occurrence.runId} onDecide={jobActions.decideReview} onAnswer={jobActions.answer} onControl={jobActions.controlJob} />
+                ))}
+                {inbox.ready.jobs.map((entry) => (
+                  <JobInboxCard key={`ready_${entry.occurrence.runId}`} entry={entry} busy={jobActions.busyId === entry.occurrence.runId} onDecide={jobActions.decideReview} onAnswer={jobActions.answer} onControl={jobActions.controlJob} />
+                ))}
+              </div>
+            )}
+            <TriggersPanel triggers={view.triggers ?? []} onChanged={reload} />
+          </div>
+        ) : hasLocalInbox && inbox ? (
+          <div className="space-y-6">
+            <div className="space-y-3">
+              {jobActions.error && <Notice tone="bad">{jobActions.error}</Notice>}
+              {inbox.needsYou.jobs.map((entry) => (
+                <JobInboxCard key={entry.occurrence.runId} entry={entry} busy={jobActions.busyId === entry.occurrence.runId} onDecide={jobActions.decideReview} onAnswer={jobActions.answer} onControl={jobActions.controlJob} />
+              ))}
+              {inbox.working.jobs.map((entry) => (
+                <JobInboxCard key={entry.occurrence.runId} entry={entry} busy={jobActions.busyId === entry.occurrence.runId} onDecide={jobActions.decideReview} onAnswer={jobActions.answer} onControl={jobActions.controlJob} />
+              ))}
+              {inbox.waiting.jobs.map((entry) => (
+                <JobInboxCard key={entry.occurrence.runId} entry={entry} busy={jobActions.busyId === entry.occurrence.runId} onDecide={jobActions.decideReview} onAnswer={jobActions.answer} onControl={jobActions.controlJob} />
+              ))}
+              {inbox.ready.jobs.map((entry) => (
+                <JobInboxCard key={`ready_${entry.occurrence.runId}`} entry={entry} busy={jobActions.busyId === entry.occurrence.runId} onDecide={jobActions.decideReview} onAnswer={jobActions.answer} onControl={jobActions.controlJob} />
+              ))}
+            </div>
+            <TriggersPanel triggers={view.triggers ?? []} onChanged={reload} />
+            <TodaySetup view={view} actions={actions} onboarding />
+          </div>
+        ) : <TodaySetup view={view} actions={actions} onboarding />}
     </Page>
   );
 }

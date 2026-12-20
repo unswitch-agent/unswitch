@@ -1,4 +1,6 @@
 import { ResetWarnings } from "@/features/settings/ResetWarnings";
+import { starterPrompt } from "./starterJobs";
+import { StarterJobStep } from "./StarterJobStep";
 import { DisclosureModel } from "@/features/settings/DisclosureModel";
 import { SUPPORTED_LOCALES, type Locale } from "@shared/brand";
 import type { AppId, ModelInfo, SetupStep } from "@shared/types";
@@ -416,6 +418,9 @@ export function Setup() {
   const finish = async () => {
     await ensureNotesInitialized();
     await save({ completed: true, step: "done", modelReady: true });
+    if (setup.starterJob && !useApp.getState().drafts.new) {
+      useApp.getState().setDraft("new", starterPrompt(setup.starterJob, Boolean(setup.sampleMode)));
+    }
     navigate("/", { replace: true });
   };
 
@@ -472,6 +477,16 @@ export function Setup() {
 
         <main className="flex-1 pb-8">
           <ResetWarnings />
+          {phase === "model" && !providerId && (
+            <div className="mb-8">
+              <StarterJobStep
+                selected={setup.starterJob ?? undefined}
+                sampleMode={setup.sampleMode}
+                onSelect={(starterJob) => void save(starterJob ? { starterJob } : { starterJob: null })}
+                onToggleSample={(sampleMode) => void save({ sampleMode })}
+              />
+            </div>
+          )}
           {phase === "model" && !providerId && (
             <div className="animate-rise">
               <Heading title={t("setup.model.title")}>{t("setup.model.lead")}</Heading>
