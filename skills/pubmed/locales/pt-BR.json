@@ -1,0 +1,35 @@
+{
+  "name": "Busca biomédica no PubMed e PMC",
+  "description": "Busque no PubMed via NCBI E-utilities estudos revisados por pares, consultas MeSH, resumos, texto aberto do PMC e links.",
+  "category": "Pesquisa e Saúde",
+  "tags": [
+    "pubmed",
+    "pubmed-database",
+    "ncbi",
+    "medline",
+    "pmid",
+    "mesh",
+    "biomedicina",
+    "medicina",
+    "literatura",
+    "artigos",
+    "resumos",
+    "citacoes",
+    "evidencia",
+    "pesquisa",
+    "saude"
+  ],
+  "attribution": "Adaptado de Google DeepMind Science Skills (CC-BY-4.0 / Apache-2.0)",
+  "about": "Consulta o PubMed, NCBI E-utilities e a API BioC de acesso aberto do PMC usando a leitura de sites do Unswitch para encontrar estudos revisados por pares, ler resumos, resolver citações e explorar links entre bases — sem chave de API.",
+  "does": [
+    "Busca no PubMed com tags de campo, termos MeSH, proximidade e filtros de evidência via web_fetch.",
+    "Agrupa PMIDs para obter metadados JSON compactos e resumos em texto puro dentro do limite.",
+    "Recupera texto completo aberto do PMC (BioC JSON) e links cruzados no NCBI (ELink).",
+    "Verifica ortografia médica, resolve citações e cita URLs exatas do PubMed."
+  ],
+  "examples": [
+    "Encontre revisões sistemáticas recentes sobre jejum intermitente e pressão arterial no PubMed",
+    "Busque os resumos dos PMIDs 35113657 e 31234568",
+    "Identifique o PMID desta citação e veja quais artigos a citam"
+  ]
+}

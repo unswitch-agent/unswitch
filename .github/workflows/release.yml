@@ -278,8 +278,14 @@ jobs:
           tar -czf "$RUNNER_TEMP/out/unswitch-guest-${MATRIX_PLAT}-${MATRIX_ARCH}.tar.gz" -C server/guest/build "${MATRIX_PLAT}-${MATRIX_ARCH}" -C "$GITHUB_WORKSPACE/packaging/guest" THIRD_PARTY_NOTICES.txt -C "$GITHUB_WORKSPACE/packaging/mac/licenses" GPL-2.0.txt GPL-3.0.txt LGPL-3.0.txt
           helper_dirs=(disclosure/build local-llm/build)
           if [ "$MATRIX_PLAT" = "darwin" ]; then
-            bash packaging/mac/build-calendar.sh "$RUNNER_TEMP/helpers/calendar/build"
-            helper_dirs+=(calendar/build)
+            bash packaging/mac/build-calendar.sh "$RUNNER_TEMP/helpers/calendar/build" "$MATRIX_ARCH"
+            bash packaging/mac/build-helpers.sh "$RUNNER_TEMP/helpers/mac-helpers/build" "$MATRIX_ARCH"
+            test -x "$RUNNER_TEMP/helpers/calendar/build/unswitch-calendar"
+            test -x "$RUNNER_TEMP/helpers/mac-helpers/build/Unswitch"
+            test -x "$RUNNER_TEMP/helpers/mac-helpers/build/unswitch-observer"
+            test -x "$RUNNER_TEMP/helpers/mac-helpers/build/unswitch-input"
+            test -s "$RUNNER_TEMP/helpers/mac-helpers/build/sources.sha256"
+            helper_dirs+=(calendar/build mac-helpers/build)
           fi
           tar -czf "$RUNNER_TEMP/out/unswitch-helpers-${MATRIX_PLAT}-${MATRIX_ARCH}.tar.gz" -C "$RUNNER_TEMP/helpers" "${helper_dirs[@]}"
           if [ "$MATRIX_PLAT" = "darwin" ]; then

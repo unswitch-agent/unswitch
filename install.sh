@@ -1749,7 +1749,17 @@ publish_staged_release() {
 }
 
 build_mac_calendar() {
-  if [ "$PLAT" = darwin ] && [ -f "$1/packaging/mac/build-calendar.sh" ] && [ "${UNSWITCH_SKIP_SWIFTC:-0}" != "1" ]; then
+  if [ "$PLAT" != darwin ] || [ "${UNSWITCH_SKIP_SWIFTC:-0}" = "1" ]; then
+    return 0
+  fi
+  if [ -x "$1/server/calendar/build/unswitch-calendar" ] && [ -s "$1/server/calendar/build/calendar.sha256" ]; then
+    return 0
+  fi
+  xcode_select_bin="${UNSWITCH_XCODE_SELECT_BIN:-/usr/bin/xcode-select}"
+  if [ ! -x "$xcode_select_bin" ] || ! "$xcode_select_bin" -p >/dev/null 2>&1; then
+    return 0
+  fi
+  if [ -f "$1/packaging/mac/build-calendar.sh" ]; then
     echo "==> Building the Mac calendar helper"
     bash "$1/packaging/mac/build-calendar.sh" "$1/server/calendar/build"
   fi

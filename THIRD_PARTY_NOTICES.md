@@ -38,7 +38,7 @@ Unswitch is licensed under the [MIT License](LICENSE). Packaged releases and sou
 - **PDF.js** (`pdfjs-dist`, Apache-2.0) — offline PDF text extraction inside the OS-confined document worker (`server/documents/pdf-extract.mjs`); https://github.com/mozilla/pdf.js
 - **Apache ECharts** (Apache-2.0) — https://echarts.apache.org/
 - **Inter Variable & Roboto fonts** (SIL OFL-1.1) — [packaging/mac/licenses/Roboto-OFL.txt](packaging/mac/licenses/Roboto-OFL.txt)
-- **Built-in adapted Skills** (55 skills adapted under Apache-2.0 and MIT from Anthropic and Obsidian) — see [skills/THIRD_PARTY_NOTICES.md](skills/THIRD_PARTY_NOTICES.md) for per-skill attributions and license texts.
+- **Built-in adapted Skills** (60 skills adapted under Apache-2.0, MIT, and CC-BY-4.0 from Anthropic, Obsidian, and Google DeepMind) — see [skills/THIRD_PARTY_NOTICES.md](skills/THIRD_PARTY_NOTICES.md) for per-skill attributions and license texts.
 - **npm dependencies** — declared in [package.json](package.json) and locked in [package-lock.json](package-lock.json); packaged builds include a generated `npm.spdx.json` inventory and `THIRD_PARTY_NOTICES.txt`.
 
 Full license texts for GPL-2.0, GPL-3.0, and LGPL-3.0 are included in [packaging/mac/licenses/](packaging/mac/licenses/) and alongside packaged guest/application distributions (`packaging/guest/THIRD_PARTY_NOTICES.txt`).

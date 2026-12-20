@@ -8,8 +8,9 @@ import { chatDisclosureEvidence } from "../disclosure/model-transfer.ts";
 import { matchingPrivateTokens } from "../disclosure/precheck.ts";
 import { invalidatePendingSends } from "../security/permission-revision.ts";
 import { commitPermission } from "../store/permission-commit.ts";
+import { deleteArchivedChat } from "../engine/context-archive.ts";
 import { emit, flush, newId, save, user, type UserState } from "../store/db.ts";
-import { briefSlot, nextCheck, withinHours } from "./clock.ts";
+import { briefSlot, localDay, nextCheck, withinHours } from "./clock.ts";
 import { recoverBriefTopics } from "./brief-history.ts";
 import { recoverTodayAssignments, recoverTodayHistory, settingsSchema, selectedAccount, selectedScope, validateGoal, validateSettings } from "./policy.ts";
 
@@ -266,8 +267,45 @@ export function forgetTodayChat(uid: string, chatId: string) {
   publishToday(uid);
 }
 
+export function cleanupOrphanTodayChats(uid: string, state: UserState, data: TodayData) {
+  const keep = new Set(data.runs.map(r => r.chatId));
+  for (const file of state.artifacts) keep.add(file.chatId);
+  for (const chat of state.chats.filter(c => c.todayRunId)) {
+    if (!chat.todayRunId || keep.has(chat.id) || chat.running) continue;
+    deleteArchivedChat(chat.id);
+    state.chats.splice(state.chats.indexOf(chat), 1);
+    delete state.messages[chat.id];
+    delete state.transcripts[chat.id];
+    forgetTodayEvidence(state, chat.id);
+    emit(uid, { type: "chat.removed", chatId: chat.id });
+  }
+}
+
 export function isCompletedTodayItem(item: TodayItem, now = Date.now()): boolean {
   return item.status === "done" || (item.status === "open" && item.kind === "completed" && (item.snoozedUntil ?? 0) <= now);
+}
+
+export function isEarlierTodayItem(item: TodayItem, allItems: readonly TodayItem[], now = Date.now()): boolean {
+  if (item.status === "dismissed") return true;
+  if (item.status === "open" && (item.snoozedUntil ?? 0) > now) return true;
+  if (item.kind === "brief" && item.status === "open" && (item.snoozedUntil ?? 0) <= now) {
+    let latestBriefAt = -Infinity;
+    for (const other of allItems) {
+      if (other.kind === "brief" && other.status === "open" && (other.snoozedUntil ?? 0) <= now) {
+        if (other.createdAt > latestBriefAt) latestBriefAt = other.createdAt;
+      }
+    }
+    return Number.isFinite(latestBriefAt) && localDay(item.createdAt) !== localDay(latestBriefAt);
+  }
+  return false;
+}
+
+export function isDeletableTodayRun(state: UserState, data: TodayData, run: TodayRun): boolean {
+  if (run.status === "running") return false;
+  if (Object.hasOwn(data.active, run.id)) return false;
+  if (state.chats.some(c => c.id === run.chatId && c.running)) return false;
+  if (data.goals.some(g => g.lastChatId === run.chatId && (g.status === "working" || g.actionStatus === "pending"))) return false;
+  return true;
 }
 
 export function isFinishedTodayGoal(goal: BackgroundGoal): boolean {
@@ -311,6 +349,77 @@ export function deleteCompletedToday(
   commitPermission(state, { today: next });
   publishToday(uid);
   return { deletedCount };
+}
+
+export function deleteEarlierToday(
+  uid: string,
+  input: { itemIds?: string[] },
+  now = Date.now(),
+): { deletedCount: number } {
+  const state = user(uid);
+  const data = state.today;
+  if (!data) return { deletedCount: 0 };
+  const itemIds = new Set(input.itemIds ?? []);
+
+  for (const id of itemIds) {
+    const item = data.items.find(i => i.id === id);
+    if (item && !isEarlierTodayItem(item, data.items, now)) {
+      throw new Error("Only earlier briefs, snoozed, or dismissed items can be deleted.");
+    }
+  }
+
+  const items = data.items.filter(i => !itemIds.has(i.id));
+  const deletedCount = data.items.length - items.length;
+  if (deletedCount === 0) return { deletedCount: 0 };
+
+  const next: TodayData = { ...data, items };
+  commitPermission(state, { today: next });
+  publishToday(uid);
+  return { deletedCount };
+}
+
+export function deleteTodayRuns(
+  uid: string,
+  input: { runIds?: string[] },
+): { deletedCount: number; deletedItemCount: number } {
+  const state = user(uid);
+  const data = state.today;
+  if (!data) return { deletedCount: 0, deletedItemCount: 0 };
+  const runIds = new Set(input.runIds ?? []);
+
+  for (const id of runIds) {
+    const run = data.runs.find(r => r.id === id);
+    if (run && !isDeletableTodayRun(state, data, run)) {
+      throw new Error("Running activity entries cannot be deleted.");
+    }
+  }
+
+  const runs = data.runs.filter(r => !runIds.has(r.id));
+  const deletedCount = data.runs.length - runs.length;
+  if (deletedCount === 0) return { deletedCount: 0, deletedItemCount: 0 };
+
+  const survivingChatIds = new Set(runs.map(r => r.chatId));
+  const removedChatIds = new Set(
+    data.runs
+      .filter(r => runIds.has(r.id) && !survivingChatIds.has(r.chatId))
+      .map(r => r.chatId),
+  );
+  const items = data.items.filter(i => !removedChatIds.has(i.chatId));
+  const deletedItemCount = data.items.length - items.length;
+  const goals = data.goals.map(g => {
+    if (g.lastChatId && removedChatIds.has(g.lastChatId)) {
+      const copy: BackgroundGoal = { ...g };
+      delete copy.lastChatId;
+      return copy;
+    }
+    return g;
+  });
+
+  const next: TodayData = { ...data, runs, items, goals };
+  commitPermission(state, { today: next });
+  cleanupOrphanTodayChats(uid, state, next);
+  publishToday(uid);
+  return { deletedCount, deletedItemCount };
 }
 
 export function forgetTodayProject(uid: string, id: string) {

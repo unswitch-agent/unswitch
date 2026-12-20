@@ -97,7 +97,7 @@ git ls-files --error-unmatch server/boot.mjs server/start.ts server/index.ts \
   tests/fastforward-disclosure.test.ts tests/fastforward-window-inventory.test.ts \
   tests/permission-lifecycle.test.ts tests/permission-ownership.test.ts \
   packaging/guest/alpine-pins.json packaging/guest/alpine-verify.mjs \
-  packaging/mac/LauncherProof.swift packaging/mac/node-pin.json packaging/mac/bundle-lib.sh packaging/qemu/verify-bundle.mjs \
+  packaging/mac/LauncherProof.swift packaging/mac/node-pin.json packaging/mac/bundle-lib.sh packaging/mac/build-helpers.sh packaging/qemu/verify-bundle.mjs \
   packaging/toolchain-pins.json packaging/windows/common.ps1 \
   server/desktop/agent-desktop-parse.ts server/core/delay.ts server/documents/client.ts \
   shared/desktop-guardrails.json shared/paths.mjs shared/paths.d.mts src/lib/useCopyFeedback.ts \

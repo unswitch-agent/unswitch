@@ -80,8 +80,10 @@ switch ($Command.ToLowerInvariant()) {
     'update' {
         $checkOnly = $Rest -contains '--check'
         if ($checkOnly) {
-            exit (Invoke-WslCli 'update' @('--check'))
+            $checkArgs = if ($Rest -contains '--json') { @('--check', '--json') } else { @('--check') }
+            exit (Invoke-WslCli 'update' $checkArgs)
         }
+        $fromTray = $Rest -contains '--from-tray'
         if (-not (Get-Command Get-WslLauncherAssets -ErrorAction SilentlyContinue)) {
             throw "Missing required helper $commonScript. Re-run install.ps1 to repair the Windows CLI."
         }
@@ -96,7 +98,7 @@ switch ($Command.ToLowerInvariant()) {
                     $version = Assert-ReleaseVersion $Rest[$i]
                 } elseif ($Rest[$i] -match '^--version=(.+)$') {
                     $version = Assert-ReleaseVersion $Matches[1]
-                } elseif ($Rest[$i] -ne '--force') {
+                } elseif ($Rest[$i] -ne '--force' -and $Rest[$i] -ne '--from-tray') {
                     throw "Unknown update option: $($Rest[$i])"
                 }
             }
@@ -125,6 +127,12 @@ switch ($Command.ToLowerInvariant()) {
                     throw 'The requested installer cannot verify encrypted profile compatibility.'
                 }
                 & $installer -Version $tag
+            } catch {
+                if ($fromTray) {
+                    Write-Host $_.Exception.Message -ForegroundColor Red
+                    try { Read-Host 'Update failed. Press Enter to close' | Out-Null } catch {}
+                }
+                throw
             } finally {
                 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
                 if ($wasRunning -and (Test-Path $exePath) -and -not (Get-Process -Name 'Unswitch' -ErrorAction SilentlyContinue)) {

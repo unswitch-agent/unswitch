@@ -107,4 +107,7 @@ test("publication requires same-ref CI, verified helper components and installer
     assert.equal(args[args.indexOf("--component") + 1], component);
     assert.equal(args[args.indexOf("--prefix") + 1], '"$RUNNER_TEMP/helpers/' + project + '/build"');
   }
+  const archiveStep = builds.find(step => step.run?.includes("packaging/mac/build-helpers.sh"));
+  assert.ok(archiveStep, "release.yml must precompile macOS Swift helpers via packaging/mac/build-helpers.sh");
+  assert.match(archiveStep.run, /helper_dirs\+=\(calendar\/build mac-helpers\/build\)/);
 });

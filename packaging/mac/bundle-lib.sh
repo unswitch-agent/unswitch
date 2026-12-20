@@ -398,3 +398,95 @@ lock_local_mac_signing_keychain() {
     security lock-keychain "$LOCAL_SIGNING_KEYCHAIN" >/dev/null 2>&1 || true
   fi
 }
+
+# Returns 0 only when Xcode or Command Line Tools are actually installed and expose a usable swiftc.
+# Never invokes the /usr/bin/swiftc xcrun shim directly, because that triggers Apple's CLT popup on stock Macs.
+has_mac_swiftc() {
+  if [ "${UNSWITCH_SKIP_SWIFTC:-0}" = "1" ]; then
+    return 1
+  fi
+  local xcode_select_bin dev_dir
+  xcode_select_bin="${UNSWITCH_XCODE_SELECT_BIN:-/usr/bin/xcode-select}"
+  [ -x "$xcode_select_bin" ] || return 1
+  dev_dir="$("$xcode_select_bin" -p 2>/dev/null || true)"
+  [ -n "$dev_dir" ] && [ -d "$dev_dir" ] || return 1
+  if [ -x "$dev_dir/usr/bin/swiftc" ] || [ -x "$dev_dir/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc" ]; then
+    return 0
+  fi
+  if [ -x /usr/bin/xcrun ] && /usr/bin/xcrun --find swiftc >/dev/null 2>&1; then
+    return 0
+  fi
+  return 1
+}
+
+# Computes a deterministic SHA-256 digest over the exact source files for a macOS Swift binary.
+# Usage: mac_swift_sources_digest <launcher|observer|input|calendar> <app_root>
+mac_swift_sources_digest() {
+  local kind="$1"
+  local app_root="$2"
+  local file base
+  local files=()
+  case "$kind" in
+    launcher)
+      files=("$app_root/packaging/mac/Launcher.swift" "$app_root/packaging/mac/LauncherProof.swift")
+      ;;
+    observer)
+      if [ -d "$app_root/plugins/fastforward/native" ]; then
+        while IFS= read -r file; do
+          files+=("$file")
+        done < <(find "$app_root/plugins/fastforward/native" -maxdepth 1 -type f -name '*.swift' | LC_ALL=C sort)
+      fi
+      ;;
+    input)
+      if [ -d "$app_root/plugins/fastforward/native/input-helper" ]; then
+        while IFS= read -r file; do
+          files+=("$file")
+        done < <(find "$app_root/plugins/fastforward/native/input-helper" -maxdepth 1 -type f -name '*.swift' | LC_ALL=C sort)
+      fi
+      ;;
+    calendar)
+      files=(
+        "$app_root/packaging/mac/Calendar.swift"
+        "$app_root/packaging/mac/Calendar-Info.plist"
+        "$app_root/packaging/mac/calendar.entitlements"
+      )
+      ;;
+    *)
+      echo "bundle-lib.sh: unknown macOS Swift helper kind: $kind" >&2
+      return 1
+      ;;
+  esac
+  [ "${#files[@]}" -gt 0 ] || { printf 'absent\n'; return 0; }
+  {
+    for file in "${files[@]}"; do
+      base="$(basename "$file")"
+      if [ -f "$file" ]; then
+        printf '%s=%s\n' "$base" "$(shasum -a 256 "$file" | awk '{print tolower($1)}')"
+      else
+        printf '%s=absent\n' "$base"
+      fi
+    done
+  } | shasum -a 256 | awk '{print tolower($1)}'
+}
+
+# Returns 0 when a prebuilt macOS Swift helper is a regular non-symlink executable Mach-O matching
+# the host architecture and the current checkout's source digest in sources.sha256.
+# Usage: prebuilt_mac_helper_valid <kind> <bin_path> <manifest_path> <app_root> <arch>
+prebuilt_mac_helper_valid() {
+  local kind="$1"
+  local bin_path="$2"
+  local manifest_path="$3"
+  local app_root="$4"
+  local arch="$5"
+  local expected_digest recorded_arch recorded_digest
+  [ -f "$bin_path" ] && [ ! -L "$bin_path" ] && [ -x "$bin_path" ] || return 1
+  [ -f "$manifest_path" ] && [ ! -L "$manifest_path" ] || return 1
+  if command -v lipo >/dev/null 2>&1; then
+    lipo -archs "$bin_path" 2>/dev/null | grep -qw "$arch" || return 1
+  fi
+  expected_digest="$(mac_swift_sources_digest "$kind" "$app_root")"
+  [ -n "$expected_digest" ] && [ "$expected_digest" != "absent" ] || return 1
+  recorded_arch="$(awk -F= '$1 == "arch" { print $2; exit }' "$manifest_path" 2>/dev/null || true)"
+  recorded_digest="$(awk -F= -v k="$kind" '$1 == k { print $2; exit }' "$manifest_path" 2>/dev/null || true)"
+  [ "$recorded_arch" = "$arch" ] && [ "$recorded_digest" = "$expected_digest" ]
+}

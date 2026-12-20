@@ -4,7 +4,7 @@ import type { Chat, TodayItem, TodayView } from "../../shared/types.ts";
 import { sendMessage } from "../engine/run.ts";
 import { emit, LOCAL_USER as uid, newId, user } from "../store/db.ts";
 import { checkNow, reviewToday, stopTodayRuns, tickToday } from "../today/runner.ts";
-import { attachEvidence, carryEvidence, changeGoal, createGoal, deleteCompletedToday, publishToday, setTodaySettings, todayView } from "../today/store.ts";
+import { attachEvidence, carryEvidence, changeGoal, createGoal, deleteCompletedToday, deleteEarlierToday, deleteTodayRuns, publishToday, setTodaySettings, todayView } from "../today/store.ts";
 import { validateGoal } from "../today/policy.ts";
 import { oneOf, parseJsonObject } from "./validation.ts";
 
@@ -95,25 +95,44 @@ function parseOptionalIds(value: unknown): string[] | null {
   return out;
 }
 
-todayRoutes.post("/today/completed/batch-delete", async (c) => {
-  const raw = await parseJsonObject(c);
-  const t = translator(user(uid).settings.locale);
-  if (!raw) return c.json({ error: t("today.invalid") }, 400);
-  if (raw.expectedRevision !== undefined && raw.expectedRevision !== (user(uid).today?.revision ?? 0)) {
-    return c.json({ error: t("today.invalid") }, 409);
-  }
+function batchDelete<T extends object>(apply: (raw: Record<string, unknown>) => T | null) {
+  return async (c: Context) => {
+    const raw = await parseJsonObject(c);
+    const t = translator(user(uid).settings.locale);
+    if (!raw) return c.json({ error: t("today.invalid") }, 400);
+    if (raw.expectedRevision !== undefined && raw.expectedRevision !== (user(uid).today?.revision ?? 0)) {
+      return c.json({ error: t("today.invalid") }, 409);
+    }
+    try {
+      const result = apply(raw);
+      if (!result) return c.json({ error: t("today.invalid") }, 400);
+      return c.json({ ...view(), ...result });
+    } catch {
+      return c.json({ error: t("today.invalid") }, 400);
+    }
+  };
+}
+
+todayRoutes.post("/today/completed/batch-delete", batchDelete((raw) => {
   const itemIds = parseOptionalIds(raw.itemIds);
   const goalIds = parseOptionalIds(raw.goalIds);
-  if (!itemIds || !goalIds) return c.json({ error: t("today.invalid") }, 400);
+  if (!itemIds || !goalIds) return null;
   const total = itemIds.length + goalIds.length;
-  if (total < 1 || total > 500) return c.json({ error: t("today.invalid") }, 400);
-  try {
-    const { deletedCount } = deleteCompletedToday(uid, { itemIds, goalIds });
-    return c.json({ ...view(), deletedCount });
-  } catch {
-    return c.json({ error: t("today.invalid") }, 400);
-  }
-});
+  if (total < 1 || total > 500) return null;
+  return deleteCompletedToday(uid, { itemIds, goalIds });
+}));
+
+todayRoutes.post("/today/earlier/batch-delete", batchDelete((raw) => {
+  const itemIds = parseOptionalIds(raw.itemIds);
+  if (!itemIds || itemIds.length < 1 || itemIds.length > 500) return null;
+  return deleteEarlierToday(uid, { itemIds });
+}));
+
+todayRoutes.post("/today/runs/batch-delete", batchDelete((raw) => {
+  const runIds = parseOptionalIds(raw.runIds);
+  if (!runIds || runIds.length < 1 || runIds.length > 500) return null;
+  return deleteTodayRuns(uid, { runIds });
+}));
 
 todayRoutes.post("/today/items/:id", mutate((body, c) => {
   const item = user(uid).today?.items.find(i => i.id === c.req.param("id"));

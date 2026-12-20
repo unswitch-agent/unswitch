@@ -33,7 +33,7 @@ export function parseCliArgs(argv) {
   const flags = {};
   for (let i = 0; i < args.length; i++) {
     const tok = args[i];
-    if (tok === "--background" || tok === "--foreground" || tok === "--check" || tok === "--from-source" ||
+    if (tok === "--background" || tok === "--foreground" || tok === "--check" || tok === "--json" || tok === "--from-source" ||
         tok === "--print" || tok === "--purge-data" || tok === "--force" || tok === "-f" || tok === "--help" || tok === "-h") {
       flags[tok.replace(/^-+/, "")] = true;
     } else if (tok.startsWith("--browser=")) {
@@ -440,8 +440,16 @@ export async function runCli(argv = process.argv.slice(2)) {
             } else {
               process.kill(ownership.isGroupLeader && process.platform !== "win32" ? -pid : pid, "SIGTERM");
             }
-            const stopDeadline = Date.now() + 5_000;
-            while (Date.now() < stopDeadline && verifyRuntimePidOwner(pid).owned) {
+            const stopDeadline = Date.now() + (macLauncherPid ? 15_000 : 5_000);
+            const pidAlive = (targetPid) => {
+              try {
+                process.kill(targetPid, 0);
+                return true;
+              } catch (err) {
+                return err?.code !== "ESRCH";
+              }
+            };
+            while (Date.now() < stopDeadline && (verifyRuntimePidOwner(pid).owned || (macLauncherPid && pidAlive(macLauncherPid)))) {
               await new Promise((r) => setTimeout(r, 150));
             }
             console.log("Stopped Unswitch.");
@@ -516,7 +524,14 @@ export async function runCli(argv = process.argv.slice(2)) {
     case "update": {
       if (parsed.flags.check) {
         const res = await checkForUpdate({ currentVersion });
-        if (res.updateAvailable) {
+        if (parsed.flags.json) {
+          console.log(JSON.stringify({
+            currentVersion: res.currentVersion,
+            latestVersion: res.latestVersion,
+            updateAvailable: res.updateAvailable,
+            releaseUrl: res.releaseUrl,
+          }));
+        } else if (res.updateAvailable) {
           console.log(`Update available: ${res.latestVersion} (current: ${res.currentVersion}). Run \`unswitch update\` to install.`);
         } else {
           console.log(`Unswitch is up to date (${res.currentVersion}).`);

@@ -36,7 +36,7 @@ fi
 . "$BUNDLE_LIB"
 
 VERSION="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$APP_ROOT/package.json" | head -n 1)"
-VERSION="${VERSION:-0.1.13}"
+VERSION="${VERSION:-0.1.14}"
 
 NODE_BIN=""
 for candidate in \
@@ -107,6 +107,7 @@ compute_bundle_input_digest() {
     printf 'arch=%s\n' "$(uname -m)"
     printf 'sign_identity=%s\n' "$EFFECTIVE_SIGN_KEY"
     printf 'skip_swiftc=%s\n' "${UNSWITCH_SKIP_SWIFTC:-0}"
+    if has_mac_swiftc; then printf 'has_swiftc=1\n'; else printf 'has_swiftc=0\n'; fi
     printf 'bin_path=%s\n' "${UNSWITCH_BIN_PATH:-}"
     printf 'launcher=%s\n' "$(hash_file_or_absent "$APP_ROOT/packaging/mac/Launcher.swift")"
     printf 'launcher_proof=%s\n' "$(hash_file_or_absent "$APP_ROOT/packaging/mac/LauncherProof.swift")"
@@ -114,12 +115,24 @@ compute_bundle_input_digest() {
     printf 'calendar_plist=%s\n' "$(hash_file_or_absent "$APP_ROOT/packaging/mac/Calendar-Info.plist")"
     printf 'calendar_signing=%s\n' "$(hash_file_or_absent "$APP_ROOT/packaging/mac/calendar.entitlements")"
     printf 'calendar_builder=%s\n' "$(hash_file_or_absent "$APP_ROOT/packaging/mac/build-calendar.sh")"
+    printf 'prebuilt_launcher=%s\n' "$(hash_file_or_absent "$APP_ROOT/server/mac-helpers/build/Unswitch")"
+    printf 'prebuilt_observer=%s\n' "$(hash_file_or_absent "$APP_ROOT/server/mac-helpers/build/unswitch-observer")"
+    printf 'prebuilt_input=%s\n' "$(hash_file_or_absent "$APP_ROOT/server/mac-helpers/build/unswitch-input")"
+    printf 'prebuilt_mac_manifest=%s\n' "$(hash_file_or_absent "$APP_ROOT/server/mac-helpers/build/sources.sha256")"
+    printf 'prebuilt_calendar=%s\n' "$(hash_file_or_absent "$APP_ROOT/server/calendar/build/unswitch-calendar")"
+    printf 'prebuilt_calendar_manifest=%s\n' "$(hash_file_or_absent "$APP_ROOT/server/calendar/build/sources.sha256")"
     printf 'bundle_lib=%s\n' "$(hash_file_or_absent "$BUNDLE_LIB")"
     printf 'logo=%s\n' "$(hash_file_or_absent "$LOGO")"
     if [ -d "$APP_ROOT/plugins/fastforward/native" ]; then
       for swift_file in "$APP_ROOT/plugins/fastforward/native"/*.swift; do
         [ -f "$swift_file" ] || continue
         printf 'native:%s=%s\n' "$(basename "$swift_file")" "$(hash_file_or_absent "$swift_file")"
+      done
+    fi
+    if [ -d "$APP_ROOT/plugins/fastforward/native/input-helper" ]; then
+      for swift_file in "$APP_ROOT/plugins/fastforward/native/input-helper"/*.swift; do
+        [ -f "$swift_file" ] || continue
+        printf 'input-helper:%s=%s\n' "$(basename "$swift_file")" "$(hash_file_or_absent "$swift_file")"
       done
     fi
     printf 'disclosure_reviewer=%s\n' "$(hash_file_or_absent "$APP_ROOT/server/disclosure/build/disclosure-reviewer")"
@@ -177,15 +190,46 @@ if [ "$ARCH" = "x86_64" ]; then
   SWIFT_TARGET="x86_64-apple-macos14.0"
 fi
 
-if [ "${UNSWITCH_SKIP_SWIFTC:-0}" != "1" ] && command -v swiftc >/dev/null 2>&1; then
-  swiftc -O -target "$SWIFT_TARGET" \
-    -o "$STAGE_APP/Contents/MacOS/Unswitch" \
-    "$APP_ROOT/packaging/mac/Launcher.swift" \
-    "$APP_ROOT/packaging/mac/LauncherProof.swift" \
-    -framework AppKit -framework ApplicationServices
+HAS_SWIFTC=0
+if has_mac_swiftc; then
+  HAS_SWIFTC=1
+fi
+MAC_HELPERS_DIR="$APP_ROOT/server/mac-helpers/build"
+MAC_HELPERS_MANIFEST="$MAC_HELPERS_DIR/sources.sha256"
+CALENDAR_PREBUILT_DIR="$APP_ROOT/server/calendar/build"
+CALENDAR_PREBUILT_MANIFEST="$CALENDAR_PREBUILT_DIR/sources.sha256"
+
+if [ "${UNSWITCH_SKIP_SWIFTC:-0}" != "1" ]; then
+  # 1. Menu-bar launcher (`Unswitch`): prefer prebuilt helper, else compile if real swiftc exists, else shell wrapper.
+  if prebuilt_mac_helper_valid launcher "$MAC_HELPERS_DIR/Unswitch" "$MAC_HELPERS_MANIFEST" "$APP_ROOT" "$ARCH"; then
+    cp "$MAC_HELPERS_DIR/Unswitch" "$STAGE_APP/Contents/MacOS/Unswitch"
+    chmod 0755 "$STAGE_APP/Contents/MacOS/Unswitch"
+  elif [ "$HAS_SWIFTC" -eq 1 ]; then
+    swiftc -O -target "$SWIFT_TARGET" \
+      -o "$STAGE_APP/Contents/MacOS/Unswitch" \
+      "$APP_ROOT/packaging/mac/Launcher.swift" \
+      "$APP_ROOT/packaging/mac/LauncherProof.swift" \
+      -framework AppKit -framework ApplicationServices
+    chmod 0755 "$STAGE_APP/Contents/MacOS/Unswitch"
+  else
+    CLI_BIN="${UNSWITCH_BIN_PATH:-$HOME/.local/bin/unswitch}"
+    CLI_BIN_QUOTED="$(sh_single_quote "$CLI_BIN")"
+    cat > "$STAGE_APP/Contents/MacOS/Unswitch" <<SH
+#!/bin/sh
+export UNSWITCH_FROM_APP_WRAPPER=1
+exec ${CLI_BIN_QUOTED} open
+SH
+    chmod 0755 "$STAGE_APP/Contents/MacOS/Unswitch"
+    echo "Note: Xcode Command Line Tools (swiftc) not found; created a shell-backed Unswitch.app." >&2
+    echo "Run 'xcode-select --install' then 'unswitch icon install' for the native macOS menu bar icon." >&2
+  fi
 
   mkdir -p "$RES/runtime"
-  if [ -d "$APP_ROOT/plugins/fastforward/native" ]; then
+  # 2. Fast-Forward observer helper (`unswitch-observer`)
+  if prebuilt_mac_helper_valid observer "$MAC_HELPERS_DIR/unswitch-observer" "$MAC_HELPERS_MANIFEST" "$APP_ROOT" "$ARCH"; then
+    cp "$MAC_HELPERS_DIR/unswitch-observer" "$RES/runtime/unswitch-observer"
+    chmod 0755 "$RES/runtime/unswitch-observer"
+  elif [ "$HAS_SWIFTC" -eq 1 ] && [ -d "$APP_ROOT/plugins/fastforward/native" ]; then
     if swiftc -O -target "$SWIFT_TARGET" \
       "$APP_ROOT/plugins/fastforward/native"/*.swift \
       -o "$RES/runtime/unswitch-observer.tmp" \
@@ -197,16 +241,21 @@ if [ "${UNSWITCH_SKIP_SWIFTC:-0}" != "1" ] && command -v swiftc >/dev/null 2>&1;
       tail -n 10 "$SCRATCH/observer-swiftc.log" >&2 || true
       rm -f "$RES/runtime/unswitch-observer.tmp"
     fi
-    if [ -x "$RES/runtime/unswitch-observer" ]; then
-      chmod 0755 "$RES/runtime/unswitch-observer"
-      if command -v codesign >/dev/null 2>&1; then
-        codesign "${SIGN_ARGS[@]}" --identifier com.unswitch.observer "$RES/runtime/unswitch-observer"
-      fi
-      shasum -a 256 "$RES/runtime/unswitch-observer" | awk '{print tolower($1)}' > "$RES/observer.sha256"
-      chmod 0644 "$RES/observer.sha256"
-    fi
   fi
-  if [ -d "$APP_ROOT/plugins/fastforward/native/input-helper" ]; then
+  if [ -x "$RES/runtime/unswitch-observer" ]; then
+    chmod 0755 "$RES/runtime/unswitch-observer"
+    if command -v codesign >/dev/null 2>&1; then
+      codesign "${SIGN_ARGS[@]}" --identifier com.unswitch.observer "$RES/runtime/unswitch-observer"
+    fi
+    shasum -a 256 "$RES/runtime/unswitch-observer" | awk '{print tolower($1)}' > "$RES/observer.sha256"
+    chmod 0644 "$RES/observer.sha256"
+  fi
+
+  # 3. Broker-only fast input helper (`unswitch-input`)
+  if prebuilt_mac_helper_valid input "$MAC_HELPERS_DIR/unswitch-input" "$MAC_HELPERS_MANIFEST" "$APP_ROOT" "$ARCH"; then
+    cp "$MAC_HELPERS_DIR/unswitch-input" "$RES/runtime/unswitch-input"
+    chmod 0755 "$RES/runtime/unswitch-input"
+  elif [ "$HAS_SWIFTC" -eq 1 ] && [ -d "$APP_ROOT/plugins/fastforward/native/input-helper" ]; then
     if swiftc -O -target "$SWIFT_TARGET" \
       "$APP_ROOT/plugins/fastforward/native/input-helper"/*.swift \
       -o "$RES/runtime/unswitch-input.tmp" \
@@ -217,25 +266,35 @@ if [ "${UNSWITCH_SKIP_SWIFTC:-0}" != "1" ] && command -v swiftc >/dev/null 2>&1;
       tail -n 10 "$SCRATCH/input-helper-swiftc.log" >&2 || true
       rm -f "$RES/runtime/unswitch-input.tmp"
     fi
-    if [ -x "$RES/runtime/unswitch-input" ]; then
-      chmod 0755 "$RES/runtime/unswitch-input"
-      if command -v codesign >/dev/null 2>&1; then
-        codesign "${SIGN_ARGS[@]}" --identifier com.unswitch.input-helper "$RES/runtime/unswitch-input"
-      fi
-      shasum -a 256 "$RES/runtime/unswitch-input" | awk '{print tolower($1)}' > "$RES/input-helper.sha256"
-      chmod 0644 "$RES/input-helper.sha256"
+  fi
+  if [ -x "$RES/runtime/unswitch-input" ]; then
+    chmod 0755 "$RES/runtime/unswitch-input"
+    if command -v codesign >/dev/null 2>&1; then
+      codesign "${SIGN_ARGS[@]}" --identifier com.unswitch.input-helper "$RES/runtime/unswitch-input"
     fi
+    shasum -a 256 "$RES/runtime/unswitch-input" | awk '{print tolower($1)}' > "$RES/input-helper.sha256"
+    chmod 0644 "$RES/input-helper.sha256"
   fi
 
-  if [ -f "$APP_ROOT/packaging/mac/build-calendar.sh" ]; then
+  # 4. Mac Calendar helper (`unswitch-calendar`)
+  if prebuilt_mac_helper_valid calendar "$CALENDAR_PREBUILT_DIR/unswitch-calendar" "$CALENDAR_PREBUILT_MANIFEST" "$APP_ROOT" "$ARCH"; then
+    cp "$CALENDAR_PREBUILT_DIR/unswitch-calendar" "$RES/runtime/unswitch-calendar"
+    chmod 0755 "$RES/runtime/unswitch-calendar"
+  elif [ "$HAS_SWIFTC" -eq 1 ] && [ -f "$APP_ROOT/packaging/mac/build-calendar.sh" ]; then
     bash "$APP_ROOT/packaging/mac/build-calendar.sh" "$SCRATCH/calendar" "$ARCH"
-    mkdir -p "$RES/runtime"
     cp "$SCRATCH/calendar/unswitch-calendar" "$RES/runtime/unswitch-calendar"
-    codesign "${SIGN_ARGS[@]}" --identifier com.unswitch.calendar --entitlements "$APP_ROOT/packaging/mac/calendar.entitlements" "$RES/runtime/unswitch-calendar"
+    chmod 0755 "$RES/runtime/unswitch-calendar"
+  fi
+  if [ -x "$RES/runtime/unswitch-calendar" ]; then
+    chmod 0755 "$RES/runtime/unswitch-calendar"
+    if command -v codesign >/dev/null 2>&1; then
+      codesign "${SIGN_ARGS[@]}" --identifier com.unswitch.calendar --entitlements "$APP_ROOT/packaging/mac/calendar.entitlements" "$RES/runtime/unswitch-calendar"
+    fi
     shasum -a 256 "$RES/runtime/unswitch-calendar" | awk '{print tolower($1)}' > "$RES/calendar.sha256"
     chmod 0644 "$RES/calendar.sha256"
   fi
 
+  # 5. Prebuilt native C++ helpers (signed and sealed with base-OS codesign; no swiftc needed).
   for pair in \
     "disclosure/build/disclosure-reviewer:com.unswitch.disclosure-reviewer:disclosure-reviewer.sha256" \
     "local-llm/build/llama-server:com.unswitch.local-llm:local-llm.sha256"; do
@@ -265,17 +324,13 @@ export UNSWITCH_FROM_APP_WRAPPER=1
 exec ${CLI_BIN_QUOTED} open
 SH
   chmod 0755 "$STAGE_APP/Contents/MacOS/Unswitch"
-  if [ "${UNSWITCH_SKIP_SWIFTC:-0}" != "1" ]; then
-    echo "Note: Xcode Command Line Tools (swiftc) not found; created a shell-backed Unswitch.app." >&2
-    echo "Run 'xcode-select --install' then 'unswitch icon install' for the native macOS menu bar icon." >&2
-  fi
 fi
 
 if [ -n "${AGENT_DESKTOP_BIN:-}" ] && [ -f "$AGENT_DESKTOP_BIN" ] && [ ! -L "$AGENT_DESKTOP_BIN" ]; then
   mkdir -p "$RES/runtime"
   cp "$AGENT_DESKTOP_BIN" "$RES/runtime/agent-desktop"
   chmod 0755 "$RES/runtime/agent-desktop"
-  if [ "${UNSWITCH_SKIP_SWIFTC:-0}" != "1" ] && command -v swiftc >/dev/null 2>&1 && command -v codesign >/dev/null 2>&1; then
+  if [ "${UNSWITCH_SKIP_SWIFTC:-0}" != "1" ] && command -v codesign >/dev/null 2>&1; then
     codesign "${SIGN_ARGS[@]}" --identifier com.unswitch.agent-desktop "$RES/runtime/agent-desktop"
   fi
 fi

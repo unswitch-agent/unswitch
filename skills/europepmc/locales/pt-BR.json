@@ -1,0 +1,33 @@
+{
+  "name": "Literatura aberta no Europe PMC",
+  "description": "Busque no Europe PMC artigos científicos de acesso aberto, resumos, texto completo, citações e referências.",
+  "category": "Pesquisa e Saúde",
+  "tags": [
+    "europepmc",
+    "literature-search-europepmc",
+    "europe-pmc",
+    "literatura",
+    "artigos",
+    "pesquisa",
+    "acesso-aberto",
+    "preprints",
+    "biomedicina",
+    "citacoes",
+    "doi",
+    "pmcid",
+    "texto-completo"
+  ],
+  "attribution": "Adaptado de Google DeepMind Science Skills (CC-BY-4.0 / Apache-2.0)",
+  "about": "Pesquisa a base de acesso aberto Europe PMC (milhões de resumos, artigos completos, citações e bibliografias em ciências da vida) usando a leitura de sites do Unswitch — sem chave de API.",
+  "does": [
+    "Busca artigos de acesso aberto por tema, autor, DOI, PMID, periódico ou data via web_fetch.",
+    "Aplica o filtro de acesso aberto (OPEN_ACCESS:y) em todas as consultas.",
+    "Consulta citações, referências bibliográficas e texto completo aberto por PMCID.",
+    "Lista os links de cada artigo usado e lembra de conferir a licença individual."
+  ],
+  "examples": [
+    "Busque no Europe PMC revisões recentes em acesso aberto sobre edição gênica CRISPR",
+    "Encontre os principais artigos que citam o PMID 34265844 no Europe PMC",
+    "Obtenha o resumo e o link do PDF aberto para o DOI 10.1038/s41586-021-03819-2"
+  ]
+}

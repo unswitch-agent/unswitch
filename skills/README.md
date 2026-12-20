@@ -17,7 +17,7 @@ To keep system prompts fast and compact as the library grows, declarative skills
 3. The model calls `load_skill(id, reference?)` to load the exact `SKILL.md` body — or an optional bundled reference guide from `references/*.md` — on demand.
 4. Both tools enforce live enablement (`state === "ready"`), scheduled-task eligibility (`SCHEDULE_DEFAULTS`), separate vector namespaces (`skills:builtin:<locale>` vs `skills:user:<userId>:<locale>`), and disclosure-taint boundaries (built-in skill lookups never taint a chat; reading a user-authored `<DATA_DIR>/skills/` skill marks the chat with `"personalization"`).
 
-## Built-in Skills (60 across 12 Categories)
+## Built-in Skills (65 across 13 Categories)
 
 Canonical category IDs are defined in [shared/skill-categories.ts](../shared/skill-categories.ts):
 
@@ -34,9 +34,10 @@ Canonical category IDs are defined in [shared/skill-categories.ts](../shared/ski
 | `product` | Product Management | `write-spec`, `roadmap-update`, `synthesize-research`, `competitive-brief`, `metrics-review`, `sprint-planning` |
 | `sales` | Sales | `account-research`, `sales-call-prep`, `call-summary`, `draft-outreach`, `handle-objection`, `pipeline-review`, `deal-review` |
 | `small-business` | Small Business | `cash-flow-snapshot`, `invoice-chase`, `ap-processor`, `payroll-prep`, `tax-season-organizer`, `proposal-builder` |
-| `general` | General | `unswitch-guide` |
+| `research` | Research & Health | `openfda`, `clinical-trials`, `europepmc`, `pubmed` |
+| `general` | General | `unswitch-guide`, `workflow-skill-creator` |
 
-See [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) for upstream Apache 2.0 and MIT attributions and full license texts.
+See [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) for upstream Apache 2.0, MIT, and CC-BY 4.0 attributions and full license texts.
 
 ## Adding Your Own Skill (Zero Code)
 

@@ -3,7 +3,6 @@ import { translator } from "../../shared/messages.ts";
 import { DEFAULT_SCHEDULE_TIMEOUT_MINUTES, isDirectApp, type BackgroundGoal, type Chat, type TodayRun, type TodayScope } from "../../shared/types.ts";
 import { sourceForAccount } from "../connectors/access.ts";
 import { resolveBackgroundModel } from "../engine/background-model.ts";
-import { deleteArchivedChat } from "../engine/context-archive.ts";
 import { isRunning, onRunCompleted, sendMessage, stopRun, type RunCompletedInfo } from "../engine/run.ts";
 import { canScheduleConnector } from "../schedules/connectors.ts";
 import { activeRunCount, clearRunTimer, MAX_CONCURRENT_SCHEDULED_RUNS, onSchedulerTick, reserveScheduledSlot } from "../schedules/runner.ts";
@@ -14,7 +13,7 @@ import { selectedAccount } from "./policy.ts";
 import { todayPrompt } from "./prompt.ts";
 import { coverageComplete, takeTodayReport } from "./sources.ts";
 import {
-  attachEvidence, forgetTodayEvidence, carryEvidence, liveTodayScope, onGoalChange, publishToday, requireToday,
+  attachEvidence, carryEvidence, cleanupOrphanTodayChats, liveTodayScope, onGoalChange, publishToday, requireToday,
   scopeCurrent, workspaceKey, type TodayData,
 } from "./store.ts";
 
@@ -67,20 +66,6 @@ function advanceGoal(state: UserState, goal: BackgroundGoal, run: TodayRun, now:
   return !["waiting", "paused"].includes(goal.status);
 }
 
-function cleanupOrphans(uid: string, state: UserState, data: TodayData) {
-  const keep = new Set(data.runs.map(r => r.chatId));
-  for (const file of state.artifacts) keep.add(file.chatId);
-  for (const chat of state.chats.filter(c => c.todayRunId)) {
-    if (!chat.todayRunId || keep.has(chat.id) || chat.running) continue;
-    deleteArchivedChat(chat.id);
-    state.chats.splice(state.chats.indexOf(chat), 1);
-    delete state.messages[chat.id];
-    delete state.transcripts[chat.id];
-    forgetTodayEvidence(state, chat.id);
-    emit(uid, { type: "chat.removed", chatId: chat.id });
-  }
-}
-
 function finish(info: RunCompletedInfo, now = Date.now()) {
   const { userId: uid, chatId } = info;
   const report = takeTodayReport(chatId);
@@ -129,7 +114,7 @@ function finish(info: RunCompletedInfo, now = Date.now()) {
   if (goal) notify = advanceGoal(state, goal, run, now, report) || notify;
   trimHistory(data, now);
   publishToday(uid, notify && (withinHours(data.settings, now) || run.kind === "brief"));
-  cleanupOrphans(uid, state, data);
+  cleanupOrphanTodayChats(uid, state, data);
 }
 
 onRunCompleted(info => finish(info));
@@ -308,7 +293,7 @@ function start(uid: string, now: number, request: Scan | BackgroundGoal, attende
       const notify = addAttention(state, run, detail, now);
       trimHistory(data, now);
       publishToday(uid, notify && withinHours(data.settings, now));
-      cleanupOrphans(uid, state, data);
+      cleanupOrphanTodayChats(uid, state, data);
       return chatId;
     }
     const action = goal?.actionStatus ? undefined : goal?.action;

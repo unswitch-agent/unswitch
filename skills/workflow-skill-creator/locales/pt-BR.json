@@ -1,0 +1,28 @@
+{
+  "name": "Criador de habilidades por fluxo",
+  "description": "Transforma um fluxo concluído no chat em uma habilidade pessoal reutilizável e sem código com entrevista guiada.",
+  "category": "Geral",
+  "tags": [
+    "fluxo",
+    "habilidade",
+    "workflow-skill-creator",
+    "criar-habilidade",
+    "modelo",
+    "automacao",
+    "reutilizavel",
+    "produtividade"
+  ],
+  "attribution": "Adaptado de Google DeepMind Science Skills (CC-BY-4.0 / Apache-2.0)",
+  "about": "Conduz uma entrevista curta em rodadas para transformar um fluxo que você já executou no chat em uma habilidade pessoal sem código, com guias de referência e traduções opcionais.",
+  "does": [
+    "Resume o fluxo concluído no chat e esclarece entradas, saídas e casos extremos.",
+    "Verifica habilidades existentes e conexões ativas para reutilizá-las sem duplicação.",
+    "Apresenta um plano completo de design para aprovação antes de redigir qualquer arquivo.",
+    "Entrega o SKILL.md pronto para copiar e os arquivos opcionais com instruções seguras de salvamento manual."
+  ],
+  "examples": [
+    "Transforme o fluxo que acabamos de concluir em uma habilidade pessoal reutilizável",
+    "Empacote este processo de pesquisa e resumo como uma habilidade personalizada do Unswitch",
+    "Ajude-me a criar uma habilidade a partir das etapas do relatório semanal nesta conversa"
+  ]
+}

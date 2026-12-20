@@ -1,9 +1,9 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { ArrowUpRight, CalendarClock, Check, Square, Trash2, Volume2, Headphones, MessageCircle, Pause, Play, Plus, RefreshCw, SlidersHorizontal, Sun, Target, TriangleAlert } from "lucide-react";
-import type { TodayItem, TodayItemCommand, TodayRun, TodayView } from "@shared/types";
+import { CalendarClock, Check, Square, Trash2, Volume2, Headphones, MessageCircle, Pause, Play, Plus, RefreshCw, SlidersHorizontal, Sun, Target, TriangleAlert } from "lucide-react";
+import type { TodayItem, TodayItemCommand, TodayView } from "@shared/types";
 import { Button, buttonClass, Card, cn, Dot, Notice, Page, Select, Spinner, StatusPill } from "@/design/ui";
-import { useLocale, useT, type MessageKey } from "@/lib/i18n";
+import { useLocale, useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
 import { api } from "@/lib/api";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
@@ -11,46 +11,13 @@ import { canReviewGoal, useToday, type TodayActions } from "./useToday";
 import { TodaySetup } from "./TodaySettings";
 import { GoalCard, NewGoal } from "./Goals";
 import { CompletedSection } from "./CompletedSection";
+import { EarlierSection } from "./EarlierSection";
+import { ActivitySection } from "./ActivitySection";
 import { ItemSources } from "./ItemSources";
 import { useBriefPlayer } from "./useBriefPlayer";
 
 const time = (ts: number, locale: string) =>
   new Date(ts).toLocaleString(locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-
-const runState = {
-  running: "schedules.status.running",
-  done: "schedules.status.ok",
-  stopped: "today.stopped",
-  error: "schedules.status.error",
-  "needs-approval": "schedules.status.needsApproval",
-} satisfies Record<TodayRun["status"], MessageKey>;
-
-function ActivityLog({ runs }: { runs: TodayRun[] }) {
-  const t = useT();
-  const locale = useLocale();
-  const projects = useApp(s => s.projects);
-  return (
-    <details className="group border-t border-line pt-4">
-      <summary className="cursor-pointer text-sm font-medium text-ink-2">{t("today.activity")}</summary>
-      <ol className="mt-2 divide-y divide-line">
-        {runs.map(r => {
-          const project = projects.find(p => p.id === r.projectId);
-          return <li key={r.id} className="py-3 text-sm [overflow-wrap:anywhere]">
-            <Link to={`/chat/${r.chatId}`} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 hover:text-accent">
-              <span className="inline-flex min-w-0 items-center gap-1 font-medium">{t(`today.run.${r.kind}`)}{project && ` · ${project.name}`}<ArrowUpRight className="size-4 shrink-0" /></span>
-              <span className="text-xs text-ink-3">{time(r.startedAt, locale)} · {t(runState[r.status])}</span>
-            </Link>
-            {(r.tokens || r.cost) ? <p className="mt-1 text-xs text-ink-3">
-              {t("chat.usageTokens", { tokens: (r.tokens ?? 0).toLocaleString(locale) })}
-              {!!r.cost && ` · ${r.cost.toLocaleString(locale, { style: "currency", currency: "USD", maximumFractionDigits: 4 })}`}
-            </p> : null}
-            {r.error && <p className="mt-1 text-sm text-bad">{r.error}</p>}
-          </li>;
-        })}
-      </ol>
-    </details>
-  );
-}
 
 function ItemCard({ item, actions, listen, reviewable, onDelete }: {
   item: TodayItem; actions: TodayActions; listen?: ReactNode; reviewable: boolean; onDelete?: () => void;
@@ -137,7 +104,7 @@ function Feed({ view, actions }: { view: TodayView; actions: TodayActions }) {
   const inProject = (record: { projectId: string | null }) => !selected || record.projectId === selected;
   const items = view.items.filter(inProject);
   const open = items.filter(i => i.status === "open" && (i.snoozedUntil ?? 0) <= actions.now);
-  const deferred = items.filter(i => i.status === "dismissed" || (i.snoozedUntil ?? 0) > actions.now);
+  const deferred = items.filter(i => i.status === "dismissed" || (i.status === "open" && (i.snoozedUntil ?? 0) > actions.now));
   const goals = view.goals.filter(inProject);
   const finished = (goal: TodayView["goals"][number]) => goal.status === "completed" || goal.status === "cancelled";
   const waiting = (goal: TodayView["goals"][number]) => ["needs-input", "review", "failed", "overdue"].includes(goal.status);
@@ -155,6 +122,7 @@ function Feed({ view, actions }: { view: TodayView; actions: TodayActions }) {
   const briefings = open.filter(i => i.kind === "brief");
   const latestBrief = briefings.slice().sort((a, b) => b.createdAt - a.createdAt)[0];
   const current = latestBrief ? briefings.filter(b => new Date(b.createdAt).toDateString() === new Date(latestBrief.createdAt).toDateString()) : [];
+  const earlierItems = [...deferred, ...briefings.filter(i => !current.includes(i))];
   return (
     <div className="space-y-7">
       <div className="space-y-3">
@@ -195,11 +163,23 @@ function Feed({ view, actions }: { view: TodayView; actions: TodayActions }) {
         renderGoal={goalCard}
         renderItem={itemCard}
       />
-      {(deferred.length > 0 || briefings.length > current.length) && <details className="border-t border-line pt-4">
-        <summary className="cursor-pointer text-sm font-medium text-ink-2">{t("today.earlier")}</summary>
-        <div className="mt-3 space-y-3">{[...deferred, ...briefings.filter(i => !current.includes(i))].map(i => itemCard(i))}</div>
-      </details>}
-      {runs.length > 0 && <ActivityLog runs={runs} />}
+      {earlierItems.length > 0 && (
+        <EarlierSection
+          items={earlierItems}
+          actions={actions}
+          formatTime={(ts) => time(ts, locale)}
+          renderItem={itemCard}
+        />
+      )}
+      {runs.length > 0 && (
+        <ActivitySection
+          runs={runs}
+          allRuns={view.runs}
+          allItems={view.items}
+          actions={actions}
+          formatTime={(ts) => time(ts, locale)}
+        />
+      )}
       {creating && <NewGoal settings={settings} actions={actions} projectId={selected || null} onClose={() => setCreating(false)} />}
     </div>
   );

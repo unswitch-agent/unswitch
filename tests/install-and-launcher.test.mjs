@@ -224,11 +224,11 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
   it("parses CLI arguments consistently across subcommands", () => {
     assert.deepEqual(parseCliArgs(["open", "--browser=default"]), { command: "open", subcommand: undefined, args: [], flags: { browser: "default" } });
     assert.deepEqual(parseCliArgs(["start", "--background"]), { command: "start", subcommand: undefined, args: [], flags: { background: true } });
-    assert.deepEqual(parseCliArgs(["update", "--check", "--version", "v0.2.0", "--from-source"]), {
+    assert.deepEqual(parseCliArgs(["update", "--check", "--json", "--version", "v0.2.0", "--from-source"]), {
       command: "update",
       subcommand: undefined,
       args: [],
-      flags: { check: true, version: "v0.2.0", "from-source": true },
+      flags: { check: true, json: true, version: "v0.2.0", "from-source": true },
     });
     assert.deepEqual(parseCliArgs(["uninstall", "--purge-data"]), {
       command: "uninstall",
@@ -470,7 +470,7 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
     assert.equal(fs.existsSync(path.join(wslInstallRoot, "current/server/guest/build/linux-x64/release.json")), false);
   });
 
-  it("validates installer script syntax and creates isolated Linux/macOS app icons cleanly", { timeout: 45_000 }, (t) => {
+  it("validates installer script syntax and creates isolated Linux/macOS app icons cleanly", { timeout: 120_000 }, (t) => {
     execFileSync("sh", ["-n", path.join(REPO_ROOT, "install.sh")]);
     execFileSync("sh", ["-n", path.join(REPO_ROOT, "packaging/windows/unswitch-wsl-start")]);
     execFileSync("bash", ["-n", path.join(REPO_ROOT, "packaging/mac/bundle-lib.sh")]);
@@ -575,7 +575,18 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
     assert.match(launcherSwift, /org\.nspasteboard\.ConcealedType/);
     assert.match(launcherSwift, /org\.nspasteboard\.TransientType/);
     assert.match(launcherSwift, /trustedMacNodeBinaryPath/);
+    assert.match(launcherSwift, /"Install Update"/);
+    assert.match(launcherSwift, /posix_spawn\(/);
+    assert.match(launcherSwift, /"--json"/);
     assert.equal(launcherSwift.includes("legacyPortFile"), false);
+    const trayCs = fs.readFileSync(path.join(REPO_ROOT, "packaging/windows/launcher/TrayContext.cs"), "utf8");
+    assert.match(trayCs, /update --check --json/);
+    assert.match(trayCs, /--from-tray/);
+    assert.match(trayCs, /InstallUpdate/);
+    const installIconSh = fs.readFileSync(path.join(REPO_ROOT, "packaging/mac/install-icon.sh"), "utf8");
+    assert.match(installIconSh, /has_mac_swiftc/);
+    assert.match(installIconSh, /prebuilt_mac_helper_valid/);
+    assert.equal(installIconSh.includes("command -v swiftc"), false, "install-icon.sh must not invoke xcrun swiftc shim check");
   });
 
   it("S5: keeps pairing credentials out of browser argv across OSes and reads hasSessions on check", async (t) => {
@@ -960,6 +971,60 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
         env: { ...iconEnv, UNSWITCH_SKIP_SWIFTC: "1", UNSWITCH_BIN_PATH: "/tmp/unswitch" },
       });
       assert.match(fs.readFileSync(path.join(fallbackApp, "Contents/MacOS/Unswitch"), "utf8"), /UNSWITCH_FROM_APP_WRAPPER=1/);
+
+      // Stock Mac without Xcode CLT (simulated via UNSWITCH_XCODE_SELECT_BIN=/usr/bin/false and poisoned swiftc):
+      // (a) without prebuilt helpers, falls back cleanly to shell wrapper without invoking swiftc.
+      const poisonSwiftBin = path.join(iconTmp, "poison-swift-bin");
+      fs.mkdirSync(poisonSwiftBin, { recursive: true });
+      fs.writeFileSync(path.join(poisonSwiftBin, "swiftc"), '#!/bin/sh\necho "swiftc must not run without CLT" >&2\nexit 97\n', { mode: 0o755 });
+      const noCltEnv = {
+        ...iconEnv,
+        PATH: `${poisonSwiftBin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
+        UNSWITCH_XCODE_SELECT_BIN: "/usr/bin/false",
+        UNSWITCH_BIN_PATH: "/tmp/unswitch",
+      };
+      const noCltFallbackApp = path.join(iconTmp, "UnswitchNoCltFallback.app");
+      execFileSync("bash", [path.join(REPO_ROOT, "packaging/mac/install-icon.sh"), instRoot, noCltFallbackApp], {
+        env: noCltEnv,
+        stdio: "pipe",
+      });
+      assert.match(fs.readFileSync(path.join(noCltFallbackApp, "Contents/MacOS/Unswitch"), "utf8"), /UNSWITCH_FROM_APP_WRAPPER=1/);
+
+      // (b) with prebuilt Swift helpers + calendar helper, installs native signed Unswitch.app without invoking swiftc.
+      const helperArch = process.arch === "arm64" ? "arm64" : "x86_64";
+      const realMacHelpers = path.join(curDir, "server/mac-helpers/build");
+      const realCalendar = path.join(curDir, "server/calendar/build");
+      fs.mkdirSync(path.join(curDir, "plugins/fastforward/native/input-helper"), { recursive: true });
+      fs.copyFileSync(path.join(REPO_ROOT, "packaging/mac/bundle-lib.sh"), path.join(curDir, "packaging/mac/bundle-lib.sh"));
+      fs.copyFileSync(path.join(REPO_ROOT, "packaging/mac/Calendar.swift"), path.join(curDir, "packaging/mac/Calendar.swift"));
+      fs.copyFileSync(path.join(REPO_ROOT, "packaging/mac/Calendar-Info.plist"), path.join(curDir, "packaging/mac/Calendar-Info.plist"));
+      fs.copyFileSync(path.join(REPO_ROOT, "packaging/mac/calendar.entitlements"), path.join(curDir, "packaging/mac/calendar.entitlements"));
+      for (const f of fs.readdirSync(path.join(REPO_ROOT, "plugins/fastforward/native"))) {
+        const srcPath = path.join(REPO_ROOT, "plugins/fastforward/native", f);
+        if (f.endsWith(".swift") && fs.statSync(srcPath).isFile()) {
+          fs.copyFileSync(srcPath, path.join(curDir, "plugins/fastforward/native", f));
+        }
+      }
+      for (const f of fs.readdirSync(path.join(REPO_ROOT, "plugins/fastforward/native/input-helper"))) {
+        const srcPath = path.join(REPO_ROOT, "plugins/fastforward/native/input-helper", f);
+        if (f.endsWith(".swift") && fs.statSync(srcPath).isFile()) {
+          fs.copyFileSync(srcPath, path.join(curDir, "plugins/fastforward/native/input-helper", f));
+        }
+      }
+      execFileSync("bash", [path.join(REPO_ROOT, "packaging/mac/build-helpers.sh"), realMacHelpers, helperArch], { stdio: "pipe" });
+      execFileSync("bash", [path.join(REPO_ROOT, "packaging/mac/build-calendar.sh"), realCalendar, helperArch], { stdio: "pipe" });
+      const prebuiltApp = path.join(iconTmp, "UnswitchPrebuilt.app");
+      execFileSync("bash", [path.join(REPO_ROOT, "packaging/mac/install-icon.sh"), instRoot, prebuiltApp], {
+        env: noCltEnv,
+        stdio: "pipe",
+      });
+      execFileSync("codesign", ["--verify", "--strict", prebuiltApp]);
+      assert.equal(fs.existsSync(path.join(prebuiltApp, "Contents/Resources/observer.sha256")), true);
+      assert.equal(fs.existsSync(path.join(prebuiltApp, "Contents/Resources/input-helper.sha256")), true);
+      assert.equal(fs.existsSync(path.join(prebuiltApp, "Contents/Resources/calendar.sha256")), true);
+      assert.equal(fs.existsSync(path.join(prebuiltApp, "Contents/Resources/disclosure-reviewer.sha256")), true);
+      assert.equal(fs.existsSync(path.join(prebuiltApp, "Contents/Resources/local-llm.sha256")), true);
+      assert.match(execFileSync("/usr/bin/file", ["-b", path.join(prebuiltApp, "Contents/MacOS/Unswitch")], { encoding: "utf8" }), /Mach-O/);
     }
 
     // 6. I1/I2/I6 + S11/DD4 static layout verification
@@ -1034,6 +1099,18 @@ describe("Cross-OS CLI, browser launcher, updater, and OS icon scripts", () => {
     assert.match(parityChecks[1], /Assert-WslGondolinReady/);
     assert.match(parityChecks[2], /^\s+\}\s+if \(-not \$parityVerified\) \{\s+throw/);
     assert.match(installPs1, /--no-remove gocryptfs fuse3/);
+    assert.match(installPs1, /function Get-VerifiedLinuxGuestAsset/);
+    assert.match(installPs1, /function Get-WslGuestCompatibilityStatus/);
+    assert.match(installPs1, /function Sync-WslRootLibexecFromArchive/);
+    assert.match(installPs1, /function Install-WslPrebuiltGuest/);
+    assert.match(installPs1, /function Restore-WslPrebuiltGuestRollback/);
+    assert.match(installPs1, /function Clear-WslPrebuiltGuestRollback/);
+    assert.match(installPs1, /Test-SafeTarArchive \$guestArchive/);
+    assert.match(installPs1, /--sealed \/opt\/unswitch\/guest\.staging/);
+    assert.match(installPs1, /verify-bundle\.mjs" \/opt\/unswitch\/guest\.staging/);
+    assert.match(installPs1, /chown -R root:root \/opt\/unswitch\/guest\.staging/);
+    assert.match(installPs1, /guestStatus -eq 20/);
+    assert.match(installPs1, /guestStatus -eq 10/);
     assert.match(runtimeDockerfile, /apt-get install [^\n]*gocryptfs fuse3/);
     assert.match(runtimeDockerfile, /appendWindowsPath=false/);
     assert.match(runtimeDockerfile, /mountFsTab=false/);

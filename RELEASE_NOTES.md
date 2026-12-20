@@ -1,5 +1,12 @@
 # Release Notes
 
+## v0.1.14
+
+- **Smoother installs and updates.** Windows updates now automatically refresh the managed WSL 2 guest and helper scripts from the signed release archive when needed instead of halting for a source rebuild. macOS releases precompile the native Swift launcher and helpers (`Unswitch`, `unswitch-observer`, `unswitch-input`, and `unswitch-calendar`) and guard `swiftc` detection so stock Macs without Xcode Command Line Tools install cleanly without triggering a developer-tools prompt. Both the macOS menu bar app and Windows tray now offer one-click **Install Update** for verified signed updates.
+- **Today bulk cleanup and deduplication.** Remove finished items and goals from **Completed**, clear **Earlier briefs, snoozed and dismissed items**, and delete finished runs from **Activity and model usage** in bulk while keeping active runs protected, with recurring task and goal deduplication.
+- **Hosted Browser navigation.** Improved dropdown, picker, and scrollable popup navigation inside the supervised Hosted Browser.
+- **New built-in skills (65 total across 13 categories).** Added **Research & Health** (`openfda`, `clinical-trials`, `europepmc`, `pubmed`) and `workflow-skill-creator`.
+
 ## v0.1.13
 
 - **PDF forms and in-app PDF preview.** Fill hybrid AcroForm + XFA PDF forms (such as official IRS forms) into clean passive copies without XFA, and preview filled or attached PDFs page by page inside the side panel using offline sandboxed PNG rendering.
