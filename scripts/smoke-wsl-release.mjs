@@ -10,9 +10,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { callLauncherPair, findFreePort } from "../cli/supervisor.mjs";
 import { signWinHostReply, verifyWinHostRequest, WIN_HOST_PREFIX } from "../server/broker/win-host-bridge.ts";
 import { checkPairedSession } from "./smoke-session.mjs";
+import { fileFilterSetup } from "./ci-wsl.mjs";
 
 assert.equal(process.platform, "win32");
 assert.equal(process.env.GITHUB_ACTIONS, "true");
+assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted");
 const wsl = join(process.env.SystemRoot, "System32", "wsl.exe");
 const args = ["-d", "Unswitch", "-u", "unswitch", "--exec"];
 const dir = join(process.env.RUNNER_TEMP, "release-app");
@@ -22,6 +24,10 @@ const nodeVersion = JSON.parse(readFileSync("packaging/toolchain-pins.json", "ut
 const port = await findFreePort();
 assert.ok(port);
 const root = "/opt/unswitch/app/smoke-" + randomBytes(12).toString("hex");
+const setup = fileFilterSetup(readFileSync("install.ps1", "utf8"));
+execFileSync(wsl, ["-d", "Unswitch", "-u", "root", "--exec", "/bin/sh", "-s"], {
+  input: setup + "\n", stdio: ["pipe", "inherit", "inherit"], timeout: 120_000,
+});
 const inputFile = openSync(join(dir, archives[0]), "r");
 try {
   // Pass archive bytes over stdin, without enabling Windows mounts or interoperability.
@@ -32,6 +38,7 @@ try {
     cd "$1"
     tar -xzf -
     ONNXRUNTIME_NODE_INSTALL_CUDA=skip /usr/bin/npm ci --omit=dev --no-audit --no-fund
+    /usr/bin/node -e 'require("./server/files/build/file-filter.node")'
     /usr/bin/node --disable-sigusr1 server/guest/verify-bundle.mjs /opt/unswitch/guest
   `, "_", root, nodeVersion], { stdio: [inputFile, "inherit", "inherit"], timeout: 300_000 });
   const secret = randomBytes(32).toString("hex");

@@ -7,6 +7,14 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifySourceParity } from "../server/guest/verify-bundle.mjs";
 
+// The release smoke test stages the app directly, bypassing the PowerShell
+// bootstrap. Use the same compiler prerequisites as a fresh installation.
+export function fileFilterSetup(installer) {
+  const setup = installer.replaceAll("\r\n", "\n").match(/^    \$filterTools = @'\n([\s\S]*?)\n'@$/m)?.[1];
+  assert.ok(setup, "Missing WSL file filter setup in install.ps1");
+  return setup;
+}
+
 // A hung WSL service can leave its client or inherited pipes open. Bound the wait
 // independently of process termination, including for both recovery commands.
 export function runBounded(exe, args, timeoutMs) {
