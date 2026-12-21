@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { setImmediate } from "node:timers/promises";
+import { waitsForApproval } from "./helpers/wait-for-approval.ts";
 import { saveLocalPodcastAudio } from "../plugins/podcast/local.ts";
 import { BrokerComposio } from "../server/broker/composio.ts";
 import type { callComposioTool } from "../server/connectors/composio/client.ts";
@@ -209,7 +209,7 @@ describe("local podcast MP3 encoding and legacy WAV attachment fallback", () => 
         subject: "Morning Digest",
         body: "Podcast attached.",
       }, AbortSignal.timeout(15_000));
-      await setImmediate();
+      assert.ok(await waitsForApproval(session, pending), "Gmail approval is required before delivery");
       const card = session.current.parts?.find(p => p.type === "approval" && p.status === "pending");
       assert.ok(card && card.type === "approval", "oversized legacy WAV should convert to MP3 and present approval card");
       const details = JSON.parse(card.details!) as { attachments: { name: string; mimetype: string; bytes: number }[] };

@@ -54,7 +54,7 @@ For connected email attachments and Google Drive files use the built-in file rea
 
 The offline reader tries English and Portuguese OCR on up to four scanned pages per request. Use page ranges for longer scans. Partial text can omit important details such as dates.
 
-In an interactive chat, if OCR misses a detail, returns uncertain text or the user asks for a visual check, use the same file reader with `online_ocr=true`. Limit `start_page` and `end_page` to the relevant scan. Unswitch shows each rendered page and asks for one-time approval before sending it to the selected online model. If the model cannot read images or is local, ask the user to select an online model that accepts images. Respect a decline. Scheduled tasks use offline OCR only. Never use PDF form previews, code, web tools or Computer Use to bypass OCR approval.
+In an interactive chat, if OCR misses a detail, returns uncertain text or the user asks for a visual check, use the same file reader with `online_ocr=true`. Limit `start_page` and `end_page` to the relevant scan. Unswitch shows each rendered page and asks before sending it to the selected online model, unless the user has always allowed images for that provider. If the model cannot read images or is local, ask the user to select an online model that accepts images. Respect a decline. Scheduled tasks use offline OCR only. Never use PDF form previews, code, web tools or Computer Use to bypass OCR approval.
 
 ## Essential Python Recipes (Inside `run_code`)
 

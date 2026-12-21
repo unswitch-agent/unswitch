@@ -183,7 +183,7 @@ for (const locale of ["en", "pt-BR"] as const) {
       assert.equal(session.decide({ partId: latest().id, decision: "approve", always: true, via: "click" }), true);
       assert.equal(await uncertain, null);
       const trusted = await (await connectionRoutes.request(route)).json();
-      assert.deepEqual(trusted, { memory: "ask", tools: "allow", files: "ask", sensitive: "trust" });
+      assert.deepEqual(trusted, { memory: "ask", tools: "allow", files: "ask", images: "ask", sensitive: "trust" });
       const assessments = f.assessed();
       for (let n = 0; n < 3; n++) assert.equal(await session.reviewModelDisclosure(composioResult), null);
       assert.equal(f.assessed(), assessments);
@@ -225,7 +225,7 @@ for (const locale of ["en", "pt-BR"] as const) {
       assert.ok(await filePending);
 
       const rules = await (await connectionRoutes.request(route)).json();
-      assert.deepEqual(rules, { memory: "allow", tools: "allow", files: "ask", sensitive: "ask" });
+      assert.deepEqual(rules, { memory: "allow", tools: "allow", files: "ask", images: "ask", sensitive: "ask" });
 
       // Under sensitive: "ask", classifier high-risk, and control tokens offer click-only Always trust on the card.
       f.setRisk("high");
@@ -763,8 +763,10 @@ test("search_chats honors all four model settings for readable text copied from 
   assert.equal((await revoked).isError, true);
   const opaque = session.reviewModelDisclosure({ tool: "search_chats", text: "attachment" }, AbortSignal.timeout(2000), true);
   await setImmediate();
-  assert.equal(latest()?.oneTimeReason, "high-risk-disclosure");
-  assert.equal(latest()?.canAlways, false);
+  // Images from a tool are covered by the same choices as its text, so the card offers the one still missing.
+  assert.equal(latest()?.oneTimeReason, undefined);
+  assert.deepEqual(latest()?.modelDisclosureCategories, ["files"]);
+  assert.equal(latest()?.canAlways, true);
   assert.ok(session.decide({ partId: latest()!.id, decision: "deny", via: "click" }));
   assert.ok(await opaque);
 });

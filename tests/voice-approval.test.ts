@@ -26,7 +26,7 @@ const cases: [Partial<ApprovalPart>, keyof typeof en][] = [
   [{ app: "today", kind: "write" }, "voice.approval.goal"],
   [{ app: "schedules", kind: "delete" }, "voice.approval.deleteSchedule"],
   [{ kind: "send", reason: "unverified-tool" }, "voice.approval.custom"],
-  [{ app: "model-provider", kind: "send", oneTimeReason: "online-ocr" }, "voice.approval.onlineOcr"],
+  [{ app: "model-provider", kind: "send", canAlways: true, remember: { kind: "model-disclosure", scope: "images" } }, "voice.approval.onlineOcr"],
   [{ kind: "send", actionCount: 3 }, "voice.approval.batch"],
   [{ webPermission: { kind: "query", value: "private" } }, "voice.approval.search"],
   [{ webPermission: { kind: "searches" } }, "voice.approval.search"],

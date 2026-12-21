@@ -81,8 +81,13 @@ test("PresentationPreview renders true 16:9 themed slides, visual thumbnails, sp
   const { OfficePreview } = await import("../src/features/chat/OfficeArtifact.tsx");
 
   // 1. SSR markup contains exact theme colors, slide content, visual thumbnails, and escaped text (no <script> tags).
+  const preview = createElement(Tooltip.Provider, null, createElement(OfficePreview, { artifact: richArtifact }));
+  const loading = renderToStaticMarkup(preview);
+  assert.match(loading, /role="status"/);
+  assert.doesNotMatch(loading, /<script/i);
+  const { PresentationPreview } = await import("../src/features/chat/PresentationPreview.tsx");
   const ssrHtml = renderToStaticMarkup(
-    createElement(Tooltip.Provider, null, createElement(OfficePreview, { artifact: richArtifact })),
+    createElement(Tooltip.Provider, null, createElement(PresentationPreview, { artifact: richArtifact })),
   );
   assert.match(ssrHtml, /Midnight Executive/);
   assert.match(ssrHtml, /17204E/i);
@@ -103,7 +108,7 @@ test("PresentationPreview renders true 16:9 themed slides, visual thumbnails, sp
       createElement(
         "div",
         { style: { width: "375px", height: "620px" } },
-        createElement(Tooltip.Provider, null, createElement(OfficePreview, { artifact: richArtifact })),
+        preview,
       ),
     );
   });

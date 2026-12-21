@@ -1,4 +1,5 @@
-import { browserAddress, browserSessionChoice, isBrowserSitePermissionKind, type BrowserSitePermission } from "../../shared/browser-navigation.ts";
+import { isDeepStrictEqual } from "node:util";
+import { browserAddress, browserConsent, browserSessionChoice, isBrowserSitePermissionKind, type BrowserSitePermission } from "../../shared/browser-navigation.ts";
 import { canRememberBrowserResources } from "../../shared/consent-registry.ts";
 import type { ApprovalPart, DecisionBody } from "../../shared/types/chat.ts";
 import { installedWebTargets } from "../../shared/web-policy.ts";
@@ -12,6 +13,9 @@ import { commitPermission } from "./permission-commit.ts";
 
 /** Browser checkboxes are click-only and bounded by the final displayed card. */
 export function validBrowserDecision(card: ApprovalPart | undefined, body: DecisionBody): boolean {
+  // The broker saves what this field names, so it must be the site on the card.
+  if (body.browserConsent !== undefined && (card?.app !== "browser" || card.scheduled || body.decision !== "approve" ||
+      !isDeepStrictEqual(body.browserConsent, browserConsent(card)))) return false;
   if (!(card?.app === "browser" && body.always) && body.browserChatTyping === undefined &&
       body.rememberBrowserResources === undefined && body.browserSession === undefined) return true;
   if (card?.app !== "browser" || card.scheduled || body.decision !== "approve" || body.via !== "click") return false;

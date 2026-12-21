@@ -8,7 +8,7 @@ it("the real chat approval and paired browser share one IMAP choice with the rea
   const { RunSession } = await import("../server/engine/session.ts");
   const { sendApproval } = await import("../src/lib/disclosureDecision.ts");
   const { api } = await import("../src/lib/api.ts");
-  const { setImmediate } = await import("node:timers/promises");
+  const { waitsForApproval } = await import("./helpers/wait-for-approval.ts");
   const chat = { id: "first", title: "Fixture", createdAt: 1, updatedAt: 1, projectId: null, model: null,
     running: false, waiting: null, pinned: false, memoryPaused: true, preview: "" };
   user(LOCAL_USER).chats.push(chat);
@@ -25,7 +25,7 @@ it("the real chat approval and paired browser share one IMAP choice with the rea
     return { ok: true };
   });
   const pending = session.callTool("lookup", spec.name, {}, AbortSignal.timeout(5000));
-  await setImmediate();
+  assert.ok(await waitsForApproval(session, pending));
   const card = session.current.parts?.find(p => p.type === "approval");
   assert.ok(card);
   assert.equal(card.remember?.kind, "account-read-auto");
@@ -42,4 +42,109 @@ it("the real chat approval and paired browser share one IMAP choice with the rea
   await sign("connections/imap-mail", { revokeAccountRead: grant }, "PATCH");
   assert.deepEqual((await list()).saved, []);
   await assert.rejects(read(), /declined/);
+});
+
+it("paired chat cards commit only the displayed model categories and trust, with no second broker card", async t => {
+  const { broker, sign, prompts } = await fixture(t);
+  const { RunSession } = await import("../server/engine/session.ts");
+  const { withChatDispatch } = await import("../server/broker/client.ts");
+  const { sendApproval } = await import("../src/lib/disclosureDecision.ts");
+  const { api } = await import("../src/lib/api.ts");
+  const { waitsForApproval } = await import("./helpers/wait-for-approval.ts");
+  const model = { provider: "openrouter", id: "google/gemini-4-neon", name: "Fixture" };
+  const chat = { id: "modelcard", title: "Fixture", createdAt: 1, updatedAt: 1, projectId: null, model,
+    running: false, waiting: null, pinned: false, memoryPaused: true, preview: "", privateSources: [] };
+  const state = user(LOCAL_USER);
+  state.chats.push(chat);
+  await broker.vault.writeSecret(model.provider, "synthetic-provider-secret");
+  const deliveries = t.mock.method(broker.broker.piModels, "streamSimple", () => ({
+    async *[Symbol.asyncIterator]() { yield { type: "text_delta", delta: "ok" }; },
+    async result() { return { role: "assistant", content: [{ type: "text", text: "ok" }], stopReason: "stop" }; },
+  }));
+  const session = new RunSession(LOCAL_USER, chat, model, []);
+  t.after(() => session.stop());
+  const text = "Summarize the fixture";
+  const token = "fixture_90902";
+  session.recordUserRequest(text);
+  session.recordPromptSource("project");
+  session.recordPromptSource("notes", false, token);
+  session.recordPromptSource("imap-mail");
+  await sign("chats/" + chat.id + "/messages", { text, destination: model });
+  const context = { messages: [{ role: "user", content: "Local time\n\n" + text },
+    { role: "toolResult", content: [{ type: "text", text: token }] }] };
+  const stream = () => withChatDispatch(chat.id, () => broker.client.call("llm.streamSimple", {
+    providerId: model.provider, modelId: model.id, context,
+  }));
+  t.mock.method(api, "decide", async (id, body) => {
+    assert.equal(body.modelConsent?.provider, model.provider);
+    assert.equal(session.reserveDecision({ ...body, modelConsent: { ...body.modelConsent, provider: "google" } }), null);
+    const reservation = session.reserveDecision(body);
+    assert.ok(reservation);
+    await sign("chats/" + id + "/decisions", body);
+    assert.ok(reservation.commit());
+    return { ok: true };
+  });
+  for (const expected of [["memory", "tools", "files"], "sensitive"]) {
+    const pending = session.reviewModelDisclosure(context, AbortSignal.timeout(5000));
+    assert.ok(await waitsForApproval(session, pending));
+    const card = session.current.parts.find(p => p.type === "approval" && p.status === "pending");
+    assert.deepEqual(card?.remember, { kind: "model-disclosure", scope: expected });
+    await sendApproval(chat.id, card, { decision: "approve", via: "click", always: true });
+    assert.equal(await pending, null);
+    assert.equal(card.savedConsent, true);
+    if (expected !== "sensitive") {
+      await assert.rejects(stream(), /declined/);
+      assert.equal(prompts.splice(0).length, 1);
+    }
+  }
+  for (let i = 0; i < 3; i++) {
+    assert.equal(await session.reviewModelDisclosure(context, AbortSignal.timeout(1000)), null);
+    await stream();
+  }
+  assert.equal(deliveries.mock.callCount(), 3);
+  assert.deepEqual(prompts, []);
+  assert.equal(session.current.parts.filter(p => p.type === "approval").length, 2);
+  await sign("connections/model-context?provider=openrouter", undefined, "DELETE");
+  await assert.rejects(stream(), /declined/);
+  assert.equal(deliveries.mock.callCount(), 3);
+});
+
+it("one click on a real chat card allows an account change in the chat and in the broker", async t => {
+  const { account, conn, sign, calls, prompts } = await fixture(t);
+  const { RunSession } = await import("../server/engine/session.ts");
+  const { buildDirectMailTools } = await import("../server/connectors/direct/mail.ts");
+  const { syncDirectAccountsFromBroker } = await import("../server/connectors/direct/store.ts");
+  const { withChatDispatch } = await import("../server/broker/client.ts");
+  const { sendApproval } = await import("../src/lib/disclosureDecision.ts");
+  const { api } = await import("../src/lib/api.ts");
+  const { waitsForApproval } = await import("./helpers/wait-for-approval.ts");
+  Object.assign(conn, { live: true, access: "ask", standing: [], disclosurePolicy: "ask", readPolicy: "allow" });
+  await syncDirectAccountsFromBroker();
+  calls.mock.mockImplementation(async () => ({ visible: { accepted: ["friend@example.test"], rejected: [], unconfirmed: [] }, blind: { rejected: 0, unconfirmed: 0 } }));
+  const chat = { id: "changes", title: "Fixture", createdAt: 1, updatedAt: 1, projectId: null, model: null,
+    running: false, waiting: null, pinned: false, memoryPaused: true, preview: "", privateSources: [] };
+  user(LOCAL_USER).chats.push(chat);
+  const session = new RunSession(LOCAL_USER, chat, { provider: "fixture", id: "fixture", name: "Fixture" }, buildDirectMailTools("imap-mail"));
+  t.after(() => session.stop());
+  const send = id => withChatDispatch(chat.id, () => session.callTool(id, "imap_mail_send",
+    { to: "friend@example.test", subject: "Planning", body: "Hello", account: "reader@example.test" }, AbortSignal.timeout(5000)));
+  t.mock.method(api, "decide", async (id, body) => {
+    // A decision that names anything but the card's own changes is refused before the broker sees it.
+    for (const changeAccess of [{ ...body.changeAccess, fingerprint: "0".repeat(64) },
+      { ...body.changeAccess, changes: [{ kind: "send", sensitive: { effect: "sendMail", target: "stranger@example.test" } }] }])
+      assert.equal(session.reserveDecision({ ...body, changeAccess }), null);
+    assert.equal(session.reserveDecision({ ...body, always: false }), null);
+    await sign("chats/" + id + "/decisions", body);
+    assert.ok(session.decide(body));
+    return { ok: true };
+  });
+  const pending = send("first");
+  assert.ok(await waitsForApproval(session, pending));
+  const card = session.current.parts?.find(p => p.type === "approval");
+  assert.equal(JSON.stringify(card.changeAccess).includes(account.id), false, "the card carries no provider handle");
+  await sendApproval(chat.id, card, { decision: "approve", via: "click", always: true });
+  for (const result of [await pending, await send("second")]) assert.equal(result.isError, false, result.text);
+  assert.equal(session.current.parts.filter(p => p.type === "approval").length, 1);
+  assert.equal(prompts.length, 0, "the broker never asked again");
+  assert.equal(calls.mock.callCount(), 2);
 });

@@ -24,7 +24,7 @@ import {
 } from "./review.ts";
 import { browserChatTyping, changeBrowserSite, savedBrowserOrigins } from "../../server/store/browser-sites.ts";
 import { browserUpload } from "./upload.ts";
-import { browserBridge } from "./session-bridge.ts";
+import { browserBridge, forgetsCrashedSession } from "./session-bridge.ts";
 
 function hostLabel(rawUrl: string): string {
   try { return new URL(rawUrl).hostname.replace(/^www\./, ""); } catch { return "web page"; }
@@ -239,7 +239,7 @@ function formatSnapshotForModel(result: Record<string, unknown>, permissions: st
 }
 
 export function browserTools(): ToolSpec[] {
-  return [
+  return ([
     browserUpload,
     {
       name: "browser_open",
@@ -792,5 +792,5 @@ export function browserTools(): ToolSpec[] {
         return { text: "Hosted browser VM stopped and discarded.", summary: "Closed browser" };
       },
     },
-  ];
+  ] satisfies ToolSpec[]).map(forgetsCrashedSession);
 }

@@ -1094,7 +1094,11 @@ describe("Mid-stream provider errors: diagnostics, retry, plain wording, and ser
   });
 
   it("strips echoed secrets, headers, and request excerpts across broker diagnostics, chat errors, verify detail, and schedules", async (t) => {
-    const { getModelProvider } = await import("../server/core/providers.ts");
+    const { Hono } = await import("hono");
+    const { pairTestBrowser } = await import("./helpers/signed-request.ts");
+    const { PORT, sameOriginOnly, sessionOnly } = await import("../server/security/gate.ts");
+    const { sessionRoutes } = await import("../server/routes/session.ts");
+    const { providerRoutes } = await import("../server/routes/providers.ts");
     await import("../server/schedules/runner.ts");
     const { createSchedule } = await import("../server/schedules/store.ts");
     const { runScheduledTaskNow } = await import("../server/schedules/runner.ts");
@@ -1185,9 +1189,17 @@ describe("Mid-stream provider errors: diagnostics, retry, plain wording, and ser
     const prior = _setBrokerClientForTest(harness.client);
     t.after(() => _setBrokerClientForTest(prior));
     registerPiProviders();
-    const adapter = getModelProvider("openrouter");
-    assert.ok(adapter);
-    const verifyRes = await adapter.verify("google/gemini-4-neon", undefined);
+    const app = new Hono();
+    app.use("/api/*", sameOriginOnly);
+    app.use("/api/*", sessionOnly);
+    app.route("/api", sessionRoutes);
+    app.route("/api", providerRoutes);
+    const browser = await pairTestBrowser(app, "http://127.0.0.1:" + PORT, harness.broker.mintPairingToken());
+    const response = await browser.request("/api/providers/openrouter/verify", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ modelId: "google/gemini-4-neon" }),
+    });
+    assert.equal(response.status, 200);
+    const { result: verifyRes } = await response.json();
     assert.equal(verifyRes.ok, false);
     for (const forbidden of [echoedSecret, ["tok", "secret", "fixture", "abcdef123456"].join("_"), "confidential board salary note"]) {
       assert.equal(JSON.stringify(verifyRes).includes(forbidden), false, `VerifyResult must not contain ${forbidden}`);

@@ -19,7 +19,34 @@ export function hostedChangeScopes(slug: string, args: Record<string, unknown>, 
       ...(spokenTarget ? { spokenTarget } : {}),
     },
   ];
+  // A message permission names one channel or chat, never the whole workspace.
+  const conversation = (...ids: unknown[]): SensitiveScope[] =>
+    ids.every((id): id is string => typeof id === "string" && id.trim() !== "" && !id.includes("/")) ? scope("postMessage", ids.join("/")) : [];
   switch (slug) {
+    case "SLACK_SEND_MESSAGE":
+    case "SLACK_POST_MESSAGE":
+    case "SLACK_SCHEDULE_MESSAGE":
+      return only("channel thread_ts fallback_text markdown_text text blocks attachments parse link_names post_at unfurl_links unfurl_media reply_broadcast")
+        ? conversation(args.channel) : [];
+    case "MICROSOFT_TEAMS_TEAMS_POST_CHAT_MESSAGE":
+      return only("chat_id content content_type subject locale importance") ? conversation(args.chat_id) : [];
+    case "MICROSOFT_TEAMS_TEAMS_POST_CHANNEL_MESSAGE":
+    case "MICROSOFT_TEAMS_POST_MESSAGE_REPLY":
+      return only("team_id channel_id message_id content content_type subject summary locale importance")
+        ? conversation(args.team_id, args.channel_id) : [];
+    // A meeting that records, or that people can enter unapproved, is a separate promise from an ordinary one.
+    case "GOOGLEMEET_CREATE_MEET": {
+      const access = (args.config as { accessType?: unknown } | undefined)?.accessType;
+      if (!only("config")) return [];
+      return access === "RESTRICTED" ? scope("createMeeting") : access === "TRUSTED" || access === "OPEN" ? scope("openMeeting") : [];
+    }
+    case "MICROSOFT_TEAMS_CREATE_MEETING":
+      if (!only("user_id subject start_date_time end_date_time record_automatically")) return [];
+      return scope(args.record_automatically === false ? "createMeeting" : "openMeeting");
+    case "ZOOM_CREATE_A_MEETING":
+      if (!only("user_id topic agenda start_time timezone type duration settings__auto__recording settings__waiting__room settings__join__before__host settings__use__pmi")) return [];
+      return scope(args.settings__waiting__room === true && args.settings__join__before__host === false &&
+        args.settings__use__pmi === false && args.settings__auto__recording === "none" ? "createMeeting" : "openMeeting");
     case "GOOGLECALENDAR_CREATE_EVENT": {
       if (!only("calendar_id summary description location start_datetime end_datetime start_date end_date timezone event_duration_hour event_duration_minutes attendees guestsCanModify guestsCanInviteOthers guestsCanSeeOtherGuests recurrence visibility transparency send_updates eventType focusTimeProperties outOfOfficeProperties")) return [];
       if (args.send_updates !== undefined && !["all", "externalOnly", "none"].includes(String(args.send_updates))) return [];

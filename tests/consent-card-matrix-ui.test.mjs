@@ -8,7 +8,7 @@ import { it } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { JSDOM } from "jsdom";
 import { act, createElement as el } from "react";
-import { DISCLOSURE_TRUST_OWNERS, ONE_TIME_ONLY_REASONS, PLUGIN_READ_POLICIES, REMEMBER_OFFER_UI, deriveRememberOffer } from "../shared/consent-registry.ts";
+import { DISCLOSURE_TRUST_OWNERS, ONE_TIME_ONLY_REASONS, PLUGIN_READ_POLICIES, REMEMBER_OFFER_UI, deriveRememberOffer, offerTrust } from "../shared/consent-registry.ts";
 import { setOtherApp } from "../server/connectors/access.ts";
 import { composioSpecs } from "../server/connectors/composio/index.ts";
 import { WebApprovals } from "../server/egress/approval.ts";
@@ -137,7 +137,7 @@ it("renders interactive remember controls on every RememberOffer kind (including
     }
   }
 
-  const liveStandingBatchCard = await produceGmailCard("ui-gmail-standing", ["gmail:ca_gmail_primary"], "ask", sevenStepBatch);
+  const liveStandingBatchCard = await produceGmailCard("ui-gmail-standing", ["gmail:ca_gmail_primary"], "trust", sevenStepBatch);
   const liveDisclosureBatchCard = await produceGmailCard("ui-gmail-disclosure", ["scheduled-task", "gmail:ca_gmail_primary"], "ask", sevenStepBatch);
   const liveSensitiveBatchCard = await produceGmailCard("ui-gmail-sensitive", ["gmail:ca_gmail_primary"], "trust", {
     tools: [
@@ -227,7 +227,7 @@ it("renders interactive remember controls on every RememberOffer kind (including
   const rememberCases = [
     { label: "private browser link", part: link, expectedKind: "browser-site" },
     { label: "live 7-step Gmail batch (standing)", part: liveStandingBatchCard, expectedKind: "standing" },
-    { label: "live 7-step Gmail batch (disclosure-trust)", part: liveDisclosureBatchCard, expectedKind: "disclosure-trust" },
+    { label: "live 7-step Gmail batch (standing with trust)", part: liveDisclosureBatchCard, expectedKind: "standing", trusts: "Gmail" },
     { label: "live 3-step Mercury MCP cross-source batch (other-app disclosure-trust)", part: liveMercuryCrossBatchCard, expectedKind: "disclosure-trust" },
     { label: "live Gmail TRASH batch (sensitive)", part: liveSensitiveBatchCard, expectedKind: "sensitive" },
     ...["account-read-auto", "attachment-storage"].map(kind => ({
@@ -243,6 +243,7 @@ it("renders interactive remember controls on every RememberOffer kind (including
       ["music", { kind: "plugin", pluginId: "music", label: "ElevenLabs" }, "/skills?plugin=music"],
       ["standup", { kind: "plugin", pluginId: "standup", label: "ElevenLabs" }, "/skills?plugin=standup"],
       ["shop", { kind: "plugin", pluginId: "shop", label: "Shop" }, "/skills?plugin=shop"],
+      ["outlook", { kind: "connection", app: "outlook", label: "Outlook" }, "/connections?details=outlook"],
       ["mcp", { kind: "mcp", serverId: "demo", label: "Demo server" }, "/settings?section=advanced"],
       ["web", { kind: "web", connector: "web_fetch", label: "Website reading" }, "/connections?builtin=web_fetch"],
       ["composio", { kind: "composio", label: "Composio", scheduled: true }, "/connections?scheduledAccess=1"],
@@ -260,6 +261,27 @@ it("renders interactive remember controls on every RememberOffer kind (including
         type: "approval", id: "card-browser-site", app: "browser", kind: "send", title: "Type into Title",
         fields: [], canAlways: true, status: "pending",
         remember: { kind: "browser-site", site: { origin: "https://portal.example.test", permission: "typing" } },
+      },
+    },
+    {
+      label: "image sent to the chat model for text recognition",
+      expectedKind: "model-disclosure", settings: "/connections?modelPermissions=1", image: true,
+      part: {
+        type: "approval", id: "card-ocr", app: "model-provider", kind: "send", account: "fixture / vision",
+        title: "Send this image to read unclear text?", fields: [{ label: "Page", value: "3" }],
+        canAlways: true, status: "pending", scheduled: true, modelDisclosureProvider: "fixture",
+        remember: { kind: "model-disclosure", scope: "images" },
+        previews: [{ id: "page-3", label: "fixture.pdf", mimeType: "image/jpeg", data: "/9j/4AAQ" }],
+      },
+    },
+    {
+      label: "browser image upload",
+      expectedKind: "browser-site",
+      part: {
+        type: "approval", id: "card-upload", app: "browser", kind: "send", title: "Upload files to this site?",
+        fields: [{ label: "Website", value: "https://portal.example.test" }, { label: "File", value: "photo.jpg (1200 bytes)" }],
+        canAlways: true, status: "pending",
+        remember: { kind: "browser-site", site: { origin: "https://portal.example.test", permission: "uploads" } },
       },
     },
     ...["once", "page", "domain"].map(choice => webCase(false, choice)),
@@ -356,16 +378,6 @@ it("renders interactive remember controls on every RememberOffer kind (including
       },
     },
     {
-      label: "online OCR of a scanned page",
-      reason: "online-ocr",
-      part: {
-        type: "approval", id: "card-ocr", app: "model-provider", kind: "send", account: "fixture / vision",
-        title: "Send this image to read unclear text?", fields: [{ label: "Page", value: "3" }],
-        canAlways: false, oneTimeReason: "online-ocr", status: "pending",
-        previews: [{ id: "page-3", label: "fixture.pdf", mimeType: "image/jpeg", data: "/9j/4AAQ" }],
-      },
-    },
-    {
       label: "destructive delete",
       reason: "destructive-delete",
       part: {
@@ -433,7 +445,11 @@ it("renders interactive remember controls on every RememberOffer kind (including
     assert.ok(document.body.textContent.includes(retired.title));
     assert.equal(document.querySelector("a, input, button"), null);
 
-    for (const { label, part, expectedKind, rememberLabel, settings, webChoice } of rememberCases) {
+    for (const { label, part, expectedKind, rememberLabel, settings, webChoice, trusts } of rememberCases) {
+      assert.equal(offerTrust(part.remember)?.label, trusts, label);
+      // Text, voice and scheduled cards must all say that a combined choice also trusts the app.
+      const alsoTrust = tFn("parts.permission.alsoTrust", { name: trusts ?? "" });
+      const assertTrustNamed = () => assert.equal(document.body.textContent.includes(alsoTrust), !!trusts, `${locale} ${label}: trust wording`);
       const conn = state.connections.find((c) => c.app === part.app);
       assert.equal(deriveRememberOffer(part)?.kind, expectedKind, `${locale} ${label}`);
       const pres = resolveApprovalPresentation(part, conn, tFn);
@@ -469,6 +485,11 @@ it("renders interactive remember controls on every RememberOffer kind (including
           assert.equal(pres.yesLabel, dict["parts.approval.download"]);
           assert.equal(spoken.question, dict["voice.approval.download"]);
         }
+      }
+      assertTrustNamed();
+      if (trusts) {
+        assert.ok(explanation.includes(tFn("parts.permission.disclosure-trust", { name: trusts })), label);
+        assert.ok(explanation.includes(dict["disclosure.sensitiveCheck"]) && explanation.includes(dict["connections.exceptions"]), label + " needs both settings paths");
       }
       const controlSpec = REMEMBER_OFFER_UI[expectedKind];
       const chooseWebScope = async () => {
@@ -547,6 +568,7 @@ it("renders interactive remember controls on every RememberOffer kind (including
         })),
       );
       assert.equal(info().textContent, explanation, label + " must have identical consent guidance in both modes");
+      assertTrustNamed();
       assert.ok(!prompt.speech.includes(explanation));
       if (controlSpec.control === "checkbox") {
         const vBox = document.querySelector('input[type="checkbox"]');
@@ -827,14 +849,6 @@ it("renders interactive remember controls on every RememberOffer kind (including
           assert.deepEqual([...document.querySelectorAll("button")].map(b => b.textContent).sort(),
             [dict["browser.modelSwitch.switch"], dict["browser.modelSwitch.keep"]].sort());
         }
-        if (reason !== "online-ocr") return;
-        const [preview] = part.previews;
-        const img = document.querySelector('img[src^="data:image/jpeg"]');
-        assert.equal(img?.src, `data:image/jpeg;base64,${preview.data}`);
-        assert.equal(img.alt, preview.label);
-        assert.ok(document.body.textContent.includes(part.account));
-        assert.ok(!document.body.textContent.includes(dict["disclosure.manageModelPermissions"]));
-        assert.equal(document.querySelectorAll("button").length, 2, "OCR has no exclusion or reusable consent controls");
       };
       checkCard();
       assert.ok(once && document.body.textContent.includes(once), label + " must explain why access cannot be saved");

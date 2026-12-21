@@ -43,6 +43,7 @@ const hostedAdapter = "server/connectors/composio/index.ts";
 const reviewCard = "server/connectors/review-card.ts";
 const directGate = "server/connectors/direct/store.ts";
 const session = "server/engine/session.ts";
+const savedConsents = "server/engine/remember.ts";
 const browserRegistry = "shared/browser-navigation.ts";
 const webTools = "server/tools/web.ts";
 const webFields = /^webPermission(?:Alternatives)?$/;
@@ -71,8 +72,8 @@ const oneTimeOwners: Readonly<Record<string, readonly OneTimeOnlyReason[]>> = {
   "plugins/telegram/chat.ts": ["ungrantable-action"],
   "plugins/slack-channel/chat.ts": ["ungrantable-action"],
   "plugins/shop/server.ts": ["ungrantable-action"],
-  "plugins/browser/upload.ts": ["browser-upload"],
-  "plugins/browser/review.ts": ["browser-committing-action", "browser-key"],
+
+  "plugins/browser/review.ts": ["browser-committing-action", "browser-key", "browser-upload"],
   "plugins/browser/tools.ts": ["browser-origin-navigation", "browser-takeover"],
   "plugins/fastforward/server.ts": ["desktop-action"],
   "plugins/fastforward/desktop-review.ts": ["desktop-action"],
@@ -518,8 +519,13 @@ export function createReadConsentAudit(violations: SecurityRuleViolation[]) {
         if (!review && !(file === "plugins/fastforward/tools/read-tools.ts" && tool === "desktop_list_windows")) fail("Desktop tools require a review inside applyComputerUseGuard.");
         if (file === "plugins/fastforward/tools/read-tools.ts" && tool !== "desktop_list_windows" && !call(review, "reviewRead")) fail("Desktop observations must use reviewRead.");
       } else if (family === "browser") {
-        // Uploads read only specifically selected local files and always require a per-batch review.
-        if (!present(review) || (!isPublic && !(file === "plugins/browser/upload.ts" && tool === "browser_upload" && contains(review, n => literal(n) === "browser-upload")))) {
+        // This wrapper only watches a tool's run for a crashed tab. The tool it wraps is checked where it is declared.
+        const [base, ...changed] = obj.properties;
+        if (file === "plugins/browser/session-bridge.ts" && enclosingFunction(obj) === "forgetsCrashedSession" &&
+            base && ts.isSpreadAssignment(base) && base.expression.getText() === "spec" &&
+            changed.length === 1 && changed[0] && ts.isPropertyAssignment(changed[0]) && changed[0].name.getText() === "run") return;
+        // Uploads read only specifically selected local files, through the upload rule in the policy kernel.
+        if (!present(review) || (!isPublic && !(file === "plugins/browser/upload.ts" && tool === "browser_upload" && call(review, "reviewBrowserUpload")))) {
           fail("Browser tools need a review and may not introduce an unclassified private read.");
         }
         if (!tool || browserTools.has(tool) || obj.properties.some(ts.isSpreadAssignment) ||
@@ -771,8 +777,8 @@ export function createReadConsentAudit(violations: SecurityRuleViolation[]) {
       if (!contains(files.get(pluginGate), n => ts.isObjectLiteralExpression(n) && literal(field(n, "kind")) === "read" && !!field(n, "pluginReadTarget"))) {
         report(pluginGate, "Plugin read review must expose the reusable pluginReadTarget.");
       }
-      if (!contains(files.get(session), n => ts.isCaseClause(n) && literal(n.expression) === "plugin-read-auto" && call(n, "setPluginReadPolicy"))) {
-        report(session, "Apply approved plugin-read-auto choices through setPluginReadPolicy.");
+      if (!contains(files.get(savedConsents), n => ts.isPropertyAssignment(n) && literal(n.name) === "plugin-read-auto" && call(n, "setPluginReadPolicy"))) {
+        report(savedConsents, "Apply approved plugin-read-auto choices through setPluginReadPolicy.");
       }
       if (!call(files.get(accountGate), "pluginChatGrant")) report(accountGate, "Include plugin chat grants in the revocation path.");
     }

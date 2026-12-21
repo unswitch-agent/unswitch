@@ -1,23 +1,13 @@
 import assert from "node:assert/strict";
-import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { EventEmitter } from "node:events";
-import { PassThrough } from "node:stream";
 import { it, type TestContext } from "node:test";
 import { browserBridge } from "../plugins/browser/session-bridge.ts";
-import { browserTools } from "../plugins/browser/tools.ts";
-import { registerBuiltInPlugins } from "../plugins/index.ts";
 import type { BrowserSessionSnapshot } from "../server/broker/browser-authority.ts";
-import { RunSession } from "../server/engine/session.ts";
 import { settingsRoutes } from "../server/routes/settings.ts";
 import { browserSiteGrants, savedBrowserOrigins } from "../server/store/browser-sites.ts";
-import { LOCAL_USER, resetUser, subscribe } from "../server/store/db.ts";
-import { attachJsonLineReader, encodeJsonLine } from "../server/workers/framing.mjs";
-import type { ApprovalPart, Chat, DecisionBody } from "../shared/types.ts";
-import { startTestBroker } from "./helpers/broker-harness.ts";
-import { deferred } from "./helpers/deferred.ts";
+import { LOCAL_USER } from "../server/store/db.ts";
+import { browserRunFixture, origin, sibling } from "./helpers/browser-run.ts";
 
-const origin = "https://portal.example.test";
-const sibling = "https://other.portal.example.test";
+const fixture = (t: TestContext, overflow = false) => browserRunFixture(t, { overflow });
 const site = { origin, permission: "actions" } as const;
 const pointer = ["browser_pointer", { action: "click", x: 100, y: 80 }] as const;
 const enter = ["browser_press", { key: "Enter" }] as const;
@@ -28,104 +18,6 @@ const routine = [
   ["browser_type", { ref: "@e2", text: "Peas", pressEnter: true }],
 ] as const;
 const typing = ["browser_type", { ref: "@e2", text: "Carrots" }] as const;
-type Action = readonly [string, Record<string, unknown>];
-
-// Keep the actual RunSession, broker IPC, grant revisions and pointer hit testing.
-// Only the guest, proxy and optional disclosure classifier are simulated.
-async function fixture(t: TestContext, overflow = false) {
-  registerBuiltInPlugins();
-  const state = resetUser(LOCAL_USER);
-  state.enabledExtensions.browser = true;
-  const chat: Chat = { id: "chat_browser_actions", title: "Browser approvals", projectId: null, createdAt: 1,
-    updatedAt: 1, model: null, pinned: false, memoryPaused: true, running: false, waiting: null, preview: "" };
-  state.chats.push(chat);
-  (state.disclosureEvidence ??= {})[chat.id] = { tokens: [], results: [], overflow };
-  const commands: string[] = [];
-  function pipe() {
-    const stdin = new PassThrough(), stdout = new PassThrough(), stderr = new PassThrough();
-    return Object.assign(new EventEmitter() as ChildProcessWithoutNullStreams, {
-      stdin, stdout, stderr, stdio: [stdin, stdout, stderr, new PassThrough()], kill: () => true,
-    });
-  }
-  const broker = startTestBroker({
-    classifyDisclosureForTest: async () => "uncertain",
-    browserHooks: {
-      getImageStatus: () => ({ ready: true, installed: true, disabled: false, imageDir: null,
-        hardwareAccel: { available: true, engine: "hvf" } }),
-      spawnProxyWorker: () => {
-        const proxy = pipe();
-        setImmediate(() => proxy.stdout.write(encodeJsonLine({ op: "ca", pem: "-----BEGIN CERTIFICATE-----" })));
-        return proxy;
-      },
-      launchGuest: () => {
-        const child = pipe();
-        const page = { url: "about:blank", docEpoch: 1 };
-        attachJsonLineReader(child.stdin, line => {
-          const cmd = JSON.parse(line) as { op: string; id: number; url: string; points: { x: number; y: number }[] };
-          if (cmd.op === "boot") return child.stdout.write(encodeJsonLine({ op: "ready", sandboxVerified: true }));
-          commands.push(cmd.op);
-          if (cmd.op === "open") { page.url = cmd.url; page.docEpoch++; }
-          const result = cmd.op === "cookie_checkpoint" ? { cookies: [], storage: [] }
-            : cmd.op === "inspect_points" ? { ...page, points: cmd.points.map(p =>
-              ({ ...p, tag: "div", name: "Grid", isSubmit: p.x === 250 })) }
-            : cmd.op === "snapshot" ? { ...page, elements: [
-              { ref: "@e1", tag: "button", name: "Continue", isSubmit: true },
-              { ref: "@e2", tag: "input", role: "textbox", name: "Product" },
-              { ref: "@e3", tag: "button", name: "Delete" },
-              { ref: "@e4", tag: "button", name: "Continue", formActionOrigin: sibling },
-            ] } : page;
-          child.stdout.write(encodeJsonLine({ op: "reply", id: cmd.id, ok: true, result }));
-        });
-        setImmediate(() => child.stdout.write("UNSWITCH-BROWSER-GUEST/1\n"));
-        return { child, proxyTunnel: new PassThrough(), shutdownComplete: Promise.resolve(), kill: () => {} };
-      },
-      dispatchBrowser: async () => assert.fail("Unexpected network request"),
-    },
-  });
-  const run = new RunSession(LOCAL_USER, chat, { provider: "test", id: "fixture", name: "Fixture" }, browserTools());
-  t.after(async () => {
-    run.stop();
-    try { await browserBridge.stopAll(); } finally { broker.close(); }
-  });
-  await broker.client.call("web.initialize", { apps: [] });
-  run.recordPromptSource("notes", false, "Reference fixture-123456");
-
-  let seq = 0;
-  async function review([name, args]: Action) {
-    const id = "step_" + ++seq;
-    const pending = deferred<ApprovalPart>();
-    const unsubscribe = subscribe(LOCAL_USER, event => {
-      if (event.type === "part.upsert" && event.chatId === chat.id && event.part.type === "approval" &&
-          event.part.status === "pending") pending.resolve(event.part);
-    });
-    const outcome = run.gate(id, name, args, t.signal);
-    const card = await Promise.race([pending.promise, outcome.then(() => undefined)]).finally(unsubscribe);
-    const decide = (choice: Omit<DecisionBody, "partId">) => {
-      assert.ok(card, name + " should require approval");
-      return run.decide({ partId: card.id, ...choice });
-    };
-    const execute = async () => {
-      assert.equal(await outcome, null);
-      return run.execute(id, name, args, t.signal);
-    };
-    return { card, decide, outcome, execute };
-  }
-
-  async function perform(action: Action, choice?: Omit<DecisionBody, "partId" | "decision">) {
-    const step = await review(action);
-    if (choice) assert.ok(step.decide({ decision: "approve", ...choice }));
-    else assert.equal(step.card, undefined, "Unexpected approval for " + action[0]);
-    const result = await step.execute();
-    assert.ok(!result.isError, result.text);
-    return step.card;
-  }
-  async function open(url: string) {
-    await perform(["browser_open", { url }], { via: "voice" });
-    await perform(["browser_snapshot", {}]);
-  }
-  await open(origin);
-  return { broker, chat, commands, review, perform, open };
-}
 
 it("offers the same private-link permission on first visits and disclosure-only cards, with click-only reuse and revocation", async t => {
   const { review, perform, commands } = await fixture(t);

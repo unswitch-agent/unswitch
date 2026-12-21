@@ -469,8 +469,8 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
         'const conflict = { ["noAlways"]: true, oneTimeReason: "browser-upload", browserSite: {} };',
         'const valid = { outcome: "ask", request: { ...bare, ...target } };',
         'const once = { outcome: "ask", request: { ...bare, noAlways: true, oneTimeReason: "unverified-tool" } };',
-        'const wrongOcrSource = { app: "web", kind: "send", noAlways: true, oneTimeReason: "online-ocr" };',
-        'const wrongOcrAction = { app: "model-provider", kind: "write", noAlways: true, oneTimeReason: "online-ocr" };',
+        'const wrongOcrSource = { app: "web", kind: "send", noAlways: true, oneTimeReason: "browser-model-switch" };',
+        'const wrongOcrAction = { app: "model-provider", kind: "write", noAlways: true, oneTimeReason: "browser-model-switch" };',
       ].join("\n"),
       "server/connectors/fixture.ts": [
         'type RequestShape = { kind: string; disclosureTrustTarget?: object };',
@@ -578,6 +578,7 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
     const dir = setupFixtureRepo({
       "shared/capabilities.ts": 'export const PLUGIN_IDS = ["telegram", "openbudget", "garmin", "music", "browser", "fastforward", "future"] as const;',
       "shared/consent-registry.ts": 'export const PLUGIN_READ_POLICIES = { openbudget: ["readPolicy", "investmentReadPolicy"] } as const;',
+      "server/engine/remember.ts": 'export const SAVED_CONSENTS = { "plugin-read-auto": { commit: () => true }, other: { commit: () => setPluginReadPolicy() } };',
       "plugins/telegram/reads.ts": [
         'import { reviewPluginRead as plan } from "../../server/connectors/plugin-consent.ts";',
         'const validReview = () => plan(ctx, "telegram", request);',
@@ -634,7 +635,7 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
     assert.ok(has("plugins/openbudget/server.ts", "return reviewPluginRead"));
     assert.ok(has("plugins/openbudget/client.tsx", "Render PluginReadPermissionsControl"));
     assert.ok(has("src/features/connections/PluginReadPermissionsControl.tsx", "each, chat and allow"));
-    assert.ok(has("server/engine/session.ts", "setPluginReadPolicy"));
+    assert.ok(has("server/engine/remember.ts", "setPluginReadPolicy"));
     assert.ok(has("plugins/garmin/server.ts", "withHealthGate"));
     assert.ok(has("plugins/music/server.ts", "readsPrivateData"));
     assert.ok(has("plugins/music/server.ts", "outboundDisclosure"));

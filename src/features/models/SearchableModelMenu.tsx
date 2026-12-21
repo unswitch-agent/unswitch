@@ -5,7 +5,7 @@ import { useApp } from "@/lib/store";
 import type { ModelRef, ProviderInfo } from "@shared/types";
 import { Search, X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
-import { mergeProviderModels, modelsForProviderDisplay, providerHasFullCatalog } from "./modelCatalog";
+import { mergeProviderModels, providerHasFullCatalog, splitProviderModelsForDisplay } from "./modelCatalog";
 
 /**
  * Compact search input placed at the top of model picker menus without stealing Radix
@@ -146,6 +146,7 @@ export function SearchableModelMenu({
   const t = useT();
   const providerCatalogs = useApp((s) => s.providerCatalogs);
   const providerCatalogLoading = useApp((s) => s.providerCatalogLoading);
+  const openrouterFreeModels = useApp((s) => s.openrouterFreeModels);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [showAll, setShowAll] = useState(false);
@@ -160,10 +161,14 @@ export function SearchableModelMenu({
   }, [open]);
 
   const ready = providers.filter((p) => p.status === "ready" && p.models.length > 0);
-  const curatedCount = ready.reduce((sum, p) => sum + p.models.length, 0);
+  const curatedCount = ready.reduce((sum, p) => {
+    const baseFree = p.id === "openrouter" ? Math.min(3, openrouterFreeModels.length) : 0;
+    return sum + p.models.filter((m) => !m.free).length + baseFree;
+  }, 0);
   const totalCount = ready.reduce((sum, p) => {
     const catalog = providerHasFullCatalog(p) ? providerCatalogs[p.id] : undefined;
-    return sum + mergeProviderModels(p.models, catalog).length;
+    const merged = mergeProviderModels(p.models, catalog);
+    return sum + (p.id === "openrouter" ? mergeProviderModels(merged, openrouterFreeModels).length : merged.length);
   }, 0);
   const loadingAny = ready.some((p) => providerHasFullCatalog(p) && Boolean(providerCatalogLoading[p.id]));
 
@@ -171,18 +176,21 @@ export function SearchableModelMenu({
   const groups = ready
     .map((p) => {
       const catalog = providerHasFullCatalog(p) ? providerCatalogs[p.id] : undefined;
+      const split = splitProviderModelsForDisplay({
+        provider: p,
+        catalog,
+        freeModels: p.id === "openrouter" ? openrouterFreeModels : undefined,
+        query,
+        showAll,
+        selectedRef,
+      });
       return {
         provider: p,
-        models: modelsForProviderDisplay({
-          provider: p,
-          catalog,
-          query,
-          showAll,
-          selectedRef,
-        }),
+        models: split.regular,
+        freeModels: split.free,
       };
     })
-    .filter((g) => !trimmedQuery || g.models.length > 0);
+    .filter((g) => !trimmedQuery || g.models.length > 0 || g.freeModels.length > 0);
 
   const showDefaultOption = Boolean(
     defaultOption && (!trimmedQuery || defaultOption.label.toLowerCase().includes(trimmedQuery.toLowerCase())),
@@ -233,6 +241,29 @@ export function SearchableModelMenu({
                 </MenuItem>
               );
             })}
+            {g.freeModels.length > 0 && (
+              <div>
+                <div className="mt-1 border-t border-line/70 px-2.5 pt-2 pb-1">
+                  <p className="text-xs font-semibold text-ink-2">{t("models.freeSectionTitle")}</p>
+                  <p className="mt-0.5 text-[0.6875rem] leading-snug text-ink-3">{t("models.freeDisclaimer")}</p>
+                </div>
+                {g.freeModels.map((m) => {
+                  const checked = Boolean(selectedRef && selectedRef.provider === g.provider.id && selectedRef.id === m.id);
+                  const hint = (Boolean(trimmedQuery) || showAll) && m.id !== m.name ? m.id : t("models.freeBadge");
+                  return (
+                    <MenuItem
+                      key={`${g.provider.id}/${m.id}`}
+                      icon={<ProviderMark id={g.provider.id} size="xs" />}
+                      hint={hint}
+                      checked={checked}
+                      onSelect={() => onSelect({ provider: g.provider.id, id: m.id })}
+                    >
+                      {m.name}
+                    </MenuItem>
+                  );
+                })}
+              </div>
+            )}
           </div>
         ))}
 

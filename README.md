@@ -37,7 +37,7 @@ Unswitch connects to Gmail, Outlook, Calendar, Drive, OneDrive, Slack, Notion, i
 - **Integrated notes:** Connect your Obsidian, Notion or let Unswitch manage your notes directly, all without leaving the app. Allow your agent to update your to-do lists, notes and anything else that is relevant to you.
 - **Computer Use and Fast-Forward.** Demonstrate a task, review the captured context and edit the prompt before asking Unswitch to operate an app.
 - **[Live Desktop](docs/memory-and-voice.md#live-desktop) (experimental, macOS and Windows).** This separate feature is off by default. When you start a session on your computer, Google Gemini receives microphone audio, images and text from the apps or windows you select. You can separately allow sending, deleting, paying or posting for that session. Unidentified controls stay manual. Review delegated requests in the tab that started Live. A native indicator stays visible even outside the browser. Press **Esc** to stop.
-- **Cloud retention.** Unswitch requests Zero Data Retention routing and denies data collection for OpenRouter models. Connected services, including Composio and custom MCP servers, have their own policies. Check provider settings, logs and plan terms before sharing sensitive data.
+- **Cloud retention.** Unswitch requests Zero Data Retention routing and denies data collection for paid OpenRouter models. Optional live `:free` OpenRouter models are for testing only and do not guarantee Zero Data Retention. Connected services, including Composio and custom MCP servers, have their own policies. Check provider settings, logs and plan terms before sharing sensitive data.
 - **Human-in-the-loop approvals:** Sending emails or messages, sharing files, deleting items, modifying host folders, and sending sensitive context default to **Ask first** with inspectable review cards. Built-in web search uses DuckDuckGo (with Wikipedia fallback).
 - **Self explanatory:** Don't know how to do a thing? Ask Unswitch and let it guide you.
 - **Personalized memory:** Unswitch learns with you and keeps important things in mind, with your authorization and control. Remember personal preferences, or memories per project. It associates entities and maps them. For example, where do you keep your shopping lists, todo items, which email account you use for what, which projects are you working on, etc.
@@ -62,7 +62,7 @@ The commands check the installer against its pinned SHA-256 digest before runnin
 ```sh
 (
   set -eu
-  tag=v0.1.16
+  tag=v0.1.17
   expected_sh=2324a7b817153dae01b7ab82fd2bddc795a93e5e435e9ed95c66f96efdc11d53
   dir=$(mktemp -d)
   trap 'rm -f "$dir/install.sh"; rmdir "$dir"' EXIT
@@ -87,7 +87,7 @@ The commands check the installer against its pinned SHA-256 digest before runnin
 ```powershell
 & {
   $ErrorActionPreference = 'Stop'
-  $tag = 'v0.1.16'
+  $tag = 'v0.1.17'
   $expectedPs1 = '00cee6fe7d0a7b681296a4ff01615250aa8db184d150fdad30ec16610075b4c7'
   $file = Join-Path ([IO.Path]::GetTempPath()) ("unswitch-" + [guid]::NewGuid().ToString('N') + '.ps1')
   try {

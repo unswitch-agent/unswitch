@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { TodayItem } from "@shared/types";
 import { KOKORO_DEFAULT_VOICES } from "@shared/voice";
 import { toSpokenSentences } from "@shared/voice-speech";
 import { SpeechPlayer } from "@/features/voice/player";
@@ -7,7 +8,7 @@ import { useApp } from "@/lib/store";
 import { useLocale, useT } from "@/lib/i18n";
 
 // A briefing is private. Only enqueue its summary, and always select local speech.
-export function useBriefPlayer() {
+export function useBriefPlayer(open: readonly TodayItem[]) {
   const voiceOpen = useApp(s => s.voiceFor !== null);
   const locale = useLocale();
   const t = useT();
@@ -21,7 +22,9 @@ export function useBriefPlayer() {
     void playback.ctx.close();
     setActive("");
   };
-  useEffect(() => () => stop(), [voiceOpen, locale]);
+  // Stop private audio when its control leaves the feed, including on completion.
+  const available = !active || open.some(item => item.id === active);
+  useEffect(() => () => stop(), [voiceOpen, locale, available]);
   const speak = async (id: string, summary: string) => {
     const wasPlaying = id === active;
     stop();

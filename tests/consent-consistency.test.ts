@@ -18,11 +18,12 @@ import {
   type RememberOffer,
   type ReadPolicyPlugin,
   type ReusableConsentKind,
+  offerTrust,
 } from "../shared/consent-registry.ts";
 import { resolveCardConsent } from "../server/security/card-consent.ts";
 import { APP_IDS } from "../shared/types/policy-primitives.ts";
 import { setOtherApp } from "../server/connectors/access.ts";
-import type { ApprovalPart, Chat, Connection, CustomMcpServer } from "../shared/types.ts";
+import type { AppId, ApprovalPart, Chat, Connection, CustomMcpServer } from "../shared/types.ts";
 import { composioSpecs, reviewComposioMetadata, reviewFor } from "../server/connectors/composio/index.ts";
 import { plannedCalls } from "../server/connectors/composio/dispatch.ts";
 import { actions, catalogEffect, readTools, unsupportedDelivery } from "../server/connectors/composio/operations.ts";
@@ -77,7 +78,7 @@ const MODEL = { provider: "openai", id: "gpt-5", name: "GPT-5" };
 function assertCardInvariants(
   card: ApprovalPart,
   _conn: Connection | undefined,
-  expected: { canAlways: true; rememberKind: RememberOffer["kind"]; label: string } | { canAlways: false; oneTimeReason: OneTimeOnlyReason; label: string },
+  expected: { canAlways: true; rememberKind: RememberOffer["kind"]; alsoTrusts?: AppId; label: string } | { canAlways: false; oneTimeReason: OneTimeOnlyReason; label: string },
 ) {
   const { label } = expected;
   assert.equal(card.canAlways, expected.canAlways, `${label}: unexpected canAlways`);
@@ -89,6 +90,7 @@ function assertCardInvariants(
   if (expected.canAlways) {
     assert.equal(card.oneTimeReason, undefined, `${label}: grantable card must not carry oneTimeReason`);
     assert.equal(card.remember?.kind, expected.rememberKind, `${label}: unexpected remember.kind`);
+    assert.equal(offerTrust(card.remember)?.app, expected.alsoTrusts, `${label}: the card must name exactly the trust it saves`);
   } else {
     assert.equal(card.remember, undefined, `${label}: one-time card must not carry remember`);
     assert.ok(
@@ -191,15 +193,24 @@ describe("Approval card & scheduled-task consent consistency invariants", () => 
     }
   });
 
-  it("reserves one-time online OCR approval for an image sent to the selected model", () => {
+  it("offers the image choice only on the card that shows the image, and nothing else there", () => {
     const card = { app: "model-provider" as const, kind: "send", tool: "online_ocr",
       multipleDestinations: false, hasReusableTarget: false, verifiedRead: false };
-    assert.deepEqual(resolveCardConsent(undefined, "online-ocr", card), { canAlways: false, oneTimeReason: "online-ocr" });
-    assert.equal(resolveCardConsent(undefined, "online-ocr", { ...card, tool: "model_input" }), undefined);
-    assert.equal(resolveCardConsent(undefined, "online-ocr", { ...card, app: "gmail" }), undefined);
-    assert.equal(resolveCardConsent(undefined, "online-ocr", { ...card, kind: "read" }), undefined);
-    assert.equal(resolveCardConsent(undefined, "online-ocr", { ...card, multipleDestinations: true }), undefined);
-    assert.equal(resolveCardConsent({ kind: "model-disclosure", scope: ["files"] }, "online-ocr", card), undefined);
+    const images = { kind: "model-disclosure", scope: "images" } as const;
+    assert.deepEqual(resolveCardConsent(images, undefined, card), { canAlways: true, remember: images });
+    assert.equal(resolveCardConsent(images, undefined, { ...card, tool: "model_input" }), undefined);
+    assert.equal(resolveCardConsent({ kind: "model-disclosure", scope: ["files"] }, undefined, card), undefined);
+    assert.equal(resolveCardConsent({ kind: "model-disclosure", scope: "sensitive" }, undefined, card), undefined);
+    assert.equal(resolveCardConsent(images, undefined, { ...card, kind: "read" }), undefined);
+  });
+
+  it("accepts a combined choice only when the kernel allows both of its permissions", () => {
+    const card = { app: "notion" as const, kind: "write", tool: "fixture", multipleDestinations: false, hasReusableTarget: true, verifiedRead: false };
+    const trust = (app: AppId) => ({ kind: "connection" as const, app, label: app });
+    const standing = { kind: "standing" as const, app: "notion" as const };
+    assert.ok(resolveCardConsent(standing, undefined, card)?.canAlways);
+    assert.ok(resolveCardConsent({ ...standing, trust: trust("notion") }, undefined, card)?.canAlways);
+    assert.equal(resolveCardConsent({ ...standing, trust: trust("slack") }, undefined, card), undefined);
   });
 
   it("prevents every one-time reason from hiding verified read, lookup and website choices", () => {
@@ -338,7 +349,6 @@ describe("Approval card & scheduled-task consent consistency invariants", () => 
       );
     }
 
-    const alwaysOneTimeSlugs = new Set(["SLACK_SEND_MESSAGE", "SLACK_POST_MESSAGE", "SLACK_SCHEDULE_MESSAGE"]);
     resetUser(LOCAL_USER);
     const state = user(LOCAL_USER);
     let checkedCases = 0;
@@ -370,7 +380,7 @@ describe("Approval card & scheduled-task consent consistency invariants", () => 
         assert.equal(parameterCoverage(slug, safeArgs), "verified", `${slug} fixture must pass parameterCoverage`);
         const effect = catalogEffect(slug, safeArgs)!;
         const scopes = hostedChangeScopes(slug, safeArgs, effect);
-        const isGrantable = !alwaysOneTimeSlugs.has(slug) && (scopes === undefined || scopes.length > 0);
+        const isGrantable = scopes === undefined || scopes.length > 0;
 
         for (const access of ["ask", "write"] as const) {
           for (const disclosurePolicy of ["ask", "trust"] as const) {
@@ -460,7 +470,7 @@ describe("Approval card & scheduled-task consent consistency invariants", () => 
       const pending = pureSession.callTool("modify-1", BATCH_TOOL, sevenStepBatch);
       const card = await waitForCard(pureSession);
       assert.equal(card.partial, true);
-      assertCardInvariants(card, gmail, { canAlways: true, rememberKind: "standing", label: "pure Gmail fetch->batch-modify" });
+      assertCardInvariants(card, gmail, { canAlways: true, rememberKind: "standing", alsoTrusts: "gmail", label: "pure Gmail fetch->batch-modify, unverified by the local check" });
       assert.equal(pureSession.decide({ partId: card.id, decision: "deny", via: "click" }), true);
       assert.equal((await pending).isError, true);
     } finally {
@@ -468,9 +478,8 @@ describe("Approval card & scheduled-task consent consistency invariants", () => 
     }
 
     // 2. Real-world scheduled-task / memory workflow with default access:"ask" + disclosurePolicy:"ask":
-    //    Step 1 card offers Always trust sending data to Gmail (breaks the ask+ask Catch-22),
-    //    Step 2 card offers Don't ask again for changes in Gmail (standing write grant),
-    //    Step 3 unattended scheduled task runs automatically with ZERO prompts!
+    //    One card names and saves both the write permission and trust in Gmail, so the next
+    //    batch and an unattended scheduled run need ZERO prompts!
     const schedManualChat = makeChat("gmail-sched-manual", {
       scheduledTaskId: "triage-gmail",
       privateSources: ["scheduled-task", "memory"],
@@ -486,24 +495,19 @@ describe("Approval card & scheduled-task consent consistency invariants", () => 
         ],
       };
       const step1 = schedSession.callTool("sched-step-1", BATCH_TOOL, altSpellingBatch);
-      const trustCard = await waitForCard(schedSession);
-      assert.equal(trustCard.partial, true);
-      assertCardInvariants(trustCard, gmail, { canAlways: true, rememberKind: "disclosure-trust", label: "scheduled ask/ask step 1" });
-      assert.deepEqual(trustCard.disclosureTrustTarget, { kind: "connection", app: "gmail", label: "Gmail" });
-      assert.equal(schedSession.decide({ partId: trustCard.id, decision: "approve", always: true, via: "voice" }), false);
-      assert.equal(schedSession.decide({ partId: trustCard.id, decision: "approve", always: true, via: "click" }), true);
+      const bothCard = await waitForCard(schedSession);
+      assert.equal(bothCard.partial, true);
+      assertCardInvariants(bothCard, gmail, { canAlways: true, rememberKind: "standing", alsoTrusts: "gmail", label: "scheduled ask/ask" });
+      assert.equal(schedSession.decide({ partId: bothCard.id, decision: "approve", always: true, via: "voice" }), false);
+      assert.equal(gmail.disclosurePolicy, "ask");
+      assert.equal(gmail.standing.length, 0);
+      assert.equal(schedSession.decide({ partId: bothCard.id, decision: "approve", always: true, via: "click" }), true);
       assert.equal((await step1).isError, false);
       assert.equal(gmail.disclosurePolicy, "trust");
-      assert.equal(gmail.standing.length, 0, "trusting disclosure must NEVER silently grant write permission");
-
-      const step2 = schedSession.callTool("sched-step-2", BATCH_TOOL, sevenStepBatch);
-      const standingCard = await waitForCard(schedSession);
-      assert.equal(standingCard.partial, true);
-      assertCardInvariants(standingCard, gmail, { canAlways: true, rememberKind: "standing", label: "scheduled ask/trust step 2" });
-      assert.equal(schedSession.decide({ partId: standingCard.id, decision: "approve", always: true, via: "voice" }), false);
-      assert.equal(schedSession.decide({ partId: standingCard.id, decision: "approve", always: true, via: "click" }), true);
-      assert.equal((await step2).isError, false);
       assert.deepEqual(gmail.standing, [{ kind: "write", accountId: "ca_gmail_primary", connectedAt: 100 }]);
+
+      assert.equal((await schedSession.callTool("sched-step-2", BATCH_TOOL, sevenStepBatch)).isError, false);
+      assert.equal(schedSession.current.parts?.filter(p => p.type === "approval").length, 1);
       assert.equal(deliveries, 2);
     } finally {
       schedSession.stop();
@@ -774,9 +778,9 @@ describe("Approval card & scheduled-task consent consistency invariants", () => 
     await captureCard("m-comp-meta", "COMPOSIO_SEARCH_TOOLS", { queries: [{ use_case: "label emails" }] }, undefined, {
       canAlways: true, rememberKind: "disclosure-trust", label: "Composio lookup",
     });
-    // Direct mail send under disclosurePolicy:"ask" + ["memory","notes"] offers disclosure-trust (NO dead-end!).
+    // Direct mail send under disclosurePolicy:"ask" + ["memory","notes"] offers the recipient and trust together.
     await captureCard("m-direct-ask", "icloud_mail_send", { to: "bob@example.test", subject: "Hi", body: "Hello" }, icloudConn, {
-      canAlways: true, rememberKind: "disclosure-trust", label: "Direct mail ask/ask cross-source",
+      canAlways: true, rememberKind: "sensitive", alsoTrusts: "icloud-mail", label: "Direct mail ask/ask cross-source",
     });
     // Direct mail send under disclosurePolicy:"trust" offers sensitive sendMail grant!
     icloudConn.disclosurePolicy = "trust";

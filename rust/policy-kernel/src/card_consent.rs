@@ -29,6 +29,7 @@ pub enum BrowserSitePerm {
     Resources,
     Typing,
     Actions,
+    Uploads,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,7 +53,6 @@ pub enum OneTimeReason {
     AccountReadPolicy,
     UnverifiedScope,
     UnknownModelSource,
-    OnlineOcr,
     BrowserModelSwitch,
     BrowserOriginNavigation,
     BrowserUpload,
@@ -292,6 +292,7 @@ pub enum ProposalClass {
     OfferBrowserSiteOpen,
     OfferBrowserSiteTyping,
     OfferBrowserSiteActions,
+    OfferBrowserSiteUploads,
     OfferBrowserSiteInvalid,
     OfferPluginReadValid,
     OfferPluginReadInvalid,
@@ -322,6 +323,7 @@ impl ProposalClass {
         ProposalClass::OfferBrowserSiteOpen,
         ProposalClass::OfferBrowserSiteTyping,
         ProposalClass::OfferBrowserSiteActions,
+        ProposalClass::OfferBrowserSiteUploads,
         ProposalClass::OfferBrowserSiteInvalid,
         ProposalClass::OfferPluginReadValid,
         ProposalClass::OfferPluginReadInvalid,
@@ -355,7 +357,6 @@ impl ProposalClass {
         ProposalClass::OneTime(OneTimeReason::AccountReadPolicy),
         ProposalClass::OneTime(OneTimeReason::UnverifiedScope),
         ProposalClass::OneTime(OneTimeReason::UnknownModelSource),
-        ProposalClass::OneTime(OneTimeReason::OnlineOcr),
         ProposalClass::OneTime(OneTimeReason::BrowserModelSwitch),
         ProposalClass::OneTime(OneTimeReason::BrowserOriginNavigation),
         ProposalClass::OneTime(OneTimeReason::BrowserUpload),
@@ -376,6 +377,7 @@ impl ProposalClass {
             ProposalClass::OfferBrowserSiteOpen => "offer:browser-open",
             ProposalClass::OfferBrowserSiteTyping => "offer:browser-typing",
             ProposalClass::OfferBrowserSiteActions => "offer:browser-actions",
+            ProposalClass::OfferBrowserSiteUploads => "offer:browser-uploads",
             ProposalClass::OfferBrowserSiteInvalid => "offer:browser-invalid",
             ProposalClass::OfferPluginReadValid => "offer:plugin-read-valid",
             ProposalClass::OfferPluginReadInvalid => "offer:plugin-read-invalid",
@@ -409,7 +411,6 @@ impl ProposalClass {
             ProposalClass::OneTime(OneTimeReason::AccountReadPolicy) => "ot:account-read-policy",
             ProposalClass::OneTime(OneTimeReason::UnverifiedScope) => "ot:unverified-scope",
             ProposalClass::OneTime(OneTimeReason::UnknownModelSource) => "ot:unknown-model-source",
-            ProposalClass::OneTime(OneTimeReason::OnlineOcr) => "ot:online-ocr",
             ProposalClass::OneTime(OneTimeReason::BrowserModelSwitch) => "ot:browser-model-switch",
             ProposalClass::OneTime(OneTimeReason::BrowserOriginNavigation) => {
                 "ot:browser-origin-navigation"
@@ -532,6 +533,7 @@ fn classify_proposal(proposal: &CardConsentProposal, app: &str) -> ProposalClass
                     }
                     BrowserSitePerm::Typing => ProposalClass::OfferBrowserSiteTyping,
                     BrowserSitePerm::Actions => ProposalClass::OfferBrowserSiteActions,
+                    BrowserSitePerm::Uploads => ProposalClass::OfferBrowserSiteUploads,
                     BrowserSitePerm::Resources => ProposalClass::OfferBrowserSiteInvalid,
                 }
             }
@@ -698,11 +700,6 @@ pub fn decide_card_consent_core(f: &CardConsentFlags) -> CardConsentDecision {
                         | CardContext::ModelBrowserSwitch
                         | CardContext::ModelOther
                 ),
-                OneTimeReason::OnlineOcr => {
-                    f.card_ctx == CardContext::ModelOnlineOcr
-                        && f.card_kind == CardKind::Send
-                        && !f.multiple_destinations
-                }
                 OneTimeReason::BrowserModelSwitch => {
                     f.card_ctx == CardContext::ModelBrowserSwitch
                         && f.card_kind == CardKind::Send
@@ -764,6 +761,14 @@ pub fn decide_card_consent_core(f: &CardConsentFlags) -> CardConsentDecision {
                     CardContext::BrowserAction | CardContext::BrowserTyping
                 )
             {
+                CardConsentDecision::AllowRemember
+            } else {
+                CardConsentDecision::Reject
+            }
+        }
+        ProposalClass::OfferBrowserSiteUploads => {
+            // The upload choice belongs to the card that lists the files, and to no other browser action.
+            if f.card_kind == CardKind::Send && f.card_ctx == CardContext::BrowserUpload {
                 CardConsentDecision::AllowRemember
             } else {
                 CardConsentDecision::Reject
@@ -965,6 +970,13 @@ mod tests {
         f.card_ctx = CardContext::BrowserAction;
         assert_eq!(decide_card_consent_core(&f), CardConsentDecision::Reject);
 
+        let mut f = base_flags(ProposalClass::OfferBrowserSiteUploads, CardContext::BrowserUpload);
+        assert_eq!(decide_card_consent_core(&f), CardConsentDecision::AllowRemember);
+        f.card_kind = CardKind::Delete;
+        assert_eq!(decide_card_consent_core(&f), CardConsentDecision::Reject);
+        f.card_kind = CardKind::Send;
+        f.card_ctx = CardContext::BrowserAction;
+        assert_eq!(decide_card_consent_core(&f), CardConsentDecision::Reject);
         let mut f = base_flags(ProposalClass::OfferBrowserSiteTyping, CardContext::BrowserTyping);
         assert_eq!(decide_card_consent_core(&f), CardConsentDecision::AllowRemember);
         f.card_kind = CardKind::Delete;
@@ -1116,9 +1128,6 @@ mod tests {
             (OneTimeReason::UnknownModelSource, CardContext::ModelOnlineOcr, CardKind::Send, false, CardConsentDecision::AllowOneTime),
             (OneTimeReason::UnknownModelSource, CardContext::ModelBrowserSwitch, CardKind::Send, false, CardConsentDecision::AllowOneTime),
             (OneTimeReason::UnknownModelSource, CardContext::OtherApp, CardKind::Send, false, CardConsentDecision::Reject),
-            (OneTimeReason::OnlineOcr, CardContext::ModelOnlineOcr, CardKind::Send, false, CardConsentDecision::AllowOneTime),
-            (OneTimeReason::OnlineOcr, CardContext::ModelOnlineOcr, CardKind::Other, false, CardConsentDecision::Reject),
-            (OneTimeReason::OnlineOcr, CardContext::ModelOnlineOcr, CardKind::Send, true, CardConsentDecision::Reject),
             (OneTimeReason::BrowserModelSwitch, CardContext::ModelBrowserSwitch, CardKind::Send, false, CardConsentDecision::AllowOneTime),
             (OneTimeReason::BrowserModelSwitch, CardContext::ModelBrowserSwitch, CardKind::Other, false, CardConsentDecision::Reject),
             (OneTimeReason::BrowserModelSwitch, CardContext::ModelBrowserSwitch, CardKind::Send, true, CardConsentDecision::Reject),

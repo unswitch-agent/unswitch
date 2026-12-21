@@ -1,5 +1,6 @@
 import type { ApprovalPart, DecisionBody } from "@shared/types";
 import { deriveRememberOffer } from "@shared/consent-registry";
+import { browserConsent } from "@shared/browser-navigation";
 import { isRecord } from "@shared/record";
 import { api } from "./api";
 import { t } from "./i18n";
@@ -18,6 +19,13 @@ export async function sendApproval(chatId: string, part: ApprovalPart, body: Omi
   const offer = deriveRememberOffer(part);
   const request: DecisionBody = { ...body, partId: part.id, ...(body.decision === "approve" ? await disclosureDecision(part) : {}) };
   if (body.decision === "approve" && !part.scheduled) {
+    if (part.app === "model-provider" && offer?.kind === "model-disclosure" && part.modelDisclosureProvider &&
+        (offer.scope === "images" || body.always && body.via === "click")) {
+      request.modelConsent = { provider: part.modelDisclosureProvider, scope: offer.scope };
+    }
+    if (part.changeAccess && body.always && body.via === "click" && (offer?.kind === "sensitive" || offer?.kind === "standing")) {
+      request.changeAccess = part.changeAccess;
+    }
     if (offer?.kind === "account-read-auto" && offer.app === part.app && part.readAccess?.app === part.app) {
       request.readAccess = part.readAccess;
     } else if (offer?.kind === "health-read-auto" && !offer.target.scheduled && offer.target.provider === part.app) {
@@ -31,6 +39,10 @@ export async function sendApproval(chatId: string, part: ApprovalPart, body: Omi
     if (isRecord(details) && typeof details.operation === "string" && isRecord(details.arguments)) {
       request.openBudgetRead = { operation: details.operation, arguments: details.arguments, policyKey: offer.target.policyKey };
     }
+  }
+  if (body.decision === "approve" && part.app === "browser" && !part.scheduled) {
+    const consent = browserConsent(part);
+    if (consent) request.browserConsent = consent;
   }
   if (part.app !== "browser") return api.decide(chatId, request);
 

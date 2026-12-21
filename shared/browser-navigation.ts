@@ -24,8 +24,30 @@ export function browserAddress(input: string): URL | undefined {
 
 // "links" covers direct navigation including private URL data. It does not
 // enroll this origin as a resource for unrelated pages ("access").
-export const BROWSER_SITE_PERMISSIONS = ["access", "links", "resources", "typing", "actions"] as const;
+export const BROWSER_SITE_PERMISSIONS = ["access", "links", "resources", "typing", "actions", "uploads"] as const;
+// What the AI does on an open page. The broker keeps its own signed copy of these choices.
+export const BROWSER_SITE_USES = ["typing", "actions", "uploads"] as const;
+export type BrowserSiteUse = typeof BROWSER_SITE_USES[number];
+/** Sent with a signed card decision, so the broker saves exactly the site the card named. */
+export type BrowserConsent = { origin: string; permission?: BrowserSiteUse; scopeId?: string };
 export type BrowserSitePermission = { origin: string; permission: typeof BROWSER_SITE_PERMISSIONS[number] };
+export function isBrowserConsent(value: unknown): value is BrowserConsent {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const { origin, permission, scopeId, ...rest } = value as Record<string, unknown>;
+  return !Object.keys(rest).length && typeof origin === "string" && browserAddress(origin)?.origin === origin &&
+    (permission === undefined || BROWSER_SITE_USES.some(use => use === permission)) &&
+    (scopeId === undefined || (typeof scopeId === "string" && /^[\w-]{1,120}$/.test(scopeId)));
+}
+/** What the broker must know about the site named on a card. Opening a site is not one of its choices. */
+export function browserConsent(card: { remember?: { kind: string; site?: BrowserSitePermission }; browserSession?: BrowserSessionOffer }): BrowserConsent | undefined {
+  const site = card.remember?.kind === "browser-site" ? card.remember.site : undefined;
+  const origin = site?.origin ?? card.browserSession?.origin;
+  if (!origin) return;
+  const permission = BROWSER_SITE_USES.find(use => use === site?.permission);
+  const scopeId = card.browserSession?.scopeId;
+  return { origin, ...(permission ? { permission } : {}), ...(scopeId ? { scopeId } : {}) };
+}
+
 export function isBrowserSitePermissionKind(value: unknown): value is BrowserSitePermission["permission"] {
   return BROWSER_SITE_PERMISSIONS.some(kind => kind === value);
 }
@@ -75,6 +97,9 @@ export function browserSessionChoice(value: unknown): BrowserSessionChoice | und
   if (!keys.length || !keys.every(key => (key === "actions" || key === "resources") && Reflect.get(value, key) === true)) return;
   return { ...(keys.includes("actions") ? { actions: true } : {}), ...(keys.includes("resources") ? { resources: true } : {}) };
 }
+
+/** The broker has closed the session. A new browser_open starts a working one with the saved sign-ins. */
+export const BROWSER_TAB_CRASHED = "The page used too much memory and its tab crashed. The browser session was closed and unsent form entries were lost. Call browser_open to start again.";
 
 export type BrowserLoginInfo = { origin: string; username: string; id: string };
 export type BrowserFile = { name: string; mime: string; data: string };

@@ -65,7 +65,9 @@ export interface TodaySource {
   note?: NoteSourceCitation;
 }
 
-export type TodayItemKind = "brief" | "decision" | "meeting" | "follow-up" | "completed" | "attention";
+export const TODAY_ITEM_KINDS = ["brief", "decision", "meeting", "follow-up", "completed", "attention"] as const;
+export const TODAY_ITEM_STATUSES = ["open", "dismissed", "done"] as const;
+export type TodayItemKind = (typeof TODAY_ITEM_KINDS)[number];
 export interface TodayItem {
   id: string;
   kind: TodayItemKind;
@@ -80,7 +82,7 @@ export interface TodayItem {
   createdAt: number;
   updatedAt: number;
   read: boolean;
-  status: "open" | "dismissed" | "done";
+  status: (typeof TODAY_ITEM_STATUSES)[number];
   snoozedUntil?: number;
   remindedAt?: number;
 }

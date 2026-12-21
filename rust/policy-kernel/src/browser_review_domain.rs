@@ -15,14 +15,16 @@ pub enum BrowserOp {
     Type,
     Press,
     Pointer,
+    Upload,
 }
 
-pub const BROWSER_OPS: [BrowserOp; 5] = [
+pub const BROWSER_OPS: [BrowserOp; 6] = [
     BrowserOp::Open,
     BrowserOp::Click,
     BrowserOp::Type,
     BrowserOp::Press,
     BrowserOp::Pointer,
+    BrowserOp::Upload,
 ];
 
 /// Bit order of every session mask and of `BrowserClass::session`.
@@ -117,6 +119,12 @@ impl BrowserOp {
                 table: "browser_press",
                 gates: &["pass", "empty-key", "invalid-key", "blocked-key"],
                 flags: &["key_risky", "key_submits"],
+                session_mask: PAGE_FACTS,
+            },
+            Self::Upload => BrowserDomain {
+                table: "browser_upload",
+                gates: &["pass"],
+                flags: &["images_only", "cross_origin_form", "site_uploads_granted"],
                 session_mask: PAGE_FACTS,
             },
             Self::Pointer => BrowserDomain {
@@ -337,6 +345,17 @@ pub fn classify(input: &BrowserReviewInput) -> BrowserClass {
             pack(&[*key_risky, *key_submits]),
             session,
         ),
+        BrowserReviewInput::Upload {
+            images_only,
+            cross_origin_form,
+            site_uploads_granted,
+            session,
+        } => (
+            BrowserOp::Upload,
+            0,
+            pack(&[*images_only, *cross_origin_form, *site_uploads_granted]),
+            session,
+        ),
         BrowserReviewInput::Pointer {
             action_valid,
             url_valid,
@@ -449,6 +468,12 @@ pub fn representative(class: BrowserClass) -> BrowserReviewInput {
             key_blocked: failed(3),
             key_risky: on(0),
             key_submits: on(1),
+            session,
+        },
+        BrowserOp::Upload => BrowserReviewInput::Upload {
+            images_only: on(0),
+            cross_origin_form: on(1),
+            site_uploads_granted: on(2),
             session,
         },
         BrowserOp::Pointer => BrowserReviewInput::Pointer {

@@ -232,7 +232,7 @@ for (const app of [...Object.keys(hosted), ...Object.keys(direct)] as AppId[]) {
     } else if (app === "google-meet" || app === "zoom") {
       const create = call("new-meeting", changeTool, changeArgs);
       const card = await decide(session, "write", true);
-      assert.equal(card.canAlways, false);
+      assert.deepEqual(card.sensitiveScopes, [{ effect: "createMeeting", target: null }]);
       assert.equal((await create).isError, false);
       const expected = app === "google-meet" ? { config: { accessType: "RESTRICTED", entryPointAccess: "ALL" } }
         : { ...outwardArgs.zoom, type: 2, user_id: "me", settings__waiting__room: true, settings__use__pmi: false,
@@ -253,9 +253,10 @@ for (const app of [...Object.keys(hosted), ...Object.keys(direct)] as AppId[]) {
         const outward = call("write-" + allow, changeTool, changeArgs);
         const card = await decide(session, kind, allow);
         assert.ok(card.details?.includes(destination), "the card identifies the destination");
-        assert.equal(card.canAlways, app !== "slack" && app !== "microsoft-teams");
-        if (app !== "google-drive" && app !== "slack" && app !== "microsoft-teams") {
-          assert.deepEqual(card.sensitiveScopes, [{ effect: "sendMail", target: destination }]);
+        assert.equal(card.canAlways, true);
+        if (app !== "google-drive") {
+          const effect: SensitiveChange = app === "slack" || app === "microsoft-teams" ? "postMessage" : "sendMail";
+          assert.deepEqual(card.sensitiveScopes, [{ effect, target: destination }]);
         }
         assert.equal((await outward).isError, !allow);
         assert.equal(dispatched.length, count + Number(allow));
@@ -346,7 +347,7 @@ it("keeps every advertised outward action and deletion under individual review a
               assert.equal(result.grant, undefined, slug);
               const knownCalendar = slug === "GOOGLECALENDAR_CREATE_EVENT";
               assert.equal(result.request.noAlways, !knownCalendar, slug);
-              if (verifiedCalOutbound) assert.equal(result.sensitiveGrants, undefined, slug);
+              if (verifiedCalOutbound) assert.deepEqual(result.sensitiveGrants?.map(g => g.sensitive.effect), ["calendarPublish", "calendarInvite"], slug);
             }
           }
         }
@@ -1188,7 +1189,29 @@ it("remembers only the calendar effects shown on the card and enforces settings 
 it("dispatches every listed hosted sensitive effect only after its own grant and stops again after revocation", async () => {
   type Example = [slug: string, fields: Record<string, unknown>, effects: SensitiveChange[], target: string | null];
   const calendar = { calendar_id: "work", summary: "Planning", start_datetime: "2026-12-04T12:00:00Z", end_datetime: "2026-12-04T13:00:00Z" };
+  const meeting = { subject: "Planning", start_date_time: "2026-12-04T12:00:00Z", end_date_time: "2026-12-04T13:00:00Z" };
   const cases: Partial<Record<AppId, Example[]>> = {
+    slack: [
+      ["SLACK_SEND_MESSAGE", { channel: "C1", markdown_text: "Planning" }, ["postMessage"], "C1"],
+      ["SLACK_POST_MESSAGE", { channel: "C1", text: "Planning", thread_ts: "1796200000.000001" }, ["postMessage"], "C1"],
+      ["SLACK_SCHEDULE_MESSAGE", { channel: "C1", text: "Planning", post_at: String(Math.floor(Date.now() / 1000) + 3600) }, ["postMessage"], "C1"],
+    ],
+    "google-meet": [
+      ["GOOGLEMEET_CREATE_MEET", {}, ["createMeeting"], null],
+      ["GOOGLEMEET_CREATE_MEET", { config: { accessType: "OPEN" } }, ["openMeeting"], null],
+    ],
+    "microsoft-teams": [
+      ["MICROSOFT_TEAMS_TEAMS_POST_CHAT_MESSAGE", { chat_id: "19:chat@thread.v2", content: "Planning" }, ["postMessage"], "19:chat@thread.v2"],
+      ["MICROSOFT_TEAMS_TEAMS_POST_CHANNEL_MESSAGE", { team_id: "team", channel_id: "channel", content: "Planning" }, ["postMessage"], "team/channel"],
+      ["MICROSOFT_TEAMS_POST_MESSAGE_REPLY", { team_id: "team", channel_id: "channel", message_id: "1", content: "Planning" }, ["postMessage"], "team/channel"],
+      ["MICROSOFT_TEAMS_CREATE_MEETING", meeting, ["createMeeting"], null],
+      ["MICROSOFT_TEAMS_CREATE_MEETING", { ...meeting, record_automatically: true }, ["openMeeting"], null],
+    ],
+    zoom: [
+      ["ZOOM_CREATE_A_MEETING", { topic: "Planning" }, ["createMeeting"], null],
+      ...[{ settings__join__before__host: true }, { settings__waiting__room: false }, { settings__use__pmi: true }, { settings__auto__recording: "cloud" }]
+        .map((extra): Example => ["ZOOM_CREATE_A_MEETING", { topic: "Planning", ...extra }, ["openMeeting"], null]),
+    ],
     gmail: [
       ["GMAIL_CREATE_EMAIL_DRAFT", { subject: "Planning" }, ["draft"], null],
       ["GMAIL_UPDATE_DRAFT", { draft_id: "draft", body: "Planning" }, ["draft"], null],
@@ -1255,6 +1278,16 @@ it("dispatches every listed hosted sensitive effect only after its own grant and
           trials.push([{ tools: [step(slug, { ...fields, ...options })] }, false]);
         }
       }
+      // A saved choice never reaches another channel or chat, nor a less protected meeting.
+      for (const key of ["channel", "chat_id", "team_id", "channel_id"]) {
+        if (Object.hasOwn(fields, key)) trials.push([{ tools: [step(slug, { ...fields, [key]: "elsewhere" })] }, false]);
+      }
+      if (effects[0] === "createMeeting") {
+        const open = { GOOGLEMEET_CREATE_MEET: { config: { accessType: "OPEN" } }, MICROSOFT_TEAMS_CREATE_MEETING: { record_automatically: true },
+          ZOOM_CREATE_A_MEETING: { settings__use__pmi: true } }[slug];
+        assert.ok(open, slug);
+        trials.push([{ tools: [step(slug, { ...fields, ...open })] }, false]);
+      }
       if (slug === "ONE_DRIVE_INVITE_USER_TO_ITEM") {
         trials.push([{ tools: [step(slug, { ...fields, require_sign_in: false })] }, false]);
       }
@@ -1289,9 +1322,11 @@ it("only exposes supported sensitive permissions for an active account and reloa
       assert.ok(liveStandingGrants(conn, JSON.parse(JSON.stringify(conn.standing))).some(g =>
         g.sensitive?.effect === effect && g.sensitive.target === saved.sensitive.target), effect);
       assert.equal((await change({ standingDecision: { ...saved, connectedAt: 6, allow: true } })).status, 409);
-      assert.equal((await change({ standingDecision: { ...saved, kind: effect === "sendMail" ? "write" : "send", allow: true } })).status, 409);
-      if (effect === "sendMail") {
+      assert.equal((await change({ standingDecision: { ...saved, kind: kind === "send" ? "write" : "send", allow: true } })).status, 409);
+      if (effect === "sendMail" || effect === "postMessage") {
         assert.equal((await change({ standingDecision: { ...saved, sensitive: { effect, target: null }, allow: true } })).status, 409);
+      }
+      if (effect === "sendMail") {
         assert.equal((await change({ standingDecision: { ...saved, sensitive: { effect, target: "selected item" }, allow: true } })).status, 409);
       }
     }
@@ -1985,7 +2020,7 @@ it("checks every hosted destination's own outgoing data even when another step a
         assert.deepEqual(card.disclosureTrustTarget, { kind: "connection", app: "google-docs", label: "Google Docs" });
         assert.equal(card.remember?.kind, "disclosure-trust");
       } else {
-        assert.equal(card.oneTimeReason, "ungrantable-action");
+        assert.equal(card.oneTimeReason, "high-risk-disclosure");
       }
       assert.equal(checked.length, mixed && !trustSlack ? 2 : 1);
       for (const check of checked) {

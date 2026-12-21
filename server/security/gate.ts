@@ -312,16 +312,20 @@ export function isStreamingBinaryUploadRoute(method: string, pathname: string): 
 
 export function isRouteOwnedSignedCommit(method: string, pathname: string): boolean {
   const upper = method.toUpperCase();
+  if ((upper === "PUT" || upper === "DELETE") && pathname === "/api/connections/model-context") return true;
   if (upper === "PATCH") return pathname === "/api/plugins/openbudget/permissions" ||
-    /^\/api\/connections\/(?:[\w-]+|health\/(?:garmin|oura)\/policy)$/.test(pathname);
+    pathname === "/api/settings/browser-sites" || pathname === "/api/settings/browser-chat-typing" ||
+    /^\/api\/connections\/(?:[\w-]+|[\w-]+\/sensitive-changes|health\/(?:garmin|oura)\/policy)$/.test(pathname);
   if (upper === "POST") {
     return (
+      /^\/api\/providers\/[\w-]+\/verify$/.test(pathname) ||
       /^\/api\/chats\/[\w-]+\/messages$/.test(pathname) ||
       pathname === "/api/reset" ||
       pathname === "/api/permissions/dispatch" ||
       pathname === "/api/settings/browser-logins" ||
       pathname === "/api/settings/browser-cookies" ||
       pathname === "/api/plugins/browser/fill-login" ||
+      pathname === "/api/plugins/browser/session-permission" ||
       pathname === "/api/session/pair" ||
       /^\/api\/chats\/[a-zA-Z0-9_-]+\/live-desktop\/(start|heartbeat)$/.test(pathname) ||
       /^\/api\/chats\/[a-zA-Z0-9_-]+\/decisions$/.test(pathname)

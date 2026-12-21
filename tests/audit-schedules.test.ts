@@ -468,26 +468,106 @@ test("deleting a project pauses its tasks until a user chooses the main list or 
 
 test("deleting an active task keeps its live slot until completion for both manual and due tasks", { timeout: 5000 }, async () => {
   const { createSchedule, deleteSchedule } = await import("../server/schedules/store.ts");
-  const { tickSchedules } = await import("../server/schedules/runner.ts");
+  const { MAX_CONCURRENT_SCHEDULED_RUNS, tickSchedules } = await import("../server/schedules/runner.ts");
   const releases: (() => void)[] = [];
   fakeModel(async () => { await new Promise<void>(r => releases.push(r)); return { failure: null }; });
   user(LOCAL_USER).settings.defaultModel = model;
   const make = (name: string) => createSchedule(LOCAL_USER, { name, prompt: "Water plants", schedule: { kind: "daily", time: "10:00" } });
-  const a = make("A"), b = make("B"), c = make("C");
-  runScheduledTaskNow(LOCAL_USER, a.id, { manual: true });
-  runScheduledTaskNow(LOCAL_USER, b.id, { manual: true });
-  while (releases.length < 2) await setImmediate();
+  const active = Array.from({ length: MAX_CONCURRENT_SCHEDULED_RUNS }, (_, i) => make(`T${i + 1}`));
+  const overflow = make("Overflow");
+  for (const task of active) runScheduledTaskNow(LOCAL_USER, task.id, { manual: true });
+  while (releases.length < MAX_CONCURRENT_SCHEDULED_RUNS) await setImmediate();
   try {
-    assert.ok(deleteSchedule(LOCAL_USER, a.id));
-    assert.throws(() => runScheduledTaskNow(LOCAL_USER, c.id, { manual: true }), /at once/);
-    assert.equal(tickSchedules(LOCAL_USER, c.nextRunAt!), 0);
+    assert.ok(deleteSchedule(LOCAL_USER, active[0].id));
+    assert.throws(() => runScheduledTaskNow(LOCAL_USER, overflow.id, { manual: true }), /at once/);
+    assert.equal(tickSchedules(LOCAL_USER, overflow.nextRunAt!), 0);
     const done = completion();
     releases.shift()!();
     await done;
-    assert.equal(tickSchedules(LOCAL_USER, c.nextRunAt!), 1);
-    while (releases.length < 2) await setImmediate();
+    assert.equal(tickSchedules(LOCAL_USER, overflow.nextRunAt!), 1);
+    while (releases.length < MAX_CONCURRENT_SCHEDULED_RUNS) await setImmediate();
   } finally {
     while (releases.length) { const done = completion(); releases.shift()!(); await done; }
+  }
+});
+
+test("cloud schedules run up to 5 at once while local-only models cap at 2 without blocking due cloud tasks", { timeout: 5000 }, async () => {
+  const { createSchedule } = await import("../server/schedules/store.ts");
+  const { MAX_CONCURRENT_LOCAL_SCHEDULED_RUNS, MAX_CONCURRENT_SCHEDULED_RUNS, tickSchedules } = await import("../server/schedules/runner.ts");
+  assert.equal(MAX_CONCURRENT_SCHEDULED_RUNS, 5);
+  assert.equal(MAX_CONCURRENT_LOCAL_SCHEDULED_RUNS, 2);
+  const localModel = { provider: "audit-local-only", id: "local-test", name: "Local Fixture" };
+  const releases: (() => void)[] = [];
+  const holdTurn: ModelProviderAdapter["runTurn"] = async () => {
+    await new Promise<void>(r => releases.push(r));
+    return { failure: null };
+  };
+  fakeModel(holdTurn);
+  registerModelProvider({
+    id: localModel.provider,
+    displayName: localModel.name,
+    localOnly: true,
+    order: -98,
+    runTurn: holdTurn,
+    allModels: () => [localModel],
+    modelInfo: () => localModel,
+    completeOnce: async () => "",
+    removeKey: async () => {},
+    verify: async () => ({ ok: true }),
+    listInfo: async () => ({
+      id: localModel.provider,
+      name: localModel.name,
+      product: "",
+      tagline: "",
+      routes: [],
+      status: "ready",
+      models: [localModel],
+    }),
+  });
+  user(LOCAL_USER).settings.defaultModel = model;
+  const make = (name: string, target: typeof model) =>
+    createSchedule(LOCAL_USER, { name, prompt: "Water plants", schedule: { kind: "daily", time: "10:00" }, model: target });
+
+  try {
+    // 1. Local cap = 2, and a 3rd due local task does NOT block due cloud tasks up to total 5
+    // Create cloud tasks before l3 because createSchedule prepends, so tickSchedules visits l3 FIRST.
+    const l1 = make("L1", localModel);
+    const l2 = make("L2", localModel);
+    const c4 = make("C4", model);
+    const c3 = make("C3", model);
+    const c2 = make("C2", model);
+    const c1 = make("C1", model);
+    const l3 = make("L3", localModel);
+
+    runScheduledTaskNow(LOCAL_USER, l1.id, { manual: true });
+    runScheduledTaskNow(LOCAL_USER, l2.id, { manual: true });
+    while (releases.length < 2) await setImmediate();
+    assert.throws(() => runScheduledTaskNow(LOCAL_USER, l3.id, { manual: true }), /local-model scheduled tasks can run at once/);
+
+    const dueAt = Math.max(l3.nextRunAt!, c1.nextRunAt!, c2.nextRunAt!, c3.nextRunAt!, c4.nextRunAt!);
+    assert.equal(tickSchedules(LOCAL_USER, dueAt), 3);
+    while (releases.length < 5) await setImmediate();
+    assert.equal(l3.lastRunStatus, "idle");
+    assert.equal(c1.lastRunStatus, "running");
+    assert.equal(c2.lastRunStatus, "running");
+    assert.equal(c3.lastRunStatus, "running");
+    assert.equal(c4.lastRunStatus, "idle");
+    assert.throws(() => runScheduledTaskNow(LOCAL_USER, c4.id, { manual: true }), /5 scheduled tasks can run at once/);
+
+    // Release one local run -> l3 can now be admitted
+    const done = completion();
+    releases.shift()!();
+    await done;
+    assert.equal(tickSchedules(LOCAL_USER, dueAt), 1);
+    while (releases.length < 5) await setImmediate();
+    assert.equal(l3.lastRunStatus, "running");
+    assert.equal(c4.lastRunStatus, "idle");
+  } finally {
+    while (releases.length) {
+      const done = completion();
+      releases.shift()!();
+      await done;
+    }
   }
 });
 

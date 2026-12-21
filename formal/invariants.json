@@ -482,13 +482,15 @@
       "jsExport": "wasmEvaluateBrowserReview",
       "rustModule": "browser_review",
       "callSites": [
-        "plugins/browser/review.ts"
+        "plugins/browser/review.ts",
+        "server/security/browser-use.ts"
       ],
       "kani": [
         "proof_browser_review_password_file_download_disabled_always_refused",
         "proof_browser_review_cross_origin_or_destructive_never_auto_allowed",
         "proof_browser_review_scheduled_never_uses_session_or_link_grants",
         "proof_browser_review_press_never_uses_site_actions_grant",
+        "proof_browser_review_uploads_need_their_own_image_choice",
         "proof_browser_review_classes_cover_every_input"
       ],
       "differentialTests": [
@@ -502,7 +504,8 @@
         "browser_click",
         "browser_type",
         "browser_press",
-        "browser_pointer"
+        "browser_pointer",
+        "browser_upload"
       ],
       "securityClaims": [
         "Ordinary site access, page actions, third-party resources and uploads keep their own checks."

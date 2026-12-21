@@ -1,7 +1,7 @@
 import { isBrowserOpenPermission } from "./browser-navigation.ts";
 import type { SensitiveScope } from "./sensitive-changes.ts";
 import type { AppId, HealthProvider, SourceId } from "./types/connections.ts";
-import { type BuiltInConnectorId, type ModelDisclosureCategory, type WebPermission } from "./types/settings.ts";
+import { type BuiltInConnectorId, type ModelDisclosureCategory, type ModelDisclosureScope, type WebPermission } from "./types/settings.ts";
 
 /** Server-supplied target for an on-card "Always trust sending data to <service>" opt-in. */
 export type DisclosureTrustTarget =
@@ -11,6 +11,9 @@ export type DisclosureTrustTarget =
   | { kind: "plugin"; pluginId: string; label: string }
   | { kind: "mcp"; serverId: string; label: string }
   | { kind: "composio"; label: string; scheduled?: boolean };
+
+/** The destination a change reaches. Offered with the action when saving only one would ask again. */
+export type ConnectionTrustTarget = Extract<DisclosureTrustTarget, { kind: "connection" }>;
 
 /** Server-supplied target for an on-card "Always allow reading <health provider>" opt-in. */
 export interface HealthReadTarget {
@@ -56,11 +59,12 @@ export interface PluginReadTarget {
 
 /**
  * Discriminated union of the at-most-one reusable permission offer presented on an `ApprovalPart`.
+ * An action offer may name the destination it also trusts. Both are shown and saved together, or neither is.
  * Makes competing remember mechanisms unrepresentable simultaneously across server, text, and voice UI.
  */
 export type RememberOffer =
-  | { kind: "standing"; app: SourceId }
-  | { kind: "sensitive"; app: SourceId; scopes: SensitiveScope[] }
+  | { kind: "standing"; app: SourceId; trust?: ConnectionTrustTarget }
+  | { kind: "sensitive"; app: SourceId; scopes: SensitiveScope[]; trust?: ConnectionTrustTarget }
   | { kind: "disclosure-trust"; target: DisclosureTrustTarget }
   | { kind: "browser-site"; site: import("./browser-navigation.ts").BrowserSitePermission }
   | { kind: "web-scope"; primary: WebPermission; alternatives: WebPermission[] }
@@ -70,7 +74,7 @@ export type RememberOffer =
   | { kind: "attachment-storage"; app: AppId }
   | { kind: "plugin-read-auto"; target: PluginReadTarget }
   | { kind: "health-read-auto"; target: HealthReadTarget }
-  | { kind: "model-disclosure"; scope: "sensitive" | ModelDisclosureCategory[] };
+  | { kind: "model-disclosure"; scope: ModelDisclosureScope };
 
 export interface RememberOfferUiSpec {
   control: "checkbox" | "radios" | "secondary-button";
@@ -129,10 +133,9 @@ export const ONE_TIME_ONLY_REASONS = {
   "account-read-policy": "Account read approval follows the connector's per-chat or per-request read policy.",
   "unverified-scope": "The account, enrollment or permission scope could not be verified for future use.",
   "unknown-model-source": "At least one private source could not be classified for model access.",
-  "online-ocr": "Sending an image to an online model for text recognition requires approval for that image.",
   "browser-model-switch": "Changing the model for this chat requires a separate choice when Hosted Browser starts.",
   "browser-origin-navigation": "An address with a protected secret or private origin requires one-time approval.",
-  "browser-upload": "Each batch of browser file uploads requires review of the files and site.",
+  "browser-upload": "Documents, and files going to another site’s form, need review of the files and destination each time.",
   "browser-committing-action": "Sensitive controls and cross-origin actions cannot receive permanent approval.",
   "browser-key": "A standalone key can activate a different focused control. Only the session can be approved.",
   "browser-takeover": "Handing browser control to the user pauses the assistant until control is returned.",
@@ -438,6 +441,16 @@ export interface LegacyRememberFields {
   sensitiveScopes?: SensitiveScope[];
   folderScope?: string;
   folderScopeScheduled?: boolean;
+}
+
+/** The card that shows one image before it goes to the chat model for text recognition. */
+export function isOnlineOcr(part: Pick<LegacyRememberFields, "app" | "remember">): boolean {
+  return part.app === "model-provider" && part.remember?.kind === "model-disclosure" && part.remember.scope === "images";
+}
+
+/** The destination an action offer also trusts. Every surface that shows the offer must name it. */
+export function offerTrust(offer: RememberOffer | undefined): ConnectionTrustTarget | undefined {
+  return offer?.kind === "standing" || offer?.kind === "sensitive" ? offer.trust : undefined;
 }
 
 /** A chat grant is offered only for ordinary typing on a live, approved page. */

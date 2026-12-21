@@ -1,8 +1,10 @@
 import type { DispatchPermission, DispatchPermissions } from "../../../shared/dispatch-permissions.ts";
+import { BROWSER_SITE_USES, type BrowserSiteUse } from "../../../shared/browser-navigation.ts";
 import { useRef, useState } from "react";
 import { Button, Card, SectionTitle, SettingRow } from "@/design/ui";
 import { api } from "@/lib/api";
-import { useT } from "@/lib/i18n";
+import { useLocale, useT } from "@/lib/i18n";
+import { accountChangeLabel } from "@/features/connections/shared";
 import { useApp } from "@/lib/store";
 import { useFocusReload } from "@/lib/useFocusReload";
 import { RememberPermission } from "./ApprovalPermissionChoice";
@@ -29,18 +31,41 @@ function usePermissions() {
   return { permissions, error, reload: () => setRefresh(n => n + 1) };
 }
 
+const isSiteUse = (value: string): value is BrowserSiteUse => BROWSER_SITE_USES.some(use => use === value);
+
+function ChangeList({ changes }: { changes: NonNullable<DispatchPermission["changes"]> }) {
+  const locale = useLocale();
+  const conn = useApp(s => s.connections.find(c => c.app === changes.app));
+  if (!conn) return null;
+  return <>{changes.list.map(change => {
+    const label = accountChangeLabel(conn, change, locale);
+    return <bdi key={label} className="block text-xs text-ink-2">{label}</bdi>;
+  })}</>;
+}
+
 function PermissionScope({ permission }: { permission: DispatchPermission }) {
   const t = useT();
   const { provider, model, purpose, account, category, task } = permission;
+  const appName = useApp(s => permission.changes && s.connections.find(c => c.app === permission.changes?.app)?.name);
   const name = useApp(s => task && s.schedules.find(item => item.id === task)?.name);
   if (permission.onceOnly) return (
     <bdi className="block whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{category}</bdi>
   );
+  if (permission.changes) return (
+    <span className="block min-w-0 [overflow-wrap:anywhere]">
+      <strong className="block font-semibold"><bdi>{appName ?? provider}</bdi></strong>
+      <span className="block text-sm text-ink-2">{t("dispatch.change")}</span>
+      <ChangeList changes={permission.changes} />
+      {account && <bdi className="block text-sm">{account}</bdi>}
+      <span className="block text-xs text-ink-3">{t("dispatch.interactive")}</span>
+    </span>
+  );
   const operation = purpose === "Conversation" ? t("dispatch.conversation")
     : purpose === "Read" ? t("dispatch.read")
     : purpose === "Read attachment" ? t("dispatch.attachment")
+    : purpose === "Website" ? t("dispatch.website")
     : purpose === "Speech synthesis" ? t("dispatch.speech") : purpose;
-  const content = model ? category.split(", ").map(item => {
+  const content = purpose === "Website" && isSiteUse(category) ? t(`browser.site.${category}`) : model ? category.split(", ").map(item => {
     if (item === "conversation text") return t("dispatch.text");
     if (item === "tools and results") return t("dispatch.tools");
     if (item === "attachments") return t("dispatch.files");
@@ -55,7 +80,8 @@ function PermissionScope({ permission }: { permission: DispatchPermission }) {
       <strong className="block font-semibold"><bdi>{provider}</bdi>{model && <> / <bdi>{model}</bdi></>}</strong>
       <span className="block text-sm text-ink-2">{operation} · {content}</span>
       {account && <bdi className="block text-sm">{account}</bdi>}
-      <span className="block text-xs text-ink-3">{task ? t("dispatch.task", { task: name ? name + " (" + task + ")" : task }) : t("dispatch.interactive")}</span>
+      {permission.detail && <bdi className="mt-1 block text-xs text-ink-2">{permission.detail}</bdi>}
+      <span className="block text-xs text-ink-3">{task === "today" ? t("dispatch.today") : task ? t("dispatch.task", { task: name ? name + " (" + task + ")" : task }) : t("dispatch.interactive")}</span>
     </span>
   );
 }
@@ -93,8 +119,10 @@ function PermissionReview({ permission, reload, saved = false }: { permission: D
           {scope}
         </div>
         <div className="flex shrink-0 flex-wrap gap-2 border-t border-line bg-sunken/50 px-4 py-2">
-          {!permission.onceOnly && <div className="w-full">
-            <RememberPermission label={t(permission.accountReads ? "dispatch.rememberReads" : "dispatch.remember")} checked={always} onChange={setAlways} disabled={busy} />
+          {(!permission.onceOnly || permission.changes) && <div className="w-full">
+            <RememberPermission label={permission.purpose === "Website" ? t("dispatch.rememberSite", { site: permission.provider })
+              : t(permission.changes ? "dispatch.rememberChanges" : permission.accountReads ? "dispatch.rememberReads" : "dispatch.remember")}
+              note={permission.changes && <ChangeList changes={permission.changes} />} checked={always} onChange={setAlways} disabled={busy} />
           </div>}
           <Button variant="primary" className="h-auto! min-h-10 max-w-full py-2 whitespace-normal!" disabled={busy} onClick={() => void decide(always ? "always" : "once")}>
             {t(always ? "disclosure.policy.allow" : "web.permissions.once")}

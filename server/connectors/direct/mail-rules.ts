@@ -1,5 +1,6 @@
 // Pure direct-mail profile metadata and header/endpoint validators shared between runtime and broker (`F273`).
 
+import { isPermissionRefusal } from "../../broker/protocol.ts";
 import { brandCopy, ownPorts } from "../../../shared/brand.ts";
 import { resolveDirectServers } from "../../../shared/direct-servers.ts";
 import { isLoopbackHost } from "../../../shared/http-target.ts";
@@ -173,6 +174,7 @@ const mailRejected = "The mail server rejected sign-in. Check your account and c
 const mailUnavailable = "Could not verify both mail servers. Check the IMAP and SMTP hosts, ports and TLS settings.";
 const mailUnconfirmed = "The mail operation could not be confirmed. Check the original mailbox before retrying.";
 export function normalizeImapError(error: unknown, verifying = false): Error {
+  if (isPermissionRefusal(error)) return error;
   if (error instanceof Error && (error.message === "Could not renew Microsoft mail access. Reconnect the account in Connections." ||
       error.message === "The mail connection changed. Select the account again.")) return new Error(error.message);
   const auth = error && typeof error === "object" && (

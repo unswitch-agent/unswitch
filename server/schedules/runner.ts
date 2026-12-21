@@ -7,8 +7,10 @@ import {
   resolveScheduleTimeoutMinutes,
   type Chat,
   type ChatMessage,
+  type ModelRef,
   type ScheduledTask,
 } from "../../shared/types.ts";
+import { isLocalOnlyProvider } from "../core/providers.ts";
 import { sanitizeDiagnosticDetail } from "../models/stream-errors.ts";
 import { type RunPhaseSnapshot } from "../engine/session.ts";
 import { onChatRetry, onRunCompleted, sendMessage, stopRun } from "../engine/run.ts";
@@ -35,7 +37,8 @@ function sanitizeScheduleError(raw: unknown): string {
 }
 
 const TICK_MS = 15_000;
-export const MAX_CONCURRENT_SCHEDULED_RUNS = 2;
+export const MAX_CONCURRENT_SCHEDULED_RUNS = 5;
+export const MAX_CONCURRENT_LOCAL_SCHEDULED_RUNS = 2;
 
 /** Builds a contextual timeout error from the run's live execution phase when the automatic deadline fires. */
 export function buildScheduleTimeoutError(
@@ -92,15 +95,35 @@ export function buildScheduleTimeoutError(
   };
 }
 
-const activeRuns = new Map<string, { userId: string; timer?: NodeJS.Timeout }>();
+const activeRuns = new Map<string, { userId: string; local: boolean; timer?: NodeJS.Timeout }>();
+
+function isLocalScheduledModel(userId: string, model?: ModelRef | null): boolean {
+  const effective = model ?? user(userId).settings.defaultModel;
+  return Boolean(effective && (effective.provider === "local" || isLocalOnlyProvider(effective.provider)));
+}
 
 export function activeRunCount(userId: string): number {
   return [...activeRuns.values()].filter(run => run.userId === userId).length;
 }
 
-function checkCapacity(userId: string): void {
+function activeLocalRunCount(userId: string): number {
+  return [...activeRuns.values()].filter(run => run.userId === userId && run.local).length;
+}
+
+export function hasScheduledCapacity(userId: string, model?: ModelRef | null): boolean {
+  if (activeRunCount(userId) >= MAX_CONCURRENT_SCHEDULED_RUNS) return false;
+  if (isLocalScheduledModel(userId, model) && activeLocalRunCount(userId) >= MAX_CONCURRENT_LOCAL_SCHEDULED_RUNS) {
+    return false;
+  }
+  return true;
+}
+
+function checkCapacity(userId: string, model?: ModelRef | null): void {
   if (activeRunCount(userId) >= MAX_CONCURRENT_SCHEDULED_RUNS) {
     throw new Error(`Up to ${MAX_CONCURRENT_SCHEDULED_RUNS} scheduled tasks can run at once. Wait for one to finish first.`);
+  }
+  if (isLocalScheduledModel(userId, model) && activeLocalRunCount(userId) >= MAX_CONCURRENT_LOCAL_SCHEDULED_RUNS) {
+    throw new Error(`Up to ${MAX_CONCURRENT_LOCAL_SCHEDULED_RUNS} local-model scheduled tasks can run at once. Wait for one to finish first.`);
   }
 }
 
@@ -112,15 +135,16 @@ export function clearRunTimer(chatId: string): void {
 }
 
 /** One shared admission and timeout mechanism for schedules and Today. */
-export function reserveScheduledSlot(userId: string, chatId: string, timeoutMs?: number) {
-  checkCapacity(userId);
+export function reserveScheduledSlot(userId: string, chatId: string, timeoutMs?: number, model?: ModelRef | null) {
+  checkCapacity(userId, model);
+  const local = isLocalScheduledModel(userId, model);
   const locale = user(userId).settings.locale;
   const timer = timeoutMs === undefined ? undefined : setTimeout(
     () => stopRun(chatId, phase => buildScheduleTimeoutError(phase, timeoutMs, locale)),
     timeoutMs,
   );
   timer?.unref();
-  activeRuns.set(chatId, { userId, timer });
+  activeRuns.set(chatId, { userId, local, timer });
 }
 
 /** Cancels all active scheduled-run timeout handles (called on app reset). */
@@ -150,7 +174,7 @@ export function runScheduledTaskNow(
   if (task.lastRunStatus === "running") {
     throw new Error("This scheduled task is already running.");
   }
-  checkCapacity(userId);
+  checkCapacity(userId, task.model);
 
   const evidence = scheduleProvenance(state, task);
   const chat: Chat = {
@@ -195,7 +219,7 @@ export function runScheduledTaskNow(
   // Manual runs can pause on human approval cards without auto-timeout (`F234`).
   const timeoutMinutes = resolveScheduleTimeoutMinutes(task);
   const effectiveTimeoutMs = opts.timeoutMs ?? timeoutMinutes * 60_000;
-  reserveScheduledSlot(userId, chat.id, !opts.manual || opts.timeoutMs !== undefined ? effectiveTimeoutMs : undefined);
+  reserveScheduledSlot(userId, chat.id, !opts.manual || opts.timeoutMs !== undefined ? effectiveTimeoutMs : undefined, task.model);
   state.chats.unshift(chat);
   state.messages[chat.id] = [];
   emit(userId, { type: "chat.upsert", chat: { ...chat } });
@@ -222,7 +246,6 @@ export function runScheduledTaskNow(
 export function tickSchedules(userId: string, now = Date.now()): number {
   if (isResetting()) return 0;
   const state = user(userId);
-  let runningCount = activeRunCount(userId);
   let fired = 0;
   let changed = false;
 
@@ -240,10 +263,10 @@ export function tickSchedules(userId: string, now = Date.now()): number {
     }
 
     if (task.nextRunAt <= now) {
-      if (runningCount >= MAX_CONCURRENT_SCHEDULED_RUNS) break;
+      if (activeRunCount(userId) >= MAX_CONCURRENT_SCHEDULED_RUNS) break;
+      if (!hasScheduledCapacity(userId, task.model)) continue;
       try {
         runScheduledTaskNow(userId, task.id, { manual: false, now });
-        runningCount++;
         fired++;
       } catch (err) {
         task.lastRunStatus = "error";
@@ -285,9 +308,10 @@ onChatRetry(({ userId, chatId }) => {
   if (!task && !state.chats.some(chat => chat.id === chatId && chat.scheduledTaskId)) return;
   if (task?.lastRunStatus === "running") throw new Error("This scheduled task is already running.");
   if (task?.needsImportReview || task?.needsProjectSelection) throw new Error("Review this task in Schedules before retrying.");
-  checkCapacity(userId);
+  const retryChat = state.chats.find((chat) => chat.id === chatId);
+  const retryModel = retryChat?.model ?? task?.model ?? null;
   // Retries are attended, like Run now. Completion releases the slot even for an older run.
-  activeRuns.set(chatId, { userId });
+  reserveScheduledSlot(userId, chatId, undefined, retryModel);
   if (!task) return;
   discardSchedulePermission(task);
   task.stoppedFor = undefined;

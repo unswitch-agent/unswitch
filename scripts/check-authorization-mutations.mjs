@@ -11,10 +11,51 @@ const accountMatrix = "all registered account connectors use the same signed Set
 const pluginMatrix = "every plugin has an explicit permission owner and each saved choice is scoped and revocable";
 const matrices = {
   web: "tests/broker-transactions.test.ts",
+  trust: "tests/trust-lifecycle.test.ts",
+  telegram: "tests/telegram-plugin.test.ts",
+  lookup: "tests/lookup-consent-matrix.test.ts",
   connector: "tests/broker-read-consent.test.ts",
   plugin: "tests/connector-plugin-uniformity.test.ts",
+  change: "tests/account-change-grants.test.ts",
+  widen: "tests/widened-permission.test.ts",
 };
+const modelTrust = "complete signed chat trust covers tool turns across chats and vault restart";
 const mutations = [
+  ["change", "scheduled runs and requests outside a chat never use a chat permission", "server/broker/grants.ts",
+    "if (!request?.chatId || request.task || request.unattended) return false;", "if (!request) return false;"],
+  ["change", "a signed Always allow covers later changes in any chat, and nothing it did not name", "server/broker/change-grants.ts",
+    "n.changes.every(change => this.covering(n, change))", "n.changes.some(change => this.covering(n, change))"],
+  ["change", "a decision without a click, approval or exact changes saves nothing", "server/broker/change-grants.ts",
+    'body.via !== "click" || !isAccountChanges', "!isAccountChanges"],
+  ["change", "read only withdraws the broker's copy", "server/broker/change-grants.ts",
+    'if (body.access !== "ask" && body.access !== "write") return everything();', 'if (body.access !== "ask" && body.access !== "write") return;'],
+  ["widen", "Garmin reads: revoke then widen while a call waits stops it", "server/security/permission-revision.ts",
+    "[...waiting].filter(call => call.unchanged())", "[...waiting]"],
+  ["lookup", "exhaustive trust graph for imap-mail", session,
+    'return Boolean(conn && conn.disclosurePolicy === "trust");',
+    'return Boolean(conn && conn.app !== "imap-mail" && conn.disclosurePolicy === "trust");'],
+  ["connector", "both OpenBudget broker choices update only the matching Settings scope and survive the next chat",
+    "server/routes/session.ts", 'allow ? "allow" : "each", receipt.policyKey', '"each", receipt.policyKey'],
+  ["trust", "a verified superset covers smaller requests only within the same model purpose",
+    "server/broker/grants.ts", 'alternatives: supersets, intent', 'alternatives: [], intent'],
+  ["trust", modelTrust, "server/broker/model-consent.ts",
+    "needed.every(choice => row.choices.includes(choice))", 'row.choices.includes("sensitive")'],
+  ["trust", "one signed image approval sends one image, and Always allow covers only images until it is revoked",
+    "server/broker/model-consent.ts", 'this.covers(provider, ["images"])', "this.covers(provider, [])"],
+  ["trust", modelTrust, "server/broker/model-consent.ts",
+    "r.provider === provider && r.enrollment === enrollment", "r.provider === provider"],
+  ["trust", modelTrust, "server/broker/grants.ts",
+    "const revision = this.models.complete(scope.provider);", "const revision = undefined;"],
+  ["trust", "signed provider verification sends exactly one fixed probe without asking for general completion access",
+    "server/broker/rpc/llm.ts", "if (!apiKeyOverride && !probe) await this.deps.transactions.model",
+    "if (!apiKeyOverride) await this.deps.transactions.model"],
+  ["connector", "covered Composio reads never ask again when reordered, duplicated or combined with verified search",
+    "server/broker/transaction.ts", "const read = this.grants.reads.composio(call);",
+    "const read = calls.length > 1 ? undefined : this.grants.reads.composio(call);"],
+  ["telegram", "Telegram trust follows the enrolled collection while pending reads stay bound to the exact posts",
+    "server/core/plugins.ts", 'stable ? ["collection", stable[1]] : target', "target"],
+  ["lookup", "zoom keeps destination trust available after read permission",
+    "server/store/db.ts", 'const disclosurePolicy = saved.disclosurePolicy === "trust"', 'const disclosurePolicy = app.app !== "zoom" && saved.disclosurePolicy === "trust"'],
   ["web", "a signed page, domain, query, search or trust choice never asks for a second confirmation",
     "server/broker/rpc/signed-actions.ts",
     "if (observed?.scope || observed?.trustDisclosure) checkWebDecision();",
@@ -67,7 +108,7 @@ function run(name, label, mutated) {
 
 try {
   const files = execFileSync("git", ["ls-files", "-co", "--exclude-standard", "-z", "--",
-    "server", "shared", "plugins", "formal", "tests", "packaging/guest", "package.json", "tsconfig.json"], { encoding: "utf8" });
+    "server", "shared", "plugins", "formal", "tests", "src", "packaging/guest", "package.json", "tsconfig.json"], { encoding: "utf8" });
   for (const file of files.split("\0").filter(Boolean)) {
     const dest = join(cwd, file);
     mkdirSync(dirname(dest), { recursive: true });

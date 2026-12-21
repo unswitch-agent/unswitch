@@ -48,6 +48,15 @@ export class ReadScopes {
     return this.hosted(app, digest(call.account), effectiveAccountScope(app, call.args));
   }
 
+  // Preserve the original single-operation identity for an unqualified read.
+  // A non-default mailbox is a distinct destination even without an account ID.
+  operation(call: { slug: string; account?: string; args: Record<string, unknown> }): Scope {
+    const selector = effectiveAccountScope(appForSlug(call.slug), call.args);
+    return { provider: "Composio", purpose: "Read", category: "Account data", account: [
+      { operation: call.slug, account: call.account ?? "Provider default", ...(selector && selector !== "me" ? { selector } : {}) },
+    ] };
+  }
+
   health(app: string) {
     if (app !== "garmin" && app !== "oura") return;
     const enrollment = () => app === "garmin" ? this.vault.readBlob("garmin:auth") : ouraEnrollment(this.vault.readBlob("oura:oauth"));

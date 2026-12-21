@@ -1,10 +1,18 @@
+import type { ReactNode } from "react";
 import { Checkbox, Choices } from "@/design/ui";
-import { canRememberBrowserResources, deriveRememberOffer } from "@shared/consent-registry";
+import { canRememberBrowserResources, deriveRememberOffer, offerTrust, type RememberOffer } from "@shared/consent-registry";
 import { sensitiveLabel } from "../../../shared/sensitive-changes.ts";
 import { useLocale, useT } from "@/lib/i18n";
 import { webApprovalWords, type RememberChoice } from "@/lib/webApproval";
 import type { ApprovalPart } from "@shared/types";
 import { extractVerifiedWebRequest } from "./ApprovalCardBody";
+
+/** A combined choice also trusts the destination, for every account of the app. Say so wherever it can be saved. */
+export function TrustNote({ offer }: { offer: RememberOffer | undefined }) {
+  const t = useT();
+  const trust = offerTrust(offer);
+  return trust ? <span className="block">{t("parts.permission.alsoTrust", { name: trust.label })}</span> : null;
+}
 
 /** Only the server can supply scopes and destinations. Browser session choices are independent of saved access. */
 export function ApprovalPermissionChoice({ part, label, value, onChange, disabled, compact }: {
@@ -69,6 +77,7 @@ export function ApprovalPermissionChoice({ part, label, value, onChange, disable
         <span className="min-w-0 [overflow-wrap:anywhere]">
           {label}
           <span className="block">{offer.scopes.map((scope) => sensitiveLabel(scope, locale)).join(" · ")}</span>
+          <TrustNote offer={offer} />
         </span>
       </div>
     );
@@ -101,16 +110,17 @@ export function ApprovalPermissionChoice({ part, label, value, onChange, disable
     );
   }
   if (!label) return null;
-  return <RememberPermission label={label} checked={value === true} disabled={disabled} onChange={onChange} />;
+  return <RememberPermission label={label} note={<TrustNote offer={offer} />} checked={value === true} disabled={disabled} onChange={onChange} />;
 }
 
-export function RememberPermission({ label, checked, disabled, onChange }: {
-  label: string; checked: boolean; disabled: boolean; onChange: (checked: boolean) => void;
+export function RememberPermission({ label, note, checked, disabled, onChange }: {
+  label: string; note?: ReactNode; checked: boolean; disabled: boolean; onChange: (checked: boolean) => void;
 }) {
   return (
     <Checkbox disabled={disabled} checked={checked} onChange={onChange}>
       <span className="min-w-0 [overflow-wrap:anywhere]">
         {label}
+        {note}
       </span>
     </Checkbox>
   );

@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { compile, obj, str } from "@earendil-works/pi-schema";
 import { Hono } from "hono";
@@ -10,7 +9,7 @@ import { matchesRemoval, type TelegramBatch, type TelegramEnrollment, type Teleg
 import { getBrokerClient, withProviderDispatch } from "../../server/broker/client.ts";
 import { matchesReadVersion, pluginReadPolicy, readPolicyVersion, reviewPluginRead, revokePluginReads, setPluginReadPolicy } from "../../server/connectors/plugin-consent.ts";
 import { createAsyncQueue } from "../../server/core/async-lock.ts";
-import { commitPluginSettings, extensionEnrollment, hasActiveExtension, publishExtensions, type BuiltInHarnessPlugin } from "../../server/core/plugins.ts";
+import { commitPluginSettings, extensionEnrollment, hasActiveExtension, lookupSnapshotTarget, publishExtensions, type BuiltInHarnessPlugin } from "../../server/core/plugins.ts";
 import type { ToolSpec } from "../../server/core/tools.ts";
 import { parseJsonObject } from "../../server/routes/validation.ts";
 import { wrapUntrusted } from "../../server/security/untrusted-text.ts";
@@ -146,8 +145,7 @@ function reader(list: boolean, locale: string): ToolSpec {
   const target = (raw: unknown) => {
     if (!readSince()) throw new Error(t("connector.telegram.setup"));
     // New arrivals and withdrawals during review require a fresh decision.
-    const digest = createHash("sha256").update(JSON.stringify(dataFor(raw))).digest("hex");
-    return current()!.enrollment + ":" + collection + ":" + readSince() + ":" + digest;
+    return lookupSnapshotTarget([current()!.enrollment, readSince()], [collection, list, raw, dataFor(raw)]);
   };
   return {
     name: list ? "telegram_list_chats" : "telegram_read_messages", label,

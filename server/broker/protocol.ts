@@ -20,6 +20,16 @@ export const MAX_BROKER_FRAME_BYTES = 64 * 1024 * 1024;
 /** Stable, path-free failure sent by spawn.start before the guest is running. */
 export const WORK_VOLUME_UNAVAILABLE = "Could not verify encrypted child storage.";
 
+/** Stable refusals for an automatic run. The first can be saved for the task. The second always needs a person. */
+export const TASK_PERMISSION_REQUIRED = "Run this task manually to approve this permission first.";
+export const PERSON_REQUIRED = "This operation requires a person to approve it.";
+export const PERMISSION_DECLINED = "Permission declined or expired.";
+
+/** Fixed broker wording, never server text. A connector must not report these as a failed connection. */
+export function isPermissionRefusal(error: unknown): error is Error {
+  return error instanceof Error && [TASK_PERMISSION_REQUIRED, PERSON_REQUIRED, PERMISSION_DECLINED].includes(error.message);
+}
+
 /** Non-secret runtime flags that may be read/written via `vault.getFlag` / `vault.setFlag`. */
 export const ALLOWED_VAULT_FLAGS = new Set(["claude-code:linked"]);
 

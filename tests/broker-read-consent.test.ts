@@ -219,3 +219,79 @@ it("a signed Settings choice settles the matching open card and only revokes the
   assert.deepEqual(conn.accountReadGrants, [{ accountId: other.id, connectedAt: other.connectedAt }]);
   await read("search", "next", other);
 });
+
+it("covered Composio reads never ask again when reordered, duplicated or combined with verified search", async t => {
+  const { broker, sign, prompts } = await fixture(t);
+  const { VERIFIED_SEARCH_READS_LIST } = await import("../shared/connector-policy-tables.mjs");
+  const { BrokerComposio } = await import("../server/broker/composio.ts");
+  const deliveries = t.mock.method(BrokerComposio.prototype, "composioCallTool", async () => ({ text: "Read", structured: {} }));
+  broker.vault.writeBlob("composio:oauth", { brokerEnrollment: "fixture" });
+  const account = "ca_fixture_primary";
+  const conn = user(LOCAL_USER).connections.find(c => c.app === "gmail")!;
+  Object.assign(conn, { state: "ready", live: true, readPolicy: "each", accounts: [
+    { id: "fixture", composioId: account, connectedAt: 123, status: "active", label: "Primary" },
+  ] });
+  await sign("connections/gmail", { readPolicy: "allow", readAccounts: [account] }, "PATCH");
+  const gmail = { tool_slug: "GMAIL_FETCH_EMAILS", arguments: {}, connected_account_id: account };
+  const dispatch = (tools: object[]) => broker.client.call("composio.callTool", { name: "COMPOSIO_MULTI_EXECUTE_TOOL", args: { tools } });
+  await dispatch([gmail]);
+  const tx = broker.broker["transactions"];
+  const { TransactionReview } = await import("../server/broker/transaction.ts");
+  const { ProviderCheckChannel } = await import("../server/broker/provider-authority.ts");
+  const channel = new ProviderCheckChannel(() => assert.fail("Unexpected runtime check"));
+  const signal = AbortSignal.timeout(10000);
+  const reviews: string[] = [];
+  const approval = new TransactionReview({ revision: 0, confirmTransaction: async () => assert.fail("Native confirmation") }, broker.vault, {
+    changed() {}, reviewForTest: async p => { reviews.push(p.account ?? ""); return "always"; },
+  });
+  for (const slug of VERIFIED_SEARCH_READS_LIST) {
+    const search = { tool_slug: slug, arguments: {} };
+    await approval.grants.run({ type: "req", id: 1, method: "connector.dispatch" }, channel, signal, () =>
+      approval.connector("composio.callTool", { name: "COMPOSIO_MULTI_EXECUTE_TOOL", args: { tools: [search] } }, signal, false, Date.now() + 3000));
+    for (const batch of [[gmail, search], [search, gmail], [search, search, gmail], [gmail, search, gmail]]) {
+      const result = await Promise.allSettled([dispatch(batch)]);
+      assert.deepEqual(prompts, [], slug);
+      assert.equal(result[0]?.status, "fulfilled");
+    }
+  }
+  assert.equal(deliveries.mock.callCount(), 1 + VERIFIED_SEARCH_READS_LIST.length * 4);
+  assert.equal(reviews.length, VERIFIED_SEARCH_READS_LIST.length);
+  assert.equal(tx.grants.snapshot().saved.filter(p => p.provider === "Composio").length, 1 + VERIFIED_SEARCH_READS_LIST.length);
+  await sign("connections/gmail", { readPolicy: "each" }, "PATCH");
+  await assert.rejects(dispatch([gmail, { tool_slug: VERIFIED_SEARCH_READS_LIST[0], arguments: {} }]), /declined/);
+});
+
+it("both OpenBudget broker choices update only the matching Settings scope and survive the next chat", async t => {
+  const { broker, sign, list } = await fixture(t, true);
+  const { BrokerOpenBudget } = await import("../server/broker/openbudget.ts");
+  const { withChatDispatch } = await import("../server/broker/client.ts");
+  const { pluginReadPolicy } = await import("../server/connectors/plugin-consent.ts");
+  const enrollment = "fixture-budget-account";
+  const state = user(LOCAL_USER);
+  state.enabledExtensions.openbudget = true;
+  state.pluginSettings.openbudget = { enrollment };
+  broker.vault.writeBlob("openbudget:oauth", { enrollment });
+  const calls = t.mock.method(BrokerOpenBudget.prototype, "callTool", async () => "fixture");
+  const read = (chat: string, name: string) => withChatDispatch(chat,
+    () => broker.client.call("openbudget.callTool", { name, args: {}, enrollment }, { signal: AbortSignal.timeout(2500) }));
+  for (const [key, name] of [["readPolicy", "list_accounts"], ["investmentReadPolicy", "search_investment_holdings"]] as const) {
+    const waiting = new Promise<void>(resolve => {
+      const off = broker.client.onHostEvent((event, data) => {
+        if (event === "permissions_changed" && data?.permission) { off(); resolve(); }
+      });
+    });
+    const pending = read("first", name);
+    await Promise.race([waiting, pending.then(() => assert.fail("Missing initial review"))]);
+    const permission = (await list()).pending!;
+    await sign("permissions/dispatch", { action: "always", permission });
+    await pending;
+    assert.equal(pluginReadPolicy(LOCAL_USER, "openbudget", key), "allow");
+    assert.equal(pluginReadPolicy(LOCAL_USER, "openbudget", key === "readPolicy" ? "investmentReadPolicy" : "readPolicy"), "each");
+    await read("next", name);
+    const saved = (await list()).saved.find(item => item.id === permission.id);
+    assert.ok(saved);
+    await sign("permissions/dispatch", { action: "revoke", permission: saved });
+    assert.equal(pluginReadPolicy(LOCAL_USER, "openbudget", key), "each");
+  }
+  assert.equal(calls.mock.callCount(), 4);
+});

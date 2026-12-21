@@ -76,13 +76,7 @@ import { commitSignedBrokerAction } from "../security/gate.ts";
 import { emit, LOCAL_USER, user } from "../store/db.ts";
 import { builtInPermissionRoutes } from "./built-in-permissions.ts";
 import { composioPolicyRoutes } from "./composio-policy.ts";
-import {
-  clearModelDisclosureRules,
-  isModelDisclosureCategory,
-  modelDisclosureRules,
-  setModelDisclosureRule,
-  setModelDisclosureSensitive,
-} from "../store/model-context.ts";
+import { modelPermissionRoutes } from "./model-permissions.ts";
 import { runtimeStatus } from "./session.ts";
 import { optionalJsonObject, parseJsonObject, plainError } from "./validation.ts";
 
@@ -109,29 +103,7 @@ import {
 } from "../connectors/health-consent.ts";
 
 export const connectionRoutes = new Hono();
-connectionRoutes.use("/connections/model-context", async (c, next) => {
-  const provider = c.req.query("provider");
-  if (provider !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/.test(provider)) return c.json({ error: "Invalid provider." }, 400);
-  await next();
-});
-connectionRoutes.get("/connections/model-context", c => c.json(modelDisclosureRules(user(uid), c.req.query("provider"))));
-connectionRoutes.put("/connections/model-context", async c => {
-  const body = await parseJsonObject(c);
-  if (!body) return c.json({ error: "Expected a JSON object body." }, 400);
-  if (body.sensitive !== undefined || body.category === "sensitive") {
-    const raw = body.category === "sensitive" ? body.policy : body.sensitive;
-    if (raw !== "ask" && raw !== "trust") return c.json({ error: "Choose ask or trust for sensitive data checks." }, 400);
-    return c.json(setModelDisclosureSensitive(uid, raw, c.req.query("provider")));
-  }
-  const policy = body.policy;
-  if (policy !== "allow" && policy !== "ask") return c.json({ error: "Choose allow or ask for chat model permissions." }, 400);
-  if (body.category === undefined && policy === "ask") return c.json(clearModelDisclosureRules(uid, c.req.query("provider")));
-  if (!isModelDisclosureCategory(body.category)) {
-    return c.json({ error: "Choose memory, tools, files, or sensitive for chat model permissions." }, 400);
-  }
-  return c.json(setModelDisclosureRule(uid, body.category, policy, c.req.query("provider")));
-});
-connectionRoutes.delete("/connections/model-context", c => c.json(clearModelDisclosureRules(uid, c.req.query("provider"))));
+connectionRoutes.route("/", modelPermissionRoutes);
 connectionRoutes.route("/connections/built-in", builtInPermissionRoutes);
 connectionRoutes.route("/connections/composio", composioPolicyRoutes);
 const HEALTH_PROVIDER_LABEL: Record<HealthProvider, string> = {
@@ -618,7 +590,13 @@ connectionRoutes.patch("/connections/:app", async (c) => {
       return c.json({ error: "The accounts changed. Refresh Connections." }, 409);
     }
   }
-  if (body.readPolicy !== undefined) await commitSignedBrokerAction(c);
+  // The broker keeps its own copy of a new permission. Save it first, so a failure leaves neither side allowed.
+  if (body.readPolicy !== undefined || resolvedDecision?.allow || patch.access === "write") await commitSignedBrokerAction(c);
+  if (resolvedDecision?.allow) {
+    const [current] = liveStandingGrants({ ...conn, access: nextAccess }, [resolvedDecision.grant]);
+    if (!current) return c.json({ error: "The account or its permissions changed. Refresh Connections." }, 409);
+    patch.standing = [...conn.standing.filter(g => !sameStandingGrant(g, current)), current];
+  }
   const prevAccess = conn.access;
   const commitPatch = () => commitPolicyWithRevokeTracking(conn, patch, standingRevokeKey);
   if (conn.app === "icloud-drive" && conn.state === "ready" && patch.access) {
@@ -673,6 +651,9 @@ connectionRoutes.patch("/connections/:app/sensitive-changes", async c => {
     if (!grants.every(g => g && g.accountId === body.accountId && g.connectedAt === body.connectedAt)) {
       return c.json({ error: "The account or its permissions changed. Refresh Connections." }, 409);
     }
+    await commitSignedBrokerAction(c);
+    if (!grants.every(g => g && liveStandingGrants(conn, [g]).length)) return c.json({ error: "The account or its permissions changed. Refresh Connections." }, 409);
+    standing = [...conn.standing];
     for (const grant of grants) if (grant && !standing.some(g => sameStandingGrant(g, grant))) standing.push(grant);
   } else {
     if (typeof body.connectedAt !== "number" || !Number.isFinite(body.connectedAt)) {

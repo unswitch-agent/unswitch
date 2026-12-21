@@ -330,7 +330,8 @@ test("permission revocation before delivery withholds an already requested read"
   assert.deepEqual(f.broker.status(), { signedIn: true, enrollment });
 });
 
-test("OpenBudget reads bank and Investor data separately through broker IPC using one read-only sign-in", { timeout: 25_000 }, async t => {
+/** The real plugin, session, routes and broker with one completed sign-in. Only OpenBudget's server is replaced. */
+async function signedIn(t: TestContext, interactivePermissions = false) {
   const { Hono } = await import("hono");
   const { startTestBroker } = await import("./helpers/broker-harness.ts");
   const { openBudgetPlugin } = await import("../plugins/openbudget/server.ts");
@@ -340,6 +341,7 @@ test("OpenBudget reads bank and Investor data separately through broker IPC usin
   const { LOCAL_USER: uid, resetUser } = await import("../server/store/db.ts");
   const f = fixture(t);
   const harness = startTestBroker({ dataDir: f.dir, vault: f.vault,
+    interactivePermissions,
     reviewPermissionForTest: async () => assert.fail("The signed Settings choice already covers this read"),
   });
   Object.assign(harness.broker, { openBudget: f.broker });
@@ -394,6 +396,13 @@ test("OpenBudget reads bank and Investor data separately through broker IPC usin
   } while (status.signIn === "waiting");
   assert.ok(status.readVersion);
   assert.deepEqual(status, { connected: true, readVersion: status.readVersion, signIn: "idle", readPolicy: "each", investmentReadPolicy: "each", disclosurePolicy: "ask" });
+  return { f, harness, browser, base, status, calls, accountId, range, uid, RunSession, tools: await collectTools({ userId: uid, memoryOn: false }) };
+}
+
+test("OpenBudget reads bank and Investor data separately through broker IPC using one read-only sign-in", { timeout: 25_000 }, async t => {
+  const fixtures = await signedIn(t);
+  const { f, browser, base, calls, accountId, range, uid, RunSession, tools } = fixtures;
+  let { status } = fixtures;
   for (const key of ["readPolicy", "investmentReadPolicy"]) {
     const result = await browser.request(base + "permissions", {
       method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ [key]: "allow", readVersion: status.readVersion }),
@@ -401,7 +410,6 @@ test("OpenBudget reads bank and Investor data separately through broker IPC usin
     assert.equal(result.status, 200);
     status = await result.json();
   }
-  const tools = await collectTools({ userId: uid, memoryOn: false });
   const run = new RunSession(uid, {
     id: "openbudget-bridge", title: "Bank", createdAt: 1, updatedAt: 1, projectId: null, model: null,
     pinned: false, memoryPaused: true, privateSources: [], running: false, waiting: null, preview: "",
@@ -436,3 +444,45 @@ test("OpenBudget reads bank and Investor data separately through broker IPC usin
   assert.equal((await browser.request(base + "connection", { method: "DELETE" })).status, 200);
   assert.equal(f.vault.readBlob(OPENBUDGET_VAULT_KEY), undefined);
 });
+
+for (const saved of ["each", "allow"] as const) {
+  test("Always allow on the broker's OpenBudget card completes the read it interrupted when the chat setting is " + saved, { timeout: 25_000 }, async t => {
+    const { browser, uid, RunSession, tools, calls } = await signedIn(t, true);
+    const { setPluginReadPolicy, pluginReadPolicy } = await import("../server/connectors/plugin-consent.ts");
+    const { withChatDispatch } = await import("../server/broker/client.ts");
+    // A choice saved before the broker kept its own copy is known only to the chat.
+    for (const key of ["readPolicy", "investmentReadPolicy"] as const) setPluginReadPolicy(uid, "openbudget", saved, key);
+    const run = new RunSession(uid, {
+      id: "openbudget-card", title: "Bank", createdAt: 1, updatedAt: 1, projectId: null, model: null,
+      pinned: false, memoryPaused: true, privateSources: [], running: false, waiting: null, preview: "",
+    }, { id: "fixture", name: "Test", provider: "fixture" }, tools);
+    t.after(() => run.stop());
+    const path = "/api/permissions/dispatch";
+    const read = async (name: string) => {
+      const work = withChatDispatch("openbudget-card", () => run.callTool(name + calls.length, "openbudget_" + name, {}, signal()));
+      const state = { done: false, prompts: 0 };
+      const finished = work.finally(() => { state.done = true; });
+      while (!state.done) {
+        const card = run.current.parts?.find(p => p.type === "approval" && p.status === "pending");
+        if (card) run.decide({ partId: card.id, decision: "approve", via: "click" });
+        const { pending } = await (await browser.request(path)).json();
+        if (pending) {
+          state.prompts++;
+          const answer = await browser.request(path, { method: "POST", headers: { "content-type": "application/json" },
+            body: JSON.stringify({ action: "always", permission: pending }) });
+          assert.equal(answer.status, 200);
+        }
+        await setImmediate();
+      }
+      const result = await finished;
+      assert.equal(result.isError, false, name + ": " + result.text);
+      return state.prompts;
+    };
+    for (const [name, key] of [["list_accounts", "readPolicy"], ["search_investment_holdings", "investmentReadPolicy"]] as const) {
+      assert.equal(await read(name), 1);
+      assert.equal(pluginReadPolicy(uid, "openbudget", key), "allow");
+      assert.equal(await read(name), 0);
+    }
+    assert.equal(calls.length, 4);
+  });
+}

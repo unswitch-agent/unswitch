@@ -10,6 +10,7 @@ import { allPlugins } from "../server/core/plugins.ts";
 import { createRuntimeApp } from "../server/app.ts";
 import { chatRoutes } from "../server/routes/chats.ts";
 import { computeNextRun, normalizeScheduleSpec } from "../server/schedules/cron.ts";
+import { MAX_CONCURRENT_SCHEDULED_RUNS } from "../server/schedules/runner.ts";
 import { createSchedule } from "../server/schedules/store.ts";
 import { DATA_DIR, LOCAL_USER, _reloadFromDiskForTest, flush, resetUser, subscribe, user } from "../server/store/db.ts";
 import { rejectReplacement } from "./helpers/storage-failure.ts";
@@ -109,9 +110,11 @@ test("failed chat deletion stays retriable and emits nothing until the state is 
   assert.equal(user(LOCAL_USER).transcripts[chat.id], undefined);
 });
 
-test("scheduled retries reserve both slots before history changes and release them on stop", async t => {
+test("scheduled retries reserve all slots before history changes and release them on stop", async t => {
   const state = resetUser(LOCAL_USER);
-  const ids = ["first", "second", "third"].map((name, index) => {
+  const count = MAX_CONCURRENT_SCHEDULED_RUNS + 1;
+  const ids = Array.from({ length: count }, (_, index) => {
+    const name = `task-${index + 1}`;
     const task = createSchedule(LOCAL_USER, { name, prompt: "Check the list", schedule: { kind: "daily" } });
     const chatId = `chat_fixture_${index}`;
     state.chats.push({
@@ -133,18 +136,20 @@ test("scheduled retries reserve both slots before history changes and release th
     t.after(remove);
   });
   const done = ids.map(completion);
-  const saved = structuredClone(state.messages[ids[2]]);
+  const overflowId = ids[MAX_CONCURRENT_SCHEDULED_RUNS];
+  const saved = structuredClone(state.messages[overflowId]);
   try {
-    assert.ok(retry(LOCAL_USER, ids[0]).ok);
-    assert.ok(retry(LOCAL_USER, ids[1]).ok);
-    const refused = retry(LOCAL_USER, ids[2]);
+    for (let i = 0; i < MAX_CONCURRENT_SCHEDULED_RUNS; i++) {
+      assert.ok(retry(LOCAL_USER, ids[i]).ok);
+    }
+    const refused = retry(LOCAL_USER, overflowId);
     assert.ok(!refused.ok);
     assert.equal(refused.status, 409);
-    assert.match(refused.error, /2 scheduled tasks/);
-    assert.deepEqual(state.messages[ids[2]], saved);
+    assert.match(refused.error, new RegExp(`${MAX_CONCURRENT_SCHEDULED_RUNS} scheduled tasks`));
+    assert.deepEqual(state.messages[overflowId], saved);
     stopRun(ids[0]);
     await done[0];
-    assert.ok(retry(LOCAL_USER, ids[2]).ok);
+    assert.ok(retry(LOCAL_USER, overflowId).ok);
   } finally {
     for (const id of ids) stopRun(id);
   }

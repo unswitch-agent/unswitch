@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { isRecord } from "../../shared/record.ts";
+import { browserAddress } from "../../shared/browser-navigation.ts";
+import { browserUse, type BrowserElementRef } from "../security/browser-use.ts";
 import { showInvisible } from "../connectors/review-card.ts";
 import { SHOP_READ_OPERATIONS, validateShopRequest } from "../connectors/shop-operations.ts";
 import { DYNAMIC_CATALOG_SLUGS, VERIFIED_SEARCH_READS_LIST } from "../../shared/connector-policy-tables.mjs";
@@ -10,9 +12,12 @@ import type { EncryptedVaultStore } from "../store/credentials.ts";
 import type { HostPermissions } from "./host-permissions.ts";
 import { ouraEnrollment } from "./provider-proxies.ts";
 import { composioGrantIdentity, digest } from "./read-scopes.ts";
+import type { AccountChanges } from "../../shared/account-changes.ts";
+import { directChange } from "./change-grants.ts";
 import { BrokerGrants, type PermissionUI } from "./grants.ts";
 import { PreparedConnectorRequests } from "./connector-requests.ts";
 import { authorizeProviderSend } from "./provider-authority.ts";
+import { PERSON_REQUIRED } from "./protocol.ts";
 
 /** Only application content belongs here. Never pass provider authentication fields to a prompt. */
 export function checkApplicationData(value: unknown, vault?: EncryptedVaultStore) {
@@ -21,8 +26,21 @@ export function checkApplicationData(value: unknown, vault?: EncryptedVaultStore
   if (finding) throw new Error("Cannot safely inspect the outgoing content. Reduce it before sending.");
 }
 
+// The standard JPEG compression tables (ITU T.81, tables K.5 and K.6) contain these bytes in
+// order. As text they read as a bot token, so a scan refused nearly every photo.
+const JPEG_TABLE_TEXT = Buffer.from("56789:CDEFGHIJSTUVWXYZcdefghijstuvwxyz", "latin1");
+
+function withoutJpegTables(bytes: Buffer) {
+  let at = bytes.indexOf(JPEG_TABLE_TEXT);
+  if (at < 0) return bytes;
+  const copy = Buffer.from(bytes);
+  for (; at >= 0; at = copy.indexOf(JPEG_TABLE_TEXT, at)) copy.fill(0, at, at + JPEG_TABLE_TEXT.length);
+  return copy;
+}
+
 /** Keep the decoder bounded and inspect across transport chunk boundaries. */
-export function checkAttachment(bytes: Buffer, vault?: EncryptedVaultStore) {
+export function checkAttachment(content: Buffer, vault?: EncryptedVaultStore) {
+  const bytes = withoutJpegTables(content);
   const block = 256 * 1024;
   for (let i = 0; i < bytes.length; i += block) {
     const text = bytes.subarray(Math.max(0, i - 8192), i + block).toString("utf8");
@@ -64,7 +82,8 @@ export class TransactionReview {
     checkApplicationData(data, this.vault);
   }
 
-  async browser(url: string, action: unknown, signal: AbortSignal) {
+  async browser(url: string, action: unknown, signal: AbortSignal,
+    page: { scopeId: string; sessionActions: boolean; refs: ReadonlyMap<string, BrowserElementRef> }) {
     if (!isRecord(action)) throw new Error("Invalid browser operation.");
     if (action.op === "open") return this.inspect(action.url);
     if (["snapshot", "scroll", "navigate"].includes(String(action.op))) return;
@@ -77,6 +96,10 @@ export class TransactionReview {
         return { name: file.name, mime: file.mime, bytes: content.length, sha256: createHash("sha256").update(content).digest("hex") };
       }) };
     }
+    const origin = browserAddress(new URL(url).origin)?.origin;
+    const use = origin ? browserUse(action, origin, page.refs) : undefined;
+    this.inspect(operation);
+    if (origin && use && await this.grants.site(origin, use, page, () => transactionPreview("Browser interaction", { url, operation }), signal)) return;
     await this.confirm("Browser interaction", { url, operation }, signal, this.grants.unattended);
   }
 
@@ -95,14 +118,9 @@ export class TransactionReview {
     ].join(", ");
     // The broker selects the operation. A declared auxiliary purpose can only narrow its scope.
     const purpose = operation === "chat" ? "Conversation" : "Completion · " + (this.grants.purpose ?? "general");
-    if (operation === "chat") {
-      const scope = { provider, model, purpose, category };
-      this.inspect(scope);
-      await this.grants.conversation(scope, context, signal);
-      return;
-    }
-    await this.permit({ provider, model, purpose, category },
-      () => this.vault.credentialIdentity(provider), signal);
+    const scope = { provider, model, purpose, category };
+    this.inspect(scope);
+    await this.grants.modelRequest(scope, context, signal);
   }
 
   private connectorRequests = new WeakMap<Set<string>, PreparedConnectorRequests>();
@@ -136,8 +154,13 @@ export class TransactionReview {
     return { method, params };
   }
 
-  async confirm(operation: string, value: unknown, signal: AbortSignal, unattended: boolean, expires = Date.now() + 90_000) {
-    if (unattended || this.grants.unattended) throw new Error("This operation requires a person to approve it.");
+  async confirm(operation: string, value: unknown, signal: AbortSignal, unattended: boolean, expires?: number): Promise<void> {
+    await this.review(operation, value, signal, unattended, expires);
+  }
+
+  /** Resolves to true when saved choices covered the change, so nobody was asked. */
+  private async review(operation: string, value: unknown, signal: AbortSignal, unattended: boolean, expires = Date.now() + 90_000, changes?: AccountChanges[]) {
+    if (unattended || this.grants.unattended) throw new Error(PERSON_REQUIRED);
     this.inspect(value);
     const revision = this.host.revision;
     this.grants.bindOnce(expires);
@@ -149,10 +172,13 @@ export class TransactionReview {
     };
     current();
     const deadline = AbortSignal.timeout(Math.max(0, expires - Date.now()));
-    await this.host.confirmTransaction(transactionPreview(operation, value), AbortSignal.any([signal, deadline]));
+    const covered = this.grants.coversChange(changes);
+    if (!covered)
+      await this.host.confirmTransaction(transactionPreview(operation, value), AbortSignal.any([signal, deadline]));
     current();
     await authorizeProviderSend();
     current();
+    return covered;
   }
 
   private composioEnrollment() {
@@ -166,7 +192,7 @@ export class TransactionReview {
 
   /** Explicit read exceptions only. A mixed batch is reviewed as one operation. */
   async connector(method: string, params: Record<string, unknown>, signal: AbortSignal, unattended: boolean, expires: number) {
-    const approve = (label: string, data: unknown) => this.confirm(label, data, signal, unattended, expires);
+    const approve = (label: string, data: unknown, changes?: AccountChanges[]) => this.review(label, data, signal, unattended, expires, changes);
     switch (method) {
       case "direct.mailOp":
       case "direct.caldavOp":
@@ -186,23 +212,30 @@ export class TransactionReview {
             if (!isCatalogOperation(call.slug) && !VERIFIED_SEARCH_READS_LIST.includes(call.slug) &&
                 !Object.hasOwn(DYNAMIC_CATALOG_SLUGS, call.slug)) throw new Error("Unclassified Composio operation.");
           }
-          if (calls.every(call => isCatalogRead(call.slug) || VERIFIED_SEARCH_READS_LIST.includes(call.slug))) {
-            const legacy = { provider: "Composio", purpose: "Read", category: "Account data",
-              account: calls.map(call => ({ operation: call.slug, account: call.account ?? "Provider default" })) };
-            const scoped = calls.map(call => ({ read: this.grants.reads.composio(call), operation: call.slug }));
-            if (scoped.some(item => !item.read)) return this.permit(legacy, () => composioGrantIdentity(this.vault), signal);
+          const isRead = (call: { slug: string }) => isCatalogRead(call.slug) || VERIFIED_SEARCH_READS_LIST.includes(call.slug);
+          const permitReads = async (reads: typeof calls) => {
+            // One default-account lookup must not turn the entire batch into a
+            // new permission. Validate all scopes before asking about any of them.
+            const scoped = reads.map(call => {
+              const read = this.grants.reads.composio(call);
+              return { read, scope: read?.scope ?? this.grants.reads.operation(call), operation: call.slug };
+            });
             const seen = new Set<string>();
-            for (const { read, operation } of scoped) {
-              if (!read) throw new Error("Missing account binding.");
-              const key = digest(read.scope);
+            for (const { read, scope, operation } of scoped) {
+              const key = digest(scope);
               if (seen.has(key)) continue;
               seen.add(key);
-              await this.grants.accountRead(read, signal, [], operation);
+              if (read) await this.grants.accountRead(read, signal, [], operation);
+              else await this.permit(scope, () => composioGrantIdentity(this.vault), signal);
             }
-            return;
-          }
+          };
+          const reads = calls.filter(isRead);
+          if (reads.length === calls.length) return permitReads(reads);
           const current = this.composioEnrollment();
-          await approve("Composio · change or unverified operation", { session: params.args.session_id, calls });
+          const changes = this.grants.changes.hosted(calls.filter(call => !isRead(call)));
+          const covered = await approve("Composio · change or unverified operation", { session: params.args.session_id, calls }, changes);
+          // Skipping the review of the whole batch must not also skip its reads.
+          if (covered) await permitReads(reads);
           current();
         } else if (params.name === "COMPOSIO_MANAGE_CONNECTIONS") {
           const current = this.composioEnrollment();
@@ -279,6 +312,7 @@ export class TransactionReview {
         account: { owner, id: params.accountId, connectedAt: params.connectedAt } };
       return this.grants.accountRead(read, signal, [previous], previous.category);
     }
-    await this.confirm("Account operation · " + effect, data, signal, unattended, expires);
+    const change = directChange(effect, params);
+    await this.review("Account operation · " + effect, data, signal, unattended, expires, change && [change]);
   }
 }

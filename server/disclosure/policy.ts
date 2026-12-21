@@ -42,6 +42,7 @@ function buildDisclosedRequest(
   detailsPatch: Partial<Pick<ApprovalRequest, "details" | "detailsFormat" | "partial">>,
   forbidAlways: boolean,
   stripWebPermission: boolean,
+  keepsAction: boolean,
 ): ApprovalRequest | ReadDisclosureRequest {
   const stripIncompatible = forbidAlways || Boolean(request.disclosureTrustTarget);
   const oneTimePatch = forbidAlways ? { oneTimeReason: request.oneTimeReason ?? ("high-risk-disclosure" as const) } : {};
@@ -62,7 +63,7 @@ function buildDisclosedRequest(
     noAlways: forbidAlways ? true : request.noAlways,
     ...oneTimePatch,
     ...webPermPatch,
-    ...(stripIncompatible ? { chatGrantTarget: undefined, healthReadTarget: undefined, pluginReadTarget: undefined, folderScope: undefined, folderPermission: undefined, actionScopes: undefined } : {}),
+    ...(stripIncompatible ? { chatGrantTarget: undefined, healthReadTarget: undefined, pluginReadTarget: undefined, folderScope: undefined, folderPermission: undefined, ...(keepsAction ? {} : { actionScopes: undefined }) } : {}),
     fields,
     ...detailsPatch,
   };
@@ -80,7 +81,7 @@ export function applyDisclosureReview(base: Review, effect: OutboundDisclosure, 
   if (base.outcome === "refuse" || risk === "low") return base;
   // Ordinary field contents can include private chat context. Confirmed sensitive data still needs review.
   if (base.outcome === "allow" && risk !== "high" &&
-      (base.browserTypingGranted || base.browserSessionGranted || base.browserSiteRootGranted || base.browserSiteActionsGranted)) return base;
+      (base.browserTypingGranted || base.browserSessionGranted || base.browserSiteRootGranted || base.browserSiteActionsGranted || base.browserUploadsGranted)) return base;
   const request = base.outcome === "ask" ? base.request : effect.card;
   // A first visit starts with an access card. On an already approved site
   // only the disclosure card exists. Both must offer the same explicit
@@ -121,7 +122,6 @@ export function applyDisclosureReview(base: Review, effect: OutboundDisclosure, 
     base.outcome === "ask" &&
     risk === "uncertain" &&
     !request.noAlways &&
-    !request.disclosureTrustTarget &&
     Boolean(base.grant || base.sensitiveGrants?.length);
   // Remembering the right to read never authorizes sending these filters again.
   // Recheck the outgoing arguments on each call, even when reads are automatic.
@@ -147,6 +147,6 @@ export function applyDisclosureReview(base: Review, effect: OutboundDisclosure, 
     ...(preserveActionGrant && base.grant ? { grant: base.grant } : {}),
     ...(preserveActionGrant && base.sensitiveGrants?.length ? { sensitiveGrants: base.sensitiveGrants } : {}),
     request: buildDisclosedRequest(risk === "high" && (request.browserSession || request.browserSite)
-      ? { ...request, browserSession: undefined, browserSite: undefined } : request, nextFields, detailsPatch, forbidAlways, stripWebPermission),
+      ? { ...request, browserSession: undefined, browserSite: undefined } : request, nextFields, detailsPatch, forbidAlways, stripWebPermission, preserveActionGrant),
   };
 }

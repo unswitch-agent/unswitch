@@ -369,3 +369,26 @@ test("Telegram keeps polling during review, never accepts approvals by DM and de
   assert.equal(sent[2], "Private answer 2");
   assert.doesNotMatch(JSON.stringify(user(uid).messages), /123456:B{20}/);
 });
+
+test("Telegram trust follows the enrolled collection while pending reads stay bound to the exact posts", async t => {
+  const f = await fixture(t);
+  await collect(true);
+  f.next.resolve({ prompts: [], posts: [
+    { chatId: -17, messageId: 1, date: Math.ceil(Date.now() / 1000), title: "News", text: "Example post" },
+    { chatId: -18, messageId: 2, date: Math.ceil(Date.now() / 1000), title: "Travel", text: "Example update" },
+  ] });
+  while (!f.loaded()) await tick();
+  await tick();
+  const { lookupDisclosureGranted, setLookupDisclosure } = await import("../server/core/plugins.ts");
+  const run = new RunSession(uid, { id: "fixture", model, title: "Fixture", createdAt: 1, updatedAt: 1, projectId: null,
+    pinned: false, memoryPaused: true, privateSources: [], running: false, waiting: null, preview: "" }, model, await tools());
+  t.after(() => run.stop());
+  const read = run.specs.get("telegram_read_messages")!;
+  const target = (chatId: string) => read.targetIdentity!({ chatId }, run.ctx);
+  const a = await target("-17"), b = await target("-18");
+  assert.ok(a && b && a !== b);
+  setLookupDisclosure(uid, "telegram", a);
+  assert.ok(lookupDisclosureGranted(user(uid), "telegram", b), "the result digest must not be the permanent trust identity");
+  await collect(false);
+  assert.equal(lookupDisclosureGranted(user(uid), "telegram", a), false);
+});

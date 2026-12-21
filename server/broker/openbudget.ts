@@ -81,6 +81,8 @@ export class BrokerOpenBudget {
   }
 
   status(): { signedIn: boolean; enrollment?: string } {
+    // A locked vault says nothing about the sign-in. Never report it as signed out.
+    if (this.vault.locked) throw new Error("The credential vault is locked.");
     const grant = this.load();
     return grant ? { signedIn: true, enrollment: grant.enrollment } : { signedIn: false };
   }

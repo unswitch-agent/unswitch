@@ -3,13 +3,14 @@ import { api, ApiError } from "@/lib/api";
 import { acceptDecisionClick } from "@/lib/decisionGuard";
 import { type MessageKey, useLocale, useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
-import { scheduledPermissionMode } from "@shared/consent-registry";
+import { offerTrust, scheduledPermissionMode } from "@shared/consent-registry";
 import { sensitiveLabel } from "@shared/sensitive-changes";
 import type { ScheduleApproval } from "@shared/types";
 import { CirclePause, ShieldAlert } from "lucide-react";
 import { useState } from "react";
 import { ApprovalConsent } from "./ApprovalConsent";
 import { rememberLabel } from "./approvalCopy";
+import { TrustNote } from "./ApprovalPermissionChoice";
 
 /** Both views of the stop can save a server-issued permission. Retrying is a separate action. */
 export function ScheduleApprovalDetails({ approval, chatId, fallback, disabled, saving, onSaving }: {
@@ -86,6 +87,7 @@ export function ScheduleApprovalDetails({ approval, chatId, fallback, disabled, 
                 <span className="min-w-0 font-medium text-ink">
                   {label}
                   {offer?.kind === "sensitive" && <span className="block">{offer.scopes.map(s => sensitiveLabel(s, locale)).join(" · ")}</span>}
+                  {offerTrust(offer) && <TrustNote offer={offer} />}
                   <span className="block text-xs font-normal text-ink-2">{t(scopeHint)}</span>
                 </span>
               </Checkbox>

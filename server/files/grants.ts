@@ -313,3 +313,16 @@ export function rememberFolderWrite(userId: string, offer: NonNullable<ApprovalR
   patchFolder(userId, grant.id, scheduled ? { scheduledPolicy: "never" } : { writePolicy: "never" });
   return { ...offer, revision: permissionRevision(grant) };
 }
+
+/** The same resolved grant the file tools consult before asking. */
+export function folderWriteAllowed(userId: string, offer: NonNullable<ApprovalRequest["folderPermission"]>, scheduled = false): boolean {
+  const state = user(userId);
+  return offer.targets.length > 0 && offer.targets.every(target => {
+    try {
+      const { grant } = resolveShared(state, target, "write", { scheduled });
+      return canonicalFolderGrant(grant).id === offer.id && grant.writePolicy === "never";
+    } catch {
+      return false; // An unshared or unavailable target is not covered.
+    }
+  });
+}

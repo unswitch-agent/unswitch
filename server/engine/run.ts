@@ -647,18 +647,18 @@ async function executeTurn(
         admitAutomation(state.settings,Boolean(adapter.localOnly));
       }
       enteredTurn = true;
-      const result = await adapter.runTurn(
+      const result = await session.runModel(() => adapter.runTurn(
         { session, setSteer: (fn) => (run.steer = session.externalChat || session.liveDelegation ? undefined : fn), refreshTools },
         mode,
-        ref.id,
-      );
+        ref!.id,
+      ));
       const cost = session.current.usage?.cost;
       session.current.costBreakdown = { measuredCostMicros:0, estimatedCostMicros:cost === undefined ? 0 : usdToMicros(cost),
         unknownCostCalls:cost === undefined && !adapter.localOnly ? 1 : 0 };
-      failure = result.failure;
-      failureDiagnostics = result.diagnostics;
-      failedRequest = result.failedRequest;
-      noModel = Boolean(result.noModel);
+      failure = result?.failure ?? null;
+      failureDiagnostics = result?.diagnostics;
+      failedRequest = result?.failedRequest;
+      noModel = Boolean(result?.noModel);
       if (opts.deliverReply && !failure && !noModel && !session.stopped) {
         await raceWithStop(session, opts.deliverReply(session));
       }

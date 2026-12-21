@@ -735,7 +735,7 @@ describe("4. Standardized sensitive-data trust for Selected Chat Model, Other Ap
         body: JSON.stringify({ category: "sensitive", policy: "trust" }),
       });
       assert.equal(trustRes.status, 200);
-      assert.deepEqual(await trustRes.json(), { memory: "ask", tools: "allow", files: "ask", sensitive: "trust" });
+      assert.deepEqual(await trustRes.json(), { memory: "ask", tools: "allow", files: "ask", sensitive: "trust", images: "ask" });
 
       // The saved preference covers only the selected provider. A new one stops before an automatic send.
       for (const provider of ["openai", "anthropic", "google"] as const) {

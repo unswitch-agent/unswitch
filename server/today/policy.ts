@@ -3,7 +3,7 @@ import { normalizeRecipientEmail } from "../../shared/mail-address.ts";
 import { isRecord } from "../../shared/record.ts";
 import { availableTodayAccount, hasTodaySource, resolveTodayAccount, sameTodayAccount } from "../../shared/today-selection.ts";
 import { gmailSubject, validGmailId, validNotePath, validRfc822MessageId } from "../../shared/today-source.ts";
-import { APP_IDS, type TodayAccount, type TodayGoalInput, type TodayScope, type TodaySettings } from "../../shared/types.ts";
+import { APP_IDS, TODAY_ITEM_KINDS, TODAY_ITEM_STATUSES, type TodayAccount, type TodayGoalInput, type TodayScope, type TodaySettings } from "../../shared/types.ts";
 import { knownModel } from "../core/providers.ts";
 import type { UserState } from "../store/db.ts";
 
@@ -122,9 +122,9 @@ const storedSource = z.object({
 });
 const storedItem = z.object({
   id: identifier, chatId: identifier, projectId: identifier.nullable(), goalId: identifier.optional(),
-  kind: z.enum(["brief", "decision", "meeting", "follow-up", "completed", "attention"]),
+  kind: z.enum(TODAY_ITEM_KINDS),
   title: z.string(), detail: z.string(), draft: z.string().optional(), read: z.boolean(),
-  status: z.enum(["open", "done", "dismissed"]), createdAt: timestamp, updatedAt: timestamp,
+  status: z.enum(TODAY_ITEM_STATUSES), createdAt: timestamp, updatedAt: timestamp,
   snoozedUntil: timestamp.optional(), dueAt: timestamp.optional(), remindedAt: timestamp.optional(),
   sources: z.array(storedSource),
 });

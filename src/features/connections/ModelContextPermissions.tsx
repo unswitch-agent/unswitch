@@ -6,7 +6,6 @@ import {
   MODEL_DISCLOSURE_POLICIES,
   type DisclosurePolicy,
   type ModelContextPermission,
-  type ModelDisclosureCategory,
   type ModelDisclosurePolicy,
 } from "@shared/types";
 import { Button, Card, SectionTitle, Segmented, SettingRow } from "@/design/ui";
@@ -15,6 +14,9 @@ import { useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
 import { useFocusReload } from "@/lib/useFocusReload";
 import { DisclosurePolicyControl } from "./DisclosurePolicyControl";
+
+const PERMISSION_ROWS = [...MODEL_DISCLOSURE_CATEGORIES, "images"] as const;
+type PermissionRow = (typeof PERMISSION_ROWS)[number];
 
 /** Open the same controls here so the pending chat or voice session stays on screen. */
 export function ModelPermissionShortcut({ provider }: { provider?: string }) {
@@ -69,7 +71,7 @@ function ProviderPermissions({ provider }: { provider?: string }) {
       });
   }, [modelDisclosure, provider, t]);
 
-  async function change(category: ModelDisclosureCategory | "sensitive" | "reset", policy?: ModelDisclosurePolicy | DisclosurePolicy) {
+  async function change(category: PermissionRow | "sensitive" | "reset", policy?: ModelDisclosurePolicy | DisclosurePolicy) {
     ++revision.current;
     setBusy(category);
     try {
@@ -86,13 +88,13 @@ function ProviderPermissions({ provider }: { provider?: string }) {
     }
   }
 
-  const hasCustom = MODEL_DISCLOSURE_CATEGORIES.some((cat) => rules[cat] === "allow") || rules.sensitive === "trust";
+  const hasCustom = PERMISSION_ROWS.some((cat) => rules[cat] === "allow") || rules.sensitive === "trust";
 
   return (
     <section>
       <SectionTitle hint={t("disclosure.modelPolicyHint")}>{t("disclosure.modelPermissions")}{scoped && <> · <bdi className="[overflow-wrap:anywhere]">{provider}</bdi></>}</SectionTitle>
       <Card className="divide-y divide-line">
-        {MODEL_DISCLOSURE_CATEGORIES.map((category) => (
+        {PERMISSION_ROWS.map((category) => (
           <SettingRow
             key={category}
             title={t(`disclosure.category.${category}`)}

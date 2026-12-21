@@ -1,11 +1,12 @@
-import { MAX_BROWSER_FILES, MAX_BROWSER_UPLOAD, type BrowserFile, type BrowserFilePicker } from "../../shared/browser-navigation.ts";
+import { BROWSER_TAB_CRASHED, MAX_BROWSER_FILES, MAX_BROWSER_UPLOAD, type BrowserFile, type BrowserFilePicker } from "../../shared/browser-navigation.ts";
 import { encodeJsonLine } from "../workers/framing.mjs";
 import { httpTarget } from "../../shared/http-target.ts";
 import { matchConsentPhrase, matchDestructivePhrase } from "../desktop/guardrails.ts";
 import {
   BROWSER_MAX_BLOCKED_ORIGINS, deliverBrowserFrame, normalizeOrigin, scrubText,
-  snapshotOfScope, type ActiveScope, type BrowserElementRef, type BrowserPauseReason, type FrameSubscriber, type BrowserMetrics,
+  snapshotOfScope, type ActiveScope, type BrowserPauseReason, type FrameSubscriber, type BrowserMetrics,
 } from "./browser-egress-gate.ts";
+import type { BrowserElementRef } from "../security/browser-use.ts";
 
 export interface BrowserPopupScroll {
   ref?: string;
@@ -396,7 +397,7 @@ export async function reviewBrowserAction(scope: ActiveScope, action: BrowserAge
   const revision = scope.permissions.revision;
   const url = scope.currentUrl;
   const epoch = scope.docEpoch;
-  await transactions.browser(url, action, signal);
+  await transactions.browser(url, action, signal, { scopeId: scope.scopeId, sessionActions: scope.permissions.actions, refs: scope.refs });
   signal.throwIfAborted();
   if (scope.mode !== "agent" || scope.permissions.revision !== revision || scope.currentUrl !== url ||
       scope.docEpoch !== epoch) throw new Error("Browser state changed during review.");
@@ -523,6 +524,13 @@ export function beginBrowserNavigation(scope: ActiveScope) {
   scope.blockedOrigins.clear();
   scope.refs.clear();
   scope.permissions.resetRequests();
+}
+
+/** Chromium never recovers a crashed tab, so every later command would fail. Close the session. */
+export async function closeCrashedBrowser(error: unknown, stop: () => Promise<unknown>): Promise<never> {
+  if (!(error instanceof Error) || !/\b(?:Target|Page) crashed\b/.test(error.message.split("\n", 1)[0] ?? "")) throw error;
+  await stop();
+  throw new Error(BROWSER_TAB_CRASHED);
 }
 
 export function handleGuestFrame(scope: ActiveScope, msg: Record<string, unknown>, maxBandwidthBps: number, broadcast: () => void, stop: () => void) {

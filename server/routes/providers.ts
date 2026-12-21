@@ -1,3 +1,4 @@
+import { commitSignedBrokerAction } from "../security/gate.ts";
 import { commitPermission } from "../store/permission-commit.ts";
 import { clearModelDisclosureRules } from "../store/model-context.ts";
 // Model provider listing, verification, key removal, and browser sign-in routes.
@@ -6,7 +7,8 @@ import { Hono } from "hono";
 import { allModelsForProvider, firstConnectedModel, listProviders, providerIds, removeProviderKey, verifyProvider } from "../core/providers.ts";
 import { findLocalLlmSpec, recommendedLocalModelId, type LocalLlmStatus } from "../../shared/local-llm.ts";
 import { getBrokerClient } from "../broker/client.ts";
-import { filterOpenRouterZdrModels } from "../models/openrouter-models.ts";
+import { filterOpenRouterZdrModels, isOpenRouterFreeModelId } from "../models/openrouter-models.ts";
+import { fetchOpenRouterFreeModels } from "../engine/models.ts";
 import { answerSignIn, cancelSignIn, signInState, startSignIn } from "../engine/signin.ts";
 import { tryWarmupLocalModel } from "../engine/local-models.ts";
 import { permissionRevision } from "../security/permission-revision.ts";
@@ -98,21 +100,32 @@ providerRoutes.delete("/providers/local/models/:modelId", async (c) => {
   return c.json({ status, providers: await listProviders(), settings: state.settings });
 });
 
+providerRoutes.get("/providers/:id/free-models", async (c) => {
+  if (c.req.param("id") !== "openrouter") return c.json([]);
+  return c.json(await fetchOpenRouterFreeModels(7_000));
+});
+
 providerRoutes.get("/providers/:id/models", async (c) => {
   const id = c.req.param("id");
   const all = allModelsForProvider(id);
   if (id !== "openrouter") return c.json(all);
-  try {
-    const res = await getBrokerClient().call<{ modelIds: string[] | null }>("llm.openrouterZdrModels", {}, {
+  const [zdrResult, freeResult] = await Promise.allSettled([
+    getBrokerClient().call<{ modelIds: string[] | null }>("llm.openrouterZdrModels", {}, {
       signal: AbortSignal.timeout(7_000),
-    });
-    if (Array.isArray(res?.modelIds) && res.modelIds.length > 0) {
-      return c.json(filterOpenRouterZdrModels(all, new Set(res.modelIds)));
-    }
-  } catch {
-    // Fall back to curated + catalog list when offline; runtime calls still enforce ZDR on the wire.
-  }
-  return c.json(filterOpenRouterZdrModels(all, new Set()));
+    }),
+    fetchOpenRouterFreeModels(7_000),
+  ]);
+  const zdrIds =
+    zdrResult.status === "fulfilled" && Array.isArray(zdrResult.value?.modelIds) && zdrResult.value.modelIds.length > 0
+      ? new Set(zdrResult.value.modelIds)
+      : new Set<string>();
+  const paid = filterOpenRouterZdrModels(
+    all.filter((m) => !isOpenRouterFreeModelId(m.id)),
+    zdrIds,
+  );
+  const free = freeResult.status === "fulfilled" ? freeResult.value : [];
+  const seen = new Set(paid.map((m) => m.id));
+  return c.json([...paid, ...free.filter((m) => !seen.has(m.id))]);
 });
 
 providerRoutes.post("/providers/:id/verify", async (c) => {
@@ -126,6 +139,7 @@ providerRoutes.post("/providers/:id/verify", async (c) => {
   if (key) clearModelDisclosureRules(uid, id);
   const selected = permissionRevision(state.settings);
   const stillCurrent = () => current() && user(uid) === state && permissionRevision(state.settings) === selected;
+  await commitSignedBrokerAction(c);
   const result = await verifyProvider(id, modelId, key);
   if (result.ok && stillCurrent()) await adoptDefaultModel(id, stillCurrent);
   return c.json({ result, providers: await listProviders() });

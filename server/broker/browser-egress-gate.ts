@@ -7,6 +7,7 @@ import { scrubCardNumbers, scrubSensitiveText } from "../desktop/guardrails.ts";
 import { browserEgressPoolStats, type BrowserReply } from "../egress/dispatch.ts";
 import type { CheckedWebRequest } from "../egress/request.ts";
 import type { BrowserGuestHandle, BrowserImageStatus } from "../guest/browser-launch.ts";
+import type { BrowserElementRef } from "../security/browser-use.ts";
 import { assertPublicHostLiteral } from "../security/ssrf.ts";
 import { attachJsonLineReader, encodeJsonLine } from "../workers/framing.mjs";
 import type { BrowserPermissions } from "./browser-permissions.ts";
@@ -31,31 +32,6 @@ export type BrowserPauseReason =
   | "disconnected"
   | "takeover-requested"
   | null;
-
-export interface BrowserElementRef {
-  ref: string;
-  inPopup?: true;
-  inDialog?: true;
-  tag: string;
-  role: string;
-  name: string;
-  inputType: string;
-  isPassword: boolean;
-  isSubmit: boolean;
-  isFileInput: boolean;
-  isDownloadLink: boolean;
-  formActionOrigin: string;
-  disabled: boolean;
-  readonly: boolean;
-  href: string;
-  value?: string;
-  optionCount?: number;
-  options?: string[];
-  checked?: true;
-  selected?: true;
-  expanded?: true;
-  bounds?: { x: number; y: number; w: number; h: number };
-}
 
 export interface BrowserBlockedOrigin {
   origin: string;

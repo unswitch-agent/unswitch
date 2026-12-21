@@ -93,6 +93,13 @@ pub enum BrowserReviewInput {
         site_actions_granted: bool,
         session: BrowserSessionFacts,
     },
+    /// Files for a page's own file input. `images_only` is checked against the file bytes.
+    Upload {
+        images_only: bool,
+        cross_origin_form: bool,
+        site_uploads_granted: bool,
+        session: BrowserSessionFacts,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,6 +111,7 @@ pub enum BrowserAllowGrant {
     SiteRoot,
     SiteActions,
     Typing,
+    SiteUploads,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,6 +159,8 @@ pub enum BrowserAskOffer {
     SiteTyping,
     OneTimeCommitting,
     OneTimeKey,
+    SiteUploads,
+    OneTimeUpload,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -439,6 +449,29 @@ pub fn evaluate_browser_review_core(input: &BrowserReviewInput) -> BrowserReview
                 }
             } else {
                 action_offer(session, session_eligible)
+            }
+        }
+        BrowserReviewInput::Upload {
+            images_only,
+            cross_origin_form,
+            site_uploads_granted,
+            session,
+        } => {
+            // No action, typing or session choice covers files, and no upload choice covers documents.
+            if !approved_page(session) || !*images_only || *cross_origin_form {
+                BrowserReviewDecision::Ask {
+                    offer: BrowserAskOffer::OneTimeUpload,
+                    session_offer: None,
+                }
+            } else if *site_uploads_granted {
+                BrowserReviewDecision::Allow {
+                    grant: BrowserAllowGrant::SiteUploads,
+                }
+            } else {
+                BrowserReviewDecision::Ask {
+                    offer: BrowserAskOffer::SiteUploads,
+                    session_offer: None,
+                }
             }
         }
         BrowserReviewInput::Press {
@@ -869,6 +902,24 @@ mod tests {
         assert_eq!(press_with(&|v| if let BrowserReviewInput::Press { key_submits, .. } = v { *key_submits = true; }), BrowserReviewDecision::Ask { offer: BrowserAskOffer::OneTimeKey, session_offer: Some(BrowserSessionOfferFlags { actions: true, resources: false }) });
         assert_eq!(press_with(&|v| if let BrowserReviewInput::Press { key_risky, session, .. } = v { *key_risky = true; *session = empty_session(); }), BrowserReviewDecision::Ask { offer: BrowserAskOffer::OneTimeKey, session_offer: None });
         assert_eq!(press_with(&|v| if let BrowserReviewInput::Press { key_risky, session, .. } = v { *key_risky = true; *session = sched; }), BrowserReviewDecision::Ask { offer: BrowserAskOffer::OneTimeKey, session_offer: None });
+
+        // --- UPLOAD ---
+        let upload = |images_only, cross_origin_form, site_uploads_granted, session| {
+            evaluate_browser_review_core(&BrowserReviewInput::Upload {
+                images_only,
+                cross_origin_form,
+                site_uploads_granted,
+                session,
+            })
+        };
+        let once = BrowserReviewDecision::Ask { offer: BrowserAskOffer::OneTimeUpload, session_offer: None };
+        assert_eq!(upload(true, false, true, approved_session()), BrowserReviewDecision::Allow { grant: BrowserAllowGrant::SiteUploads });
+        assert_eq!(upload(true, false, false, approved_session()), BrowserReviewDecision::Ask { offer: BrowserAskOffer::SiteUploads, session_offer: None });
+        assert_eq!(upload(true, false, false, sess_on), BrowserReviewDecision::Ask { offer: BrowserAskOffer::SiteUploads, session_offer: None });
+        assert_eq!(upload(false, false, true, approved_session()), once);
+        assert_eq!(upload(true, true, true, approved_session()), once);
+        assert_eq!(upload(true, false, true, empty_session()), once);
+        assert_eq!(upload(true, false, true, sched), once);
 
         // --- POINTER ---
         let base_ptr = BrowserReviewInput::Pointer {

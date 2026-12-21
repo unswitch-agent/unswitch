@@ -1,6 +1,6 @@
 import { ProviderMark } from "@/design/icons";
 import { cn, Menu, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator } from "@/design/ui";
-import { mergeProviderModels, modelsForProviderDisplay, providerHasFullCatalog } from "@/features/models/modelCatalog";
+import { mergeProviderModels, providerHasFullCatalog, splitProviderModelsForDisplay } from "@/features/models/modelCatalog";
 import { ModelCatalogToggle, ModelSearchBox } from "@/features/models/SearchableModelMenu";
 import { api } from "@/lib/api";
 import { type MessageKey, useT } from "@/lib/i18n";
@@ -85,6 +85,7 @@ export function ModelPicker({
   const providers = useApp((s) => s.providers);
   const providerCatalogs = useApp((s) => s.providerCatalogs);
   const providerCatalogLoading = useApp((s) => s.providerCatalogLoading);
+  const openrouterFreeModels = useApp((s) => s.openrouterFreeModels);
   const fallback = useApp((s) => s.settings.defaultModel);
   const defaultEffort = useApp((s) => s.settings.defaultThinkingEffort ?? DEFAULT_THINKING_EFFORT);
   const [open, setOpen] = useState(false);
@@ -103,16 +104,17 @@ export function ModelPicker({
   const override = chat ? chat.pinnedRoute ?? chat.model : (pending ?? null);
   const effortOverride = chat ? (chat.thinkingEffort ?? null) : (pendingEffort ?? null);
   const ref = override ?? fallback;
-  const active = findModel(providers, ref, providerCatalogs);
+  const active = findModel(providers, ref, providerCatalogs, openrouterFreeModels);
   const ready = Boolean(active && providers.find((p) => p.id === active.provider)?.status === "ready");
-  const defaultModel = findModel(providers, fallback, providerCatalogs);
+  const defaultModel = findModel(providers, fallback, providerCatalogs, openrouterFreeModels);
   const readyProviders = providers.filter((p) => p.status === "ready" && p.models.length > 0);
 
   const activeProvider = active ? providers.find((p) => p.id === active.provider) : undefined;
   const knownInCatalog = Boolean(
     active &&
       (activeProvider?.models.some((m) => m.id === active.id) ||
-        providerCatalogs[active.provider]?.some((m) => m.id === active.id)),
+        providerCatalogs[active.provider]?.some((m) => m.id === active.id) ||
+        (active.provider === "openrouter" && openrouterFreeModels.some((m) => m.id === active.id))),
   );
   const supportedLevels = active ? (knownInCatalog ? active.thinkingLevels : THINKING_EFFORTS) : undefined;
   const desiredEffort = effortOverride ?? defaultEffort;
@@ -157,10 +159,14 @@ export function ModelPicker({
       ? `${defaultModel.name} · ${t(EFFORT_LABEL_KEY[defaultEffort])}`
       : defaultModel?.name;
 
-  const curatedCount = readyProviders.reduce((sum, p) => sum + p.models.length, 0);
+  const curatedCount = readyProviders.reduce((sum, p) => {
+    const baseFree = p.id === "openrouter" ? Math.min(3, openrouterFreeModels.length) : 0;
+    return sum + p.models.filter((m) => !m.free).length + baseFree;
+  }, 0);
   const totalCatalogCount = readyProviders.reduce((sum, p) => {
     const catalog = providerHasFullCatalog(p) ? providerCatalogs[p.id] : undefined;
-    return sum + mergeProviderModels(p.models, catalog).length;
+    const merged = mergeProviderModels(p.models, catalog);
+    return sum + (p.id === "openrouter" ? mergeProviderModels(merged, openrouterFreeModels).length : merged.length);
   }, 0);
   const loadingAny = readyProviders.some((p) => providerHasFullCatalog(p) && Boolean(providerCatalogLoading[p.id]));
 
@@ -168,20 +174,23 @@ export function ModelPicker({
   const providerGroups = readyProviders
     .map((p) => {
       const catalog = providerHasFullCatalog(p) ? providerCatalogs[p.id] : undefined;
+      const split = splitProviderModelsForDisplay({
+        provider: p,
+        catalog,
+        freeModels: p.id === "openrouter" ? openrouterFreeModels : undefined,
+        query,
+        showAll,
+        selectedRef: ref,
+      });
       return {
         provider: p,
-        models: modelsForProviderDisplay({
-          provider: p,
-          catalog,
-          query,
-          showAll,
-          selectedRef: ref,
-        }),
+        models: split.regular,
+        freeModels: split.free,
       };
     })
-    .filter((g) => !trimmedQuery || g.models.length > 0);
+    .filter((g) => !trimmedQuery || g.models.length > 0 || g.freeModels.length > 0);
 
-  const displayedCount = providerGroups.reduce((sum, g) => sum + g.models.length, 0);
+  const displayedCount = providerGroups.reduce((sum, g) => sum + g.models.length + g.freeModels.length, 0);
   const showGroupLabels = (Boolean(trimmedQuery) || showAll) && providerGroups.length > 1;
   const scrollableList = displayedCount > 3 || Boolean(trimmedQuery) || showAll;
 
@@ -242,6 +251,25 @@ export function ModelPicker({
                   {m.name}
                 </MenuItem>
               ))}
+              {g.freeModels.length > 0 && (
+                <div>
+                  <div className="mt-1 border-t border-line/70 px-2.5 pt-2 pb-1">
+                    <p className="text-xs font-semibold text-ink-2">{t("models.freeSectionTitle")}</p>
+                    <p className="mt-0.5 text-[0.6875rem] leading-snug text-ink-3">{t("models.freeDisclaimer")}</p>
+                  </div>
+                  {g.freeModels.map((m) => (
+                    <MenuItem
+                      key={`${g.provider.id}/${m.id}`}
+                      icon={<ProviderMark id={g.provider.id} size="xs" />}
+                      hint={(Boolean(trimmedQuery) || showAll) && m.id !== m.name ? m.id : t("models.freeBadge")}
+                      checked={same(ref, m)}
+                      onSelect={() => chooseModel(same(fallback, m) ? null : { provider: m.provider, id: m.id })}
+                    >
+                      {m.name}
+                    </MenuItem>
+                  ))}
+                </div>
+              )}
             </div>
           ))}
           {providerGroups.length === 0 && trimmedQuery && (

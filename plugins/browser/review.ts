@@ -8,12 +8,10 @@ import { installedWebTargets } from "../../shared/web-policy.ts";
 import type { BrowserElementRef, BrowserSessionSnapshot } from "../../server/broker/browser-authority.ts";
 import { showInvisible } from "../../server/connectors/review-card.ts";
 import { resolveMailLink } from "../../server/connectors/mail-links.ts";
-import type { Review, ToolContext } from "../../server/core/tools.ts";
+import type { ApprovalRequest, Review, ToolContext } from "../../server/core/tools.ts";
 import { canRememberBrowserLink } from "../../server/disclosure/precheck.ts";
 import {
-  matchConsentPhrase,
   matchDestructivePhrase,
-  matchRiskyTypedText,
   parseKeyCombo,
 } from "../../server/desktop/guardrails.ts";
 import {
@@ -24,6 +22,7 @@ import {
   type WasmBrowserSessionFacts,
   type WasmBrowserSessionOfferFlags,
 } from "../../server/security/policy-kernel.mjs";
+import { browserClickFacts, browserRiskyText } from "../../server/security/browser-use.ts";
 import { assertPublicHostLiteral } from "../../server/security/ssrf.ts";
 import { evaluateWebRules } from "../../server/security/web-policy-eval.ts";
 import { browserChatTyping, browserSiteGranted } from "../../server/store/browser-sites.ts";
@@ -134,6 +133,9 @@ function browserAllowReview(grant: WasmBrowserAllowGrant, origin: string): Revie
       break;
     case "typing":
       extra = { browserTypingGranted: true };
+      break;
+    case "site-uploads":
+      extra = { browserUploadsGranted: true };
       break;
     default: {
       const exhaustive: never = grant;
@@ -314,20 +316,7 @@ export function reviewBrowserClick(
   const refFormatValid = REF_RE.test(ref);
   let currentOrigin = "";
   try { currentOrigin = new URL(currentUrl).origin; } catch { /* Blank page. */ }
-  let crossOriginHref = "";
-  if (refMeta?.href) {
-    try {
-      const target = new URL(refMeta.href);
-      if (currentOrigin && target.origin !== currentOrigin) crossOriginHref = target.href;
-    } catch {
-      // Non-URL href.
-    }
-  }
-  const label = refMeta ? (refMeta.name || refMeta.role || refMeta.tag) : "";
-  const destructive = refMeta ? matchDestructivePhrase(label) : null;
-  const consent = refMeta ? matchConsentPhrase(label) : null;
-  const crossOriginForm = Boolean(refMeta?.formActionOrigin && currentOrigin && refMeta.formActionOrigin !== currentOrigin);
-  const routineSubmit = Boolean(refMeta?.isSubmit && /^submit(?: form)?$/i.test(label.trim()));
+  const { label, crossOriginHref, destructive, consent, crossOriginForm, routineSubmit } = browserClickFacts(refMeta, currentOrigin);
 
   const verdict = wasmEvaluateBrowserReview({
     op: "click",
@@ -400,8 +389,7 @@ export function browserTypingOptions(
 ) {
   const text = typeof args.text === "string" ? args.text : "";
   const pressEnter = args.pressEnter === true;
-  const multiline = field?.tag === "textarea" || (field?.tag !== "input" && field?.role === "textbox");
-  const risky = matchRiskyTypedText(multiline ? text.replace(/[\r\n]+/g, " ") : text);
+  const risky = browserRiskyText(field, text);
   const sessionEligible = !!field && !field.isSubmit && !field.isPassword && !field.isFileInput && !field.readonly && !field.disabled &&
     !risky && (!field.formActionOrigin || field.formActionOrigin === origin);
   const canRemember = sessionEligible && !pressEnter;
@@ -423,8 +411,7 @@ export function reviewBrowserType(
   const pressEnter = args.pressEnter === true;
   const target = validateBrowserOpenUrl(currentUrl);
   const origin = target.ok ? target.url.origin : "";
-  const multiline = refMeta?.tag === "textarea" || (refMeta?.tag !== "input" && refMeta?.role === "textbox");
-  const risky = refMeta ? matchRiskyTypedText(multiline ? text.replace(/[\r\n]+/g, " ") : text) : null;
+  const risky = browserRiskyText(refMeta, text);
   const crossOriginForm = Boolean(refMeta?.formActionOrigin && origin && refMeta.formActionOrigin !== origin);
 
   const verdict = wasmEvaluateBrowserReview({
@@ -706,4 +693,23 @@ export function reviewBrowserPointer(
       throw new Error(`Unexpected browser review verdict: ${String(exhaustive)}`);
     }
   }
+}
+
+/** Images for a site's own form can be always allowed. Documents can hold anything, so each batch keeps its review. */
+export function reviewBrowserUpload(
+  images: boolean, formOrigin: string | undefined, origin: string, ctx: ToolContext,
+  snap: BrowserSessionSnapshot | undefined, card: Omit<ApprovalRequest, "kind" | "app">,
+): Review {
+  const verdict = wasmEvaluateBrowserReview({
+    op: "upload", images_only: images, cross_origin_form: Boolean(formOrigin && formOrigin !== origin),
+    site_uploads_granted: browserSiteGranted(ctx.userId, origin, "uploads"),
+    session: buildSessionFacts(ctx, snap, origin, snap?.currentUrl ?? ""),
+  });
+  if (verdict.outcome === "allow") return browserAllowReview(verdict.grant, origin);
+  if (verdict.outcome === "refuse") return { outcome: "refuse", reason: browserRefuseMessage(verdict.code, {}) };
+  // Pictures are judged by the person looking at the card. Anything else is unreadable content for the disclosure check.
+  const content = verdict.offer === "site-uploads" ? {} : { sendsContent: true, opaqueContent: true };
+  return { outcome: "ask", ...content, request: { ...card, kind: "send", app: "browser",
+    ...(verdict.offer === "site-uploads" ? { browserSite: { origin, permission: "uploads" as const } }
+      : { noAlways: true as const, oneTimeReason: "browser-upload" as const }) } };
 }

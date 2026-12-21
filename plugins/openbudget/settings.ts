@@ -40,11 +40,17 @@ async function vaultEnrollment(): Promise<string | undefined> {
   return result.signedIn === true && typeof result.enrollment === "string" && result.enrollment ? result.enrollment : undefined;
 }
 
+const savedEnrollment = () => {
+  const value = settings()?.enrollment;
+  return typeof value === "string" && value ? value : undefined;
+};
+
 export async function verifyConnection() {
-  const saved = settings()?.enrollment;
+  const saved = savedEnrollment();
   if (!enabled() || !saved) return;
   const revision = extensionEnrollment(uid, id);
-  const active = await vaultEnrollment().catch(() => undefined);
+  // A failed lookup is not a sign-out. Keep the saved sign-in: the vault checks it again before every read.
+  const active = await vaultEnrollment().catch(() => saved);
   if (!enabled() || extensionEnrollment(uid, id) !== revision || settings()?.enrollment !== saved) return;
   verified = active === saved ? active : undefined;
   return verified;
@@ -53,7 +59,7 @@ export async function verifyConnection() {
 /** Never restore an orphaned sign-in after lost settings or an interrupted removal. */
 export async function restoreConnection() {
   verified = undefined;
-  const active = await vaultEnrollment().catch(() => undefined);
+  const active = await vaultEnrollment().catch(() => enabled() ? savedEnrollment() : undefined);
   if (active && enabled() && settings()?.enrollment === active) verified = active;
   else if (active) await disconnect();
   else if (!enabled() && settings()?.enrollment) revoke();
@@ -105,9 +111,11 @@ export async function disconnect() {
   });
 }
 
-export function startSignIn(): Promise<string> {
-  if (!enabled() || pending || currentConnection()) throw new Error("OpenBudget cannot start another sign-in.");
-  if (settings()?.enrollment || settings()?.readPolicy || settings()?.investmentReadPolicy || settings()?.disclosurePolicy) revoke();
+/** `again` replaces a connected sign-in. The current one keeps working until the new one is complete. */
+export function startSignIn(again = false): Promise<string> {
+  const previous = currentConnection();
+  if (!enabled() || pending || (previous && !again)) throw new Error("OpenBudget cannot start another sign-in.");
+  if (!previous && (settings()?.enrollment || settings()?.readPolicy || settings()?.investmentReadPolicy || settings()?.disclosurePolicy)) revoke();
   const owner = pending = new AbortController();
   failed = false;
   const start = generation(uid);
@@ -134,14 +142,16 @@ export function startSignIn(): Promise<string> {
       if (!issued || !current()) return;
       const enrollment = await vaultEnrollment();
       if (!enrollment || !current()) return;
-      commitPluginSettings(uid, id, { enrollment, readPolicy: "each", investmentReadPolicy: "each" });
+      if (enrollment === previous) return;
+      const next = { enrollment, readPolicy: "each", investmentReadPolicy: "each" };
+      commitPluginSettings(uid, id, next, next);
       verified = enrollment;
       publishExtensions(uid);
     };
     const done = () => {
       if (pending === owner) {
         pending = undefined;
-        failed = !currentConnection();
+        failed = !currentConnection() || currentConnection() === previous;
       }
       if (!issued) reject(new Error("OpenBudget sign-in did not finish."));
     };

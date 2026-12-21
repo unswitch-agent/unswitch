@@ -29,6 +29,7 @@ export function ModelSection() {
   const [results,setResults] = useState("");
   const providers = useApp((s) => s.providers);
   const providerCatalogs = useApp((s) => s.providerCatalogs);
+  const openrouterFreeModels = useApp((s) => s.openrouterFreeModels);
   const routing = useApp(s => s.settings.routing);
   const defaultModel = useApp((s) => s.settings.defaultModel);
   const defaultEffort = useApp((s) => s.settings.defaultThinkingEffort ?? DEFAULT_THINKING_EFFORT);
@@ -37,7 +38,7 @@ export function ModelSection() {
   const [removing, setRemoving] = useState<ProviderInfo | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const current = findModel(providers, defaultModel, providerCatalogs);
+  const current = findModel(providers, defaultModel, providerCatalogs, openrouterFreeModels);
   const currentProvider = current ? providers.find((p) => p.id === current.provider) : undefined;
   const currentReady = Boolean(current && currentProvider?.status === "ready");
   const clampedForCurrent = current?.thinkingLevels?.length ? clampEffortForModel(defaultEffort, current.thinkingLevels) : undefined;

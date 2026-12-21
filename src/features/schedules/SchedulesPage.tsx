@@ -62,6 +62,7 @@ export function SchedulesPage() {
   const schedules = useApp((s) => s.schedules);
   const providers = useApp((s) => s.providers);
   const providerCatalogs = useApp((s) => s.providerCatalogs);
+  const openrouterFreeModels = useApp((s) => s.openrouterFreeModels);
   const projects = useApp((s) => s.projects);
 
   const [editing, setEditing] = useState<{ mode: "create"; seed?: DraftState } | { mode: "edit"; task: ScheduledTask } | null>(null);
@@ -205,7 +206,7 @@ export function SchedulesPage() {
       ) : (
         <div className="space-y-2.5">
           {schedules.map((task) => {
-            const taskModel = task.model ? findModel(providers, task.model, providerCatalogs) : null;
+            const taskModel = task.model ? findModel(providers, task.model, providerCatalogs, openrouterFreeModels) : null;
             const project = task.projectId ? projects.find((p) => p.id === task.projectId) : null;
             const taskTimeoutMinutes = resolveScheduleTimeoutMinutes(task);
             const nextText = task.enabled ? formatNextRun(task.nextRunAt, locale) : null;

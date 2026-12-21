@@ -118,7 +118,7 @@ export const openBudgetPlugin: BuiltInHarnessPlugin = {
     });
     router.post("/oauth/start", async c => {
       try {
-        const authorizeUrl = await startSignIn();
+        const authorizeUrl = await startSignIn((await optionalJsonObject(c))?.again === true);
         c.header("Cache-Control", "no-store");
         return c.json({ authorizeUrl });
       } catch {

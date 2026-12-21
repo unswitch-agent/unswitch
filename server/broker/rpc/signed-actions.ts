@@ -202,9 +202,15 @@ export class BrokerSignedActionGate {
         throw new Error("Permission review expired.");
       }
     };
+    const changeEdit = grants.changes.settings(String(params.method), pathname, signedJson(), liveSession);
     let deferredAction: (() => DeferredActionResult | Promise<DeferredActionResult>) | undefined;
 
-    if (hasVerifiedBody && isMcpEnroll) {
+    if (pathname === "/api/connections/model-context" && (params.method === "PUT" || params.method === "DELETE")) {
+      const providers = new URL(target, "http://localhost").searchParams.getAll("provider");
+      const body = params.method === "DELETE" && params.digest === EMPTY_BODY_HASH ? { policy: "ask" } : signedJson();
+      const change = providers.length === 1 && grants.models.settings(providers[0]!, body, liveSession);
+      if (change) deferredAction = () => { change(); return { permissionUpdated: true }; };
+    } else if (hasVerifiedBody && isMcpEnroll) {
       try {
         const parsed = JSON.parse(params.signedBody as string) as Record<string, unknown>;
         if (
@@ -252,7 +258,9 @@ export class BrokerSignedActionGate {
       };
     } else if (params.method === "PATCH" && (connection || health)) {
       const update = grants.readSettings(connection ?? health!, signedJson(), liveSession);
-      if (update) deferredAction = () => { update(); return { permissionUpdated: true }; };
+      if (update || changeEdit) deferredAction = () => { update?.(); changeEdit?.(); return { permissionUpdated: true }; };
+    } else if (changeEdit) {
+      deferredAction = () => { changeEdit(); return { permissionUpdated: true }; };
     } else if (params.method === "DELETE" && health && new URL(target, "http://localhost").searchParams.get("scope") !== "scheduled") {
       const update = grants.readSettings(health, { readPolicy: "chat" }, liveSession);
       if (update) deferredAction = () => { update(); return { permissionUpdated: true }; };
@@ -263,9 +271,17 @@ export class BrokerSignedActionGate {
     } else if (params.method === "PATCH" && pathname === "/api/plugins/openbudget/permissions") {
       const update = grants.budgetDecision(signedJson(), undefined, liveSession);
       if (update) deferredAction = () => { update(); return { permissionUpdated: true }; };
+    } else if ((params.method === "PATCH" && (pathname === "/api/settings/browser-sites" || pathname === "/api/settings/browser-chat-typing")) ||
+        (params.method === "POST" && pathname === "/api/plugins/browser/session-permission")) {
+      const change = grants.browserSettings(pathname, signedJson(), liveSession);
+      if (change) deferredAction = () => { change(); return { permissionUpdated: true }; };
     } else if (hasVerifiedBody && params.method === "POST") {
       const live = /^\/api\/chats\/([a-zA-Z0-9_-]+)\/live-desktop\/(start|heartbeat)$/.exec(pathname);
-      if (chatSend) {
+      const verification = /^\/api\/providers\/([\w-]+)\/verify$/.exec(pathname);
+      if (verification) {
+        const probe = grants.verification(verification[1]!, signedJson(), liveSession);
+        if (probe) deferredAction = () => { probe(); return {}; };
+      } else if (chatSend) {
         const chatId = chatSend[1]!;
         const message = signedJson();
         if (message) deferredAction = () => { grants.sentMessage(chatId, message, liveSession); return {}; };
@@ -362,7 +378,9 @@ export class BrokerSignedActionGate {
         const rawBody = params.signedBody as string;
         const decision = signedJson();
         const chat = pathname.split("/")[3]!;
-        const read = grants.budgetDecision(decision, chat, liveSession) ?? grants.readDecision(decision, chat, liveSession);
+        const read = grants.budgetDecision(decision, chat, liveSession) ?? grants.readDecision(decision, chat, liveSession)
+          ?? grants.models.card(decision, liveSession) ?? grants.imageDecision(decision, chat, liveSession) ?? grants.browserDecision(decision, chat, liveSession)
+          ?? grants.changes.card(decision, liveSession);
         deferredAction = () => {
           if (read) { read(); return { permissionUpdated: true }; }
           const observed = this.deps.webPolicy.webApprovals.observeDecisionOutcome(pathname, digestStr, rawBody);

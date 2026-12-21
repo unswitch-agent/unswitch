@@ -117,7 +117,7 @@ export async function sendDraft(
     const attachments = await uploadAttachments(id, opts.attachments, check);
     check();
     await api.send(id, { text, attachments, viaVoice: opts.viaVoice,
-      ...(!attachments?.length && target.destination ? { destination: target.destination } : {}),
+      ...(target.destination ? { destination: target.destination } : {}),
     });
     for (const file of files) retryChats.delete(file);
     return valid() ? id : null;

@@ -28,6 +28,8 @@ export interface ModelInfo extends ModelRef {
   name: string;
   note?: string;
   recommended?: boolean;
+  /** True for rate-limited zero-cost models (e.g. OpenRouter :free roster) intended for testing, not production. */
+  free?: boolean;
   /** Thinking effort levels this model supports, in ascending order. Omitted for non-reasoning models. */
   thinkingLevels?: ThinkingEffort[];
 }

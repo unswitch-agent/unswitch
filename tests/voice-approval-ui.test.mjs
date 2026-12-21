@@ -451,7 +451,8 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
       assert.ok(spoken.at(-1).startsWith(translate(locale, "voice.approval.open")));
       await say(translate(locale, "common.yes"));
       await waitFor(() => decisions.at(-1)?.partId === open.id);
-      assert.deepEqual(decisions.at(-1), { id: chatId, partId: open.id, decision: "approve", via: "voice" });
+      assert.deepEqual(decisions.at(-1), { id: chatId, partId: open.id, decision: "approve", via: "voice",
+        browserConsent: { origin: "https://portal.example.test" } });
       await act(async () => display(part));
       await waitFor(listening);
       assert.ok(spoken.at(-1).startsWith(translate(locale, "voice.approval.browserModelSwitch", { provider })));
@@ -524,7 +525,7 @@ test("voice approval prompts, buttons and short spoken answers resolve the displ
       const tr = translator(locale);
       const preview = { id: "page3", label: "fixture.pdf", mimeType: "image/jpeg", data: "/9j/4AAQ" };
       const part = { ...card, app: "model-provider", account: "fixture / vision", id: "ocr-" + locale, title: tr("disclosure.ocrTitle"),
-        body: tr("disclosure.ocrNotice"), partial: false, canAlways: false, oneTimeReason: "online-ocr", previews: [preview] };
+        body: tr("disclosure.ocrNotice"), partial: false, canAlways: true, remember: { kind: "model-disclosure", scope: "images" }, previews: [preview] };
       await act(async () => state.set({ settings: { ...useApp.getState().settings, locale }, send: async () => { display(part); return chatId; } }));
       await act(async () => delay(430));
       await say(request, 650);

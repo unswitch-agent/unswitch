@@ -1,3 +1,4 @@
+import { isPermissionRefusal } from "./protocol.ts";
 import { authorizeProviderSend, providerAuthority, withCredentialCheck } from "./provider-authority.ts";
 import { directBinding, mailEffect } from "./direct-effect.ts";
 import { assertCalDavUrl, assertCalDavEventUrl } from "../connectors/direct/caldav-url.ts";
@@ -73,6 +74,7 @@ const PROTON_UNIFORM_CONNECT_ERROR =
 
 /** Collapses non-auth loopback socket/TLS/protocol errors inside the broker so Proton Bridge calls cannot act as a local port oracle. */
 function normalizeProtonBridgeError(err: unknown): Error {
+  if (isPermissionRefusal(err)) return err;
   const raw = err instanceof Error ? err.message : String(err);
   if (PROTON_AUTH_ERROR_RE.test(raw)) {
     return new Error("Proton Mail Bridge rejected the sign-in. Copy the Bridge email and Bridge password from the Proton Mail Bridge app (not your regular Proton account password).");

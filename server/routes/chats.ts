@@ -1,4 +1,6 @@
-import { browserSessionChoice } from "../../shared/browser-navigation.ts";
+import { isModelConsent } from "../../shared/model-consent.ts";
+import { isAccountChanges } from "../../shared/account-changes.ts";
+import { browserSessionChoice, isBrowserConsent } from "../../shared/browser-navigation.ts";
 import { translator } from "../../shared/messages.ts";
 // Chat CRUD, streaming message triggers, retries, stops, and approval decisions.
 
@@ -408,7 +410,22 @@ chatRoutes.post("/chats/:id/decisions", async (c) => {
     await discardSignedBrokerAction(c);
     return c.json({ error: "Choose session permissions on the approval card." }, 400);
   }
+  if (raw.modelConsent !== undefined && !isModelConsent(raw.modelConsent)) {
+    await discardSignedBrokerAction(c);
+    return c.json({ error: "Invalid model permission." }, 400);
+  }
+  if (raw.browserConsent !== undefined && !isBrowserConsent(raw.browserConsent)) {
+    await discardSignedBrokerAction(c);
+    return c.json({ error: "Invalid site permission." }, 400);
+  }
+  if (raw.changeAccess !== undefined && !isAccountChanges(raw.changeAccess)) {
+    await discardSignedBrokerAction(c);
+    return c.json({ error: "Invalid change permission." }, 400);
+  }
   const body: DecisionBody = {
+    ...(raw.browserConsent !== undefined ? { browserConsent: raw.browserConsent } : {}),
+    ...(raw.changeAccess !== undefined ? { changeAccess: raw.changeAccess } : {}),
+    ...(raw.modelConsent !== undefined ? { modelConsent: raw.modelConsent } : {}),
     ...(raw.browserChatTyping === true ? { browserChatTyping: true } : {}),
     ...(raw.desktopSession === true ? { desktopSession: true } : {}),
     ...(browserSession ? { browserSession } : {}),

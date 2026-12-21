@@ -5,6 +5,7 @@ import { translator } from "../../shared/messages.ts";
 import type { ChatMessage, VerifyResult } from "../../shared/types.ts";
 import { WORK_VOLUME_UNAVAILABLE } from "../broker/protocol.ts";
 import type { TurnResult } from "../core/providers.ts";
+import { isOpenRouterFreeModelId } from "../models/openrouter-models.ts";
 import type { RunPhaseSnapshot } from "./session.ts";
 import { classifyFailure } from "./renewal.ts";
 import {
@@ -124,6 +125,9 @@ export function explainVerifyFailure(
   const isStreamTermination = Boolean(finishLower || merged.truncatedStream || merged.providerStoppedError);
   const kind = classifyFailure(raw);
 
+  if (merged.reasonCategory === "aborted") {
+    return { problem: "The connection test was cancelled.", hint: "Try the connection test again." };
+  }
   if (signedIn && (kind === "refused" || merged.reasonCategory === "auth")) {
     return { problem: "Your sign-in has expired.", hint: `${providerName} is asking you to sign in again.` };
   }
@@ -191,6 +195,12 @@ export function explainVerifyFailure(
     };
   }
   if (merged.reasonCategory === "zdr") {
+    if (isOpenRouterFreeModelId(merged.routedModel ?? "") || /\(free\)\s*$/i.test(modelName)) {
+      return {
+        problem: `${modelName} was blocked by your OpenRouter data policy.`,
+        hint: "Free endpoints often log or train on prompts. Adjust OpenRouter privacy settings or pick a Zero Data Retention paid model.",
+      };
+    }
     return {
       problem: `${modelName} does not have a Zero Data Retention (ZDR) endpoint available right now.`,
       hint: "Unswitch enforces OpenRouter Zero Data Retention by default. Pick another ZDR-enabled model or try OpenRouter Auto.",
@@ -297,6 +307,13 @@ export function friendlyRunError(
     };
   }
   if (merged.reasonCategory === "zdr") {
+    if (isOpenRouterFreeModelId(merged.routedModel ?? "")) {
+      return {
+        title: "OpenRouter privacy settings blocked this free model",
+        detail: "Free endpoints often log or train on prompts. Adjust OpenRouter privacy settings or switch to a Zero Data Retention paid model.",
+        action: "model-settings",
+      };
+    }
     return {
       title: "No Zero Data Retention endpoint available",
       detail: "Unswitch requires OpenRouter Zero Data Retention (ZDR). Choose another ZDR-enabled model or switch to OpenRouter Auto.",

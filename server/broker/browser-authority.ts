@@ -15,7 +15,7 @@ import { BrowserCookieSession, browserCookieSites, clearBrowserCookies } from ".
 import { BrowserPermissions } from "./browser-permissions.ts";
 import {
   beginBrowserNavigation, clearResourceNotices, executePointerAction, noteBlockedOrigin, pauseBrowserScope, requestBrowserFrame, resumeAgentScope, subscribeToFrames,
-  initialBrowserMetrics, sendGuestCommand, revokeBrowserScope, uploadCommand, handleGuestFrame, sanitizeSelectResult, scrollCommand, snapshotCommand, snapshotResult,
+  initialBrowserMetrics, sendGuestCommand, revokeBrowserScope, uploadCommand, closeCrashedBrowser, handleGuestFrame, sanitizeSelectResult, scrollCommand, snapshotCommand, snapshotResult,
   reviewBrowserAction, type BrowserAgentAction, type BrowserUpload,
 } from "./browser-actions.ts";
 import { browserAddress, browserToolPolicy, isBrowserPageAction, type BrowserNavigation, type BrowserSessionGrant } from "../../shared/browser-navigation.ts";
@@ -34,9 +34,9 @@ import {
   type ActiveScope as GuestScope,
   type BrowserAuthorityTestHooks,
   type BrowserDispatchFn,
-  type BrowserElementRef,
   type BrowserMode, type BrowserPauseReason, type BrowserSessionSnapshot,
 } from "./browser-egress-gate.ts";
+import type { BrowserElementRef } from "../security/browser-use.ts";
 import { BrowserGuestInstaller, type BrowserInstallStatus } from "./browser-guest-installer.ts";
 import type { BrokerWebPolicyOwner } from "./web-policy-owner.ts";
 
@@ -580,7 +580,7 @@ export class BrowserAuthority {
     scope.lastActivityAt = Date.now();
     scope.reloading = true;
     try {
-      const result = await sendGuestCommand(scope, command);
+      const result = await sendGuestCommand(scope, command).catch(error => closeCrashedBrowser(error, () => this.stop(scope.scopeId)));
       applyPageResult(scope, result);
       this.broadcastState(scope);
       return snapshotOfScope(scope);
@@ -634,7 +634,7 @@ export class BrowserAuthority {
       ? { op: "fill_login", expectedDocEpoch: scope.docEpoch, origin: params.origin, field: params.field, value: params.value }
       : uploadCommand(scope, params);
     if ("files" in params && this.transactions) {
-      await this.transactions.browser(scope.currentUrl, cmd, scope.abort.signal);
+      await this.transactions.browser(scope.currentUrl, cmd, scope.abort.signal, { scopeId: scope.scopeId, sessionActions: false, refs: scope.refs });
       this.assertController(scope, params.controllerSessionId);
       if (scope.mode !== "takeover" || scope.modeEpoch !== params.modeEpoch || scope.docEpoch !== params.docEpoch ||
           scope.reloading || normalizeOrigin(scope.currentUrl) !== params.origin) throw new Error("The upload destination changed.");
@@ -739,7 +739,7 @@ export class BrowserAuthority {
 
     scope.inFlightAgent = work.then(() => undefined, () => undefined);
     try {
-      return await work;
+      return await work.catch(error => closeCrashedBrowser(error, () => this.stop(scope.scopeId)));
     } finally {
       if (scope.agentAbort === agentAbort) scope.agentAbort = null;
       scope.inFlightAgent = null;

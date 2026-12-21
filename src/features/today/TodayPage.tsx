@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 import { CalendarClock, Check, Clock, Headphones, MessageCircle, MessagesSquare, MoreHorizontal, Pause, Play, Plus, RefreshCw, SlidersHorizontal, Square, Sun, Target, Trash2, TriangleAlert, Volume2 } from "lucide-react";
 import type { TodayItem, TodayItemCommand, TodayView } from "@shared/types";
-import { classifyTodayInbox, type InboxJobEntry } from "@shared/today-inbox";
+import { classifyTodayInbox, todayItemState, type InboxJobEntry } from "@shared/today-inbox";
 import { validNotePath } from "@shared/today-source";
 import { Button, buttonClass, Card, cn, Dot, IconButton, Menu, MenuItem, MenuSeparator, Notice, Page, Select, Spinner, StatusPill } from "@/design/ui";
 import { useLocale, useT } from "@/lib/i18n";
@@ -40,10 +40,11 @@ function ItemCard({ item, actions, listen, reviewable, onDelete }: {
   const brief = item.kind === "brief";
   const attention = item.kind === "attention";
   const snoozed = (item.snoozedUntil ?? 0) > actions.now;
-  const closed = snoozed || item.status !== "open";
+  const state = todayItemState(item, actions.now);
+  const closed = state === "deferred" || state === "done";
   const send = (command: TodayItemCommand, until?: number) => actions.change(() => api.updateTodayItem(item.id, command, actions.revision, until));
   return (
-    <Card className={cn("space-y-3 p-4 text-sm [overflow-wrap:anywhere] sm:p-5",
+    <Card data-today-item={item.kind} className={cn("space-y-3 p-4 text-sm [overflow-wrap:anywhere] sm:p-5",
       brief && !closed && "border-accent-line bg-gradient-to-br from-accent-soft to-surface sm:p-6")}>
       <div className="flex flex-wrap items-center gap-2 text-xs text-ink-3">
         {brief && <Sun className="size-4 text-accent" aria-hidden />}
@@ -95,9 +96,10 @@ function ItemCard({ item, actions, listen, reviewable, onDelete }: {
                 ? <Button size="sm" variant="soft" disabled={actions.busy} onClick={() => send("review")} icon={<MessageCircle className="size-3.5" aria-hidden />}>{t("today.reviewChat")}</Button>
                 : <Link to={`/chat/${item.chatId}`} className={buttonClass({ size: "sm" })}><MessagesSquare className="size-3.5" aria-hidden />{t("today.history")}</Link>
               : <Button size="sm" variant="soft" disabled={actions.busy} onClick={() => send("discuss")} icon={<MessageCircle className="size-3.5" aria-hidden />}>{t("today.discuss")}</Button>}
-            {brief ? listen : item.kind !== "completed"
-              ? <Button size="sm" variant="ghost" disabled={actions.busy} onClick={() => send("done")} icon={<Check className="size-3.5" aria-hidden />}>{t("today.markDone")}</Button>
-              : null}
+            {state === "active" && (
+              <Button size="sm" variant="ghost" disabled={actions.busy} onClick={() => send("done")} icon={<Check className="size-3.5" aria-hidden />}>{t("today.markDone")}</Button>
+            )}
+            {listen}
             {onDelete && <Button size="sm" variant="ghost" disabled={actions.busy} onClick={onDelete} icon={<Trash2 className="size-3.5" aria-hidden />}>{t("common.delete")}</Button>}
             <Menu
               align="end"
@@ -158,7 +160,6 @@ function Feed({ view, actions, renderJob }: {
 }) {
   const t = useT();
   const locale = useLocale();
-  const { active, speak, voiceOpen } = useBriefPlayer();
   const { settings, summary } = view;
   const projects = useApp(s => s.projects).filter(p => settings.projectIds.includes(p.id));
   const [projectId, setProjectId] = useState("");
@@ -167,8 +168,9 @@ function Feed({ view, actions, renderJob }: {
   const selected = projects.some(p => p.id === projectId) ? projectId : "";
   const inProject = (record: { projectId: string | null }) => !selected || record.projectId === selected;
   const items = view.items.filter(inProject);
-  const open = items.filter(i => i.status === "open" && (i.snoozedUntil ?? 0) <= actions.now);
-  const deferred = items.filter(i => i.status === "dismissed" || (i.status === "open" && (i.snoozedUntil ?? 0) > actions.now));
+  const open = items.filter(i => todayItemState(i, actions.now) === "active");
+  const deferred = items.filter(i => todayItemState(i, actions.now) === "deferred");
+  const { active, speak, voiceOpen } = useBriefPlayer(open);
   const goals = view.goals.filter(inProject);
   const jobs = view.jobs;
   const projectJobs = selected && jobs ? new Set(jobs.definitions.filter(inProject).map(d => d.jobId)) : null;

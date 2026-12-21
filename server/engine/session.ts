@@ -1,23 +1,23 @@
+import { isDeepStrictEqual } from "node:util";
 import { prepareDelivery, finishDelivery } from "../jobs/delivery.ts";
 import { observeProviderChanges } from "../triggers/evaluator.ts";
 import { wasmAssembleAuthorization, wasmCurrentAuthorization, type AuthorizationFacts, type AuthorizationSnapshot } from "../security/policy-kernel.mjs";
 import { message as runtimeMessage, translator, type RuntimeMessageKey } from "../../shared/messages.ts";
 import { browserToolPolicy, isBrowserPageAction, type BrowserSessionGrant } from "../../shared/browser-navigation.ts";
-import { changeBrowserChatTyping, changeBrowserSite, validBrowserDecision } from "../store/browser-sites.ts";
+import { changeBrowserChatTyping, validBrowserDecision } from "../store/browser-sites.ts";
 import { isLocalOnlyProvider } from "../core/providers.ts";
-import { setPluginReadPolicy } from "../connectors/plugin-consent.ts";
 import { LIVE_DELEGATE_MODEL } from "../desktop/live-models.ts";
 import type { LivePromptListener } from "../desktop/live-agent-bridge.ts";
-import { desktopModelConsent, hasDesktopFullControlConsent, setHealthReadPolicies } from "../connectors/health-consent.ts";
+import { desktopModelConsent, hasDesktopFullControlConsent } from "../connectors/health-consent.ts";
 import { composioDisclosureBinding, isComposioDisclosureTrusted } from "../connectors/composio/policy.ts";
 import { connectionIsOff, connectionPolicyBinding } from "../connectors/connection-permissions.ts";
 import { directAuthorization } from "../connectors/direct/authorization.ts";
 import { commitPermission, PermissionSaveError } from "../store/permission-commit.ts";
-import { rememberFolderWrite, reviewedFolder } from "../files/grants.ts";
+import { reviewedFolder } from "../files/grants.ts";
 import { isMemoryExpired } from "../memory/store.ts";
-import { permissionRevision } from "../security/permission-revision.ts";
+import { permissionRevision, whileWaiting } from "../security/permission-revision.ts";
 import { bindChatProject, effectiveChatModel, modelSelectionKey, chatModelSources, incompleteChatEvidence, modelTransferDecision } from "../disclosure/model-transfer.ts";
-import { withProviderDispatch, getBrokerClient } from "../broker/client.ts";
+import { withProviderDispatch, getBrokerClient, trackTaskRefusal } from "../broker/client.ts";
 import type { Exposure } from "../../shared/disclosure.ts";
 import { createHash } from "node:crypto";
 import { recordDesktopStepTiming } from "../desktop/telemetry.ts";
@@ -35,7 +35,7 @@ import {
   setModelDisclosureSensitive,
 } from "../store/model-context.ts";
 import { isMcpDisclosureTrusted, parseMcpTargetCredential } from "../connectors/mcp.ts";
-import { applyDisclosureTrust, saveStandingGrants } from "./remember.ts";
+import { changeAccess, commitConsent, disclosureTrusted, type ConsentEvidence } from "./remember.ts";
 import { offerSchedulePermission } from "../schedules/consent.ts";
 import { extractUrlsFromText } from "../security/prompt-urls.ts";
 import { unwrapUntrustedForDisplay } from "../security/untrusted-text.ts";
@@ -66,6 +66,7 @@ import type {
   MemoryPart,
   ModelInfo,
   ModelDisclosureCategory,
+  ModelDisclosureScope,
   Part,
   SourceId,
   TextPart,
@@ -451,7 +452,7 @@ export class RunSession {
       onlineOcr: this.scheduled || this.unattended || this.liveDelegation ? undefined : onlineOcrForRun(this, (review, signal) => {
         const result = this.reviewQueue.then(async () => {
           if (signal.aborted || !this.isLive()) return false;
-          const blocked = await this.ask(newId("ocr"), { name: "online_ocr", app: "model-provider" }, {}, review, signal);
+          const blocked = await this.ask(newId("ocr"), { name: "online_ocr", app: "model-provider" }, {}, review, signal, undefined, undefined, "images");
           return blocked === null;
         });
         this.reviewQueue = result.catch(() => false);
@@ -1369,7 +1370,9 @@ export class RunSession {
     let context = this.ctx;
     try {
       if (spec.targetIdentity) {
-        target = await this.resolveToolTarget(spec, args, signal, readBinding);
+        const plan = () => preflightReads ? this.accountReadPlan(spec, args).binding : readBinding;
+        target = await whileWaiting({ unchanged: () => plan() === readBinding, adopt: () => { readBinding = plan(); } },
+          () => this.resolveToolTarget(spec, args, signal, readBinding));
         context = withReviewedTarget(this.ctx, target);
       }
       review = spec.review ? spec.review(args ?? {}, context) : { outcome: "allow" };
@@ -1407,8 +1410,9 @@ export class RunSession {
     const external = !(review.outcome === "allow" && review.localOnly) && spec.live;
     // Element references, viewport coordinates and snapshot filters stay in
     // the VM. A full private-evidence buffer must not turn them into sends.
+    // An image upload names only stored files. Its own card or site choice covers the pictures.
     const browserPolicy = browserToolPolicy(spec.name, spec, targetApp);
-    const browserControl = (browserPolicy === "action" || browserPolicy === "key" || browserPolicy === "control") &&
+    const browserControl = (browserPolicy === "action" || browserPolicy === "key" || browserPolicy === "control" || spec.name === "browser_upload") &&
       !review.sendsContent && !review.transfers && !review.opaqueContent;
     const isExternalConnector =
       spec.app === "composio" ||
@@ -1607,13 +1611,13 @@ export class RunSession {
       ) {
         review = { ...review, request: { ...review.request, noAlways: false, disclosureTrustTarget: otherAppTrustTarget } };
       }
-      // When a verified, grantable connector action hits a medium/high disclosure risk while
-      // disclosurePolicy is still "ask", offer trusting that destination rather than dead-ending
-      // at canAlways: false (action grants themselves are never saved on high/medium disclosure).
+      // A verified, grantable connector action also needs a trusted destination, or the same call asks
+      // again. Offer both when the data could not be verified. Flagged data (medium/high) offers trust
+      // alone: action grants themselves are never saved on high/medium disclosure.
       if (
         review.outcome === "ask" &&
         !trustedDisclosure &&
-        (risk === "medium" || risk === "high") &&
+        risk !== "low" &&
         !review.request.disclosureTrustTarget &&
         !review.request.noAlways &&
         review.request.reason !== "unverified-tool" &&
@@ -1625,7 +1629,7 @@ export class RunSession {
         const fallbackTrust: DisclosureTrustTarget | undefined =
           connOwner && connOwner.disclosurePolicy !== "trust" && destApps.size <= 1
             ? { kind: "connection" as const, app: connOwner.app, label: connOwner.name }
-            : pluginOwner?.disclosure && spec.pluginId && destApps.size <= 1
+            : pluginOwner?.disclosure && spec.pluginId && destApps.size <= 1 && risk !== "uncertain"
               ? { kind: "plugin" as const, pluginId: spec.pluginId, label: pluginOwner.manifest.name }
               : undefined;
         if (fallbackTrust) {
@@ -1668,18 +1672,7 @@ export class RunSession {
       reviewedAction = JSON.stringify(baseRequest);
     }
     const trustTarget = review.outcome === "ask" ? review.request.disclosureTrustTarget : undefined;
-    const trustActive = trustTarget
-      ? trustTarget.kind === "connection" ? this.connection(trustTarget.app)?.disclosurePolicy === "trust"
-      : trustTarget.kind === "other-app" ? this.state.otherApps.find(a => a.id === trustTarget.id)?.disclosurePolicy === "trust"
-      : trustTarget.kind === "web" ? this.state.settings.webDisclosure?.[trustTarget.connector] === "trust"
-      : trustTarget.kind === "mcp" ? (() => {
-          const mcpServer = this.state.mcpServers.find(s => s.id === trustTarget.serverId);
-          return Boolean(mcpServer && isMcpDisclosureTrusted(mcpServer, parseMcpTargetCredential(target)));
-        })()
-      : trustTarget.kind === "composio" ? isComposioDisclosureTrusted(this.state, { scheduled: this.scheduled })
-      : isLookupDisclosurePlugin(trustTarget.pluginId) ? lookupDisclosureGranted(this.state, trustTarget.pluginId, target)
-      : Boolean(getPlugin(trustTarget.pluginId)?.disclosure?.isTrusted(this.state, target))
-      : false;
+    const trustActive = trustTarget && disclosureTrusted(this.state, trustTarget, target, this.scheduled);
     if (!trustedDisclosure && trustActive && spec.review) {
       const refreshed = spec.review(args ?? {}, context);
       if (refreshed.outcome === "refuse") {
@@ -1718,7 +1711,8 @@ export class RunSession {
     accounts: string | undefined, expires: number, work: () => T | Promise<T>, resolvingTarget = false, checkDisclosure?: () => void,
     directEffect?: Review["directEffect"]): Promise<T> {
     const binding = () => this.providerPolicyBinding(spec, args, context);
-    const original = binding();
+    const plan = () => spec.accountReads ? this.accountReadPlan(spec, args).binding : accounts;
+    let original = binding();
     const cancelled = signal ? AbortSignal.any([signal, this.stopController.signal]) : this.stopController.signal;
     const check = () => {
       checkDisclosure?.();
@@ -1727,11 +1721,11 @@ export class RunSession {
       if (cancelled.aborted || !this.isLive() || Date.now() >= expires ||
           !this.todayCurrent() || !this.taskCurrent() ||
           (spec.pluginId && !hasActiveExtension(this.userId, spec.pluginId)) ||
-          (this.scheduled && !canScheduleTool(this.state, spec, args)) || binding() !== original ||
-          (spec.accountReads && accounts !== this.accountReadPlan(spec, args).binding))
+          (this.scheduled && !canScheduleTool(this.state, spec, args)) || binding() !== original || accounts !== plan())
         throw new Error("The connector permission changed or expired. Review the action again.");
     };
-    return withProviderDispatch(check, cancelled, work, directAuthorization(spec, args, context, resolvingTarget, directEffect), this.unattended);
+    return whileWaiting({ unchanged: () => binding() === original && accounts === plan(), adopt: () => { original = binding(); accounts = plan(); } },
+      () => withProviderDispatch(check, cancelled, work, directAuthorization(spec, args, context, resolvingTarget, directEffect), this.unattended));
   }
 
   private resolveToolTarget(spec: ToolSpec, args: unknown, signal: AbortSignal | undefined, accounts?: string, expires = Date.now() + 300_000, checkDisclosure?: () => void) {
@@ -2028,7 +2022,11 @@ export class RunSession {
       }
     }
     const mandatoryMatch = !trustedSensitive && (projection.mandatory || this.modelIdentifierMatch(this.liveDelegation ? assessedOutgoing : projection.value, promptParts));
-    const uninspectable = (!desktopScope && opaque) || this.pendingPrivateReads > 0;
+    // Tool images (such as page screenshots) can't be read by the checks. Trust for this
+    // provider's sensitive data covers them, and the card offers that trust when they are the only gap.
+    const images = !desktopScope && opaque;
+    const uninspectable = (images && !trustedSensitive) || this.pendingPrivateReads > 0;
+    const onlyImages = images && this.pendingPrivateReads === 0;
     const incomplete = (this.incompletePrivateEvidence || this.evidenceOverflow) && !(desktopScope && this.incompleteDesktopGrant === grant);
     const decision = await modelTransferDecision(this.state, toolName ? "tool-result" : "chat",
       { operation: "model_input", destination, outgoing: assessedOutgoing, intent: this.userText, sources: effectiveSources },
@@ -2042,7 +2040,7 @@ export class RunSession {
       // Each button changes exactly one kind of permission. A category grant never
       // changes the independent sensitive-data preference.
       const remember: ModelDisclosureCategory[] | "sensitive" | undefined =
-        decision.unknown || uninspectable || this.liveDelegation || credentialFinding(assessedOutgoing) ? undefined : missing.length ? missing : "sensitive";
+        decision.unknown || (uninspectable && !onlyImages) || this.liveDelegation || credentialFinding(assessedOutgoing) ? undefined : missing.length ? missing : "sensitive";
       const card: ApprovalRequest = {
         kind: "send",
         app: "model-provider",
@@ -2138,7 +2136,7 @@ export class RunSession {
     return message;
   }
 
-  private async ask(callId: string, spec: Pick<ToolSpec, "app" | "name" | "pluginId" | "onAlways" | "onApprove" | "targetIdentity">, args: unknown, review: Extract<Review, { outcome: "ask" }> | ReadReview, signal?: AbortSignal, context = this.ctx, staged?: StagedWebReview & { id: string; details: string; expires?: number }, modelGrant?: ModelDisclosureCategory[] | "sensitive", approvedReads?: string, checkDisclosure?: () => void, acceptBrowserGrant?: (grant: BrowserSessionGrant) => void, onDesktopSessionApproved?: () => void): Promise<string | null> {
+  private async ask(callId: string, spec: Pick<ToolSpec, "app" | "name" | "pluginId" | "onAlways" | "onApprove" | "targetIdentity">, args: unknown, review: Extract<Review, { outcome: "ask" }> | ReadReview, signal?: AbortSignal, context = this.ctx, staged?: StagedWebReview & { id: string; details: string; expires?: number }, modelGrant?: ModelDisclosureScope, approvedReads?: string, checkDisclosure?: () => void, acceptBrowserGrant?: (grant: BrowserSessionGrant) => void, onDesktopSessionApproved?: () => void): Promise<string | null> {
     if (this.stopped || signal?.aborted) return "Stopped.";
     const { userId, chat } = this;
     const { request } = review;
@@ -2154,7 +2152,8 @@ export class RunSession {
     const disclosureTrustTarget = !request.noAlways ? request.disclosureTrustTarget : undefined;
     const chatGrantTarget = !request.noAlways ? request.chatGrantTarget : undefined;
     const healthReadTarget = !request.noAlways && "healthReadTarget" in request ? request.healthReadTarget : undefined;
-    const canRememberAction = request.kind !== "read" && !highRiskKind && Boolean(grant || spec.onAlways || request.folderPermission);
+    const actionGrants = sensitiveGrants?.length ? sensitiveGrants : grant ? [grant] : [];
+    const canRememberAction = request.kind !== "read" && !highRiskKind && Boolean(grant || request.folderPermission);
     const resolvedApp = request.app ?? spec.app ?? "local-files";
     const browserPolicy = browserToolPolicy(spec.name, spec, resolvedApp);
     const rememberOffer = ((): RememberOffer | undefined => {
@@ -2163,7 +2162,9 @@ export class RunSession {
       if ("accountConsent" in review && review.accountConsent && spec.onAlways && resolvedApp === review.accountConsent.offer.app) {
         return review.accountConsent.offer;
       }
-      if (disclosureTrustTarget) {
+      const trust = disclosureTrustTarget?.kind === "connection" ? disclosureTrustTarget : undefined;
+      const pairs = trust && actionGrants.every(g => g.app === trust.app) && (sensitiveGrants?.length || (canRememberAction && grant));
+      if (disclosureTrustTarget && !pairs) {
         if (disclosureTrustTarget.kind === "plugin" && (
           disclosureTrustTarget.pluginId !== spec.pluginId || resolvedApp !== spec.pluginId ||
           !Object.hasOwn(DISCLOSURE_TRUST_OWNERS.plugin.revokeEndpoints, spec.pluginId) ||
@@ -2194,13 +2195,13 @@ export class RunSession {
         return { kind: "health-read-auto", target };
       }
       if (sensitiveGrants?.length) {
-        return { kind: "sensitive", app: resolvedApp, scopes: sensitiveGrants.map(g => g.sensitive) };
+        return { kind: "sensitive", app: resolvedApp, scopes: sensitiveGrants.map(g => g.sensitive), ...(trust ? { trust } : {}) };
       }
       if (canRememberAction && request.folderPermission && request.folderScope) {
         return { kind: "folder-write", path: request.folderScope, scheduled: Boolean(this.scheduled) };
       }
-      if (canRememberAction && (grant || spec.onAlways)) {
-        return { kind: "standing", app: resolvedApp };
+      if (canRememberAction && grant) {
+        return { kind: "standing", app: resolvedApp, ...(trust ? { trust } : {}) };
       }
       return undefined;
     })();
@@ -2241,8 +2242,10 @@ export class RunSession {
     }
     const readGrant = rememberOffer?.kind === "account-read-auto" && "accountConsent" in review
       ? review.accountConsent?.grant : undefined;
+    const changes = !this.scheduled && (rememberOffer?.kind === "sensitive" || rememberOffer?.kind === "standing") ? changeAccess(actionGrants) : undefined;
     const card: ApprovalPart = {
       type: "approval",
+      ...(changes ? { changeAccess: changes } : {}),
       ...(!this.scheduled && readGrant && readDuration && rememberOffer?.kind === "account-read-auto" ? {
         readAccess: {
           app: rememberOffer.app, duration: readDuration, connectedAt: readGrant.connectedAt,
@@ -2264,7 +2267,7 @@ export class RunSession {
         ...(f.source ? { source: f.source } : {}),
       })),
       body: request.body !== undefined ? showInvisible(request.body) : undefined,
-      ...(request.oneTimeReason === "online-ocr" && request.ocrPreview
+      ...(modelGrant === "images" && request.ocrPreview
         ? { previews: [{ ...request.ocrPreview, label: showInvisible(request.ocrPreview.label) }] } : {}),
       details: staged?.details ?? (request.detailsFormat === "json" || request.app === "model-provider" ? request.details : request.details !== undefined ? showInvisible(request.details) : undefined),
       partial: request.partial || undefined,
@@ -2283,8 +2286,8 @@ export class RunSession {
       ...(this.scheduled ? { scheduled: true } : {}),
       ...consent,
       ...(rememberOffer?.kind === "sensitive" ? { sensitiveScopes: rememberOffer.scopes } : {}),
-      ...(spec.name === "model_input" ? { modelDisclosureProvider: this.info.provider } : {}),
-      ...(rememberOffer?.kind === "model-disclosure" ? (rememberOffer.scope === "sensitive" ? { modelDisclosureSensitive: true as const } : { modelDisclosureCategories: rememberOffer.scope })
+      ...(spec.name === "model_input" || modelGrant === "images" ? { modelDisclosureProvider: this.info.provider } : {}),
+      ...(rememberOffer?.kind === "model-disclosure" ? (rememberOffer.scope === "images" ? {} : rememberOffer.scope === "sensitive" ? { modelDisclosureSensitive: true as const } : { modelDisclosureCategories: rememberOffer.scope })
         : {}),
       ...(rememberOffer?.kind === "disclosure-trust" ? { disclosureTrustTarget: rememberOffer.target } : {}),
       ...(rememberOffer?.kind === "other-app-chat" ? { chatGrantTarget: rememberOffer.target } : {}),
@@ -2355,7 +2358,7 @@ export class RunSession {
       let savedConsent = false;
       try {
         checkDisclosure?.();
-        if (isBrowserPageAction(browserPolicy) && (remember || rememberTyping || decision.browserSession)) {
+        if ((isBrowserPageAction(browserPolicy) || browserPolicy === "payload") && (remember || rememberTyping || decision.browserSession)) {
           const tool = this.specs.get(spec.name);
           if (!tool?.targetIdentity || !context.reviewedTarget ||
               await this.resolveToolTarget(tool, args, signal, approvedReads) !== context.reviewedTarget) {
@@ -2431,113 +2434,45 @@ export class RunSession {
             !staged ||
             (typeof decision.displayedHash === "string" &&
               decision.displayedHash.toLowerCase() === createHash("sha256").update(staged.details).digest("hex"));
-          switch (rememberOffer.kind) {
-            case "folder-write":
-              if (request.folderPermission) {
-                request.folderPermission = rememberFolderWrite(userId, request.folderPermission, this.scheduled);
-                savedConsent = true;
-              }
-              break;
-            case "other-app-chat":
-              if (
-                "optionalChatGrant" in review &&
-                review.optionalChatGrant &&
-                (chat.readGrantRevisions?.[review.optionalChatGrant.key] ?? 0) === review.optionalChatGrant.revision &&
-                this.state.otherApps.some(a => a.id === rememberOffer.target.id && a.access === "ask" && a.seenAt > 0)
-              ) {
-                const grants = chat.readGrants ?? [];
-                if (!grants.includes(review.optionalChatGrant.key)) {
-                  commitPermission(chat, { readGrants: [...grants, review.optionalChatGrant.key] });
-                }
-                savedConsent = true;
-              }
-              break;
-            case "disclosure-trust":
-              if (displayedOk) savedConsent = await applyDisclosureTrust(userId, rememberOffer.target, context.reviewedTarget);
-              break;
-            case "account-read-auto":
-            case "attachment-storage":
-              if (!spec.onAlways || !("accountConsent" in review)) throw new Error("Missing account consent.");
-              spec.onAlways(args ?? {}, context);
-              savedConsent = true;
-              break;
-            case "plugin-read-auto":
-              setPluginReadPolicy(userId, rememberOffer.target.pluginId, "allow", rememberOffer.target.policyKey);
-              savedConsent = true;
-              break;
-            case "health-read-auto":
-              if (hasActiveExtension(userId, rememberOffer.target.provider)) {
-                if (rememberOffer.target.scheduled) {
-                  if (canScheduleConnector(this.state, rememberOffer.target.provider)) {
-                    setHealthReadPolicies(userId, rememberOffer.target.provider, { scheduledReadPolicy: "allow" });
-                    savedConsent = true;
-                  }
-                } else {
-                  setHealthReadPolicies(userId, rememberOffer.target.provider, { readPolicy: "allow" });
-                  savedConsent = true;
-                }
-              }
-              break;
-            case "browser-site": {
-              const tool = this.specs.get(spec.name);
-              const current = tool?.review?.(args ?? {}, context);
-              // Private links and short fields can get their offer from the
-              // disclosure card even when ordinary site access was approved.
-              const link = browserPolicy === "open" && rememberOffer.site.permission === "links";
-              const useDisclosureCard = (link && current && current.outcome !== "refuse") ||
-                (current?.outcome === "allow" && browserPolicy === "typing");
-              const requestNow = useDisclosureCard
-                ? tool?.outboundDisclosure?.(args ?? {}, context)?.card
-                : current?.outcome === "ask" ? current.request : undefined;
-              if (requestNow?.browserSite?.origin !== rememberOffer.site.origin ||
-                  requestNow.browserSite.permission !== rememberOffer.site.permission ||
-                  (link && requestNow.details !== request.details) ||
-                  (rememberTyping && requestNow.browserSession?.scopeId !== browserSession?.scopeId)) {
-                throw new Error("Browser destination changed.");
-              }
-              if (rememberTyping) {
-                changeBrowserChatTyping(userId, chat.id, true);
-                card.savedBrowserChatTyping = true;
-              }
-              if (remember) {
-                await changeBrowserSite(userId, rememberOffer.site, true);
-                savedConsent = true;
-              }
-              break;
+          if (rememberOffer.kind === "browser-site") {
+            const tool = this.specs.get(spec.name);
+            const current = tool?.review?.(args ?? {}, context);
+            // Private links and short fields can get their offer from the
+            // disclosure card even when ordinary site access was approved.
+            const link = browserPolicy === "open" && rememberOffer.site.permission === "links";
+            const useDisclosureCard = (link && current && current.outcome !== "refuse") ||
+              (current?.outcome === "allow" && browserPolicy === "typing");
+            const requestNow = useDisclosureCard
+              ? tool?.outboundDisclosure?.(args ?? {}, context)?.card
+              : current?.outcome === "ask" ? current.request : undefined;
+            if (requestNow?.browserSite?.origin !== rememberOffer.site.origin ||
+                requestNow.browserSite.permission !== rememberOffer.site.permission ||
+                (link && requestNow.details !== request.details) ||
+                (rememberTyping && requestNow.browserSession?.scopeId !== browserSession?.scopeId)) {
+              throw new Error("Browser destination changed.");
             }
-            case "web-scope": {
-              // The broker commits the signed choice before releasing the waiter.
-              const selected = [rememberOffer.primary, ...rememberOffer.alternatives]
-                .find(p => p.kind === decision.webPermissionKind);
-              savedConsent = Boolean(displayedOk && selected && this.state.settings.webPermissions?.some(p =>
-                p.kind === selected.kind && (!("value" in selected) || ("value" in p && p.value === selected.value))));
-              if (savedConsent && selected) card.remember = { kind: "web-scope", primary: selected, alternatives: [] };
-              break;
+            if (rememberTyping) {
+              changeBrowserChatTyping(userId, chat.id, true);
+              card.savedBrowserChatTyping = true;
             }
-            case "model-disclosure": {
-              spec.onAlways?.(args ?? {}, context);
-              const rules = modelDisclosureRules(this.state, this.info.provider);
-              savedConsent = rememberOffer.scope === "sensitive"
-                ? rules.sensitive === "trust" : rememberOffer.scope.every(c => rules[c] === "allow");
-              break;
-            }
-            case "sensitive":
-            case "standing": {
-              const offered = sensitiveGrants ?? (grant ? [grant] : []);
-              savedConsent = saveStandingGrants(userId, offered);
-              if (spec.onAlways) {
-                const tool = this.adapterCalls.get(callId) ?? this.specs.get(spec.name);
-                if (!spec.targetIdentity || (tool && (await this.resolveToolTarget(tool, args, signal, approvedReads)) === context.reviewedTarget)) {
-                  spec.onAlways(args ?? {}, context);
-                  savedConsent = true;
-                }
-              }
-              break;
-            }
-            default: {
-              const _exhaustive: never = rememberOffer;
-              return _exhaustive;
-            }
+          }
+          // Broker-reviewed requests must match the text on screen before their choice is kept.
+          const staleDisplay = !displayedOk && (rememberOffer.kind === "disclosure-trust" || rememberOffer.kind === "web-scope");
+          if (remember && !staleDisplay) {
+            const web = rememberOffer.kind === "web-scope"
+              ? [rememberOffer.primary, ...rememberOffer.alternatives].find(p => p.kind === decision.webPermissionKind) : undefined;
+            const optionalGrant = "optionalChatGrant" in review ? review.optionalChatGrant : undefined;
+            const evidence: ConsentEvidence = {
+              scheduled: this.scheduled, target: context.reviewedTarget, modelProvider: this.info.provider, web,
+              grants: actionGrants,
+              account: "accountConsent" in review ? review.accountConsent : undefined,
+              folder: request.folderPermission,
+              chatGrant: optionalGrant && { ...optionalGrant, chatId: chat.id },
+              ...(spec.onAlways ? { save: () => spec.onAlways?.(args ?? {}, context) } : {}),
+            };
+            savedConsent = await commitConsent(userId, rememberOffer.kind, rememberOffer, evidence);
+            if (evidence.folder) request.folderPermission = evidence.folder;
+            if (savedConsent && web) card.remember = { kind: "web-scope", primary: web, alternatives: [] };
           }
         }
       } catch (error) {
@@ -2761,7 +2696,16 @@ export class RunSession {
       reviewed.checkDisclosure?.();
       if (reviewed.policy !== this.providerPolicyBinding(spec, args, context)) throw new Error("Connector permission or account changed. Review the action again.");
       if (spec.targetIdentity) {
-        const target = await this.resolveToolTarget(spec, args, signal, reviewed.accounts, reviewed.expires, reviewed.checkDisclosure);
+        const plan = () => spec.accountReads || spec.recheckBeforeRun ? this.accountReadPlan(spec, args).binding : reviewed.accounts;
+        const target = await whileWaiting({
+          unchanged: () => reviewed.policy === this.providerPolicyBinding(spec, args, context) && reviewed.accounts === plan(),
+          adopt: () => {
+            reviewed.policy = this.providerPolicyBinding(spec, args, context);
+            reviewed.accounts = liveAccounts = plan();
+            const { policy, accounts } = this.authorizationFacts(spec, false, { action: reviewed.digest, policy: reviewed.policy, accounts: reviewed.accounts });
+            reviewed.snapshot = { ...reviewed.snapshot, policy, accounts };
+          },
+        }, () => this.resolveToolTarget(spec, args, signal, reviewed.accounts, reviewed.expires, reviewed.checkDisclosure));
         if (spec.accountReads && reviewed.accounts !== this.accountReadPlan(spec, args).binding)
           throw new Error("Read permissions or accounts changed. Review the request again.");
         liveTarget = target;
@@ -3008,7 +2952,33 @@ export class RunSession {
   }
 
   /** The whole cycle for one call: show the step, run the checks, run the tool, record the result. */
-  async callTool(
+  /** An automatic run stops at the first permission the broker cannot find for this task. */
+  private async stopIfRefused<T>(callId: string, title: string, app: string | undefined, kind: "read" | "send", work: () => Promise<T>) {
+    if (!this.unattended) return { value: await work() };
+    const { result, refused } = await trackTaskRefusal(work);
+    if (refused && !this.stopped) {
+      const t = translator(this.state.settings.locale);
+      return { stopped: this.stopForApproval(callId, { title, app, ...(refused === "permission" ? { kind } : {}),
+        reason: t(refused === "permission" ? "approval.taskPermission" : "approval.person"), fields: [] }) };
+    }
+    if (result.status === "rejected") throw result.reason;
+    return { value: result.value };
+  }
+
+  /** Runs the model turn. A missing task permission for the model stops the run for review. */
+  async runModel<T>(work: () => Promise<T>): Promise<T | undefined> {
+    return (await this.stopIfRefused("", this.info.name, "model-provider", "send", work)).value;
+  }
+
+  async callTool(...call: Parameters<RunSession["performTool"]>): Promise<ToolResultInfo> {
+    const [callId, toolName] = call;
+    const spec = this.adapterCalls.get(callId) ?? this.specs.get(toolName);
+    const title = this.connection(spec?.app)?.name ?? spec?.label ?? toolName;
+    const { value, stopped } = await this.stopIfRefused(callId, title, spec?.app, "read", () => this.performTool(...call));
+    return value ?? { isError: true, localRefusal: true, text: stopped ?? "Stopped." };
+  }
+
+  private async performTool(
     callId: string,
     toolName: string,
     args: unknown,
@@ -3073,10 +3043,16 @@ export class RunSession {
     if ((body.always === true || body.webPermissionKind !== undefined) && body.via !== "click") return false;
     const card = this.liveDelegation ? waiter.card : this.current.parts?.find(p => p.id === body.partId);
     if (!validBrowserDecision(card?.type === "approval" ? card : undefined, body)) return false;
+    if (body.changeAccess !== undefined && (body.decision !== "approve" || body.always !== true || card?.type !== "approval" ||
+        !isDeepStrictEqual(body.changeAccess, card.changeAccess))) return false;
     if (body.desktopSession !== undefined && (body.desktopSession !== true || body.decision !== "approve" ||
         body.via !== "click" || card?.type !== "approval" || !card.desktopSession)) return false;
+    if (body.modelConsent && (body.decision !== "approve" || (body.always !== true && body.modelConsent.scope !== "images") || card?.type !== "approval" ||
+        card.app !== "model-provider" || card.scheduled || card.remember?.kind !== "model-disclosure" ||
+        card.modelDisclosureProvider !== body.modelConsent.provider ||
+        JSON.stringify(card.remember.scope) !== JSON.stringify(body.modelConsent.scope))) return false;
     if (waiter.card.app === "model-provider" && body.always) {
-      if (body.decision !== "approve" || card?.type !== "approval" || !card.canAlways || !(card.modelDisclosureSensitive || card.modelDisclosureCategories?.length)) return false;
+      if (body.decision !== "approve" || card?.type !== "approval" || !card.canAlways || card.remember?.kind !== "model-disclosure") return false;
     }
     if (body.decision === "approve" && (body.webPermissionKind !== undefined ||
         (body.always === true && card?.type === "approval" && card.remember?.kind === "web-scope"))) {
