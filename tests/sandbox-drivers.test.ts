@@ -151,7 +151,7 @@ describe("cross-platform OS sandbox drivers", () => {
     assert.ok(args.includes("--clearenv"));
     const preload = args.indexOf("LD_PRELOAD");
     assert.deepEqual(args.slice(preload - 4, preload + 2), [
-      "--ro-bind", "/opt/unswitch/server/files/build/file-filter.node", "/file-filter.node", "--setenv", "LD_PRELOAD", "/file-filter.node",
+      "--ro-bind", path.resolve("/opt/unswitch/server/files/build/file-filter.node"), "/file-filter.node", "--setenv", "LD_PRELOAD", "/file-filter.node",
     ]);
     const tmpfsIdx = args.indexOf("--tmpfs");
     assert.equal(args[tmpfsIdx + 1], "/");

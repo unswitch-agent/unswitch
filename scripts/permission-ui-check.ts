@@ -120,11 +120,11 @@ function promptViolation(node: ts.Node, file: string, committing: boolean): bool
   if (Object.hasOwn(promptOwners, name) && !promptOwners[name].includes(file)) return true;
   if (member === "requestConfirmation" && !enrollment.has(enclosingMethod(node) ?? "")) return true;
   if (member === "confirmHost" && enclosingMethod(node) !== "completeHostRecovery") return true;
-  if (file === host && !ts.isFunctionDeclaration(node.parent)) {
+  if (file === host && !(ts.isFunctionDeclaration(node.parent) && node.parent.name === node)) {
     if (name === "confirmOnHost" && enclosingMethod(node) !== "requestConfirmation") return true;
     if (name === "confirmOnHostPrompt" && enclosingMethod(node) !== "confirmOnHost") return true;
     if ((name === "hostPromptCommand" || name === "runPromptCommand") && enclosingMethod(node) !== "confirmOnHostPrompt") return true;
-    if (name === "hostConfirmBridge" && !ts.isVariableDeclaration(node.parent) &&
+    if (name === "hostConfirmBridge" && !(ts.isVariableDeclaration(node.parent) && node.parent.name === node) &&
         !["setHostConfirmBridge", "confirmOnHostPrompt"].includes(enclosingMethod(node) ?? "")) return true;
   }
   if (file === recovery && name === "confirmOnHostPrompt" && !ts.isImportSpecifier(node) &&

@@ -30,11 +30,38 @@ export function syncIfSupported(fd) {
   }
 }
 
+// On Linux libuv's copyFile applies the source mode with fchmod, which the
+// worker must deny. Set non-executable permissions only at exclusive creation.
+function copyWithoutChmod(source, destination) {
+  const input = fs.openSync(source, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  try {
+    const before = fs.fstatSync(input, { bigint: true });
+    if (!before.isFile() || before.size > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("Invalid recovery file.");
+    const output = fs.openSync(destination, "wx", Number(before.mode) & 0o666);
+    try {
+      const buffer = Buffer.allocUnsafe(64 * 1024);
+      for (let left = Number(before.size); left > 0;) {
+        const bytes = fs.readSync(input, buffer, 0, Math.min(left, buffer.length), null);
+        if (!bytes) throw new Error("The file changed during the copy.");
+        fs.writeFileSync(output, buffer.subarray(0, bytes));
+        left -= bytes;
+      }
+      syncIfSupported(output);
+      const after = fs.fstatSync(input, { bigint: true });
+      const written = fs.fstatSync(output, { bigint: true });
+      const published = fs.lstatSync(destination, { bigint: true });
+      if (after.ctimeNs !== before.ctimeNs || written.size !== before.size ||
+          published.dev !== written.dev || published.ino !== written.ino) throw new Error("The file changed during the copy.");
+    } finally { fs.closeSync(output); }
+  } finally { fs.closeSync(input); }
+}
+
 /** Both publication paths require a vacant destination. A failed copy leaves its source intact. */
 export function publishExclusive(source, destination) {
   try { fs.linkSync(source, destination); }
   catch (error) {
     if (!unsupportedLink.has(error.code)) throw error;
+    if (process.platform === "linux") return copyWithoutChmod(source, destination);
     fs.copyFileSync(source, destination, fs.constants.COPYFILE_EXCL);
     // The fallback creates a separate inode. Flush its bytes before retiring the original.
     // On Windows FlushFileBuffers requires write access on the handle.

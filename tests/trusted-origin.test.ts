@@ -58,6 +58,7 @@ it("only the broker serves production pages and executable content, including af
   assert.equal(pdf.headers.get("x-pdf-page"), "2");
   assert.equal(pdf.headers.get("x-pdf-width"), null);
   assert.equal(pdf.headers.get("x-pdf-height"), "1024");
+  assert.equal(await pdf.text(), "image");
   for (const invalid of [false, true]) {
     const page = await fetch(origin + "/oauth/oura/callback?" + (invalid ? "bad" : "code=fixture"));
     assert.equal(page.status, invalid ? 400 : 200);
@@ -70,6 +71,8 @@ it("only the broker serves production pages and executable content, including af
     assert.doesNotMatch(text, /script|untrusted|fixture/);
   }
   const result = await fetch(origin + "/api/json", { method: "POST", body: '{"ok":true}' });
-  assert.deepEqual(await result.json(), { ok: true });
+  assert.equal(result.status, 200);
+  assert.equal(result.headers.get("content-type"), "application/json");
+  assert.equal(await result.text(), '{"ok":true}');
   assert.equal((await fetch(origin, { headers: { "x-unswitch-https-host": "bad.example" } })).status, 403);
 });
