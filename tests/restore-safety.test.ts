@@ -51,7 +51,9 @@ test("round trips the boundary without trimming newest messages or widening memo
     assert.equal(state.projects.length, n);
     assert.equal(state.messages.chat_fixture?.length, messages.length);
     assert.equal(state.messages.chat_fixture?.at(-1)?.text, messages.at(-1)?.text);
-    assert.equal(alwaysNotes(uid, projectId).length, 1);
+    assert.equal(alwaysNotes(uid, projectId).length, 0);
+    assert.equal(state.memories[0]?.projectId, projectId);
+    assert.equal(state.memories[0]?.outdated, true);
     assert.deepEqual(alwaysNotes(uid, "prj_fixture_0"), []);
     assert.deepEqual(alwaysNotes(uid), []);
   }

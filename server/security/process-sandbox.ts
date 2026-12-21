@@ -28,6 +28,7 @@ import {
   pinRoots,
   writeAllowlistLines,
   macosAllowDefaultBase,
+  macosServiceRestrictions,
   MACOS_GIT_DENY_RULE,
   applyBwrapShadows,
   bwrapBaseArgs,
@@ -920,7 +921,9 @@ export function buildRuntimeMacProfile(opts: RuntimeSandboxOptions = {}): string
     .map((p) => `(literal ${quoteSeatbelt(p)})`)
     .join(" ");
   const lines: string[] = [
-    ...macosAllowDefaultBase(),
+    ...macosDenyDefaultNodeBase(node, { allowDynamicCodeGen: true }),
+    ...macosServiceRestrictions(),
+    "(allow process-fork)",
     // The runtime is Node.js + tsx (which spawns its bundled read-only esbuild helper to load .ts).
     // Deny all other process execution (workers, helpers, git, curl, claude, and guests run outside via Vault Broker).
     "(deny process-exec*)",
@@ -1120,6 +1123,11 @@ export function verifyRuntimeSandbox(opts: RuntimeSandboxOptions = {}): SandboxV
       throw new Error("The runtime could not verify vault folder isolation.");
     }
     if (engine === "macos-seatbelt") {
+      // Positive control outside the sandbox. This public file is outside all allowed roots
+      // and deliberately absent from our personal-data and credential deny lists.
+      fs.accessSync("/private/etc/hosts", fs.constants.R_OK);
+      const unrelated = run('try { require("node:fs").readFileSync("/private/etc/hosts"); process.stdout.write("allowed"); } catch (err) { process.stdout.write(err.code); }');
+      if (accessVerdict(engine, false, unrelated) !== "denied") throw new Error("The runtime could read outside allowed roots.");
       // Run the check inside Node so an unrelated sandbox-exec failure cannot stand in for EPERM.
       fs.accessSync("/usr/bin/true", fs.constants.X_OK);
       const exec = run(`const result = require("node:child_process").spawnSync("/usr/bin/true", [], { timeout: 3000 });

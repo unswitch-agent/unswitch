@@ -61,6 +61,7 @@ liveDesktopRoutes.post("/chats/:id/live-desktop/start", async (c) => {
   if (!owner) return stale(c);
   const problem = liveChatProblem(chatId);
   if (problem) return c.json({ error: problem }, 409);
+  if (body.allowCommits === true) return c.json({ error: "Finish sensitive Live actions manually." }, 400);
   if (body.consentConfirmed !== true) return c.json({ error: "Confirm sharing on this computer." }, 409);
   try {
     const selectedApps = validateSelectedApps(body.selectedApps);
@@ -70,7 +71,7 @@ liveDesktopRoutes.post("/chats/:id/live-desktop/start", async (c) => {
     if (!sessionId || owner.signal.aborted) return stale(c);
     const state = await liveDesktopController.start(chatId, {
       consentConfirmed: true,
-      selectedApps, windowIds, allowCommits: body.allowCommits === true,
+      selectedApps, windowIds, allowCommits: false,
       allowDelegation: body.allowDelegation === true,
       shareResults: body.allowDelegation === true && body.shareResults === true,
     }, { owner, sessionId, signal: c.req.raw.signal });

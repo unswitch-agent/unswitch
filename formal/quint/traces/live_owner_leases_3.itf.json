@@ -190,16 +190,7 @@
         ]
       },
       "claimCounts": {
-        "#map": [
-          [
-            {
-              "#bigint": "1"
-            },
-            {
-              "#bigint": "0"
-            }
-          ]
-        ]
+        "#map": []
       },
       "destroyedChannels": {
         "#set": [
@@ -215,37 +206,17 @@
         "chat": "c1",
         "consent": true,
         "id": {
-          "#bigint": "1"
+          "#bigint": "0"
         },
         "op": "requestLease",
         "owner": "o1",
         "reqShare": false
       },
       "leases": {
-        "#map": [
-          [
-            {
-              "#bigint": "1"
-            },
-            {
-              "aborted": false,
-              "allowCommits": true,
-              "allowDelegation": true,
-              "browserId": "b2",
-              "channelId": "ch1",
-              "chatId": "c1",
-              "claimed": false,
-              "expiresAt": {
-                "#bigint": "14"
-              },
-              "ownerId": "o1",
-              "shareResults": false
-            }
-          ]
-        ]
+        "#map": []
       },
       "nextId": {
-        "#bigint": "2"
+        "#bigint": "1"
       },
       "now": {
         "#bigint": "4"
@@ -261,16 +232,7 @@
         ]
       },
       "claimCounts": {
-        "#map": [
-          [
-            {
-              "#bigint": "1"
-            },
-            {
-              "#bigint": "0"
-            }
-          ]
-        ]
+        "#map": []
       },
       "destroyedChannels": {
         "#set": [
@@ -294,30 +256,10 @@
         "reqShare": false
       },
       "leases": {
-        "#map": [
-          [
-            {
-              "#bigint": "1"
-            },
-            {
-              "aborted": false,
-              "allowCommits": true,
-              "allowDelegation": true,
-              "browserId": "b2",
-              "channelId": "ch1",
-              "chatId": "c1",
-              "claimed": false,
-              "expiresAt": {
-                "#bigint": "14"
-              },
-              "ownerId": "o1",
-              "shareResults": false
-            }
-          ]
-        ]
+        "#map": []
       },
       "nextId": {
-        "#bigint": "2"
+        "#bigint": "1"
       },
       "now": {
         "#bigint": "4"
@@ -333,16 +275,7 @@
         ]
       },
       "claimCounts": {
-        "#map": [
-          [
-            {
-              "#bigint": "1"
-            },
-            {
-              "#bigint": "0"
-            }
-          ]
-        ]
+        "#map": []
       },
       "destroyedChannels": {
         "#set": [
@@ -369,7 +302,7 @@
         "#map": []
       },
       "nextId": {
-        "#bigint": "2"
+        "#bigint": "1"
       },
       "now": {
         "#bigint": "8"
@@ -385,16 +318,7 @@
         ]
       },
       "claimCounts": {
-        "#map": [
-          [
-            {
-              "#bigint": "1"
-            },
-            {
-              "#bigint": "0"
-            }
-          ]
-        ]
+        "#map": []
       },
       "destroyedChannels": {
         "#set": [
@@ -421,7 +345,7 @@
         "#map": []
       },
       "nextId": {
-        "#bigint": "2"
+        "#bigint": "1"
       },
       "now": {
         "#bigint": "8"
@@ -445,14 +369,6 @@
             {
               "#bigint": "0"
             }
-          ],
-          [
-            {
-              "#bigint": "2"
-            },
-            {
-              "#bigint": "0"
-            }
           ]
         ]
       },
@@ -471,7 +387,7 @@
         "chat": "c2",
         "consent": true,
         "id": {
-          "#bigint": "2"
+          "#bigint": "1"
         },
         "op": "requestLease",
         "owner": "o1",
@@ -481,7 +397,7 @@
         "#map": [
           [
             {
-              "#bigint": "2"
+              "#bigint": "1"
             },
             {
               "aborted": false,
@@ -501,7 +417,7 @@
         ]
       },
       "nextId": {
-        "#bigint": "3"
+        "#bigint": "2"
       },
       "now": {
         "#bigint": "8"
@@ -521,14 +437,6 @@
           [
             {
               "#bigint": "1"
-            },
-            {
-              "#bigint": "0"
-            }
-          ],
-          [
-            {
-              "#bigint": "2"
             },
             {
               "#bigint": "0"
@@ -561,7 +469,7 @@
         "#map": [
           [
             {
-              "#bigint": "2"
+              "#bigint": "1"
             },
             {
               "aborted": false,
@@ -581,7 +489,7 @@
         ]
       },
       "nextId": {
-        "#bigint": "3"
+        "#bigint": "2"
       },
       "now": {
         "#bigint": "8"
@@ -601,14 +509,6 @@
           [
             {
               "#bigint": "1"
-            },
-            {
-              "#bigint": "0"
-            }
-          ],
-          [
-            {
-              "#bigint": "2"
             },
             {
               "#bigint": "0"
@@ -641,7 +541,7 @@
         "#map": [
           [
             {
-              "#bigint": "2"
+              "#bigint": "1"
             },
             {
               "aborted": false,
@@ -661,7 +561,7 @@
         ]
       },
       "nextId": {
-        "#bigint": "3"
+        "#bigint": "2"
       },
       "now": {
         "#bigint": "8"
@@ -685,14 +585,6 @@
             {
               "#bigint": "0"
             }
-          ],
-          [
-            {
-              "#bigint": "2"
-            },
-            {
-              "#bigint": "0"
-            }
           ]
         ]
       },
@@ -711,7 +603,7 @@
         "chat": "c1",
         "consent": false,
         "id": {
-          "#bigint": "2"
+          "#bigint": "1"
         },
         "op": "heartbeat",
         "owner": "o2",
@@ -721,7 +613,7 @@
         "#map": [
           [
             {
-              "#bigint": "2"
+              "#bigint": "1"
             },
             {
               "aborted": false,
@@ -741,7 +633,7 @@
         ]
       },
       "nextId": {
-        "#bigint": "3"
+        "#bigint": "2"
       },
       "now": {
         "#bigint": "8"
@@ -761,14 +653,6 @@
           [
             {
               "#bigint": "1"
-            },
-            {
-              "#bigint": "0"
-            }
-          ],
-          [
-            {
-              "#bigint": "2"
             },
             {
               "#bigint": "0"
@@ -801,7 +685,7 @@
         "#map": []
       },
       "nextId": {
-        "#bigint": "3"
+        "#bigint": "2"
       },
       "now": {
         "#bigint": "12"
@@ -819,14 +703,6 @@
           [
             {
               "#bigint": "1"
-            },
-            {
-              "#bigint": "0"
-            }
-          ],
-          [
-            {
-              "#bigint": "2"
             },
             {
               "#bigint": "0"
@@ -859,7 +735,7 @@
         "#map": []
       },
       "nextId": {
-        "#bigint": "3"
+        "#bigint": "2"
       },
       "now": {
         "#bigint": "12"
@@ -877,14 +753,6 @@
           [
             {
               "#bigint": "1"
-            },
-            {
-              "#bigint": "0"
-            }
-          ],
-          [
-            {
-              "#bigint": "2"
             },
             {
               "#bigint": "0"
@@ -917,7 +785,7 @@
         "#map": []
       },
       "nextId": {
-        "#bigint": "3"
+        "#bigint": "2"
       },
       "now": {
         "#bigint": "12"
@@ -939,14 +807,6 @@
             {
               "#bigint": "0"
             }
-          ],
-          [
-            {
-              "#bigint": "2"
-            },
-            {
-              "#bigint": "0"
-            }
           ]
         ]
       },
@@ -975,7 +835,7 @@
         "#map": []
       },
       "nextId": {
-        "#bigint": "3"
+        "#bigint": "2"
       },
       "now": {
         "#bigint": "16"
@@ -997,14 +857,6 @@
             {
               "#bigint": "0"
             }
-          ],
-          [
-            {
-              "#bigint": "2"
-            },
-            {
-              "#bigint": "0"
-            }
           ]
         ]
       },
@@ -1033,7 +885,7 @@
         "#map": []
       },
       "nextId": {
-        "#bigint": "3"
+        "#bigint": "2"
       },
       "now": {
         "#bigint": "16"
@@ -1055,14 +907,6 @@
             {
               "#bigint": "0"
             }
-          ],
-          [
-            {
-              "#bigint": "2"
-            },
-            {
-              "#bigint": "0"
-            }
           ]
         ]
       },
@@ -1091,7 +935,7 @@
         "#map": []
       },
       "nextId": {
-        "#bigint": "3"
+        "#bigint": "2"
       },
       "now": {
         "#bigint": "16"
@@ -1109,14 +953,6 @@
           [
             {
               "#bigint": "1"
-            },
-            {
-              "#bigint": "0"
-            }
-          ],
-          [
-            {
-              "#bigint": "2"
             },
             {
               "#bigint": "0"
@@ -1149,7 +985,7 @@
         "#map": []
       },
       "nextId": {
-        "#bigint": "3"
+        "#bigint": "2"
       },
       "now": {
         "#bigint": "20"
@@ -1167,14 +1003,6 @@
           [
             {
               "#bigint": "1"
-            },
-            {
-              "#bigint": "0"
-            }
-          ],
-          [
-            {
-              "#bigint": "2"
             },
             {
               "#bigint": "0"
@@ -1207,7 +1035,7 @@
         "#map": []
       },
       "nextId": {
-        "#bigint": "3"
+        "#bigint": "2"
       },
       "now": {
         "#bigint": "20"
@@ -1225,14 +1053,6 @@
           [
             {
               "#bigint": "1"
-            },
-            {
-              "#bigint": "0"
-            }
-          ],
-          [
-            {
-              "#bigint": "2"
             },
             {
               "#bigint": "0"
@@ -1265,7 +1085,7 @@
         "#map": []
       },
       "nextId": {
-        "#bigint": "3"
+        "#bigint": "2"
       },
       "now": {
         "#bigint": "20"
@@ -1283,14 +1103,6 @@
           [
             {
               "#bigint": "1"
-            },
-            {
-              "#bigint": "0"
-            }
-          ],
-          [
-            {
-              "#bigint": "2"
             },
             {
               "#bigint": "0"
@@ -1323,7 +1135,7 @@
         "#map": []
       },
       "nextId": {
-        "#bigint": "3"
+        "#bigint": "2"
       },
       "now": {
         "#bigint": "20"
@@ -1341,14 +1153,6 @@
           [
             {
               "#bigint": "1"
-            },
-            {
-              "#bigint": "0"
-            }
-          ],
-          [
-            {
-              "#bigint": "2"
             },
             {
               "#bigint": "0"
@@ -1381,7 +1185,7 @@
         "#map": []
       },
       "nextId": {
-        "#bigint": "3"
+        "#bigint": "2"
       },
       "now": {
         "#bigint": "20"
@@ -1399,14 +1203,6 @@
           [
             {
               "#bigint": "1"
-            },
-            {
-              "#bigint": "0"
-            }
-          ],
-          [
-            {
-              "#bigint": "2"
             },
             {
               "#bigint": "0"
@@ -1439,7 +1235,7 @@
         "#map": []
       },
       "nextId": {
-        "#bigint": "3"
+        "#bigint": "2"
       },
       "now": {
         "#bigint": "24"
@@ -1457,22 +1253,6 @@
           [
             {
               "#bigint": "1"
-            },
-            {
-              "#bigint": "0"
-            }
-          ],
-          [
-            {
-              "#bigint": "2"
-            },
-            {
-              "#bigint": "0"
-            }
-          ],
-          [
-            {
-              "#bigint": "3"
             },
             {
               "#bigint": "0"
@@ -1495,37 +1275,17 @@
         "chat": "c2",
         "consent": true,
         "id": {
-          "#bigint": "3"
+          "#bigint": "0"
         },
         "op": "requestLease",
         "owner": "o2",
         "reqShare": false
       },
       "leases": {
-        "#map": [
-          [
-            {
-              "#bigint": "3"
-            },
-            {
-              "aborted": false,
-              "allowCommits": true,
-              "allowDelegation": true,
-              "browserId": "b2",
-              "channelId": "ch1",
-              "chatId": "c2",
-              "claimed": false,
-              "expiresAt": {
-                "#bigint": "34"
-              },
-              "ownerId": "o2",
-              "shareResults": false
-            }
-          ]
-        ]
+        "#map": []
       },
       "nextId": {
-        "#bigint": "4"
+        "#bigint": "2"
       },
       "now": {
         "#bigint": "24"
@@ -1555,22 +1315,6 @@
             {
               "#bigint": "0"
             }
-          ],
-          [
-            {
-              "#bigint": "3"
-            },
-            {
-              "#bigint": "0"
-            }
-          ],
-          [
-            {
-              "#bigint": "4"
-            },
-            {
-              "#bigint": "0"
-            }
           ]
         ]
       },
@@ -1589,7 +1333,7 @@
         "chat": "c2",
         "consent": true,
         "id": {
-          "#bigint": "4"
+          "#bigint": "2"
         },
         "op": "requestLease",
         "owner": "o1",
@@ -1599,26 +1343,7 @@
         "#map": [
           [
             {
-              "#bigint": "3"
-            },
-            {
-              "aborted": false,
-              "allowCommits": true,
-              "allowDelegation": true,
-              "browserId": "b2",
-              "channelId": "ch1",
-              "chatId": "c2",
-              "claimed": false,
-              "expiresAt": {
-                "#bigint": "34"
-              },
-              "ownerId": "o2",
-              "shareResults": false
-            }
-          ],
-          [
-            {
-              "#bigint": "4"
+              "#bigint": "2"
             },
             {
               "aborted": false,
@@ -1638,7 +1363,7 @@
         ]
       },
       "nextId": {
-        "#bigint": "5"
+        "#bigint": "3"
       },
       "now": {
         "#bigint": "24"

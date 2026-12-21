@@ -57,6 +57,8 @@ export interface Toast {
 }
 
 interface State {
+  pendingPermission?: import("../../shared/dispatch-permissions.ts").DispatchPermission | null;
+  permissionRevision?: number;
   status: "loading" | "ready" | "offline" | "locked";
   /** The runtime's own explanation when it refused to pair this browser because its vault is locked. */
   pairingError: string | null;
@@ -502,7 +504,10 @@ export const useApp = create<State>((set, get) => {
           if (!chatId) opts = { ...opts, ...selection };
           else if (!await get().applyDraftModelSelection(chatId, selection)) throw new Error(t("errors.sendFailed"));
         }
+        const chat = chatId ? get().chats.find(c => c.id === chatId) : undefined;
+        const destination = (chatId ? chat?.pinnedRoute ?? chat?.model : opts.model) ?? get().settings.defaultModel;
         return await sendDraft(chatId, text, opts, {
+          destination,
           current, chatGuard: id => cache.guard(id),
           findEmpty: id => get().loaded[id] && !get().messages[id]?.length ? get().chats.find(c => c.id === id && !c.running) : undefined,
           created: chat => set((s) => ({

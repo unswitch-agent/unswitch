@@ -260,7 +260,7 @@ export class GeminiLiveManager {
     const session: ActiveLiveSession = {
       ownerValid,
       credentialValid: credential.valid,
-      allowCommits: params.allowCommits === true,
+      allowCommits: false,
       windowIds: validateLiveWindowIds(params.windowIds),
       allowDelegation: params.allowDelegation,
       sessionId,

@@ -19,6 +19,7 @@ import { attachJsonLineReader, encodeJsonLine } from "../workers/framing.mjs";
 import {
   BROKER_CHANNEL_FD,
   BROKER_ROLE_ENV,
+  type AuxiliaryPurpose,
   type BrokerFrame,
   MAX_BROKER_FRAME_BYTES,
   type SandboxSpawnRequest,
@@ -29,15 +30,27 @@ type Check = () => void | Promise<void>;
 interface DispatchPolicy {
   id: string;
   direct?: DirectAuthorization;
+  purpose?: AuxiliaryPurpose;
+  unattended: boolean;
   assertActive: () => void;
   check: Check;
   signal?: AbortSignal;
   channels: Set<Map<string, Check>>;
 }
+// Route interactive prompts back to the conversation that initiated this work.
+const chatDispatch = new AsyncLocalStorage<{ chatId: string }>();
+export function withChatDispatch<T>(chatId: string, work: () => T): T {
+  return chatDispatch.run({ chatId }, work);
+}
+
+const scheduledDispatch = new AsyncLocalStorage<{ task: string; unattended: boolean }>();
+export function withScheduledDispatch<T>(task: string, unattended: boolean, work: () => T): T {
+  return scheduledDispatch.run({ task, unattended }, work);
+}
 const providerDispatchPolicy = new AsyncLocalStorage<DispatchPolicy>();
 
 export async function withProviderDispatch<T>(check: Check, signal: AbortSignal | undefined, work: () => T | Promise<T>,
-  direct?: DirectAuthorization): Promise<T> {
+  direct?: DirectAuthorization, unattended = false, purpose?: AuxiliaryPurpose): Promise<T> {
   const parent = providerDispatchPolicy.getStore();
   const combined = parent?.signal && signal ? AbortSignal.any([parent.signal, signal]) : signal ?? parent?.signal;
   let active = true;
@@ -46,7 +59,7 @@ export async function withProviderDispatch<T>(check: Check, signal: AbortSignal 
     combined?.throwIfAborted();
     if (!active) throw new Error("This provider authorization has expired.");
   }
-  const policy: DispatchPolicy = { id: randomUUID(), signal: combined, channels: new Set(), assertActive, direct,
+  const policy: DispatchPolicy = { id: randomUUID(), purpose: purpose ?? parent?.purpose, unattended: unattended || parent?.unattended === true, signal: combined, channels: new Set(), assertActive, direct,
     check: async () => {
       assertActive();
       if (parent) await parent.check();
@@ -158,7 +171,7 @@ export class BrokerClient {
   private children = new Map<string, BrokerChildHandle>();
   private shutdownListeners = new Set<() => void>();
   private hostEventListeners = new Set<
-    (event: "fastforward_hotkey" | "hardware_escape" | "observation_activity", payload?: Record<string, unknown>) => void
+    (event: "fastforward_hotkey" | "hardware_escape" | "observation_activity" | "permissions_changed", payload?: Record<string, unknown>) => void
   >();
   private lanProxyListeners = new Set<
     (config: { httpsPort: number; proxySecret: string; hostname: string } | null) => void
@@ -271,7 +284,7 @@ export class BrokerClient {
   }
 
   onHostEvent(
-    listener: (event: "fastforward_hotkey" | "hardware_escape" | "observation_activity", payload?: Record<string, unknown>) => void,
+    listener: (event: "fastforward_hotkey" | "hardware_escape" | "observation_activity" | "permissions_changed", payload?: Record<string, unknown>) => void,
   ): () => void {
     this.hostEventListeners.add(listener);
     return () => { this.hostEventListeners.delete(listener); };
@@ -365,7 +378,7 @@ export class BrokerClient {
         onEvent: opts.onEvent,
       });
 
-      this.sendFrame({ type: "req", id, method, params, ...(policy ? { authority: policy.id } : {}) });
+      this.sendFrame({ type: "req", id, method, params, ...(policy ? { authority: policy.id, purpose: policy.purpose } : {}), ...chatDispatch.getStore(), ...scheduledDispatch.getStore(), ...(providerDispatchPolicy.getStore()?.unattended ? { unattended: true } : {}) });
     });
   }
 

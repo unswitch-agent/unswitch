@@ -1,4 +1,4 @@
-# Runs the full 63-case bilingual (EN/PT) offline disclosure model qualification in a single
+# Runs the full multilingual offline disclosure model qualification in a single
 # macOS job only when disclosure reviewer, pinned weights, or qualification files change (or on
 # manual dispatch). Keeps the required macos-latest PR CI job fast and avoids starving macOS runner
 # concurrency with parallel shards.
@@ -125,5 +125,5 @@ jobs:
         with:
           path: ${{ runner.temp }}/disclosure.gguf
           key: ${{ steps.weights.outputs.cache-primary-key }}
-      - name: Qualify pinned disclosure model in English and Portuguese
+      - name: Qualify pinned disclosure model on multilingual and mixed-language cases
         run: TSX_DISABLE_CACHE=1 node --import tsx scripts/evaluate-disclosure.ts "$RUNNER_TEMP/disclosure.gguf"

@@ -53,6 +53,7 @@ import { spawnWrapped, wrapComputerUseCommand, wrapObserverCommand, type Wrapped
 import { brokerDirectory } from "../store/private.ts";
 import { desktopChatKey, desktopScope, isDesktopScope } from "./desktop-state.ts";
 import { agentDesktopKey, desktopCommand } from "./desktop-command.ts";
+import { checkApplicationData, transactionPreview } from "./transaction.ts";
 import {
   buildCommitGateChallenge,
   CommitTokenStore,
@@ -290,7 +291,7 @@ export class DesktopAuthority {
   private running = new Set<string>();
   private preparations = new Map<ChildProcess, string>();
   private commitTokens = new CommitTokenStore();
-  private sessionCommitApps = new Map<string, { revision: number; apps: Set<string>; expires: number }>();
+
   private escapeWatched = false;
   /** Esc stays armed for the whole time the Live pill is shown, including before the first desktop scope. */
   private liveEscapeHeld = false;
@@ -481,36 +482,6 @@ export class DesktopAuthority {
     this.syncWinEscapeWatch();
     return false;
   }
-  private pruneSessionCommits(now: number, revision: number) {
-    for (const [chatKey, entry] of this.sessionCommitApps) {
-      if (entry.expires <= now || entry.revision !== revision) {
-        this.sessionCommitApps.delete(chatKey);
-      }
-    }
-  }
-  private hasSessionCommitGrant(chatKey: string, revision: number, appKey: string): boolean {
-    if (!chatKey || !appKey) return false;
-    const now = Date.now();
-    this.pruneSessionCommits(now, revision);
-    const entry = this.sessionCommitApps.get(chatKey);
-    return Boolean(entry && entry.revision === revision && entry.expires > now && entry.apps.has(appKey));
-  }
-  private grantSessionCommit(chatKey: string, revision: number, appKey: string): void {
-    if (!chatKey || !appKey) return;
-    const now = Date.now();
-    this.pruneSessionCommits(now, revision);
-    const existing = this.sessionCommitApps.get(chatKey);
-    if (existing && existing.revision === revision && existing.expires > now) {
-      existing.apps.add(appKey);
-      existing.expires = now + lifetime;
-      return;
-    }
-    if (this.sessionCommitApps.size >= 128) {
-      const oldest = this.sessionCommitApps.keys().next().value;
-      if (oldest !== undefined) this.sessionCommitApps.delete(oldest);
-    }
-    this.sessionCommitApps.set(chatKey, { revision, apps: new Set([appKey]), expires: now + lifetime });
-  }
   private pruneScopes(now: number, revision: number) {
     for (const [id, scope] of this.scopes) {
       if (scope.expires <= now || scope.revision !== revision) {
@@ -519,7 +490,6 @@ export class DesktopAuthority {
         scope.abort.abort();
       }
     }
-    this.pruneSessionCommits(now, revision);
     this.syncWinEscapeWatch();
   }
   // Bind even ordinary scopes to the absence of a Live session. The broker owns the
@@ -559,7 +529,7 @@ export class DesktopAuthority {
       const prompt = observation
         ? `Allow ${brandCopy().name} to observe open non-blocked windows in memory until you stop Fast-Forward?\n\nYou will review all captured text before anything is sent.`
         : `Allow ${brandCopy().name} to list app and window names for this desktop session?\n\nConversation: ` + chatId;
-      await this.host.confirmDesktop(prompt, observation);
+      await this.host.confirmDesktop(prompt, observation, signal);
     }
     signal.throwIfAborted();
     if (!(observation ? this.host.observerPolicy.prompt : this.host.desktopEnabled) || revision !== this.host.revision) return refuse();
@@ -602,11 +572,6 @@ export class DesktopAuthority {
       this.scopes.delete(id);
       this.commitTokens.eraseScope(id);
       scope.abort.abort();
-    }
-    for (const chatKey of this.sessionCommitApps.keys()) {
-      if (matches(`ad-${chatKey}-00000000-0000-0000-0000-000000000000`)) {
-        this.sessionCommitApps.delete(chatKey);
-      }
     }
     this.syncWinEscapeWatch();
   }
@@ -1439,7 +1404,7 @@ export class DesktopAuthority {
           if (target.windowTitle !== undefined) lines.push(`Window title: ${clipDialogField(target.windowTitle, 120)}`);
           const label = lines.join("\n");
           const minutes = Math.round(cls.ttl / 60_000);
-          await this.host.confirmDesktop(`Allow this ${brandCopy().name} conversation to ${cls.actionText} the following target for up to ${minutes} minutes?\n\n` + label, scope.observation);
+          await this.host.confirmDesktop(`Allow this ${brandCopy().name} conversation to ${cls.actionText} the following target for up to ${minutes} minutes?\n\n` + label, scope.observation, signal);
           valid();
           const recheck = await resolve(true);
           if (key({ ...recheck, bounds: undefined }) !== key({ ...target, bounds: undefined })) refuse();
@@ -1598,7 +1563,7 @@ export class DesktopAuthority {
             valid();
           } else if (cmd.verb !== "focus-window") scope.filled = undefined;
         }
-        if ((scope.live || (scope.fullControl && settings.commitGate)) && cmd.access === "operate") {
+        if (cmd.access === "operate") {
           // The launcher inspects only while the Live pill is visible. Ordinary Full Control still asks about every coordinate click.
           const inspectsWinLive = Boolean(scope.live) && hostPlatform === "win32" && Boolean(this.winBridge?.connected);
           const runCommitInspection = async (
@@ -1654,6 +1619,7 @@ export class DesktopAuthority {
             liveTarget: DesktopTarget,
             stdinText?: string,
             gateSignal: AbortSignal = signal,
+            confirmed?: { windowKey: string; elementSignature: string; actionSignature: string; expires: number },
           ): Promise<string | null> => {
             if (scope.live && cmd.verb === "drag") {
               const dragBounds = targetBounds ?? liveTarget.bounds;
@@ -1716,28 +1682,36 @@ export class DesktopAuthority {
             // Live never inherits an ordinary session's app grants, tokens or disabled gate.
             // Never translate a prompt for an unknown control into automatic consent.
             if (scope.live) {
-              if (liveActionAllowed(input, decision, scope.live.allowCommits === true)) return null;
+              if (liveActionAllowed(input, decision)) return null;
               const error = unverifiedLiveClick(input, decision)
                 ? { code: "LIVE_CONTROL_UNVERIFIED", message: "Live could not identify the control. Nothing was clicked." }
                 : { code: "LIVE_COMMIT_BLOCKED", message: "Leave this step for the user to complete manually." };
               return JSON.stringify({ ok: false, error, timings: brokerTimings() }) + "\n";
             }
-            if (decision.outcome === "allow") return null;
-            const appKey = (liveTarget.bundleId || normalizeAppName(liveTarget.app)).trim().toLowerCase();
-            if (this.hasSessionCommitGrant(scope.chatKey, revision, appKey)) {
-              return null;
-            }
+            if (decision.outcome === "allow") return confirmed ? stale("changed") : null;
             const binding = {
               scopeId: id,
               windowKey: commitWindowKey(liveTarget),
               elementSignature: decision.elementSignature,
               actionSignature: decision.actionSignature,
             };
+            if (confirmed) {
+              valid();
+              gateSignal.throwIfAborted();
+              return Date.now() < confirmed.expires && confirmed.windowKey === binding.windowKey &&
+                confirmed.elementSignature === binding.elementSignature && confirmed.actionSignature === binding.actionSignature
+                ? null : stale("changed");
+            }
             if (this.commitTokens.consume(p.commitToken, binding)) {
-              if (p.allowSessionCommit === true) {
-                this.grantSessionCommit(scope.chatKey, revision, appKey);
-              }
-              return null;
+              const expires = Date.now() + 90_000;
+              await this.host.confirmDesktop(transactionPreview("Desktop · " + decision.actionKind, {
+                app: liveTarget.app, window: liveTarget.windowTitle, control: decision.targetLabel,
+                reason: decision.reasonCode, action: cmd.verb, text: stdinText, args,
+              }), false, gateSignal);
+              valid();
+              gateSignal.throwIfAborted();
+              const refreshed = await resolve(true);
+              return enforceCommitGate(refreshed, stdinText, gateSignal, { ...binding, expires });
             }
             const issued = this.commitTokens.issue(binding);
             const challenge = buildCommitGateChallenge(decision, issued, liveTarget, cmd.verb);
@@ -1751,13 +1725,14 @@ export class DesktopAuthority {
               timings: brokerTimings(),
             }) + "\n";
           };
-          if (cmd.verb === "type" || cmd.verb === "type-text") {
+          if (cmd.verb === "type" || cmd.verb === "type-text" || cmd.verb === "set-value") {
             const initialWindowKey = commitWindowKey(target);
             checkStdin = async (stdinBuf, stdinSignal) => {
               valid();
               stdinSignal.throwIfAborted();
-              const stdinText = stdinBuf.toString("utf8");
-              if (!/[\r\n]/.test(stdinText)) return { ok: true as const };
+              const stdinText = new TextDecoder("utf-8", { fatal: true }).decode(stdinBuf);
+              checkApplicationData(stdinText);
+              if (cmd.verb === "set-value" || !/[\r\n]/.test(stdinText)) return { ok: true as const };
               const liveTarget = await resolve();
               if (commitWindowKey(liveTarget) !== initialWindowKey) refuse();
               const blockedResult = await enforceCommitGate(liveTarget, stdinText, AbortSignal.any([signal, stdinSignal]));
@@ -2710,7 +2685,7 @@ export class DesktopAuthority {
           const minutes = Math.round(cls.ttl / 60_000);
           await this.host.confirmDesktop(
             `Allow this ${brandCopy().name} conversation to ${cls.actionText} the following target for up to ${minutes} minutes?\n\n` + lines.join("\n"),
-            false,
+            false, signal,
           );
           validateScope();
           scope.grants.set(permission, Date.now() + cls.ttl);
@@ -2722,9 +2697,6 @@ export class DesktopAuthority {
         hostPlatform,
         blockedApps: settings.blocked,
         ownPorts: ownPorts(),
-        commitGateEnabled: settings.commitGate,
-        fullControl: scope.fullControl,
-        hasSessionCommitGrant: (appKey) => this.hasSessionCommitGrant(scope.chatKey, revision, appKey),
         // On Windows keys reach only the named window, as in prepare().
         hasSelfSiblingApp: (appName, winId) => !(hostPlatform === "win32" && useWinBridge) &&
           (scope.selfTabWindows.has(winId) || scope.selfTabApps.has(normalizeAppName(appName))),

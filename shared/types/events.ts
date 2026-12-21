@@ -146,7 +146,8 @@ export type ServerEvent =
   | { type: "today"; today: TodaySummary }
   | { type: "jobs"; summary: JobInboxSummary }
   | { type: "learning"; learning: { procedures: LearnedProcedureVersion[]; candidates: LearnedProcedureCandidate[] } }
-  | { type: "hello"; liveOwner?: string }
+  | { type: "permissions.changed"; pendingPermission: import("../dispatch-permissions.ts").DispatchPermission | null }
+  | { type: "hello"; liveOwner?: string; pendingPermission?: import("../dispatch-permissions.ts").DispatchPermission | null }
   | { type: "chat.upsert"; chat: Chat }
   | { type: "chat.removed"; chatId: string }
   | { type: "projects"; projects: Project[] }

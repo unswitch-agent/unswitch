@@ -36,6 +36,8 @@ import { dispatchPluginEvent } from "./pluginEvents";
 import { resetBrowserData } from "./storage";
 
 export interface EventSlice {
+  pendingPermission?: import("../../shared/dispatch-permissions.ts").DispatchPermission | null;
+  permissionRevision?: number;
   status: "loading" | "ready" | "offline" | "locked";
   chats: Chat[];
   projects: Project[];
@@ -145,7 +147,11 @@ export function getChatEventSeq(chatId: string): number {
 export function applyServerEvent(event: ServerEvent, set: Setter, get: Getter): void {
   switch (event.type) {
     case "hello":
-      replaceLiveOwner(event.liveOwner);
+    case "permissions.changed":
+      if (event.type === "hello") replaceLiveOwner(event.liveOwner);
+      if (event.pendingPermission !== undefined) {
+        set(s => ({ pendingPermission: event.pendingPermission, permissionRevision: (s.permissionRevision ?? 0) + 1 }));
+      }
       return;
     case "reset":
       clearLiveReviews();

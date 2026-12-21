@@ -339,13 +339,22 @@ test("OpenBudget reads bank and Investor data separately through broker IPC usin
   const { RunSession } = await import("../server/engine/session.ts");
   const { LOCAL_USER: uid, resetUser } = await import("../server/store/db.ts");
   const f = fixture(t);
-  const harness = startTestBroker({ dataDir: f.dir, vault: f.vault });
+  const harness = startTestBroker({ dataDir: f.dir, vault: f.vault,
+    reviewPermissionForTest: async () => assert.fail("The signed Settings choice already covers this read"),
+  });
   Object.assign(harness.broker, { openBudget: f.broker });
   t.after(() => harness.close());
   resetUser(uid);
   registerPlugin(openBudgetPlugin);
+  const { PORT, sameOriginOnly, sessionOnly } = await import("../server/security/gate.ts");
+  const { sessionRoutes } = await import("../server/routes/session.ts");
+  const { pairTestBrowser } = await import("./helpers/signed-request.ts");
   const app = new Hono();
+  app.use("/api/*", sameOriginOnly);
+  app.use("/api/*", sessionOnly);
+  app.route("/api", sessionRoutes);
   mountPluginRoutes(app);
+  const browser = await pairTestBrowser(app, "http://127.0.0.1:" + PORT, harness.broker.mintPairingToken());
   await setExtensionEnabledAsync(uid, "openbudget", true);
   const calls: RpcMessage[] = [];
   const accounts = Array.from({ length: 5 }, (_, index) => ({ id: "fixture_brokerage_" + index, type: "investment" }));
@@ -368,7 +377,7 @@ test("OpenBudget reads bank and Investor data separately through broker IPC usin
     }, investorTools);
   });
   const base = "/api/plugins/openbudget/";
-  const response = await app.request(base + "oauth/start", { method: "POST" });
+  const response = await browser.request(base + "oauth/start", { method: "POST" });
   assert.equal(response.status, 200);
   const auth = new URL((await response.json()).authorizeUrl);
   const callback = new URL(auth.searchParams.get("redirect_uri")!);
@@ -381,13 +390,13 @@ test("OpenBudget reads bank and Investor data separately through broker IPC usin
   do {
     await setImmediate();
     deadline.throwIfAborted();
-    status = await (await app.request(base + "status")).json();
+    status = await (await browser.request(base + "status")).json();
   } while (status.signIn === "waiting");
   assert.ok(status.readVersion);
   assert.deepEqual(status, { connected: true, readVersion: status.readVersion, signIn: "idle", readPolicy: "each", investmentReadPolicy: "each", disclosurePolicy: "ask" });
   for (const key of ["readPolicy", "investmentReadPolicy"]) {
-    const result = await app.request(base + "permissions", {
-      method: "PATCH", body: JSON.stringify({ [key]: "allow", readVersion: status.readVersion }),
+    const result = await browser.request(base + "permissions", {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ [key]: "allow", readVersion: status.readVersion }),
     });
     assert.equal(result.status, 200);
     status = await result.json();
@@ -415,6 +424,15 @@ test("OpenBudget reads bank and Investor data separately through broker IPC usin
     ["search_investment_transactions", { accountId, ...range }],
     ["list_available_investment_categories", {}],
   ]);
-  assert.equal((await app.request(base + "connection", { method: "DELETE" })).status, 200);
+  const permissions = "/api/permissions/dispatch";
+  const snapshot = await (await browser.request(permissions)).json();
+  assert.deepEqual(snapshot.saved.map((row: { category: string }) => row.category), ["Bank records", "Investment records"]);
+  const revoke = await browser.request(permissions, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "revoke", permission: snapshot.saved[1] }) });
+  assert.equal(revoke.status, 200);
+  const revoked = await (await browser.request(base + "status")).json();
+  assert.equal(revoked.investmentReadPolicy, "each");
+  assert.equal(revoked.readPolicy, "allow");
+  assert.equal((await browser.request(base + "connection", { method: "DELETE" })).status, 200);
   assert.equal(f.vault.readBlob(OPENBUDGET_VAULT_KEY), undefined);
 });

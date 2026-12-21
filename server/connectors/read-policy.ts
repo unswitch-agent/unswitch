@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import type { ReadReceipt } from "../../shared/dispatch-permissions.ts";
 import { pluginChatGrant } from "./plugin-consent.ts";
 import type { ChatReadPlugin, RememberOffer } from "../../shared/consent-registry.ts";
 import { translator } from "../../shared/messages.ts";
@@ -51,6 +53,38 @@ export function saveAccountConsent(conn: Connection, consent: NonNullable<ReadRe
     }
   }
   throw new Error("The account or read permission changed.");
+}
+
+/** Match a broker receipt only against a unique, still-enrolled account. Display strings never authorize a read. */
+export function applyReadReceipt(conn: Connection, receipt: Extract<ReadReceipt, { fingerprint: string }>, allow: boolean) {
+  if (conn.app !== receipt.app || conn.state !== "ready" || connectionIsOff(conn)) return false;
+  const matches = conn.accounts?.flatMap(account => {
+    const id = conn.connector === "direct" ? account.id : account.composioId;
+    if (!id || account.status !== "active" || !account.connectedAt ||
+        (receipt.connectedAt !== undefined && receipt.connectedAt !== account.connectedAt) ||
+        createHash("sha256").update(JSON.stringify(id)).digest("hex") !== receipt.fingerprint) return [];
+    return [{ accountId: id, connectedAt: account.connectedAt, ...(receipt.providerScope ? { providerScope: receipt.providerScope } : {}) }];
+  });
+  if (matches?.length !== 1) return false;
+  const grant = matches[0]!;
+  if ((conn.readPolicy ?? "allow") === "allow") {
+    if (allow) return false;
+    // Keep the other active accounts under their existing read access. New
+    // accounts must never inherit a revoked default or a replacement's grant.
+    const retained = (conn.accounts ?? []).flatMap(account => {
+      const accountId = conn.connector === "direct" ? account.id : account.composioId;
+      if (!accountId || accountId === grant.accountId || !account.connectedAt) return [];
+      return [{ accountId, connectedAt: account.connectedAt, ...(scopedProviderAccount(conn.app) ? { providerScope: "me" } : {}) }];
+    });
+    commitConnectionPolicy(conn, { readPolicy: "chat", accountReadGrants: liveAccountReadGrants({ ...conn, readPolicy: "chat" }, retained) });
+  } else if (allow) {
+    saveAccountConsent(conn, { offer: { kind: "account-read-auto", app: conn.app }, grant });
+  } else {
+    const retained = (conn.accountReadGrants ?? []).filter(g => !sameAccountRead(g, grant));
+    if (retained.length === (conn.accountReadGrants ?? []).length) return false;
+    commitConnectionPolicy(conn, { accountReadGrants: retained });
+  }
+  return true;
 }
 
 /** Plan account reads for either opt-in policy. The planner checks for a live chat grant. */

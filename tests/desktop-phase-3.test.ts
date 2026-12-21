@@ -571,7 +571,6 @@ test("Live Desktop broker never retries uncertain native input and stops on scop
     const env = await setupAuthority({
       liveScope: () => live,
       inputHelper: helper,
-      commitGate: false,
       runFallbackCli: async () => assert.fail("Live must not replay input through an unchecked fallback"),
     });
     try {
@@ -970,9 +969,6 @@ test("Phase 3: cross-platform Windows/Linux batch path fails closed on uninspect
     hostPlatform: "linux" as const,
     blockedApps: [] as string[],
     ownPorts: [31415],
-    commitGateEnabled: true,
-    fullControl: true,
-    hasSessionCommitGrant: () => false,
     hasSelfSiblingApp: () => false,
     validateScope: () => undefined,
     getPhysicalInputSeq: () => 0,

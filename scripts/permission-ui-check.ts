@@ -12,6 +12,9 @@ const web = connections + "WebPermissionSettings.tsx";
 const other = connections + "OtherAppSetupDialog.tsx";
 const mcp = "src/features/settings/sections/CustomMcpSection.tsx";
 const editors: Readonly<Record<string, readonly string[]>> = {
+  decide: ["src/lib/disclosureDecision.ts", "src/features/chat/Parts.tsx"],
+  decideDispatch: ["src/features/chat/DispatchPermissions.tsx"],
+  revokeAccountRead: [details],
   setAccess: [details],
   setReadPolicy: [details],
   setAttachmentStorage: [details],
@@ -69,8 +72,81 @@ function invertsParameter(handler: ts.Expression) {
   return visit(handler.body);
 }
 
+const host = "server/broker/host-permissions.ts";
+const recovery = "server/broker/browser-sessions.ts";
+const service = "server/broker/service.ts";
+const enrollment = new Set(["setFolder", "reconnectFolder", "driveAccess", "allowBrowse", "setCapabilities"]);
+const promptOwners: Readonly<Record<string, readonly string[]>> = {
+  confirmOnHostPrompt: [host, recovery],
+  confirmOnHost: [host],
+  hostPromptCommand: [host],
+  runPromptCommand: [host],
+  hostConfirmBridge: [host],
+  setHostConfirmBridge: [host, service],
+  confirmHostPermission: [service],
+  confirmHost: [recovery],
+  requestConfirmation: [host],
+  confirmTransaction: [host, "server/broker/transaction.ts"],
+  confirmDesktop: [host, "server/broker/desktop-authority.ts"],
+  reviewOnce: [service, "server/broker/grants.ts"],
+  reviewAction: [host, service],
+};
+
+function enclosingMethod(node: ts.Node) {
+  for (let p = node.parent; p; p = p.parent) {
+    if (ts.isMethodDeclaration(p) || ts.isFunctionDeclaration(p)) return p.name?.getText();
+  }
+}
+
+// Inspect references, including renamed imports, destructuring and bracket access.
+// A signed decision may validate and commit, never start another review.
+function promptViolation(node: ts.Node, file: string, committing: boolean): boolean {
+  if (ts.isJsxElement(node)) {
+    const tag = node.openingElement.tagName.getText();
+    if ((/(?:Modal|Dialog|Dialog\.Root|dialog)$/.test(tag) || node.openingElement.attributes.properties.some(
+      attr => ts.isJsxAttribute(attr) && attr.name.getText() === "role" && /dialog/.test(attr.initializer?.getText() ?? "")
+    )) && /\b(?:ApprovalCard(?:Body)?|PendingPermission|PermissionReview|RememberPermission|decideDispatch|sendApproval)\b/.test(node.getText())) return true;
+  }
+  if (ts.isStringLiteral(node) || ts.isTemplateLiteralLikeNode(node)) {
+    if (file !== host && file !== "server/broker/storage-setup.ts" &&
+        /\b(?:display (?:dialog|alert)|zenity|kdialog|MessageBox\]?\.?(?:::)?Show|NSAlert)\b/i.test(node.text)) return true;
+  }
+  const member = ts.isPropertyAccessExpression(node) ? node.name.text :
+    ts.isElementAccessExpression(node) && (ts.isStringLiteral(node.argumentExpression) || ts.isNoSubstitutionTemplateLiteral(node.argumentExpression)) ? node.argumentExpression.text :
+    ts.isBindingElement(node) || ts.isImportSpecifier(node) ? (node.propertyName ?? node.name)?.getText().replace(/^['"]|['"]$/g, "") :
+    undefined;
+  const name = member ?? (ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node.parent) ? node.text : undefined);
+  if (!name) return false;
+  if (Object.hasOwn(promptOwners, name) && !promptOwners[name].includes(file)) return true;
+  if (member === "requestConfirmation" && !enrollment.has(enclosingMethod(node) ?? "")) return true;
+  if (member === "confirmHost" && enclosingMethod(node) !== "completeHostRecovery") return true;
+  if (file === host && !(ts.isFunctionDeclaration(node.parent) && node.parent.name === node)) {
+    if (name === "confirmOnHost" && enclosingMethod(node) !== "requestConfirmation") return true;
+    if (name === "confirmOnHostPrompt" && enclosingMethod(node) !== "confirmOnHost") return true;
+    if ((name === "hostPromptCommand" || name === "runPromptCommand") && enclosingMethod(node) !== "confirmOnHostPrompt") return true;
+    if (name === "hostConfirmBridge" && !(ts.isVariableDeclaration(node.parent) && node.parent.name === node) &&
+        !["setHostConfirmBridge", "confirmOnHostPrompt"].includes(enclosingMethod(node) ?? "")) return true;
+  }
+  if (file === recovery && name === "confirmOnHostPrompt" && !ts.isImportSpecifier(node) &&
+      !ts.isImportSpecifier(node.parent) && !ts.isParameterDeclaration(node.parent)) return true;
+  if (committing && /^(?:confirm.*|ask|prompt|require|reviewOnce|reviewAction|requestConfirmation)$/.test(name)) return true;
+  if (name === "showMessageBox" || name === "showMessageBoxSync" || name === "showModal") return true;
+  if (!/^(?:alert|confirm|prompt)$/.test(name)) return false;
+  if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+    return name === "confirm" ? ![service, "server/broker/transaction.ts", "server/broker/rpc/vault-and-connectors.ts"].includes(file)
+      : /^(?:window|globalThis|self)$/.test(node.expression.getText());
+  }
+  if (ts.isBindingElement(node)) {
+    const source = node.parent.parent;
+    return ts.isVariableDeclaration(source) && /^(?:window|globalThis|self)$/.test(source.initializer?.getText() ?? "");
+  }
+  return (ts.isCallExpression(node.parent) && node.parent.expression === node) ||
+    (ts.isVariableDeclaration(node.parent) && node.parent.initializer === node);
+}
+
 export function permissionUiInspector(file: string, sf: ts.SourceFile, violations: InvariantViolation[]) {
-  if (!file.startsWith("src/") && !file.startsWith("plugins/")) return;
+  const client = file.startsWith("src/") || file.startsWith("plugins/");
+  const committing = file === "server/broker/rpc/signed-actions.ts" || file === "server/broker/web-policy-owner.ts";
   // API ownership applies everywhere. Don't prescribe switch direction for unrelated UI preferences.
   const permissionSurface = file.startsWith("plugins/") ||
     /^src\/features\/(connections|settings|skills|folders|notes|schedules|setup|today)\//.test(file) ||
@@ -85,6 +161,11 @@ export function permissionUiInspector(file: string, sf: ts.SourceFile, violation
     report(node, "Reuse the existing permission editor for " + method + " in " + editors[method].join(" or ") + ".");
   }
   return (node: ts.Node) => {
+    if (promptViolation(node, file, committing)) {
+      violations.push({ rule: "no-permission-popup", file, line: sf.getLineAndCharacterOfPosition(node.getStart()).line + 1,
+        message: "Use a single signed inline review. Never reopen consent while committing a decision." });
+    }
+    if (!client) return;
     if (ts.isImportSpecifier(node)) {
       if (node.propertyName?.text === "Switch") switches.add(node.name.text);
       if (node.propertyName?.text === "api") clients.add(node.name.text);
@@ -100,6 +181,15 @@ export function permissionUiInspector(file: string, sf: ts.SourceFile, violation
           const key = item.propertyName ?? item.name;
           if (key && (ts.isIdentifier(key) || ts.isStringLiteral(key))) checkOwner(item, key.text);
         }
+      }
+    }
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.name.text === "decide" && clients.has(node.expression.expression.getText()) &&
+        file === "src/features/chat/Parts.tsx") {
+      const body = node.arguments[1];
+      if (!body || !ts.isObjectLiteralExpression(body) || !body.properties.some(item => ts.isPropertyAssignment(item) &&
+          item.name.getText() === "decision" && ts.isStringLiteral(item.initializer) && item.initializer.text === "dismiss")) {
+        report(node, "Send approvals through sendApproval so text and voice sign the same permission scope.");
       }
     }
     if (!permissionSurface || !(ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) || !switches.has(node.tagName.getText())) return;

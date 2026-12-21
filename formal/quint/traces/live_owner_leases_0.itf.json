@@ -150,16 +150,7 @@
         ]
       },
       "claimCounts": {
-        "#map": [
-          [
-            {
-              "#bigint": "1"
-            },
-            {
-              "#bigint": "0"
-            }
-          ]
-        ]
+        "#map": []
       },
       "destroyedChannels": {
         "#set": []
@@ -173,37 +164,17 @@
         "chat": "c2",
         "consent": true,
         "id": {
-          "#bigint": "1"
+          "#bigint": "0"
         },
         "op": "requestLease",
         "owner": "o1",
         "reqShare": true
       },
       "leases": {
-        "#map": [
-          [
-            {
-              "#bigint": "1"
-            },
-            {
-              "aborted": false,
-              "allowCommits": true,
-              "allowDelegation": false,
-              "browserId": "b2",
-              "channelId": "ch2",
-              "chatId": "c2",
-              "claimed": false,
-              "expiresAt": {
-                "#bigint": "14"
-              },
-              "ownerId": "o1",
-              "shareResults": false
-            }
-          ]
-        ]
+        "#map": []
       },
       "nextId": {
-        "#bigint": "2"
+        "#bigint": "1"
       },
       "now": {
         "#bigint": "4"
@@ -220,16 +191,7 @@
         ]
       },
       "claimCounts": {
-        "#map": [
-          [
-            {
-              "#bigint": "1"
-            },
-            {
-              "#bigint": "0"
-            }
-          ]
-        ]
+        "#map": []
       },
       "destroyedChannels": {
         "#set": []
@@ -250,30 +212,10 @@
         "reqShare": true
       },
       "leases": {
-        "#map": [
-          [
-            {
-              "#bigint": "1"
-            },
-            {
-              "aborted": false,
-              "allowCommits": true,
-              "allowDelegation": false,
-              "browserId": "b2",
-              "channelId": "ch2",
-              "chatId": "c2",
-              "claimed": false,
-              "expiresAt": {
-                "#bigint": "14"
-              },
-              "ownerId": "o1",
-              "shareResults": false
-            }
-          ]
-        ]
+        "#map": []
       },
       "nextId": {
-        "#bigint": "2"
+        "#bigint": "1"
       },
       "now": {
         "#bigint": "4"
@@ -289,16 +231,7 @@
         ]
       },
       "claimCounts": {
-        "#map": [
-          [
-            {
-              "#bigint": "1"
-            },
-            {
-              "#bigint": "0"
-            }
-          ]
-        ]
+        "#map": []
       },
       "destroyedChannels": {
         "#set": []
@@ -319,30 +252,10 @@
         "reqShare": false
       },
       "leases": {
-        "#map": [
-          [
-            {
-              "#bigint": "1"
-            },
-            {
-              "aborted": false,
-              "allowCommits": true,
-              "allowDelegation": false,
-              "browserId": "b2",
-              "channelId": "ch2",
-              "chatId": "c2",
-              "claimed": false,
-              "expiresAt": {
-                "#bigint": "14"
-              },
-              "ownerId": "o1",
-              "shareResults": false
-            }
-          ]
-        ]
+        "#map": []
       },
       "nextId": {
-        "#bigint": "2"
+        "#bigint": "1"
       },
       "now": {
         "#bigint": "4"
@@ -358,16 +271,7 @@
         ]
       },
       "claimCounts": {
-        "#map": [
-          [
-            {
-              "#bigint": "1"
-            },
-            {
-              "#bigint": "0"
-            }
-          ]
-        ]
+        "#map": []
       },
       "destroyedChannels": {
         "#set": []
@@ -376,45 +280,25 @@
       "lastAction": {
         "allowCommits": false,
         "allowDelegation": false,
-        "browser": "b2",
-        "channel": "ch1",
-        "chat": "c1",
+        "browser": "",
+        "channel": "",
+        "chat": "",
         "consent": false,
         "id": {
-          "#bigint": "1"
+          "#bigint": "0"
         },
-        "op": "heartbeat",
-        "owner": "o2",
+        "op": "tickAndPrune",
+        "owner": "",
         "reqShare": false
       },
       "leases": {
-        "#map": [
-          [
-            {
-              "#bigint": "1"
-            },
-            {
-              "aborted": false,
-              "allowCommits": true,
-              "allowDelegation": false,
-              "browserId": "b2",
-              "channelId": "ch2",
-              "chatId": "c2",
-              "claimed": false,
-              "expiresAt": {
-                "#bigint": "14"
-              },
-              "ownerId": "o1",
-              "shareResults": false
-            }
-          ]
-        ]
+        "#map": []
       },
       "nextId": {
-        "#bigint": "2"
+        "#bigint": "1"
       },
       "now": {
-        "#bigint": "4"
+        "#bigint": "8"
       }
     },
     {
@@ -427,16 +311,7 @@
         ]
       },
       "claimCounts": {
-        "#map": [
-          [
-            {
-              "#bigint": "1"
-            },
-            {
-              "#bigint": "0"
-            }
-          ]
-        ]
+        "#map": []
       },
       "destroyedChannels": {
         "#set": []
@@ -446,44 +321,24 @@
         "allowCommits": false,
         "allowDelegation": false,
         "browser": "",
-        "channel": "ch1",
-        "chat": "c1",
+        "channel": "",
+        "chat": "",
         "consent": false,
         "id": {
-          "#bigint": "1"
+          "#bigint": "0"
         },
-        "op": "claimLease",
+        "op": "tickAndPrune",
         "owner": "",
         "reqShare": false
       },
       "leases": {
-        "#map": [
-          [
-            {
-              "#bigint": "1"
-            },
-            {
-              "aborted": false,
-              "allowCommits": true,
-              "allowDelegation": false,
-              "browserId": "b2",
-              "channelId": "ch2",
-              "chatId": "c2",
-              "claimed": false,
-              "expiresAt": {
-                "#bigint": "14"
-              },
-              "ownerId": "o1",
-              "shareResults": false
-            }
-          ]
-        ]
+        "#map": []
       },
       "nextId": {
-        "#bigint": "2"
+        "#bigint": "1"
       },
       "now": {
-        "#bigint": "4"
+        "#bigint": "12"
       }
     },
     {
@@ -513,26 +368,46 @@
       "invalidHeartbeatExtended": false,
       "lastAction": {
         "allowCommits": false,
-        "allowDelegation": false,
-        "browser": "",
-        "channel": "",
-        "chat": "",
-        "consent": false,
+        "allowDelegation": true,
+        "browser": "b1",
+        "channel": "ch1",
+        "chat": "c1",
+        "consent": true,
         "id": {
-          "#bigint": "0"
+          "#bigint": "1"
         },
-        "op": "tickAndPrune",
-        "owner": "",
+        "op": "requestLease",
+        "owner": "o2",
         "reqShare": false
       },
       "leases": {
-        "#map": []
+        "#map": [
+          [
+            {
+              "#bigint": "1"
+            },
+            {
+              "aborted": false,
+              "allowCommits": false,
+              "allowDelegation": true,
+              "browserId": "b1",
+              "channelId": "ch1",
+              "chatId": "c1",
+              "claimed": false,
+              "expiresAt": {
+                "#bigint": "22"
+              },
+              "ownerId": "o2",
+              "shareResults": false
+            }
+          ]
+        ]
       },
       "nextId": {
         "#bigint": "2"
       },
       "now": {
-        "#bigint": "8"
+        "#bigint": "12"
       }
     },
     {
@@ -573,13 +448,33 @@
         "reqShare": false
       },
       "leases": {
-        "#map": []
+        "#map": [
+          [
+            {
+              "#bigint": "1"
+            },
+            {
+              "aborted": false,
+              "allowCommits": false,
+              "allowDelegation": true,
+              "browserId": "b1",
+              "channelId": "ch1",
+              "chatId": "c1",
+              "claimed": false,
+              "expiresAt": {
+                "#bigint": "22"
+              },
+              "ownerId": "o2",
+              "shareResults": false
+            }
+          ]
+        ]
       },
       "nextId": {
         "#bigint": "2"
       },
       "now": {
-        "#bigint": "8"
+        "#bigint": "12"
       }
     },
     {
@@ -626,7 +521,7 @@
         "#bigint": "2"
       },
       "now": {
-        "#bigint": "8"
+        "#bigint": "12"
       }
     },
     {
@@ -675,7 +570,7 @@
         "#bigint": "2"
       },
       "now": {
-        "#bigint": "8"
+        "#bigint": "12"
       }
     },
     {
@@ -724,7 +619,7 @@
         "#bigint": "2"
       },
       "now": {
-        "#bigint": "8"
+        "#bigint": "12"
       }
     },
     {
@@ -773,7 +668,7 @@
         "#bigint": "2"
       },
       "now": {
-        "#bigint": "8"
+        "#bigint": "12"
       }
     },
     {
@@ -822,7 +717,7 @@
         "#bigint": "2"
       },
       "now": {
-        "#bigint": "8"
+        "#bigint": "12"
       }
     },
     {
@@ -871,7 +766,7 @@
         "#bigint": "2"
       },
       "now": {
-        "#bigint": "8"
+        "#bigint": "12"
       }
     },
     {
@@ -920,7 +815,7 @@
         "#bigint": "2"
       },
       "now": {
-        "#bigint": "8"
+        "#bigint": "12"
       }
     },
     {
@@ -970,7 +865,7 @@
         "#bigint": "2"
       },
       "now": {
-        "#bigint": "8"
+        "#bigint": "12"
       }
     },
     {
@@ -1020,7 +915,7 @@
         "#bigint": "2"
       },
       "now": {
-        "#bigint": "12"
+        "#bigint": "16"
       }
     },
     {
@@ -1070,7 +965,7 @@
         "#bigint": "2"
       },
       "now": {
-        "#bigint": "12"
+        "#bigint": "16"
       }
     },
     {
@@ -1120,7 +1015,7 @@
         "#bigint": "2"
       },
       "now": {
-        "#bigint": "12"
+        "#bigint": "16"
       }
     },
     {
@@ -1170,7 +1065,7 @@
         "#bigint": "2"
       },
       "now": {
-        "#bigint": "12"
+        "#bigint": "16"
       }
     },
     {
@@ -1236,7 +1131,7 @@
               "chatId": "c1",
               "claimed": false,
               "expiresAt": {
-                "#bigint": "22"
+                "#bigint": "26"
               },
               "ownerId": "o2",
               "shareResults": true
@@ -1248,7 +1143,7 @@
         "#bigint": "3"
       },
       "now": {
-        "#bigint": "12"
+        "#bigint": "16"
       }
     },
     {
@@ -1314,7 +1209,7 @@
               "chatId": "c1",
               "claimed": false,
               "expiresAt": {
-                "#bigint": "22"
+                "#bigint": "26"
               },
               "ownerId": "o2",
               "shareResults": true
@@ -1326,7 +1221,7 @@
         "#bigint": "3"
       },
       "now": {
-        "#bigint": "12"
+        "#bigint": "16"
       }
     },
     {
@@ -1392,7 +1287,7 @@
               "chatId": "c1",
               "claimed": false,
               "expiresAt": {
-                "#bigint": "22"
+                "#bigint": "26"
               },
               "ownerId": "o2",
               "shareResults": true
@@ -1404,7 +1299,7 @@
         "#bigint": "3"
       },
       "now": {
-        "#bigint": "12"
+        "#bigint": "16"
       }
     },
     {
@@ -1470,7 +1365,7 @@
               "chatId": "c1",
               "claimed": false,
               "expiresAt": {
-                "#bigint": "22"
+                "#bigint": "26"
               },
               "ownerId": "o2",
               "shareResults": true
@@ -1482,7 +1377,7 @@
         "#bigint": "3"
       },
       "now": {
-        "#bigint": "12"
+        "#bigint": "16"
       }
     }
   ]

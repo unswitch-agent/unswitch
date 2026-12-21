@@ -109,30 +109,29 @@ import {
 } from "../connectors/health-consent.ts";
 
 export const connectionRoutes = new Hono();
-connectionRoutes.get("/connections/model-context", c => c.json(modelDisclosureRules(user(uid))));
+connectionRoutes.use("/connections/model-context", async (c, next) => {
+  const provider = c.req.query("provider");
+  if (provider !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/.test(provider)) return c.json({ error: "Invalid provider." }, 400);
+  await next();
+});
+connectionRoutes.get("/connections/model-context", c => c.json(modelDisclosureRules(user(uid), c.req.query("provider"))));
 connectionRoutes.put("/connections/model-context", async c => {
   const body = await parseJsonObject(c);
   if (!body) return c.json({ error: "Expected a JSON object body." }, 400);
   if (body.sensitive !== undefined || body.category === "sensitive") {
     const raw = body.category === "sensitive" ? body.policy : body.sensitive;
-    if (raw !== "ask" && raw !== "trust") {
-      return c.json({ error: "Choose ask or trust for sensitive data checks." }, 400);
-    }
-    return c.json(setModelDisclosureSensitive(uid, raw));
+    if (raw !== "ask" && raw !== "trust") return c.json({ error: "Choose ask or trust for sensitive data checks." }, 400);
+    return c.json(setModelDisclosureSensitive(uid, raw, c.req.query("provider")));
   }
   const policy = body.policy;
-  if (policy !== "allow" && policy !== "ask") {
-    return c.json({ error: "Choose allow or ask for chat model permissions." }, 400);
-  }
-  if (body.category === undefined && policy === "ask") {
-    return c.json(clearModelDisclosureRules(uid));
-  }
+  if (policy !== "allow" && policy !== "ask") return c.json({ error: "Choose allow or ask for chat model permissions." }, 400);
+  if (body.category === undefined && policy === "ask") return c.json(clearModelDisclosureRules(uid, c.req.query("provider")));
   if (!isModelDisclosureCategory(body.category)) {
     return c.json({ error: "Choose memory, tools, files, or sensitive for chat model permissions." }, 400);
   }
-  return c.json(setModelDisclosureRule(uid, body.category, policy));
+  return c.json(setModelDisclosureRule(uid, body.category, policy, c.req.query("provider")));
 });
-connectionRoutes.delete("/connections/model-context", c => c.json(clearModelDisclosureRules(uid)));
+connectionRoutes.delete("/connections/model-context", c => c.json(clearModelDisclosureRules(uid, c.req.query("provider"))));
 connectionRoutes.route("/connections/built-in", builtInPermissionRoutes);
 connectionRoutes.route("/connections/composio", composioPolicyRoutes);
 const HEALTH_PROVIDER_LABEL: Record<HealthProvider, string> = {
@@ -192,6 +191,7 @@ connectionRoutes.patch("/connections/health/:provider/policy", async c => {
   if (patch.scheduledReadPolicy === "allow" && !canScheduleConnector(user(LOCAL_USER), provider)) {
     return c.json({ error: `Allow ${label} in scheduled tasks first.` }, 409);
   }
+  if (patch.readPolicy !== undefined) await commitSignedBrokerAction(c);
   const next = setHealthReadPolicies(LOCAL_USER, provider, patch);
   return c.json({ ...next, connected });
 });
@@ -208,13 +208,15 @@ connectionRoutes.delete("/connections/health/:provider/policy", async c => {
       : scope === "scheduled"
         ? { scheduledReadPolicy: healthReadPolicy(LOCAL_USER, provider) === "allow" ? "chat" : "inherit" }
         : { readPolicy: "chat", scheduledReadPolicy: "inherit" };
+  if (patch.readPolicy !== undefined) await commitSignedBrokerAction(c);
   const next = setHealthReadPolicies(LOCAL_USER, provider, patch);
   const connected = await isHealthProviderConnected(provider);
   return c.json({ ...next, connected });
 });
-connectionRoutes.delete("/connections/health/:provider/permissions/:chatId", c => {
+connectionRoutes.delete("/connections/health/:provider/permissions/:chatId", async c => {
   const { provider, chatId } = c.req.param();
   if (provider !== "garmin" && provider !== "oura") return c.json({ error: "Unknown health provider." }, 404);
+  await commitSignedBrokerAction(c);
   revokeHealthAccess(LOCAL_USER, provider, chatId);
   return c.json({ ok: true });
 });
@@ -239,6 +241,7 @@ connectionRoutes.delete("/connections/chat-reads", async c => {
   if (body.kind === "connector") {
     const grantKey = typeof body.grantKey === "string" ? body.grantKey : "";
     if (!grantKey) return c.json({ error: "Missing grantKey." }, 400);
+    await commitSignedBrokerAction(c);
     return c.json({ ok: revokeChatReadGrant(LOCAL_USER, chatId, grantKey) });
   }
   if (body.kind === "other-app") {
@@ -507,6 +510,7 @@ connectionRoutes.patch("/connections/:app", async (c) => {
       g.connectedAt !== scope.connectedAt || g.providerScope !== mailbox);
     const key = JSON.stringify(["account-read", scope.accountId, scope.connectedAt, mailbox]);
     if (retained.length < (conn.accountReadGrants?.length ?? 0)) {
+      await commitSignedBrokerAction(c);
       commitPolicyWithRevokeTracking(conn, { accountReadGrants: retained }, key);
     } else if (!retryPendingRevocation(conn, key)) {
       return c.json({ error: "The account or its permissions changed. Refresh Connections." }, 409);
@@ -607,6 +611,14 @@ connectionRoutes.patch("/connections/:app", async (c) => {
     return c.json({ error: "Connect this app first." }, 409);
   }
 
+  if (body.readPolicy === "allow" && raw.readAccounts !== undefined) {
+    const active = conn.accounts?.filter(a => a.status === "active" && a.composioId).map(a => a.composioId) ?? [];
+    if (!Array.isArray(raw.readAccounts) || raw.readAccounts.length !== active.length ||
+        !active.every(id => Array.isArray(raw.readAccounts) && raw.readAccounts.includes(id))) {
+      return c.json({ error: "The accounts changed. Refresh Connections." }, 409);
+    }
+  }
+  if (body.readPolicy !== undefined) await commitSignedBrokerAction(c);
   const prevAccess = conn.access;
   const commitPatch = () => commitPolicyWithRevokeTracking(conn, patch, standingRevokeKey);
   if (conn.app === "icloud-drive" && conn.state === "ready" && patch.access) {

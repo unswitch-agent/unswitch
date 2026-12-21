@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from "react";
 import {
   normalizeModelDisclosure,
+  providerDisclosure,
   MODEL_DISCLOSURE_CATEGORIES,
   MODEL_DISCLOSURE_POLICIES,
   type DisclosurePolicy,
@@ -16,7 +17,7 @@ import { useFocusReload } from "@/lib/useFocusReload";
 import { DisclosurePolicyControl } from "./DisclosurePolicyControl";
 
 /** Open the same controls here so the pending chat or voice session stays on screen. */
-export function ModelPermissionShortcut() {
+export function ModelPermissionShortcut({ provider }: { provider?: string }) {
   const t = useT();
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -25,18 +26,40 @@ export function ModelPermissionShortcut() {
       <button type="button" aria-expanded={open} aria-controls={id}
         className="min-h-10 text-left text-sm font-medium text-accent underline underline-offset-2"
         onClick={() => setOpen(!open)}>{t("disclosure.manageModelPermissions")}</button>
-      <div id={id}>{open && <ModelContextPermissions />}</div>
+      <div id={id}>{open && <ModelContextPermissions destination={provider} />}</div>
     </div>
   );
 }
 
-export function ModelContextPermissions() {
+export function ModelContextPermissions({ destination }: { destination?: string }) {
   const t = useT();
-  const modelDisclosure = useApp((s) => s.settings.modelDisclosure);
+  const settings = useApp(s => s.settings);
+  const [selected, setSelected] = useState<string>();
+  const fallback = settings.defaultModel?.provider ?? settings.modelDisclosureProvider;
+  const providers = Array.from(new Set([fallback, settings.modelDisclosureProvider, ...Object.keys(settings.otherModelPermissions ?? {})]
+    .filter((id): id is string => !!id && id !== "__unselected__")));
+  const provider = destination ?? (selected && providers.includes(selected) ? selected : fallback ?? providers[0]);
+  return (
+    <div>
+      {!destination && providers.length > 1 && (
+        <select aria-label={t("disclosure.modelPermissions")} className="mb-2 max-w-full rounded-lg border border-line bg-surface px-2 py-2 text-sm"
+          value={provider} onChange={event => setSelected(event.target.value)}>
+          {providers.map(id => <option key={id} value={id}>{id}</option>)}
+        </select>
+      )}
+      <ProviderPermissions key={provider} provider={provider} />
+    </div>
+  );
+}
+
+function ProviderPermissions({ provider }: { provider?: string }) {
+  const t = useT();
+  const modelDisclosure = useApp(s => providerDisclosure(s.settings, provider));
   const [rules, setRules] = useState<ModelContextPermission>(() => normalizeModelDisclosure(modelDisclosure));
   const revision = useRef(0);
   const [busy, setBusy] = useState<string | null>(null);
-  const path = "/connections/model-context";
+  const scoped = provider && provider !== "__unselected__";
+  const path = "/connections/model-context" + (scoped ? "?provider=" + encodeURIComponent(provider) : "");
 
   useFocusReload((isActive) => {
     const request = ++revision.current;
@@ -44,7 +67,7 @@ export function ModelContextPermissions() {
       .then((result) => {
         if (isActive() && request === revision.current && result) setRules(result);
       });
-  }, [modelDisclosure, t]);
+  }, [modelDisclosure, provider, t]);
 
   async function change(category: ModelDisclosureCategory | "sensitive" | "reset", policy?: ModelDisclosurePolicy | DisclosurePolicy) {
     ++revision.current;
@@ -67,7 +90,7 @@ export function ModelContextPermissions() {
 
   return (
     <section>
-      <SectionTitle hint={t("disclosure.modelPolicyHint")}>{t("disclosure.modelPermissions")}</SectionTitle>
+      <SectionTitle hint={t("disclosure.modelPolicyHint")}>{t("disclosure.modelPermissions")}{scoped && <> · <bdi className="[overflow-wrap:anywhere]">{provider}</bdi></>}</SectionTitle>
       <Card className="divide-y divide-line">
         {MODEL_DISCLOSURE_CATEGORIES.map((category) => (
           <SettingRow

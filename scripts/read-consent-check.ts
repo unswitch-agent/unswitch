@@ -10,10 +10,11 @@ import type { SecurityRuleViolation } from "./security-ast-rules.ts";
 // Classify every new plugin, including plugins that do not read accounts.
 // A tool cannot opt out of a registered reader's gate by setting readsPrivateData to false.
 type PrivateReader = "chat-policy" | "split-policy";
-type Family = PrivateReader | "health" | "desktop" | "browser" | "generation" | "channel";
+type Family = PrivateReader | "health" | "desktop" | "browser" | "generation" | "channel" | "commerce";
 const pluginFamilies = {
   telegram: "chat-policy", openbudget: "split-policy",
   "slack-channel": "channel",
+  shop: "commerce",
   garmin: "health", oura: "health",
   fastforward: "desktop", browser: "browser",
   music: "generation", podcast: "generation", standup: "generation", visuals: "generation",
@@ -69,6 +70,7 @@ const oneTimeOwners: Readonly<Record<string, readonly OneTimeOnlyReason[]>> = {
   "server/tools/web.ts": ["custom-http-request"],
   "plugins/telegram/chat.ts": ["ungrantable-action"],
   "plugins/slack-channel/chat.ts": ["ungrantable-action"],
+  "plugins/shop/server.ts": ["ungrantable-action"],
   "plugins/browser/upload.ts": ["browser-upload"],
   "plugins/browser/review.ts": ["browser-committing-action", "browser-key"],
   "plugins/browser/tools.ts": ["browser-origin-navigation", "browser-takeover"],
@@ -529,6 +531,24 @@ export function createReadConsentAudit(violations: SecurityRuleViolation[]) {
         // Dedicated DM channel reply tool sends only to the enrolled owner DM with noAlways review.
         if (file === "plugins/slack-channel/chat.ts" && tool === "slack_channel_owner_reply" && isPublic && (review || field(obj, "outboundDisclosure"))) return;
         fail("Channel plugins may only expose a reviewed owner reply tool or register a private read policy.");
+      } else if (family === "commerce") {
+        if (!isPublic || field(obj, "readsUntrustedExternal")?.kind !== ts.SyntaxKind.TrueKeyword) {
+          return fail("Commerce plugins must explicitly declare readsPrivateData: false and readsUntrustedExternal: true.");
+        }
+        const app = field(obj, "app");
+        if (!app || literal(ts.isIdentifier(app) ? declaration(sf, app.text) : app) !== id) {
+          fail("Bind commerce ToolSpec.app to its own plugin id.");
+        }
+        if (!Object.hasOwn(DISCLOSURE_TRUST_OWNERS.plugin.revokeEndpoints, id)) {
+          fail("Register a disclosure revocation route for this commerce plugin.");
+        }
+        if (field(obj, "live")?.kind !== ts.SyntaxKind.TrueKeyword || !present(field(obj, "outboundDisclosure")) ||
+            !present(field(obj, "targetIdentity")) || !present(field(obj, "dispatchPolicyKey"))) {
+          fail("Commerce tools must be live and declare outboundDisclosure, targetIdentity, and dispatchPolicyKey.");
+        }
+        if (tool && /^shop_(?:create|update)_/.test(tool) && !present(review)) {
+          fail("Commerce write tools must declare an explicit review.");
+        }
       } else {
         if (!isPublic) fail("Generation plugins must explicitly declare readsPrivateData: false or register a private read policy.");
         // A generator can send a private script without reading an account.
@@ -682,6 +702,28 @@ export function createReadConsentAudit(violations: SecurityRuleViolation[]) {
         }
         if (!uses("setPluginReadPolicy") || (family === "chat-policy" && !uses("revokePluginReads"))) {
           report(server, "Use the shared plugin read policy writer and revoke saved chat grants when disconnecting.");
+        }
+      }
+    }
+    // Both approval UIs must reach the signed gate. A runtime-only policy will
+    // otherwise appear saved while the broker asks again on every operation.
+    const dispatch = "server/broker/transaction.ts";
+    const signed = "server/broker/rpc/signed-actions.ts";
+    const serializer = "src/lib/disclosureDecision.ts";
+    const broker = files.get(dispatch);
+    if (broker) {
+      for (const [label, branch] of [["direct", "direct"], ["composio", "composio.callTool"], ["health", "http.oura"]]) {
+        const paths = contains(broker, n => (branch === "direct" ? ts.isMethodDeclaration(n) && n.name.getText() === branch :
+          ts.isCaseClause(n) && literal(n.expression) === branch) && method(n, label) && method(n, "accountRead"));
+        if (!paths) report(dispatch, "Use the shared accountRead scope for " + label + " dispatch.");
+      }
+      for (const entry of ["readDecision", "readSettings", "budgetDecision"]) {
+        if (!method(files.get(signed), entry)) report(signed, "Missing signed permission handoff through " + entry + ".");
+      }
+      for (const entry of ["readAccess", "openBudgetRead"]) {
+        if (!contains(files.get(serializer), n => ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+            ts.isPropertyAccessExpression(n.left) && n.left.name.text === entry)) {
+          report(serializer, "Sign the reviewed " + entry + " when sending an approval.");
         }
       }
     }

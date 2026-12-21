@@ -291,7 +291,7 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
             compact
             label={t("connections.readPolicy.title")}
             value={conn.readPolicy ?? "allow"}
-            onChange={(value) => void save(() => api.setReadPolicy(conn.app, value))}
+            onChange={(value) => void save(() => api.setReadPolicy(conn.app, value, conn.accounts))}
             disabled={!linked || busy}
           />
           {conn.accountReadGrants?.map(grant => {

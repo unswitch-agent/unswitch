@@ -254,7 +254,17 @@ export interface ApprovalPreview {
   data: string;
 }
 
+/** Opaque reference to the exact account on a read card. No credentials or provider handles. */
+export type ReadAccess = {
+  app: AppId;
+  fingerprint: string;
+  connectedAt: number;
+  providerScope?: string;
+  duration: "once" | "chat";
+} | { app: "garmin" | "oura"; duration: "chat" };
+
 export interface ApprovalPart {
+  readAccess?: ReadAccess;
   /** Optional controls for the current Hosted Browser VM, independent of saved site permissions. */
   browserSession?: import("../browser-navigation.ts").BrowserSessionOffer;
   /** Requested by click. The broker applies this only on dispatch to the reviewed scope. */
@@ -302,6 +312,8 @@ export interface ApprovalPart {
   canAlways?: boolean;
   /** Canonical justification when `canAlways` is false (registered in `ONE_TIME_ONLY_REASONS`). */
   oneTimeReason?: OneTimeOnlyReason;
+  /** Provider whose controls belong on this card, including a chat pinned away from the default. */
+  modelDisclosureProvider?: string;
   /** Categories covered if the user chooses "Don't ask again" on a model-provider card. */
   modelDisclosureCategories?: ModelDisclosureCategory[];
   /** This card offers changing only the chosen chat model's optional sensitive-data check. */
@@ -456,12 +468,16 @@ export interface ChatMessage {
 }
 
 export interface SendMessageBody {
+  /** The paired browser signs the destination displayed for this send. */
+  destination?: ModelRef;
   text: string;
   attachments?: Attachment[];
   viaVoice?: boolean;
 }
 
 export interface DecisionBody {
+  readAccess?: ReadAccess;
+  openBudgetRead?: { operation: string; arguments: Record<string, unknown>; policyKey: string };
   browserSession?: import("../browser-navigation.ts").BrowserSessionChoice;
   browserChatTyping?: true;
   /** Click-only opt-in to auto-approve subsequent Computer Use prompts for the reviewed app in this session. */

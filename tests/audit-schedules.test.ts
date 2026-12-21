@@ -336,13 +336,16 @@ test("history excerpts and schedule lists preserve the exact source evidence thr
 
       state.settings.modelDisclosure!.sensitive = "trust";
       assert.equal(await run.reviewModelDisclosure({ prompt: token }), null);
+      assert.equal(run.current.parts!.filter(part => part.type === "approval").length, 1);
       delete state.disclosureEvidence!.recipient;
       delete state.messages.recipient;
     }
   }
 });
 
-test("cloud recording offers Always trust after an incomplete history read under Ask first and runs cleanly when trusted", async t => {
+for (const opaque of [false, true]) test(opaque
+  ? "opaque cloud recording needs one-time review after an incomplete history read even when trusted"
+  : "cloud recording offers Always trust for inspectable text after an incomplete history read", async t => {
   const { TOOLS } = await import("../server/tools/index.ts");
   const { podcastPlugin } = await import("../plugins/podcast/server.ts");
   const { pluginContextFor } = await import("../server/core/plugins.ts");
@@ -360,7 +363,12 @@ test("cloud recording offers Always trust after an incomplete history read under
   t.after(() => broker.close());
   await broker.vault.writeSecret("elevenlabs", "fixture-key");
   let sends = 0;
-  const podcast = { ...podcastPlugin.tools!(pluginContextFor(LOCAL_USER, "podcast"))[0], pluginId: "podcast",
+  const original = podcastPlugin.tools!(pluginContextFor(LOCAL_USER, "podcast"))[0]!;
+  const podcast: ToolSpec = { ...original, pluginId: "podcast",
+    outboundDisclosure(args, ctx) {
+      const effect = original.outboundDisclosure!(args, ctx);
+      return opaque && effect ? { ...effect, opaque: true } : effect;
+    },
     run: () => { sends++; return { text: "recorded", summary: "recorded" }; } };
   const run = new RunSession(LOCAL_USER, chat(), model, [...TOOLS, podcast]);
   t.after(() => run.stop());
@@ -369,8 +377,8 @@ test("cloud recording offers Always trust after an incomplete history read under
   const deniedEpisode = run.callTool("record-ask", "create_podcast", args);
   await setImmediate();
   const card = run.current.parts!.find((p): p is ApprovalPart => p.type === "approval")!;
-  assert.equal(card.canAlways, true);
-  assert.deepEqual(card.disclosureTrustTarget, { kind: "plugin", pluginId: "podcast", label: "ElevenLabs" });
+  assert.equal(card.canAlways, !opaque);
+  assert.deepEqual(card.disclosureTrustTarget, opaque ? undefined : { kind: "plugin", pluginId: "podcast", label: "ElevenLabs" });
   assert.equal(sends, 0);
   run.decide({ partId: card.id, decision: "deny", via: "click" });
   assert.equal((await deniedEpisode).isError, true);
@@ -378,8 +386,18 @@ test("cloud recording offers Always trust after an incomplete history read under
 
   const { setPodcastDisclosurePolicy } = await import("../plugins/podcast/settings.ts");
   await setPodcastDisclosurePolicy(pluginContextFor(LOCAL_USER, "podcast"), "trust");
-  assert.equal((await run.callTool("record-trust", "create_podcast", args)).isError, false);
-  assert.equal(sends, 1);
+  const pending = run.callTool("record-trust", "create_podcast", args);
+  if (!opaque) {
+    assert.equal((await pending).isError, false);
+    assert.equal(sends, 1);
+    return;
+  }
+  await setImmediate();
+  const fresh = run.current.parts!.findLast((p): p is ApprovalPart => p.type === "approval")!;
+  assert.equal(fresh.canAlways, false);
+  run.decide({ partId: fresh.id, decision: "deny", via: "click" });
+  assert.equal((await pending).isError, true);
+  assert.equal(sends, 0);
 });
 
 test("moving a live chat stops the original run, expires its open schedule card and releases the chat", { timeout: 6000 }, async () => {

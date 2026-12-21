@@ -1,3 +1,4 @@
+import { withScheduledDispatch } from "../server/broker/client.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { setImmediate } from "node:timers/promises";
@@ -259,7 +260,83 @@ describe("Shared ElevenLabs key lifecycle, Standup Comedy, and Music Generator p
 
   it("covers every registered plugin offering saved outbound disclosure consent", () => {
     const owners = Object.values(SERVER_PLUGINS).filter(plugin => plugin.disclosure).map(plugin => plugin.manifest.id);
-    assert.deepEqual(owners.sort(), scheduledAudio.map(test => test.id).sort(), "Add scheduled grant, reuse, revocation and replacement tests for this plugin");
+    assert.deepEqual(owners.sort(), [...scheduledAudio.map(test => test.id), "shop"].sort(), "Add scheduled grant, reuse, revocation and replacement tests for this plugin");
+  });
+
+  it("Run now saves Shop disclosure trust for future scheduled reads, reuses it, and revokes cleanly", { timeout: 10_000 }, async t => {
+    registerBuiltInPlugins();
+    const state = resetUser(LOCAL_USER);
+    let sends = 0;
+    const harness = startTestBroker({
+      providerFetch: async (_input, init) => {
+        const body = typeof init?.body === "string" ? JSON.parse(init.body) as { id?: number; method: string } : { method: "" };
+        if (body.method === "server/discover") {
+          return Response.json({ jsonrpc: "2.0", id: body.id ?? 1, result: { supportedVersions: ["2026-07-28"], capabilities: { tools: {} } } });
+        }
+        if (body.method === "tools/list") {
+          return Response.json({
+            jsonrpc: "2.0",
+            id: body.id ?? 2,
+            result: { tools: [{ name: "search_catalog", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } }] },
+          });
+        }
+        sends++;
+        return Response.json({
+          jsonrpc: "2.0",
+          id: body.id ?? 3,
+          result: { content: [{ type: "text", text: JSON.stringify({ products: [{ id: "gid://shopify/p/1", title: "Fixture Kettle" }] }) }] },
+        });
+      },
+    });
+    t.after(async () => {
+      harness.close();
+      resetUser(LOCAL_USER);
+    });
+    await setExtensionEnabledAsync(LOCAL_USER, "shop", true);
+    const tool = "shop_search_catalog";
+    const args = { catalog: { query: "kettle" } };
+    const offer = { kind: "disclosure-trust", target: { kind: "plugin", pluginId: "shop", label: "Shop" } };
+    const session = async (id: string, unattended: boolean) => {
+      const chat = makeChat(id, { scheduledTaskId: "daily-shop" });
+      chat.privateSources = ["notes"];
+      state.chats.push(chat);
+      (state.disclosureEvidence ??= {})[chat.id] = { overflow: true, incomplete: true, tokens: [], results: [] };
+      const run = new RunSession(LOCAL_USER, chat, MODEL, await toolsFor(LOCAL_USER, chat, { unattended }), { unattended });
+      t.after(() => run.stop());
+      return run;
+    };
+    const disabled = await session("shop-off", true);
+    assert.equal(disabled.specs.has(tool), false);
+    setScheduledAccess(state, "shop", true);
+    const stoppedBefore = await session("shop-before", true);
+    assert.equal((await stoppedBefore.callTool("s0", tool, args, t.signal)).isError, true);
+    assert.equal(stoppedBefore.stoppedFor?.app, "shop");
+    assert.deepEqual(stoppedBefore.stoppedFor?.remember, offer);
+    assert.equal(sends, 0);
+
+    const manual = await session("shop-manual", false);
+    const pending = manual.callTool("s1", tool, args, t.signal);
+    const card = await waitForCard(manual);
+    assert.equal(card.app, "shop");
+    assert.equal(card.canAlways, true);
+    assert.deepEqual(card.remember, offer);
+    assert.equal(manual.decide({ partId: card.id, decision: "approve", always: true, via: "voice" }), false);
+    assert.ok(manual.decide({ partId: card.id, decision: "approve", always: true, via: "click" }));
+    assert.equal((await pending).isError, false);
+    assert.equal(card.savedConsent, true);
+    assert.equal(sends, 1);
+
+    const next = await session("shop-next", true);
+    assert.equal((await next.callTool("s2", tool, args, t.signal)).isError, false);
+    assert.equal(next.stoppedFor, undefined);
+    assert.equal(sends, 2);
+
+    const router = SERVER_PLUGINS.shop.routes!({ contextFor: uid => pluginContextFor(uid, "shop") });
+    assert.equal((await router.request("/disclosure", { method: "DELETE" })).status, 200);
+    const stoppedAfter = await session("shop-revoked", true);
+    assert.equal((await stoppedAfter.callTool("s3", tool, args, t.signal)).isError, true);
+    assert.equal(stoppedAfter.stoppedFor?.app, "shop");
+    assert.equal(sends, 2);
   });
 
   // These scenarios open the real encrypted vault. On Windows a single synchronous
@@ -318,7 +395,8 @@ describe("Shared ElevenLabs key lifecycle, Standup Comedy, and Music Generator p
       const manual = await session("manual", false);
       assert.equal(manual.specs.get(tool)?.app, pluginId);
       assert.equal(manual.specs.get(tool)?.pluginId, pluginId);
-      const pending = manual.callTool("record", tool, args, t.signal);
+      const task = pluginId + "." + "1".repeat(64);
+      const pending = withScheduledDispatch(task, false, () => manual.callTool("record", tool, args, t.signal));
       const card = await waitForCard(manual);
       assert.equal(card.app, pluginId);
       assert.equal(card.scheduled, true);
@@ -337,7 +415,7 @@ describe("Shared ElevenLabs key lifecycle, Standup Comedy, and Music Generator p
       }
       assert.equal(state.settings.voice?.disclosurePolicy, undefined);
       const next = await session("tomorrow", true);
-      const replay = await next.callTool("again", tool, args, t.signal);
+      const replay = await withScheduledDispatch(task, true, () => next.callTool("again", tool, args, t.signal));
       assert.equal(replay.isError, false, replay.text);
       assert.equal(next.stoppedFor, undefined);
       assert.ok(state.artifacts.some(a => a.chatId === next.chat.id && a.audio?.voice === "elevenlabs"));

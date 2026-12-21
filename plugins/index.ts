@@ -11,6 +11,7 @@ import { ouraPlugin } from "./oura/server.ts";
 import { telegramPlugin } from "./telegram/server.ts";
 import { slackChannelPlugin } from "./slack-channel/server.ts";
 import { openBudgetPlugin } from "./openbudget/server.ts";
+import { shopPlugin } from "./shop/server.ts";
 import { podcastPlugin } from "./podcast/server.ts";
 import { standupPlugin } from "./standup/server.ts";
 import { visualsPlugin } from "./visuals/server.ts";
@@ -27,6 +28,7 @@ export const SERVER_PLUGINS = {
   telegram: telegramPlugin,
   "slack-channel": slackChannelPlugin,
   openbudget: openBudgetPlugin,
+  shop: shopPlugin,
 } as const satisfies Record<PluginId, BuiltInHarnessPlugin>;
 
 let registered = false;

@@ -43,6 +43,30 @@ import type SMTPTransport from "nodemailer/lib/smtp-transport/index.js";
 import { DIRECT_VAULT_KEY } from "../store/credentials.ts";
 const CALDAV_ALLOWED_METHODS = new Set(["PROPFIND", "REPORT", "GET", "PUT", "DELETE"]);
 const CALDAV_ALLOWED_HEADERS = new Set(["depth", "content-type", "if-match", "if-none-match", "accept"]);
+
+function calendarHeaders(params: Record<string, unknown>) {
+  const headers: Record<string, string> = {};
+  if (params.headers && typeof params.headers === "object" && !Array.isArray(params.headers)) {
+    for (const [k, v] of Object.entries(params.headers as Record<string, unknown>)) {
+      if (typeof v !== "string") continue;
+      const lower = k.toLowerCase();
+      if (CALDAV_ALLOWED_HEADERS.has(lower) && !/[\r\n]/.test(v)) {
+        headers[lower] = v;
+      }
+    }
+  }
+  return headers;
+}
+
+function mailBody(args: Record<string, unknown>) {
+  if (args.body !== undefined && args.body !== null && typeof args.body !== "string") {
+    throw new Error("Mail body must be text.");
+  }
+  const bodyText = typeof args.body === "string" ? args.body : "";
+  if (Buffer.byteLength(bodyText, "utf8") > MAX_STANDARD_BODY_BYTES) throw new Error("Mail body exceeds 2 MiB.");
+  return bodyText;
+}
+
 const PROTON_AUTH_ERROR_RE = /\b(auth|login|password|credentials|535)\b|authentication failed|invalid credentials|no\b.*failed/i;
 const PROTON_UNIFORM_CONNECT_ERROR =
   "Could not connect to Proton Mail Bridge on the configured local address. Make sure Proton Mail Bridge is running and check its IMAP/SMTP ports and TLS settings.";
@@ -324,7 +348,7 @@ export class DirectAccounts {
   }
 
   async withAccount<T>(app: DirectAppId, params: Record<string, unknown>,
-    ctx: { preparedId?: string; authority?: string }, work: () => Promise<T>): Promise<T> {
+    ctx: { preparedId?: string; authority?: string; directReview?: (effect: string, owner: string | undefined, payload: Record<string, unknown>) => Promise<void> }, work: () => Promise<T>): Promise<T> {
     const check = () => {
       const account = this.directReadAll().find(a => a.app === app && a.id === params.accountId);
       if (app === "mac-calendar" && (!account || account.connectedAt !== params.connectedAt)) {
@@ -344,11 +368,14 @@ export class DirectAccounts {
     };
     const owner = check();
     const mail = isDirectMailApp(app);
+    if (mail && (params.op === "send" || params.op === "draft")) mailBody((params.args as Record<string, unknown>) ?? {});
     const effect = mail ? mailEffect(params.op, params.args ?? {}) : owner === undefined ? macCalendarEffect(params) : calendarEffect(params, owner);
     const method = mail ? "direct.mailOp" : app === "mac-calendar" ? "direct.macCalendarOp" : "direct.caldavOp";
     if (!ctx.preparedId || !providerAuthority() || ctx.authority !== directBinding(method, params, effect)(ctx.preparedId)) {
       throw new Error("This account operation requires a matching direct connector authorization.");
     }
+    if (!ctx.directReview) throw new Error("Missing broker review for this account operation.");
+    await ctx.directReview(effect, owner, { ...params, app, ...(!mail && owner !== undefined ? { headers: calendarHeaders(params) } : {}) });
     // Check before even refreshing a token. The same callback and enrollment
     // remain in force for discovery, authentication and every pending send.
     return withCredentialCheck(check, async () => {
@@ -393,11 +420,7 @@ export class DirectAccounts {
     const acct = stored && await this.transportAccount(stored, signal);
     if (!acct?.email || (!acct.password && !acct.accessToken)) throw new Error("Direct mail account credentials were not found.");
 
-    if (args.body !== undefined && args.body !== null && typeof args.body !== "string") {
-      throw new Error("Mail body must be text.");
-    }
-    const bodyText = typeof args.body === "string" ? args.body : "";
-    if (Buffer.byteLength(bodyText, "utf8") > MAX_STANDARD_BODY_BYTES) throw new Error("Mail body exceeds 2 MiB.");
+    const bodyText = mailBody(args);
     if (op === "send") {
       const toList = parseSafeRecipients(args.to, "to", true);
       const ccList = args.cc ? parseSafeRecipients(args.cc, "cc", false) : [];
@@ -562,16 +585,7 @@ export class DirectAccounts {
     if (!CALDAV_ALLOWED_METHODS.has(method)) {
       throw new Error(`Broker refused disallowed CalDAV method: ${method}`);
     }
-    const headers: Record<string, string> = {};
-    if (params.headers && typeof params.headers === "object" && !Array.isArray(params.headers)) {
-      for (const [k, v] of Object.entries(params.headers as Record<string, unknown>)) {
-        if (typeof v !== "string") continue;
-        const lower = k.toLowerCase();
-        if (CALDAV_ALLOWED_HEADERS.has(lower) && !/[\r\n]/.test(v)) {
-          headers[lower] = v;
-        }
-      }
-    }
+    const headers = calendarHeaders(params);
     if (method === "DELETE") {
       if (profile?.calendarProvider === "outlook") throw new Error("DavMail cannot verify the version for deletion. Delete the event in Outlook.");
       if (!base) assertICloudEventUrl(url);

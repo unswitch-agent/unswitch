@@ -1,5 +1,6 @@
 // Pi agent-loop turn runner for API-key and OAuth model providers (Anthropic, OpenAI, OpenRouter).
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { withProviderDispatch } from "../broker/client.ts";
 import { randomUUID } from "node:crypto";
 import { LIVE_DELEGATE_DISPLAY_NAME, LIVE_DELEGATE_EFFORT, LIVE_DELEGATE_MODEL } from "../desktop/live-models.ts";
@@ -734,7 +735,9 @@ export async function runPiTurn(
 
       child.once("error", settleReject);
       child.once("close", () => settleReject(new Error("The agent sandbox closed.")));
-      attachJsonLineReader(child.stdout, line => { void receive(line).catch(settleReject); }, { onOverflow: () => settleReject(protocolError()) });
+      // Broker child output arrives on a shared IPC stream. Restore this turn's chat and scheduled-task context.
+      const onLine = AsyncLocalStorage.bind((line: string) => { void receive(line).catch(settleReject); });
+      attachJsonLineReader(child.stdout, onLine, { onOverflow: () => settleReject(protocolError()) });
       session.onStop(() => { finish(); settleResolve(); });
       if (session.stopped) { finish(); settleResolve(); return; }
       send({ op: "start", messages: transcript, systemPrompt, thinkingLevel, tools: definitions(),

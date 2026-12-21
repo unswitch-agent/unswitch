@@ -100,9 +100,11 @@ export async function selfTest(driver: SandboxDriver, strict: boolean, launch: (
     if (CASE_INSENSITIVE_FS) {
       await write(path.join(readWrite, ".GIT", "hooks", "pre-commit"), "no writing inside a .GIT folder (case variant)", "hidden");
     }
-    if (engine === "macos-seatbelt") {
-      const fork = await helper.request("probeFork", {}, 8000);
-      check("no spawning child processes", accessVerdict(engine, fork.forked, fork.code), "denied");
+    const fork = await helper.request("probeFork", {}, 8000);
+    check("no executing another program", accessVerdict(engine, fork.forked, fork.code, "seccomp"), "denied");
+    if (engine === "linux-bwrap") {
+      const chmod = await helper.request("probeChmod", { path: path.join(readWrite, "new.txt") }, 8000);
+      check("no changing file modes", accessVerdict(engine, chmod.allowed, chmod.code, "seccomp"), "denied");
     }
     const net = await helper.request("probeNet", {}, 8000);
     const network = engine === "linux-bwrap"

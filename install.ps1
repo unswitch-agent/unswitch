@@ -746,6 +746,8 @@ test "$("$node_root/bin/node" --version)" = "v$1"
 install -d -m 0755 -o root -g root /opt/unswitch/licenses /usr/local/lib/node_modules
 install -m 0644 -o root -g root "$node_root/LICENSE" /opt/unswitch/licenses/Node-LICENSE
 install -m 0755 -o root -g root "$node_root/bin/node" /usr/bin/node
+install -d -m 0755 -o root -g root /usr/include/node
+install -m 0644 -o root -g root "$node_root"/include/node/*.h /usr/include/node/
 # Preserve unrelated global packages on an existing managed distro.
 rm -rf /usr/local/lib/node_modules/npm
 cp -a "$node_root/lib/node_modules/npm" /usr/local/lib/node_modules/npm
@@ -909,11 +911,11 @@ if (!process.argv[1]) {
 }
 
 function Ensure-WslConfHardened {
-    $checkRes = Invoke-WslCapture @('-d', 'Unswitch', '-u', 'root', '--exec', '/bin/sh', '-c', "grep -qx 'appendWindowsPath=false' /etc/wsl.conf && grep -qx 'mountFsTab=false' /etc/wsl.conf")
+    $checkRes = Invoke-WslCapture @('-d', 'Unswitch', '-u', 'root', '--exec', '/bin/sh', '-c', "test ! -L /etc/wsl.conf && printf '%s\n' '[automount]' 'enabled=false' 'mountFsTab=false' '[interop]' 'enabled=false' 'appendWindowsPath=false' '[network]' 'generateResolvConf=true' '[user]' 'default=unswitch' | cmp -s - /etc/wsl.conf")
     if ($checkRes.ExitCode -eq 0) {
         return
     }
-    $updateCmd = "printf '%s\n' '[automount]' 'enabled=false' 'mountFsTab=false' '[interop]' 'enabled=false' 'appendWindowsPath=false' '[network]' 'generateResolvConf=true' '[user]' 'default=unswitch' > /etc/wsl.conf && chown root:root /etc/wsl.conf && chmod 0644 /etc/wsl.conf"
+    $updateCmd = "test ! -L /etc/wsl.conf && printf '%s\n' '[automount]' 'enabled=false' 'mountFsTab=false' '[interop]' 'enabled=false' 'appendWindowsPath=false' '[network]' 'generateResolvConf=true' '[user]' 'default=unswitch' > /etc/wsl.conf && chown root:root /etc/wsl.conf && chmod 0644 /etc/wsl.conf"
     $updRes = Invoke-WslCapture @('-d', 'Unswitch', '-u', 'root', '--exec', '/bin/sh', '-c', $updateCmd)
     if ($updRes.ExitCode -ne 0) {
         $detail = ($updRes.Stderr + "`n" + $updRes.Stdout).Trim()
@@ -1345,6 +1347,7 @@ try {
             --exclude=packaging/windows/build `
             --exclude=packaging/qemu/build `
             --exclude=server/guest/build `
+            --exclude=server/files/build `
             --exclude=server/disclosure/build `
             --exclude=server/local-llm/build `
             -czf $appArchive -C $localRepoPath .
@@ -1497,7 +1500,8 @@ install -d -m 0755 -o root -g root /opt/unswitch/licenses /usr/local/libexec
             Ensure-WslConfHardened
             # An existing distro can still have the Node version from an older installer.
             $installedNode = Invoke-WslCapture @('-d', 'Unswitch', '-u', 'unswitch', '--exec', '/usr/bin/node', '--version')
-            if ($installedNode.ExitCode -ne 0 -or $installedNode.Stdout.Trim() -ne "v$NODE_VERSION") {
+            $nodeHeaders = Invoke-WslCapture @('-d', 'Unswitch', '-u', 'unswitch', '--exec', '/usr/bin/test', '-s', '/usr/include/node/node_api.h')
+            if ($installedNode.ExitCode -ne 0 -or $installedNode.Stdout.Trim() -ne "v$NODE_VERSION" -or $nodeHeaders.ExitCode -ne 0) {
                 Install-WslNode (Get-VerifiedNodeArchive $arch $scratch)
             }
         }
@@ -1515,6 +1519,20 @@ install -d -m 0755 -o root -g root /opt/unswitch/licenses /usr/local/libexec
         }
         throw
     }
+
+    # Windows stages the app archive without the Linux helpers archive.
+    # Build the file sandbox against the verified Node distribution inside WSL.
+    $filterTools = @'
+set -eu
+export PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+export DEBIAN_FRONTEND=noninteractive
+test -s /usr/include/node/node_api.h
+if [ ! -x /usr/bin/cc ] || [ ! -s /usr/include/linux/seccomp.h ] || [ ! -s /usr/include/unistd.h ]; then
+  apt-get -o Acquire::Retries=1 update
+  apt-get install -y --no-install-recommends --no-remove gcc libc6-dev linux-libc-dev
+fi
+'@
+    Invoke-WslScript -User 'root' -Script $filterTools -ErrorMessage 'Could not prepare the Linux file sandbox compiler'
 
     # Upgrade an older managed image or a source bootstrap. Keep ordinary
     # startup available offline. Sensitive tools refuse to run without FUSE.

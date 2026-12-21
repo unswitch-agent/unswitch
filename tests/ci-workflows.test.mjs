@@ -8,7 +8,7 @@ import { PassThrough } from "node:stream";
 import test from "node:test";
 import { parse } from "yaml";
 import { changedFiles, selectLanguages } from "../scripts/ci-codeql.mjs";
-import { importRuntime, runBounded } from "../scripts/ci-wsl.mjs";
+import { fileFilterSetup, importRuntime, runBounded } from "../scripts/ci-wsl.mjs";
 import { checkPiTurn } from "../scripts/smoke-wsl-worker.mjs";
 
 const workflow = name => parse(readFileSync(".github/workflows/" + name + ".yml", "utf8"));
@@ -94,6 +94,18 @@ test("protected checks retain full platform coverage and independent retry bound
   assert.ok(commands("static-analysis").includes("npm audit --audit-level=high"));
   assert.ok(commands("package-macos").some(cmd => cmd.includes("codesign --verify")));
   assert.ok(jobs.wsl.steps.some(step => step.if === "inputs.release" && step.run?.endsWith("scripts/smoke-wsl-release.mjs")));
+});
+
+test("the WSL release check uses the installer compiler setup before building and loading the sandbox", () => {
+  const installer = readFileSync("install.ps1", "utf8");
+  const setup = fileFilterSetup(installer);
+  assert.equal(fileFilterSetup(installer.replace(/\r?\n/g, "\r\n")), setup);
+  assert.match(setup, /^set -eu\n/);
+  assert.match(setup, /node_api\.h/);
+  assert.match(setup, /gcc libc6-dev linux-libc-dev/);
+  assert.throws(() => fileFilterSetup(""), /Missing WSL file filter setup/);
+  const smoke = readFileSync("scripts/smoke-wsl-release.mjs", "utf8");
+  assert.match(smoke, /fileFilterSetup\(readFileSync\("install\.ps1"[\s\S]*input: setup[\s\S]*npm ci --omit=dev[\s\S]*require\("\.\/server\/files\/build\/file-filter\.node"\)/);
 });
 
 test("WSL runs a complete synthetic Pi turn on PRs and releases and fails on early shutdown", async () => {

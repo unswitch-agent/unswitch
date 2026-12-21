@@ -84,7 +84,7 @@ describe("conservative temporary memory expiration (auto-outdated, never auto-de
       expiresAt: soon,
     });
 
-    const permanentNote = addMemory(LOCAL_USER, {
+    const noticed = addMemory(LOCAL_USER, {
       author: { by: "model", ownWords: "I live in São Paulo." },
       text: "Lives in São Paulo.",
       scope: "personal",
@@ -94,6 +94,11 @@ describe("conservative temporary memory expiration (auto-outdated, never auto-de
       sourceLabel: "Chat: Intro",
     });
 
+    assert.ok(noticed.expiresAt && Math.abs(noticed.expiresAt - Date.now() - 90 * 86_400_000) < 5000);
+    const permanentNote = addMemory(LOCAL_USER, {
+      author: { by: "person" }, text: "Lives in Berlin.", scope: "personal", kind: "fact",
+      via: "manual", sourceLabel: "Added by you",
+    });
     assert.ok(tempNote.expiresAt);
     assert.equal(permanentNote.expiresAt, undefined);
     assert.ok(relevantMemories(LOCAL_USER, "Lisbon", null, 8).some((m) => m.id === tempNote.id));
@@ -173,6 +178,12 @@ describe("conservative temporary memory expiration (auto-outdated, never auto-de
       expiresAt: future,
     });
     assert.ok(temp.expiresAt);
+    for (const expiresAt of [null, future + 86_400_000]) {
+      assert.throws(() => updateMemory(LOCAL_USER, temp.id, {
+        author: { by: "model", ownWords: "Reviewing Q4 numbers this week." }, expiresAt,
+      }), /extend or remove this expiry/);
+    }
+    assert.equal(temp.expiresAt, future);
     const kept = updateMemory(LOCAL_USER, temp.id, {
       author: { by: "person" },
       expiresAt: null,

@@ -242,6 +242,7 @@ it("renders interactive remember controls on every RememberOffer kind (including
       ["podcast", { kind: "plugin", pluginId: "podcast", label: "ElevenLabs" }, "/skills?plugin=podcast"],
       ["music", { kind: "plugin", pluginId: "music", label: "ElevenLabs" }, "/skills?plugin=music"],
       ["standup", { kind: "plugin", pluginId: "standup", label: "ElevenLabs" }, "/skills?plugin=standup"],
+      ["shop", { kind: "plugin", pluginId: "shop", label: "Shop" }, "/skills?plugin=shop"],
       ["mcp", { kind: "mcp", serverId: "demo", label: "Demo server" }, "/settings?section=advanced"],
       ["web", { kind: "web", connector: "web_fetch", label: "Website reading" }, "/connections?builtin=web_fetch"],
       ["composio", { kind: "composio", label: "Composio", scheduled: true }, "/connections?scheduledAccess=1"],
@@ -306,6 +307,9 @@ it("renders interactive remember controls on every RememberOffer kind (including
       label: app + " " + policyKey, expectedKind: "plugin-read-auto", rememberLabel,
       part: {
         type: "approval", id: "card-" + app + "-" + policyKey, app, kind: "read", readDuration,
+        ...(app === "openbudget" ? { details: JSON.stringify({
+          operation: policyKey === "readPolicy" ? "list_accounts" : "search_investment_holdings", arguments: {},
+        }) } : {}),
         title: "Read " + name + " data?", fields: [{ label: "Source", value: "Private fixture" }],
         canAlways: true, status: "pending",
         remember: { kind: "plugin-read-auto", target: { pluginId: app, policyKey, label: name } },
@@ -499,6 +503,9 @@ it("renders interactive remember controls on every RememberOffer kind (including
       assert.equal(body.decision, "approve");
       assert.equal(body.always, webChoice === "once" ? undefined : true, label);
       assert.equal(body.via, "click", `${locale} ${label}: expected via:"click"`);
+      if (part.app === "openbudget" && part.kind === "read") {
+        assert.deepEqual(body.openBudgetRead, { ...JSON.parse(part.details), policyKey: part.remember.target.policyKey });
+      }
       if (expectedKind === "web-scope") {
         assert.equal(body.webPermissionKind, webChoice === "once" ? undefined : webChoice);
         assert.equal(body.displayedHash, sha(part.details));

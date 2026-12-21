@@ -1,3 +1,5 @@
+import { ModelContextPermissions } from "@/features/connections/ModelContextPermissions";
+import { SavedPermissions } from "@/features/chat/DispatchPermissions";
 import { DisclosureModel } from "@/features/settings/DisclosureModel";
 import type { KeyringBackend } from "@shared/types";
 import { Check, Copy, ExternalLink, Link2, LogOut, RotateCcw, TriangleAlert } from "lucide-react";
@@ -272,6 +274,9 @@ export function PrivacySection() {
         <SectionTitle hint={t("settings.privacy.foldersHint")}>{t("settings.privacy.foldersTitle")}</SectionTitle>
         <FolderShare />
       </div>
+
+      <ModelContextPermissions />
+      <SavedPermissions />
 
       {runtime?.launchSecretWarning && (
         <Notice tone="warn" title={t("settings.privacy.launchEnvironmentTitle")} icon={<TriangleAlert className="size-4" />}>

@@ -127,9 +127,10 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       .sort();
     assert.deepEqual(
       listenerFiles,
-      ["claude-egress.ts", "composio.ts", "google-calendar.ts", "lan-https.ts", "listeners.ts", "microsoft-mail.ts", "openbudget.ts"],
+      ["claude-egress.ts", "composio.ts", "google-calendar.ts", "lan-https.ts", "listeners.ts", "microsoft-mail.ts", "openbudget.ts", "trusted-ui.ts"],
       `Unexpected broker listener module list (${listenerFiles.join(", ")}) — update SECURITY.md and this invariant test`,
     );
+    assert.ok(security.includes("server/broker/trusted-ui.ts"), "Document the production browser origin and private socket");
     assert.ok(security.includes("server/broker/claude-egress.ts"), "SECURITY.md must document per-turn Claude gateway listener");
     assert.ok(security.includes("server/broker/composio.ts"), "SECURITY.md must document transient Composio OAuth callback listener");
     assert.ok(security.includes("server/broker/google-calendar.ts"), "Document the Google Calendar callback listener");
@@ -162,11 +163,16 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       "server/README.md must document web-permissions.ts accurately",
     );
     const version = JSON.parse(read("package.json")).version;
+    const { published, source } = JSON.parse(read("packaging/installer-pins.json"));
     for (const script of ["install.sh", "install.ps1"]) {
       const block = readme.split(`<!-- BEGIN verified ${script} -->`)[1].split(`<!-- END verified ${script} -->`)[0];
       const hash = createHash("sha256").update(read(script)).digest("hex");
       const unix = script === "install.sh";
-      assert.ok(block.includes("v" + version) && block.includes(hash), "pin the tagged installer and its digest");
+      assert.equal(source[script], hash, "verify the local installer against its source digest");
+      const expected = published?.version === version ? published[script] : hash;
+      assert.match(expected, /^[0-9a-f]{64}$/);
+      assert.ok(block.includes(unix ? "tag=v" + version : "$tag = 'v" + version + "'"));
+      assert.ok(block.includes(unix ? "expected_sh=" + expected : "$expectedPs1 = '" + expected + "'"), "pin the tagged download");
       assert.ok(block.includes("https://github.com/unswitch-agent/unswitch/releases/download/$tag/" + script));
       const verification = block.indexOf(unix ? '= "$expected_sh"' : "-ne $expectedPs1");
       const execution = block.indexOf(unix ? 'sh "$dir/install.sh" --version' : "& $file -Version");
@@ -235,6 +241,7 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       openbudget: /OpenBudget/,
       telegram: /Telegram/,
       "slack-channel": /Slack DM/,
+      shop: /Shop/,
     };
     for (const pluginId of PLUGIN_IDS) {
       assert.match(
@@ -266,6 +273,7 @@ describe("Documentation & architecture invariants (Phase 9)", () => {
       openbudget: /OpenBudget/,
       telegram: /Telegram/,
       "slack-channel": /Slack DM/,
+      shop: /Shop/,
       podcast: /Podcast/i,
       standup: /Standup Comedy/i,
       music: /Music Generator/i,

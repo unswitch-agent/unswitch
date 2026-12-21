@@ -1,5 +1,6 @@
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import type { ModelDisclosureCategory } from "../../shared/types.ts";
+import { credentialFinding } from "../disclosure/precheck.ts";
 import { chatModelSources } from "../disclosure/model-transfer.ts";
 import { modelCategoriesForSource, modelDisclosureRules } from "../store/model-context.ts";
 import { modelResultContent, toolReadsPrivateData, type RunSession, type ToolResultInfo } from "./session.ts";
@@ -36,11 +37,11 @@ export async function modelToolResult(session: RunSession, name: string, result:
   reviewContext?: (result: Result, meta: ModelToolReviewMeta) => Promise<string | null>): Promise<Result> {
   const spec = session.specs.get(name);
   const outgoing = { content: modelResultContent(result), isError: result.isError };
-  if (result.localRefusal) return outgoing;
+  if (result.localRefusal && !credentialFinding(outgoing)) return outgoing;
   const privateTool = toolReadsPrivateData(spec, name);
-  if (!(result.didReadPrivate || result.images?.length || (privateTool && session.privateDataRead) ||
+  if (!credentialFinding(outgoing) && !(result.didReadPrivate || result.images?.length || (privateTool && session.privateDataRead) ||
       (result.isError && spec?.live && privateTool)) &&
-      ((!session.liveDelegation && modelDisclosureRules(session.state).sensitive === "trust") || !session.modelIdentifierMatch({ tool: name, ...outgoing }))) return outgoing;
+      ((!session.liveDelegation && modelDisclosureRules(session.state, session.info.provider).sensitive === "trust") || !session.modelIdentifierMatch({ tool: name, ...outgoing }))) return outgoing;
   if (result.isError && spec?.live && privateTool && !session.privateDataRead)
     return { isError: true, content: [{ type: "text", text: "The tool could not complete this request." }] };
   const specSource = spec?.sources

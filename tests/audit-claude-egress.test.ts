@@ -44,6 +44,8 @@ it("binds subscription traffic to the approved provider and the run's single too
     const target = new URL(String(input));
     assert.equal(target.origin, "https://api.anthropic.com");
     return fetch(new URL(target.pathname, "http://127.0.0.1:" + port), init);
+  }, data => {
+    if (JSON.stringify(data).includes("synthetic-managed-value")) throw new Error("Blocked managed credential");
   }));
   const endpoint = gateway.socketPath ? { socketPath: gateway.socketPath } : { host: "127.0.0.1", port: gateway.port };
   let closed = false;
@@ -70,17 +72,21 @@ it("binds subscription traffic to the approved provider and the run's single too
     const { status, socket } = await connect(authority, credentials);
     socket.destroy(); assert.equal(status, 403);
   }
-  async function provider(path: string, host = "api.anthropic.com") {
+  async function provider(path: string, host = "api.anthropic.com", body?: string) {
     const { status, socket } = await connect("api.anthropic.com:443");
     assert.equal(status, 200);
     const secure = tls.connect({ socket, servername: "api.anthropic.com", ca });
     await once(secure, "secureConnect");
     const agent = new http.Agent({ keepAlive: false });
     agent.createConnection = () => secure;
-    const req = http.get({ agent, host, path, headers: { host } });
+    const req = http.request({ agent, host, path, method: body ? "POST" : "GET", headers: { host, "content-type": "application/json" } });
+    req.end(body);
     const [res] = await once(req, "response") as [http.IncomingMessage];
     return res;
   }
+  const blocked = await provider("/v1/messages", undefined, JSON.stringify({ messages: ["synthetic-managed-value"] }));
+  assert.equal(blocked.statusCode, 403);
+  blocked.resume();
   const mismatched = await provider("/fixture", "platform.claude.com");
   assert.equal(mismatched.statusCode, 403); mismatched.resume();
   assert.deepEqual(dispatched, []);

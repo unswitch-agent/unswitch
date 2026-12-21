@@ -189,9 +189,11 @@ export interface MacAllowDefaultBaseOptions {
  * silently drift open across builders. Callers opt in only to narrowly scoped exceptions.
  */
 export function macosAllowDefaultBase(opts: MacAllowDefaultBaseOptions = {}): string[] {
+  return ["(version 1)", "(allow default)", ...macosServiceRestrictions(opts)];
+}
+
+export function macosServiceRestrictions(opts: MacAllowDefaultBaseOptions = {}): string[] {
   const lines = [
-    "(version 1)",
-    "(allow default)",
     ...NON_FILE_ESCAPE_DENIES,
     "(deny ipc-posix*)",
     "(deny ipc-sysv*)",

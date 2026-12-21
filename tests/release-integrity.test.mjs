@@ -176,6 +176,40 @@ const powershell = process.platform === "win32" ? "powershell.exe" : "pwsh";
 const hasPowerShell = process.platform === "win32" ||
   childProcess.spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", "exit 0"]).status === 0;
 
+test("unreleased installer edits keep the published download valid and cannot be exported as the same release", t => {
+  const root = fixture(t);
+  signedCheckout(root);
+  const cwd = path.join(root, "checkout");
+  const read = name => fs.readFileSync(path.join(cwd, name), "utf8");
+  const write = (name, data) => fs.writeFileSync(path.join(cwd, name), data);
+  const sync = (...args) => execFileSync(process.execPath, ["scripts/sync-installers.mjs", ...args], {
+    cwd, stdio: "pipe", env: { ...process.env, GITHUB_REF: "refs/heads/fixture" },
+  });
+  const manifest = "packaging/installer-pins.json";
+  const { source } = JSON.parse(read(manifest));
+  const pkg = JSON.parse(read("package.json"));
+  write(manifest, JSON.stringify({ published: { version: pkg.version, ...source }, source }, null, 2) + "\n");
+  const original = read("README.md");
+  const updated = read("install.ps1") + "\n# fixture change\n";
+  write("install.ps1", updated);
+  assert.throws(() => sync("--check"), /installer-pins.json is out of sync/);
+  sync();
+  sync("--check");
+  assert.equal(read("README.md"), original);
+  const changedHash = createHash("sha256").update(updated).digest("hex");
+  assert.equal(JSON.parse(read(manifest)).source["install.ps1"], changedHash);
+  fs.mkdirSync(path.join(root, "public"));
+  assert.throws(() => sync("--website", root), /differs from the published installer/);
+  assert.deepEqual(fs.readdirSync(path.join(root, "public")), []);
+  assert.throws(() => execFileSync(process.execPath, ["scripts/sync-installers.mjs", "--check"], {
+    cwd, stdio: "pipe", env: { ...process.env, GITHUB_REF: "refs/tags/v" + pkg.version },
+  }), /differs from the published installer/);
+  write("package.json", JSON.stringify({ ...pkg, version: "9.0.0" }));
+  sync();
+  assert.ok(read("README.md").includes("$expectedPs1 = '" + changedHash + "'"));
+  sync("--check");
+});
+
 test("website commands verify the pinned installer before starting it", t => {
   const root = fixture(t);
   const dest = path.join(root, "public");

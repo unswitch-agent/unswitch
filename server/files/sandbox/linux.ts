@@ -78,7 +78,10 @@ export function buildBwrapArgs(grants: GrantSpec[], workerPath: string, configJs
 
   // Worker script and its companion plain-JS modules (read-only).
   args.push("--ro-bind", workerReal, workerReal);
-  for (const companion of workerCompanionFiles(workerReal)) {
+  // A fixed path inside the private root avoids LD_PRELOAD splitting install paths on spaces.
+  const filter = path.join(path.dirname(workerReal), "build/file-filter.node");
+  args.push("--ro-bind", filter, "/file-filter.node", "--setenv", "LD_PRELOAD", "/file-filter.node");
+  for (const companion of [...workerCompanionFiles(workerReal), filter]) {
     if (exists(companion)) args.push("--ro-bind", companion, companion);
   }
 

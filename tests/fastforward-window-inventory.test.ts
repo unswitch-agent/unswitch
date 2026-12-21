@@ -22,10 +22,13 @@ import { translate } from "../src/locales/index.ts";
 import { startTestBroker } from "./helpers/broker-harness.ts";
 
 test("Computer Use requires a live global Escape listener and stops upon listener loss", async t => {
-  let hostConfirmCalls = 0;
+  let reviews = 0, enrollments = 0;
   const broker = startTestBroker({
-    confirmHostPermission: async () => {
-      hostConfirmCalls++;
+    confirmHostPermission: async () => { enrollments++; },
+    reviewPermissionForTest: async p => {
+      assert.equal(p.onceOnly, true);
+      reviews++;
+      return "once";
     },
   });
   t.after(() => broker.close());
@@ -33,19 +36,20 @@ test("Computer Use requires a live global Escape listener and stops upon listene
   let stops = 0;
   const monitor = new DesktopEscapeMonitor(() => { stops++; });
   t.mock.method(broker.broker, "desktopEscapeReady", () => monitor.ready);
-  await broker.client.call("permissions.capabilities", { desktop: { enabled: true } });
+  await broker.client.call("permissions.capabilities", { desktop: { enabled: true, fullControl: true } });
+  assert.equal(enrollments, 1);
   const start = () => broker.client.call<string>("agentDesktop.begin", { chatId: "keyboard" });
   monitor.observe(listener, { event: "ready" });
   monitor.observe(listener, { event: "hardware_escape_state", ready: false });
   const isNativeLinux = process.platform === "linux" && !process.env.WSL_DISTRO_NAME && process.env.UNSWITCH_WIN_HOST_BRIDGE !== "1";
   const expectedErr = process.platform === "win32" ? /global Escape key on Windows/ : /Input Monitoring/;
   if (isNativeLinux) {
-    // On native Linux without a global Escape listener, Full Control is clamped off and begin() must ask on the host.
+    // On native Linux without a global Escape listener, Full Control is clamped off and begin() must ask in chat.
     const capsOff = await broker.client.call<{ desktop: { fullControl: boolean } }>("permissions.capabilities", {});
     assert.equal(capsOff.desktop.fullControl, false);
-    const before = hostConfirmCalls;
+    const before = reviews;
     assert.ok(await start());
-    assert.equal(hostConfirmCalls, before + 1);
+    assert.equal(reviews, before + 1);
   } else {
     await assert.rejects(start, expectedErr);
   }
@@ -53,12 +57,13 @@ test("Computer Use requires a live global Escape listener and stops upon listene
   if (isNativeLinux) {
     const capsOn = await broker.client.call<{ desktop: { fullControl: boolean } }>("permissions.capabilities", {});
     assert.equal(capsOn.desktop.fullControl, true);
-    const before = hostConfirmCalls;
+    const before = reviews;
     assert.ok(await start());
-    assert.equal(hostConfirmCalls, before, "Full Control begin() proceeds without per-session prompt once Escape is ready");
+    assert.equal(reviews, before, "Full Control begin() proceeds without per-session prompt once Escape is ready");
   } else {
     assert.ok(await start());
   }
+  assert.equal(enrollments, 1, "session reviews must not reopen host enrollment");
   monitor.observe(listener, { event: "hardware_escape" });
   assert.equal(stops, 1);
   monitor.observe(listener, { event: "hardware_escape_state", ready: false });
@@ -109,7 +114,7 @@ esac
     broker.close();
     rmSync(dir, { recursive: true, force: true });
   });
-  setHostCapabilities(await broker.client.call("permissions.capabilities", { desktop: { enabled: true } }));
+  setHostCapabilities(await broker.client.call("permissions.capabilities", { desktop: { enabled: true, readOnly: false, fullControl: true, physical: true } }));
   await refreshDesktopLocation();
   const state = user(LOCAL_USER);
   state.enabledExtensions.fastforward = true;
@@ -336,7 +341,7 @@ test("DesktopAuthority launch resolves third-party and system macOS apps inside 
   const launched: string[] = [];
   const signer = (data: string) => createHash("sha256").update("mac-launch-key:" + data).digest("hex");
   const host = new HostPermissions(dir, () => {}, async () => {}, async () => {}, signer);
-  await host.setCapabilities({ enabled: true });
+  await host.setCapabilities({ enabled: true, readOnly: false, fullControl: true, physical: true });
   // No lookupApp override: exercises the REAL Seatbelt-confined osascript lookup path!
   const authority = new DesktopAuthority(host, dir, undefined, undefined, async (bundleId) => {
     launched.push(bundleId);

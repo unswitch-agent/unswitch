@@ -12,7 +12,7 @@ import { permissionRevision } from "../security/permission-revision.ts";
 import { generation, user } from "../store/db.ts";
 import { checkNote, inert, NoteRefused, oneLine } from "./guard.ts";
 import { recallMemories } from "./recall.ts";
-import { addMemory, addMemorySuggestion, alwaysNotes, alwaysSize, applyMemoryMapPatch, type EntityInput, localDateIso, type RelationInput, SELF_ID, updateMemory } from "./store.ts";
+import { addMemory, addMemorySuggestion, alwaysNotes, alwaysSize, applyMemoryMapPatch, type EntityInput, localDateIso, parseExpiresAt, type RelationInput, SELF_ID, updateMemory } from "./store.ts";
 
 export interface Exchange {
   said: string;
@@ -102,7 +102,7 @@ export async function reviewExchange(
   const said = exchange.said.trim();
   // Never auto-extract background memories from turns that ingested untrusted external tool content
   // (emails, webpages, Slack, external MCP) to prevent indirect prompt injection -> memory poisoning.
-  if (opts.tainted || !state.settings.memoryEnabled || chat.memoryPaused || !said || GREETING.test(said)) return result;
+  if (opts.tainted || chat.untrustedContentRead || !state.settings.memoryEnabled || chat.memoryPaused || !said || GREETING.test(said)) return result;
 
   const before = earlierTurns(state.messages[chat.id] ?? [], said);
   const lastAssistant = [...before].reverse().find((line) => line.startsWith("Assistant:")) ?? "";
@@ -210,6 +210,11 @@ export async function reviewExchange(
     }
   };
 
+  // Only explicit human confirmation can make a background observation permanent.
+  const observationExpiry = (requested: unknown, existing?: number) => {
+    const limit = now.getTime() + 90 * 86_400_000;
+    return Math.min(limit, existing ?? limit, parseExpiresAt(requested, now.getTime()) ?? limit);
+  };
   const savedAt: (Memory | undefined)[] = [];
   for (const note of (review.notes ?? []).slice(0, 5)) {
     const text = oneLine(String(note?.text ?? ""));
@@ -257,7 +262,7 @@ export async function reviewExchange(
     }
     // Behavioral preferences, procedures, always-in-mind notes, and action-bearing notes require user confirmation,
     // so queue them as non-blocking one-click suggestions rather than dropping or saving them silently.
-    if (kind === "preference" || kind === "procedure" || wantsAlways || checked.steering) {
+    if (origin === "inferred" || kind === "preference" || kind === "procedure" || wantsAlways || checked.steering) {
       const suggestion = quietly(() =>
         addMemorySuggestion(userId, {
           author,
@@ -292,7 +297,7 @@ export async function reviewExchange(
         entities: Array.isArray(note.entities) ? note.entities : [],
         relations: Array.isArray(note.relations) ? note.relations : [],
         always: false,
-        expiresAt: typeof note.expires_at === "string" ? note.expires_at : undefined,
+        expiresAt: kind === "task" && !note.expires_at ? undefined : observationExpiry(note.expires_at),
       }),
     );
     savedAt.push(saved);
@@ -309,13 +314,14 @@ export async function reviewExchange(
 
   for (const update of (review.updates ?? []).slice(0, 5)) {
     const existing = known.get(update?.id);
-    if (!existing || !noteUnchanged(snapById.get(existing.id)) || existing.kind === "preference" || existing.kind === "procedure") continue;
+    if (!existing || !noteUnchanged(snapById.get(existing.id)) || existing.via !== "noticed" ||
+        existing.pinned || existing.always || existing.kind === "preference" || existing.kind === "procedure") continue;
     const text = typeof update.text === "string" ? oneLine(update.text) : "";
     if (text && !autoSaveable(text)) continue;
     const hasExpiryUpdate = update.expires_at === null || typeof update.expires_at === "string";
     if (!text && !hasExpiryUpdate) continue;
     // Expiry changes can retire a note automatically, so require the same grounding check as `outdated`.
-    if (hasExpiryUpdate && (existing.via === "manual" || existing.pinned || (!text && !mentionsNote(existing.text)))) {
+    if (hasExpiryUpdate && !text && !mentionsNote(existing.text)) {
       continue;
     }
     const memory = quietly(() =>
@@ -328,7 +334,7 @@ export async function reviewExchange(
               ...(Array.isArray(update.relations) && update.relations.length > 0 ? { relations: update.relations } : {}),
             }
           : {}),
-        ...(hasExpiryUpdate ? { expiresAt: update.expires_at } : {}),
+        expiresAt: observationExpiry(update.expires_at, existing.expiresAt),
       }),
     );
     if (memory && text) result.updated.push(memory);
@@ -336,7 +342,7 @@ export async function reviewExchange(
 
   for (const old of (review.outdated ?? []).slice(0, 3)) {
     const target = known.get(old?.id);
-    if (!target || !noteUnchanged(snapById.get(target.id)) || target.via === "manual" || target.pinned) continue;
+    if (!target || !noteUnchanged(snapById.get(target.id)) || target.via !== "noticed" || target.pinned || target.always) continue;
     const replacement = typeof old.replaced_by_note === "number" ? savedAt[old.replaced_by_note] : undefined;
     const touched = mentionsNote(target.text);
     if (!touched && !replacement) continue;

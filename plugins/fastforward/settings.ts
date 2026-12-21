@@ -33,9 +33,9 @@ export const DEFAULT_FASTFORWARD_SETTINGS: FastForwardSettings = {
   promptPrepEnabled: false,
   ghostTextEnabled: false,
   paused: false,
-  computerUseAccess: "full-control",
+  computerUseAccess: "read-only",
   fullControlCommitGate: true,
-  allowPhysicalInput: true,
+  allowPhysicalInput: false,
   liveStreamingEnabled: false,
   computerUseModel: null,
   computerUseEscalationModel: null,
@@ -64,8 +64,9 @@ const SETTINGS_KEY = "config";
  *      not explicitly in "read-only" move to "full-control" once, and later explicit choices stick.
  *   4: Bump after host-permissions default fix so v3 installs that were silently downgraded to
  *      "ask-every" by missing `fullControl` on the host migrate cleanly once to "full-control".
+ *   5: Unenrolled desktops start read-only with no physical input.
  */
-export const SETTINGS_SCHEMA_VERSION = 4;
+export const SETTINGS_SCHEMA_VERSION = 5;
 
 type SavedSettings = Partial<FastForwardSettings> & { schemaVersion?: number; computerUseAccess?: unknown };
 
@@ -126,9 +127,9 @@ function storedPreferences(ctx: PluginContext): FastForwardSettings {
     promptPrepEnabled: typeof saved.promptPrepEnabled === "boolean" ? saved.promptPrepEnabled : DEFAULT_FASTFORWARD_SETTINGS.promptPrepEnabled,
     ghostTextEnabled: typeof saved.ghostTextEnabled === "boolean" ? saved.ghostTextEnabled : DEFAULT_FASTFORWARD_SETTINGS.ghostTextEnabled,
     paused: typeof saved.paused === "boolean" ? saved.paused : DEFAULT_FASTFORWARD_SETTINGS.paused,
-    computerUseAccess: !migrated ? (savedAccess === "read-only" ? "read-only" : "full-control") : savedAccess,
-    fullControlCommitGate: typeof saved.fullControlCommitGate === "boolean" ? saved.fullControlCommitGate : DEFAULT_FASTFORWARD_SETTINGS.fullControlCommitGate,
-    allowPhysicalInput: typeof saved.allowPhysicalInput === "boolean" ? saved.allowPhysicalInput : DEFAULT_FASTFORWARD_SETTINGS.allowPhysicalInput,
+    computerUseAccess: migrated ? savedAccess : "read-only",
+    fullControlCommitGate: true,
+    allowPhysicalInput: migrated && typeof saved.allowPhysicalInput === "boolean" ? saved.allowPhysicalInput : DEFAULT_FASTFORWARD_SETTINGS.allowPhysicalInput,
     liveStreamingEnabled: false,
     computerUseModel: readModelRef(saved.computerUseModel),
     computerUseEscalationModel: readModelRef(saved.computerUseEscalationModel),
@@ -170,7 +171,7 @@ export function currentSettings(ctx: PluginContext): FastForwardSettings {
     computerUseEnabled: desktop?.enabled === true,
     desktopNeedsReauthorization: !desktop?.enabled && (prefs.desktopNeedsReauthorization || prefs.computerUseEnabled),
     allowPhysicalInput: desktop?.physical === true,
-    fullControlCommitGate: desktop?.commitGate !== false,
+    fullControlCommitGate: true,
     liveStreamingEnabled: desktop?.enabled === true && desktop.fullControl === true &&
       access === "full-control" && desktop.liveStreaming === true,
     extraBlockedBundleIds: desktop?.blocked ?? [],
@@ -206,7 +207,7 @@ export function updateSettings(
     next.computerUseAccess = patch.computerUseAccess;
   }
   if (typeof patch.allowPhysicalInput === "boolean") next.allowPhysicalInput = patch.allowPhysicalInput;
-  if (typeof patch.fullControlCommitGate === "boolean") next.fullControlCommitGate = patch.fullControlCommitGate;
+  if (patch.fullControlCommitGate === false) throw new Error("Review of sensitive desktop actions is required.");
   if (typeof patch.liveStreamingEnabled === "boolean") next.liveStreamingEnabled = patch.liveStreamingEnabled;
   if (next.computerUseAccess !== "full-control" || !next.computerUseEnabled) {
     if (patch.liveStreamingEnabled) return { ok: false, problem: "Live Desktop requires Computer Use in Full control." };

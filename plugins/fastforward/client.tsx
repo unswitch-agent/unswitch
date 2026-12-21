@@ -1,5 +1,5 @@
 import { lazyImport } from "@/design/ErrorBoundary";
-import { Button, cn, IconButton, Modal, Spinner, StatusPill } from "@/design/ui";
+import { Button, cn, IconButton, Spinner, StatusPill } from "@/design/ui";
 import { ApprovalCardBody } from "@/features/chat/ApprovalCardBody";
 import { approvalAccountLabel, isLocalComputerApproval } from "@/features/chat/approvalCopy";
 import { useT } from "@/lib/i18n";
@@ -76,6 +76,8 @@ function FastForwardComposerBanner({ draftKey }: ComposerSlotProps) {
   const droppedFields = useFastForward((s) => s.droppedFields);
   const draft = useApp((s) => s.drafts[draftKey] ?? "");
   const [forgetting, setForgetting] = useState(false);
+  const active = useFastForward(s => s.activeDraftKey === draftKey);
+  const review = useApp(s => s.voiceFor ? undefined : s.featureReview);
 
   useEffect(() => {
     useFastForward.getState().incComposerMounted();
@@ -93,6 +95,8 @@ function FastForwardComposerBanner({ draftKey }: ComposerSlotProps) {
       }
     }
   }, [draft, proposal, inferring]);
+
+  if (active && review) return <FastForwardReview key={review.card.id} review={review} />;
 
   if (inferring) {
     const title = inferStage === "capturing" ? t("fastforward.capturingTitle") : t("fastforward.analyzingTitle");
@@ -247,6 +251,36 @@ function FastForwardComposerBanner({ draftKey }: ComposerSlotProps) {
   );
 }
 
+function FastForwardReview({ review }: { review: NonNullable<ReturnType<typeof useApp.getState>["featureReview"]> }) {
+  const t = useT();
+  const [answering, setAnswering] = useState(false);
+  const [excluded, setExcluded] = useState<string[]>([]);
+  const { card } = review;
+  const answer = async (decision: "approve" | "deny") => {
+    if (answering) return;
+    setAnswering(true);
+    try {
+      await attempt(() => review.decide(decision, decision === "approve" && excluded.length ? excluded : undefined, "click"));
+    } finally { setAnswering(false); }
+  };
+  const accountLabel = approvalAccountLabel(card, t);
+  return (
+    <section aria-label={card.title} data-screen-review={card.id} className="mb-2 flex max-h-[50dvh] flex-col rounded-2xl border border-line bg-surface text-sm [overflow-wrap:anywhere]">
+      <div className="min-h-0 space-y-2 overflow-y-auto p-3">
+        <h2 role="status" className="font-semibold">{card.title}</h2>
+        {accountLabel && <p className="text-xs font-medium text-ink-2">{accountLabel}</p>}
+        {isLocalComputerApproval(card) && <p className="text-xs text-ink-3">{t("parts.approval.onComputer")}</p>}
+        <ApprovalCardBody part={card} alwaysExpandDetails compact excludedPreviewIds={excluded}
+          onTogglePreview={id => setExcluded(cur => cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id])} />
+      </div>
+      <footer className="flex shrink-0 flex-wrap gap-2 border-t border-line p-2">
+        <Button variant="primary" disabled={answering} onClick={e => acceptDecisionClick(e.currentTarget, card.id) && void answer("approve")}>{t("common.yes")}</Button>
+        <Button disabled={answering} onClick={e => acceptDecisionClick(e.currentTarget, card.id) && void answer("deny")}>{t("common.no")}</Button>
+      </footer>
+    </section>
+  );
+}
+
 // ---------- Global Overlay (syncs on window focus + shows analyzing status on non-chat pages) ----------
 
 function FastForwardGlobalOverlay() {
@@ -292,46 +326,15 @@ function FastForwardGlobalOverlay() {
 
   const review = useApp(s => s.featureReview);
   const voiceFor = useApp(s => s.voiceFor);
-  const [answering, setAnswering] = useState<string | null>(null);
-  const [excludedPreviews, setExcludedPreviews] = useState<string[]>([]);
-  const lastReviewIdRef = useRef<string | undefined>(undefined);
   const lastOpenNewChatSeqRef = useRef(0);
   useEffect(() => {
-    if (lastReviewIdRef.current !== review?.card.id) {
-      lastReviewIdRef.current = review?.card.id;
-      setExcludedPreviews([]);
-    }
     if (lastOpenNewChatSeqRef.current !== openNewChatSeq) {
       lastOpenNewChatSeqRef.current = openNewChatSeq;
       if (!useApp.getState().voiceFor && (location.pathname !== "/" || location.search !== "")) {
         navigate("/");
       }
     }
-  }, [review?.card.id, openNewChatSeq, location.pathname, location.search, navigate]);
-  if (review && !voiceFor) {
-    const togglePreview = (id: string) =>
-      setExcludedPreviews((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
-    const answer = async (decision: "approve" | "deny") => {
-      if (answering === review.card.id) return;
-      setAnswering(review.card.id);
-      const excluded = decision === "approve" && excludedPreviews.length ? excludedPreviews : undefined;
-      try { await attempt(() => review.decide(decision, excluded, "click")); } finally { setAnswering(null); }
-    };
-    const accountLabel = approvalAccountLabel(review.card, t);
-    return <Modal open size={review.card.previews?.length ? "lg" : "md"} title={review.card.title} onOpenChange={open => { if (!open) void answer("deny"); }}
-      footer={<><Button disabled={answering === review.card.id} onClick={e => acceptDecisionClick(e.currentTarget, review.card.id) && void answer("deny")}>{t("common.no")}</Button>
-        <Button variant="primary" disabled={answering === review.card.id} onClick={e => acceptDecisionClick(e.currentTarget, review.card.id) && void answer("approve")}>{t("common.yes")}</Button></>}>
-      {accountLabel && <p className="text-xs font-medium text-ink-2 [overflow-wrap:anywhere]">{accountLabel}</p>}
-      {isLocalComputerApproval(review.card) && <p className="text-xs text-ink-3">{t("parts.approval.onComputer")}</p>}
-      <ApprovalCardBody
-        part={review.card}
-        alwaysExpandDetails
-        compact
-        excludedPreviewIds={excludedPreviews}
-        onTogglePreview={togglePreview}
-      />
-    </Modal>;
-  }
+  }, [openNewChatSeq, location.pathname, location.search, navigate]);
   const showWebCue = computerUseActive && !nativeOverlayActive;
   const showObservingPill = observing && platform !== "darwin" && !observingNativeOverlay && !inferring && !review && !voiceFor;
   const showFastForwardCard = composerMounted === 0 && inferring;

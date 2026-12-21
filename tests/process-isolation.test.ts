@@ -195,6 +195,7 @@ test("runtime macOS & Linux profiles deny all vault private files, Keychain, hos
   const dataDir = "/tmp/unswitch-data";
   const appRoot = "/tmp/unswitch-app";
   const mac = buildRuntimeMacProfile({ dataDir, appRoot });
+  assert.ok(mac.includes("(deny default)") && !mac.includes("(allow default)"));
   for (const name of VAULT_PRIVATE_FILES) {
     assert.ok(mac.includes(ciRegexLiteral(name)), `expected runtime profile to deny ${name}`);
   }

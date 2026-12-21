@@ -374,7 +374,7 @@ export function buildSystemPrompt(
     folders.length
       ? [
           "# Folders on this computer",
-          "The user shared these folders. Call files_list without a path to get their full paths, then use the files_* tools with absolute paths. You cannot reach anything outside them; the operating system enforces that. When updating an existing text file (such as a note or to-do list), use files_edit to make targeted changes in place instead of creating a separate companion file or rewriting the whole file.",
+          "The user shared these folders. Call files_list without a path to get their full paths and /shared/<grant-id> sandbox paths, then use the files_* tools with absolute paths to browse, search, and read files (never recursively walk /shared from run_code). You cannot reach anything outside them; the operating system enforces that. When updating an existing text file (such as a note or to-do list), use files_edit to make targeted changes in place instead of creating a separate companion file or rewriting the whole file.",
           ...folders.map((f) => `- ${path.basename(f.path) || f.id} (${f.mode === "write" ? "read and change" : "read only"})`),
         ].join("\n")
       : "# Folders on this computer\nNo folders are shared, so you cannot open local files. If the user asks for one, tell them they can share a folder under Settings.",

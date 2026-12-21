@@ -104,7 +104,7 @@ function fromWasmHostPermissions(w: WasmHostPermissionsValue): Permissions {
     desktop: Boolean(w.desktop),
     readOnly: Boolean(w.read_only),
     fullControl: Boolean(w.full_control),
-    commitGate: w.commit_gate !== false,
+    commitGate: true,
     physical: Boolean(w.physical),
     liveStreaming: Boolean(w.live_streaming),
     liveConsentVersion: w.live_consent_version ?? LIVE_CONSENT_VERSION,
@@ -277,13 +277,16 @@ export function hostPromptCommand(
     return {
       kind: "exec",
       command: "/usr/bin/osascript",
-      args: [
-        "-e", "on run argv",
-        "-e", 'display dialog (item 1 of argv) with title (item 2 of argv) buttons {"Cancel", "Allow"} default button "Cancel" cancel button "Cancel" giving up after 90',
-        "-e", 'if button returned of result is not "Allow" then error "Cancelled"',
-        "-e", "end run",
-        "--", message, dialogTitle,
-      ],
+      // Never put message bodies on a command line visible to other processes.
+      args: ["-l", "JavaScript", "-e", [
+        'ObjC.import("Foundation");',
+        'const data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;',
+        'const [title, text] = JSON.parse(ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding)));',
+        'const app = Application.currentApplication(); app.includeStandardAdditions = true;',
+        'const result = app.displayDialog(text, {withTitle:title, buttons:["Cancel","Allow"], defaultButton:"Cancel", cancelButton:"Cancel", givingUpAfter:90});',
+        'if (result.gaveUp || result.buttonReturned !== "Allow") throw Error("Cancelled");',
+      ].join("\n")],
+      stdin: JSON.stringify([dialogTitle, message]),
       env: { PATH: "/usr/bin:/bin" },
     };
   }
@@ -305,7 +308,8 @@ export function hostPromptCommand(
     return {
       kind: "exec",
       command: "/usr/bin/zenity",
-      args: ["--question", "--no-markup", "--default-cancel", "--timeout=90", `--title=${dialogTitle}`, "--text=" + message],
+      args: ["--text-info", "--checkbox=Allow this operation", "--ok-label=Allow", "--timeout=90", `--title=${dialogTitle}`],
+      stdin: message,
       env: { ...pickEnv(ZENITY_WAYLAND_ENV, env, { locale: true }), GDK_BACKEND: "wayland" },
     };
   }
@@ -331,7 +335,8 @@ export function hostPromptCommand(
     return {
       kind: "exec",
       command: "/usr/bin/zenity",
-      args: ["--question", "--no-markup", "--default-cancel", "--timeout=90", `--title=${dialogTitle}`, "--text=" + message],
+      args: ["--text-info", "--checkbox=Allow this operation", "--ok-label=Allow", "--timeout=90", `--title=${dialogTitle}`],
+      stdin: message,
       env: pickEnv(ZENITY_X11_ENV, env, { locale: true }),
     };
   }
@@ -562,6 +567,7 @@ export async function pinFolderBounded(
 
 export interface HostPermissionsOptions {
   onDesktopConfirmation?: (pending: boolean) => void;
+  reviewAction?: (message: string, signal: AbortSignal) => Promise<void>;
   pinFolder?: FolderPinFn;
   pinTimeoutMs?: number;
 }
@@ -588,7 +594,7 @@ export class HostPermissions {
   constructor(
     directory: string,
     private readonly invalidate: () => void | Promise<void>,
-    private readonly confirm = confirmOnHost,
+    private readonly testConfirm: ((message: string) => Promise<void>) | undefined,
     private readonly stopObservers: () => Promise<void> = async () => {},
     private readonly signMac: (data: string) => string | null,
     private readonly invalidateDesktop: () => void | Promise<void> = invalidate,
@@ -636,7 +642,10 @@ export class HostPermissions {
       ...(loaded.readOnly || meta.readOnly ? { readOnly: true } : {}),
     };
   }
-  private async requestConfirmation(message: string): Promise<void> {
+  private requestConfirmation(message: string) {
+    return this.guardedReview(() => (this.testConfirm ?? confirmOnHost)(message));
+  }
+  private async guardedReview(review: () => Promise<void>): Promise<void> {
     const now = Date.now();
     if (this.cancelCooldownMs > 0) {
       const backoffMs = Math.min(this.cancelCooldownMs * Math.pow(2, Math.max(0, this.consecutiveCancels - 1)), 300_000);
@@ -649,10 +658,10 @@ export class HostPermissions {
       }
       this.recentPromptTimes.push(now);
     }
-    // Dismiss runtime-controlled floating overlays before displaying any independent host dialog.
+    // Stop overlays and observation for both enrollment and inline review.
     await this.stopObservers().catch(() => undefined);
     try {
-      await this.confirm(message);
+      await review();
       this.lastCancelAt = 0;
       this.consecutiveCancels = 0;
     } catch (err) {
@@ -984,8 +993,8 @@ export class HostPermissions {
   get desktopPolicy() {
     return {
       readOnly: this.state.readOnly === true,
-      fullControl: this.state.desktop === true && this.state.readOnly !== true && this.state.fullControl !== false,
-      commitGate: this.state.commitGate !== false,
+      fullControl: this.state.desktop === true && this.state.readOnly !== true && this.state.fullControl === true,
+      commitGate: true,
       physical: this.state.physical === true,
       liveStreaming: this.state.desktop === true && this.state.readOnly !== true &&
         this.state.fullControl === true && this.state.liveStreaming === true && this.state.liveConsentVersion === LIVE_CONSENT_VERSION,
@@ -996,16 +1005,24 @@ export class HostPermissions {
   get capabilities(): HostCapabilities {
     return { desktop: { enabled: this.state.desktop, ...this.desktopPolicy }, observer: this.state.observer ?? noObserver(), paused: this.state.paused === true };
   }
-  async confirmDesktop(message: string, observation = false) {
+  async confirmDesktop(message: string, observation = false, signal?: AbortSignal) {
     if (this.changing || this.desktopConfirming) throw new Error("Another host permission request is open.");
     if (observation ? !this.observerPolicy.prompt : !this.desktopEnabled) throw new Error("Computer Use is paused or disabled.");
+    return this.confirmTransaction(message, signal);
+  }
+  async confirmTransaction(message: string, cancellation?: AbortSignal) {
+    const timeout = AbortSignal.timeout(90_000);
+    const signal = cancellation ? AbortSignal.any([timeout, cancellation]) : timeout;
+    const review = this.options?.reviewAction ?? this.testConfirm;
+    if (!review) throw new Error("No paired action reviewer.");
+    if (this.changing || this.desktopConfirming) throw new Error("Another host permission request is open.");
     this.desktopConfirming = true;
     let done!: () => void;
     this.pendingDesktopConfirm = new Promise<void>(resolve => { done = resolve; });
     try {
       this.options?.onDesktopConfirmation?.(true);
       await this.invalidateDesktop();
-      await this.requestConfirmation(message);
+      await this.guardedReview(() => review(message, signal));
     } finally {
       this.desktopConfirming = false;
       this.pendingDesktopConfirm = null;
@@ -1025,15 +1042,15 @@ export class HostPermissions {
     const enabled = desktop?.enabled ?? this.state.desktop;
     if (!enabled && desktop?.physical) throw new Error("Enable Computer Use before allowing physical input.");
     if (!enabled && desktop?.liveStreaming) throw new Error("Enable Computer Use before enabling Live Desktop streaming.");
-    const { readOnly = false, blocked = [] } = { ...this.desktopPolicy, ...desktop };
+    if (desktop?.commitGate === false) throw new Error("Review of sensitive desktop actions is required.");
+    const blocked = desktop?.blocked ?? this.desktopPolicy.blocked;
+    const enrolling = !this.state.desktop && enabled;
+    const readOnly = desktop?.readOnly ?? (enrolling ? desktop?.fullControl !== true : this.desktopPolicy.readOnly);
     if (readOnly && desktop?.liveStreaming) throw new Error("Turn off read-only mode before enabling Live Desktop streaming.");
-    const defaultPhysical = !this.state.desktop && enabled && !readOnly ? true : this.desktopPolicy.physical;
-    const physical = enabled && !readOnly && (desktop?.physical ?? defaultPhysical);
-    const rawFullControl = desktop?.fullControl ?? (readOnly ? false : (!this.state.desktop && enabled ? true : this.desktopPolicy.fullControl));
-    const fullControl = enabled && !readOnly && rawFullControl !== false;
-    const commitGate = desktop?.commitGate ?? this.desktopPolicy.commitGate;
+    const physical = enabled && !readOnly && (desktop?.physical ?? (!enrolling && this.desktopPolicy.physical));
+    const fullControl = enabled && !readOnly && (desktop?.fullControl ?? (!enrolling && this.desktopPolicy.fullControl));
+    const commitGate = true;
     if (!fullControl && desktop?.liveStreaming) throw new Error("Live Desktop requires Full control.");
-    // A downgrade revokes Live. Returning to Full control never silently re-enables it.
     const liveStreaming = fullControl && (desktop?.liveStreaming ?? this.desktopPolicy.liveStreaming);
     if (!Array.isArray(blocked) || blocked.length > 50 || blocked.some(item => typeof item !== "string" || !item.trim() || item.length > 120 || /[\u0000-\u001f]/.test(item))) throw new Error("Invalid blocked app list.");
     const old = this.desktopPolicy;
@@ -1046,26 +1063,21 @@ export class HostPermissions {
       const powers: string[] = [];
       const nextBlockedLower = new Set(blocked.map(item => item.toLowerCase()));
       const removed = old.blocked.filter(item => !nextBlockedLower.has(item.toLowerCase()));
-      const disablingCommitGate = enabled && fullControl && !commitGate && (resuming || !this.state.desktop || !old.fullControl || old.commitGate);
       if (enabled && (resuming || !this.state.desktop || (old.readOnly && !readOnly) || (!old.fullControl && fullControl) || (physical && !old.physical))) {
         powers.push(
           readOnly
             ? "Computer Use can read approved windows."
             : fullControl
-              ? commitGate
-                ? "Computer Use can operate approved windows in full control while pausing before sending, deleting, paying, or publishing (watch your screen and press Esc to stop)."
-                : "Computer Use can operate approved windows in full control without pausing before sending, deleting, paying, or publishing (watch your screen and press Esc to stop)."
+              ? "Computer Use can operate approved windows in full control. Detected sends, deletions, payments and posts require host confirmation. Detection can miss actions. Press Esc to stop."
               : "Computer Use can operate approved windows.",
         );
         if (physical) powers.push("Allow physical keyboard and pointer input.");
-      } else if (disablingCommitGate) {
-        powers.push("Allow Full Control to send, delete, pay, or publish without pausing for confirmation.");
       }
       if (liveStreaming && (resuming || !this.state.desktop || !old.liveStreaming)) {
         powers.push(
           "Allow experimental Live Desktop in Full control? Google (gemini-live-1) receives microphone audio, screenshots up to once a second, " +
           "window titles, field values and off-screen text from apps or windows you select each session. Only detected password fields are masked. " +
-          `Gemini can read, click and type. Each session can separately authorize sending, deleting, paying or posting without confirmation. Optional delegation shares tasks, screenshots and tool results with ${LIVE_DELEGATE_DISPLAY_NAME}. ` +
+          `Gemini can read, click and type. Finish detected sends, deletions, payments and posts yourself. Detection can miss actions. Optional delegation shares tasks, screenshots and tool results with ${LIVE_DELEGATE_DISPLAY_NAME}. ` +
           "You choose separately whether Gemini Live can receive delegated answers. Press Esc to stop.",
         );
       }

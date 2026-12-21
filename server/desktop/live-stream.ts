@@ -167,6 +167,7 @@ export class LiveDesktopController {
     if (!this.hooks.isEnabled()) throw new Error("Live Desktop streaming is turned off or paused in Settings.");
     const eligibilityError = liveChatProblem(chatId);
     if (eligibilityError) throw new Error(eligibilityError);
+    if (opts.allowCommits === true) throw new Error("Live submissions require manual action.");
     if (opts.consentConfirmed !== true) {
       throw new Error("Explicit per-session consent is required before starting Live Desktop streaming.");
     }
@@ -258,7 +259,7 @@ export class LiveDesktopController {
       {
         sessionId,
         chatId,
-        selectedApps, windowIds, allowCommits: opts.allowCommits === true, allowDelegation, shareResults,
+        selectedApps, windowIds, allowCommits: false, allowDelegation, shareResults,
         thinkingLevel,
         ...(opts.voiceName ? { voiceName: opts.voiceName } : {}),
         ...(systemInstructions ? { systemInstructions } : {}),

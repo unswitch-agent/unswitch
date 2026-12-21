@@ -25,6 +25,8 @@ class GuestRun {
   private closed = false;
   private streams = new Map<Worker, GuestStream>();
 
+  get isClosed(): boolean { return this.closed; }
+
   constructor(session: RunSession) { session.onStop(() => this.close()); }
 
   private async start() {
@@ -90,7 +92,11 @@ export function guestWorker(session: RunSession, kind: Worker) {
   if (session.stopped) throw new Error("The run has stopped.");
   const roles = runs.get(session) ?? {};
   runs.set(session, roles);
-  const run = roles[kind] ??= new GuestRun(session);
+  let run = roles[kind];
+  if (!run || (kind === "C" && run.isClosed)) {
+    run = new GuestRun(session);
+    roles[kind] = run;
+  }
   return run.open(kind);
 }
 export function closeGuest(session: RunSession) { for (const run of Object.values(runs.get(session) ?? {})) run.close(); }

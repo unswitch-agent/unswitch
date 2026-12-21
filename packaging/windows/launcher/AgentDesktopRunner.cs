@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -194,7 +195,8 @@ namespace UnswitchLauncher
                 try
                 {
                     JOBOBJECT_EXTENDED_LIMIT_INFORMATION info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
-                    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | 0x8; // JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+                    info.BasicLimitInformation.ActiveProcessLimit = 1;
                     int size = Marshal.SizeOf(typeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION));
                     IntPtr ptr = Marshal.AllocHGlobal(size);
                     try
@@ -297,8 +299,7 @@ namespace UnswitchLauncher
                 psi.EnvironmentVariables["AGENT_DESKTOP_HOME"] = homeDir;
                 if (!string.IsNullOrEmpty(session)) psi.EnvironmentVariables["AGENT_DESKTOP_SESSION"] = session;
 
-                Process proc = new Process { StartInfo = psi };
-                ActiveDesktopProc tracked = new ActiveDesktopProc { Process = proc, JobHandle = IntPtr.Zero, Scope = scope ?? "" };
+                ActiveDesktopProc tracked = new ActiveDesktopProc { JobHandle = IntPtr.Zero, Scope = scope ?? "" };
                 System.Threading.Timer timer = null;
                 byte[] stdoutBytes = new byte[0];
                 byte[] stderrBytes = new byte[0];
@@ -308,10 +309,11 @@ namespace UnswitchLauncher
                 lock (procLock) activeProcs[reqId] = tracked;
                 try
                 {
-                    proc.Start();
-                    IntPtr jobHandle = CreateKillOnCloseJob(proc);
-                    lock (procLock) tracked.JobHandle = jobHandle;
-
+                    using (var input = new AnonymousPipeServerStream(PipeDirection.Out, HandleInheritability.Inheritable))
+                    using (var output = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable))
+                    using (var errors = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable))
+                    {
+                    Process proc = StartDesktopRestricted(psi, tracked, input, output, errors);
                     timer = new System.Threading.Timer(delegate
                     {
                         tracked.TimedOut = true;
@@ -321,15 +323,15 @@ namespace UnswitchLauncher
                     if (!string.IsNullOrEmpty(stdinB64))
                     {
                         byte[] inputBytes = Convert.FromBase64String(stdinB64);
-                        proc.StandardInput.BaseStream.Write(inputBytes, 0, inputBytes.Length);
+                        input.Write(inputBytes, 0, inputBytes.Length);
                     }
-                    proc.StandardInput.Close();
+                    input.Close();
 
                     SafeWaitSignal outDone = new SafeWaitSignal();
                     SafeWaitSignal errDone = new SafeWaitSignal();
                     ThreadPool.QueueUserWorkItem(delegate
                     {
-                        try { stdoutBytes = ReadStreamCapped(proc.StandardOutput.BaseStream, maxBytes, out outOverflow); }
+                        try { stdoutBytes = ReadStreamCapped(output, maxBytes, out outOverflow); }
                         catch { }
                         finally
                         {
@@ -339,7 +341,7 @@ namespace UnswitchLauncher
                     });
                     ThreadPool.QueueUserWorkItem(delegate
                     {
-                        try { stderrBytes = ReadStreamCapped(proc.StandardError.BaseStream, 64 * 1024, out errOverflow); }
+                        try { stderrBytes = ReadStreamCapped(errors, 64 * 1024, out errOverflow); }
                         catch { }
                         finally { errDone.Signal(); }
                     });
@@ -356,13 +358,14 @@ namespace UnswitchLauncher
                         { "stderrB64", Convert.ToBase64String(stderrBytes) },
                         { "timedOut", tracked.TimedOut },
                     };
+                    }
                 }
                 finally
                 {
                     if (timer != null) timer.Dispose();
                     lock (procLock) activeProcs.Remove(reqId);
                     TerminateDesktopProc(tracked);
-                    proc.Dispose();
+                    if (tracked.Process != null) tracked.Process.Dispose();
                 }
             }
 
@@ -372,6 +375,7 @@ namespace UnswitchLauncher
                 IntPtr jobToClose = IntPtr.Zero;
                 lock (procLock)
                 {
+                    entry.Cancelled = true;
                     jobToClose = entry.JobHandle;
                     entry.JobHandle = IntPtr.Zero;
                 }

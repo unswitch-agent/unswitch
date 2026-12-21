@@ -406,9 +406,6 @@ export interface ExecuteDesktopBatchDeps {
   hostPlatform: HostPlatform;
   blockedApps: readonly string[];
   ownPorts: readonly number[];
-  commitGateEnabled: boolean;
-  fullControl: boolean;
-  hasSessionCommitGrant: (appKey: string) => boolean;
   hasSelfSiblingApp: (app: string, windowId: string) => boolean;
   validateScope: () => void;
   getPhysicalInputSeq: () => number;
@@ -604,7 +601,7 @@ export async function executeDesktopBatch(deps: ExecuteDesktopBatchDeps): Promis
         ? toScreenXY(bounds, { x: action.x, y: action.y })
         : undefined;
 
-    if ((deps.live || deps.commitGateEnabled) && (action.action !== "hover" && action.action !== "scroll" && action.action !== "drag")) {
+    if (action.action !== "hover" && action.action !== "scroll" && action.action !== "drag") {
       let inspection: CommitElementInspection | undefined;
       if (cmd.verb === "mouse-click" && screenPoint) {
         if (helperActive && deps.fastHelper && live.pid) {
@@ -658,15 +655,12 @@ export async function executeDesktopBatch(deps: ExecuteDesktopBatchDeps): Promis
           }
           return blockedLiveCommit(i);
         }
-        const appKey = (liveBundle || normalizeAppName(liveApp)).trim().toLowerCase();
-        if (!deps.fullControl || !deps.hasSessionCommitGrant(appKey)) {
-          const labelHint = decision.targetLabel ? ` ("${cleanText(decision.targetLabel, 50)}")` : "";
-          return finish(
-            "commit_action",
-            i,
-            `Batch stopped before action #${i + 1}${labelHint}. This action needs separate review.`,
-          );
-        }
+        const labelHint = decision.targetLabel ? ` ("${cleanText(decision.targetLabel, 50)}")` : "";
+        return finish(
+          "commit_action",
+          i,
+          `Batch stopped before action #${i + 1}${labelHint}. This action needs separate review.`,
+        );
       }
       if (deps.live && screenPoint) {
         if (!inspection?.ok || inspection.pid !== live.pid || !sameTitle(live, inspection.windowTitle)) {

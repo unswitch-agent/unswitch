@@ -550,7 +550,6 @@ export function buildCommitGateApproval(
     title,
     fields,
     expiresAt: challenge.expiresAt,
-    ...(app ? { desktopSession: { app, scope: "commit-gate" as const } } : {}),
   };
 }
 

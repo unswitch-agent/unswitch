@@ -243,6 +243,8 @@ export function verifiedSessionId(c: Context): string | undefined {
 const pendingSignedCommits = new WeakMap<Context, string>();
 
 type SignedActionOutcome = {
+  permissionUpdated?: boolean;
+  readReceipt?: import("../../shared/dispatch-permissions.ts").ReadReceipt;
   liveSessionId?: string;
   webCommit?: WebPolicyCommit;
   webError?: string;
@@ -253,6 +255,8 @@ type SignedActionOutcome = {
 };
 
 function applySignedActionOutcome(c: Context, outcome: SignedActionOutcome): void {
+  if (outcome.readReceipt) c.set("readReceipt", outcome.readReceipt);
+  if (outcome.permissionUpdated) c.set("permissionUpdated", true);
   if (outcome.liveSessionId) c.set("liveSessionId", outcome.liveSessionId);
   if (outcome.webCommit) {
     applyWebCommit(LOCAL_USER, outcome.webCommit);
@@ -308,9 +312,13 @@ export function isStreamingBinaryUploadRoute(method: string, pathname: string): 
 
 export function isRouteOwnedSignedCommit(method: string, pathname: string): boolean {
   const upper = method.toUpperCase();
+  if (upper === "PATCH") return pathname === "/api/plugins/openbudget/permissions" ||
+    /^\/api\/connections\/(?:[\w-]+|health\/(?:garmin|oura)\/policy)$/.test(pathname);
   if (upper === "POST") {
     return (
+      /^\/api\/chats\/[\w-]+\/messages$/.test(pathname) ||
       pathname === "/api/reset" ||
+      pathname === "/api/permissions/dispatch" ||
       pathname === "/api/settings/browser-logins" ||
       pathname === "/api/settings/browser-cookies" ||
       pathname === "/api/plugins/browser/fill-login" ||
@@ -320,7 +328,9 @@ export function isRouteOwnedSignedCommit(method: string, pathname: string): bool
     );
   }
   if (upper === "DELETE") {
-    return /^\/api\/connections\/[a-z-]+\/installation$/.test(pathname);
+    return /^\/api\/connections\/[a-z-]+\/installation$/.test(pathname) ||
+      /^\/api\/connections\/health\/(?:garmin|oura)\/(?:policy|permissions\/[\w-]+)$/.test(pathname) ||
+      pathname === "/api/connections/chat-reads";
   }
   return false;
 }
@@ -345,10 +355,10 @@ async function verifyBrowserRequest(c: Context) {
     (c.req.method === "PATCH" && /^\/api\/mcp\/servers\/[A-Za-z0-9_-]{1,80}$/.test(pathname));
   if (
     isMcpEnroll ||
-    (routeCommits && c.req.method !== "DELETE") ||
+    (routeCommits && (c.req.method !== "DELETE" || pathname === "/api/connections/chat-reads")) ||
     (c.req.method === "PATCH" && /^\/api\/connections\/built-in\/web_(fetch|search)\/(policies|permissions)$/.test(pathname))
   ) {
-    const maxBytes = isMcpEnroll ? 65_536 : 16_384;
+    const maxBytes = pathname.endsWith("/messages") ? MAX_STANDARD_BODY_BYTES : isMcpEnroll ? 65_536 : 16_384;
     const bytes = c.req.raw.body ? await readBoundedStream(c.req.raw.body, maxBytes, { idleTimeoutMs: 5000, totalTimeoutMs: 10_000 }) : Buffer.alloc(0);
     if (!bytes || sha256Hex(bytes.toString("utf8")) !== digest) {
       authFailureCode.set(c, "body-invalid");

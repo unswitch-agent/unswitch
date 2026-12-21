@@ -1227,9 +1227,9 @@ describe("Computer Use target resolution and settings migration", () => {
     assert.equal(mgr.resolveTarget("chat_t", { ref: "@never:e9" }, policy).ok, false);
   });
 
-  it("migrates legacy v1/v2/v3 installs off ask-risky/ask-every to full-control while keeping read-only and explicit later choices", async () => {
+  it("migrates legacy installations to read-only while keeping host grants and explicit later choices", async () => {
     const { currentSettings, updateSettings, SETTINGS_SCHEMA_VERSION } = await import("../plugins/fastforward/settings.ts");
-    assert.ok(SETTINGS_SCHEMA_VERSION >= 4);
+    assert.ok(SETTINGS_SCHEMA_VERSION >= 5);
     let saved: unknown = { ...DEFAULT_FASTFORWARD_SETTINGS, computerUseAccess: "ask-risky", schemaVersion: 1 };
     const fakeCtx = {
       userId: "u",
@@ -1240,11 +1240,11 @@ describe("Computer Use target resolution and settings migration", () => {
       },
       notifyCatalogChanged: () => undefined,
     } as never;
-    assert.equal(currentSettings(fakeCtx).computerUseAccess, "full-control");
+    assert.equal(currentSettings(fakeCtx).computerUseAccess, "read-only");
     saved = { ...DEFAULT_FASTFORWARD_SETTINGS, computerUseAccess: "ask-every", schemaVersion: 2 };
-    assert.equal(currentSettings(fakeCtx).computerUseAccess, "full-control");
+    assert.equal(currentSettings(fakeCtx).computerUseAccess, "read-only");
     saved = { ...DEFAULT_FASTFORWARD_SETTINGS, computerUseAccess: "ask-every", schemaVersion: 3 };
-    assert.equal(currentSettings(fakeCtx).computerUseAccess, "full-control");
+    assert.equal(currentSettings(fakeCtx).computerUseAccess, "read-only");
     saved = { ...DEFAULT_FASTFORWARD_SETTINGS, computerUseAccess: "read-only", schemaVersion: 3 };
     assert.equal(currentSettings(fakeCtx).computerUseAccess, "read-only");
     assert.equal(updateSettings(fakeCtx, { computerUseAccess: "ask-every" }).ok, true);

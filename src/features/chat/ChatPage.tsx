@@ -13,6 +13,7 @@ import type { Attachment, ChatMessage } from "@shared/types";
 import { ArrowDown, ArrowRight, BrainCircuit, CalendarClock, FolderClosed, FolderInput, MessageSquareDashed, PanelRight, PanelRightClose, X } from "lucide-react";
 import { Suspense, useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { PendingPermission } from "./DispatchPermissions";
 import { Composer } from "./Composer";
 import { MessageView } from "./MessageView";
 import { ModelPicker } from "./ModelPicker";
@@ -116,6 +117,7 @@ function NewChat() {
             />
           </div>
 
+          <PendingPermission />
           <details className="mt-2 text-sm text-ink-2">
             <summary className="w-fit cursor-pointer py-3 font-medium hover:text-ink">{t("chat.examplesAria")}</summary>
             <ul className="divide-y divide-line">
@@ -165,6 +167,8 @@ function Conversation({ chatId }: { chatId: string }) {
   const t = useT();
   const chat = useApp((s) => s.chats.find((c) => c.id === chatId));
   const messages = useApp((s) => s.messages[chatId] ?? EMPTY);
+  const pending = useApp(s => !s.pendingPermission?.chatId || s.pendingPermission.chatId === chatId ? s.pendingPermission : null);
+  const voiceOpen = useApp(s => s.voiceFor !== null);
   const loaded = useApp((s) => Boolean(s.loaded[chatId]));
   const project = useApp((s) => s.projects.find((p) => p.id === chat?.projectId));
   const memoryOn = useApp((s) => s.settings.memoryEnabled);
@@ -174,7 +178,7 @@ function Conversation({ chatId }: { chatId: string }) {
   const [missing, setMissing] = useState(false);
   const [movingProject, setMovingProject] = useState(false);
   const [scheduling, setScheduling] = useState(false);
-  const { scroller, atBottom, onScroll, jumpToLatest, followOnSend } = useChatScroll(chatId, loaded, messages);
+  const { scroller, atBottom, onScroll, jumpToLatest, followOnSend } = useChatScroll(chatId, loaded, pending ?? messages);
 
   useEffect(() => {
     let cancelled = false;
@@ -211,7 +215,10 @@ function Conversation({ chatId }: { chatId: string }) {
   }
 
   const running = Boolean(chat?.running);
-  const reviewing = chat?.waiting === "approval";
+  const showPermission = pending && !voiceOpen;
+  const currentReply = showPermission && messages.findLast(m => m.role === "assistant" && m.status === "streaming");
+  const reviewing = chat?.waiting === "approval" || !!pending;
+  const waiting = !!chat?.waiting || !!pending;
   const send = async (text: string, attachments: Attachment[]) => {
     followOnSend();
     return (await useApp.getState().send(chatId, text, { attachments })) !== null;
@@ -245,14 +252,20 @@ function Conversation({ chatId }: { chatId: string }) {
                 onClick={() => useApp.getState().openActivityPanel({ chatId })}
                 className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1 text-xs text-ink-3 transition-colors hover:bg-hover hover:text-ink"
               >
-                <Dot tone={chat?.waiting ? "warn" : "accent"} pulse={!chat?.waiting} />
-                <span className="hidden sm:inline">{chat?.waiting ? t("nav.waitingForYou") : t("nav.working")}</span>
+                <Dot tone={waiting ? "warn" : "accent"} pulse={!waiting} />
+                <span className="hidden sm:inline">{waiting ? t("nav.waitingForYou") : t("nav.working")}</span>
               </button>
             )}
           </div>
+          {reviewing && !atBottom && (
+            <IconButton label={t("chat.jumpLatest")} size="md" onClick={jumpToLatest}>
+              <ArrowDown aria-hidden className="size-4.5" />
+            </IconButton>
+          )}
           {chat && !chat.todayRunId && messages.length > 0 && (
             <IconButton
               label={t("chatMenu.turnIntoSchedule")}
+              className={reviewing && !atBottom ? "hidden sm:inline-flex" : undefined}
               size="md"
               disabled={running}
               onClick={() => setScheduling(true)}
@@ -295,8 +308,9 @@ function Conversation({ chatId }: { chatId: string }) {
                 </div>
               )}
               {messages.map((m) => (
-                <MessageView key={m.id} message={m} />
+                <MessageView key={m.id} message={m} permission={m === currentReply ? pending : null} />
               ))}
+              {showPermission && !currentReply && <PendingPermission chatId={pending.chatId} />}
             </div>
           </div>
           {!atBottom && !reviewing && (
@@ -313,11 +327,6 @@ function Conversation({ chatId }: { chatId: string }) {
 
         <div className="safe-b shrink-0">
           <div className="mx-auto w-full max-w-[46rem] px-3 pb-3 sm:px-6 sm:pb-5">
-            {reviewing && !atBottom && (
-              <button type="button" onClick={jumpToLatest} className="mx-auto flex min-h-11 items-center gap-2 text-sm font-medium text-accent">
-                {t("chat.jumpLatest")} <ArrowDown aria-hidden className="size-4" />
-              </button>
-            )}
             {chat?.todayRunId ? (
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line py-2 text-sm text-ink-2">
                 <p>{t("today.transcript")}</p>

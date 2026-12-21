@@ -582,8 +582,10 @@ describe("ZIP export & import routes and data fidelity", () => {
     assert.equal(restored.memories.length, 2);
     const rPersonal = restored.memories.find((m) => m.id === memPersonal.id);
     assert.ok(rPersonal);
-    assert.equal(rPersonal.always, true);
-    assert.equal(rPersonal.pinned, true);
+    assert.equal(rPersonal.via, "imported");
+    assert.equal(rPersonal.outdated, true);
+    assert.equal(rPersonal.always, undefined);
+    assert.equal(rPersonal.pinned, undefined);
     assert.ok(restored.graph.entities.some((e) => e.name === "Alice" && e.type === "person"));
     assert.ok(restored.graph.relations.some((r) => r.label === "works at"));
     assert.equal(restored.memorySuggestions.length, 1);

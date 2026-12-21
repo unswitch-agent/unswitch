@@ -48,10 +48,12 @@
         "singleClaimOnly",
         "onlyOwningTabExtends",
         "shareResultsRequiresDelegation",
-        "boundedGrants"
+        "boundedGrants",
+        "noLiveCommits"
       ],
       "required": [
-        "ownerClaimTest"
+        "ownerClaimTest",
+        "manualCommitTest"
       ],
       "runtime": "tests/quint-trace-replay.test.ts"
     },

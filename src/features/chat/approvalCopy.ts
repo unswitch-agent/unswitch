@@ -43,6 +43,7 @@ const NON_CONNECTION_SERVICE_KEYS = {
   openbudget: "schedules.connector.openbudget",
   telegram: "schedules.connector.telegram",
   "slack-channel": "schedules.connector.slack-channel",
+  shop: "schedules.connector.shop",
   oura: "schedules.connector.oura",
   podcast: "schedules.connector.podcast",
   standup: "schedules.connector.standup",

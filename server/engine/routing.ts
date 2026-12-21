@@ -167,7 +167,6 @@ export function selectPermittedRoute(
     hasAttachments: input.hasAttachments,
   });
   const dataCategories = [...(input.dataCategories ?? [])];
-  const disclosure = modelDisclosureRules(state);
 
   const explicitRef = chat.pinnedRoute ?? chat.model;
   if (explicitRef) {
@@ -205,6 +204,7 @@ export function selectPermittedRoute(
   const permitted = input.candidates.filter((c) => {
     if (routing.localOnlyScope && !c.localOnly) return false;
     if (!c.localOnly) {
+      const disclosure = modelDisclosureRules(state, c.ref.provider);
       if (dataCategories.includes("memory") && disclosure.memory !== "allow") return false;
       if (dataCategories.includes("files") && disclosure.files !== "allow") return false;
       if (dataCategories.includes("tools") && disclosure.tools !== "allow") return false;

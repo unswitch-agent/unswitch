@@ -23,14 +23,15 @@ import { CLAUDE_SESSION_UUID_RE } from "./claude-invocation.ts";
 import { BrokerComposio } from "./composio.ts";
 import { BrokerTelegram } from "./telegram.ts";
 import { BrokerOpenBudget } from "./openbudget.ts";
-import { isConnectorRequest, PreparedConnectorRequests } from "./connector-requests.ts";
+import { BrokerShop } from "./shop.ts";
+import { isConnectorRequest } from "./connector-requests.ts";
+import { TransactionReview } from "./transaction.ts";
 import { DesktopAuthority } from "./desktop-authority.ts";
 import { DirectAccounts } from "./direct-accounts.ts";
 import { requiresDirectAuthorization } from "./direct-effect.ts";
 import { assertSafeICloudUrl } from "./direct-caldav-transport.ts";
 import { GeminiLiveManager, type GeminiLiveTimingOptions, type GeminiLiveWsFactory } from "./gemini-live.ts";
 import {
-  confirmOnHostPrompt,
   HOST_POLICY_META_KEY,
   HostPermissions,
   setHostConfirmBridge,
@@ -39,7 +40,7 @@ import {
 import { BrokerHttpMcpPool } from "./http-mcp.ts";
 import { ModelDownloads } from "./model-downloads.ts";
 import { type BrokerFrame, MAX_BROKER_FRAME_BYTES } from "./protocol.ts";
-import { authorizeProviderSend, ProviderCheckChannel, withProviderAuthority } from "./provider-authority.ts";
+import { authorizeProviderSend, ProviderCheckChannel } from "./provider-authority.ts";
 import { ProviderProxies } from "./provider-proxies.ts";
 import { dispatchBrowserRpc } from "./rpc/browser.ts";
 import { dispatchDesktopAndPermissionsRpc } from "./rpc/desktop.ts";
@@ -73,6 +74,7 @@ export interface BrokerServerOptions {
   isolation?: ProcessIsolation;
   /** Test-only: stand-ins for how the broker finds the programs it starts. */
   spawnPolicy?: Partial<SpawnPolicyContext>;
+  reviewPermissionForTest?: import("./grants.ts").PermissionUI["reviewForTest"];
   confirmHostPermission?: (message: string) => Promise<void>;
   /** Test-only: loopback/mock base URL override for ElevenLabs proxy tests. */
   elevenLabsBaseUrl?: string;
@@ -104,7 +106,6 @@ export interface BrokerServerOptions {
 }
 
 export class BrokerServer {
-  private connectorRequests = new WeakMap<Set<string>, PreparedConnectorRequests>();
   private readonly downloads: ModelDownloads;
   private readonly allowUnsignedMcpForTest: boolean;
   private readonly reviewer: DisclosureReviewer;
@@ -112,6 +113,7 @@ export class BrokerServer {
   private readonly desktopAuthority: DesktopAuthority;
   private readonly browserAuthority: BrowserAuthority;
   private readonly hostPermissions: HostPermissions;
+  private readonly transactions: TransactionReview;
   private readonly spawner: BrokerSpawner;
   private readonly httpMcp: BrokerHttpMcpPool;
   readonly dataDir: string;
@@ -119,6 +121,7 @@ export class BrokerServer {
   private readonly composio: BrokerComposio;
   private readonly telegram: BrokerTelegram;
   private readonly openBudget: BrokerOpenBudget;
+  private readonly shop: BrokerShop;
   private readonly proxies: ProviderProxies;
   private readonly vault: EncryptedVaultStore;
   private readonly piModels: ReturnType<typeof createPiModels>;
@@ -144,7 +147,6 @@ export class BrokerServer {
   desktopEscapeReady(): boolean {
     return this.spawner.desktopEscapeReady();
   }
-
   private effectiveCapabilities() {
     const caps = this.hostPermissions.capabilities;
     if (
@@ -161,7 +163,7 @@ export class BrokerServer {
   constructor(opts: BrokerServerOptions) {
     if (process.env.NODE_ENV !== "test") {
       const testOnly = [
-        opts.vault, opts.spawnPolicy, opts.confirmHostPermission, opts.elevenLabsBaseUrl, opts.providerFetch,
+        opts.vault, opts.spawnPolicy, opts.confirmHostPermission, opts.reviewPermissionForTest, opts.elevenLabsBaseUrl, opts.providerFetch,
         opts.updateFetch, opts.attachmentFetch, opts.allowUnsignedMcpForTest, opts.classifyDisclosureForTest, opts.localLlmTestServer,
         opts.lanProxyConfig, opts.browserHooks, opts.geminiLiveWsFactory, opts.geminiLiveTiming,
       ];
@@ -227,6 +229,7 @@ export class BrokerServer {
       vault: this.vault,
       spawnPolicy: this.spawnPolicy,
       getHostPermissions: () => this.hostPermissions,
+      getTransactions: () => this.transactions,
       getDesktopAuthority: () => this.desktopAuthority,
       winHostBridge: this.winHostBridge,
       linuxWindowOpacity: this.linuxWindowOpacity,
@@ -297,6 +300,7 @@ export class BrokerServer {
       },
       {
         onDesktopConfirmation: (pending) => this.geminiLive.setHostConfirming(pending),
+        reviewAction: (message, signal) => this.transactions.grants.reviewOnce(message, signal),
         ...(process.env.NODE_ENV === "test" ? { pinFolder: opts.hostPinFolder, pinTimeoutMs: opts.hostPinTimeoutMs } : {}),
       },
     );
@@ -341,6 +345,9 @@ export class BrokerServer {
       fn ? async (input, init) => { await authorizeProviderSend(); return fn(input, init); } : undefined;
     const fixtureFetch = wrapFetch(opts.providerFetch);
     this.updateFetch = opts.updateFetch;
+    this.transactions = new TransactionReview(this.hostPermissions, this.vault, {
+      changed: permission => this.notifyHostEvent("permissions_changed", { permission }), reviewForTest: opts.reviewPermissionForTest,
+    });
     this.direct = new DirectAccounts(
       this.vault, this.dataDir,
       fixtureFetch ?? isolatedFetch(this.dataDir, { caldav: true, authorize: (url) => { assertSafeICloudUrl(url.href); } }),
@@ -349,9 +356,10 @@ export class BrokerServer {
     this.composio = new BrokerComposio(this.vault, this.dataDir, process.env.NODE_ENV === "test" ? wrapFetch(opts.attachmentFetch) : undefined);
     this.telegram = new BrokerTelegram(this.vault, this.dataDir, fixtureFetch);
     this.openBudget = new BrokerOpenBudget(this.vault, this.dataDir);
+    this.shop = new BrokerShop(this.dataDir, fixtureFetch);
     this.sessions = new BrowserSessions(
       this.vault, opts.launcherSecret, undefined,
-      opts.confirmHostPermission ? (msg) => opts.confirmHostPermission!(msg) : confirmOnHostPrompt,
+      opts.confirmHostPermission,
       undefined, { getHttpsOrigin: () => this.activeHttpsOrigin() },
     );
     if (this.tailscale) {
@@ -372,11 +380,12 @@ export class BrokerServer {
     this.piModels = createPiModels(this.vault);
     this.webPolicy = new BrokerWebPolicyOwner(this.dataDir, this.vault, this.direct, this.reviewer, () => {
       this.signedActions.resetAll();
-      this.connectorRequests = new WeakMap();
+      this.transactions.reset();
       void this.browserAuthority?.stopAll();
     });
-    this.browserAuthority = new BrowserAuthority(this.dataDir, this.webPolicy, this.vault, opts.browserHooks);
+    this.browserAuthority = new BrowserAuthority(this.dataDir, this.webPolicy, this.vault, opts.browserHooks, this.transactions);
     this.signedActions = new BrokerSignedActionGate({
+      transactions: this.transactions,
       liveOwnerTimeoutMs: opts.geminiLiveTiming?.ownerTimeoutMs,
       browser: this.browserAuthority,
       vault: this.vault,
@@ -391,6 +400,7 @@ export class BrokerServer {
       activeHttpsOrigin: () => this.activeHttpsOrigin(),
     });
     this.llmHandlers = new BrokerLlmHandlers({
+      transactions: this.transactions,
       vault: this.vault,
       piModels: this.piModels,
       localLlm: this.localLlm,
@@ -445,7 +455,7 @@ export class BrokerServer {
     this.broadcast({ type: "shutdown" });
   }
 
-  notifyHostEvent(event: "fastforward_hotkey" | "hardware_escape" | "observation_activity", payload?: Record<string, unknown>): void {
+  notifyHostEvent(event: "fastforward_hotkey" | "hardware_escape" | "observation_activity" | "permissions_changed", payload?: Record<string, unknown>): void {
     this.broadcast({ type: "host_event", event, ...(payload ? { payload } : {}) });
   }
 
@@ -478,6 +488,7 @@ export class BrokerServer {
     for (const [, abort] of this.inFlightAborts) abort.abort();
     this.inFlightAborts.clear();
     this.telegram.close();
+    this.shop.close();
     await Promise.all([this.composio.close(), this.openBudget.close(), this.httpMcp.closeAll()]);
     for (const channel of this.channels) channel.destroy();
     this.channels.clear();
@@ -547,7 +558,7 @@ export class BrokerServer {
               return;
             }
             const reqParams = frame.params && typeof frame.params === "object" && !Array.isArray(frame.params) ? frame.params : {};
-            const providerRequest = frame.method === "connector.dispatch" || /^(direct|http|mcpHttp|composio|openbudget)\./.test(frame.method) ||
+            const providerRequest = frame.method === "connector.dispatch" || /^(direct|http|mcpHttp|composio|openbudget|shop)\./.test(frame.method) ||
               /^telegram\.(start|pair)$/.test(frame.method);
             if (providerRequest && this.activeProviderRequests >= 8) {
               send({ type: "res", id: frame.id, ok: false, error: "Too many active provider requests. Try again after one finishes." });
@@ -558,9 +569,8 @@ export class BrokerServer {
             this.inFlightAborts.set(frame.id, abort);
             ownedRequests.add(abort);
             const emitEvent = (event: unknown) => send({ type: "event", id: frame.id, event });
-            const check = frame.authority ? () => permissions.check(frame.authority!, abort.signal) : undefined;
-            void withProviderAuthority(check, () =>
-              this.dispatch(frame.id, frame.method, reqParams, { abort, emitEvent, send, ownedChildren, transfers, channel: sock, authority: frame.authority }),
+            void this.transactions.grants.run(frame, permissions, abort.signal, () =>
+              this.dispatch(frame.id, frame.method, reqParams, { abort, emitEvent, send, ownedChildren, transfers, channel: sock, unattended: frame.unattended === true, authority: frame.authority }),
             )
               .then((result) => send({ type: "res", id: frame.id, ok: true, result }))
               .catch((err) => send({ type: "res", id: frame.id, ok: false, error: err instanceof Error ? err.message : String(err) }))
@@ -598,7 +608,6 @@ export class BrokerServer {
       }
     });
   }
-
   private async dispatch(
     reqId: number,
     method: string,
@@ -612,18 +621,15 @@ export class BrokerServer {
       channel: Duplex;
       authority?: string;
       preparedId?: string;
+      unattended: boolean;
+      replyReview?: (target: unknown, text: string) => Promise<void>;
+      directReview?: (effect: string, owner: string | undefined, payload: Record<string, unknown>) => Promise<void>;
     },
   ): Promise<unknown> {
-    if (method === "connector.prepare" || method === "connector.dispatch" || method === "connector.discard") {
-      let requests = this.connectorRequests.get(ctx.ownedChildren);
-      if (!requests) this.connectorRequests.set(ctx.ownedChildren, (requests = new PreparedConnectorRequests()));
-      if (method === "connector.prepare") return requests.stage(params.method, params.payload);
-      if (typeof params.id !== "string" || Object.keys(params).length !== 1) throw new Error("Invalid connector authorization.");
-      if (method === "connector.discard") { requests.discard(params.id); return true; }
-      const prepared = requests.consume(params.id);
-      ctx.preparedId = params.id;
-      method = prepared.method;
-      params = prepared.params;
+    if (method.startsWith("connector.")) {
+      const request = await this.transactions.resolve(method, params, ctx);
+      if ("result" in request) return request.result;
+      ({ method, params } = request);
     } else if (isConnectorRequest(method, params)) {
       throw new Error("The connector requires a prepared request.");
     }
@@ -659,10 +665,12 @@ export class BrokerServer {
       composio: this.composio,
       telegram: this.telegram,
       openBudget: this.openBudget,
+      shop: this.shop,
       direct: this.direct,
       hostPermissions: this.hostPermissions,
       webPolicy: this.webPolicy,
       signedActions: this.signedActions,
+      transactions: this.transactions,
       allowUnsignedMcpForTest: this.allowUnsignedMcpForTest,
       removeDrivePermissions: (id) => this.removeDrivePermissions(id),
     });
@@ -673,8 +681,8 @@ export class BrokerServer {
         this.storageReady?.();
         this.storageReady = undefined;
         return true;
-      case "runtime.isolation":
-        return this.isolation;
+      case "permissions.list": return this.transactions.grants.snapshot();
+      case "runtime.isolation": return this.isolation;
       case "runtime.lanProxyConfig":
         if (this.tailscale) await this.tailscale.waitForInitialBoot(1_500);
         return this.activeLanProxyConfig();
@@ -747,7 +755,7 @@ export class BrokerServer {
         this.webPolicy.webApprovals.discard(params.id);
         return true;
       case "web.send":
-        return this.webPolicy.handleSend(params, ctx.abort.signal);
+        return this.webPolicy.handleSend(params, ctx.abort.signal, this.transactions, ctx.unattended);
       case "models.openPinned":
         return this.downloads.open(params.url, ctx.abort.signal);
       case "models.readPinned":

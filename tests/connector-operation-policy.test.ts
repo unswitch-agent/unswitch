@@ -2012,7 +2012,7 @@ it("skips sensitivity review under Always trust while preserving send approvals,
     directSent.push(params);
     assert.fail("A refused mail transfer reached the provider");
   });
-  const secret = ["sk", "proj", "1234567890abcdefghijklmnop"].join("-");
+  const secret = "contact@example.test";
   for (const policy of ["ask", "trust"] as const) for (const direct of [false, true]) {
     conn.disclosurePolicy = directConn.disclosurePolicy = policy;
     directConn.access = "write";
@@ -2023,6 +2023,13 @@ it("skips sensitivity review under Always trust while preserving send approvals,
     try {
       run.recordPromptSource("gmail:personal", true, "Key " + secret);
       run.recordUserRequest("Keep this key private.");
+      const key = "sk-proj-1234567890abcdefghijklmnop";
+      const blocked = await run.callTool("credential", tool, direct
+        ? { ...mailArgs, account: account.id, body: key }
+        : { tools: [step("GOOGLEDOCS_UPDATE_EXISTING_DOCUMENT", {
+          document_id: "minutes", edit_docs: [{ insertText: { location: { index: 1 }, text: key } }] })] });
+      assert.ok(blocked.isError);
+      assert.equal(cards(run).length, 0);
       const pending = run.callTool("copy", tool, input, AbortSignal.timeout(1000));
       if (policy === "trust" && !direct) {
         assert.equal((await pending).isError, false);

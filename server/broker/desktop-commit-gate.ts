@@ -226,14 +226,9 @@ export function unverifiedLiveClick(input: EvaluateDesktopCommitInput, decision:
     !inspection.isButtonLike && missingLiveRole(inspection.role);
 }
 
-/** Live has no per-action card to resolve uncertainty. Even with commit consent,
- * a generic warning (including one inferred from the app title alone) stays manual. */
-export function liveActionAllowed(input: EvaluateDesktopCommitInput, decision: CommitGateDecision, allowCommits: boolean): boolean {
-  if (decision.outcome === "refuse") return false;
-  if (decision.outcome === "confirm" && (!allowCommits || !decision.matchedPhrase ||
-      (decision.reasonCode !== "destructive_label" && decision.reasonCode !== "commit_key" && decision.reasonCode !== "commit_newline"))) {
-    return false;
-  }
+/** Live never dispatches a recognized or ambiguous submission. */
+export function liveActionAllowed(input: EvaluateDesktopCommitInput, decision: CommitGateDecision): boolean {
+  if (decision.outcome !== "allow") return false;
   const { cmd, refMeta, inspection, stdinText } = input;
   if (cmd.ref && REF_ACTIVATIONS.has(cmd.verb)) {
     return Boolean(refMeta && (refMeta.tabSwitchOnly || identifiedLiveControl(refMeta)));

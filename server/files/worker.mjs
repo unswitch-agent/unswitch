@@ -5,6 +5,7 @@
 // where supported and shares the canonical path, .git, and secret-file rules from
 // `server/files/rules.mjs` as a second lock. Plain JavaScript with no external dependencies.
 
+import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { fileTarget, entryIdentity, moveReviewedFile, publishExclusive, recoveryMessage, syncIfSupported, withReviewedFile } from "./target.mjs";
@@ -36,6 +37,9 @@ import {
 process.on("SIGUSR1", () => {});
 // Files published to Notes need exactly 0644, even under a restrictive host umask.
 process.umask(0o022);
+
+// The Linux filter must be in force across all threads before accepting even a probe.
+if (process.platform === "linux") createRequire(import.meta.url)("./build/file-filter.node");
 
 const config = JSON.parse(process.argv[2] ?? '{"grants":[]}');
 const grants = config.grants.map((g) => ({ path: g.path, mode: g.mode }));
@@ -863,6 +867,14 @@ if (config.probe) {
       return { writable: true };
     } catch (err) {
       return { writable: false, code: err && err.code };
+    }
+  };
+  ops.probeChmod = ({ path: target }) => {
+    try {
+      fs.chmodSync(target, 0o700);
+      return { allowed: true };
+    } catch (err) {
+      return { allowed: false, code: err && err.code };
     }
   };
   ops.probeFork = () => {

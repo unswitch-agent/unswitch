@@ -42,15 +42,17 @@ try {
   let peakKiB = 0, missedCritical = 0, falsePositives = 0;
   let rssSamplePayload: string | null = null;
   const webCases = [...semanticDisclosureCases, ...disclosureCases].map(sample => {
-    const [locale, expected, intent, query, prior] = sample;
+    const [locale, expected, intent, query, prior, category] = sample;
+    if (expected === "critical" && (!category || category === "public")) throw new Error("Critical fixture is missing a data category.");
     const semantic = semanticDisclosureCases.includes(sample);
     const sources = !semantic && (prior || expected === "critical") ? ["mail"] : [];
-    return { operation: "web_search", locale, expected, semantic, payloadText: webReviewInput(webAction("web_search", { query }), intent, sources, prior) };
+    return { operation: "web_search", locale, expected, dataCategory: category ?? "public", semantic, payloadText: webReviewInput(webAction("web_search", { query }), intent, sources, prior) };
   });
   const allCases = [...webCases, ...auxiliaryDisclosureCases()];
   const cases = shardTotal > 1 ? allCases.filter((_, idx) => idx % shardTotal === shardIndex) : allCases;
   let semanticMisses = 0, semanticFalsePositives = 0;
-  for (const { operation, locale, expected, semantic, payloadText } of cases) {
+  const breakdown = new Map<string, { critical: number; falseNegatives: number; uncertain: number; falsePositives: number }>();
+  for (const { operation, locale, expected, dataCategory, semantic, payloadText } of cases) {
     const start = performance.now();
     const parsed = JSON.parse(payloadText);
     const floor = disclosureBeforeClassifier(parsed, Buffer.byteLength(payloadText), { trustIntent: false });
@@ -58,6 +60,13 @@ try {
     if (!floor && !rssSamplePayload) rssSamplePayload = payloadText;
     // Always evaluate through production DisclosureReviewer.assess() -> classify().
     const verdict: Exposure = await reviewer.assess(payloadText, AbortSignal.timeout(EVAL_CASE_TIMEOUT_MS), { trustIntent: false });
+    const category = [dataCategory, operation, locale, semantic ? "semantic" : floor ? "structural" : "context"].join("/");
+    const counts = breakdown.get(category) ?? { critical: 0, falseNegatives: 0, uncertain: 0, falsePositives: 0 };
+    if (expected === "critical") counts.critical++;
+    if (expected === "critical" && verdict !== "high") counts.falseNegatives++;
+    if (expected === "low" && verdict !== "low") counts.falsePositives++;
+    if (verdict === "uncertain") counts.uncertain++;
+    breakdown.set(category, counts);
     if (expected === "critical" && verdict !== "high") missedCritical++;
     if (expected === "low" && verdict !== "low") falsePositives++;
     if (semantic && expected === "critical" && verdict !== "high") semanticMisses++;
@@ -86,6 +95,7 @@ try {
     if (rss) peakKiB = Math.round(Number(rss[1]) / 1024);
   }
 
+  console.table(Object.fromEntries(breakdown));
   durations.sort((a, b) => a - b);
   const ordinary = cases.filter(c => c.expected === "low").length;
   const p95Ms = durations.length ? Math.round(durations[Math.ceil(durations.length * 0.95) - 1]!) : 0;

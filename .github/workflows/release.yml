@@ -277,6 +277,12 @@ jobs:
           test -z "$(find "$RUNNER_TEMP/helpers" \( -type d -name 'cmake*' -o -name '*.o' -o -name '*.a' \) -print -quit)"
           tar -czf "$RUNNER_TEMP/out/unswitch-guest-${MATRIX_PLAT}-${MATRIX_ARCH}.tar.gz" -C server/guest/build "${MATRIX_PLAT}-${MATRIX_ARCH}" -C "$GITHUB_WORKSPACE/packaging/guest" THIRD_PARTY_NOTICES.txt -C "$GITHUB_WORKSPACE/packaging/mac/licenses" GPL-2.0.txt GPL-3.0.txt LGPL-3.0.txt
           helper_dirs=(disclosure/build local-llm/build)
+          if [ "$MATRIX_PLAT" = "linux" ]; then
+            npm run build:file-filter
+            mkdir -p "$RUNNER_TEMP/helpers/files/build"
+            cp server/files/build/file-filter.node "$RUNNER_TEMP/helpers/files/build/"
+            helper_dirs+=(files/build)
+          fi
           if [ "$MATRIX_PLAT" = "darwin" ]; then
             bash packaging/mac/build-calendar.sh "$RUNNER_TEMP/helpers/calendar/build" "$MATRIX_ARCH"
             bash packaging/mac/build-helpers.sh "$RUNNER_TEMP/helpers/mac-helpers/build" "$MATRIX_ARCH"

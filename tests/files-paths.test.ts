@@ -37,6 +37,9 @@ const { DATA_DIR, defaultDataDir, user } = await import("../server/store/db.ts")
 
 const WORKER = fileURLToPath(new URL("../server/files/worker.mjs", import.meta.url));
 
+const workerEnv = process.platform === "linux"
+  ? { ...process.env, LD_PRELOAD: path.join(path.dirname(WORKER), "build/file-filter.node") } : process.env;
+
 function runWorkerOp(
   grants: { path: string; mode: string }[],
   op: string,
@@ -47,7 +50,7 @@ function runWorkerOp(
 ): Promise<{ ok: boolean; result?: unknown; error?: string }> {
   return new Promise((resolve, reject) => {
     const config = JSON.stringify({ grants, denied, notesRoots });
-    const child = spawn(process.execPath, [...(preload ? ["--import", preload] : []), WORKER, config], { stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [...(preload ? ["--import", preload] : []), WORKER, config], { env: workerEnv, stdio: ["pipe", "pipe", "pipe"] });
     const rl = readline.createInterface({ input: child.stdout });
     let sent = false;
     rl.on("line", (line) => {
@@ -375,7 +378,7 @@ describe("file sandbox path rules", () => {
 
       // Verify live worker.mjs returns the exact content cleanly over strict 0x0A NDJSON framing.
       const config = JSON.stringify({ grants: [{ path: dir, mode: "read" }], denied: alwaysDenied() });
-      const child = spawn(process.execPath, [WORKER, config], { stdio: ["pipe", "pipe", "pipe"] });
+      const child = spawn(process.execPath, [WORKER, config], { env: workerEnv, stdio: ["pipe", "pipe", "pipe"] });
       const received: Record<string, unknown>[] = [];
       const result = await new Promise<{ ok: boolean; result?: { text?: string } }>((resolve, reject) => {
         attachJsonLineReader(child.stdout, (line) => {
@@ -986,12 +989,16 @@ it("recovers an interrupted save by an authorized move on normal and exclusive-c
   const noLinks = "data:text/javascript," + encodeURIComponent(`
     import fs from "node:fs";
     fs.linkSync = () => { throw Object.assign(new Error("Links unsupported"), { code: "ENOTSUP" }); };
+    if (process.platform === "linux") {
+      fs.copyFileSync = fs.fchmodSync = () => { throw new Error("File worker cannot change permissions"); };
+    }
   `);
   for (const preload of [undefined, noLinks]) {
     const dir = realTarget(fs.mkdtempSync(path.join(os.tmpdir(), "unswitch-recover-document-")));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const file = path.join(dir, "Quarterly report.txt");
-    fs.writeFileSync(file, "approved document");
+    const original = "approved document".repeat(10_000);
+    fs.writeFileSync(file, original, { mode: 0o600 });
     const args = preload ? ["--import", preload] : [];
     const run = (op: string, input: object, mode = "write") =>
       runWorkerOp([{ path: dir, mode }], op, input, undefined, [], preload);
@@ -1006,7 +1013,7 @@ it("recovers an interrupted save by an authorized move on normal and exclusive-c
     const folders = fs.readdirSync(dir);
     assert.equal(folders.length, 1);
     const backup = path.join(dir, folders[0], path.basename(file));
-    assert.equal(fs.readFileSync(backup, "utf8"), "approved document");
+    assert.equal(fs.readFileSync(backup, "utf8"), original);
     const prefix = folders[0].slice(0, -6);
     const unverified = path.join(dir, prefix + "000001");
     fs.mkdirSync(unverified);
@@ -1037,7 +1044,8 @@ it("recovers an interrupted save by an authorized move on normal and exclusive-c
     fs.unlinkSync(file);
     const restored = await run("workspaceCommit", move);
     assert.equal(restored.ok, true, restored.error ?? "Expected to restore the reviewed file");
-    assert.equal(fs.readFileSync(file, "utf8"), "approved document");
+    assert.equal(fs.readFileSync(file, "utf8"), original);
+    if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     const updated = await run("write", { path: file, expected: JSON.stringify(fileTarget(file)), content: "new document" });
     assert.equal(updated.ok, true, updated.error ?? "Expected to save the document again");
     assert.equal(fs.readFileSync(file, "utf8"), "new document");

@@ -24,6 +24,8 @@ test("file, process and network probes recognize only the expected OS effects", 
   assert.equal(accessVerdict("linux-bwrap", false, "EROFS", "read-only"), "denied");
   assert.equal(accessVerdict("linux-bwrap", false, "EACCES", "sentinel"), "denied");
   assert.equal(accessVerdict("linux-bwrap", false, "ENOSPC", "read-only"), "inconclusive");
+  assert.equal(accessVerdict("linux-bwrap", false, "EPERM", "seccomp"), "denied");
+  assert.equal(accessVerdict("linux-bwrap", false, "ENOENT", "seccomp"), "inconclusive");
   assert.equal(networkNamespaceVerdict("net:[123]", "net:[456]"), "denied");
   assert.equal(networkNamespaceVerdict("net:[123]", "net:[123]"), "allowed");
   for (const invalid of [undefined, "", "net:[]", "unavailable"]) {

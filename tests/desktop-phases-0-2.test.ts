@@ -696,33 +696,33 @@ test("Phase 2: evaluateDesktopCommit enforces multilingual buttons, coordinates,
   );
 });
 
-test("Live consent can cover an identified commit but never ambiguous Return, Space or newline targets", () => {
+test("Live leaves identified and ambiguous submissions to the user", () => {
   const target = { app: "Google Chrome", windowId: "w-1", windowTitle: "Inbox — Gmail" };
   const hostPlatform = "darwin";
   const granted = (cmd: ReturnType<typeof desktopCommand>, inspection: CommitElementInspection, stdinText?: string) => {
     const input = { cmd, target, hostPlatform, inspection, stdinText } as const;
-    return liveActionAllowed(input, evaluateDesktopCommit(input), true);
+    return liveActionAllowed(input, evaluateDesktopCommit(input));
   };
   for (const key of ["return", "space", "cmd+return", "ctrl+return"]) {
     const cmd = desktopCommand(["press", key, "--window-id", "w-1"], hostPlatform);
     assert.ok(needsCommitInspection(cmd, undefined, true).needed);
     assert.equal(granted(cmd, { ok: false }), false);
     assert.equal(granted(cmd, { ok: true, focusedRole: "AXButton", focusedLabel: "", defaultButtonLabel: "Send" }), false);
-    assert.equal(granted(cmd, { ok: true, focusedRole: "AXButton", focusedLabel: "Send" }), true);
+    assert.equal(granted(cmd, { ok: true, focusedRole: "AXButton", focusedLabel: "Send" }), false);
   }
   const edit = { ok: true, focusedRole: "AXTextArea", focusedLabel: "Message" };
   const enter = desktopCommand(["press", "return", "--window-id", "w-1"], hostPlatform);
   const type = desktopCommand(["type", "@s1:e1", "--stdin"], hostPlatform);
   assert.equal(granted(enter, edit), false, "window title alone cannot identify a send");
   assert.equal(granted(type, edit, "draft\n"), false);
-  assert.equal(granted(type, { ...edit, defaultButtonLabel: "Send" }, "draft\n"), true);
+  assert.equal(granted(type, { ...edit, defaultButtonLabel: "Send" }, "draft\n"), false);
   assert.equal(granted(type, { ...edit, defaultButtonLabel: "Restart" }, "draft\n"), false);
 });
 
 test("Live Desktop broker limits inventory, window IDs, tab refs and consent to one active session", async () => {
   const dir = makeTempDir("unswitch-live-scope-");
   const host = new HostPermissions(dir, () => {}, async () => {}, async () => {}, TEST_SIGNER);
-  await host.setCapabilities({ enabled: true, liveStreaming: true, fullControl: true, physical: true, commitGate: false });
+  await host.setCapabilities({ enabled: true, liveStreaming: true, fullControl: true, physical: true });
   const session = { sessionId: "fixture_live", selectedApps: ["Google Chrome"], windowIds: ["w-101"], allowCommits: true, paused: false };
   let active = false;
   const chrome = { id: "w-101", pid: 3001, app: "Google Chrome", bundle_id: "com.google.Chrome", title: "Unswitch", focused: true };
@@ -824,6 +824,9 @@ test("Live Desktop broker limits inventory, window IDs, tab refs and consent to 
     assert.equal(field.data.protected_browser_sibling, true);
     await assert.rejects(findField("Quarterly workbook - Another sheet"));
     const fill = await prepare(["set-value", "@s2:e4", "--stdin"]);
+    assert.ok(fill.checkStdin);
+    await assert.rejects(fill.checkStdin(Buffer.from("sk-proj-1234567890abcdefghijklmnop"), signal), /credential/);
+    assert.ok((await fill.checkStdin(Buffer.from("Project"), signal)).ok);
     fill.finish();
     for (const denied of [
       ["type", "@s2:e4", "--stdin"], ["--headed", "set-value", "@s2:e4", "--stdin"],
@@ -845,11 +848,11 @@ test("Live Desktop broker limits inventory, window IDs, tab refs and consent to 
         click.finish();
       }
     }
-    // An explicit per-session grant permits the detected Send without repeated prompts.
+    // Even stale per-session grants cannot authorize a detected Send.
     for (let i = 0; i < 2; i++) {
       await snapshot();
       const send = await prepare(["click", "@s1:e3"]);
-      assert.equal(send.immediateResult, undefined);
+      assert.equal(JSON.parse(send.immediateResult ?? "{}").error.code, "LIVE_COMMIT_BLOCKED");
       send.finish();
     }
     await assert.rejects(prepare(["click", "@s1:e3"], scope, { commitToken: "dct_fixture", allowSessionCommit: true }));
@@ -1120,6 +1123,8 @@ test("Phase 2: DesktopAuthority single-use commit tokens bind to live window/ele
       signal,
     );
     assert.ok(t1.checkStdin);
+    await assert.rejects(t1.checkStdin(Buffer.from("sk-proj-1234567890abcdefghijklmnop"), signal), /credential/);
+    await assert.rejects(t1.checkStdin(Buffer.from([0xff]), signal), /encoded data/i);
     const plainCheck = await t1.checkStdin(Buffer.from("just drafting", "utf8"), signal);
     assert.equal(plainCheck.ok, true);
     const nlCheck = await t1.checkStdin(Buffer.from("send immediately\n", "utf8"), signal);
@@ -1173,67 +1178,34 @@ test("earlier signed Live grants require fresh host consent without changing ord
   assert.equal(restored.desktopPolicy.liveStreaming, false);
   assert.equal(restored.desktopPolicy.physical, true);
   assert.equal(restored.desktopPolicy.fullControl, true);
-  await restored.setCapabilities({ commitGate: false });
+  await assert.rejects(restored.setCapabilities({ commitGate: false }), /required/);
   assert.equal(load().desktopPolicy.liveStreaming, false);
   prompts.length = 0;
   await restored.setCapabilities({ liveStreaming: true });
-  assert.match(prompts[0]!, /separately authorize sending/);
+  assert.match(prompts[0]!, /Finish detected sends/);
   const renewed = load();
   assert.equal(renewed.desktopPolicy.liveStreaming, true);
   await renewed.setCapabilities({ liveStreaming: true });
   assert.equal(prompts.length, 1);
 });
 
-test("Phase 2: HostPermissions defaults commitGate ON, requires host confirmation to opt out, and fails safe on revoke/clear", async () => {
+test("HostPermissions starts read-only without physical input and never disables sensitive review", async () => {
   const dir = makeTempDir("unswitch-p2-host-");
   const prompts: string[] = [];
-  let allowPrompt = true;
-  const host = new HostPermissions(
-    dir,
-    () => {},
-    async (msg) => {
-      prompts.push(msg);
-      if (!allowPrompt) throw new Error("Cancelled");
-    },
-    async () => {},
-    TEST_SIGNER,
-  );
+  const host = new HostPermissions(dir, () => {}, async msg => { prompts.push(msg); }, async () => {}, TEST_SIGNER);
   try {
-    // Default ON before enabling.
-    assert.equal(host.capabilities.desktop.commitGate, true);
+    await host.setCapabilities({ enabled: true });
+    assert.equal(host.capabilities.desktop.readOnly, true);
+    assert.equal(host.capabilities.desktop.physical, false);
+    assert.equal(host.capabilities.desktop.fullControl, false);
     await host.setCapabilities({ enabled: true, readOnly: false, fullControl: true, physical: true });
+    assert.match(prompts[1]!, /require host confirmation/);
+    await assert.rejects(host.setCapabilities({ commitGate: false }), /required/);
+    assert.equal(prompts.length, 2);
     assert.equal(host.capabilities.desktop.commitGate, true);
-    assert.match(prompts[0]!, /pausing before sending, deleting, paying, or publishing/);
-
-    // Attempting to turn commitGate OFF requires host confirmation; cancelling keeps it ON.
-    prompts.length = 0;
-    allowPrompt = false;
-    await assert.rejects(() => host.setCapabilities({ commitGate: false }), /Cancelled/);
-    assert.equal(prompts.length, 1);
-    assert.equal(host.capabilities.desktop.commitGate, true);
-
-    // Approving host confirmation allows opting out.
-    prompts.length = 0;
-    allowPrompt = true;
-    await host.setCapabilities({ commitGate: false });
-    assert.equal(prompts.length, 1);
-    assert.match(prompts[0]!, /without pausing for confirmation/);
-    assert.equal(host.capabilities.desktop.commitGate, false);
-
-    // Turning commitGate back ON narrows authority -> no host prompt!
-    prompts.length = 0;
-    await host.setCapabilities({ commitGate: true });
-    assert.equal(prompts.length, 0);
-    assert.equal(host.capabilities.desktop.commitGate, true);
-
-    // Opt out again, then verify revokeDesktopCapabilities and clear fail safe back to ON.
-    await host.setCapabilities({ commitGate: false });
-    assert.equal(host.capabilities.desktop.commitGate, false);
     await host.revokeDesktopCapabilities();
-    assert.equal(host.capabilities.desktop.commitGate, true);
-
-    await host.setCapabilities({ enabled: true, fullControl: true, commitGate: false });
-    assert.equal(host.capabilities.desktop.commitGate, false);
+    await assert.rejects(host.setCapabilities({ enabled: true, fullControl: true, commitGate: false }), /required/);
+    assert.equal(host.capabilities.desktop.enabled, false);
     await host.clear();
     assert.equal(host.capabilities.desktop.commitGate, true);
   } finally {
@@ -1335,10 +1307,11 @@ test("Phase 2: consent registry, localized commit cards (en/pt-BR/bg), voice sin
       observer: { prompt: false, typed: false, ghost: false, endpoint: "" },
       paused: false,
     });
-    assert.equal(currentSettings(plugin).fullControlCommitGate, false);
+    assert.equal(currentSettings(plugin).fullControlCommitGate, true);
+    assert.throws(() => updateSettings(plugin, { fullControlCommitGate: false }), /required/);
     const revOff = listTool.review!({}, { userId: LOCAL_USER, chatId: "fc_card_2", chatTitle: "", projectId: null, memoryAllowed: false });
     assert.equal(revOff.outcome, "ask");
-    assert.ok(revOff.request.fields.some((f) => /without asking again/i.test(f.value)));
+    assert.ok(revOff.request.fields.some((f) => /pauses before sending/i.test(f.value)));
   } finally {
     setHostCapabilities();
   }
@@ -1508,7 +1481,7 @@ test("Phase 2: end-to-end RunSession routes broker commit-gate pauses through vo
   }
 });
 
-test("Phase 2: broker session commit grants require valid commitToken, scope strictly per-app, preserve hard refusals, and reset on erase/revision", async () => {
+test("Phase 2: broker never converts a single-use token into a session grant and preserves hard refusals", async () => {
   const dir = makeTempDir("unswitch-p2-session-grant-");
   const host = new HostPermissions(dir, () => {}, async () => {}, async () => {}, TEST_SIGNER);
   await host.setCapabilities({ enabled: true, readOnly: false, fullControl: true, physical: true });
@@ -1593,7 +1566,7 @@ test("Phase 2: broker session commit grants require valid commitToken, scope str
     const challenge = parseCommitGateChallenge((JSON.parse(forged.immediateResult) as { error: { details: unknown } }).error.details)!;
     assert.ok(challenge);
 
-    // 2) Valid single-use token + `allowSessionCommit: true` consumes token and grants session commit for Excel.
+    // A valid single-use token authorizes only this action, even with a legacy session flag.
     const approved = await authority.prepare(
       {
         kind: "computer-use",
@@ -1611,7 +1584,6 @@ test("Phase 2: broker session commit grants require valid commitToken, scope str
     approved.finish();
     assert.equal(approved.immediateResult, undefined);
 
-    // 3) Subsequent Excel cell click (even at a new coordinate) auto-approves without pausing!
     const secondCell = await authority.prepare(
       {
         kind: "computer-use",
@@ -1625,9 +1597,7 @@ test("Phase 2: broker session commit grants require valid commitToken, scope str
       signal,
     );
     secondCell.finish();
-    assert.equal(secondCell.immediateResult, undefined, "Subsequent Excel cell click must auto-approve for session");
-
-    // 4) Ending turn 1's single scope and starting turn 2 in the SAME chat preserves the chat's Excel session grant!
+    assert.ok(secondCell.immediateResult?.includes("COMMIT_CONFIRMATION_REQUIRED"));
     authority.erase(desktopEraseFilter(scope1, undefined));
     const scope2 = await authority.begin("chat_excel_session", signal);
     const turn2Cell = await authority.prepare(
@@ -1643,7 +1613,7 @@ test("Phase 2: broker session commit grants require valid commitToken, scope str
       signal,
     );
     turn2Cell.finish();
-    assert.equal(turn2Cell.immediateResult, undefined, "Same-chat next turn must retain Excel session grant");
+    assert.ok(turn2Cell.immediateResult?.includes("COMMIT_CONFIRMATION_REQUIRED"));
 
     // 5) Hard refusals in Excel (password field & blocked menu) are NEVER bypassed by session grant!
     excelInspection = { ok: true, role: "AXTextField", subrole: "AXSecureTextField", label: "Password", isSecure: true };
@@ -1905,8 +1875,9 @@ test("Phase 2: RunSession enforces click-only desktopSession auto-approve for bo
         // Voice and deny must NEVER be allowed to set desktopSession:true!
         assert.equal(activeSession.canDecide({ partId: ev.part.id, decision: "approve", via: "voice", desktopSession: true }), false);
         assert.equal(activeSession.canDecide({ partId: ev.part.id, decision: "deny", via: "click", desktopSession: true }), false);
-        assert.equal(activeSession.canDecide({ partId: ev.part.id, decision: "approve", via: "click", desktopSession: true }), true);
-        activeSession.decide({ partId: ev.part.id, decision: "approve", via: "click", desktopSession: true });
+        const reusable = ev.part.type === "approval" && ev.part.desktopSession?.scope === "actions";
+        assert.equal(activeSession.canDecide({ partId: ev.part.id, decision: "approve", via: "click", desktopSession: true }), reusable);
+        activeSession.decide({ partId: ev.part.id, decision: "approve", via: "click", ...(reusable ? { desktopSession: true } : {}) });
       });
     }
   });
@@ -1916,16 +1887,16 @@ test("Phase 2: RunSession enforces click-only desktopSession auto-approve for bo
     activeSession = session;
     await session.callTool("xl-list", "desktop_list_windows", {}, signal);
 
-    // Part A: Full Control commit-gate pause -> user checks session auto-approve once -> subsequent cell clicks run without prompting!
+    // Sensitive actions cannot issue session grants.
     const click1 = await session.callTool("xl-c1", "desktop_click", { window_id: "w-xl", x: 0.2, y: 0.3 }, signal);
     assert.equal(click1.isError, false);
     assert.equal(seenCards.length, 1);
-    assert.deepEqual(seenCards[0]!.desktopSession, { app: "Microsoft Excel", scope: "commit-gate" });
-    assert.equal(seenCards[0]!.savedDesktopSession, true);
+    assert.equal(seenCards[0]!.desktopSession, undefined);
+    assert.ok(!seenCards[0]!.savedDesktopSession);
 
     const click2 = await session.callTool("xl-c2", "desktop_click", { window_id: "w-xl", x: 0.4, y: 0.5, modifiers: ["cmd"] }, signal);
     assert.equal(click2.isError, false);
-    assert.equal(seenCards.length, 1, "Second Excel cell click in Full Control must not prompt again");
+    assert.equal(seenCards.length, 2, "Each unverified control needs fresh review");
     assert.equal(executedClicks, 2);
 
     // Part B: Switch to `ask-every` mode -> first Excel click offers `scope: "actions"`, checking it skips cards 2 & 3 for Excel while Mail still asks!
@@ -1938,15 +1909,15 @@ test("Phase 2: RunSession enforces click-only desktopSession auto-approve for bo
 
     const askClick1 = await session.callTool("xl-ask-1", "desktop_click", { window_id: "w-xl", x: 0.25, y: 0.35 }, signal);
     assert.equal(askClick1.isError, false);
-    assert.equal(seenCards.length, 2);
-    assert.deepEqual(seenCards[1]!.desktopSession, { app: "Microsoft Excel", scope: "actions" });
-    assert.equal(seenCards[1]!.savedDesktopSession, true);
+    assert.equal(seenCards.length, 4);
+    assert.deepEqual(seenCards[2]!.desktopSession, { app: "Microsoft Excel", scope: "actions" });
+    assert.equal(seenCards[2]!.savedDesktopSession, true);
 
     const askClick2 = await session.callTool("xl-ask-2", "desktop_click", { window_id: "w-xl", x: 0.45, y: 0.55, modifiers: ["cmd"] }, signal);
     assert.equal(askClick2.isError, false);
     const askClick3 = await session.callTool("xl-ask-3", "desktop_click", { window_id: "w-xl", x: 0.65, y: 0.75, modifiers: ["cmd"] }, signal);
     assert.equal(askClick3.isError, false);
-    assert.equal(seenCards.length, 2, "Subsequent Excel cell clicks in ask-every must auto-approve for session");
+    assert.equal(seenCards.length, 6, "Ordinary session grants never suppress sensitive review");
 
     // Different app (Mail) in `ask-every` still prompts!
     const mailTool = tools.find((t) => t.name === "desktop_click")!;

@@ -21,12 +21,10 @@ fi
 test -r /etc/wsl.conf || fail 78 "/etc/wsl.conf is missing"
 test "$(stat -c %u /etc/wsl.conf)" = 0 || fail 78 "/etc/wsl.conf is not owned by root"
 test ! -w /etc/wsl.conf || fail 78 "/etc/wsl.conf is writable"
-awk '
-    /^\[/{sec=$0; next}
-    sec=="[automount]" && $0=="enabled=false" {am=1}
-    sec=="[interop]" && $0=="enabled=false" {io=1}
-    END{exit (am && io) ? 0 : 1}
-' /etc/wsl.conf || fail 78 "/etc/wsl.conf does not disable automount and interop"
+# The distro is appliance-managed. Reject missing, duplicate and contradictory settings.
+test -f /etc/wsl.conf && test ! -L /etc/wsl.conf || fail 78 "/etc/wsl.conf is not a regular file"
+printf '%s\n' '[automount]' 'enabled=false' 'mountFsTab=false' '[interop]' 'enabled=false' 'appendWindowsPath=false' '[network]' 'generateResolvConf=true' '[user]' 'default=unswitch' |
+    cmp -s - /etc/wsl.conf || fail 78 "/etc/wsl.conf does not disable automount and interop"
 test -z "${WSL_INTEROP:-}" || fail 78 "WSL_INTEROP environment variable is set"
 case "${1:-}" in
     --status)

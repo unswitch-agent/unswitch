@@ -30,6 +30,8 @@ Only the publishing job needs cloud signing access. The workflow uses [direct Wo
 
 ## Release checklist
 
+The README pins the two downloads for the tagged version. Before editing installers after publication, record that tag's version and verified installer hashes in the `published` field of `packaging/installer-pins.json`. The generator maintains `source` for the current checkout. A new package version uses its own installer hashes. Website generation requires the tagged files.
+
 1. Set the package version and run `node scripts/sync-installers.mjs`. Review the generated key pins, installer changes and README digests. Run the normal checks and commit the synchronized files.
 2. Publish from a reviewed version tag. The workflow requires release qualification, compares both installers against the tagged checkout, signs the manifest and verifies the result locally before publication. Confirm that both installers, all archives, the manifest, its signature, and the checksum list are present.
 3. From the tagged checkout, run `node scripts/sync-installers.mjs --website ../unswitch-web` and repeat with `--check`. In `unswitch-web`, run `npm run sync-locales` and `npm run check` so every language page and `llms.txt` match the signed release. Test the generated scripts against the live tag on clean hosts without GitHub credentials. Deploy the website after those checks pass. Older clients can migrate by rerunning the verified installer once.

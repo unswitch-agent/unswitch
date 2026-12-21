@@ -16,7 +16,7 @@ export interface BrowserPopupScroll {
   bounds?: { x: number; y: number; w: number; h: number };
 }
 
-export interface BrowserScrollAction {
+interface BrowserScrollAction {
   op: "scroll";
   dx?: number;
   dy?: number;
@@ -126,7 +126,7 @@ export interface BrowserLayoutItem {
   cellH?: number;
 }
 
-export type BrowserSnapshotAction = { op: "snapshot"; offset?: number; query?: string; includeScreenshot?: boolean; includeLayout?: boolean };
+type BrowserSnapshotAction = { op: "snapshot"; offset?: number; query?: string; includeScreenshot?: boolean; includeLayout?: boolean };
 
 export function snapshotCommand({ offset = 0, query = "", includeScreenshot = false, includeLayout = false }: BrowserSnapshotAction) {
   if (!Number.isInteger(offset) || offset < 0 || offset > 100_000) throw new Error("Invalid browser snapshot offset.");
@@ -193,7 +193,7 @@ export function snapshotResult(scope: ActiveScope, action: ReturnType<typeof sna
   };
 }
 
-export interface BrowserPointerAction {
+interface BrowserPointerAction {
   op: "pointer";
   action: "click" | "drag";
   origin: string;
@@ -377,6 +377,29 @@ export async function executePointerAction(
     },
     { timeoutMs: 30_000, isAgent: true, signal },
   );
+}
+
+export type BrowserAgentAction =
+  | { op: "open"; url: string }
+  | { op: "navigate"; direction: "back" | "forward" | "reload" }
+  | BrowserSnapshotAction
+  | { op: "click"; ref: string; origin?: string; docEpoch?: number }
+  | BrowserPointerAction
+  | ({ op: "upload" } & BrowserUpload)
+  | { op: "type"; ref: string; text: string; clear?: boolean; pressEnter?: boolean; origin?: string; docEpoch?: number }
+  | { op: "select"; ref: string; values: string[] }
+  | { op: "press"; key: string; origin?: string; docEpoch?: number }
+  | BrowserScrollAction;
+
+export async function reviewBrowserAction(scope: ActiveScope, action: BrowserAgentAction,
+  transactions: import("./transaction.ts").TransactionReview, signal: AbortSignal) {
+  const revision = scope.permissions.revision;
+  const url = scope.currentUrl;
+  const epoch = scope.docEpoch;
+  await transactions.browser(url, action, signal);
+  signal.throwIfAborted();
+  if (scope.mode !== "agent" || scope.permissions.revision !== revision || scope.currentUrl !== url ||
+      scope.docEpoch !== epoch) throw new Error("Browser state changed during review.");
 }
 
 export interface BrowserUpload {

@@ -27,7 +27,8 @@ function ChatRow({
 }) {
   const t = useT();
   const [dragging, setDragging] = useState(false);
-  const state = chat.waiting ? "waiting" : chat.running ? "running" : null;
+  const pending = useApp(s => s.pendingPermission?.chatId === chat.id);
+  const state = chat.waiting || pending ? "waiting" : chat.running ? "running" : null;
   const stateLabel = state === "waiting" ? t("nav.waitingForYou") : t("nav.working");
 
   if (selecting) {
@@ -129,7 +130,8 @@ export function SidebarConversations({
   const selectedChats = useMemo(() => orderedChats.filter((c) => selectedSet.has(c.id)), [orderedChats, selectedSet]);
   const allSelected = orderedChats.length > 0 && activeSelectedIds.length === orderedChats.length;
 
-  const waitingChats = orderedChats.some((c) => Boolean(c.waiting));
+  const pendingChat = useApp(s => s.pendingPermission?.chatId);
+  const waitingChats = orderedChats.some((c) => c.waiting || c.id === pendingChat);
   const runningChats = orderedChats.some((c) => c.running);
 
   const exitSelection = () => {

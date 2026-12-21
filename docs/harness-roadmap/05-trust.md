@@ -23,7 +23,7 @@ Temporary mode initially supports local or explicitly selected cloud conversatio
 
 ## T2 Bind disclosure to the actual destination
 
-Today [model disclosure settings](../../server/store/model-context.ts) are shared across selected providers. The new grant key uses the provider, destination boundary, opaque account enrollment generation, project or explicit personal scope, purpose and data category. A display name, email address or mutable alias is insufficient. A key rotation that cannot establish continuing account identity requires review. Token refresh under a verified unchanged identity can keep the grant.
+[Model disclosure settings](../../server/store/model-context.ts) now bind to one provider. The [broker](../../server/broker/grants.ts) also checks enrollment, operation, category and scheduled task for covered requests. The full target key uses the provider, destination boundary, opaque account enrollment generation, project or explicit personal scope, purpose and data category. A display name, email address or mutable alias is insufficient. A key rotation that cannot establish continuing account identity requires review. Token refresh under a verified unchanged identity can keep the grant.
 
 - Keep categories `memory`, `tools` and `files` independent from sensitivity policy. Distinguish direct chat, background processing and unattended work. List the covered purposes on the card. Default new grants to the narrowest requested scope.
 - Show the receiving service and model before sending. Under a routing service, restrict reuse to the reviewed route and any verifiable downstream constraints. Block unattended delivery if the required downstream boundary is unknown. A new destination asks again.
@@ -50,7 +50,7 @@ Replace the current [standing trust expectation](../../tests/claude-model-transf
 
 ## T4 Independently authorize high-impact actions
 
-The current controller serves the UI and owns consent. Extend the [broker](../../server/broker/rpc/signed-actions.ts) so a compromised controller alone cannot approve an increase in lasting permissions, bulk deletion, consequential desktop submission or external sharing of protected content.
+The [broker serves the production UI](../../server/broker/trusted-ui.ts) and [reviews covered operations](../../server/broker/transaction.ts) independently on the host. The controller still assembles chat context, identifies tasks and requests access within existing grants. Verify every path for increases in lasting permissions, bulk deletion, consequential desktop submission and external sharing of protected content before claiming full coverage.
 
 1. The broker independently classifies a typed operation against a canonical effect registry and actual provider request. Unknown high-impact classifications are blocked. A model-supplied risk score never reduces the requirement.
 2. Freeze the account enrollment, operation, complete recipients and destination, payload and attachments, task and step revision, initiating session, expiry and policy generation. The broker produces the trusted summary and exact preview. Have the host display it independently of page code. A remote client may request review and see its status.

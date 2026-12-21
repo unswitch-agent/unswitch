@@ -244,6 +244,11 @@ test("private values never become a saved URL or bypass sensitive checks on a tr
     url + "?%74oken=example", url + "account-456789/"];
   for (const [i, address] of addresses.entries()) {
     const call = run.callTool("private-" + i, "web_fetch", { url: address }, t.signal);
+    if (address.includes("sk-proj-")) {
+      assert.equal((await call).isError, true);
+      assert.deepEqual((await policy()).webPermissions, []);
+      continue;
+    }
     const card = await pending(run);
     const privateOrigin = new URL(address).origin !== domain.value;
     assert.equal(card.canAlways, !privateOrigin, address);

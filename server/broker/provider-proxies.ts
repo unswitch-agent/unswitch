@@ -15,6 +15,7 @@ const MAX_OURA_PENDING_STATES = 32;
 const MAX_ELEVENLABS_STREAM_BYTES = 32 * 1024 * 1024;
 const ELEVENLABS_ALLOWED_HEADERS = new Set(["content-type", "accept"]);
 interface StoredOuraAuth {
+  enrollment?: string;
   clientId?: string;
   clientSecret?: string;
   accessToken?: string;
@@ -22,6 +23,11 @@ interface StoredOuraAuth {
   expiresAt?: number;
   email?: string;
   authMode?: "oauth" | "token";
+}
+// A token refresh preserves the original enrollment. Reconnecting always issues a new one.
+export function ouraEnrollment(auth?: StoredOuraAuth) {
+  if (!auth?.accessToken && !auth?.refreshToken) return null;
+  return auth.enrollment ?? createHash("sha256").update(JSON.stringify([auth.clientId, auth.refreshToken, auth.accessToken])).digest("hex");
 }
 interface StoredGarminAuth {
   apiKey: string;
@@ -321,6 +327,7 @@ export class ProviderProxies {
           }
           writeAuth({
             ...current,
+            enrollment: ouraEnrollment(current) ?? undefined,
             authMode: "oauth",
             accessToken: refJson.access_token,
             refreshToken: refJson.refresh_token ?? a.refreshToken,
@@ -358,6 +365,7 @@ export class ProviderProxies {
         this.ouraPendingStates.clear();
         writeAuth({
           ...a,
+          enrollment: randomBytes(16).toString("hex"),
           accessToken: token,
           refreshToken: undefined,
           expiresAt: undefined,
@@ -497,6 +505,7 @@ export class ProviderProxies {
         this.ouraGeneration++;
         writeAuth({
           ...latest,
+          enrollment: randomBytes(16).toString("hex"),
           accessToken: json.access_token,
           refreshToken: json.refresh_token,
           expiresAt: json.expires_in ? Date.now() + json.expires_in * 1000 : undefined,

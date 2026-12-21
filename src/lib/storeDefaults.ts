@@ -79,6 +79,7 @@ export interface FreshSensitiveState {
   modelDialog: boolean;
   modelDialogProvider: string | null;
   featureReview?: { card: ApprovalPart; decide: (decision: "approve" | "deny", excludedPreviewIds?: string[], via?: "voice" | "click") => Promise<string | undefined> };
+  pendingPermission?: import("../../shared/dispatch-permissions.ts").DispatchPermission | null;
   voiceFor: string | null;
   voiceNewChatOptions?: Pick<Chat, "model" | "thinkingEffort">;
   pendingModels: Record<string, ModelRef | null>;
@@ -145,6 +146,7 @@ export function createFreshSensitiveState(): FreshSensitiveState {
     modelDialog: false,
     modelDialogProvider: null,
     featureReview: undefined,
+    pendingPermission: null,
     voiceFor: null,
     voiceNewChatOptions: undefined,
     pendingModels: {},

@@ -127,9 +127,22 @@ export function syncInstallers(checkOnly, website) {
   if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(version)) {
     throw new Error("Invalid package version for installer commands.");
   }
+  // A released tag is immutable. Edits to the next installer must never change the
+  // checksum used to download the current release. Keep checking both source files.
+  const manifest = "packaging/installer-pins.json";
+  const { published } = JSON.parse(read(manifest));
+  const names = ["install.sh", "install.ps1"];
+  const source = Object.fromEntries(names.map(name => [name, createHash("sha256").update(read(name)).digest("hex")]));
+  const downloads = published?.version === version ? published : source;
+  for (const name of names) {
+    if (!/^[0-9a-f]{64}$/.test(downloads[name])) throw new Error("Invalid installer pin for " + name);
+    if (downloads[name] !== source[name] && (website || process.env.GITHUB_REF === "refs/tags/v" + version)) {
+      throw new Error(name + " differs from the published installer. Use the tagged checkout or prepare a new version.");
+    }
+  }
   let readme = read("README.md");
-  for (const name of ["install.sh", "install.ps1"]) {
-    const digest = createHash("sha256").update(read(name)).digest("hex");
+  for (const name of names) {
+    const digest = downloads[name];
     const startBlock = "<!-- BEGIN verified " + name + " -->";
     const endBlock = "<!-- END verified " + name + " -->";
     const block = readme.split(startBlock)[1]?.split(endBlock)[0].trim();
@@ -148,6 +161,7 @@ export function syncInstallers(checkOnly, website) {
       }
     }
   }
+  sync(manifest, JSON.stringify({ published, source }, null, 2) + "\n");
   sync("README.md", readme);
 }
 

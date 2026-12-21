@@ -68,6 +68,8 @@ export const PERMISSION_OWNERS: Readonly<Record<string, Readonly<Record<string, 
   Settings: {
     scheduledConnectors: ["server/schedules/connectors.ts"],
     modelDisclosure: ["server/store/model-context.ts"],
+    modelDisclosureProvider: ["server/store/model-context.ts"],
+    otherModelPermissions: ["server/store/model-context.ts"],
     defaultModel: ["server/routes/providers.ts", "server/routes/settings.ts"],
     voice: ["server/voice/index.ts", "server/voice/elevenlabs.ts"],
     browserSitePermissions: ["server/store/browser-sites.ts"],

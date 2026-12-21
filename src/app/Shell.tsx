@@ -1,3 +1,4 @@
+import { PendingPermission } from "@/features/chat/DispatchPermissions";
 import { ErrorBoundary } from "@/design/ErrorBoundary";
 import { Logo, Wordmark } from "@/design/icons";
 import { cn, Dot, IconButton, Kbd, StatusPill, Tip, useDialogFocus } from "@/design/ui";
@@ -714,6 +715,7 @@ export function Shell() {
                 <Outlet />
               </ErrorBoundary>
             </div>
+            {!isChat && !voiceOpen && <PendingPermission />}
           </main>
           {!voiceOpen && (
             <>

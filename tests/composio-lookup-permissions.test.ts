@@ -108,10 +108,10 @@ describe("Composio lookup always-consent, scheduled parity, unverified outbound 
     state.chats.push(chat);
     const session = new RunSession(LOCAL_USER, chat, model, specs, { requestText: "Label my emails" });
     t.after(() => session.stop());
-    session.recordPromptSource("gmail:ca_work", true, "sk-proj-1234567890abcdefghijklmnop");
+    session.recordPromptSource("gmail:ca_work", true, "contact@example.test");
 
     const searchArgs = {
-      queries: [{ use_case: "add labels to gmail messages sk-proj-1234567890abcdefghijklmnop" }],
+      queries: [{ use_case: "add labels to gmail messages contact@example.test" }],
       session: { generate_id: true },
     };
     const pendingSearch = session.callTool("c-search-1", "COMPOSIO_SEARCH_TOOLS", searchArgs);
@@ -157,7 +157,7 @@ describe("Composio lookup always-consent, scheduled parity, unverified outbound 
 
     // 4. Trusting Composio discovery NEVER weakens Gmail's own disclosurePolicy or access limits on COMPOSIO_MULTI_EXECUTE_TOOL!
     const gmailRead = session.callTool("c-gmail-read", "COMPOSIO_MULTI_EXECUTE_TOOL", {
-      tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", account: "work@example.test", arguments: { query: "sk-proj-1234567890abcdefghijklmnop" } }],
+      tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", account: "work@example.test", arguments: { query: "contact@example.test" } }],
     });
     const gmailCard = await waitForCard(session);
     assert.deepEqual(gmailCard.disclosureTrustTarget, { kind: "connection", app: "gmail", label: "Gmail" });
@@ -180,7 +180,7 @@ describe("Composio lookup always-consent, scheduled parity, unverified outbound 
     state.knownComposioToolkits = ["github"];
     setOtherApp(LOCAL_USER, "github", "ask", "ask", "GitHub");
     const ghPending = session.callTool("c-gh-unverified", "COMPOSIO_MULTI_EXECUTE_TOOL", {
-      tools: [{ tool_slug: "GITHUB_LIST_ISSUES", arguments: { owner: "org", repo: "sk-proj-1234567890abcdefghijklmnop" } }],
+      tools: [{ tool_slug: "GITHUB_LIST_ISSUES", arguments: { owner: "org", repo: "contact@example.test" } }],
     });
     const ghCard = await waitForCard(session);
     assert.equal(ghCard.canAlways, true);
@@ -193,7 +193,7 @@ describe("Composio lookup always-consent, scheduled parity, unverified outbound 
 
     // 7. Unknown/unregistered toolkit with sensitive payload stays strictly one-time and never promises "Always trust".
     const mysteryPending = session.callTool("c-mystery-unverified", "COMPOSIO_MULTI_EXECUTE_TOOL", {
-      tools: [{ tool_slug: "UNLISTED_MYSTERY_OP", arguments: { secret: "sk-proj-1234567890abcdefghijklmnop" } }],
+      tools: [{ tool_slug: "UNLISTED_MYSTERY_OP", arguments: { secret: "contact@example.test" } }],
     });
     const mysteryCard = await waitForCard(session);
     assert.equal(mysteryCard.canAlways, false);

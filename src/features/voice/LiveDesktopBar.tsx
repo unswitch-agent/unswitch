@@ -163,7 +163,6 @@ export function LiveDesktopConsentModal({
   onConfirm: (selectedApps: string[], allowDelegation: boolean, shareResults: boolean, allowCommits?: boolean, windowIds?: string[]) => void;
 }) {
   const t = useT();
-  const [allowCommits, setAllowCommits] = useState(false);
   const [byWindow, setByWindow] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [customApp, setCustomApp] = useState("");
@@ -176,11 +175,9 @@ export function LiveDesktopConsentModal({
     setByWindow(windows);
     setSelected([]);
     setCustomApp("");
-    setAllowCommits(false);
     setConfirmed(false);
   };
   const toggleTarget = (key: string) => {
-    setAllowCommits(false);
     setConfirmed(false);
     setSelected((prev) => (prev.includes(key) ? prev.filter((a) => a !== key) : [...prev, key]));
   };
@@ -214,7 +211,7 @@ export function LiveDesktopConsentModal({
           </div>
           <div className="space-y-1 rounded-xl border border-warn-line bg-warn-soft/60 px-3 py-2 text-ink">
             <p>{t("voice.liveDesktop.consentLimits")}</p>
-            <p>{t(allowCommits ? "voice.liveDesktop.consentRisk" : "voice.liveDesktop.manualCommits")}</p>
+            <p>{t("voice.liveDesktop.manualCommits")}</p>
           </div>
           {permissionWarning && (
             <p role="alert" className="rounded-xl border border-warn-line bg-warn-soft/60 px-3 py-2 text-ink">
@@ -269,7 +266,7 @@ export function LiveDesktopConsentModal({
               <TextInput
                 value={customApp}
                 disabled={busy}
-                onChange={(e) => { setConfirmed(false); setAllowCommits(false); setCustomApp(e.target.value); }}
+                onChange={(e) => { setConfirmed(false); setCustomApp(e.target.value); }}
                 placeholder={t("voice.liveDesktop.customAppPlaceholder")}
                 aria-label={t("voice.liveDesktop.selectAppsLabel")}
                 className="h-9 text-xs"
@@ -279,15 +276,6 @@ export function LiveDesktopConsentModal({
 
           <fieldset className="space-y-2 rounded-xl border border-line px-3 py-2" disabled={busy}>
             <legend className="px-1 font-medium text-ink">{t("voice.liveDesktop.optional")}</legend>
-            <label className="flex cursor-pointer items-start gap-2">
-              <input
-                type="checkbox"
-                checked={allowCommits}
-                onChange={(e) => { setConfirmed(false); setAllowCommits(e.target.checked); }}
-                className="mt-0.5 size-4 shrink-0 accent-accent"
-              />
-              <span>{t("voice.liveDesktop.allowCommits")}</span>
-            </label>
             <label className="flex cursor-pointer items-start gap-2">
               <input
                 type="checkbox"
@@ -345,7 +333,7 @@ export function LiveDesktopConsentModal({
             variant="primary"
             disabled={!canStart}
             loading={busy}
-            onClick={() => onConfirm(effectiveApps, allowDelegation, allowDelegation && shareResults, allowCommits, byWindow ? selected : undefined)}
+            onClick={() => onConfirm(effectiveApps, allowDelegation, allowDelegation && shareResults, false, byWindow ? selected : undefined)}
           >
             {t("voice.liveDesktop.startButton")}
           </Button>

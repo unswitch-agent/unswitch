@@ -9,6 +9,7 @@ import type { BuiltInHarnessPlugin } from "../../server/core/plugins.ts";
 import { reviewPluginRead } from "../../server/connectors/plugin-consent.ts";
 import type { Review, ToolContext, ToolSpec } from "../../server/core/tools.ts";
 import { optionalJsonObject } from "../../server/routes/validation.ts";
+import { commitSignedBrokerAction } from "../../server/security/gate.ts";
 import { wrapUntrusted } from "../../server/security/untrusted-text.ts";
 import { OPENBUDGET_MANIFEST } from "./manifest.ts";
 import {
@@ -140,7 +141,7 @@ export const openBudgetPlugin: BuiltInHarnessPlugin = {
       if (entries.length !== 1 || (key !== "readPolicy" && key !== "investmentReadPolicy") || (policy !== "each" && policy !== "allow")) {
         return c.json({ error: "Choose a valid OpenBudget read permission." }, 400);
       }
-      if (!await setPolicy(policy, key, readVersion)) return c.json({ error: "Refresh your OpenBudget connection and try again." }, 409);
+      if (!await setPolicy(policy, key, readVersion, () => commitSignedBrokerAction(c))) return c.json({ error: "Refresh your OpenBudget connection and try again." }, 409);
       return c.json(status());
     });
     router.delete("/connection", async c => {

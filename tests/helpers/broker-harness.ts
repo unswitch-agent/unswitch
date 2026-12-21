@@ -22,6 +22,7 @@ export type TestBrokerOptions = Omit<BrokerServerOptions, "providerFetch"> & {
   providerFetch?: typeof fetch | null;
   /** Desktop helper fixtures can stand in for the native hardware Escape listener. */
   simulateDesktopEscape?: boolean;
+  interactivePermissions?: boolean;
 };
 
 export function startTestBroker(opts: TestBrokerOptions = {}): TestBrokerHarness {
@@ -34,11 +35,12 @@ export function startTestBroker(opts: TestBrokerOptions = {}): TestBrokerHarness
   };
 
   const vault = opts.vault ?? new EncryptedVaultStore(opts.dataDir);
-  const { providerFetch: requestedFetch, simulateDesktopEscape, ...rest } = opts;
+  const { providerFetch: requestedFetch, simulateDesktopEscape, interactivePermissions, ...rest } = opts;
   const broker = new BrokerServer({
     ...rest,
     vault,
     allowUnsignedMcpForTest: opts.allowUnsignedMcpForTest ?? true,
+    reviewPermissionForTest: interactivePermissions ? undefined : opts.reviewPermissionForTest ?? (async p => p.onceOnly ? "once" : "always"),
     confirmHostPermission: opts.confirmHostPermission ?? (async () => undefined),
     ...(requestedFetch === null ? {} : { providerFetch: delegatingFetch }),
   });

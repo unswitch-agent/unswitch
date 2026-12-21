@@ -288,6 +288,53 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
     assert.equal(hits.length, 8);
   });
 
+  it("rejects bypassing the common permission client or broker from a new connector or plugin", t => {
+    const dir = setupFixtureRepo({
+      "plugins/fixture/client.tsx": 'import { api as client } from "@/lib/api"; client.decideDispatch(target, "once");',
+      "src/features/voice/Other.tsx": 'const { decide } = api; decide(chatId, body);',
+      "server/broker/transaction.ts": 'class Review { direct() { return this.prompt(); } }',
+      "server/broker/rpc/signed-actions.ts": 'const commit = () => grants.readDecision();',
+      "src/lib/disclosureDecision.ts": 'export const sendApproval = () => api.decide(id, {});',
+    });
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const hits = runStaticInvariants({ rootDir: dir, requireGitTracked: false }).violations;
+    assert.equal(hits.filter(v => v.rule === "permission-ui-consistency").length, 2);
+    const messages = hits.filter(v => v.rule === "read-consent-contract").map(v => v.message).join("\n");
+    for (const term of ["direct dispatch", "composio dispatch", "health dispatch", "readSettings", "readAccess", "openBudgetRead"]) {
+      assert.ok(messages.includes(term), term + " " + messages);
+    }
+    assert.ok(!messages.includes("through readDecision"));
+  });
+
+  it("rejects second reviews after a signed decision and popup paths across connectors, plugins and clients", t => {
+    const forbidden = {
+      "server/broker/rpc/signed-actions.ts": [
+        'await this.deps.transactions.confirm("Save a standing web permission", scope);',
+        'await confirmIncrease("trust", scope);',
+        'const { confirm: askAgain } = transactions;',
+        'this.deps.transactions.grants["reviewOnce"](request);',
+        'grants.require(scope);',
+      ],
+      "server/broker/web-policy-owner.ts": ['transactions["confirm"](request);', 'newReview.prompt();'],
+      "server/broker/host-permissions.ts": [
+        'class Host { confirmTransaction(msg) { this.requestConfirmation(msg); } }',
+        'async function again(msg) { await confirmOnHostPrompt(msg); }',
+        'const show = hostConfirmBridge;',
+      ],
+      "server/connectors/fixture.ts": ['import { confirmOnHostPrompt as show } from "../broker/host-permissions.ts";', 'host.confirmDesktop(msg);'],
+      "plugins/fixture/server.ts": ['spawn("/usr/bin/zenity", args);', 'const ask = host.confirmTransaction;'],
+      "plugins/fixture/client.tsx": ['window.confirm("allow?");', 'globalThis["prompt"]("allow?");', 'const { alert: show } = window;'],
+      "src/features/chat/Parts.tsx": ['<Modal><ApprovalCardBody part={card} /></Modal>;', 'confirm("allow?");', 'const again = window.confirm;', 'dialog.showModal();'],
+    };
+    const dir = setupFixtureRepo(Object.fromEntries(Object.entries(forbidden).map(([file, lines]) => [file, lines.join("\n")])));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const hits = runStaticInvariants({ rootDir: dir, requireGitTracked: false }).violations.filter(v => v.rule === "no-permission-popup");
+    for (const [file, lines] of Object.entries(forbidden)) {
+      const blocked = new Set(hits.filter(v => v.file === file).map(v => v.line));
+      lines.forEach((line, i) => assert.ok(blocked.has(i + 1), file + " " + line));
+    }
+  });
+
   it("enforces permission ownership, schema discovery, and raw savePermissions bans", (t) => {
     const dir = setupFixtureRepo({
       "shared/types/settings.ts": "export interface Settings { newSecurityPolicy?: boolean; memoryEnabled: boolean; }\n",
@@ -564,6 +611,7 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
       ].join("\n"),
       "plugins/garmin/server.ts": 'export const tools = withHealthGate("oura", [' + tool("") + ']);',
       "plugins/music/server.ts": 'export const spec = ' + tool("readsPrivateData: true, live: true"),
+      "plugins/shop/server.ts": 'export const spec = ' + tool("readsPrivateData: true, live: true"),
       "plugins/visuals/server.ts": 'export const spec = ' + tool("readsPrivateData: false, outboundDisclosure: send"),
       "plugins/browser/tools.ts": 'export const spec = ' + tool('readsPrivateData: true, review: () => ({ outcome: "allow" })'),
       "plugins/fastforward/tools/read-tools.ts": 'export const spec = ' + tool('review: () => ({ outcome: "allow" })'),
@@ -590,6 +638,7 @@ describe("Static architecture, security, and quality-ratchet invariants", () => 
     assert.ok(has("plugins/garmin/server.ts", "withHealthGate"));
     assert.ok(has("plugins/music/server.ts", "readsPrivateData"));
     assert.ok(has("plugins/music/server.ts", "outboundDisclosure"));
+    assert.ok(has("plugins/shop/server.ts", "readsPrivateData: false"));
     assert.ok(has("plugins/visuals/server.ts", "disclosure revocation"));
     assert.ok(has("plugins/browser/tools.ts", "unclassified private read"));
     assert.ok(has("plugins/fastforward/tools/read-tools.ts", "reviewRead"));

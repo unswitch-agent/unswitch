@@ -60,6 +60,7 @@ docker build -f packaging/windows/wsl-runtime.Dockerfile --iidfile "$work/image"
 image=$(cat "$work/image")
 docker run --rm --user unswitch "$image" /bin/sh -ec "
   test \"\$(/usr/bin/node --version)\" = \"v$node_version\" &&
+  test -s /usr/include/node/node_api.h &&
   /usr/bin/bwrap --version &&
   /usr/bin/pkill --version &&
   /opt/unswitch/guest/gondolind --version &&
@@ -74,12 +75,7 @@ docker run --rm --user unswitch "$image" /bin/sh -ec "
   for pkg in qemu-system-common $qemu_pkg qemu-utils openssl ca-certificates bubblewrap git curl tar xz-utils procps; do
     test -s \"/opt/unswitch/licenses/\$pkg-copyright\"
   done &&
-  awk '
-    /^\[/{sec=\$0; next}
-    sec==\"[automount]\" && \$0==\"enabled=false\" {am=1}
-    sec==\"[interop]\" && \$0==\"enabled=false\" {io=1}
-    END{exit (am && io) ? 0 : 1}
-  ' /etc/wsl.conf
+  printf '%s\\n' '[automount]' 'enabled=false' 'mountFsTab=false' '[interop]' 'enabled=false' 'appendWindowsPath=false' '[network]' 'generateResolvConf=true' '[user]' 'default=unswitch' | cmp -s - /etc/wsl.conf
 "
 container=$(docker create "$image")
 docker export "$container" | gzip -1 > "$work/wsl.tar.gz"

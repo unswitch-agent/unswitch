@@ -25,6 +25,8 @@ export function signedCheckout(root) {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.copyFileSync(file, target);
   }
+  // This disposable signing key has no prior release.
+  fs.writeFileSync(path.join(copy, "packaging/installer-pins.json"), JSON.stringify({ published: null }));
   fs.writeFileSync(path.join(copy, "packaging/release-key.pub"), publicKey.export({ type: "spki", format: "pem" }));
   execFileSync(process.execPath, ["scripts/sync-installers.mjs"], { cwd: copy });
   return {

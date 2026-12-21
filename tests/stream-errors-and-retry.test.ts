@@ -864,7 +864,7 @@ describe("Mid-stream provider errors: diagnostics, retry, plain wording, and ser
     const chat = makeChat("notetaker-rev", { model: state.settings.defaultModel });
     state.chats.push(chat);
 
-    const runScenario = async (mode: "forget-backoff" | "edit-backoff" | "edit-inflight" | "untouched") => {
+    const runScenario = async (mode: "forget-backoff" | "edit-backoff" | "edit-inflight" | "untouched" | "personal") => {
       resetUser(LOCAL_USER);
       const st = user(LOCAL_USER);
       st.settings.memoryEnabled = true;
@@ -873,7 +873,8 @@ describe("Mid-stream provider errors: diagnostics, retry, plain wording, and ser
       const c = makeChat(`nt-${mode}`, { model: st.settings.defaultModel, memoryPaused: false });
       st.chats.push(c);
       const note = addMemory(LOCAL_USER, {
-        author: { by: "person" },
+        author: mode === "personal" ? { by: "person" } : { by: "model", ownWords: "I drink decaf coffee after lunch." },
+        via: mode === "personal" ? "manual" : "noticed",
         text: "Drinks decaf coffee after lunch",
         scope: "personal",
         kind: "fact",
@@ -937,6 +938,10 @@ describe("Mid-stream provider errors: diagnostics, retry, plain wording, and ser
     assert.equal(inflightRes.calls, 1);
     assert.equal(inflightRes.live?.text, "User edited mid-flight");
     assert.equal(inflightRes.res.updated.length, 0);
+
+    const personal = await runScenario("personal");
+    assert.equal(personal.live?.text, "Drinks decaf coffee after lunch");
+    assert.equal(personal.res.updated.length, 0, "the background model cannot rewrite a person's note");
 
     const okRes = await runScenario("untouched");
     assert.equal(okRes.calls, 2, "untouched candidate retries and applies update");

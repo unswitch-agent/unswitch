@@ -26,7 +26,7 @@ import { hostedBrowserModel } from "./browser-model.ts";
 import { onlineOcrForRun } from "./online-ocr.ts";
 import { assessDisclosure, applyDisclosureReview, type StagedWebReview } from "../disclosure/policy.ts";
 import { resolveSingleUntrustedTarget, restrictDisclosureTrust } from "../disclosure/targets.ts";
-import { deterministicDisclosureCheck, extractHighSignalTokens } from "../disclosure/precheck.ts";
+import { credentialFinding, deterministicDisclosureCheck, extractHighSignalTokens } from "../disclosure/precheck.ts";
 import {
   modelDisclosureBinding,
   modelDisclosureRules,
@@ -334,12 +334,21 @@ export class RunSession {
   private readonly initialTodayAccess?: string;
   private promptMemories: { note: Memory; revision: number }[] = [];
   private userWaitMs = 0;
+  private userWaitListeners = new Set<(waiting: boolean) => void>();
   private readonly onPromptWaiting?: LivePromptListener;
 
   get info(): ModelInfo { return this.activeModel; }
 
   get totalUserWaitMs(): number {
     return this.userWaitMs;
+  }
+
+  onUserWait(listener: (waiting: boolean) => void): () => void {
+    this.userWaitListeners.add(listener);
+    if (this.waiters.size > 0) listener(true);
+    return () => {
+      this.userWaitListeners.delete(listener);
+    };
   }
 
   constructor(
@@ -1147,6 +1156,9 @@ export class RunSession {
         }
         if (added && existed && this.waiters.size === 0) {
           notifyPluginsUserPromptWaiting(this.chatId, false, decision?.decision === "approve");
+          for (const listener of this.userWaitListeners) {
+            try { listener(false); } catch { /* Listener errors must not break approval waits. */ }
+          }
         }
         resolve(decision);
       };
@@ -1162,6 +1174,9 @@ export class RunSession {
       added = true;
       if (wasEmpty) {
         notifyPluginsUserPromptWaiting(this.chatId, true);
+        for (const listener of this.userWaitListeners) {
+          try { listener(true); } catch { /* Listener errors must not break approval waits. */ }
+        }
       }
       signal?.addEventListener("abort", onAbort, { once: true });
     });
@@ -1432,13 +1447,18 @@ export class RunSession {
       inspect: !controlsOnly && !!actionNeedsInspection, trusted: trustedDisclosure,
     }] : [];
     const requiresReview = (transfer: ConnectorTransfer) => {
-      if (transfer.trusted) return false;
+      if (transfer.trusted) return Boolean(credentialFinding(transfer.outgoing) || review.opaqueContent);
       const tokens = this.tokensOutsideAccount(transfer.readOwner);
       return controlsOnly ? this.matchesSensitiveData(transfer.outgoing, tokens) : this.requiresOneTimeConsent(transfer.outgoing, tokens);
     };
     const declaredEffect = spec.outboundDisclosure?.(args ?? {}, context);
     const requiresEffectReview = () =>
-      Boolean(declaredEffect && !trustedDisclosure && this.requiresOneTimeConsent(declaredEffect.outgoing, this.trackedPrivateTokens));
+      Boolean(declaredEffect && (trustedDisclosure ? credentialFinding(declaredEffect.outgoing) || declaredEffect.opaque
+        : this.requiresOneTimeConsent(declaredEffect.outgoing, this.trackedPrivateTokens)));
+    if (transfers.some(transfer => credentialFinding(transfer.outgoing) === "credential") ||
+        (declaredEffect && credentialFinding(declaredEffect.outgoing) === "credential")) {
+      return runtimeMessage(this.state.settings.locale, "disclosure.credentialsBlocked");
+    }
     const mandatory = transfers.filter(requiresReview);
     const mandatoryDisclosure = mandatory.length > 0 || requiresEffectReview();
     let checkedRevision = this.exposureRevision;
@@ -1495,7 +1515,7 @@ export class RunSession {
     const card = connectorReview ?? sensitiveCard;
     const effect = declaredEffect ?? (card ? {
       card, destination: [card.app ?? spec.app, card.account].filter(Boolean).join(" / "),
-      outgoing: content, opaque: this.incompletePrivateEvidence,
+      outgoing: content,
     } : undefined);
     const provenance = effect ? this.disclosureProvenance() : undefined;
     let staged: { id: string; details: string; risk: Exposure; expires?: number } & StagedWebReview | undefined;
@@ -1504,7 +1524,10 @@ export class RunSession {
       const wasAllowedByScope = review.outcome === "allow";
       const input = { operation: spec.name, destination: effect.destination, outgoing: effect.outgoing,
         intent: this.userText, sources: [...this.privateSources], recentPrivateResult: this.recentPrivateResult };
-      const opaque = Boolean(effect.opaque || review.opaqueContent || this.incompletePrivateEvidence || this.pendingPrivateReads > 0);
+      // Incomplete history raises review risk. Only a payload that cannot itself be inspected
+      // must always be one-time, even when the destination is trusted.
+      const unreadable = Boolean(effect.opaque || review.opaqueContent || this.pendingPrivateReads > 0);
+      const opaque = unreadable || (!trustedDisclosure && this.incompletePrivateEvidence);
       if (spec.brokeredHttp) {
         try {
           staged = await getBrokerClient().call("web.stage", { chat: this.chatId, operation: spec.name, request: args,
@@ -1513,7 +1536,7 @@ export class RunSession {
             evidenceOverflow: this.evidenceOverflow,
             sensitiveOrigin: !trustedDisclosure && this.matchesSensitiveData(input.destination, this.trackedPrivateTokens),
             sensitiveMatch: !trustedDisclosure && this.matchesSensitiveData(input.outgoing, this.trackedPrivateTokens),
-            opaque, needsReview: review.outcome === "ask" }, { signal });
+            opaque: unreadable, incomplete: opaque, needsReview: review.outcome === "ask" }, { signal });
         } catch { return "The web gateway could not authorize this request."; }
       }
       let risk: Exposure = mandatoryDisclosure ? "high" : "low";
@@ -1528,7 +1551,7 @@ export class RunSession {
           if (scopedRisk === "high" || (scopedRisk === "uncertain" && risk !== "high") || risk === "low") risk = scopedRisk;
         }
       } else if (!mandatoryDisclosure) {
-        risk = trustedDisclosure ? "low" : await assessDisclosure(input, opaque, signal, this.trackedPrivateTokens, false);
+        risk = await assessDisclosure(input, opaque, signal, this.trackedPrivateTokens, false, true, trustedDisclosure);
       }
       // When a built-in web tool's destination/search is already permitted by a saved scope and
       // only the sensitive-data check paused it, offer trusting sensitive data for that web tool
@@ -1612,6 +1635,10 @@ export class RunSession {
       review = restrictDisclosureTrust(review, flagged);
       if (staged && !staged.automatic && review.outcome === "allow") review = { outcome: "ask", request: effectiveEffect.card };
       review = applyDisclosureReview(review, effectiveEffect, risk, this.state.settings.locale, staged, this.trackedPrivateTokens);
+      if (unreadable && review.outcome === "ask" && !review.request.noAlways) {
+        review = { ...review, request: { ...review.request, noAlways: true, oneTimeReason: "high-risk-disclosure" } };
+        delete review.request.disclosureTrustTarget;
+      }
       review = restrictDisclosureTrust(review, flagged);
       if (transfers.length > 1 && flagged.size && review.outcome === "ask") {
         review.request.fields.push({ label: t("label.dataDestination"), value: [...flagged].join(", ") });
@@ -1704,7 +1731,7 @@ export class RunSession {
           (spec.accountReads && accounts !== this.accountReadPlan(spec, args).binding))
         throw new Error("The connector permission changed or expired. Review the action again.");
     };
-    return withProviderDispatch(check, cancelled, work, directAuthorization(spec, args, context, resolvingTarget, directEffect));
+    return withProviderDispatch(check, cancelled, work, directAuthorization(spec, args, context, resolvingTarget, directEffect), this.unattended);
   }
 
   private resolveToolTarget(spec: ToolSpec, args: unknown, signal: AbortSignal | undefined, accounts?: string, expires = Date.now() + 300_000, checkDisclosure?: () => void) {
@@ -1975,6 +2002,7 @@ export class RunSession {
     if (isLocalOnlyProvider(this.info.provider)) {
       return contextChanged() ? changedMessage : null;
     }
+    if (credentialFinding(outgoing) === "credential") return t("disclosure.credentialsBlocked");
     const destination = this.info.provider + " / " + this.info.id;
     const obj = outgoing && typeof outgoing === "object" ? outgoing as Record<string, unknown> : undefined;
     const toolName = toolNameOverride ?? (typeof obj?.tool === "string" ? obj.tool : undefined);
@@ -1986,7 +2014,7 @@ export class RunSession {
     const effectiveSources = desktopScope ? sources.filter(source => source !== "desktop") : sources;
     const categories = desktopScope && explicitCategories && !effectiveSources.some(s => modelCategoriesForSource(s)?.includes("tools"))
       ? explicitCategories.filter(c => c !== "tools") : explicitCategories;
-    const trustedSensitive = !this.liveDelegation && modelDisclosureRules(this.state).sensitive === "trust";
+    const trustedSensitive = !this.liveDelegation && modelDisclosureRules(this.state, this.info.provider).sensitive === "trust";
     let assessedOutgoing = this.assessmentOutgoing(projection.value);
     if (this.liveDelegation) {
       if (this.modelDestination !== modelSelectionKey(LIVE_DELEGATE_MODEL)) return changedMessage;
@@ -2000,10 +2028,11 @@ export class RunSession {
       }
     }
     const mandatoryMatch = !trustedSensitive && (projection.mandatory || this.modelIdentifierMatch(this.liveDelegation ? assessedOutgoing : projection.value, promptParts));
+    const uninspectable = (!desktopScope && opaque) || this.pendingPrivateReads > 0;
+    const incomplete = (this.incompletePrivateEvidence || this.evidenceOverflow) && !(desktopScope && this.incompleteDesktopGrant === grant);
     const decision = await modelTransferDecision(this.state, toolName ? "tool-result" : "chat",
       { operation: "model_input", destination, outgoing: assessedOutgoing, intent: this.userText, sources: effectiveSources },
-      { opaque: (!desktopScope && opaque) || (this.incompletePrivateEvidence && !(desktopScope && this.incompleteDesktopGrant === grant)) ||
-          this.pendingPrivateReads > 0, signal, categories, unknown: unknownCategory, mandatoryMatch, liveDelegation: Boolean(this.liveDelegation) });
+      { provider: this.info.provider, opaque: uninspectable || (!trustedSensitive && incomplete), signal, categories, unknown: unknownCategory, mandatoryMatch, liveDelegation: Boolean(this.liveDelegation) });
     if (projection.covered && grant !== this.desktopGrant()) return changedMessage;
     const policyChanged = () => modelDisclosureBinding(this.state) !== decision.policy;
     if (decision.changed || policyChanged() || this.boundModelSelection !== this.selectedModelKey()) return changedMessage;
@@ -2013,12 +2042,12 @@ export class RunSession {
       // Each button changes exactly one kind of permission. A category grant never
       // changes the independent sensitive-data preference.
       const remember: ModelDisclosureCategory[] | "sensitive" | undefined =
-        decision.unknown || this.liveDelegation ? undefined : missing.length ? missing : "sensitive";
+        decision.unknown || uninspectable || this.liveDelegation || credentialFinding(assessedOutgoing) ? undefined : missing.length ? missing : "sensitive";
       const card: ApprovalRequest = {
         kind: "send",
         app: "model-provider",
         noAlways: true,
-        oneTimeReason: "unknown-model-source",
+        oneTimeReason: decision.unknown ? "unknown-model-source" : "high-risk-disclosure",
         account: destination,
         title: t("disclosure.sendPrivate"),
         fields: [
@@ -2042,8 +2071,8 @@ export class RunSession {
       const blocked = await this.ask(newId("model"), { name: "model_input", app: "model-provider",
         onAlways: () => {
           if (!remember || policyChanged() || this.boundModelSelection !== this.selectedModelKey() || !this.isLive() || this.stopped || signal?.aborted || revision !== this.disclosureProvenance()) return;
-          if (remember === "sensitive") setModelDisclosureSensitive(this.userId, "trust");
-          else setModelDisclosureCategories(this.userId, remember, "allow");
+          if (remember === "sensitive") setModelDisclosureSensitive(this.userId, "trust", this.info.provider);
+          else setModelDisclosureCategories(this.userId, remember, "allow", this.info.provider);
         } }, {}, review, signal, this.ctx, undefined, remember);
       if (blocked) return blocked;
       // The explicit decision covers this exact transfer under any stricter settings adopted while the card was open.
@@ -2210,8 +2239,17 @@ export class RunSession {
       signedHash = createHash("sha256").update(request.details).digest("hex");
       this.signedReviewIds.add(signed.id);
     }
+    const readGrant = rememberOffer?.kind === "account-read-auto" && "accountConsent" in review
+      ? review.accountConsent?.grant : undefined;
     const card: ApprovalPart = {
       type: "approval",
+      ...(!this.scheduled && readGrant && readDuration && rememberOffer?.kind === "account-read-auto" ? {
+        readAccess: {
+          app: rememberOffer.app, duration: readDuration, connectedAt: readGrant.connectedAt,
+          fingerprint: createHash("sha256").update(JSON.stringify(readGrant.accountId)).digest("hex"),
+          ...(readGrant.providerScope ? { providerScope: readGrant.providerScope } : {}),
+        },
+      } : {}),
       id: staged?.id ?? signed?.id ?? newId("part"),
       ...(staged || signed ? { verifyDisplayedRequest: true } : {}),
       app: resolvedApp,
@@ -2245,8 +2283,8 @@ export class RunSession {
       ...(this.scheduled ? { scheduled: true } : {}),
       ...consent,
       ...(rememberOffer?.kind === "sensitive" ? { sensitiveScopes: rememberOffer.scopes } : {}),
-      ...(rememberOffer?.kind === "model-disclosure"
-        ? (rememberOffer.scope === "sensitive" ? { modelDisclosureSensitive: true as const } : { modelDisclosureCategories: rememberOffer.scope })
+      ...(spec.name === "model_input" ? { modelDisclosureProvider: this.info.provider } : {}),
+      ...(rememberOffer?.kind === "model-disclosure" ? (rememberOffer.scope === "sensitive" ? { modelDisclosureSensitive: true as const } : { modelDisclosureCategories: rememberOffer.scope })
         : {}),
       ...(rememberOffer?.kind === "disclosure-trust" ? { disclosureTrustTarget: rememberOffer.target } : {}),
       ...(rememberOffer?.kind === "other-app-chat" ? { chatGrantTarget: rememberOffer.target } : {}),
@@ -2478,7 +2516,7 @@ export class RunSession {
             }
             case "model-disclosure": {
               spec.onAlways?.(args ?? {}, context);
-              const rules = modelDisclosureRules(this.state);
+              const rules = modelDisclosureRules(this.state, this.info.provider);
               savedConsent = rememberOffer.scope === "sensitive"
                 ? rules.sensitive === "trust" : rememberOffer.scope.every(c => rules[c] === "allow");
               break;

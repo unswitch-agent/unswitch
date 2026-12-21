@@ -135,29 +135,14 @@ test("Claude returns repeated ordinary tool results under standing model permiss
   })).json();
   for (const name of ["recall", "web_fetch", "recall"]) assert.equal((await call(name)).result.content[0].text, text);
   assert.equal(session.current.parts?.some(p => p.type === "approval"), false);
-  // When sensitive is "trust", all sensitivity checks are skipped for the chosen model.
   text = "Example header: -----BEGIN PRIVATE KEY-----";
-  assert.match((await call("web_fetch")).result.content[0].text, /BEGIN PRIVATE KEY/);
-  assert.equal(session.current.parts?.some(p => p.type === "approval"), false);
-  // Revoking sensitive back to "ask" immediately restores structural secret review with on-card trust opt-in.
-  state.settings.modelDisclosure = { memory: "allow", files: "allow", tools: "allow", sensitive: "ask" };
-  const held = call("web_fetch");
-  await delay(10);
-  const card = session.current.parts?.find((p): p is ApprovalPart => p.type === "approval" && p.status === "pending");
-  assert.ok(card);
-  assert.equal(card.canAlways, true);
-  assert.equal(card.modelDisclosureSensitive, true);
-  assert.equal(session.decide({ partId: card.id, via: "voice", decision: "approve", always: true }), false);
-  assert.ok(session.decide({ partId: card.id, via: "click", decision: "deny" }));
-  assert.match((await held).result.content[0].text, /withheld/);
-  // Clicking Don't ask again persists sensitive: "trust" and skips subsequent prompts.
-  const trustHeld = call("web_fetch");
-  await delay(10);
-  const card2 = session.current.parts?.find((p): p is ApprovalPart => p.type === "approval" && p.status === "pending");
-  assert.ok(card2?.canAlways);
-  assert.ok(session.decide({ partId: card2.id, via: "click", decision: "approve", always: true }));
-  assert.match((await trustHeld).result.content[0].text, /BEGIN PRIVATE KEY/);
-  assert.equal(user(LOCAL_USER).settings.modelDisclosure?.sensitive, "trust");
+  for (const sensitive of ["trust", "ask"] as const) {
+    state.settings.modelDisclosure = { memory: "allow", files: "allow", tools: "allow", sensitive };
+    const result = (await call("web_fetch")).result;
+    assert.doesNotMatch(result.content[0].text, /BEGIN PRIVATE KEY/);
+    assert.match(result.content[0].text, /withheld|credential/i);
+    assert.equal(session.current.parts?.some(p => p.type === "approval"), false);
+  }
 });
 
 for (const decision of ["approve", "deny"] as const) {

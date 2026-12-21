@@ -80,6 +80,12 @@ describe("proactive memory capture & suggestions", () => {
               origin: "stated",
               always: true,
             },
+            {
+              text: "Works in a design studio in Porto.",
+              kind: "fact",
+              scope: "personal",
+              origin: "inferred",
+            },
           ],
         });
       },
@@ -117,8 +123,11 @@ describe("proactive memory capture & suggestions", () => {
     assert.equal(res.saved.length, 1);
     assert.equal(res.saved[0].text, "Owns a design studio in Porto.");
     assert.equal(res.saved[0].scope, "personal");
+    assert.equal(res.saved[0].sourceChatId, cleanChat.id);
+    assert.ok(res.saved[0].expiresAt && res.saved[0].expiresAt <= Date.now() + 90 * 86_400_000);
 
-    assert.equal(res.suggested.length, 2);
+    assert.equal(res.suggested.length, 3);
+    assert.equal(res.suggested[2].origin, "inferred");
     assert.equal(res.suggested[0].text, "Prefers brief status summaries without filler.");
     assert.equal(res.suggested[0].scope, "project");
     assert.equal(res.suggested[0].projectId, "proj_studio");
@@ -131,7 +140,7 @@ describe("proactive memory capture & suggestions", () => {
 
     // Suggestions must not enter active state.memories or prompts until accepted.
     assert.equal(state.memories.length, 1);
-    assert.equal(state.memorySuggestions.length, 2);
+    assert.equal(state.memorySuggestions.length, 3);
 
     // Tainted / untrusted chats still never invoke background review provider (F74).
     const taintedChat = makeChat("chat_tainted_sug", { untrustedContentRead: true });

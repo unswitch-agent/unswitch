@@ -223,7 +223,8 @@ export class BrokerTelegram {
     return result;
   }
 
-  async reply(enrollment: unknown, ticket: unknown, value: unknown, signal: AbortSignal, notice?: unknown, locale?: unknown) {
+  async reply(enrollment: unknown, ticket: unknown, value: unknown, signal: AbortSignal, notice?: unknown, locale?: unknown,
+    review?: (owner: number, text: string) => Promise<void>) {
     const a = this.active(enrollment);
     if (typeof ticket !== "string") throw failed();
     const grant = this.tickets.get(ticket);
@@ -233,6 +234,11 @@ export class BrokerTelegram {
         typeof text !== "string" || !text.trim() || text.length > 4096) throw failed();
     if (notice === "review") grant.notified = true;
     else this.tickets.delete(ticket);
+    if (review) {
+      await review(a.owner, text);
+      const current = this.active(enrollment);
+      if (current.owner !== a.owner || current.token !== a.token || Date.now() >= grant.expires) throw failed();
+    }
     const receipt = asRecord(await this.request(a.token, "sendMessage", {
       chat_id: a.owner, text, link_preview_options: { is_disabled: true },
     }, signal));

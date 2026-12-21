@@ -1097,7 +1097,9 @@ describe("Harness 2B: Broker RPC, downloads, LLM allowlist, Composio, CalDAV, we
         windows: [{ id: "win_1", pid: 101, app: "Notes", title: "Scratch", focused: true, bounds: { x: 0, y: 0, width: 800, height: 600 } }],
       };
     };
-    const da = new DesktopAuthority(hp, dir, fakeInventory);
+    // Resolve the synthetic Notes target from this fixture, never the host's focused window.
+    const da = new DesktopAuthority(hp, dir, fakeInventory, undefined, undefined, undefined, undefined, undefined,
+      async () => ({ ok: true, pid: 101, windowTitle: "Scratch", focusedRole: "AXTextArea", focusedIsEditable: true }));
     const ac = new AbortController();
 
     // 1. Observation scope allows snapshot/list-windows but refuses operate verbs.
@@ -1186,20 +1188,20 @@ describe("Harness 2B: Broker RPC, downloads, LLM allowlist, Composio, CalDAV, we
     assert.equal(mac.kind, "exec");
     if (mac.kind === "exec") {
       assert.equal(mac.command, "/usr/bin/osascript");
-      const sepIdx = mac.args.indexOf("--");
-      assert.ok(sepIdx > 0);
-      assert.equal(mac.args[sepIdx + 1], 'Msg with "quotes"', "message must be separate argv after --");
-      const joined = mac.args.slice(0, sepIdx).join(" ");
-      assert.match(joined, /default button "Cancel"/);
-      assert.match(joined, /giving up after 90/);
+      assert.deepEqual(JSON.parse(mac.stdin ?? ""), ["Unswitch permissions", 'Msg with "quotes"']);
+      const joined = mac.args.join(" ");
+      assert.ok(!joined.includes("quotes"));
+      assert.match(joined, /defaultButton:"Cancel"/);
+      assert.match(joined, /givingUpAfter:90/);
     }
 
     const wayland = hostPromptCommand("linux", { WAYLAND_DISPLAY: "wayland-0", DISPLAY: ":0", SECRET_KEY: "nope" }, false, "Approve?", "Title", true);
     assert.equal(wayland.kind, "exec");
     if (wayland.kind === "exec") {
       assert.equal(wayland.command, "/usr/bin/zenity");
-      assert.ok(wayland.args.includes("--no-markup"));
-      assert.ok(wayland.args.includes("--default-cancel"));
+      assert.ok(wayland.args.includes("--text-info"));
+      assert.ok(wayland.args.some(arg => arg.startsWith("--checkbox=")));
+      assert.equal(wayland.stdin, "Approve?");
       assert.equal(wayland.env.GDK_BACKEND, "wayland");
       assert.equal(wayland.env.DISPLAY, undefined);
       assert.equal(wayland.env.SECRET_KEY, undefined);
@@ -1491,7 +1493,7 @@ describe("Harness 2B: Broker RPC, downloads, LLM allowlist, Composio, CalDAV, we
     });
 
     await harness.client.call("permissions.capabilities", {
-      desktop: { enabled: true },
+      desktop: { enabled: true, readOnly: false, fullControl: true, physical: true },
       observer: { prompt: true },
     });
 

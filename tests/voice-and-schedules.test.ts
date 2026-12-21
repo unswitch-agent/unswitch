@@ -722,9 +722,9 @@ describe("Voice TTS provider settings (Kokoro default + ElevenLabs streaming)", 
     metaSession.recordModelMetadata("connected-tools");
     assert.ok(evidence[metaChat.id]);
     const { chatDisclosureEvidence } = await import("../server/disclosure/model-transfer.ts");
-    assert.equal(chatDisclosureEvidence(state, metaChat, true, false).allowed(), true);
+    assert.equal(chatDisclosureEvidence(state, metaChat, true).allowed(), true);
 
-    // Voice playback disclosurePolicy: validation, trust bypass of reviewer & secrets, revocation, and key reset
+    // Voice playback disclosurePolicy: validation, semantic trust, mandatory credentials, revocation, and key reset
     assert.equal((await reqJson("PUT", "/api/voice/settings", { provider: "elevenlabs", disclosurePolicy: "invalid" })).status, 400);
     const trustSave = await reqJson("PUT", "/api/voice/settings", { provider: "elevenlabs", disclosurePolicy: "trust" });
     assert.equal(trustSave.status, 200);
@@ -732,8 +732,8 @@ describe("Voice TTS provider settings (Kokoro default + ElevenLabs streaming)", 
     const trustedAssessBefore = reviewerCalls;
     semanticRisk = "high";
     const trustedSpeak = await playback("Key sk-proj-1234567890abcdefghijklmnop.");
-    assert.equal(trustedSpeak.status, 200);
-    assert.equal(trustedSpeak.headers.get("x-voice-provider"), "elevenlabs");
+    assert.equal(trustedSpeak.status, 204);
+    assert.equal(trustedSpeak.headers.get("x-voice-provider"), "device");
     assert.equal(reviewerCalls, trustedAssessBefore);
     const delegatedReply = state.messages[chat.id]!.find(message => message.id === reply.messageId)!;
     delegatedReply.liveDelegation = { task: "Summarize the sample inbox." };
@@ -1133,8 +1133,8 @@ it("checks the complete schedule-draft privacy path within the shared deadline i
 
   state.settings.modelDisclosure = { tools: "allow", memory: "allow", sensitive: "trust" };
   const trusted = (await (await reqJson("POST", `/api/chats/${cleanChat.id}/schedule-draft`, {})).json()) as { generated: boolean };
-  assert.equal(trusted.generated, true);
-  assert.equal(sentClean.length, 1);
+  assert.equal(trusted.generated, false);
+  assert.equal(sentClean.length, 0);
 });
 
 it("reports contextual timeout stages, maps folder pin waits, survives startup broker stalls, and captures stoppedFor in chat", async (t) => {

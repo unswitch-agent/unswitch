@@ -23,8 +23,11 @@ export const WORK_VOLUME_UNAVAILABLE = "Could not verify encrypted child storage
 /** Non-secret runtime flags that may be read/written via `vault.getFlag` / `vault.setFlag`. */
 export const ALLOWED_VAULT_FLAGS = new Set(["claude-code:linked"]);
 
+export const AUXILIARY_PURPOSES = ["local-comparison", "local-review", "schedule-draft", "compaction", "memory", "online-ocr", "desktop-intent"] as const;
+export type AuxiliaryPurpose = typeof AUXILIARY_PURPOSES[number];
+
 export type BrokerFrame =
-  | { type: "req"; id: number; method: string; params?: Record<string, unknown>; authority?: string }
+  | { type: "req"; id: number; method: string; params?: Record<string, unknown>; authority?: string; unattended?: boolean; task?: string; chatId?: string; purpose?: AuxiliaryPurpose }
   | { type: "authority_check"; authority: string; nonce: string }
   | { type: "authority_result"; nonce: string; allowed: boolean }
   | { type: "abort"; id: number }
@@ -36,7 +39,7 @@ export type BrokerFrame =
   | { type: "child_exit"; childId: string; code: number | null; signal: string | null; error?: string }
   | { type: "child_stdin"; childId: string; b64?: string; eof?: boolean }
   | { type: "child_kill"; childId: string; signal?: string }
-  | { type: "host_event"; event: "fastforward_hotkey" | "hardware_escape" | "observation_activity"; payload?: Record<string, unknown> }
+  | { type: "host_event"; event: "fastforward_hotkey" | "hardware_escape" | "observation_activity" | "permissions_changed"; payload?: Record<string, unknown> }
   | { type: "lan_proxy_config"; config: { httpsPort: number; proxySecret: string; hostname: string } | null }
   | { type: "shutdown" };
 

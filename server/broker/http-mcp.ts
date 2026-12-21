@@ -70,7 +70,8 @@ export class BrokerHttpMcpPool {
   }
 
   async handleOp(params: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
-    const action = String(params.action ?? "");
+    if (typeof params.action !== "string") throw new Error("Invalid MCP action.");
+    const action = params.action;
     const serverId = mcpServerId(params.serverId);
     if (action === "disconnect") {
       const detached = this.detach(serverId);

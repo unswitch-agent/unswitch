@@ -1,0 +1,19 @@
+{
+  "name": "Shop",
+  "category": "Compras",
+  "description": "Busque produtos em lojas Shopify, compare opções e prepare links de checkout.",
+  "tags": ["compras", "shopify", "produtos", "preços", "lojas", "catálogo", "carrinho", "checkout"],
+  "about": "Conecta de forma anônima ao Shop MCP oficial da Shopify (mcp.shop.com). Não exige conta nem chave de API para buscar produtos ou preparar links de checkout.",
+  "does": [
+    "Busca produtos e compara preços, variantes, avaliações e disponibilidade em lojas Shopify.",
+    "Consulta lojas físicas e responde dúvidas sobre políticas como trocas, devoluções e frete.",
+    "Cria carrinhos e links de checkout após você aprovar cada alteração.",
+    "Nunca solicita dados de cartão nem conclui pedidos por conta própria."
+  ],
+  "examples": [
+    "Encontre um coador de café até R$ 200 com boas avaliações",
+    "Consulte a política de devolução e lojas físicas de example-shop.example",
+    "Prepare um link de checkout para duas unidades desse produto"
+  ],
+  "adds": "Adiciona busca anônima no catálogo Shop, informações de lojas, carrinho e links de checkout."
+}

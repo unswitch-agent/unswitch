@@ -105,6 +105,7 @@ const APPROVED_NETWORK_IMPORT_FILES = new Set([
   "server/broker/direct-mail-transport.ts",
   "server/broker/lan-https.ts",
   "server/broker/listeners.ts",
+  "server/broker/trusted-ui.ts", // Loopback origin and private inherited AF_UNIX API socket.
   "server/egress/browser-proxy-worker.mjs",
   "server/egress/dispatch.ts",
   "server/egress/http-worker.mjs",

@@ -132,7 +132,10 @@ test("a confined HTTP worker streams exact bytes, limits the body, and leaves re
   });
 
 test("signed web decisions and revocations reach the gateway before any network connection", async t => {
-  const harness = startTestBroker();
+  const harness = startTestBroker({
+    confirmHostPermission: async () => assert.fail("Unexpected host popup"),
+    reviewPermissionForTest: async () => assert.fail("Unexpected duplicate card"),
+  });
   t.after(harness.close);
   const app = new Hono();
   app.use("/api/*", sameOriginOnly);
@@ -186,7 +189,7 @@ test("signed web decisions and revocations reach the gateway before any network 
   assert.deepEqual([trustedPii.risk, trustedPii.automatic], ["low", true]);
   const trustedSecret = await call.call<{ automatic: boolean; risk: string }>("web.stage",
     { operation: "web_search", request: { query: "fixture sk-proj-1234567890abcdefghijklmnop" }, chat: "fixture" });
-  assert.deepEqual([trustedSecret.risk, trustedSecret.automatic], ["low", true]);
+  assert.deepEqual([trustedSecret.risk, trustedSecret.automatic], ["high", false]);
   await change({ disclosurePolicy: "ask" });
   const hard = await call.call<{ automatic: boolean; risk: string }>("web.stage",
     { operation: "web_search", request: { query: "fixture sk-proj-1234567890abcdefghijklmnop" }, chat: "fixture" });
@@ -197,7 +200,9 @@ test("signed web decisions and revocations reach the gateway before any network 
       run: () => assert.fail("The sensitive search should stop before delivery.") })));
   try {
     for (let i = 0; i < 140; i++) session.recordPromptMetadata("user-" + i + "@example.test");
-    const attempt = session.callTool("search", "web_search", { query: "fixture sk-proj-1234567890abcdefghijklmnop" }, AbortSignal.timeout(2500));
+    const secret = await session.callTool("key", "web_search", { query: "fixture sk-proj-1234567890abcdefghijklmnop" });
+    assert.equal(secret.isError, true);
+    const attempt = session.callTool("search", "web_search", { query: "fixture user-134@example.test" }, AbortSignal.timeout(2500));
     const pending = () => session.current.parts?.find(p => p.type === "approval" && p.status === "pending");
     for (let i = 0; i < 100 && !pending(); i++) await wait(5);
     const card = pending();
@@ -292,6 +297,20 @@ test("signed web decisions and revocations reach the gateway before any network 
       await change({ ...exactWebPermission("query", "unrelated"), allow: false });
       await change(revoked, connector);
     }
+    // Only the exact signed POST reaches the (stubbed) resolver, once.
+    const post = await call.call<{ id: string; details: string; automatic: boolean }>("web.stage", {
+      chat: "fixture", operation: "web_request", request: { url, method: "POST", body: "fixture" },
+    });
+    assert.equal(post.automatic, false);
+    const approve = { partId: post.id, via: "click", decision: "approve",
+      displayedHash: createHash("sha256").update(post.details).digest("hex") };
+    const beforePost = lookup.mock.callCount();
+    assert.equal((await browser.request("/api/chats/fixture/decisions", { method: "POST", body: JSON.stringify(approve) })).status, 200);
+    const deliverPost = () => call.call("web.send", { id: post.id, chat: "fixture", url });
+    await assert.rejects(deliverPost());
+    assert.equal(lookup.mock.callCount(), beforePost + 1);
+    await assert.rejects(deliverPost(), /fresh web consent/);
+    assert.equal(lookup.mock.callCount(), beforePost + 1);
   } finally { lookup.mock.restore(); syncBuiltinESMExports(); }
 
 });

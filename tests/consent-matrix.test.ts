@@ -538,7 +538,10 @@ describe("2. Standardized disclosurePolicy ('ask' | 'trust') across listed apps 
 describe("3. Standardized broker-authoritative disclosurePolicy for built-in web tools", () => {
   it("persists webDisclosure in the broker vault, skips Qwen on saved scopes when trusted, and preserves denies and web_request one-time review", async () => {
     resetUser(LOCAL_USER);
-    const broker = startTestBroker();
+    const broker = startTestBroker({
+      confirmHostPermission: async () => assert.fail("Unexpected native web permission prompt"),
+      reviewPermissionForTest: async () => assert.fail("Unexpected second web permission card"),
+    });
     try {
       // Mount signed API app backed by the real broker so broker intercepts signed PATCH/POST requests!
       let activeSession: RunSession | null = null;
@@ -699,7 +702,7 @@ describe("4. Standardized sensitive-data trust for Selected Chat Model, Other Ap
     resetUser(LOCAL_USER);
   });
 
-  it("applies chat model sensitive: 'trust' across providers while still enforcing unallowed categories and revocation", async () => {
+  it("limits sensitive trust to the selected provider and enforces missing categories and revocation", async () => {
     let assessed = 0;
     const prevBroker = _setBrokerClientForTest({
       call: async (method: string) => {
@@ -713,6 +716,7 @@ describe("4. Standardized sensitive-data trust for Selected Chat Model, Other Ap
 
     try {
       const state = user(LOCAL_USER);
+      state.settings.defaultModel = { provider: "anthropic", id: "claude" };
       const chat = freshChat("chat-model-sens");
       state.chats.push(chat);
 
@@ -733,17 +737,26 @@ describe("4. Standardized sensitive-data trust for Selected Chat Model, Other Ap
       assert.equal(trustRes.status, 200);
       assert.deepEqual(await trustRes.json(), { memory: "ask", tools: "allow", files: "ask", sensitive: "trust" });
 
-      // Across ANY chosen provider (OpenAI, Anthropic, Google), allowed "tools" + sensitive: "trust" skips Qwen and ALL sensitive checks!
+      // The saved preference covers only the selected provider. A new one stops before an automatic send.
       for (const provider of ["openai", "anthropic", "google"] as const) {
-        const s = new RunSession(LOCAL_USER, chat, { provider, id: `${provider}-model`, name: provider }, []);
+        const other = provider !== "anthropic";
+        const s = new RunSession(LOCAL_USER, chat, { provider, id: `${provider}-model`, name: provider }, [], { unattended: other });
         s.recordPromptSource("gmail", true, "Ordinary email");
         s.begin();
+        if (other) {
+          assert.ok(await s.reviewModelDisclosure({ tool: "GMAIL_FETCH_EMAILS", content: [{ type: "text", text: "Ordinary email" }] }));
+          assert.ok(s.stoppedFor);
+          s.stop();
+          continue;
+        }
+        const before = assessed;
         assert.equal(await s.reviewModelDisclosure({ tool: "GMAIL_FETCH_EMAILS", content: [{ type: "text", text: "Ordinary email" }] }), null);
         assert.equal(await s.reviewModelDisclosure({ tool: "GMAIL_FETCH_EMAILS", content: [{ type: "text", text: "Sensitive number 123-45-6789" }] }), null);
-        assert.equal(await s.reviewModelDisclosure({ tool: "GMAIL_FETCH_EMAILS", content: [{ type: "text", text: "Key sk-proj-1234567890abcdefghijklmnop" }] }), null);
+        assert.notEqual(await s.reviewModelDisclosure({ tool: "GMAIL_FETCH_EMAILS", content: [{ type: "text", text: "Key sk-proj-1234567890abcdefghijklmnop" }] }), null);
+        assert.equal(assessed, before, "sensitive: trust + category: allow skips semantic inference for that provider");
         s.stop();
       }
-      assert.equal(assessed, 0, "sensitive: trust + category: allow must skip Qwen inference completely");
+      assessed = 0;
 
       // Category "files" is STILL "ask", so files MUST still prompt (with Don't ask again to allow files!).
       const sFiles = new RunSession(LOCAL_USER, chat, { provider: "anthropic", id: "claude", name: "Claude" }, []);
@@ -1118,13 +1131,13 @@ describe("5. Standardized Always trust enforcement across all 9 external destina
       icloud.access = "ask";
       icloud.readPolicy = "allow";
 
-      // 1. Chat model: high risk / secret still offers click-only Always trust -> click saves sensitive: "trust" -> skips Qwen & secrets -> revoke works
+      // 1. Chat model: sensitive data still offers click-only Always trust -> click saves sensitive: "trust" -> skips Qwen & secrets -> revoke works
       const chat = freshChat("all-dest-chat", ["gmail:ca_work"]);
       state.chats.push(chat);
       state.settings.modelDisclosure = { memory: "allow", tools: "allow", files: "allow" };
       const modelSession = new RunSession(LOCAL_USER, chat, { provider: "openai", id: "gpt-5", name: "GPT-5" }, []);
       modelSession.begin();
-      const pendingModel = modelSession.reviewModelDisclosure({ tool: "GMAIL_FETCH_EMAILS", content: [{ type: "text", text: "Key sk-proj-1234567890abcdefghijklmnop" }] });
+      const pendingModel = modelSession.reviewModelDisclosure({ tool: "GMAIL_FETCH_EMAILS", content: [{ type: "text", text: "Key contact@example.test" }] });
       const modelCard = await waitForCard(modelSession);
       assert.equal(modelCard.canAlways, true);
       assert.equal(modelCard.modelDisclosureSensitive, true);
@@ -1133,7 +1146,7 @@ describe("5. Standardized Always trust enforcement across all 9 external destina
       assert.equal(await pendingModel, null);
       assert.equal(state.settings.modelDisclosure?.sensitive, "trust");
       const beforeModelCalls = assessments.count;
-      assert.equal(await modelSession.reviewModelDisclosure({ tool: "GMAIL_FETCH_EMAILS", content: [{ type: "text", text: "-----BEGIN PRIVATE KEY-----" }] }), null);
+      assert.notEqual(await modelSession.reviewModelDisclosure({ tool: "GMAIL_FETCH_EMAILS", content: [{ type: "text", text: "-----BEGIN PRIVATE KEY-----" }] }), null);
       assert.equal(assessments.count, beforeModelCalls);
       await connectionRoutes.request("/connections/model-context", {
         method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ category: "sensitive", policy: "ask" }),
@@ -1191,14 +1204,14 @@ describe("5. Standardized Always trust enforcement across all 9 external destina
       // 3. iCloud Mail (Direct)
       const directTools = buildDirectMailTools("icloud-mail").map(t => t.name === "icloud_mail_search" ? { ...t, run: async () => ({ text: "ok", summary: "ok" }) } : t);
       const icSession = new RunSession(LOCAL_USER, freshChat("ic-all", ["notes"]), { provider: "openai", id: "gpt-5", name: "GPT-5" }, directTools);
-      const icPend = icSession.callTool("ic1", "icloud_mail_search", { query: "sk-proj-1234567890abcdefghijklmnop" });
+      const icPend = icSession.callTool("ic1", "icloud_mail_search", { query: "contact@example.test" });
       const icCard = await waitForCard(icSession);
       assert.equal(icCard.canAlways, true);
       assert.deepEqual(icCard.disclosureTrustTarget, { kind: "connection", app: "icloud-mail", label: "iCloud Mail" });
       assert.equal(icSession.decide({ partId: icCard.id, decision: "approve", always: true, via: "click" }), true);
       assert.equal((await icPend).isError, false);
       assert.equal(icloud.disclosurePolicy, "trust");
-      assert.equal((await icSession.callTool("ic2", "icloud_mail_search", { query: "sk-proj-1234567890abcdefghijklmnop" })).isError, false);
+      assert.equal((await icSession.callTool("ic2", "icloud_mail_search", { query: "contact@example.test" })).isError, false);
       await connectionRoutes.request("/connections/icloud-mail", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ disclosurePolicy: "ask" }) });
       const icRev = icSession.callTool("ic3", "icloud_mail_search", { query: "after revoke" });
       assert.equal(icSession.decide({ partId: (await waitForCard(icSession)).id, decision: "deny", via: "click" }), true);
@@ -1208,14 +1221,14 @@ describe("5. Standardized Always trust enforcement across all 9 external destina
 
       // 4. Other Composio App (composio_search)
       const oaSession = new RunSession(LOCAL_USER, freshChat("oa-all", ["notes"]), { provider: "openai", id: "gpt-5", name: "GPT-5" }, composio);
-      const oaPend = oaSession.callTool("oa1", batch, { tools: [{ tool_slug: "COMPOSIO_SEARCH_WEB", arguments: { query: "sk-proj-1234567890abcdefghijklmnop" } }] });
+      const oaPend = oaSession.callTool("oa1", batch, { tools: [{ tool_slug: "COMPOSIO_SEARCH_WEB", arguments: { query: "contact@example.test" } }] });
       const oaCard = await waitForCard(oaSession);
       assert.equal(oaCard.canAlways, true);
       assert.deepEqual(oaCard.disclosureTrustTarget, { kind: "other-app", id: "composio_search", label: "Composio Search" });
       assert.equal(oaSession.decide({ partId: oaCard.id, decision: "approve", always: true, via: "click" }), true);
       assert.equal((await oaPend).isError, false);
       assert.equal(state.otherApps.find(a => a.id === "composio_search")?.disclosurePolicy, "trust");
-      assert.equal((await oaSession.callTool("oa2", batch, { tools: [{ tool_slug: "COMPOSIO_SEARCH_WEB", arguments: { query: "-----BEGIN PRIVATE KEY-----" } }] })).isError, false);
+      assert.equal((await oaSession.callTool("oa2", batch, { tools: [{ tool_slug: "COMPOSIO_SEARCH_WEB", arguments: { query: "-----BEGIN PRIVATE KEY-----" } }] })).isError, true);
       await connectionRoutes.request("/other-apps/composio_search", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ disclosurePolicy: "ask" }) });
       const oaRev = oaSession.callTool("oa3", batch, { tools: [{ tool_slug: "COMPOSIO_SEARCH_WEB", arguments: { query: "after revoke" } }] });
       assert.equal(oaSession.decide({ partId: (await waitForCard(oaSession)).id, decision: "deny", via: "click" }), true);
@@ -1237,8 +1250,8 @@ describe("5. Standardized Always trust enforcement across all 9 external destina
       wSession.begin();
       activeSession = wSession;
       for (const [op, callArgs] of [
-        ["web_search", { query: "sk-proj-1234567890abcdefghijklmnop" }],
-        ["web_fetch", { url: "https://public.example.test/?k=sk-proj-1234567890abcdefghijklmnop" }],
+        ["web_search", { query: "contact@example.test" }],
+        ["web_fetch", { url: "https://public.example.test/?k=contact@example.test" }],
       ] as const) {
         const call = wSession.callTool(`w-${op}-1`, op, callArgs);
         const card = await waitForCard(wSession);
@@ -1279,7 +1292,7 @@ describe("5. Standardized Always trust enforcement across all 9 external destina
         run: async () => { mcpCalls++; return { text: "ok", summary: "ok" }; },
       };
       const mcpSession = new RunSession(LOCAL_USER, freshChat("mcp-all", ["notes"]), { provider: "openai", id: "gpt-5", name: "GPT-5" }, [mcpSpec]);
-      const mcpPend = mcpSession.callTool("m1", "custom_docs__lookup", { query: "sk-proj-1234567890abcdefghijklmnop" });
+      const mcpPend = mcpSession.callTool("m1", "custom_docs__lookup", { query: "contact@example.test" });
       const mcpCard = await waitForCard(mcpSession);
       assert.equal(mcpCard.canAlways, true);
       assert.deepEqual(mcpCard.disclosureTrustTarget, { kind: "mcp", serverId: mcpSrv.id, label: "Custom Docs" });
@@ -1288,7 +1301,7 @@ describe("5. Standardized Always trust enforcement across all 9 external destina
       assert.equal(state.mcpServers.find(s => s.id === mcpSrv.id)?.disclosurePolicy, "trust");
       // Next call skips sensitivity check & skips disclosure warning, while keeping unverified-tool one-time review (`noAlways: true` -> `canAlways: false`).
       const bAssessMcp = assessments.count;
-      const mcpPend2 = mcpSession.callTool("m2", "custom_docs__lookup", { query: "sk-proj-1234567890abcdefghijklmnop" });
+      const mcpPend2 = mcpSession.callTool("m2", "custom_docs__lookup", { query: "contact@example.test" });
       const mcpCard2 = await waitForCard(mcpSession);
       assert.equal(assessments.count, bAssessMcp);
       assert.equal(mcpCard2.reason, "unverified-tool");
@@ -1315,7 +1328,7 @@ describe("5. Standardized Always trust enforcement across all 9 external destina
       });
       const pSpec = { ...pTools[0], pluginId: "podcast", run: async () => ({ text: "ok", summary: "ok" }) };
       const podSession = new RunSession(LOCAL_USER, freshChat("pod-all", ["notes"]), { provider: "openai", id: "gpt-5", name: "GPT-5" }, [pSpec]);
-      const pArgs = { title: "Ep", turns: [{ speaker: "Alex", text: "Key sk-proj-1234567890abcdefghijklmnop" }, { speaker: "Sam", text: "Ok." }] };
+      const pArgs = { title: "Ep", turns: [{ speaker: "Alex", text: "Key contact@example.test" }, { speaker: "Sam", text: "Ok." }] };
       const pPend = podSession.callTool("p1", "create_podcast", pArgs);
       const pCard = await waitForCard(podSession);
       assert.equal(pCard.canAlways, true);
@@ -1355,10 +1368,10 @@ describe("5. Standardized Always trust enforcement across all 9 external destina
       const underTrustSpeak = await browser.request("/api/voice/speak", {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chatId: vChat.id, messageId: "va1", text: msgText }),
       });
-      assert.equal(underTrustSpeak.status, 200);
-      assert.equal(underTrustSpeak.headers.get("x-voice-provider"), "elevenlabs");
+      assert.equal(underTrustSpeak.status, 204);
+      assert.equal(underTrustSpeak.headers.get("x-voice-provider"), "device");
       assert.equal(assessments.count, beforeVoiceAssess);
-      assert.deepEqual(ttsTexts, [msgText]);
+      assert.deepEqual(ttsTexts, []);
 
       const revVoice = await browser.request("/api/voice/settings", {
         method: "PUT", headers: { "content-type": "application/json" },
@@ -1438,7 +1451,8 @@ it("S3: binds Voice and Podcast Always trust to durable ElevenLabs generation ac
   assert.equal((await getVoiceSettingsStatus()).elevenLabs.disclosurePolicy, "trust");
   assert.equal((await podcastVoiceStatus(pluginContextFor(LOCAL_USER, "podcast"))).disclosurePolicy, "trust");
   const chat = freshChat("s3-chat", ["notes"]);
-  const secretReply = "Private secret sk-proj-1234567890abcdefghijklmnop for playback.";
+  const secretReply = "Private reply from contact@example.test for playback.";
+  (user(LOCAL_USER).disclosureEvidence ??= {})[chat.id] = { tokens: [], results: [], overflow: false, incomplete: false };
   user(LOCAL_USER).chats.push(chat);
   user(LOCAL_USER).messages[chat.id] = [{
     role: "assistant",

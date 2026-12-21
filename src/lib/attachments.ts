@@ -76,6 +76,7 @@ interface DraftOptions {
 export async function sendDraft(
   chatId: string | null, text: string, opts: DraftOptions,
   target: {
+    destination?: ModelRef | null;
     current: () => boolean;
     findEmpty: (id: string) => Chat | undefined;
     created: (chat: Chat) => void;
@@ -115,7 +116,9 @@ export async function sendDraft(
     check();
     const attachments = await uploadAttachments(id, opts.attachments, check);
     check();
-    await api.send(id, { text, attachments, viaVoice: opts.viaVoice });
+    await api.send(id, { text, attachments, viaVoice: opts.viaVoice,
+      ...(!attachments?.length && target.destination ? { destination: target.destination } : {}),
+    });
     for (const file of files) retryChats.delete(file);
     return valid() ? id : null;
   } catch (err) {
