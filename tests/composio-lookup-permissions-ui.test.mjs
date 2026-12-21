@@ -238,10 +238,10 @@ describe("Composio lookup & health on-card consent UI across text chat, voice mo
         assert.ok(schedControl, `Expected scheduled Composio control (${locale} ${width}px)`);
         const select = schedControl.querySelector(`select[aria-label="${copy["composio.lookup.scheduledAria"]}"]`);
         assert.ok(select);
-        assert.deepEqual([...select.options].map((o) => o.value), ["inherit", "ask", "trust"]);
+        assert.deepEqual([...select.options].map((o) => o.value), ["inherit", "ask", "allow"]);
 
         if (width === 1280) {
-          await setSelect(select, "trust");
+          await setSelect(select, "allow");
           assert.equal(composioDisclosureSettings(LOCAL_USER).scheduledPolicy, "trust");
           await setSelect(select, "ask");
           assert.equal(composioDisclosureSettings(LOCAL_USER).scheduledPolicy, "ask");
@@ -268,8 +268,8 @@ describe("Composio lookup & health on-card consent UI across text chat, voice mo
     assert.equal(inactive.querySelector("select"), null, "Do not offer inheritance as a substitute for revoking trust");
     await click(inactive.querySelector("button"));
     assert.deepEqual(composioDisclosureSettings(LOCAL_USER), { policy: "trust", scheduledPolicy: "ask" });
-    assert.equal(inactive.querySelector("select").value, "ask");
-    assert.ok(inactive.querySelector("option[value=inherit]").disabled);
+    assert.equal(inactive.isConnected, false, "nothing is left to choose while signed out");
+    assert.ok(document.querySelector("[role=dialog]").textContent.includes(ptBR["schedules.composioSignedOut"]));
     await click(document.querySelector(`[role=dialog] button[aria-label="${ptBR["common.close"]}"]`));
 
     const signedOutControl = document.querySelector(`[data-consent-control="${CONSENT_REGISTRY["composio-disclosure-trust"].settingsUiControlId}"]`);

@@ -18,6 +18,8 @@ export interface DispatchPermission {
   account?: string;
   /** The durable option covers account reads, even when the current operation is listed. */
   accountReads?: true;
+  /** Where the saved choice applies. A row without it covers chats only, or the one task it names. */
+  reach?: "everywhere" | "schedules";
   /** A one-use broker action. Category contains the complete, inspected preview. */
   onceOnly?: true;
   /** The account changes that Always allow saves, on a review that offers it, or that a saved row covers. */
@@ -25,6 +27,10 @@ export interface DispatchPermission {
   /** The action waiting for this answer. Shown on the card only, never saved with a site permission. */
   detail?: string;
   task?: string;
+  /** The app this saved row belongs to. Presentation only. */
+  app?: AppId | HealthProvider | "browser" | "openbudget";
+  /** The connected account behind the shortened ID in `account`. Presentation only. */
+  accountName?: string;
   /** Presentation only. Never persisted or used to authorize access. */
   chatId?: string;
 }
@@ -32,4 +38,6 @@ export type DispatchChoice = "once" | "always" | "deny";
 export interface DispatchPermissions {
   pending: DispatchPermission | null;
   saved: DispatchPermission[];
+  /** Connectors whose settings allow a read that no saved row covers yet, so a card would still appear. */
+  unconfirmed?: { chats: string[]; schedules: string[] };
 }

@@ -163,7 +163,7 @@ connectionRoutes.patch("/connections/health/:provider/policy", async c => {
   if (patch.scheduledReadPolicy === "allow" && !canScheduleConnector(user(LOCAL_USER), provider)) {
     return c.json({ error: `Allow ${label} in scheduled tasks first.` }, 409);
   }
-  if (patch.readPolicy !== undefined) await commitSignedBrokerAction(c);
+  await commitSignedBrokerAction(c);
   const next = setHealthReadPolicies(LOCAL_USER, provider, patch);
   return c.json({ ...next, connected });
 });
@@ -180,7 +180,7 @@ connectionRoutes.delete("/connections/health/:provider/policy", async c => {
       : scope === "scheduled"
         ? { scheduledReadPolicy: healthReadPolicy(LOCAL_USER, provider) === "allow" ? "chat" : "inherit" }
         : { readPolicy: "chat", scheduledReadPolicy: "inherit" };
-  if (patch.readPolicy !== undefined) await commitSignedBrokerAction(c);
+  await commitSignedBrokerAction(c);
   const next = setHealthReadPolicies(LOCAL_USER, provider, patch);
   const connected = await isHealthProviderConnected(provider);
   return c.json({ ...next, connected });

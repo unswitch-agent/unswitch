@@ -8,6 +8,7 @@ import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { useApp } from "@/lib/store";
 import { InactiveScheduledGrant } from "./InactiveScheduledGrant";
+import { scheduledOptions } from "./ScheduledPermission";
 import { consentControlId } from "./consentControls";
 
 export interface HealthPermissionsControlProps {
@@ -22,16 +23,13 @@ export interface HealthPermissionsControlProps {
   onError?: (message: string | null) => void;
 }
 
-// Both entry points edit the same policy. Inheriting an automatic chat rule can widen scheduled access.
-export function healthScheduleOptions(t: ReturnType<typeof useT>, read: HealthReadPolicy, scheduled: ScheduledHealthPolicy, canAllow: boolean) {
-  return [
-    { value: "inherit", label: t("schedules.folder.policy.inherit"),
-      hint: t(read === "allow" ? "health.scheduled.hint.inheritAllow" : "health.scheduled.hint.inheritChat"),
-      disabled: !canAllow && read === "allow" && scheduled === "chat" },
-    { value: "chat", label: t("health.scheduled.askLabel"), hint: t("health.scheduled.hint.chat"), disabled: false },
-    { value: "allow", label: t("health.scheduled.allowLabel"), hint: t("health.scheduled.hint.allow"),
-      disabled: !canAllow && scheduled !== "allow" },
-  ] as const;
+// Both entry points edit the same policy with the same words.
+function healthScheduleOptions(t: ReturnType<typeof useT>, read: HealthReadPolicy, scheduled: ScheduledHealthPolicy, usable: boolean) {
+  const chatAllows = read === "allow";
+  const hint = { inherit: t(chatAllows ? "health.scheduled.hint.inheritAllow" : "health.scheduled.hint.inheritChat"),
+    ask: t("health.scheduled.hint.chat"), allow: t("health.scheduled.hint.allow") };
+  return scheduledOptions(t, { value: scheduled === "chat" ? "ask" : scheduled, usable, chatAllows })
+    .map(({ value, ...option }) => ({ ...option, hint: hint[value], value: value === "ask" ? "chat" as const : value }));
 }
 
 export function HealthPermissionsControl({

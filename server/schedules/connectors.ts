@@ -1,6 +1,7 @@
 import { commitPermission } from "../store/permission-commit.ts";
 import { isScheduledCapabilityLocked } from "../../shared/capabilities.ts";
-import { scheduledConnectorEnabled, SCHEDULE_DEFAULTS } from "../../shared/scheduled-connectors.ts";
+import { scheduledConnectorEnabled, SCHEDULE_DEFAULTS, type ScheduledReadChoice } from "../../shared/scheduled-connectors.ts";
+import type { Connection } from "../../shared/types.ts";
 import type { UserState } from "../store/db.ts";
 import type { ToolSpec } from "../core/tools.ts";
 
@@ -21,6 +22,33 @@ export function canScheduleConnector(state: UserState, id: string): boolean {
   return validScheduledConnector(state, id) && scheduledConnectorEnabled(state.settings.scheduledConnectors, id);
 }
 
+/** The read choice for scheduled runs of an app or OpenBudget. Garmin and Oura keep theirs with the plugin. */
+export function scheduledReadChoice(state: UserState, id: string): ScheduledReadChoice {
+  const choices = state.settings.scheduledReads;
+  const saved = choices && Object.hasOwn(choices, id) ? choices[id] : undefined;
+  return saved === "ask" || saved === "allow" ? saved : "inherit";
+}
+
+const readRank = { ask: 0, inherit: 1, allow: 2 } as const;
+/** A choice saved by the run itself must not cancel that run, so only an edit in Settings ends pending work. */
+export function setScheduledReadChoice(state: UserState, id: string, choice: ScheduledReadChoice, cancel = true) {
+  const previous = scheduledReadChoice(state, id);
+  if (previous === choice) return;
+  if (cancel) renewAccess(state, id, "Scheduled read permission changed.");
+  const next = { ...state.settings.scheduledReads };
+  delete next[id];
+  const scheduledReads = choice === "inherit" ? next : { ...next, [id]: choice };
+  commitPermission(state.settings, { scheduledReads }, readRank[choice] < readRank[previous] ? { scheduledReads } : {});
+}
+
+/** Connections as a scheduled run may read them. Only the read permission can differ from chat. */
+export function scheduledConnections(state: UserState): Connection[] {
+  return state.connections.map(conn => {
+    const choice = scheduledReadChoice(state, conn.app);
+    return choice === "inherit" ? conn : { ...conn, readPolicy: choice === "allow" ? "allow" : "each", accountReadGrants: [] };
+  });
+}
+
 type ScheduleScope = Pick<ToolSpec, "scheduledConnector" | "app" | "pluginId" | "scheduledScopes">;
 type AccessRecord = { revision: number; pending: AbortController };
 const records = new WeakMap<UserState, Map<string, AccessRecord>>();
@@ -33,28 +61,30 @@ function accessRecord(state: UserState, id: string): AccessRecord {
   return record;
 }
 
+function renewAccess(state: UserState, id: string, reason: string) {
+  const record = accessRecord(state, id);
+  const previous = record.pending;
+  record.revision++;
+  record.pending = new AbortController();
+  previous.abort(new Error(reason));
+}
+
 export function setScheduledAccess(state: UserState, id: string, enabled: boolean) {
   const changed = canScheduleConnector(state, id) !== enabled;
   const choices = state.settings.scheduledConnectors ??= {};
-  if (changed) {
-    const record = accessRecord(state, id);
-    const previous = record.pending;
-    record.revision++;
-    record.pending = new AbortController();
-    previous.abort(new Error("Scheduled connector access changed."));
-  }
+  if (changed) renewAccess(state, id, "Scheduled connector access changed.");
+  // Turning a connector off must not leave a wider choice waiting for the next time it is turned on.
+  if (!enabled && scheduledReadChoice(state, id) === "allow") setScheduledReadChoice(state, id, "inherit", false);
   commitPermission(choices, { [id]: enabled }, enabled ? {} : { [id]: false });
 }
 
 /** Removes any saved scheduled-task eligibility for a deleted dynamic connector (Other app or custom MCP). */
 export function clearScheduledAccess(state: UserState, id: string): boolean {
   const choices = state.settings.scheduledConnectors;
-  if (!choices || !Object.hasOwn(choices, id)) return false;
-  const record = accessRecord(state, id);
-  const previous = record.pending;
-  record.revision++;
-  record.pending = new AbortController();
-  previous.abort(new Error("Scheduled connector was removed."));
+  const read = scheduledReadChoice(state, id) !== "inherit";
+  if (read) setScheduledReadChoice(state, id, "inherit");
+  if (!choices || !Object.hasOwn(choices, id)) return read;
+  renewAccess(state, id, "Scheduled connector was removed.");
   const next = { ...choices };
   delete next[id];
   commitPermission(state.settings, { scheduledConnectors: next }, { scheduledConnectors: next });

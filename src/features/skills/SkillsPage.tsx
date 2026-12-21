@@ -17,6 +17,7 @@ import {
   RefreshCw,
   Scale,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Store,
   Trash2,
@@ -540,6 +541,8 @@ function ExtensionRow({
   const [installing, setInstalling] = useState(false);
   const requirements = useSkillConnections(item.requires, connections);
   const missing = requirements.filter(match => !match.ready.length);
+  const added = item.state === "ready" || item.state === "needs-attention";
+  const showSetupBanner = item.state === "ready" && item.needsSetup && item.hasSettings;
 
   const install = async () => {
     const wasAvailable = item.state === "available";
@@ -559,9 +562,9 @@ function ExtensionRow({
         <div className="min-w-0 flex-1 basis-40">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <h3 className="text-[0.9375rem] font-semibold text-ink">
-              <button type="button" onClick={onDetails} aria-label={t("skills.readMoreAria", { name: item.name })}
-                className="inline-flex items-center gap-1 rounded-md text-left [overflow-wrap:anywhere] hover:text-accent">
-                {item.name}<ChevronRight className="size-3.5 shrink-0 text-ink-3" aria-hidden />
+              <button type="button" onClick={onDetails}
+                className="rounded-md text-left [overflow-wrap:anywhere] underline-offset-4 hover:text-accent hover:underline">
+                {item.name}
               </button>
             </h3>
             {showCategory && <span className="text-xs text-ink-3">{item.category}</span>}
@@ -590,18 +593,39 @@ function ExtensionRow({
               {t("skills.adding")}
             </span>
           ) : item.state === "available" ? (
-            <Button size="sm" icon={<Plus className="size-3.5" aria-hidden />} onClick={install} aria-label={t("skills.addAria", { name: item.name })}>
-              {t("common.add")}
-            </Button>
-          ) : item.state === "ready" && item.needsSetup ? (
-            <StatusPill tone="warn">{t("skills.needsSetup")}</StatusPill>
-          ) : item.state === "ready" ? (
-            <StatusPill tone="ok">{t("skills.ready")}</StatusPill>
+            <>
+              <Button size="sm" variant="ghost" onClick={onDetails} aria-label={t("skills.readMoreAria", { name: item.name })}>
+                {t("connections.details")}
+                <ChevronRight className="size-3.5" aria-hidden />
+              </Button>
+              <Button size="sm" icon={<Plus className="size-3.5" aria-hidden />} onClick={install} aria-label={t("skills.addAria", { name: item.name })}>
+                {t("common.add")}
+              </Button>
+            </>
           ) : (
-            <StatusPill tone="warn">{t("skills.needsAttention")}</StatusPill>
+            <>
+              {item.state === "ready" && item.needsSetup ? (
+                <StatusPill tone="warn">{t("skills.needsSetup")}</StatusPill>
+              ) : item.state === "ready" ? (
+                <StatusPill tone="ok">{t("skills.ready")}</StatusPill>
+              ) : (
+                <StatusPill tone="warn">{t("skills.needsAttention")}</StatusPill>
+              )}
+
+              {!showSetupBanner && (item.hasSettings ? (
+                <Button size="sm" variant="secondary" icon={<SlidersHorizontal className="size-3.5" aria-hidden />} onClick={onDetails} aria-label={t("skills.configureAria", { name: item.name })}>
+                  {t("skills.configure")}
+                </Button>
+              ) : (
+                <Button size="sm" variant="ghost" onClick={onDetails} aria-label={t("skills.readMoreAria", { name: item.name })}>
+                  {t("connections.details")}
+                  <ChevronRight className="size-3.5" aria-hidden />
+                </Button>
+              ))}
+            </>
           )}
 
-          {(item.state === "ready" || item.state === "needs-attention") && !installing && (
+          {added && !installing && (
             <Menu
               align="end"
               trigger={
@@ -618,7 +642,7 @@ function ExtensionRow({
         </div>
       </div>
 
-      {item.state === "ready" && item.needsSetup && item.hasSettings && !installing && (
+      {showSetupBanner && !installing && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 border-t border-line pt-3">
           <p className="text-xs text-ink-2">{t("skills.setupBanner")}</p>
           <Button size="sm" variant="primary" onClick={onDetails}>

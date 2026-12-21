@@ -1,5 +1,5 @@
 import { ModelContextPermissions } from "@/features/connections/ModelContextPermissions";
-import { SavedPermissions } from "@/features/chat/DispatchPermissions";
+import { SavedPermissions } from "../SavedPermissions";
 import { DisclosureModel } from "@/features/settings/DisclosureModel";
 import type { KeyringBackend } from "@shared/types";
 import { Check, Copy, ExternalLink, Link2, LogOut, RotateCcw, TriangleAlert } from "lucide-react";

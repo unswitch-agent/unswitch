@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import { relativeTime, shortDate } from "@/lib/format";
 import { useLocale, useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
+import { useSavedPermissions } from "@/lib/useSavedPermissions";
 import { consentControlId, disclosureTrustControlId } from "./consentControls";
 import { DisclosurePolicyControl } from "./DisclosurePolicyControl";
 import { ReadPolicyChoices } from "./PluginReadPermissionsControl";
@@ -154,6 +155,10 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
   const mixed = unavailableHostedAccounts(conn).length > 0;
 
   const access: AccessLevel = conn.access ?? "ask";
+  const { permissions, reload } = useSavedPermissions(conn);
+  const gaps = permissions?.unconfirmed;
+  // Confirming saves the choice shown here again, this time with the vault.
+  const unconfirmed = (conn.readPolicy ?? "allow") === "allow" && Boolean(gaps?.chats.includes(conn.app) || gaps?.schedules.includes(conn.app));
   const save = async (request: () => Promise<Connection>) => {
     setBusy(true);
     try {
@@ -294,6 +299,14 @@ export function ConnectionDetailsModal({ conn, onClose }: { conn: Connection; on
             onChange={(value) => void save(() => api.setReadPolicy(conn.app, value, conn.accounts))}
             disabled={!linked || busy}
           />
+          {unconfirmed && linked && (
+            <Notice className="mt-3 flex-wrap" action={
+              <Button size="sm" disabled={busy} aria-label={t("connections.readPolicy.confirmFor", { name: conn.name })}
+                onClick={() => void save(() => api.setReadPolicy(conn.app, "allow", conn.accounts)).then(reload)}>
+                {t("connections.readPolicy.confirm")}
+              </Button>
+            }>{t("connections.readPolicy.unconfirmed")}</Notice>
+          )}
           {conn.accountReadGrants?.map(grant => {
             const account = accounts.find(a => (isDirect ? a.id : a.composioId) === grant.accountId && a.connectedAt === grant.connectedAt);
             const name = [account?.alias || account?.label || grant.accountId, grant.providerScope !== "me" && grant.providerScope].filter(Boolean).join(" / ");

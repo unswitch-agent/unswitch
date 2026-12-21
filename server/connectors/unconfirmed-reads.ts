@@ -1,0 +1,70 @@
+// The runtime's read settings and the vault's signed rows are two records of one choice. A default or an older
+// setting can allow a read the vault never confirmed, which shows up as another card. This names those gaps.
+import { createHash } from "node:crypto";
+import type { DispatchPermission, DispatchPermissions } from "../../shared/dispatch-permissions.ts";
+import { scheduledConnectorEnabled, SCHEDULED_PERMISSIONS, scheduledPermission } from "../../shared/scheduled-connectors.ts";
+import type { Connection } from "../../shared/types/connections.ts";
+import { scheduledReadChoice } from "../schedules/connectors.ts";
+import { user } from "../store/db.ts";
+import { connectionIsOff } from "./connection-permissions.ts";
+import { healthReadPolicy, scheduledHealthReadPolicy } from "./health-consent.ts";
+import { effectivePluginRead, pluginReadPolicy } from "./plugin-consent.ts";
+
+const shortId = (value: string) => "#" + createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 10);
+
+/** What the vault calls the account a saved row covers, without the app label or the user's own mailbox. */
+export function rowAccount(row: DispatchPermission): { id?: string; ownMailbox: boolean } {
+  const parts = row.account?.split(" · ") ?? [];
+  const at = parts.findIndex(part => /^#[0-9a-f]{10}$/.test(part));
+  return { id: parts[at], ownMailbox: at < 0 || parts.slice(at + 1).every(part => part === "me") };
+}
+
+type Match = (row: DispatchPermission) => boolean;
+
+/** One predicate per account that this policy lets the assistant read without asking. */
+function allowedAccounts(conn: Connection, everything: boolean): Match[] {
+  return (conn.accounts ?? []).flatMap(account => {
+    const id = conn.connector === "direct" ? account.id : account.composioId;
+    if (!id || account.status !== "active") return [];
+    if (!everything && !conn.accountReadGrants?.some(grant => grant.accountId === id && (grant.providerScope ?? "me") === "me")) return [];
+    return [(row: DispatchPermission) => {
+      const saved = rowAccount(row);
+      return row.app === conn.app && row.accountReads === true && saved.id === shortId(id) && saved.ownMailbox;
+    }];
+  });
+}
+
+export function unconfirmedReads(uid: string, saved: readonly DispatchPermission[]): NonNullable<DispatchPermissions["unconfirmed"]> {
+  const state = user(uid);
+  const chats: string[] = [], schedules: string[] = [];
+  const inChats: Match = row => !row.task && row.reach !== "schedules";
+  const inSchedules: Match = row => row.reach !== undefined;
+  const missing = (needed: Match[], reaches: Match) => needed.some(match => !saved.some(row => match(row) && reaches(row)));
+  const compare = (id: string, chat: Match[], scheduled: Match[]) => {
+    if (missing(chat, inChats)) chats.push(id);
+    if (scheduledConnectorEnabled(state.settings.scheduledConnectors, id) && missing(scheduled, inSchedules)) schedules.push(id);
+  };
+  for (const id of Object.keys(SCHEDULED_PERMISSIONS)) {
+    // The files worker owns iCloud Drive's folder, so the vault never reviews it.
+    if (scheduledPermission(id) !== "reads" || id === "icloud-drive") continue;
+    if (id === "garmin" || id === "oura") {
+      if (!state.enabledExtensions[id]) continue;
+      const row: Match = item => item.app === id;
+      const chat = healthReadPolicy(uid, id) === "allow", choice = scheduledHealthReadPolicy(uid, id);
+      compare(id, chat ? [row] : [], choice === "allow" || (choice === "inherit" && chat) ? [row] : []);
+    } else if (id === "openbudget") {
+      if (!state.enabledExtensions[id] || !state.pluginSettings[id]?.enrollment) continue;
+      const rows = ([["readPolicy", "Bank records"], ["investmentReadPolicy", "Investment records"]] as const).map(([key, category]) => ({
+        key, row: ((item: DispatchPermission) => item.provider === "OpenBudget" && item.category === category) satisfies Match }));
+      compare(id, rows.flatMap(({ key, row }) => pluginReadPolicy(uid, id, key) === "allow" ? [row] : []),
+        rows.flatMap(({ key, row }) => effectivePluginRead(uid, id, key, true) === "allow" ? [row] : []));
+    } else {
+      const conn = state.connections.find(item => item.app === id);
+      if (!conn || conn.state !== "ready" || connectionIsOff(conn)) continue;
+      const allows = (conn.readPolicy ?? "allow") === "allow", choice = scheduledReadChoice(state, id);
+      const chat = allowedAccounts(conn, allows);
+      compare(id, chat, choice === "ask" ? [] : choice === "allow" ? allowedAccounts(conn, true) : chat);
+    }
+  }
+  return { chats, schedules };
+}

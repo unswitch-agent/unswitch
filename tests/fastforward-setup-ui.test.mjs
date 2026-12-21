@@ -682,10 +682,10 @@ test("SkillsPage + SkillDetails auto-enables Computer Use & Fast-Forward once pe
     closeBtn.click();
   });
   await flushUi();
-  const readMoreBtn = document.querySelector('button[aria-label="Read more about Computer Use & Fast-Forward"]');
-  assert.ok(readMoreBtn);
+  const setupBtn = buttonByText(document, /^Set up$/);
+  assert.ok(setupBtn);
   await act(async () => {
-    readMoreBtn.click();
+    setupBtn.click();
   });
   await flushUi();
   assert.equal(settingsPatches.length, 1, "Reopening Details must not re-send /settings");

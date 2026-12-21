@@ -3,7 +3,7 @@
 import { matchesReadVersion, readPolicyVersion, setPluginReadPolicy } from "../../server/connectors/plugin-consent.ts";
 import { getBrokerClient } from "../../server/broker/client.ts";
 import { commitPluginSettings, extensionEnrollment, hasActiveExtension, lookupDisclosureGranted, publishExtensions, setLookupDisclosure } from "../../server/core/plugins.ts";
-import { clearScheduledAccess } from "../../server/schedules/connectors.ts";
+import { clearScheduledAccess, setScheduledReadChoice } from "../../server/schedules/connectors.ts";
 import { emit, generation, isResetting, LOCAL_USER, user } from "../../server/store/db.ts";
 import { withdrawCredentialOwner } from "../../server/store/permission-commit.ts";
 import { asRecord } from "../../shared/record.ts";
@@ -145,6 +145,7 @@ export function startSignIn(again = false): Promise<string> {
       if (enrollment === previous) return;
       const next = { enrollment, readPolicy: "each", investmentReadPolicy: "each" };
       commitPluginSettings(uid, id, next, next);
+      setScheduledReadChoice(user(uid), id, "inherit");
       verified = enrollment;
       publishExtensions(uid);
     };

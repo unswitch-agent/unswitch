@@ -115,10 +115,10 @@ test("one Always allow while reviewing Today covers every later automatic run", 
   assert.equal(f.mail.mock.callCount(), 4);
   assert.equal(f.calendarReads.mock.callCount(), 4);
 
-  // Another selection is another permission.
+  // The permission belongs to the account. Changing what else Today checks does not ask about it again.
   f.data.settings.notes = true;
-  assert.equal((await f.automatic()).status, "needs-approval");
-  assert.equal(f.mail.mock.callCount(), 4);
+  assert.equal((await f.automatic()).status, "done", JSON.stringify(f.results.at(-1)));
+  assert.equal(f.prompts.length, 2);
 });
 
 test("allowing Today once does not cover the next automatic run", { timeout: 8_000 }, async t => {

@@ -9,6 +9,7 @@ import { BrokerComposio } from "../server/broker/composio.ts";
 import { withChatDispatch, withProviderDispatch, withScheduledDispatch } from "../server/broker/client.ts";
 import { checkApplicationData, transactionPreview } from "../server/broker/transaction.ts";
 import { credentialFinding } from "../server/disclosure/precheck.ts";
+import { digest } from "../server/broker/read-scopes.ts";
 
 const payload = (text: string, slug = "GMAIL_SEND_EMAIL") => ({
   name: "COMPOSIO_MULTI_EXECUTE_TOOL",
@@ -69,20 +70,31 @@ it("a catalog read has one scoped inline permission and a mixed batch cannot reu
   assert.equal(sends.mock.callCount(), 2);
 });
 
-it("a scheduled permission requires a manual run, matches the enrolled account and never admits another task", async t => {
+it("a saved read covers schedules for the enrolled account, unless its card said interactive use only", async t => {
   const prompts: string[] = [];
   const broker = startTestBroker({ reviewPermissionForTest: async p => { prompts.push(JSON.stringify(p)); return "always"; } });
   t.after(broker.close);
   t.mock.method(BrokerComposio.prototype, "composioCallTool", async () => ({ text: "Read", structured: {} }));
+  broker.vault.writeBlob("policy:dispatch:v2", []);
   broker.vault.writeBlob("composio:oauth", { enrollment: 1 });
   const read = payload("query", "GMAIL_FETCH_EMAILS");
   const run = (id: string, automatic: boolean) => withScheduledDispatch(id + "." + "1".repeat(64), automatic,
     () => broker.client.call("composio.callTool", read));
+  await assert.rejects(run("task", true), /manually/);
   await broker.client.call("composio.callTool", read);
+  // Rows from before schedules were part of the choice have no reach. They keep the limit their card showed.
+  const { grants } = broker.broker["transactions"];
+  const scope = grants.reads.composio({ slug: "GMAIL_FETCH_EMAILS", account: "ca_fixture", args: {} })!;
+  const [row] = broker.vault.readBlob<{ digest: string; permission: DispatchPermission }[]>("policy:dispatch:v2")!;
+  const old = { ...row!, digest: digest([scope.scope, null, scope.enrollment()]), permission: { ...row!.permission, reach: undefined } };
+  broker.vault.writeBlob("policy:dispatch:v2", [old]);
+  await broker.client.call("composio.callTool", read);
+  assert.equal(prompts.length, 1);
   await assert.rejects(run("task", true), /manually/);
   await run("task", false);
   await run("task", true);
-  await assert.rejects(run("other", true), /manually/);
+  await run("other", true);
+  assert.equal(grants.snapshot().saved.length, 1, "the wider choice replaces the old one");
   read.args.tools[0]!.connected_account_id = "ca_other";
   await assert.rejects(run("task", true), /manually/);
   read.args.tools[0]!.connected_account_id = "ca_fixture";
@@ -246,7 +258,7 @@ it("legacy trust is cleared once and reauthorized model categories belong to one
   assert.equal(modelDisclosureRules(user(LOCAL_USER), "other").sensitive, "ask");
 });
 
-it("broker model permissions separate chat, auxiliary work, content category and credential enrollment", async t => {
+it("broker model permissions ask once per model and credential enrollment", async t => {
   const { TransactionReview } = await import("../server/broker/transaction.ts");
   const { ProviderCheckChannel } = await import("../server/broker/provider-authority.ts");
   const broker = startTestBroker();
@@ -270,17 +282,13 @@ it("broker model permissions separate chat, auxiliary work, content category and
   clock.mock.restore();
   assert.equal(prompts.length, 1, "a saved grant survives a fresh broker instance and a year of inactivity");
   await request("memory");
-  await request("memory");
   await request("schedule-draft");
   await request(undefined, true);
-  assert.equal(prompts.length, 4);
-  assert.match(prompts[1]!, /memory/);
-  assert.match(prompts[2]!, /schedule-draft/);
-  assert.match(prompts[3]!, /attachments/);
+  assert.equal(prompts.length, 1);
   await broker.vault.writeSecret("google", "synthetic-model-replacement");
   await request();
-  assert.equal(prompts.length, 5);
-  assert.equal(review.grants.snapshot().saved.filter(row => row.purpose === "Conversation" && row.category === "conversation text").length, 1);
+  assert.equal(prompts.length, 2);
+  assert.equal(review.grants.snapshot().saved.filter(row => row.model).length, 1);
 });
 
 it("revoking broker grants while a confirmation is open prevents persistence and sending", async t => {
@@ -360,7 +368,7 @@ it("paired inline consent binds the visible scope, survives Settings edits and c
   assert.equal((await decide("once", permission)).status, 200);
   await first;
   assert.deepEqual(await reconnect(), { type: "permissions.changed", pendingPermission: null });
-  assert.deepEqual(await list(), { pending: null, saved: [] });
+  assert.deepEqual(await list(), { pending: null, saved: [], unconfirmed: { chats: [], schedules: [] } });
   const next = changed();
   const concurrent = Promise.all([read(), read()]);
   await next;
@@ -369,32 +377,27 @@ it("paired inline consent binds the visible scope, survives Settings edits and c
   assert.equal((await decide("always", permission)).status, 409);
   assert.equal((await decide("always", second)).status, 200);
   await concurrent;
-  assert.deepEqual((await list()).saved, [second]);
+  // The saved row names the account it covers, not the one operation that happened to ask.
+  const [kept] = (await list()).saved;
+  const { chatId: _chat, ...shown } = second;
+  assert.deepEqual(kept, { ...shown, app: "gmail", account: second.account!.replace(" · GMAIL_FETCH_EMAILS", "") });
   const run = (automatic: boolean) => withScheduledDispatch("fixture." + "a".repeat(64), automatic, read);
-  const scheduled = changed();
-  const manual = run(false);
-  await scheduled;
-  const taskGrant = (await list()).pending!;
-  assert.equal(taskGrant.task, "fixture");
-  assert.equal((await decide("always", taskGrant)).status, 200);
-  await manual;
+  await run(false);
   assert.equal((await browser.request("/api/settings", { method: "PATCH", body: JSON.stringify({ theme: "dark" }),
     headers: { "content-type": "application/json" } })).status, 200);
-  assert.deepEqual((await list()).saved, [second, taskGrant]);
+  assert.deepEqual((await list()).saved, [kept]);
   await read();
   await run(true);
   assert.equal(sends.mock.callCount(), 6);
-  assert.equal((await decide("revoke", second)).status, 200);
-  assert.deepEqual(await list(), { pending: null, saved: [taskGrant] });
-  await run(true);
-  assert.equal((await decide("revoke", taskGrant)).status, 200);
+  assert.equal((await decide("revoke", kept!)).status, 200);
+  assert.deepEqual(await list(), { pending: null, saved: [], unconfirmed: { chats: [], schedules: [] } });
   await assert.rejects(run(true), /manually/);
   const last = changed();
   const rejected = assert.rejects(read(), /declined/);
   await last;
   assert.equal((await decide("deny", (await list()).pending!)).status, 200);
   await rejected;
-  assert.equal(sends.mock.callCount(), 7);
+  assert.equal(sends.mock.callCount(), 6);
 
   const readyWrite = changed();
   const send = withChatDispatch("first", () => broker.client.call("composio.callTool", payload("Send draft")));
@@ -405,12 +408,12 @@ it("paired inline consent binds the visible scope, survives Settings edits and c
   assert.match(review.category, /Send draft/);
   assert.equal((await decide("always", review)).status, 409);
   assert.equal((await decide("once", { ...review, category: "Other draft" })).status, 409);
-  assert.equal(sends.mock.callCount(), 7);
+  assert.equal(sends.mock.callCount(), 6);
   assert.equal((await decide("once", review)).status, 200);
   await send;
   assert.equal((await decide("once", review)).status, 409);
-  assert.deepEqual(await list(), { pending: null, saved: [] });
-  assert.equal(sends.mock.callCount(), 8);
+  assert.deepEqual(await list(), { pending: null, saved: [], unconfirmed: { chats: [], schedules: [] } });
+  assert.equal(sends.mock.callCount(), 7);
 });
 
 it("provider-specific settings survive switching, restarting and revoking another provider", async () => {
@@ -524,7 +527,9 @@ it("paired Send and OpenBudget choices reach the broker once and preserve read b
   await Promise.all([read(holdings), read(holdings, { ticker: "EXMP" }), read("search_investment_transactions"),
     read("list_available_investment_categories", {}, "second-chat")]);
   await assert.rejects(read("list_accounts"), /declined/);
-  await assert.rejects(withScheduledDispatch("job." + "a".repeat(64), true, () => read(holdings)), /manually/);
+  const scheduled = (name: string) => withScheduledDispatch("job." + "a".repeat(64), true, () => read(name));
+  await scheduled(holdings);
+  await assert.rejects(scheduled("list_accounts"), /manually/);
   const settings = (values: object) => signed("plugins/openbudget/permissions", { readVersion: "fixture", ...values });
   await settings({ readPolicy: "allow" });
   await read("list_accounts");
@@ -539,7 +544,7 @@ it("paired Send and OpenBudget choices reach the broker once and preserve read b
   assert.ok(snapshot.saved.every(row => !row.chatId));
   broker.vault.writeBlob("openbudget:oauth", { enrollment: "replacement" });
   await assert.rejects(read(holdings, {}, chatId, "replacement"), /declined/);
-  assert.equal(reads.mock.callCount(), 9);
+  assert.equal(reads.mock.callCount(), 10);
 });
 
 it("one interactive Always allow covers concurrent OpenBudget investment reads across chats and token rotation", async t => {

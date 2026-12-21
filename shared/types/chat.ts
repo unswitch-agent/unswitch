@@ -261,7 +261,7 @@ export type ReadAccess = {
   connectedAt: number;
   providerScope?: string;
   duration: "once" | "chat";
-} | { app: "garmin" | "oura"; duration: "chat" };
+} | { app: "garmin" | "oura"; duration: "chat"; /** Always allow for scheduled tasks only. */ scheduled?: true };
 
 export interface ApprovalPart {
   readAccess?: ReadAccess;

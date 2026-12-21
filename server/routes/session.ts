@@ -2,6 +2,8 @@
 
 import type { DispatchPermission, DispatchPermissions, ReadReceipt } from "../../shared/dispatch-permissions.ts";
 import { applyChangeReceipt } from "../engine/remember.ts";
+import { createHash } from "node:crypto";
+import { formatAccountLabel } from "../../shared/format.ts";
 import { PI_AI_VERSION } from "@earendil-works/pi-ai";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -9,6 +11,7 @@ import { brandCopy, envName } from "../../shared/brand.ts";
 import type { Bootstrap, RuntimeStatus, ServerEvent } from "../../shared/types.ts";
 import { getBrokerClient } from "../broker/client.ts";
 import type { TailscalePrepareResult, TailscaleStatusSummary } from "../broker/tailscale.ts";
+import { rowAccount, unconfirmedReads } from "../connectors/unconfirmed-reads.ts";
 import { applyReadReceipt } from "../connectors/read-policy.ts";
 import { widenPermission } from "../security/permission-revision.ts";
 import { setHealthReadPolicies } from "../connectors/health-consent.ts";
@@ -122,7 +125,23 @@ export async function bootstrap(): Promise<Bootstrap> {
 
 export const sessionRoutes = new Hono<{ Variables: { permissionUpdated?: boolean; readReceipt?: ReadReceipt; pairingInvitation?: string; pairingOrigin?: string } }>();
 
-sessionRoutes.get("/permissions/dispatch", async c => c.json(await getBrokerClient().call<DispatchPermissions>("permissions.list", {})));
+/** The vault lists hosted accounts by a shortened digest. Name the ones that are still connected. */
+function accountName(row: DispatchPermission): string | undefined {
+  const app = row.app ?? row.changes?.app;
+  const id = rowAccount(row).id?.slice(1);
+  const accounts = user(uid).connections.find(conn => conn.app === app)?.accounts;
+  const account = id && accounts?.find(a => [a.id, a.composioId].some(value => value &&
+    createHash("sha256").update(JSON.stringify(value)).digest("hex").startsWith(id)));
+  return account ? formatAccountLabel(account) : undefined;
+}
+
+sessionRoutes.get("/permissions/dispatch", async c => {
+  const { pending, saved } = await getBrokerClient().call<DispatchPermissions>("permissions.list", {});
+  return c.json({ pending, saved: saved.map(row => {
+    const name = accountName(row);
+    return name ? { ...row, accountName: name } : row;
+  }), unconfirmed: unconfirmedReads(uid, saved) } satisfies DispatchPermissions);
+});
 sessionRoutes.post("/permissions/dispatch", async c => {
   await commitSignedBrokerAction(c, true);
   if (!c.get("permissionUpdated")) return c.json({ error: "The permission changed. Check the current request." }, 409);

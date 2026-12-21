@@ -24,7 +24,7 @@ import { addMcpServer, customMcpToolSpecs, removeMcpServer } from "../server/con
 import type { ToolSpec } from "../server/core/tools.ts";
 import { RunSession } from "../server/engine/session.ts";
 import { probeSandbox } from "../server/files/sandbox/index.ts";
-import { setScheduledAccess } from "../server/schedules/connectors.ts";
+import { setScheduledAccess, setScheduledReadChoice } from "../server/schedules/connectors.ts";
 import { LOCAL_USER, resetUser, user } from "../server/store/db.ts";
 import type { DispatchPermission } from "../shared/dispatch-permissions.ts";
 import type { AppId, ApprovalPart, Chat } from "../shared/types.ts";
@@ -302,15 +302,17 @@ it("scheduled runs: a covered read runs silently and a change stops with a reaso
   await f.call(specs(), BATCH, batch(readMail));
   const result = await scheduledLaw(f, "gmail", specs, BATCH, () => batch(label));
   assert.match(result.error!, /needs you|person|approv|permission/i);
-  // A chat permission does not stand in for the task's own.
-  const read = await f.call(specs(), BATCH, batch(readMail), "once", "automatic");
-  assert.deepEqual([read.cards.length, read.prompts.length, read.sent], [0, 0, 0]);
-  assert.match(read.error ?? "", /task|schedul/i);
-  // Starting the task by hand saves the task's own permission, which later automatic runs use.
-  const manual = await f.call(specs(), BATCH, batch(readMail), "once", "manual");
-  assert.deepEqual([manual.error, manual.cards.length, manual.prompts.length, manual.prompts[0]?.task], [undefined, 0, 1, "fixture-task"]);
-  const covered = await f.call(specs(), BATCH, batch(readMail), "once", "automatic");
-  assert.deepEqual([covered.error, covered.cards.length, covered.prompts.length, covered.sent], [undefined, 0, 0, 1]);
+  // The read saved in chat covers the schedule too, so nobody approves the same account twice.
+  for (const run of ["automatic", "manual", "automatic"] as const) {
+    const read = await f.call(specs(), BATCH, batch(readMail), "once", run);
+    assert.deepEqual([read.error, read.cards.length, read.prompts.length, read.sent], [undefined, 0, 0, 1], run);
+  }
+  // A stricter choice for schedules holds in the real run, whatever chats may do.
+  setScheduledReadChoice(user(LOCAL_USER), "gmail", "ask");
+  const stopped = await f.call(specs(), BATCH, batch(readMail), "once", "automatic");
+  assert.deepEqual([Boolean(stopped.error), stopped.sent], [true, 0], "Ask first pauses an automatic run");
+  assert.equal((await f.call(specs(), BATCH, batch(readMail), "once", "manual")).cards.length, 1, "Run now asks");
+  assert.equal((await f.call(specs(), BATCH, batch(readMail))).cards.length, 0, "chats keep their own choice");
 });
 
 it("mail changes follow the common rule, whatever they do and wherever they put the message", { timeout: 30000 }, async t => {

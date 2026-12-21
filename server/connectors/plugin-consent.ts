@@ -4,6 +4,7 @@ import { translator } from "../../shared/messages.ts";
 import type { ReadPolicy } from "../../shared/types/connections.ts";
 import { commitPluginSettings, extensionEnrollment, publishExtensions } from "../core/plugins.ts";
 import type { ApprovalRequest, Review, ToolContext } from "../core/tools.ts";
+import { scheduledReadChoice } from "../schedules/connectors.ts";
 import { user } from "../store/db.ts";
 import { commitPermission } from "../store/permission-commit.ts";
 
@@ -47,6 +48,12 @@ export function pluginReadPolicy(uid: string, id: ReadPolicyPlugin, key: PluginR
     if (s[key] === "chat" && typeof s.readGrantId === "string" && s.readGrantId) return "chat";
   }
   return s[key] === "allow" ? "allow" : "each";
+}
+
+/** What a run may read: the chat permission, unless Scheduled task access sets another one for schedules. */
+export function effectivePluginRead(uid: string, id: ReadPolicyPlugin, key: PluginReadPolicyKey, scheduled = false): ReadPolicy {
+  const choice = scheduled ? scheduledReadChoice(user(uid), id) : "inherit";
+  return choice === "inherit" ? pluginReadPolicy(uid, id, key) : choice === "allow" ? "allow" : "each";
 }
 
 // The Settings API exposes this key. Keep the account identity and vault enrollment private.
@@ -102,7 +109,7 @@ export function reviewPluginRead(ctx: ToolContext, id: ReadPolicyPlugin,
   request: Pick<ApprovalRequest, "title" | "account" | "fields" | "details" | "detailsFormat" | "partial">,
   policyKey: PluginReadPolicyKey = "readPolicy"): Review {
   const uid = ctx.userId;
-  const policy = pluginReadPolicy(uid, id, policyKey);
+  const policy = effectivePluginRead(uid, id, policyKey, ctx.scheduled);
   if (policy === "allow") return { outcome: "allow", readOnly: true };
   const chatGrant = policy === "chat" && !ctx.scheduled && id !== "openbudget" ? grantKey(uid, id) : undefined;
   const state = user(uid);

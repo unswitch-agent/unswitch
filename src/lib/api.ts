@@ -1,3 +1,4 @@
+import type { ScheduledReadChoice } from "../../shared/scheduled-connectors.ts";
 import type { DispatchChoice, DispatchPermission, DispatchPermissions } from "../../shared/dispatch-permissions.ts";
 import type { SensitiveChange } from "../../shared/sensitive-changes.ts";
 import type { ChatReadPlugin } from "../../shared/consent-registry.ts";
@@ -369,6 +370,7 @@ export async function downloadFromApi(path: string, filename: string, method: "P
   downloadBlob(await res.blob(), filename);
 }
 
+export type OpenBudgetReads = { connected: boolean } & Record<"readPolicy" | "investmentReadPolicy", "each" | "allow">;
 export interface HealthProviderPolicyStatus extends HealthPermissionPolicy {
   connected: boolean;
 }
@@ -471,6 +473,12 @@ export const api = {
     apiRequest<Settings>("PATCH", `/connections/built-in/${id}/permissions`, { disclosurePolicy }),
   forgetSavedWebPermissions: () => apiRequest<Settings>("DELETE", "/connections/built-in/saved"),
   setScheduledConnector: (id: string, enabled: boolean) => apiRequest<Settings>("PATCH", "/settings/scheduled-connectors", { id, enabled }),
+  /** The scheduled read choice of an app or OpenBudget. The accounts bind Always allow to what is connected now. */
+  setScheduledReads: (id: string, policy: ScheduledReadChoice, accounts: Connection["accounts"] = []) => {
+    const readAccounts = accounts.flatMap(a => a.status === "active" && a.composioId ? [a.composioId] : []);
+    return apiRequest<Settings>("PATCH", "/settings/scheduled-connectors", { id, policy, ...(policy === "allow" && readAccounts.length ? { readAccounts } : {}) });
+  },
+  getOpenBudgetReads: () => apiRequest<OpenBudgetReads>("GET", "/plugins/openbudget/status"),
   getHealthPermissions: () => apiRequest<HealthPermissionsResponse>("GET", "/connections/health/permissions"),
   setHealthReadPolicy: (
     provider: HealthProvider,

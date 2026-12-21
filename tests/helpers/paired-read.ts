@@ -9,6 +9,7 @@ import { pairTestBrowser } from "./signed-request.ts";
 import { PORT, sameOriginOnly, sessionOnly, commitSignedBrokerAction } from "../../server/security/gate.ts";
 import { sessionRoutes } from "../../server/routes/session.ts";
 import { connectionRoutes } from "../../server/routes/connections.ts";
+import { settingsRoutes } from "../../server/routes/settings.ts";
 import { user, LOCAL_USER } from "../../server/store/db.ts";
 
 export async function pairedReadFixture(t: TestContext, interactive = false) {
@@ -24,6 +25,7 @@ export async function pairedReadFixture(t: TestContext, interactive = false) {
   app.use("/api/*", sessionOnly);
   app.route("/api", sessionRoutes);
   app.route("/api", connectionRoutes);
+  app.route("/api", settingsRoutes);
   app.post("/api/chats/:id/messages", async c => {
     await commitSignedBrokerAction(c, true);
     return c.json({ ok: true });

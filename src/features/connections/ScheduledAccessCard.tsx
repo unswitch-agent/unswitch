@@ -3,53 +3,124 @@ import { useSearchParams } from "react-router";
 import { CalendarClock, ChevronRight, Info } from "lucide-react";
 import { displayOtherAppName } from "@shared/format";
 import { BUILT_IN_SCHEDULE_IDS, isScheduledCapabilityLocked, PLUGIN_CAPABILITY_META } from "@shared/capabilities";
-import { scheduledConnectorEnabled } from "@shared/scheduled-connectors";
-import { BUILT_IN_CONNECTOR_IDS, type DisclosurePolicy, type FolderGrant, type HealthProvider, type ScheduledDisclosurePolicy, type ScheduledFolderPolicy, type ScheduledHealthPolicy } from "@shared/types";
+import { scheduledConnectorEnabled, scheduledPermission, type ScheduledPermission, type ScheduledReadChoice } from "@shared/scheduled-connectors";
+import { BUILT_IN_CONNECTOR_IDS, type FolderGrant, type HealthProvider, type ScheduledFolderPolicy, type Settings } from "@shared/types";
 import { Card, Modal, SectionTitle, Switch, Tip } from "@/design/ui";
-import { api, type HealthProviderPolicyStatus } from "@/lib/api";
+import { api, type HealthProviderPolicyStatus, type OpenBudgetReads } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { attempt, useApp } from "@/lib/store";
 import { useFocusReload } from "@/lib/useFocusReload";
-import { InactiveScheduledGrant } from "./InactiveScheduledGrant";
-import { healthScheduleOptions } from "./HealthPermissionsControl";
-import { consentControlId } from "./consentControls";
+import { useSavedPermissions } from "@/lib/useSavedPermissions";
+import { ScheduledPermissionSelect, type ScheduledChoice } from "./ScheduledPermission";
 
 function isHealthProviderId(id: string): id is HealthProvider {
   return id === "garmin" || id === "oura";
 }
 
-function ScheduledConnectorSetting({
-  id,
-  name,
-  description,
-  availability,
-  healthPolicy,
-  onHealthPolicyUpdated,
-}: {
+/** The chat permission and scheduled choice of a connector, whichever store owns them. */
+function useScheduledChoice(id: string, name: string, { health, onHealth, budget }: {
+  health?: HealthProviderPolicyStatus | null;
+  onHealth?: (provider: HealthProvider, next: HealthProviderPolicyStatus) => void;
+  budget?: OpenBudgetReads | null;
+}): ScheduledChoice | undefined {
+  const t = useT();
+  const enabled = useApp(s => scheduledConnectorEnabled(s.settings.scheduledConnectors, id));
+  const conn = useApp(s => s.connections.find(c => c.app === id));
+  const saved = useApp(s => s.settings.scheduledReads?.[id]);
+  const disclosure = useApp(s => s.settings.composioDisclosure);
+  const signedIn = useApp(s => Boolean(s.runtime?.composioConnected));
+  const pluginReady = useApp(s => s.plugins.find(p => p.id === id)?.state === "ready");
+  const saveSettings = (settings: Settings) => useApp.getState().set({ settings });
+  const reads = (chatAllows: boolean) => ({
+    label: t("health.scheduled.aria", { name }), chatAllows, inactive: t("health.scheduled.inactive"),
+    hints: {
+      inherit: t(chatAllows ? "health.scheduled.hint.inheritAllow" : "health.scheduled.hint.inheritChat"),
+      ask: t("health.scheduled.hint.chat"), allow: t("health.scheduled.hint.allow"),
+    },
+  });
+  if (id === "composio") {
+    const trusted = disclosure?.policy === "trust";
+    const scheduled = disclosure?.scheduledPolicy;
+    return {
+      kind: "composio-disclosure-scheduled", label: t("composio.lookup.scheduledAria"),
+      chat: t(trusted ? "disclosure.policy.allow" : "disclosure.policy.ask"), chatAllows: trusted,
+      value: scheduled === "trust" ? "allow" : scheduled === "ask" ? "ask" : "inherit",
+      usable: enabled && signedIn, inactive: t(enabled ? "disclosure.inactiveTrust" : "schedules.inactive"),
+      hints: {
+        inherit: t(trusted ? "composio.lookup.scheduledHint.inheritTrust" : "composio.lookup.scheduledHint.inheritAsk"),
+        ask: t("composio.lookup.scheduledHint.ask"), allow: t("composio.lookup.scheduledHint.trust"),
+      },
+      save: async next => {
+        const updated = next === "revoke" ? await api.revokeComposioDisclosurePolicy("scheduled")
+          : await api.setComposioDisclosurePolicy({ scheduledPolicy: next === "allow" ? "trust" : next });
+        saveSettings(updated.settings);
+      },
+    };
+  }
+  if (isHealthProviderId(id)) {
+    if (!health) return;
+    const allows = health.readPolicy === "allow";
+    return {
+      ...reads(allows), kind: "health-read-scheduled", chat: t(allows ? "disclosure.policy.allow" : "connections.readPolicy.chat"),
+      value: health.scheduledReadPolicy === "chat" ? "ask" : health.scheduledReadPolicy, usable: enabled && pluginReady && health.connected,
+      save: async next => onHealth?.(id, next === "revoke" ? await api.revokeHealthReadPolicy(id, "scheduled")
+        : await api.setHealthReadPolicy(id, { scheduledReadPolicy: next === "ask" ? "chat" : next })),
+    };
+  }
+  const save = async (next: ScheduledReadChoice | "revoke") => saveSettings(await api.setScheduledReads(id, next === "revoke" ? "ask" : next, conn?.accounts));
+  if (id === "openbudget") {
+    if (!budget) return;
+    const allowed = [budget.readPolicy, budget.investmentReadPolicy].filter(policy => policy === "allow").length;
+    return {
+      ...reads(allowed > 0), kind: "plugin-read-auto", value: saved ?? "inherit", usable: enabled && pluginReady && budget.connected, save,
+      chat: t(allowed === 2 ? "disclosure.policy.allow" : allowed ? "schedules.reads.mixed" : "connections.readPolicy.each"),
+    };
+  }
+  if (!conn) return;
+  const policy = conn.readPolicy ?? "allow";
+  const accounts = policy !== "allow" && !!conn.accountReadGrants?.length;
+  const base = reads(policy === "allow" || accounts);
+  return {
+    ...base, kind: "account-read-auto", value: saved ?? "inherit", save,
+    usable: enabled && conn.state === "ready" && !conn.userDisabled && !conn.disconnected && !conn.uninstalled,
+    chat: t(`connections.readPolicy.${policy}`), hints: accounts ? { ...base.hints, inherit: t("schedules.reads.savedAccounts") } : base.hints,
+  };
+}
+
+/** Every row says how the permissions saved in chat apply to it. */
+function permissionNote(t: ReturnType<typeof useT>, id: string): string | undefined {
+  const notes: Record<ScheduledPermission, string | undefined> = {
+    reads: undefined, lookups: undefined, locked: undefined,
+    saved: t("schedules.savedPermissions"), review: t("schedules.reviewRequired"), changes: t("schedules.reviewChanges"),
+    folders: t("schedules.folderRules"), none: t("schedules.noPermission"),
+  };
+  return notes[scheduledPermission(id)];
+}
+
+function ScheduledConnectorSetting({ id, name, description, availability, unconfirmed, health, onHealth, budget }: {
   id: string;
   name: string;
   description?: string;
   availability?: string;
-  healthPolicy?: HealthProviderPolicyStatus | null;
-  onHealthPolicyUpdated?: (provider: HealthProvider, next: HealthProviderPolicyStatus) => void;
+  /** The vault would still stop a run for a read this row allows. */
+  unconfirmed?: boolean;
+  health?: HealthProviderPolicyStatus | null;
+  onHealth?: (provider: HealthProvider, next: HealthProviderPolicyStatus) => void;
+  budget?: OpenBudgetReads | null;
 }) {
   const t = useT();
   const field = useId();
   const settings = useApp(s => s.settings?.scheduledConnectors);
-  const composioDisclosure = useApp(s => s.settings?.composioDisclosure);
-  const composioConnected = useApp(s => Boolean(s.runtime?.composioConnected));
   const [saving, setSaving] = useState(false);
-  const label = t("schedules.useConnector");
   const checked = scheduledConnectorEnabled(settings, id);
+  const choice = useScheduledChoice(id, name, { health, onHealth, budget });
   const change = async (enabled: boolean) => {
     setSaving(true);
     try {
       const result = await attempt(() => api.setScheduledConnector(id, enabled));
       if (result) {
         useApp.getState().set({ settings: result });
-        if (!enabled && isHealthProviderId(id) && healthPolicy && healthPolicy.scheduledReadPolicy === "allow") {
-          onHealthPolicyUpdated?.(id, { ...healthPolicy, scheduledReadPolicy: "inherit" });
-        }
+        if (!enabled && isHealthProviderId(id) && health?.scheduledReadPolicy === "allow") onHealth?.(id, { ...health, scheduledReadPolicy: "inherit" });
       }
     } finally { setSaving(false); }
   };
@@ -60,68 +131,17 @@ function ScheduledConnectorSetting({
     </label>
   );
   const locked = isScheduledCapabilityLocked(id);
-  const isHealth = isHealthProviderId(id);
-  const isComposio = id === "composio";
-  const composioChatPolicy: DisclosurePolicy = composioDisclosure?.policy === "trust" ? "trust" : "ask";
-  const composioSchedPolicy: ScheduledDisclosurePolicy =
-    composioDisclosure?.scheduledPolicy === "trust" || composioDisclosure?.scheduledPolicy === "ask"
-      ? composioDisclosure.scheduledPolicy
-      : "inherit";
-  const canWidenComposio = composioConnected && checked;
-  const inactiveTrust = !canWidenComposio && composioSchedPolicy === "trust";
-  const showComposioPolicy = isComposio && (checked || composioSchedPolicy === "trust");
-  const composioInheritWidens = composioChatPolicy === "trust" && composioSchedPolicy === "ask";
-  const composioSchedHint = composioSchedPolicy === "inherit"
-    ? t(composioChatPolicy === "trust" ? "composio.lookup.scheduledHint.inheritTrust" : "composio.lookup.scheduledHint.inheritAsk")
-    : t(composioSchedPolicy === "trust" ? "composio.lookup.scheduledHint.trust" : "composio.lookup.scheduledHint.ask");
-  const changeComposioScheduledPolicy = async (next: ScheduledDisclosurePolicy | "revoke") => {
-    if (!isComposio || saving || next === composioSchedPolicy) return;
-    if ((next === "trust" || (next === "inherit" && composioInheritWidens)) && !canWidenComposio) return;
-    setSaving(true);
-    try {
-      const updated = await attempt(() =>
-        next === "revoke"
-          ? api.revokeComposioDisclosurePolicy("scheduled")
-          : api.setComposioDisclosurePolicy({ scheduledPolicy: next }),
-      );
-      if (updated) {
-        useApp.getState().set({ settings: updated.settings });
-        useApp.getState().toast(t("composio.lookup.toastScheduled"), "ok");
-      }
-    } finally {
-      setSaving(false);
-    }
-  };
-  const readPolicy = healthPolicy?.readPolicy ?? "chat";
-  const schedPolicy = healthPolicy?.scheduledReadPolicy ?? "inherit";
   const owner = Object.entries(PLUGIN_CAPABILITY_META).find(([, meta]) => meta.scheduledId === id);
   const plugin = useApp(s => owner && s.plugins.find(p => p.id === owner[0]));
-  const pluginEnabled = plugin?.state === "ready";
-  const pluginHint = !owner || isHealth ? undefined
-    : plugin?.state === "needs-attention" || plugin?.needsSetup ? t("schedules.pluginSetup")
-    : !pluginEnabled ? t("schedules.pluginOff") : undefined;
-  const status = availability ?? pluginHint;
-  const connected = healthPolicy?.connected === true;
-  const canWiden = pluginEnabled && connected && checked;
-  const showHealthPolicy = isHealth && !!healthPolicy && (checked || schedPolicy === "allow");
-  const healthOptions = healthScheduleOptions(t, readPolicy, schedPolicy, canWiden);
-  const changeHealthScheduledPolicy = async (next: ScheduledHealthPolicy | "revoke") => {
-    if (!isHealth || !healthPolicy || saving || next === schedPolicy) return;
-    if (next !== "revoke" && !healthOptions.some(o => o.value === next && !o.disabled)) return;
-    setSaving(true);
-    try {
-      const updated = await attempt(() =>
-        next === "revoke"
-          ? api.revokeHealthReadPolicy(id, "scheduled")
-          : api.setHealthReadPolicy(id, { scheduledReadPolicy: next }),
-      );
-      if (updated) onHealthPolicyUpdated?.(id, updated);
-    } finally {
-      setSaving(false);
-    }
-  };
+  const pluginHint = !owner ? undefined
+    : plugin?.state === "needs-attention" || plugin?.needsSetup || (plugin?.state === "ready" && (health ?? budget)?.connected === false) ? t("schedules.pluginSetup")
+    : plugin?.state !== "ready" ? t("schedules.pluginOff") : undefined;
+  const problem = availability ?? pluginHint;
+  const status = problem ?? permissionNote(t, id);
+  // Never show a guessed permission while it loads or after a failure.
+  const loading = !problem && (isHealthProviderId(id) ? !health : id === "openbudget" && !budget);
   return (
-    <div className="py-2">
+    <div className="py-2" data-scheduled-connector={id} data-scheduled-permission={scheduledPermission(id)}>
       <div className="flex min-h-11 min-w-0 items-center justify-between gap-4">
         <div className="min-w-0 text-sm [overflow-wrap:anywhere]">
           {description ? (
@@ -133,76 +153,15 @@ function ScheduledConnectorSetting({
             </Tip>
           ) : labelNode}
           {!locked && checked && status && <p className="mt-1 text-xs text-ink-3">{status}</p>}
-          {checked && isHealth && !healthPolicy && <p role="status" className="mt-1 text-xs text-ink-3">
-            {t(healthPolicy === null ? "connections.checkError" : "common.loading")}
+          {checked && loading && <p role="status" className="mt-1 text-xs text-ink-3">
+            {t((isHealthProviderId(id) ? health : budget) === null ? "connections.checkError" : "common.loading")}
           </p>}
           {locked && <p className="mt-1 text-xs text-ink-3">{id === "desktop" ? t("schedules.desktopLocked") : description}</p>}
         </div>
         <Switch id={field} checked={checked} disabled={saving || locked}
-          label={name + " · " + label} onChange={enabled => void change(enabled)} />
+          label={name + " · " + t("schedules.useConnector")} onChange={enabled => void change(enabled)} />
       </div>
-      {showComposioPolicy && (
-        <div className="mt-2 space-y-1.5 border-t border-line/60 pt-2.5" data-consent-control={consentControlId("composio-disclosure-scheduled")}>
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-            <span className="text-xs text-ink-3">
-              {t(composioChatPolicy === "trust" ? "composio.lookup.attendedTrust" : "composio.lookup.attendedAsk")}
-            </span>
-            {inactiveTrust ? (
-              <InactiveScheduledGrant label={t("composio.lookup.scheduledAria")} disabled={saving}
-                reason={t(checked ? "disclosure.inactiveTrust" : "schedules.inactive")}
-                onRevoke={() => void changeComposioScheduledPolicy("revoke")} />
-            ) : (
-              <select
-                aria-label={t("composio.lookup.scheduledAria")}
-                value={composioSchedPolicy}
-                disabled={saving}
-                onChange={(e) => void changeComposioScheduledPolicy(e.target.value as ScheduledDisclosurePolicy)}
-                className="min-h-11 w-full shrink-0 rounded-lg border border-line bg-surface px-2.5 text-sm text-ink sm:w-auto sm:min-w-44 sm:max-w-[55%]"
-              >
-                <option value="inherit" disabled={composioInheritWidens && !canWidenComposio}>
-                  {t("schedules.folder.policy.inherit")}
-                </option>
-                <option value="ask">{t("disclosure.sensitive.ask")}</option>
-                <option value="trust" disabled={!canWidenComposio}>
-                  {t("disclosure.sensitive.trust")}
-                </option>
-              </select>
-            )}
-          </div>
-          {!inactiveTrust && (
-            <p className="text-xs text-ink-3">{composioConnected ? composioSchedHint : t("composio.lookup.signInToTrust")}</p>
-          )}
-        </div>
-      )}
-      {showHealthPolicy && (
-        <div className="mt-2 space-y-1.5 border-t border-line/60 pt-2.5" data-consent-control={consentControlId("health-read-scheduled")}>
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-            <span className="text-xs text-ink-3">
-              {t(readPolicy === "allow" ? "health.scheduled.attendedAllow" : "health.scheduled.attendedChat")}
-            </span>
-            {!canWiden && schedPolicy === "allow" ? (
-              <InactiveScheduledGrant label={t("health.scheduled.aria", { name })}
-                reason={t("health.scheduled.inactive")} disabled={saving} onRevoke={() => void changeHealthScheduledPolicy("revoke")} />
-            ) : (
-              <select
-                aria-label={t("health.scheduled.aria", { name })}
-                value={schedPolicy}
-                disabled={saving}
-                onChange={(e) => void changeHealthScheduledPolicy(e.target.value as ScheduledHealthPolicy)}
-                className="min-h-11 w-full shrink-0 rounded-lg border border-line bg-surface px-2.5 text-sm text-ink sm:w-auto sm:min-w-44 sm:max-w-[55%]"
-              >
-                {healthOptions.map(o => <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>)}
-              </select>
-            )}
-          </div>
-          {(canWiden || schedPolicy !== "allow") && (
-            <p className="text-xs text-ink-3">
-              {canWiden ? healthOptions.find(o => o.value === schedPolicy)?.hint
-                : !pluginEnabled ? t("health.scheduled.enableToAllow", { name }) : t("health.scheduled.connectToAllow", { name })}
-            </p>
-          )}
-        </div>
-      )}
+      {choice && (checked || choice.value === "allow") && <ScheduledPermissionSelect choice={choice} unconfirmed={unconfirmed} />}
     </div>
   );
 }
@@ -332,6 +291,8 @@ function ScheduledAccessGroups() {
   const folders = useApp(s => s.folders);
   const plugins = useApp(s => s.plugins);
   const settings = useApp(s => s.settings);
+  const { permissions } = useSavedPermissions(settings);
+  const gaps = permissions?.unconfirmed?.schedules;
   const composioConnected = useApp(s => s.runtime?.composioConnected);
   const hosted = !scheduledConnectorEnabled(settings.scheduledConnectors, "composio") ? t("schedules.hostedOff")
     : !composioConnected ? t("schedules.hostedSignedOut") : undefined;
@@ -344,6 +305,12 @@ function ScheduledAccessGroups() {
       })
       .catch(() => { if (isActive()) setHealthPolicies({ garmin: null, oura: null }); });
   }, [plugins, settings]);
+  const [budget, setBudget] = useState<OpenBudgetReads | null>();
+  const budgetReady = plugins.some(p => p.id === "openbudget" && p.state === "ready");
+  useFocusReload(isActive => {
+    if (!budgetReady) return;
+    void api.getOpenBudgetReads().then(next => { if (isActive()) setBudget(next); }).catch(() => { if (isActive()) setBudget(null); });
+  }, [budgetReady, plugins, settings]);
   const updateHealthPolicy = (provider: HealthProvider, next: HealthProviderPolicyStatus) => {
     setHealthPolicies((cur) => ({ ...cur, [provider]: next }));
   };
@@ -399,9 +366,12 @@ function ScheduledAccessGroups() {
               id={id}
               name={name}
               description={description}
-              availability={id === "memory" && !settings.memoryEnabled ? t("schedules.memoryOff") : undefined}
-              healthPolicy={isHealthProviderId(id) ? healthPolicies[id] : undefined}
-              onHealthPolicyUpdated={isHealthProviderId(id) ? updateHealthPolicy : undefined}
+              availability={id === "memory" && !settings.memoryEnabled ? t("schedules.memoryOff")
+                : id === "composio" && !composioConnected ? t("schedules.composioSignedOut") : undefined}
+              unconfirmed={gaps?.includes(id)}
+              health={isHealthProviderId(id) ? healthPolicies[id] : undefined}
+              onHealth={updateHealthPolicy}
+              budget={id === "openbudget" ? budget : undefined}
             />
           ))}
         </Card>
@@ -424,7 +394,7 @@ function ScheduledAccessGroups() {
           <SectionTitle>{title}</SectionTitle>
           <Card className="divide-y divide-line px-4 sm:px-5">
             {entries.map(({ id, name, description, availability }) => (
-              <ScheduledConnectorSetting key={id} id={id} name={name} description={description} availability={availability} />
+              <ScheduledConnectorSetting key={id} id={id} name={name} description={description} availability={availability} unconfirmed={gaps?.includes(id)} />
             ))}
           </Card>
         </section>

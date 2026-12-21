@@ -314,6 +314,7 @@ export function isRouteOwnedSignedCommit(method: string, pathname: string): bool
   const upper = method.toUpperCase();
   if ((upper === "PUT" || upper === "DELETE") && pathname === "/api/connections/model-context") return true;
   if (upper === "PATCH") return pathname === "/api/plugins/openbudget/permissions" ||
+    pathname === "/api/settings/scheduled-connectors" ||
     pathname === "/api/settings/browser-sites" || pathname === "/api/settings/browser-chat-typing" ||
     /^\/api\/connections\/(?:[\w-]+|[\w-]+\/sensitive-changes|health\/(?:garmin|oura)\/policy)$/.test(pathname);
   if (upper === "POST") {

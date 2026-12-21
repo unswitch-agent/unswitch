@@ -231,7 +231,7 @@ describe("Garmin and Oura read-consent and scheduled permission UI", () => {
         `select[aria-label="${dict["health.scheduled.aria"].replace("{name}", dict["schedules.connector.garmin"])}"]`,
       );
       assert.ok(garminSelect, `expected Garmin scheduled read select (${locale} ${width}px)`);
-      assert.deepEqual([...garminSelect.options].map((o) => o.value), ["inherit", "chat", "allow"]);
+      assert.deepEqual([...garminSelect.options].map((o) => o.value), ["inherit", "ask", "allow"]);
       await setSelectValue(garminSelect, "allow");
       assert.equal(healthPermissionPolicy(LOCAL_USER, "garmin").scheduledReadPolicy, "allow");
 
